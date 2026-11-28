@@ -4,6 +4,11 @@ Status: `prepare`, `close` and `settle` exist and are tested offline; `prepare`
 and `close` were used in the third smoke run, `settle` has not yet run on a real
 session. Nothing here calls a model.
 
+The commands below take an activated copy as the team root. No command of the
+kit makes one any more (ADR 0010, decision 17), so they cannot be run as
+written until the gate path is completed for standing teams (decision 15). A
+standing team runs its batches with `rw-batch.mjs`, see [batch.md](batch.md).
+
 In the two disposable smoke runs every gate before and after the run was run by
 hand, in an order nothing enforced. The launch host puts them behind one command.
 During the run it changes nothing: only the count engine (count, output ceiling,
@@ -15,7 +20,7 @@ halt on failure) and the [write boundary](write-boundary.md) hook act then.
 node kit/scripts/launch-router-worker.mjs prepare RUN.json --team-root <activated copy> --product-root <product-root>
 ```
 
-`RUN.json` is the file `freeze-run-router-worker.mjs` takes. Exit 0 prepared,
+`RUN.json` is `{"run": {...}, "inputs": [...]}`. Exit 0 prepared,
 2 refused, 1 usage. Steps, in this order:
 
 1. Refuse if `<copy>/rw-launch.json` exists. An activated copy is prepared once.
@@ -212,8 +217,8 @@ ticket authorization, and only the product state the run ended in is observed.
 ### Continuation after an engine run (removed)
 
 An earlier design continued a ticket after an engine run by resuming its exec
-agent from the main session (`launch-router-worker.mjs retry`,
-`isolation-router-worker.mjs --retry-of`). The probe above showed that an
+agent from the main session (`launch-router-worker.mjs retry` and the
+`--retry-of` option of the isolation check). The probe above showed that an
 engine-started agent cannot be resumed, so the path could not work; it was
 removed ([ADR 0010](../../../decisions/0010-router-worker-second-mode.md),
 decision 16). A failed ticket of an engine batch goes to the PM.
