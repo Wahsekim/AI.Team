@@ -283,7 +283,11 @@ The gate path's own tooling (`launch-router-worker.mjs prepare` with
 `"dispatch": "main-session"`, the gate hook) works only in an activated
 throwaway copy: arming the hook refuses any team root whose profile is not
 `activated-disposable-smoke`, and the hook refuses every call without that
-copy's launch record. A standing team cannot reach it.
+copy's launch record. A standing team cannot reach it. No command of the kit
+makes such a copy any more: the one that did was removed with the
+throwaway-copy tooling (ADR 0010, decision 17). The gate path is therefore
+code that is kept and tested, not something a team can launch, until it is
+completed for standing teams (decision 15).
 
 ## Refusals (`SWITCH_REFUSED`)
 

@@ -4,6 +4,11 @@ Status: `prepare`, `close` and `settle` exist and are tested offline; `prepare`
 and `close` were used in the third smoke run, `settle` has not yet run on a real
 session. Nothing here calls a model.
 
+The commands below take an activated copy as the team root. No command of the
+kit makes one any more (ADR 0010, decision 17), so they cannot be run as
+written until the gate path is completed for standing teams (decision 15). A
+standing team runs its batches with `rw-batch.mjs`, see [batch.md](batch.md).
+
 In the two disposable smoke runs every gate before and after the run was run by
 hand, in an order nothing enforced. The launch host puts them behind one command.
 During the run it changes nothing: only the count engine (count, output ceiling,

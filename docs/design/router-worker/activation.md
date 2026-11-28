@@ -71,6 +71,10 @@ copy carries accepted findings.
 
 ## Using the activated copy
 
+The command that activated a copy was removed (ADR 0010, decision 17); the
+library function it called, `activateTeam`, is kept and tested. What follows
+describes the copy the gate path's tooling still expects.
+
 The runtime starts in the `.rw-active` directory. Before any call the host still
 needs, each on its own record: the ownership lease held by that directory on a
 disposable clone of the product, the [write boundary](write-boundary.md) armed
