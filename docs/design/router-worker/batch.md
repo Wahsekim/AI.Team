@@ -193,6 +193,7 @@ a later batch.
 | `VERIFICATION_CHANGED_TREE` | not held: the commands passed but changed the tree again on a second complete pass, so the committed tree is `not-verified` and `commit --verified-only` refuses |
 | `NESTED_REPOSITORY` | the folder stays uncommitted |
 | `PREEXISTING_PATH_CHANGED` | not held; that path is never committed |
+| `TICKET_FILES_FAILED` | a passed ticket's planned file was never written or a relative link in its changed Markdown does not resolve: it and the tickets that build on it are not committed |
 | `GUARDIAN_ATTENTION`, `LEDGER_NOT_WRITTEN`, `BOUNDARY_NOT_RESTORED`, `LOCK_TAKEN_AGAIN`, `LOCK_RELEASE_FAILED`, `LOCK_NOT_HELD_BY_THIS_BATCH` | not held |
 | `HOOK_SAW_NO_WORKER`, `VERIFICATION_FAILED`, `ENTRIES_NOT_READ`, `CHECK_RUNS_MISSING`, `HOOKS_CHANGED`, `HOOKS_WRITTEN`, `BOUNDARY_CHANGED`, `PRODUCT_HEAD_MOVED`, `PRODUCT_BRANCH_CHANGED`, `GUARDIAN_NOT_CLEAN` | all held |
 

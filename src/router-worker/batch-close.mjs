@@ -12,6 +12,7 @@ import { runCommands, confirmedOf } from './run-commands.mjs';
 import { setAside, productState } from './review-resolve.mjs';
 import { leftAt, resumeOf, patchAdvice } from './batch-left.mjs';
 import { interfaceChanges } from './packages.mjs';
+import { ticketFiles } from './ticket-files.mjs';
 import { BATCH_FILE, AFTER_FILE, PROGRESS_FILE, RETURN_FILE, RESOLUTION_FILE, RECORDS, ARCHIVE, RUN_ID, TICKET_ID, oneLine, changedPaths, contentOf, entriesOf, treeEntriesOf, hooksOf, archiveBatch, plain, proposedTokens, HOOKS_FIRST, HOOKS_MOVED } from './batch.mjs';
 
 // ADR 0010, decisions 12 and 13: what a PM runs when a batch ends in a standing Router/Worker team.
@@ -232,18 +233,25 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
       needed: outcomes.filter((outcome, i) => outcome.status === 'passed' && (batch.tickets[i].verificationCommands ?? batch.verificationCommands).includes(command)).length,
       seen: checkRuns.filter(run => run === command).length })) : null, short = (counted ?? []).filter(entry => entry.seen < entry.needed);
     if (short.length) findings.push({ code: 'CHECK_RUNS_MISSING', commands: short });
+    // The kit's file check fails a passed ticket as a failed verification would, and those of the batch that build on it; the
+    // checker's runs above are still counted against the engine's outcomes.
+    const filesFailed = ticketFiles(product, batch.tickets.filter((ticket, i) => outcomes[i].status === 'passed'), worked);
+    if (filesFailed.length) findings.push({ code: 'TICKET_FILES_FAILED', tickets: filesFailed });
+    const waits = waitingOn(batch.tickets, filesFailed.map(entry => entry.ticket));
+    const judged = outcomes.map((outcome, i) => { const id = batch.tickets[i].id, failed = filesFailed.some(entry => entry.ticket === id);
+      return outcome.status === 'passed' && (failed || waits[id]) ? { status: 'not-passed', workerStatus: plain(result.results[i].workerStatus ?? 'none'), verificationStatus: plain(result.results[i].verificationStatus ?? 'none'), ...(failed ? { ticketFiles: 'failed' } : { waitsOn: waits[id] }) } : outcome; });
     const outsideOf = paths => paths.filter(path => !path.endsWith('/') && !batch.tickets.some(ticket => within(path, ticket.paths))), strays = outsideOf(worked);
     // ADR 0010, amendment of 2026-11-26: the commands run before anything is pinned, so what is pinned is what they left; they run
     // under the lock the batch still holds, on a tree that holds the planned commits and nothing else. A batch held already, or
     // with no ticket passed, has nothing they could clear.
-    const passedTickets = batch.tickets.filter((ticket, i) => outcomes[i].status === 'passed');
+    const passedTickets = batch.tickets.filter((ticket, i) => judged[i].status === 'passed');
     let verification = { ran: false, failed: false, commands: [], dropped: [] }, setAsideList = [];
     if (!findings.some(finding => HOLD_ALL.includes(finding.code)) && passedTickets.length) {
-      setAsideList = setAsideUnpassed(instance, batch, outcomes, worked);
+      setAsideList = setAsideUnpassed(instance, batch, judged, worked);
       const planned = path => !batch.preexisting.includes(path) && !path.endsWith('/') && passedTickets.some(ticket => within(path, ticket.paths));
       const blocking = changedPaths(product).filter(path => !planned(path));
       if (blocking.length) {
-        verification = { ...verification, reason: inTheWay(batch, outcomes, blocking), paths: blocking };
+        verification = { ...verification, reason: inTheWay(batch, judged, blocking), paths: blocking };
         findings.push({ code: 'VERIFICATION_NOT_RUN', reason: verification.reason, paths: blocking });
       } else {
         verification = verifyTree(instance, batch, passedTickets, run);
@@ -262,7 +270,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     const was = batch.preexistingContent ?? {}, is = contentOf(product, batch.preexisting);
     const rechanged = batch.preexisting.filter(path => Object.hasOwn(was, path) && was[path] !== is[path]);
     if (rechanged.length) findings.push({ code: 'PREEXISTING_PATH_CHANGED', paths: rechanged });
-    const tickets = batch.tickets.map((ticket, i) => ({ id: ticket.id, ...outcomes[i], changedPaths: files.filter(path => within(path, ticket.paths)) }));
+    const tickets = batch.tickets.map((ticket, i) => ({ id: ticket.id, ...judged[i], changedPaths: files.filter(path => within(path, ticket.paths)) }));
     // ADR 0011, decision 3: the reviewers each passed ticket's changes require, by the list frozen at "before"; commit is gated on their verdicts.
     // Every changed path is pinned, flagged or not: an elective review reads what after saw, not what is there later. The reviews
     // read the bytes; commit binds what Git records (review finding F2): a mode, a link's target, an absence.
@@ -304,6 +312,8 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     if (holdAll) next.push(`No ticket of this batch is committed by the kit. ${hooksTouched ? `${HOOKS_FIRST}. ` : ''}${ABANDON}`);
     const broke = findings.find(finding => finding.code === 'VERIFICATION_FAILED');
     if (broke) next.push(`The kit ran the passed tickets' verification commands on the product as it stands and ${broke.commands.length ? `${broke.commands.map(entry => `${plain(entry.command)} (${ending(entry)})`).join(', ')} did not pass, again when run a second time` : `no verification command confirmed for the team was left to run (${broke.dropped.map(plain).join(' | ')})`}: the kit cannot tell which ticket broke the tree, so it commits none. Read the output in the record's verification`);
+    const dependents = batch.tickets.filter((ticket, i) => judged[i].waitsOn).map(ticket => ticket.id);
+    if (filesFailed.length) next.push(`The kit's check of the files of ${filesFailed.map(({ ticket, missing, brokenLinks }) => `${ticket} (${[...missing.slice(0, 5).map(path => `planned file ${plain(path)} missing`), ...brokenLinks.slice(0, 5).map(({ file, link }) => `link ${plain(link)} in ${plain(file)} does not resolve inside the product`)].join(', ')})`).join(', ')} failed: ${dependents.length ? `they, and ${dependents.join(', ')}, which build on them,` : 'they'} did not pass and are not committed. Replan them for a later batch`);
     if (unread.length) next.push(`The kit could not read what Git would record for the changed paths of ${unread.join(', ')} (git add refuses one of them: a repository with no commit, a path beyond a symbolic link, a line-ending rule), so it cannot say what a commit would hold`);
     const aside = setAsideList.filter(entry => entry.state === 'patch'), stuck = setAsideList.filter(entry => entry.state === 'in-tree'), advice = patchAdvice(setAsideList);
     if (aside.length) next.push(`The work of ${aside.map(entry => `${entry.ticket} (${entry.patch})`).join(', ')}, which did not pass, was set aside as a patch, out of the work tree, so that the kit verifies only what it commits`);

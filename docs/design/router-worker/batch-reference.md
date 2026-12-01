@@ -264,7 +264,20 @@ only for a `resume` outside `left/` and `reviews/held/`.
    (`HOOK_SAW_NO_WORKER`, `CHECK_RUNS_MISSING`) and the paths the workers
    changed outside every ticket (`WRITE_OUTSIDE_PATHS`). They describe the run,
    so they are judged on the tree the workers left, before anything below
-   changes it.
+   changes it. Then the kit checks the files of each ticket the engine passed
+   that changed a path (one that changed nothing is not committed),
+   with no command, so no confirmation is needed: each of its `expectedPaths`
+   exists or was deleted or moved away in the batch, and each relative link
+   (inline link, image, reference definition; code blocks and spans are
+   skipped) in a Markdown file (`.md`, `.markdown`) it changed resolves to a
+   path that exists inside the product, a link that starts with `/` from the
+   product root. A link with a scheme, a protocol-relative one and an anchor
+   alone are not checked. A ticket that fails is `TICKET_FILES_FAILED`: it,
+   and every ticket of the batch that depends on it directly or through
+   others, does not pass from here on (`status: "not-passed"`, with
+   `ticketFiles: "failed"` or `waitsOn`), as a failed verification would. The
+   checker's runs (`CHECK_RUNS_MISSING`) are still counted against the
+   tickets the engine passed.
 3. **The work of each ticket that did not pass is set aside.** When none of
    those findings holds every commit and at least one ticket passed, each
    ticket that did not pass, or was not run, and whose paths show as changed is
@@ -339,6 +352,7 @@ only for a `resume` outside `left/` and `reviews/held/`.
    | `CHECK_RUNS_MISSING` | for a verification command of the batch, the hook logged fewer approved runs of it by the checker since the batch opened than there are passed tickets that verify with it (a ticket without its own `verificationCommands` verifies with the batch's whole list). Lists each such command with `needed` and `seen`. A run by the exec worker does not count. The log does not say which ticket's checker skipped its run, so no ticket is told apart. Not checked for a batch an earlier kit opened, whose hook did not log approved commands | all held |
    | `NESTED_REPOSITORY` | a worker created a Git repository inside the product; Git would commit a link to it, not its files | the folder is left uncommitted |
    | `PREEXISTING_PATH_CHANGED` | a path that was already changed when the batch started as is was changed again | not held; the path is never committed |
+   | `TICKET_FILES_FAILED` | the kit's file check (step 2) failed for a ticket the engine passed: `tickets` lists each with `missing` (planned files the batch neither wrote nor deleted) and `brokenLinks` (`{file, link}`). `next` names them and the tickets that depend on them | those tickets, and the tickets that depend on them, are not committed; their work is set aside at step 3 |
    | `LEDGER_NOT_WRITTEN` | `pm-decisions.md` could not be appended | not held |
    | `HOOKS_CHANGED` | the folder Git runs commit hooks from was moved, or a file in it was added, removed or changed since the batch opened, judged before the kit's run of the commands and again after it. A commit by hand runs the hooks as the PM, so `next`, the refusal of `commit` and `abort` tell the PM to inspect that folder and remove every hook the batch added or changed before any commit by hand | all held |
    | `HOOKS_WRITTEN` | a path was changed where the hooks live or beside husky's stub folder, through a worker's shell, or by the kit's run of the commands (judged again after it) | all held |
