@@ -113,8 +113,9 @@ export function entriesOf(product, head, paths) {
   try {
     // The whole index is listed and the paths picked from it: ls-files takes paths as arguments only, and a ticket may change more than a command line holds.
     const listed = () => gitRun(product, ['ls-files', '-s', '-z'], { env }), read = gitRun(product, ['read-tree', head], { env }), known = listed();
-    // A path neither in the work tree nor in `head` matches nothing, which add refuses.
-    const addable = paths.filter(path => lstatSync(join(product, path), { throwIfNoEntry: false }) || Object.hasOwn(entryLines(known.stdout ?? '', 1), path));
+    // A path neither in the work tree nor in `head` matches nothing, which add refuses. The listing is parsed once, at the first missing path.
+    let inHead = null;
+    const addable = paths.filter(path => lstatSync(join(product, path), { throwIfNoEntry: false }) || Object.hasOwn(inHead ??= entryLines(known.stdout ?? '', 1), path));
     const added = addable.length ? gitRun(product, ['--literal-pathspecs', 'add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'], { env, input: addable.join('\0') }) : { status: 0 }, now = listed();
     need([read, known, added, now].every(step => step.status === 0 && !step.error), `What Git would record for ${paths.slice(0, 5).map(plain).join(', ')} could not be read`);
     return pick(paths, entryLines(now.stdout, 1));
