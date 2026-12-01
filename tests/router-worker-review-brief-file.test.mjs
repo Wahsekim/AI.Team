@@ -16,6 +16,8 @@ const handedBack = report => `Review done.\n\n\`\`\`json\n${JSON.stringify(repor
 const byFile = (f, made, reads = briefReads(made), extra = {}) => transcriptOf(f, made, { prompt: made.prompt, reads: [...reads, ...flaggedReads(f, made)],
   ...(extra.report === null ? {} : { handback: handedBack(extra.report ?? reportOf(made)) }), ...extra });
 const codes = verdict => verdict.refusals.map(item => item.code);
+// The transcript `file` with `rows` after its prompt, before its Reads.
+const inserted = (file, rows) => { const all = readFileSync(file, 'utf8').trim().split('\n'); writeFileSync(file, [...all.slice(0, 2), ...rows.map(row => JSON.stringify(row)), ...all.slice(2)].join('\n') + '\n'); return file; };
 
 test('the PM dispatches with a short prompt naming the brief file; the Reads of that whole file evidence the brief, in one Read or in ranges', async t => {
   const f = live(t);
@@ -122,4 +124,19 @@ test('a brief carried in the prompt counts only with its heading on a line of it
   const third = f.brief('security'), stopped = transcriptOf(f, third, { prompt: `Brief:\n${third.brief}`, report: null, session: 'session-1' });
   const waiting = refusal(f.judge('security', transcriptOf(f, third, { prompt: `Brief:\n${third.brief}`, session: 'session-2' })));
   assert.ok(waiting?.reason.includes(realpathSync(stopped)) && /began before this transcript/.test(waiting.reason), waiting?.reason);
+});
+
+test('the brief returned by a Bash cat or written in an assistant text block is not a Read of its file', async t => {
+  const f = live(t);
+  await runBatch(f, [ticket('US-01', ['src/authz.js'])], edits(['src/authz.js']));
+  const check = (why, rows) => {
+    fresh(f);
+    const made = f.brief('security'), verdict = f.judge('security', inserted(byFile(f, made, []), rows(made)));
+    assert.deepEqual([verdict.outcome, codes(verdict)], ['refused', ['REVIEW_BRIEF_NOT_FOUND']], `${why}: ${JSON.stringify(verdict.refusals)}`);
+  };
+  check('a Bash cat of the file', made => [
+    { type: 'assistant', message: { id: 'msg_cat', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_cat', name: 'Bash', input: { command: `cat -n ${made.file}`, file_path: made.file } }] } },
+    { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_cat', content: readResult(made.brief) }] } }]);
+  check('the brief in an assistant text block', made => [
+    { type: 'assistant', message: { id: 'msg_text', role: 'assistant', content: [{ type: 'text', text: readResult(made.brief) }] } }]);
 });
