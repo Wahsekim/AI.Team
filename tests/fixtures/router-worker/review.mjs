@@ -71,20 +71,29 @@ export const failing = (report, id, rule, item = {}) => ({ ...report,
   rules: report.rules.map(row => row.ticket === id && row.rule === rule ? { ...row, result: 'fail', note: 'a token is written in code' } : row),
   items: report.items.map(entry => entry.ticket === id ? { ...entry, verdict: 'RED', finding: 'a token is written in code', fix: 'read it from the environment', control: CONTROL, ...item } : entry) });
 
+// What Claude Code's Read tool returns for `text` from line `offset`, `limit` lines: each line after its number and a tab,
+// the empty line after a final newline included.
+export const readResult = (text, offset = 1, limit = 2000) => text.split('\n').slice(offset - 1, offset - 1 + limit).map((line, i) => `${offset + i}\t${line}`).join('\n');
+// The Reads of a brief's file that return it whole, `limit` lines each.
+export const briefReads = (made, limit = 2000) => Array.from({ length: Math.ceil(made.brief.split('\n').length / limit) }, (_, i) => 1 + i * limit)
+  .map(offset => ({ path: made.file, input: offset === 1 && limit === 2000 ? {} : { offset, limit }, result: readResult(made.brief, offset, limit) }));
+// The flagged files a transcript of `made` Reads by default.
+export const flaggedReads = (f, made) => made.record.tickets.flatMap(item => item.flaggedFiles.filter(path => item.content[path] !== null).map(path => join(f.product, path)));
+
 let agentSeq = 0;
 // A reviewer's transcript as Claude Code writes it for an Agent-tool subagent: the brief as the prompt, one Read per
 // flagged file and its result, the report as the last fenced json block of the final message, and the meta file naming
-// the wrapper. A read is a path, or { path, input, error } for a partial or failed Read; `report: null` is a reviewer that
+// the wrapper. A read is a path, or { path, input, error, result } for a partial or failed Read or one returning `result`; `report: null` is a reviewer that
 // stopped without one. Each transcript is dispatched after the one made before it. `handback` (a string) ends it as Claude Code
 // 2.1.333 does instead: the final message is a SubagentHandback call with that `message`, after the text `beside` when given.
 export function transcriptOf(f, made, { report = reportOf(made), reads, agentType = made.record.wrapper, workflow = false, prompt = `Review this batch.\n\n${made.brief}`, session = 'session-1', handback, beside } = {}) {
   const folder = join(f.projectsRoot, '-fixture-team', session, 'subagents', ...(workflow ? ['workflows', 'wf_1'] : [])), id = `agent-a${++agentSeq}`;
-  const opened = reads ?? made.record.tickets.flatMap(item => item.flaggedFiles.filter(path => item.content[path] !== null).map(path => join(f.product, path)));
+  const opened = reads ?? flaggedReads(f, made);
   const rows = [{ type: 'user', isSidechain: true, timestamp: new Date(Date.now() + agentSeq).toISOString(), message: { role: 'user', content: prompt } },
     { type: 'attachment', attachment: {} },
-    ...opened.map(read => typeof read === 'string' ? { path: read } : read).flatMap(({ path, input = {}, error = false }, i) => [
+    ...opened.map(read => typeof read === 'string' ? { path: read } : read).flatMap(({ path, input = {}, error = false, result = '1\tcode' }, i) => [
       { type: 'assistant', message: { id: 'msg_reads', role: 'assistant', content: [{ type: 'tool_use', id: `toolu_${i}`, name: 'Read', input: { file_path: path, ...input } }] } },
-      { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${i}`, content: error ? 'File does not exist.' : '1\tcode', ...(error ? { is_error: true } : {}) }] } }]),
+      { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${i}`, content: error ? 'File does not exist.' : result, ...(error ? { is_error: true } : {}) }] } }]),
     ...(handback === undefined ? [{ type: 'assistant', message: { id: 'msg_report', role: 'assistant', content: [{ type: 'text', text: report === null ? 'Out of turns before the report.' : `Review done.\n\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n` }] } }] : [
       { type: 'assistant', message: { id: 'msg_report', role: 'assistant', content: [{ type: 'thinking', thinking: '', signature: 'sig' }] } },
       ...(beside === undefined ? [] : [{ type: 'assistant', message: { id: 'msg_report', role: 'assistant', content: [{ type: 'text', text: beside }] } }]),

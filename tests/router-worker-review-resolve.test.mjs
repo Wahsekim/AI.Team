@@ -15,7 +15,7 @@ import { reviewBrief } from '../src/router-worker/review-brief.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
 import { git, checksRan, afterBatch } from './fixtures/router-worker/standing-team.mjs';
 import { commitBatch } from '../src/router-worker/batch-close.mjs';
-import { refusal, ticket, live, changed, runBatch, reportOf, failing, transcriptOf, batchOf, agentsOf } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, live, changed, runBatch, reportOf, failing, transcriptOf, batchOf, agentsOf, briefReads, flaggedReads } from './fixtures/router-worker/review.mjs';
 
 // The engine refuses a no-op verification command such as true, so pwd stands for a command that passes.
 // US-02 is flagged for Security (its path holds "auth") and edits a tracked file too; US-01 and US-03 are not flagged.
@@ -304,7 +304,10 @@ test('the most recent run of the commands decides, whichever reviewer it was bri
   const passed = f.brief('architect', ['US-01']);
   assert.equal(passed.record.verification[0].exit, 0); assert.equal(passed.notice, undefined, 'a brief whose commands passed carries no notice');
   assert.deepEqual([failed.seq, passed.record.seq], [1, 2], 'the briefs of a batch are numbered across reviewers');
-  assert.equal(f.judge('security', transcriptOf(f, { brief: cli.stdout, record: failed })).outcome, 'accepted');
+  // The CLI prints the dispatch prompt; the reviewer Reads the brief from the file it names.
+  const file = join(f.root, 'reviews/briefs', failed.runId, 'security-1.md'), kept = { brief: readFileSync(file, 'utf8'), file, record: failed };
+  assert.ok(cli.stdout.includes(file));
+  assert.equal(f.judge('security', transcriptOf(f, kept, { prompt: cli.stdout, reads: [...briefReads(kept), ...flaggedReads(f, kept)] })).outcome, 'accepted');
   assert.equal(f.judge('architect', transcriptOf(f, passed)).outcome, 'accepted');
   const resolved = f.resolve();
   assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
