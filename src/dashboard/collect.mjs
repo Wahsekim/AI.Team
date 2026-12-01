@@ -98,7 +98,7 @@ function collectBatch(inst, rec, ctx) {
   const plan = batch.args?.plan ?? [], maxAttempts = batch.args?.maxAttemptsPerTicket ?? 1
   const rounds = ret ? null : roundsFromLog(ctx.log, plan, { from: batch.openedAt, to: ctx.now.toISOString() })
   const progress = rounds && liveProgress(rounds, plan, maxAttempts)
-  const running = settlement ? null : runningTokens(ctx.split, batch, ctx.settledIds)
+  const running = settlement ? null : runningTokens(ctx.split, batch, { from: batch.openedAt, to: after?.closedAt ?? ctx.now.toISOString() })
   const run = {
     batch, ret, after, settlement, abandoned, commits: rec['commits.json'].data, phase, progress, running,
     teamMode: ctx.teamMode, log: ctx.log, split: ctx.split, now: ctx.now.toISOString(), artifacts,
@@ -211,10 +211,7 @@ export function collect(inst, opts = {}) {
   const mode = teamMode?.mode ?? 'specialist'
   const locs = batchLocations(inst)
   const settlements = mode === 'router-worker' ? settlementsOf(inst, locs) : []
-  const ctx = {
-    teamMode, now, log: readLog(join(inst, LOG_FILE)), split: readSplit(opts.transcripts),
-    settledIds: new Set(settlements.flatMap(s => (s.calls ?? []).map(c => c.agentId))),
-  }
+  const ctx = { teamMode, now, log: readLog(join(inst, LOG_FILE)), split: readSplit(opts.transcripts) }
   const rec = mode !== 'router-worker' ? null : locs.open.length ? readBatch(inst, locs.open[0]) : latestArchived(inst, locs.archived)
 
   const batch = mode !== 'router-worker'

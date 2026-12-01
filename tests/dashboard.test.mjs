@@ -269,12 +269,12 @@ test('the round of an open batch comes from the log, or falls back to round 1 (A
 // A Claude Code session folder as measure-spawn.mjs reads it.
 function transcripts(agents, session = 50000) {
   const dir = join(mkdtempSync(join(tmpdir(), 'dashboard-tx-')), 'session')
-  const entry = (id, input, cacheCreate) => JSON.stringify({ type: 'assistant', message: { id, model: 'claude-test', usage: { input_tokens: input, cache_creation_input_tokens: cacheCreate, cache_read_input_tokens: 9, output_tokens: 7 } } })
+  const entry = (id, input, cacheCreate, timestamp = '2026-11-24T17:10:00.000Z') => JSON.stringify({ type: 'assistant', timestamp, message: { id, model: 'claude-test', usage: { input_tokens: input, cache_creation_input_tokens: cacheCreate, cache_read_input_tokens: 9, output_tokens: 7 } } })
   writeFileSync(`${dir}.jsonl`, `${entry('main', session, 0)}\n`)
   const wf = join(dir, 'subagents', 'workflows', 'wf_1')
   mkdirSync(wf, { recursive: true })
   for (const a of agents) {
-    writeFileSync(join(wf, `agent-${a.id}.jsonl`), `${entry(`m-${a.id}`, a.tokens - 100, 100)}\n`)
+    writeFileSync(join(wf, `agent-${a.id}.jsonl`), `${entry(`m-${a.id}`, a.tokens - 100, 100, a.at)}\n`)
     writeFileSync(join(wf, `agent-${a.id}.meta.json`), JSON.stringify({ agentType: a.type, description: a.label }))
   }
   return dir
@@ -286,7 +286,7 @@ test('an open batch shows the running token figure from the transcripts, or when
     { id: 'x1', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 40000 },
     { id: 'c1', type: CHECK, label: 'T-1 · Move shared modules · Verify', tokens: 20000 },
     { id: 'x2', type: EXEC, label: 'T-2 · Second ticket · Build', tokens: 15000 },
-    { id: 'ae89b9cc56da94e64', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 99999 },
+    { id: 'ae89b9cc56da94e64', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 99999, at: '2026-11-24T16:40:00.000Z' },
     { id: 'g0', type: GUARD, label: 'guardian · rw-0000000-L1-other · Audit', tokens: 77777 },
   ])
   const snap = collect(inst, { ...OPTS, transcripts: tx }), batch = snap.batch.value
@@ -299,6 +299,18 @@ test('an open batch shows the running token figure from the transcripts, or when
   assert.match(render(snap), /75,000 <span class="muted">\(approx\.\)<\/span>/)
   assert.equal(collect(inst, OPTS).batch.value.tokens.state, 'counting')
   assert.match(page(inst), /figure exists at settlement, after the batch closes/)
+})
+
+test('an earlier batch settled as not metered lends no agent to the running figure', () => {
+  const inst = openBatch(instance(), { calls: [[EXEC, 0]] })
+  writeFileSync(batchFile(inst, 'settlement.json'), JSON.stringify({ schemaVersion: 1, stage: 'batch-not-metered', runId: 'rw-0000000-L1-earlier', reason: 'transcripts gone', markedAt: '2026-11-24T16:50:00.000Z' }))
+  const tx = transcripts([
+    { id: 'old', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 70000, at: '2026-11-24T16:30:00.000Z' },
+    { id: 'new', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 10000 },
+  ])
+  const batch = collect(inst, { ...OPTS, transcripts: tx }).batch.value
+  assert.equal(batch.tokens.value, 10000, 'an agent started before the batch opened is not this batch\'s')
+  assert.equal(batch.tickets[0].tokens.value, 10000)
 })
 
 test('the engine output figure shows its ceiling and its 80% stop line (A6)', () => {
