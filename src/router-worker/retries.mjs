@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonical, digest, bytesDigest, parseJSON, fields, id, ref, requireThat } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
+import { TICKET_ID, ASSIGNMENT_ID } from './ticket-id.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const DUTIES = ['exec', 'check'];
@@ -12,6 +13,7 @@ const copy = value => parseJSON(canonical(value));
 const expect = (condition, message, code = 'INVALID_RETRY_TRANSITION') => requireThat(condition, code, message);
 const same = (a, b) => canonical(a) === canonical(b);
 const reference = value => { ref(value); return value; };
+const formed = (value, form) => requireThat(typeof value === 'string' && form.test(value), 'INVALID_SPEC', `Invalid ID: ${value}`);
 const nonempty = value => expect(typeof value === 'string' && value.trim() && value.length <= 1000
   && !/[\x00-\x1f\x7f]/.test(value), 'Expected bounded single-line explanation');
 
@@ -50,7 +52,7 @@ function validateRules(rules) {
 
 const envelope = body => ({ ...body, digest: digest(body) });
 export function createRetryJournal({ ticketId, rules }) {
-  id(ticketId); validateRules(rules);
+  formed(ticketId, TICKET_ID); validateRules(rules);
   return envelope({ schemaVersion: 1, ticketId, rulesDigest: digest(rules), events: [] });
 }
 
@@ -78,11 +80,11 @@ function validateEvent(event) {
   if (event.type === 'stop') {
     expect(STOP_REASONS.includes(event.reason), 'Unknown stop reason'); reference(event.evidenceRef); return;
   }
-  id(event.assignmentId);
+  formed(event.assignmentId, ASSIGNMENT_ID);
   if (event.type === 'prepare') {
     expect(DUTIES.includes(event.duty), 'Only exec/check ticket retries are supported');
     reference(event.planRef); reference(event.candidateRef); admission(event.admission);
-    if (event.continuationOf !== null) id(event.continuationOf);
+    if (event.continuationOf !== null) formed(event.continuationOf, ASSIGNMENT_ID);
     if (event.resumeSessionRef !== null) reference(event.resumeSessionRef);
     if (event.divergence !== null) {
       fields(event.divergence, ['previousPlanDigest', 'reason', 'evidenceRef'], 'Divergence');
@@ -192,7 +194,7 @@ function transition(before, event, rules) {
 
 function replay(journal, rules) {
   validateRules(rules);
-  fields(journal, ['schemaVersion', 'ticketId', 'rulesDigest', 'events', 'digest'], 'Retry journal'); id(journal.ticketId);
+  fields(journal, ['schemaVersion', 'ticketId', 'rulesDigest', 'events', 'digest'], 'Retry journal'); formed(journal.ticketId, TICKET_ID);
   const { digest: expected, ...body } = journal;
   expect(journal.schemaVersion === 1 && expected === digest(body) && journal.rulesDigest === digest(rules), 'Journal or source rules changed', 'RETRY_JOURNAL_MISMATCH');
   expect(Array.isArray(journal.events) && journal.events.length <= 256, 'Journal event limit exceeded');

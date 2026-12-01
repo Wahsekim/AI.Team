@@ -89,7 +89,7 @@ the team's hook and its wrappers:
 
 | Field | What to write |
 |---|---|
-| `id`, `title`, `goal`, `acceptance` | The ticket. `id`: 1 to 40 letters, digits, dots, dashes or underscores, unique in the batch |
+| `id`, `title`, `goal`, `acceptance` | The ticket. `id`: the profile's `ticket_id_form` (`TRK#12`), 1 to 40 letters, digits, dots, dashes, underscores or `#`, unique in the batch |
 | `paths` | What the ticket's worker may write: files, or folders ending in `/**`. Never under `.git` or `.claude`. No two tickets claim one file; a folder grant claims every file under it, so two tickets of one batch cannot share a folder. At most 100 over the batch |
 | `expectedPaths` | The files the worker is expected to touch. Required when a ticket grants only folders |
 | `estimate` | Execution, check and rework tokens. Their sum stays within the authorization per ticket |

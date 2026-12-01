@@ -5,6 +5,7 @@ import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { git, gitRun, isRepositoryRoot, acquireLease, releaseLease, readLease, alive, commandRunning } from './lease.mjs';
 import { freezeRun } from './run-args.mjs';
+import { TICKET_ID } from './ticket-id.mjs';
 import { openBoundary, closeBoundary, readBoundary, quotable, stateOf, within, UNQUOTABLE } from './write-boundary.mjs';
 import { observeIsolation } from './isolation.mjs';
 import { limitsOf, COUNT_LIMITS, LATER_LIMITS, boundLimits, rosterWrapper, GATE_PATH_OFF } from './switch.mjs';
@@ -16,7 +17,7 @@ import { holdUnpassed, savedWhole, attributable, heldAt, BY_HAND, HELD } from '.
 import { earlierRuns } from './earlier-runs.mjs';
 import { LEFT_COMMAND } from './batch-close.mjs';
 import { leftAt, LEFT } from './batch-left.mjs';
-import { loadPackages, isPackagesError, packagedTickets, packageOf, PACKAGES } from './packages.mjs';
+import { loadPackages, isPackagesError, packagedTickets, packageOf, PACKAGES, PACKAGE_NAME } from './packages.mjs';
 
 // ADR 0010, decisions 8 to 12: the one command a PM runs before a batch in a standing Router/Worker team.
 // It builds the engine's inputs from the PM's tickets, checks the product repository, computes the ceiling,
@@ -26,7 +27,8 @@ export const BATCH_FILE = 'rw-batch.json', AFTER_FILE = 'rw-batch-after.json', P
 // order: the files that name the run go last, so a clearing that died is finished by the next commit.
 export const REVIEW_FILE = reviewer => `rw-batch-review-${reviewer}.json`, VERDICTS_FILE = 'rw-batch-reviews.json', RESOLUTION_FILE = 'rw-batch-resolution.json';
 export const RECORDS = { 'resolution.json': RESOLUTION_FILE, 'review-security.json': REVIEW_FILE('security'), 'review-architect.json': REVIEW_FILE('architect'), 'reviews.json': VERDICTS_FILE, 'return.json': RETURN_FILE, 'settlement.json': SETTLE_FILE, 'batch.json': BATCH_FILE, 'after.json': AFTER_FILE, 'commits.json': PROGRESS_FILE };
-export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, TICKET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
+export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+export { TICKET_ID };
 const SHA = /^[a-f0-9]{40}$/;
 // Line and paragraph separators break a line too; bidi controls make a ledger line read other than it is.
 const UNSAFE = /[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
@@ -162,7 +164,7 @@ function checkBatch(batch, known) {
     need(ticket && typeof ticket === 'object' && !Array.isArray(ticket), `Ticket ${i + 1} is not an object`);
     const missing = TICKET_FIELDS.filter(key => ticket[key] === undefined || ticket[key] === null || ticket[key] === '' || (Array.isArray(ticket[key]) && !ticket[key].length));
     need(!missing.length, `Ticket ${ticket.id ?? i + 1} is incomplete: ${missing.join(', ')} missing`);
-    need(typeof ticket.id === 'string' && TICKET_ID.test(ticket.id), `Ticket ${i + 1}: the id must be 1 to 40 letters, digits, dots, dashes or underscores`);
+    need(typeof ticket.id === 'string' && TICKET_ID.test(ticket.id), `Ticket ${i + 1}: the id must be 1 to 40 letters, digits, dots, dashes, underscores or '#', as the tracker writes it ("TRK#12"), not starting with a dot or dash`);
     need(!ids.has(ticket.id.toLowerCase()), `Ticket ${ticket.id} appears twice`); ids.add(ticket.id.toLowerCase());
     need(Object.keys(ticket).every(key => [...TICKET_FIELDS, ...TICKET_OPTIONAL].includes(key)), `Ticket ${ticket.id} carries a field the batch does not know`);
     for (const key of ['title', ...(ticket.commitMessage === undefined ? [] : ['commitMessage'])])
@@ -175,7 +177,7 @@ function checkBatch(batch, known) {
     need(ticket.verificationCommands === undefined || (strings(ticket.verificationCommands) && ticket.verificationCommands.every(command => batch.verificationCommands.includes(command))
       && new Set(ticket.verificationCommands).size === ticket.verificationCommands.length),
       `Ticket ${ticket.id}: verificationCommands must list 1 or more of the batch's verification commands, each once; its workers run only those`);
-    need(ticket.package === undefined || (typeof ticket.package === 'string' && TICKET_ID.test(ticket.package)), `Ticket ${ticket.id}: package must name a package of profiles/packages.json`);
+    need(ticket.package === undefined || (typeof ticket.package === 'string' && PACKAGE_NAME.test(ticket.package)), `Ticket ${ticket.id}: package must name a package of profiles/packages.json`);
     const resumeProblem = resumePathProblem(ticket);
     need(!resumeProblem, resumeProblem);
     need(ticket.continues === undefined || (typeof ticket.continues === 'string' && TICKET_ID.test(ticket.continues) && ticket.continues.toLowerCase() !== ticket.id.toLowerCase()),

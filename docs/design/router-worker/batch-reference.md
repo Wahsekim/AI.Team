@@ -25,7 +25,7 @@ the kit does not cover. The runbook sends you to a section here by its title.
 
 | Field | Meaning |
 |---|---|
-| `id` | 1 to 40 letters, digits, dots, dashes or underscores; unique in the batch, whatever the case |
+| `id` | 1 to 40 letters, digits, dots, dashes, underscores or `#`, not starting with a dot or dash; unique in the batch, whatever the case. Write it in the profile's `ticket_id_form` (`TRK#12`, `#12`): the kit's ledger lines, patch names and commits then carry the same form as the PM's |
 | `paths` | What the ticket's worker may write: a file, or a folder grant ending in `/**`. Never under `.git` or `.claude`. At most 100 paths over the whole batch |
 | `expectedPaths` | The files the worker is expected to touch; by default the `paths` that are files. Required when a ticket grants only folders |
 | `estimate` | Input-side tokens for execution, check and rework; their sum may not exceed the authorization per ticket |

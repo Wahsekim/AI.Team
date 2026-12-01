@@ -26,7 +26,7 @@ operating_mode:
   issue_tracker: "{{ISSUE_TRACKER | ask:first_start | default:file-ledger}}"
   # Tracker adapter (methodologies/kanban.md -> Tracker Adapters):
   tracker_adapter: "{{TRACKER_ADAPTER | options:columns,labels,file-ledger | note:columns = board with real columns; labels = flat trackers like GitHub Issues (status/* labels)}}"
-  ticket_id_form: "{{TICKET_ID_FORM | e.g. KEY-N for column boards, #N for GitHub Issues | note:ONE canonical form — used in lifecycle, pm-decisions, briefs; never double-book two forms}}"
+  ticket_id_form: "{{TICKET_ID_FORM | e.g. KEY-N for column boards, #N for GitHub Issues | note:ONE canonical form — used in lifecycle, pm-decisions, briefs and BATCH ticket ids; never double-book two forms}}"
   issue_key_prefix: "{{ISSUE_KEY_PREFIX | ask:first_start | default:TASK | note:omit for #N trackers — ticket_id_form governs}}"
   status_mapping: "{{STATUS_MAPPING | labels adapter: map Backlog/Ready/In Progress/Needs Decision/In Review/Done to status/* labels; create them at bootstrap}}"
   human_decision_column: "{{HUMAN_DECISION_COLUMN | default:Needs Decision}}"
