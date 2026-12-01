@@ -158,6 +158,7 @@ step:
 | an earlier batch not settled | `settle` it, with `--run <run id>`, or mark it `--not-metered` |
 | `PERIODIC_REVIEW_DUE` | the periodic review below, then `before` again |
 | `LIMITS_NOT_BOUND`, a verification command not confirmed | the owner, with `team-mode.mjs limits` at a terminal |
+| `BASE_TREE_NOT_VERIFIED`: a verification command failed or wrote on the base tree | fix the product or its environment, make Git ignore what the command writes, or have the owner confirm other commands. `before` runs each command once per HEAD; this costs wall-clock time, no tokens ([Base tree](batch-reference.md#what-before-does-in-order)) |
 | `TICKET_ESCALATED` | the owner acknowledges the escalation, or the batch leaves out the blocked tickets |
 | `TICKET_ATTEMPTS_EXHAUSTED` | report the escalation to the owner and leave the ticket out; once the owner acknowledges it, it may run again with a replan |
 | this team's lock with no batch open | `abort` |

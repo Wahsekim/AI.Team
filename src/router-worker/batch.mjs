@@ -17,6 +17,7 @@ import { earlierRuns } from './earlier-runs.mjs';
 import { LEFT_COMMAND } from './batch-close.mjs';
 import { leftAt, LEFT } from './batch-left.mjs';
 import { loadPackages, isPackagesError, packagedTickets, packageOf, PACKAGES } from './packages.mjs';
+import { checkBase } from './baseline.mjs';
 
 // ADR 0010, decisions 8 to 12: the one command a PM runs before a batch in a standing Router/Worker team.
 // It builds the engine's inputs from the PM's tickets, checks the product repository, computes the ceiling,
@@ -409,7 +410,7 @@ function confirmedOnly(batch, limits) {
   need(!unconfirmed.length, `These verification commands are not among the commands the owner confirmed for this team (${unconfirmed.slice(0, 5).map(plain).join(' | ')}); the workers could not run them. The owner adds them at an interactive terminal with: node kit/scripts/team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {"allowedCommands": [...]}, the whole list)`);
 }
 
-export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = false, manifest }) {
+export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = false, manifest, runner }) {
   let lease = null, opened = false, instance, productRoot;
   const applied = [];
   try {
@@ -503,6 +504,9 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     }
     const isolation = observeIsolation({ teamRoot: instance, productRoot, lease, dispatch: 'engine', standing: [...STANDING, ...(startAsIs === true ? ['PRODUCT_DIRTY'] : [])] });
     need(!isolation.errors && isolation.status === 'clear', `The team or the product is not in a state to run a batch: ${isolation.errors?.[0]?.reason ?? isolation.findings.filter(f => f.severity !== 'accepted').map(f => `${f.code} (${f.detail})`).join('; ')}`);
+    // Last of the checks, as the slowest; under the lock, so no other team's batch writes the tree they judge.
+    const base = checkBase({ instance, productRoot, head: product.head, preexisting: product.preexisting, commands: batch.verificationCommands, allowed: limits.allowedCommands, run: runner });
+    need(!base, base, 'BASE_TREE_NOT_VERIFIED');
     // Nothing may have appeared in the product since it was read: what is there now is what the record says was there.
     const now = checkProduct(productRoot, startAsIs === true);
     need(now.head === product.head && now.branch === product.branch && digest(now.preexisting) === digest(product.preexisting), 'The product repository changed while the batch was being prepared; run the command again');
