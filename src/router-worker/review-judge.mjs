@@ -89,6 +89,15 @@ function inReview({ teamRoot, instanceRoot, reviewer }) {
 
 // The text of a transcript entry's content, whether a string or a list of blocks.
 const textOf = content => typeof content === 'string' ? content : Array.isArray(content) ? content.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n') : '';
+// Claude Code (observed in 2.1.333) returns a subagent's final report as the `message` input of a SubagentHandback call, not as
+// text. When the final message holds that call, its input is the report and any text beside it is not: the caller receives the hand-back.
+const HANDBACK = 'SubagentHandback';
+const reportTextOf = blocks => {
+  const handbacks = blocks.filter(block => block?.type === 'tool_use' && block.name === HANDBACK);
+  return handbacks.length ? handbacks.map(block => typeof block.input?.message === 'string' ? block.input.message : '').join('\n') : textOf(blocks);
+};
+// What a final message is made of, so that a runtime that returns the report some other way is named in the refusal.
+const blocksOf = blocks => blocks.map(block => block?.type === 'tool_use' ? `tool_use ${plain(String(block.name))}` : plain(String(block?.type))).join(', ') || 'none';
 // The flagged files a reviewer must Read: text and media. A link, a deleted path and a binary file are not read.
 const flaggedOf = (brief, product) => brief.tickets.flatMap(item => item.flaggedFiles.map(path => ({ ticket: item.id, ...readingOf(product, item, path) }))).filter(file => file.kind === 'text' || file.kind === 'media');
 const SUBAGENT = /^agent-[A-Za-z0-9_-]+\.jsonl$/;
@@ -162,10 +171,10 @@ export function evidenceOf({ transcript, text, projectsRoot, wrapper, reviewer, 
     .filter(file => file.from !== null);
   if (short.length) gap('REVIEW_TRANSCRIPT_NO_OPEN', `The Reads in the transcript do not cover ${short.map(file => file.kind === 'media' ? `${plain(file.absolute)}, which no Read opened` : `${plain(file.absolute)} from line ${file.from} of ${file.lines}`).join(', ')}. ${READ_RULE}`);
   // A message streamed in several entries shares one id; the report is the last fenced json block of the last one.
-  const lastId = assistant.at(-1)?.message.id, last = assistant.filter(entry => lastId !== undefined && entry.message.id === lastId).map(entry => textOf(entry.message.content)).join('\n');
+  const lastId = assistant.at(-1)?.message.id, final = assistant.filter(entry => lastId !== undefined && entry.message.id === lastId).flatMap(entry => entry.message.content), last = reportTextOf(final);
   const blocks = [...last.matchAll(/(`{3,})json[ \t]*\n([\s\S]*?)\n\1[ \t]*(?=\n|$)/g)];
   let report = null; try { report = blocks.length ? JSON.parse(blocks.at(-1)[2]) : null; } catch { /* judged below */ }
-  if (!report || typeof report !== 'object' || Array.isArray(report)) gap('REVIEW_NO_REPORT', 'The last message of the transcript holds no fenced json block that is a report');
+  if (!report || typeof report !== 'object' || Array.isArray(report)) gap('REVIEW_NO_REPORT', `The last message of the transcript holds no fenced json block that is a report. Its blocks: ${blocksOf(final)}. The kit reads the message input of a ${HANDBACK} call, or the text blocks when there is no such call; a runtime that returns the report another way needs a kit change in review-judge.mjs`);
   return { refusals, agentType, report, file: real ?? resolve(transcript) };
 }
 

@@ -145,6 +145,14 @@ test('a recorded periodic review of each reviewer unblocks before; the meter row
   assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));
 });
 
+test('a periodic report handed back through SubagentHandback, as Claude Code 2.1.333 returns it, is accepted', async t => {
+  const { f } = await due(t);
+  const made = f.periodicBrief('security'), handback = `Done.\n\n\`\`\`json\n${JSON.stringify(reportOf(made))}\n\`\`\`\n`;
+  const judged = f.periodic('security', transcriptOf(f, made, { handback }));
+  assert.equal(judged.errors, undefined, JSON.stringify(judged.errors));
+  assert.equal(judged.outcome, 'accepted', JSON.stringify(judged.refusals));
+});
+
 test('a periodic review not obtained twice is recorded, reported to the human and does not stall before', async t => {
   const { f } = await due(t);
   const made = f.periodicBrief('security'), bad = transcriptOf(f, made, { reads: [] });

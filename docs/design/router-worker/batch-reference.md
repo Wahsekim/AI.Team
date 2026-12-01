@@ -908,6 +908,10 @@ offline on transcript fixtures.
   first line no `Read`
   covered, or as not opened. The report is the last fenced `json` block of the
   last assistant message; a `REPORT.json` given must be equal to it.
+  When that message holds a `SubagentHandback` call (Claude Code 2.1.333
+  returns a subagent's report as its `message` input), only that input is
+  read, not the text beside it; otherwise its text blocks are, and
+  `REVIEW_NO_REPORT` names the blocks the message holds.
 - **Every dispatch is judged** (decisions 3 and 4). Three rules, all about R's
   latest brief, so that the PM cannot choose which report counts and a healthy
   review is never refused for it:
