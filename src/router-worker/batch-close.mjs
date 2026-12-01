@@ -120,10 +120,26 @@ function verifyTree(instance, batch, passed, run) {
     need(!runs.errors, runs.errors?.[0]?.reason);
     return runs.map(({ command, exit, timedOut, overflowed, outputDigest, tail }) => ({ command, exit, timedOut, ...(overflowed ? { overflowed } : {}), outputDigest, tail }));
   };
-  const first = runOf(commands), again = runOf(failedRuns(first).map(entry => entry.command));
-  const runs = first.map(entry => { const { command, ...second } = again.find(other => other.command === entry.command) ?? {}; return command ? { ...entry, again: second } : entry; });
-  return { ran: true, failed: !runs.length || failedRuns(runs.map(lastRun)).length > 0, commands: runs, dropped };
+  const pass = () => {
+    const first = runOf(commands), again = runOf(failedRuns(first).map(entry => entry.command));
+    const runs = first.map(entry => { const { command, ...second } = again.find(other => other.command === entry.command) ?? {}; return command ? { ...entry, again: second } : entry; });
+    return { failed: !runs.length || failedRuns(runs.map(lastRun)).length > 0, commands: runs };
+  };
+  // A command that rewrites the tree (a formatter, a generator) leaves bytes no command judged (review R30-01). One more
+  // complete pass judges the tree the first one left; a tree that changes again is not verified, and is never passed again.
+  const start = treeOf(batch.productRoot, batch.productHead), first = pass(), rewrote = differing(start, treeOf(batch.productRoot, batch.productHead));
+  if (first.failed || !rewrote.length) return { ran: true, ...first, dropped, changed: rewrote };
+  const settled = treeOf(batch.productRoot, batch.productHead), second = pass();
+  return { ran: true, ...second, dropped, changed: differing(settled, treeOf(batch.productRoot, batch.productHead)), rewrittenByFirstPass: { paths: rewrote, commands: first.commands } };
 }
+// What commit would bind of every changed path, as Git would record it; a repository inside the product by its presence only.
+function treeOf(product, head) {
+  const paths = changedPaths(product), files = paths.filter(path => !path.endsWith('/'));
+  let entries;
+  try { entries = entriesOf(product, head, files); } catch { entries = contentOf(product, files); }
+  return { ...entries, ...Object.fromEntries(paths.filter(path => path.endsWith('/')).map(path => [path, 'repository'])) };
+}
+const differing = (was, is) => [...new Set([...Object.keys(was), ...Object.keys(is)])].filter(path => was[path] !== is[path]).sort();
 
 // Each ticket that did not pass and left changes is saved at left/<run id>/<ticket>.patch and taken out of the tree, as left would.
 function setAsideUnpassed(instance, batch, outcomes, worked) {
@@ -230,6 +246,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
       } else {
         verification = verifyTree(instance, batch, passedTickets, run);
         if (verification.failed) findings.push({ code: 'VERIFICATION_FAILED', commands: failedRuns(verification.commands.map(lastRun)).map(({ command, exit, timedOut, overflowed }) => ({ command, exit, timedOut, ...(overflowed ? { overflowed } : {}) })), dropped: verification.dropped });
+        else if (verification.changed.length) findings.push({ code: 'VERIFICATION_CHANGED_TREE', paths: verification.changed });
         // A command that writes where the hooks live holds every commit, as a worker's write does.
         if (hooksOf(product).digest !== batch.hooks?.digest) findings.push({ code: 'HOOKS_CHANGED' });
         const hookedByRun = hookedIn(changedNow());
@@ -289,6 +306,8 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     const aside = setAsideList.filter(entry => entry.state === 'patch'), stuck = setAsideList.filter(entry => entry.state === 'in-tree'), advice = patchAdvice(setAsideList);
     if (aside.length) next.push(`The work of ${aside.map(entry => `${entry.ticket} (${entry.patch})`).join(', ')}, which did not pass, was set aside as a patch, out of the work tree, so that the kit verifies only what it commits`);
     next.push(...[advice.ready, advice.refused, advice.stuck].filter(Boolean));
+    const rewritten = findings.find(finding => finding.code === 'VERIFICATION_CHANGED_TREE');
+    if (rewritten) next.push(`The verification commands passed but changed ${rewritten.paths.slice(0, 10).map(plain).join(', ')}${rewritten.paths.length > 10 ? ', ...' : ''} again on a second complete pass: no pass judged the bytes that would be committed, so commit --verified-only commits nothing. Make the commands leave the tree as they found it (check, do not rewrite), or run them yourself on the commits before you build on them`);
     const notRun = findings.find(finding => finding.code === 'VERIFICATION_NOT_RUN');
     if (notRun) next.push(`The kit did not verify the tree it will commit: ${notRun.reason} (${notRun.paths.slice(0, 10).map(plain).join(', ')}${notRun.paths.length > 10 ? ', ...' : ''}), and a run would have judged that with the planned commits. Run the passed tickets' verification commands yourself on a tree that holds only the planned commits before you build on them. If a command writes outside every ticket a path Git does not ignore (a cache), this repeats in every batch, since no command of the kit clears that path: ignore such paths in the product's .gitignore to get the verification`);
     if (findings.some(finding => finding.code === 'HOOK_SAW_NO_WORKER')) next.push('The hook logged no call of this batch\'s workers: either the session that ran the batch did not load the write-boundary hook of the team root (.claude/settings.json), so the write limits were not enforced, or the hook ran and could not append to its log (.claude/rw-write-boundary.log.jsonl), so what it decided is not known. Inspect every changed path before any commit by hand, and run the next batch from a session that loads the hook, with that log writable');
@@ -381,9 +400,13 @@ export function commitBatch({ teamRoot, instanceRoot, verifiedOnly = false }) {
     const { plan, held, wrote, reviewed, rerun } = resolutionOf(instance, batch, after);
     // What the kit itself ran on the tree it commits: a checker's pass is not that. A failed run of after's holds every commit, so one that
     // ran passed; once resolve held a ticket, only its own run, passed and changing nothing, judged what is left.
-    const ranAfter = after.verification?.ran === true, verified = ranAfter && (!held.length || (rerun.ran === true && !rerun.failed && !(rerun.changed ?? []).length));
+    // A run that changed the tree judged bytes other than those committed; an earlier kit's after did not look (review R30-01).
+    const ranAfter = after.verification?.ran === true, settled = Array.isArray(after.verification?.changed) && !after.verification.changed.length;
+    const verified = ranAfter && settled && (!held.length || (rerun.ran === true && !rerun.failed && !(rerun.changed ?? []).length));
     const verification = { committedTree: verified ? 'verified' : 'not-verified',
-      ...(verified ? {} : { reason: ranAfter ? 'tickets were held after the kit last ran the commands, which did not run again, or did not pass, on what is left' : after.verification?.reason ?? 'no command was run' }),
+      ...(verified ? {} : { reason: !ranAfter ? after.verification?.reason ?? 'no command was run'
+        : !settled ? (Array.isArray(after.verification?.changed) ? 'the verification commands changed the tree they judged, again on a second complete pass' : 'the batch was closed by an earlier kit that did not check whether the verification commands changed the tree')
+          : 'tickets were held after the kit last ran the commands, which did not run again, or did not pass, on what is left' }),
       after: ranAfter ? 'passed' : 'not-run', ...(reviewed ? { resolve: rerun.ran ? (rerun.failed ? 'failed' : 'passed') : 'not-run' } : {}) };
     need(!verifiedOnly || !plan.length || verified, `The kit did not verify the tree this batch would commit (${plain(verification.reason ?? '')}), and commit --verified-only commits nothing the kit did not verify. Run the tickets' verification commands yourself on a tree that holds only the planned commits, then commit without the flag; or archive the batch with: rw-batch.mjs abort --instance <instance-root>`);
     product = batch.productRoot;

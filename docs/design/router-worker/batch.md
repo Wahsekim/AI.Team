@@ -188,6 +188,7 @@ a later batch.
 |---|---|
 | `WRITE_OUTSIDE_PATHS` | the paths no ticket covers stay uncommitted; the tickets are committed |
 | `VERIFICATION_NOT_RUN` | not held: the tree held more than the planned commits, so the kit did not run the commands and the commits rest on the checkers |
+| `VERIFICATION_CHANGED_TREE` | not held: the commands passed but changed the tree again on a second complete pass, so the committed tree is `not-verified` and `commit --verified-only` refuses |
 | `NESTED_REPOSITORY` | the folder stays uncommitted |
 | `PREEXISTING_PATH_CHANGED` | not held; that path is never committed |
 | `GUARDIAN_ATTENTION`, `LEDGER_NOT_WRITTEN`, `BOUNDARY_NOT_RESTORED`, `LOCK_TAKEN_AGAIN`, `LOCK_RELEASE_FAILED`, `LOCK_NOT_HELD_BY_THIS_BATCH` | not held |
