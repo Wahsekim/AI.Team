@@ -72,31 +72,43 @@ const OWN = {
 // What a first switch into Router/Worker may create: the mode's own files, and a governance role file that is missing.
 const installable = path => OWN['router-worker'](path) || GOVERNANCE_FILES.includes(path);
 
-function registryFiles(instance) {
+function filesUnder(instance, folder) {
   const found = [], walk = relative => {
     for (const entry of readdirSync(join(instance, relative), { withFileTypes: true })) {
       if (entry.isDirectory()) walk(`${relative}/${entry.name}`); else if (entry.isFile()) found.push(`${relative}/${entry.name}`);
     }
   };
-  if (exists(join(instance, REGISTRY))) walk(REGISTRY);
+  if (exists(join(instance, folder))) walk(folder);
   return found;
+}
+const registryFiles = instance => filesUnder(instance, REGISTRY);
+
+// What shows that the instance has, or had, a team. Only an instance with none of it gets a first install.
+// A file the desktop drops into a folder (.DS_Store) shows nothing.
+function teamSigns(instance) {
+  const agents = exists(join(instance, 'agents')) ? readdirSync(join(instance, 'agents')).map(name => `agents/${name}`) : [];
+  const delivery = agents.filter(path => /^agents\/[^/]+\.md$/.test(path) && OWN.specialist(path) && !OWN['router-worker'](path) && isFile(join(instance, path)));
+  let ledger = ''; try { ledger = readFileSync(join(instance, LEDGER), 'utf8'); } catch { /* no ledger, no switch */ }
+  return [...[ROSTER, MODE_FILE].filter(path => exists(join(instance, path))), ...registryFiles(instance), ...delivery,
+    ...filesUnder(instance, HOLIDAY).filter(path => !path.endsWith('/.DS_Store')),
+    ...(/^\d{4}-\d{2}-\d{2} MODE SWITCH: /m.test(ledger) ? [`a MODE SWITCH line in ${LEDGER}`] : [])];
 }
 
 function currentMode(instance) {
   const mode = readJSON(join(instance, MODE_FILE));
-  if (mode?.mode === 'router-worker' && mode.status === 'live') return { name: 'router-worker', profile: mode };
-  const empty = ![ROSTER, MODE_FILE, HOLIDAY].some(path => exists(join(instance, path))) && !registryFiles(instance).length;
-  return { name: empty ? 'none' : 'specialist', profile: null };
+  if (mode?.mode === 'router-worker' && mode.status === 'live') return { name: 'router-worker', profile: mode, signs: [MODE_FILE] };
+  const signs = teamSigns(instance);
+  return { name: signs.length ? 'specialist' : 'none', profile: null, signs };
 }
 
 // The specialist team's own files: its roster, everything in the wrapper registry, and the role file the
 // roster's own table names for each role that is not the PM or a governance role.
-function specialistFiles(instance) {
+function specialistFiles(instance, signs) {
   // An unanswered placeholder such as {{NAME | default:X}} holds a pipe of its own; it is one cell.
   // An escaped pipe is text; a linked cell names its target.
   const cells = line => line.replace(/\{\{[^}]*\}\}/g, 'placeholder').replace(/\\\|/g, ' ').split('|').slice(1, -1)
     .map(cell => cell.trim().replace(/^\[[^\]]*\]\(([^)]*)\)$/, '$1').replace(/^[`*_]+|[`*_]+$/g, ''));
-  need(isFile(join(instance, ROSTER)), `${ROSTER} is missing, yet the instance has wrappers under ${REGISTRY}/ or a ${HOLIDAY}/ folder; put the roster back, or remove them by hand if no team was ever installed`);
+  need(isFile(join(instance, ROSTER)), `${ROSTER} is missing, yet the instance has a team (${signs.slice(0, 5).join(', ')}); put the roster back, or remove those files by hand if no team was ever installed`);
   const lines = readFileSync(join(instance, ROSTER), 'utf8').split('\n'), roles = [];
   let tables = 0;
   for (let i = 0; i < lines.length; i++) {
@@ -175,7 +187,7 @@ function plan({ to, request, teamRoot, instanceRoot, productRoot, firstInstall =
   need(!exists(join(instance, JOURNAL)), 'An earlier switch was interrupted; roll it back first with: team-mode.mjs switch recover --instance <instance-root>', 'SWITCH_INTERRUPTED');
   const live = currentMode(instance);
   // A first install and a switch are told apart, so neither packs or creates a team the owner did not mean to.
-  need(firstInstall === (live.name === 'none'), firstInstall ? `This instance already has a team; change its mode with: team-mode.mjs switch ${to === 'router-worker' ? 'rw' : to} [REQUEST.json]`
+  need(firstInstall === (live.name === 'none'), firstInstall ? `This instance already has a team (${live.signs.slice(0, 5).join(', ')}); change its mode with: team-mode.mjs switch ${to === 'router-worker' ? 'rw' : to} [REQUEST.json]`
     : 'This instance has no team yet; the owner installs a Router/Worker team with: team-mode.mjs install REQUEST.json');
   need(!firstInstall || to === 'router-worker', 'Only a Router/Worker team is installed by the kit; a specialist team is staffed by the bootstrap interview (docs/staffing.md)');
   need(live.name !== to, `The team is already in ${to} mode`);
@@ -183,7 +195,7 @@ function plan({ to, request, teamRoot, instanceRoot, productRoot, firstInstall =
 
   // The live mode's own files, which go on holiday.
   let pack = [];
-  if (live.name === 'specialist') pack = specialistFiles(instance);
+  if (live.name === 'specialist') pack = specialistFiles(instance, live.signs);
   else if (live.name === 'router-worker') {
     need(Array.isArray(live.profile.ownFiles), 'The mode profile does not list the files of the Router/Worker team');
     const foreign = live.profile.ownFiles.filter(path => !safePath(path) || !OWN['router-worker'](path));

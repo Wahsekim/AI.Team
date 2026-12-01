@@ -54,7 +54,11 @@ Create or update:
   roster and no wrapper written by hand: bootstrap with `--mode
   router-worker`, and after the interview the owner installs the team as
   described in `docs/staffing.md` ("Router/Worker mode"). If bootstrap ran
-  without that flag, delete the `agents/roster.md` it seeded first
+  without that flag and without `--roles`, delete the `agents/roster.md` it
+  seeded and re-run it with the flag first. If it ran with `--roles`, or a
+  wrapper was written, the instance has a specialist team: install refuses
+  it, and the owner uses `team-mode.mjs switch rw` instead, which packs that
+  team under `holiday/specialist/`
 - **HIRING STEP (before wrapper instantiation):** run the staffing
   questionnaire in `docs/staffing.md` with the owner (the codebase inventory
   answers most questions — UI? DB? auth/payments? toolchains?). Default =

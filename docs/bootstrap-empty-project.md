@@ -72,8 +72,12 @@ deployed instance").
    wrapper is written by hand. The PM drafts the request and the owner
    installs the team as described in `docs/staffing.md` ("Router/Worker
    mode"); the validator exits 0 only after that install. If step 0 ran
-   without `--mode router-worker`, delete the `agents/roster.md` it seeded
-   (no other file of a specialist team exists yet) before the install.
+   without `--mode router-worker` and without `--roles`, delete the
+   `agents/roster.md` it seeded, then re-run step 0 with `--mode
+   router-worker` before the install. If it ran with `--roles`, or a wrapper
+   was written, the instance has a specialist team: install refuses it, and
+   the owner puts it into Router/Worker mode with `team-mode.mjs switch rw`,
+   which packs that team under `holiday/specialist/`.
    Router/Worker mode needs the two-root layout.
 9. **HIRING STEP (before any wrapper is instantiated).** Run the staffing
    questionnaire in `docs/staffing.md` with the owner. Default = Minimum
