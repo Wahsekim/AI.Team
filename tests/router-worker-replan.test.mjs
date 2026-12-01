@@ -196,6 +196,6 @@ test('a new id that resumes the saved patch of a failed ticket, at its place, as
 test('the briefs of a ticket that never ran are the briefs the kit wrote before replans existed', () => {
   const { renderedBriefs } = compile(inputFixture(), { standingBatch: true });
   assert.deepEqual(compile(inputFixture(), { standingBatch: true }).manifest.briefDigests, {
-    exec: 'sha256:433af0ff3f90dd9b56e6b3385c043840a60027f0d2bf4a56d6e4f8b29e46be28', check: 'sha256:5f3c6ee4fb2d5f56bde3f87dc1d0f19d24382ff8ab22a72f365fe403899d2cec' });
+    exec: 'sha256:340e76fe52f26ea6c9d210135e06b0132448fa67fc7f7e18c9b9dcc0e8fd134a', check: 'sha256:4905a10db545540736bb171ab7aab82402e060d007e4ae9c0ab1ce8eff48453e' });
   for (const brief of Object.values(renderedBriefs)) assert.doesNotMatch(brief, /ranBefore|replan/);
 });
