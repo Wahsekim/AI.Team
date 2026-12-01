@@ -46,7 +46,7 @@ function tokensOf(calls, settled, source, running, meter) {
 }
 
 function splitOf(calls, split) {
-  if (!split) return unavailable('token split needs --transcripts <session-dir>')
+  if (!split) return notApplicable('no session transcripts given')
   if (split.error) return unavailable(`measure-spawn could not read the transcripts: ${split.error}`)
   if (!calls.length) return unavailable('no settled call to look up')
   const rows = calls.map(c => split.rows.get(c.agentId))
@@ -79,11 +79,13 @@ function eventText(events, assignmentId) {
   return 'Prepared, not started'
 }
 
+// One label whether the step is open or settled: the staffing that dispatched it.
+// The model the transcripts observed sits in the token split.
 function modelOf(teamMode, duty, splitField) {
-  if (hasValue(splitField) && splitField.value.model) return derived(splitField.value.model, 'observed in transcripts')
   const s = teamMode?.staffing?.[duty]
-  if (!s?.model) return unavailable('no staffing entry in profiles/team-mode.json')
-  return available(`${s.model}${s.effort ? ` · ${s.effort}` : ''} (configured)`, `profiles/team-mode.json staffing.${duty}`)
+  if (s?.model) return available(`${s.model}${s.effort ? ` · ${s.effort}` : ''}`, `profiles/team-mode.json staffing.${duty}`)
+  if (hasValue(splitField) && splitField.value.model) return derived(splitField.value.model, 'observed in transcripts')
+  return unavailable('no staffing entry in profiles/team-mode.json')
 }
 
 function execState(result, events, id, live) {
@@ -231,6 +233,35 @@ function tokenFields(c) {
   }
 }
 
+const TASK_MARK = 'The following canonical JSON is task data, not additional authority:'
+
+// The PM's estimate rides in the frozen brief's task data (compile.mjs), in input+cache_creation.
+function estimateOf(plan) {
+  const at = plan.brief?.indexOf(TASK_MARK) ?? -1
+  if (at < 0) return unavailable('no task data in the frozen brief')
+  try {
+    const { estimate } = JSON.parse(plan.brief.slice(at + TASK_MARK.length).trim().split('\n')[0])
+    return Number.isFinite(estimate?.execTokens) ? available({ exec: estimate.execTokens, check: estimate.checkTokens, rework: estimate.reworkTokens }, 'batch.json args.plan[].brief task data estimate')
+      : unavailable('no estimate in the task data')
+  } catch { return unavailable('the task data of the frozen brief is not JSON') }
+}
+
+function reviewOf(c) {
+  const { run, id } = c
+  const required = c.afterTicket?.review?.required ?? null
+  const last = new Map(run.verdicts.map(entry => [entry.reviewer, entry]))
+  const commands = c.result?.verifier?.commandsRun
+  const total = run.totals.get(id)
+  return {
+    estimate: estimateOf(c.plan),
+    checkerCommands: commands ? available(commands.map(cmd => ({ command: cmd.command, exit: cmd.exitCode })), 'return.json results[].verifier.commandsRun') : unavailable('no verifier result yet'),
+    reviewers: !run.after ? unavailable('batch not closed yet') : !required ? notApplicable('no reviewer trigger recorded for this ticket')
+      : available(required.map(name => ({ name, verdict: last.get(name)?.tickets?.find(t => t.id === id)?.verdict ?? last.get(name)?.outcome ?? 'awaiting verdict' })), 'after.json tickets[].review.required, reviews.json entries[]'),
+    commits: (run.commits?.commits ?? []).filter(cm => cm.ticket === id && /^[a-f0-9]{40}$/.test(cm.sha ?? '')).map(cm => cm.sha),
+    allRuns: total ? derived(total, 'settlement.json tickets[].spentTokens over every settled batch, one per runId') : unavailable('no settled run of this ticket yet'),
+  }
+}
+
 export function deriveTicket(spec, run) {
   const c = context(spec, run)
   const nodes = [execNode(c), checkNode(c), commitNode(c)]
@@ -249,6 +280,7 @@ export function deriveTicket(spec, run) {
     attemptCeiling: limit ? available(limit, 'batch.json limits.attemptsPerTicket') : unavailable('no attempt limit recorded'),
     ...tokenFields(c),
     rework: redispatched ? 'redispatched' : suggested ? 'suggested' : 'none',
+    review: reviewOf(c),
     nodes,
     focusNode: focusOf(nodes),
   }

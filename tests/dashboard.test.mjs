@@ -74,21 +74,6 @@ test('no prototype sample value appears in the page', () => {
   assert.equal(ticket(collect(inst, OPTS)).nodes[0].model.state, 'unavailable')
 })
 
-test('fields without a source render the unavailable state, never a zero or a bar', () => {
-  const snap = collect(join(FIXTURES, 'rw-instance'), OPTS)
-  const html = render(snap)
-  assert.equal(snap.quota.state, 'unavailable')
-  assert.match(html, /data-quota-state="unavailable"/)
-  assert.match(html, /no quota source configured/)
-  assert.ok(!html.includes('class="micro-fill"'), 'no quota bar without quota data')
-  assert.ok(!/width:\s*0%/.test(html), 'no 0% bar')
-  assert.equal(snap.milestone.state, 'unavailable')
-  assert.match(html, /milestone not declared/)
-  assert.equal(ticket(snap).nodes[0].elapsedMs.state, 'unavailable')
-  assert.equal(ticket(snap).nodes[0].split.state, 'unavailable')
-  assert.ok((html.match(/data-state="unavailable"/g) ?? []).length >= 5)
-})
-
 test('quota unknown, stale and not-started each use their own copy (M4)', () => {
   const inst = instance(), quota = join(inst, 'quota.json')
   const write = sampledAt => writeFileSync(quota, JSON.stringify({ account_id: 'acct', sampled_at: sampledAt, windows: { five_hour: { used_percentage: 37, resets_at: '2026-11-24T20:00:00Z' } } }))
@@ -369,6 +354,124 @@ test('--watch rewrites the page from the instance, and --refresh adds the reload
     assert.equal(r.status, 2)
     assert.match(r.stderr, message)
   }
+})
+
+// A clean, committed batch next to the halted fixture one: the second run of T-1.
+const RUN2 = 'rw-3c9e1a42-L105-p7r2m1xw'
+function secondRun(inst, { sha = 'b'.repeat(40) } = {}) {
+  const dir = join(inst, 'batches', RUN2)
+  cpSync(join(inst, 'batches', RUN), dir, { recursive: true })
+  rmSync(join(dir, 'abandoned.json'))
+  const edit = (file, f) => editJSON(join(dir, file), f)
+  edit('batch.json', b => ({ ...b, runId: RUN2, openedAt: '2026-11-24T17:20:00.000Z' }))
+  edit('return.json', r => ({ ...r, runId: RUN2, haltReason: 'count-complete', haltRequiresAcknowledgement: false, fixRetestQueue: [],
+    results: r.results.map(x => ({ ...x, workerStatus: 'succeeded', verificationStatus: 'passed', needsFixRetest: false,
+      verifier: { summary: 'All pass.', failures: [], commandsRun: [{ command: 'npm run lint', exitCode: 0 }, { command: 'npm test', exitCode: 1 }, { command: 'npm test', exitCode: 0 }] } })) }))
+  edit('after.json', a => ({ ...a, runId: RUN2, closedAt: '2026-11-24T17:40:00.000Z', status: 'review', holdAll: false, findings: [], account: { ...a.account, blockers: [] },
+    tickets: a.tickets.map(t => ({ ...t, status: 'passed', changedPaths: ['package.json'], review: { required: ['security', 'architect'], because: [], flaggedFiles: ['package.json'] } })),
+    checkRuns: { attribution: 'batch', commands: [{ command: 'npm test', needed: 1, seen: 2 }] },
+    verification: { ran: true, failed: false, commands: [{ command: 'npm test', exit: 0, timedOut: false }], dropped: [], changed: [] } }))
+  edit('settlement.json', s => ({ ...s, runId: RUN2, tickets: s.tickets.map(t => ({ ...t, spentTokens: 101531 })), run: { ...s.run, totalTokens: 119120 } }))
+  writeFileSync(join(dir, 'reviews.json'), JSON.stringify({ schemaVersion: 1, runId: RUN2, entries: [
+    { reviewer: 'security', attempt: 1, outcome: 'refused', tickets: [] },
+    { reviewer: 'security', attempt: 2, outcome: 'accepted', tickets: [{ id: 'T-1', verdict: 'passed' }] },
+  ] }))
+  writeFileSync(join(dir, 'commit.json'), JSON.stringify({ schemaVersion: 1, stage: 'batch-committed', commits: [{ ticket: 'T-1', sha }] }))
+  return inst
+}
+
+test('what this instance can never know is left out, not printed as unavailable (A8)', () => {
+  const snap = collect(join(FIXTURES, 'rw-instance'), OPTS)
+  const html = render(snap)
+  assert.equal(snap.quota.state, 'not-applicable')
+  assert.ok(!html.includes('data-quota-state'), 'no quota band without a quota source')
+  assert.ok(!html.includes('class="micro-fill"'), 'no quota bar without quota data')
+  assert.ok(!/width:\s*0%/.test(html), 'no 0% bar')
+  assert.equal(snap.milestone.state, 'not-applicable')
+  assert.ok(!html.includes('class="milestone"'), 'no milestone line without a declared scope')
+  for (const wording of ['--quota', '--transcripts', '<session-dir>', 'Not applicable']) assert.ok(!html.includes(wording), `no "${wording}" on the page`)
+  assert.equal(ticket(snap).nodes[0].elapsedMs.state, 'unavailable')
+  assert.equal(ticket(snap).nodes[0].split.state, 'not-applicable')
+  assert.ok((html.match(/data-state="unavailable"/g) ?? []).length >= 1)
+  const quota = join(mkdtempSync(join(tmpdir(), 'dashboard-q-')), 'missing.json')
+  assert.match(page(instance(), { quota }), /data-quota-state="unavailable"[^]*quota file unreadable/, 'a quota file that fails still says so')
+})
+
+test('earlier batches stay listed, a halted one included, with a ticket total across runs (A5)', () => {
+  const inst = secondRun(instance())
+  const snap = collect(inst, OPTS)
+  assert.equal(snap.batch.value.runId, RUN2)
+  assert.deepEqual(snap.history.map(h => [h.runId, h.phase, h.halt, h.commits, h.tokens.value]), [
+    [RUN, 'archived', 'failure-policy halt at iter 1', 0, 148758],
+    [RUN2, 'committed', null, 1, 119120],
+  ])
+  assert.deepEqual(ticket(snap).review.allRuns.value, { tokens: 131169 + 101531, runs: 2 })
+  const html = render(snap)
+  assert.match(html, new RegExp(`data-history="${RUN}" data-phase="archived">[^]*halted · failure-policy halt at iter 1`))
+  assert.match(html, /data-all-runs>all 2 settled runs 232,700</)
+  cpSync(join(inst, 'batches', RUN2), join(inst, 'batches', `${RUN2}-replay`), { recursive: true })
+  assert.equal(collect(inst, OPTS).history.length, 2, 'a replayed folder is one batch')
+  assert.deepEqual(ticket(collect(inst, OPTS)).review.allRuns.value.runs, 2)
+})
+
+const NOT_METERED = runId => ({ schemaVersion: 1, stage: 'batch-not-metered', runId, reason: 'transcripts gone', markedAt: '2026-11-24T17:45:00.000Z' })
+
+test('an earlier batch settled as not metered is listed as not metered, never NaN', () => {
+  const inst = secondRun(instance())
+  writeFileSync(batchFile(inst, 'settlement.json'), JSON.stringify(NOT_METERED(RUN)))
+  const snap = collect(inst, OPTS), old = snap.history.find(h => h.runId === RUN)
+  assert.deepEqual([old.tokens.state, old.tokens.reason], ['unavailable', 'not metered'])
+  const html = render(snap)
+  assert.match(html, new RegExp(`data-history="${RUN}"[^]*?data-state="unavailable"><span class="na" title="not metered">Unavailable</span> <span class="na-reason">not metered</span>`))
+  assert.ok(!html.includes('NaN'))
+})
+
+test('the batch shown settled as not metered gives no figure, and no false zero for the guardian', () => {
+  const inst = secondRun(instance())
+  writeFileSync(join(inst, 'batches', RUN2, 'settlement.json'), JSON.stringify(NOT_METERED(RUN2)))
+  const snap = collect(inst, OPTS), batch = snap.batch.value
+  assert.equal(batch.runId, RUN2)
+  for (const f of [batch.tokens, batch.mainSession, batch.unattributed.guardian, batch.unattributed.reviews]) assert.deepEqual([f.state, f.reason], ['unavailable', 'not metered'])
+  assert.ok(!render(snap).includes('NaN'))
+})
+
+test('the all-runs figure says it counts settled runs only, so a run in progress is not in it', () => {
+  const inst = openBatch(secondRun(instance()))
+  editJSON(join(inst, 'rw-batch.json'), b => ({ ...b, runId: 'rw-3c9e1a42-L110-k3j9w2qa' }))
+  const snap = collect(inst, OPTS)
+  assert.equal(snap.batch.value.phase, 'open')
+  assert.match(render(snap), /data-all-runs>all 2 settled runs 232,700</)
+})
+
+test('the ticket shows what a reviewer checks: estimate against settled, commands and exits, reviewers, commit (A9)', () => {
+  const sha = 'c'.repeat(40)
+  const snap = collect(secondRun(instance(), { sha }), OPTS), t = ticket(snap), batch = snap.batch.value
+  assert.deepEqual(t.review.estimate.value, { exec: 120000, check: 50000, rework: 30000 })
+  assert.deepEqual(t.review.checkerCommands.value.map(c => c.exit), [0, 1, 0])
+  assert.deepEqual(t.review.reviewers.value, [{ name: 'security', verdict: 'passed' }, { name: 'architect', verdict: 'awaiting verdict' }])
+  assert.deepEqual(t.review.commits, [sha])
+  assert.deepEqual(batch.checkRuns.value, [{ command: 'npm test', needed: 1, seen: 2 }])
+  const html = render(snap), review = html.slice(html.indexOf('class="review"'))
+  assert.match(review, /Implement<\/dt><dd>estimate 120,000 · settled 69,472/)
+  assert.match(review, /Verification<\/dt><dd>estimate 50,000 · settled 61,697/)
+  assert.match(review, /<code>npm test<\/code> <span class="bad">exit 1<\/span>/)
+  assert.match(review, /npm test 2 of 1/)
+  assert.match(review, /Kit re-run on the committed tree[^]*<code>npm test<\/code> <span class="ok">exit 0/)
+  assert.match(review, /security: passed · architect: awaiting verdict/)
+  assert.match(review, /<code>cccccccccccc<\/code>/)
+  assert.match(review, /no URL pattern/)
+  assert.ok(!/href="https?:/.test(html), 'no forge or tracker link is made up')
+})
+
+test('the model label is the same while open and once settled (A10)', () => {
+  const settledInst = instance()
+  const tx = transcripts([{ id: 'ae89b9cc56da94e64', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 69472 }])
+  const settled = ticket(collect(settledInst, { ...OPTS, transcripts: tx })).nodes[0]
+  const open = ticket(collect(openBatch(instance(), { calls: [[EXEC, 0]] }), OPTS)).nodes[0]
+  assert.equal(open.model.value, 'opus · high')
+  assert.equal(settled.model.value, open.model.value)
+  assert.match(settled.split.value.model, /claude-test/)
+  assert.match(page(settledInst, { transcripts: tx }), /model claude-test/)
 })
 
 function outRun() {

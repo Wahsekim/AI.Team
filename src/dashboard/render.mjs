@@ -1,7 +1,7 @@
 // Snapshot (model.mjs) -> one self-contained HTML page. Every instance string
 // goes through esc(); the page loads nothing from the network.
 import { readFileSync } from 'node:fs'
-import { NODE_STATES, UNSETTLED } from './model.mjs'
+import { NODE_STATES, hasValue, UNSETTLED } from './model.mjs'
 import { STRINGS as S } from './strings.mjs'
 import { icon } from './icons.mjs'
 
@@ -43,6 +43,9 @@ function field(f, fmt = String, { reason = false } = {}) {
   return `<span class="field" data-state="${f.state}">${body}</span>`
 }
 
+const known = f => f.state !== 'not-applicable'
+const rows = list => list.filter(([, , f]) => !f || known(f)).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')
+
 function appbar(snap) {
   const { name, mode } = snap.project
   return `<header class="appbar"><div class="flex"><span class="brandmark">${icon('network')}</span><span class="brand">AI.Team</span><span class="crumb">${S.crumb}</span></div>
@@ -51,6 +54,7 @@ function appbar(snap) {
 
 function quotaBar(snap, t) {
   const q = snap.quota
+  if (!known(q)) return ''
   const head = `<span class="quota-label flex">${icon('gauge')}<strong>${S.quotaTitle}</strong><span class="muted">${S.quotaScope}</span></span>`
   let items
   if (q.value) {
@@ -65,7 +69,7 @@ function quotaBar(snap, t) {
 function projectLine(snap) {
   const batch = snap.batch.value
   const blockers = batch ? batch.blockers : snap.batch
-  return `<div class="projectline"><div><h2>${field(snap.project.name)}</h2><div class="milestone">${S.milestone}: ${field(snap.milestone, String, { reason: true })}</div></div>
+  return `<div class="projectline"><div><h2>${field(snap.project.name)}</h2>${known(snap.milestone) ? `<div class="milestone">${S.milestone}: ${field(snap.milestone, String, { reason: true })}</div>` : ''}</div>
 <div class="project-stats"><span>${S.batchTokens}<strong class="num">${field(batch ? batch.tokens : snap.batch, int, { reason: true })}</strong></span>${batch ? `<span data-stat="main-session">${S.mainSession}<strong class="num">${field(batch.mainSession, int, { reason: true })}</strong></span>` : ''}<span>${S.batchBlockers}<strong class="num">${field(blockers, v => v.length)}</strong></span><span>${S.instanceTokens}<strong class="num">${field(snap.instanceTokens, int)}</strong></span></div></div>`
 }
 
@@ -93,27 +97,36 @@ function outputFact(batch) {
 
 function batchFacts(batch, t) {
   const at = f => field(f, v => t.date.format(new Date(v)))
-  const rows = [
+  const facts = rows([
     ['Run', esc(batch.runId)],
     ['Branch', field(batch.branch)],
     ['Opened', at(batch.openedAt)],
     ['Closed', at(batch.closedAt)],
     ...(batch.phase === 'archived' ? [['Archived', at(batch.archivedAt)]] : []),
     ['Run time', field(batch.runElapsedMs, duration)],
-    ['Waiting for PM', field(batch.waitingMs, duration)],
+    ['Waiting for PM', field(batch.waitingMs, duration), batch.waitingMs],
     ['Guardian', field(batch.unattributed.guardian, int)],
     ['Reviews', field(batch.unattributed.reviews, int)],
     [S.outputMeter, outputFact(batch)],
-  ]
-  return `<div class="sidefoot"><div>Unattributed tokens are guardian and reviews (${S.tokensUnit}); output is a separate meter.</div><dl class="batch-facts">${rows.map(([k, v]) => `<dt>${k}</dt><dd class="num">${v}</dd>`).join('')}</dl></div>`
+  ])
+  return `<div class="sidefoot"><div>Unattributed tokens are guardian and reviews (${S.tokensUnit}); output is a separate meter.</div><dl class="batch-facts num">${facts}</dl></div>`
 }
 
-function sidebar(batch, selectedId, t) {
+function historyList(history, currentId, t) {
+  if (history.length < 2) return ''
+  const item = h => {
+    const outcome = h.phase === 'open' ? 'open' : h.halt ? `halted · ${esc(h.halt)}` : `${h.passed ?? '?'} of ${h.tickets} passed`
+    return `<li class="${h.runId === currentId ? 'current' : ''}" data-history="${esc(h.runId)}" data-phase="${h.phase}"><span class="history-run">${esc(h.runId)}</span><span class="small muted">${esc(t.date.format(new Date(h.openedAt)))} · ${esc(S.batchPhase[h.phase])}</span><span class="small">${outcome} · ${h.commits} commit${h.commits === 1 ? '' : 's'}</span><span class="small num">${field(h.tokens, int, { reason: true })}</span></li>`
+  }
+  return `<div class="sidefoot history"><div class="side-label">${S.history}</div><ol>${[...history].reverse().map(item).join('')}</ol></div>`
+}
+
+function sidebar(batch, history, selectedId, t) {
   const round = `Round ${batch.roundIsLowerBound ? 'at least ' : ''}${field(batch.roundCurrent)}`
   return `<aside class="sidebar" aria-label="Batch tickets"><div class="side-label">${S.thisBatch}</div>
 <div class="round-line"><strong>${round}</strong><span class="muted small">at most ${field(batch.roundCeiling)} rounds</span></div>${roundDots(batch)}
 <div class="tickets">${batch.tickets.map(tk => ticketButton(tk, batch, selectedId)).join('')}</div>
-<div class="sidefoot">showing ${batch.tickets.length} / ${field(batch.ticketTotal)} tickets · ${field(batch.acceptedCount)} accepted</div>${batchFacts(batch, t)}</aside>`
+<div class="sidefoot">showing ${batch.tickets.length} / ${field(batch.ticketTotal)} tickets · ${field(batch.acceptedCount)} accepted</div>${batchFacts(batch, t)}${historyList(history, batch.runId, t)}</aside>`
 }
 
 const tone = state => NODE_STATES[state].tone
@@ -149,7 +162,7 @@ function detailBlock(n) {
 function split(f) {
   if (!f.value) return field(f, String, { reason: true })
   const s = f.value
-  return `<span class="field" data-state="${f.state}">in ${int(s.input)} · out ${int(s.output)} · cache write ${int(s.cacheCreate)} · cache read ${int(s.cacheRead)}</span>`
+  return `<span class="field" data-state="${f.state}">in ${int(s.input)} · out ${int(s.output)} · cache write ${int(s.cacheCreate)} · cache read ${int(s.cacheRead)}${s.model ? ` · model ${esc(s.model)}` : ''}</span>`
 }
 
 function eventRow(event, t) {
@@ -159,21 +172,21 @@ function eventRow(event, t) {
 }
 
 function inspector(n, i, hidden, t) {
-  const facts = [
+  const facts = rows([
     ['Executor', `${S.nodeRole[n.key]}${n.wrapper.value ? ` · ${esc(n.wrapper.value)}` : ''}`],
-    ['Model', field(n.model)],
-    ['Attempt', field(n.attempt)],
+    ['Model', field(n.model), n.model],
+    ['Attempt', field(n.attempt), n.attempt],
     ['Status', S.nodeState[n.state]],
-    ['Step time', field(n.elapsedMs, duration, { reason: true })],
-    [`Tokens · ${S.tokensUnit}`, field(n.tokens, int)],
-    ['Output tokens · engine', field(n.outputTokens, int)],
-    ['Token split', split(n.split)],
-  ]
+    ['Step time', field(n.elapsedMs, duration, { reason: true }), n.elapsedMs],
+    [`Tokens · ${S.tokensUnit}`, field(n.tokens, int), n.tokens],
+    ['Output tokens · engine', field(n.outputTokens, int), n.outputTokens],
+    ['Token split', split(n.split), n.split],
+  ])
   return `<section class="inspector" data-panel="${i}" ${hidden ? 'hidden' : ''} aria-label="Step detail"><div class="inspect-head"><div class="flex">${icon('panel-bottom')}<span class="inspect-title">${S.nodeTitle[n.key]}</span></div><span class="small muted">${S.nodeState[n.state]}</span></div>
 <div class="inspect-body" aria-live="polite"><div><div class="section-label">Current activity</div><p class="activity">${field(n.activity, String, { reason: true })}</p>${detailBlock(n)}
 ${eventRow(n.event, t)}
 <div class="artifacts">${n.artifacts.map(artifactChip).join('')}</div></div>
-<dl class="inspect-facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></div></section>`
+<dl class="inspect-facts">${facts}</dl></div></section>`
 }
 
 function pmBanner(tk, batch) {
@@ -198,6 +211,33 @@ function statusTone(status) {
   return ['accepted', 'committed'].includes(status) ? 'green' : ''
 }
 
+function allRuns(tk) {
+  const f = tk.review.allRuns
+  if (!f.value || f.value.runs < 2) return ''
+  return `<span class="small muted label" data-all-runs>all ${f.value.runs} settled runs ${int(f.value.tokens)}</span>`
+}
+
+const commandList = (list, exit) => `<ul class="commands">${list.map(c => `<li><code>${esc(c.command)}</code> <span class="${exit(c) === 'exit 0' ? 'ok' : 'bad'}">${esc(exit(c))}</span></li>`).join('')}</ul>`
+
+// A9: what a reviewer checks before trusting the ticket, from the records alone.
+function reviewBlock(tk, batch) {
+  const r = tk.review, settled = key => tk.nodes.find(n => n.key === key).tokens
+  const vs = (est, f) => `estimate ${est == null ? '?' : int(est)} · ${hasValue(f) ? `${f.state === 'derived' ? 'running' : 'settled'} ${int(f.value)}` : field(f, int)}`
+  const estimate = r.estimate.value
+    ? `<dt>Implement</dt><dd>${vs(r.estimate.value.exec, settled('exec'))}</dd><dt>Verification</dt><dd>${vs(r.estimate.value.check, settled('check'))}</dd><dt>Rework allowance</dt><dd>${int(r.estimate.value.rework ?? 0)}</dd>`
+    : `<dt>Estimate</dt><dd>${field(r.estimate, String, { reason: true })}</dd>`
+  const authorized = hasValue(tk.authorizedTokens) ? `<dt>Authorized</dt><dd>${int(tk.authorizedTokens.value)}</dd>` : ''
+  const checker = r.checkerCommands.value
+    ? (r.checkerCommands.value.length ? commandList(r.checkerCommands.value, c => `exit ${c.exit}`) : '<p class="small muted">The checker ran no command.</p>')
+    : `<p class="small">${field(r.checkerCommands, String, { reason: true })}</p>`
+  const runs = batch.checkRuns.value ? `<p class="small muted">Checker runs the hook logged, whole batch: ${batch.checkRuns.value.map(c => `${esc(c.command)} ${int(c.seen)} of ${int(c.needed)}`).join(' · ')}</p>` : ''
+  const kit = known(batch.verification) ? `<div class="section-label">Kit re-run on the committed tree (whole batch)</div>${batch.verification.value ? commandList(batch.verification.value, c => (c.timedOut ? 'timed out' : `exit ${c.exit}`)) : `<p class="small">${field(batch.verification, String, { reason: true })}</p>`}` : ''
+  const reviewers = known(r.reviewers) ? `<dt>Reviewers</dt><dd>${r.reviewers.value ? (r.reviewers.value.length ? r.reviewers.value.map(v => `${esc(v.name)}: ${esc(v.verdict)}`).join(' · ') : 'none required') : field(r.reviewers, String, { reason: true })}</dd>` : ''
+  const commits = `<dt>Commit</dt><dd>${r.commits.length ? r.commits.map(sha => `<code>${esc(sha.slice(0, 12))}</code>`).join(', ') : 'none'}</dd>`
+  return `<section class="review" aria-label="Review evidence"><div class="inspect-head"><div class="flex">${icon('shield-check')}<span class="inspect-title">${S.reviewTitle}</span></div><span class="small muted">${S.tokensUnit}</span></div>
+<div class="review-body"><dl class="review-facts">${estimate}${authorized}${reviewers}${commits}</dl><div><div class="section-label">Checker commands</div>${checker}${runs}${kit}<p class="small muted">${S.noLinks}</p></div></div></section>`
+}
+
 function ticketView(tk, batch, selectedId, t) {
   const active = tk.id === batch.activeTicketId
   const pill = active ? S.pill[batch.activeKind] : S.pill.viewing
@@ -207,13 +247,13 @@ function ticketView(tk, batch, selectedId, t) {
   const guardian = batch.guardian.value ? `Guardian: ${esc(batch.guardian.value.verdict)}${batch.guardian.value.findings.length ? ` · ${batch.guardian.value.findings.map(esc).join(', ')}` : ''}` : `Guardian: ${field(batch.guardian)}`
   return `<section class="ticket-view" data-ticket="${esc(tk.id)}" ${tk.id === selectedId ? '' : 'hidden'}>
 <div class="eyebrow"><span class="pill">${pill}</span><span>${esc(tk.id)}</span><span>·</span><span>${attempt}</span>${back}</div>
-<div class="hero"><div><h1>${esc(tk.title)}</h1>${goalBlock(tk)}</div><div class="task-usage"><strong class="num">${field(tk.tokens, int, { reason: true })}</strong><span class="small muted label">ticket tokens · ${S.tokensUnit}</span><span class="small muted label">output ${field(tk.outputTokens, int)} · engine meter</span></div></div>
-<div class="hero-meta"><span class="status-chip ${statusTone(tk.status)}" data-status="${tk.status}">${S.ticketStatus[tk.status]}</span><span class="flex">${icon(S.nodeIcon[focus.key])}<span>${S.nodeRole[focus.key]} · ${field(focus.model)}</span></span><span class="flex">${icon('clock-3')}<span>step time ${field(focus.elapsedMs, duration, { reason: true })}</span></span><span>batch run ${field(batch.runElapsedMs, duration)}</span></div>
+<div class="hero"><div><h1>${esc(tk.title)}</h1>${goalBlock(tk)}</div><div class="task-usage"><strong class="num">${field(tk.tokens, int, { reason: true })}</strong><span class="small muted label">ticket tokens · ${S.tokensUnit}</span><span class="small muted label">output ${field(tk.outputTokens, int)} · engine meter</span>${allRuns(tk)}</div></div>
+<div class="hero-meta"><span class="status-chip ${statusTone(tk.status)}" data-status="${tk.status}">${S.ticketStatus[tk.status]}</span><span class="flex">${icon(S.nodeIcon[focus.key])}<span>${S.nodeRole[focus.key]}${known(focus.model) ? ` · ${field(focus.model)}` : ''}</span></span>${known(focus.elapsedMs) ? `<span class="flex">${icon('clock-3')}<span>step time ${field(focus.elapsedMs, duration, { reason: true })}</span></span>` : ''}<span>batch run ${field(batch.runElapsedMs, duration)}</span></div>
 ${pmBanner(tk, batch)}
 <section class="canvas" aria-label="Ticket execution path"><div class="canvas-head"><span class="flex">${icon('git-branch')}Execution path</span><span>Select a step for its detail</span></div>
 <div class="nodes">${tk.nodes.map((n, i) => nodeButton(n, i, i === tk.focusNode)).join('')}</div>${rework(tk)}
 <div class="canvas-bottom"><span>${S.pathNote[tk.status]}</span><span>${guardian}</span></div></section>
-${tk.nodes.map((n, i) => inspector(n, i, i !== tk.focusNode, t)).join('')}</section>`
+${tk.nodes.map((n, i) => inspector(n, i, i !== tk.focusNode, t)).join('')}${reviewBlock(tk, batch)}</section>`
 }
 
 function workspace(snap, t) {
@@ -222,7 +262,7 @@ function workspace(snap, t) {
     return `<div class="workspace"><main class="main" style="grid-column:1/-1"><div class="notice" data-batch-state="${snap.batch.state}"><h1>${S.specialist}</h1><p class="muted">${esc(snap.batch.reason)}</p></div></main></div>`
   }
   const selectedId = batch.activeTicketId ?? batch.tickets[0]?.id ?? null
-  return `<div class="workspace">${sidebar(batch, selectedId, t)}<main class="main">${batch.tickets.map(tk => ticketView(tk, batch, selectedId, t)).join('')}</main></div>`
+  return `<div class="workspace">${sidebar(batch, snap.history, selectedId, t)}<main class="main">${batch.tickets.map(tk => ticketView(tk, batch, selectedId, t)).join('')}</main></div>`
 }
 
 function footer(snap, t, refresh) {
