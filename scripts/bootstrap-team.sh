@@ -15,6 +15,8 @@
 #    named kit role files into ROOT/agents/ for the PM to fill (staffing step).
 #    --mode router-worker (two-root only) seeds no roster and takes no --roles:
 #    the owner installs the Router/Worker team with team-mode.mjs install (ADR 0010).
+#    A given --mode is recorded in profiles/bootstrap-mode; a later run without
+#    --mode is refused while that record says router-worker and no team is installed.
 #  - legacy single-root: ROOT is the kit checkout itself (WARN).
 #
 # Guarantees (reassessment N-07 — machine-readable failure semantics):
@@ -46,7 +48,7 @@ PROJECT_NAME=""
 PRODUCT_REPO=""
 KIT_ARG=""
 ROLES=""
-TEAM_MODE="specialist"
+TEAM_MODE=""
 UI=0
 DRY=0
 ROOT="."
@@ -87,8 +89,16 @@ else
   SEEDS="$ROOT"
   SEED_LABEL=""
   [ -z "$ROLES" ] || failboot "args: --roles needs a two-root instance (role files already live in a single-root checkout)"
-  [ "$TEAM_MODE" = specialist ] || failboot "args: --mode router-worker needs a two-root instance (ADR 0009, ADR 0010); migrate with scripts/migrate-to-instance.sh first"
+  [ "$TEAM_MODE" != router-worker ] || failboot "args: --mode router-worker needs a two-root instance (ADR 0009, ADR 0010); migrate with scripts/migrate-to-instance.sh first"
   echo "WARN - layout: legacy single-root — bootstrap writes into the kit checkout; deploy into an instance root with kit/ instead (ADR 0009)"
+fi
+MODE_RECORD="$ROOT/profiles/bootstrap-mode"
+MODE_GIVEN="$TEAM_MODE"
+if [ -z "$TEAM_MODE" ]; then
+  [ -n "$SEED_LABEL" ] && [ "$(cat "$MODE_RECORD" 2>/dev/null)" = router-worker ] \
+    && [ ! -f "$ROOT/agents/roster.md" ] && [ ! -f "$ROOT/profiles/team-mode.json" ] \
+    && failboot "mode: profiles/bootstrap-mode records router-worker and no team is installed yet; re-run with --mode router-worker, or with --mode specialist to staff a specialist team instead"
+  TEAM_MODE="specialist"
 fi
 [ "$TEAM_MODE" = specialist ] || [ -z "$ROLES" ] \
   || failboot "args: --roles hires specialist delivery roles; a Router/Worker team has none (its workers come with team-mode.mjs install)"
@@ -270,6 +280,15 @@ for pair in $COPY_PAIRS; do
     echo "DONE - $target: copied from ${SEED_LABEL}$seed"
   fi
 done
+
+if [ -n "$SEED_LABEL" ] && [ -n "$MODE_GIVEN" ] && [ "$(cat "$MODE_RECORD" 2>/dev/null)" != "$MODE_GIVEN" ]; then
+  if [ "$DRY" = 1 ]; then
+    echo "PLAN - profiles/bootstrap-mode: would record $MODE_GIVEN"
+  else
+    printf '%s\n' "$MODE_GIVEN" > "$MODE_RECORD" || failboot "write: profiles/bootstrap-mode failed"
+    echo "DONE - profiles/bootstrap-mode: $MODE_GIVEN"
+  fi
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # Kit tests and CI stay out of the team's searches and reads.

@@ -176,7 +176,11 @@ command (above).
 ## A first install
 
 An instance bootstrapped with `bootstrap-team.sh --mode router-worker` has no
-team: no roster, no mode profile, no wrapper, no `holiday/`. `install
+team: no roster, no mode profile, no wrapper, no delivery role file under
+`agents/`, nothing in `holiday/` but a `.DS_Store`, and no `MODE SWITCH` line
+in `pm-decisions.md`. Any one of these classes it as having a team, and the
+refusal names it. Bootstrap records the mode in `profiles/bootstrap-mode`, and
+a later run without `--mode` is refused until the team is installed. `install
 REQUEST.json` is the first switch into Router/Worker mode for it, with the
 same proposal, staging, validator, journal, lock, write-limit hook and
 confirmation at a terminal. The proposal says `"from": "none"` and packs
