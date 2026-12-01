@@ -125,19 +125,21 @@ function verifyTree(instance, batch, passed, run) {
     const runs = first.map(entry => { const { command, ...second } = again.find(other => other.command === entry.command) ?? {}; return command ? { ...entry, again: second } : entry; });
     return { failed: !runs.length || failedRuns(runs.map(lastRun)).length > 0, commands: runs };
   };
-  // A command that rewrites the tree (a formatter, a generator) leaves bytes no command judged (review R30-01). One more
-  // complete pass judges the tree the first one left; a tree that changes again is not verified, and is never passed again.
-  const start = treeOf(batch.productRoot, batch.productHead), first = pass(), rewrote = differing(start, treeOf(batch.productRoot, batch.productHead));
+  // A command that rewrites what would be committed (a formatter, a generator) leaves bytes no command judged (review R30-01).
+  // One more complete pass judges the tree the first one left; one that changes it again is not verified, and is never passed
+  // again. A write outside every planned commit (a report, a cache) is not committed and decides nothing: WRITE_OUTSIDE_PATHS names it.
+  const planned = path => !path.endsWith('/') && !batch.preexisting.includes(path) && passed.some(ticket => within(path, ticket.paths));
+  const tree = () => treeOf(batch.productRoot, batch.productHead, planned);
+  const start = tree(), first = pass(), rewrote = differing(start, tree());
   if (first.failed || !rewrote.length) return { ran: true, ...first, dropped, changed: rewrote };
-  const settled = treeOf(batch.productRoot, batch.productHead), second = pass();
-  return { ran: true, ...second, dropped, changed: differing(settled, treeOf(batch.productRoot, batch.productHead)), rewrittenByFirstPass: { paths: rewrote, commands: first.commands } };
+  const settled = tree(), second = pass();
+  return { ran: true, ...second, dropped, changed: differing(settled, tree()), rewrittenByFirstPass: { paths: rewrote, commands: first.commands } };
 }
-// What commit would bind of every changed path, as Git would record it; a repository inside the product by its presence only.
-function treeOf(product, head) {
-  const paths = changedPaths(product), files = paths.filter(path => !path.endsWith('/'));
-  let entries;
-  try { entries = entriesOf(product, head, files); } catch { entries = contentOf(product, files); }
-  return { ...entries, ...Object.fromEntries(paths.filter(path => path.endsWith('/')).map(path => [path, 'repository'])) };
+// What commit would bind of the changed paths it would commit, as Git would record them; their bytes when Git cannot say,
+// consistently for both sides of a comparison.
+function treeOf(product, head, planned) {
+  const files = changedPaths(product).filter(planned);
+  try { return entriesOf(product, head, files); } catch { return Object.fromEntries(Object.entries(contentOf(product, files)).map(([path, value]) => [path, `bytes ${value}`])); }
 }
 const differing = (was, is) => [...new Set([...Object.keys(was), ...Object.keys(is)])].filter(path => was[path] !== is[path]).sort();
 

@@ -188,13 +188,17 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
     need(!moved.length, `${moved.slice(0, 5).map(plain).join(', ')} changed since after; what would be committed is not what was reviewed. Restore it, or abort the batch`);
 
     // A removal the journal records may not have happened: a resolve that died between saving a patch and removing its work
-    // left it in the tree (review R30-02). What is left must be part of the saved patch; anything else was edited since, and stays.
-    for (const entry of journal.removed) {
+    // left it in the tree (review R30-02). What is left must be part of the saved patch; anything else was written since
+    // (by hand, or by a command), and stays. A removal recorded as done is not judged again: a command may since have written there.
+    const cleared = id => save({ ...journal, removed: journal.removed.map(entry => entry.ticket === id ? { ...entry, cleared: true } : entry) });
+    for (const entry of journal.removed.filter(item => item.cleared !== true)) {
       const left = changedPaths(product).filter(file => entry.paths.includes(file));
-      if (!left.length) continue;
-      need(holdsAll(readFileSync(join(instance, entry.patch)), patchOf(product, batch.productHead, left)),
-        `${left.slice(0, 5).map(plain).join(', ')} of held ticket ${plain(String(entry.ticket))} changed since resolve saved ${plain(entry.patch)}; nothing was removed. Save or undo that edit, then run resolve again`);
-      removeFrom(product, batch.productHead, entry.paths);
+      if (left.length) {
+        need(holdsAll(readFileSync(join(instance, entry.patch)), patchOf(product, batch.productHead, left)),
+          `${left.slice(0, 5).map(plain).join(', ')} of held ticket ${plain(String(entry.ticket))} changed since resolve saved ${plain(entry.patch)} (an edit by hand, or a command's write); nothing was removed. Save or undo that change, then run resolve again`);
+        removeFrom(product, batch.productHead, entry.paths);
+      }
+      cleared(entry.ticket);
     }
     const hold = (commit, reason, waitsOn) => {
       if (isRemoved(commit.ticket)) return;
@@ -202,6 +206,7 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
       savePatch(instance, patch, bytes);
       save({ ...journal, removed: [...journal.removed, { ticket: commit.ticket, reason, ...(waitsOn ? { waitsOn } : {}), patch, patchDigest: bytesDigest(bytes), paths: commit.paths }] });
       removeFrom(product, batch.productHead, commit.paths);
+      cleared(commit.ticket);
     };
     commits.forEach((commit, i) => { if (reasons[i]) hold(commit, reasons[i]); });
     // Before the commands run again, so they judge the tree that is committed. The commands' own holds below take every commit

@@ -97,3 +97,19 @@ test('a batch closed by an earlier kit, which recorded no check of the tree afte
   assert.match(strict.errors?.[0]?.reason ?? '', /earlier kit that did not check whether the verification commands changed the tree/);
   assert.equal(head(f), start);
 });
+
+test('a check that writes a new report on every run, outside every ticket, decides nothing: one pass, and strict commit verifies', async t => {
+  const report = 'node report.cjs';
+  const f = live(t, { commands: [CHECK, report] });
+  tools(f, '');
+  writeFileSync(join(f.product, 'report.cjs'), "require('fs').writeFileSync('report.xml', String(Date.now()) + Math.random() + '\\n');\n");
+  git(f.product, 'add', '.'); git(f.product, 'commit', '-qm', 'report tool');
+  const { result } = await engineRun(f, [ticket('T-1', ['src/sample.txt'])], { 'src/sample.txt': 'expected\n' });
+  const closed = afterBatch({ ...f.common, result });
+  assert.equal(closed.errors, undefined, JSON.stringify(closed));
+  assert.deepEqual([closed.verification.rewrittenByFirstPass, closed.verification.changed], [undefined, []]);
+  assert.ok(!closed.findings.some(finding => finding.code === 'VERIFICATION_CHANGED_TREE'));
+  const done = commitBatch({ ...f.common, verifiedOnly: true });
+  assert.equal(done.errors, undefined, JSON.stringify(done));
+  assert.equal(done.verification.committedTree, 'verified');
+});
