@@ -15,7 +15,6 @@ first slice of its phase 1.
 node scripts/dashboard.mjs --instance <instance-root> > dashboard.html
 node scripts/dashboard.mjs --instance <instance-root> \
   --transcripts ~/.claude/projects/<project>/<session-id> \
-  --quota ~/.claude/ai-team/quota.json \
   --now 2026-11-24T18:00:00Z > dashboard.html
 node scripts/dashboard.mjs --instance <instance-root> \
   --transcripts ~/.claude/projects/<project>/<session-id> \
@@ -26,7 +25,7 @@ node scripts/dashboard.mjs --instance <instance-root> \
 |---|---|---|
 | `--instance <root>` | yes | Instance root to read (the folder holding `profiles/`, `batches/`, `.claude/`). |
 | `--transcripts <session-dir>` | no | Claude Code session folder of the PM session that ran the batch. Adds the per-step token split (input, output, cache write, cache read) and the observed model, read through `scripts/measure-spawn.mjs --json`. |
-| `--quota <file>` | no | Account quota snapshot (format below). Without it the page has no quota band. |
+| `--quota <file>` | no | Account quota snapshot (format below). Default: `<instance>/.claude/quota.json`, which `scripts/quota-statusline.mjs` writes. |
 | `--now <iso>` | no | Clock used for "waiting" and "still open" durations. Default: the host clock. |
 | `--out <file>` | no | Write the page to this file (through a temporary file and a rename) instead of stdout. |
 | `--watch <seconds>` | no | With `--out`: rewrite the file every `<seconds>` until stopped. It reads files only and calls no model, so it costs no tokens. A pass that fails (a record caught mid-write) keeps the last page and says so on stderr. Not with `--now`. |
@@ -41,16 +40,52 @@ Content-Security-Policy of `default-src 'none'` blocks any fetch. Artifact
 chips link to the record files with `file://` URLs, so the page holds the
 instance's absolute path; keep it local.
 
-Quota file format (written by a statusline adapter that does not exist yet):
+## Quota
+
+The plan limits come from the JSON that Claude Code pipes to a `statusLine`
+command. The script reads `rate_limits.five_hour` and `rate_limits.seven_day`,
+each with `used_percentage` and `resets_at` (epoch seconds). These field names
+are inferred from strings in the Claude Code binary; no live statusline input
+has been captured yet. The script reads that JSON from stdin and nothing else:
+no credential, OAuth token or keychain entry.
+
+Point the status line at the script in your own Claude Code settings:
 
 ```json
-{ "account_id": "...", "sampled_at": "2026-11-24T17:58:00Z",
-  "windows": { "five_hour": { "used_percentage": 37, "resets_at": "2026-11-24T20:00:00Z" },
-               "seven_day": { "used_percentage": 12, "resets_at": 1764316800 } } }
+{ "statusLine": { "type": "command",
+  "command": "node <kit>/scripts/quota-statusline.mjs --instance <instance-root>" } }
 ```
 
-`resets_at` takes an ISO string or epoch seconds. A snapshot sampled more than
-10 minutes before collection renders as "Stale" with its sampling time.
+It writes `<instance>/.claude/quota.json` (through a temporary file and a
+rename) and prints `5h 37% · 7d 12%` as the status line. To keep another
+status line, have that command pass the same stdin JSON to this script and
+discard its output. When the JSON holds no limit (inferred: before a
+session's first reply, or with an API key) the script prints "plan limits not
+reported yet" and keeps the last sample. The quota is account-wide, so any
+session of the account refreshes it. The file is local to the machine: the
+kit's `.gitignore` lists it, and an instance whose Git tracks `.claude/` needs
+the same line, since bootstrap seeds no `.gitignore`.
+
+Confirm the field names once: with the status line set as above, send one
+message in a Claude Code session. If the status line shows two percentages and
+`.claude/quota.json` appears, the names are right. If it keeps printing "plan
+limits not reported yet" after a reply on a subscription login, they are not:
+the dashboard then says "no sample yet", and nothing else changes.
+
+File format (`--quota` takes the same):
+
+```json
+{ "source": "statusline", "sampled_at": "2026-11-24T17:58:00Z",
+  "windows": { "five_hour": { "used_percentage": 37, "resets_at": 1764003600 },
+               "seven_day": { "used_percentage": 12, "resets_at": "2026-11-28T08:00:00Z" } } }
+```
+
+`resets_at` takes an ISO string or epoch seconds. A sample older than 5
+minutes at collection renders as "Stale" with its sampling time.
+
+The weekly limit per model (the per-model row of Claude Code's own usage view)
+is not in the statusline JSON, so the band says it is not shown rather than
+guessing it.
 
 ## Shape
 
@@ -58,6 +93,7 @@ Quota file format (written by a statusline adapter that does not exist yet):
 |---|---|
 | `src/dashboard/model.mjs` | The snapshot shape and the Field constructors. The only contract between collector and renderer. |
 | `src/dashboard/collect.mjs` | `collect(instanceRoot, opts) -> snapshot`. Read-only. Batch selection and batch-level fields. |
+| `src/dashboard/quota.mjs`, `scripts/quota-statusline.mjs` | Reads the quota sample; the statusline command that writes it. |
 | `src/dashboard/ticket.mjs` | One ticket and its three steps, derived from the batch records. Pure. |
 | `src/dashboard/render.mjs` | `render(snapshot) -> html`. Escapes every instance string. |
 | `src/dashboard/strings.mjs`, `style.css`, `client.js`, `icons.mjs` | UI copy, styles (from the prototype), ticket and step selection, inline icons. |
@@ -72,7 +108,7 @@ Every value that could be mistaken for data is a Field
 | `derived` | Computed from records; `source` names the method. | The value, with "(approx.)" when the source is tool activity. |
 | `counting` | The record that settles it is not written yet. | "Counting". |
 | `stale` | Sampled too long ago (quota only). | The value plus "Stale" and its sampling time. |
-| `not-applicable` | The field has no meaning here, or can never be known in this instance: a model for a kit step, quota with no quota file, a milestone with no declared scope, a token split with no transcripts. | Left out: no row, band or line. |
+| `not-applicable` | The field has no meaning here, or can never be known in this instance: a model for a kit step, a milestone with no declared scope, a token split with no transcripts. | Left out: no row, band or line. |
 | `unavailable` | No source exists today. | "Unavailable" and the reason. Never a sample value, a zero or an empty bar. |
 
 The renderer marks every Field with `data-state`, which the tests read.
@@ -93,7 +129,7 @@ Paths are relative to the batch folder unless they start with `profiles/` or `.c
 |---|---|---|---|---|
 | App bar | Project name, slug | available | `profiles/team-mode.json` `spec.project`; specialist: `profiles/project.md` | No name in either file. |
 | App bar | Mode | available / derived | `team-mode.json` `mode`, `status`; no file means specialist | Never. |
-| Quota | 5h and 7d used %, reset time, sampling time | available / stale | `--quota` file | Unreadable file, no valid window. No `--quota`: the band is left out. |
+| Quota | 5-hour limit and weekly limit (all models): used %, reset time, sampling time | available / stale | `.claude/quota.json` or `--quota` | No sample yet, unreadable file, no valid window. The weekly limit per model is not shown: Claude Code does not pass it to the statusline. |
 | Project line | Milestone name and scope | none | none | Left out: no declared milestone exists in the instance; the tracker is PM-only. |
 | Project line | This batch tokens | available / derived / counting | `settlement.json` `run.totalTokens` (tickets + guardian, input + cache write). Before settlement, with `--transcripts`: the running sum of this batch's agents (below) | Counting until settlement, and the page says the figure exists at settlement. Unavailable, "not metered", when the batch was settled with `settle --not-metered`. |
 | Project line | PM session | available / derived / counting | `settlement.json` `mainSessionTokens`, which is the whole PM session up to settlement, not this batch alone. Before settlement, with `--transcripts`: the main session file so far | Counting until settlement without `--transcripts`. |
@@ -190,7 +226,7 @@ The owner delegated the spec's open questions (spec section 4). Each took the
 recommended default:
 
 1. Primary token unit: settlement input + cache write as the headline; output in its own labelled line; never summed.
-2. Quota: read from an optional `--quota` file in the proposed format; absent means no quota band. The statusline adapter that would write it is not built.
+2. Quota: sampled by the statusline script below and read from `.claude/quota.json`, or from `--quota`.
 3. Milestone: no declared scope, so the project line has no milestone.
 4. Blockers: batch blockers from `after.json`, labelled as such.
 5. Worker blocked vs verification failed: the implement step is red "Blocked (scope/permission)", the ticket "Blocked · awaiting PM", no rework arrow; a verifier that ran no command because there was no candidate is grey "Stopped · no candidate".
@@ -211,7 +247,7 @@ one place.
 
 ## Not in this slice
 
-The quota snapshot writer, a milestone scope file, a project switcher, the
+The weekly limit per model, a milestone scope file, a project switcher, the
 specialist lifecycle view and the merge check. Main-session dispatch
 (`rw-dispatch.jsonl`) is not read.
 

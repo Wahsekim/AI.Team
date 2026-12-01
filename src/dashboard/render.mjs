@@ -58,8 +58,8 @@ function quotaBar(snap, t) {
   const head = `<span class="quota-label flex">${icon('gauge')}<strong>${S.quotaTitle}</strong><span class="muted">${S.quotaScope}</span></span>`
   let items
   if (q.value) {
-    items = q.value.windows.map(w => `<div class="quota-item"><span class="muted">${esc(w.key)}</span><div class="micro-track" role="img" aria-label="${esc(w.key)} window ${esc(w.usedPercentage)}% used of 100%"><span class="micro-fill" style="width:${Number(w.usedPercentage)}%"></span></div><strong class="num">${esc(w.usedPercentage)}%</strong><span class="muted reset">${w.resetsAt ? `resets ${esc(t.date.format(new Date(w.resetsAt)))}` : 'reset time unknown'}</span></div>`).join('')
-      + `<span class="muted">sampled ${esc(t.clock.format(new Date(q.value.sampledAt)))}${q.state === 'stale' ? ` · <span class="na">${S.stale}</span>` : ''}</span>`
+    items = q.value.windows.map(w => `<div class="quota-item" data-window="${esc(w.key)}"><span class="muted">${esc(S.quotaWindow[w.key])}</span><div class="micro-track" role="img" aria-label="${esc(S.quotaWindow[w.key])}: ${esc(w.usedPercentage)}% used"><span class="micro-fill" style="width:${Number(w.usedPercentage)}%"></span></div><strong class="num">${esc(w.usedPercentage)}%</strong><span class="muted reset">${w.resetsAt ? `resets ${esc(t.date.format(new Date(w.resetsAt)))}` : 'reset time unknown'}</span></div>`).join('')
+      + `<span class="muted" data-per-model>${S.quotaPerModel}</span><span class="muted">sampled ${esc(t.clock.format(new Date(q.value.sampledAt)))}${q.state === 'stale' ? ` · <span class="na">${S.stale}</span>` : ''}</span>`
   } else {
     items = `<span class="quota-item">${field(q, String, { reason: true })}</span>`
   }

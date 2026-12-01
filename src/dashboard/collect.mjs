@@ -6,15 +6,14 @@ import { pathToFileURL, fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { RECORDS, BATCH_FILE, ARCHIVE } from '../router-worker/batch.mjs'
 import { LOG_FILE } from '../router-worker/write-boundary.mjs'
-import { available, derived, counting, stale, notApplicable, unavailable, UNSETTLED } from './model.mjs'
+import { available, derived, counting, notApplicable, unavailable, UNSETTLED } from './model.mjs'
 import { deriveTicket } from './ticket.mjs'
 import { roundsFromLog, liveProgress, runningTokens } from './live.mjs'
+import { readQuota, QUOTA_FILE } from './quota.mjs'
 
 const MODE_FILE = 'profiles/team-mode.json'
 const PROJECT_FILE = 'profiles/project.md'
-const QUOTA_STALE_MS = 10 * 60 * 1000
 const MEASURE_SPAWN = fileURLToPath(new URL('../../scripts/measure-spawn.mjs', import.meta.url))
-const QUOTA_WINDOWS = [['five_hour', '5h'], ['seven_day', '7d']]
 const SETTLED_WHEN = 'figure exists at settlement, after the batch closes'
 const ARTIFACTS = ['batch.json', 'return.json', 'after.json', 'settlement.json', 'commits.json', 'commit.json', 'reviews.json', 'abandoned.json']
 
@@ -228,25 +227,6 @@ function projectName(inst, teamMode) {
   }
 }
 
-export function readQuota(path, now) {
-  if (!path) return notApplicable('no quota source in this instance')
-  let raw
-  try { raw = JSON.parse(readFileSync(path, 'utf8')) } catch (error) { return unavailable(`quota file unreadable: ${error.message}`) }
-  const sampledAt = Date.parse(raw?.sampled_at)
-  if (!Number.isFinite(sampledAt)) return unavailable('quota file has no valid sampled_at')
-  const windows = QUOTA_WINDOWS.flatMap(([key, label]) => {
-    const w = raw.windows?.[key]
-    if (!w || !Number.isFinite(w.used_percentage) || w.used_percentage < 0 || w.used_percentage > 100) return []
-    const resets = typeof w.resets_at === 'number' ? new Date(w.resets_at * 1000).toISOString() : Number.isFinite(Date.parse(w.resets_at)) ? w.resets_at : null
-    return [{ key: label, usedPercentage: w.used_percentage, resetsAt: resets }]
-  })
-  if (!windows.length) return unavailable('quota file has no valid window')
-  const value = { accountId: raw.account_id ?? null, sampledAt: new Date(sampledAt).toISOString(), windows }
-  return now - sampledAt > QUOTA_STALE_MS
-    ? stale(value, path, `sampled more than ${QUOTA_STALE_MS / 60000} min before collection`)
-    : available(value, path)
-}
-
 export function collect(inst, opts = {}) {
   const now = opts.now ?? new Date()
   const teamMode = readJSON(join(inst, MODE_FILE))
@@ -273,7 +253,7 @@ export function collect(inst, opts = {}) {
       ...projectName(inst, teamMode),
       mode: teamMode ? available(`${mode}${teamMode.status ? ` · ${teamMode.status}` : ''}`, `${MODE_FILE} mode, status`) : derived('specialist', `no ${MODE_FILE}`),
     },
-    quota: readQuota(opts.quota, now),
+    quota: readQuota(inst, opts.quota, now),
     milestone: notApplicable('the instance declares no milestone scope'),
     history: historyOf([...archived, ...(openRec?.['batch.json'].data ? [openRec] : [])]),
     instanceTokens: mode === 'router-worker' ? instanceTokens(settlements) : unavailable('specialist mode keeps no settled batch'),
@@ -283,7 +263,7 @@ export function collect(inst, opts = {}) {
       { name: 'batch records', path: rec ? rec['batch.json'].rel : `${ARCHIVE}/`, found: Boolean(rec) },
       { name: 'settlement', path: rec?.['settlement.json'].rel ?? 'settlement.json', found: Boolean(rec?.['settlement.json'].data) },
       { name: 'tool-activity log', path: LOG_FILE, found: ctx.log.length > 0 },
-      { name: 'quota', path: opts.quota ? 'quota file (--quota)' : 'not configured', found: Boolean(opts.quota) },
+      { name: 'quota', path: opts.quota ? 'quota file (--quota)' : QUOTA_FILE, found: Boolean(opts.quota) || existsSync(join(inst, QUOTA_FILE)) },
       { name: 'transcripts', path: opts.transcripts ? 'session dir (--transcripts)' : 'not given', found: Boolean(ctx.split?.rows) },
       { name: 'milestone', path: 'not declared', found: false },
     ],

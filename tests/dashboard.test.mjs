@@ -12,6 +12,7 @@ import { render } from '../src/dashboard/render.mjs'
 
 const FIXTURES = fileURLToPath(new URL('./fixtures/dashboard/', import.meta.url))
 const SCRIPT = fileURLToPath(new URL('../scripts/dashboard.mjs', import.meta.url))
+const QUOTA_SCRIPT = fileURLToPath(new URL('../scripts/quota-statusline.mjs', import.meta.url))
 const RUN = 'rw-3c9e1a42-L101-n2k8q4vz'
 const NOW = new Date('2026-11-24T18:00:00Z')
 const OPTS = { now: NOW, timezone: 'UTC' }
@@ -383,8 +384,8 @@ function secondRun(inst, { sha = 'b'.repeat(40) } = {}) {
 test('what this instance can never know is left out, not printed as unavailable (A8)', () => {
   const snap = collect(join(FIXTURES, 'rw-instance'), OPTS)
   const html = render(snap)
-  assert.equal(snap.quota.state, 'not-applicable')
-  assert.ok(!html.includes('data-quota-state'), 'no quota band without a quota source')
+  assert.equal(snap.quota.state, 'unavailable')
+  assert.match(html, /data-quota-state="unavailable"[^]*no sample yet: the statusline script writes one/, 'the quota band says how it gets a source')
   assert.ok(!html.includes('class="micro-fill"'), 'no quota bar without quota data')
   assert.ok(!/width:\s*0%/.test(html), 'no 0% bar')
   assert.equal(snap.milestone.state, 'not-applicable')
@@ -472,6 +473,39 @@ test('the model label is the same while open and once settled (A10)', () => {
   assert.equal(settled.model.value, open.model.value)
   assert.match(settled.split.value.model, /claude-test/)
   assert.match(page(settledInst, { transcripts: tx }), /model claude-test/)
+})
+
+// The rate_limits block as inferred from the Claude Code binary (never captured live): five_hour and seven_day, epoch-second resets.
+const statusline = rateLimits => JSON.stringify({ session_id: 's', model: { id: 'claude-test', display_name: 'Test' }, ...(rateLimits ? { rate_limits: rateLimits } : {}) })
+
+test('the statusline script keeps the plan limits where the dashboard reads them by default', () => {
+  const inst = instance()
+  const run = input => spawnSync(process.execPath, [QUOTA_SCRIPT, '--instance', inst], { input, encoding: 'utf8' })
+  const first = run(statusline({ five_hour: { used_percentage: 37, resets_at: 1764010800 }, seven_day: { used_percentage: 12.5, resets_at: 1764316800 } }))
+  assert.equal(first.status, 0)
+  assert.equal(first.stdout, '5h 37% · 7d 13%\n')
+  const written = readJSON(join(inst, '.claude/quota.json'))
+  assert.deepEqual(written.windows, { five_hour: { used_percentage: 37, resets_at: 1764010800 }, seven_day: { used_percentage: 12.5, resets_at: 1764316800 } })
+  assert.ok(Math.abs(Date.parse(written.sampled_at) - Date.now()) < 60000)
+  assert.equal(run(statusline(null)).stdout, 'plan limits not reported yet\n')
+  assert.deepEqual(readJSON(join(inst, '.claude/quota.json')).windows, written.windows, 'a sample without limits keeps the last good one')
+
+  const now = new Date(Date.parse(written.sampled_at) + 60000)
+  const snap = collect(inst, { ...OPTS, now })
+  assert.equal(snap.quota.state, 'available')
+  assert.deepEqual(snap.quota.value.windows.map(w => [w.key, w.usedPercentage, w.resetsAt]), [['five_hour', 37, '2025-11-24T19:00:00.000Z'], ['seven_day', 12.5, '2025-11-28T08:00:00.000Z']])
+  const html = render(snap)
+  assert.match(html, /data-window="five_hour"><span class="muted">5-hour limit<\/span>[^]*width:37%[^]*37%<\/strong><span class="muted reset">resets 24 Nov, 19:00:00/)
+  assert.match(html, /Weekly · all models[^]*width:12.5%/)
+  assert.match(html, /data-per-model>Weekly limit per model: not shown, Claude Code does not pass it to the status line/)
+  assert.equal(collect(inst, { ...OPTS, now: new Date(now.getTime() + 5 * 60000) }).quota.state, 'stale', 'stale past five minutes')
+  assert.equal(spawnSync(process.execPath, [QUOTA_SCRIPT], { input: '{}', encoding: 'utf8' }).status, 2)
+  const missing = join(inst, 'no-such-instance')
+  const wrong = spawnSync(process.execPath, [QUOTA_SCRIPT, '--instance', missing], { input: statusline({ five_hour: { used_percentage: 1, resets_at: 1 } }), encoding: 'utf8' })
+  assert.equal(wrong.status, 2)
+  assert.match(wrong.stderr, /instance root not found/)
+  assert.ok(!existsSync(missing), 'a mistyped --instance creates nothing')
+  assert.deepEqual(readdirSync(join(inst, '.claude')).filter(name => name.includes('quota')), ['quota.json'], 'no temporary file is left')
 })
 
 function outRun() {
