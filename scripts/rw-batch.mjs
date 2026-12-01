@@ -101,17 +101,16 @@ if (process.argv[2] === 'review-brief') {
   }
   if (!options['--reviewer'] || !options['--instance']) { console.error(USAGE); process.exit(1); }
   const root = resolve(options['--instance']), made = reviewBrief({ teamRoot: join(root, 'kit'), instanceRoot: root, reviewer: options['--reviewer'], tickets: options['--ticket'] });
-  // A brief is long: it is written out in full before the process ends.
   if (made.notice) console.error(made.notice);
-  if (made.errors) print(made); else await new Promise(done => process.stdout.write(made.brief, done));
+  if (made.errors) print(made); else await new Promise(done => process.stdout.write(made.prompt, done));
   process.exit();
 }
 if (process.argv[2] === 'periodic-brief') {
   const [flag, reviewer, flag2, root, ...extra] = process.argv.slice(3), options = { [flag]: reviewer, [flag2]: root };
   if (extra.length || !options['--reviewer'] || !options['--instance']) { console.error(USAGE); process.exit(1); }
   const made = periodicBrief({ teamRoot: join(resolve(options['--instance']), 'kit'), instanceRoot: resolve(options['--instance']), reviewer: options['--reviewer'] });
-  // A brief is long: it is written out in full before the process ends. With nothing to review, the record is printed.
-  if (made.brief) await new Promise(done => process.stdout.write(made.brief, done)); else print(made);
+  // With nothing to review, the record is printed.
+  if (made.prompt) await new Promise(done => process.stdout.write(made.prompt, done)); else print(made);
   process.exit();
 }
 if (process.argv[2] === 'review' || process.argv[2] === 'periodic') {

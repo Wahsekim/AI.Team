@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync, renameSync, mkdtempSync, rmSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { readFileSync, writeFileSync, renameSync, mkdtempSync, rmSync, mkdirSync } from 'node:fs';
+import { join, resolve, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { digest } from '../loop/contracts.mjs';
@@ -9,8 +9,8 @@ import { readBoundary, stateOf } from './write-boundary.mjs';
 import { runCommands, confirmedOf } from './run-commands.mjs';
 import { AFTER_FILE, REVIEW_FILE, contentOf, plain } from './batch.mjs';
 import { openBatch, intact, Refusal } from './batch-close.mjs';
-import { briefsOf, verdictsOf, finalOf, headingOf, changedSince, madeBefore } from './review-judge.mjs';
-import { READ_RULE, readingOf, linksOf } from './read-coverage.mjs';
+import { briefsOf, verdictsOf, finalOf, headingOf, changedSince, madeBefore, briefFileOf } from './review-judge.mjs';
+import { READ_RULE, readingOf, linksOf, linesOf, limitOf, offsetsOf } from './read-coverage.mjs';
 export { REVIEW_FILE };
 
 // ADR 0011, decisions 11 and 12: the brief a reviewer of a batch in review works from. The kit builds it from what
@@ -25,6 +25,37 @@ const need = (condition, reason) => { if (!condition) throw new Refusal(reason);
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const sealed = body => ({ ...body, digest: digest(body) });
 export const lines = value => (Array.isArray(value) ? value : [value]).map(item => `- ${item}`).join('\n');
+// The Read tool cuts a line over 2,000 characters, and a brief is read from its file: no line of a brief is longer than
+// MAX_LINE. An unchanged line of a diff is cut to CONTEXT_KEPT characters; any other long line is folded into pieces of
+// FOLD characters, nothing dropped.
+export const MAX_LINE = 1000;
+const CONTEXT_KEPT = 200, FOLD = 900, FOLD_MARK = '\u21aa ';
+const FOLDED = `A line of this brief longer than ${MAX_LINE} characters is folded: each further piece of it starts a new line with ${FOLD_MARK.trim()} and a space. An unchanged line of a diff that long is cut, and says so.`;
+// The Read tool drops a carriage return before a line end and keeps one inside a line, so a brief holding one would not read
+// back as the kit wrote it: each is shown as CR_MARK.
+const CR_MARK = '␍';
+const RETURNS = `A carriage return in the text below, from a diff, a command's output or a file, is shown as ${CR_MARK}.`;
+const prefixOf = (line, size) => line.slice(0, size).replace(/[\ud800-\udbff]$/, '');
+export const cutContext = diff => diff.split('\n').map(line => line.startsWith(' ') && line.length > MAX_LINE
+  ? `${prefixOf(line, CONTEXT_KEPT)} [unchanged line cut: ${CONTEXT_KEPT} of its ${line.length} characters shown]` : line).join('\n');
+const fold = line => line.length <= MAX_LINE ? line : line.match(new RegExp(`[\\s\\S]{1,${FOLD}}`, 'gu')).join(`\n${FOLD_MARK}`);
+// The sections of a brief joined, with a note after its opening paragraph for each way a line is shown otherwise than it is.
+export const bounded = sections => {
+  const long = sections.some(section => section.split('\n').some(line => line.length > MAX_LINE)), returns = sections.some(section => section.includes('\r'));
+  const notes = [...(long ? [FOLDED] : []), ...(returns ? [RETURNS] : [])];
+  return [...sections.slice(0, 2), ...notes, ...sections.slice(2)].join('\n\n').replaceAll('\r', CR_MARK).split('\n').map(fold).join('\n') + '\n';
+};
+// The brief kept in the team folder, and the short prompt the PM dispatches the reviewer with: the reviewer Reads the
+// file, and the judging rebuilds the brief from those Reads in the transcript.
+export function keepBrief(file, body, briefDigest) {
+  const brief = `${body}\nbriefDigest: ${briefDigest}\n`, count = linesOf(Buffer.from(brief)), limit = limitOf(count, Buffer.byteLength(brief));
+  mkdirSync(dirname(file), { recursive: true }); writeFileSync(`${file}.tmp`, brief); renameSync(`${file}.tmp`, file);
+  const how = limit ? `in ranges, each Read with limit ${limit}, at offsets ${offsetsOf(count, limit)}` : 'in one Read with no offset and no limit';
+  const prompt = [body.slice(0, body.indexOf('\n')),
+    `Your brief is the file ${file} (${count} lines). Before anything else, open it with your Read tool by that path and read all of it, ${how}. The kit accepts your report only when your Reads of that file together return each of its lines, through its briefDigest line, as the kit wrote them. Then follow the brief.`,
+    `briefDigest: ${briefDigest}`].join('\n\n') + '\n';
+  return { brief, file, prompt };
+}
 
 // How a reviewer reads a flagged file, in a batch brief and a periodic one alike; the judging applies the same rule.
 export const OPEN_RULE = `${READ_RULE}. A file marked below with ranges is read with the limit it gives, at each offset it gives, so that no Read is cut. A file marked as not opened is not read. A line not covered refuses the report`;
@@ -38,9 +69,7 @@ export const toOpen = (product, item, gone) => lines(item.flaggedFiles.map(path 
   if (kind === 'large') return `${absolute} (${Math.ceil(file.size / 1024)} KB, too large to read whole: not opened; judge it from its diff where this brief shows one, and report a rule you cannot judge from it as not-checked, naming this file in its note)`;
   if (kind === 'media') return `${absolute} (an image, a PDF or a notebook: one Read of it)`;
   if (!limit) return absolute;
-  const count = Math.ceil(file.lines / limit), at = i => 1 + i * limit;
-  const offsets = count > 6 ? `${at(0)}, ${at(1)}, ${at(2)} and so on to ${at(count - 1)}` : Array.from({ length: count }, (_, i) => at(i)).join(', ');
-  return `${absolute} (${file.lines} lines, ${Math.ceil(file.size / 1024)} KB: read it in ranges, each Read with limit ${limit}, at offsets ${offsets})`;
+  return `${absolute} (${file.lines} lines, ${Math.ceil(file.size / 1024)} KB: read it in ranges, each Read with limit ${limit}, at offsets ${offsetsOf(file.lines, limit)})`;
 }));
 
 // The ticket paths' change from the batch's start, untracked files included, through an index of its own; over the cap,
@@ -51,9 +80,9 @@ function diffOf(product, head, paths) {
   try {
     const steps = [gitRun(product, ['read-tree', head], { env }),
       gitRun(product, ['--literal-pathspecs', 'add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'], { env, input: paths.join('\0') })];
-    const whole = diff(head), each = fenced(whole.stdout ?? '', 'diff').length > DIFF_CAP ? paths.map(path => diff('--no-renames', head, '--', path)) : [];
+    const whole = diff(head), each = fenced(cutContext(whole.stdout ?? ''), 'diff').length > DIFF_CAP ? paths.map(path => diff('--no-renames', head, '--', path)) : [];
     need([...steps, whole, ...each].every(step => step.status === 0 && !step.error), 'The diff of the tickets could not be made');
-    return { whole: whole.stdout, files: each.length ? paths.map((path, i) => ({ path, diff: each[i].stdout })) : null };
+    return { whole: cutContext(whole.stdout), files: each.length ? paths.map((path, i) => ({ path, diff: cutContext(each[i].stdout) })) : null };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 // The ways one path's diff can be shown, longest first: whole, its removed lines under their hunk headers, a line naming it.
@@ -101,7 +130,7 @@ function render({ instance, batch, reviewer, attempt, tickets, diff, rules, adrs
   const resumed = tickets.filter(({ frozen }) => frozen.resume).map(({ ticket, frozen }) => `${ticket.id} resumed earlier work: its patch is ${join(instance, frozen.resume.patch)}; read it whole for the change it made, then the changed paths for what this batch added`);
   const diffText = !diff.files ? fenced(diff.whole, 'diff') : overCap(diff, resumed);
   const runs = verification.map(run => `### \`${run.command}\`: exit ${run.exit}${run.timedOut ? ' (stopped at the time limit)' : ''}\n${fenced(run.tail)}`).join('\n\n');
-  return [headingOf(reviewer, batch.runId, attempt),
+  return bounded([headingOf(reviewer, batch.runId, attempt),
     `You review the tickets below as ${reviewer}. You write nothing in the product and run no shell command: the kit ran the verification commands and gives their output here. Follow the protocol.`,
     ...(retryReason ? ['## Why you are dispatched again', `Your earlier attempt was refused by the kit: ${retryReason}. This attempt is the last one.`] : []),
     '## Protocol', protocol.trim(), '## Tickets', ticketText, `## Diff from ${batch.productHead}`, diffText,
@@ -110,7 +139,7 @@ function render({ instance, batch, reviewer, attempt, tickets, diff, rules, adrs
     '## Verification run by the kit, from the product root', runs || 'No command was run.',
     ...(dropped.length ? [`Frozen in the batch but no longer confirmed for the team, so not run: ${dropped.join(' | ')}`] : []),
     '## Report', 'Return your report as JSON in this shape; return it as the last fenced json block of your final message.',
-    fenced(JSON.stringify(REPORT(reviewer, '<the briefDigest below>'), null, 2), 'json')].join('\n\n') + '\n';
+    fenced(JSON.stringify(REPORT(reviewer, '<the briefDigest below>'), null, 2), 'json')]);
 }
 
 // The team's own review protocol, or the kit's.
@@ -175,7 +204,7 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
     const protocol = protocolOf(instance);
     const attempt = entries.length + 1, diff = diffOf(product, batch.productHead, briefed);
     const body = render({ instance, batch, reviewer, attempt, tickets, diff, rules, adrs, verification, dropped, protocol, retryReason }), briefDigest = digest(body);
-    const brief = `${body}\nbriefDigest: ${briefDigest}\n`;
+    const kept = keepBrief(briefFileOf(instance, batch.runId, reviewer, attempt), body, briefDigest);
     // The briefs of a batch are numbered across its reviewers, so resolve can tell which run of the commands came last.
     const seq = 1 + Math.max(0, ...batch.review.reviewers.flatMap(name => briefsOf(instance, name, batch.runId)).map(entry => entry.seq ?? 0));
     const record = sealed({ schemaVersion: 1, stage: 'review-brief', runId: batch.runId, reviewer, wrapper, attempt, seq, briefDigest, madeAt: new Date().toISOString(),
@@ -186,7 +215,7 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
     // resolve holds the batch on a failure here while it is the latest brief of the batch, so the PM hears of it now.
     const failed = verification.filter(entry => entry.exit !== 0 || entry.timedOut).map(entry => `${plain(entry.command)} (${entry.timedOut ? 'timed out' : `exit ${entry.exit}`})`);
     const notice = failed.length ? `A verification command failed or timed out when this brief was made: ${failed.join(', ')}. If it is flaky or its cause is gone, brief again with: rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root> before dispatching the reviewer; resolve reads the latest brief of any reviewer.` : undefined;
-    return { brief, record, ...(notice ? { notice } : {}) };
+    return { ...kept, record, ...(notice ? { notice } : {}) };
   } catch (error) {
     return { errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The brief could not be made: ${error?.code ?? error?.message}` }] };
   }

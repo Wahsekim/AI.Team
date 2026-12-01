@@ -788,8 +788,12 @@ a narrower pattern would miss `oauth/` or `authz.js`.
 - **While a batch is in review** "before", a mode switch and a change of limits
   are refused. `abort` closes the review state and archives the batch with
   nothing committed; `resolve` ends the review state once every verdict is in.
-- **`review-brief --reviewer R`** prints the brief the PM gives reviewer R's
-  wrapper, and appends it, sealed, to `rw-batch-review-R.json` (one entry per
+- **`review-brief --reviewer R`** writes the brief for reviewer R's wrapper,
+  body and `briefDigest:` line, to `reviews/briefs/<run id>/R-<attempt>.md` in
+  the team folder, and prints a short dispatch prompt: the brief's heading, the
+  file's absolute path and line count, how to Read it (one Read, or ranges sized
+  as for a flagged file), and the `briefDigest`. The PM dispatches with that
+  prompt and never retypes the brief. It appends the brief record, sealed, to `rw-batch-review-R.json` (one entry per
   attempt: run, reviewer, wrapper, attempt, `seq` (one more than the highest
   `seq` among the briefs of this batch, every reviewer's), `briefDigest`,
   `madeAt`, the tickets with
@@ -853,6 +857,24 @@ a narrower pattern would miss `oauth/` or `authz.js`.
   verdict or another reviewer's report. The diff and each output tail sit in a
   fence longer than any backtick run inside them, so worker text cannot close
   it and forge a section.
+- **Line length.** The Read tool cuts a line over 2,000 characters, so no line
+  of a brief is longer than 1,000 (`MAX_LINE`). An unchanged context line of
+  the diff (one starting with a space) over 1,000 characters is cut to its
+  first 200, followed by `[unchanged line cut: 200 of its N characters shown]`:
+  it is not part of the change, and a minified file's context line can run to
+  tens of thousands of characters. Every other long line, an added or removed
+  line of the diff included, is folded into pieces of 900 characters, each
+  further piece on its own line starting with `↪ `; nothing is dropped. A brief
+  with a folded line says so after its opening paragraph. The cut is made
+  before the 60,000-character cap is measured; folding adds a few characters
+  after it.
+- **Carriage returns.** The Read tool drops a carriage return before a line
+  end and keeps one inside a line, so each carriage return the brief would
+  hold (a CRLF file in the diff, a command's output, the protocol file) is
+  shown as `␍`, before the digest is taken, and the brief says so after its
+  opening paragraph. The brief then reads back from its file as the kit wrote
+  it, and the prompt path sees the same body. A byte order mark is kept: the
+  Read tool drops one only at the start of the file, which is the heading.
 - **The kit runs the verification commands** for the brief
   (`src/router-worker/run-commands.mjs`): only a command both frozen in the
   batch and in the team's bound `allowedCommands`, with `/bin/sh -c` from the
@@ -892,9 +914,18 @@ offline on transcript fixtures.
   `<projects>` is `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects` (an
   engine workflow's agents lie under `workflows/` and are refused); its
   `.meta.json` names R's wrapper as `agentType`; its first user entry is not
-  relayed by the workflow harness and carries R's latest brief unchanged (the
-  body between the brief's heading and its `briefDigest:` line has that
-  digest); and its `Read` tool calls of the absolute path of each flagged file
+  relayed by the workflow harness, carries the brief (below) as the B2 and B3
+  scan does, and carries R's latest brief unchanged, in one of two ways: the
+  prompt holds it (the body between the brief's heading and its
+  `briefDigest:` line has that digest), or the transcript's successful `Read` results of the brief
+  file, by its exact absolute path, together return each line from 1 through
+  the `briefDigest:` line, the body before it having that digest and the
+  brief's heading as line 1. The lines are rebuilt from the `tool_result`
+  text in the transcript (each line after its number and a tab, numbered one
+  after another), never from the file at judging, which could have changed
+  after the Read; two results giving one line differently, a gap, a Read of
+  another path or a copy, or a Read that stops early, are
+  `REVIEW_BRIEF_NOT_FOUND`; and its `Read` tool calls of the absolute path of each flagged file
   that is text or media evidence it. A `Read` counts only when the
   `tool_result` with its `tool_use_id` is in the transcript and is not an
   error. One such `Read` evidences a media file, a PDF read with `pages`
@@ -939,7 +970,8 @@ offline on transcript fixtures.
     uses the attempt. `--no-answer` is for a dispatch that left no transcript.
 
   A transcript carries a brief when its first user entry has the brief's
-  heading as a line (`# Batch review brief: R, run <run>, attempt <n>`); it
+  heading as a line (`# Batch review brief: R, run <run>, attempt <n>`), or
+  names the absolute path of the file the kit kept that brief in; it
   began at that entry's `timestamp` (then by path). The scan for B2 and B3
   looks in every session of every project folder under `<projects>`
   (`<projects>/*/*/subagents/agent-*.jsonl`) whose `.meta.json` names R's
@@ -1228,7 +1260,8 @@ What no trigger flags is read by Security once and Architect once every
   does not reset the count.
 - **Every dispatch is judged** by rules B1 to B3 of a batch review, on R's
   latest brief of the open period, whose heading is `# Periodic review brief:
-  R, period <id>, attempt <n>`. `periodic-brief` makes no new brief while that
+  R, period <id>, attempt <n>`, kept in `reviews/briefs/<period id>/R-<n>.md`
+  and dispatched by the short prompt `periodic-brief` prints. `periodic-brief` makes no new brief while that
   brief has no judged transcript and no recorded no-answer, except when a path
   it pinned no longer holds what it pinned: `periodic` refuses such a
   judgment and says to brief again, and the new brief is then made with the

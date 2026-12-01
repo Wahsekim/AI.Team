@@ -9,7 +9,7 @@ import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { abortBatch } from '../src/router-worker/batch.mjs';
 import { periodicBrief, judgePeriodic, recordPeriodicNoAnswer, hardeningInterval, periodicDue, periodicDueReason } from '../src/router-worker/review-periodic.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, reportOf, failing, changed } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, reportOf, failing, changed, briefReads, flaggedReads } from './fixtures/router-worker/review.mjs';
 
 // A live team whose charter sets the interval to `interval` committed tickets.
 function team(t, interval = 2) {
@@ -183,7 +183,10 @@ test('a periodic reviewer that stopped without a report is judged, not recorded 
   assert.deepEqual(f.periodicLines(), [], 'nothing is recorded');
   const judged = f.periodic('security', stopped);
   assert.deepEqual([judged.outcome, judged.attempt, judged.refusals.map(item => item.code)], ['refused', 1, ['REVIEW_NO_REPORT']]);
-  const healthy = f.periodic('security', transcriptOf(f, f.periodicBrief('security')));
+  // The healthy dispatch names the brief file and Reads it, in ranges.
+  const second = f.periodicBrief('security');
+  assert.ok(second.file.endsWith('/security-2.md') && second.prompt.includes(second.file) && !second.prompt.includes('## Protocol'), second.prompt);
+  const healthy = f.periodic('security', transcriptOf(f, second, { prompt: second.prompt, reads: [...briefReads(second, 10), ...flaggedReads(f, second)] }));
   assert.deepEqual([healthy.outcome, healthy.attempt], ['accepted', 2], JSON.stringify(healthy));
 });
 

@@ -215,11 +215,13 @@ A batch is in review when a ticket that passed is flagged for a reviewer:
 over no batch, mode switch or change of limits starts. For each reviewer R
 that `after` names:
 
-1. `review-brief --reviewer R` prints R's brief. Save it to a file. When it
-   warns on standard error that a verification command failed, and the
-   failure is flaky or its cause is gone, brief again before dispatching.
+1. `review-brief --reviewer R` keeps R's brief under `reviews/briefs/` and
+   prints a short dispatch prompt naming that file. When it warns on standard
+   error that a verification command failed, and the failure is flaky or its
+   cause is gone, brief again before dispatching.
 2. Dispatch R's wrapper from the PM's own session as a new agent, with the
-   brief unchanged as its prompt. A reviewer started inside an engine
+   printed prompt unchanged as its prompt. The reviewer Reads the brief file
+   whole; do not retype the brief. A reviewer started inside an engine
    workflow is refused.
 3. `review --reviewer R --transcript <path>`, with the reviewer's transcript,
    `<projects>/<project>/<session>/subagents/agent-<id>.jsonl`. The kit
@@ -275,7 +277,7 @@ When `before` refuses with `PERIODIC_REVIEW_DUE`, a reviewer's count of
 committed tickets reached the interval set in the charter. Between batches,
 for that reviewer R:
 
-1. `periodic-brief --reviewer R` prints the brief, or records
+1. `periodic-brief --reviewer R` prints the dispatch prompt, or records
    `nothing-to-review`.
 2. Dispatch R's wrapper with it, as in a batch review.
 3. `periodic --reviewer R --transcript <path> --meter METER.json`.
