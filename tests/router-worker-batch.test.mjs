@@ -274,18 +274,18 @@ test('CLI: before prints the batch record with the preflight manifest chained in
   assert.equal(cleared.status, 0, cleared.stderr); assert.equal(JSON.parse(cleared.stdout).stage, 'batch-aborted'); assert.equal(readLease({ productRoot: f.product }).status, 'free'); assert.equal(run('abort', '--instance', f.root).status, 2);
 });
 
-test('CLI: before --receipt prints the run id, the digest, what the owner is told, the next step and the args of the record unchanged, in fewer bytes', t => {
+test('CLI: before --receipt prints the run id, the digest, what the owner is told, the launch script and the next step, in fewer bytes', t => {
   const f = live(t), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });
   writeFileSync(file, JSON.stringify(batchOf(ticket('US-01', ['src/a.js'])))); writeFileSync(join(f.product, 'notes.txt'), 'x\n');
   assert.equal(run('before', file, '--instance', f.root, '--receipt', '--receipt').status, 1);
   const done = run('before', file, '--instance', f.root, '--receipt', '--start-as-is');
   assert.equal(done.status, 0, done.stdout + done.stderr);
   const receipt = JSON.parse(done.stdout), record = JSON.parse(readFileSync(join(f.root, BATCH_FILE), 'utf8'));
-  assert.equal(JSON.stringify(receipt.args), JSON.stringify(record.args), 'the args the engine gets are the record\'s, byte for byte'); assert.equal(digest(receipt.args), digest(record.args));
-  assert.deepEqual([receipt.runId, receipt.digest, receipt.record], [record.runId, record.digest, join(f.root, BATCH_FILE)]);
+  assert.equal(receipt.args, undefined, 'the args stay in the record and in the launch script');
+  assert.deepEqual([receipt.runId, receipt.digest, receipt.record, receipt.scriptPath], [record.runId, record.digest, join(f.root, BATCH_FILE), join(f.root, 'rw-batch-launch.js')]);
   assert.deepEqual([receipt.startedAsIs, receipt.preexisting], [true, ['notes.txt']]);
   assert.deepEqual([receipt.triggerChanges, receipt.outsideCommits, receipt.ceiling], [record.triggerChanges, record.outsideCommits, record.ceiling]);
-  assert.match(receipt.next, /run-n-rounds.*rw-batch\.mjs after RESULT\.json/);
+  assert.match(receipt.next, /Workflow tool with \{"scriptPath":.*rw-batch\.mjs after RESULT\.json/);
   const full = Buffer.byteLength(JSON.stringify(record, null, 2) + '\n'), short = Buffer.byteLength(done.stdout);
   t.diagnostic(`before prints ${full} bytes as the record, ${short} as the receipt; args ${Buffer.byteLength(JSON.stringify(record.args, null, 2))}`);
   assert.ok(short < full, `${short} < ${full}`);
@@ -329,7 +329,7 @@ test('after matches the engine return, closes the boundary and frees the lock; c
   assert.deepEqual(f.log(), ['US-01: Ticket US-01', 'feat(api): tags endpoint']); assert.equal(f.status(), '', 'the product is clean again');
   assert.deepEqual(git(f.product, 'show', '--name-only', '--format=', 'HEAD~1').trim().split('\n').sort(), ['src/app.js', 'src/list/view.js'], 'each commit holds its ticket\'s files only');
   assert.equal(git(f.product, 'symbolic-ref', '--short', 'HEAD').trim(), 'work');
-  assert.deepEqual(readdirSync(join(f.root, 'batches', f.open.runId)).sort(), ['after.json', 'batch.json', 'commit.json', 'commits.json', 'return.json']); assert.equal(existsSync(join(f.root, BATCH_FILE)), false); assert.equal(existsSync(join(f.root, AFTER_FILE)), false);
+  assert.deepEqual(readdirSync(join(f.root, 'batches', f.open.runId)).sort(), ['after.json', 'batch.json', 'commit.json', 'commits.json', 'launch.js', 'return.json']); assert.equal(existsSync(join(f.root, BATCH_FILE)), false); assert.equal(existsSync(join(f.root, AFTER_FILE)), false);
   assert.match(f.read('pm-decisions.md'), /BATCH \S+ CLOSED \(clean\): 2 of 2 ticket\(s\) passed; 2 to commit, 0 changed path\(s\) left/); assert.match(f.read('pm-decisions.md'), /BATCH \S+ COMMITTED on work: 2 commit\(s\).*Nothing was pushed/);
   f.unmetered(); const next = await f.before(batchOf(ticket('US-03', ['src/b.js'])));
   assert.equal(next.errors, undefined, JSON.stringify(next.errors)); assert.notEqual(next.runId, f.open.runId);
@@ -372,7 +372,7 @@ test('after refuses a return that is not this batch\'s and changes nothing; find
   const out = abortBatch({ teamRoot: f.kit, instanceRoot: f.root });
   assert.equal(out.errors, undefined, JSON.stringify(out.errors)); assert.equal(out.stage, 'batch-archived-without-commit');
   assert.equal(out.lockReleased, 'already-free', 'after had released the lock; abort does not say it failed to');
-  assert.deepEqual(readdirSync(join(f.root, 'batches', f.open.runId)).sort(), ['abandoned.json', 'after.json', 'batch.json', 'return.json']); assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
+  assert.deepEqual(readdirSync(join(f.root, 'batches', f.open.runId)).sort(), ['abandoned.json', 'after.json', 'batch.json', 'launch.js', 'return.json']); assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
   assert.match(f.read('pm-decisions.md'), /ARCHIVED WITHOUT COMMIT by rw-batch\.mjs abort/); assert.ok(f.status().includes('src/app.js'), 'the work is still there');
   f.unmetered(); assert.equal((await f.before(batchOf(ticket('US-07', ['src/q.js'])), { startAsIs: true })).errors, undefined, 'and the team can open its next batch');
   const noHook = await ran(t, { tickets: two, edits: { 'src/app.js': 'export const x = 2;\n' }, hook: false });
@@ -536,7 +536,7 @@ test('commit resumes by the commits it recorded, and refuses a branch that is no
   assert.match(refusal(f.commit()).reason, /git commit failed for ticket US-02 \(1 of 2 made\)/);
   rmSync(join(f.base, 'block'));
   const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors)); assert.deepEqual(f.log(), ['[auto] US-01: Ticket US-01', '[auto] feat(api): tags endpoint']);
-  assert.deepEqual(readdirSync(join(f.root, 'batches', f.open.runId)).sort(), ['after.json', 'batch.json', 'commit.json', 'commits.json', 'return.json']);
+  assert.deepEqual(readdirSync(join(f.root, 'batches', f.open.runId)).sort(), ['after.json', 'batch.json', 'commit.json', 'commits.json', 'launch.js', 'return.json']);
   // The branch rewound between after and commit.
   const rewound = live(t); git(rewound.product, 'commit', '-q', '--allow-empty', '-m', 'extra');
   const open = await rewound.before(batchOf(ticket('US-01', ['src/new.js'])));
