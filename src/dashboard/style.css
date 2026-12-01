@@ -125,3 +125,17 @@ body{margin:0;background:light-dark(#eef0f4,#0e1015)}
 .dash .footer{display:flex;justify-content:space-between;gap:6px 10px;padding:10px 20px;border-top:1px solid var(--edge);background:var(--paper);font-size:11px;color:var(--muted);flex-wrap:wrap}
 @media(max-width:840px){.dash .workspace{grid-template-columns:170px minmax(0,1fr)}.dash .main{padding:20px 16px}.dash .nodes{gap:14px}.dash .node:after{width:15px}.dash .node-title{gap:5px;font-size:11px}.dash .node-icon{width:22px;height:22px}.dash .node{padding:10px 8px}.dash .quota-note{display:none}.dash .quota{gap:8px 15px}.dash .inspect-body{grid-template-columns:1fr}.dash .inspect-facts{border:0;border-top:1px solid var(--edge);padding:12px 0 0}.dash .crumb{display:none}}
 @media(max-width:620px){.dash .workspace{display:flex;flex-direction:column}.dash .main{order:0;padding:20px 16px}.dash .sidebar{order:1;border-right:0;border-top:1px solid var(--edge)}.dash .quota{padding:8px 14px}.dash .quota-label{width:100%}.dash .appbar{padding:12px 14px}.dash .projectline{padding:13px 14px}.dash .project-stats{gap:6px 15px}.dash h1{font-size:22px}.dash .hero{flex-direction:column;gap:6px}.dash .task-usage{text-align:left;max-width:none}.dash .task-usage strong{font-size:20px}.dash .goal{font-size:11px}.dash .nodes{grid-template-columns:1fr;gap:12px}.dash .node{min-height:0}.dash .node:after{display:none}.dash .canvas{padding:12px 10px}.dash .footer{padding:10px 14px}.dash .return-path{display:none}}
+.dash .review{margin-top:16px;border:1px solid var(--edge);border-radius:10px;background:var(--paper);overflow:hidden}
+.dash .review-body{padding:16px 17px;display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:22px;font-size:12px}
+.dash .review-facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;align-content:start}
+.dash .review-facts dt{color:var(--muted)}
+.dash .review-facts dd{margin:0;overflow-wrap:anywhere}
+.dash .commands{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:4px}
+.dash .commands code{overflow-wrap:anywhere}
+.dash .commands .ok{color:var(--green)}
+.dash .commands .bad{color:var(--red)}
+.dash .history ol{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:8px}
+.dash .history li{display:grid;gap:1px;padding:6px 8px;border:1px solid var(--edge);border-radius:6px}
+.dash .history li.current{border-color:var(--blue)}
+.dash .history-run{overflow-wrap:anywhere;color:var(--ink)}
+@media(max-width:840px){.dash .review-body{grid-template-columns:1fr}}

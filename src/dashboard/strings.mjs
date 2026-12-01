@@ -56,6 +56,10 @@ export const STRINGS = {
   notDispatched: 'Not dispatched',
   mainSession: 'PM session · whole session',
   outputMeter: 'Output (engine)',
+  history: 'Batches',
+  batchPhase: { open: 'open', returned: 'returned', closed: 'closed, not committed', committed: 'committed', archived: 'archived without commit' },
+  reviewTitle: 'Review evidence',
+  noLinks: 'No links to the forge or tracker: the profile gives no URL pattern for them.',
   rework: {
     suggested: 'Check not passed · rework request handed back to PM (return suggested, not re-dispatched)',
     redispatched: 'Re-dispatched after a failed check',

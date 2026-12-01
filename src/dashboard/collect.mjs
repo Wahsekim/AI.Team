@@ -16,7 +16,7 @@ const QUOTA_STALE_MS = 10 * 60 * 1000
 const MEASURE_SPAWN = fileURLToPath(new URL('../../scripts/measure-spawn.mjs', import.meta.url))
 const QUOTA_WINDOWS = [['five_hour', '5h'], ['seven_day', '7d']]
 const SETTLED_WHEN = 'figure exists at settlement, after the batch closes'
-const ARTIFACTS = ['batch.json', 'return.json', 'after.json', 'settlement.json', 'commits.json', 'abandoned.json']
+const ARTIFACTS = ['batch.json', 'return.json', 'after.json', 'settlement.json', 'commits.json', 'commit.json', 'reviews.json', 'abandoned.json']
 
 function readJSON(path) {
   if (!existsSync(path)) return null
@@ -55,10 +55,42 @@ function readBatch(inst, loc) {
   return rec
 }
 
-function latestArchived(inst, archived) {
+function archivedBatches(inst, archived) {
   const stamp = rec => rec['after.json'].data?.closedAt ?? rec['batch.json'].data?.openedAt ?? ''
   return archived.map(loc => readBatch(inst, loc)).filter(rec => rec['batch.json'].data)
-    .sort((a, b) => stamp(a).localeCompare(stamp(b))).at(-1) ?? null
+    .sort((a, b) => stamp(a).localeCompare(stamp(b)))
+}
+
+const phaseOf = rec => (rec['abandoned.json'].data ? 'archived' : rec['commit.json'].data || rec['commits.json'].data?.commits?.length ? 'committed'
+  : rec['after.json'].data ? 'closed' : rec['return.json'].data ? 'returned' : 'open')
+
+// Every batch of the instance, oldest first, one per runId, so a halted one stays visible after the next opens.
+function historyOf(recs) {
+  const byRun = new Map(recs.map(rec => [rec['batch.json'].data.runId, rec]))
+  return [...byRun.values()].map(rec => {
+    const batch = rec['batch.json'].data, ret = rec['return.json'].data, after = rec['after.json'].data, s = rec['settlement.json'].data
+    const commits = (rec['commits.json'].data ?? rec['commit.json'].data)?.commits ?? []
+    const halt = ret?.haltReason && ret.haltReason !== 'count-complete' ? ret.haltReason.split(':')[0] : null
+    return {
+      runId: batch.runId, phase: phaseOf(rec), openedAt: batch.openedAt, halt,
+      tickets: (batch.tickets ?? []).length,
+      passed: after ? after.tickets.filter(t => t.status === 'passed').length : null,
+      commits: commits.filter(c => /^[a-f0-9]{40}$/.test(c.sha ?? '')).length,
+      tokens: s ? available(s.run?.totalTokens, `${rec['settlement.json'].rel} run.totalTokens`) : counting('settlement.json', 'not settled yet'),
+    }
+  }).sort((a, b) => a.openedAt.localeCompare(b.openedAt))
+}
+
+// Settled tokens per ticket over every batch it ran in, one figure per runId.
+function ticketTotals(settlements) {
+  const byRun = new Map(settlements.filter(s => s.runId).map(s => [s.runId, s]))
+  const totals = new Map()
+  for (const s of byRun.values()) for (const t of s.tickets ?? []) {
+    if (!Number.isFinite(t.spentTokens)) continue
+    const prev = totals.get(t.ticket) ?? { tokens: 0, runs: 0 }
+    totals.set(t.ticket, { tokens: prev.tokens + t.spentTokens, runs: prev.runs + 1 })
+  }
+  return totals
 }
 
 function artifactsOf(inst, rec) {
@@ -93,14 +125,15 @@ function readSplit(transcripts) {
 function collectBatch(inst, rec, ctx) {
   const batch = rec['batch.json'].data, ret = rec['return.json'].data, after = rec['after.json'].data
   const settlement = rec['settlement.json'].data, abandoned = rec['abandoned.json'].data
-  const phase = abandoned ? 'archived' : after ? 'closed' : ret ? 'returned' : 'open'
+  const phase = phaseOf(rec)
   const artifacts = artifactsOf(inst, rec)
   const plan = batch.args?.plan ?? [], maxAttempts = batch.args?.maxAttemptsPerTicket ?? 1
   const rounds = ret ? null : roundsFromLog(ctx.log, plan, { from: batch.openedAt, to: ctx.now.toISOString() })
   const progress = rounds && liveProgress(rounds, plan, maxAttempts)
   const running = settlement ? null : runningTokens(ctx.split, batch, ctx.settledIds)
   const run = {
-    batch, ret, after, settlement, abandoned, commits: rec['commits.json'].data, phase, progress, running,
+    batch, ret, after, settlement, abandoned, commits: rec['commits.json'].data ?? rec['commit.json'].data, phase, progress, running,
+    verdicts: rec['reviews.json'].data?.entries ?? [], totals: ctx.totals,
     teamMode: ctx.teamMode, log: ctx.log, split: ctx.split, now: ctx.now.toISOString(), artifacts,
   }
   const tickets = (batch.tickets ?? []).map(spec => deriveTicket(spec, run))
@@ -147,6 +180,11 @@ function collectBatch(inst, rec, ctx) {
     halt: ret ? available({ reason: ret.haltReason, requiresAck: Boolean(ret.haltRequiresAcknowledgement) }, 'return.json haltReason') : unavailable('no engine result yet'),
     blockers: after ? available(after.account?.blockers ?? [], 'after.json account.blockers') : unavailable('batch not closed yet'),
     next: abandoned ? [abandoned.next] : after?.next ?? [],
+    verification: Array.isArray(after?.verification?.commands) && after.verification.commands.length
+      ? available(after.verification.commands.map(c => ({ command: c.command, exit: c.again?.exit ?? c.exit, timedOut: Boolean(c.again?.timedOut ?? c.timedOut) })), 'after.json verification.commands (the kit, on the tree it commits)')
+      : after ? notApplicable(after.verification?.reason ?? 'the kit ran no verification for this batch') : unavailable('batch not closed yet'),
+    checkRuns: after?.checkRuns ? available(after.checkRuns.commands, 'after.json checkRuns (whole batch: the log does not say which ticket a run was for)')
+      : notApplicable('no checker run count in after.json'),
     guardian: ret?.guardian ? available({ verdict: ret.guardian.verdict, findings: (after?.findings ?? []).map(f => f.code) }, 'return.json guardian.verdict, after.json findings[].code')
       : unavailable('no guardian result yet'),
     activeTicketId,
@@ -187,7 +225,7 @@ function projectName(inst, teamMode) {
 }
 
 export function readQuota(path, now) {
-  if (!path) return unavailable('no quota source configured (--quota <file>)')
+  if (!path) return notApplicable('no quota source in this instance')
   let raw
   try { raw = JSON.parse(readFileSync(path, 'utf8')) } catch (error) { return unavailable(`quota file unreadable: ${error.message}`) }
   const sampledAt = Date.parse(raw?.sampled_at)
@@ -214,8 +252,11 @@ export function collect(inst, opts = {}) {
   const ctx = {
     teamMode, now, log: readLog(join(inst, LOG_FILE)), split: readSplit(opts.transcripts),
     settledIds: new Set(settlements.flatMap(s => (s.calls ?? []).map(c => c.agentId))),
+    totals: ticketTotals(settlements),
   }
-  const rec = mode !== 'router-worker' ? null : locs.open.length ? readBatch(inst, locs.open[0]) : latestArchived(inst, locs.archived)
+  const archived = mode === 'router-worker' ? archivedBatches(inst, locs.archived) : []
+  const openRec = mode === 'router-worker' && locs.open.length ? readBatch(inst, locs.open[0]) : null
+  const rec = openRec ?? archived.at(-1) ?? null
 
   const batch = mode !== 'router-worker'
     ? unavailable('specialist mode: engine results are not kept in the instance (a lifecycle-only view is a later slice)')
@@ -230,7 +271,8 @@ export function collect(inst, opts = {}) {
       mode: teamMode ? available(`${mode}${teamMode.status ? ` · ${teamMode.status}` : ''}`, `${MODE_FILE} mode, status`) : derived('specialist', `no ${MODE_FILE}`),
     },
     quota: readQuota(opts.quota, now),
-    milestone: unavailable('milestone not declared: the instance has no declared scope (tracker is PM-only)'),
+    milestone: notApplicable('the instance declares no milestone scope'),
+    history: historyOf([...archived, ...(openRec?.['batch.json'].data ? [openRec] : [])]),
     instanceTokens: mode === 'router-worker' ? instanceTokens(settlements) : unavailable('specialist mode keeps no settled batch'),
     batch,
     sources: [
