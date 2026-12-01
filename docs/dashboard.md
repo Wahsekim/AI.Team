@@ -17,6 +17,9 @@ node scripts/dashboard.mjs --instance <instance-root> \
   --transcripts ~/.claude/projects/<project>/<session-id> \
   --quota ~/.claude/ai-team/quota.json \
   --now 2026-11-24T18:00:00Z > dashboard.html
+node scripts/dashboard.mjs --instance <instance-root> \
+  --transcripts ~/.claude/projects/<project>/<session-id> \
+  --out dashboard.html --watch 15 --refresh
 ```
 
 | Flag | Required | Effect |
@@ -25,9 +28,12 @@ node scripts/dashboard.mjs --instance <instance-root> \
 | `--transcripts <session-dir>` | no | Claude Code session folder of the PM session that ran the batch. Adds the per-step token split (input, output, cache write, cache read) and the observed model, read through `scripts/measure-spawn.mjs --json`. |
 | `--quota <file>` | no | Account quota snapshot (format below). Without it the quota bar says "Unavailable". |
 | `--now <iso>` | no | Clock used for "waiting" and "still open" durations. Default: the host clock. |
+| `--out <file>` | no | Write the page to this file (through a temporary file and a rename) instead of stdout. |
+| `--watch <seconds>` | no | With `--out`: rewrite the file every `<seconds>` until stopped. It reads files only and calls no model, so it costs no tokens. A pass that fails (a record caught mid-write) keeps the last page and says so on stderr. Not with `--now`. |
+| `--refresh` | no | With `--watch`: add a reload tag with the same period, so an open browser tab follows the file. The selected ticket and step ride in the URL fragment and survive the reload. |
 
-Exit 2 on a missing or wrong `--instance`, an unknown flag or a bad `--now`.
-Open the file in a browser. Regenerate it to refresh.
+Exit 2 on a missing or wrong `--instance`, an unknown flag, a bad `--now`, or
+`--watch` / `--refresh` without what they need. Open the file in a browser.
 
 The page is self-contained: CSS, the selection script and the 12 Lucide icons
 (ISC licence notice in `src/dashboard/icons.mjs`) are inline, and a
@@ -89,21 +95,22 @@ Paths are relative to the batch folder unless they start with `profiles/` or `.c
 | App bar | Mode | available / derived | `team-mode.json` `mode`, `status`; no file means specialist | Never. |
 | Quota | 5h and 7d used %, reset time, sampling time | available / stale | `--quota` file | No `--quota`, unreadable file, no valid window. |
 | Project line | Milestone name and scope | none | none | Always: no declared milestone exists in the instance; the tracker is PM-only. |
-| Project line | This batch tokens | available / counting | `settlement.json` `run.totalTokens` (tickets + guardian, input + cache write) | Counting until settlement. |
+| Project line | This batch tokens | available / derived / counting | `settlement.json` `run.totalTokens` (tickets + guardian, input + cache write). Before settlement, with `--transcripts`: the running sum of this batch's agents (below) | Counting until settlement, and the page says the figure exists at settlement. |
+| Project line | PM session | available / derived / counting | `settlement.json` `mainSessionTokens`, which is the whole PM session up to settlement, not this batch alone. Before settlement, with `--transcripts`: the main session file so far | Counting until settlement without `--transcripts`. |
 | Project line | Batch blockers | available | `after.json` `account.blockers` | Until the batch closes. Labelled batch blockers, not project blockers. |
 | Project line | Instance total | derived | Sum of `run.totalTokens` over every `settlement.json`, one per `runId` | No settled batch. |
-| Sidebar | Round and ceiling | available | `return.json` `itersRun`; `batch.json` `args.rounds` | Round of an open engine batch: progress lives in the Claude Code session until the engine returns. |
+| Sidebar | Round and ceiling | available / derived | `return.json` `itersRun`; before it, the worker runs in the write-boundary log (below); `batch.json` `args.rounds` | Never: an open batch with no worker call logged shows round 1. |
 | Sidebar | Ticket total | available | `batch.json` `tickets[]` | Never for a batch. |
 | Sidebar | Accepted count | available / derived | `after.json` `tickets[].status == passed`; before close `return.json` `verificationStatus` | No engine result yet. |
 | Sidebar | Run, branch, opened, closed, archived | available | `batch.json`, `after.json`, `abandoned.json` | Closed/archived until they happen. |
 | Sidebar | Run time | derived | `closedAt - openedAt`, or now minus `openedAt` while open | Never. |
 | Sidebar | Waiting for PM | derived / not-applicable | now minus `closedAt` while a halt waits for acknowledgement | An archived batch: no record says when the halt was acknowledged. |
-| Sidebar | Guardian, main session, reviews tokens (unattributed) | available / counting | `settlement.json` `calls[]` with `ticket: null`, `mainSessionTokens`, `reviewCost` | Counting until settlement. |
-| Sidebar | Output tokens (engine) | available | `return.json` `budgetStatus.loopSpent` | No engine result yet. |
+| Sidebar | Guardian, reviews tokens (unattributed) | available / counting | `settlement.json` `calls[]` with `ticket: null`, `reviewCost` | Counting until settlement. |
+| Sidebar | Output tokens (engine), ceiling, stop line | available / derived | `return.json` `budgetStatus.loopSpent`; `batch.json` `ceiling` (`outputTokens`, `stopLine`), or for an older record `return.json` `budgetStatus.ceiling` and 80% of it | Output: counting until the engine returns. Ceiling: no record holds one. |
 | Ticket | Id, title, goal, acceptance | available | `batch.json` `tickets[]` | Goal missing from the record. |
 | Ticket | Status | derived | Rules below | Never. |
 | Ticket | Attempt and ceiling | available | `return.json` `results[].attempts`; `batch.json` `limits.attemptsPerTicket` | No engine result yet ("Not dispatched"). |
-| Ticket | Ticket tokens | available / counting | `settlement.json` `tickets[].spentTokens` | Counting until settlement. |
+| Ticket | Ticket tokens | available / derived / counting | `settlement.json` `tickets[].spentTokens`; before settlement, with `--transcripts`, the running sum of the ticket's agents | Counting until settlement. |
 | Ticket | Output tokens | available | `return.json` `workerTokens + verifierTokens` | No engine result yet. |
 | Step | State | derived | `return.json` `workerStatus`, `verificationStatus`; `commits.json`; `abandoned.json` | Pending until a result exists. |
 | Step | Wrapper | available | `batch.json` `args.plan[]` | No plan entry. Commit step: not-applicable. |
@@ -112,7 +119,7 @@ Paths are relative to the batch folder unless they start with `profiles/` or `.c
 | Step | Last journal event | derived | `settlement.json` `ticketRecords[].journal.events` | "No journal event" before settlement. |
 | Step | First tool call | derived (approx.) | `.claude/rw-write-boundary.log.jsonl`, lines of the step's wrapper inside the batch window | No tool call by that wrapper. |
 | Step | Step time | derived (approx.) | Span between the first and last tool call of the wrapper | Fewer than two tool calls: journal events carry no timestamps. |
-| Step | Tokens | available / counting | `settlement.json` `calls[]` by ticket and duty, one per `agentId` | Counting until settlement. |
+| Step | Tokens | available / derived / counting | `settlement.json` `calls[]` by ticket and duty, one per `agentId`; before settlement, as for the ticket | Counting until settlement. |
 | Step | Token split | derived | `measure-spawn.mjs --json` row per `agentId` | No `--transcripts`, or the agent's transcript is not in that folder. |
 | Step | Artifacts | available | The batch record files, with their `digest` as version | A missing record shows as "not written". |
 | Footer | Collected at, timezone, sources found and missing | derived | Host clock and `Intl` timezone | Never. |
@@ -123,6 +130,31 @@ Committed; `verificationStatus` passed is Accepted · awaiting commit; worker
 worker error is Verification not passed · awaiting PM; any other engine result
 is in progress; no result is Not dispatched, or, in an open batch,
 "progress not recorded in the instance".
+
+## An open batch
+
+The engine returns its record only at the end, so before `return.json` exists
+the page reads two other sources, and labels both "approx.":
+
+- **Progress** from `.claude/rw-write-boundary.log.jsonl`. The engine runs
+  the plan in order, a worker then its checker per round, so a worker call
+  after a checker call (or the first worker call) starts a round. Round k is
+  ticket k of the plan: it is Implementation in progress (worker calls last)
+  or Independent verification in progress (checker calls last); the tickets
+  before it are "Ran · outcome recorded when the engine returns", and their
+  steps "Finished · outcome on return". The hook logs Bash, Write and Edit
+  calls only, so a worker that has only read files so far does not show yet.
+  When `maxAttemptsPerTicket` is above 1 a worker run may be a retry, so the
+  round shows as "at least" k and no ticket is named.
+- **Running tokens** from `--transcripts`: the subagents whose type is one
+  of the batch's wrappers, whose engine label names one of its tickets (or
+  `guardian · <runId>`), and whose first transcript entry falls between the
+  batch's `openedAt` and its `closedAt` (or now). Labels and wrappers repeat
+  across batches, and a batch settled with `settle --not-metered` lists no
+  agent, so the start time is what tells this batch's agents apart. The
+  figure is labelled "running" only while the batch is open; a returned,
+  closed or archived batch without a settlement shows it as "not settled
+  yet".
 
 Rework: "return suggested" comes from `needsFixRetest` or `fixRetestQueue`;
 "re-dispatched" only from `priorAttempts` or a journal `prepare` with
@@ -155,7 +187,7 @@ recommended default:
 8. Specialist instances: a reduced view stating that the batch view is unavailable and why. The lifecycle-only view is a later slice.
 9. Step time: approximated from the write-boundary log and labelled "approx."; with one tool call it is unavailable.
 10. Token split: only with `--transcripts`; otherwise "unavailable" with the reason.
-11. Refresh: a static file regenerated on demand; no server.
+11. Refresh: a static file regenerated on demand or by `--watch`; no server.
 12. Timezone: the host timezone from `Intl`, printed in the footer.
 13. Language: English strings in one table (`src/dashboard/strings.mjs`).
 14. Merged/delivered: not checked; the commit step stops at Committed.
@@ -167,9 +199,9 @@ one place.
 
 ## Not in this slice
 
-The quota snapshot writer, a milestone scope file, a project switcher, live
-refresh, the specialist lifecycle view, the merge check, and the round of an
-open engine batch. Main-session dispatch (`rw-dispatch.jsonl`) is not read.
+The quota snapshot writer, a milestone scope file, a project switcher, the
+specialist lifecycle view and the merge check. Main-session dispatch
+(`rw-dispatch.jsonl`) is not read.
 
 ## Tests
 

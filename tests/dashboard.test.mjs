@@ -2,9 +2,9 @@
 // Fixture: a synthetic Router/Worker batch shaped like a real one.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { cpSync, mkdtempSync, readFileSync, writeFileSync, readdirSync, statSync, rmSync } from 'node:fs'
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, rmSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { collect } from '../src/dashboard/collect.mjs'
@@ -22,6 +22,8 @@ function instance(name = 'rw-instance') {
   return dir
 }
 
+const LOG = '.claude/rw-write-boundary.log.jsonl'
+const EXEC = 'sample-project-worker-exec', CHECK = 'sample-project-worker-check', GUARD = 'sample-project-worker-guard'
 const batchFile = (inst, file) => join(inst, 'batches', RUN, file)
 const readJSON = path => JSON.parse(readFileSync(path, 'utf8'))
 const editJSON = (path, edit) => writeFileSync(path, JSON.stringify(edit(readJSON(path)), null, 2))
@@ -37,7 +39,7 @@ test('collects the fixture batch values with their sources', () => {
   assert.deepEqual([batch.roundCurrent.value, batch.roundCeiling.value, batch.ticketTotal.value, batch.acceptedCount.value], [1, 1, 1, 0])
   assert.equal(batch.tokens.value, 148758)
   assert.equal(batch.unattributed.guardian.value, 17589)
-  assert.equal(batch.unattributed.mainSession.value, 137732)
+  assert.equal(batch.mainSession.value, 137732)
   assert.equal(batch.activeTicketId, 'T-1')
   assert.equal(batch.activeKind, 'last-executed')
   assert.equal(t.status, 'blocked')
@@ -156,9 +158,10 @@ test('instance text is HTML-escaped', () => {
 test('an open batch with no engine result yet shows counting and unrecorded, not zeros', () => {
   const inst = instance()
   cpSync(batchFile(inst, 'batch.json'), join(inst, 'rw-batch.json'))
+  writeFileSync(join(inst, LOG), '')
   const snap = collect(inst, OPTS), batch = snap.batch.value
   assert.equal(batch.phase, 'open')
-  assert.equal(batch.roundCurrent.state, 'unavailable')
+  assert.equal(batch.roundCurrent.value, 1)
   assert.equal(batch.tokens.state, 'counting')
   assert.equal(batch.acceptedCount.state, 'unavailable')
   assert.equal(ticket(snap).status, 'unrecorded')
@@ -197,4 +200,210 @@ test('the CLI refuses a missing instance with exit 2', () => {
   assert.match(missing.stderr, /--instance is required/)
   const wrong = spawnSync(process.execPath, [SCRIPT, '--instance', join(tmpdir(), 'no-such-instance-dashboard')], { encoding: 'utf8' })
   assert.equal(wrong.status, 2)
+})
+
+// An open batch of two tickets at the root, with the tool calls the hook logged so far.
+function openBatch(inst, { calls = [], maxAttempts = 1 } = {}) {
+  editJSON(batchFile(inst, 'batch.json'), b => {
+    const second = { ...b.tickets[0], id: 'T-2', title: 'Second ticket' }
+    return { ...b, tickets: [...b.tickets, second], args: { ...b.args, rounds: 2, maxAttemptsPerTicket: maxAttempts, plan: [...b.args.plan, { ...b.args.plan[0], ticket: 'T-2', title: 'Second ticket' }] } }
+  })
+  cpSync(batchFile(inst, 'batch.json'), join(inst, 'rw-batch.json'))
+  const at = minute => `2026-11-24T17:${String(10 + minute).padStart(2, '0')}:00.000Z`
+  writeFileSync(join(inst, LOG), calls.map(([agentType, minute]) => JSON.stringify({ at: at(minute), tool: 'Bash', agentType, judged: true, decision: 'approve' })).join('\n'))
+  return inst
+}
+
+function ticketSection(html, id) {
+  const from = html.indexOf(`<section class="ticket-view" data-ticket="${id}"`), next = html.indexOf('<section class="ticket-view"', from + 1)
+  return html.slice(from, next < 0 ? undefined : next)
+}
+
+test('a ticket whose worker the hook logged shows as running, not as not started (A1)', () => {
+  const inst = openBatch(instance(), { calls: [[EXEC, 0], [CHECK, 5], [EXEC, 9]] })
+  const snap = collect(inst, OPTS), batch = snap.batch.value
+  const [first, second] = batch.tickets
+  assert.equal(batch.activeTicketId, 'T-2')
+  assert.equal(batch.activeKind, 'running')
+  assert.equal(second.status, 'running')
+  assert.deepEqual(second.nodes.map(n => n.state), ['running', 'pending', 'pending'])
+  assert.equal(second.attempt.value, 1)
+  assert.equal(second.nodes[0].event.at.value, '2026-11-24T17:19:00.000Z', 'first tool call of this ticket, not of the first one')
+  assert.equal(second.nodes[1].event.at.state, 'unavailable', 'the checker of the first ticket is not this one\'s')
+  assert.equal(first.status, 'ran')
+  assert.deepEqual(first.nodes.map(n => n.state), ['returned', 'returned', 'pending'])
+  const view = ticketSection(render(snap), 'T-2')
+  const eyebrow = view.slice(view.indexOf('class="eyebrow"'), view.indexOf('class="hero"'))
+  const execCard = view.slice(view.indexOf('data-select-node="0"'), view.indexOf('data-select-node="1"'))
+  assert.match(eyebrow, /Attempt 1 of 1/)
+  assert.ok(!eyebrow.includes('Not dispatched'), 'header')
+  assert.match(execCard, /data-node-state="running"[^]*<span>Running<\/span><span>Attempt 1<\/span>/, 'step card')
+  assert.match(view, /Worker at work/)
+  assert.ok(!view.includes('Implement: Not started'))
+})
+
+test('a checker at work makes the ticket checking and its worker finished (A1)', () => {
+  const inst = openBatch(instance(), { calls: [[EXEC, 0], [CHECK, 5]] })
+  const t = ticket(collect(inst, OPTS))
+  assert.equal(t.status, 'checking')
+  assert.deepEqual(t.nodes.map(n => n.state), ['returned', 'running', 'pending'])
+  assert.equal(t.focusNode, 1)
+})
+
+test('the round of an open batch comes from the log, or falls back to round 1 (A3)', () => {
+  const calls = [[EXEC, 0], [CHECK, 5], [EXEC, 9]]
+  const live = collect(openBatch(instance(), { calls }), OPTS).batch.value
+  assert.equal(live.roundCurrent.value, 2)
+  assert.match(live.roundCurrent.source, /approx/)
+  assert.match(page(openBatch(instance(), { calls })), /<strong>Round <span class="field" data-state="derived">2 <span class="muted">\(approx\.\)<\/span><\/span><\/strong>/)
+  const empty = collect(openBatch(instance()), OPTS).batch.value
+  assert.equal(empty.roundCurrent.value, 1)
+  assert.ok(!page(openBatch(instance())).includes('Round <span class="field" data-state="unavailable"'))
+  const retries = collect(openBatch(instance(), { maxAttempts: 2, calls }), OPTS).batch.value
+  assert.equal(retries.roundCurrent.value, 1)
+  assert.equal(retries.roundIsLowerBound, true)
+  assert.equal(retries.activeTicketId, null, 'with retries a worker run may be a second attempt, so no ticket is named')
+  assert.deepEqual(retries.tickets.map(t => t.status), ['unrecorded', 'unrecorded'])
+})
+
+// A Claude Code session folder as measure-spawn.mjs reads it.
+function transcripts(agents, session = 50000) {
+  const dir = join(mkdtempSync(join(tmpdir(), 'dashboard-tx-')), 'session')
+  const entry = (id, input, cacheCreate, timestamp = '2026-11-24T17:10:00.000Z') => JSON.stringify({ type: 'assistant', timestamp, message: { id, model: 'claude-test', usage: { input_tokens: input, cache_creation_input_tokens: cacheCreate, cache_read_input_tokens: 9, output_tokens: 7 } } })
+  writeFileSync(`${dir}.jsonl`, `${entry('main', session, 0)}\n`)
+  const wf = join(dir, 'subagents', 'workflows', 'wf_1')
+  mkdirSync(wf, { recursive: true })
+  for (const a of agents) {
+    writeFileSync(join(wf, `agent-${a.id}.jsonl`), `${entry(`m-${a.id}`, a.tokens - 100, 100, a.at)}\n`)
+    writeFileSync(join(wf, `agent-${a.id}.meta.json`), JSON.stringify({ agentType: a.type, description: a.label }))
+  }
+  return dir
+}
+
+test('an open batch shows the running token figure from the transcripts, or when the figure will exist (A2)', () => {
+  const inst = openBatch(instance(), { calls: [[EXEC, 0], [CHECK, 5], [EXEC, 9]] })
+  const tx = transcripts([
+    { id: 'x1', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 40000 },
+    { id: 'c1', type: CHECK, label: 'T-1 · Move shared modules · Verify', tokens: 20000 },
+    { id: 'x2', type: EXEC, label: 'T-2 · Second ticket · Build', tokens: 15000 },
+    { id: 'ae89b9cc56da94e64', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 99999, at: '2026-11-24T16:40:00.000Z' },
+    { id: 'g0', type: GUARD, label: 'guardian · rw-0000000-L1-other · Audit', tokens: 77777 },
+  ])
+  const snap = collect(inst, { ...OPTS, transcripts: tx }), batch = snap.batch.value
+  assert.equal(batch.tokens.value, 75000, 'unsettled agents of this batch only: a settled agent and another batch guardian are left out')
+  assert.match(batch.tokens.source, /running/)
+  assert.equal(batch.tickets[0].tokens.value, 60000)
+  assert.deepEqual(batch.tickets[0].nodes.slice(0, 2).map(n => n.tokens.value), [40000, 20000])
+  assert.equal(batch.tickets[1].tokens.value, 15000)
+  assert.equal(batch.mainSession.value, 50000)
+  assert.match(render(snap), /75,000 <span class="muted">\(approx\.\)<\/span>/)
+  assert.equal(collect(inst, OPTS).batch.value.tokens.state, 'counting')
+  assert.match(page(inst), /figure exists at settlement, after the batch closes/)
+})
+
+test('an earlier batch settled as not metered lends no agent to the running figure', () => {
+  const inst = openBatch(instance(), { calls: [[EXEC, 0]] })
+  writeFileSync(batchFile(inst, 'settlement.json'), JSON.stringify({ schemaVersion: 1, stage: 'batch-not-metered', runId: 'rw-0000000-L1-earlier', reason: 'transcripts gone', markedAt: '2026-11-24T16:50:00.000Z' }))
+  const tx = transcripts([
+    { id: 'old', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 70000, at: '2026-11-24T16:30:00.000Z' },
+    { id: 'new', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 10000 },
+  ])
+  const batch = collect(inst, { ...OPTS, transcripts: tx }).batch.value
+  assert.equal(batch.tokens.value, 10000, 'an agent started before the batch opened is not this batch\'s')
+  assert.equal(batch.tickets[0].tokens.value, 10000)
+})
+
+test('an unsettled batch that is no longer open says not settled yet, never running', () => {
+  const inst = instance()
+  rmSync(batchFile(inst, 'settlement.json'))
+  const tx = transcripts([{ id: 'x1', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 40000, at: '2026-11-24T16:59:00.000Z' }])
+  const snap = collect(inst, { ...OPTS, transcripts: tx }), batch = snap.batch.value
+  assert.equal(batch.phase, 'archived')
+  assert.equal(batch.tokens.value, 40000)
+  for (const source of [batch.tokens.source, batch.tickets[0].tokens.source, batch.tickets[0].nodes[0].tokens.source]) {
+    assert.match(source, /not settled yet, approx\./)
+    assert.doesNotMatch(source, /running/)
+  }
+  assert.match(render(snap), /40,000 <span class="muted">\(not settled yet, approx\.\)<\/span>/)
+})
+
+test('the engine output figure shows its ceiling and its 80% stop line (A6)', () => {
+  const inst = instance()
+  assert.match(page(inst), /15,801<\/span><br><span class="muted small" data-ceiling>of 21,000 · stop line 16,800 \(80%\)<\/span>/)
+  editJSON(batchFile(inst, 'batch.json'), ({ ceiling, ...b }) => b)
+  const older = collect(inst, OPTS).batch.value.outputCeiling
+  assert.deepEqual(older.value, { ceiling: 21000, stopLine: 16800 })
+  assert.equal(older.state, 'derived')
+  assert.match(page(openBatch(instance())), /data-ceiling>of 21,000 · stop line 16,800/, 'the ceiling shows before the engine returns')
+})
+
+test('the PM session cost sits in the headline and says it covers the whole session (A7)', () => {
+  const html = page(instance())
+  const from = html.indexOf('class="project-stats"'), stats = html.slice(from, html.indexOf('</div></div>', from))
+  assert.match(stats, /data-stat="main-session">PM session · whole session<strong class="num"><span class="field" data-state="available">137,732/)
+  assert.ok(!html.includes('<dt>Main session</dt>'))
+})
+
+async function until(check, ms = 8000) {
+  const end = Date.now() + ms
+  while (Date.now() < end) {
+    if (check()) return true
+    await new Promise(r => setTimeout(r, 100))
+  }
+  return false
+}
+
+test('--watch rewrites the page from the instance, and --refresh adds the reload tag (A4)', async () => {
+  const inst = instance(), out = join(mkdtempSync(join(tmpdir(), 'dashboard-out-')), 'dash.html')
+  const child = spawn(process.execPath, [SCRIPT, '--instance', inst, '--out', out, '--watch', '1', '--refresh'], { stdio: 'ignore' })
+  try {
+    assert.ok(await until(() => existsSync(out) && readFileSync(out, 'utf8').includes('</html>')), 'first page written')
+    assert.match(readFileSync(out, 'utf8'), /<meta http-equiv="refresh" content="1">/)
+    editJSON(batchFile(inst, 'batch.json'), b => ({ ...b, tickets: b.tickets.map(t => ({ ...t, title: 'Retitled while watching' })) }))
+    assert.ok(await until(() => readFileSync(out, 'utf8').includes('Retitled while watching')), 'page rewritten from the changed instance')
+  } finally { child.kill() }
+  const once = execFileSync(process.execPath, [SCRIPT, '--instance', inst, '--now', NOW.toISOString()], { encoding: 'utf8' })
+  assert.ok(!once.includes('http-equiv="refresh"'), 'no reload tag unless asked')
+  for (const [args, message] of [[['--watch', '1'], /--out/], [['--out', out, '--refresh'], /--watch/], [['--out', out, '--watch', '0'], /whole seconds/]]) {
+    const r = spawnSync(process.execPath, [SCRIPT, '--instance', inst, ...args], { encoding: 'utf8' })
+    assert.equal(r.status, 2)
+    assert.match(r.stderr, message)
+  }
+})
+
+function outRun() {
+  const inst = instance(), dir = mkdtempSync(join(tmpdir(), 'dashboard-out-'))
+  return { dir, run: (...args) => spawnSync(process.execPath, [SCRIPT, '--instance', inst, '--now', NOW.toISOString(), ...args], { encoding: 'utf8' }) }
+}
+
+test('--out into a missing folder exits 2 and says to create it', () => {
+  const { dir, run } = outRun()
+  const r = run('--out', join(dir, 'no-such-folder', 'dash.html'))
+  assert.equal(r.status, 2)
+  assert.match(r.stderr, /--out folder not found: .*create it first/)
+})
+
+test('an option never takes the next flag as its value', () => {
+  const { dir, run } = outRun()
+  const r = run('--quota', '--out', join(dir, 'dash.html'))
+  assert.equal(r.status, 2)
+  assert.match(r.stderr, /--quota needs a value/)
+  assert.ok(!existsSync(join(dir, 'dash.html')))
+})
+
+test('a failed rename exits 2 and removes the temporary file', () => {
+  const { dir, run } = outRun()
+  mkdirSync(join(dir, 'taken.html'))
+  writeFileSync(join(dir, 'taken.html', 'keep'), '')
+  const r = run('--out', join(dir, 'taken.html'))
+  assert.equal(r.status, 2)
+  assert.match(r.stderr, /could not write/)
+  assert.deepEqual(readdirSync(dir), ['taken.html'])
+})
+
+test('the temporary file is the process\'s own, so a leftover .tmp does not block the write', () => {
+  const { dir, run } = outRun()
+  mkdirSync(join(dir, 'page.html.tmp'))
+  assert.equal(run('--out', join(dir, 'page.html')).status, 0)
+  assert.match(readFileSync(join(dir, 'page.html'), 'utf8'), /<\/html>/)
 })
