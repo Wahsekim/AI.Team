@@ -37,10 +37,10 @@ function statusOf({ result, afterTicket, committed, phase, live }) {
 }
 
 const SETTLED_WHEN = 'figure exists at settlement, after the batch closes'
-const RUNNING_SRC = 'measure-spawn.mjs --json, agents of this ticket not settled yet (running, approx.)'
+const runningSrc = meter => `measure-spawn.mjs --json, agents of this ticket not settled yet ${meter.label}`
 
-function tokensOf(calls, settled, source, running) {
-  if (!settled) return Number.isFinite(running) ? derived(running, RUNNING_SRC) : counting(source, SETTLED_WHEN)
+function tokensOf(calls, settled, source, running, meter) {
+  if (!settled) return Number.isFinite(running) ? derived(running, runningSrc(meter)) : counting(source, SETTLED_WHEN)
   if (!calls.length) return unavailable('no settled call for this step', source)
   return available(calls.reduce((sum, c) => sum + c.tokens, 0), source)
 }
@@ -132,7 +132,7 @@ function engineStep(c, duty, wrapper, wrapperKey, outputKey) {
     model: modelOf(c.run.teamMode, duty, split),
     event: { text: eventText(c.events, `${c.id}.${duty}.${c.result?.attempts ?? 1}`), at: activity.at, atKind: 'first-tool-call' },
     elapsedMs: activity.elapsedMs,
-    tokens: tokensOf(calls, Boolean(c.run.settlement), SETTLE_SRC, c.running?.[duty]),
+    tokens: tokensOf(calls, Boolean(c.run.settlement), SETTLE_SRC, c.running?.[duty], c.run.running),
     outputTokens: c.result ? available(c.result[outputKey], `return.json results[].${outputKey} (engine output meter)`) : unavailable('no engine result yet'),
     split,
   }
@@ -225,7 +225,7 @@ function tokenFields(c) {
   return {
     tokens: settled ? available(settled.spentTokens, 'settlement.json tickets[].spentTokens')
       : c.run.settlement ? unavailable('ticket not in settlement')
-      : running ? derived(running, RUNNING_SRC) : counting('settlement.json', SETTLED_WHEN),
+      : running ? derived(running, runningSrc(c.run.running)) : counting('settlement.json', SETTLED_WHEN),
     authorizedTokens: settled ? available(settled.authorizedTokens, 'settlement.json tickets[].authorizedTokens') : unavailable('settlement not written yet'),
     outputTokens: c.result ? available(c.result.workerTokens + c.result.verifierTokens, 'return.json results[] workerTokens + verifierTokens (engine output meter)') : unavailable('no engine result yet'),
   }

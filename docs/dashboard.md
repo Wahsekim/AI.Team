@@ -151,7 +151,10 @@ the page reads two other sources, and labels both "approx.":
   `guardian · <runId>`), and whose first transcript entry falls between the
   batch's `openedAt` and its `closedAt` (or now). Labels and wrappers repeat
   across batches, and a batch settled with `settle --not-metered` lists no
-  agent, so the start time is what tells this batch's agents apart.
+  agent, so the start time is what tells this batch's agents apart. The
+  figure is labelled "running" only while the batch is open; a returned,
+  closed or archived batch without a settlement shows it as "not settled
+  yet".
 
 Rework: "return suggested" comes from `needsFixRetest` or `fixRetestQueue`;
 "re-dispatched" only from `priorAttempts` or a journal `prepare` with

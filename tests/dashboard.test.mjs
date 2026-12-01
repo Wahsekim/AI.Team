@@ -313,6 +313,20 @@ test('an earlier batch settled as not metered lends no agent to the running figu
   assert.equal(batch.tickets[0].tokens.value, 10000)
 })
 
+test('an unsettled batch that is no longer open says not settled yet, never running', () => {
+  const inst = instance()
+  rmSync(batchFile(inst, 'settlement.json'))
+  const tx = transcripts([{ id: 'x1', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 40000, at: '2026-11-24T16:59:00.000Z' }])
+  const snap = collect(inst, { ...OPTS, transcripts: tx }), batch = snap.batch.value
+  assert.equal(batch.phase, 'archived')
+  assert.equal(batch.tokens.value, 40000)
+  for (const source of [batch.tokens.source, batch.tickets[0].tokens.source, batch.tickets[0].nodes[0].tokens.source]) {
+    assert.match(source, /not settled yet, approx\./)
+    assert.doesNotMatch(source, /running/)
+  }
+  assert.match(render(snap), /40,000 <span class="muted">\(not settled yet, approx\.\)<\/span>/)
+})
+
 test('the engine output figure shows its ceiling and its 80% stop line (A6)', () => {
   const inst = instance()
   assert.match(page(inst), /15,801<\/span><br><span class="muted small" data-ceiling>of 21,000 · stop line 16,800 \(80%\)<\/span>/)
