@@ -134,11 +134,11 @@ test('a standing batch brief states the ticket\'s grant and the exact git comman
 test('a standing batch\'s briefs say every unlisted command is refused and how to count a file\'s lines; an offline preview\'s do not', () => {
   const { exec, check } = compile(inputFixture(), { standingBatch: true }).renderedBriefs;
   for (const brief of [exec, check]) {
-    assert.match(brief, /The host refuses every other command, ls, cat, wc, find, git status and a cd on its own included: list files with Glob, search them with Grep, read them and count their lines with Read\./);
-    assert.match(brief, /A file's number of lines is the last line number Read shows when it reads the whole file \(past 2000 lines, read on with an offset\); a last line with no newline after it counts\. Measure every number of lines an acceptance criterion names so/);
+    assert.match(brief, /The host refuses any other command \(ls, cat, wc, find, git status, a bare cd\): use Glob, Grep and Read instead\./);
+    assert.match(brief, /Count a file's lines as the last line number Read shows for the whole file \(past 2000 lines, read on with an offset\)\./);
   }
-  assert.match(check, /run only the listed verification commands, each exactly as written, from the product root\. The host refuses every other command/);
-  for (const brief of Object.values(compile(inputFixture()).renderedBriefs)) assert.doesNotMatch(brief, /refuses every other command|number of lines/);
+  assert.match(check, /run only the listed verification commands, each exactly as written, from the product root\. The host refuses any other command/);
+  for (const brief of Object.values(compile(inputFixture()).renderedBriefs)) assert.doesNotMatch(brief, /refuses any other command|Count a file's lines/);
 });
 
 // after counts the checker's runs of each command against the passed tickets, so a command it leaves out holds the batch.
