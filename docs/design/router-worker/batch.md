@@ -90,14 +90,14 @@ the team's hook and its wrappers:
 | Field | What to write |
 |---|---|
 | `id`, `title`, `goal`, `acceptance` | The ticket. `id`: 1 to 40 letters, digits, dots, dashes or underscores, unique in the batch |
-| `paths` | What the ticket's worker may write: files, or folders ending in `/**`. Never under `.git` or `.claude`. No two tickets claim one file. At most 100 over the batch |
+| `paths` | What the ticket's worker may write: files, or folders ending in `/**`. Never under `.git` or `.claude`. No two tickets claim one file; a folder grant claims every file under it, so two tickets of one batch cannot share a folder. At most 100 over the batch |
 | `expectedPaths` | The files the worker is expected to touch. Required when a ticket grants only folders |
 | `estimate` | Execution, check and rework tokens. Their sum stays within the authorization per ticket |
 | `verificationCommands` | For the batch: commands the owner confirmed for the team (`allowedCommands`). Per ticket, optional: the ones that ticket needs |
 | `sensitivePaths` | At least one. A ticket whose `paths` cover one is always reviewed by Security |
 | `riskFlags` | Optional names (`auth`, `payments`) that make a ticket sensitive |
 | `dependsOn` | Optional ids of tickets this one builds on |
-| `moves`, `deletes` | Optional tracked files the worker renames or deletes; the worker gets the exact Git command for each |
+| `moves`, `deletes` | Optional tracked files the worker renames or deletes; the worker gets the exact Git command for each. A worker has no other way to rename or delete a file: declare every file the ticket removes |
 | `resume` | Optional patch that holds earlier work of this ticket, as `left`, `after`, `abort` or `resolve` printed it |
 | `continues` | Optional id of the earlier ticket whose work this one takes up under a new id (a new attempt from nothing, a split); its runs count as this ticket's |
 | `replan` | For a ticket that ran before and was not committed, only then: `{"cause", "feasible", "change"}`, one line each (below) |
@@ -168,7 +168,9 @@ The list: [Refusals](batch-reference.md#refusals-batch_refused) and
 ## How long `after` takes
 
 `after` runs the passed tickets' verification commands, up to 15 minutes
-each, and runs once more each one that failed. Start it with a timeout as long
+each, and runs once more each one that failed. It runs them in the product's
+own work tree, from its root, so the folders Git ignores there (installed
+dependencies, vendor folders) are present. Start it with a timeout as long
 as those commands need, or in the background, and wait for it to end. Do not
 start a second `after` while the first is alive: it is refused. If the first
 one died, run `after` again: it takes over and runs the commands again. Detail:
