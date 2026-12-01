@@ -219,12 +219,14 @@ const CHECK = {
   offline: 'Independently verify the host-bound candidate, not author claims. Execute the configured checks; report real exits and omitted checks. No host-bound candidate means stop.',
 };
 // Workers have no shell to look for a file; CLAUDE.instance.template.md states the same path rule for the PM.
-const PATHS = 'A team-relative path named here or in a role file (agents/..., docs/..., profiles/...) resolves in the team root when it exists there, otherwise under kit/; writePaths, plannedPaths and gitCommands are relative to the product root. Read files with Read, Grep and Glob, never with the shell.';
+const PATHS = 'A team-relative path named here or in a role file (agents/..., docs/..., profiles/...) resolves in the team root when it exists there, otherwise under kit/; writePaths, plannedPaths and gitCommands are relative to the product root. Read files with Read, Grep and Glob, never with the shell. A file\'s number of lines is the last line number Read shows when it reads the whole file (past 2000 lines, read on with an offset); a last line with no newline after it counts. Measure every number of lines an acceptance criterion names so, and report it so.';
+// The write-boundary hook refuses any command outside the lists, and each refusal costs the worker a turn.
+const REFUSED = 'The host refuses every other command, ls, cat, wc, find, git status and a cd on its own included: list files with Glob, search them with Grep, read them and count their lines with Read.';
 const EXIT = 'Run each command in the foreground with a timeout long enough for it (up to 600000 ms). Only a command that takes longer goes to the background; then wait for its completion notice instead of checking on it, since each check costs a turn and sleep is refused. The Bash tool reports each command\'s exit code: append nothing to a command (no `; echo $?`, pipe or redirect); the host refuses any other form.';
 const RESUMED = 'resumedPaths hold an earlier attempt at this ticket, which the host applied before you started: read them first, keep what is right, finish the rest and verify. Do not start over.';
 const RAN_BEFORE = 'ranBefore names the earlier runs of this ticket that were not committed, and the PM\'s replan: why the latest was not committed, why the ticket can be done as written, and what is different this time. What failed before must not fail again.';
 const PACKAGE = 'package names the folder of the product this ticket belongs to: work inside package.dir; outside it read only the files package.interfaces name; the package conventions below, when there are any, are this package\'s own and replace the per-stack parts of profiles/stack.md; do not read another package\'s conventions or code.';
-const SHELL = 'Run only the verificationCommands and this ticket\'s own gitCommands listed here, each exactly as written, from the product root; run no other command, Git included. The host also accepts the moves and deletions the other tickets of this batch declare: they are not yours to run. Move or delete a tracked file only with these gitCommands. ' + EXIT;
+const SHELL = `Run only the verificationCommands and this ticket's own gitCommands listed here, each exactly as written, from the product root; run no other command, Git included. ${REFUSED} The host also accepts the moves and deletions the other tickets of this batch declare: they are not yours to run. Move or delete a tracked file only with these gitCommands. ${EXIT}`;
 
 function render(input, duty, methods, standingBatch) {
   const { ticket: t, mandate: m, proposal: p, policy, baseline } = input;
@@ -239,7 +241,7 @@ function render(input, duty, methods, standingBatch) {
     ...(m.package ? { package: { name: m.package.name, dir: m.package.dir, interfaces: m.package.interfaces }, packageNote: PACKAGE } : {}),
     // The exact text the hook accepts, from any folder: the worker's shell does not start at the product root.
     ...(policy.productRoot ? { runAs: [...(m.verificationCommands ?? policy.verificationCommands), ...(duty === 'exec' ? m.gitCommands ?? [] : [])].map(command => `cd "${policy.productRoot}" && ${command}`) } : {}),
-    writeBoundary: duty === 'exec' ? 'Write only inside writePaths; plannedPaths are the files expected to change. The host refuses any other write' : standingBatch ? `No product write; run only the listed verification commands, from the product root. ${EXIT}` : 'No product mutation; use the approved isolated verification runner',
+    writeBoundary: duty === 'exec' ? 'Write only inside writePaths; plannedPaths are the files expected to change. The host refuses any other write' : standingBatch ? `No product write; run only the listed verification commands, each exactly as written, from the product root. ${REFUSED} ${EXIT}` : 'No product mutation; use the approved isolated verification runner',
     requestedExecTools: p.requestedTools,
     permissionRef: policy.profiles[duty].permissionRef,
     verificationCommands: m.verificationCommands ?? policy.verificationCommands,

@@ -130,6 +130,17 @@ test('a standing batch brief states the ticket\'s grant and the exact git comman
   }
 });
 
+// Workers tried ls and git status && wc -l, which the hook refused, and the exec worker and the checker counted one file's lines differently.
+test('a standing batch\'s briefs say every unlisted command is refused and how to count a file\'s lines; an offline preview\'s do not', () => {
+  const { exec, check } = compile(inputFixture(), { standingBatch: true }).renderedBriefs;
+  for (const brief of [exec, check]) {
+    assert.match(brief, /The host refuses every other command, ls, cat, wc, find, git status and a cd on its own included: list files with Glob, search them with Grep, read them and count their lines with Read\./);
+    assert.match(brief, /A file's number of lines is the last line number Read shows when it reads the whole file \(past 2000 lines, read on with an offset\); a last line with no newline after it counts\. Measure every number of lines an acceptance criterion names so/);
+  }
+  assert.match(check, /run only the listed verification commands, each exactly as written, from the product root\. The host refuses every other command/);
+  for (const brief of Object.values(compile(inputFixture()).renderedBriefs)) assert.doesNotMatch(brief, /refuses every other command|number of lines/);
+});
+
 // after counts the checker's runs of each command against the passed tickets, so a command it leaves out holds the batch.
 test('a standing batch\'s checker is told to run every listed command and omit none; an offline preview\'s check brief is unchanged', () => {
   const { check } = compile(inputFixture(), { standingBatch: true }).renderedBriefs;
