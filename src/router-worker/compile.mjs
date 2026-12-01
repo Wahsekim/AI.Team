@@ -283,7 +283,7 @@ export function compile(input, { methodBundle, standingBatch } = {}) {
       id: p.assignmentId, checkAssignmentId: p.checkAssignmentId, ticketId: t.id,
       duty: 'exec', attempt: 1, sessionRef: null, continuationOf: null,
       baseline: frozenInput.baseline, acceptanceRef: t.acceptanceRef, estimateRef: p.estimate.ref,
-      skills: methods.check.map(m => m.receipt), expectedPaths: p.expectedPaths, selectionReason: p.selectionReason,
+      methods: methods.check.map(m => m.receipt), expectedPaths: p.expectedPaths, selectionReason: p.selectionReason,
       ...(frozenInput.schemaVersion === 2 ? { checkSelectionReason: p.checkSelectionReason } : {}),
     };
     const enginePlanItem = {

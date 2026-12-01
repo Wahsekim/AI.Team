@@ -21,12 +21,52 @@ get no extra prompt. Use explicit classification, not keyword matching. Example:
 ```sh
 node scripts/role-skills.mjs brief backend debug
 node scripts/role-skills.mjs brief qa impact-review
-node scripts/role-skills.mjs brief backend copy-edit   # empty stdout
+node scripts/role-skills.mjs brief backend tickets     # empty stdout, exit 0: no method for this pair
+node scripts/role-skills.mjs brief exec debug          # exit 2: unknown role, the valid roles are listed
 ```
 
-There is no engine schema change: for count runs prepare the worker's `brief`
-and `verifierBrief` separately, in advance. For inline/wrapper dispatch the
-same PM instruction applies. Selection and injection are not proof the model
+An unknown role or task exits 2 and lists the valid values, so a typo never
+reads as "no method applies". Work that fits no task takes no method.
+
+## Terms
+
+- **Method**: a reviewed excerpt of an upstream skill that the kit renders
+  into a brief. This is the kit's one word for it, in briefs (`Selected
+  method:`), records (`methods` in a batch record, `Method:` in the lifecycle)
+  and docs.
+- **Skill**: a skill of the runtime (a slash command or installed skill).
+  `agents/skill-packs/` keeps its name, so deployed instances need no move: it
+  holds the pinned upstream skill files that methods are excerpted from, and
+  `scripts/role-skills.mjs` renders them.
+
+Only kit methods reach workers: a brief carries a method or nothing, and a
+batch brief and every rendered method forbid invoking another skill. The PM may use the runtime's own skills
+for its own planning in the main session (drafting a spec, splitting
+tickets); that output reaches a worker only as brief text the PM writes, and
+it is not recorded as a method.
+
+## Router/Worker duties
+
+The selector's roles predate Router/Worker. Each duty maps to one of them:
+
+| Duty | Selector role | Task with a method | How it is injected |
+|---|---|---|---|
+| exec | `backend` or `frontend` | `debug` | in a batch: no exec method is in the catalog, so none; directly dispatched: the selector |
+| check | `verifier` | `impact-review` | in a batch: `methods.check` in `BATCH.json`, rendered by `before`; directly dispatched: the selector |
+| guard | none | none | the Guardian takes no method; record `Method: none` |
+| security | `reviewer` | `impact-review` | the selector, for a review brief the PM writes itself |
+| architect | `architect` | `interface-design` | the selector, for a brief the PM writes itself |
+
+A batch's own review briefs (`rw-batch.mjs review-brief`) are written by the
+kit and carry no method.
+
+For a disposable count run prepare the worker's `brief` and `verifierBrief`
+separately, in advance. In a standing Router/Worker batch the PM never pastes
+an excerpt: each ticket of `BATCH.json` names its method or `none` per duty,
+and `before` renders it into the frozen brief and records the receipt
+(`docs/design/router-worker/batch.md`). For inline/wrapper dispatch the PM
+instruction in `agents/templates.md` applies, and the lifecycle entry records
+`Method: <id> | none`. Selection and injection are not proof the model
 followed the method; record observable outcomes instead. There is no runtime
 access-control claim. The upstream snapshots are regular repository files.
 
