@@ -761,7 +761,10 @@ a narrower pattern would miss `oauth/` or `authz.js`.
   review)`. A batch aborted before `after` is not archived, so the next batch
   is compared with the same archived list and logs the same changes again.
 - A batch opened by a kit older than this list holds no `review`; `after`
-  refuses it. A batch left open across a kit upgrade is aborted and run again.
+  refuses it. A batch left open across a kit upgrade is aborted and run again,
+  unless `git -C kit diff --name-only <old pin> <new pin> -- src scripts .claude`
+  names only `src/router-worker/review-judge.mjs`: the batch records are read
+  as before, so its review goes on under the new pin.
 - **"after"** gives each ticket that passed and changed something a
   `review`: `required` (reviewers, in the kit's order), `because` (reviewer,
   trigger, path; or reviewer `security`, `declared`, path for each changed path
@@ -908,6 +911,10 @@ offline on transcript fixtures.
   first line no `Read`
   covered, or as not opened. The report is the last fenced `json` block of the
   last assistant message; a `REPORT.json` given must be equal to it.
+  When that message holds a `SubagentHandback` call (Claude Code 2.1.333
+  returns a subagent's report as its `message` input), only that input is
+  read, not the text beside it; otherwise its text blocks are, and
+  `REVIEW_NO_REPORT` names the blocks the message holds.
 - **Every dispatch is judged** (decisions 3 and 4). Three rules, all about R's
   latest brief, so that the PM cannot choose which report counts and a healthy
   review is never refused for it:

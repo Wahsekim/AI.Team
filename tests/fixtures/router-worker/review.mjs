@@ -75,8 +75,9 @@ let agentSeq = 0;
 // A reviewer's transcript as Claude Code writes it for an Agent-tool subagent: the brief as the prompt, one Read per
 // flagged file and its result, the report as the last fenced json block of the final message, and the meta file naming
 // the wrapper. A read is a path, or { path, input, error } for a partial or failed Read; `report: null` is a reviewer that
-// stopped without one. Each transcript is dispatched after the one made before it.
-export function transcriptOf(f, made, { report = reportOf(made), reads, agentType = made.record.wrapper, workflow = false, prompt = `Review this batch.\n\n${made.brief}`, session = 'session-1' } = {}) {
+// stopped without one. Each transcript is dispatched after the one made before it. `handback` (a string) ends it as Claude Code
+// 2.1.333 does instead: the final message is a SubagentHandback call with that `message`, after the text `beside` when given.
+export function transcriptOf(f, made, { report = reportOf(made), reads, agentType = made.record.wrapper, workflow = false, prompt = `Review this batch.\n\n${made.brief}`, session = 'session-1', handback, beside } = {}) {
   const folder = join(f.projectsRoot, '-fixture-team', session, 'subagents', ...(workflow ? ['workflows', 'wf_1'] : [])), id = `agent-a${++agentSeq}`;
   const opened = reads ?? made.record.tickets.flatMap(item => item.flaggedFiles.filter(path => item.content[path] !== null).map(path => join(f.product, path)));
   const rows = [{ type: 'user', isSidechain: true, timestamp: new Date(Date.now() + agentSeq).toISOString(), message: { role: 'user', content: prompt } },
@@ -84,7 +85,11 @@ export function transcriptOf(f, made, { report = reportOf(made), reads, agentTyp
     ...opened.map(read => typeof read === 'string' ? { path: read } : read).flatMap(({ path, input = {}, error = false }, i) => [
       { type: 'assistant', message: { id: 'msg_reads', role: 'assistant', content: [{ type: 'tool_use', id: `toolu_${i}`, name: 'Read', input: { file_path: path, ...input } }] } },
       { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${i}`, content: error ? 'File does not exist.' : '1\tcode', ...(error ? { is_error: true } : {}) }] } }]),
-    { type: 'assistant', message: { id: 'msg_report', role: 'assistant', content: [{ type: 'text', text: report === null ? 'Out of turns before the report.' : `Review done.\n\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n` }] } }];
+    ...(handback === undefined ? [{ type: 'assistant', message: { id: 'msg_report', role: 'assistant', content: [{ type: 'text', text: report === null ? 'Out of turns before the report.' : `Review done.\n\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n` }] } }] : [
+      { type: 'assistant', message: { id: 'msg_report', role: 'assistant', content: [{ type: 'thinking', thinking: '', signature: 'sig' }] } },
+      ...(beside === undefined ? [] : [{ type: 'assistant', message: { id: 'msg_report', role: 'assistant', content: [{ type: 'text', text: beside }] } }]),
+      { type: 'assistant', message: { id: 'msg_report', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_handback', name: 'SubagentHandback', input: { message: handback }, caller: { type: 'direct' } }] } },
+      { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_handback', content: [{ type: 'text', text: '{"success":true,"message":"Report delivered to your caller."}' }] }] }, toolUseResult: { success: true, message: 'Report delivered to your caller.' } }])];
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, `${id}.jsonl`), rows.map(row => JSON.stringify(row)).join('\n') + '\n');
   writeFileSync(join(folder, `${id}.meta.json`), JSON.stringify({ agentType, description: 'review' }));
