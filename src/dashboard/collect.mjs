@@ -228,14 +228,16 @@ function projectName(inst, teamMode) {
   }
 }
 
-// An entry the PM opens itself is a `## [NNN]` header; a batch's entries are bullets under its `### BATCH` header. The
-// headers after the last BATCH header are work the PM did attended, outside any batch.
+// A batch's entries are the `## [NNN]` lines right under its `### BATCH` header, as reconcile-run.mjs writes and reads
+// them. The `## [NNN]` entries after that run are work the PM did attended, outside any batch.
 function attendedWork(inst) {
   const path = join(inst, LIFECYCLE_FILE)
   if (!existsSync(path)) return unavailable(`no ${LIFECYCLE_FILE} in this instance`)
   const lines = readFileSync(path, 'utf8').split('\n'), last = lines.findLastIndex(line => line.startsWith('### BATCH '))
+  let start = last + 1
+  if (last !== -1) while (lines[start]?.startsWith('## [')) start++
   const entries = []
-  for (const line of lines.slice(last + 1)) {
+  for (const line of lines.slice(start)) {
     const head = /^## \[(\d+)\]\s*(.*?)\s*$/.exec(line), item = /^- (Ticket|Status):\s*(.*?)\s*$/.exec(line)
     if (head) entries.push({ number: head[1], title: head[2], ticket: null, status: null })
     else if (item && entries.length) entries.at(-1)[item[1].toLowerCase()] = item[2]
