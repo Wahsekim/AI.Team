@@ -85,6 +85,10 @@ kit for attended, low-sensitivity pilots that you can roll back. [SECURITY.md](S
 
    Bootstrap copies the seeds into the instance root, copies the loop engine
    and records the kit commit in `kit.lock`. It never writes under `kit/`.
+   For a Router/Worker team add `--mode router-worker`: no specialist roster
+   is seeded, and after the interview you install the team with
+   `node kit/scripts/team-mode.mjs install REQUEST.json`
+   ([docs/staffing.md](docs/staffing.md)).
 2. Open Claude Code in the instance root with access to the product, and say
    `start team`:
 
