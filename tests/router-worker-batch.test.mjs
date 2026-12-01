@@ -451,6 +451,24 @@ test('CLI: after exits 2 in review and runs no command on a tree that holds a pa
   assert.equal(done.status, 0, done.stderr); assert.equal(JSON.parse(done.stdout).commits.length, 1); assert.equal(run('commit', '--instance', f.root).status, 2);
 });
 
+test('CLI: after takes the harness task output file as is, refuses a shape that is only partly that file, and checks the return inside as strictly', async t => {
+  const f = await ran(t, { tickets: two, seed: { 'package.json': '{ "scripts": { "test": "exit 0" } }\n' }, edits: { 'src/app.js': 'export const x = 2;\n' } }), file = join(f.base, 'task-output.json');
+  const run = () => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'after', file, '--instance', f.root], { encoding: 'utf8' });
+  const wrapper = result => ({ summary: 'done', agentCount: 3, logs: [], result, workflowProgress: [], totalTokens: 1, totalToolCalls: 1 });
+  for (const [shape, pattern] of [[{ summary: 'done', result: f.result }, /has summary, result but is neither .* pass the task output file as the harness wrote it, or the engine's return alone/],
+    [wrapper(JSON.stringify(f.result)), /has summary, agentCount, logs, result, workflowProgress, totalTokens, totalToolCalls but is neither/],
+    [wrapper({ ...f.result, runId: 'another-run' }), /not the return of this batch/]]) {
+    writeFileSync(file, JSON.stringify(shape));
+    const refused = run();
+    assert.equal(refused.status, 2); assert.match(JSON.parse(refused.stderr).errors[0].reason, pattern);
+    assert.ok(!existsSync(join(f.root, AFTER_FILE)), 'nothing was closed');
+  }
+  writeFileSync(file, JSON.stringify(wrapper(f.result)));
+  const closed = run();
+  assert.equal(closed.stderr, ''); assert.equal(JSON.parse(closed.stdout).runId, f.open.runId);
+  assert.deepEqual(JSON.parse(f.read(RETURN_FILE)), f.result, 'the return kept is the engine\'s own, unwrapped');
+});
+
 const sealAgain = record => { const { digest: _old, ...body } = record; return { ...body, digest: digest(body) }; };
 
 test('commit handles what a worker did through Git: a staged deletion, a staged rename inside a ticket, and many paths', async t => {
