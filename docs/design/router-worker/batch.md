@@ -79,7 +79,7 @@ the team's hook and its wrappers:
       "goal": "Recover the list after a failed request",
       "acceptance": ["Failed loading shows Retry", "Retry reissues the request"],
       "paths": ["src/tag-list/**", "src/api/tags.ts"],
-      "estimate": { "execTokens": 12000, "checkTokens": 6000, "reworkTokens": 6000 } }
+      "estimate": { "execTokens": 12000, "checkTokens": 6000, "reworkTokens": 6000, "outputTokens": 8000 } }
   ],
   "verificationCommands": ["npm run test:tag-list"],
   "sensitivePaths": ["src/auth/**"],
@@ -92,7 +92,7 @@ the team's hook and its wrappers:
 | `id`, `title`, `goal`, `acceptance` | The ticket. `id`: 1 to 40 letters, digits, dots, dashes or underscores, unique in the batch |
 | `paths` | What the ticket's worker may write: files, or folders ending in `/**`. Never under `.git` or `.claude`. No two tickets claim one file; a folder grant claims every file under it, so two tickets of one batch cannot share a folder. At most 100 over the batch |
 | `expectedPaths` | The files the worker is expected to touch. Required when a ticket grants only folders |
-| `estimate` | Execution, check and rework tokens. Their sum stays within the authorization per ticket |
+| `estimate` | Execution, check and rework tokens (input side). Their sum stays within the authorization per ticket. `outputTokens`: the output of exec and check together, thinking included (`agents/pm.md`, output column). `before` refuses a ticket whose `outputTokens` reaches `outputAllowancePerTicket` (`TICKET_OUTPUT_OVER_ALLOWANCE`): split it by document section or by component, with `dependsOn`. It refuses a batch whose sum plus the Guardian's share reaches the stop line, 80% of the ceiling (`BATCH_OUTPUT_OVER_STOP_LINE`): move tickets to a later batch or split them. Raising a limit is the owner's call, not the remedy |
 | `verificationCommands` | For the batch: commands the owner confirmed for the team (`allowedCommands`). Per ticket, optional: the ones that ticket needs |
 | `sensitivePaths` | At least one. A ticket whose `paths` cover one is always reviewed by Security |
 | `riskFlags` | Optional names (`auth`, `payments`) that make a ticket sensitive |
