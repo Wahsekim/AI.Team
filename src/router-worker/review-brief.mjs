@@ -31,14 +31,19 @@ export const lines = value => (Array.isArray(value) ? value : [value]).map(item 
 export const MAX_LINE = 1000;
 const CONTEXT_KEPT = 200, FOLD = 900, FOLD_MARK = '\u21aa ';
 const FOLDED = `A line of this brief longer than ${MAX_LINE} characters is folded: each further piece of it starts a new line with ${FOLD_MARK.trim()} and a space. An unchanged line of a diff that long is cut, and says so.`;
+// The Read tool drops a carriage return before a line end and keeps one inside a line, so a brief holding one would not read
+// back as the kit wrote it: each is shown as CR_MARK.
+const CR_MARK = '␍';
+const RETURNS = `A carriage return in the text below, from a diff, a command's output or a file, is shown as ${CR_MARK}.`;
 const prefixOf = (line, size) => line.slice(0, size).replace(/[\ud800-\udbff]$/, '');
 export const cutContext = diff => diff.split('\n').map(line => line.startsWith(' ') && line.length > MAX_LINE
   ? `${prefixOf(line, CONTEXT_KEPT)} [unchanged line cut: ${CONTEXT_KEPT} of its ${line.length} characters shown]` : line).join('\n');
 const fold = line => line.length <= MAX_LINE ? line : line.match(new RegExp(`[\\s\\S]{1,${FOLD}}`, 'gu')).join(`\n${FOLD_MARK}`);
-// The sections of a brief joined, with the note on folding after its opening paragraph when a line is folded.
+// The sections of a brief joined, with a note after its opening paragraph for each way a line is shown otherwise than it is.
 export const bounded = sections => {
-  const long = sections.some(section => section.split('\n').some(line => line.length > MAX_LINE));
-  return (long ? [...sections.slice(0, 2), FOLDED, ...sections.slice(2)] : sections).join('\n\n').split('\n').map(fold).join('\n') + '\n';
+  const long = sections.some(section => section.split('\n').some(line => line.length > MAX_LINE)), returns = sections.some(section => section.includes('\r'));
+  const notes = [...(long ? [FOLDED] : []), ...(returns ? [RETURNS] : [])];
+  return [...sections.slice(0, 2), ...notes, ...sections.slice(2)].join('\n\n').replaceAll('\r', CR_MARK).split('\n').map(fold).join('\n') + '\n';
 };
 // The brief kept in the team folder, and the short prompt the PM dispatches the reviewer with: the reviewer Reads the
 // file, and the judging rebuilds the brief from those Reads in the transcript.

@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { VERDICTS_FILE } from '../src/router-worker/review-judge.mjs';
 import { REVIEW_FILE } from '../src/router-worker/review-brief.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, live, runBatch, edits, transcriptOf, reportOf, briefReads, flaggedReads, readResult } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, live, runBatch, edits, transcriptOf, reportOf, briefReads, flaggedReads, readResult, COMMANDS } from './fixtures/router-worker/review.mjs';
 
 const fresh = f => { for (const path of [join(f.root, VERDICTS_FILE), join(f.root, REVIEW_FILE('security')), f.projectsRoot]) rmSync(path, { recursive: true, force: true }); };
 // A reviewer dispatched by file hands its report back through SubagentHandback, as Claude Code 2.1.333 does.
@@ -93,4 +93,22 @@ test('a dispatch whose prompt names only the brief file is waited for, and alone
   assert.equal(cli.status, 0, cli.stderr);
   const second = JSON.parse(f.read(REVIEW_FILE('security'))).entries.at(-1), file = join(f.root, 'reviews/briefs', second.runId, 'security-2.md');
   assert.ok(cli.stdout.includes(file) && cli.stdout.endsWith(`briefDigest: ${second.briefDigest}\n`) && !cli.stdout.includes('## Protocol'), cli.stdout);
+});
+
+test('a carriage return from a CRLF file or a command output is shown as ␍, so the brief reads back from its file and is accepted', async t => {
+  const f = live(t, { commands: [...COMMANDS, "printf 'crlf out\\r\\n'"] });
+  mkdirSync(join(f.product, 'src'), { recursive: true });
+  writeFileSync(join(f.product, 'src/authz.js'), '\ufeff// head\r\nkept\r\nend\r\n');
+  git(f.product, 'add', '-A'); git(f.product, 'commit', '-q', '-m', 'a CRLF file');
+  await runBatch(f, [ticket('US-01', ['src/authz.js'])], { 'src/authz.js': '\ufeff// head changed\r\nkept\r\nmid\rline\r\r\nend\r\n' });
+  const made = f.brief('security');
+  assert.equal(made.errors, undefined, JSON.stringify(made.errors));
+  assert.ok(!made.brief.includes('\r'), 'no carriage return is left in the brief');
+  for (const shown of ['+\ufeff// head changed\u240d\n', ' kept\u240d\n', '+mid\u240dline\u240d\u240d\n', 'crlf out\u240d\n']) assert.ok(made.brief.includes(shown), JSON.stringify(shown));
+  assert.match(made.brief, /A carriage return in the text below, .* is shown as \u240d\./);
+  const verdict = f.judge('security', byFile(f, made));
+  assert.deepEqual([verdict.outcome, verdict.refusals], ['accepted', []], JSON.stringify(verdict));
+  fresh(f);
+  const inline = f.judge('security', transcriptOf(f, f.brief('security')));
+  assert.deepEqual([inline.outcome, inline.refusals], ['accepted', []], 'the same brief carried in the prompt is accepted too');
 });

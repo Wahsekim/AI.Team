@@ -72,8 +72,10 @@ export const failing = (report, id, rule, item = {}) => ({ ...report,
   items: report.items.map(entry => entry.ticket === id ? { ...entry, verdict: 'RED', finding: 'a token is written in code', fix: 'read it from the environment', control: CONTROL, ...item } : entry) });
 
 // What Claude Code's Read tool returns for `text` from line `offset`, `limit` lines: each line after its number and a tab,
-// the empty line after a final newline included.
-export const readResult = (text, offset = 1, limit = 2000) => text.split('\n').slice(offset - 1, offset - 1 + limit).map((line, i) => `${offset + i}\t${line}`).join('\n');
+// the empty line after a final newline included. As observed in 2.1.333, a byte order mark that starts the file and the
+// carriage returns before a line end are dropped; one inside a line, or a mark later in the file, is kept.
+export const readResult = (text, offset = 1, limit = 2000) => text.replace(/^﻿/, '').split('\n').map(line => line.replace(/\r+$/, ''))
+  .slice(offset - 1, offset - 1 + limit).map((line, i) => `${offset + i}\t${line}`).join('\n');
 // The Reads of a brief's file that return it whole, `limit` lines each.
 export const briefReads = (made, limit = 2000) => Array.from({ length: Math.ceil(made.brief.split('\n').length / limit) }, (_, i) => 1 + i * limit)
   .map(offset => ({ path: made.file, input: offset === 1 && limit === 2000 ? {} : { offset, limit }, result: readResult(made.brief, offset, limit) }));

@@ -868,6 +868,13 @@ a narrower pattern would miss `oauth/` or `authz.js`.
   with a folded line says so after its opening paragraph. The cut is made
   before the 60,000-character cap is measured; folding adds a few characters
   after it.
+- **Carriage returns.** The Read tool drops a carriage return before a line
+  end and keeps one inside a line, so each carriage return the brief would
+  hold (a CRLF file in the diff, a command's output, the protocol file) is
+  shown as `␍`, before the digest is taken, and the brief says so after its
+  opening paragraph. The brief then reads back from its file as the kit wrote
+  it, and the prompt path sees the same body. A byte order mark is kept: the
+  Read tool drops one only at the start of the file, which is the heading.
 - **The kit runs the verification commands** for the brief
   (`src/router-worker/run-commands.mjs`): only a command both frozen in the
   batch and in the team's bound `allowedCommands`, with `/bin/sh -c` from the
