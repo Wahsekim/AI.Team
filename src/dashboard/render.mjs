@@ -214,7 +214,7 @@ function statusTone(status) {
 function allRuns(tk) {
   const f = tk.review.allRuns
   if (!f.value || f.value.runs < 2) return ''
-  return `<span class="small muted label" data-all-runs>all ${f.value.runs} runs ${int(f.value.tokens)} · settled</span>`
+  return `<span class="small muted label" data-all-runs>all ${f.value.runs} settled runs ${int(f.value.tokens)}</span>`
 }
 
 const commandList = (list, exit) => `<ul class="commands">${list.map(c => `<li><code>${esc(c.command)}</code> <span class="${exit(c) === 'exit 0' ? 'ok' : 'bad'}">${esc(exit(c))}</span></li>`).join('')}</ul>`

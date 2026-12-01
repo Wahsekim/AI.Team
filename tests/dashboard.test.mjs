@@ -408,7 +408,7 @@ test('earlier batches stay listed, a halted one included, with a ticket total ac
   assert.deepEqual(ticket(snap).review.allRuns.value, { tokens: 131169 + 101531, runs: 2 })
   const html = render(snap)
   assert.match(html, new RegExp(`data-history="${RUN}" data-phase="archived">[^]*halted · failure-policy halt at iter 1`))
-  assert.match(html, /data-all-runs>all 2 runs 232,700 · settled/)
+  assert.match(html, /data-all-runs>all 2 settled runs 232,700</)
   cpSync(join(inst, 'batches', RUN2), join(inst, 'batches', `${RUN2}-replay`), { recursive: true })
   assert.equal(collect(inst, OPTS).history.length, 2, 'a replayed folder is one batch')
   assert.deepEqual(ticket(collect(inst, OPTS)).review.allRuns.value.runs, 2)
@@ -433,6 +433,14 @@ test('the batch shown settled as not metered gives no figure, and no false zero 
   assert.equal(batch.runId, RUN2)
   for (const f of [batch.tokens, batch.mainSession, batch.unattributed.guardian, batch.unattributed.reviews]) assert.deepEqual([f.state, f.reason], ['unavailable', 'not metered'])
   assert.ok(!render(snap).includes('NaN'))
+})
+
+test('the all-runs figure says it counts settled runs only, so a run in progress is not in it', () => {
+  const inst = openBatch(secondRun(instance()))
+  editJSON(join(inst, 'rw-batch.json'), b => ({ ...b, runId: 'rw-3c9e1a42-L110-k3j9w2qa' }))
+  const snap = collect(inst, OPTS)
+  assert.equal(snap.batch.value.phase, 'open')
+  assert.match(render(snap), /data-all-runs>all 2 settled runs 232,700</)
 })
 
 test('the ticket shows what a reviewer checks: estimate against settled, commands and exits, reviewers, commit (A9)', () => {
