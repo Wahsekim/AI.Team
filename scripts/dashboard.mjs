@@ -4,8 +4,8 @@
 // Usage: node scripts/dashboard.mjs --instance <root> [--transcripts <session-dir>]
 //          [--quota <quota.json>] [--now <iso>] [--out <file> [--watch <seconds> [--refresh]]]
 // Reads only; nothing is written into the instance. Contract: docs/dashboard.md.
-import { existsSync, statSync, writeFileSync, renameSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, statSync, writeFileSync, renameSync, rmSync } from 'node:fs'
+import { resolve, dirname } from 'node:path'
 import { collect } from '../src/dashboard/collect.mjs'
 import { render } from '../src/dashboard/render.mjs'
 
@@ -23,12 +23,16 @@ function parseArgs(argv) {
     if (argv[i] === '--refresh') { opts.refresh = true; i -= 1; continue }
     const key = FLAGS[argv[i]]
     if (!key) die(`unknown argument ${argv[i]}\n${USAGE}`)
-    if (argv[i + 1] === undefined) die(`${argv[i]} needs a value\n${USAGE}`)
+    if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) die(`${argv[i]} needs a value\n${USAGE}`)
     opts[key] = argv[i + 1]
   }
   if (!opts.instance) die(`--instance is required\n${USAGE}`)
   opts.instance = resolve(opts.instance)
   if (!existsSync(opts.instance) || !statSync(opts.instance).isDirectory()) die(`instance root not found: ${opts.instance}`)
+  if (opts.out) {
+    opts.out = resolve(opts.out)
+    if (!existsSync(dirname(opts.out))) die(`--out folder not found: ${dirname(opts.out)}; create it first`)
+  }
   if (opts.now) {
     const now = new Date(opts.now)
     if (Number.isNaN(now.getTime())) die(`--now is not a date: ${opts.now}`)
@@ -49,13 +53,22 @@ const { instance, out, watch, refresh, ...opts } = parseArgs(process.argv.slice(
 const page = () => render(collect(instance, opts), { refresh: refresh ? watch : null })
 
 // A reader never sees a half-written page: write beside the target, then rename over it.
+// The pid keeps two writers of the same page off each other's temporary file.
 function write() {
-  writeFileSync(`${out}.tmp`, page())
-  renameSync(`${out}.tmp`, out)
+  const tmp = `${out}.${process.pid}.tmp`
+  try {
+    writeFileSync(tmp, page())
+    renameSync(tmp, out)
+  } catch (error) {
+    rmSync(tmp, { force: true })
+    throw error
+  }
 }
 
 if (!out) process.stdout.write(page())
-else if (!watch) write()
+else if (!watch) {
+  try { write() } catch (error) { die(`could not write ${out}: ${error.message}`) }
+}
 else {
   // A record caught mid-write by the kit fails one pass; the last good page stays and the next pass retries.
   const pass = () => {

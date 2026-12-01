@@ -344,3 +344,40 @@ test('--watch rewrites the page from the instance, and --refresh adds the reload
     assert.match(r.stderr, message)
   }
 })
+
+function outRun() {
+  const inst = instance(), dir = mkdtempSync(join(tmpdir(), 'dashboard-out-'))
+  return { dir, run: (...args) => spawnSync(process.execPath, [SCRIPT, '--instance', inst, '--now', NOW.toISOString(), ...args], { encoding: 'utf8' }) }
+}
+
+test('--out into a missing folder exits 2 and says to create it', () => {
+  const { dir, run } = outRun()
+  const r = run('--out', join(dir, 'no-such-folder', 'dash.html'))
+  assert.equal(r.status, 2)
+  assert.match(r.stderr, /--out folder not found: .*create it first/)
+})
+
+test('an option never takes the next flag as its value', () => {
+  const { dir, run } = outRun()
+  const r = run('--quota', '--out', join(dir, 'dash.html'))
+  assert.equal(r.status, 2)
+  assert.match(r.stderr, /--quota needs a value/)
+  assert.ok(!existsSync(join(dir, 'dash.html')))
+})
+
+test('a failed rename exits 2 and removes the temporary file', () => {
+  const { dir, run } = outRun()
+  mkdirSync(join(dir, 'taken.html'))
+  writeFileSync(join(dir, 'taken.html', 'keep'), '')
+  const r = run('--out', join(dir, 'taken.html'))
+  assert.equal(r.status, 2)
+  assert.match(r.stderr, /could not write/)
+  assert.deepEqual(readdirSync(dir), ['taken.html'])
+})
+
+test('the temporary file is the process\'s own, so a leftover .tmp does not block the write', () => {
+  const { dir, run } = outRun()
+  mkdirSync(join(dir, 'page.html.tmp'))
+  assert.equal(run('--out', join(dir, 'page.html')).status, 0)
+  assert.match(readFileSync(join(dir, 'page.html'), 'utf8'), /<\/html>/)
+})
