@@ -187,12 +187,20 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
     const moved = drift(commits.filter(commit => !isRemoved(commit.ticket) && !condemned.has(commit.ticket)));
     need(!moved.length, `${moved.slice(0, 5).map(plain).join(', ')} changed since after; what would be committed is not what was reviewed. Restore it, or abort the batch`);
 
+    // A removal the journal records may not have happened: a resolve that died between saving a patch and removing its work
+    // left it in the tree (review R30-02). What is left must be part of the saved patch; anything else was edited since, and stays.
+    for (const entry of journal.removed) {
+      const left = changedPaths(product).filter(file => entry.paths.includes(file));
+      if (!left.length) continue;
+      need(holdsAll(readFileSync(join(instance, entry.patch)), patchOf(product, batch.productHead, left)),
+        `${left.slice(0, 5).map(plain).join(', ')} of held ticket ${plain(String(entry.ticket))} changed since resolve saved ${plain(entry.patch)}; nothing was removed. Save or undo that edit, then run resolve again`);
+      removeFrom(product, batch.productHead, entry.paths);
+    }
     const hold = (commit, reason, waitsOn) => {
-      if (!isRemoved(commit.ticket)) {
-        const patch = `${HELD}/${batch.runId}/${commit.ticket}.patch`, bytes = patchOf(product, batch.productHead, commit.paths);
-        savePatch(instance, patch, bytes);
-        save({ ...journal, removed: [...journal.removed, { ticket: commit.ticket, reason, ...(waitsOn ? { waitsOn } : {}), patch, patchDigest: bytesDigest(bytes), paths: commit.paths }] });
-      }
+      if (isRemoved(commit.ticket)) return;
+      const patch = `${HELD}/${batch.runId}/${commit.ticket}.patch`, bytes = patchOf(product, batch.productHead, commit.paths);
+      savePatch(instance, patch, bytes);
+      save({ ...journal, removed: [...journal.removed, { ticket: commit.ticket, reason, ...(waitsOn ? { waitsOn } : {}), patch, patchDigest: bytesDigest(bytes), paths: commit.paths }] });
       removeFrom(product, batch.productHead, commit.paths);
     };
     commits.forEach((commit, i) => { if (reasons[i]) hold(commit, reasons[i]); });

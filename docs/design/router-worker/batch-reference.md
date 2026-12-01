@@ -1148,7 +1148,10 @@ commands ran, and the process id. A `resolve` that died is
 finished by the next one: it takes over the lock as any command does (see "The
 lock of a command"),
 checks each saved patch against its digest, removes again what is not yet
-removed, does not run the commands twice, and holds after a recorded failure
+removed (every ticket the record names, also one whose patch was saved just
+before the `resolve` died; what is left of it must be part of its saved patch,
+or `resolve` refuses, names the paths and removes nothing, since an edit made
+since is never discarded: review R30-02), does not run the commands twice, and holds after a recorded failure
 what the failure holds. A ticket a recorded failure holds is not compared with
 its pinned content, since a command may have changed it.
 
