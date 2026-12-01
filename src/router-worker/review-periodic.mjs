@@ -9,8 +9,8 @@ import { BATCH_FILE, AFTER_FILE, ARCHIVE, contentOf, plain } from './batch.mjs';
 import { intact, Refusal } from './batch-close.mjs';
 import { loadReview } from './review-triggers.mjs';
 import { rosterWrapper } from './switch.mjs';
-import { finalOf, evidenceOf, derive, said, projectsOf, judgeFirst, changedSince, madeBefore, AS_NEW } from './review-judge.mjs';
-import { fenced, lines, REPORT, protocolOf, OPEN_RULE, toOpen } from './review-brief.mjs';
+import { finalOf, evidenceOf, derive, said, projectsOf, judgeFirst, changedSince, madeBefore, briefFileOf, AS_NEW } from './review-judge.mjs';
+import { fenced, lines, REPORT, protocolOf, OPEN_RULE, toOpen, bounded, keepBrief } from './review-brief.mjs';
 import { linksOf } from './read-coverage.mjs';
 
 // ADR 0011, decision 7: every HARDENING_INTERVAL committed tickets, Security once and Architect once read what was
@@ -116,14 +116,14 @@ function render({ reviewer, id, attempt, interval, tickets, product, rules, adrs
   const ticketText = tickets.map(item => [`### ${item.id}: ${plain(item.title)}`, `Committed as ${item.shas.join(', ')} (run ${item.runs.join(', ')})`,
     `Goal: ${plain(item.goal)}`, 'Acceptance:', lines(item.acceptance.map(plain)),
     `Files to open with your Read tool, every one, as they stand now, and to report in filesRead. ${OPEN_RULE}:`, toOpen(product, item, 'deleted since')].join('\n')).join('\n\n');
-  return [heading(reviewer, id, attempt),
+  return bounded([heading(reviewer, id, attempt),
     `You review as ${reviewer} what the team committed since your last periodic review (one every ${interval} committed tickets), less what a triggered review of yours passed. This brief holds no diff and no verification output: open the files. You write nothing in the product and run no shell command. Follow the protocol.`,
     ...(retryReason ? ['## Why you are dispatched again', `Your earlier attempt was refused by the kit: ${retryReason}. This attempt is the last one.`] : []),
     '## Protocol', protocol.trim(), '## Committed tickets', ticketText,
     '## Rules to check, for each ticket: pass, fail or not-checked, with file and line', lines(rules.map(rule => `${rule.id}: ${rule.text}`)),
     '## ADRs to check the change against', adrs.length ? lines(adrs) : 'None listed.',
     '## Report', 'Return your report as JSON in this shape; return it as the last fenced json block of your final message.',
-    fenced(JSON.stringify(REPORT(reviewer, '<the briefDigest below>'), null, 2), 'json')].join('\n\n') + '\n';
+    fenced(JSON.stringify(REPORT(reviewer, '<the briefDigest below>'), null, 2), 'json')]);
 }
 
 function append(instance, line, words) {
@@ -175,9 +175,9 @@ export function periodicBrief({ teamRoot, instanceRoot, reviewer }) {
     const record = sealed({ schemaVersion: 1, stage: 'periodic-brief', id, reviewer, wrapper: period.wrappers[reviewer], attempt, briefDigest, madeAt: at, interval, intervalSource, counted,
       tickets: tickets.map(({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links }) => ({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links })),
       ruleIds: rules.map(rule => rule.id), adrs: review.adrs, ...(retryReason ? { retryReason } : {}) });
-    const path = join(instance, BRIEF_FILE(reviewer));
+    const made = keepBrief(briefFileOf(instance, id, reviewer, attempt), body, briefDigest), path = join(instance, BRIEF_FILE(reviewer));
     writeFileSync(`${path}.tmp`, JSON.stringify({ schemaVersion: 1, id, reviewer, entries: [...briefs, record] }, null, 2) + '\n'); renameSync(`${path}.tmp`, path);
-    return { brief: `${body}\nbriefDigest: ${briefDigest}\n`, record };
+    return { ...made, record };
   } catch (error) { return refuse(error); }
 }
 
@@ -216,14 +216,14 @@ function record({ instance, review, id, kept, brief }, reviewer, judged, meter) 
 
 export function judgePeriodic({ teamRoot, instanceRoot, reviewer, transcript, report: given, meter, projectsRoot = projectsOf() }) {
   try {
-    const context = judging({ teamRoot, instanceRoot, reviewer }), { brief, product, id, kept } = context;
+    const context = judging({ teamRoot, instanceRoot, reviewer }), { brief, product, id, kept } = context, briefFile = briefFileOf(context.instance, id, reviewer, brief.attempt);
     let text, file; try { text = readFileSync(transcript, 'utf8'); file = realpathSync(transcript); } catch { need(false, `${plain(transcript)} cannot be read; nothing was recorded`); }
     const fileDigest = bytesDigest(text);
     need(!kept.some(line => line.id === id && line.transcript?.digest === fileDigest), 'This transcript was already judged; nothing was recorded');
-    judgeFirst({ projectsRoot, wrapper: brief.wrapper, heading: heading(reviewer, id, brief.attempt), since: brief.madeAt, file, reviewer, command: 'periodic' });
+    judgeFirst({ projectsRoot, wrapper: brief.wrapper, heading: heading(reviewer, id, brief.attempt), briefFile, since: brief.madeAt, file, reviewer, command: 'periodic' });
     const moved = changedSince(product, brief);
     need(!moved.length, `${moved.slice(0, 5).map(plain).join(', ')} changed since the brief; brief again with: rw-batch.mjs periodic-brief --reviewer ${reviewer} --instance <instance-root>`);
-    const evidence = evidenceOf({ transcript, text, projectsRoot, wrapper: brief.wrapper, reviewer, heading: heading(reviewer, id, brief.attempt), brief, product });
+    const evidence = evidenceOf({ transcript, text, projectsRoot, wrapper: brief.wrapper, reviewer, heading: heading(reviewer, id, brief.attempt), briefFile, brief, product });
     const refusals = [...evidence.refusals];
     if (evidence.report && given !== undefined && digest(given) !== digest(evidence.report)) refusals.push({ code: 'REVIEW_REPORT_MISMATCH', detail: 'The report file given is not the report the transcript ends with' });
     const derived = evidence.report ? derive(evidence.report, brief, reviewer, product) : { refusals: [], tickets: [] };
@@ -236,7 +236,7 @@ export function recordPeriodicNoAnswer({ teamRoot, instanceRoot, reviewer, reaso
   try {
     need(said(reason), 'Give the reason there is no answer');
     const context = judging({ teamRoot, instanceRoot, reviewer }), { brief, id } = context;
-    judgeFirst({ projectsRoot, wrapper: brief.wrapper, heading: heading(reviewer, id, brief.attempt), since: brief.madeAt, reviewer, command: 'periodic' });
+    judgeFirst({ projectsRoot, wrapper: brief.wrapper, heading: heading(reviewer, id, brief.attempt), briefFile: briefFileOf(context.instance, id, reviewer, brief.attempt), since: brief.madeAt, reviewer, command: 'periodic' });
     return record(context, reviewer, { refusals: [{ code: 'REVIEW_NO_ANSWER', detail: said(reason) }], tickets: [] });
   } catch (error) { return refuse(error); }
 }

@@ -145,6 +145,17 @@ test('CLI preview is inert; draft creates one JSON artifact and refuses a second
   assert.equal(run('activate', output).status, 1);
 });
 
+test('CLI with no subcommand names every subcommand with its own usage line', () => {
+  const run = (...args) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', timeout: 20000 });
+  const bare = run(); assert.equal(bare.status, 1);
+  const lines = bare.stderr.split('\n').map(line => line.replace(/^(usage:)?\s*/, '')).filter(Boolean);
+  for (const command of ['request', 'limits', 'acknowledge', 'switch']) {
+    const own = run(command); assert.equal(own.status, 1, command);
+    for (const line of own.stderr.split('\n').map(l => l.replace(/^(usage:)?\s*/, '')).filter(Boolean)) assert.ok(lines.includes(line), `${command}: ${line}`);
+  }
+  for (const command of ['preview', 'draft', 'verify', 'stage']) assert.ok(lines.some(line => line.startsWith(`node kit/scripts/team-mode.mjs ${command} <spec.json>`)), command);
+});
+
 test('draft verifier checks independent invariants even when an altered artifact is rehashed', () => {
   const spec = draftSpecFixture(), artifact = draftTeam(spec).draft;
   assert.equal(verifyDraft(spec, artifact).launchable, false);

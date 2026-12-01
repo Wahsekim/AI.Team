@@ -22,6 +22,16 @@ test('the engine halts a batch at its first ticket that does not pass: no later 
   assert.deepEqual(after.commits, []);
 });
 
+test('a batch in which no ticket passed and nothing is held: commit archives it with no commit and exits clean', async t => {
+  const f = live(t), { open, after } = await runBatch(f, chain('src/list/a.js'), { 'src/list/a.js': '// a\n' }, {}, checker(1));
+  assert.equal(after.holdAll, false); assert.deepEqual(after.commits, []);
+  const done = f.commit();
+  assert.equal(done.errors, undefined, JSON.stringify(done.errors));
+  assert.equal(done.stage, 'batch-committed'); assert.deepEqual(done.commits, []); assert.deepEqual(log(f, open), []);
+  assert.ok(existsSync(join(f.root, 'batches', open.runId, 'commit.json')));
+  assert.match(f.ledger(), new RegExp(`BATCH ${open.runId} COMMITTED on .*: 0 commit\\(s\\)`));
+});
+
 async function reviewed(t, tickets, edits, commands) {
   const f = live(t, { commands }), ran = await runBatch(f, tickets, edits);
   const made = f.brief('security');

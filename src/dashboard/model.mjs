@@ -16,18 +16,24 @@
 //   project:  { name: Field<string>, slug: Field<string>, mode: Field<'router-worker'|'specialist'> }
 //   quota:    Field<{ accountId, sampledAt, windows: [{ key: '5h'|'7d', usedPercentage, resetsAt }] }>
 //   milestone: Field<never>
+//   history: [{ runId, phase, openedAt, halt, tickets, passed, commits, tokens: Field<number> }]   every batch, oldest first
 //   instanceTokens: Field<number>        settled input+cache_creation over every batch, one per runId
 //   batch:    Field<Batch>
 //   sources:  [{ name, path, found }]     completeness, instance-relative paths
 // }
 // Batch {
-//   runId, phase: 'open'|'returned'|'closed'|'archived', branch: Field<string>
+//   runId, phase: BATCH_PHASES, branch: Field<string>
 //   openedAt, closedAt, archivedAt: Field<ISO>
 //   roundCurrent, roundCeiling, ticketTotal, acceptedCount: Field<number>
-//   tokens: Field<number> (input+cache_creation, settled); outputTokens: Field<number> (engine meter)
-//   unattributed: { guardian, mainSession, reviews: Field<number> }
+//   roundIsLowerBound: boolean           open batch with retries: worker runs can exceed rounds
+//   tokens: Field<number> (input+cache_creation, settled or running); outputTokens: Field<number> (engine meter)
+//   outputCeiling: Field<{ ceiling, stopLine }>   engine output meter limits
+//   mainSession: Field<number>           the whole PM session, not this batch alone
+//   unattributed: { guardian, reviews: Field<number> }
 //   runElapsedMs, waitingMs: Field<number>
 //   halt: Field<{ reason, requiresAck }>; blockers: Field<string[]>; next: string[]
+//   verification: Field<[{ command, exit, timedOut }]>   the kit's own run on the tree it commits
+//   checkRuns: Field<[{ command, needed, seen }]>         checker runs the hook logged, whole batch
 //   guardian: Field<{ verdict, findings: string[] }>
 //   activeTicketId: string | null, activeKind: 'running'|'last-executed'|null
 //   tickets: Ticket[], artifacts: Artifact[]
@@ -38,6 +44,8 @@
 //   attempt, attemptCeiling: Field<number>
 //   tokens, authorizedTokens, outputTokens: Field<number>
 //   rework: 'none'|'suggested'|'redispatched'
+//   review: { estimate: Field<{ exec, check, rework }>, checkerCommands: Field<[{ command, exit }]>,
+//             reviewers: Field<[{ name, verdict }]>, commits: sha[], allRuns: Field<{ tokens, runs }> }
 //   nodes: [Node exec, Node check, Node commit], focusNode: 0|1|2
 // }
 // Node {
@@ -52,7 +60,9 @@
 
 export const FIELD_STATES = ['available', 'derived', 'counting', 'stale', 'not-applicable', 'unavailable']
 
-export const TICKET_STATUSES = ['committed', 'accepted', 'checking', 'running', 'failed', 'blocked', 'queued', 'unrecorded']
+export const BATCH_PHASES = ['open', 'returned', 'closed', 'committed', 'archived']
+
+export const TICKET_STATUSES = ['committed', 'accepted', 'checking', 'running', 'ran', 'failed', 'blocked', 'queued', 'unrecorded']
 
 // tone drives colour; the label always carries the state in text as well.
 export const NODE_STATES = {
@@ -63,6 +73,7 @@ export const NODE_STATES = {
   stopped: { tone: 'grey', symbol: null },
   archived: { tone: 'grey', symbol: null },
   waiting: { tone: 'grey', symbol: null },
+  returned: { tone: 'grey', symbol: null },
   pending: { tone: 'grey', symbol: null },
 }
 
@@ -74,5 +85,8 @@ export const counting = (source, reason) => make('counting', null, source, reaso
 export const stale = (value, source, reason) => make('stale', value, source, reason)
 export const notApplicable = reason => make('not-applicable', null, null, reason)
 export const unavailable = (reason, source = null) => make('unavailable', null, source, reason)
+
+// A transcript figure of a batch that is no longer open but not settled either.
+export const UNSETTLED = '(not settled yet, approx.)'
 
 export const hasValue = field => field.value !== null && field.value !== undefined

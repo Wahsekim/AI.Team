@@ -151,6 +151,20 @@ test('the kit triggers cover lock files, build manifests, credentials and nested
   for (const path of ['.github/workflows/ci.yml', 'svc/.github/workflows/ci.yml', 'deploy/run.sh', 'svc/deploy/run.sh']) assert.ok(flagged(path).includes('kit.ci-deploy'), path);
 });
 
+// B8 of a real instance's first day of Router/Worker batches: the kit triggers knew only JavaScript tooling.
+test('the kit triggers cover PHP, .NET, Python, Go and Rust manifests and analyzer and test configuration, at the root and nested', t => {
+  const f = live(t), review = loadReview({ instance: f.root }), flagged = path => flagPaths(review, [path]).because.map(entry => entry.trigger);
+  const both = names => names.flatMap(name => [name, `svc/api/${name}`]);
+  for (const path of both(['composer.json', 'Directory.Packages.props', 'packages.config', 'NuGet.config', 'nuget.config', 'global.json', 'App.sln', 'App.slnx']))
+    assert.ok(flagged(path).includes('kit.dependency-manifest'), path);
+  for (const path of both(['phpstan.neon', 'phpstan.neon.dist', 'phpstan-baseline.neon', 'pint.json', '.php-cs-fixer.php', '.php-cs-fixer.dist.php', 'psalm.xml', 'psalm.xml.dist', 'phpunit.xml', 'phpunit.xml.dist',
+    '.editorconfig', 'Directory.Build.props', 'Directory.Build.targets', '.globalconfig', 'App.ruleset', 'stylecop.json', 'App.runsettings',
+    'ruff.toml', '.ruff.toml', '.flake8', 'pytest.ini', 'setup.cfg', 'mypy.ini', '.mypy.ini', 'tox.ini', '.pylintrc',
+    '.golangci.yml', '.golangci.yaml', '.golangci.toml', '.golangci.json', 'rustfmt.toml', '.rustfmt.toml', 'clippy.toml', '.clippy.toml']))
+    assert.ok(flagged(path).includes('kit.lint-test-config'), path);
+  for (const path of ['src/composer.php', 'src/Directory.cs', 'src/setup.py', 'docs/ruff.md']) assert.ok(!flagged(path).includes('kit.lint-test-config') && !flagged(path).includes('kit.dependency-manifest'), path);
+});
+
 test('a declared-sensitive ticket is reviewed on what was authored, not on the files the team names as generated; a trigger still flags those', t => {
   const f = live(t);
   writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [], rules: [], adrs: [], generated: ['**/*.g.js', 'src/l10n/**'] }));

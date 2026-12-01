@@ -9,7 +9,7 @@ import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { abortBatch } from '../src/router-worker/batch.mjs';
 import { periodicBrief, judgePeriodic, recordPeriodicNoAnswer, hardeningInterval, periodicDue, periodicDueReason } from '../src/router-worker/review-periodic.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, reportOf, failing, changed } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, reportOf, failing, changed, briefReads, flaggedReads } from './fixtures/router-worker/review.mjs';
 
 // A live team whose charter sets the interval to `interval` committed tickets.
 function team(t, interval = 2) {
@@ -145,6 +145,14 @@ test('a recorded periodic review of each reviewer unblocks before; the meter row
   assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));
 });
 
+test('a periodic report handed back through SubagentHandback, as Claude Code 2.1.333 returns it, is accepted', async t => {
+  const { f } = await due(t);
+  const made = f.periodicBrief('security'), handback = `Done.\n\n\`\`\`json\n${JSON.stringify(reportOf(made))}\n\`\`\`\n`;
+  const judged = f.periodic('security', transcriptOf(f, made, { handback }));
+  assert.equal(judged.errors, undefined, JSON.stringify(judged.errors));
+  assert.equal(judged.outcome, 'accepted', JSON.stringify(judged.refusals));
+});
+
 test('a periodic review not obtained twice is recorded, reported to the human and does not stall before', async t => {
   const { f } = await due(t);
   const made = f.periodicBrief('security'), bad = transcriptOf(f, made, { reads: [] });
@@ -175,7 +183,10 @@ test('a periodic reviewer that stopped without a report is judged, not recorded 
   assert.deepEqual(f.periodicLines(), [], 'nothing is recorded');
   const judged = f.periodic('security', stopped);
   assert.deepEqual([judged.outcome, judged.attempt, judged.refusals.map(item => item.code)], ['refused', 1, ['REVIEW_NO_REPORT']]);
-  const healthy = f.periodic('security', transcriptOf(f, f.periodicBrief('security')));
+  // The healthy dispatch names the brief file and Reads it, in ranges.
+  const second = f.periodicBrief('security');
+  assert.ok(second.file.endsWith('/security-2.md') && second.prompt.includes(second.file) && !second.prompt.includes('## Protocol'), second.prompt);
+  const healthy = f.periodic('security', transcriptOf(f, second, { prompt: second.prompt, reads: [...briefReads(second, 10), ...flaggedReads(f, second)] }));
   assert.deepEqual([healthy.outcome, healthy.attempt], ['accepted', 2], JSON.stringify(healthy));
 });
 

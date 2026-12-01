@@ -6,15 +6,16 @@ import { pathToFileURL, fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { RECORDS, BATCH_FILE, ARCHIVE } from '../router-worker/batch.mjs'
 import { LOG_FILE } from '../router-worker/write-boundary.mjs'
-import { available, derived, counting, stale, notApplicable, unavailable } from './model.mjs'
+import { available, derived, counting, notApplicable, unavailable, UNSETTLED } from './model.mjs'
 import { deriveTicket } from './ticket.mjs'
+import { roundsFromLog, liveProgress, runningTokens } from './live.mjs'
+import { readQuota, QUOTA_FILE } from './quota.mjs'
 
 const MODE_FILE = 'profiles/team-mode.json'
 const PROJECT_FILE = 'profiles/project.md'
-const QUOTA_STALE_MS = 10 * 60 * 1000
 const MEASURE_SPAWN = fileURLToPath(new URL('../../scripts/measure-spawn.mjs', import.meta.url))
-const QUOTA_WINDOWS = [['five_hour', '5h'], ['seven_day', '7d']]
-const ARTIFACTS = ['batch.json', 'return.json', 'after.json', 'settlement.json', 'commits.json', 'abandoned.json']
+const SETTLED_WHEN = 'figure exists at settlement, after the batch closes'
+const ARTIFACTS = ['batch.json', 'return.json', 'after.json', 'settlement.json', 'commits.json', 'commit.json', 'reviews.json', 'abandoned.json']
 
 function readJSON(path) {
   if (!existsSync(path)) return null
@@ -53,10 +54,45 @@ function readBatch(inst, loc) {
   return rec
 }
 
-function latestArchived(inst, archived) {
+function archivedBatches(inst, archived) {
   const stamp = rec => rec['after.json'].data?.closedAt ?? rec['batch.json'].data?.openedAt ?? ''
   return archived.map(loc => readBatch(inst, loc)).filter(rec => rec['batch.json'].data)
-    .sort((a, b) => stamp(a).localeCompare(stamp(b))).at(-1) ?? null
+    .sort((a, b) => stamp(a).localeCompare(stamp(b)))
+}
+
+const phaseOf = rec => (rec['abandoned.json'].data ? 'archived' : rec['commit.json'].data || rec['commits.json'].data?.commits?.length ? 'committed'
+  : rec['after.json'].data ? 'closed' : rec['return.json'].data ? 'returned' : 'open')
+
+// A batch settled with settle --not-metered has a settlement but no figure in it.
+const settledFigure = (value, source) => (Number.isFinite(value) ? available(value, source) : unavailable('not metered', source))
+
+// Every batch of the instance, oldest first, one per runId, so a halted one stays visible after the next opens.
+function historyOf(recs) {
+  const byRun = new Map(recs.map(rec => [rec['batch.json'].data.runId, rec]))
+  return [...byRun.values()].map(rec => {
+    const batch = rec['batch.json'].data, ret = rec['return.json'].data, after = rec['after.json'].data, s = rec['settlement.json'].data
+    const commits = (rec['commits.json'].data ?? rec['commit.json'].data)?.commits ?? []
+    const halt = ret?.haltReason && ret.haltReason !== 'count-complete' ? ret.haltReason.split(':')[0] : null
+    return {
+      runId: batch.runId, phase: phaseOf(rec), openedAt: batch.openedAt, halt,
+      tickets: (batch.tickets ?? []).length,
+      passed: after ? after.tickets.filter(t => t.status === 'passed').length : null,
+      commits: commits.filter(c => /^[a-f0-9]{40}$/.test(c.sha ?? '')).length,
+      tokens: s ? settledFigure(s.run?.totalTokens, `${rec['settlement.json'].rel} run.totalTokens`) : counting('settlement.json', 'not settled yet'),
+    }
+  }).sort((a, b) => a.openedAt.localeCompare(b.openedAt))
+}
+
+// Settled tokens per ticket over every batch it ran in, one figure per runId.
+function ticketTotals(settlements) {
+  const byRun = new Map(settlements.filter(s => s.runId).map(s => [s.runId, s]))
+  const totals = new Map()
+  for (const s of byRun.values()) for (const t of s.tickets ?? []) {
+    if (!Number.isFinite(t.spentTokens)) continue
+    const prev = totals.get(t.ticket) ?? { tokens: 0, runs: 0 }
+    totals.set(t.ticket, { tokens: prev.tokens + t.spentTokens, runs: prev.runs + 1 })
+  }
+  return totals
 }
 
 function artifactsOf(inst, rec) {
@@ -82,7 +118,7 @@ function readSplit(transcripts) {
   if (!transcripts) return null
   try {
     const out = JSON.parse(execFileSync(process.execPath, [MEASURE_SPAWN, transcripts, '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
-    return { rows: new Map(out.subagents.map(r => [r.agentId, r])) }
+    return { rows: new Map(out.subagents.map(r => [r.agentId, r])), session: out.session?.harnessEq ?? null }
   } catch (error) {
     return { error: (error.stderr || error.message || String(error)).trim().split('\n')[0] }
   }
@@ -91,18 +127,24 @@ function readSplit(transcripts) {
 function collectBatch(inst, rec, ctx) {
   const batch = rec['batch.json'].data, ret = rec['return.json'].data, after = rec['after.json'].data
   const settlement = rec['settlement.json'].data, abandoned = rec['abandoned.json'].data
-  const phase = abandoned ? 'archived' : after ? 'closed' : ret ? 'returned' : 'open'
+  const phase = phaseOf(rec)
   const artifacts = artifactsOf(inst, rec)
+  const plan = batch.args?.plan ?? [], maxAttempts = batch.args?.maxAttemptsPerTicket ?? 1
+  const rounds = ret ? null : roundsFromLog(ctx.log, plan, { from: batch.openedAt, to: ctx.now.toISOString() })
+  const progress = rounds && liveProgress(rounds, plan, maxAttempts)
+  const measured = settlement ? null : runningTokens(ctx.split, batch, { from: batch.openedAt, to: after?.closedAt ?? ctx.now.toISOString() })
+  const running = measured && { ...measured, label: phase === 'open' ? '(running, approx.)' : UNSETTLED }
   const run = {
-    batch, ret, after, settlement, abandoned, commits: rec['commits.json'].data, phase,
+    batch, ret, after, settlement, abandoned, commits: rec['commits.json'].data ?? rec['commit.json'].data, phase, progress, running,
+    verdicts: rec['reviews.json'].data?.entries ?? [], totals: ctx.totals,
     teamMode: ctx.teamMode, log: ctx.log, split: ctx.split, now: ctx.now.toISOString(), artifacts,
   }
   const tickets = (batch.tickets ?? []).map(spec => deriveTicket(spec, run))
   const guardCalls = new Map((settlement?.calls ?? []).filter(c => c.ticket === null).map(c => [c.agentId, c]))
-  const settledOr = (value, source) => (settlement ? available(value, source) : counting('settlement.json', 'settlement not written yet'))
+  const settledOr = (value, source) => (settlement ? settledFigure(value, source) : counting('settlement.json', SETTLED_WHEN))
   const end = after?.closedAt ?? null
 
-  const activeTicketId = ret ? haltTicket(ret) : null
+  const activeTicketId = ret ? haltTicket(ret) : progress?.activeId ?? null
   return {
     runId: batch.runId,
     phase,
@@ -111,17 +153,25 @@ function collectBatch(inst, rec, ctx) {
     closedAt: end ? available(end, 'after.json closedAt') : unavailable('batch not closed yet'),
     archivedAt: abandoned ? available(abandoned.archivedAt, 'abandoned.json archivedAt') : notApplicable('not archived without commit'),
     roundCurrent: ret ? available(ret.itersRun, 'return.json itersRun')
-      : unavailable('engine dispatch keeps round progress in the Claude Code session, not in the instance'),
+      : !rounds.length ? derived(1, 'no worker call logged yet: the engine is on round 1 at most')
+      : derived(Math.min(Math.ceil(rounds.length / maxAttempts), plan.length || Infinity), `worker runs in ${LOG_FILE} (approx. from tool activity)`),
+    roundIsLowerBound: Boolean(rounds?.length) && maxAttempts > 1,
     roundCeiling: Number.isInteger(batch.args?.rounds) ? available(batch.args.rounds, 'batch.json args.rounds') : unavailable('no round count in batch.json args'),
     ticketTotal: available(tickets.length, 'batch.json tickets[]'),
     acceptedCount: after ? available(after.tickets.filter(t => t.status === 'passed').length, 'after.json tickets[].status == passed')
       : ret ? derived(ret.results.filter(r => r.verificationStatus === 'passed').length, 'return.json results[].verificationStatus')
       : unavailable('no engine result yet'),
-    tokens: settledOr(settlement?.run?.totalTokens, 'settlement.json run.totalTokens (input+cache_creation)'),
-    outputTokens: ret?.budgetStatus ? available(ret.budgetStatus.loopSpent, 'return.json budgetStatus.loopSpent (engine output meter)') : unavailable('no engine result yet'),
+    tokens: settlement ? settledFigure(settlement.run?.totalTokens, 'settlement.json run.totalTokens (input+cache_creation)')
+      : running ? derived(running.total, `measure-spawn.mjs --json: ${running.agents} agent(s) of this batch not settled yet ${running.label}`)
+      : counting('settlement.json', SETTLED_WHEN),
+    outputTokens: ret?.budgetStatus ? available(ret.budgetStatus.loopSpent, 'return.json budgetStatus.loopSpent (engine output meter)')
+      : counting('return.json', 'the engine keeps its output meter in the Claude Code session until it returns'),
+    outputCeiling: outputCeiling(batch, ret),
+    mainSession: settlement ? settledFigure(settlement.mainSessionTokens, 'settlement.json mainSessionTokens: the whole PM session up to settlement')
+      : Number.isFinite(ctx.split?.session) ? derived(ctx.split.session, 'measure-spawn.mjs --json main session file: the whole PM session so far (approx.)')
+      : counting('settlement.json', SETTLED_WHEN),
     unattributed: {
-      guardian: settledOr([...guardCalls.values()].reduce((sum, c) => sum + c.tokens, 0), 'settlement.json calls[] with ticket null'),
-      mainSession: settledOr(settlement?.mainSessionTokens, 'settlement.json mainSessionTokens'),
+      guardian: settledOr(guardCalls.size ? [...guardCalls.values()].reduce((sum, c) => sum + c.tokens, 0) : null, 'settlement.json calls[] with ticket null'),
       reviews: settledOr(settlement?.reviewCost, 'settlement.json reviewCost'),
     },
     runElapsedMs: end ? derived(Date.parse(end) - Date.parse(batch.openedAt), 'after.json closedAt - batch.json openedAt')
@@ -133,6 +183,11 @@ function collectBatch(inst, rec, ctx) {
     halt: ret ? available({ reason: ret.haltReason, requiresAck: Boolean(ret.haltRequiresAcknowledgement) }, 'return.json haltReason') : unavailable('no engine result yet'),
     blockers: after ? available(after.account?.blockers ?? [], 'after.json account.blockers') : unavailable('batch not closed yet'),
     next: abandoned ? [abandoned.next] : after?.next ?? [],
+    verification: Array.isArray(after?.verification?.commands) && after.verification.commands.length
+      ? available(after.verification.commands.map(c => ({ command: c.command, exit: c.again?.exit ?? c.exit, timedOut: Boolean(c.again?.timedOut ?? c.timedOut) })), 'after.json verification.commands (the kit, on the tree it commits)')
+      : after ? notApplicable(after.verification?.reason ?? 'the kit ran no verification for this batch') : unavailable('batch not closed yet'),
+    checkRuns: after?.checkRuns ? available(after.checkRuns.commands, 'after.json checkRuns (whole batch: the log does not say which ticket a run was for)')
+      : notApplicable('no checker run count in after.json'),
     guardian: ret?.guardian ? available({ verdict: ret.guardian.verdict, findings: (after?.findings ?? []).map(f => f.code) }, 'return.json guardian.verdict, after.json findings[].code')
       : unavailable('no guardian result yet'),
     activeTicketId,
@@ -142,14 +197,20 @@ function collectBatch(inst, rec, ctx) {
   }
 }
 
+// The 80% stop line is the engine's Q5 gate; older batch records carry only the ceiling.
+function outputCeiling(batch, ret) {
+  if (Number.isFinite(batch.ceiling?.outputTokens)) return available({ ceiling: batch.ceiling.outputTokens, stopLine: batch.ceiling.stopLine }, 'batch.json ceiling')
+  const ceiling = ret?.budgetStatus?.ceiling
+  return Number.isFinite(ceiling) ? derived({ ceiling, stopLine: Math.floor(ceiling * 0.8) }, 'return.json budgetStatus.ceiling, stop line at 80%') : unavailable('no output ceiling recorded')
+}
+
+const settlementsOf = (inst, locs) => [...locs.archived, ...locs.open].map(loc => readJSON(join(inst, loc.file('settlement.json')))).filter(Boolean)
+
 // Settled totals over every batch of the instance, one per runId, so a copied
 // or replayed batch folder is not counted twice.
-function instanceTokens(inst, locs) {
+function instanceTokens(settlements) {
   const byRun = new Map()
-  for (const loc of [...locs.archived, ...locs.open]) {
-    const s = readJSON(join(inst, loc.file('settlement.json')))
-    if (s?.runId && Number.isFinite(s.run?.totalTokens)) byRun.set(s.runId, s.run.totalTokens)
-  }
+  for (const s of settlements) if (s.runId && Number.isFinite(s.run?.totalTokens)) byRun.set(s.runId, s.run.totalTokens)
   if (!byRun.size) return unavailable('no settled batch in this instance')
   return derived([...byRun.values()].reduce((a, b) => a + b, 0), `settlement.json run.totalTokens over ${byRun.size} batch(es), one per runId (input+cache_creation)`)
 }
@@ -166,32 +227,19 @@ function projectName(inst, teamMode) {
   }
 }
 
-export function readQuota(path, now) {
-  if (!path) return unavailable('no quota source configured (--quota <file>)')
-  let raw
-  try { raw = JSON.parse(readFileSync(path, 'utf8')) } catch (error) { return unavailable(`quota file unreadable: ${error.message}`) }
-  const sampledAt = Date.parse(raw?.sampled_at)
-  if (!Number.isFinite(sampledAt)) return unavailable('quota file has no valid sampled_at')
-  const windows = QUOTA_WINDOWS.flatMap(([key, label]) => {
-    const w = raw.windows?.[key]
-    if (!w || !Number.isFinite(w.used_percentage) || w.used_percentage < 0 || w.used_percentage > 100) return []
-    const resets = typeof w.resets_at === 'number' ? new Date(w.resets_at * 1000).toISOString() : Number.isFinite(Date.parse(w.resets_at)) ? w.resets_at : null
-    return [{ key: label, usedPercentage: w.used_percentage, resetsAt: resets }]
-  })
-  if (!windows.length) return unavailable('quota file has no valid window')
-  const value = { accountId: raw.account_id ?? null, sampledAt: new Date(sampledAt).toISOString(), windows }
-  return now - sampledAt > QUOTA_STALE_MS
-    ? stale(value, path, `sampled more than ${QUOTA_STALE_MS / 60000} min before collection`)
-    : available(value, path)
-}
-
 export function collect(inst, opts = {}) {
   const now = opts.now ?? new Date()
   const teamMode = readJSON(join(inst, MODE_FILE))
   const mode = teamMode?.mode ?? 'specialist'
   const locs = batchLocations(inst)
-  const ctx = { teamMode, now, log: readLog(join(inst, LOG_FILE)), split: readSplit(opts.transcripts) }
-  const rec = mode !== 'router-worker' ? null : locs.open.length ? readBatch(inst, locs.open[0]) : latestArchived(inst, locs.archived)
+  const settlements = mode === 'router-worker' ? settlementsOf(inst, locs) : []
+  const ctx = {
+    teamMode, now, log: readLog(join(inst, LOG_FILE)), split: readSplit(opts.transcripts),
+    totals: ticketTotals(settlements),
+  }
+  const archived = mode === 'router-worker' ? archivedBatches(inst, locs.archived) : []
+  const openRec = mode === 'router-worker' && locs.open.length ? readBatch(inst, locs.open[0]) : null
+  const rec = openRec ?? archived.at(-1) ?? null
 
   const batch = mode !== 'router-worker'
     ? unavailable('specialist mode: engine results are not kept in the instance (a lifecycle-only view is a later slice)')
@@ -205,16 +253,17 @@ export function collect(inst, opts = {}) {
       ...projectName(inst, teamMode),
       mode: teamMode ? available(`${mode}${teamMode.status ? ` · ${teamMode.status}` : ''}`, `${MODE_FILE} mode, status`) : derived('specialist', `no ${MODE_FILE}`),
     },
-    quota: readQuota(opts.quota, now),
-    milestone: unavailable('milestone not declared: the instance has no declared scope (tracker is PM-only)'),
-    instanceTokens: mode === 'router-worker' ? instanceTokens(inst, locs) : unavailable('specialist mode keeps no settled batch'),
+    quota: readQuota(inst, opts.quota, now),
+    milestone: notApplicable('the instance declares no milestone scope'),
+    history: historyOf([...archived, ...(openRec?.['batch.json'].data ? [openRec] : [])]),
+    instanceTokens: mode === 'router-worker' ? instanceTokens(settlements) : unavailable('specialist mode keeps no settled batch'),
     batch,
     sources: [
       { name: 'team mode', path: MODE_FILE, found: Boolean(teamMode) },
       { name: 'batch records', path: rec ? rec['batch.json'].rel : `${ARCHIVE}/`, found: Boolean(rec) },
       { name: 'settlement', path: rec?.['settlement.json'].rel ?? 'settlement.json', found: Boolean(rec?.['settlement.json'].data) },
       { name: 'tool-activity log', path: LOG_FILE, found: ctx.log.length > 0 },
-      { name: 'quota', path: opts.quota ? 'quota file (--quota)' : 'not configured', found: Boolean(opts.quota) },
+      { name: 'quota', path: opts.quota ? 'quota file (--quota)' : QUOTA_FILE, found: Boolean(opts.quota) || existsSync(join(inst, QUOTA_FILE)) },
       { name: 'transcripts', path: opts.transcripts ? 'session dir (--transcripts)' : 'not given', found: Boolean(ctx.split?.rows) },
       { name: 'milestone', path: 'not declared', found: false },
     ],

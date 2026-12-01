@@ -176,6 +176,54 @@ test('a reviewer that stopped without a report is judged from its transcript, no
   assert.deepEqual([healthy.outcome, healthy.attempt], ['accepted', 2], JSON.stringify(healthy));
 });
 
+// Claude Code 2.1.333 hands a subagent's report back as the message of a SubagentHandback call, with no text block.
+const fenced = report => `Review done.\n\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n`;
+const OTHER_BRIEF = `sha256:${'0'.repeat(64)}`;
+const handedBack = async (t, options, given) => {
+  const f = live(t);
+  await runBatch(f, [ticket('US-01', ['src/authz.js'])], edits(['src/authz.js']));
+  const made = f.brief('security'), verdict = f.judge('security', transcriptOf(f, made, options(made)), ...(given ? [given(made)] : []));
+  assert.equal(verdict.errors, undefined, JSON.stringify(verdict.errors));
+  return { verdict, codes: verdict.refusals.map(item => item.code) };
+};
+
+test('a report handed back through SubagentHandback is accepted, and a REPORT.json given must equal it', async t => {
+  const { verdict } = await handedBack(t, made => ({ handback: fenced(failing(reportOf(made), 'US-01', 'kit.sec.secret-in-code')) }), made => failing(reportOf(made), 'US-01', 'kit.sec.secret-in-code'));
+  assert.deepEqual([verdict.outcome, verdict.tickets.map(item => [item.id, item.verdict, item.fails])], ['accepted', [['US-01', 'rejected', ['kit.sec.secret-in-code']]]], JSON.stringify(verdict));
+  const { codes } = await handedBack(t, made => ({ handback: fenced(reportOf(made)) }), made => ({ ...reportOf(made), residualRisk: 'other' }));
+  assert.deepEqual(codes, ['REVIEW_REPORT_MISMATCH']);
+});
+
+test('a hand-back with no json block is REVIEW_NO_REPORT, and the refusal names the blocks of the final message', async t => {
+  const { verdict, codes } = await handedBack(t, () => ({ handback: 'Review done. Everything passed.' }));
+  assert.deepEqual(codes, ['REVIEW_NO_REPORT']);
+  assert.match(verdict.refusals[0].detail, /Its blocks: thinking, tool_use SubagentHandback\./);
+});
+
+test('a hand-back whose report names another brief is refused REVIEW_REPORT_SHAPE', async t => {
+  const { codes } = await handedBack(t, made => ({ handback: fenced({ ...reportOf(made), briefDigest: OTHER_BRIEF }) }));
+  assert.deepEqual(codes, ['REVIEW_REPORT_SHAPE']);
+});
+
+test('with text beside a hand-back in the final message, the hand-back is the report and the text is not read', async t => {
+  const { verdict } = await handedBack(t, made => ({ handback: fenced(reportOf(made)), beside: fenced({ ...reportOf(made), briefDigest: OTHER_BRIEF }) }));
+  assert.equal(verdict.outcome, 'accepted', JSON.stringify(verdict));
+  const { codes } = await handedBack(t, made => ({ handback: 'Done.', beside: fenced(reportOf(made)) }));
+  assert.deepEqual(codes, ['REVIEW_NO_REPORT']);
+});
+
+test('a final message that returns the report some other way is refused, naming its blocks', async t => {
+  const f = live(t);
+  await runBatch(f, [ticket('US-01', ['src/authz.js'])], edits(['src/authz.js']));
+  const made = f.brief('security'), path = transcriptOf(f, made);
+  const rows = readFileSync(path, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  rows.at(-1).message.content = [{ type: 'tool_use', id: 'toolu_x', name: 'ReturnToCaller', input: { report: `\`\`\`json\n${JSON.stringify(reportOf(made))}\n\`\`\`` } }];
+  writeFileSync(path, rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+  const verdict = f.judge('security', path);
+  assert.deepEqual(verdict.refusals.map(item => item.code), ['REVIEW_NO_REPORT']);
+  assert.match(verdict.refusals[0].detail, /Its blocks: tool_use ReturnToCaller\..*review-judge\.mjs/);
+});
+
 test('of two dispatches with one brief the earlier is judged first; one with an earlier brief or another run\'s, and a judged transcript that grew, are not waited for', async t => {
   const f = live(t);
   const { open } = await runBatch(f, [ticket('US-01', ['src/authz.js'])], edits(['src/authz.js']));
