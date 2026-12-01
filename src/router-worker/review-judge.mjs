@@ -182,9 +182,10 @@ export function evidenceOf({ transcript, text, projectsRoot, wrapper, reviewer, 
     .map(block => ({ path: block.input.file_path, range: rangeOf(block.input), result: succeeded.get(block.id) })));
   // The brief is in the prompt as it was printed, or the prompt names its file and the Reads of that file return it as the kit
   // wrote it; either way its body has the digest the brief record holds. Read results are taken from the transcript, never the file.
+  // Either way the prompt passes `carries`, so that the waiting-dispatch rule sees every transcript the judging can accept.
   const start = prompt.indexOf(`${heading}\n`), end = start === -1 ? -1 : prompt.indexOf(`\nbriefDigest: ${brief.briefDigest}`, start);
   const inPrompt = end !== -1 && digest(prompt.slice(start, end)) === brief.briefDigest;
-  if (!inPrompt && !(carries(prompt, heading, briefFile) && readBack(reads.filter(read => read.path === briefFile).map(read => read.result), heading, brief.briefDigest)))
+  if (!(carries(prompt, heading, briefFile) && (inPrompt || readBack(reads.filter(read => read.path === briefFile).map(read => read.result), heading, brief.briefDigest))))
     gap('REVIEW_BRIEF_NOT_FOUND', `The transcript's prompt does not carry brief attempt ${brief.attempt} (${brief.briefDigest}) unchanged, and its Reads of ${plain(briefFile)} do not return that brief through its briefDigest line`);
   const short = flaggedOf(brief, product).map(file => { const mine = reads.filter(read => read.path === file.absolute); return { ...file, from: file.kind === 'media' ? (mine.length ? null : 1) : uncovered(mine.map(read => read.range).filter(Boolean), file.lines) }; })
     .filter(file => file.from !== null);

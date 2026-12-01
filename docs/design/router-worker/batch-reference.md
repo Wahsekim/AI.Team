@@ -914,10 +914,10 @@ offline on transcript fixtures.
   `<projects>` is `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects` (an
   engine workflow's agents lie under `workflows/` and are refused); its
   `.meta.json` names R's wrapper as `agentType`; its first user entry is not
-  relayed by the workflow harness and carries R's latest brief unchanged, in
-  one of two ways: the prompt holds it (the body between the brief's heading
-  and its `briefDigest:` line has that digest), or the prompt carries the
-  brief (below) and the transcript's successful `Read` results of the brief
+  relayed by the workflow harness, carries the brief (below) as the B2 and B3
+  scan does, and carries R's latest brief unchanged, in one of two ways: the
+  prompt holds it (the body between the brief's heading and its
+  `briefDigest:` line has that digest), or the transcript's successful `Read` results of the brief
   file, by its exact absolute path, together return each line from 1 through
   the `briefDigest:` line, the body before it having that digest and the
   brief's heading as line 1. The lines are rebuilt from the `tool_result`

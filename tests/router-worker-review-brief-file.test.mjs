@@ -112,3 +112,14 @@ test('a carriage return from a CRLF file or a command output is shown as ␍, so
   const inline = f.judge('security', transcriptOf(f, f.brief('security')));
   assert.deepEqual([inline.outcome, inline.refusals], ['accepted', []], 'the same brief carried in the prompt is accepted too');
 });
+
+test('a brief carried in the prompt counts only with its heading on a line of its own, so the waiting rule sees every transcript the judging accepts', async t => {
+  const f = live(t);
+  await runBatch(f, [ticket('US-01', ['src/authz.js'])], edits(['src/authz.js']));
+  const made = f.brief('security'), verdict = f.judge('security', transcriptOf(f, made, { prompt: `Brief: ${made.brief}` }));
+  assert.deepEqual([verdict.outcome, codes(verdict)], ['refused', ['REVIEW_BRIEF_NOT_FOUND']], JSON.stringify(verdict.refusals));
+  fresh(f);
+  const third = f.brief('security'), stopped = transcriptOf(f, third, { prompt: `Brief:\n${third.brief}`, report: null, session: 'session-1' });
+  const waiting = refusal(f.judge('security', transcriptOf(f, third, { prompt: `Brief:\n${third.brief}`, session: 'session-2' })));
+  assert.ok(waiting?.reason.includes(realpathSync(stopped)) && /began before this transcript/.test(waiting.reason), waiting?.reason);
+});
