@@ -25,6 +25,14 @@ test('a ticket id in the tracker form TRK#12 runs, commits, is set aside, settle
   assert.equal(next.errors, undefined, JSON.stringify(next.errors)); assert.equal(git(f.product, 'status', '--porcelain', 'src/b.js').trim(), '?? src/b.js', 'the patch set aside under TRK#13 is applied');
 });
 
+test('a ticket #12 is committed under its id even when the user\'s git config strips lines that start with #', async t => {
+  const f = live(t);
+  git(f.product, 'config', 'commit.cleanup', 'strip');
+  await runBatch(f, [ticket('#12', ['src/app.js'])], edits(['src/app.js']));
+  assert.equal(f.commit().errors, undefined);
+  assert.equal(git(f.product, 'log', '-1', '--format=%s').trim(), '#12: Ticket #12');
+});
+
 test('a GitHub-form id #12 opens a batch; an id still refuses a space, a slash, a leading dash or dot, and more than 40 characters', async t => {
   const f = live(t);
   assert.equal((await f.before(batchOf(ticket('#12', ['src/app.js'])))).errors, undefined);
