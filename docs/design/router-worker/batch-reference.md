@@ -1220,6 +1220,7 @@ What no trigger flags is read by Security once and Architect once every
   sealed `batches/*/commit.json` records, and, for a batch archived without
   commit by `abort`, the commits the kit had made before it stopped
   (`commits.json` of the same run, each named in the sealed `abandoned.json`),
+  and the commits made outside the kit (see [Outside review](#outside-review)),
   whose commit no final periodic line of that reviewer counted. Each commit is
   counted once. A final line is `accepted`, `not-obtained` or
   `nothing-to-review`. A refused attempt counts nothing.
@@ -1229,7 +1230,8 @@ What no trigger flags is read by Security once and Architect once every
 - **Scope.** `periodic-brief --reviewer R` runs only between batches (no
   `rw-batch.json` or `rw-batch-after.json`) and only when R is due. Its scope is
   R's counted tickets less those R's own triggered review passed in their batch
-  (`batches/<run>/reviews.json`). The other reviewer's pass does not remove a
+  (`batches/<run>/reviews.json`), and less the commits made outside the kit
+  that an accepted outside review of R passed. The other reviewer's pass does not remove a
   ticket. A ticket id committed twice is one entry with both commits. The brief
   names each ticket's goal and acceptance, its commits and every path those
   commits changed, as an absolute path to open with Read as it stands now,
@@ -1292,6 +1294,47 @@ The brief is kept, sealed per attempt, in `rw-periodic-review-<reviewer>.json`:
 tickets: [{id, runs, shas, changedPaths, flaggedFiles, content, links}], ruleIds,
 adrs, retryReason?}`. The ledger gets one `PERIODIC REVIEW <id> <reviewer>`
 line per judgment.
+
+## Outside review
+
+[ADR 0011](../../../decisions/0011-router-worker-batch-review.md), amendment
+of 2026-12-01. Commits made on the product outside the kit's batches, read by
+Security and Architect on the PM's demand under the rules of a
+[periodic review](#periodic-review), with these differences.
+
+- **Commits.** Those the sealed batch records in `batches/*/batch.json` froze
+  as `outsideCommits` when they opened; those on the product's current branch
+  since the newest batch archived on it (as `before` tells them); and those
+  the PM names with `--commit <sha>`, a full or abbreviated id, which must be
+  on the current branch and not a commit the kit made in a batch. A commit
+  made before the first batch is reached only by name. `before` keeps at most
+  100 ids per batch, so beyond that a commit is reached by name too.
+- **Scope.** For reviewer R: those commits that no accepted outside line of R
+  judged, plus the named ones. With none and no outside review open,
+  `outside-brief` refuses; with an outside review open, it records
+  `nothing-to-review` for R. Each commit is one entry, `commit-<first 12 hex
+  characters of its id>`, titled by its subject; the brief names no goal or
+  acceptance, and the rules are judged on the files the commit changed, as
+  they stand now. A commit that changes no file of its own (an empty commit, a
+  merge, whose merged commits are listed apart) is counted with nothing to
+  read; a merge named with `--commit` is refused: name the commits it merges.
+  When nothing is left to read, `nothing-to-review` is recorded, and such a
+  line counts as judged for R.
+- **Review state.** The first brief arms the review state with `periodic:
+  true` and the id `outside-<time>`. A periodic brief is refused while it is
+  open, and the other way round. It closes once each reviewer of the kit has
+  an outcome under that id.
+- **Counting.** Each commit made outside the kit that the kit knows of counts
+  toward the periodic interval; one an accepted outside line names in
+  `passed` leaves that reviewer's periodic scope.
+
+`reviews/outside.jsonl` holds one sealed line per judgment, shaped as a
+periodic line with `stage: "outside-review"` and `passed: [sha]`, the
+commits the reviewer's accepted report passed. The brief is kept in
+`rw-outside-review-<reviewer>.json` (`stage: "outside-brief"`), at
+`reviews/briefs/<id>/R-<n>.md`, with the heading `# Outside review brief: R,
+review <id>, attempt <n>`. The ledger gets one `OUTSIDE REVIEW <id>
+<reviewer>` line per judgment.
 
 ## The lock of a command
 

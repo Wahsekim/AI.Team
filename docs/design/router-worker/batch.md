@@ -27,10 +27,13 @@ node kit/scripts/rw-batch.mjs monitoring --instance .
 node kit/scripts/rw-batch.mjs periodic-brief --reviewer <security|architect> --instance .
 node kit/scripts/rw-batch.mjs periodic --reviewer <security|architect> --transcript <agent-*.jsonl> --instance . [--meter METER.json] [REPORT.json]
 node kit/scripts/rw-batch.mjs periodic --no-answer "<reason>" --reviewer <security|architect> --instance .
+node kit/scripts/rw-batch.mjs outside-brief --reviewer <security|architect> --instance . [--commit <sha> ...]
+node kit/scripts/rw-batch.mjs outside --reviewer <security|architect> --transcript <agent-*.jsonl> --instance . [--meter METER.json] [REPORT.json]
+node kit/scripts/rw-batch.mjs outside --no-answer "<reason>" --reviewer <security|architect> --instance .
 ```
 
 Exit 0 done, 2 refused or (for `after` and `settle`) a batch in review, or (for
-`review` and `periodic`) a report refused or a review not obtained, or (for
+`review`, `periodic` and `outside`) a report refused or a review not obtained, or (for
 `left`) a ticket's work still in the work tree, 1 usage. No model, no network.
 
 ## The order of a batch
@@ -289,6 +292,13 @@ for that reviewer R:
 It holds no commit. Each RED or AMBER ticket of an accepted report is a
 finding for the PM to file as a ticket. Detail:
 [Periodic review](batch-reference.md#periodic-review).
+
+**Commits made outside a batch** (attended work, a receipt's
+`outsideCommits`) are reviewed the same way, between batches, with
+`outside-brief` and `outside` in place of `periodic-brief` and `periodic`, for
+each reviewer. A commit made before the first batch is named with
+`--commit <sha>`. They count toward the periodic review. Detail:
+[Outside review](batch-reference.md#outside-review).
 
 ## `left` and `abort`
 

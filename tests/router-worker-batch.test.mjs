@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync, existsSync, mkdirSync, rmSync, appendFileSync, readdirSync, chmodSync, symlinkSync, cpSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { beforeBatch, abortBatch, BATCH_FILE, AFTER_FILE, RETURN_FILE, RECORDS } from '../src/router-worker/batch.mjs';
+import { beforeBatch, abortBatch, outsideNow, BATCH_FILE, AFTER_FILE, RETURN_FILE, RECORDS } from '../src/router-worker/batch.mjs';
 import { commitBatch, HOLD_ALL } from '../src/router-worker/batch-close.mjs';
 import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
@@ -853,13 +853,13 @@ test('before names the commits made on the branch outside the kit since the newe
   assert.match(unknown.outsideCommits.reason, /Git could not tell whether .*eeeeeeee/); assert.doesNotMatch(unknown.outsideCommits.reason, /not an ancestor/);
   assert.equal(lines().length, 3);
   abort();
-  // A merge can bring thousands of commits: the record keeps the oldest hundred and the count.
+  // A merge can bring thousands of commits: the record keeps the oldest hundred and the count. They count toward the
+  // periodic review (ADR 0011, amendment of 2026-12-01), which is then due before the next batch.
   git(f.product, 'reset', '-q', '--hard', tip);
   for (let i = 1; i <= 101; i++) git(f.product, 'commit', '-q', '--allow-empty', '-m', `merged ${i}`);
-  const many = await f.before(one), all = git(f.product, 'rev-list', '--reverse', `${tip}..HEAD`).trim().split('\n');
-  assert.equal(many.errors, undefined, JSON.stringify(many.errors));
-  assert.deepEqual(many.outsideCommits, { since: { runId: f.open.runId, commit: tip }, commits: all.slice(0, 100), count: 101 }); assert.match(lines().at(-1), /: 101 commit\(s\) on work since/);
-  abort();
+  const all = git(f.product, 'rev-list', '--reverse', `${tip}..HEAD`).trim().split('\n');
+  assert.deepEqual(outsideNow(f.root, f.product), { since: { runId: f.open.runId, commit: tip }, commits: all.slice(0, 100), count: 101 });
+  assert.match(refusal(await f.before(one)).reason, /A periodic review is due.*security \(101 committed tickets since its last\)/);
   // The newest archive on the branch cannot be read: its own commits would be counted as made outside the kit.
   writeFileSync(join(f.root, 'batches', f.open.runId, 'batch.json'), 'not json');
   const unread = await f.before(one);
