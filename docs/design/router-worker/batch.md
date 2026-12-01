@@ -42,7 +42,7 @@ Exit 0 done, 2 refused or (for `after` and `settle`) a batch in review, or (for
 | 3 | PM | `after RESULT.json`, with the engine's return: the run is checked, the work of each ticket that did not pass is set aside as a patch, the kit runs the passed tickets' verification commands on a tree that holds only the planned commits, the write limits close, the lock is released. See "How long after takes" |
 | 4 | PM | `node kit/scripts/reconcile-run.mjs RESULT.json . --monitoring ATTESTATION.json`: lifecycle and message ledgers, as in specialist mode, and the PM's attestation of the run (`docs/engine.md`): who watched, over which interval, and each owner stop or hardware halt it saw. A headless PM attests `"coverage": "partial"` and says in `notes` that no owner channel existed. `settle` and `monitoring` show the run as `complete`, `partial` or `missing`; `missing` means no one attested it, not that no stop occurred |
 | 5 | PM | a flagged batch only: the review steps below, then `resolve` |
-| 6 | PM | `commit`: one commit per ticket that passed, or per ticket the resolution kept; the batch is archived. A batch whose commits are all held is archived with `abort` instead; `commit` refuses it |
+| 6 | PM | `commit`: one commit per ticket that passed, or per ticket the resolution kept; the batch is archived. A batch whose commits are all held is archived with `abort` instead; `commit` refuses it. A batch in which no ticket passed and nothing is held is archived by `commit` with no commit (`commits: []`, exit 0) |
 | 7 | PM | `node kit/scripts/measure-spawn.mjs <session-dir> --json > METER.json`, then `settle METER.json --run <run id>`: usage per ticket. The next `before` is refused until this is done |
 | 8 | PM | when the batch left work in the product work tree: `left` (below); the next batch names each patch it prints as a ticket's `resume` |
 
@@ -90,14 +90,14 @@ the team's hook and its wrappers:
 | Field | What to write |
 |---|---|
 | `id`, `title`, `goal`, `acceptance` | The ticket. `id`: 1 to 40 letters, digits, dots, dashes or underscores, unique in the batch |
-| `paths` | What the ticket's worker may write: files, or folders ending in `/**`. Never under `.git` or `.claude`. No two tickets claim one file. At most 100 over the batch |
+| `paths` | What the ticket's worker may write: files, or folders ending in `/**`. Never under `.git` or `.claude`. No two tickets claim one file; a folder grant claims every file under it, so two tickets of one batch cannot share a folder. At most 100 over the batch |
 | `expectedPaths` | The files the worker is expected to touch. Required when a ticket grants only folders |
 | `estimate` | Execution, check and rework tokens. Their sum stays within the authorization per ticket |
 | `verificationCommands` | For the batch: commands the owner confirmed for the team (`allowedCommands`). Per ticket, optional: the ones that ticket needs |
 | `sensitivePaths` | At least one. A ticket whose `paths` cover one is always reviewed by Security |
 | `riskFlags` | Optional names (`auth`, `payments`) that make a ticket sensitive |
 | `dependsOn` | Optional ids of tickets this one builds on |
-| `moves`, `deletes` | Optional tracked files the worker renames or deletes; the worker gets the exact Git command for each |
+| `moves`, `deletes` | Optional tracked files the worker renames or deletes; the worker gets the exact Git command for each. A worker has no other way to rename or delete a file: declare every file the ticket removes |
 | `resume` | Optional patch that holds earlier work of this ticket, as `left`, `after`, `abort` or `resolve` printed it |
 | `continues` | Optional id of the earlier ticket whose work this one takes up under a new id (a new attempt from nothing, a split); its runs count as this ticket's |
 | `replan` | For a ticket that ran before and was not committed, only then: `{"cause", "feasible", "change"}`, one line each (below) |
@@ -168,7 +168,9 @@ The list: [Refusals](batch-reference.md#refusals-batch_refused) and
 ## How long `after` takes
 
 `after` runs the passed tickets' verification commands, up to 15 minutes
-each, and runs once more each one that failed. Start it with a timeout as long
+each, and runs once more each one that failed. It runs them in the product's
+own work tree, from its root, so the folders Git ignores there (installed
+dependencies, vendor folders) are present. Start it with a timeout as long
 as those commands need, or in the background, and wait for it to end. Do not
 start a second `after` while the first is alive: it is refused. If the first
 one died, run `after` again: it takes over and runs the commands again. Detail:
