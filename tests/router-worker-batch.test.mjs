@@ -5,7 +5,7 @@ import { writeFileSync, readFileSync, existsSync, mkdirSync, rmSync, appendFileS
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { beforeBatch, abortBatch, BATCH_FILE, AFTER_FILE, RETURN_FILE, RECORDS } from '../src/router-worker/batch.mjs';
-import { commitBatch, HOLD_ALL } from '../src/router-worker/batch-close.mjs';
+import { commitBatch, HOLD_ALL, LIMITS_PROPOSAL } from '../src/router-worker/batch-close.mjs';
 import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { runWorkflow, makeAgentImpl, makeBudget } from '../scripts/lib/workflow-harness.mjs';
@@ -403,10 +403,14 @@ test('after reports, and does not change, each limit that stopped work: the outp
     ...['cd /elsewhere && npm test', 'cd'].map(observed => ({ limit: 'allowedCommands', observed, current: ['npm test', 'npm run lint'], proposal: null,
       note: 'a confirmed command, or a cd, in a form the hook does not accept; no limit change is needed. Workers run each command exactly as listed, from the product root' }))]);
   assert.equal(f.read('profiles/team-mode.json'), profile, 'nothing writes the limits');
+  assert.deepEqual(JSON.parse(f.read(LIMITS_PROPOSAL)), { outputAllowancePerTicket: 36000, attemptsPerTicket: 2 }, 'the proposals, as team-mode.mjs limits takes them');
+  assert.ok(closed.next.includes(`A change of limits is proposed in ${LIMITS_PROPOSAL}. The owner decides; to apply it, type in a separate interactive terminal (a ! command inside Claude Code is not one): cd ${f.root} && node kit/scripts/team-mode.mjs limits ${LIMITS_PROPOSAL} --instance .`), JSON.stringify(closed.next));
+  assert.equal(proposeLimits({ teamRoot: f.kit, instanceRoot: f.root, limits: JSON.parse(f.read(LIMITS_PROPOSAL)) }).errors, undefined, 'the command accepts the file');
   // The ceiling is the tickets' allowances plus the Guardian's share: the proposal is for the share that ran out.
   const closeAgain = result => { writeFileSync(join(f.root, AFTER_FILE), JSON.stringify({ stage: 'batch-closing', runId: f.open.runId, claimedAt: '2000-01-01T00:00:00.000Z' }));
     const again = afterBatch({ teamRoot: f.kit, instanceRoot: f.root, result }); assert.equal(again.errors, undefined, JSON.stringify(again.errors)); return again.limits[0]; };
   assert.deepEqual(closeAgain({ ...tripped, guardianTokens: 20000 }), { limit: 'guardianOutputShare', observed: 20000, current: 6000, proposal: { guardianOutputShare: 26000 } });
+  assert.deepEqual(JSON.parse(f.read(LIMITS_PROPOSAL)), { guardianOutputShare: 26000, attemptsPerTicket: 2 }, 'a close taken up again writes the file anew');
   const { guardianTokens, ...unsplit } = tripped;
   assert.deepEqual(closeAgain(unsplit), { limit: 'outputAllowancePerTicket', observed: 30000, current: 15000, proposal: { outputAllowancePerTicket: 38000 },
     note: 'The engine return does not give the Guardian\'s spend apart: the figure per ticket includes it' });
@@ -452,6 +456,25 @@ test('CLI: after exits 2 in review and runs no command on a tree that holds a pa
   assert.equal(JSON.parse(closed.stdout).verification.ran, false);
   const done = run('commit', '--instance', f.root);
   assert.equal(done.status, 0, done.stderr); assert.equal(JSON.parse(done.stdout).commits.length, 1); assert.equal(run('commit', '--instance', f.root).status, 2);
+});
+
+test('CLI: after takes the harness task output file as is, refuses a shape that is only partly that file, and checks the return inside as strictly', async t => {
+  const f = await ran(t, { tickets: two, seed: { 'package.json': '{ "scripts": { "test": "exit 0" } }\n' }, edits: { 'src/app.js': 'export const x = 2;\n' } }), file = join(f.base, 'task-output.json');
+  const run = () => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'after', file, '--instance', f.root], { encoding: 'utf8' });
+  const wrapper = result => ({ summary: 'done', agentCount: 3, logs: [], result, workflowProgress: [], totalTokens: 1, totalToolCalls: 1 });
+  for (const [shape, pattern] of [[{ summary: 'done', result: f.result }, /has summary, result but is neither .* pass the task output file as the harness wrote it, or the engine's return alone/],
+    [wrapper(JSON.stringify(f.result)), /has summary, agentCount, logs, result, workflowProgress, totalTokens, totalToolCalls but is neither/],
+    [wrapper({ ...f.result, runId: 'another-run' }), /not the return of this batch/]]) {
+    writeFileSync(file, JSON.stringify(shape));
+    const refused = run();
+    assert.equal(refused.status, 2); assert.match(JSON.parse(refused.stderr).errors[0].reason, pattern);
+    assert.ok(!existsSync(join(f.root, AFTER_FILE)), 'nothing was closed');
+  }
+  writeFileSync(file, JSON.stringify(wrapper(f.result)));
+  const closed = run();
+  assert.equal(closed.stderr, ''); assert.equal(JSON.parse(closed.stdout).runId, f.open.runId);
+  assert.deepEqual(JSON.parse(f.read(RETURN_FILE)), f.result, 'the return kept is the engine\'s own, unwrapped');
+  assert.ok(!existsSync(join(f.root, LIMITS_PROPOSAL)), 'no limit stopped work: nothing is proposed');
 });
 
 const sealAgain = record => { const { digest: _old, ...body } = record; return { ...body, digest: digest(body) }; };
