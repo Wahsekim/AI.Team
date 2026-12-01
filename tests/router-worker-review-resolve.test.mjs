@@ -13,7 +13,7 @@ import { AT_TERMINAL } from '../src/router-worker/switch.mjs';
 import { runWorkflow, makeAgentImpl } from '../scripts/lib/workflow-harness.mjs';
 import { reviewBrief } from '../src/router-worker/review-brief.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
-import { git, checksRan, afterBatch } from './fixtures/router-worker/standing-team.mjs';
+import { git, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 import { commitBatch } from '../src/router-worker/batch-close.mjs';
 import { refusal, ticket, live, changed, runBatch, reportOf, failing, transcriptOf, batchOf, agentsOf, briefReads, flaggedReads } from './fixtures/router-worker/review.mjs';
 
@@ -364,7 +364,7 @@ test('brief records made before they were numbered are ordered by madeAt, and th
 test('a batch started as is holds more than what would be committed: a failure when the review was briefed is recorded, not held on', async t => {
   const f = live(t, { commands: GATE });
   writeFileSync(join(f.product, 'stray.txt'), 'pre-existing\n');
-  const open = await beforeBatch({ ...f.common, batch: { ...batchOf(ticket('US-01', ['src/authz.js'])), verificationCommands: f.commands }, startAsIs: true });
+  const open = await beforeBatch({ runner: passing, ...f.common, batch: { ...batchOf(ticket('US-01', ['src/authz.js'])), verificationCommands: f.commands }, startAsIs: true });
   assert.equal(open.errors, undefined, JSON.stringify(open.errors));
   const { result } = await runWorkflow({ scriptPath: join(f.root, '.claude/workflows/run-n-rounds.js'), args: open.args, agentImpl: makeAgentImpl(agentsOf(f.commands)) });
   mkdirSync(join(f.product, 'src'), { recursive: true }); writeFileSync(join(f.product, 'src/authz.js'), 'export const x = 2;\n');

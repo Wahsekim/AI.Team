@@ -13,7 +13,7 @@ import { readLease, acquireLease, releaseLease } from '../src/router-worker/leas
 import { observeIsolation } from '../src/router-worker/isolation.mjs';
 import { readBoundary, decideCall, closeBoundary } from '../src/router-worker/write-boundary.mjs';
 import { DEFAULT_LIMITS, proposeLimits, changeLimits, boundLimits } from '../src/router-worker/switch.mjs';
-import { fixture, git, runUnderHook, checksRan, afterBatch } from './fixtures/router-worker/standing-team.mjs';
+import { fixture, git, runUnderHook, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 
@@ -23,7 +23,7 @@ const batchOf = (...tickets) => ({ tickets, verificationCommands: ['npm test'], 
 // A live Router/Worker team whose product is on a working branch.
 function live(t) {
   const f = fixture(t); assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: ['npm test', 'npm run lint'] } }).errors, undefined); git(f.product, 'checkout', '-q', '-b', 'work');
-  const before = (batch, extra = {}) => beforeBatch({ teamRoot: f.kit, instanceRoot: f.root, batch, ...extra });
+  const before = (batch, extra = {}) => beforeBatch({ teamRoot: f.kit, instanceRoot: f.root, batch, runner: passing, ...extra });
   const untouched = () => { assert.equal(readLease({ productRoot: f.product }).status, 'free'); assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
     assert.ok(Object.values(readBoundary(f.root).wrappers).every(entry => entry.writePaths.length === 0), 'the boundary is closed'); };
   return { ...f, before, untouched };
@@ -260,13 +260,16 @@ test('start as is: a repository that is not clean starts only on the explicit wo
   assert.match(f.read('pm-decisions.md'), /BATCH \S+ STARTED AS IS: 3 path\(s\) were already changed.*notes\.txt/);
 });
 
+// The CLI runs the batch's commands on the base tree for real: the product's 'npm test' passes.
+const npmTestPasses = f => { writeFileSync(join(f.product, 'package.json'), '{"private": true, "scripts": {"test": "exit 0"}}\n'); git(f.product, 'add', 'package.json'); git(f.product, 'commit', '-q', '-m', 'package'); return f; };
+
 test('CLI: before prints the batch record with the preflight manifest chained into the arguments; exit 0 open, 2 refused, 1 usage', t => {
-  const f = live(t), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });
+  const f = npmTestPasses(live(t)), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });
   writeFileSync(file, JSON.stringify(batchOf(ticket('US-01', ['src/a.js']))));
   assert.equal(run('before').status, 1); assert.equal(run('before', file, '--instance', f.root, '--bogus').status, 1); assert.equal(run('finish', file, '--instance', f.root).status, 1);
   const done = run('before', file, '--instance', f.root);
   assert.equal(done.status, 0, done.stdout + done.stderr); const record = JSON.parse(done.stdout);
-  assert.equal(record.stage, 'batch-open'); assert.equal(record.launchManifest, 'chained'); assert.match(record.args.launchManifestDigest, /^sha256:[a-f0-9]{64}$/);
+  assert.equal(record.stage, 'batch-open'); assert.equal(record.launchManifest, 'chained'); assert.deepEqual(JSON.parse(f.read('rw-baseline.json')).passes.map(pass => [pass.command, pass.head]), [['npm test', record.productHead]]); assert.match(record.args.launchManifestDigest, /^sha256:[a-f0-9]{64}$/);
   const again = run('before', file, '--instance', f.root);
   assert.equal(again.status, 2); assert.match(again.stderr, /already open/);
   assert.equal(run('before', join(f.base, 'absent.json'), '--instance', f.root).status, 2);
@@ -275,7 +278,7 @@ test('CLI: before prints the batch record with the preflight manifest chained in
 });
 
 test('CLI: before --receipt prints the run id, the digest, what the owner is told, the next step and the args of the record unchanged, in fewer bytes', t => {
-  const f = live(t), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });
+  const f = npmTestPasses(live(t)), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });
   writeFileSync(file, JSON.stringify(batchOf(ticket('US-01', ['src/a.js'])))); writeFileSync(join(f.product, 'notes.txt'), 'x\n');
   assert.equal(run('before', file, '--instance', f.root, '--receipt', '--receipt').status, 1);
   const done = run('before', file, '--instance', f.root, '--receipt', '--start-as-is');

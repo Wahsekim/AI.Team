@@ -10,7 +10,7 @@ import { judgeReview, recordNoAnswer } from '../../../src/router-worker/review-j
 import { resolveBatch } from '../../../src/router-worker/review-resolve.mjs';
 import { readBoundary } from '../../../src/router-worker/write-boundary.mjs';
 import { runWorkflow, makeAgentImpl } from '../../../scripts/lib/workflow-harness.mjs';
-import { fixture, git, checksRan, afterBatch } from './standing-team.mjs';
+import { fixture, git, checksRan, afterBatch, passing } from './standing-team.mjs';
 
 export const refusal = result => result.errors?.[0];
 export const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Goal of ${id}`, acceptance: [`${id} acceptance holds`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000 }, ...extra });
@@ -29,7 +29,8 @@ export function live(t, { commands = COMMANDS, blank = false } = {}) {
   writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [], rules: [], adrs: [] }));
   const common = { teamRoot: f.kit, instanceRoot: f.root }, projectsRoot = join(f.base, 'projects');
   return { ...f, common, projectsRoot, commands: confirmed,
-    before: batch => beforeBatch({ ...common, batch }),
+    // The commands' run on the base tree is tested on its own, with the real runner (router-worker-batch-baseline.test.mjs).
+    before: batch => beforeBatch({ ...common, batch, runner: passing }),
     brief: (reviewer, tickets) => reviewBrief({ ...common, reviewer, ...(tickets ? { tickets } : {}) }),
     judge: (reviewer, transcript, report) => judgeReview({ ...common, reviewer, transcript, projectsRoot, ...(report ? { report } : {}) }),
     noAnswer: (reviewer, reason) => recordNoAnswer({ ...common, reviewer, reason, projectsRoot }),

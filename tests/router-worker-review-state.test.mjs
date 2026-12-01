@@ -16,7 +16,7 @@ import { readBoundary, decideCall } from '../src/router-worker/write-boundary.mj
 import { proposeLimits, changeLimits } from '../src/router-worker/switch.mjs';
 import { runWorkflow, makeAgentImpl } from '../scripts/lib/workflow-harness.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
-import { fixture, git, checksRan, afterBatch } from './fixtures/router-worker/standing-team.mjs';
+import { fixture, git, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 
 const refusal = result => result.errors?.[0];
 const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Goal of ${id}`, acceptance: [`${id} acceptance holds`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000 }, ...extra });
@@ -30,7 +30,7 @@ function live(t) {
   const f = fixture(t); assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: COMMANDS } }).errors, undefined); git(f.product, 'checkout', '-q', '-b', 'work');
   writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [], rules: [{ id: 'no-raw-sql', reviewer: 'security', text: 'Queries go through the repository layer.' }], adrs: ['decisions/0003-auth.md'] }));
   const common = { teamRoot: f.kit, instanceRoot: f.root };
-  return { ...f, common, before: batch => beforeBatch({ ...common, batch }), abort: () => abortBatch(common), brief: (reviewer, tickets) => reviewBrief({ ...common, reviewer, ...(tickets ? { tickets } : {}) }),
+  return { ...f, common, before: batch => beforeBatch({ runner: passing, ...common, batch }), abort: () => abortBatch(common), brief: (reviewer, tickets) => reviewBrief({ ...common, reviewer, ...(tickets ? { tickets } : {}) }),
     state: () => readBoundary(f.root)?.state };
 }
 // A batch run by the real engine with mock agents; `edits` is what the workers leave in the product.
