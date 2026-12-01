@@ -464,6 +464,16 @@ test('the ticket shows what a reviewer checks: estimate against settled, command
   assert.ok(!/href="https?:/.test(html), 'no forge or tracker link is made up')
 })
 
+test('each ticket shows the kit method before injected per duty, or none, and says when the batch did not record it', () => {
+  const inst = instance()
+  assert.match(page(inst), /Method<\/dt><dd data-methods>[^<]*<span[^>]*><span[^>]*>Unavailable<\/span> <span class="na-reason">not recorded: the batch opened before the kit recorded methods/)
+  editJSON(batchFile(inst, 'batch.json'), b => ({ ...b, tickets: b.tickets.map(t => ({ ...t, methods: { check: { id: 'pstack-blast-radius', duty: 'check' } } })) }))
+  assert.deepEqual(ticket(collect(inst, OPTS)).review.methods.value, [{ duty: 'check', id: 'pstack-blast-radius' }])
+  assert.match(page(inst), /Method<\/dt><dd data-methods>check: <code>pstack-blast-radius<\/code><\/dd>/)
+  editJSON(batchFile(inst, 'batch.json'), b => ({ ...b, tickets: b.tickets.map(t => ({ ...t, methods: { check: 'none' } })) }))
+  assert.match(page(inst), /Method<\/dt><dd data-methods>check: none<\/dd>/)
+})
+
 test('the model label is the same while open and once settled (A10)', () => {
   const settledInst = instance()
   const tx = transcripts([{ id: 'ae89b9cc56da94e64', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 69472 }])
