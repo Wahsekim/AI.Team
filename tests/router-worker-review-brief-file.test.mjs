@@ -46,7 +46,7 @@ test('the judging refuses REVIEW_BRIEF_NOT_FOUND a Read of part of the brief fil
     assert.equal(verdict.errors, undefined, `${why}: ${JSON.stringify(verdict.errors)}`);
     assert.deepEqual([verdict.outcome, codes(verdict)], ['refused', ['REVIEW_BRIEF_NOT_FOUND']], `${why}: ${JSON.stringify(verdict.refusals)}`);
   };
-  check('the Reads stop before the briefDigest line', made => byFile(f, made, briefReads(made, 10).slice(0, -1)));
+  check('the Reads stop before the briefDigest line', made => byFile(f, made, briefReads(made, 10).filter(read => !read.result.includes(`\tbriefDigest: ${made.record.briefDigest}`))));
   check('a line in the middle is not read', made => byFile(f, made, briefReads(made, 10).filter((_, i) => i !== 1)));
   check('the brief was edited in its file before the Read', made => {
     const edited = made.brief.replace('Goal of US-01', 'Goal of nothing');

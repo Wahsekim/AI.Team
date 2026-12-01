@@ -218,7 +218,8 @@ over no batch, mode switch or change of limits starts. For each reviewer R
 that `after` names:
 
 1. `review-brief --reviewer R` keeps R's brief under `reviews/briefs/` and
-   prints a short dispatch prompt naming that file. When it warns on standard
+   prints a short dispatch prompt naming that file and its size. The brief
+   holds R's wrapper reading list whole, so R's budget starts from that size. When it warns on standard
    error that a verification command failed, and the failure is flaky or its
    cause is gone, brief again before dispatching.
 2. Dispatch R's wrapper from the PM's own session as a new agent, with the

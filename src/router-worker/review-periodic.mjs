@@ -10,7 +10,7 @@ import { intact, Refusal } from './batch-close.mjs';
 import { loadReview } from './review-triggers.mjs';
 import { rosterWrapper } from './switch.mjs';
 import { finalOf, evidenceOf, derive, said, projectsOf, judgeFirst, changedSince, madeBefore, briefFileOf, AS_NEW } from './review-judge.mjs';
-import { fenced, lines, REPORT, protocolOf, OPEN_RULE, toOpen, bounded, keepBrief } from './review-brief.mjs';
+import { fenced, lines, REPORT, protocolOf, OPEN_RULE, toOpen, bounded, keepBrief, wrapperReading } from './review-brief.mjs';
 import { linksOf } from './read-coverage.mjs';
 
 // ADR 0011, decision 7: every HARDENING_INTERVAL committed tickets, Security once and Architect once read what was
@@ -112,14 +112,14 @@ function briefsOf(instance, reviewer, id) {
   return kept.entries;
 }
 
-function render({ reviewer, id, attempt, interval, tickets, product, rules, adrs, protocol, retryReason }) {
+function render({ reviewer, id, attempt, interval, tickets, product, rules, adrs, protocol, reading, retryReason }) {
   const ticketText = tickets.map(item => [`### ${item.id}: ${plain(item.title)}`, `Committed as ${item.shas.join(', ')} (run ${item.runs.join(', ')})`,
     `Goal: ${plain(item.goal)}`, 'Acceptance:', lines(item.acceptance.map(plain)),
     `Files to open with your Read tool, every one, as they stand now, and to report in filesRead. ${OPEN_RULE}:`, toOpen(product, item, 'deleted since')].join('\n')).join('\n\n');
   return bounded([heading(reviewer, id, attempt),
     `You review as ${reviewer} what the team committed since your last periodic review (one every ${interval} committed tickets), less what a triggered review of yours passed. This brief holds no diff and no verification output: open the files. You write nothing in the product and run no shell command. Follow the protocol.`,
     ...(retryReason ? ['## Why you are dispatched again', `Your earlier attempt was refused by the kit: ${retryReason}. This attempt is the last one.`] : []),
-    '## Protocol', protocol.trim(), '## Committed tickets', ticketText,
+    '## Protocol', protocol.trim(), "## Your wrapper's reading list", reading, '## Committed tickets', ticketText,
     '## Rules to check, for each ticket: pass, fail or not-checked, with file and line', lines(rules.map(rule => `${rule.id}: ${rule.text}`)),
     '## ADRs to check the change against', adrs.length ? lines(adrs) : 'None listed.',
     '## Report', 'Return your report as JSON in this shape; return it as the last fenced json block of your final message.',
@@ -171,7 +171,7 @@ export function periodicBrief({ teamRoot, instanceRoot, reviewer }) {
     // since its dispatch could not be judged.
     need(!latest || period.mine.some(line => line.briefAttempt === latest.attempt) || changedSince(product, latest).length || madeBefore(latest),
       `${reviewer}'s periodic brief ${latest?.attempt} has no judged transcript and no recorded no-answer; judge it first with: rw-batch.mjs periodic --reviewer ${reviewer} --transcript <agent-*.jsonl> --instance <instance-root>, or periodic --no-answer "<reason>" --reviewer ${reviewer} --instance <instance-root> if the dispatch left no transcript`);
-    const body = render({ reviewer, id, attempt, interval, tickets, product, rules, adrs: review.adrs.map(path => join(instance, path)), protocol: protocolOf(instance), retryReason }), briefDigest = digest(body);
+    const body = render({ reviewer, id, attempt, interval, tickets, product, rules, adrs: review.adrs.map(path => join(instance, path)), protocol: protocolOf(instance), reading: wrapperReading(instance, period.wrappers[reviewer]), retryReason }), briefDigest = digest(body);
     const record = sealed({ schemaVersion: 1, stage: 'periodic-brief', id, reviewer, wrapper: period.wrappers[reviewer], attempt, briefDigest, madeAt: at, interval, intervalSource, counted,
       tickets: tickets.map(({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links }) => ({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links })),
       ruleIds: rules.map(rule => rule.id), adrs: review.adrs, ...(retryReason ? { retryReason } : {}) });

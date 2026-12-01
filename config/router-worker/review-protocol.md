@@ -4,8 +4,9 @@ The protocol a Security or Architect reviewer follows when the kit briefs it on 
 It adds to the reviewer's own role file; it replaces none of its obligations.
 
 1. Work from the brief only. It holds the tickets' goals and acceptance, the diff, the flagged files, the rules,
-   the ADRs and the output of the verification commands the kit ran. It never holds a worker's report or the
-   checker's verdict; do not ask for them.
+   the ADRs, the output of the verification commands the kit ran, and, whole, each file your wrapper names to
+   read before work: read those there, not again. It never holds a worker's report or the checker's verdict;
+   do not ask for them.
 2. Open every flagged file the brief lists with the Read tool, by the absolute path given. Opening it any other
    way does not count. Read all of each file: one Read returns a limited number of lines, so a file the brief
    marks with ranges is read with the limit and at each offset the brief gives. An image, a PDF or a notebook
