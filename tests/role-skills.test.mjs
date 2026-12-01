@@ -21,8 +21,16 @@ test('only exact role and task pairs receive a pinned method', () => {
     ['architect','interface-design','architect'], ...['qa','reviewer','verifier'].map(r => [r,'impact-review','blast-radius'])]) {
     assert.match(brief(role, task), new RegExp('/' + skill + '@[0-9a-f]{40}'));
   }
-  for (const pair of [['backend','tickets'],['pm','debug'],['qa','interface-design'],['frontend','copy-edit'],['../pm','spec']])
+  for (const pair of [['backend','tickets'],['pm','debug'],['qa','interface-design']])
     assert.equal(brief(...pair), '');
+});
+
+test('an unknown role or task is refused with the valid values, never answered with an empty brief', () => {
+  assert.throws(() => brief('exec', 'debug'), /Unknown role "exec"; valid roles: pm, backend, frontend, architect, qa, verifier, reviewer\./);
+  assert.throws(() => brief('../pm', 'spec'), /Unknown role/);
+  assert.throws(() => brief('frontend', 'copy-edit'), /Unknown task "copy-edit"; valid tasks: spec, tickets, debug, interface-design, impact-review\./);
+  const cli = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/role-skills.mjs', import.meta.url)), 'brief', 'security', 'impact-review'], { encoding: 'utf8' });
+  assert.equal(cli.status, 2); assert.equal(cli.stdout, ''); assert.match(cli.stderr, /Unknown role "security"; valid roles:/);
 });
 
 test('rendered methods do not delegate to unbundled skills or publish tickets', () => {

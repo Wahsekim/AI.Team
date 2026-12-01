@@ -60,7 +60,11 @@ function method(name, read) {
     default: throw Error('Unknown skill');
   }
 }
+const ROLES = [...new Set(routes.flatMap(([roles]) => roles))], TASKS = [...new Set(routes.map(([, task]) => task))];
 export function brief(role, task) {
+  // An unknown name must not read as "no method applies".
+  if (!ROLES.includes(role)) throw Error(`Unknown role ${JSON.stringify(role)}; valid roles: ${ROLES.join(', ')}. A Router/Worker duty maps to one of them (docs/role-skills.md)`);
+  if (!TASKS.includes(task)) throw Error(`Unknown task ${JSON.stringify(task)}; valid tasks: ${TASKS.join(', ')}. Work that fits none takes no method: record Method: none`);
   const match = routes.find(([roles, trigger]) => roles.includes(role) && trigger === task);
   if (!match) return ''; // Normal work has zero extra brief content.
   const [, , source, name] = match, pin = locks()[source];
