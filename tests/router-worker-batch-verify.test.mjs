@@ -26,7 +26,7 @@ test('after runs the batch\'s commands on the product as it stands; a failed or 
   assert.equal(closed.errors, undefined, JSON.stringify(closed.errors));
   assert.deepEqual(calls.map(call => [call.productRoot, call.commands, call.frozen]), [[f.product, COMMANDS, COMMANDS], [f.product, ['pwd'], COMMANDS]], 'the frozen commands the owner confirms, from the product root, then the failed one once more');
   const run = { timedOut: false, outputDigest: 'sha256:run', tail: 'output' };
-  assert.deepEqual(closed.verification, { ran: true, failed: true, commands: [{ command: 'echo verified-by-kit', exit: 0, ...run }, { command: 'pwd', exit: 1, ...run, again: { exit: 1, ...run } }], dropped: [] });
+  assert.deepEqual(closed.verification, { ran: true, failed: true, commands: [{ command: 'echo verified-by-kit', exit: 0, ...run }, { command: 'pwd', exit: 1, ...run, again: { exit: 1, ...run } }], dropped: [], changed: [] });
   assert.deepEqual(closed.findings.find(finding => finding.code === 'VERIFICATION_FAILED'), { code: 'VERIFICATION_FAILED', commands: [{ command: 'pwd', exit: 1, timedOut: false }], dropped: [] });
   assert.equal(closed.holdAll, true); assert.deepEqual(closed.commits, []); assert.deepEqual(closed.left, ['src/list/a.js', 'src/list/b.js']);
   const next = closed.next.join('\n');
@@ -73,7 +73,7 @@ test('after runs no command on a batch another finding already holds, or with no
   const h = live(t), third = await engineRun(h, TWO, EDITS), mode = join(h.root, 'profiles/team-mode.json'), profile = JSON.parse(readFileSync(mode, 'utf8'));
   writeFileSync(mode, JSON.stringify({ ...profile, limits: { ...profile.limits, note: 'unbound' } }));
   const empty = afterBatch({ ...h.common, result: third.result });
-  assert.deepEqual(empty.verification, { ran: true, failed: true, commands: [], dropped: COMMANDS });
+  assert.deepEqual(empty.verification, { ran: true, failed: true, commands: [], dropped: COMMANDS, changed: [] });
   assert.deepEqual(empty.findings.find(finding => finding.code === 'VERIFICATION_FAILED'), { code: 'VERIFICATION_FAILED', commands: [], dropped: COMMANDS });
   assert.equal(empty.holdAll, true); assert.deepEqual(empty.commits, []); assert.match(empty.next.join('\n'), /no verification command confirmed for the team was left to run/);
 });

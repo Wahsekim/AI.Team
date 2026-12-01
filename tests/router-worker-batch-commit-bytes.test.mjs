@@ -1,7 +1,9 @@
 // Review finding R23-01: a commit holds the bytes "after" saw, not what a commit hook made of them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdirSync, chmodSync, rmSync, symlinkSync } from 'node:fs';
+import { writeFileSync, mkdirSync, chmodSync, rmSync, symlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { entriesOf } from '../src/router-worker/batch.mjs';
 import { join, dirname } from 'node:path';
 import { runWorkflow, makeAgentImpl } from '../scripts/lib/workflow-harness.mjs';
 import { digest } from '../src/loop/contracts.mjs';
@@ -140,4 +142,17 @@ test('a path Git cannot record holds every commit; the close is still written an
   assert.equal(closed.holdAll, true); assert.deepEqual(closed.commits, []); assert.equal(closed.leaseReleased, true);
   assert.equal(readLease({ productRoot: f.product }).status, 'free');
   assert.match(closed.next.join('\n'), /could not read what Git would record/);
+});
+
+// Review finding R30-03: the index listing is parsed once for a ticket that deletes paths; each kind of path keeps its entry.
+test('entriesOf records a kept, a changed, a deleted, a new and an absent path, in one call', t => {
+  const root = mkdtempSync(join(tmpdir(), 'rw-entries-mixed-')); t.after(() => rmSync(root, { recursive: true, force: true }));
+  git(root, 'init', '-q');
+  for (const name of ['kept', 'changed', 'deleted']) writeFileSync(join(root, name), `${name}\n`);
+  git(root, 'add', '.'); git(root, 'commit', '-qm', 'base');
+  const committed = Object.fromEntries(git(root, 'ls-files', '-s').trim().split('\n').map(line => { const [meta, path] = line.split('\t'); const [mode, oid] = meta.split(' '); return [path, `${mode} ${oid}`]; }));
+  writeFileSync(join(root, 'changed'), 'changed again\n'); rmSync(join(root, 'deleted')); writeFileSync(join(root, 'new'), 'new\n');
+  const blob = path => `100644 ${git(root, 'hash-object', path).trim()}`;
+  assert.deepEqual(entriesOf(root, 'HEAD', ['kept', 'changed', 'deleted', 'new', 'absent']),
+    { kept: committed.kept, changed: blob('changed'), deleted: null, new: blob('new'), absent: null });
 });
