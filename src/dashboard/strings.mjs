@@ -4,6 +4,8 @@ export const STRINGS = {
   quotaTitle: 'Claude subscription',
   quotaScope: '/ account-wide',
   quotaNote: 'shared by all projects',
+  quotaWindow: { five_hour: '5-hour limit', seven_day: 'Weekly · all models' },
+  quotaPerModel: 'Weekly limit per model: not shown, Claude Code does not pass it to the status line',
   unavailable: 'Unavailable',
   counting: 'Counting',
   stale: 'Stale',
