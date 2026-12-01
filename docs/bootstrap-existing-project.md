@@ -53,6 +53,17 @@ Create or update:
   answer in the attach ADR. For `router-worker` the hiring step covers the
   governance roles only, and after the bootstrap gate the mode is put in place
   as described in `docs/staffing.md` ("Router/Worker mode")
+- **MERGE STEP:** ask the owner once who merges the team's requests and on
+  what condition ("the owner merges", "the team merges its own request once
+  the pipeline passes"). Check the product's own convention first: it is the
+  usual answer, and a kit default that contradicts it costs exchanges later.
+  Record the answer as `merge_policy` in `profiles/project.md`, and make the
+  charter's Git policy agree with it (the charter wins a conflict). On GitLab a
+  team that merges its own request needs no API access:
+  `git push -o merge_request.create -o merge_request.target=main -o merge_request.merge_when_pipeline_succeeds`,
+  then `git fetch origin main` to confirm the merge. Observed once, on GitLab
+  CE 19.5.8; that push also passed `-o merge_request.auto_merge`, and which of
+  the two options took effect was not tested
 - **HIRING STEP (before wrapper instantiation):** run the staffing
   questionnaire in `docs/staffing.md` with the owner (the codebase inventory
   answers most questions — UI? DB? auth/payments? toolchains?). Default =
