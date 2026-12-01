@@ -17,7 +17,8 @@ deployed instance").
 ## PM First Cycle
 
 0. Mechanical instantiation shortcut: `scripts/bootstrap-team.sh
-   --project-name <name> --product-repo <path> [--ui] .` copies every seed to
+   --project-name <name> --product-repo <path> [--mode router-worker] [--ui] .`
+   (`--mode router-worker` when the owner already chose that mode, step 8) copies every seed to
    its operational name (idempotent, never overwrites) and fills the
    name/path placeholders — steps 1 and 3 then reduce to filling the
    remaining `ask:first_start` placeholders in the interview. In a two-root
@@ -67,10 +68,13 @@ deployed instance").
    ticket; no delivery role is hired —
    [ADR 0010](../decisions/0010-router-worker-second-mode.md)). Record the
    answer in the bootstrap ADR. For `specialist`, continue with the hiring
-   step. For `router-worker`, the hiring step covers the governance roles
-   only, and after the bootstrap gate the mode is put in place as described in
-   `docs/staffing.md` ("Router/Worker mode"). Router/Worker mode needs the
-   two-root layout.
+   step. For `router-worker`, skip steps 9 to 11: no roster, role file or
+   wrapper is written by hand. The PM drafts the request and the owner
+   installs the team as described in `docs/staffing.md` ("Router/Worker
+   mode"); the validator exits 0 only after that install. If step 0 ran
+   without `--mode router-worker`, delete the `agents/roster.md` it seeded
+   (no other file of a specialist team exists yet) before the install.
+   Router/Worker mode needs the two-root layout.
 9. **HIRING STEP (before any wrapper is instantiated).** Run the staffing
    questionnaire in `docs/staffing.md` with the owner. Default = Minimum
    Viable Team (PM + 1 builder + 1 verifier); questionnaire answers promote
@@ -158,7 +162,8 @@ The bootstrap is done when:
 - lifecycle, PM decisions, memory (real cycle-001 block), messages, and the
   lessons index are initialized per the rotation regime;
 - the hiring step ran: roster Status column set per `docs/staffing.md`
-  questionnaire, outcome recorded in the bootstrap ADR;
+  questionnaire, outcome recorded in the bootstrap ADR (Router/Worker mode:
+  the owner's install puts the roster, role files and wrappers in place);
 - `scripts/validate-team.sh <deployment root>` exits 0 (SKIPs allowed; any
   FAIL means bootstrap is not done);
 - next PM cycle can pull a concrete ticket without asking "what is this project?"

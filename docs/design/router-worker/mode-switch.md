@@ -12,6 +12,7 @@ node kit/scripts/team-mode.mjs switch specialist
 node kit/scripts/team-mode.mjs switch recover
 node kit/scripts/team-mode.mjs request --instance . [--model <id>] [--ui] > REQUEST.json
 node kit/scripts/team-mode.mjs limits LIMITS.json --instance .
+node kit/scripts/team-mode.mjs install REQUEST.json     # an instance with no team yet
 ```
 
 `rw` is short for `router-worker`. Without `REQUEST.json` the request is `{}`;
@@ -172,6 +173,19 @@ limits it was packed with, the proposal shows them, and a request that brings
 `limits` is refused. The limits of a live team are changed with the `limits`
 command (above).
 
+## A first install
+
+An instance bootstrapped with `bootstrap-team.sh --mode router-worker` has no
+team: no roster, no mode profile, no wrapper, no `holiday/`. `install
+REQUEST.json` is the first switch into Router/Worker mode for it, with the
+same proposal, staging, validator, journal, lock, write-limit hook and
+confirmation at a terminal. The proposal says `"from": "none"` and packs
+nothing, so no `holiday/` folder is made and there is no specialist team to
+switch back to. The ledger line is a `MODE SWITCH` line from `none` and binds
+the limits. `install` is refused on an instance that has a team, and
+`switch` on one that has none; `switch recover` rolls back an install that
+died.
+
 ## Back to specialist mode
 
 The packed specialist team is checked against its manifest first: a file that is
@@ -317,8 +331,8 @@ completed for standing teams (decision 15).
   files under `holiday/specialist/` are not among them.
 - **Turning the gate path on** (`gatePath: true`): refused until the gate path
   is completed (ADR 0010, decision 15).
-- **Bootstrap asks for the mode in its documents** (`docs/bootstrap-*.md`,
-  `docs/staffing.md`); `bootstrap-team.sh` itself has no mode option. A team is
-  bootstrapped as today and then switched.
+- **A directly installed team has no specialist team to go back to.** Its
+  owner staffs one by hand (`docs/staffing.md`) after moving the Router/Worker
+  team away; the kit does not do it.
 - **The terminal check is not a proof of identity** (above). It needs a POSIX
   terminal (`/dev/tty`).

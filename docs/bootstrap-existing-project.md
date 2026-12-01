@@ -50,9 +50,11 @@ Create or update:
   in: `specialist` (the default) or `router-worker` (three workers execute,
   check and guard every ticket; no delivery role is hired —
   [ADR 0010](../decisions/0010-router-worker-second-mode.md)). Record the
-  answer in the attach ADR. For `router-worker` the hiring step covers the
-  governance roles only, and after the bootstrap gate the mode is put in place
-  as described in `docs/staffing.md` ("Router/Worker mode")
+  answer in the attach ADR. For `router-worker` there is no hiring step, no
+  roster and no wrapper written by hand: bootstrap with `--mode
+  router-worker`, and after the interview the owner installs the team as
+  described in `docs/staffing.md` ("Router/Worker mode"). If bootstrap ran
+  without that flag, delete the `agents/roster.md` it seeded first
 - **HIRING STEP (before wrapper instantiation):** run the staffing
   questionnaire in `docs/staffing.md` with the owner (the codebase inventory
   answers most questions — UI? DB? auth/payments? toolchains?). Default =
