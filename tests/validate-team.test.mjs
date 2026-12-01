@@ -532,6 +532,8 @@ test('lifecycle entries from the method cutoff on FAIL without a Method line; ol
   assert.equal(code, 0, out); assert.match(out, /PASS - lifecycle-method: every entry from \[002\] on records its method/)
   ;({ code, out } = await run(ledger(`## [002] builder - 2026-01-02T00:00:00Z\n- Brief: new\n- Method: matt/diagnosing-bugs\n\n${engine}`)))
   assert.equal(code, 0, out)
+  ;({ code, out } = await run(ledger(`## [002] builder - 2026-01-02T00:00:00Z\n- Brief: new\n- Method: none           # copied with the template's comment\n\n${engine}`)))
+  assert.equal(code, 0, out)
   ;({ code, out } = await run(ledger(`## [002] builder - 2026-01-02T00:00:00Z\n- Brief: new\n\n${engine}`)))
   assert.equal(code, 1, out); assert.match(out, /FAIL - lifecycle-method: entries from \[002\] on without a '- Method: <id> \| none' line: 002 /)
   ;({ code, out } = await run(ledger(`## [002] builder - 2026-01-02T00:00:00Z\n- Brief: new\n- Method:\n\n${engine}`)))

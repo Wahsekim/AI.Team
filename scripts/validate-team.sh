@@ -359,7 +359,7 @@ else
       /^## \[[0-9]+\]/ { close_entry(); if (engine) next; match($0, /[0-9]+/); num = substr($0, RSTART, RLENGTH); method = 0; next }
       { engine = 0 }
       /^#/ { close_entry() }
-      num != "" && /^- Method: (none|[A-Za-z0-9][A-Za-z0-9._\/@-]*)[[:space:]]*$/ { method = 1 }
+      num != "" && /^- Method: (none|[A-Za-z0-9][A-Za-z0-9._\/@-]*)[[:space:]]*(#.*)?$/ { method = 1 }
       END { close_entry() }' "$LC")
     if [ -n "$MISSING" ]; then
       fail "lifecycle-method" "entries from [$FROM] on without a '- Method: <id> | none' line: $MISSING(write the method the brief carried, or none)"
