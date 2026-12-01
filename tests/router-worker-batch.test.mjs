@@ -18,7 +18,7 @@ import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 
 const refusal = result => result.errors?.[0];
-const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000 }, ...extra });
+const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, ...extra });
 const batchOf = (...tickets) => ({ tickets, verificationCommands: ['npm test'], sensitivePaths: ['src/auth/**'], nextLifecycleNumber: 1 });
 // A live Router/Worker team whose product is on a working branch.
 function live(t) {
@@ -215,7 +215,7 @@ test('before refuses, and leaves the lock free and the boundary closed, when the
   await refused(batchOf(ticket('US-01', ['src/a.js'], { acceptance: [] })), /US-01 is incomplete: acceptance missing/);
   await refused(batchOf(ticket('US-01', ['src/a.js'], { goal: undefined })), /incomplete: goal/);
   await refused({ ...batchOf(ticket('US-01', ['src/a.js'])), budgetCeilingTokens: 999999 }, /must carry/, undefined);
-  await refused(batchOf(ticket('US-01', ['src/a.js'], { estimate: { execTokens: 150000, checkTokens: 60000, reworkTokens: 6000 } })), /cannot be frozen.*estimate/i);
+  await refused(batchOf(ticket('US-01', ['src/a.js'], { estimate: { execTokens: 150000, checkTokens: 60000, reworkTokens: 6000, outputTokens: 8000 } })), /cannot be frozen.*estimate/i);
   // Refusals that come after the lock was taken give it back.
   await refused(batchOf(ticket('US-01', ['src/a.js'])), /injected preflight/, { manifest: () => ({ errors: [{ reason: 'injected preflight failure' }] }) });
   await refused(batchOf(ticket('US-01', ['src/a.js'])), /could not be prepared: boom/, { manifest: () => { throw Error('boom'); } });
@@ -244,6 +244,37 @@ test('before refuses, and leaves the lock free and the boundary closed, when the
   rmSync(join(f.root, 'holiday/.switch-in-progress.json'));
   const specialist = fixture(t);
   assert.match(refusal(await beforeBatch({ teamRoot: specialist.kit, instanceRoot: specialist.root, batch: batchOf(ticket('US-01', ['src/a.js'])) })).reason, /not live in Router\/Worker mode/);
+});
+
+const output = (id, outputTokens) => ticket(id, [`src/${id}.js`], { estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens } });
+const refusedWith = async (f, batch, code, pattern) => { const refused = refusal(await f.before(batch)); assert.equal(refused?.code, code, JSON.stringify(refused)); assert.match(refused.reason, pattern); f.untouched(); return refused.reason; };
+
+test('before refuses a ticket without an output estimate', async t => {
+  const f = live(t);
+  assert.match(refusal(await f.before(batchOf(ticket('US-01', ['src/a.js'], { estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000 } })))).reason, /estimate must carry exactly execTokens, checkTokens, reworkTokens, outputTokens/); f.untouched();
+  assert.match(refusal(await f.before(batchOf(output('US-01', 0)))).reason, /outputTokens must be a whole number above 0/); f.untouched();
+});
+
+test('before refuses a ticket whose output estimate reaches the allowance, and says to split it', async t => {
+  const f = live(t);
+  // A design document of about 350 lines spent 32494 output tokens at effort high, above the default allowance of 15000.
+  const reason = await refusedWith(f, batchOf(output('US-01', 2000), output('US-02', 32494)), 'TICKET_OUTPUT_OVER_ALLOWANCE', /US-02 is estimated at 32494 output tokens, which reaches the output allowance per ticket of 15000/);
+  assert.match(reason, /Split it into smaller tickets.*by document section or by component, with "dependsOn"/); assert.match(reason, /owner's decision.*team-mode\.mjs limits, and not the default remedy/);
+  await refusedWith(f, batchOf(output('US-01', 15000)), 'TICKET_OUTPUT_OVER_ALLOWANCE', /15000 output tokens, which reaches/);
+});
+
+test('before refuses a batch whose output estimates and the Guardian\'s share reach the engine\'s stop line', async t => {
+  const f = live(t);
+  // Two tickets each within the allowance can still cross it: 2 x 15000 + 6000 = 36000, stop line 28800.
+  const reason = await refusedWith(f, batchOf(output('US-01', 12000), output('US-02', 12000)), 'BATCH_OUTPUT_OVER_STOP_LINE', /estimated at 24000 output tokens; with the Guardian's share of 6000 that is 30000, which reaches the engine's stop line of 28800 \(80% of the ceiling of 36000\)/);
+  assert.match(reason, /Move tickets to a later batch, or split them/); assert.match(reason, /team-mode\.mjs limits, and not the default remedy/);
+  await refusedWith(f, batchOf(output('US-01', 11400), output('US-02', 11400)), 'BATCH_OUTPUT_OVER_STOP_LINE', /that is 28800, which reaches/);
+});
+
+test('a batch whose output estimates fit below the stop line opens, with the ceiling as computed', async t => {
+  const f = live(t), record = await f.before(batchOf(output('US-01', 11399), output('US-02', 11400)));
+  assert.equal(record.errors, undefined, JSON.stringify(record.errors));
+  assert.equal(record.args.budgetCeilingTokens, 36000, 'the ceiling is still N times the allowance plus the Guardian\'s share'); assert.deepEqual(record.ceiling, { outputTokens: 36000, stopLine: 28800 });
 });
 
 test('start as is: a repository that is not clean starts only on the explicit word, which is logged with the paths; ignored build output never counts', async t => {
