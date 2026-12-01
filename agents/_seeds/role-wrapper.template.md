@@ -30,7 +30,8 @@ there is read under `kit/`, which is never edited):
 - `agents/_shared/meta-rules.md` (M1-M6) + `_shared/verify-discipline.md` when running toolchain commands
 - relevant `agents/lessons.md` index lines
 
-A kit-made review brief holds these files whole; read them there.
+A kit-made review brief holds the team files of this list whole; read them
+there. It does not hold the base persona: read that from its path above.
 
 Runtime profile (model/effort COPIED from `agents/roster.md` — the single
 source; on conflict the roster wins):

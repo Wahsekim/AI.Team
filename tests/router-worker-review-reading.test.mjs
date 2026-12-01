@@ -2,7 +2,7 @@
 // judging already demands of the brief covers them, and the brief's size is the reviewer's real reading.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, appendFileSync } from 'node:fs';
+import { writeFileSync, appendFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { periodicBrief, judgePeriodic } from '../src/router-worker/review-periodic.mjs';
@@ -41,4 +41,20 @@ test('a periodic brief holds the wrapper\'s reading list whole too', async t => 
   assert.equal(made.errors, undefined, JSON.stringify(made.errors));
   holdsWhole(f, made);
   assert.equal(judgePeriodic({ ...f.common, reviewer: 'security', transcript: transcriptOf(f, made), projectsRoot: f.projectsRoot }).outcome, 'accepted');
+});
+
+test('from a seed-made wrapper the brief holds only its "Read before work" list, finds _shared/ under agents/, and names the base persona for the reviewer to read', async t => {
+  const f = live(t), paths = ['src/authz.js'];
+  await runBatch(f, [ticket('US-01', paths)], edits(paths));
+  const wrapper = f.read('agents/roster.md').match(/\.claude\/agents\/[\w.-]+-security\.md/)[0], head = f.read(wrapper).match(/^---\n[\s\S]*?\n---\n/)[0];
+  const seed = readFileSync(new URL('../agents/_seeds/role-wrapper.template.md', import.meta.url), 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '');
+  writeFileSync(join(f.root, wrapper), head + seed.replace('{{BASE_AGENT_ABSOLUTE_PATH | or:synthetic}}', '/opt/personas/security-engineer.md')
+    .replaceAll('{{ROLE_ID}}', 'security').replace(/\{\{[^}]*\}\}/g, 'x'));
+  const made = f.brief('security'), held = [...made.brief.matchAll(/^### (\S+\.md)$/gm)].map(m => m[1]);
+  const listed = ['agents/security.md', 'profiles/project.md', 'profiles/stack.md', 'agents/templates.md', 'agents/_shared/meta-rules.md', 'agents/_shared/verify-discipline.md', 'agents/lessons.md'];
+  assert.deepEqual(held, listed.map(path => [path, `kit/${path}`].find(at => existsSync(join(f.root, at)))), 'each file on the list, nothing else');
+  for (const mentioned of ['pm.md', 'roster.md', 'SECURITY.md']) assert.ok(!held.some(at => at.endsWith(mentioned)), `${mentioned} is only mentioned, not on the list`);
+  assert.match(made.brief, /Your wrapper also names \/opt\/personas\/security-engineer\.md to read before work, which this brief does not hold: read it from your wrapper/);
+  assert.doesNotMatch(made.brief, /found neither in the team folder nor under kit\/: [^\n]*verify-discipline/);
+  assert.equal(f.judge('security', transcriptOf(f, made)).outcome, 'accepted');
 });

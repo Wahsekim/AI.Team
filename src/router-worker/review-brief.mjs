@@ -58,14 +58,28 @@ export function keepBrief(file, body, briefDigest) {
   return { brief, file, prompt };
 }
 
-// The files the reviewer's wrapper names, found as stage.mjs finds a wrapper's reads (the team folder first, then kit/), each
-// whole: reading the brief reads them, and the judging's read coverage of the brief covers them.
+const LISTED = /(?<![A-Za-z0-9_./-])(\/?(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.md)(?![A-Za-z0-9_/-])/g;
+// A seed-made wrapper lists its reads as the bullets under "Read before work"; the files it names elsewhere (the roster, the PM's
+// rules) are not its reading. A wrapper without that list, a Router/Worker draft, names only what it reads.
+const readingListOf = text => {
+  const rows = text.split('\n'), from = rows.findIndex(row => row.startsWith('Read before work'));
+  if (from === -1) return mentions(text);
+  const first = rows.findIndex((row, i) => i > from && row.startsWith('- ')), bullets = [];
+  for (let i = first; i !== -1 && i < rows.length && (rows[i].startsWith('- ') || /^\s+\S/.test(rows[i])); i++) bullets.push(rows[i]);
+  return [...new Set([...bullets.join('\n').matchAll(LISTED)].map(m => m[1]))];
+};
+
+// The files on the reviewer's wrapper's reading list, found as stage.mjs finds a wrapper's reads (the team folder first, then kit/),
+// each whole: reading the brief reads them, and the judging's read coverage of the brief covers them. One the brief cannot hold,
+// such as the base persona by its absolute path, is named for the reviewer to read from the wrapper.
 export function wrapperReading(instance, wrapper) {
   const file = `.claude/agents/${wrapper}.md`, at = path => [path, `kit/${path}`].find(rel => lstatSync(join(instance, rel), { throwIfNoEntry: false })?.isFile());
-  const named = mentions(readFileSync(join(instance, file), 'utf8')).filter(path => path !== file);
-  const found = named.filter(at).map(path => ({ path: at(path), text: readFileSync(join(instance, at(path)), 'utf8') }));
-  const missing = named.filter(path => !at(path)), intro = `Your wrapper, ${file}, names the files below to read before work. Each is here whole, as the kit read it when it made this brief: reading this brief reads them, so do not open them again.`;
-  return [named.length ? intro : `Your wrapper, ${file}, names no file to read before work.`, ...found.map(({ path, text }) => `### ${path}\n${fenced(text, 'md')}`),
+  const named = readingListOf(readFileSync(join(instance, file), 'utf8')).filter(path => path !== file).map(path => path.startsWith('_shared/') ? `agents/${path}` : path);
+  const outside = named.filter(path => path.startsWith('/') || path.split('/').includes('..')), inside = named.filter(path => !outside.includes(path));
+  const found = inside.filter(at).map(path => ({ path: at(path), text: readFileSync(join(instance, at(path)), 'utf8') }));
+  const missing = inside.filter(path => !at(path)), intro = `Your wrapper, ${file}, names the files below to read before work. Each is here whole, as the kit read it when it made this brief: reading this brief reads them, so do not open them again.`;
+  return [inside.length ? intro : `Your wrapper, ${file}, names no file in the team folder to read before work.`, ...found.map(({ path, text }) => `### ${path}\n${fenced(text, 'md')}`),
+    ...(outside.length ? [`Your wrapper also names ${outside.join(', ')} to read before work, which this brief does not hold: read it from your wrapper, by that path, with your Read tool.`] : []),
     ...(missing.length ? [`Named by your wrapper and found neither in the team folder nor under kit/: ${missing.join(', ')}. Work without it and say so in residualRisk.`] : [])].join('\n\n');
 }
 
