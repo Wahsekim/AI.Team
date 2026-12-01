@@ -116,6 +116,11 @@ function sumAssistant(file, entries) {
   }
 }
 
+function firstTimestamp(entries) {
+  const times = entries.map(({ e }) => Date.parse(e.timestamp)).filter(Number.isFinite)
+  return times.length ? new Date(Math.min(...times)).toISOString() : null
+}
+
 // Agent-tool results in the main file: the join key to subagent files.
 function launchIndex(mainEntries) {
   const byAgent = new Map()
@@ -197,9 +202,11 @@ function measure(opts) {
     if (opts.agent && agentId !== opts.agent) continue
     const meta = readMeta(file)
     const launch = launches.get(agentId) ?? {}
-    const sums = sumAssistant(file, readEntries(file))
+    const entries = readEntries(file)
+    const sums = sumAssistant(file, entries)
     const row = {
       agentId,
+      startedAt: firstTimestamp(entries),
       workflowRunId,
       agentType: meta.agentType ?? null,
       description: meta.description ?? launch.description ?? null,

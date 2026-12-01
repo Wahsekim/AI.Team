@@ -254,12 +254,12 @@ test('the round of an open batch comes from the log, or falls back to round 1 (A
 // A Claude Code session folder as measure-spawn.mjs reads it.
 function transcripts(agents, session = 50000) {
   const dir = join(mkdtempSync(join(tmpdir(), 'dashboard-tx-')), 'session')
-  const entry = (id, input, cacheCreate) => JSON.stringify({ type: 'assistant', message: { id, model: 'claude-test', usage: { input_tokens: input, cache_creation_input_tokens: cacheCreate, cache_read_input_tokens: 9, output_tokens: 7 } } })
+  const entry = (id, input, cacheCreate, timestamp = '2026-11-24T17:10:00.000Z') => JSON.stringify({ type: 'assistant', timestamp, message: { id, model: 'claude-test', usage: { input_tokens: input, cache_creation_input_tokens: cacheCreate, cache_read_input_tokens: 9, output_tokens: 7 } } })
   writeFileSync(`${dir}.jsonl`, `${entry('main', session, 0)}\n`)
   const wf = join(dir, 'subagents', 'workflows', 'wf_1')
   mkdirSync(wf, { recursive: true })
   for (const a of agents) {
-    writeFileSync(join(wf, `agent-${a.id}.jsonl`), `${entry(`m-${a.id}`, a.tokens - 100, 100)}\n`)
+    writeFileSync(join(wf, `agent-${a.id}.jsonl`), `${entry(`m-${a.id}`, a.tokens - 100, 100, a.at)}\n`)
     writeFileSync(join(wf, `agent-${a.id}.meta.json`), JSON.stringify({ agentType: a.type, description: a.label }))
   }
   return dir
@@ -271,7 +271,7 @@ test('an open batch shows the running token figure from the transcripts, or when
     { id: 'x1', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 40000 },
     { id: 'c1', type: CHECK, label: 'T-1 · Move shared modules · Verify', tokens: 20000 },
     { id: 'x2', type: EXEC, label: 'T-2 · Second ticket · Build', tokens: 15000 },
-    { id: 'ae89b9cc56da94e64', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 99999 },
+    { id: 'ae89b9cc56da94e64', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 99999, at: '2026-11-24T16:40:00.000Z' },
     { id: 'g0', type: GUARD, label: 'guardian · rw-0000000-L1-other · Audit', tokens: 77777 },
   ])
   const snap = collect(inst, { ...OPTS, transcripts: tx }), batch = snap.batch.value
@@ -284,6 +284,32 @@ test('an open batch shows the running token figure from the transcripts, or when
   assert.match(render(snap), /75,000 <span class="muted">\(approx\.\)<\/span>/)
   assert.equal(collect(inst, OPTS).batch.value.tokens.state, 'counting')
   assert.match(page(inst), /figure exists at settlement, after the batch closes/)
+})
+
+test('an earlier batch settled as not metered lends no agent to the running figure', () => {
+  const inst = openBatch(instance(), { calls: [[EXEC, 0]] })
+  writeFileSync(batchFile(inst, 'settlement.json'), JSON.stringify({ schemaVersion: 1, stage: 'batch-not-metered', runId: 'rw-0000000-L1-earlier', reason: 'transcripts gone', markedAt: '2026-11-24T16:50:00.000Z' }))
+  const tx = transcripts([
+    { id: 'old', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 70000, at: '2026-11-24T16:30:00.000Z' },
+    { id: 'new', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 10000 },
+  ])
+  const batch = collect(inst, { ...OPTS, transcripts: tx }).batch.value
+  assert.equal(batch.tokens.value, 10000, 'an agent started before the batch opened is not this batch\'s')
+  assert.equal(batch.tickets[0].tokens.value, 10000)
+})
+
+test('an unsettled batch that is no longer open says not settled yet, never running', () => {
+  const inst = instance()
+  rmSync(batchFile(inst, 'settlement.json'))
+  const tx = transcripts([{ id: 'x1', type: EXEC, label: 'T-1 · Move shared modules · Build', tokens: 40000, at: '2026-11-24T16:59:00.000Z' }])
+  const snap = collect(inst, { ...OPTS, transcripts: tx }), batch = snap.batch.value
+  assert.equal(batch.phase, 'archived')
+  assert.equal(batch.tokens.value, 40000)
+  for (const source of [batch.tokens.source, batch.tickets[0].tokens.source, batch.tickets[0].nodes[0].tokens.source]) {
+    assert.match(source, /not settled yet, approx\./)
+    assert.doesNotMatch(source, /running/)
+  }
+  assert.match(render(snap), /40,000 <span class="muted">\(not settled yet, approx\.\)<\/span>/)
 })
 
 test('the engine output figure shows its ceiling and its 80% stop line (A6)', () => {
@@ -417,4 +443,41 @@ test('the model label is the same while open and once settled (A10)', () => {
   assert.equal(settled.model.value, open.model.value)
   assert.match(settled.split.value.model, /claude-test/)
   assert.match(page(settledInst, { transcripts: tx }), /model claude-test/)
+})
+
+function outRun() {
+  const inst = instance(), dir = mkdtempSync(join(tmpdir(), 'dashboard-out-'))
+  return { dir, run: (...args) => spawnSync(process.execPath, [SCRIPT, '--instance', inst, '--now', NOW.toISOString(), ...args], { encoding: 'utf8' }) }
+}
+
+test('--out into a missing folder exits 2 and says to create it', () => {
+  const { dir, run } = outRun()
+  const r = run('--out', join(dir, 'no-such-folder', 'dash.html'))
+  assert.equal(r.status, 2)
+  assert.match(r.stderr, /--out folder not found: .*create it first/)
+})
+
+test('an option never takes the next flag as its value', () => {
+  const { dir, run } = outRun()
+  const r = run('--quota', '--out', join(dir, 'dash.html'))
+  assert.equal(r.status, 2)
+  assert.match(r.stderr, /--quota needs a value/)
+  assert.ok(!existsSync(join(dir, 'dash.html')))
+})
+
+test('a failed rename exits 2 and removes the temporary file', () => {
+  const { dir, run } = outRun()
+  mkdirSync(join(dir, 'taken.html'))
+  writeFileSync(join(dir, 'taken.html', 'keep'), '')
+  const r = run('--out', join(dir, 'taken.html'))
+  assert.equal(r.status, 2)
+  assert.match(r.stderr, /could not write/)
+  assert.deepEqual(readdirSync(dir), ['taken.html'])
+})
+
+test('the temporary file is the process\'s own, so a leftover .tmp does not block the write', () => {
+  const { dir, run } = outRun()
+  mkdirSync(join(dir, 'page.html.tmp'))
+  assert.equal(run('--out', join(dir, 'page.html')).status, 0)
+  assert.match(readFileSync(join(dir, 'page.html'), 'utf8'), /<\/html>/)
 })

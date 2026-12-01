@@ -156,9 +156,13 @@ the page reads two other sources, and labels both "approx.":
   round shows as "at least" k and no ticket is named.
 - **Running tokens** from `--transcripts`: the subagents whose type is one
   of the batch's wrappers, whose engine label names one of its tickets (or
-  `guardian · <runId>`), and whose agentId no settlement of the instance
-  holds. Every earlier batch is settled before the next one starts, so
-  these are this batch's agents.
+  `guardian · <runId>`), and whose first transcript entry falls between the
+  batch's `openedAt` and its `closedAt` (or now). Labels and wrappers repeat
+  across batches, and a batch settled with `settle --not-metered` lists no
+  agent, so the start time is what tells this batch's agents apart. The
+  figure is labelled "running" only while the batch is open; a returned,
+  closed or archived batch without a settlement shows it as "not settled
+  yet".
 
 Rework: "return suggested" comes from `needsFixRetest` or `fixRetestQueue`;
 "re-dispatched" only from `priorAttempts` or a journal `prepare` with

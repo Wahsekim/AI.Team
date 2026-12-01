@@ -86,4 +86,7 @@ export const stale = (value, source, reason) => make('stale', value, source, rea
 export const notApplicable = reason => make('not-applicable', null, null, reason)
 export const unavailable = (reason, source = null) => make('unavailable', null, source, reason)
 
+// A transcript figure of a batch that is no longer open but not settled either.
+export const UNSETTLED = '(not settled yet, approx.)'
+
 export const hasValue = field => field.value !== null && field.value !== undefined

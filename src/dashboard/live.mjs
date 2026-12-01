@@ -29,19 +29,23 @@ export function liveProgress(rounds, plan, maxAttempts) {
   }
 }
 
-// Agents of this batch that no settlement holds yet, read from the engine's
-// labels: "<ticket> · <title> · Build|Verify" and "guardian · <runId> · Audit".
+// Agents of this batch, read from the engine's labels: "<ticket> · <title> ·
+// Build|Verify" and "guardian · <runId> · Audit". Labels and wrappers repeat
+// across batches and a not-metered settlement lists no agent, so only an agent
+// started inside the batch's window is its own.
 const DUTY = { Build: 'exec', Verify: 'check', Audit: 'guard' }
 
-export function runningTokens(split, batch, settledIds) {
+export function runningTokens(split, batch, window) {
   if (!split?.rows) return null
   const plan = batch.args?.plan ?? []
   const wrappers = new Set([...plan.flatMap(p => [p.agentType, p.verifierAgentType]), batch.args?.guardianAgentType].filter(Boolean))
   const ids = new Set(batch.tickets.map(t => t.id))
+  const from = Date.parse(window.from), to = Date.parse(window.to)
   const byTicket = new Map()
   let total = 0, agents = 0
   for (const row of split.rows.values()) {
-    if (settledIds.has(row.agentId) || !wrappers.has(row.agentType)) continue
+    const started = Date.parse(row.startedAt)
+    if (!wrappers.has(row.agentType) || !(started >= from && started <= to)) continue
     const parts = String(row.description ?? '').split(' · '), duty = DUTY[parts.at(-1)]
     const ticket = duty === 'guard' ? null : parts[0]
     if (!duty || (duty === 'guard' ? parts[1] !== batch.runId : !ids.has(ticket))) continue

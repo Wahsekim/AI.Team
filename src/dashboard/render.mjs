@@ -1,7 +1,7 @@
 // Snapshot (model.mjs) -> one self-contained HTML page. Every instance string
 // goes through esc(); the page loads nothing from the network.
 import { readFileSync } from 'node:fs'
-import { NODE_STATES, hasValue } from './model.mjs'
+import { NODE_STATES, hasValue, UNSETTLED } from './model.mjs'
 import { STRINGS as S } from './strings.mjs'
 import { icon } from './icons.mjs'
 
@@ -32,7 +32,8 @@ function field(f, fmt = String, { reason = false } = {}) {
   const tail = reason && why ? ` <span class="na-reason">${why}</span>` : ''
   let body
   if (f.state === 'available' || f.state === 'derived') {
-    body = esc(fmt(f.value)) + (f.source?.includes('approx') ? ' <span class="muted">(approx.)</span>' : '')
+    const mark = f.source?.includes(UNSETTLED) ? UNSETTLED : f.source?.includes('approx') ? '(approx.)' : ''
+    body = esc(fmt(f.value)) + (mark ? ` <span class="muted">${mark}</span>` : '')
   } else if (f.state === 'stale') {
     body = `${esc(fmt(f.value))} <span class="na">· ${S.stale}</span>${tail}`
   } else {

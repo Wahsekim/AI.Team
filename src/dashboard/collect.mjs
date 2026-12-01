@@ -6,7 +6,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { RECORDS, BATCH_FILE, ARCHIVE } from '../router-worker/batch.mjs'
 import { LOG_FILE } from '../router-worker/write-boundary.mjs'
-import { available, derived, counting, stale, notApplicable, unavailable } from './model.mjs'
+import { available, derived, counting, stale, notApplicable, unavailable, UNSETTLED } from './model.mjs'
 import { deriveTicket } from './ticket.mjs'
 import { roundsFromLog, liveProgress, runningTokens } from './live.mjs'
 
@@ -130,7 +130,8 @@ function collectBatch(inst, rec, ctx) {
   const plan = batch.args?.plan ?? [], maxAttempts = batch.args?.maxAttemptsPerTicket ?? 1
   const rounds = ret ? null : roundsFromLog(ctx.log, plan, { from: batch.openedAt, to: ctx.now.toISOString() })
   const progress = rounds && liveProgress(rounds, plan, maxAttempts)
-  const running = settlement ? null : runningTokens(ctx.split, batch, ctx.settledIds)
+  const measured = settlement ? null : runningTokens(ctx.split, batch, { from: batch.openedAt, to: after?.closedAt ?? ctx.now.toISOString() })
+  const running = measured && { ...measured, label: phase === 'open' ? '(running, approx.)' : UNSETTLED }
   const run = {
     batch, ret, after, settlement, abandoned, commits: rec['commits.json'].data ?? rec['commit.json'].data, phase, progress, running,
     verdicts: rec['reviews.json'].data?.entries ?? [], totals: ctx.totals,
@@ -159,7 +160,7 @@ function collectBatch(inst, rec, ctx) {
       : ret ? derived(ret.results.filter(r => r.verificationStatus === 'passed').length, 'return.json results[].verificationStatus')
       : unavailable('no engine result yet'),
     tokens: settlement ? available(settlement.run?.totalTokens, 'settlement.json run.totalTokens (input+cache_creation)')
-      : running ? derived(running.total, `measure-spawn.mjs --json: ${running.agents} agent(s) of this batch not settled yet (running, approx.)`)
+      : running ? derived(running.total, `measure-spawn.mjs --json: ${running.agents} agent(s) of this batch not settled yet ${running.label}`)
       : counting('settlement.json', SETTLED_WHEN),
     outputTokens: ret?.budgetStatus ? available(ret.budgetStatus.loopSpent, 'return.json budgetStatus.loopSpent (engine output meter)')
       : counting('return.json', 'the engine keeps its output meter in the Claude Code session until it returns'),
@@ -251,7 +252,6 @@ export function collect(inst, opts = {}) {
   const settlements = mode === 'router-worker' ? settlementsOf(inst, locs) : []
   const ctx = {
     teamMode, now, log: readLog(join(inst, LOG_FILE)), split: readSplit(opts.transcripts),
-    settledIds: new Set(settlements.flatMap(s => (s.calls ?? []).map(c => c.agentId))),
     totals: ticketTotals(settlements),
   }
   const archived = mode === 'router-worker' ? archivedBatches(inst, locs.archived) : []
