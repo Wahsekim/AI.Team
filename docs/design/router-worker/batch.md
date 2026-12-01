@@ -104,6 +104,7 @@ the team's hook and its wrappers:
 | `resume` | Optional patch that holds earlier work of this ticket, as `left`, `after`, `abort` or `resolve` printed it |
 | `continues` | Optional id of the earlier ticket whose work this one takes up under a new id (a new attempt from nothing, a split); its runs count as this ticket's |
 | `replan` | For a ticket that ran before and was not committed, only then: `{"cause", "feasible", "change"}`, one line each (below) |
+| `setupCommands` | Optional one-off commands (a generator, a dependency addition). The owner confirms them for one batch at a terminal: `team-mode.mjs setup SETUP.json`; Security reviews the ticket. [Setup tickets](batch-reference.md#setup-tickets) |
 | `package` | Optional name of a package in `profiles/packages.json`. Its `paths`, `moves` and `deletes` stay in the package's folder (below) |
 | `commitMessage` | Optional, one line. Default `<id>: <title>` |
 | `nextLifecycleNumber` | The next lifecycle entry number |

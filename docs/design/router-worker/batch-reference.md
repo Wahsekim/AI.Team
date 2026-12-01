@@ -35,6 +35,7 @@ the kit does not cover. The runbook sends you to a section here by its title.
 | `dependsOn` (optional) | Ids of tickets this one builds on: an earlier ticket of the batch, or a ticket of an archived batch. Frozen in the record (`[]` when absent); an escalated ticket blocks every ticket that depends on it, directly or through others (see "Review verdict, commit gate and escalation"). Inside the batch it is a delivery dependency: the kit commits a ticket only when every ticket of the batch it depends on, directly or through others, is committed, or passed and changed nothing (see "After", step 8, and "Resolve"). A dependency on a ticket of an archived batch is not checked at commit (see "Not covered") |
 | `moves` (optional) | Tracked files the worker renames: `[{ "from": "src/a.js", "to": "lib/a.js" }]`. Each gives the exec worker one exact command, `mkdir -p -- "<folder>" && git --literal-pathspecs mv -- "<from>" "<to>"`, where `<folder>` is the folder of `to` (Git does not create it, and an earlier `git rm` may have removed it); a `to` at the top of the product gives the `git mv` alone. An empty list declares nothing, as an absent one. Frozen in the record (`[]` when absent). See "Moves and deletions" |
 | `deletes` (optional) | Tracked files the worker deletes: `["src/old.js"]`. Each gives the exec worker one exact command, `git --literal-pathspecs rm -q -- "<path>"`. An empty list declares nothing, as an absent one. Frozen in the record (`[]` when absent) |
+| `setupCommands` (optional) | 1 to 10 distinct one-off commands (a project generator, a dependency addition), each printable ASCII on one line. Makes the ticket a setup ticket. See "Setup tickets" |
 | `verificationCommands` (optional, per ticket) | 1 or more of the batch's `verificationCommands`, each once. The ticket's exec and check briefs list only these, so a ticket that changes a document need not run the product's test suite. Absent, the ticket runs the batch's whole list. The hook still accepts the batch's whole list from any worker, and the review's re-verification runs the whole list. Frozen in the ticket's entry of the record when given |
 | `resume` (optional) | A patch in the team's folder that holds the work an earlier batch left for this ticket, as `left` prints it: `"left/<run id>/US-08.patch"`. "before" applies it to the product, so what it changes is the ticket's. See "Resuming left work" |
 | `continues` (optional) | The id of the earlier ticket whose work this one takes up under a new id, when it resumes no saved patch of it: a new attempt from nothing, or one part of a split. That ticket's earlier runs count as this one's (see "Earlier runs of a ticket"). Refused when it names the ticket itself or an id no archived batch holds. Frozen in the batch record and named in the ledger line. |
@@ -398,6 +399,35 @@ belongs to no ticket may then be committed by hand. When a batch that is not
 held leaves paths behind, `next` names `left` too, to run once the batch is
 committed or archived.
 
+## Setup tickets
+
+[ADR 0010](../../../decisions/0010-router-worker-second-mode.md), amendment
+of 2026-12-01. A ticket with `setupCommands` runs commands that are not among
+the commands the owner confirmed for the team.
+
+- **Confirmation.** The owner runs, at an interactive terminal,
+  `node kit/scripts/team-mode.mjs setup SETUP.json --instance <instance-root>`,
+  with `SETUP.json` = `{"commands": [...]}`, every setup command of the
+  batch. It prints the proposal and asks for its code, as `limits` does;
+  anywhere else it changes nothing (exit 2). The ledger gets `SETUP COMMANDS
+  CONFIRMED: ...; proposal <digest> was confirmed by its code, typed at an
+  interactive terminal; commands <digest>.`
+- **One batch.** `before` looks for the latest confirmation of exactly the
+  batch's setup commands (as a set) with no later `BATCH <run> RUNS SETUP
+  COMMANDS ...` line naming its proposal. Without one it refuses
+  `SETUP_NOT_CONFIRMED` and names the owner's command. With one it writes that
+  line among its ledger lines, which uses the confirmation up, even when the
+  batch is later aborted.
+- **Record.** Each setup ticket's entry keeps `setupCommands`; the record
+  keeps `setup: {proposal, commandsDigest, tickets}`.
+- **Running.** The ticket's exec brief lists `setupCommands` and their `runAs`
+  form; no other ticket and no checker gets them. The hook approves them for
+  the exec worker only.
+- **Verification and review.** The ticket runs the verification commands like
+  any ticket. It is declared sensitive (`setup` in `declared`), so Security
+  reviews every path it changed, less the team's `generated` files, and it is
+  not committed without a passed Security verdict.
+
 ## The workers' shell
 
 Nobody answers a permission prompt in a batch the owner does not attend
@@ -414,6 +444,7 @@ their shell:
 |---|---|
 | exec worker or checker, `cd "<product root>" && <command>` with a command of the batch | approved: no permission prompt |
 | exec worker, the same with a Git command of the batch's declared `moves` or `deletes` (see "Moves and deletions") | approved; the checker and the Guardian are refused it |
+| exec worker, the same with a setup command of a ticket of the batch (see "Setup tickets") | approved; the checker and the Guardian are refused it |
 | the same with the product root unquoted, when its path needs no quotes | approved |
 | the same command alone, when the shell is at the product root | approved |
 | any other text: an argument added, two commands joined, a pipe, another folder, a command of the team's list that is not this batch's | refused, and the refusal names the commands that run |

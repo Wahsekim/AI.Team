@@ -436,3 +436,24 @@ monitoring`. Without `--verified-only` the rule of
 2026-11-26 stands. `tests/router-worker-dispatch-size.test.mjs` holds the
 bytes of one dispatch under ceilings. Detail: "What "before" does, in order";
 "The workers' shell"; "Commit"; "Settle".
+
+### 2026-12-01: setup tickets
+
+Status: Proposed (merging the pull request that adds it ratifies it).
+
+A real instance's first day of batches had no place for setup work: a worker
+runs only the commands the owner confirmed for the team, so the project
+generators and dependency additions were run by the PM, attended, outside the
+kit. A ticket may now carry `setupCommands`, 1 to 10 one-off commands. The
+owner confirms exactly the batch's setup commands at an interactive terminal
+with `team-mode.mjs setup SETUP.json`, as for limits and switches; a PM
+session cannot confirm. `before` refuses `SETUP_NOT_CONFIRMED` without a
+confirmation of exactly those commands that no batch used, and writes the
+ledger line that uses it up, so a confirmation covers one batch. The commands
+are frozen in the ticket's record entry and the record's `setup`; only that
+ticket's exec worker is given them and the hook approves them for the exec
+worker only. The ticket is verified like any other and is declared sensitive
+(`setup`): Security reviews every path it changed. Kept open for the owner: a
+setup ticket's review could also require Architect, or exclude generated
+files the team names in `generated`, as today. Detail: "The workers' shell";
+"Setup tickets".

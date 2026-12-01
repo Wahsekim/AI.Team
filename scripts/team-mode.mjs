@@ -7,6 +7,7 @@ import { stageTeam } from '../src/router-worker/stage.mjs';
 import { proposeSwitch, switchMode, recoverSwitch, proposeLimits, changeLimits, recordedProduct } from '../src/router-worker/switch.mjs';
 import { draftRequest } from '../src/router-worker/request.mjs';
 import { proposeAcknowledge, acknowledgeEscalation } from '../src/router-worker/escalations.mjs';
+import { proposeSetup, confirmSetup } from '../src/router-worker/setup.mjs';
 
 // Written synchronously: process.exit would cut a pending pipe write short.
 const finish = (result, done) => {
@@ -40,6 +41,7 @@ const USAGE = {
   request: 'request --instance <instance-root> [--model <roster model id>] [--ui]',
   limits: 'limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: only the limits to change, e.g. {"outputAllowancePerTicket": 55000} or {"allowedCommands": [...the whole list]})',
   acknowledge: 'acknowledge <escalation id> --instance <instance-root>   (the open escalations are in reviews/escalations.jsonl)',
+  setup: 'setup <SETUP.json> --instance <instance-root>   (SETUP.json: {"commands": [...every setup command of the next batch]}; confirmed for that batch only)',
   switch: 'switch <specialist|router-worker|rw> [REQUEST.json] [--instance <instance-root>] [--product-root <product-root>]   (run from the instance root; REQUEST.json defaults to {}: {"spec"?: {...}, "limits"?: {...}}; confirmed by typing a code at an interactive terminal)',
   recover: 'switch recover [--instance <instance-root>]   (rolls back an interrupted switch)',
   preview: 'preview <spec.json>   (never activates a team)',
@@ -84,6 +86,19 @@ if (process.argv[2] === 'acknowledge') {
   if (proposal.errors) finish(proposal, false);
   typedAtTerminal(proposal, `lift escalation ${proposal.escalation.id}`);
   finish(acknowledgeEscalation({ ...common, confirm: proposal.digest, atTerminal: true }), true);
+}
+
+// setup <SETUP.json> --instance <root>
+//   The owner confirms the one-off commands of the next batch's setup tickets (ADR 0010, amendment of 2026-12-01); confirmed like a switch.
+if (process.argv[2] === 'setup') {
+  const [file, ...rest] = process.argv.slice(3), options = file ? flags(rest, ['--instance']) : null;
+  if (!options?.['--instance']) { console.error(usage('setup')); process.exit(1); }
+  const instanceRoot = resolve(options['--instance']);
+  let commands; try { commands = JSON.parse(readFileSync(file, 'utf8'))?.commands; } catch { finish({ errors: [{ code: 'SETUP_REFUSED', field: 'setup', reason: `${file} is not readable JSON` }] }, false); }
+  const common = { teamRoot: join(instanceRoot, 'kit'), instanceRoot, commands }, proposal = proposeSetup(common);
+  if (proposal.errors) finish(proposal, false);
+  typedAtTerminal(proposal, 'let the next batch run these setup commands, once');
+  finish(confirmSetup({ ...common, confirm: proposal.digest, atTerminal: true }), true);
 }
 
 // switch <specialist|router-worker|rw> [REQUEST.json] [--instance <root>] [--product-root <product>]
