@@ -37,6 +37,7 @@ export const oneCommand = value => typeof value === 'string' && /^[\x21-\x7e]+( 
 export const GATE_PATH_OFF = 'gatePath may only be false: the gate path is not completed, and turning it on in a standing team is refused (ADR 0010, decision 15)';
 const LIVE = { active: 'Live: Router/Worker mode of this team, confirmed by the owner at the switch', description: 'standing mode',
   roster: 'the specialist roster is packed under holiday/specialist.' };
+const INSTALLED = { ...LIVE, active: 'Live: Router/Worker mode of this team, confirmed by the owner at its install', roster: 'the instance had no team before it.' };
 
 // The limits in force are the ones the owner last confirmed (owner decision of 2026-11-20): the digest on the last ledger
 // line of a switch into Router/Worker mode or of a change of limits, confirmed at a terminal. Null when no line carries one.
@@ -65,6 +66,8 @@ const GOVERNANCE_FILES = SHARED_ROLES.map(role => `agents/${role}.md`);
 const OWN = {
   specialist: path => path === ROSTER || path === MODE_FILE || inRegistry(path) || (/^agents\/[^/]+\.md$/.test(path) && !SHARED_AGENT_FILES.includes(path)),
   'router-worker': path => path === ROSTER || path === MODE_FILE || inRegistry(path) || /^agents\/(worker-(exec|check|guard)|router-worker-(contract|router|review))\.md$/.test(path),
+  // An instance bootstrapped with --mode router-worker, before its team is installed: it owns nothing.
+  none: () => false,
 };
 // What a first switch into Router/Worker may create: the mode's own files, and a governance role file that is missing.
 const installable = path => OWN['router-worker'](path) || GOVERNANCE_FILES.includes(path);
@@ -81,7 +84,9 @@ function registryFiles(instance) {
 
 function currentMode(instance) {
   const mode = readJSON(join(instance, MODE_FILE));
-  return mode?.mode === 'router-worker' && mode.status === 'live' ? { name: 'router-worker', profile: mode } : { name: 'specialist', profile: null };
+  if (mode?.mode === 'router-worker' && mode.status === 'live') return { name: 'router-worker', profile: mode };
+  const empty = ![ROSTER, MODE_FILE, HOLIDAY].some(path => exists(join(instance, path))) && !registryFiles(instance).length;
+  return { name: empty ? 'none' : 'specialist', profile: null };
 }
 
 // The specialist team's own files: its roster, everything in the wrapper registry, and the role file the
@@ -91,6 +96,7 @@ function specialistFiles(instance) {
   // An escaped pipe is text; a linked cell names its target.
   const cells = line => line.replace(/\{\{[^}]*\}\}/g, 'placeholder').replace(/\\\|/g, ' ').split('|').slice(1, -1)
     .map(cell => cell.trim().replace(/^\[[^\]]*\]\(([^)]*)\)$/, '$1').replace(/^[`*_]+|[`*_]+$/g, ''));
+  need(isFile(join(instance, ROSTER)), `${ROSTER} is missing, yet the instance has wrappers under ${REGISTRY}/ or a ${HOLIDAY}/ folder; put the roster back, or remove them by hand if no team was ever installed`);
   const lines = readFileSync(join(instance, ROSTER), 'utf8').split('\n'), roles = [];
   let tables = 0;
   for (let i = 0; i < lines.length; i++) {
@@ -156,7 +162,7 @@ function packedTeam(instance, mode) {
 }
 
 // Everything the switch would do, without doing it.
-function plan({ to, request, teamRoot, instanceRoot, productRoot }) {
+function plan({ to, request, teamRoot, instanceRoot, productRoot, firstInstall = false }) {
   need(MODES.includes(to), `The mode must be one of: ${MODES.join(', ')}`);
   need(request && typeof request === 'object' && !Array.isArray(request), 'The request must be a JSON object: {"spec"?: {...}, "limits"?: {...}}');
   // Refused here, before anything else, rather than by every batch's "before".
@@ -168,13 +174,17 @@ function plan({ to, request, teamRoot, instanceRoot, productRoot }) {
   need(instance, 'An instance root is required');
   need(!exists(join(instance, JOURNAL)), 'An earlier switch was interrupted; roll it back first with: team-mode.mjs switch recover --instance <instance-root>', 'SWITCH_INTERRUPTED');
   const live = currentMode(instance);
+  // A first install and a switch are told apart, so neither packs or creates a team the owner did not mean to.
+  need(firstInstall === (live.name === 'none'), firstInstall ? `This instance already has a team; change its mode with: team-mode.mjs switch ${to === 'router-worker' ? 'rw' : to} [REQUEST.json]`
+    : 'This instance has no team yet; the owner installs a Router/Worker team with: team-mode.mjs install REQUEST.json');
+  need(!firstInstall || to === 'router-worker', 'Only a Router/Worker team is installed by the kit; a specialist team is staffed by the bootstrap interview (docs/staffing.md)');
   need(live.name !== to, `The team is already in ${to} mode`);
   need(live.name !== 'router-worker' || !inReview(instance), IN_REVIEW);
 
   // The live mode's own files, which go on holiday.
-  let pack;
+  let pack = [];
   if (live.name === 'specialist') pack = specialistFiles(instance);
-  else {
+  else if (live.name === 'router-worker') {
     need(Array.isArray(live.profile.ownFiles), 'The mode profile does not list the files of the Router/Worker team');
     const foreign = live.profile.ownFiles.filter(path => !safePath(path) || !OWN['router-worker'](path));
     need(!foreign.length, `The mode profile lists files that are not Router/Worker files: ${foreign.slice(0, 5).join(', ')}`);
@@ -329,7 +339,7 @@ export function recoverSwitch({ teamRoot, instanceRoot }) {
     need(exists(join(instance, JOURNAL)), 'There is no interrupted switch to roll back');
     const journal = readJSON(join(instance, JOURNAL));
     const unreadable = 'The journal of the interrupted switch cannot be read; restore the team by hand from holiday/';
-    need(journal && MODES.includes(journal.from) && MODES.includes(journal.to) && journal.from !== journal.to && ['draft', 'restore'].includes(journal.kind)
+    need(journal && Object.hasOwn(OWN, journal.from) && MODES.includes(journal.to) && journal.from !== journal.to && ['draft', 'restore'].includes(journal.kind)
       && Array.isArray(journal.pack) && Array.isArray(journal.install) && [...journal.pack, ...journal.install].every(safePath)
       && (journal.lease === null || typeof journal.lease === 'string') && typeof journal.productRoot === 'string' && typeof journal.startedAt === 'string', unreadable);
     // The journal is obeyed only for files that may belong to the two modes; it never moves or deletes shared history.
@@ -339,7 +349,7 @@ export function recoverSwitch({ teamRoot, instanceRoot }) {
     need(typeof journal.backup === 'string' && /^\.switch-backup-[a-f0-9]+$/.test(journal.backup) && copies.every(name => name === journal.backup),
       'The journal does not name the copy of the settings the switch kept aside, or another copy is present; restore .claude/settings.json by hand from holiday/');
     rollBack(instance, journal);
-    appendFileSync(join(instance, LEDGER), `${new Date().toISOString().slice(0, 10)} MODE SWITCH ROLLED BACK: the interrupted switch from ${journal.from} to ${journal.to} was undone by switch recover; the team is in ${journal.from} mode.\n`);
+    appendFileSync(join(instance, LEDGER), `${new Date().toISOString().slice(0, 10)} MODE SWITCH ROLLED BACK: the interrupted switch from ${journal.from} to ${journal.to} was undone by switch recover; ${journal.from === 'none' ? 'the instance has no team again' : `the team is in ${journal.from} mode`}.\n`);
     const record = { schemaVersion: 1, stage: 'switch-rolled-back', mode: journal.from, abandoned: journal.to };
     return { ...record, digest: digest(record) };
   } catch (error) { return refusal(error); }
@@ -377,14 +387,14 @@ export function switchMode({ confirm, validate, atTerminal, ...options }) {
       manifest.files.push({ path, digest: bytesDigest(readFileSync(from)) });
       mkdirSync(dirname(away), { recursive: true }); renameSync(from, away);
     }
-    mkdirSync(out, { recursive: true }); writeFileSync(join(out, MANIFEST), JSON.stringify(manifest, null, 2) + '\n');
+    if (live.name !== 'none') { mkdirSync(out, { recursive: true }); writeFileSync(join(out, MANIFEST), JSON.stringify(manifest, null, 2) + '\n'); }
 
     // 2. The other mode's files are put in place.
     if (kind === 'restore') {
       for (const path of body.install) { mkdirSync(dirname(join(instance, path)), { recursive: true }); renameSync(join(packed.folder, path), join(instance, path)); }
     } else {
       for (const path of body.install) { mkdirSync(dirname(join(instance, path)), { recursive: true }); writeFileSync(join(instance, path), draft.files[path], { flag: 'wx' }); }
-      makeLive(instance, body.install, LIVE);
+      makeLive(instance, body.install, live.name === 'none' ? INSTALLED : LIVE);
       // Governance role files the switch had to create are shared from now on: they are not the mode's own.
       const mode = { ...parseJSON(draft.files[MODE_FILE]), status: 'live', launchable: true, dispatch: 'engine', gatePath: false, limits, staffing: body.staffing, spec,
         specDigest: body.specDigest, draftDigest: draft.digest, confirmedProposal: proposalDigest, ownFiles: body.install.filter(OWN['router-worker']) };
@@ -408,7 +418,7 @@ export function switchMode({ confirm, validate, atTerminal, ...options }) {
     }
     // 5. The lock is given back and the ledger written while the journal still stands: a death here is found and undone.
     need(releaseLease({ productRoot, lease }).status === 'free', 'The lock on the product repository could not be released');
-    appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} MODE SWITCH: from ${live.name} to ${to}; proposal ${proposalDigest} was confirmed ${byPerson(atTerminal) ? AT_TERMINAL : 'by a program that called the switch directly, not at a terminal'}. ${body.pack.length} file(s) packed under holiday/${live.name}${to === 'router-worker' && body.limits ? `; limits ${digest(body.limits)}` : ''}.\n`);
+    appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} MODE SWITCH: from ${live.name} to ${to}; proposal ${proposalDigest} was confirmed ${byPerson(atTerminal) ? AT_TERMINAL : 'by a program that called the switch directly, not at a terminal'}. ${live.name === 'none' ? 'Installed on an instance that had no team' : `${body.pack.length} file(s) packed under holiday/${live.name}`}${to === 'router-worker' && body.limits ? `; limits ${digest(body.limits)}` : ''}.\n`);
     rmSync(journalPath); dropBackup(join(instance, HOLIDAY, journal.backup)); prune(join(instance, HOLIDAY));
   } catch (error) {
     try { rollBack(instance, journal); } catch (undo) {

@@ -5,13 +5,16 @@
 # docs/bootstrap-*.md afterwards.
 #
 # Usage: scripts/bootstrap-team.sh [--project-name NAME] [--product-repo PATH]
-#                                  [--kit DIR] [--roles a,b] [--ui] [--dry-run] [ROOT]   (default ROOT: .)
+#                                  [--kit DIR] [--roles a,b] [--mode specialist|router-worker]
+#                                  [--ui] [--dry-run] [ROOT]   (default ROOT: .)
 #
 # Layouts (decisions/0009-kit-instance-separation.md):
 #  - two-root: ROOT is a project instance root and ROOT/kit is the kit checkout
 #    (auto-detected, or --kit ROOT/kit). Seeds are read from kit/ and every
 #    write lands in ROOT; nothing under kit/ is written. --roles copies the
 #    named kit role files into ROOT/agents/ for the PM to fill (staffing step).
+#    --mode router-worker (two-root only) seeds no roster and takes no --roles:
+#    the owner installs the Router/Worker team with team-mode.mjs install (ADR 0010).
 #  - legacy single-root: ROOT is the kit checkout itself (WARN).
 #
 # Guarantees (reassessment N-07 — machine-readable failure semantics):
@@ -26,6 +29,7 @@
 #  - --dry-run prints the plan and writes nothing;
 #  - verdicts: BOOTSTRAP-FAILED (exit 1) | DRY-RUN | INSTANTIATED-PENDING-INTERVIEW
 #    (files in place, ask:first_start placeholders remain — the normal outcome) |
+#    INSTANTIATED-PENDING-INSTALL (--mode router-worker, no team installed yet) |
 #    BOOTSTRAPPED (nothing pending);
 #  - never writes secrets; ends with the compat + deployment gates
 #    (informational here — they go green only after the interview + wrappers).
@@ -42,18 +46,24 @@ PROJECT_NAME=""
 PRODUCT_REPO=""
 KIT_ARG=""
 ROLES=""
+TEAM_MODE="specialist"
 UI=0
 DRY=0
 ROOT="."
 while [ $# -gt 0 ]; do
   case "$1" in
-    --project-name|--product-repo|--kit|--roles)
+    --project-name|--product-repo|--kit|--roles|--mode)
       [ $# -ge 2 ] || failboot "args: $1 requires a value"
       case "$1" in
         --project-name) PROJECT_NAME="$2" ;;
         --product-repo) PRODUCT_REPO="$2" ;;
         --kit) KIT_ARG="$2" ;;
         --roles) ROLES="$2" ;;
+        --mode) case "$2" in
+            specialist) TEAM_MODE="specialist" ;;
+            router-worker|rw) TEAM_MODE="router-worker" ;;
+            *) failboot "args: --mode must be specialist or router-worker (got '$2')" ;;
+          esac ;;
       esac
       shift 2 ;;
     --ui) UI=1; shift ;;
@@ -77,8 +87,11 @@ else
   SEEDS="$ROOT"
   SEED_LABEL=""
   [ -z "$ROLES" ] || failboot "args: --roles needs a two-root instance (role files already live in a single-root checkout)"
+  [ "$TEAM_MODE" = specialist ] || failboot "args: --mode router-worker needs a two-root instance (ADR 0009, ADR 0010); migrate with scripts/migrate-to-instance.sh first"
   echo "WARN - layout: legacy single-root — bootstrap writes into the kit checkout; deploy into an instance root with kit/ instead (ADR 0009)"
 fi
+[ "$TEAM_MODE" = specialist ] || [ -z "$ROLES" ] \
+  || failboot "args: --roles hires specialist delivery roles; a Router/Worker team has none (its workers come with team-mode.mjs install)"
 
 # Verbatim copies: ledgers and role files hold format examples that must not be
 # substituted. The kit ships ledgers as seeds only, so both layouts create them.
@@ -181,9 +194,14 @@ MANDATORY_PAIRS="
 charter.template.md:charter.md
 profiles/project.template.md:profiles/project.md
 profiles/stack.template.md:profiles/stack.md
-agents/roster.template.md:agents/roster.md
 agents/_shared/verify-discipline.template.md:agents/_shared/verify-discipline.md
 "
+# A Router/Worker team's roster comes with its install; a seeded one would be a specialist team to pack away.
+[ "$TEAM_MODE" = specialist ] && MANDATORY_PAIRS="$MANDATORY_PAIRS
+agents/roster.template.md:agents/roster.md
+"
+[ "$TEAM_MODE" = router-worker ] && [ -f "$ROOT/agents/roster.md" ] && [ ! -f "$ROOT/profiles/team-mode.json" ] \
+  && echo "WARN - mode: agents/roster.md is already here, so this instance has a specialist team; it is put into Router/Worker mode with team-mode.mjs switch rw, not install"
 [ -n "$SEED_LABEL" ] && MANDATORY_PAIRS="$MANDATORY_PAIRS
 CLAUDE.instance.template.md:CLAUDE.md
 "
@@ -339,8 +357,13 @@ if [ -x "$SCRIPT_DIR/validate-team.sh" ]; then
   fi
   printf '%s\n' "$VOUT" | tail -1
 fi
-if [ "$PENDING" -gt 0 ]; then
+INSTALL_NEXT="node kit/scripts/team-mode.mjs request --instance . > REQUEST.json, then the owner runs node kit/scripts/team-mode.mjs install REQUEST.json at a terminal and types its code (docs/staffing.md, Router/Worker mode); validate-team.sh --mode deployment then exits 0"
+if [ "$PENDING" -gt 0 ] && [ "$TEAM_MODE" = router-worker ]; then
+  echo "RESULT: INSTANTIATED-PENDING-INTERVIEW${CREATED:+ — created:$CREATED} — $PENDING ask:first_start placeholder(s) remain. Next: PM interview (docs/bootstrap-*.md; no delivery role is hired), then $INSTALL_NEXT."
+elif [ "$PENDING" -gt 0 ]; then
   echo "RESULT: INSTANTIATED-PENDING-INTERVIEW${CREATED:+ — created:$CREATED} — $PENDING ask:first_start placeholder(s) remain. Next: PM interview (docs/bootstrap-*.md), staffing (docs/staffing.md), wrappers, then validate-team.sh --mode deployment must exit 0."
+elif [ "$TEAM_MODE" = router-worker ] && [ ! -f "$ROOT/agents/roster.md" ]; then
+  echo "RESULT: INSTANTIATED-PENDING-INSTALL${CREATED:+ — created:$CREATED} — interview placeholders resolved; no team is installed yet. Next: $INSTALL_NEXT."
 elif [ "$VALIDATOR_CLEAN" != 1 ]; then
   echo "RESULT: PENDING-STAFFING${CREATED:+ — created:$CREATED} — interview placeholders resolved but the deployment is NOT structurally complete (see validator output above: wrappers/staffing/ledgers still needed). Not BOOTSTRAPPED."
 elif [ "$COMPAT_CLEAN" != 1 ]; then
