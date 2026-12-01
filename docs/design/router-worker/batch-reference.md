@@ -882,7 +882,7 @@ a narrower pattern would miss `oauth/` or `authz.js`.
   its output are kept with a digest of all of it. A frozen command the owner no
   longer confirms is named as not run.
 - **`--ticket ID`** adds an elective review of a ticket that passed with
-  changes; it binds like a required one, is recorded as `elective`, and stays in
+  changes (quote an id with `#` for the shell: `--ticket '#12'`); it binds like a required one, is recorded as `elective`, and stays in
   every later brief of that reviewer. Its flagged files are all its changed
   paths.
 - **Refused**: no batch in review; a reviewer the kit does not name, or one
