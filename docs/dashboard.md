@@ -95,7 +95,7 @@ Paths are relative to the batch folder unless they start with `profiles/` or `.c
 | App bar | Mode | available / derived | `team-mode.json` `mode`, `status`; no file means specialist | Never. |
 | Quota | 5h and 7d used %, reset time, sampling time | available / stale | `--quota` file | Unreadable file, no valid window. No `--quota`: the band is left out. |
 | Project line | Milestone name and scope | none | none | Left out: no declared milestone exists in the instance; the tracker is PM-only. |
-| Project line | This batch tokens | available / derived / counting | `settlement.json` `run.totalTokens` (tickets + guardian, input + cache write). Before settlement, with `--transcripts`: the running sum of this batch's agents (below) | Counting until settlement, and the page says the figure exists at settlement. |
+| Project line | This batch tokens | available / derived / counting | `settlement.json` `run.totalTokens` (tickets + guardian, input + cache write). Before settlement, with `--transcripts`: the running sum of this batch's agents (below) | Counting until settlement, and the page says the figure exists at settlement. Unavailable, "not metered", when the batch was settled with `settle --not-metered`. |
 | Project line | PM session | available / derived / counting | `settlement.json` `mainSessionTokens`, which is the whole PM session up to settlement, not this batch alone. Before settlement, with `--transcripts`: the main session file so far | Counting until settlement without `--transcripts`. |
 | Project line | Batch blockers | available | `after.json` `account.blockers` | Until the batch closes. Labelled batch blockers, not project blockers. |
 | Project line | Instance total | derived | Sum of `run.totalTokens` over every `settlement.json`, one per `runId` | No settled batch. |
@@ -105,7 +105,7 @@ Paths are relative to the batch folder unless they start with `profiles/` or `.c
 | Sidebar | Run, branch, opened, closed, archived | available | `batch.json`, `after.json`, `abandoned.json` | Closed/archived until they happen. |
 | Sidebar | Run time | derived | `closedAt - openedAt`, or now minus `openedAt` while open | Never. |
 | Sidebar | Waiting for PM | derived / not-applicable | now minus `closedAt` while a halt waits for acknowledgement | An archived batch: no record says when the halt was acknowledged. |
-| Sidebar | Guardian, reviews tokens (unattributed) | available / counting | `settlement.json` `calls[]` with `ticket: null`, `reviewCost` | Counting until settlement. |
+| Sidebar | Guardian, reviews tokens (unattributed) | available / counting | `settlement.json` `calls[]` with `ticket: null`, `reviewCost` | Counting until settlement. Unavailable, "not metered", when the settlement holds no guardian call or no review cost (`settle --not-metered`). |
 | Sidebar | Output tokens (engine), ceiling, stop line | available / derived | `return.json` `budgetStatus.loopSpent`; `batch.json` `ceiling` (`outputTokens`, `stopLine`), or for an older record `return.json` `budgetStatus.ceiling` and 80% of it | Output: counting until the engine returns. Ceiling: no record holds one. |
 | Ticket | Id, title, goal, acceptance | available | `batch.json` `tickets[]` | Goal missing from the record. |
 | Ticket | Status | derived | Rules below | Never. |
@@ -122,7 +122,7 @@ Paths are relative to the batch folder unless they start with `profiles/` or `.c
 | Step | Tokens | available / derived / counting | `settlement.json` `calls[]` by ticket and duty, one per `agentId`; before settlement, as for the ticket | Counting until settlement. |
 | Step | Token split | derived | `measure-spawn.mjs --json` row per `agentId`, with the observed model | The agent's transcript is not in that folder. No `--transcripts`: the row is left out. |
 | Step | Artifacts | available | The batch record files, with their `digest` as version | A missing record shows as "not written". |
-| Sidebar | Batches | available / counting | Every batch folder and the open batch, one per `runId`, newest first: phase (`abandoned.json` archived without commit, `commit.json` or a commit in `commits.json` committed, `after.json` closed), halt reason when the engine stopped before its count, passed tickets, commits, settled tokens | Shown from the second batch on. |
+| Sidebar | Batches | available / counting | Every batch folder and the open batch, one per `runId`, newest first: phase (`abandoned.json` archived without commit, `commit.json` or a commit in `commits.json` committed, `after.json` closed), halt reason when the engine stopped before its count, passed tickets, commits, settled tokens ("not metered" for a batch settled with `settle --not-metered`) | Shown from the second batch on. |
 | Ticket | All runs | derived | `settlement.json` `tickets[].spentTokens` for this ticket over every settled batch, one per `runId` | Shown when the ticket ran in two settled batches or more. |
 | Review evidence | Estimate against settled, per step | available | The estimate in the task data of `batch.json` `args.plan[].brief` (`execTokens`, `checkTokens`, `reworkTokens`, input + cache write); settled or running tokens of each step; `authorizedTokens` | No task data in the brief. |
 | Review evidence | Checker commands and exits | available | `return.json` `results[].verifier.commandsRun` | No verifier result yet. |

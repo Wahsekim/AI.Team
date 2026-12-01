@@ -414,6 +414,27 @@ test('earlier batches stay listed, a halted one included, with a ticket total ac
   assert.deepEqual(ticket(collect(inst, OPTS)).review.allRuns.value.runs, 2)
 })
 
+const NOT_METERED = runId => ({ schemaVersion: 1, stage: 'batch-not-metered', runId, reason: 'transcripts gone', markedAt: '2026-11-24T17:45:00.000Z' })
+
+test('an earlier batch settled as not metered is listed as not metered, never NaN', () => {
+  const inst = secondRun(instance())
+  writeFileSync(batchFile(inst, 'settlement.json'), JSON.stringify(NOT_METERED(RUN)))
+  const snap = collect(inst, OPTS), old = snap.history.find(h => h.runId === RUN)
+  assert.deepEqual([old.tokens.state, old.tokens.reason], ['unavailable', 'not metered'])
+  const html = render(snap)
+  assert.match(html, new RegExp(`data-history="${RUN}"[^]*?data-state="unavailable"><span class="na" title="not metered">Unavailable</span> <span class="na-reason">not metered</span>`))
+  assert.ok(!html.includes('NaN'))
+})
+
+test('the batch shown settled as not metered gives no figure, and no false zero for the guardian', () => {
+  const inst = secondRun(instance())
+  writeFileSync(join(inst, 'batches', RUN2, 'settlement.json'), JSON.stringify(NOT_METERED(RUN2)))
+  const snap = collect(inst, OPTS), batch = snap.batch.value
+  assert.equal(batch.runId, RUN2)
+  for (const f of [batch.tokens, batch.mainSession, batch.unattributed.guardian, batch.unattributed.reviews]) assert.deepEqual([f.state, f.reason], ['unavailable', 'not metered'])
+  assert.ok(!render(snap).includes('NaN'))
+})
+
 test('the ticket shows what a reviewer checks: estimate against settled, commands and exits, reviewers, commit (A9)', () => {
   const sha = 'c'.repeat(40)
   const snap = collect(secondRun(instance(), { sha }), OPTS), t = ticket(snap), batch = snap.batch.value

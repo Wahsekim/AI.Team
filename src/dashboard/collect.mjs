@@ -64,6 +64,9 @@ function archivedBatches(inst, archived) {
 const phaseOf = rec => (rec['abandoned.json'].data ? 'archived' : rec['commit.json'].data || rec['commits.json'].data?.commits?.length ? 'committed'
   : rec['after.json'].data ? 'closed' : rec['return.json'].data ? 'returned' : 'open')
 
+// A batch settled with settle --not-metered has a settlement but no figure in it.
+const settledFigure = (value, source) => (Number.isFinite(value) ? available(value, source) : unavailable('not metered', source))
+
 // Every batch of the instance, oldest first, one per runId, so a halted one stays visible after the next opens.
 function historyOf(recs) {
   const byRun = new Map(recs.map(rec => [rec['batch.json'].data.runId, rec]))
@@ -76,7 +79,7 @@ function historyOf(recs) {
       tickets: (batch.tickets ?? []).length,
       passed: after ? after.tickets.filter(t => t.status === 'passed').length : null,
       commits: commits.filter(c => /^[a-f0-9]{40}$/.test(c.sha ?? '')).length,
-      tokens: s ? available(s.run?.totalTokens, `${rec['settlement.json'].rel} run.totalTokens`) : counting('settlement.json', 'not settled yet'),
+      tokens: s ? settledFigure(s.run?.totalTokens, `${rec['settlement.json'].rel} run.totalTokens`) : counting('settlement.json', 'not settled yet'),
     }
   }).sort((a, b) => a.openedAt.localeCompare(b.openedAt))
 }
@@ -139,7 +142,7 @@ function collectBatch(inst, rec, ctx) {
   }
   const tickets = (batch.tickets ?? []).map(spec => deriveTicket(spec, run))
   const guardCalls = new Map((settlement?.calls ?? []).filter(c => c.ticket === null).map(c => [c.agentId, c]))
-  const settledOr = (value, source) => (settlement ? available(value, source) : counting('settlement.json', SETTLED_WHEN))
+  const settledOr = (value, source) => (settlement ? settledFigure(value, source) : counting('settlement.json', SETTLED_WHEN))
   const end = after?.closedAt ?? null
 
   const activeTicketId = ret ? haltTicket(ret) : progress?.activeId ?? null
@@ -159,17 +162,17 @@ function collectBatch(inst, rec, ctx) {
     acceptedCount: after ? available(after.tickets.filter(t => t.status === 'passed').length, 'after.json tickets[].status == passed')
       : ret ? derived(ret.results.filter(r => r.verificationStatus === 'passed').length, 'return.json results[].verificationStatus')
       : unavailable('no engine result yet'),
-    tokens: settlement ? available(settlement.run?.totalTokens, 'settlement.json run.totalTokens (input+cache_creation)')
+    tokens: settlement ? settledFigure(settlement.run?.totalTokens, 'settlement.json run.totalTokens (input+cache_creation)')
       : running ? derived(running.total, `measure-spawn.mjs --json: ${running.agents} agent(s) of this batch not settled yet ${running.label}`)
       : counting('settlement.json', SETTLED_WHEN),
     outputTokens: ret?.budgetStatus ? available(ret.budgetStatus.loopSpent, 'return.json budgetStatus.loopSpent (engine output meter)')
       : counting('return.json', 'the engine keeps its output meter in the Claude Code session until it returns'),
     outputCeiling: outputCeiling(batch, ret),
-    mainSession: settlement ? available(settlement.mainSessionTokens, 'settlement.json mainSessionTokens: the whole PM session up to settlement')
+    mainSession: settlement ? settledFigure(settlement.mainSessionTokens, 'settlement.json mainSessionTokens: the whole PM session up to settlement')
       : Number.isFinite(ctx.split?.session) ? derived(ctx.split.session, 'measure-spawn.mjs --json main session file: the whole PM session so far (approx.)')
       : counting('settlement.json', SETTLED_WHEN),
     unattributed: {
-      guardian: settledOr([...guardCalls.values()].reduce((sum, c) => sum + c.tokens, 0), 'settlement.json calls[] with ticket null'),
+      guardian: settledOr(guardCalls.size ? [...guardCalls.values()].reduce((sum, c) => sum + c.tokens, 0) : null, 'settlement.json calls[] with ticket null'),
       reviews: settledOr(settlement?.reviewCost, 'settlement.json reviewCost'),
     },
     runElapsedMs: end ? derived(Date.parse(end) - Date.parse(batch.openedAt), 'after.json closedAt - batch.json openedAt')

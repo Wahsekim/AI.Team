@@ -116,7 +116,7 @@ function historyList(history, currentId, t) {
   if (history.length < 2) return ''
   const item = h => {
     const outcome = h.phase === 'open' ? 'open' : h.halt ? `halted · ${esc(h.halt)}` : `${h.passed ?? '?'} of ${h.tickets} passed`
-    return `<li class="${h.runId === currentId ? 'current' : ''}" data-history="${esc(h.runId)}" data-phase="${h.phase}"><span class="history-run">${esc(h.runId)}</span><span class="small muted">${esc(t.date.format(new Date(h.openedAt)))} · ${esc(S.batchPhase[h.phase])}</span><span class="small">${outcome} · ${h.commits} commit${h.commits === 1 ? '' : 's'}</span><span class="small num">${field(h.tokens, int)}</span></li>`
+    return `<li class="${h.runId === currentId ? 'current' : ''}" data-history="${esc(h.runId)}" data-phase="${h.phase}"><span class="history-run">${esc(h.runId)}</span><span class="small muted">${esc(t.date.format(new Date(h.openedAt)))} · ${esc(S.batchPhase[h.phase])}</span><span class="small">${outcome} · ${h.commits} commit${h.commits === 1 ? '' : 's'}</span><span class="small num">${field(h.tokens, int, { reason: true })}</span></li>`
   }
   return `<div class="sidefoot history"><div class="side-label">${S.history}</div><ol>${[...history].reverse().map(item).join('')}</ol></div>`
 }
