@@ -129,6 +129,10 @@ When the owner says `start {{PROJECT_NAME | localized at bootstrap}}` or
    `"status": "live"`, a cycle and a count-directed loop alike are one batch,
    run with `scripts/rw-batch.mjs` step by step as in
    `docs/design/router-worker/batch.md` ("The order of a batch").
+   Open every cycle by telling the owner which it is: "this is a batch" or
+   "this is attended work, no batch" (direct dispatches and reviews outside
+   `rw-batch.mjs`, even in a live Router/Worker team). The dashboard lists
+   attended work since the last batch.
 
 ## Hard Rules
 

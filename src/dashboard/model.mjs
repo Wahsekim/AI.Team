@@ -18,6 +18,7 @@
 //   milestone: Field<never>
 //   history: [{ runId, phase, openedAt, halt, tickets, passed, commits, tokens: Field<number> }]   every batch, oldest first
 //   instanceTokens: Field<number>        settled input+cache_creation over every batch, one per runId
+//   attended: Field<{ afterBatch: boolean, entries: [{ number, title, ticket, status }] }>   lifecycle entries after the last BATCH block
 //   batch:    Field<Batch>
 //   sources:  [{ name, path, found }]     completeness, instance-relative paths
 // }

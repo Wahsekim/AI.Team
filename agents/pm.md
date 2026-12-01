@@ -115,7 +115,8 @@ points at a nonexistent artifact.
 
 ## One-Cycle Workflow
 
-1. Load context (the order above).
+1. Load context (the order above), then tell the owner "this is a batch"
+   or "this is attended work, no batch" (CLAUDE.md, PM Start Protocol step 7).
 2. **Empty-loop hook.** Inspect the last 2 lifecycle entries. If the most
    recent closed with no progress and no ticket movement, OR the last two are
    same ticket/agent with verbatim-identical outcomes — do not pull; escalate
