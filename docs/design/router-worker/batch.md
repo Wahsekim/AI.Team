@@ -39,7 +39,7 @@ Exit 0 done, 2 refused or (for `after` and `settle`) a batch in review, or (for
 |---|---|---|
 | 1 | PM | `before BATCH.json --receipt`: the batch is checked, frozen and opened. The receipt holds the run id, the record's digest, what to tell the owner (`startedAsIs`, `runsAgain`, `resumes`, `triggerChanges`, `outsideCommits`) and the `args`; the whole record is in `rw-batch.json` |
 | 2 | PM | runs `run-n-rounds` with the receipt's `args`, unchanged |
-| 3 | PM | `after RESULT.json`, with the engine's return: the run is checked, the work of each ticket that did not pass is set aside as a patch, the kit runs the passed tickets' verification commands on a tree that holds only the planned commits, the write limits close, the lock is released. See "How long after takes" |
+| 3 | PM | `after RESULT.json`, with the engine's return: the run is checked, the work of each ticket that did not pass is set aside as a patch, the kit runs the passed tickets' verification commands on a tree that holds only the planned commits, the write limits close, the lock is released. See "How long after takes". The completion notice cuts the return short: it is whole under `result` in the harness's task output file, which `after` takes as is; `after` keeps the bare return in `rw-batch-return.json`, the file for step 4 |
 | 4 | PM | `node kit/scripts/reconcile-run.mjs RESULT.json . --monitoring ATTESTATION.json`: lifecycle and message ledgers, as in specialist mode, and the PM's attestation of the run (`docs/engine.md`): who watched, over which interval, and each owner stop or hardware halt it saw. A headless PM attests `"coverage": "partial"` and says in `notes` that no owner channel existed. `settle` and `monitoring` show the run as `complete`, `partial` or `missing`; `missing` means no one attested it, not that no stop occurred |
 | 5 | PM | a flagged batch only: the review steps below, then `resolve` |
 | 6 | PM | `commit`: one commit per ticket that passed, or per ticket the resolution kept; the batch is archived. A batch whose commits are all held is archived with `abort` instead; `commit` refuses it. A batch in which no ticket passed and nothing is held is archived by `commit` with no commit (`commits: []`, exit 0) |
@@ -158,6 +158,7 @@ step:
 | an earlier batch not settled | `settle` it, with `--run <run id>`, or mark it `--not-metered` |
 | `PERIODIC_REVIEW_DUE` | the periodic review below, then `before` again |
 | `LIMITS_NOT_BOUND`, a verification command not confirmed | the owner, with `team-mode.mjs limits` at a terminal |
+| `BASE_TREE_NOT_VERIFIED`: a verification command failed or wrote on the base tree | fix the product or its environment, make Git ignore what the command writes, or have the owner confirm other commands. `before` runs each command once per HEAD; this costs wall-clock time, no tokens ([Base tree](batch-reference.md#what-before-does-in-order)) |
 | `TICKET_ESCALATED` | the owner acknowledges the escalation, or the batch leaves out the blocked tickets |
 | `TICKET_ATTEMPTS_EXHAUSTED` | report the escalation to the owner and leave the ticket out; once the owner acknowledges it, it may run again with a replan |
 | this team's lock with no batch open | `abort` |
@@ -217,11 +218,13 @@ A batch is in review when a ticket that passed is flagged for a reviewer:
 over no batch, mode switch or change of limits starts. For each reviewer R
 that `after` names:
 
-1. `review-brief --reviewer R` prints R's brief. Save it to a file. When it
-   warns on standard error that a verification command failed, and the
-   failure is flaky or its cause is gone, brief again before dispatching.
+1. `review-brief --reviewer R` keeps R's brief under `reviews/briefs/` and
+   prints a short dispatch prompt naming that file. When it warns on standard
+   error that a verification command failed, and the failure is flaky or its
+   cause is gone, brief again before dispatching.
 2. Dispatch R's wrapper from the PM's own session as a new agent, with the
-   brief unchanged as its prompt. A reviewer started inside an engine
+   printed prompt unchanged as its prompt. The reviewer Reads the brief file
+   whole; do not retype the brief. A reviewer started inside an engine
    workflow is refused.
 3. `review --reviewer R --transcript <path>`, with the reviewer's transcript,
    `<projects>/<project>/<session>/subagents/agent-<id>.jsonl`. The kit
@@ -277,7 +280,7 @@ When `before` refuses with `PERIODIC_REVIEW_DUE`, a reviewer's count of
 committed tickets reached the interval set in the charter. Between batches,
 for that reviewer R:
 
-1. `periodic-brief --reviewer R` prints the brief, or records
+1. `periodic-brief --reviewer R` prints the dispatch prompt, or records
    `nothing-to-review`.
 2. Dispatch R's wrapper with it, as in a batch review.
 3. `periodic --reviewer R --transcript <path> --meter METER.json`.

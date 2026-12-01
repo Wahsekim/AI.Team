@@ -6,7 +6,7 @@ import { writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeBatch, abortBatch, BATCH_FILE } from '../src/router-worker/batch.mjs';
 import { proposeLimits } from '../src/router-worker/switch.mjs';
-import { fixture, git } from './fixtures/router-worker/standing-team.mjs';
+import { fixture, git, passing } from './fixtures/router-worker/standing-team.mjs';
 
 const refusal = result => result.errors?.[0];
 const passes = () => ({ ok: true, verdict: 'DEPLOYMENT-STRUCTURALLY-COMPLETE (injected)' });
@@ -40,7 +40,7 @@ test('before refuses a team whose profile turns the gate path on; a profile with
   const f = fixture(t);
   assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: ['npm test'] } }, undefined, { validate: passes }).errors, undefined);
   git(f.product, 'checkout', '-q', '-b', 'work');
-  const before = batch => beforeBatch({ teamRoot: f.kit, instanceRoot: f.root, batch });
+  const before = batch => beforeBatch({ teamRoot: f.kit, instanceRoot: f.root, batch, runner: passing });
   const batch = { tickets: [{ id: 'US-01', title: 'Ticket US-01', goal: 'Do US-01', acceptance: ['US-01 works'], paths: ['src/a.js'], estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 } }],
     verificationCommands: ['npm test'], sensitivePaths: ['src/auth/**'], nextLifecycleNumber: 1 };
   const { gatePath, ...withoutFlag } = profileOf(f), write = profile => writeFileSync(join(f.root, 'profiles/team-mode.json'), JSON.stringify(profile, null, 2) + '\n');

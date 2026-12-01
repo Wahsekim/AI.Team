@@ -19,6 +19,8 @@ import { BATCH_FILE, AFTER_FILE, PROGRESS_FILE, RETURN_FILE, RESOLUTION_FILE, RE
 //   paths, the write boundary is closed and the lock released. It decides which tickets may be committed.
 // commit: one commit per such ticket, on the batch's branch, then the batch is archived. Nothing is pushed.
 const LEDGER = 'pm-decisions.md';
+export const LIMITS_PROPOSAL = 'LIMITS.proposed.json';
+const shellWord = word => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
 export const IN_PROGRESS = ['index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'rebase-merge', 'rebase-apply'];
 // Findings after which no ticket of the batch is committed by the kit: what ran is not what was frozen, or the tree it
 // would commit fails its verification and no ticket can be told apart.
@@ -320,6 +322,12 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     const crossed = Array.isArray(batch.packages?.packages) ? interfaceChanges(batch.packages.packages, tickets.map(ticket => ({ ...ticket, package: batch.tickets.find(entry => entry.id === ticket.id).package?.name }))) : [];
     const crossedBy = [...new Set(crossed.map(entry => entry.ticket))].map(ticket => ({ ticket, paths: crossed.filter(entry => entry.ticket === ticket).map(entry => entry.path), readBy: [...new Set(crossed.filter(entry => entry.ticket === ticket).flatMap(entry => entry.readBy))] }));
     for (const { ticket, paths, readBy } of crossedBy) next.push(`${ticket} changed ${paths.map(plain).join(', ')}, which ${readBy.join(', ')} read: file a ticket for each package that must follow, with dependsOn on ${ticket}, or record in ${LEDGER} why none is needed`);
+    // The owner's command is printed whole, from the instance root, with the file it takes: team-mode.mjs confirms only at a TTY.
+    const limits = limitsReached(batch.limits, result, refused), proposed = Object.assign({}, ...limits.map(entry => entry.proposal ?? {}));
+    if (Object.keys(proposed).length) try {
+      replace(join(instance, LIMITS_PROPOSAL), proposed);
+      next.push(`A change of limits is proposed in ${LIMITS_PROPOSAL}. The owner decides; to apply it, type in a separate interactive terminal (a ! command inside Claude Code is not one): cd ${shellWord(instance)} && node kit/scripts/team-mode.mjs limits ${LIMITS_PROPOSAL} --instance .`);
+    } catch { next.push(`The proposed change of limits could not be written to ${LIMITS_PROPOSAL}; it is ${JSON.stringify(proposed)}`); }
     const reviewers = Object.keys(reviews);
     if (reviewers.length) next.push(`The batch is in review: brief each reviewer with ${reviewers.map(reviewer => `rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root>`).join(', and ')}; no batch, switch or change of limits starts until the review is over`);
     const status = () => findings.length || account.blockers.length || reviewers.length ? 'review' : 'clean';
@@ -330,7 +338,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     // The engine's return is kept beside the record, which carries its digest: the settlement of usage needs it, and so does anyone who audits the batch.
     const kept = JSON.parse(JSON.stringify(result));
     const record = sealed({ schemaVersion: 1, stage: 'batch-closed', runId: batch.runId, batchDigest: batch.digest, closedAt: at, status: status(),
-      account, returnDigest: digest(kept), tickets, reviews, commits, left, holdAll, ...(crossed.length ? { interfaceChanges: crossed } : {}), hook, ...(counted ? { checkRuns: { attribution: 'batch', commands: counted } } : {}), setAside: setAsideList, verification, findings, limits: limitsReached(batch.limits, result, refused), boundaryClosed, leaseReleased, ...(retaken ? { lockRetaken: true } : {}), next });
+      account, returnDigest: digest(kept), tickets, reviews, commits, left, holdAll, ...(crossed.length ? { interfaceChanges: crossed } : {}), hook, ...(counted ? { checkRuns: { attribution: 'batch', commands: counted } } : {}), setAside: setAsideList, verification, findings, limits, boundaryClosed, leaseReleased, ...(retaken ? { lockRetaken: true } : {}), next });
     replace(join(instance, RETURN_FILE), kept);
     replace(afterPath, record);
     return record;

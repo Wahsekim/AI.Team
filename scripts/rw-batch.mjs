@@ -14,7 +14,7 @@
 //   For an archived batch (the newest by default): saves the work each ticket left in the product work tree as a patch
 //   under left/<run id>/, takes it out of the tree and prints the resume of each. Exit 2 when refused or a ticket is left.
 // after RESULT.json --instance <instance-root>
-//   RESULT.json is the engine's return. Matches it against the frozen batch, compares the product with the
+//   RESULT.json is the engine's return, or the harness's task output file that holds it under `result`. Matches it against the frozen batch, compares the product with the
 //   tickets' paths, closes the write boundary, releases the lock and plans the commits. Exit 2 when in review.
 // settle METER.json --instance <instance-root> [--run <run id>]
 //   METER.json is `measure-spawn.mjs <session-dir> --json`. Sets each ticket's measured usage against its
@@ -70,7 +70,8 @@ import { monitoringOf, archivedMonitoring, MEANING } from '../src/router-worker/
 // Printed beside a settlement, not sealed in it: the PM may attest the run after settling it.
 const attested = (record, root) => record.errors ? record : { ...record, monitoring: (m => ({ ...m, meaning: MEANING[m.status] }))(monitoringOf(resolve(root), record.runId)) };
 const print = result => { if (result.errors) { console.error(JSON.stringify(result)); process.exitCode = 2; } else process.stdout.write(JSON.stringify(result, null, 2) + '\n'); };
-const USAGE = 'usage: node scripts/rw-batch.mjs before BATCH.json --instance <instance-root> [--start-as-is] [--receipt]\n       node scripts/rw-batch.mjs after RESULT.json --instance <instance-root>\n       node scripts/rw-batch.mjs settle METER.json --instance <instance-root> [--run <run id>]\n       node scripts/rw-batch.mjs settle --not-metered "<reason>" --instance <instance-root> [--run <run id>]\n       node scripts/rw-batch.mjs review-brief --reviewer <security|architect> --instance <instance-root> [--ticket <id> ...]\n       node scripts/rw-batch.mjs review --reviewer <security|architect> --transcript <agent-*.jsonl> --instance <instance-root> [REPORT.json]\n       node scripts/rw-batch.mjs review --no-answer "<reason>" --reviewer <security|architect> --instance <instance-root>\n       node scripts/rw-batch.mjs resolve --instance <instance-root>\n       node scripts/rw-batch.mjs commit --instance <instance-root> [--verified-only]\n       node scripts/rw-batch.mjs periodic-brief --reviewer <security|architect> --instance <instance-root>\n       node scripts/rw-batch.mjs periodic --reviewer <security|architect> --transcript <agent-*.jsonl> --instance <instance-root> [--meter METER.json] [REPORT.json]\n       node scripts/rw-batch.mjs periodic --no-answer "<reason>" --reviewer <security|architect> --instance <instance-root>\n       node scripts/rw-batch.mjs abort --instance <instance-root>\n       node scripts/rw-batch.mjs left --instance <instance-root> [--run <run id>]\n       node scripts/rw-batch.mjs monitoring --instance <instance-root>';
+const TASK_OUTPUT = ['summary', 'agentCount', 'logs', 'result', 'workflowProgress', 'totalTokens', 'totalToolCalls'];
+const USAGE = 'usage:node scripts/rw-batch.mjs before BATCH.json --instance <instance-root> [--start-as-is] [--receipt]\n       node scripts/rw-batch.mjs after RESULT.json --instance <instance-root>\n       node scripts/rw-batch.mjs settle METER.json --instance <instance-root> [--run <run id>]\n       node scripts/rw-batch.mjs settle --not-metered "<reason>" --instance <instance-root> [--run <run id>]\n       node scripts/rw-batch.mjs review-brief --reviewer <security|architect> --instance <instance-root> [--ticket <id> ...]\n       node scripts/rw-batch.mjs review --reviewer <security|architect> --transcript <agent-*.jsonl> --instance <instance-root> [REPORT.json]\n       node scripts/rw-batch.mjs review --no-answer "<reason>" --reviewer <security|architect> --instance <instance-root>\n       node scripts/rw-batch.mjs resolve --instance <instance-root>\n       node scripts/rw-batch.mjs commit --instance <instance-root> [--verified-only]\n       node scripts/rw-batch.mjs periodic-brief --reviewer <security|architect> --instance <instance-root>\n       node scripts/rw-batch.mjs periodic --reviewer <security|architect> --transcript <agent-*.jsonl> --instance <instance-root> [--meter METER.json] [REPORT.json]\n       node scripts/rw-batch.mjs periodic --no-answer "<reason>" --reviewer <security|architect> --instance <instance-root>\n       node scripts/rw-batch.mjs abort --instance <instance-root>\n       node scripts/rw-batch.mjs left --instance <instance-root> [--run <run id>]\n       node scripts/rw-batch.mjs monitoring --instance <instance-root>';
 if (['abort', 'commit', 'resolve'].includes(process.argv[2])) {
   const [flag, root, ...extra] = process.argv.slice(3), verifiedOnly = process.argv[2] === 'commit' && extra.length === 1 && extra[0] === '--verified-only';
   if (flag !== '--instance' || !root || (extra.length && !verifiedOnly)) { console.error(USAGE); process.exit(1); }
@@ -101,17 +102,16 @@ if (process.argv[2] === 'review-brief') {
   }
   if (!options['--reviewer'] || !options['--instance']) { console.error(USAGE); process.exit(1); }
   const root = resolve(options['--instance']), made = reviewBrief({ teamRoot: join(root, 'kit'), instanceRoot: root, reviewer: options['--reviewer'], tickets: options['--ticket'] });
-  // A brief is long: it is written out in full before the process ends.
   if (made.notice) console.error(made.notice);
-  if (made.errors) print(made); else await new Promise(done => process.stdout.write(made.brief, done));
+  if (made.errors) print(made); else await new Promise(done => process.stdout.write(made.prompt, done));
   process.exit();
 }
 if (process.argv[2] === 'periodic-brief') {
   const [flag, reviewer, flag2, root, ...extra] = process.argv.slice(3), options = { [flag]: reviewer, [flag2]: root };
   if (extra.length || !options['--reviewer'] || !options['--instance']) { console.error(USAGE); process.exit(1); }
   const made = periodicBrief({ teamRoot: join(resolve(options['--instance']), 'kit'), instanceRoot: resolve(options['--instance']), reviewer: options['--reviewer'] });
-  // A brief is long: it is written out in full before the process ends. With nothing to review, the record is printed.
-  if (made.brief) await new Promise(done => process.stdout.write(made.brief, done)); else print(made);
+  // With nothing to review, the record is printed.
+  if (made.prompt) await new Promise(done => process.stdout.write(made.prompt, done)); else print(made);
   process.exit();
 }
 if (process.argv[2] === 'review' || process.argv[2] === 'periodic') {
@@ -155,6 +155,10 @@ if (process.argv[2] === 'after') {
   const [resultFile, flag, root, ...extra] = process.argv.slice(3);
   if (!resultFile || flag !== '--instance' || !root || extra.length) { console.error(USAGE); process.exit(1); }
   let result; try { result = JSON.parse(readFileSync(resultFile, 'utf8')); } catch { result = undefined; }
+  // The harness's task output file holds the engine's return under `result`, beside keys the engine never returns.
+  const wrapped = TASK_OUTPUT.filter(key => Object.hasOwn(result ?? {}, key));
+  if (wrapped.length === TASK_OUTPUT.length && result.result && typeof result.result === 'object' && !Array.isArray(result.result)) result = result.result;
+  else if (wrapped.length) { print({ errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: `${resultFile} has ${wrapped.join(', ')} but is neither the engine's return nor a whole task output file of the harness (keys ${TASK_OUTPUT.join(', ')}, the return as the object under result): pass the task output file as the harness wrote it, or the engine's return alone` }] }); process.exit(); }
   const closed = afterBatch({ teamRoot: join(resolve(root), 'kit'), instanceRoot: resolve(root), result });
   print(closed);
   if (!closed.errors && closed.status !== 'clean') process.exitCode = 2;

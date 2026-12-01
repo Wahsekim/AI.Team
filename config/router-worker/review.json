@@ -3,7 +3,8 @@
   "reviewers": ["security", "architect"],
   "triggers": [
     { "id": "kit.dependency-manifest", "reviewers": ["security", "architect"],
-      "match": { "glob": ["**/package.json", "**/*.lock", "**/package-lock.json", "**/go.mod", "**/requirements*.txt", "**/pyproject.toml", "**/Cargo.toml", "**/*.csproj", "**/pnpm-lock.yaml", "**/pom.xml", "**/build.gradle", "**/build.gradle.kts", "**/.npmrc", "**/Gemfile", "**/pubspec.yaml", "**/Podfile", "**/Package.swift", "**/Package.resolved"] } },
+      "match": { "glob": ["**/package.json", "**/*.lock", "**/package-lock.json", "**/go.mod", "**/requirements*.txt", "**/pyproject.toml", "**/Cargo.toml", "**/*.csproj", "**/pnpm-lock.yaml", "**/pom.xml", "**/build.gradle", "**/build.gradle.kts", "**/.npmrc", "**/Gemfile", "**/pubspec.yaml", "**/Podfile", "**/Package.swift", "**/Package.resolved",
+        "**/composer.json", "**/Directory.Packages.props", "**/packages.config", "**/NuGet.config", "**/global.json", "**/*.sln", "**/*.slnx"] } },
     { "id": "kit.sensitive-word", "reviewers": ["security"],
       "match": { "contains": ["auth", "session", "token", "crypto", "secret", "credential"] } },
     { "id": "kit.migration", "reviewers": ["architect", "security"],
@@ -11,7 +12,11 @@
     { "id": "kit.ci-deploy", "reviewers": ["security"],
       "match": { "glob": ["**/.github/**", ".gitlab-ci.yml", "**/Dockerfile*", "**/docker-compose*", "**/deploy/**", "**/*.tf"] } },
     { "id": "kit.lint-test-config", "reviewers": ["architect"],
-      "match": { "glob": ["**/eslint*", "**/.eslintrc*", "**/tsconfig*.json", "**/jest.config.*", "**/vitest.config.*", "**/.semgrep*", "**/analysis_options.yaml"] } }
+      "match": { "glob": ["**/eslint*", "**/.eslintrc*", "**/tsconfig*.json", "**/jest.config.*", "**/vitest.config.*", "**/.semgrep*", "**/analysis_options.yaml",
+        "**/phpstan*.neon*", "**/pint.json", "**/.php-cs-fixer*", "**/psalm.xml*", "**/phpunit.xml*", "**/.editorconfig",
+        "**/Directory.Build.props", "**/Directory.Build.targets", "**/.globalconfig", "**/*.ruleset", "**/stylecop.json", "**/*.runsettings",
+        "**/ruff.toml", "**/.ruff.toml", "**/.flake8", "**/pytest.ini", "**/setup.cfg", "**/mypy.ini", "**/.mypy.ini", "**/tox.ini", "**/.pylintrc",
+        "**/.golangci.y*ml", "**/.golangci.toml", "**/.golangci.json", "**/rustfmt.toml", "**/.rustfmt.toml", "**/clippy.toml", "**/.clippy.toml"] } }
   ],
   "rules": [
     { "id": "kit.sec.secret-in-code", "reviewer": "security", "text": "No secret, key, token or password is written in code, configuration or test data; secrets come from the environment or a secret store." },

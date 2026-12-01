@@ -24,6 +24,10 @@ export const linesOf = bytes => { let count = 0; for (let at = bytes.indexOf(10)
 export const rangeOf = ({ offset = 1, limit = READ_LINES }) => Number.isSafeInteger(offset) && offset >= 0 && Number.isSafeInteger(limit) && limit > 0 ? [Math.max(1, offset), Math.max(1, offset) + limit - 1] : null;
 // The first of lines 1 to `total` that no range covers, or null.
 export const uncovered = (ranges, total) => { let next = 1; for (const [first, last] of [...ranges].sort((a, b) => a[0] - b[0])) { if (first > next) break; next = Math.max(next, last + 1); } return next > total ? null : next; };
+// The lines each Read of a text file asks for, or null when one Read returns it whole.
+export const limitOf = (lines, size) => lines > READ_LINES || size > RANGE_BYTES ? Math.max(1, Math.min(READ_LINES, Math.floor(lines * RANGE_BYTES / size))) : null;
+// The offsets of the ranged Reads of a file, written out up to six.
+export const offsetsOf = (lines, limit) => { const count = Math.ceil(lines / limit), at = i => 1 + i * limit; return count > 6 ? `${at(0)}, ${at(1)}, ${at(2)} and so on to ${at(count - 1)}` : Array.from({ length: count }, (_, i) => at(i)).join(', '); };
 // The given paths that are symbolic links, with their targets: a link's change is its target, not a file to read.
 export const linksOf = (product, paths) => Object.fromEntries(paths.filter(path => lstatSync(join(product, path), { throwIfNoEntry: false })?.isSymbolicLink()).map(path => [path, readlinkSync(join(product, path))]));
 
@@ -38,6 +42,6 @@ export function readingOf(product, { content, links = {} }, path) {
   if (media) return { path, absolute, kind: media[1](bytes.subarray(0, 12).toString('latin1'), bytes) ? 'media' : 'misnamed' };
   if (bytes.subarray(0, PROBE).includes(0)) return { path, absolute, kind: 'binary' };
   if (bytes.length > WHOLE_BYTES) return { path, absolute, kind: 'large', size: bytes.length };
-  const lines = linesOf(bytes), long = lines > READ_LINES || bytes.length > RANGE_BYTES;
-  return { path, absolute, kind: 'text', lines, size: bytes.length, limit: long ? Math.max(1, Math.min(READ_LINES, Math.floor(lines * RANGE_BYTES / bytes.length))) : null };
+  const lines = linesOf(bytes);
+  return { path, absolute, kind: 'text', lines, size: bytes.length, limit: limitOf(lines, bytes.length) };
 }

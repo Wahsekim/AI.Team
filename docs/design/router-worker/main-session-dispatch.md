@@ -88,7 +88,9 @@ the main session's `Agent` (input `subagent_type`, `prompt`) and `SendMessage`
 carries `agent_type`, `agent_id` and the final message; a resumed agent's tool
 calls carry the same `agent_type` and `agent_id`, so the
 [write boundary](write-boundary.md) keeps judging it; resumed turns are appended
-to the agent's one transcript.
+to the agent's one transcript. Observed on Claude Code 2.1.333: the hand-back
+is a `tool_use` block named `SubagentHandback` whose input is `{message}`, and
+the final message then holds no `text` block; the review judge reads it there.
 
 ## Preparing and driving a run
 

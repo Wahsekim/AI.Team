@@ -10,7 +10,7 @@ import { judgeReview, recordNoAnswer } from '../../../src/router-worker/review-j
 import { resolveBatch } from '../../../src/router-worker/review-resolve.mjs';
 import { readBoundary } from '../../../src/router-worker/write-boundary.mjs';
 import { runWorkflow, makeAgentImpl } from '../../../scripts/lib/workflow-harness.mjs';
-import { fixture, git, checksRan, afterBatch } from './standing-team.mjs';
+import { fixture, git, checksRan, afterBatch, passing } from './standing-team.mjs';
 
 export const refusal = result => result.errors?.[0];
 export const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Goal of ${id}`, acceptance: [`${id} acceptance holds`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, ...extra });
@@ -29,7 +29,8 @@ export function live(t, { commands = COMMANDS, blank = false } = {}) {
   writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [], rules: [], adrs: [] }));
   const common = { teamRoot: f.kit, instanceRoot: f.root }, projectsRoot = join(f.base, 'projects');
   return { ...f, common, projectsRoot, commands: confirmed,
-    before: batch => beforeBatch({ ...common, batch }),
+    // The commands' run on the base tree is tested on its own, with the real runner (router-worker-batch-baseline.test.mjs).
+    before: batch => beforeBatch({ ...common, batch, runner: passing }),
     brief: (reviewer, tickets) => reviewBrief({ ...common, reviewer, ...(tickets ? { tickets } : {}) }),
     judge: (reviewer, transcript, report) => judgeReview({ ...common, reviewer, transcript, projectsRoot, ...(report ? { report } : {}) }),
     noAnswer: (reviewer, reason) => recordNoAnswer({ ...common, reviewer, reason, projectsRoot }),
@@ -71,20 +72,36 @@ export const failing = (report, id, rule, item = {}) => ({ ...report,
   rules: report.rules.map(row => row.ticket === id && row.rule === rule ? { ...row, result: 'fail', note: 'a token is written in code' } : row),
   items: report.items.map(entry => entry.ticket === id ? { ...entry, verdict: 'RED', finding: 'a token is written in code', fix: 'read it from the environment', control: CONTROL, ...item } : entry) });
 
+// What Claude Code's Read tool returns for `text` from line `offset`, `limit` lines: each line after its number and a tab,
+// the empty line after a final newline included. As observed in 2.1.333, a byte order mark that starts the file and the
+// carriage returns before a line end are dropped; one inside a line, or a mark later in the file, is kept.
+export const readResult = (text, offset = 1, limit = 2000) => text.replace(/^﻿/, '').split('\n').map(line => line.replace(/\r+$/, ''))
+  .slice(offset - 1, offset - 1 + limit).map((line, i) => `${offset + i}\t${line}`).join('\n');
+// The Reads of a brief's file that return it whole, `limit` lines each.
+export const briefReads = (made, limit = 2000) => Array.from({ length: Math.ceil(made.brief.split('\n').length / limit) }, (_, i) => 1 + i * limit)
+  .map(offset => ({ path: made.file, input: offset === 1 && limit === 2000 ? {} : { offset, limit }, result: readResult(made.brief, offset, limit) }));
+// The flagged files a transcript of `made` Reads by default.
+export const flaggedReads = (f, made) => made.record.tickets.flatMap(item => item.flaggedFiles.filter(path => item.content[path] !== null).map(path => join(f.product, path)));
+
 let agentSeq = 0;
 // A reviewer's transcript as Claude Code writes it for an Agent-tool subagent: the brief as the prompt, one Read per
 // flagged file and its result, the report as the last fenced json block of the final message, and the meta file naming
-// the wrapper. A read is a path, or { path, input, error } for a partial or failed Read; `report: null` is a reviewer that
-// stopped without one. Each transcript is dispatched after the one made before it.
-export function transcriptOf(f, made, { report = reportOf(made), reads, agentType = made.record.wrapper, workflow = false, prompt = `Review this batch.\n\n${made.brief}`, session = 'session-1' } = {}) {
+// the wrapper. A read is a path, or { path, input, error, result } for a partial or failed Read or one returning `result`; `report: null` is a reviewer that
+// stopped without one. Each transcript is dispatched after the one made before it. `handback` (a string) ends it as Claude Code
+// 2.1.333 does instead: the final message is a SubagentHandback call with that `message`, after the text `beside` when given.
+export function transcriptOf(f, made, { report = reportOf(made), reads, agentType = made.record.wrapper, workflow = false, prompt = `Review this batch.\n\n${made.brief}`, session = 'session-1', handback, beside } = {}) {
   const folder = join(f.projectsRoot, '-fixture-team', session, 'subagents', ...(workflow ? ['workflows', 'wf_1'] : [])), id = `agent-a${++agentSeq}`;
-  const opened = reads ?? made.record.tickets.flatMap(item => item.flaggedFiles.filter(path => item.content[path] !== null).map(path => join(f.product, path)));
+  const opened = reads ?? flaggedReads(f, made);
   const rows = [{ type: 'user', isSidechain: true, timestamp: new Date(Date.now() + agentSeq).toISOString(), message: { role: 'user', content: prompt } },
     { type: 'attachment', attachment: {} },
-    ...opened.map(read => typeof read === 'string' ? { path: read } : read).flatMap(({ path, input = {}, error = false }, i) => [
+    ...opened.map(read => typeof read === 'string' ? { path: read } : read).flatMap(({ path, input = {}, error = false, result = '1\tcode' }, i) => [
       { type: 'assistant', message: { id: 'msg_reads', role: 'assistant', content: [{ type: 'tool_use', id: `toolu_${i}`, name: 'Read', input: { file_path: path, ...input } }] } },
-      { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${i}`, content: error ? 'File does not exist.' : '1\tcode', ...(error ? { is_error: true } : {}) }] } }]),
-    { type: 'assistant', message: { id: 'msg_report', role: 'assistant', content: [{ type: 'text', text: report === null ? 'Out of turns before the report.' : `Review done.\n\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n` }] } }];
+      { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${i}`, content: error ? 'File does not exist.' : result, ...(error ? { is_error: true } : {}) }] } }]),
+    ...(handback === undefined ? [{ type: 'assistant', message: { id: 'msg_report', role: 'assistant', content: [{ type: 'text', text: report === null ? 'Out of turns before the report.' : `Review done.\n\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n` }] } }] : [
+      { type: 'assistant', message: { id: 'msg_report', role: 'assistant', content: [{ type: 'thinking', thinking: '', signature: 'sig' }] } },
+      ...(beside === undefined ? [] : [{ type: 'assistant', message: { id: 'msg_report', role: 'assistant', content: [{ type: 'text', text: beside }] } }]),
+      { type: 'assistant', message: { id: 'msg_report', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_handback', name: 'SubagentHandback', input: { message: handback }, caller: { type: 'direct' } }] } },
+      { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_handback', content: [{ type: 'text', text: '{"success":true,"message":"Report delivered to your caller."}' }] }] }, toolUseResult: { success: true, message: 'Report delivered to your caller.' } }])];
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, `${id}.jsonl`), rows.map(row => JSON.stringify(row)).join('\n') + '\n');
   writeFileSync(join(folder, `${id}.meta.json`), JSON.stringify({ agentType, description: 'review' }));

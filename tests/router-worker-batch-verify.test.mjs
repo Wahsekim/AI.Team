@@ -125,7 +125,7 @@ test('after sets aside the work of a ticket that did not pass as a patch, then r
   assert.equal(saved.status, 0, JSON.stringify(saved.refused));
   assert.deepEqual(saved.out.tickets, [{ ticket: 'US-03', state: 'patch', patch, by: 'after', resume: patch }]); assert.equal(f.ledger(), ledger, 'left saved nothing');
   assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
-  const next = await beforeBatch({ ...f.common, batch: { ...batchOf(ticket('US-03', ['src/app.js'], { resume: saved.out.tickets[0].resume, replan: { cause: 'Its verification command failed', feasible: 'The command passes on the work as saved', change: 'The saved work is resumed and finished' } })), verificationCommands: f.commands } });
+  const next = await beforeBatch({ runner: passing, ...f.common, batch: { ...batchOf(ticket('US-03', ['src/app.js'], { resume: saved.out.tickets[0].resume, replan: { cause: 'Its verification command failed', feasible: 'The command passes on the work as saved', change: 'The saved work is resumed and finished' } })), verificationCommands: f.commands } });
   assert.equal(next.errors, undefined, JSON.stringify(next.errors)); assert.equal(inTree(f, 'src/app.js'), LEFT_WORK['src/app.js']);
 });
 
@@ -172,7 +172,7 @@ test('a path outside every ticket, or one changed before a batch started as is, 
   assert.match(f.ledger(), /COMMITTED on \S+: 2 commit\(s\).*; the kit did not verify the committed tree\. Nothing was pushed\./);
   const g = live(t);
   writeFileSync(join(g.product, 'stray.txt'), 'pre-existing\n');
-  const asIs = await engineRun({ ...g, before: batch => beforeBatch({ ...g.common, batch, startAsIs: true }) }, TWO, EDITS);
+  const asIs = await engineRun({ ...g, before: batch => beforeBatch({ runner: passing, ...g.common, batch, startAsIs: true }) }, TWO, EDITS);
   const second = afterBatch({ ...g.common, result: asIs.result, run: none });
   assert.equal(second.errors, undefined, JSON.stringify(second.errors));
   assert.deepEqual(second.findings.find(finding => finding.code === 'VERIFICATION_NOT_RUN')?.paths, ['stray.txt']); assert.match(second.verification.reason, /before the batch/);

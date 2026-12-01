@@ -16,7 +16,7 @@ import { readBoundary, decideCall } from '../src/router-worker/write-boundary.mj
 import { proposeLimits, changeLimits } from '../src/router-worker/switch.mjs';
 import { runWorkflow, makeAgentImpl } from '../scripts/lib/workflow-harness.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
-import { fixture, git, checksRan, afterBatch } from './fixtures/router-worker/standing-team.mjs';
+import { fixture, git, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 
 const refusal = result => result.errors?.[0];
 const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Goal of ${id}`, acceptance: [`${id} acceptance holds`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, ...extra });
@@ -30,7 +30,7 @@ function live(t) {
   const f = fixture(t); assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: COMMANDS } }).errors, undefined); git(f.product, 'checkout', '-q', '-b', 'work');
   writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [], rules: [{ id: 'no-raw-sql', reviewer: 'security', text: 'Queries go through the repository layer.' }], adrs: ['decisions/0003-auth.md'] }));
   const common = { teamRoot: f.kit, instanceRoot: f.root };
-  return { ...f, common, before: batch => beforeBatch({ ...common, batch }), abort: () => abortBatch(common), brief: (reviewer, tickets) => reviewBrief({ ...common, reviewer, ...(tickets ? { tickets } : {}) }),
+  return { ...f, common, before: batch => beforeBatch({ runner: passing, ...common, batch }), abort: () => abortBatch(common), brief: (reviewer, tickets) => reviewBrief({ ...common, reviewer, ...(tickets ? { tickets } : {}) }),
     state: () => readBoundary(f.root)?.state };
 }
 // A batch run by the real engine with mock agents; `edits` is what the workers leave in the product.
@@ -190,7 +190,7 @@ test('over the cap the closing line names the paths it leaves out, as many as fi
   const f = reviewed(t), paths = Array.from({ length: 60 }, (_, i) => `src/auth/gen-${String(i).padStart(2, '0')}.txt`);
   const rows = i => Array.from({ length: 25 }, (_, j) => `row ${i}-${j} ${'y'.repeat(50)}\n`).join('');
   await runBatch(f, [ticket('US-01', paths)], Object.fromEntries(paths.map((path, i) => [path, rows(i)])));
-  const made = f.brief('security'), section = /\n## Diff from \S+\n\n([\s\S]*?)\n\n## Rules to check/.exec(made.brief)?.[1] ?? '';
+  const made = f.brief('security'), section = /\n## Diff from \S+\n\n([\s\S]*?)\n\n## Rules to check/.exec(made.brief.replace(/\n\u21aa /g, ''))?.[1] ?? ''; // the cap counts lines before they are folded
   assert.ok(section.length <= 60000, `the diff section is ${section.length} characters`);
   const left = paths.filter(path => !section.includes(`\n\n${path}: `));
   const closing = /\n\n(\d+) more changed path\(s\) of the tickets above are not shown here: (.+?)(?:, and (\d+) more)?\. Open each with your Read tool/.exec(section);
@@ -293,10 +293,12 @@ test('the kit runs only a command both frozen in the batch and confirmed for the
   assert.equal(runCommands({ productRoot: f.product, commands: ['seq 100000'], frozen: ['seq 100000'], allowed: ['seq 100000'] })[0].tail.length, 4000);
 });
 
-test('CLI: review-brief prints the brief and exits 0; 2 refused; 1 usage', async t => {
+test('CLI: review-brief keeps the brief in a file, prints the prompt naming it and exits 0; 2 refused; 1 usage', async t => {
   const f = await flagged(t), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });
   const made = run('review-brief', '--reviewer', 'security', '--instance', f.root);
-  assert.equal(made.status, 0, made.stderr); assert.match(made.stdout, /return it as the last fenced json block/);
+  assert.equal(made.status, 0, made.stderr);
+  const file = /Your brief is the file (\S+) \(/.exec(made.stdout)?.[1];
+  assert.ok(file && readFileSync(file, 'utf8').includes('return it as the last fenced json block') && !made.stdout.includes('## Protocol'), made.stdout);
   assert.equal(run('review-brief', '--reviewer', 'architect', '--instance', f.root, '--ticket', 'US-02').status, 0);
   assert.equal(run('review-brief', '--reviewer', 'architect', '--instance', f.root, '--ticket', 'US-99').status, 2);
   assert.equal(run('review-brief', '--instance', f.root).status, 1); assert.equal(run('review-brief', '--reviewer', 'security').status, 1);
