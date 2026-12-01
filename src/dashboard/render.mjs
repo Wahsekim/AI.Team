@@ -65,7 +65,7 @@ function projectLine(snap) {
   const batch = snap.batch.value
   const blockers = batch ? batch.blockers : snap.batch
   return `<div class="projectline"><div><h2>${field(snap.project.name)}</h2><div class="milestone">${S.milestone}: ${field(snap.milestone, String, { reason: true })}</div></div>
-<div class="project-stats"><span>${S.batchTokens}<strong class="num">${field(batch ? batch.tokens : snap.batch, int)}</strong></span><span>${S.batchBlockers}<strong class="num">${field(blockers, v => v.length)}</strong></span><span>${S.instanceTokens}<strong class="num">${field(snap.instanceTokens, int)}</strong></span></div></div>`
+<div class="project-stats"><span>${S.batchTokens}<strong class="num">${field(batch ? batch.tokens : snap.batch, int, { reason: true })}</strong></span>${batch ? `<span data-stat="main-session">${S.mainSession}<strong class="num">${field(batch.mainSession, int, { reason: true })}</strong></span>` : ''}<span>${S.batchBlockers}<strong class="num">${field(blockers, v => v.length)}</strong></span><span>${S.instanceTokens}<strong class="num">${field(snap.instanceTokens, int)}</strong></span></div></div>`
 }
 
 function roundDots(batch) {
@@ -84,6 +84,12 @@ function ticketButton(t, batch, selectedId) {
   return `<button class="ticket ${t.id === selectedId ? 'selected' : ''} ${done ? 'done' : active ? 'running' : ''}" data-select-ticket="${esc(t.id)}" aria-pressed="${t.id === selectedId}"><span class="ticket-icon">${icon(glyph)}</span><span><span class="ticket-id">${esc(t.id)}${tag}</span><span class="ticket-name">${esc(t.title)}</span><span class="small muted">${esc(S.ticketStatus[t.status])}</span></span></button>`
 }
 
+function outputFact(batch) {
+  const limit = batch.outputCeiling.value
+  const ceiling = limit ? `<span class="muted small" data-ceiling>of ${int(limit.ceiling)} · stop line ${int(limit.stopLine)} (80%)</span>` : ''
+  return `${field(batch.outputTokens, int)}${ceiling ? `<br>${ceiling}` : ''}`
+}
+
 function batchFacts(batch, t) {
   const at = f => field(f, v => t.date.format(new Date(v)))
   const rows = [
@@ -95,15 +101,14 @@ function batchFacts(batch, t) {
     ['Run time', field(batch.runElapsedMs, duration)],
     ['Waiting for PM', field(batch.waitingMs, duration)],
     ['Guardian', field(batch.unattributed.guardian, int)],
-    ['Main session', field(batch.unattributed.mainSession, int)],
     ['Reviews', field(batch.unattributed.reviews, int)],
-    ['Output (engine)', field(batch.outputTokens, int)],
+    [S.outputMeter, outputFact(batch)],
   ]
-  return `<div class="sidefoot"><div>Unattributed tokens are guardian, main session and reviews (${S.tokensUnit}); output is a separate meter.</div><dl class="batch-facts">${rows.map(([k, v]) => `<dt>${k}</dt><dd class="num">${v}</dd>`).join('')}</dl></div>`
+  return `<div class="sidefoot"><div>Unattributed tokens are guardian and reviews (${S.tokensUnit}); output is a separate meter.</div><dl class="batch-facts">${rows.map(([k, v]) => `<dt>${k}</dt><dd class="num">${v}</dd>`).join('')}</dl></div>`
 }
 
 function sidebar(batch, selectedId, t) {
-  const round = batch.roundCurrent.value != null ? `Round ${esc(batch.roundCurrent.value)}` : `Round ${field(batch.roundCurrent)}`
+  const round = `Round ${batch.roundIsLowerBound ? 'at least ' : ''}${field(batch.roundCurrent)}`
   return `<aside class="sidebar" aria-label="Batch tickets"><div class="side-label">${S.thisBatch}</div>
 <div class="round-line"><strong>${round}</strong><span class="muted small">at most ${field(batch.roundCeiling)} rounds</span></div>${roundDots(batch)}
 <div class="tickets">${batch.tickets.map(tk => ticketButton(tk, batch, selectedId)).join('')}</div>
@@ -201,7 +206,7 @@ function ticketView(tk, batch, selectedId, t) {
   const guardian = batch.guardian.value ? `Guardian: ${esc(batch.guardian.value.verdict)}${batch.guardian.value.findings.length ? ` · ${batch.guardian.value.findings.map(esc).join(', ')}` : ''}` : `Guardian: ${field(batch.guardian)}`
   return `<section class="ticket-view" data-ticket="${esc(tk.id)}" ${tk.id === selectedId ? '' : 'hidden'}>
 <div class="eyebrow"><span class="pill">${pill}</span><span>${esc(tk.id)}</span><span>·</span><span>${attempt}</span>${back}</div>
-<div class="hero"><div><h1>${esc(tk.title)}</h1>${goalBlock(tk)}</div><div class="task-usage"><strong class="num">${field(tk.tokens, int)}</strong><span class="small muted label">ticket tokens · ${S.tokensUnit}</span><span class="small muted label">output ${field(tk.outputTokens, int)} · engine meter</span></div></div>
+<div class="hero"><div><h1>${esc(tk.title)}</h1>${goalBlock(tk)}</div><div class="task-usage"><strong class="num">${field(tk.tokens, int, { reason: true })}</strong><span class="small muted label">ticket tokens · ${S.tokensUnit}</span><span class="small muted label">output ${field(tk.outputTokens, int)} · engine meter</span></div></div>
 <div class="hero-meta"><span class="status-chip ${statusTone(tk.status)}" data-status="${tk.status}">${S.ticketStatus[tk.status]}</span><span class="flex">${icon(S.nodeIcon[focus.key])}<span>${S.nodeRole[focus.key]} · ${field(focus.model)}</span></span><span class="flex">${icon('clock-3')}<span>step time ${field(focus.elapsedMs, duration, { reason: true })}</span></span><span>batch run ${field(batch.runElapsedMs, duration)}</span></div>
 ${pmBanner(tk, batch)}
 <section class="canvas" aria-label="Ticket execution path"><div class="canvas-head"><span class="flex">${icon('git-branch')}Execution path</span><span>Select a step for its detail</span></div>
@@ -219,16 +224,18 @@ function workspace(snap, t) {
   return `<div class="workspace">${sidebar(batch, selectedId, t)}<main class="main">${batch.tickets.map(tk => ticketView(tk, batch, selectedId, t)).join('')}</main></div>`
 }
 
-function footer(snap, t) {
+function footer(snap, t, refresh) {
   const found = snap.sources.filter(s => s.found).map(s => s.name), missing = snap.sources.filter(s => !s.found).map(s => s.name)
-  return `<footer class="footer"><span>Collected ${esc(t.date.format(new Date(snap.collectedAt)))} · ${esc(snap.timezone)} · static snapshot, regenerate to refresh</span><span>Sources found: ${esc(found.join(', ') || 'none')} · missing: ${esc(missing.join(', ') || 'none')}</span></footer>`
+  const mode = refresh ? `reloads every ${int(refresh)} s` : 'static snapshot, regenerate to refresh'
+  return `<footer class="footer"><span>Collected ${esc(t.date.format(new Date(snap.collectedAt)))} · ${esc(snap.timezone)} · ${mode}</span><span>Sources found: ${esc(found.join(', ') || 'none')} · missing: ${esc(missing.join(', ') || 'none')}</span></footer>`
 }
 
-export function render(snap) {
+// `refresh` (seconds) adds a reload tag, for a file that --watch keeps rewriting.
+export function render(snap, { refresh = null } = {}) {
   const t = { clock: timeFormat(snap.timezone, false), date: timeFormat(snap.timezone, true) }
   const title = snap.project.name.value ? `AI.Team · ${snap.project.name.value}` : 'AI.Team dashboard'
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${CSP}"><title>${esc(title)}</title><style>${CSS}</style></head>
-<body><div class="dash">${appbar(snap)}${quotaBar(snap, t)}${projectLine(snap)}${workspace(snap, t)}${footer(snap, t)}</div><script>${CLIENT}</script></body></html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${CSP}">${refresh ? `<meta http-equiv="refresh" content="${Number(refresh)}">` : ''}<title>${esc(title)}</title><style>${CSS}</style></head>
+<body><div class="dash">${appbar(snap)}${quotaBar(snap, t)}${projectLine(snap)}${workspace(snap, t)}${footer(snap, t, refresh)}</div><script>${CLIENT}</script></body></html>
 `
 }

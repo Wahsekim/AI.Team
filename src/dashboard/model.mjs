@@ -24,8 +24,11 @@
 //   runId, phase: 'open'|'returned'|'closed'|'archived', branch: Field<string>
 //   openedAt, closedAt, archivedAt: Field<ISO>
 //   roundCurrent, roundCeiling, ticketTotal, acceptedCount: Field<number>
-//   tokens: Field<number> (input+cache_creation, settled); outputTokens: Field<number> (engine meter)
-//   unattributed: { guardian, mainSession, reviews: Field<number> }
+//   roundIsLowerBound: boolean           open batch with retries: worker runs can exceed rounds
+//   tokens: Field<number> (input+cache_creation, settled or running); outputTokens: Field<number> (engine meter)
+//   outputCeiling: Field<{ ceiling, stopLine }>   engine output meter limits
+//   mainSession: Field<number>           the whole PM session, not this batch alone
+//   unattributed: { guardian, reviews: Field<number> }
 //   runElapsedMs, waitingMs: Field<number>
 //   halt: Field<{ reason, requiresAck }>; blockers: Field<string[]>; next: string[]
 //   guardian: Field<{ verdict, findings: string[] }>
@@ -52,7 +55,7 @@
 
 export const FIELD_STATES = ['available', 'derived', 'counting', 'stale', 'not-applicable', 'unavailable']
 
-export const TICKET_STATUSES = ['committed', 'accepted', 'checking', 'running', 'failed', 'blocked', 'queued', 'unrecorded']
+export const TICKET_STATUSES = ['committed', 'accepted', 'checking', 'running', 'ran', 'failed', 'blocked', 'queued', 'unrecorded']
 
 // tone drives colour; the label always carries the state in text as well.
 export const NODE_STATES = {
@@ -63,6 +66,7 @@ export const NODE_STATES = {
   stopped: { tone: 'grey', symbol: null },
   archived: { tone: 'grey', symbol: null },
   waiting: { tone: 'grey', symbol: null },
+  returned: { tone: 'grey', symbol: null },
   pending: { tone: 'grey', symbol: null },
 }
 

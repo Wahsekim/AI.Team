@@ -9,6 +9,12 @@ const WORKER = {
 }
 const VERIFIER = { passed: 'done', failed: 'failed', running: 'running' }
 
+const LIVE_TEXT = {
+  running: 'Worker at work. Its report is recorded when the engine returns.',
+  checking: 'Checker at work. Its verdict is recorded when the engine returns.',
+  returned: 'Finished. The outcome is recorded when the engine returns.',
+}
+
 const lastResult = (ret, id) => (ret?.results ?? []).filter(r => r.ticket === id).at(-1) ?? null
 
 const journalOf = (settlement, id) => settlement?.ticketRecords?.find(r => r.ticketId === id)?.journal?.events ?? []
@@ -20,17 +26,21 @@ function settledCalls(settlement, id, duty) {
   return [...byAgent.values()]
 }
 
-function statusOf({ result, afterTicket, committed, phase }) {
+function statusOf({ result, afterTicket, committed, phase, live }) {
   if (committed) return 'committed'
   if (result?.verificationStatus === 'passed' || afterTicket?.status === 'passed') return 'accepted'
   if (WORKER[result?.workerStatus] === 'blocked') return 'blocked'
   if (result?.verificationStatus === 'failed' || WORKER[result?.workerStatus] === 'failed') return 'failed'
   if (result) return result.verificationStatus === 'running' ? 'checking' : 'running'
+  if (live) return live.active ? (live.step === 'check' ? 'checking' : 'running') : live.ran ? 'ran' : 'queued'
   return phase === 'open' ? 'unrecorded' : 'queued'
 }
 
-function tokensOf(calls, settled, source) {
-  if (!settled) return counting(source, 'settlement not written yet')
+const SETTLED_WHEN = 'figure exists at settlement, after the batch closes'
+const RUNNING_SRC = 'measure-spawn.mjs --json, agents of this ticket not settled yet (running, approx.)'
+
+function tokensOf(calls, settled, source, running) {
+  if (!settled) return Number.isFinite(running) ? derived(running, RUNNING_SRC) : counting(source, SETTLED_WHEN)
   if (!calls.length) return unavailable('no settled call for this step', source)
   return available(calls.reduce((sum, c) => sum + c.tokens, 0), source)
 }
@@ -76,13 +86,15 @@ function modelOf(teamMode, duty, splitField) {
   return available(`${s.model}${s.effort ? ` · ${s.effort}` : ''} (configured)`, `profiles/team-mode.json staffing.${duty}`)
 }
 
-function execState(result, events, id) {
+function execState(result, events, id, live) {
   if (result) return WORKER[result.workerStatus] ?? 'failed'
+  if (live?.windows.exec) return live.active && live.step === 'exec' ? 'running' : 'returned'
   const own = events.filter(e => e.assignmentId?.startsWith(`${id}.exec.`))
   return own.some(e => e.type === 'start') ? 'running' : 'pending'
 }
 
-function checkState(result, exec) {
+function checkState(result, exec, live) {
+  if (!result && live?.windows.check) return live.active ? 'running' : 'returned'
   if (!result) return 'pending'
   const state = VERIFIER[result.verificationStatus]
   // A verifier that stopped on "no candidate" ran no command: grey, not a red verdict.
@@ -107,18 +119,20 @@ function node(key, fields) {
   return { key, failures: [], files: notApplicable('no file list for this step'), split: notApplicable('kit step'), ...fields }
 }
 
+// A step of a live ticket that has not started has no calls of its own, though its wrapper served earlier tickets.
+const NO_WINDOW = { from: '~', to: '' }
 const SETTLE_SRC = 'settlement.json calls[] (input+cache_creation)'
 
 function engineStep(c, duty, wrapper, wrapperKey, outputKey) {
   const calls = settledCalls(c.run.settlement, c.id, duty)
   const split = splitOf(calls, c.run.split)
-  const activity = activityOf(c.run.log, wrapper, c.window)
+  const activity = activityOf(c.run.log, wrapper, c.live ? c.live.windows[duty] ?? NO_WINDOW : c.window)
   return {
     wrapper: wrapper ? available(wrapper, `batch.json args.plan[].${wrapperKey}`) : unavailable('no plan entry'),
     model: modelOf(c.run.teamMode, duty, split),
     event: { text: eventText(c.events, `${c.id}.${duty}.${c.result?.attempts ?? 1}`), at: activity.at, atKind: 'first-tool-call' },
     elapsedMs: activity.elapsedMs,
-    tokens: tokensOf(calls, Boolean(c.run.settlement), SETTLE_SRC),
+    tokens: tokensOf(calls, Boolean(c.run.settlement), SETTLE_SRC, c.running?.[duty]),
     outputTokens: c.result ? available(c.result[outputKey], `return.json results[].${outputKey} (engine output meter)`) : unavailable('no engine result yet'),
     split,
   }
@@ -130,7 +144,9 @@ function execNode(c) {
     ...engineStep(c, 'exec', c.plan.agentType, 'agentType', 'workerTokens'),
     state: c.exec,
     attempt: c.attempt,
-    activity: result?.worker?.outcome ? available(result.worker.outcome, 'return.json results[].worker.outcome') : unavailable('no worker result yet'),
+    activity: result?.worker?.outcome ? available(result.worker.outcome, 'return.json results[].worker.outcome')
+      : c.exec === 'running' ? derived(LIVE_TEXT.running, c.live.source) : c.exec === 'returned' ? derived(LIVE_TEXT.returned, c.live.source)
+      : unavailable('no worker result yet'),
     detail: result?.worker?.notes ? available(result.worker.notes, 'return.json results[].worker.notes') : unavailable('no worker notes'),
     files: result ? available(result.worker?.filesTouched ?? [], 'return.json results[].worker.filesTouched') : unavailable('no worker result yet'),
     artifacts: [c.run.artifacts.return, c.run.artifacts.batch].filter(Boolean),
@@ -143,8 +159,10 @@ function checkNode(c) {
   return node('check', {
     ...engineStep(c, 'check', c.plan.verifierAgentType, 'verifierAgentType', 'verifierTokens'),
     state: c.check,
-    attempt: c.result && c.check !== 'pending' ? c.attempt : unavailable('not dispatched'),
-    activity: verifier?.summary ? available(verifier.summary, 'return.json results[].verifier.summary') : unavailable('no verifier result yet'),
+    attempt: c.check !== 'pending' && hasValue(c.attempt) ? c.attempt : unavailable('not dispatched'),
+    activity: verifier?.summary ? available(verifier.summary, 'return.json results[].verifier.summary')
+      : c.check === 'running' ? derived(LIVE_TEXT.checking, c.live.source) : c.check === 'returned' ? derived(LIVE_TEXT.returned, c.live.source)
+      : unavailable('no verifier result yet'),
     detail: verifier ? available(commands || 'No verification command was run.', 'return.json results[].verifier.commandsRun') : unavailable('no verifier result yet'),
     failures: verifier?.failures ?? [],
     artifacts: [c.run.artifacts.return].filter(Boolean),
@@ -174,29 +192,40 @@ function commitNode(c) {
   })
 }
 
+// Before the engine returns, the write-boundary log says which ticket's agents worked (live.mjs).
+function liveOf(run, id, result) {
+  const windows = !result && run.progress?.windows.get(id)
+  if (!windows) return null
+  return { active: run.progress.activeId === id, ran: run.progress.activeId !== id, step: run.progress.step, windows, source: run.progress.source }
+}
+
 function context(spec, run) {
   const { id } = spec
   const result = lastResult(run.ret, id)
+  const live = liveOf(run, id, result)
   const afterTicket = run.after?.tickets?.find(t => t.id === id) ?? null
   const commit = (run.commits?.commits ?? []).find(c => c.ticket === id && /^[a-f0-9]{40}$/.test(c.sha ?? '')) ?? null
   const events = journalOf(run.settlement, id)
-  const exec = execState(result, events, id)
+  const exec = execState(result, events, id, live)
   return {
-    id, run, result, afterTicket, commit, events, exec,
-    check: checkState(result, exec),
+    id, run, result, afterTicket, commit, events, exec, live, running: run.running?.byTicket.get(id) ?? null,
+    check: checkState(result, exec, live),
     planned: (run.after?.commits ?? []).some(c => c.ticket === id),
-    status: statusOf({ result, afterTicket, committed: Boolean(commit), phase: run.phase }),
+    status: statusOf({ result, afterTicket, committed: Boolean(commit), phase: run.phase, live }),
     plan: run.batch.args?.plan?.find(p => p.ticket === id) ?? {},
     window: { from: run.batch.openedAt, to: run.after?.closedAt ?? run.now },
-    attempt: result ? available(result.attempts, 'return.json results[].attempts') : unavailable('no engine result yet'),
+    attempt: result ? available(result.attempts, 'return.json results[].attempts')
+      : live ? derived(1, 'batch.json args.maxAttemptsPerTicket is 1') : unavailable('no engine result yet'),
   }
 }
 
 function tokenFields(c) {
   const settled = c.run.settlement?.tickets?.find(t => t.ticket === c.id) ?? null
+  const running = c.running && (c.running.exec ?? 0) + (c.running.check ?? 0)
   return {
     tokens: settled ? available(settled.spentTokens, 'settlement.json tickets[].spentTokens')
-      : c.run.settlement ? unavailable('ticket not in settlement') : counting('settlement.json', 'settlement not written yet'),
+      : c.run.settlement ? unavailable('ticket not in settlement')
+      : running ? derived(running, RUNNING_SRC) : counting('settlement.json', SETTLED_WHEN),
     authorizedTokens: settled ? available(settled.authorizedTokens, 'settlement.json tickets[].authorizedTokens') : unavailable('settlement not written yet'),
     outputTokens: c.result ? available(c.result.workerTokens + c.result.verifierTokens, 'return.json results[] workerTokens + verifierTokens (engine output meter)') : unavailable('no engine result yet'),
   }

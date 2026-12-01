@@ -8,12 +8,14 @@ import { RECORDS, BATCH_FILE, ARCHIVE } from '../router-worker/batch.mjs'
 import { LOG_FILE } from '../router-worker/write-boundary.mjs'
 import { available, derived, counting, stale, notApplicable, unavailable } from './model.mjs'
 import { deriveTicket } from './ticket.mjs'
+import { roundsFromLog, liveProgress, runningTokens } from './live.mjs'
 
 const MODE_FILE = 'profiles/team-mode.json'
 const PROJECT_FILE = 'profiles/project.md'
 const QUOTA_STALE_MS = 10 * 60 * 1000
 const MEASURE_SPAWN = fileURLToPath(new URL('../../scripts/measure-spawn.mjs', import.meta.url))
 const QUOTA_WINDOWS = [['five_hour', '5h'], ['seven_day', '7d']]
+const SETTLED_WHEN = 'figure exists at settlement, after the batch closes'
 const ARTIFACTS = ['batch.json', 'return.json', 'after.json', 'settlement.json', 'commits.json', 'abandoned.json']
 
 function readJSON(path) {
@@ -82,7 +84,7 @@ function readSplit(transcripts) {
   if (!transcripts) return null
   try {
     const out = JSON.parse(execFileSync(process.execPath, [MEASURE_SPAWN, transcripts, '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
-    return { rows: new Map(out.subagents.map(r => [r.agentId, r])) }
+    return { rows: new Map(out.subagents.map(r => [r.agentId, r])), session: out.session?.harnessEq ?? null }
   } catch (error) {
     return { error: (error.stderr || error.message || String(error)).trim().split('\n')[0] }
   }
@@ -93,16 +95,20 @@ function collectBatch(inst, rec, ctx) {
   const settlement = rec['settlement.json'].data, abandoned = rec['abandoned.json'].data
   const phase = abandoned ? 'archived' : after ? 'closed' : ret ? 'returned' : 'open'
   const artifacts = artifactsOf(inst, rec)
+  const plan = batch.args?.plan ?? [], maxAttempts = batch.args?.maxAttemptsPerTicket ?? 1
+  const rounds = ret ? null : roundsFromLog(ctx.log, plan, { from: batch.openedAt, to: ctx.now.toISOString() })
+  const progress = rounds && liveProgress(rounds, plan, maxAttempts)
+  const running = settlement ? null : runningTokens(ctx.split, batch, ctx.settledIds)
   const run = {
-    batch, ret, after, settlement, abandoned, commits: rec['commits.json'].data, phase,
+    batch, ret, after, settlement, abandoned, commits: rec['commits.json'].data, phase, progress, running,
     teamMode: ctx.teamMode, log: ctx.log, split: ctx.split, now: ctx.now.toISOString(), artifacts,
   }
   const tickets = (batch.tickets ?? []).map(spec => deriveTicket(spec, run))
   const guardCalls = new Map((settlement?.calls ?? []).filter(c => c.ticket === null).map(c => [c.agentId, c]))
-  const settledOr = (value, source) => (settlement ? available(value, source) : counting('settlement.json', 'settlement not written yet'))
+  const settledOr = (value, source) => (settlement ? available(value, source) : counting('settlement.json', SETTLED_WHEN))
   const end = after?.closedAt ?? null
 
-  const activeTicketId = ret ? haltTicket(ret) : null
+  const activeTicketId = ret ? haltTicket(ret) : progress?.activeId ?? null
   return {
     runId: batch.runId,
     phase,
@@ -111,17 +117,25 @@ function collectBatch(inst, rec, ctx) {
     closedAt: end ? available(end, 'after.json closedAt') : unavailable('batch not closed yet'),
     archivedAt: abandoned ? available(abandoned.archivedAt, 'abandoned.json archivedAt') : notApplicable('not archived without commit'),
     roundCurrent: ret ? available(ret.itersRun, 'return.json itersRun')
-      : unavailable('engine dispatch keeps round progress in the Claude Code session, not in the instance'),
+      : !rounds.length ? derived(1, 'no worker call logged yet: the engine is on round 1 at most')
+      : derived(Math.min(Math.ceil(rounds.length / maxAttempts), plan.length || Infinity), `worker runs in ${LOG_FILE} (approx. from tool activity)`),
+    roundIsLowerBound: Boolean(rounds?.length) && maxAttempts > 1,
     roundCeiling: Number.isInteger(batch.args?.rounds) ? available(batch.args.rounds, 'batch.json args.rounds') : unavailable('no round count in batch.json args'),
     ticketTotal: available(tickets.length, 'batch.json tickets[]'),
     acceptedCount: after ? available(after.tickets.filter(t => t.status === 'passed').length, 'after.json tickets[].status == passed')
       : ret ? derived(ret.results.filter(r => r.verificationStatus === 'passed').length, 'return.json results[].verificationStatus')
       : unavailable('no engine result yet'),
-    tokens: settledOr(settlement?.run?.totalTokens, 'settlement.json run.totalTokens (input+cache_creation)'),
-    outputTokens: ret?.budgetStatus ? available(ret.budgetStatus.loopSpent, 'return.json budgetStatus.loopSpent (engine output meter)') : unavailable('no engine result yet'),
+    tokens: settlement ? available(settlement.run?.totalTokens, 'settlement.json run.totalTokens (input+cache_creation)')
+      : running ? derived(running.total, `measure-spawn.mjs --json: ${running.agents} agent(s) of this batch not settled yet (running, approx.)`)
+      : counting('settlement.json', SETTLED_WHEN),
+    outputTokens: ret?.budgetStatus ? available(ret.budgetStatus.loopSpent, 'return.json budgetStatus.loopSpent (engine output meter)')
+      : counting('return.json', 'the engine keeps its output meter in the Claude Code session until it returns'),
+    outputCeiling: outputCeiling(batch, ret),
+    mainSession: settlement ? available(settlement.mainSessionTokens, 'settlement.json mainSessionTokens: the whole PM session up to settlement')
+      : Number.isFinite(ctx.split?.session) ? derived(ctx.split.session, 'measure-spawn.mjs --json main session file: the whole PM session so far (approx.)')
+      : counting('settlement.json', SETTLED_WHEN),
     unattributed: {
       guardian: settledOr([...guardCalls.values()].reduce((sum, c) => sum + c.tokens, 0), 'settlement.json calls[] with ticket null'),
-      mainSession: settledOr(settlement?.mainSessionTokens, 'settlement.json mainSessionTokens'),
       reviews: settledOr(settlement?.reviewCost, 'settlement.json reviewCost'),
     },
     runElapsedMs: end ? derived(Date.parse(end) - Date.parse(batch.openedAt), 'after.json closedAt - batch.json openedAt')
@@ -142,14 +156,20 @@ function collectBatch(inst, rec, ctx) {
   }
 }
 
+// The 80% stop line is the engine's Q5 gate; older batch records carry only the ceiling.
+function outputCeiling(batch, ret) {
+  if (Number.isFinite(batch.ceiling?.outputTokens)) return available({ ceiling: batch.ceiling.outputTokens, stopLine: batch.ceiling.stopLine }, 'batch.json ceiling')
+  const ceiling = ret?.budgetStatus?.ceiling
+  return Number.isFinite(ceiling) ? derived({ ceiling, stopLine: Math.floor(ceiling * 0.8) }, 'return.json budgetStatus.ceiling, stop line at 80%') : unavailable('no output ceiling recorded')
+}
+
+const settlementsOf = (inst, locs) => [...locs.archived, ...locs.open].map(loc => readJSON(join(inst, loc.file('settlement.json')))).filter(Boolean)
+
 // Settled totals over every batch of the instance, one per runId, so a copied
 // or replayed batch folder is not counted twice.
-function instanceTokens(inst, locs) {
+function instanceTokens(settlements) {
   const byRun = new Map()
-  for (const loc of [...locs.archived, ...locs.open]) {
-    const s = readJSON(join(inst, loc.file('settlement.json')))
-    if (s?.runId && Number.isFinite(s.run?.totalTokens)) byRun.set(s.runId, s.run.totalTokens)
-  }
+  for (const s of settlements) if (s.runId && Number.isFinite(s.run?.totalTokens)) byRun.set(s.runId, s.run.totalTokens)
   if (!byRun.size) return unavailable('no settled batch in this instance')
   return derived([...byRun.values()].reduce((a, b) => a + b, 0), `settlement.json run.totalTokens over ${byRun.size} batch(es), one per runId (input+cache_creation)`)
 }
@@ -190,7 +210,11 @@ export function collect(inst, opts = {}) {
   const teamMode = readJSON(join(inst, MODE_FILE))
   const mode = teamMode?.mode ?? 'specialist'
   const locs = batchLocations(inst)
-  const ctx = { teamMode, now, log: readLog(join(inst, LOG_FILE)), split: readSplit(opts.transcripts) }
+  const settlements = mode === 'router-worker' ? settlementsOf(inst, locs) : []
+  const ctx = {
+    teamMode, now, log: readLog(join(inst, LOG_FILE)), split: readSplit(opts.transcripts),
+    settledIds: new Set(settlements.flatMap(s => (s.calls ?? []).map(c => c.agentId))),
+  }
   const rec = mode !== 'router-worker' ? null : locs.open.length ? readBatch(inst, locs.open[0]) : latestArchived(inst, locs.archived)
 
   const batch = mode !== 'router-worker'
@@ -207,7 +231,7 @@ export function collect(inst, opts = {}) {
     },
     quota: readQuota(opts.quota, now),
     milestone: unavailable('milestone not declared: the instance has no declared scope (tracker is PM-only)'),
-    instanceTokens: mode === 'router-worker' ? instanceTokens(inst, locs) : unavailable('specialist mode keeps no settled batch'),
+    instanceTokens: mode === 'router-worker' ? instanceTokens(settlements) : unavailable('specialist mode keeps no settled batch'),
     batch,
     sources: [
       { name: 'team mode', path: MODE_FILE, found: Boolean(teamMode) },
