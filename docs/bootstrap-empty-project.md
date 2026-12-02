@@ -132,6 +132,14 @@ deployed instance").
     list the paths actually verified. Never write a "Verified" claim that
     points at a file or log that does not exist.
 17. Seed the backlog with 5-10 thin, ordered tickets.
+18. **QUOTA STEP.** Ask the owner once whether the dashboard shows the Claude
+    subscription limits (5-hour and weekly). Yes: `node
+    scripts/quota-statusline.mjs install --instance <instance root>`; no: the
+    same command with `decline` in place of `install` (`kit/scripts/` in a
+    two-root instance). Install sets the status line for sessions in the
+    instance folder and keeps the owner's own line; the owner then starts a
+    new session there and accepts the trust dialog. Without an answer the
+    quota band stays "not set up" (`docs/dashboard.md`, "Quota").
 
 ## Recommended First Tickets
 

@@ -62,6 +62,7 @@ repository pinned by `kit.lock`. Run everything from the instance root.
 | Loop engine copy | Re-copied by `pin-kit.sh`; a locally edited copy is refused |
 | `.ignore`, the read rule in `.claude/settings.json` | Missing lines and the rule added by `pin-kit.sh`; nothing else in either file changes |
 | `charter.md`, profiles, roster, role files, ledgers, `CLAUDE.md` | Unchanged; ported by hand from the `REVIEW` list |
+| Dashboard quota band | Unchanged; in an instance that never answered, the PM asks the owner once, then runs `kit/scripts/quota-statusline.mjs install` or `decline` (`docs/dashboard.md`, "Quota") |
 
 ## Legacy single-root deployments
 
