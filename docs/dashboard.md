@@ -44,7 +44,8 @@ instance's absolute path; keep it local.
 
 The band shows the 5-hour and weekly limits of the Claude subscription. It
 needs one answer from the owner, given once per instance. Until then it says
-"not set up" and names both commands:
+"not set up" and prints both commands with the absolute paths of this kit and
+this instance, ready to paste into a terminal in any folder:
 
 ```bash
 node scripts/quota-statusline.mjs install --instance <instance-root>   # show the limits
@@ -54,25 +55,44 @@ node scripts/quota-statusline.mjs decline --instance <instance-root>   # leave t
 In a two-root instance the script is `kit/scripts/quota-statusline.mjs`.
 
 `install` sets `statusLine` in `<instance>/.claude/settings.local.json` to this
-script, with absolute paths, and keeps every other key. It also:
+script, with absolute paths, and keeps every other key and the file's mode. It
+also:
 
-- chains your own status line. If the user settings
-  (`~/.claude/settings.json`) define a `statusLine` command, the installed
-  command ends with `--then '<your command>'`: the script writes the sample,
-  runs your command with the same stdin and prints its output. If your command
-  fails or takes more than 3 seconds, the script prints its own line
-  (`5h 37% · 7d 12%`). Install reads that one key of the user settings and
-  never writes to them. Other keys of your `statusLine`, such as `padding`,
-  are not carried over;
-- refuses when `settings.local.json` already holds another status line, and
-  names it. `--replace` puts the quota line in its place;
+- chains the status line you see today. That is the `statusLine` command of
+  the instance's shared `.claude/settings.json` when it has one, otherwise the
+  one of your user settings (`$CLAUDE_CONFIG_DIR/settings.json` when that
+  variable is set, otherwise `~/.claude/settings.json`). The installed command
+  ends with `--then '<that command>'`: the script writes the sample, runs the
+  command with the same stdin and prints its output. Install says which of the
+  two it chained, prints nothing else from either file and never writes to
+  them. A line that is this script alone is not chained;
+- copies that command as it is at install time. After you change your status
+  line, run `install` again. Other keys of your `statusLine`, such as
+  `padding`, are not carried over; add them to the installed entry, where a
+  later install keeps them;
+- refuses when `settings.local.json` already holds another status line.
+  `--replace` puts the quota line in its place. Only the whole command that
+  install writes counts as the kit's: a line that runs this script next to
+  something else is yours;
 - writes a marker to `.claude/quota.json`, so the band says "wired, no sample
   yet" until the first sample;
 - in a Git work tree, adds `.claude/settings.local.json` and
-  `.claude/quota.json` to `<instance>/.gitignore` when no rule covers them.
-  Both hold absolute paths of this machine.
+  `.claude/quota.json` to `<instance>/.gitignore` when no rule covers them, and
+  says to commit that change. Both files hold absolute paths of this machine.
+  An ignore line does not apply to a file Git already tracks: install names
+  such a file and the `git rm --cached` command to run.
 
-Running it again changes nothing. After install, start a new Claude Code
+Install never writes through a symbolic link: when `settings.local.json` or
+`.gitignore` is one, it stops before changing anything and names the file.
+
+The chained command runs in its own process group, without a controlling
+terminal (`/dev/tty` cannot be opened). If it fails, the script prints its own
+line (`5h 37% · 7d 12%`). After 3 seconds, or when Claude Code cancels the
+run, the script kills the command with everything it started and prints its
+own line. A job the command leaves in the background is not waited for and
+keeps running.
+
+Running install again changes nothing. After install, start a new Claude Code
 session in the instance folder, accept the workspace trust dialog (the status
 line stays blank until then) and send one message. The first reply brings the
 first sample. Only sessions started in the instance folder refresh it.
@@ -104,7 +124,8 @@ The page names user settings and project settings as the place for
 live on Claude Code 2.1.334: a running session picked the entry up within
 seconds, without a restart, and the script wrote a sample with both windows.
 A project-level status line replaces the user-level one for sessions in that
-folder, which is why install chains yours.
+folder, and the local file replaces the shared one, which is why install
+chains yours.
 
 File format (`--quota` takes the same):
 
