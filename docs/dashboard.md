@@ -1,6 +1,6 @@
 # AI Team dashboard
 
-A read-only page that shows one team instance's latest Router/Worker batch:
+A read-only page that shows one team instance's latest Router/Worker batch, and the batches before it:
 which ticket ran, which step it reached, what it cost, and what waits for the
 PM. It is generated on demand as one static HTML file. It never writes into the
 instance and never changes how a batch runs.
@@ -15,19 +15,24 @@ first slice of its phase 1.
 node scripts/dashboard.mjs --instance <instance-root> > dashboard.html
 node scripts/dashboard.mjs --instance <instance-root> \
   --transcripts ~/.claude/projects/<project>/<session-id> \
-  --quota ~/.claude/ai-team/quota.json \
   --now 2026-11-24T18:00:00Z > dashboard.html
+node scripts/dashboard.mjs --instance <instance-root> \
+  --transcripts ~/.claude/projects/<project>/<session-id> \
+  --out dashboard.html --watch 15 --refresh
 ```
 
 | Flag | Required | Effect |
 |---|---|---|
 | `--instance <root>` | yes | Instance root to read (the folder holding `profiles/`, `batches/`, `.claude/`). |
 | `--transcripts <session-dir>` | no | Claude Code session folder of the PM session that ran the batch. Adds the per-step token split (input, output, cache write, cache read) and the observed model, read through `scripts/measure-spawn.mjs --json`. |
-| `--quota <file>` | no | Account quota snapshot (format below). Without it the quota bar says "Unavailable". |
+| `--quota <file>` | no | Account quota snapshot (format below). Default: `<instance>/.claude/quota.json`, which `scripts/quota-statusline.mjs` writes. |
 | `--now <iso>` | no | Clock used for "waiting" and "still open" durations. Default: the host clock. |
+| `--out <file>` | no | Write the page to this file (through a temporary file and a rename) instead of stdout. |
+| `--watch <seconds>` | no | With `--out`: rewrite the file every `<seconds>` until stopped. It reads files only and calls no model, so it costs no tokens. A pass that fails (a record caught mid-write) keeps the last page and says so on stderr. Not with `--now`. |
+| `--refresh` | no | With `--watch`: add a reload tag with the same period, so an open browser tab follows the file. The selected ticket and step ride in the URL fragment and survive the reload. |
 
-Exit 2 on a missing or wrong `--instance`, an unknown flag or a bad `--now`.
-Open the file in a browser. Regenerate it to refresh.
+Exit 2 on a missing or wrong `--instance`, an unknown flag, a bad `--now`, or
+`--watch` / `--refresh` without what they need. Open the file in a browser.
 
 The page is self-contained: CSS, the selection script and the 12 Lucide icons
 (ISC licence notice in `src/dashboard/icons.mjs`) are inline, and a
@@ -35,16 +40,52 @@ Content-Security-Policy of `default-src 'none'` blocks any fetch. Artifact
 chips link to the record files with `file://` URLs, so the page holds the
 instance's absolute path; keep it local.
 
-Quota file format (written by a statusline adapter that does not exist yet):
+## Quota
+
+The plan limits come from the JSON that Claude Code pipes to a `statusLine`
+command. The script reads `rate_limits.five_hour` and `rate_limits.seven_day`,
+each with `used_percentage` and `resets_at` (epoch seconds). These field names
+are inferred from strings in the Claude Code binary; no live statusline input
+has been captured yet. The script reads that JSON from stdin and nothing else:
+no credential, OAuth token or keychain entry.
+
+Point the status line at the script in your own Claude Code settings:
 
 ```json
-{ "account_id": "...", "sampled_at": "2026-11-24T17:58:00Z",
-  "windows": { "five_hour": { "used_percentage": 37, "resets_at": "2026-11-24T20:00:00Z" },
-               "seven_day": { "used_percentage": 12, "resets_at": 1764316800 } } }
+{ "statusLine": { "type": "command",
+  "command": "node <kit>/scripts/quota-statusline.mjs --instance <instance-root>" } }
 ```
 
-`resets_at` takes an ISO string or epoch seconds. A snapshot sampled more than
-10 minutes before collection renders as "Stale" with its sampling time.
+It writes `<instance>/.claude/quota.json` (through a temporary file and a
+rename) and prints `5h 37% · 7d 12%` as the status line. To keep another
+status line, have that command pass the same stdin JSON to this script and
+discard its output. When the JSON holds no limit (inferred: before a
+session's first reply, or with an API key) the script prints "plan limits not
+reported yet" and keeps the last sample. The quota is account-wide, so any
+session of the account refreshes it. The file is local to the machine: the
+kit's `.gitignore` lists it, and an instance whose Git tracks `.claude/` needs
+the same line, since bootstrap seeds no `.gitignore`.
+
+Confirm the field names once: with the status line set as above, send one
+message in a Claude Code session. If the status line shows two percentages and
+`.claude/quota.json` appears, the names are right. If it keeps printing "plan
+limits not reported yet" after a reply on a subscription login, they are not:
+the dashboard then says "no sample yet", and nothing else changes.
+
+File format (`--quota` takes the same):
+
+```json
+{ "source": "statusline", "sampled_at": "2026-11-24T17:58:00Z",
+  "windows": { "five_hour": { "used_percentage": 37, "resets_at": 1764003600 },
+               "seven_day": { "used_percentage": 12, "resets_at": "2026-11-28T08:00:00Z" } } }
+```
+
+`resets_at` takes an ISO string or epoch seconds. A sample older than 5
+minutes at collection renders as "Stale" with its sampling time.
+
+The weekly limit per model (the per-model row of Claude Code's own usage view)
+is not in the statusline JSON, so the band says it is not shown rather than
+guessing it.
 
 ## Shape
 
@@ -52,6 +93,7 @@ Quota file format (written by a statusline adapter that does not exist yet):
 |---|---|
 | `src/dashboard/model.mjs` | The snapshot shape and the Field constructors. The only contract between collector and renderer. |
 | `src/dashboard/collect.mjs` | `collect(instanceRoot, opts) -> snapshot`. Read-only. Batch selection and batch-level fields. |
+| `src/dashboard/quota.mjs`, `scripts/quota-statusline.mjs` | Reads the quota sample; the statusline command that writes it. |
 | `src/dashboard/ticket.mjs` | One ticket and its three steps, derived from the batch records. Pure. |
 | `src/dashboard/render.mjs` | `render(snapshot) -> html`. Escapes every instance string. |
 | `src/dashboard/strings.mjs`, `style.css`, `client.js`, `icons.mjs` | UI copy, styles (from the prototype), ticket and step selection, inline icons. |
@@ -66,7 +108,7 @@ Every value that could be mistaken for data is a Field
 | `derived` | Computed from records; `source` names the method. | The value, with "(approx.)" when the source is tool activity. |
 | `counting` | The record that settles it is not written yet. | "Counting". |
 | `stale` | Sampled too long ago (quota only). | The value plus "Stale" and its sampling time. |
-| `not-applicable` | The field has no meaning here, such as a model for a kit step. | "Not applicable". |
+| `not-applicable` | The field has no meaning here, or can never be known in this instance: a model for a kit step, a milestone with no declared scope, a token split with no transcripts. | Left out: no row, band or line. |
 | `unavailable` | No source exists today. | "Unavailable" and the reason. Never a sample value, a zero or an empty bar. |
 
 The renderer marks every Field with `data-state`, which the tests read.
@@ -87,34 +129,43 @@ Paths are relative to the batch folder unless they start with `profiles/` or `.c
 |---|---|---|---|---|
 | App bar | Project name, slug | available | `profiles/team-mode.json` `spec.project`; specialist: `profiles/project.md` | No name in either file. |
 | App bar | Mode | available / derived | `team-mode.json` `mode`, `status`; no file means specialist | Never. |
-| Quota | 5h and 7d used %, reset time, sampling time | available / stale | `--quota` file | No `--quota`, unreadable file, no valid window. |
-| Project line | Milestone name and scope | none | none | Always: no declared milestone exists in the instance; the tracker is PM-only. |
-| Project line | This batch tokens | available / counting | `settlement.json` `run.totalTokens` (tickets + guardian, input + cache write) | Counting until settlement. |
+| Quota | 5-hour limit and weekly limit (all models): used %, reset time, sampling time | available / stale | `.claude/quota.json` or `--quota` | No sample yet, unreadable file, no valid window. The weekly limit per model is not shown: Claude Code does not pass it to the statusline. |
+| Project line | Milestone name and scope | none | none | Left out: no declared milestone exists in the instance; the tracker is PM-only. |
+| Project line | This batch tokens | available / derived / counting | `settlement.json` `run.totalTokens` (tickets + guardian, input + cache write). Before settlement, with `--transcripts`: the running sum of this batch's agents (below) | Counting until settlement, and the page says the figure exists at settlement. Unavailable, "not metered", when the batch was settled with `settle --not-metered`. |
+| Project line | PM session | available / derived / counting | `settlement.json` `mainSessionTokens`, which is the whole PM session up to settlement, not this batch alone. Before settlement, with `--transcripts`: the main session file so far | Counting until settlement without `--transcripts`. |
 | Project line | Batch blockers | available | `after.json` `account.blockers` | Until the batch closes. Labelled batch blockers, not project blockers. |
 | Project line | Instance total | derived | Sum of `run.totalTokens` over every `settlement.json`, one per `runId` | No settled batch. |
-| Sidebar | Round and ceiling | available | `return.json` `itersRun`; `batch.json` `args.rounds` | Round of an open engine batch: progress lives in the Claude Code session until the engine returns. |
+| Sidebar | Round and ceiling | available / derived | `return.json` `itersRun`; before it, the worker runs in the write-boundary log (below); `batch.json` `args.rounds` | Never: an open batch with no worker call logged shows round 1. |
 | Sidebar | Ticket total | available | `batch.json` `tickets[]` | Never for a batch. |
 | Sidebar | Accepted count | available / derived | `after.json` `tickets[].status == passed`; before close `return.json` `verificationStatus` | No engine result yet. |
 | Sidebar | Run, branch, opened, closed, archived | available | `batch.json`, `after.json`, `abandoned.json` | Closed/archived until they happen. |
 | Sidebar | Run time | derived | `closedAt - openedAt`, or now minus `openedAt` while open | Never. |
 | Sidebar | Waiting for PM | derived / not-applicable | now minus `closedAt` while a halt waits for acknowledgement | An archived batch: no record says when the halt was acknowledged. |
-| Sidebar | Guardian, main session, reviews tokens (unattributed) | available / counting | `settlement.json` `calls[]` with `ticket: null`, `mainSessionTokens`, `reviewCost` | Counting until settlement. |
-| Sidebar | Output tokens (engine) | available | `return.json` `budgetStatus.loopSpent` | No engine result yet. |
+| Sidebar | Guardian, reviews tokens (unattributed) | available / counting | `settlement.json` `calls[]` with `ticket: null`, `reviewCost` | Counting until settlement. Unavailable, "not metered", when the settlement holds no guardian call or no review cost (`settle --not-metered`). |
+| Sidebar | Output tokens (engine), ceiling, stop line | available / derived | `return.json` `budgetStatus.loopSpent`; `batch.json` `ceiling` (`outputTokens`, `stopLine`), or for an older record `return.json` `budgetStatus.ceiling` and 80% of it | Output: counting until the engine returns. Ceiling: no record holds one. |
 | Ticket | Id, title, goal, acceptance | available | `batch.json` `tickets[]` | Goal missing from the record. |
 | Ticket | Status | derived | Rules below | Never. |
 | Ticket | Attempt and ceiling | available | `return.json` `results[].attempts`; `batch.json` `limits.attemptsPerTicket` | No engine result yet ("Not dispatched"). |
-| Ticket | Ticket tokens | available / counting | `settlement.json` `tickets[].spentTokens` | Counting until settlement. |
+| Ticket | Ticket tokens | available / derived / counting | `settlement.json` `tickets[].spentTokens`; before settlement, with `--transcripts`, the running sum of the ticket's agents | Counting until settlement. |
 | Ticket | Output tokens | available | `return.json` `workerTokens + verifierTokens` | No engine result yet. |
 | Step | State | derived | `return.json` `workerStatus`, `verificationStatus`; `commits.json`; `abandoned.json` | Pending until a result exists. |
 | Step | Wrapper | available | `batch.json` `args.plan[]` | No plan entry. Commit step: not-applicable. |
-| Step | Model | available / derived | Configured: `team-mode.json` `staffing.<duty>`; observed with `--transcripts` | No staffing entry. |
+| Step | Model | available / derived | `team-mode.json` `staffing.<duty>` as `<model> · <effort>`, the same label open or settled; the model the transcripts observed is in the token split. Without a staffing entry, the observed model | Neither. |
 | Step | Activity, notes, failures, commands | available | `return.json` `worker.outcome/notes`, `verifier.summary/failures/commandsRun`; commit: `abandoned.json` / `after.json` `next` | No result yet. |
 | Step | Last journal event | derived | `settlement.json` `ticketRecords[].journal.events` | "No journal event" before settlement. |
 | Step | First tool call | derived (approx.) | `.claude/rw-write-boundary.log.jsonl`, lines of the step's wrapper inside the batch window | No tool call by that wrapper. |
 | Step | Step time | derived (approx.) | Span between the first and last tool call of the wrapper | Fewer than two tool calls: journal events carry no timestamps. |
-| Step | Tokens | available / counting | `settlement.json` `calls[]` by ticket and duty, one per `agentId` | Counting until settlement. |
-| Step | Token split | derived | `measure-spawn.mjs --json` row per `agentId` | No `--transcripts`, or the agent's transcript is not in that folder. |
+| Step | Tokens | available / derived / counting | `settlement.json` `calls[]` by ticket and duty, one per `agentId`; before settlement, as for the ticket | Counting until settlement. |
+| Step | Token split | derived | `measure-spawn.mjs --json` row per `agentId`, with the observed model | The agent's transcript is not in that folder. No `--transcripts`: the row is left out. |
 | Step | Artifacts | available | The batch record files, with their `digest` as version | A missing record shows as "not written". |
+| Sidebar | Batches | available / counting | Every batch folder and the open batch, one per `runId`, newest first: phase (`abandoned.json` archived without commit, `commit.json` or a commit in `commits.json` committed, `after.json` closed), halt reason when the engine stopped before its count, passed tickets, commits, settled tokens ("not metered" for a batch settled with `settle --not-metered`) | Shown from the second batch on. |
+| Ticket | All runs | derived | `settlement.json` `tickets[].spentTokens` for this ticket over every settled batch, one per `runId`, labelled "all N settled runs": a run in progress is not in it | Shown when the ticket ran in two settled batches or more. |
+| Review evidence | Estimate against settled, per step | available | The estimate in the task data of `batch.json` `args.plan[].brief` (`execTokens`, `checkTokens`, `reworkTokens`, input + cache write); settled or running tokens of each step; `authorizedTokens` | No task data in the brief. |
+| Review evidence | Checker commands and exits | available | `return.json` `results[].verifier.commandsRun` | No verifier result yet. |
+| Review evidence | Checker run count | available | `after.json` `checkRuns.commands` (`seen` of `needed`), for the whole batch: the log does not say which ticket a run was for | Left out when the record has none. |
+| Review evidence | Kit re-run on the committed tree | available | `after.json` `verification.commands` (the second pass when there was one), whole batch | Until close; left out when the kit ran none. |
+| Review evidence | Reviewers and verdicts | available | `after.json` `tickets[].review.required`; the last entry per reviewer in `reviews.json` (`rw-batch-reviews.json` while open) | Until close; left out when no trigger was recorded. |
+| Review evidence | Commit | available | `commits.json`, or `commit.json`, `commits[].sha` of the ticket | Never: "none". |
 | Footer | Collected at, timezone, sources found and missing | derived | Host clock and `Intl` timezone | Never. |
 
 Ticket status, first match wins: a `commits.json` entry with a sha is
@@ -124,11 +175,40 @@ worker error is Verification not passed · awaiting PM; any other engine result
 is in progress; no result is Not dispatched, or, in an open batch,
 "progress not recorded in the instance".
 
+## An open batch
+
+The engine returns its record only at the end, so before `return.json` exists
+the page reads two other sources, and labels both "approx.":
+
+- **Progress** from `.claude/rw-write-boundary.log.jsonl`. The engine runs
+  the plan in order, a worker then its checker per round, so a worker call
+  after a checker call (or the first worker call) starts a round. Round k is
+  ticket k of the plan: it is Implementation in progress (worker calls last)
+  or Independent verification in progress (checker calls last); the tickets
+  before it are "Ran · outcome recorded when the engine returns", and their
+  steps "Finished · outcome on return". The hook logs Bash, Write and Edit
+  calls only, so a worker that has only read files so far does not show yet.
+  When `maxAttemptsPerTicket` is above 1 a worker run may be a retry, so the
+  round shows as "at least" k and no ticket is named.
+- **Running tokens** from `--transcripts`: the subagents whose type is one
+  of the batch's wrappers, whose engine label names one of its tickets (or
+  `guardian · <runId>`), and whose first transcript entry falls between the
+  batch's `openedAt` and its `closedAt` (or now). Labels and wrappers repeat
+  across batches, and a batch settled with `settle --not-metered` lists no
+  agent, so the start time is what tells this batch's agents apart. The
+  figure is labelled "running" only while the batch is open; a returned,
+  closed or archived batch without a settlement shows it as "not settled
+  yet".
+
 Rework: "return suggested" comes from `needsFixRetest` or `fixRetestQueue`;
 "re-dispatched" only from `priorAttempts` or a journal `prepare` with
 `continuationOf`. A suggested return draws a dashed arrow, a re-dispatch a solid
 one. When the worker stopped before any change, no arrow is drawn and the note
 says there is nothing to return.
+
+No link to a forge (commit, merge request) or tracker item is drawn: no
+profile of the kit holds a URL pattern for them, and the page says so in the
+review evidence. Adding one is a profile key and an owner decision.
 
 ## Token meters
 
@@ -146,8 +226,8 @@ The owner delegated the spec's open questions (spec section 4). Each took the
 recommended default:
 
 1. Primary token unit: settlement input + cache write as the headline; output in its own labelled line; never summed.
-2. Quota: read from an optional `--quota` file in the proposed format; absent means "Unavailable — no quota source configured". The statusline adapter that would write it is not built.
-3. Milestone: no declared scope, so the project line shows "milestone not declared" and no bar.
+2. Quota: sampled by the statusline script below and read from `.claude/quota.json`, or from `--quota`.
+3. Milestone: no declared scope, so the project line has no milestone.
 4. Blockers: batch blockers from `after.json`, labelled as such.
 5. Worker blocked vs verification failed: the implement step is red "Blocked (scope/permission)", the ticket "Blocked · awaiting PM", no rework arrow; a verifier that ran no command because there was no candidate is grey "Stopped · no candidate".
 6. Guardian and reviews: three steps only; the guardian verdict sits under the path, guardian and review tokens in the unattributed lines.
@@ -155,7 +235,7 @@ recommended default:
 8. Specialist instances: a reduced view stating that the batch view is unavailable and why. The lifecycle-only view is a later slice.
 9. Step time: approximated from the write-boundary log and labelled "approx."; with one tool call it is unavailable.
 10. Token split: only with `--transcripts`; otherwise "unavailable" with the reason.
-11. Refresh: a static file regenerated on demand; no server.
+11. Refresh: a static file regenerated on demand or by `--watch`; no server.
 12. Timezone: the host timezone from `Intl`, printed in the footer.
 13. Language: English strings in one table (`src/dashboard/strings.mjs`).
 14. Merged/delivered: not checked; the commit step stops at Committed.
@@ -167,9 +247,9 @@ one place.
 
 ## Not in this slice
 
-The quota snapshot writer, a milestone scope file, a project switcher, live
-refresh, the specialist lifecycle view, the merge check, and the round of an
-open engine batch. Main-session dispatch (`rw-dispatch.jsonl`) is not read.
+The weekly limit per model, a milestone scope file, a project switcher, the
+specialist lifecycle view and the merge check. Main-session dispatch
+(`rw-dispatch.jsonl`) is not read.
 
 ## Tests
 

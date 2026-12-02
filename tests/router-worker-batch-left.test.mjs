@@ -12,7 +12,7 @@ import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { earlierRuns } from '../src/router-worker/earlier-runs.mjs';
 import { acquireLease, releaseLease } from '../src/router-worker/lease.mjs';
 import { reviewBoundary, closeBoundary } from '../src/router-worker/write-boundary.mjs';
-import { git } from './fixtures/router-worker/standing-team.mjs';
+import { git, passing } from './fixtures/router-worker/standing-team.mjs';
 import { ticket, live, changed, runBatch, batchOf, agentsOf, edits, checker, COMMANDS } from './fixtures/router-worker/review.mjs';
 
 const inTree = (f, path) => existsSync(join(f.product, path)) ? readFileSync(join(f.product, path), 'utf8') : null;
@@ -73,7 +73,7 @@ test('left saves the work each ticket of an archived batch left in the work tree
   // The printed resume values open a batch that resumes both tickets.
   settled(f, open.runId);
   const [one, , two] = saved.out.tickets;
-  const next = await beforeBatch({ ...f.common, startAsIs: true, batch: batchOf(ticket('US-01', ['src/list/a.js'], { resume: one.resume, replan }), ticket('US-02', ['src/app.js', 'src/list/new/**'], { expectedPaths: ['src/app.js'], resume: two.resume, replan })) });
+  const next = await beforeBatch({ runner: passing, ...f.common, startAsIs: true, batch: batchOf(ticket('US-01', ['src/list/a.js'], { resume: one.resume, replan }), ticket('US-02', ['src/app.js', 'src/list/new/**'], { expectedPaths: ['src/app.js'], resume: two.resume, replan })) });
   assert.equal(next.errors, undefined, JSON.stringify(next.errors)); assert.deepEqual(next.tickets.map(entry => entry.resume.patch), [at('US-01'), at('US-02')]);
   const resumed = ['src/list/a.js', 'src/app.js', 'src/list/new/c.js'];
   assert.deepEqual(resumed.map(path => inTree(f, path)), resumed.map(path => work[path]));
@@ -212,7 +212,7 @@ test('left names the paths an older archived batch left as that batch\'s work, w
   const f = live(t);
   const x = await runBatch(f, [ticket('US-01', ['src/list/a.js'])], { 'src/list/a.js': '// a\n' }, {}, checker(1));
   assert.equal(abortBatch(f.common).errors, undefined); settled(f, x.open.runId);
-  const asIs = { ...f, before: batch => beforeBatch({ ...f.common, batch, startAsIs: true }) };
+  const asIs = { ...f, before: batch => beforeBatch({ runner: passing, ...f.common, batch, startAsIs: true }) };
   const y = await runBatch(asIs, [ticket('US-02', ['src/list/b.js'])], { 'src/list/b.js': '// b\n' });
   assert.equal(abortBatch(f.common).errors, undefined);
   const newest = left(f);

@@ -9,7 +9,7 @@ import { runWorkflow, makeAgentImpl } from '../scripts/lib/workflow-harness.mjs'
 import { readLease } from '../src/router-worker/lease.mjs';
 import { loadReview, flagPaths, triggerChanges } from '../src/router-worker/review-triggers.mjs';
 import { digest } from '../src/loop/contracts.mjs';
-import { fixture, git, checksRan, afterBatch } from './fixtures/router-worker/standing-team.mjs';
+import { fixture, git, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 
 const refusal = result => result.errors?.[0];
 const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000 }, ...extra });
@@ -20,7 +20,7 @@ const again = n => batchOf(ticket('US-01', ['src/a.js'], { replan: { cause: `Run
 
 function live(t) {
   const f = fixture(t); assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: ['npm test'] } }).errors, undefined); git(f.product, 'checkout', '-q', '-b', 'work');
-  const before = batch => beforeBatch({ teamRoot: f.kit, instanceRoot: f.root, batch }), abort = () => assert.equal(abortBatch({ teamRoot: f.kit, instanceRoot: f.root }).errors, undefined);
+  const before = batch => beforeBatch({ teamRoot: f.kit, instanceRoot: f.root, batch, runner: passing }), abort = () => assert.equal(abortBatch({ teamRoot: f.kit, instanceRoot: f.root }).errors, undefined);
   const project = review => writeFileSync(join(f.root, PROJECT), JSON.stringify(review, null, 2));
   return { ...f, before, abort, project };
 }
@@ -149,6 +149,20 @@ test('the kit triggers cover lock files, build manifests, credentials and nested
   for (const path of ['analysis_options.yaml', 'packages/core/analysis_options.yaml']) assert.ok(flagged(path).includes('kit.lint-test-config'), path);
   for (const path of ['config/credentials.yml', 'src/author.md']) assert.ok(flagged(path).includes('kit.sensitive-word'), path);
   for (const path of ['.github/workflows/ci.yml', 'svc/.github/workflows/ci.yml', 'deploy/run.sh', 'svc/deploy/run.sh']) assert.ok(flagged(path).includes('kit.ci-deploy'), path);
+});
+
+// B8 of a real instance's first day of Router/Worker batches: the kit triggers knew only JavaScript tooling.
+test('the kit triggers cover PHP, .NET, Python, Go and Rust manifests and analyzer and test configuration, at the root and nested', t => {
+  const f = live(t), review = loadReview({ instance: f.root }), flagged = path => flagPaths(review, [path]).because.map(entry => entry.trigger);
+  const both = names => names.flatMap(name => [name, `svc/api/${name}`]);
+  for (const path of both(['composer.json', 'Directory.Packages.props', 'packages.config', 'NuGet.config', 'nuget.config', 'global.json', 'App.sln', 'App.slnx']))
+    assert.ok(flagged(path).includes('kit.dependency-manifest'), path);
+  for (const path of both(['phpstan.neon', 'phpstan.neon.dist', 'phpstan-baseline.neon', 'pint.json', '.php-cs-fixer.php', '.php-cs-fixer.dist.php', 'psalm.xml', 'psalm.xml.dist', 'phpunit.xml', 'phpunit.xml.dist',
+    '.editorconfig', 'Directory.Build.props', 'Directory.Build.targets', '.globalconfig', 'App.ruleset', 'stylecop.json', 'App.runsettings',
+    'ruff.toml', '.ruff.toml', '.flake8', 'pytest.ini', 'setup.cfg', 'mypy.ini', '.mypy.ini', 'tox.ini', '.pylintrc',
+    '.golangci.yml', '.golangci.yaml', '.golangci.toml', '.golangci.json', 'rustfmt.toml', '.rustfmt.toml', 'clippy.toml', '.clippy.toml']))
+    assert.ok(flagged(path).includes('kit.lint-test-config'), path);
+  for (const path of ['src/composer.php', 'src/Directory.cs', 'src/setup.py', 'docs/ruff.md']) assert.ok(!flagged(path).includes('kit.lint-test-config') && !flagged(path).includes('kit.dependency-manifest'), path);
 });
 
 test('a declared-sensitive ticket is reviewed on what was authored, not on the files the team names as generated; a trigger still flags those', t => {

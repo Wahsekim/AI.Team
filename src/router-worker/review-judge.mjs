@@ -61,6 +61,10 @@ export function verdictsOf(instance, runId) {
 }
 export const finalOf = (verdicts, reviewer) => verdicts.find(entry => entry.reviewer === reviewer && FINAL.includes(entry.outcome)) ?? null;
 export const headingOf = (reviewer, runId, attempt) => `# Batch review brief: ${reviewer}, run ${runId}, attempt ${attempt}`;
+// Where the kit keeps a brief for the reviewer to Read: `id` is the run, or the period of a periodic review.
+export const briefFileOf = (instance, id, reviewer, attempt) => join(instance, 'reviews', 'briefs', id, `${reviewer}-${attempt}.md`);
+// A prompt carries a brief when it holds the brief's heading as a line, or names the file the kit kept it in.
+const carries = (prompt, heading, briefFile) => prompt.split('\n').includes(heading) || prompt.includes(briefFile);
 // The paths of a brief that no longer hold what it pinned: a file's content digest, a link's target.
 export function changedSince(product, brief) {
   const content = Object.assign({}, ...brief.tickets.map(item => item.content)), links = Object.assign({}, ...brief.tickets.map(item => item.links ?? {}));
@@ -89,6 +93,15 @@ function inReview({ teamRoot, instanceRoot, reviewer }) {
 
 // The text of a transcript entry's content, whether a string or a list of blocks.
 const textOf = content => typeof content === 'string' ? content : Array.isArray(content) ? content.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n') : '';
+// Claude Code (observed in 2.1.333) returns a subagent's final report as the `message` input of a SubagentHandback call, not as
+// text. When the final message holds that call, its input is the report and any text beside it is not: the caller receives the hand-back.
+const HANDBACK = 'SubagentHandback';
+const reportTextOf = blocks => {
+  const handbacks = blocks.filter(block => block?.type === 'tool_use' && block.name === HANDBACK);
+  return handbacks.length ? handbacks.map(block => typeof block.input?.message === 'string' ? block.input.message : '').join('\n') : textOf(blocks);
+};
+// What a final message is made of, so that a runtime that returns the report some other way is named in the refusal.
+const blocksOf = blocks => blocks.map(block => block?.type === 'tool_use' ? `tool_use ${plain(String(block.name))}` : plain(String(block?.type))).join(', ') || 'none';
 // The flagged files a reviewer must Read: text and media. A link, a deleted path and a binary file are not read.
 const flaggedOf = (brief, product) => brief.tickets.flatMap(item => item.flaggedFiles.map(path => ({ ticket: item.id, ...readingOf(product, item, path) }))).filter(file => file.kind === 'text' || file.kind === 'media');
 const SUBAGENT = /^agent-[A-Za-z0-9_-]+\.jsonl$/;
@@ -112,31 +125,43 @@ function firstUserOf(file) {
     }
   } finally { closeSync(fd); }
 }
-// When a dispatch began, and whether its brief is the one whose first line is `heading`.
-const dispatchOf = (file, heading) => { const first = firstUserOf(file); return { file, at: typeof first?.timestamp === 'string' ? first.timestamp : '', carries: textOf(first?.message?.content).split('\n').includes(heading) }; };
+// When a dispatch began, and whether it carries the brief whose first line is `heading`, kept in `briefFile`.
+const dispatchOf = (file, heading, briefFile) => { const first = firstUserOf(file); return { file, at: typeof first?.timestamp === 'string' ? first.timestamp : '', carries: carries(textOf(first?.message?.content), heading, briefFile) }; };
 const earlier = (a, b) => a.at < b.at || (a.at === b.at && a.file < b.file);
 const foldersOf = dir => { try { return readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => join(dir, entry.name)); } catch { return []; } };
 // A file clock coarser than the brief's (FAT keeps two seconds) must not hide a transcript written just after the brief.
 const CLOCK_MS = 2000;
 
 // ADR 0011, decisions 3 and 4: a dispatch with the latest brief is judged before another transcript, and instead of no answer.
-// Refuses while a subagent transcript of `wrapper`, in any session under `projectsRoot`, carries the brief `heading` and was
+// Refuses while a subagent transcript of `wrapper`, in any session under `projectsRoot`, carries the brief `heading` (kept in `briefFile`) and was
 // dispatched before the transcript `file` (when that carries it too), or at all when there is no transcript or `file` does not
 // carry it. Only the files written since the brief was made can carry it, so only those are opened. `command`: review or periodic.
-export function judgeFirst({ projectsRoot, wrapper, heading, since, file, reviewer, command }) {
-  const given = file ? dispatchOf(file, heading) : null, own = given?.carries ? given : null, from = Date.parse(since) - CLOCK_MS;
+export function judgeFirst({ projectsRoot, wrapper, heading, briefFile, since, file, reviewer, command }) {
+  const given = file ? dispatchOf(file, heading, briefFile) : null, own = given?.carries ? given : null, from = Date.parse(since) - CLOCK_MS;
   let root; try { root = realpathSync(projectsRoot); } catch { return; }
   const waiting = foldersOf(root).flatMap(foldersOf).flatMap(session => {
     const folder = join(session, 'subagents');
     let names; try { names = readdirSync(folder).filter(name => SUBAGENT.test(name)); } catch { return []; }
-    return names.map(name => join(folder, name)).flatMap(path => { try { return statSync(path).mtimeMs >= from && agentTypeOf(path) === wrapper ? [dispatchOf(path, heading)] : []; } catch { return []; } });
+    return names.map(name => join(folder, name)).flatMap(path => { try { return statSync(path).mtimeMs >= from && agentTypeOf(path) === wrapper ? [dispatchOf(path, heading, briefFile)] : []; } catch { return []; } });
   }).filter(other => other.carries && (!own || (other.file !== own.file && earlier(other, own)))).sort((a, b) => earlier(a, b) ? -1 : 1);
   need(!waiting.length, `${waiting.map(item => plain(item.file)).join(', ')} ${waiting.length > 1 ? 'carry' : 'carries'} ${reviewer}'s latest brief${own ? ' and began before this transcript' : given ? ', which the transcript given does not carry' : ''}, and no record judged ${waiting.length > 1 ? 'them' : 'it'}. Judge ${waiting.length > 1 ? 'the first' : 'it'} with: rw-batch.mjs ${command} --reviewer ${reviewer} --transcript <that file> --instance <instance-root>; that uses the attempt, and a reviewer that stopped without a report is judged REVIEW_NO_REPORT. --no-answer is for a dispatch that left no transcript. Nothing was recorded`);
 }
 
+// The lines a Read result returns, each after its number and a tab, numbered one after another.
+const numberedOf = result => { const rows = []; for (const row of result.split('\n')) { const at = /^(\d+)\t/.exec(row); if (!at || (rows.length && Number(at[1]) !== rows.at(-1)[0] + 1)) break; rows.push([Number(at[1]), row.slice(at[0].length)]); } return rows; };
+// Whether the Read results of the brief file, together, return its body from line 1 through the line before its briefDigest
+// line, with that digest. Two results that give one line differently prove nothing.
+function readBack(results, heading, briefDigest) {
+  const read = new Map();
+  for (const [n, line] of results.flatMap(numberedOf)) { if (read.has(n) && read.get(n) !== line) return false; read.set(n, line); }
+  const body = [];
+  for (let n = 1; read.has(n); n++) { if (read.get(n) === `briefDigest: ${briefDigest}`) return body[0] === heading && digest(body.join('\n')) === briefDigest; body.push(read.get(n)); }
+  return false;
+}
+
 // What the transcript shows, and the report it ends with. Each gap is a refusal of the report.
-// `heading`: the first line of the brief, as the kit printed it.
-export function evidenceOf({ transcript, text, projectsRoot, wrapper, reviewer, heading, brief, product }) {
+// `heading`: the first line of the brief, as the kit printed it; `briefFile`: where the kit kept it.
+export function evidenceOf({ transcript, text, projectsRoot, wrapper, reviewer, heading, briefFile, brief, product }) {
   const refusals = [], gap = (code, detail) => refusals.push({ code, detail });
   let real = null, root = null;
   try { real = realpathSync(transcript); root = realpathSync(projectsRoot); } catch { /* judged below */ }
@@ -149,23 +174,27 @@ export function evidenceOf({ transcript, text, projectsRoot, wrapper, reviewer, 
   const entries = entriesOf(text);
   const prompt = textOf(entries.find(entry => entry.type === 'user')?.message?.content);
   if (prompt.trimStart().startsWith('[Workflow harness')) gap('REVIEW_WORKFLOW_AGENT', 'The transcript starts with a task relayed by the workflow harness: the reviewer was not dispatched by the PM');
-  // The brief is in the prompt as it was printed: its body has the digest the brief record holds.
-  const start = prompt.indexOf(`${heading}\n`), end = start === -1 ? -1 : prompt.indexOf(`\nbriefDigest: ${brief.briefDigest}`, start);
-  if (end === -1 || digest(prompt.slice(start, end)) !== brief.briefDigest) gap('REVIEW_BRIEF_NOT_FOUND', `The transcript's prompt does not carry brief attempt ${brief.attempt} (${brief.briefDigest}) unchanged`);
   const assistant = entries.filter(entry => entry.type === 'assistant' && entry.message && Array.isArray(entry.message.content));
   // A Read counts when its result is not an error: once for media, and together the Reads of a text file cover each of its lines.
-  const succeeded = new Set(entries.filter(entry => entry.type === 'user' && Array.isArray(entry.message?.content))
-    .flatMap(entry => entry.message.content.filter(block => block?.type === 'tool_result' && block.is_error !== true).map(block => block.tool_use_id)));
+  const succeeded = new Map(entries.filter(entry => entry.type === 'user' && Array.isArray(entry.message?.content))
+    .flatMap(entry => entry.message.content.filter(block => block?.type === 'tool_result' && block.is_error !== true).map(block => [block.tool_use_id, textOf(block.content)])));
   const reads = assistant.flatMap(entry => entry.message.content.filter(block => block?.type === 'tool_use' && block.name === 'Read' && typeof block.input?.file_path === 'string' && succeeded.has(block.id))
-    .map(block => ({ path: block.input.file_path, range: rangeOf(block.input) })));
+    .map(block => ({ path: block.input.file_path, range: rangeOf(block.input), result: succeeded.get(block.id) })));
+  // The brief is in the prompt as it was printed, or the prompt names its file and the Reads of that file return it as the kit
+  // wrote it; either way its body has the digest the brief record holds. Read results are taken from the transcript, never the file.
+  // Either way the prompt passes `carries`, so that the waiting-dispatch rule sees every transcript the judging can accept.
+  const start = prompt.indexOf(`${heading}\n`), end = start === -1 ? -1 : prompt.indexOf(`\nbriefDigest: ${brief.briefDigest}`, start);
+  const inPrompt = end !== -1 && digest(prompt.slice(start, end)) === brief.briefDigest;
+  if (!(carries(prompt, heading, briefFile) && (inPrompt || readBack(reads.filter(read => read.path === briefFile).map(read => read.result), heading, brief.briefDigest))))
+    gap('REVIEW_BRIEF_NOT_FOUND', `The transcript's prompt does not carry brief attempt ${brief.attempt} (${brief.briefDigest}) unchanged, and its Reads of ${plain(briefFile)} do not return that brief through its briefDigest line`);
   const short = flaggedOf(brief, product).map(file => { const mine = reads.filter(read => read.path === file.absolute); return { ...file, from: file.kind === 'media' ? (mine.length ? null : 1) : uncovered(mine.map(read => read.range).filter(Boolean), file.lines) }; })
     .filter(file => file.from !== null);
   if (short.length) gap('REVIEW_TRANSCRIPT_NO_OPEN', `The Reads in the transcript do not cover ${short.map(file => file.kind === 'media' ? `${plain(file.absolute)}, which no Read opened` : `${plain(file.absolute)} from line ${file.from} of ${file.lines}`).join(', ')}. ${READ_RULE}`);
   // A message streamed in several entries shares one id; the report is the last fenced json block of the last one.
-  const lastId = assistant.at(-1)?.message.id, last = assistant.filter(entry => lastId !== undefined && entry.message.id === lastId).map(entry => textOf(entry.message.content)).join('\n');
+  const lastId = assistant.at(-1)?.message.id, final = assistant.filter(entry => lastId !== undefined && entry.message.id === lastId).flatMap(entry => entry.message.content), last = reportTextOf(final);
   const blocks = [...last.matchAll(/(`{3,})json[ \t]*\n([\s\S]*?)\n\1[ \t]*(?=\n|$)/g)];
   let report = null; try { report = blocks.length ? JSON.parse(blocks.at(-1)[2]) : null; } catch { /* judged below */ }
-  if (!report || typeof report !== 'object' || Array.isArray(report)) gap('REVIEW_NO_REPORT', 'The last message of the transcript holds no fenced json block that is a report');
+  if (!report || typeof report !== 'object' || Array.isArray(report)) gap('REVIEW_NO_REPORT', `The last message of the transcript holds no fenced json block that is a report. Its blocks: ${blocksOf(final)}. The kit reads the message input of a ${HANDBACK} call, or the text blocks when there is no such call; a runtime that returns the report another way needs a kit change in review-judge.mjs`);
   return { refusals, agentType, report, file: real ?? resolve(transcript) };
 }
 
@@ -233,13 +262,13 @@ export function judgeReview({ teamRoot, instanceRoot, reviewer, transcript, repo
     return judging({ teamRoot, instanceRoot }, () => {
       const context = inReview({ teamRoot, instanceRoot, reviewer }), { batch, brief, verdicts } = context, product = batch.productRoot;
       let text, file; try { text = readFileSync(transcript, 'utf8'); file = realpathSync(transcript); } catch { need(false, `${plain(transcript)} cannot be read; nothing was recorded`); }
-      const fileDigest = bytesDigest(text), heading = headingOf(reviewer, batch.runId, brief.attempt);
+      const fileDigest = bytesDigest(text), heading = headingOf(reviewer, batch.runId, brief.attempt), briefFile = briefFileOf(context.instance, batch.runId, reviewer, brief.attempt);
       need(!verdicts.some(entry => entry.transcript?.digest === fileDigest), 'This transcript was already judged; nothing was recorded');
-      judgeFirst({ projectsRoot, wrapper: brief.wrapper, heading, since: brief.madeAt, file, reviewer, command: 'review' });
+      judgeFirst({ projectsRoot, wrapper: brief.wrapper, heading, briefFile, since: brief.madeAt, file, reviewer, command: 'review' });
       // What the reviewer read must still be what is committed; a change since the brief is the PM's to undo, not the reviewer's attempt.
       const moved = changedSince(product, brief);
       need(!moved.length, `${moved.slice(0, 5).map(plain).join(', ')} changed since the brief; the review would not judge what is committed. Restore it, or abort the batch`);
-      const evidence = evidenceOf({ transcript, text, projectsRoot, wrapper: brief.wrapper, reviewer, heading, brief, product });
+      const evidence = evidenceOf({ transcript, text, projectsRoot, wrapper: brief.wrapper, reviewer, heading, briefFile, brief, product });
       const refusals = [...evidence.refusals];
       if (evidence.report && given !== undefined && digest(given) !== digest(evidence.report)) refusals.push({ code: 'REVIEW_REPORT_MISMATCH', detail: 'The report file given is not the report the transcript ends with' });
       const derived = evidence.report ? derive(evidence.report, brief, reviewer, product) : { refusals: [], tickets: [] };
@@ -255,7 +284,7 @@ export function recordNoAnswer({ teamRoot, instanceRoot, reviewer, reason, proje
     need(said(reason), 'Give the reason there is no answer');
     return judging({ teamRoot, instanceRoot }, () => {
       const context = inReview({ teamRoot, instanceRoot, reviewer }), { batch, brief } = context;
-      judgeFirst({ projectsRoot, wrapper: brief.wrapper, heading: headingOf(reviewer, batch.runId, brief.attempt), since: brief.madeAt, reviewer, command: 'review' });
+      judgeFirst({ projectsRoot, wrapper: brief.wrapper, heading: headingOf(reviewer, batch.runId, brief.attempt), briefFile: briefFileOf(context.instance, batch.runId, reviewer, brief.attempt), since: brief.madeAt, reviewer, command: 'review' });
       return record(context, reviewer, { refusals: [{ code: 'REVIEW_NO_ANSWER', detail: said(reason) }], tickets: [] });
     });
   } catch (error) { return refuse(error); }

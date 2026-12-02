@@ -42,6 +42,7 @@ const USAGE = {
   acknowledge: 'acknowledge <escalation id> --instance <instance-root>   (the open escalations are in reviews/escalations.jsonl)',
   switch: 'switch <specialist|router-worker|rw> [REQUEST.json] [--instance <instance-root>] [--product-root <product-root>]   (run from the instance root; REQUEST.json defaults to {}: {"spec"?: {...}, "limits"?: {...}}; confirmed by typing a code at an interactive terminal)',
   recover: 'switch recover [--instance <instance-root>]   (rolls back an interrupted switch)',
+  install: 'install REQUEST.json [--instance <instance-root>] [--product-root <product-root>]   (installs the Router/Worker team of an instance bootstrapped with --mode router-worker; REQUEST.json from: team-mode.mjs request; confirmed like a switch)',
   preview: 'preview <spec.json>   (never activates a team)',
   draft: 'draft <spec.json> <new-file.rw-draft.json>   (never activates a team)',
   verify: 'verify <spec.json> <draft.json> [--instance <instance-root>]   (never activates a team)',
@@ -92,12 +93,15 @@ if (process.argv[2] === 'acknowledge') {
 //   Defaults: the request {}, the current folder as instance, the product_repo_path of its profiles/project.md.
 // switch recover [--instance <root>]
 //   Rolls back a switch that was interrupted.
-if (process.argv[2] === 'switch') {
-  const [mode, ...tail] = process.argv.slice(3), to = mode === 'rw' ? 'router-worker' : mode, recover = to === 'recover';
+// install REQUEST.json [--instance <root>] [--product-root <product>]
+//   A switch into Router/Worker mode for an instance bootstrapped with --mode router-worker, which has no team yet.
+if (process.argv[2] === 'switch' || process.argv[2] === 'install') {
+  const install = process.argv[2] === 'install', [mode, ...tail] = install ? ['router-worker', ...process.argv.slice(3)] : process.argv.slice(3);
+  const to = mode === 'rw' ? 'router-worker' : mode, recover = to === 'recover';
   const file = !recover && tail[0] && !tail[0].startsWith('--') ? tail[0] : null;
   const options = flags(file ? tail.slice(1) : tail, recover ? ['--instance'] : ['--instance', '--product-root']);
-  if (!options || (!recover && !['specialist', 'router-worker'].includes(to))) {
-    console.error(usage('switch', 'recover'));
+  if (!options || (!recover && !['specialist', 'router-worker'].includes(to)) || (install && !file)) {
+    console.error(usage('switch', 'recover', 'install'));
     process.exit(1);
   }
   const instanceRoot = resolve(options['--instance'] ?? '.'), teamRoot = join(instanceRoot, 'kit');
@@ -107,11 +111,11 @@ if (process.argv[2] === 'switch') {
   if (!productRoot) finish({ errors: [{ code: 'SWITCH_REFUSED', field: 'switch', reason: 'profiles/project.md records no product_repo_path; pass --product-root <product-root>' }] }, false);
   let request;
   try { request = file ? JSON.parse(readFileSync(file, 'utf8')) : {}; } catch { request = null; }
-  const common = { to, request, teamRoot, instanceRoot, productRoot };
+  const common = { to, request, teamRoot, instanceRoot, productRoot, firstInstall: install };
   const result = request === null ? { errors: [{ code: 'SWITCH_REFUSED', field: 'switch', reason: 'REQUEST.json is not readable JSON' }] }
     : proposeSwitch(common);
   if (result.errors) finish(result, false);
-  typedAtTerminal(result, `switch this team from ${result.from} to ${result.to}`);
+  typedAtTerminal(result, install ? 'install this Router/Worker team' : `switch this team from ${result.from} to ${result.to}`);
   finish(switchMode({ ...common, confirm: result.digest, atTerminal: true }), true);
 }
 
