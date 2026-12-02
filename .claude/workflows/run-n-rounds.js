@@ -48,7 +48,7 @@ export const meta = {
 //   workerRules?: { exec, check },        // REQUIRED with standingBatch, refused without it: each a string, the rules files of that duty as
 //                                         // src/router-worker/worker-rules.mjs renders them (<= MAX_WORKER_RULES_CHARS); appended to every worker
 //                                         // (exec) and verifier (check) prompt, after the brief, which takes precedence.
-//   guardRules?: string,                  // REQUIRED with standingBatch, refused without it: the guard duty's role file and agents/chaos.md, rendered
+//   guardRules?: string,                  // REQUIRED with standingBatch, refused without it: the rules files of the guard duty, rendered
 //                                         // the same way (<= MAX_GUARD_RULES_CHARS); placed before the Guardian's questions, which take precedence.
 //   plan: [{
 //     ticket: string,                     // non-empty, <= 200 chars, no control characters (it lands in lifecycle headers)
@@ -90,8 +90,8 @@ phase('Plan check')
 const MAX_ROUNDS = 300 // 2-3 agents/iter + guardian stays well under the 1000-agent workflow backstop
 const MAX_BRIEF_CHARS = 200000
 // WORKER_RULES_MAX and GUARD_RULES_MAX in src/router-worker/worker-rules.mjs: every file of the duty at its bound, under its longest header.
-const MAX_WORKER_RULES_CHARS = 66510
-const MAX_GUARD_RULES_CHARS = 33473
+const MAX_WORKER_RULES_CHARS = 66726
+const MAX_GUARD_RULES_CHARS = 66760
 const CTRL = /[\x00-\x1F\x7F]/
 const isPosInt = v => typeof v === 'number' && Number.isSafeInteger(v) && v >= 1
 // trim(): whitespace-only identifiers dispatch garbage labels/briefs (R5-11)
@@ -139,12 +139,12 @@ if (A.standingBatch !== undefined && A.standingBatch !== true) {
   validationErrors.push('standingBatch, when given, must be true (a standing Router/Worker batch, frozen by src/router-worker/run-args.mjs)')
 }
 if ((A.guardRules !== undefined || A.standingBatch === true) && !(A.standingBatch === true && typeof A.guardRules === 'string' && A.guardRules.trim() !== '' && A.guardRules.length <= MAX_GUARD_RULES_CHARS)) {
-  validationErrors.push(`guardRules is required with standingBatch and refused without it: the Guardian's rules as src/router-worker/run-args.mjs renders them, a nonempty string of at most ${MAX_GUARD_RULES_CHARS} characters`)
+  validationErrors.push(`guardRules is required with standingBatch and refused without it: the Guardian's rules as src/router-worker/worker-rules.mjs renders them, a nonempty string of at most ${MAX_GUARD_RULES_CHARS} characters`)
 }
 const isRules = text => typeof text === 'string' && text.trim() !== '' && text.length <= MAX_WORKER_RULES_CHARS
 if ((A.workerRules !== undefined || A.standingBatch === true) && !(A.standingBatch === true && A.workerRules && typeof A.workerRules === 'object' && !Array.isArray(A.workerRules)
   && Object.keys(A.workerRules).sort().join() === 'check,exec' && isRules(A.workerRules.exec) && isRules(A.workerRules.check))) {
-  validationErrors.push(`workerRules is required with standingBatch and refused without it: exactly exec and check, each the duty's rules as src/router-worker/run-args.mjs renders them, a nonempty string of at most ${MAX_WORKER_RULES_CHARS} characters`)
+  validationErrors.push(`workerRules is required with standingBatch and refused without it: exactly exec and check, each the duty's rules as src/router-worker/worker-rules.mjs renders them, a nonempty string of at most ${MAX_WORKER_RULES_CHARS} characters`)
 }
 // A standing batch's worker and verifier prompts carry their duty's rules after the brief.
 const withRules = (brief, duty) => A.standingBatch === true ? `${brief}\n\n${A.workerRules[duty]}` : brief

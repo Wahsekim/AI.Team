@@ -31,7 +31,7 @@ function staffedWrappers(rosterText) {
   return Object.fromEntries(rows.map(cells => [cells[0], WRAPPER.exec(cells[2])[1]]));
 }
 
-// The bound of parseJSON, which the dry run below has always used.
+// parseJSON's own default bound, named here so the refusal can state it.
 export const MAX_ARGS_BYTES = 1024 * 1024;
 const OPTIONAL_RUN_FIELDS = ['launchManifestDigest', 'maxAttemptsPerTicket', 'dispatch'];
 const DISPATCH = ['engine', 'main-session'];

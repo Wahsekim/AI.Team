@@ -65,6 +65,14 @@ repository pinned by `kit.lock`. Run everything from the instance root.
 | `.ignore`, the read rule in `.claude/settings.json` | Missing lines and the rule added by `pin-kit.sh`; nothing else in either file changes |
 | `charter.md`, profiles, roster, role files, ledgers, `CLAUDE.md` | Unchanged; ported by hand from the `REVIEW` list |
 
+A Router/Worker team: a batch delivers each worker its role file and the files
+that role defers to, and not `profiles/stack.md`, `profiles/project.md`,
+`charter.md` or the lessons index. Move every convention a worker must follow
+from `profiles/stack.md` into `agents/worker-exec.md` and
+`agents/worker-check.md`, or into a package's conventions file
+([batch-reference.md](design/router-worker/batch-reference.md), "The workers'
+rules").
+
 ## Legacy single-root deployments
 
 A deployment bootstrapped inside a clone of this repository keeps project state

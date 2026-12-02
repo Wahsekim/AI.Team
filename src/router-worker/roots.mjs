@@ -18,5 +18,5 @@ export function existsIn(root, path) {
   return Boolean(lstatSync(join(root, path), { throwIfNoEntry: false }));
 }
 
-// A team-relative path as a worker or reviewer reads it: the instance's own file first, then the pinned kit's. A link is not followed.
+// A team-relative path as a worker or reviewer reads it: the instance's own file first, then the pinned kit's. A link at the path itself is not a file; a linked folder above it is followed.
 export const teamFile = (root, path) => [path, `kit/${path}`].find(at => lstatSync(join(root, at), { throwIfNoEntry: false })?.isFile());

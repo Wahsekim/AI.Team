@@ -4,20 +4,32 @@ import { bytesDigest } from '../loop/contracts.mjs';
 // and appended by the engine to each prompt of that duty: a worker that skips its wrapper's reading list still has them.
 export const RULE_FILES = { exec: 'agents/worker-exec.md', check: 'agents/worker-check.md', guard: 'agents/worker-guard.md', contract: 'agents/router-worker-contract.md',
   meta: 'agents/_shared/meta-rules.md', verify: 'agents/_shared/verify-discipline.md', chaos: 'agents/chaos.md' };
-// What each duty's role file defers to: the role, the contract, M1-M6 and how to verify; the guard's role defers to the chaos role. Exec runs the verification commands too.
-export const DUTY_RULES = { exec: ['exec', 'contract', 'meta', 'verify'], check: ['check', 'contract', 'meta', 'verify'], guard: ['guard', 'chaos'] };
-// A rules file is frozen whole; the real chaos role is over the 8192 bytes of a package's conventions.
+// What each duty's role file defers to: the contract and M1-M6 for all three, how to verify for exec and check (exec runs
+// the verification commands too), the chaos role for the guard.
+export const DUTY_RULES = { exec: ['exec', 'contract', 'meta', 'verify'], check: ['check', 'contract', 'meta', 'verify'], guard: ['guard', 'contract', 'meta', 'chaos'] };
+// Twice the bound of a package's conventions: a team's own chaos role or verify discipline can pass 8192 bytes (the kit's chaos.md holds 5365).
 export const MAX_RULE_BYTES = 16384;
 // The one sentence a standing batch's exec and check briefs say about them.
 export const RULES_NOTE = 'Your rules files follow this brief, between a begin line and an end line, and bind you.';
 
+// Named by every wrapper's reading list and carried by no section, for their size: each section says so in plain words.
+const NOT_DELIVERED = 'charter.md, profiles/project.md, profiles/stack.md';
 const INTRO = {
-  worker: 'These files are your rules: your role file and the files it defers to, each whole, as the kit read them when the PM opened this batch. Where one differs from the brief above, the brief and its limits take precedence. The reading list in your wrapper is reference: read a file from it only when the brief and these files do not answer a question.',
-  guard: 'These files are your rules: your role file and the file it defers to, each whole, as the kit read them when the PM opened this batch. Where one differs from the questions or the output format below, the questions and the output format take precedence. The reading list in your wrapper is reference: read a file from it only when this prompt does not answer a question.',
+  worker: `These files are your rules: your role file and the files it defers to, each whole, as the kit read them when the PM opened this batch. Where one differs from the brief above, the brief and its limits take precedence. Your wrapper's reading list also names ${NOT_DELIVERED} and the agents/lessons.md index: they are not delivered with this batch, and for them this sentence takes precedence over that list. What binds this ticket is the brief and this section; read one of those files only when the two do not answer a question.`,
+  guard: `These files are your rules: your role file and the files it defers to, each whole, as the kit read them when the PM opened this batch. Where one differs from the questions or the output format below, the questions and the output format take precedence. Your wrapper's reading list also names ${NOT_DELIVERED}, agents/_shared/verify-discipline.md and the agents/lessons.md index: they are not delivered with this batch, and for them this sentence takes precedence over that list. What binds this audit is this prompt; read one of those files only when it does not answer a question.`,
 };
-const begin = duty => `=== Rules files of the ${duty} duty: begin ===\n${INTRO[duty === 'guard' ? 'guard' : 'worker']}\n`;
-const end = duty => `=== Rules files of the ${duty} duty: end ===`;
-const header = ({ path, digest, bytes }) => `Rules file: ${path} (${digest}), ${bytes} bytes:\n`;
+const SECTION_MARK = '=== Rules files of the ', FILE_MARK = 'Rules file: ';
+const begin = duty => `${SECTION_MARK}${duty} duty: begin ===\n${INTRO[duty === 'guard' ? 'guard' : 'worker']}\n`;
+const end = duty => `${SECTION_MARK}${duty} duty: end ===`;
+const header = ({ path, digest, bytes }) => `${FILE_MARK}${path} (${digest}), ${bytes} bytes:\n`;
+
+// The first line of a rules file that begins as a marker line of the section does, or null: between the begin and end lines a
+// worker would take it for the end of its rules or the start of another file. Indented too, as the runtime relays a prompt indented.
+export function markerLine(text) {
+  const markOf = line => [SECTION_MARK, FILE_MARK].find(mark => line.trimStart().startsWith(mark));
+  const lines = text.split(/\r\n|\r|\n/), at = lines.findIndex(markOf);
+  return at < 0 ? null : { line: at + 1, mark: markOf(lines[at]) };
+}
 
 // rules: { name: { path, digest, text } }, as before read them.
 export const rulesSection = (rules, duty) => `${begin(duty)}${DUTY_RULES[duty].map(name => `${header({ ...rules[name], bytes: Buffer.byteLength(rules[name].text) })}${rules[name].text}\n`).join('')}${end(duty)}`;

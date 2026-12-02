@@ -130,8 +130,9 @@ test('a standing batch\'s frozen arguments carry each duty\'s rules once, which 
   assert.equal((await freezeRun({ inputs: [inputFixture(), second()], run: RUN, teamRoot: team, standingBatch: true })).errors?.[0].field, 'policy.workerRules', 'a standing batch without the rules is not frozen');
 });
 
-// Once per batch, the rules leave room for a full board; a board past the bound of the arguments is refused by its size, not as unreadable input.
-test('a hundred tickets freeze with every rules file at its bound; a board past the bound of the arguments is refused with its sizes', async t => {
+// Once per batch, the rules at their bound (200 KB, the contract and M1-M6 in all three sections) leave room for ninety fixture tickets;
+// a board past the bound of the arguments is refused by its size, not as unreadable input.
+test('ninety tickets freeze with every rules file at its bound; a board past the bound of the arguments is refused with its sizes', async t => {
   const team = fixture(t), big = 'x'.repeat(MAX_RULE_BYTES);
   const atBound = Object.fromEntries(Object.keys(RULE_FILES).map(name => [name, { path: `kit/${RULE_FILES[name]}`, digest: bytesDigest(big), text: big }]));
   const board = n => Array.from({ length: n }, (_, i) => {
@@ -141,9 +142,9 @@ test('a hundred tickets freeze with every rules file at its bound; a board past 
     return input;
   });
   const runOf = n => ({ ...RUN, rounds: n, budgetCeilingTokens: n * 15000, estimatedOutputTokens: n * 7500, guardianEstimateTokens: 20000 });
-  const hundred = await freezeRun({ inputs: board(100), run: runOf(100), teamRoot: team, standingBatch: true });
-  assert.equal(hundred.errors, undefined, JSON.stringify(hundred.errors));
-  assert.ok(Buffer.byteLength(canonical(hundred.args)) <= MAX_ARGS_BYTES);
+  const ninety = await freezeRun({ inputs: board(90), run: runOf(90), teamRoot: team, standingBatch: true });
+  assert.equal(ninety.errors, undefined, JSON.stringify(ninety.errors));
+  assert.ok(Buffer.byteLength(canonical(ninety.args)) <= MAX_ARGS_BYTES);
   const over = await freezeRun({ inputs: board(150), run: runOf(150), teamRoot: team, standingBatch: true });
   assert.equal(over.errors?.[0].code, 'ARGS_TOO_LARGE');
   assert.match(over.errors[0].reason, /^The frozen arguments are \d+ bytes, over the 1048576 the engine's arguments may hold: 150 ticket\(s\), whose briefs take \d+ bytes, and the workers' rules \d+ bytes\. Move tickets to a later batch/);

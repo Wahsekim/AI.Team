@@ -1,6 +1,7 @@
 // What one Router/Worker dispatch carries, in bytes by role, each against a ceiling kept a little above its measured size.
 // Each figure is measured on its own: the args hold the briefs and the open record holds the args, so none is a sum of
-// the others. The engine's own wrapping of a brief at dispatch is not counted: it is the workflow's text, not the kit's.
+// the others. exec and check are what a worker receives: its brief and, after a blank line, its duty's rules section, as the
+// engine sends them. The engine's own text around a retry is not counted: it is the workflow's, not the kit's.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -11,20 +12,22 @@ import { live, ticket, batchOf, runBatch } from './fixtures/router-worker/review
 // Ceilings in bytes, by fixture and role, about 10% above the size measured when each was set. Raise one only with the reason the dispatch grew.
 // 2026-12-02: exec and record grew with the setupCommands line of the exec brief and the per-ticket output estimate,
 // methods and setup fields; the reviewer brief grew with the wrapper's reading list, inlined whole so it is read.
-// 2026-12-02, later: the workers' rules files ride once per batch in the arguments. Each brief grew by its one line saying
-// so (+88); args grew by +30493 (each duty's rules section, once) and record by +31787 (that, and each file's digest and size).
+// exec and check hold the brief (its one line on the rules, +88) and the duty's rules section (11695 and 11726 bytes on these
+// fixtures' files); each ceiling is the brief's own plus that section, so the brief has the room it had. args hold the three
+// sections once (+37340) and record those and each file's digest and size (+38634).
 const CEILINGS = {
-  bare: { exec: 4240, check: 3940, args: 39400, record: 50090 },
-  package: { exec: 4890, check: 4640, args: 40800, record: 52090 },
-  resumed: { exec: 4490, check: 3940, args: 39700, record: 50890 },
-  reviewed: { exec: 4240, check: 3940, args: 39400, record: 50090, reviewer: 42600 },
+  bare: { exec: 15940, check: 15670, args: 46250, record: 56940 },
+  package: { exec: 16590, check: 16370, args: 47650, record: 58940 },
+  resumed: { exec: 16190, check: 15670, args: 46550, record: 57740 },
+  reviewed: { exec: 15940, check: 15670, args: 46250, record: 56940, reviewer: 42600 },
 };
 const ROLES = ['exec', 'check', 'args', 'record', 'reviewer'];
 const write = (root, path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
 // The temporary folder's name differs by machine; it is counted as a fixed placeholder.
 function measure(f, record, id, reviewerBrief) {
   const size = text => Buffer.byteLength(text.replaceAll(f.base, '<base>')), item = record.args.plan.find(entry => entry.ticket === id);
-  return { exec: size(item.brief), check: size(item.verifierBrief), args: size(JSON.stringify(record.args)), record: size(JSON.stringify(record, null, 2)), ...(reviewerBrief ? { reviewer: size(reviewerBrief) } : {}) };
+  const sent = (brief, duty) => size(`${brief}\n\n${record.args.workerRules[duty]}`);
+  return { exec: sent(item.brief, 'exec'), check: sent(item.verifierBrief, 'check'), args: size(JSON.stringify(record.args)), record: size(JSON.stringify(record, null, 2)), ...(reviewerBrief ? { reviewer: size(reviewerBrief) } : {}) };
 }
 const overCeiling = (measured, ceiling) => Object.entries(measured).filter(([role, bytes]) => bytes > ceiling[role]).map(([role, bytes]) => `${role} ${bytes} > ${ceiling[role]}`);
 const opened = async (f, batch) => { const record = await f.before(batch); assert.equal(record.errors, undefined, JSON.stringify(record.errors)); return record; };

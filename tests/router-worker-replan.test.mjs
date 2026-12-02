@@ -197,7 +197,7 @@ test('a new id that resumes the saved patch of a failed ticket, at its place, as
 
 test('the briefs of a ticket that never ran are the briefs the kit wrote before replans existed', () => {
   const input = inputFixture({ standing: true }), { renderedBriefs } = compile(input, { standingBatch: true });
-  // Re-pinned 2026-12-02: a standing brief says that the workers' rules files follow it; without that line each brief is the earlier one, byte for byte.
+  // A standing brief says that the workers' rules files follow it; without that line each brief is the pinned one, byte for byte.
   assert.deepEqual(compile(input, { standingBatch: true }).manifest.briefDigests, {
     exec: 'sha256:9c34315b56517c5a56ea17c124f6af7fd18b63e75c24ba7027f20d36aa03b2e1', check: 'sha256:83f344416a7d10525cdc1183f31b2727e6279ed6012a6b21eda08ae71192f3e8' });
   const withoutRules = brief => brief.replace(`${RULES_NOTE}\n`, '');

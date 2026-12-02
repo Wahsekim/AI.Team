@@ -191,6 +191,8 @@ test('a standing batch without the rules files, an offline preview with them, a 
   assert.equal(field(kit, { standingBatch: true }), undefined, 'a file read under kit/ is named by that path');
   const missing = inputFixture({ standing: true }); delete missing.policy.workerRules.guard; rebindPolicy(missing);
   assert.equal(field(missing, { standingBatch: true }).field, 'policy.workerRules');
+  const empty = inputFixture({ standing: true }); empty.policy.workerRules = null; rebindPolicy(empty);
+  assert.equal(field(empty, { standingBatch: true }).field, 'policy.workerRules', 'the key alone is not the rules');
 });
 
 for (const [name, mutate, code] of failures) test(`rejects ${name} with no partial artifacts`, () => {

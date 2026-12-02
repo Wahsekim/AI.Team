@@ -55,7 +55,7 @@ of reason on standard error; it exits 0 only when all pass.
 | `kit-commit` | the batch record holds the kit commit `before` sealed in it; a batch opened by an earlier kit, or on an unpinned kit, fails. The evidence names that commit, never the pin at verify time |
 | `launch-script` | the archived launch script is the pinned engine with the frozen arguments |
 | `after-accepted` | the batch, `after` and the kept return are intact and chained, the return accounted |
-| `worker-rules` | the frozen arguments hold each duty's rules section, once for the batch (`workerRules.exec` and `.check`: the role file, the contract, meta-rules and the verify discipline; `guardRules`: the guard role file and chaos.md), walked file by file by the sizes and digests `before` recorded. The team's files as they are now are not read; a batch record without `workerRules` (an earlier kit) fails |
+| `worker-rules` | the frozen arguments hold each duty's rules section, once for the batch (`workerRules.exec` and `.check`: the role file, the contract, meta-rules and the verify discipline; `guardRules`: the guard role file, the contract, meta-rules and chaos.md), walked file by file by the sizes and digests `before` recorded. The team's files as they are now are not read; a batch record without `workerRules` (an earlier kit) fails |
 | `monitoring-attested` | `reconcile-run.mjs --monitoring` attested the run (`complete` or `partial`); `missing` fails |
 | `ticket-passed`, `checker-dispatched`, `guardian-verdict` | the ticket passed, its checker ran, the Guardian returned `clean` |
 | `verification-settled` | `after` ran the commands, they passed and changed nothing, the committed tree is `verified` |

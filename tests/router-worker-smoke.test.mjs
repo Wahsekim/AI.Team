@@ -169,7 +169,7 @@ test('verify passes worker-rules on the digests the record holds, records the si
   writeFileSync(record, kept); reseal(record, { args: { ...batch.args, guardRules: batch.args.guardRules.replace(header('chaos'), '') } });
   assert.match(verifySmoke({ instance: f.root }).record.checks.find(entry => entry.name === 'worker-rules').reason, /lack guard: kit\/agents\/chaos\.md$/);
   writeFileSync(record, kept); reseal(record, { workerRules: { ...batch.workerRules, guard: { ...batch.workerRules.guard, digest: `sha256:${'0'.repeat(64)}` } } });
-  assert.match(verifySmoke({ instance: f.root }).record.checks.find(entry => entry.name === 'worker-rules').reason, /lack guard: agents\/worker-guard\.md, guard: kit\/agents\/chaos\.md$/);
+  assert.match(verifySmoke({ instance: f.root }).record.checks.find(entry => entry.name === 'worker-rules').reason, /lack guard: agents\/worker-guard\.md, guard: agents\/router-worker-contract\.md, guard: kit\/agents\/_shared\/meta-rules\.md, guard: kit\/agents\/chaos\.md$/);
   writeFileSync(record, kept); reseal(record, { workerRules: undefined });
   assert.match(verifySmoke({ instance: f.root }).record.checks.find(entry => entry.name === 'worker-rules').reason, /names no rules files: an earlier kit opened it/);
   writeFileSync(record, kept);
