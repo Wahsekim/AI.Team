@@ -101,6 +101,19 @@ budget per ticket. Those come from the team.
    accepted by decision in a standing team: no sandbox around the workers'
    shell, and Git-ignored paths present. A caller cannot make it accept any
    other finding.
+   **The base tree** is then verified, last of the checks as the slowest:
+   each verification command of the batch runs as `after` runs it (same
+   runner, from the product root, same timeout), one at a time. A command
+   that exits other than 0 or times out refuses with
+   `BASE_TREE_NOT_VERIFIED`, naming it, its exit code and the end of its
+   output. So does a command that passes but changes what Git reports in the
+   work tree, or the commit hooks: the refusal names the paths and leaves
+   them, since `after` would find them in the way of its own run. A pass is
+   kept in the instance root's `rw-baseline.json` under the command, the
+   product's HEAD and, for a batch started as is, the content of the paths
+   already changed; a later `before` on the same tree does not run it again,
+   and only the current HEAD's passes are kept. The lock is released and
+   nothing else is written.
 7. **The product is read once more**: what is there must be what step 3 found.
 8. **The write boundary opens**, last: the exec worker may write the tickets'
    paths, the checker and the Guardian nothing. The exec worker and the checker

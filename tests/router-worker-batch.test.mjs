@@ -5,7 +5,7 @@ import { writeFileSync, readFileSync, existsSync, mkdirSync, rmSync, appendFileS
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { beforeBatch, abortBatch, BATCH_FILE, AFTER_FILE, RETURN_FILE, RECORDS } from '../src/router-worker/batch.mjs';
-import { commitBatch, HOLD_ALL } from '../src/router-worker/batch-close.mjs';
+import { commitBatch, HOLD_ALL, LIMITS_PROPOSAL } from '../src/router-worker/batch-close.mjs';
 import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { runWorkflow, makeAgentImpl, makeBudget } from '../scripts/lib/workflow-harness.mjs';
@@ -13,17 +13,17 @@ import { readLease, acquireLease, releaseLease } from '../src/router-worker/leas
 import { observeIsolation } from '../src/router-worker/isolation.mjs';
 import { readBoundary, decideCall, closeBoundary } from '../src/router-worker/write-boundary.mjs';
 import { DEFAULT_LIMITS, proposeLimits, changeLimits, boundLimits } from '../src/router-worker/switch.mjs';
-import { fixture, git, runUnderHook, checksRan, afterBatch } from './fixtures/router-worker/standing-team.mjs';
+import { fixture, git, runUnderHook, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 
 const refusal = result => result.errors?.[0];
-const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000 }, ...extra });
+const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000 }, methods: { check: 'none' }, ...extra });
 const batchOf = (...tickets) => ({ tickets, verificationCommands: ['npm test'], sensitivePaths: ['src/auth/**'], nextLifecycleNumber: 1 });
 // A live Router/Worker team whose product is on a working branch.
 function live(t) {
   const f = fixture(t); assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: ['npm test', 'npm run lint'] } }).errors, undefined); git(f.product, 'checkout', '-q', '-b', 'work');
-  const before = (batch, extra = {}) => beforeBatch({ teamRoot: f.kit, instanceRoot: f.root, batch, ...extra });
+  const before = (batch, extra = {}) => beforeBatch({ teamRoot: f.kit, instanceRoot: f.root, batch, runner: passing, ...extra });
   const untouched = () => { assert.equal(readLease({ productRoot: f.product }).status, 'free'); assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
     assert.ok(Object.values(readBoundary(f.root).wrappers).every(entry => entry.writePaths.length === 0), 'the boundary is closed'); };
   return { ...f, before, untouched };
@@ -43,7 +43,7 @@ test('before freezes N tickets, computes the ceiling, takes the lock and opens t
   const boundary = readBoundary(f.root), write = (agent, path) => decideCall({ boundary, input: { tool_name: 'Edit', agent_type: agent, cwd: f.product, tool_input: { file_path: path } } }).decision;
   assert.equal(write('tag-list-fixture-worker-exec', 'src/list/view.js'), 'allow'); assert.equal(write('tag-list-fixture-worker-exec', 'src/api/tags.js'), 'allow');
   assert.equal(write('tag-list-fixture-worker-exec', 'src/other.js'), 'deny'); assert.equal(write('tag-list-fixture-worker-check', 'src/app.js'), 'deny');
-  assert.deepEqual(record.sensitivePaths, ['src/auth/**']); assert.deepEqual(record.tickets[1], { id: 'US-02', title: 'Ticket US-02', goal: 'Do US-02', acceptance: ['US-02 works'], commitMessage: 'US-02: Ticket US-02', paths: ['src/api/tags.js'], expectedPaths: ['src/api/tags.js'], dependsOn: [], moves: [], deletes: [], declared: [], earlierRuns: { runs: [], count: 0 } });
+  assert.deepEqual(record.sensitivePaths, ['src/auth/**']); assert.deepEqual(record.tickets[1], { id: 'US-02', title: 'Ticket US-02', goal: 'Do US-02', acceptance: ['US-02 works'], commitMessage: 'US-02: Ticket US-02', paths: ['src/api/tags.js'], expectedPaths: ['src/api/tags.js'], dependsOn: [], moves: [], deletes: [], declared: [], methods: { check: 'none' }, earlierRuns: { runs: [], count: 0 } });
   assert.match(refusal(await f.before(batchOf(ticket('US-03', ['src/x.js'])))).reason, /already open/);
   assert.equal(readLease({ productRoot: f.product }).lease.digest, record.lease, 'the open batch keeps its lock'); assert.equal(write('tag-list-fixture-worker-exec', 'src/list/view.js'), 'allow');
 });
@@ -260,13 +260,16 @@ test('start as is: a repository that is not clean starts only on the explicit wo
   assert.match(f.read('pm-decisions.md'), /BATCH \S+ STARTED AS IS: 3 path\(s\) were already changed.*notes\.txt/);
 });
 
+// The CLI runs the batch's commands on the base tree for real: the product's 'npm test' passes.
+const npmTestPasses = f => { writeFileSync(join(f.product, 'package.json'), '{"private": true, "scripts": {"test": "exit 0"}}\n'); git(f.product, 'add', 'package.json'); git(f.product, 'commit', '-q', '-m', 'package'); return f; };
+
 test('CLI: before prints the batch record with the preflight manifest chained into the arguments; exit 0 open, 2 refused, 1 usage', t => {
-  const f = live(t), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });
+  const f = npmTestPasses(live(t)), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });
   writeFileSync(file, JSON.stringify(batchOf(ticket('US-01', ['src/a.js']))));
   assert.equal(run('before').status, 1); assert.equal(run('before', file, '--instance', f.root, '--bogus').status, 1); assert.equal(run('finish', file, '--instance', f.root).status, 1);
   const done = run('before', file, '--instance', f.root);
   assert.equal(done.status, 0, done.stdout + done.stderr); const record = JSON.parse(done.stdout);
-  assert.equal(record.stage, 'batch-open'); assert.equal(record.launchManifest, 'chained'); assert.match(record.args.launchManifestDigest, /^sha256:[a-f0-9]{64}$/);
+  assert.equal(record.stage, 'batch-open'); assert.equal(record.launchManifest, 'chained'); assert.deepEqual(JSON.parse(f.read('rw-baseline.json')).passes.map(pass => [pass.command, pass.head]), [['npm test', record.productHead]]); assert.match(record.args.launchManifestDigest, /^sha256:[a-f0-9]{64}$/);
   const again = run('before', file, '--instance', f.root);
   assert.equal(again.status, 2); assert.match(again.stderr, /already open/);
   assert.equal(run('before', join(f.base, 'absent.json'), '--instance', f.root).status, 2);
@@ -275,7 +278,7 @@ test('CLI: before prints the batch record with the preflight manifest chained in
 });
 
 test('CLI: before --receipt prints the run id, the digest, what the owner is told, the next step and the args of the record unchanged, in fewer bytes', t => {
-  const f = live(t), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });
+  const f = npmTestPasses(live(t)), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });
   writeFileSync(file, JSON.stringify(batchOf(ticket('US-01', ['src/a.js'])))); writeFileSync(join(f.product, 'notes.txt'), 'x\n');
   assert.equal(run('before', file, '--instance', f.root, '--receipt', '--receipt').status, 1);
   const done = run('before', file, '--instance', f.root, '--receipt', '--start-as-is');
@@ -400,10 +403,14 @@ test('after reports, and does not change, each limit that stopped work: the outp
     ...['cd /elsewhere && npm test', 'cd'].map(observed => ({ limit: 'allowedCommands', observed, current: ['npm test', 'npm run lint'], proposal: null,
       note: 'a confirmed command, or a cd, in a form the hook does not accept; no limit change is needed. Workers run each command exactly as listed, from the product root' }))]);
   assert.equal(f.read('profiles/team-mode.json'), profile, 'nothing writes the limits');
+  assert.deepEqual(JSON.parse(f.read(LIMITS_PROPOSAL)), { outputAllowancePerTicket: 36000, attemptsPerTicket: 2 }, 'the proposals, as team-mode.mjs limits takes them');
+  assert.ok(closed.next.includes(`A change of limits is proposed in ${LIMITS_PROPOSAL}. The owner decides; to apply it, type in a separate interactive terminal (a ! command inside Claude Code is not one): cd ${f.root} && node kit/scripts/team-mode.mjs limits ${LIMITS_PROPOSAL} --instance .`), JSON.stringify(closed.next));
+  assert.equal(proposeLimits({ teamRoot: f.kit, instanceRoot: f.root, limits: JSON.parse(f.read(LIMITS_PROPOSAL)) }).errors, undefined, 'the command accepts the file');
   // The ceiling is the tickets' allowances plus the Guardian's share: the proposal is for the share that ran out.
   const closeAgain = result => { writeFileSync(join(f.root, AFTER_FILE), JSON.stringify({ stage: 'batch-closing', runId: f.open.runId, claimedAt: '2000-01-01T00:00:00.000Z' }));
     const again = afterBatch({ teamRoot: f.kit, instanceRoot: f.root, result }); assert.equal(again.errors, undefined, JSON.stringify(again.errors)); return again.limits[0]; };
   assert.deepEqual(closeAgain({ ...tripped, guardianTokens: 20000 }), { limit: 'guardianOutputShare', observed: 20000, current: 6000, proposal: { guardianOutputShare: 26000 } });
+  assert.deepEqual(JSON.parse(f.read(LIMITS_PROPOSAL)), { guardianOutputShare: 26000, attemptsPerTicket: 2 }, 'a close taken up again writes the file anew');
   const { guardianTokens, ...unsplit } = tripped;
   assert.deepEqual(closeAgain(unsplit), { limit: 'outputAllowancePerTicket', observed: 30000, current: 15000, proposal: { outputAllowancePerTicket: 38000 },
     note: 'The engine return does not give the Guardian\'s spend apart: the figure per ticket includes it' });
@@ -449,6 +456,25 @@ test('CLI: after exits 2 in review and runs no command on a tree that holds a pa
   assert.equal(JSON.parse(closed.stdout).verification.ran, false);
   const done = run('commit', '--instance', f.root);
   assert.equal(done.status, 0, done.stderr); assert.equal(JSON.parse(done.stdout).commits.length, 1); assert.equal(run('commit', '--instance', f.root).status, 2);
+});
+
+test('CLI: after takes the harness task output file as is, refuses a shape that is only partly that file, and checks the return inside as strictly', async t => {
+  const f = await ran(t, { tickets: two, seed: { 'package.json': '{ "scripts": { "test": "exit 0" } }\n' }, edits: { 'src/app.js': 'export const x = 2;\n' } }), file = join(f.base, 'task-output.json');
+  const run = () => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'after', file, '--instance', f.root], { encoding: 'utf8' });
+  const wrapper = result => ({ summary: 'done', agentCount: 3, logs: [], result, workflowProgress: [], totalTokens: 1, totalToolCalls: 1 });
+  for (const [shape, pattern] of [[{ summary: 'done', result: f.result }, /has summary, result but is neither .* pass the task output file as the harness wrote it, or the engine's return alone/],
+    [wrapper(JSON.stringify(f.result)), /has summary, agentCount, logs, result, workflowProgress, totalTokens, totalToolCalls but is neither/],
+    [wrapper({ ...f.result, runId: 'another-run' }), /not the return of this batch/]]) {
+    writeFileSync(file, JSON.stringify(shape));
+    const refused = run();
+    assert.equal(refused.status, 2); assert.match(JSON.parse(refused.stderr).errors[0].reason, pattern);
+    assert.ok(!existsSync(join(f.root, AFTER_FILE)), 'nothing was closed');
+  }
+  writeFileSync(file, JSON.stringify(wrapper(f.result)));
+  const closed = run();
+  assert.equal(closed.stderr, ''); assert.equal(JSON.parse(closed.stdout).runId, f.open.runId);
+  assert.deepEqual(JSON.parse(f.read(RETURN_FILE)), f.result, 'the return kept is the engine\'s own, unwrapped');
+  assert.ok(!existsSync(join(f.root, LIMITS_PROPOSAL)), 'no limit stopped work: nothing is proposed');
 });
 
 const sealAgain = record => { const { digest: _old, ...body } = record; return { ...body, digest: digest(body) }; };

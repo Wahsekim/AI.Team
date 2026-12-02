@@ -18,7 +18,7 @@ const briefsOf = open => open.args.plan.flatMap(item => [item.brief, item.verifi
 const normalized = (f, brief) => brief.replaceAll(f.product, '<product>').replaceAll(f.root, '<team>').replace(/sha256:[a-f0-9]{64}/g, 'sha256:<d>').replace(/\b[a-f0-9]{40}\b/g, '<sha>');
 // The briefs and the record entry of a ticket without package, as the kit built them before packages existed.
 const PINNED_BRIEFS = 'sha256:5dc050741a7d861169cc6dda0414c272cce4e428643765ad1a7035544bfcedf9';
-const PINNED_ENTRY = ['id', 'title', 'goal', 'acceptance', 'commitMessage', 'paths', 'expectedPaths', 'dependsOn', 'moves', 'deletes', 'declared', 'earlierRuns'];
+const PINNED_ENTRY = ['id', 'title', 'goal', 'acceptance', 'commitMessage', 'paths', 'expectedPaths', 'dependsOn', 'moves', 'deletes', 'declared', 'methods', 'earlierRuns'];
 
 // The packages file, each package's folder committed in the product, and the team's files (conventions) as given.
 function packaged(f, packages, files = {}) {

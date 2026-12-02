@@ -9,10 +9,10 @@ import { runWorkflow, makeAgentImpl } from '../scripts/lib/workflow-harness.mjs'
 import { readLease } from '../src/router-worker/lease.mjs';
 import { loadReview, flagPaths, triggerChanges } from '../src/router-worker/review-triggers.mjs';
 import { digest } from '../src/loop/contracts.mjs';
-import { fixture, git, checksRan, afterBatch } from './fixtures/router-worker/standing-team.mjs';
+import { fixture, git, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 
 const refusal = result => result.errors?.[0];
-const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000 }, ...extra });
+const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000 }, methods: { check: 'none' }, ...extra });
 const batchOf = (...tickets) => ({ tickets, verificationCommands: ['npm test'], sensitivePaths: ['src/auth/**'], nextLifecycleNumber: 1 });
 const PROJECT = 'profiles/review.json';
 // US-01 filed again after a run the kit did not commit carries a replan of its own (ADR 0010, amendment of 2026-11-27).
@@ -20,7 +20,7 @@ const again = n => batchOf(ticket('US-01', ['src/a.js'], { replan: { cause: `Run
 
 function live(t) {
   const f = fixture(t); assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: ['npm test'] } }).errors, undefined); git(f.product, 'checkout', '-q', '-b', 'work');
-  const before = batch => beforeBatch({ teamRoot: f.kit, instanceRoot: f.root, batch }), abort = () => assert.equal(abortBatch({ teamRoot: f.kit, instanceRoot: f.root }).errors, undefined);
+  const before = batch => beforeBatch({ teamRoot: f.kit, instanceRoot: f.root, batch, runner: passing }), abort = () => assert.equal(abortBatch({ teamRoot: f.kit, instanceRoot: f.root }).errors, undefined);
   const project = review => writeFileSync(join(f.root, PROJECT), JSON.stringify(review, null, 2));
   return { ...f, before, abort, project };
 }
