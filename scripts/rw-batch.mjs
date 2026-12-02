@@ -5,7 +5,7 @@
 //   opens the write boundary. Prints the batch record and writes rw-batch-launch.js, the engine with the record's `args`
 //   in it. --receipt prints only the run id, the record's digest and path, what the PM tells the owner, the launch
 //   script's path and the next step.
-// BATCH.json: {"tickets": [{"id", "title", "goal", "acceptance": [...], "paths": [...], "estimate": {"execTokens", "checkTokens", "reworkTokens"}}],
+// BATCH.json: {"tickets": [{"id", "title", "goal", "acceptance": [...], "paths": [...], "estimate": {"execTokens", "checkTokens", "reworkTokens"}, "methods": {"check": "<method id>" | "none"}}],
 //              "verificationCommands": [...], "sensitivePaths": [...], "nextLifecycleNumber": n, "runId"?, "date"?}
 // abort --instance <instance-root>
 //   Clears a batch that will not be run, or what a "before" that died left behind. Also ends a review. A batch that

@@ -12,7 +12,7 @@ import { fixture, git, checksRan, afterBatch, passing } from './fixtures/router-
 import { bytesDigest } from '../src/loop/contracts.mjs';
 
 const LAUNCH = 'rw-batch-launch.js', ENGINE = '.claude/workflows/run-n-rounds.js';
-const ticket = (id, paths) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000 } });
+const ticket = (id, paths) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000 }, methods: { check: 'none' } });
 const batch = { tickets: [{ ...ticket('US-01', ['src/list/**']), expectedPaths: ['src/list/view.js'] }, ticket('US-02', ['src/api/tags.js'])], verificationCommands: ['npm test'], sensitivePaths: ['src/auth/**'], nextLifecycleNumber: 1 };
 
 async function opened(t) {
