@@ -80,7 +80,7 @@ export async function freezeRun({ inputs, run, teamRoot, methodBundle, standingB
       executionMode: 'wrappers', failurePolicy: 'halt-on-failure', maxAttemptsPerTicket: run.maxAttemptsPerTicket ?? DEFAULT_ATTEMPTS[run.dispatch ?? 'engine'],
       budgetCeilingTokens: run.budgetCeilingTokens,
       ...(run.launchManifestDigest === undefined ? {} : { launchManifestDigest: run.launchManifestDigest }),
-      ...(standingBatch === true ? { standingBatch: true, guardRules: guardRules(policy.workerRules.guard) } : {}),
+      ...(standingBatch === true ? { standingBatch: true, guardRules: guardRules(policy.workerRules) } : {}),
       guardianAgentType: policy.profiles.guard.wrapper, allowedAgentTypes: Object.values(staffed).sort(),
       plan: previews.map(preview => preview.enginePlanItem) };
     const engine = readRegular(teamRoot, ENGINE);

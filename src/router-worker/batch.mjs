@@ -22,7 +22,7 @@ import { checkBase } from './baseline.mjs';
 import { loadMethods, methodCatalog, selectMethods, MethodError } from './methods.mjs';
 import { unusedSetup, setupDigest, setupProblem, usedLine, OWNER_COMMAND as SETUP_COMMAND } from './setup.mjs';
 import { pinnedKit } from './smoke-evidence.mjs';
-import { RULE_FILES, MAX_CONVENTIONS_BYTES } from './compile.mjs';
+import { RULE_FILES, MAX_RULE_BYTES } from './compile.mjs';
 
 // ADR 0010, decisions 8 to 12: the one command a PM runs before a batch in a standing Router/Worker team.
 // It builds the engine's inputs from the PM's tickets, checks the product repository, computes the ceiling,
@@ -370,10 +370,10 @@ function inputOf(ticket, { batch, profile, wrappers, product, productRoot, limit
 function workerRules(instance) {
   return Object.fromEntries(Object.entries(RULE_FILES).map(([name, file]) => {
     const at = teamFile(instance, file);
-    need(at, `${file} is found neither in the team root nor under kit/ (a link is not followed); the workers of a batch get their rules from it. Nothing was started. Restore it from the team's history or from holiday/router-worker/${file}, or install the team again with: team-mode.mjs switch specialist, then switch router-worker`, 'WORKER_RULES_MISSING');
+    need(at, `${file} is found neither in the team root nor under kit/ (a link is not followed); the workers of a batch get their rules from it, and a kit seed (.template.md) is not a stand-in. Nothing was started. Restore it from the team's history; a Router/Worker role file or the contract is also installed again by: team-mode.mjs switch specialist, then switch router-worker`, 'WORKER_RULES_MISSING');
     const bytes = readFileSync(join(instance, at));
     let text; try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch { text = null; }
-    need(text !== null && !text.includes('\0') && text.trim() && bytes.length <= MAX_CONVENTIONS_BYTES, `${at} is empty, not UTF-8 text, or longer than ${MAX_CONVENTIONS_BYTES} bytes (it holds ${bytes.length}); the workers of a batch get their rules from it whole. Nothing was started. Write the rules in it, within that size`, 'WORKER_RULES_MISSING');
+    need(text !== null && !text.includes('\0') && text.trim() && bytes.length <= MAX_RULE_BYTES, `${at} is empty, not UTF-8 text, or longer than ${MAX_RULE_BYTES} bytes (it holds ${bytes.length}); the workers of a batch get their rules from it whole. Nothing was started. Write the rules in it, within that size`, 'WORKER_RULES_MISSING');
     return [name, { path: at, digest: bytesDigest(bytes), text }];
   }));
 }

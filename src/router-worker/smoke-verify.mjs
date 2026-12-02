@@ -10,7 +10,7 @@ import { linksOf } from './ticket-files.mjs';
 import { archivedBatches, SMOKE_ID } from './smoke-plan.mjs';
 import { SMOKE_DIR, VERSION, COMMIT } from './smoke-evidence.mjs';
 import { monitoringOf, MEANING } from './monitoring.mjs';
-import { RULE_FILES, holdsRule } from './compile.mjs';
+import { RULE_FILES, DUTY_RULES, holdsRule } from './compile.mjs';
 
 // Judges an archived smoke batch from its records and the reviewers' transcripts, and writes smoke/<run id>.json. The
 // evidence it returns is built only from values whose shape is checked here, so it can go into the public kit.
@@ -61,7 +61,7 @@ export function verifySmoke({ instance, runId }) {
   check('after-accepted', intact(batch, 'batch-open') && intact(after, 'batch-closed') && after.batchDigest === batch.digest && result && digest(result) === after.returnDigest && after.account?.status === 'accounted',
     `after ${after?.stage ?? 'missing'}, return ${result && digest(result) === after?.returnDigest ? 'kept intact' : 'missing or changed'}, account ${after?.account?.status ?? 'none'}`);
   // The rules each worker was given, judged in the frozen arguments by the digests before recorded: the team's files now may differ.
-  const rules = batch.workerRules ?? {}, plan = batch.args?.plan?.[0] ?? {}, carried = { exec: [plan.brief, ['exec', 'contract']], check: [plan.verifierBrief, ['check', 'contract']], guard: [batch.args?.guardRules, ['guard']] };
+  const rules = batch.workerRules ?? {}, plan = batch.args?.plan?.[0] ?? {}, carried = { exec: [plan.brief, DUTY_RULES.exec], check: [plan.verifierBrief, DUTY_RULES.check], guard: [batch.args?.guardRules, DUTY_RULES.guard] };
   const recorded = Object.keys(RULE_FILES).every(name => rules[name] && [RULE_FILES[name], `kit/${RULE_FILES[name]}`].includes(rules[name].path));
   const lacking = Object.entries(carried).flatMap(([duty, [text, names]]) => names.filter(name => !(recorded && typeof text === 'string' && holdsRule(text, rules[name]))).map(name => `${duty}: ${rules[name]?.path ?? RULE_FILES[name]}`));
   check('worker-rules', recorded && !lacking.length, !recorded ? 'the batch record names no rules files: an earlier kit opened it; run a new smoke' : lacking.length ? `the frozen briefs lack ${lacking.join(', ')}` : 'each worker\'s frozen brief, and the Guardian\'s rules, hold its rules files as before read them');

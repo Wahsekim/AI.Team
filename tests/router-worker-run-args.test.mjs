@@ -118,7 +118,7 @@ test('Q5 budget stop before the verifier: no check call, no later ticket, Guardi
 test('a standing batch\'s frozen arguments carry the guard duty\'s rules, which the engine appends to the Guardian prompt; other arguments carry none', async t => {
   const team = fixture(t), standing = await freezeRun({ inputs: [inputFixture({ standing: true }), second({ standing: true })], run: RUN, teamRoot: team, standingBatch: true });
   assert.equal(standing.errors, undefined, JSON.stringify(standing.errors));
-  assert.equal(standing.args.guardRules, guardRules(workerRulesFixture().guard));
+  assert.equal(standing.args.guardRules, guardRules(workerRulesFixture()));
   const { calls } = await engine(team, standing.args), guardian = calls.find(call => call.opts.agentType === 'sample-worker-guard');
   assert.ok(guardian.prompt.endsWith(standing.args.guardRules));
   assert.equal((await freeze(team)).args.guardRules, undefined);

@@ -563,37 +563,56 @@ not told to run them all, and its runs are not counted.
 
 A live smoke showed workers skipping the files their wrapper tells them to read:
 one looked for its role file under `kit/` and gave up, the others read nothing.
-So `before` freezes the rules into what each worker is given. Under the lock it
-reads four files, each in the team root when it is a regular file there,
-otherwise under `kit/` (the rule the briefs give, and the one `stage` and the
-review brief use; a link is not followed):
+So `before` freezes the rules into what each worker is given: each duty's
+role file and the files that role defers to (`DUTY_RULES` in
+`src/router-worker/compile.mjs`). Under the lock it reads each file in the team
+root when it is a regular file there, otherwise under `kit/` (the rule the
+briefs give, and the one `stage` and the review brief use; a link is not
+followed):
 
 | File | Given to |
 |---|---|
 | `agents/worker-exec.md` | the exec brief |
 | `agents/worker-check.md` | the check brief |
-| `agents/worker-guard.md` | the Guardian's prompt |
 | `agents/router-worker-contract.md` | the exec and check briefs |
+| `agents/_shared/meta-rules.md` | the exec and check briefs |
+| `agents/_shared/verify-discipline.md` | the exec and check briefs (the exec worker runs the verification commands too) |
+| `agents/worker-guard.md` | the Guardian's prompt |
+| `agents/chaos.md` | the Guardian's prompt |
+
+`agents/_shared/verify-discipline.md` is instantiated by bootstrap; `kit/`
+holds only its seed (`.template.md`), which is not a stand-in. charter.md, the
+profiles, the lessons index and browser-access.md are not inlined: the brief
+states what they would give a worker, or they are too large or conditional.
 
 Each brief holds its files whole, each headed `Rules file: <path> (<digest>).`,
 after one sentence: these are your rules; the reading list in the wrapper is
 reference, read from it only when the brief does not answer a question. The
 path rule sentence stays. A worker's brief is its prompt, not a file it reads,
-so no line is folded. The brief's digest covers the rules, and the 20000-character
-cap still applies: a brief over it is refused, never cut.
+so no line is folded. The brief's digest covers the rules.
 
-For the Guardian, the frozen arguments carry `guardRules`, the role file under
-the same heading. The engine requires it with `standingBatch` and refuses it
-without (a nonempty string of at most 20000 characters), and appends it to the
-standing Guardian prompt. A run that is not a standing batch gets the prompt it
-always had.
+Sizes. The 20000-character cap of a standing batch is a kit constant
+(`maxBriefChars` in `batch.mjs`), not an owner limit, and it still bounds the
+assignment: the brief without its rules section. The rules section has its own
+bound: each file at most 16384 bytes, under its header. So an exec brief is at
+most 86288 characters and a check brief 86289, inside the engine's limit of
+200000 per brief; a brief whose assignment is over 20000 is refused, never
+cut. On a real instance (role files about 0.6 KB, contract 0.5 KB, meta-rules
+5.2 KB, verify discipline 6.5 KB) the rules add about 13.5 KB to each brief.
 
-A file found in neither place, empty, not UTF-8 text or over 8192 bytes refuses
-`before` with `WORKER_RULES_MISSING`, naming the path; nothing is opened. The
-compiler also refuses a standing input without the four files and an offline
-one with them. The batch record holds `workerRules`: for each file its path as
-read, its digest and its size in bytes; `rw-smoke.mjs verify` judges the frozen
-briefs against these digests.
+For the Guardian, the frozen arguments carry `guardRules`: the guard's role
+file and `agents/chaos.md` under the same headings. The engine requires it
+with `standingBatch` and refuses it without (a nonempty string of at most
+33256 characters, both files at their bound), and appends it to the standing
+Guardian prompt. A run that is not a standing batch gets the prompt it always
+had.
+
+A file found in neither place, empty, not UTF-8 text or over 16384 bytes
+refuses `before` with `WORKER_RULES_MISSING`, naming the path; nothing is
+opened. The compiler also refuses a standing input without the seven files
+and an offline one with them. The batch record holds `workerRules`: for each
+file its path as read, its digest and its size in bytes; `rw-smoke.mjs verify`
+judges the frozen briefs against these digests.
 
 A team without `profiles/packages.json` puts project conventions its workers
 must follow in `agents/worker-exec.md` and `agents/worker-check.md`, its own
@@ -1973,7 +1992,7 @@ Limits:
 - A ticket that ran before carries no `replan`, or the one its latest run
   froze; a ticket that never ran carries one (see "Earlier runs of a ticket").
 - The batch cannot be frozen: an estimate above the authorization, a roster that does not staff the three workers.
-- A rules file of the workers is missing, empty, not UTF-8 text or over 8192
+- A rules file of the workers is missing, empty, not UTF-8 text or over 16384
   bytes (`WORKER_RULES_MISSING`, see "The workers' rules").
 - The launch preflight or the isolation check does not pass.
 

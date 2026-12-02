@@ -157,7 +157,7 @@ test('verify passes worker-rules on the digests the record holds, records the si
   writeFileSync(join(f.root, 'agents/worker-exec.md'), '# changed after the run\n');
   const verified = verifySmoke({ instance: f.root });
   assert.deepEqual(failed(verified), []);
-  assert.deepEqual(Object.keys(verified.record.workerRules.files), ['exec', 'check', 'guard', 'contract']);
+  assert.deepEqual(Object.keys(verified.record.workerRules.files), ['exec', 'check', 'guard', 'contract', 'meta', 'verify', 'chaos']);
   assert.ok(Object.values(verified.record.workerRules.files).every(Number.isSafeInteger) && Object.values(verified.record.workerRules.briefs).every(Number.isSafeInteger));
   assert.ok(!('workerRules' in verified.evidence) && !JSON.stringify(verified.evidence).includes('worker-exec.md'), 'the evidence holds the check, not the files');
   const [plan] = batch.args.plan, block = `Rules file: ${batch.workerRules.check.path} (${batch.workerRules.check.digest}).\n`;
@@ -166,6 +166,9 @@ test('verify passes worker-rules on the digests the record holds, records the si
   const lacking = verifySmoke({ instance: f.root });
   assert.ok(failed(lacking).includes('worker-rules'), failed(lacking).join(', '));
   assert.match(lacking.record.checks.find(entry => entry.name === 'worker-rules').reason, /the frozen briefs lack check: agents\/worker-check\.md$/);
+  const chaos = `Rules file: ${batch.workerRules.chaos.path} (${batch.workerRules.chaos.digest}).\n`;
+  writeFileSync(record, kept); reseal(record, { args: { ...batch.args, guardRules: batch.args.guardRules.replace(chaos, '') } });
+  assert.match(verifySmoke({ instance: f.root }).record.checks.find(entry => entry.name === 'worker-rules').reason, /lack guard: kit\/agents\/chaos\.md$/);
   writeFileSync(record, kept); reseal(record, { workerRules: { ...batch.workerRules, guard: { ...batch.workerRules.guard, digest: `sha256:${'0'.repeat(64)}` } } });
   assert.match(verifySmoke({ instance: f.root }).record.checks.find(entry => entry.name === 'worker-rules').reason, /lack guard: agents\/worker-guard\.md$/);
   writeFileSync(record, kept); reseal(record, { workerRules: undefined });

@@ -1,9 +1,10 @@
 import { digest, bytesDigest } from '../../../src/loop/contracts.mjs';
+import { RULE_FILES } from '../../../src/router-worker/compile.mjs';
 
 const ref = (id, value) => ({ id, digest: digest(value) });
 
 // The rules files a standing batch's before reads, as synthetic text.
-export const workerRulesFixture = () => Object.fromEntries([['exec', 'agents/worker-exec.md'], ['check', 'agents/worker-check.md'], ['guard', 'agents/worker-guard.md'], ['contract', 'agents/router-worker-contract.md']]
+export const workerRulesFixture = () => Object.fromEntries(Object.entries(RULE_FILES)
   .map(([name, path]) => { const text = `# ${name} rules\n\nFixture rules of the ${name} file.\n`; return [name, { path, digest: bytesDigest(text), text }]; }));
 
 // `standing`: the input a standing batch's before builds, which carries the workers' rules files.

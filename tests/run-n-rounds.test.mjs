@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { runWorkflow, makeAgentImpl, makeBudget } from '../scripts/lib/workflow-harness.mjs'
 import { guardianHold } from '../src/router-worker/run-args.mjs'
+import { GUARD_RULES_MAX } from '../src/router-worker/compile.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../.claude/workflows/run-n-rounds.js', import.meta.url))
 
@@ -417,14 +418,14 @@ test('without standingBatch the Guardian is asked as before', async () => {
   assert.equal(fields.budgetGateCorrect.description, 'Q5 token-burnout gate behaved correctly vs the spent trace + ceiling (a vacuous ceiling is a finding)')
 })
 
-test('guardRules is required with standingBatch and refused without it, as a nonempty string of at most 20000 characters', async () => {
-  for (const args of [mkArgs({ standingBatch: true }), mkArgs({ guardRules: GUARD_RULES }), mkArgs({ ...STANDING, guardRules: 7 }), mkArgs({ ...STANDING, guardRules: ' ' }), mkArgs({ ...STANDING, guardRules: 'x'.repeat(20001) })]) {
+test('guardRules is required with standingBatch and refused without it, as a nonempty string of at most GUARD_RULES_MAX characters', async () => {
+  for (const args of [mkArgs({ standingBatch: true }), mkArgs({ guardRules: GUARD_RULES }), mkArgs({ ...STANDING, guardRules: 7 }), mkArgs({ ...STANDING, guardRules: ' ' }), mkArgs({ ...STANDING, guardRules: 'x'.repeat(GUARD_RULES_MAX + 1) })]) {
     const { result, calls } = await run(args)
     assert.equal(result.errorCode, 'invalid-args', JSON.stringify(Object.keys(args)))
     assert.ok(result.validationErrors.some(error => /^guardRules is required with standingBatch and refused without it/.test(error)))
     assert.equal(calls.length, 0, 'no dispatch')
   }
-  assert.equal((await run(mkArgs({ ...STANDING, guardRules: 'x'.repeat(20000) }))).result.errorCode, undefined)
+  assert.equal((await run(mkArgs({ ...STANDING, guardRules: 'x'.repeat(GUARD_RULES_MAX) }))).result.errorCode, undefined)
 })
 
 test('standing batch: clean still needs every flag at its passing value', async () => {

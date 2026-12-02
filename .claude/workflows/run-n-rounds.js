@@ -45,8 +45,8 @@ export const meta = {
 //                                         // the engine cannot verify it (no IO in-loop) — provenance, not enforcement (review 2026-09-25 Slice B).
 //   standingBatch?: true,                 // set only by src/router-worker/run-args.mjs for a standing Router/Worker batch (ADR 0010): no observer
 //                                         // by design, Q3/Q4 attested after the run, ceiling computed from the owner's limits. Changes only the Guardian's questions.
-//   guardRules?: string,                  // REQUIRED with standingBatch, refused without it: the guard duty's role file, rendered by run-args.mjs
-//                                         // (<= 20000 chars); appended to the Guardian prompt.
+//   guardRules?: string,                  // REQUIRED with standingBatch, refused without it: the guard duty's role file and agents/chaos.md, rendered
+//                                         // by run-args.mjs (<= MAX_GUARD_RULES_CHARS); appended to the Guardian prompt.
 //   plan: [{
 //     ticket: string,                     // non-empty, <= 200 chars, no control characters (it lands in lifecycle headers)
 //     title?: string,                     // PRESENTATION ONLY (F-05): <= 120 chars, no control chars; shown in agent labels + ledgers.
@@ -86,6 +86,8 @@ try {
 phase('Plan check')
 const MAX_ROUNDS = 300 // 2-3 agents/iter + guardian stays well under the 1000-agent workflow backstop
 const MAX_BRIEF_CHARS = 200000
+// GUARD_RULES_MAX in src/router-worker/compile.mjs: both rules files at their bound, under their longest headers.
+const MAX_GUARD_RULES_CHARS = 33256
 const CTRL = /[\x00-\x1F\x7F]/
 const isPosInt = v => typeof v === 'number' && Number.isSafeInteger(v) && v >= 1
 // trim(): whitespace-only identifiers dispatch garbage labels/briefs (R5-11)
@@ -132,8 +134,8 @@ if (A.launchManifestDigest !== undefined && !(typeof A.launchManifestDigest === 
 if (A.standingBatch !== undefined && A.standingBatch !== true) {
   validationErrors.push('standingBatch, when given, must be true (a standing Router/Worker batch, frozen by src/router-worker/run-args.mjs)')
 }
-if ((A.guardRules !== undefined || A.standingBatch === true) && !(A.standingBatch === true && typeof A.guardRules === 'string' && A.guardRules.trim() !== '' && A.guardRules.length <= 20000)) {
-  validationErrors.push('guardRules is required with standingBatch and refused without it: the Guardian\'s rules as src/router-worker/run-args.mjs renders them, a nonempty string of at most 20000 characters')
+if ((A.guardRules !== undefined || A.standingBatch === true) && !(A.standingBatch === true && typeof A.guardRules === 'string' && A.guardRules.trim() !== '' && A.guardRules.length <= MAX_GUARD_RULES_CHARS)) {
+  validationErrors.push(`guardRules is required with standingBatch and refused without it: the Guardian's rules as src/router-worker/run-args.mjs renders them, a nonempty string of at most ${MAX_GUARD_RULES_CHARS} characters`)
 }
 // Presentation vocabulary (F-05): closed enum — a title never routes, a
 // workKind never grants, and neither is inferred from agentType.

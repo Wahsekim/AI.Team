@@ -37,7 +37,7 @@ one per ticket, in run order.
 | `executionMode` | always `wrappers` |
 | `failurePolicy` | always `halt-on-failure` (`continue` needs per-ticket isolation, which does not exist) |
 | `standingBatch` | `true` for a [standing batch](batch.md) only, absent otherwise: the engine tells the Guardian that no observer watches the run and that the ceiling comes from the owner's limits |
-| `guardRules` | with `standingBatch` only: the guard duty's role file from the policy's `workerRules`, headed with its path and digest; the engine appends it to the Guardian prompt |
+| `guardRules` | with `standingBatch` only: the guard duty's role file and `agents/chaos.md` from the policy's `workerRules`, each headed with its path and digest; the engine appends it to the Guardian prompt |
 
 ## Inputs that select a method
 

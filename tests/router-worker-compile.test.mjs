@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { compile, validateCheckReport, holdsRule, guardRules } from '../src/router-worker/compile.mjs';
+import { compile, validateCheckReport, holdsRule, guardRules, DUTY_RULES, RULE_FILES, MAX_RULE_BYTES, GUARD_RULES_MAX } from '../src/router-worker/compile.mjs';
 import { canonical, digest, bytesDigest } from '../src/loop/contracts.mjs';
 import { runWorkflow, makeAgentImpl } from '../scripts/lib/workflow-harness.mjs';
 import { inputFixture, failedCheckReport, workerRulesFixture } from './fixtures/router-worker/input.mjs';
@@ -153,18 +153,42 @@ test('a standing batch\'s checker is told to run every listed command and omit n
 });
 
 // A live smoke's workers skipped the reading their wrappers require: a standing batch's brief holds the rules whole.
-test('a standing batch\'s exec brief holds its role file and the contract, the check brief its own and the contract, each with its digest', () => {
+test('each duty\'s standing brief holds exactly the rules files its role depends on, each with its digest; the Guardian\'s rules hold its own', () => {
   const rules = workerRulesFixture(), { exec, check } = compile(inputFixture({ standing: true }), { standingBatch: true }).renderedBriefs;
-  const held = (brief, name) => holdsRule(brief, { path: rules[name].path, digest: rules[name].digest, bytes: Buffer.byteLength(rules[name].text) });
-  assert.deepEqual(['exec', 'check', 'guard', 'contract'].map(name => held(exec, name)), [true, false, false, true]);
-  assert.deepEqual(['exec', 'check', 'guard', 'contract'].map(name => held(check, name)), [false, true, false, true]);
+  const held = text => Object.keys(rules).filter(name => holdsRule(text, { path: rules[name].path, digest: rules[name].digest, bytes: Buffer.byteLength(rules[name].text) }));
+  assert.deepEqual(held(exec), ['exec', 'contract', 'meta', 'verify']);
+  assert.deepEqual(held(check), ['check', 'contract', 'meta', 'verify']);
+  assert.deepEqual(held(guardRules(rules)), ['guard', 'chaos']);
+  assert.deepEqual(DUTY_RULES, { exec: held(exec), check: held(check), guard: held(guardRules(rules)) });
   for (const brief of [exec, check]) {
-    assert.ok(brief.includes(`Rules file: agents/router-worker-contract.md (${rules.contract.digest}).\n${rules.contract.text}`));
+    assert.ok(brief.includes(`Rules file: agents/_shared/verify-discipline.md (${rules.verify.digest}).\n${rules.verify.text}`));
     assert.match(brief, /These are your rules\. The reading list in your wrapper is reference: read a file from it only when this brief does not answer a question\./);
     assert.match(brief, /resolves in the team root when it exists there, otherwise under kit\//, 'the path rule stays');
   }
-  assert.ok(guardRules(rules.guard).endsWith(`Rules file: agents/worker-guard.md (${rules.guard.digest}).\n${rules.guard.text}`));
+  assert.ok(guardRules(rules).endsWith(`Rules file: agents/chaos.md (${rules.chaos.digest}).\n${rules.chaos.text}`));
   for (const brief of Object.values(compile(inputFixture()).renderedBriefs)) assert.doesNotMatch(brief, /Rules file:/);
+});
+
+// The cap bounds the assignment as before; the rules section has its own bound, so a ticket that fit before still fits.
+test('an assignment at the cap still compiles with every rules file at its bound; one character more is refused', () => {
+  const big = 'x'.repeat(MAX_RULE_BYTES), rules = Object.fromEntries(Object.entries(RULE_FILES).map(([name]) => [name, { path: `kit/${RULE_FILES[name]}`, digest: bytesDigest(big), text: big }]));
+  const sized = (extra, withRules = true) => {
+    const input = inputFixture({ standing: true }); input.policy.maxBriefChars = 20000;
+    if (withRules) input.policy.workerRules = rules;
+    input.ticket.acceptance = [...input.ticket.acceptance, ...Array.from({ length: 4 }, (_, i) => `${i}${'y'.repeat(3499)}`), 'z'.repeat(extra)]; input.ticket.acceptanceRef = { ...input.ticket.acceptanceRef, digest: digest(input.ticket.acceptance) };
+    return rebindPolicy(input);
+  };
+  // The section and the line break that joins it to the assignment.
+  const ruleLength = brief => brief.indexOf('\nThe following canonical JSON') - brief.indexOf('Your rules follow') + 1;
+  const probe = compile(sized(1), { standingBatch: true }).renderedBriefs, assignment = Math.max(...Object.values(probe).map(brief => brief.length - ruleLength(brief)));
+  const atCap = compile(sized(1 + 20000 - assignment), { standingBatch: true });
+  assert.equal(atCap.errors, undefined, JSON.stringify(atCap.errors));
+  assert.equal(Math.max(...Object.values(atCap.renderedBriefs).map(brief => brief.length - ruleLength(brief))), 20000);
+  assert.ok(atCap.renderedBriefs.exec.length > 80000 && atCap.renderedBriefs.exec.length < 200000, `${atCap.renderedBriefs.exec.length}: over the old cap, within the engine's`);
+  assert.equal(compile(sized(2 + 20000 - assignment), { standingBatch: true }).errors?.[0].code, 'BRIEF_LIMIT_EXCEEDED');
+  const over = inputFixture({ standing: true }); over.policy.workerRules.chaos = { ...over.policy.workerRules.chaos, text: `${big}x`, digest: bytesDigest(`${big}x`) }; rebindPolicy(over);
+  assert.equal(compile(over, { standingBatch: true }).errors?.[0].field, 'policy.workerRules.chaos.text');
+  assert.ok(guardRules(rules).length <= GUARD_RULES_MAX && guardRules(rules).length > 32768);
 });
 
 test('a standing batch without the rules files, an offline preview with them, a changed text and another path are refused', () => {
