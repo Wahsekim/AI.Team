@@ -21,17 +21,30 @@ export function pinnedKit(instance) {
   const head = spawnSync('git', ['-C', join(instance, 'kit'), 'rev-parse', 'HEAD'], { encoding: 'utf8' });
   return head.status === 0 && COMMIT.test(head.stdout.trim()) ? head.stdout.trim() : 'unknown';
 }
-const matches = (evidence, kitCommit, runtime) => evidence?.passed === true && evidence.kitCommit === kitCommit && evidence.runtimeVersion === runtime && typeof evidence.date === 'string';
+// What a live batch runs: a change to any of these between the smoke's commit and the pin can change what the smoke proved.
+export const RUNTIME_BOUNDARY = ['.claude/workflows/run-n-rounds.js', 'src/router-worker/', 'src/loop/', 'scripts/rw-batch.mjs', 'scripts/reconcile-run.mjs', 'scripts/measure-spawn.mjs', 'scripts/hooks/', 'config/router-worker/', `:(exclude)${KIT_EVIDENCE}`];
+// Evidence run on kit commit `ran` covers the pin when it is the pin, or an ancestor of it with no runtime-boundary change
+// since. What git cannot answer (a commit the clone lacks, an error) covers nothing.
+export function covers(kit, ran, pin) {
+  if (!COMMIT.test(ran ?? '') || !COMMIT.test(pin ?? '')) return false;
+  if (ran === pin) return true;
+  const git = args => spawnSync('git', ['-C', kit, ...args], { encoding: 'utf8' }).status;
+  return git(['merge-base', '--is-ancestor', ran, pin]) === 0 && git(['diff', '--quiet', ran, pin, '--', ...RUNTIME_BOUNDARY]) === 0;
+}
+const passing = evidence => evidence?.passed === true && typeof evidence.date === 'string' && typeof evidence.runtimeVersion === 'string';
 
 // The newest passing evidence for this kit and runtime: the instance's own smoke records first, then the kit's tracked list.
 export function smokeFor({ instance, kit = join(instance, 'kit'), kitCommit = pinnedKit(instance), runtime = runtimeVersion() }) {
   const known = COMMIT.test(kitCommit) && VERSION.test(runtime);
   let names; try { names = readdirSync(join(instance, SMOKE_DIR)).filter(name => name.endsWith('.json')); } catch { names = []; }
   const own = names.map(name => readJSON(join(instance, SMOKE_DIR, name))?.evidence), listed = readJSON(join(kit, KIT_EVIDENCE));
+  const covered = new Map(), coversPin = ran => { if (!covered.has(ran)) covered.set(ran, covers(kit, ran, kitCommit)); return covered.get(ran); };
   const found = !known ? [] : [...own.map(evidence => ({ evidence, source: 'instance' })), ...(Array.isArray(listed) ? listed : []).map(evidence => ({ evidence, source: 'kit' }))]
-    .filter(({ evidence }) => matches(evidence, kitCommit, runtime)).sort((a, b) => b.evidence.date.localeCompare(a.evidence.date));
-  return { kitCommit, runtime, known, passed: found[0] ? { date: found[0].evidence.date, source: found[0].source } : null };
+    .filter(({ evidence }) => passing(evidence) && evidence.runtimeVersion === runtime && coversPin(evidence.kitCommit)).sort((a, b) => b.evidence.date.localeCompare(a.evidence.date));
+  return { kitCommit, runtime, known, passed: found[0] ? { date: found[0].evidence.date, source: found[0].source, ranOn: found[0].evidence.kitCommit } : null };
 }
+// Said when the evidence was run on an earlier kit commit than the pin.
+export const ranOn = status => status.passed && status.passed.ranOn !== status.kitCommit ? ` (run on kit ${status.passed.ranOn.slice(0, 7)}, no runtime-boundary change since)` : '';
 // One line for the batch receipt.
-export const smokeLine = status => status.passed ? `passed ${status.passed.date} (${status.passed.source}) for kit ${status.kitCommit.slice(0, 7)} on Claude Code ${status.runtime}`
+export const smokeLine = status => status.passed ? `passed ${status.passed.date} (${status.passed.source}) for kit ${status.kitCommit.slice(0, 7)} on Claude Code ${status.runtime}${ranOn(status)}`
   : `none for kit ${status.kitCommit === 'unknown' ? 'unknown' : status.kitCommit.slice(0, 7)} on Claude Code ${status.runtime}`;

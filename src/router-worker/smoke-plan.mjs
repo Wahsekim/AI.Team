@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, readdirSync, lstatSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import { git } from './lease.mjs';
+import { git, isRepositoryRoot } from './lease.mjs';
 import { BATCH_FILE, AFTER_FILE, ARCHIVE, defaultBranches } from './batch.mjs';
 import { loadReview, flagPaths, isReviewListError } from './review-triggers.mjs';
 
@@ -49,6 +49,7 @@ export function planSmoke({ instance, command, method, sensitive = [], now = new
     need(!exists(join(instance, BATCH_FILE)) && !exists(join(instance, AFTER_FILE)), `A batch is open (${BATCH_FILE}); finish it with after and commit, or abort it, then plan the smoke`);
     const productRoot = profile.spec?.project?.productRoot;
     need(typeof productRoot === 'string', `${MODE_FILE} does not name the product repository`);
+    need(isRepositoryRoot(productRoot), `The product root ${productRoot} is not the top of its own Git repository; productRoot in ${MODE_FILE} must name the top folder of the product's Git repository`);
     const branch = git(productRoot, 'symbolic-ref', '--short', '-q', 'HEAD')?.trim();
     need(branch, 'The product repository is not on a branch; the owner names a scratch branch for the smoke, and the PM checks it out');
     need(!defaultBranches(productRoot).includes(branch), `The product repository is on its default branch (${branch}); the smoke commits a file, so the owner names a scratch branch for it, and the PM checks it out before planning`);

@@ -8,7 +8,8 @@ import { launchedAs, checkerCalled } from './run-args.mjs';
 import { headingOf, briefFileOf } from './review-judge.mjs';
 import { linksOf } from './ticket-files.mjs';
 import { archivedBatches, SMOKE_ID } from './smoke-plan.mjs';
-import { pinnedKit, SMOKE_DIR, VERSION, COMMIT } from './smoke-evidence.mjs';
+import { SMOKE_DIR, VERSION, COMMIT } from './smoke-evidence.mjs';
+import { monitoringOf, MEANING } from './monitoring.mjs';
 
 // Judges an archived smoke batch from its records and the reviewers' transcripts, and writes smoke/<run id>.json. The
 // evidence it returns is built only from values whose shape is checked here, so it can go into the public kit.
@@ -31,24 +32,35 @@ export function observe(text, { heading, briefFile }) {
     reportSource: final.some(block => block?.type === 'tool_use' && block.name === 'SubagentHandback') ? 'SubagentHandback' : final.some(block => block?.type === 'text' && block.text?.trim()) ? 'text' : 'none', versions };
 }
 
+// A smoke batch holds exactly one ticket, a SMOKE-<n> one.
+const isSmoke = record => Array.isArray(record?.tickets) && record.tickets.length === 1 && SMOKE_ID.test(record.tickets[0]?.id ?? '');
 function smokeArchive(instance, runId) {
   if (runId !== undefined) return RUN_ID.test(runId) ? { id: runId, record: readJSON(join(instance, ARCHIVE, runId, 'batch.json')) } : null;
-  return archivedBatches(instance).filter(({ record }) => SMOKE_ID.test(record.tickets?.[0]?.id ?? '')).at(-1) ?? null;
+  return archivedBatches(instance).filter(({ record }) => isSmoke(record)).at(-1) ?? null;
 }
+const refuse = reason => ({ errors: [{ code: 'SMOKE_REFUSED', reason }] });
 
 export function verifySmoke({ instance, runId }) {
   const found = smokeArchive(instance, runId);
-  if (!found?.record) return { errors: [{ code: 'SMOKE_REFUSED', reason: runId === undefined ? 'No archived batch has a SMOKE- ticket; plan and run one with rw-smoke.mjs plan --instance <instance-root>' : 'No archived batch of that run id' }] };
+  if (!found?.record) return refuse(runId === undefined ? 'No archived batch has a SMOKE- ticket; plan and run one with rw-smoke.mjs plan --instance <instance-root>' : 'No archived batch of that run id');
+  if (!intact(found.record, 'batch-open') || found.record.runId !== found.id || !RUN_ID.test(found.record.runId)) return refuse(`The batch record of ${found.id} is not intact or names another run; nothing was written. Run a new smoke with rw-smoke.mjs plan --instance <instance-root>`);
+  if (!isSmoke(found.record)) return refuse(`Batch ${found.id} is not a smoke: a smoke holds exactly one SMOKE-<n> ticket, and it holds ${(found.record.tickets ?? []).length} (${(found.record.tickets ?? []).map(entry => entry?.id).join(', ')}). Plan one with rw-smoke.mjs plan --instance <instance-root>`);
   const folder = join(instance, ARCHIVE, found.id), at = name => readJSON(join(folder, name));
   const batch = found.record, after = at('after.json'), result = at('return.json'), commit = at('commit.json'), settlement = at('settlement.json'), kept = at('reviews.json');
-  const ticket = batch.tickets?.[0] ?? {}, closed = after?.tickets?.find(entry => entry.id === ticket.id) ?? {}, outcome = result?.results?.[0] ?? {}, product = batch.productRoot;
+  const [ticket] = batch.tickets, closed = after?.tickets?.find(entry => entry.id === ticket.id) ?? {}, outcome = (Array.isArray(result?.results) ? result.results : []).find(entry => entry?.ticket === ticket.id) ?? {}, product = batch.productRoot;
   const checks = [], check = (name, pass, reason) => checks.push({ name, pass: Boolean(pass), reason });
+  // The kit the batch ran on, sealed by before: verifying after an upgrade must not credit the new kit.
+  const kitCommit = batch.kit?.commit;
+  check('kit-commit', COMMIT.test(kitCommit ?? ''), COMMIT.test(kitCommit ?? '') ? `the batch opened on kit ${kitCommit.slice(0, 7)}`
+    : batch.kit === undefined ? 'the batch record seals no kit commit: an earlier kit opened it; run a new smoke' : 'the kit was not pinned when the batch opened (kit.lock, or a versioned kit/); pin it and run a new smoke');
 
   const script = (() => { try { return readFileSync(join(folder, 'launch.js')); } catch { return null; } })();
   check('launch-script', script && batch.launch && bytesDigest(script) === batch.launch.digest && launchedAs(script, batch.args, batch.runRecord?.engineDigest),
     script ? 'the archived launch script is the pinned engine with the frozen arguments' : 'no launch script was archived with the batch');
   check('after-accepted', intact(batch, 'batch-open') && intact(after, 'batch-closed') && after.batchDigest === batch.digest && result && digest(result) === after.returnDigest && after.account?.status === 'accounted',
     `after ${after?.stage ?? 'missing'}, return ${result && digest(result) === after?.returnDigest ? 'kept intact' : 'missing or changed'}, account ${after?.account?.status ?? 'none'}`);
+  const monitoring = monitoringOf(instance, batch.runId).status;
+  check('monitoring-attested', monitoring !== 'missing', `${monitoring}: ${MEANING[monitoring]}${monitoring === 'missing' ? '; run reconcile-run.mjs on the return with --monitoring' : ''}`);
   check('ticket-passed', closed.status === 'passed', `${ticket.id ?? 'the ticket'} ${closed.status ?? 'not closed'}`);
   check('checker-dispatched', checkerCalled(outcome) === true, `verifierDispatched ${String(outcome.verifierDispatched)}`);
   check('guardian-verdict', result?.guardian?.verdict === 'clean', `the Guardian returned ${result?.guardian?.verdict ?? 'no verdict'}`);
@@ -72,16 +84,18 @@ export function verifySmoke({ instance, runId }) {
     check(`transcript-${reviewer}`, intactText, !final ? 'no accepted verdict names a transcript' : text === null ? `${final.transcript.file} cannot be read` : intactText ? 'the transcript the verdict was judged from is intact' : 'the transcript changed since it was judged');
     if (intactText) observations[reviewer] = { transcript: final.transcript.file, ...observe(text, { heading: headingOf(reviewer, batch.runId, final.briefAttempt), briefFile: briefFileOf(instance, batch.runId, reviewer, final.briefAttempt) }) };
   }
-  check('one-commit', intact(commit, 'batch-committed') && commit.commits?.length === 1 && commit.commits[0].ticket === ticket.id && COMMIT.test(sha ?? '') && gitRun(product, ['cat-file', '-e', `${sha}^{commit}`]).status === 0,
-    `${commit?.commits?.length ?? 'no'} commit(s)${sha ? `, ${sha.slice(0, 8)}` : ''}`);
+  const none = list => Array.isArray(list) && !list.length, chained = commit?.runId === batch.runId && commit.batchDigest === batch.digest && after && commit.afterDigest === after.digest;
+  check('one-commit', intact(commit, 'batch-committed') && chained && commit.commits?.length === 1 && commit.commits[0].ticket === ticket.id && none(commit.held) && none(commit.left) && none(commit.escalations)
+    && COMMIT.test(sha ?? '') && gitRun(product, ['cat-file', '-e', `${sha}^{commit}`]).status === 0,
+    `${commit?.commits?.length ?? 'no'} commit(s)${sha ? `, ${sha.slice(0, 8)}` : ''}; ${commit ? `chained to the batch and after: ${Boolean(chained)}; held ${commit.held?.length ?? '?'}, left ${commit.left?.length ?? '?'}, escalations ${commit.escalations?.length ?? '?'}` : 'no commit record'}`);
   check('settled-metered', intact(settlement, 'batch-settled') && settlement.runId === batch.runId && Array.isArray(settlement.findings) && !settlement.findings.length,
     settlement?.stage === 'batch-not-metered' ? 'marked not metered' : settlement ? `settled ${settlement.status}, findings: ${(settlement.findings ?? []).map(finding => finding.code).join(', ') || 'none'}` : 'not settled');
 
   const perDuty = Object.fromEntries(['exec', 'check', 'guard'].map(duty => [duty, (settlement?.calls ?? []).filter(call => call.duty === duty).reduce((total, call) => total + (count(call.tokens) ?? 0), 0)]));
   const reviewerTokens = Object.fromEntries(reviewers.filter(name => REVIEWER.test(name)).map(name => [name, (settlement?.reviews ?? []).filter(entry => entry.reviewer === name).reduce((total, entry) => total + (count(entry.spentTokens) ?? 0), 0)]));
   const versions = [...new Set(Object.values(observations).flatMap(entry => entry.versions))].sort();
-  const seconds = Math.round((Date.parse(settlement?.settledAt) - Date.parse(batch.openedAt)) / 1000), passed = checks.every(entry => entry.pass), kitCommit = pinnedKit(instance);
-  const evidence = { schemaVersion: 1, kitCommit: COMMIT.test(kitCommit) ? kitCommit : 'unknown', engineDigest: /^sha256:[a-f0-9]{64}$/.test(batch.runRecord?.engineDigest ?? '') ? batch.runRecord.engineDigest : 'unknown',
+  const seconds = Math.round((Date.parse(settlement?.settledAt) - Date.parse(batch.openedAt)) / 1000), passed = checks.every(entry => entry.pass);
+  const evidence = { schemaVersion: 1, kitCommit: COMMIT.test(kitCommit ?? '') ? kitCommit : 'unknown', engineDigest: /^sha256:[a-f0-9]{64}$/.test(batch.runRecord?.engineDigest ?? '') ? batch.runRecord.engineDigest : 'unknown',
     runtimeVersion: versions.length === 1 ? versions[0] : 'unknown', date: /^\d{4}-\d{2}-\d{2}/.test(settlement?.settledAt ?? '') ? settlement.settledAt.slice(0, 10) : new Date().toISOString().slice(0, 10), passed,
     checks: checks.map(({ name, pass }) => ({ name: name.replace(/[^a-z-]/g, '?'), pass })),
     observations: Object.fromEntries(Object.entries(observations).filter(([name]) => REVIEWER.test(name)).map(([name, entry]) => [name, { briefCarriage: CARRIAGE.includes(entry.briefCarriage) ? entry.briefCarriage : 'unknown', reportSource: SOURCE.includes(entry.reportSource) ? entry.reportSource : 'none' }])),

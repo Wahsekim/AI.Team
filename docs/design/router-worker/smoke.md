@@ -30,8 +30,9 @@ and Security, `kit.sensitive-word` flags Security). The check method of the
 catalog is on by default, so method injection runs live; `--method none` turns
 it off. The verification command is the first confirmed one, or `--command`.
 The sensitive paths come from the newest archived batch, or `--sensitive`.
-`plan` refuses a team that is not live, an open batch, the product's default
-branch and an empty `allowedCommands`, and says what to do.
+`plan` refuses a team that is not live, an open batch, a product root that is
+not the top of a Git repository, the product's default branch and an empty
+`allowedCommands`, and says what to do.
 
 Then follow the steps it prints: `before SMOKE-BATCH.json --receipt`, the
 Workflow tool by the receipt's `scriptPath`, `after`, `reconcile-run.mjs`,
@@ -44,21 +45,24 @@ node kit/scripts/rw-smoke.mjs verify --instance . [--run <run id>]
 
 ## What verify checks
 
-`verify` reads the newest archived batch whose ticket is `SMOKE-<n>` (or
-`--run`). Each check passes or fails with one line of reason on standard
-error; it exits 0 only when all pass.
+`verify` reads the newest archived batch whose only ticket is `SMOKE-<n>` (or
+`--run`). It refuses a batch with any other ticket, and a batch record that is
+not intact, and writes nothing then. Each check passes or fails with one line
+of reason on standard error; it exits 0 only when all pass.
 
 | Check | Passes when |
 |---|---|
+| `kit-commit` | the batch record holds the kit commit `before` sealed in it; a batch opened by an earlier kit, or on an unpinned kit, fails. The evidence names that commit, never the pin at verify time |
 | `launch-script` | the archived launch script is the pinned engine with the frozen arguments |
 | `after-accepted` | the batch, `after` and the kept return are intact and chained, the return accounted |
+| `monitoring-attested` | `reconcile-run.mjs --monitoring` attested the run (`complete` or `partial`); `missing` fails |
 | `ticket-passed`, `checker-dispatched`, `guardian-verdict` | the ticket passed, its checker ran, the Guardian returned `clean` |
 | `verification-settled` | `after` ran the commands, they passed and changed nothing, the committed tree is `verified` |
 | `document-check` | no `TICKET_FILES_FAILED`, and the committed note holds a relative link that resolves in the commit |
 | `reviewers-required` | the note required every reviewer |
 | `review-<reviewer>` | the reviewer has an accepted verdict that passed the ticket |
 | `transcript-<reviewer>` | the transcript the verdict was judged from is still there, unchanged |
-| `one-commit` | one commit, of the ticket, that the product holds |
+| `one-commit` | the commit record is chained to the batch and `after`, holds one commit, of the ticket, that the product holds, and nothing held, left or escalated |
 | `settled-metered` | the batch is settled from a meter, with no finding |
 
 For each reviewer it records how the brief was carried (`file-read` or
@@ -77,12 +81,24 @@ text.
 
 `config/router-worker/smoke-evidence.json` is a list of sanitized evidence
 objects. A maintainer who ran a passing smoke appends the object `verify`
-printed, unchanged, in a kit pull request; it then covers every instance on
-that kit commit and Claude Code version.
+printed, unchanged, in a kit pull request.
+
+Evidence run on kit commit A covers an instance that pins commit P on the same
+Claude Code version when A is P, or A is an ancestor of P in the instance's
+`kit/` clone and no file of the runtime boundary changed between them
+(`RUNTIME_BOUNDARY` in `src/router-worker/smoke-evidence.mjs`: the engine,
+`src/router-worker/`, `src/loop/`, `rw-batch.mjs`, `reconcile-run.mjs`,
+`measure-spawn.mjs`, `scripts/hooks/` and `config/router-worker/` except the
+evidence list). So the pull request that adds the evidence, and a later kit
+that changes only docs, are still covered. When git cannot answer (A is not in
+the clone, or an error), the evidence covers nothing. The same rule applies to
+the instance's own `smoke/*.json`: an upgrade that leaves the boundary alone
+asks for no new smoke.
 
 `validate-team.sh --mode deployment` checks a live Router/Worker team: `PASS -
-rw-smoke` when a passing smoke for the pinned kit commit and the installed
-Claude Code is in the instance's `smoke/` or in the kit's list, otherwise a
+rw-smoke` when passing smoke evidence that covers the pinned kit commit on the
+installed Claude Code is in the instance's `smoke/` or in the kit's list, and
+it names the commit the smoke ran on when that is not the pin; otherwise a
 WARN that names what is missing and the command to run, or that the version
 is unknown when `claude` is not on the path. The receipt of `before` carries
 the same as `smoke`, for the PM to tell the owner. Neither refuses a batch.

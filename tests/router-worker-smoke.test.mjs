@@ -11,9 +11,11 @@ import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { loadReview } from '../src/router-worker/review-triggers.mjs';
 import { planSmoke, SMOKE_FILE } from '../src/router-worker/smoke-plan.mjs';
 import { verifySmoke } from '../src/router-worker/smoke-verify.mjs';
+import { covers, smokeFor } from '../src/router-worker/smoke-evidence.mjs';
+import { digest } from '../src/loop/contracts.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
-import { live, runBatch, transcriptOf, reportOf, briefReads, flaggedReads, COMMANDS } from './fixtures/router-worker/review.mjs';
+import { live, runBatch, transcriptOf, reportOf, failing, briefReads, flaggedReads, COMMANDS } from './fixtures/router-worker/review.mjs';
 
 const MARK = 'ZQXMARK';
 const handedBack = report => `Review done.\n\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n`;
@@ -31,7 +33,7 @@ const settle = (f, meter, runId) => settleBatch({ ...f.common, meter, rules: loa
 // The whole smoke on the fixture team: plan, before, the engine on mock agents, after, both reviews by file with a hand-back,
 // resolve, commit and settle. `architect`: the reports Architect returns, one per attempt.
 async function smokeRun(t, { architect = [null], markers = false } = {}) {
-  const f = live(t), planned = planSmoke({ instance: f.root, sensitive: ['src/auth/**'] });
+  const f = live(t), kitCommit = pinKit(f), planned = planSmoke({ instance: f.root, sensitive: ['src/auth/**'] });
   assert.equal(planned.errors, undefined, JSON.stringify(planned.errors));
   const { tickets: [planTicket], ...fields } = JSON.parse(f.read(SMOKE_FILE));
   const smokeTicket = markers ? { ...planTicket, title: `${MARK} title`, goal: `${MARK} goal`, commitMessage: `${MARK} commit` } : planTicket;
@@ -46,8 +48,28 @@ async function smokeRun(t, { architect = [null], markers = false } = {}) {
   const archived = f.commit().errors ? abortBatch(f.common) : null;
   assert.equal(archived?.errors, undefined);
   assert.equal(settle(f, withReviewers(meterOf({ ...f, open, guardianBrief }, [12000, 6000, 5000]), rows), open.runId).errors, undefined);
-  return { f, open, planned, rows };
+  attest(f, open.runId);
+  return { f, open, planned, rows, kitCommit };
 }
+// A versioned kit, pinned in kit.lock as a two-root instance pins it; a further commit with `files`, when given.
+function pinKit(f, files) {
+  if (!files) { git(f.kit, 'init', '-q'); git(f.kit, 'add', '-A'); git(f.kit, 'commit', '-q', '-m', 'kit'); }
+  else { for (const [path, text] of Object.entries(files)) { mkdirSync(join(f.kit, path, '..'), { recursive: true }); writeFileSync(join(f.kit, path), text); } git(f.kit, 'add', '-A'); git(f.kit, 'commit', '-q', '-m', 'kit change'); }
+  const sha = git(f.kit, 'rev-parse', 'HEAD').trim(); writeFileSync(join(f.root, 'kit.lock'), `instance_schema=1\nkit_commit=${sha}\n`);
+  return sha;
+}
+// The PM's monitoring attestation of the run, written by the real reconciler from the kept return.
+function attest(f, runId) {
+  const attestation = join(f.base, 'attestation.json');
+  writeFileSync(attestation, JSON.stringify({ runId, observer: 'the PM', intervalStartUtc: '2026-12-02T10:00:00Z', intervalEndUtc: '2026-12-02T10:30:00Z', coverage: 'attended', q3Events: [], q4Events: [], notes: 'smoke' }));
+  const done = spawnSync(process.execPath, [join(f.kit, 'scripts/reconcile-run.mjs'), join(f.root, 'batches', runId, 'return.json'), f.root, '--monitoring', attestation], { encoding: 'utf8' });
+  assert.equal(done.status, 0, done.stdout + done.stderr);
+}
+// A record changed and sealed again, as a kit of another version would have written it; an undefined value drops the field.
+const reseal = (path, change) => {
+  const { digest: _, ...body } = Object.fromEntries(Object.entries({ ...JSON.parse(readFileSync(path, 'utf8')), ...change }).filter(([, value]) => value !== undefined));
+  writeFileSync(path, JSON.stringify({ ...body, digest: digest(body) }));
+};
 const failed = verified => verified.record.checks.filter(entry => !entry.pass).map(entry => entry.name);
 
 test('plan writes one ticket whose new note every reviewer must review by the kit\'s own triggers, with the confirmed command and the catalog\'s check method', t => {
@@ -75,19 +97,21 @@ test('plan refuses, saying what to do, a team that is not live, an open batch, t
   writeFileSync(join(f.root, BATCH_FILE), '{}'); assert.match(plan(), /A batch is open/); rmSync(join(f.root, BATCH_FILE));
   const main = git(f.product, 'branch', '--format=%(refname:short)').split('\n').find(name => ['main', 'master'].includes(name));
   git(f.product, 'checkout', '-q', main); assert.match(plan(), /default branch.*scratch branch/);
+  writeFileSync(profilePath, JSON.stringify({ ...profile, spec: { ...profile.spec, project: { ...profile.spec.project, productRoot: f.base } } }));
+  assert.match(plan(), /is not the top of its own Git repository; productRoot in profiles\/team-mode\.json/);
 });
 
 test('a whole smoke verifies: every check passes, the runtime observations are recorded, and the evidence holds none of the instance\'s strings', async t => {
-  const { f, open, rows } = await smokeRun(t, { markers: true }), verified = verifySmoke({ instance: f.root });
+  const { f, open, rows, kitCommit } = await smokeRun(t, { markers: true }), verified = verifySmoke({ instance: f.root });
   assert.equal(verified.errors, undefined, JSON.stringify(verified.errors));
   assert.deepEqual(failed(verified), [], JSON.stringify(verified.record.checks, null, 1));
-  assert.deepEqual(verified.record.checks.map(entry => entry.name), ['launch-script', 'after-accepted', 'ticket-passed', 'checker-dispatched', 'guardian-verdict', 'verification-settled', 'document-check', 'reviewers-required',
+  assert.deepEqual(verified.record.checks.map(entry => entry.name), ['kit-commit', 'launch-script', 'after-accepted', 'monitoring-attested', 'ticket-passed', 'checker-dispatched', 'guardian-verdict', 'verification-settled', 'document-check', 'reviewers-required',
     'review-security', 'transcript-security', 'review-architect', 'transcript-architect', 'one-commit', 'settled-metered']);
   const { evidence } = verified;
   assert.deepEqual(evidence.observations, { security: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' }, architect: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' } });
   assert.deepEqual([evidence.passed, evidence.runtimeVersion, evidence.tokens.reviewers, evidence.tokens.perDuty], [true, '9.9.9', { security: 40000, architect: 40001 }, { exec: 12010, check: 6010, guard: 5010 }]);
   assert.ok(Number.isSafeInteger(evidence.tokens.mainSession) && Number.isSafeInteger(evidence.wallClockSeconds));
-  assert.match(evidence.engineDigest, /^sha256:[a-f0-9]{64}$/); assert.equal(evidence.kitCommit, 'unknown', 'the fixture kit is unversioned');
+  assert.match(evidence.engineDigest, /^sha256:[a-f0-9]{64}$/); assert.equal(evidence.kitCommit, kitCommit, 'the kit the batch opened on');
   assert.deepEqual(Object.keys(evidence).sort(), ['checks', 'date', 'engineDigest', 'kitCommit', 'observations', 'passed', 'runtimeVersion', 'schemaVersion', 'tokens', 'wallClockSeconds']);
   const shown = JSON.stringify(evidence);
   for (const secret of [MARK, open.runId, 'SMOKE-1', f.base, f.root, f.product, 'kit-smoke', 'migrations', ...rows.map(([file, wrapper]) => wrapper), ...rows.map(([file]) => file)]) assert.ok(!shown.includes(secret), `${secret} leaked into ${shown}`);
@@ -112,6 +136,54 @@ test('verify names the check that fails when the launch script, the commit or th
   const cli = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-smoke.mjs'), 'verify', '--instance', f.root, '--run', 'absent-run'], { encoding: 'utf8' });
   assert.equal(cli.status, 2); assert.match(cli.stderr, /No archived batch of that run id/);
   assert.deepEqual(failed(verifySmoke({ instance: f.root })), []);
+});
+
+test('verify records the kit the batch opened on, not the pin at verify time, and fails kit-commit for a record without one', async t => {
+  const { f, open, kitCommit } = await smokeRun(t), upgraded = pinKit(f, { 'docs/later.md': '# later\n' });
+  assert.notEqual(upgraded, kitCommit);
+  const verified = verifySmoke({ instance: f.root });
+  assert.deepEqual(failed(verified), []); assert.equal(verified.evidence.kitCommit, kitCommit, 'an upgrade after the run is not credited');
+  const record = join(f.root, 'batches', open.runId, 'batch.json'), kept = readFileSync(record, 'utf8');
+  reseal(record, { kit: undefined });
+  const earlier = verifySmoke({ instance: f.root });
+  assert.ok(failed(earlier).includes('kit-commit'), failed(earlier).join(', ')); assert.equal(earlier.evidence.kitCommit, 'unknown', 'never the current pin');
+  assert.match(earlier.record.checks.find(entry => entry.name === 'kit-commit').reason, /seals no kit commit: an earlier kit opened it/);
+  writeFileSync(record, kept);
+});
+
+test('verify fails monitoring-attested without the PM\'s attestation, and one-commit for a commit record that is not chained or that held, left or escalated anything', async t => {
+  const { f, open } = await smokeRun(t), lifecycle = join(f.root, 'agents/lifecycle.md'), ledger = readFileSync(lifecycle, 'utf8');
+  writeFileSync(lifecycle, ledger.split('\n').filter(line => !line.startsWith('- Monitoring attestation ')).join('\n'));
+  const unattested = verifySmoke({ instance: f.root });
+  assert.deepEqual(failed(unattested), ['monitoring-attested']); assert.match(unattested.record.checks.find(entry => entry.name === 'monitoring-attested').reason, /^missing: no one attested/);
+  writeFileSync(lifecycle, ledger);
+  const file = join(f.root, 'batches', open.runId, 'commit.json'), kept = readFileSync(file, 'utf8');
+  for (const change of [{ held: [{ ticket: 'US-02', reason: 'rejected' }] }, { left: ['notes.txt'] }, { escalations: [{ runIds: [open.runId] }] }, { batchDigest: `sha256:${'0'.repeat(64)}` }, { afterDigest: `sha256:${'0'.repeat(64)}` }]) {
+    reseal(file, change);
+    assert.deepEqual(failed(verifySmoke({ instance: f.root })), ['one-commit'], JSON.stringify(change));
+    writeFileSync(file, kept);
+  }
+  assert.deepEqual(failed(verifySmoke({ instance: f.root })), []);
+});
+
+test('verify refuses a batch that is not one SMOKE ticket, also by --run, and a record that is not intact, writing nothing', async t => {
+  const f = live(t), planned = planSmoke({ instance: f.root, sensitive: ['src/auth/**'] });
+  const { tickets: [smokeTicket], ...fields } = JSON.parse(f.read(SMOKE_FILE)), note = `# Kit smoke\n\nSee [${planned.link}](../../../${planned.link}).\n`;
+  const other = { ...smokeTicket, id: 'US-02', title: 'Ticket US-02', goal: 'Goal of US-02', acceptance: ['US-02 acceptance holds'], paths: ['src/authz.js'] };
+  const { open } = await runBatch(f, [smokeTicket, other], { [planned.path]: note, 'src/authz.js': 'export const token = "x";\n' }, fields);
+  for (const reviewer of ['security', 'architect']) {
+    const made = f.brief(reviewer), report = reviewer === 'security' ? failing(reportOf(made), 'US-02', 'kit.sec.secret-in-code') : reportOf(made);
+    assert.equal(f.judge(reviewer, byFile(f, made, { report })).outcome, 'accepted');
+  }
+  assert.deepEqual(f.resolve().removed.map(entry => entry.ticket), ['US-02'], 'the second ticket is held');
+  assert.equal(f.commit().errors, undefined);
+  assert.match(refused(verifySmoke({ instance: f.root, runId: open.runId })), /is not a smoke: a smoke holds exactly one SMOKE-<n> ticket, and it holds 2 \(SMOKE-1, US-02\)/);
+  assert.match(refused(verifySmoke({ instance: f.root })), /No archived batch has a SMOKE- ticket/);
+  const record = join(f.root, 'batches', open.runId, 'batch.json'), body = JSON.parse(readFileSync(record, 'utf8'));
+  writeFileSync(record, JSON.stringify({ ...body, tickets: [smokeTicket] }));
+  assert.match(refused(verifySmoke({ instance: f.root, runId: open.runId })), /not intact or names another run; nothing was written/);
+  assert.ok(!existsSync(join(f.root, 'smoke')), 'no smoke record was written');
+  assert.match(refused(verifySmoke({ instance: f.root, runId: '../escape' })), /No archived batch of that run id/);
 });
 
 test('verify fails review-architect when Architect\'s review was not obtained', async t => {
@@ -147,6 +219,23 @@ test('validate-team --mode deployment warns until a passing smoke is on record f
   const profile = JSON.parse(f.read('profiles/team-mode.json'));
   writeFileSync(join(f.root, 'profiles/team-mode.json'), JSON.stringify({ ...profile, mode: 'specialist' }));
   assert.deepEqual(smokeLine(f, PATH), [], 'only a live Router/Worker team is checked');
+});
+
+test('evidence run on an earlier kit commit covers the pin only when no runtime-boundary file changed since, in the kit list and in the instance\'s records', t => {
+  const f = live(t), ran = pinKit(f), PATH = runtimePath(t, f, '9.9.9'), list = join(f.kit, 'config/router-worker/smoke-evidence.json');
+  const docsOnly = pinKit(f, { 'docs/later.md': '# later\n', 'config/router-worker/smoke-evidence.json': JSON.stringify([evidenceOf(ran, '9.9.9')]) });
+  assert.deepEqual([covers(f.kit, ran, ran), covers(f.kit, ran, docsOnly), covers(f.kit, docsOnly, ran)], [true, true, false], 'the pin, a descendant with docs and the evidence list only, not an older pin');
+  assert.equal(covers(f.kit, 'f'.repeat(40), docsOnly), false, 'a commit the clone does not hold covers nothing');
+  assert.equal(covers(join(f.base, 'no-kit'), ran, docsOnly), false, 'a git error covers nothing');
+  assert.equal(smokeLine(f, PATH)[0], `PASS - rw-smoke: live smoke passed 2026-12-02 (kit) for kit ${docsOnly.slice(0, 7)} on Claude Code 9.9.9 (run on kit ${ran.slice(0, 7)}, no runtime-boundary change since)`);
+  mkdirSync(join(f.root, 'smoke')); writeFileSync(join(f.root, 'smoke/run.json'), JSON.stringify({ passed: true, evidence: { ...evidenceOf(ran, '9.9.9'), date: '2026-12-03' } }));
+  assert.deepEqual(smokeFor({ instance: f.root, runtime: '9.9.9' }).passed, { date: '2026-12-03', source: 'instance', ranOn: ran });
+  const boundary = pinKit(f, { 'src/router-worker/smoke-plan.mjs': `${readFileSync(join(f.kit, 'src/router-worker/smoke-plan.mjs'), 'utf8')}\n` });
+  assert.equal(covers(f.kit, ran, boundary), false); assert.equal(covers(f.kit, docsOnly, boundary), false);
+  assert.equal(smokeFor({ instance: f.root, runtime: '9.9.9' }).passed, null, 'neither the kit list nor the instance record covers a runtime change');
+  assert.match(smokeLine(f, PATH)[0], new RegExp(`^WARN - rw-smoke: no live smoke evidence for kit ${boundary.slice(0, 7)} on Claude Code 9\\.9\\.9`));
+  writeFileSync(list, JSON.stringify([evidenceOf(boundary, '9.9.9')]));
+  assert.deepEqual(smokeFor({ instance: f.root, runtime: '9.9.9' }).passed, { date: '2026-12-02', source: 'kit', ranOn: boundary }, 'evidence for the pin itself');
 });
 
 test('the receipt says whether a smoke is on record, and shows the first five trigger changes with their counts', t => {

@@ -907,13 +907,13 @@ fi
 RW_LIVE=0
 SM_SRC="src/router-worker/smoke-evidence.mjs"
 if [ "$DEPLOYED" = 1 ] && [ "$TWO_ROOT" = 1 ] && [ -f "$KIT/$SM_SRC" ] && command -v node >/dev/null 2>&1; then
-  SM_OUT=$(node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { smokeFor } = await import(src); const { readFileSync } = await import("node:fs");
+  SM_OUT=$(node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { smokeFor, ranOn } = await import(src); const { readFileSync } = await import("node:fs");
 let profile = null; try { profile = JSON.parse(readFileSync(`${root}/profiles/team-mode.json`, "utf8")); } catch {}
 if (profile?.mode !== "router-worker" || profile.status !== "live") process.exit(0);
 const s = smokeFor({ instance: root }), run = "run node kit/scripts/rw-smoke.mjs plan --instance . and follow its steps";
 if (s.runtime === "unknown") console.log(`WARN Claude Code version unknown (claude not on PATH, or it printed no version): smoke evidence cannot be matched; ${run} once it is installed`);
 else if (s.kitCommit === "unknown") console.log(`WARN the kit commit is not pinned (kit.lock): smoke evidence cannot be matched`);
-else if (s.passed) console.log(`PASS live smoke passed ${s.passed.date} (${s.passed.source}) for kit ${s.kitCommit.slice(0, 7)} on Claude Code ${s.runtime}`);
+else if (s.passed) console.log(`PASS live smoke passed ${s.passed.date} (${s.passed.source}) for kit ${s.kitCommit.slice(0, 7)} on Claude Code ${s.runtime}${ranOn(s)}`);
 else console.log(`WARN no live smoke evidence for kit ${s.kitCommit.slice(0, 7)} on Claude Code ${s.runtime} (smoke/*.json or kit/config/router-worker/smoke-evidence.json): ${run}`);' "$KIT/$SM_SRC" "$ROOT" 2>&1)
   case "$SM_OUT" in
     "") ;;
