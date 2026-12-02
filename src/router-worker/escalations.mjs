@@ -61,7 +61,8 @@ const openEscalations = instance => { const lifted = liftedIn(instance); return 
 const MAX_UNCOMMITTED_RUNS = 3;
 const EXHAUSTED = 'attempts-exhausted';
 // Why a run was not committed, as far as its archive tells: the ticket's own check, or the findings of its batch.
-export const runSaid = run => `${run.runId}${same(run.ticket, run.as ?? run.ticket) ? '' : ` as ${run.ticket}`} (${run.status === 'passed' ? `passed${run.findings?.length ? `; batch findings: ${run.findings.join(', ')}` : ', not committed'}` : 'did not pass its check'})`;
+const notPassed = run => run.ticketFiles === 'failed' ? 'its check passed; the kit\'s check of its files failed' : run.waitsOn ? `its check passed; it builds on ${run.waitsOn.join(', ')}, which was not delivered` : 'did not pass its check';
+export const runSaid = run => `${run.runId}${same(run.ticket, run.as ?? run.ticket) ? '' : ` as ${run.ticket}`} (${run.status === 'passed' ? `passed${run.findings?.length ? `; batch findings: ${run.findings.join(', ')}` : ', not committed'}` : notPassed(run)})`;
 // ADR 0010, amendment of 2026-11-27: a ticket whose runs without a commit reach the cap goes to the owner, whatever kept each
 // from being committed. The escalation is told by the latest run and the ticket's id in it, so a new id that continues or
 // resumes that work meets the same one. It names no paths: a ticket that only shares a file is not blocked. The owner's

@@ -73,6 +73,17 @@ function projectLine(snap) {
 <div class="project-stats"><span>${S.batchTokens}<strong class="num">${field(batch ? batch.tokens : snap.batch, int, { reason: true })}</strong></span>${batch ? `<span data-stat="main-session">${S.mainSession}<strong class="num">${field(batch.mainSession, int, { reason: true })}</strong></span>` : ''}<span>${S.batchBlockers}<strong class="num">${field(blockers, v => v.length)}</strong></span><span>${S.instanceTokens}<strong class="num">${field(snap.instanceTokens, int)}</strong></span></div></div>`
 }
 
+const ATTENDED_SHOWN = 10
+
+function attendedLine(snap) {
+  const a = snap.attended.value
+  if (!a) return ''
+  const label = a.afterBatch ? S.attended.afterBatch : S.attended.noBatch, n = a.entries.length
+  const shown = a.entries.slice(-ATTENDED_SHOWN).reverse().map(e => `<li>[${esc(e.number)}] ${esc(e.title)} · ${esc(e.ticket ?? '?')} · ${esc(e.status ?? '?')}</li>`).join('')
+  const more = n > ATTENDED_SHOWN ? `<span class="muted">and ${int(n - ATTENDED_SHOWN)} earlier</span>` : ''
+  return `<section class="attended" data-attended="${n}"><strong>${label}: ${n ? `${int(n)} entr${n === 1 ? 'y' : 'ies'}` : S.attended.none}</strong>${n ? `<ol>${shown}</ol>${more}` : ''}</section>`
+}
+
 function roundDots(batch) {
   const cur = batch.roundCurrent.value, max = batch.roundCeiling.value
   if (!Number.isInteger(cur) || !Number.isInteger(max)) return ''
@@ -278,6 +289,6 @@ export function render(snap, { refresh = null } = {}) {
   const title = snap.project.name.value ? `AI.Team · ${snap.project.name.value}` : 'AI.Team dashboard'
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${CSP}">${refresh ? `<meta http-equiv="refresh" content="${Number(refresh)}">` : ''}<title>${esc(title)}</title><style>${CSS}</style></head>
-<body><div class="dash">${appbar(snap)}${quotaBar(snap, t)}${projectLine(snap)}${workspace(snap, t)}${footer(snap, t, refresh)}</div><script>${CLIENT}</script></body></html>
+<body><div class="dash">${appbar(snap)}${quotaBar(snap, t)}${projectLine(snap)}${attendedLine(snap)}${workspace(snap, t)}${footer(snap, t, refresh)}</div><script>${CLIENT}</script></body></html>
 `
 }

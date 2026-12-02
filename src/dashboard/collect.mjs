@@ -13,6 +13,7 @@ import { readQuota, QUOTA_FILE } from './quota.mjs'
 
 const MODE_FILE = 'profiles/team-mode.json'
 const PROJECT_FILE = 'profiles/project.md'
+const LIFECYCLE_FILE = 'agents/lifecycle.md'
 const MEASURE_SPAWN = fileURLToPath(new URL('../../scripts/measure-spawn.mjs', import.meta.url))
 const SETTLED_WHEN = 'figure exists at settlement, after the batch closes'
 const ARTIFACTS = ['batch.json', 'return.json', 'after.json', 'settlement.json', 'commits.json', 'commit.json', 'reviews.json', 'abandoned.json']
@@ -227,6 +228,23 @@ function projectName(inst, teamMode) {
   }
 }
 
+// A batch's entries are the `## [NNN]` lines right under its `### BATCH` header, as reconcile-run.mjs writes and reads
+// them. The `## [NNN]` entries after that run are work the PM did attended, outside any batch.
+function attendedWork(inst) {
+  const path = join(inst, LIFECYCLE_FILE)
+  if (!existsSync(path)) return unavailable(`no ${LIFECYCLE_FILE} in this instance`)
+  const lines = readFileSync(path, 'utf8').split('\n'), last = lines.findLastIndex(line => line.startsWith('### BATCH '))
+  let start = last + 1
+  if (last !== -1) while (lines[start]?.startsWith('## [')) start++
+  const entries = []
+  for (const line of lines.slice(start)) {
+    const head = /^## \[(\d+)\]\s*(.*?)\s*$/.exec(line), item = /^- (Ticket|Status):\s*(.*?)\s*$/.exec(line)
+    if (head) entries.push({ number: head[1], title: head[2], ticket: null, status: null })
+    else if (item && entries.length) entries.at(-1)[item[1].toLowerCase()] = item[2]
+  }
+  return derived({ afterBatch: last !== -1, entries }, `${LIFECYCLE_FILE}: ## [NNN] entries after the last ### BATCH header`)
+}
+
 export function collect(inst, opts = {}) {
   const now = opts.now ?? new Date()
   const teamMode = readJSON(join(inst, MODE_FILE))
@@ -257,9 +275,11 @@ export function collect(inst, opts = {}) {
     milestone: notApplicable('the instance declares no milestone scope'),
     history: historyOf([...archived, ...(openRec?.['batch.json'].data ? [openRec] : [])]),
     instanceTokens: mode === 'router-worker' ? instanceTokens(settlements) : unavailable('specialist mode keeps no settled batch'),
+    attended: attendedWork(inst),
     batch,
     sources: [
       { name: 'team mode', path: MODE_FILE, found: Boolean(teamMode) },
+      { name: 'lifecycle', path: LIFECYCLE_FILE, found: existsSync(join(inst, LIFECYCLE_FILE)) },
       { name: 'batch records', path: rec ? rec['batch.json'].rel : `${ARCHIVE}/`, found: Boolean(rec) },
       { name: 'settlement', path: rec?.['settlement.json'].rel ?? 'settlement.json', found: Boolean(rec?.['settlement.json'].data) },
       { name: 'tool-activity log', path: LOG_FILE, found: ctx.log.length > 0 },

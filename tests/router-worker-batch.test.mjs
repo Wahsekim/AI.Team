@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync, existsSync, mkdirSync, rmSync, appendFileSync, readdirSync, chmodSync, symlinkSync, cpSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { beforeBatch, abortBatch, BATCH_FILE, AFTER_FILE, RETURN_FILE, RECORDS } from '../src/router-worker/batch.mjs';
+import { beforeBatch, abortBatch, outsideNow, BATCH_FILE, AFTER_FILE, RETURN_FILE, RECORDS } from '../src/router-worker/batch.mjs';
 import { commitBatch, HOLD_ALL, LIMITS_PROPOSAL } from '../src/router-worker/batch-close.mjs';
 import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
@@ -18,7 +18,7 @@ import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 
 const refusal = result => result.errors?.[0];
-const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000 }, methods: { check: 'none' }, ...extra });
+const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, methods: { check: 'none' }, ...extra });
 const batchOf = (...tickets) => ({ tickets, verificationCommands: ['npm test'], sensitivePaths: ['src/auth/**'], nextLifecycleNumber: 1 });
 // A live Router/Worker team whose product is on a working branch.
 function live(t) {
@@ -215,7 +215,7 @@ test('before refuses, and leaves the lock free and the boundary closed, when the
   await refused(batchOf(ticket('US-01', ['src/a.js'], { acceptance: [] })), /US-01 is incomplete: acceptance missing/);
   await refused(batchOf(ticket('US-01', ['src/a.js'], { goal: undefined })), /incomplete: goal/);
   await refused({ ...batchOf(ticket('US-01', ['src/a.js'])), budgetCeilingTokens: 999999 }, /must carry/, undefined);
-  await refused(batchOf(ticket('US-01', ['src/a.js'], { estimate: { execTokens: 150000, checkTokens: 60000, reworkTokens: 6000 } })), /cannot be frozen.*estimate/i);
+  await refused(batchOf(ticket('US-01', ['src/a.js'], { estimate: { execTokens: 150000, checkTokens: 60000, reworkTokens: 6000, outputTokens: 8000 } })), /cannot be frozen.*estimate/i);
   // Refusals that come after the lock was taken give it back.
   await refused(batchOf(ticket('US-01', ['src/a.js'])), /injected preflight/, { manifest: () => ({ errors: [{ reason: 'injected preflight failure' }] }) });
   await refused(batchOf(ticket('US-01', ['src/a.js'])), /could not be prepared: boom/, { manifest: () => { throw Error('boom'); } });
@@ -244,6 +244,37 @@ test('before refuses, and leaves the lock free and the boundary closed, when the
   rmSync(join(f.root, 'holiday/.switch-in-progress.json'));
   const specialist = fixture(t);
   assert.match(refusal(await beforeBatch({ teamRoot: specialist.kit, instanceRoot: specialist.root, batch: batchOf(ticket('US-01', ['src/a.js'])) })).reason, /not live in Router\/Worker mode/);
+});
+
+const output = (id, outputTokens) => ticket(id, [`src/${id}.js`], { estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens } });
+const refusedWith = async (f, batch, code, pattern) => { const refused = refusal(await f.before(batch)); assert.equal(refused?.code, code, JSON.stringify(refused)); assert.match(refused.reason, pattern); f.untouched(); return refused.reason; };
+
+test('before refuses a ticket without an output estimate', async t => {
+  const f = live(t);
+  assert.match(refusal(await f.before(batchOf(ticket('US-01', ['src/a.js'], { estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000 } })))).reason, /estimate must carry exactly execTokens, checkTokens, reworkTokens, outputTokens/); f.untouched();
+  assert.match(refusal(await f.before(batchOf(output('US-01', 0)))).reason, /outputTokens must be a whole number above 0/); f.untouched();
+});
+
+test('before refuses a ticket whose output estimate reaches the allowance, and says to split it', async t => {
+  const f = live(t);
+  // A design document of about 350 lines spent 32494 output tokens at effort high, above the default allowance of 15000.
+  const reason = await refusedWith(f, batchOf(output('US-01', 2000), output('US-02', 32494)), 'TICKET_OUTPUT_OVER_ALLOWANCE', /US-02 is estimated at 32494 output tokens, which reaches the output allowance per ticket of 15000/);
+  assert.match(reason, /Split it into smaller tickets.*by document section or by component, with "dependsOn"/); assert.match(reason, /owner's decision.*team-mode\.mjs limits, and not the default remedy/);
+  await refusedWith(f, batchOf(output('US-01', 15000)), 'TICKET_OUTPUT_OVER_ALLOWANCE', /15000 output tokens, which reaches/);
+});
+
+test('before refuses a batch whose output estimates and the Guardian\'s share reach the engine\'s stop line', async t => {
+  const f = live(t);
+  // Two tickets each within the allowance can still cross it: 2 x 15000 + 6000 = 36000, stop line 28800.
+  const reason = await refusedWith(f, batchOf(output('US-01', 12000), output('US-02', 12000)), 'BATCH_OUTPUT_OVER_STOP_LINE', /estimated at 24000 output tokens; with the Guardian's share of 6000 that is 30000, which reaches the engine's stop line of 28800 \(80% of the ceiling of 36000\)/);
+  assert.match(reason, /Move tickets to a later batch, or split them/); assert.match(reason, /team-mode\.mjs limits, and not the default remedy/);
+  await refusedWith(f, batchOf(output('US-01', 11400), output('US-02', 11400)), 'BATCH_OUTPUT_OVER_STOP_LINE', /that is 28800, which reaches/);
+});
+
+test('a batch whose output estimates fit below the stop line opens, with the ceiling as computed', async t => {
+  const f = live(t), record = await f.before(batchOf(output('US-01', 11399), output('US-02', 11400)));
+  assert.equal(record.errors, undefined, JSON.stringify(record.errors));
+  assert.equal(record.args.budgetCeilingTokens, 36000, 'the ceiling is still N times the allowance plus the Guardian\'s share'); assert.deepEqual(record.ceiling, { outputTokens: 36000, stopLine: 28800 });
 });
 
 test('start as is: a repository that is not clean starts only on the explicit word, which is logged with the paths; ignored build output never counts', async t => {
@@ -277,18 +308,18 @@ test('CLI: before prints the batch record with the preflight manifest chained in
   assert.equal(cleared.status, 0, cleared.stderr); assert.equal(JSON.parse(cleared.stdout).stage, 'batch-aborted'); assert.equal(readLease({ productRoot: f.product }).status, 'free'); assert.equal(run('abort', '--instance', f.root).status, 2);
 });
 
-test('CLI: before --receipt prints the run id, the digest, what the owner is told, the next step and the args of the record unchanged, in fewer bytes', t => {
+test('CLI: before --receipt prints the run id, the digest, what the owner is told, the launch script and the next step, in fewer bytes', t => {
   const f = npmTestPasses(live(t)), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });
   writeFileSync(file, JSON.stringify(batchOf(ticket('US-01', ['src/a.js'])))); writeFileSync(join(f.product, 'notes.txt'), 'x\n');
   assert.equal(run('before', file, '--instance', f.root, '--receipt', '--receipt').status, 1);
   const done = run('before', file, '--instance', f.root, '--receipt', '--start-as-is');
   assert.equal(done.status, 0, done.stdout + done.stderr);
   const receipt = JSON.parse(done.stdout), record = JSON.parse(readFileSync(join(f.root, BATCH_FILE), 'utf8'));
-  assert.equal(JSON.stringify(receipt.args), JSON.stringify(record.args), 'the args the engine gets are the record\'s, byte for byte'); assert.equal(digest(receipt.args), digest(record.args));
-  assert.deepEqual([receipt.runId, receipt.digest, receipt.record], [record.runId, record.digest, join(f.root, BATCH_FILE)]);
+  assert.equal(receipt.args, undefined, 'the args stay in the record and in the launch script');
+  assert.deepEqual([receipt.runId, receipt.digest, receipt.record, receipt.scriptPath], [record.runId, record.digest, join(f.root, BATCH_FILE), join(f.root, 'rw-batch-launch.js')]);
   assert.deepEqual([receipt.startedAsIs, receipt.preexisting], [true, ['notes.txt']]);
   assert.deepEqual([receipt.triggerChanges, receipt.outsideCommits, receipt.ceiling], [record.triggerChanges, record.outsideCommits, record.ceiling]);
-  assert.match(receipt.next, /run-n-rounds.*rw-batch\.mjs after RESULT\.json/);
+  assert.match(receipt.next, /Workflow tool with \{"scriptPath":.*rw-batch\.mjs after RESULT\.json/);
   const full = Buffer.byteLength(JSON.stringify(record, null, 2) + '\n'), short = Buffer.byteLength(done.stdout);
   t.diagnostic(`before prints ${full} bytes as the record, ${short} as the receipt; args ${Buffer.byteLength(JSON.stringify(record.args, null, 2))}`);
   assert.ok(short < full, `${short} < ${full}`);
@@ -332,7 +363,7 @@ test('after matches the engine return, closes the boundary and frees the lock; c
   assert.deepEqual(f.log(), ['US-01: Ticket US-01', 'feat(api): tags endpoint']); assert.equal(f.status(), '', 'the product is clean again');
   assert.deepEqual(git(f.product, 'show', '--name-only', '--format=', 'HEAD~1').trim().split('\n').sort(), ['src/app.js', 'src/list/view.js'], 'each commit holds its ticket\'s files only');
   assert.equal(git(f.product, 'symbolic-ref', '--short', 'HEAD').trim(), 'work');
-  assert.deepEqual(readdirSync(join(f.root, 'batches', f.open.runId)).sort(), ['after.json', 'batch.json', 'commit.json', 'commits.json', 'return.json']); assert.equal(existsSync(join(f.root, BATCH_FILE)), false); assert.equal(existsSync(join(f.root, AFTER_FILE)), false);
+  assert.deepEqual(readdirSync(join(f.root, 'batches', f.open.runId)).sort(), ['after.json', 'batch.json', 'commit.json', 'commits.json', 'launch.js', 'return.json']); assert.equal(existsSync(join(f.root, BATCH_FILE)), false); assert.equal(existsSync(join(f.root, AFTER_FILE)), false);
   assert.match(f.read('pm-decisions.md'), /BATCH \S+ CLOSED \(clean\): 2 of 2 ticket\(s\) passed; 2 to commit, 0 changed path\(s\) left/); assert.match(f.read('pm-decisions.md'), /BATCH \S+ COMMITTED on work: 2 commit\(s\).*Nothing was pushed/);
   f.unmetered(); const next = await f.before(batchOf(ticket('US-03', ['src/b.js'])));
   assert.equal(next.errors, undefined, JSON.stringify(next.errors)); assert.notEqual(next.runId, f.open.runId);
@@ -375,7 +406,7 @@ test('after refuses a return that is not this batch\'s and changes nothing; find
   const out = abortBatch({ teamRoot: f.kit, instanceRoot: f.root });
   assert.equal(out.errors, undefined, JSON.stringify(out.errors)); assert.equal(out.stage, 'batch-archived-without-commit');
   assert.equal(out.lockReleased, 'already-free', 'after had released the lock; abort does not say it failed to');
-  assert.deepEqual(readdirSync(join(f.root, 'batches', f.open.runId)).sort(), ['abandoned.json', 'after.json', 'batch.json', 'return.json']); assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
+  assert.deepEqual(readdirSync(join(f.root, 'batches', f.open.runId)).sort(), ['abandoned.json', 'after.json', 'batch.json', 'launch.js', 'return.json']); assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
   assert.match(f.read('pm-decisions.md'), /ARCHIVED WITHOUT COMMIT by rw-batch\.mjs abort/); assert.ok(f.status().includes('src/app.js'), 'the work is still there');
   f.unmetered(); assert.equal((await f.before(batchOf(ticket('US-07', ['src/q.js'])), { startAsIs: true })).errors, undefined, 'and the team can open its next batch');
   const noHook = await ran(t, { tickets: two, edits: { 'src/app.js': 'export const x = 2;\n' }, hook: false });
@@ -562,7 +593,7 @@ test('commit resumes by the commits it recorded, and refuses a branch that is no
   assert.match(refusal(f.commit()).reason, /git commit failed for ticket US-02 \(1 of 2 made\)/);
   rmSync(join(f.base, 'block'));
   const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors)); assert.deepEqual(f.log(), ['[auto] US-01: Ticket US-01', '[auto] feat(api): tags endpoint']);
-  assert.deepEqual(readdirSync(join(f.root, 'batches', f.open.runId)).sort(), ['after.json', 'batch.json', 'commit.json', 'commits.json', 'return.json']);
+  assert.deepEqual(readdirSync(join(f.root, 'batches', f.open.runId)).sort(), ['after.json', 'batch.json', 'commit.json', 'commits.json', 'launch.js', 'return.json']);
   // The branch rewound between after and commit.
   const rewound = live(t); git(rewound.product, 'commit', '-q', '--allow-empty', '-m', 'extra');
   const open = await rewound.before(batchOf(ticket('US-01', ['src/new.js'])));
@@ -864,34 +895,38 @@ test('before names the commits made on the branch outside the kit since the newe
   assert.deepEqual(named.outsideCommits, { since: { runId: f.open.runId, commit: tip }, commits: hand, count: 11 });
   assert.deepEqual(lines(), [`${named.openedAt.slice(0, 10)} BATCH ${named.runId} COMMITS MADE OUTSIDE THE KIT (owner spot review): 11 commit(s) on work since batch ${f.open.runId} ended at ${tip.slice(0, 8)} (${hand.slice(0, 10).map(sha => sha.slice(0, 8)).join(', ')}, ...).`]);
   abort();
-  // The branch rebuilt under the batch's last commit: nothing can be compared, nothing is refused, and the owner is told why.
+  // The branch rebuilt under the batch's last commit: every commit of HEAD that no archived batch holds is counted, and the
+  // owner is told why.
   git(f.product, 'reset', '-q', '--hard', f.open.productHead); git(f.product, 'commit', '-q', '--allow-empty', '-m', 'rebuilt');
-  const rebuilt = await f.before(one);
-  assert.equal(rebuilt.errors, undefined, JSON.stringify(rebuilt.errors)); assert.equal(rebuilt.outsideCommits.commits, null);
-  assert.deepEqual(rebuilt.outsideCommits.since, { runId: f.open.runId, commit: tip }); assert.match(rebuilt.outsideCommits.reason, /is not an ancestor of HEAD: the branch was rebuilt since/);
-  assert.deepEqual(lines().slice(1), [`${rebuilt.openedAt.slice(0, 10)} BATCH ${rebuilt.runId} COMMITS MADE OUTSIDE THE KIT CANNOT BE TOLD (owner spot review): on work since batch ${f.open.runId}: ${rebuilt.outsideCommits.reason}.`]);
+  const rebuiltSha = git(f.product, 'rev-parse', 'HEAD').trim(), rebuilt = await f.before(one);
+  assert.equal(rebuilt.errors, undefined, JSON.stringify(rebuilt.errors)); assert.deepEqual([rebuilt.outsideCommits.commits, rebuilt.outsideCommits.count], [[rebuiltSha], 1]);
+  assert.deepEqual(rebuilt.outsideCommits.since, { runId: f.open.runId, commit: tip });
+  assert.match(rebuilt.outsideCommits.reason, /is not an ancestor of HEAD: the branch was rebuilt since; counted instead: every commit of HEAD that no archived batch holds/);
+  assert.deepEqual(lines().slice(1), [`${rebuilt.openedAt.slice(0, 10)} BATCH ${rebuilt.runId} COMMITS MADE OUTSIDE THE KIT (owner spot review): 1 commit(s) on work since batch ${f.open.runId}: ${rebuilt.outsideCommits.reason} (${rebuiltSha.slice(0, 8)}).`]);
   abort();
   // An end commit the repository does not hold makes Git fail: that is not said to be a rebuilt branch.
   const record = join(f.root, 'batches', f.open.runId, 'commit.json'), kept = readFileSync(record, 'utf8'), forged = JSON.parse(kept);
   writeFileSync(record, JSON.stringify({ ...forged, commits: [...forged.commits.slice(0, -1), { ...forged.commits.at(-1), sha: 'e'.repeat(40) }] }));
   const unknown = await f.before(one); writeFileSync(record, kept);
-  assert.equal(unknown.errors, undefined, JSON.stringify(unknown.errors)); assert.equal(unknown.outsideCommits.commits, null);
-  assert.match(unknown.outsideCommits.reason, /Git could not tell whether .*eeeeeeee/); assert.doesNotMatch(unknown.outsideCommits.reason, /not an ancestor/);
+  assert.equal(unknown.errors, undefined, JSON.stringify(unknown.errors)); assert.deepEqual(unknown.outsideCommits.commits, [rebuiltSha]);
+  assert.match(unknown.outsideCommits.reason, /Git could not tell whether .*eeeeeeee.*; counted instead/); assert.doesNotMatch(unknown.outsideCommits.reason, /not an ancestor/);
   assert.equal(lines().length, 3);
   abort();
-  // A merge can bring thousands of commits: the record keeps the oldest hundred and the count.
+  // A merge can bring thousands of commits: the record keeps every id, none cut, since each counts toward the periodic review
+  // (ADR 0011, amendment of 2026-12-01), which is then due before the next batch.
   git(f.product, 'reset', '-q', '--hard', tip);
   for (let i = 1; i <= 101; i++) git(f.product, 'commit', '-q', '--allow-empty', '-m', `merged ${i}`);
-  const many = await f.before(one), all = git(f.product, 'rev-list', '--reverse', `${tip}..HEAD`).trim().split('\n');
-  assert.equal(many.errors, undefined, JSON.stringify(many.errors));
-  assert.deepEqual(many.outsideCommits, { since: { runId: f.open.runId, commit: tip }, commits: all.slice(0, 100), count: 101 }); assert.match(lines().at(-1), /: 101 commit\(s\) on work since/);
-  abort();
-  // The newest archive on the branch cannot be read: its own commits would be counted as made outside the kit.
+  const all = git(f.product, 'rev-list', '--reverse', `${tip}..HEAD`).trim().split('\n');
+  assert.equal(all.length, 101);
+  assert.deepEqual(outsideNow(f.root, f.product), { since: { runId: f.open.runId, commit: tip }, commits: all, count: 101 });
+  assert.match(refusal(await f.before(one)).reason, /A periodic review is due.*security \(102 committed tickets since its last\)/);
+  // The newest archive on the branch cannot be read: the commits no archive holds are counted all the same, the kit's own
+  // commits of that batch left out.
   writeFileSync(join(f.root, 'batches', f.open.runId, 'batch.json'), 'not json');
-  const unread = await f.before(one);
-  assert.equal(unread.errors, undefined, JSON.stringify(unread.errors));
-  assert.deepEqual([unread.outsideCommits.since, unread.outsideCommits.commits], [{ runId: f.open.runId, commit: null }, null]); assert.match(unread.outsideCommits.reason, /batch record of .* cannot be read/);
-  assert.match(lines().at(-1), new RegExp(`BATCH ${unread.runId} COMMITS MADE OUTSIDE THE KIT CANNOT BE TOLD \\(owner spot review\\): on work since batch ${f.open.runId}: `));
+  const unread = outsideNow(f.root, f.product);
+  assert.deepEqual([unread.since, unread.commits, unread.count], [{ runId: f.open.runId, commit: null }, all, 101]);
+  assert.match(unread.reason, /batch record of .* cannot be read.*; counted instead: every commit of HEAD that no archived batch holds/);
+  assert.match(refusal(await f.before(one)).reason, /A periodic review is due.*security \(102 committed tickets since its last\)/, 'no commit goes uncounted');
 });
 
 test('settle sets each ticket\'s measured usage against its authorization, before or after the commit, and reports a ticket over it', async t => {

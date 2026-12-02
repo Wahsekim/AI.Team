@@ -9,11 +9,13 @@ import { git } from './fixtures/router-worker/standing-team.mjs';
 import { live, ticket, batchOf, runBatch } from './fixtures/router-worker/review.mjs';
 
 // Ceilings in bytes, by fixture and role, about 10% above the size measured when each was set. Raise one only with the reason the dispatch grew.
+// 2026-12-02: exec and record grew with the setupCommands line of the exec brief and the per-ticket output estimate,
+// methods and setup fields; the reviewer brief grew with the wrapper's reading list, inlined whole so it is read.
 const CEILINGS = {
-  bare: { exec: 3700, check: 3600, args: 8400, record: 17200 },
-  package: { exec: 4400, check: 4300, args: 9900, record: 19300 },
-  resumed: { exec: 4000, check: 3600, args: 8700, record: 18000 },
-  reviewed: { exec: 3700, check: 3600, args: 8400, record: 17200, reviewer: 6400 },
+  bare: { exec: 4150, check: 3850, args: 8900, record: 18300 },
+  package: { exec: 4800, check: 4550, args: 10300, record: 20300 },
+  resumed: { exec: 4400, check: 3850, args: 9200, record: 19100 },
+  reviewed: { exec: 4150, check: 3850, args: 8900, record: 18300, reviewer: 42600 },
 };
 const ROLES = ['exec', 'check', 'args', 'record', 'reviewer'];
 const write = (root, path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };

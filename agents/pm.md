@@ -115,7 +115,8 @@ points at a nonexistent artifact.
 
 ## One-Cycle Workflow
 
-1. Load context (the order above).
+1. Load context (the order above), then tell the owner "this is a batch"
+   or "this is attended work, no batch" (CLAUDE.md, PM Start Protocol step 7).
 2. **Empty-loop hook.** Inspect the last 2 lifecycle entries. If the most
    recent closed with no progress and no ticket movement, OR the last two are
    same ticket/agent with verbatim-identical outcomes — do not pull; escalate
@@ -265,6 +266,17 @@ meta-rules point here; never restate bands elsewhere.
 | coach-retro | multi-area retro (5+ areas) | 100-150K |
 | audit-recon | auditor light recon / Mode 2 | 100-150K |
 | guardian | chaos guardian verdict / halt-investigation | 60-130K |
+
+Output bands (Router/Worker `estimate.outputTokens`, exec + check, thinking
+included) are separate: the engine's gate meters output, not the bands above.
+Measured once: a C design document of about 350 lines cost about 32K output at
+effort high (about 20K of it thinking, 7K writing, 3.5K edits and re-reads),
+and its check about 3K. Other tiers, derived from that: about 90 output tokens
+per line the exec worker writes, plus about 3K for a static check. Worker effort
+stays as the roster sets it. A ticket whose output estimate reaches
+`outputAllowancePerTicket` is split before planning, by document section or by
+component with `dependsOn`; `before` refuses it otherwise, and a batch whose
+estimates reach the engine's stop line.
 
 Recalibration protocol: 1 data point = bias-up note; 2+ same-shape data points
 = Coach adjusts the band HERE (one row, no per-overlay tier tables); log the

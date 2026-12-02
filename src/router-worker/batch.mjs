@@ -4,31 +4,34 @@ import { tmpdir } from 'node:os';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { git, gitRun, isRepositoryRoot, acquireLease, releaseLease, readLease, alive, commandRunning } from './lease.mjs';
-import { freezeRun } from './run-args.mjs';
+import { freezeRun, launchScript, ENGINE } from './run-args.mjs';
+import { TICKET_ID } from './ticket-id.mjs';
 import { openBoundary, closeBoundary, readBoundary, quotable, stateOf, within, UNQUOTABLE } from './write-boundary.mjs';
 import { observeIsolation } from './isolation.mjs';
 import { limitsOf, COUNT_LIMITS, LATER_LIMITS, boundLimits, rosterWrapper, GATE_PATH_OFF } from './switch.mjs';
 import { loadReview, isReviewListError, triggerChanges, recordFrozen } from './review-triggers.mjs';
 import { blockedTickets, exhaustion, runSaid } from './escalations.mjs';
-import { periodicDue, periodicDueReason } from './review-periodic.mjs';
+import { periodicDue, periodicDueReason, betweenOpen } from './review-periodic.mjs';
 import { resumePathProblem, resumePlan, applyResume, revertResume } from './batch-resume.mjs';
 import { holdUnpassed, savedWhole, attributable, heldAt, BY_HAND, HELD } from './review-resolve.mjs';
 import { earlierRuns } from './earlier-runs.mjs';
 import { LEFT_COMMAND } from './batch-close.mjs';
 import { leftAt, LEFT } from './batch-left.mjs';
-import { loadPackages, isPackagesError, packagedTickets, packageOf, PACKAGES } from './packages.mjs';
+import { loadPackages, isPackagesError, packagedTickets, packageOf, PACKAGES, PACKAGE_NAME } from './packages.mjs';
 import { checkBase } from './baseline.mjs';
 import { loadMethods, methodCatalog, selectMethods, MethodError } from './methods.mjs';
+import { unusedSetup, setupDigest, setupProblem, usedLine, OWNER_COMMAND as SETUP_COMMAND } from './setup.mjs';
 
 // ADR 0010, decisions 8 to 12: the one command a PM runs before a batch in a standing Router/Worker team.
 // It builds the engine's inputs from the PM's tickets, checks the product repository, computes the ceiling,
 // takes the lock and opens the write boundary. A refusal leaves the team and the product as they were.
-export const BATCH_FILE = 'rw-batch.json', AFTER_FILE = 'rw-batch-after.json', PROGRESS_FILE = 'rw-batch-commits.json', RETURN_FILE = 'rw-batch-return.json', SETTLE_FILE = 'rw-batch-settlement.json', ARCHIVE = 'batches';
+export const BATCH_FILE = 'rw-batch.json', LAUNCH_FILE = 'rw-batch-launch.js', AFTER_FILE = 'rw-batch-after.json', PROGRESS_FILE = 'rw-batch-commits.json', RETURN_FILE = 'rw-batch-return.json', SETTLE_FILE = 'rw-batch-settlement.json', ARCHIVE = 'batches';
 // What a batch leaves in the team's root, by the name it takes in the archive. The root is cleared in this
 // order: the files that name the run go last, so a clearing that died is finished by the next commit.
 export const REVIEW_FILE = reviewer => `rw-batch-review-${reviewer}.json`, VERDICTS_FILE = 'rw-batch-reviews.json', RESOLUTION_FILE = 'rw-batch-resolution.json';
-export const RECORDS = { 'resolution.json': RESOLUTION_FILE, 'review-security.json': REVIEW_FILE('security'), 'review-architect.json': REVIEW_FILE('architect'), 'reviews.json': VERDICTS_FILE, 'return.json': RETURN_FILE, 'settlement.json': SETTLE_FILE, 'batch.json': BATCH_FILE, 'after.json': AFTER_FILE, 'commits.json': PROGRESS_FILE };
-export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, TICKET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
+export const RECORDS = { 'resolution.json': RESOLUTION_FILE, 'review-security.json': REVIEW_FILE('security'), 'review-architect.json': REVIEW_FILE('architect'), 'reviews.json': VERDICTS_FILE, 'launch.js': LAUNCH_FILE, 'return.json': RETURN_FILE, 'settlement.json': SETTLE_FILE, 'batch.json': BATCH_FILE, 'after.json': AFTER_FILE, 'commits.json': PROGRESS_FILE };
+export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+export { TICKET_ID };
 const SHA = /^[a-f0-9]{40}$/;
 // Line and paragraph separators break a line too; bidi controls make a ledger line read other than it is.
 const UNSAFE = /[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
@@ -38,8 +41,9 @@ export const HOOKS_FIRST = 'A commit by hand runs the repository\'s commit hooks
 export const HOOKS_MOVED = `The repository's commit hooks were changed or moved since the batch opened. ${HOOKS_FIRST}`;
 const MODE_FILE = 'profiles/team-mode.json', JOURNAL = 'holiday/.switch-in-progress.json', LEDGER = 'pm-decisions.md';
 const IN_PROGRESS = ['index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'rebase-merge', 'rebase-apply'];
-const TICKET_FIELDS = ['id', 'title', 'goal', 'acceptance', 'paths', 'estimate'], TICKET_OPTIONAL = ['expectedPaths', 'commitMessage', 'dependsOn', 'riskFlags', 'moves', 'deletes', 'resume', 'continues', 'replan', 'verificationCommands', 'package', 'methods'], BATCH_FIELDS = ['tickets', 'verificationCommands', 'sensitivePaths', 'nextLifecycleNumber'];
-const ESTIMATE = ['execTokens', 'checkTokens', 'reworkTokens'], MAX_PATHS = 100, MAX_FLAGS = 10;
+const TICKET_FIELDS = ['id', 'title', 'goal', 'acceptance', 'paths', 'estimate'], TICKET_OPTIONAL = ['expectedPaths', 'commitMessage', 'dependsOn', 'riskFlags', 'moves', 'deletes', 'resume', 'continues', 'replan', 'verificationCommands', 'package', 'methods', 'setupCommands'], BATCH_FIELDS = ['tickets', 'verificationCommands', 'sensitivePaths', 'nextLifecycleNumber'];
+// The compiler's estimate is input-side; outputTokens is the PM's estimate in the unit the engine's gate meters.
+const INPUT_ESTIMATE = ['execTokens', 'checkTokens', 'reworkTokens'], ESTIMATE = [...INPUT_ESTIMATE, 'outputTokens'], MAX_PATHS = 100, MAX_FLAGS = 10;
 // ADR 0010, amendment of 2026-11-27: what the PM writes for a ticket that runs again.
 const REPLAN = ['cause', 'feasible', 'change'];
 const STOP = ['Owner stop', 'Required scope or permission change', 'Missing verification environment'];
@@ -67,7 +71,7 @@ export const overlap = (a, b) => covers(a, b) || covers(b, a);
 const guards = (guarded, path) => overlap(path, guarded) || (!guarded.endsWith('/**') && overlap(path, `${guarded}/**`));
 // ADR 0011, decision 6: why a ticket is always reviewed by Security. Decision 12 bounds the worker by `paths`,
 // so the sensitive paths are judged against `paths`, not against the plan.
-const declaredOf = (ticket, sensitivePaths) => [...(ticket.riskFlags ?? []).map(flag => `riskFlag:${flag}`),
+const declaredOf = (ticket, sensitivePaths) => [...(ticket.riskFlags ?? []).map(flag => `riskFlag:${flag}`), ...(ticket.setupCommands ? ['setup'] : []),
   ...sensitivePaths.filter(guarded => ticket.paths.some(path => guards(guarded, path))).map(guarded => `sensitivePath:${guarded}`)];
 export const plain = text => String(text).replace(UNSAFE, '?');
 const strings = (value, min = 1) => Array.isArray(value) && value.length >= min && value.every(entry => typeof entry === 'string' && entry);
@@ -164,20 +168,21 @@ function checkBatch(batch, known, choices) {
     need(ticket && typeof ticket === 'object' && !Array.isArray(ticket), `Ticket ${i + 1} is not an object`);
     const missing = TICKET_FIELDS.filter(key => ticket[key] === undefined || ticket[key] === null || ticket[key] === '' || (Array.isArray(ticket[key]) && !ticket[key].length));
     need(!missing.length, `Ticket ${ticket.id ?? i + 1} is incomplete: ${missing.join(', ')} missing`);
-    need(typeof ticket.id === 'string' && TICKET_ID.test(ticket.id), `Ticket ${i + 1}: the id must be 1 to 40 letters, digits, dots, dashes or underscores`);
+    need(typeof ticket.id === 'string' && TICKET_ID.test(ticket.id), `Ticket ${i + 1}: the id must be 1 to 40 letters, digits, dots, dashes, underscores or '#', as the tracker writes it ("TRK#12"), not starting with a dot or dash`);
     need(!ids.has(ticket.id.toLowerCase()), `Ticket ${ticket.id} appears twice`); ids.add(ticket.id.toLowerCase());
     need(Object.keys(ticket).every(key => [...TICKET_FIELDS, ...TICKET_OPTIONAL].includes(key)), `Ticket ${ticket.id} carries a field the batch does not know`);
     for (const key of ['title', ...(ticket.commitMessage === undefined ? [] : ['commitMessage'])])
       need(oneLine(ticket[key]), `Ticket ${ticket.id}: ${key} must be one line of at most 200 characters, with no space at either end`);
     need(strings(ticket.paths), `Ticket ${ticket.id}: paths must be a list of files or folder grants ("src/x.ts", "src/list/**")`);
     need(ticket.estimate && typeof ticket.estimate === 'object' && Object.keys(ticket.estimate).sort().join() === [...ESTIMATE].sort().join(), `Ticket ${ticket.id}: the estimate must carry exactly ${ESTIMATE.join(', ')}`);
+    need(Number.isSafeInteger(ticket.estimate.outputTokens) && ticket.estimate.outputTokens > 0, `Ticket ${ticket.id}: estimate.outputTokens must be a whole number above 0: the output tokens of its exec and check together, thinking included`);
     const claimed = ticket.paths.filter(reserved);
     need(!claimed.length, `Ticket ${ticket.id} claims ${claimed.join(', ')}; no ticket writes under ${RESERVED.join(' or ')}`);
     checkFiles(ticket);
     need(ticket.verificationCommands === undefined || (strings(ticket.verificationCommands) && ticket.verificationCommands.every(command => batch.verificationCommands.includes(command))
       && new Set(ticket.verificationCommands).size === ticket.verificationCommands.length),
       `Ticket ${ticket.id}: verificationCommands must list 1 or more of the batch's verification commands, each once; its workers run only those`);
-    need(ticket.package === undefined || (typeof ticket.package === 'string' && TICKET_ID.test(ticket.package)), `Ticket ${ticket.id}: package must name a package of profiles/packages.json`);
+    need(ticket.package === undefined || (typeof ticket.package === 'string' && PACKAGE_NAME.test(ticket.package)), `Ticket ${ticket.id}: package must name a package of profiles/packages.json`);
     checkMethods(ticket, choices);
     const resumeProblem = resumePathProblem(ticket);
     need(!resumeProblem, resumeProblem);
@@ -188,6 +193,7 @@ function checkBatch(batch, known, choices) {
     need(ticket.riskFlags === undefined || (strings(ticket.riskFlags) && ticket.riskFlags.length <= MAX_FLAGS && ticket.riskFlags.every(flag => TICKET_ID.test(flag))
       && new Set(ticket.riskFlags.map(flag => flag.toLowerCase())).size === ticket.riskFlags.length),
       `Ticket ${ticket.id}: riskFlags must list 1 to ${MAX_FLAGS} plain names ("auth", "payments"), each named once`);
+    need(ticket.setupCommands === undefined || !setupProblem(ticket.setupCommands), `Ticket ${ticket.id}: ${setupProblem(ticket.setupCommands)}`);
     const files = ticket.paths.filter(path => !path.endsWith('/**'));
     need(ticket.expectedPaths === undefined ? files.length > 0 : strings(ticket.expectedPaths), `Ticket ${ticket.id} grants only folders; add "expectedPaths" with at least one file the worker is expected to touch`);
     if (ticket.dependsOn === undefined) return;
@@ -206,6 +212,10 @@ function checkBatch(batch, known, choices) {
   }
   const all = new Set(batch.tickets.flatMap(ticket => ticket.paths));
   need(all.size <= MAX_PATHS, `The tickets of one batch may claim at most ${MAX_PATHS} paths in all (${all.size} given); use folder grants or a smaller batch`);
+  // The owner confirms each setup command for one ticket: the same command handed to two tickets would run twice.
+  const setup = batch.tickets.flatMap(ticket => (ticket.setupCommands ?? []).map(command => ({ id: ticket.id, command })));
+  const twice = setup.find((entry, i) => setup.findIndex(other => other.command === entry.command) !== i);
+  need(!twice, `Ticket ${twice?.id}: the setup command ${plain(twice?.command)} is another ticket's setup command too; give each setup command to one ticket`);
   const handled = batch.tickets.reduce((count, ticket) => count + (ticket.moves?.length ?? 0) + (ticket.deletes?.length ?? 0), 0);
   need(handled <= MAX_PATHS, `The tickets of one batch may move or delete at most ${MAX_PATHS} files in all (${handled} given); use a smaller batch`);
   // The commands run one after another: a path one of them creates or removes could redirect another that runs under it.
@@ -333,7 +343,7 @@ const gitCommandsOf = ticket => [
 // The compiler input of one ticket, built from what the PM wrote and what the team's mode profile holds.
 function inputOf(ticket, { batch, profile, wrappers, product, productRoot, limits, allPaths, gitCommands, resumedPaths, ranBefore, pkg, bundle, choices }) {
   const staffing = profile.staffing, tools = staffing.exec.tools, repoId = profile.spec.project.slug;
-  const amounts = Object.fromEntries(ESTIMATE.map(key => [key, ticket.estimate[key]]));
+  const amounts = Object.fromEntries(INPUT_ESTIMATE.map(key => [key, ticket.estimate[key]]));
   const policy = { schemaVersion: 2, mode: 'router-worker', approvalRef: ref('mode-switch', profile.confirmedProposal ?? profile.specDigest), stackRef: ref('team-spec', profile.spec),
     runtimeRef: ref('count-engine', 'run-n-rounds'), rosterRef: ref('worker-wrappers', wrappers),
     profiles: Object.fromEntries(['exec', 'check', 'guard'].map(duty => [duty, { wrapper: wrappers[duty], permissionRef: ref(`${duty}-staffing`, staffing[duty]) }])),
@@ -344,6 +354,7 @@ function inputOf(ticket, { batch, profile, wrappers, product, productRoot, limit
     ticket: { id: ticket.id, title: ticket.title, goal: ticket.goal, acceptance: ticket.acceptance, acceptanceRef: ref('acceptance', ticket.acceptance), isCodeShipping: true, deliveryRequired: false, riskFlags: ticket.riskFlags ?? [] },
     mandate: { ticketId: ticket.id, repoId, approvalRef: ref('batch-ticket', ticket), policyDigest: digest(policy), allowedWritePaths: ticket.paths, allowedTools: tools,
       budgetTokens: limits.authorizationPerTicket, stopConditions: STOP, ...(gitCommands.length ? { gitCommands } : {}), ...(resumedPaths ? { resumedPaths } : {}), ...(ranBefore ? { ranBefore } : {}), ...(ticket.verificationCommands ? { verificationCommands: ticket.verificationCommands } : {}),
+      ...(ticket.setupCommands ? { setupCommands: ticket.setupCommands } : {}),
       ...(pkg ? { package: { name: pkg.name, dir: pkg.dir, interfaces: pkg.interfaces, ...(pkg.conventions ? { conventions: pkg.conventions } : {}) } } : {}) },
     proposal: { assignmentId: `${ticket.id}.exec.1`, checkAssignmentId: `${ticket.id}.check.1`, duty: 'exec', attempt: 1, sessionRef: null, continuationOf: null, methodIds: selected(ticket, 'exec'),
       selectionReason: 'Planned by the PM from the backlog', checkMethodIds: selected(ticket, 'check'), checkSelectionReason: selected(ticket, 'check').length ? 'Method selected by the PM in the batch file' : 'Planned by the PM from the backlog', expectedPaths: ticket.expectedPaths ?? ticket.paths.filter(path => !path.endsWith('/**')), requestedTools: tools,
@@ -376,10 +387,11 @@ function liveTeam(teamRoot, instanceRoot) {
 }
 
 // ADR 0011, amendment of 2026-11-26: the commits on the branch since the end of the newest batch archived on it (its last
-// kit commit, or its start when the kit committed nothing) were made outside the kit: the first OUTSIDE_KEPT ids, oldest
-// first, and their `count`. `commits` is null, with a reason, when there is nothing to compare with or they cannot be told.
+// kit commit, or its start when the kit committed nothing) were made outside the kit: every id, oldest first, and their
+// `count`. When that end cannot be told, they are the commits of HEAD that no archived batch holds, and `reason` says why.
+// `commits` is null, with a reason, when no batch was archived on the branch or Git cannot list them.
 // `archived`: [{ id, record }], each archive's batch record as read, null when it cannot be read.
-const OUTSIDE_KEPT = 100;
+export const NO_BATCH_ON_BRANCH = 'No batch was archived on this branch';
 const failedRun = run => plain(run.error ? (run.error.code === 'ETIMEDOUT' ? 'timed out' : run.error.code ?? run.error.message) : `exit ${run.status}: ${String(run.stderr ?? '').trim().split('\n')[0]}`).slice(0, 200);
 function outsideCommits(instance, archived, productRoot, branch) {
   const placed = archived.map(({ id, record }) => {
@@ -391,17 +403,31 @@ function outsideCommits(instance, archived, productRoot, branch) {
       branch: [record?.branch, at('commit.json')?.branch].find(value => typeof value === 'string') ?? branch };
   }).filter(entry => entry.branch === branch).sort((a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
   const last = placed.at(-1);
-  if (!last) return { since: null, commits: null, reason: 'No batch was archived on this branch' };
-  if (!last.record) return { since: { runId: last.id, commit: null }, commits: null, reason: `The batch record of ${plain(last.id)}, the newest batch archived on this branch, cannot be read: where that batch ended is not known` };
-  const made = [readJSON(join(instance, ARCHIVE, last.id, 'commit.json'))?.commits, readJSON(join(instance, ARCHIVE, last.id, 'commits.json'))?.commits].find(Array.isArray)?.at(-1)?.sha;
+  if (!last) return { since: null, commits: null, reason: NO_BATCH_ON_BRANCH };
+  const madeOf = id => [readJSON(join(instance, ARCHIVE, id, 'commit.json'))?.commits, readJSON(join(instance, ARCHIVE, id, 'commits.json'))?.commits].find(Array.isArray) ?? [];
+  const list = (range, since, reason) => {
+    const listed = gitRun(productRoot, ['rev-list', '--reverse', '--ignore-missing', '--stdin'], { timeout: 60000, input: range.join('\n') + '\n' });
+    if (listed.status !== 0 || listed.error) return { since, commits: null, reason: `${reason ? `${reason}; ` : ''}Git could not list the commits made since (${failedRun(listed)})` };
+    const ids = listed.stdout.split('\n').filter(Boolean);
+    return { since, commits: ids, count: ids.length, ...(reason ? { reason } : {}) };
+  };
+  // Where the end is not known, every commit of HEAD that no archived batch holds is counted: a commit is never dropped.
+  const unknownEnd = (since, reason) => list(['HEAD', ...new Set(archived.flatMap(({ id, record }) => [record?.productHead, ...madeOf(id).map(commit => commit?.sha)]).filter(sha => SHA.test(sha ?? '')).map(sha => `^${sha}`))],
+    since, `${reason}; counted instead: every commit of HEAD that no archived batch holds`);
+  if (!last.record) return unknownEnd({ runId: last.id, commit: null }, `The batch record of ${plain(last.id)}, the newest batch archived on this branch, cannot be read: where that batch ended is not known`);
+  const made = madeOf(last.id).at(-1)?.sha;
   const since = { runId: last.id, commit: SHA.test(made ?? '') ? made : last.record.productHead }, end = `batch ${plain(last.id)} (${since.commit.slice(0, 8)})`;
   const ancestor = gitRun(productRoot, ['merge-base', '--is-ancestor', since.commit, 'HEAD'], { timeout: 60000 });
-  if (ancestor.status === 1 && !ancestor.error) return { since, commits: null, reason: `The end of ${end} is not an ancestor of HEAD: the branch was rebuilt since` };
-  if (ancestor.status !== 0 || ancestor.error) return { since, commits: null, reason: `Git could not tell whether the end of ${end} is an ancestor of HEAD (${failedRun(ancestor)})` };
-  const listed = gitRun(productRoot, ['rev-list', '--reverse', `${since.commit}..HEAD`], { timeout: 60000 });
-  if (listed.status !== 0 || listed.error) return { since, commits: null, reason: `Git could not list the commits since the end of ${end} (${failedRun(listed)})` };
-  const ids = listed.stdout.split('\n').filter(Boolean);
-  return { since, commits: ids.slice(0, OUTSIDE_KEPT), count: ids.length };
+  if (ancestor.status === 1 && !ancestor.error) return unknownEnd(since, `The end of ${end} is not an ancestor of HEAD: the branch was rebuilt since`);
+  if (ancestor.status !== 0 || ancestor.error) return unknownEnd(since, `Git could not tell whether the end of ${end} is an ancestor of HEAD (${failedRun(ancestor)})`);
+  return list([`${since.commit}..HEAD`], since);
+}
+// The same, between batches, on the branch the product is on now.
+export function outsideNow(instance, productRoot) {
+  const branch = git(productRoot, 'symbolic-ref', '--short', '-q', 'HEAD')?.trim();
+  if (!branch) return { since: null, commits: null, reason: 'The product repository is not on a branch; check out its working branch' };
+  let ids; try { ids = readdirSync(join(instance, ARCHIVE), { withFileTypes: true }).filter(entry => entry.isDirectory() && !entry.name.startsWith('.')).map(entry => entry.name); } catch { ids = []; }
+  return outsideCommits(instance, ids.map(id => ({ id, record: readJSON(join(instance, ARCHIVE, id, 'batch.json')) })), productRoot, branch);
 }
 
 // Where the PM reads why a ticket's earlier run was not committed.
@@ -423,10 +449,29 @@ function checkRunsAgain(instance, tickets, ran) {
   });
 }
 
+// ADR 0010, amendment of 2026-12-01: the setup commands of a batch run only on the owner's confirmation of exactly those
+// commands, typed at a terminal and not yet used by a batch.
+function setupConfirmation(instance, batch) {
+  const setup = batch.tickets.filter(ticket => ticket.setupCommands);
+  if (!setup.length) return null;
+  const commands = setup.flatMap(ticket => ticket.setupCommands), proposal = unusedSetup(instance, commands);
+  need(proposal, `The setup commands of ${setup.map(ticket => ticket.id).join(', ')} (${[...new Set(commands)].map(plain).join(' | ')}) have no confirmation by the owner that a batch has not used: a confirmation covers exactly its commands, for one batch. Nothing was started. The owner confirms them at an interactive terminal with: ${SETUP_COMMAND}`, 'SETUP_NOT_CONFIRMED');
+  return { proposal, commandsDigest: setupDigest(commands), tickets: setup.map(ticket => ticket.id) };
+}
+
 // In a batch a worker's shell runs the commands the owner confirmed for the team, and no other.
 function confirmedOnly(batch, limits) {
   const unconfirmed = batch.verificationCommands.filter(command => !limits.allowedCommands.includes(command));
   need(!unconfirmed.length, `These verification commands are not among the commands the owner confirmed for this team (${unconfirmed.slice(0, 5).map(plain).join(' | ')}); the workers could not run them. The owner adds them at an interactive terminal with: node kit/scripts/team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {"allowedCommands": [...]}, the whole list)`);
+}
+
+// A batch planned past the engine's stop line spends a run and leaves written work unchecked behind the gate.
+function withinOutput(batch, limits) {
+  const allowance = limits.outputAllowancePerTicket, share = limits.guardianOutputShare, owner = 'Raising a limit is the owner\'s decision, at an interactive terminal with team-mode.mjs limits, and not the default remedy';
+  const over = batch.tickets.filter(ticket => ticket.estimate.outputTokens >= allowance);
+  need(!over.length, `Ticket ${over[0]?.id} is estimated at ${over[0]?.estimate.outputTokens} output tokens, which reaches the output allowance per ticket of ${allowance}. Split it into smaller tickets, each estimated below ${allowance}: by document section or by component, with "dependsOn" to keep their order. ${owner}`, 'TICKET_OUTPUT_OVER_ALLOWANCE');
+  const ceiling = batch.tickets.length * allowance + share, stopLine = Math.floor(ceiling * 4 / 5), total = batch.tickets.reduce((sum, ticket) => sum + ticket.estimate.outputTokens, 0);
+  need(5 * (total + share) < 4 * ceiling, `The tickets are estimated at ${total} output tokens; with the Guardian's share of ${share} that is ${total + share}, which reaches the engine's stop line of ${stopLine} (80% of the ceiling of ${ceiling}), where it stops dispatching and a check of written work is refused. Move tickets to a later batch, or split them into smaller tickets with "dependsOn" to keep their order. ${owner}`, 'BATCH_OUTPUT_OVER_STOP_LINE');
 }
 
 export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = false, manifest, runner }) {
@@ -437,7 +482,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     ({ instance, productRoot, limits: early } = liveTeam(teamRoot, instanceRoot));
     need(!exists(join(instance, BATCH_FILE)) && !exists(join(instance, AFTER_FILE)), `A batch is already open (${BATCH_FILE}); close it with after and commit, or abort it, before starting another`);
     const standing = readBoundary(instance);
-    need(!standing?.periodic || stateOf(standing) !== 'review', `A periodic review (${plain(standing?.runId)}) is not over: no batch opens until each due reviewer has an outcome. Brief it with: rw-batch.mjs periodic-brief --reviewer <reviewer> --instance <instance-root>, and judge it with: rw-batch.mjs periodic --reviewer <reviewer> --transcript <agent-*.jsonl> --instance <instance-root>`);
+    need(!standing?.periodic || stateOf(standing) !== 'review', betweenOpen(standing?.runId));
     need(!standing || stateOf(standing) !== 'review', `Batch ${plain(standing?.runId ?? '(unnamed)')} is in review: no batch opens until its review is over. Brief each reviewer with: rw-batch.mjs review-brief --reviewer <reviewer> --instance <instance-root>; or abort it with: rw-batch.mjs abort --instance <instance-root>`);
     // ADR 0010, amendment of 2026-11-18: a batch that ran is settled, or marked as not metered, before the next one opens.
     let archives; try { archives = readdirSync(join(instance, ARCHIVE), { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name); } catch { archives = []; }
@@ -451,7 +496,8 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const choices = methodChoices(bundle);
     checkBatch(batch, new Set(archived.map(entry => entry.id.toLowerCase())), choices);
     // Read again under the lock below; checked now as well, since it needs nothing from the product.
-    confirmedOnly(batch, early);
+    confirmedOnly(batch, early); setupConfirmation(instance, batch);
+    withinOutput(batch, early);
     // Owner rule of 2026-11-20: an escalated ticket blocks only itself and the tickets related to it; the rest of the plan goes on.
     const blocked = blockedTickets({ instance, tickets: batch.tickets, archived });
     need(!blocked.length, `These tickets are blocked by an escalation the owner has not acknowledged: ${blocked.slice(0, 10).map(entry => `${plain(entry.ticket)} (${plain(entry.escalation)})`).join(', ')}. A ticket is blocked when it is the escalated ticket, its paths overlap that ticket's paths, or it depends on a blocked ticket. Report the escalation to the owner and replan: a batch without these tickets opens. The owner lifts an escalation at an interactive terminal with: team-mode.mjs acknowledge <escalation id> --instance <instance-root>`, 'TICKET_ESCALATED');
@@ -486,6 +532,8 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     // In a batch a worker's shell runs the commands the owner confirmed for the team, and no other, from the product root.
     need(quotable(productRoot), UNQUOTABLE);
     confirmedOnly(batch, limits);
+    withinOutput(batch, limits);
+    const setup = setupConfirmation(instance, batch);
     // Decision 11: paths already changed are kept out of the tickets' commits, so none may lie where a ticket writes.
     const mixed = product.preexisting.filter(path => batch.tickets.some(ticket => ticket.paths.some(grant => covers(grant, path))));
     need(!mixed.length, `These paths are already changed and lie where a ticket of this batch writes (${mixed.slice(0, 5).map(plain).join(', ')}); they could not be kept out of its commit. Commit or discard them first`);
@@ -524,6 +572,9 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
       frozen = await freezeRun({ inputs, run: { ...run, launchManifestDigest: chained.digest }, teamRoot: instance, methodBundle: bundle, standingBatch: true });
       need(!frozen.errors, `The batch cannot be frozen: ${frozen.errors?.[0]?.reason}`);
     }
+    // The PM launches the engine by this script's path: the frozen arguments are never retyped.
+    const engine = readFileSync(join(instance, ENGINE)), script = launchScript(engine, frozen.args);
+    need(bytesDigest(engine) === frozen.record.engineDigest && script !== null, `${ENGINE} changed while the batch was being frozen, or does not read its arguments in exactly one place; run pin-kit.sh again, then before`);
     const isolation = observeIsolation({ teamRoot: instance, productRoot, lease, dispatch: 'engine', standing: [...STANDING, ...(startAsIs === true ? ['PRODUCT_DIRTY'] : [])] });
     need(!isolation.errors && isolation.status === 'clear', `The team or the product is not in a state to run a batch: ${isolation.errors?.[0]?.reason ?? isolation.findings.filter(f => f.severity !== 'accepted').map(f => `${f.code} (${f.detail})`).join('; ')}`);
     // Last of the checks, as the slowest; under the lock, so no other team's batch writes the tree they judge.
@@ -535,7 +586,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(readLease({ productRoot }).lease?.digest === lease, 'The lock on the product repository was released while the batch was being prepared; run the command again');
 
     // The write boundary opens last, once nothing can refuse the batch any more but the record itself.
-    const boundary = openBoundary({ teamRoot: instance, productRoot, writePaths: allPaths, commands: batch.verificationCommands, execCommands: gitCommands.flat() });
+    const boundary = openBoundary({ teamRoot: instance, productRoot, writePaths: allPaths, commands: batch.verificationCommands, execCommands: [...gitCommands.flat(), ...batch.tickets.flatMap(ticket => ticket.setupCommands ?? [])] });
     opened = true;
     for (const plan of plans.filter(Boolean)) { applyResume(productRoot, plan); applied.push(plan); }
     const at = new Date().toISOString(), runsAgain = batch.tickets.flatMap((ticket, i) => ran[i].count ? [{ ticket: ticket.id, count: ran[i].count, replan: ticket.replan }] : []);
@@ -544,10 +595,10 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
       limits, ceiling: { outputTokens: ceiling, stopLine: Math.floor(ceiling * 4 / 5) },
       tickets: batch.tickets.map((ticket, i) => ({ id: ticket.id, title: ticket.title, goal: ticket.goal, acceptance: ticket.acceptance, commitMessage: ticket.commitMessage ?? `${ticket.id}: ${ticket.title}`, paths: ticket.paths, expectedPaths: inputs[i].proposal.expectedPaths, dependsOn: ticket.dependsOn ?? [], moves: ticket.moves ?? [], deletes: ticket.deletes ?? [], declared: declaredOf(ticket, batch.sensitivePaths),
         // The receipt of each method injected into the frozen brief, or "none": what the PM chose, counted at settle.
-        methods: Object.fromEntries(Object.entries(ticket.methods).map(([duty, id]) => [duty, id === 'none' ? 'none' : selectMethods(bundle, methodCatalog(bundle), [id], duty, [id])[0].receipt])), earlierRuns: { runs: ran[i].runs, count: ran[i].count }, ...(ticket.continues ? { continues: ticket.continues } : {}), ...(ticket.replan ? { replan: ticket.replan } : {}), ...(ticket.verificationCommands ? { verificationCommands: ticket.verificationCommands } : {}),
+        methods: Object.fromEntries(Object.entries(ticket.methods).map(([duty, id]) => [duty, id === 'none' ? 'none' : selectMethods(bundle, methodCatalog(bundle), [id], duty, [id])[0].receipt])), earlierRuns: { runs: ran[i].runs, count: ran[i].count }, ...(ticket.continues ? { continues: ticket.continues } : {}), ...(ticket.replan ? { replan: ticket.replan } : {}), ...(ticket.verificationCommands ? { verificationCommands: ticket.verificationCommands } : {}), ...(ticket.setupCommands ? { setupCommands: ticket.setupCommands } : {}),
         ...(packages[i] ? { package: { name: packages[i].name, dir: packages[i].dir, interfaces: packages[i].interfaces, ...(packages[i].conventions ? { conventions: { path: packages[i].conventions.path, digest: packages[i].conventions.digest } } : {}) } } : {}), ...(plans[i] ? { resume: { patch: plans[i].patch, digest: plans[i].digest, paths: plans[i].paths, content: contentOf(productRoot, plans[i].paths) } } : {}) })),
-      ...(runsAgain.length ? { runsAgain } : {}), ...(team ? { packages: { file: PACKAGES, digest: team.digest, packages: team.packages.map(({ name, dir, interfaces }) => ({ name, dir, interfaces })) } } : {}), sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands, review, reviewWrappers, triggerChanges: triggerChanges(lastFrozen, review), outsideCommits: outside,
-      launchManifest: manifest ? 'chained' : 'absent', runRecord: frozen.record, args: frozen.args };
+      ...(runsAgain.length ? { runsAgain } : {}), ...(team ? { packages: { file: PACKAGES, digest: team.digest, packages: team.packages.map(({ name, dir, interfaces }) => ({ name, dir, interfaces })) } } : {}), sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands, review, reviewWrappers, triggerChanges: triggerChanges(lastFrozen, review), outsideCommits: outside, ...(setup ? { setup } : {}),
+      launchManifest: manifest ? 'chained' : 'absent', runRecord: frozen.record, args: frozen.args, launch: { script: LAUNCH_FILE, digest: bytesDigest(script) } };
     const record = { ...body, digest: digest(body) };
     // The ledger lines come before the record: a before that dies between leaves lines of a batch that never opened, which
     // the next before writes again, and never an open batch the ledger does not name.
@@ -556,14 +607,17 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
       appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${record.runId} STARTED AS IS: ${product.preexisting.length} path(s) were already changed and are kept out of the tickets' commits (${product.preexisting.slice(0, 10).map(plain).join(', ')}${product.preexisting.length > 10 ? ', ...' : ''}).\n`);
     // The resumed work enters the batch as the ticket's: the ledger names the patch it came from.
     const resumed = record.tickets.filter(entry => entry.resume).map(entry => `${at.slice(0, 10)} BATCH ${record.runId} RESUMES ${entry.id} from ${plain(entry.resume.patch)} (${entry.resume.digest.slice(0, 19)}…, ${entry.resume.paths.length} path(s)), applied to the work tree by before.\n`).join('');
-    const hand = outside.commits ?? [], made = hand.length ? `${at.slice(0, 10)} BATCH ${record.runId} COMMITS MADE OUTSIDE THE KIT (owner spot review): ${outside.count} commit(s) on ${plain(product.branch)} since batch ${plain(outside.since.runId)} ended at ${outside.since.commit.slice(0, 8)} (${hand.slice(0, 10).map(sha => sha.slice(0, 8)).join(', ')}${outside.count > 10 ? ', ...' : ''}).\n`
+    const hand = outside.commits ?? [], made = hand.length ? `${at.slice(0, 10)} BATCH ${record.runId} COMMITS MADE OUTSIDE THE KIT (owner spot review): ${outside.count} commit(s) on ${plain(product.branch)} ${outside.reason ? `since batch ${plain(outside.since.runId)}: ${outside.reason}` : `since batch ${plain(outside.since.runId)} ended at ${outside.since.commit.slice(0, 8)}`} (${hand.slice(0, 10).map(sha => sha.slice(0, 8)).join(', ')}${outside.count > 10 ? ', ...' : ''}).\n`
       : outside.commits === null && outside.since ? `${at.slice(0, 10)} BATCH ${record.runId} COMMITS MADE OUTSIDE THE KIT CANNOT BE TOLD (owner spot review): on ${plain(product.branch)} since batch ${plain(outside.since.runId)}: ${outside.reason}.\n` : '';
     // ADR 0010, amendment of 2026-11-27: a ticket whose work ran before and was not committed is named for the owner, with its replan.
     const again = record.tickets.filter(entry => entry.earlierRuns.count).map(({ id, continues, earlierRuns: { runs, count }, replan }) => `${at.slice(0, 10)} BATCH ${record.runId} RUNS ${id} AGAIN${continues ? ` (continues ${continues})` : ''} (owner spot review): ${count} earlier run(s) by the engine that the kit did not commit: ${count > 10 ? '..., ' : ''}${runs.slice(-10).map(run => `${plain(run.runId)} as ${plain(run.ticket)} (${run.status})`).join(', ')}. Replanned by the PM: cause: ${replan.cause}; feasible: ${replan.feasible}; change: ${replan.change}.\n`).join('');
-    if (made || again || resumed) appendFileSync(join(instance, LEDGER), made + again + resumed);
+    // The setup line uses the owner's confirmation up: no later batch runs those commands on it.
+    const setupRun = setup ? usedLine(at, record.runId, batch.tickets.filter(ticket => ticket.setupCommands), setup.proposal) : '';
+    if (made || again || resumed || setupRun) appendFileSync(join(instance, LEDGER), made + again + resumed + setupRun);
     recordFrozen({ instance, review, changes: record.triggerChanges, runId: record.runId, at });
     // No batch is open: a record of an earlier one still in the root must not be read or archived as this one's.
     for (const file of [PROGRESS_FILE, RETURN_FILE, SETTLE_FILE, VERDICTS_FILE, ...review.reviewers.map(REVIEW_FILE)]) rmSync(join(instance, file), { force: true });
+    writeFileSync(join(instance, LAUNCH_FILE), script);
     writeFileSync(join(instance, BATCH_FILE), JSON.stringify(record, null, 2) + '\n', { flag: 'wx' });
     lease = null; opened = false; applied.length = 0;
     return record;
@@ -632,6 +686,7 @@ export function abortBatch({ teamRoot, instanceRoot }) {
     const named = record?.runId ?? boundary?.runId, at = new Date().toISOString(), runId = typeof named === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(named) ? named : null;
     // A boundary that is missing or was changed refuses every subagent's write and shell command. This command cannot rebuild it; a mode switch does.
     appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${runId ?? '(no readable record)'} ABORTED by rw-batch.mjs abort: ${boundary ? 'the write boundary is closed' : 'the write boundary is missing or was changed and was NOT restored'}${ours ? ', the lock released' : ''}. Nothing about the work was checked.\n`);
+    rmSync(join(instance, LAUNCH_FILE), { force: true });
     rmSync(join(instance, BATCH_FILE), { recursive: true, force: true });
     const body = { schemaVersion: 1, stage: 'batch-aborted', runId, boundary: boundary ? 'closed' : 'not-restored', lockReleased, abortedAt: at,
       ...(boundary && !hooksMoved ? {} : { next: `${hooksMoved}${boundary ? '' : 'The write boundary is missing or was changed: every subagent write and shell command is refused until a mode switch to specialist and back rebuilds it'}`.trim() }) };

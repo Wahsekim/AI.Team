@@ -26,7 +26,7 @@ operating_mode:
   issue_tracker: "{{ISSUE_TRACKER | ask:first_start | default:file-ledger}}"
   # Tracker adapter (methodologies/kanban.md -> Tracker Adapters):
   tracker_adapter: "{{TRACKER_ADAPTER | options:columns,labels,file-ledger | note:columns = board with real columns; labels = flat trackers like GitHub Issues (status/* labels)}}"
-  ticket_id_form: "{{TICKET_ID_FORM | e.g. KEY-N for column boards, #N for GitHub Issues | note:ONE canonical form — used in lifecycle, pm-decisions, briefs; never double-book two forms}}"
+  ticket_id_form: "{{TICKET_ID_FORM | e.g. KEY-N for column boards, #N for GitHub Issues | note:ONE canonical form — used in lifecycle, pm-decisions, briefs and BATCH ticket ids; never double-book two forms}}"
   issue_key_prefix: "{{ISSUE_KEY_PREFIX | ask:first_start | default:TASK | note:omit for #N trackers — ticket_id_form governs}}"
   status_mapping: "{{STATUS_MAPPING | labels adapter: map Backlog/Ready/In Progress/Needs Decision/In Review/Done to status/* labels; create them at bootstrap}}"
   human_decision_column: "{{HUMAN_DECISION_COLUMN | default:Needs Decision}}"
@@ -62,6 +62,7 @@ constraints:
   data_policy: "{{DATA_POLICY | ask:first_start | default:unknown}}"
   security_baseline: "{{SECURITY_BASELINE | ask:first_start | default:auth-if-user-data}}"
   git_policy: "{{GIT_POLICY | default:no commit or push unless owner asks}}"
+  merge_policy: "{{MERGE_POLICY | ask:first_start | e.g. owner merges, or team merges its own request once CI passes | note:who merges, on what condition}}"
   billing_mode: "{{BILLING_MODE | ask:first_start | options:subscription,api | note:subscription = plan-bounded, no per-run USD cap; api = metered key, COST_CAP_USD required}}"
   cost_cap_usd: "see charter -> Canonical Budget/Halt Table, Spend cap row (single source; never restate the value here — ADR 0006)"
 ```

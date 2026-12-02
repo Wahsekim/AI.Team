@@ -17,7 +17,7 @@ const briefsOf = open => open.args.plan.flatMap(item => [item.brief, item.verifi
 // What varies from one fixture to the next: the temporary folders, the product's commit and every digest that holds them.
 const normalized = (f, brief) => brief.replaceAll(f.product, '<product>').replaceAll(f.root, '<team>').replace(/sha256:[a-f0-9]{64}/g, 'sha256:<d>').replace(/\b[a-f0-9]{40}\b/g, '<sha>');
 // The briefs and the record entry of a ticket without package, as the kit built them before packages existed.
-const PINNED_BRIEFS = 'sha256:75c9e7293dea6ca0aff31debfff0e48b4b0037dfc7880fc6a56419a6f5caa106';
+const PINNED_BRIEFS = 'sha256:c25bd19b94853296d8fd7258ce8a99321650835a74460a3d3c4b7e3cf4ed1bd9';
 const PINNED_ENTRY = ['id', 'title', 'goal', 'acceptance', 'commitMessage', 'paths', 'expectedPaths', 'dependsOn', 'moves', 'deletes', 'declared', 'methods', 'earlierRuns'];
 
 // The packages file, each package's folder committed in the product, and the team's files (conventions) as given.

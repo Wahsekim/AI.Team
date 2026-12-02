@@ -77,7 +77,7 @@ function stagedRoles(staging) {
 }
 
 const MENTION = /(?<![A-Za-z0-9_./-])((?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.md)(?![A-Za-z0-9_/-])/g;
-const mentions = text => [...new Set([...text.matchAll(MENTION)].map(m => m[1]).filter(path => !path.startsWith('kit/') && !path.includes('..')))].sort();
+export const mentions = text => [...new Set([...text.matchAll(MENTION)].map(m => m[1]).filter(path => !path.startsWith('kit/') && !path.includes('..')))].sort();
 
 // The read closure of each staged wrapper: the team files the wrapper names, plus
 // the files its own role file names. Paths resolve in the staging copy first,

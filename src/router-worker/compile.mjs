@@ -1,6 +1,7 @@
 import { canonical, digest, bytesDigest, parseJSON } from '../loop/contracts.mjs';
 import { isAbsolute } from 'node:path';
 import { MethodError, methodCatalog, selectMethods } from './methods.mjs';
+import { TICKET_ID, ASSIGNMENT_ID } from './ticket-id.mjs';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const HASH = /^sha256:[a-f0-9]{64}$/;
@@ -34,7 +35,7 @@ function text(value, field, max = 4000) {
     field, `Expected nonempty single-line text of at most ${max} UTF-16 code units`);
 }
 
-function id(value, field) { requireValue(typeof value === 'string' && ID.test(value), field, 'Invalid identifier'); }
+function id(value, field, form = ID) { requireValue(typeof value === 'string' && form.test(value), field, 'Invalid identifier'); }
 function positive(value, field) { requireValue(Number.isSafeInteger(value) && value > 0, field, 'Expected a positive safe integer'); }
 function ref(value, field) {
   fields(value, ['id', 'digest'], field);
@@ -70,7 +71,7 @@ function validateInput(input, bundle, standingBatch) {
   const withMethods = input.schemaVersion === 2;
   const { ticket: t, mandate: m, proposal: p, catalog: c, policy: policy, baseline: b } = input;
   fields(t, ['id', 'title', 'goal', 'acceptance', 'acceptanceRef', 'isCodeShipping', 'deliveryRequired', 'riskFlags'], 'ticket');
-  id(t.id, 'ticket.id'); text(t.title, 'ticket.title', 120); text(t.goal, 'ticket.goal');
+  id(t.id, 'ticket.id', TICKET_ID); text(t.title, 'ticket.title', 120); text(t.goal, 'ticket.goal');
   list(t.acceptance, 'ticket.acceptance', text); ref(t.acceptanceRef, 'ticket.acceptanceRef');
   requireValue(t.acceptanceRef.digest === digest(t.acceptance), 'ticket.acceptanceRef', 'Acceptance digest mismatch', 'DIGEST_MISMATCH');
   requireValue(t.isCodeShipping === true && t.deliveryRequired === false, 'ticket',
@@ -119,7 +120,7 @@ function validateInput(input, bundle, standingBatch) {
   requireValue(policy.budgetUnit === 'input+cache_creation', 'policy.budgetUnit', 'Unsupported budget unit');
   positive(policy.maxTicketBudget, 'policy.maxTicketBudget');
 
-  fields(m, ['ticketId', 'repoId', 'approvalRef', 'policyDigest', 'allowedWritePaths', 'allowedTools', 'budgetTokens', 'stopConditions', ...['gitCommands', 'resumedPaths', 'ranBefore', 'verificationCommands', 'package'].filter(key => Object.hasOwn(m ?? {}, key))], 'mandate');
+  fields(m, ['ticketId', 'repoId', 'approvalRef', 'policyDigest', 'allowedWritePaths', 'allowedTools', 'budgetTokens', 'stopConditions', ...['gitCommands', 'setupCommands', 'resumedPaths', 'ranBefore', 'verificationCommands', 'package'].filter(key => Object.hasOwn(m ?? {}, key))], 'mandate');
   // ADR 0010, amendment of 2026-11-24: the moves and deletions a standing batch derived from its ticket; the input cannot vouch for itself.
   if (Object.hasOwn(m, 'verificationCommands')) {
     requireValue(standingBatch === true, 'mandate.verificationCommands', 'Only a standing batch narrows the verification commands of a ticket');
@@ -134,7 +135,7 @@ function validateInput(input, bundle, standingBatch) {
     requireValue(standingBatch === true, 'mandate.ranBefore', 'Only a standing batch runs a ticket again');
     fields(m.ranBefore, ['runs', 'count', 'replan'], 'mandate.ranBefore');
     list(m.ranBefore.runs, 'mandate.ranBefore.runs', (run, field) => {
-      fields(run, ['runId', 'ticket', 'status'], field); id(run.runId, `${field}.runId`); id(run.ticket, `${field}.ticket`);
+      fields(run, ['runId', 'ticket', 'status'], field); id(run.runId, `${field}.runId`); id(run.ticket, `${field}.ticket`, TICKET_ID);
       requireValue(['passed', 'not-passed'].includes(run.status), `${field}.status`, 'Expected passed or not-passed');
     });
     positive(m.ranBefore.count, 'mandate.ranBefore.count');
@@ -161,6 +162,10 @@ function validateInput(input, bundle, standingBatch) {
     requireValue(standingBatch === true, 'mandate.gitCommands', 'Only a standing batch grants Git moves and deletions');
     list(m.gitCommands, 'mandate.gitCommands', (command, field) => requireValue(typeof command === 'string' && GIT_COMMAND.test(command), field, 'Expected a git mv or git rm command derived by the batch'));
   }
+  if (Object.hasOwn(m, 'setupCommands')) {
+    requireValue(standingBatch === true, 'mandate.setupCommands', 'Only a standing batch runs setup commands the owner confirmed');
+    list(m.setupCommands, 'mandate.setupCommands', (command, field) => requireValue(typeof command === 'string' && /^[\x21-\x7e]+( [\x21-\x7e]+)*$/.test(command) && command.length <= 300, field, 'Expected a setup command the owner confirmed'));
+  }
   requireValue(m.ticketId === t.id && m.repoId === b.repoId, 'mandate', 'Ticket or repository mismatch');
   ref(m.approvalRef, 'mandate.approvalRef');
   requireValue(m.policyDigest === digest(policy), 'mandate.policyDigest', 'Policy digest mismatch', 'DIGEST_MISMATCH');
@@ -178,7 +183,7 @@ function validateInput(input, bundle, standingBatch) {
   fields(p, ['assignmentId', 'checkAssignmentId', 'duty', 'attempt', 'sessionRef', 'continuationOf',
     'methodIds', 'selectionReason', 'expectedPaths', 'requestedTools', 'estimate',
     ...(withMethods ? ['checkMethodIds', 'checkSelectionReason'] : [])], 'proposal');
-  id(p.assignmentId, 'proposal.assignmentId'); id(p.checkAssignmentId, 'proposal.checkAssignmentId');
+  id(p.assignmentId, 'proposal.assignmentId', ASSIGNMENT_ID); id(p.checkAssignmentId, 'proposal.checkAssignmentId', ASSIGNMENT_ID);
   requireValue(p.assignmentId !== p.checkAssignmentId, 'proposal.checkAssignmentId', 'Assignment IDs must differ');
   requireValue(p.duty === 'exec' && p.attempt === 1 && p.sessionRef === null && p.continuationOf === null, 'proposal',
     'Only first-attempt exec/check previews are supported; continuation needs host accounting', 'UNSUPPORTED_CAPABILITY');
@@ -219,12 +224,14 @@ const CHECK = {
   offline: 'Independently verify the host-bound candidate, not author claims. Execute the configured checks; report real exits and omitted checks. No host-bound candidate means stop.',
 };
 // Workers have no shell to look for a file; CLAUDE.instance.template.md states the same path rule for the PM.
-const PATHS = 'A team-relative path named here or in a role file (agents/..., docs/..., profiles/...) resolves in the team root when it exists there, otherwise under kit/; writePaths, plannedPaths and gitCommands are relative to the product root. Read files with Read, Grep and Glob, never with the shell.';
+const PATHS = 'A team-relative path named here or in a role file (agents/..., docs/..., profiles/...) resolves in the team root when it exists there, otherwise under kit/; writePaths, plannedPaths and gitCommands are relative to the product root. Read files with Read, Grep and Glob, never with the shell. Count a file\'s lines as the last line number Read shows for the whole file (past 2000 lines, read on with an offset).';
+// The write-boundary hook refuses any command outside the lists, and each refusal costs the worker a turn.
+const REFUSED = 'The host refuses any other command (ls, cat, wc, find, git status, a bare cd): use Glob, Grep and Read instead.';
 const EXIT = 'Run each command in the foreground with a timeout long enough for it (up to 600000 ms). Only a command that takes longer goes to the background; then wait for its completion notice instead of checking on it, since each check costs a turn and sleep is refused. The Bash tool reports each command\'s exit code: append nothing to a command (no `; echo $?`, pipe or redirect); the host refuses any other form.';
 const RESUMED = 'resumedPaths hold an earlier attempt at this ticket, which the host applied before you started: read them first, keep what is right, finish the rest and verify. Do not start over.';
 const RAN_BEFORE = 'ranBefore names the earlier runs of this ticket that were not committed, and the PM\'s replan: why the latest was not committed, why the ticket can be done as written, and what is different this time. What failed before must not fail again.';
 const PACKAGE = 'package names the folder of the product this ticket belongs to: work inside package.dir; outside it read only the files package.interfaces name; the package conventions below, when there are any, are this package\'s own and replace the per-stack parts of profiles/stack.md; do not read another package\'s conventions or code.';
-const SHELL = 'Run only the verificationCommands and this ticket\'s own gitCommands listed here, each exactly as written, from the product root; run no other command, Git included. The host also accepts the moves and deletions the other tickets of this batch declare: they are not yours to run. Move or delete a tracked file only with these gitCommands. ' + EXIT;
+const SHELL = `Run only the verificationCommands and this ticket's own gitCommands and setupCommands listed here, each exactly as written, from the product root; run no other command, Git included. ${REFUSED} setupCommands are one-off commands the owner confirmed for this batch only: run each once. The host also accepts the moves and deletions the other tickets of this batch declare: they are not yours to run. Move or delete a tracked file only with these gitCommands. ${EXIT}`;
 
 function render(input, duty, methods, standingBatch) {
   const { ticket: t, mandate: m, proposal: p, policy, baseline } = input;
@@ -233,13 +240,13 @@ function render(input, duty, methods, standingBatch) {
     ticket: { id: t.id, title: t.title, goal: t.goal, acceptance: t.acceptance, acceptanceRef: t.acceptanceRef },
     duty, attempt: 1, baseline, plannedPaths: p.expectedPaths,
     ...(duty === 'exec' ? { writePaths: m.allowedWritePaths } : {}),
-    ...(duty === 'exec' && standingBatch ? { gitCommands: m.gitCommands ?? [], shell: SHELL } : {}),
+    ...(duty === 'exec' && standingBatch ? { gitCommands: m.gitCommands ?? [], setupCommands: m.setupCommands ?? [], shell: SHELL } : {}),
     ...(duty === 'exec' && m.resumedPaths ? { resumedPaths: m.resumedPaths, resumed: RESUMED } : {}),
     ...(m.ranBefore ? { ranBefore: m.ranBefore, ranBeforeNote: RAN_BEFORE } : {}),
     ...(m.package ? { package: { name: m.package.name, dir: m.package.dir, interfaces: m.package.interfaces }, packageNote: PACKAGE } : {}),
     // The exact text the hook accepts, from any folder: the worker's shell does not start at the product root.
-    ...(policy.productRoot ? { runAs: [...(m.verificationCommands ?? policy.verificationCommands), ...(duty === 'exec' ? m.gitCommands ?? [] : [])].map(command => `cd "${policy.productRoot}" && ${command}`) } : {}),
-    writeBoundary: duty === 'exec' ? 'Write only inside writePaths; plannedPaths are the files expected to change. The host refuses any other write' : standingBatch ? `No product write; run only the listed verification commands, from the product root. ${EXIT}` : 'No product mutation; use the approved isolated verification runner',
+    ...(policy.productRoot ? { runAs: [...(m.verificationCommands ?? policy.verificationCommands), ...(duty === 'exec' ? [...m.gitCommands ?? [], ...m.setupCommands ?? []] : [])].map(command => `cd "${policy.productRoot}" && ${command}`) } : {}),
+    writeBoundary: duty === 'exec' ? 'Write only inside writePaths; plannedPaths are the files expected to change: create each one that does not exist, and make each relative link in Markdown you change name a path in the product, or the kit fails the ticket. The host refuses any other write' : standingBatch ? `No product write; run only the listed verification commands, each exactly as written, from the product root. ${REFUSED} ${EXIT}` : 'No product mutation; use the approved isolated verification runner',
     requestedExecTools: p.requestedTools,
     permissionRef: policy.profiles[duty].permissionRef,
     verificationCommands: m.verificationCommands ?? policy.verificationCommands,

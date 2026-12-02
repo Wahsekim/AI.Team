@@ -27,18 +27,21 @@ node kit/scripts/rw-batch.mjs monitoring --instance .
 node kit/scripts/rw-batch.mjs periodic-brief --reviewer <security|architect> --instance .
 node kit/scripts/rw-batch.mjs periodic --reviewer <security|architect> --transcript <agent-*.jsonl> --instance . [--meter METER.json] [REPORT.json]
 node kit/scripts/rw-batch.mjs periodic --no-answer "<reason>" --reviewer <security|architect> --instance .
+node kit/scripts/rw-batch.mjs outside-brief --reviewer <security|architect> --instance . [--commit <sha> ...]
+node kit/scripts/rw-batch.mjs outside --reviewer <security|architect> --transcript <agent-*.jsonl> --instance . [--meter METER.json] [REPORT.json]
+node kit/scripts/rw-batch.mjs outside --no-answer "<reason>" --reviewer <security|architect> --instance .
 ```
 
 Exit 0 done, 2 refused or (for `after` and `settle`) a batch in review, or (for
-`review` and `periodic`) a report refused or a review not obtained, or (for
+`review`, `periodic` and `outside`) a report refused or a review not obtained, or (for
 `left`) a ticket's work still in the work tree, 1 usage. No model, no network.
 
 ## The order of a batch
 
 | Step | Who | What |
 |---|---|---|
-| 1 | PM | `before BATCH.json --receipt`: the batch is checked, frozen and opened. The receipt holds the run id, the record's digest, what to tell the owner (`startedAsIs`, `runsAgain`, `resumes`, `triggerChanges`, `outsideCommits`) and the `args`; the whole record is in `rw-batch.json` |
-| 2 | PM | runs `run-n-rounds` with the receipt's `args`, unchanged |
+| 1 | PM | `before BATCH.json --receipt`: the batch is checked, frozen and opened. The receipt holds the run id, the record's digest, what to tell the owner (`startedAsIs`, `runsAgain`, `resumes`, `triggerChanges`, `outsideCommits`) and `scriptPath`, the launch script `rw-batch-launch.js` (the pinned engine with the frozen `args` in it); the whole record is in `rw-batch.json` |
+| 2 | PM | calls the Workflow tool with `{"scriptPath": <the receipt's scriptPath>}` and no `args`, as the receipt's `next` prints it. Do not read the script or the record's `args`. `after` refuses a launch script that was changed. See "Launch script" |
 | 3 | PM | `after RESULT.json`, with the engine's return: the run is checked, the work of each ticket that did not pass is set aside as a patch, the kit runs the passed tickets' verification commands on a tree that holds only the planned commits, the write limits close, the lock is released. See "How long after takes". The completion notice cuts the return short: it is whole under `result` in the harness's task output file, which `after` takes as is; `after` keeps the bare return in `rw-batch-return.json`, the file for step 4 |
 | 4 | PM | `node kit/scripts/reconcile-run.mjs RESULT.json . --monitoring ATTESTATION.json`: lifecycle and message ledgers, as in specialist mode, and the PM's attestation of the run (`docs/engine.md`): who watched, over which interval, and each owner stop or hardware halt it saw. A headless PM attests `"coverage": "partial"` and says in `notes` that no owner channel existed. `settle` and `monitoring` show the run as `complete`, `partial` or `missing`; `missing` means no one attested it, not that no stop occurred |
 | 5 | PM | a flagged batch only: the review steps below, then `resolve` |
@@ -79,7 +82,7 @@ the team's hook and its wrappers:
       "goal": "Recover the list after a failed request",
       "acceptance": ["Failed loading shows Retry", "Retry reissues the request"],
       "paths": ["src/tag-list/**", "src/api/tags.ts"],
-      "estimate": { "execTokens": 12000, "checkTokens": 6000, "reworkTokens": 6000 },
+      "estimate": { "execTokens": 12000, "checkTokens": 6000, "reworkTokens": 6000, "outputTokens": 8000 },
       "methods": { "check": "none" } }
   ],
   "verificationCommands": ["npm run test:tag-list"],
@@ -90,10 +93,10 @@ the team's hook and its wrappers:
 
 | Field | What to write |
 |---|---|
-| `id`, `title`, `goal`, `acceptance` | The ticket. `id`: 1 to 40 letters, digits, dots, dashes or underscores, unique in the batch |
+| `id`, `title`, `goal`, `acceptance` | The ticket. `id`: the profile's `ticket_id_form` (`TRK#12`), 1 to 40 letters, digits, dots, dashes, underscores or `#`, unique in the batch |
 | `paths` | What the ticket's worker may write: files, or folders ending in `/**`. Never under `.git` or `.claude`. No two tickets claim one file; a folder grant claims every file under it, so two tickets of one batch cannot share a folder. At most 100 over the batch |
 | `expectedPaths` | The files the worker is expected to touch. Required when a ticket grants only folders |
-| `estimate` | Execution, check and rework tokens. Their sum stays within the authorization per ticket |
+| `estimate` | Execution, check and rework tokens (input side). Their sum stays within the authorization per ticket. `outputTokens`: the output of exec and check together, thinking included (`agents/pm.md`, output column). `before` refuses a ticket whose `outputTokens` reaches `outputAllowancePerTicket` (`TICKET_OUTPUT_OVER_ALLOWANCE`): split it by document section or by component, with `dependsOn`. It refuses a batch whose sum plus the Guardian's share reaches the stop line, 80% of the ceiling (`BATCH_OUTPUT_OVER_STOP_LINE`): move tickets to a later batch or split them. Raising a limit is the owner's call, not the remedy |
 | `methods` | Required. Per duty that has a kit method, its id or `"none"`; today `{"check": "pstack-blast-radius"}` or `{"check": "none"}`. `none` is a normal answer and needs no reason. `before` renders the method into the frozen brief and records it; `settle` counts the tickets with one ([docs/role-skills.md](../../role-skills.md)) |
 | `verificationCommands` | For the batch: commands the owner confirmed for the team (`allowedCommands`). Per ticket, optional: the ones that ticket needs |
 | `sensitivePaths` | At least one. A ticket whose `paths` cover one is always reviewed by Security |
@@ -103,6 +106,7 @@ the team's hook and its wrappers:
 | `resume` | Optional patch that holds earlier work of this ticket, as `left`, `after`, `abort` or `resolve` printed it |
 | `continues` | Optional id of the earlier ticket whose work this one takes up under a new id (a new attempt from nothing, a split); its runs count as this ticket's |
 | `replan` | For a ticket that ran before and was not committed, only then: `{"cause", "feasible", "change"}`, one line each (below) |
+| `setupCommands` | Optional one-off commands (a generator, a dependency addition). The owner confirms them for one batch at a terminal: `team-mode.mjs setup SETUP.json`; Security reviews the ticket. [Setup tickets](batch-reference.md#setup-tickets) |
 | `package` | Optional name of a package in `profiles/packages.json`. Its `paths`, `moves` and `deletes` stay in the package's folder (below) |
 | `commitMessage` | Optional, one line. Default `<id>: <title>` |
 | `nextLifecycleNumber` | The next lifecycle entry number |
@@ -196,6 +200,7 @@ a later batch.
 | `VERIFICATION_CHANGED_TREE` | not held: the commands passed but changed the tree again on a second complete pass, so the committed tree is `not-verified` and `commit --verified-only` refuses |
 | `NESTED_REPOSITORY` | the folder stays uncommitted |
 | `PREEXISTING_PATH_CHANGED` | not held; that path is never committed |
+| `TICKET_FILES_FAILED` | a passed ticket's planned file was never written or a relative link in its changed Markdown does not resolve: it and the tickets that build on it are not committed |
 | `GUARDIAN_ATTENTION`, `LEDGER_NOT_WRITTEN`, `BOUNDARY_NOT_RESTORED`, `LOCK_TAKEN_AGAIN`, `LOCK_RELEASE_FAILED`, `LOCK_NOT_HELD_BY_THIS_BATCH` | not held |
 | `HOOK_SAW_NO_WORKER`, `VERIFICATION_FAILED`, `ENTRIES_NOT_READ`, `CHECK_RUNS_MISSING`, `HOOKS_CHANGED`, `HOOKS_WRITTEN`, `BOUNDARY_CHANGED`, `PRODUCT_HEAD_MOVED`, `PRODUCT_BRANCH_CHANGED`, `GUARDIAN_NOT_CLEAN` | all held |
 
@@ -221,7 +226,8 @@ over no batch, mode switch or change of limits starts. For each reviewer R
 that `after` names:
 
 1. `review-brief --reviewer R` keeps R's brief under `reviews/briefs/` and
-   prints a short dispatch prompt naming that file. When it warns on standard
+   prints a short dispatch prompt naming that file and its size. The brief
+   holds R's wrapper reading list whole, so R's budget starts from that size. When it warns on standard
    error that a verification command failed, and the failure is flaky or its
    cause is gone, brief again before dispatching.
 2. Dispatch R's wrapper from the PM's own session as a new agent, with the
@@ -240,9 +246,9 @@ that `after` names:
    review as not obtained.
 
 A failed rule rejects the ticket. `AMBER` does not: the ticket is committed
-and the PM files the concern as a backlog ticket. `--ticket <id>` adds an
-elective review of a ticket that passed with changes; it binds like a
-required one.
+and the PM files the concern as a backlog ticket. `--ticket <id>` (quote
+an id with `#` for the shell: `--ticket '#12'`) adds an elective review of
+a ticket that passed with changes; it binds like a required one.
 
 Once every reviewer has a final verdict, `resolve`. It saves each ticket a
 review rejected, or could not judge, and each ticket that depends on one, as a
@@ -292,6 +298,13 @@ for that reviewer R:
 It holds no commit. Each RED or AMBER ticket of an accepted report is a
 finding for the PM to file as a ticket. Detail:
 [Periodic review](batch-reference.md#periodic-review).
+
+**Commits made outside a batch** (attended work, a receipt's
+`outsideCommits`) are reviewed the same way, between batches, with
+`outside-brief` and `outside` in place of `periodic-brief` and `periodic`, for
+each reviewer. A commit made before the first batch is named with
+`--commit <sha>`. They count toward the periodic review. Detail:
+[Outside review](batch-reference.md#outside-review).
 
 ## `left` and `abort`
 

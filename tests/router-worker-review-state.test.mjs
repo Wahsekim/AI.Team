@@ -19,7 +19,7 @@ import { readLease } from '../src/router-worker/lease.mjs';
 import { fixture, git, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 
 const refusal = result => result.errors?.[0];
-const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Goal of ${id}`, acceptance: [`${id} acceptance holds`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000 }, methods: { check: 'none' }, ...extra });
+const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Goal of ${id}`, acceptance: [`${id} acceptance holds`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, methods: { check: 'none' }, ...extra });
 const COMMANDS = ['echo verified-by-kit', 'pwd'];
 const batchOf = (...tickets) => ({ tickets, verificationCommands: COMMANDS, sensitivePaths: ['src/auth/**'], nextLifecycleNumber: 1 });
 const SEC = 'tag-list-fixture-security', ARCH = 'tag-list-fixture-architect', WORKERS = ['exec', 'check', 'guard'].map(duty => `tag-list-fixture-worker-${duty}`);

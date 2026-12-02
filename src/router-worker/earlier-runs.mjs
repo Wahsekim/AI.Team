@@ -49,7 +49,8 @@ export function earlierRuns(instance, archived) {
       const after = readJSON(join(instance, ARCHIVE, id, 'after.json')), committed = committedIn(instance, id);
       const findings = (Array.isArray(after?.findings) ? after.findings : []).map(finding => finding?.code).filter(code => typeof code === 'string');
       return { committed: [...committed].filter(ticket => typeof ticket === 'string'), filed: record.tickets.filter(entry => typeof entry?.id === 'string'), ran: (Array.isArray(after?.tickets) ? after.tickets : []).filter(entry => RAN.includes(entry?.status) && typeof entry.id === 'string' && TICKET_ID.test(entry.id) && !committed.has(entry.id))
-        .map(entry => ({ runId: id, ticket: entry.id, status: entry.status, findings, replan: record.tickets.find(ticket => ticket?.id === entry.id)?.replan })) };
+        .map(entry => ({ runId: id, ticket: entry.id, status: entry.status, ...(entry.ticketFiles === 'failed' ? { ticketFiles: 'failed' } : {}),
+          ...(Array.isArray(entry.waitsOn) && entry.waitsOn.length && entry.waitsOn.every(on => typeof on === 'string' && TICKET_ID.test(on)) ? { waitsOn: entry.waitsOn } : {}), findings, replan: record.tickets.find(ticket => ticket?.id === entry.id)?.replan })) };
     });
   return (ticket, resume) => {
     const ids = [ticket.id], isMine = other => ids.some(id => same(id, other));
