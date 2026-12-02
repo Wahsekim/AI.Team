@@ -10,7 +10,7 @@ import { linksOf } from './ticket-files.mjs';
 import { archivedBatches, SMOKE_ID } from './smoke-plan.mjs';
 import { SMOKE_DIR, VERSION, COMMIT } from './smoke-evidence.mjs';
 import { monitoringOf, MEANING } from './monitoring.mjs';
-import { RULE_FILES, DUTY_RULES, holdsRule } from './compile.mjs';
+import { RULE_FILES, lackingRules } from './worker-rules.mjs';
 
 // Judges an archived smoke batch from its records and the reviewers' transcripts, and writes smoke/<run id>.json. The
 // evidence it returns is built only from values whose shape is checked here, so it can go into the public kit.
@@ -60,11 +60,11 @@ export function verifySmoke({ instance, runId }) {
     script ? 'the archived launch script is the pinned engine with the frozen arguments' : 'no launch script was archived with the batch');
   check('after-accepted', intact(batch, 'batch-open') && intact(after, 'batch-closed') && after.batchDigest === batch.digest && result && digest(result) === after.returnDigest && after.account?.status === 'accounted',
     `after ${after?.stage ?? 'missing'}, return ${result && digest(result) === after?.returnDigest ? 'kept intact' : 'missing or changed'}, account ${after?.account?.status ?? 'none'}`);
-  // The rules each worker was given, judged in the frozen arguments by the digests before recorded: the team's files now may differ.
-  const rules = batch.workerRules ?? {}, plan = batch.args?.plan?.[0] ?? {}, carried = { exec: [plan.brief, DUTY_RULES.exec], check: [plan.verifierBrief, DUTY_RULES.check], guard: [batch.args?.guardRules, DUTY_RULES.guard] };
+  // The rules each duty was given, once per batch in the frozen arguments, judged by the digests before recorded: the team's files now may differ.
+  const rules = batch.workerRules ?? {}, carried = { exec: batch.args?.workerRules?.exec, check: batch.args?.workerRules?.check, guard: batch.args?.guardRules };
   const recorded = Object.keys(RULE_FILES).every(name => rules[name] && [RULE_FILES[name], `kit/${RULE_FILES[name]}`].includes(rules[name].path));
-  const lacking = Object.entries(carried).flatMap(([duty, [text, names]]) => names.filter(name => !(recorded && typeof text === 'string' && holdsRule(text, rules[name]))).map(name => `${duty}: ${rules[name]?.path ?? RULE_FILES[name]}`));
-  check('worker-rules', recorded && !lacking.length, !recorded ? 'the batch record names no rules files: an earlier kit opened it; run a new smoke' : lacking.length ? `the frozen briefs lack ${lacking.join(', ')}` : 'each worker\'s frozen brief, and the Guardian\'s rules, hold its rules files as before read them');
+  const lacking = recorded ? Object.entries(carried).flatMap(([duty, section]) => lackingRules(section, duty, rules).map(name => `${duty}: ${rules[name]?.path ?? name}`)) : [];
+  check('worker-rules', recorded && !lacking.length, !recorded ? 'the batch record names no rules files: an earlier kit opened it; run a new smoke' : lacking.length ? `the frozen rules lack ${lacking.join(', ')}` : 'the frozen arguments hold each duty\'s rules files, in order, as before read them');
   const monitoring = monitoringOf(instance, batch.runId).status;
   check('monitoring-attested', monitoring !== 'missing', `${monitoring}: ${MEANING[monitoring]}${monitoring === 'missing' ? '; run reconcile-run.mjs on the return with --monitoring' : ''}`);
   check('ticket-passed', closed.status === 'passed', `${ticket.id ?? 'the ticket'} ${closed.status ?? 'not closed'}`);
@@ -107,7 +107,7 @@ export function verifySmoke({ instance, runId }) {
     observations: Object.fromEntries(Object.entries(observations).filter(([name]) => REVIEWER.test(name)).map(([name, entry]) => [name, { briefCarriage: CARRIAGE.includes(entry.briefCarriage) ? entry.briefCarriage : 'unknown', reportSource: SOURCE.includes(entry.reportSource) ? entry.reportSource : 'none' }])),
     tokens: { perDuty, reviewers: reviewerTokens, mainSession: count(settlement?.mainSessionTokens) }, wallClockSeconds: Number.isSafeInteger(seconds) && seconds >= 0 ? seconds : null };
   const sizes = { files: Object.fromEntries(Object.keys(RULE_FILES).map(name => [name, count(rules[name]?.bytes)])),
-    briefs: Object.fromEntries(Object.entries(carried).map(([duty, [text]]) => [duty, typeof text === 'string' ? Buffer.byteLength(text) : null])) };
+    sections: Object.fromEntries(Object.entries(carried).map(([duty, section]) => [duty, typeof section === 'string' ? Buffer.byteLength(section) : null])) };
   const record = { schemaVersion: 1, runId: batch.runId, verifiedAt: new Date().toISOString(), passed, checks, observations, runtimeVersions: versions, workerRules: sizes, evidence };
   const dir = join(instance, SMOKE_DIR), file = join(dir, `${batch.runId}.json`);
   mkdirSync(dir, { recursive: true }); writeFileSync(`${file}.tmp`, JSON.stringify(record, null, 2) + '\n'); renameSync(`${file}.tmp`, file);

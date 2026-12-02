@@ -11,15 +11,13 @@ import { live, ticket, batchOf, runBatch } from './fixtures/router-worker/review
 // Ceilings in bytes, by fixture and role, about 10% above the size measured when each was set. Raise one only with the reason the dispatch grew.
 // 2026-12-02: exec and record grew with the setupCommands line of the exec brief and the per-ticket output estimate,
 // methods and setup fields; the reviewer brief grew with the wrapper's reading list, inlined whole so it is read.
-// 2026-12-02, later: each ceiling raised by the measured growth when the workers' rules files entered the frozen dispatch:
-// exec +1660 (its role file and the contract), check +1689 (its role file and the contract), args +4371 (both briefs and
-// the Guardian's rules), record +5099 (the arguments and the files' digests and sizes). Then exec and check +9606 each
-// (meta-rules.md and verify-discipline.md), args +25263 (both briefs, and chaos.md in the Guardian's rules), record +25802.
+// 2026-12-02, later: the workers' rules files ride once per batch in the arguments. Each brief grew by its one line saying
+// so (+88); args grew by +30493 (each duty's rules section, once) and record by +31787 (that, and each file's digest and size).
 const CEILINGS = {
-  bare: { exec: 15420, check: 15150, args: 38570, record: 49210 },
-  package: { exec: 16070, check: 15850, args: 39970, record: 51210 },
-  resumed: { exec: 15670, check: 15150, args: 38870, record: 50010 },
-  reviewed: { exec: 15420, check: 15150, args: 38570, record: 49210, reviewer: 42600 },
+  bare: { exec: 4240, check: 3940, args: 39400, record: 50090 },
+  package: { exec: 4890, check: 4640, args: 40800, record: 52090 },
+  resumed: { exec: 4490, check: 3940, args: 39700, record: 50890 },
+  reviewed: { exec: 4240, check: 3940, args: 39400, record: 50090, reviewer: 42600 },
 };
 const ROLES = ['exec', 'check', 'args', 'record', 'reviewer'];
 const write = (root, path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };

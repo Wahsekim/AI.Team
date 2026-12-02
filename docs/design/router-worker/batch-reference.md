@@ -97,7 +97,7 @@ budget per ticket. Those come from the team.
    | authorization per ticket | the team's limit, the same for every ticket |
    | workers | the three wrappers the closed write boundary names |
    | baseline | the product's HEAD commit |
-   | Guardian's rules (`guardRules`) | the guard duty's role file, whole (see "The workers' rules") |
+   | workers' rules (`workerRules`, `guardRules`) | each duty's rules files, once per batch (see "The workers' rules") |
 
    The engine's own validator judges them in a dry run with no dispatch, and
    the static launch preflight's digest is chained into them.
@@ -580,61 +580,67 @@ not told to run them all, and its runs are not counted.
 
 A live smoke showed workers skipping the files their wrapper tells them to read:
 one looked for its role file under `kit/` and gave up, the others read nothing.
-So `before` freezes the rules into what each worker is given: each duty's
-role file and the files that role defers to (`DUTY_RULES` in
-`src/router-worker/compile.mjs`). Under the lock it reads each file in the team
-root when it is a regular file there, otherwise under `kit/` (the rule the
-briefs give, and the one `stage` and the review brief use; a link is not
-followed):
+So `before` freezes the rules into the engine's arguments, once per batch: each
+duty's role file and the files that role defers to (`DUTY_RULES` in
+`src/router-worker/worker-rules.mjs`). Under the lock it reads each file in the
+team root when it is a regular file there, otherwise under `kit/` (the rule the
+briefs give, and the one `stage` and the review brief use):
 
 | File | Given to |
 |---|---|
-| `agents/worker-exec.md` | the exec brief |
-| `agents/worker-check.md` | the check brief |
-| `agents/router-worker-contract.md` | the exec and check briefs |
-| `agents/_shared/meta-rules.md` | the exec and check briefs |
-| `agents/_shared/verify-discipline.md` | the exec and check briefs (the exec worker runs the verification commands too) |
+| `agents/worker-exec.md` | every exec prompt |
+| `agents/worker-check.md` | every check prompt |
+| `agents/router-worker-contract.md` | every exec and check prompt |
+| `agents/_shared/meta-rules.md` | every exec and check prompt |
+| `agents/_shared/verify-discipline.md` | every exec and check prompt (the exec worker runs the verification commands too) |
 | `agents/worker-guard.md` | the Guardian's prompt |
 | `agents/chaos.md` | the Guardian's prompt |
 
 `agents/_shared/verify-discipline.md` is instantiated by bootstrap; `kit/`
 holds only its seed (`.template.md`), which is not a stand-in. charter.md, the
-profiles, the lessons index and browser-access.md are not inlined: the brief
+profiles, the lessons index and browser-access.md are not carried: the brief
 states what they would give a worker, or they are too large or conditional.
 
-Each brief holds its files whole, each headed `Rules file: <path> (<digest>).`,
-after one sentence: these are your rules; the reading list in the wrapper is
-reference, read from it only when the brief does not answer a question. The
-path rule sentence stays. A worker's brief is its prompt, not a file it reads,
-so no line is folded. The brief's digest covers the rules.
+The arguments carry `workerRules: { exec, check }` and `guardRules`, each one
+section rendered by `rulesSection`: a begin line, one sentence on precedence,
+each file whole under `Rules file: <path> (<digest>), <n> bytes:`, and an end
+line. The engine appends the duty's section to each worker prompt (a retry's
+too) and each verifier prompt of a standing batch, after the brief; the
+sentence says the brief and its limits take precedence where a file differs.
+In the Guardian's prompt the section comes before the questions, and says the
+questions and the output format take precedence: `chaos.md` asks for things a
+standing batch's questions do not (a finding for a vacuous ceiling, a numbered
+report). A run that is not a standing batch gets the prompts it always had.
 
-Sizes. The 20000-character cap of a standing batch is a kit constant
-(`maxBriefChars` in `batch.mjs`), not an owner limit, and it still bounds the
-assignment: the brief without its rules section. The rules section has its own
-bound: each file at most 16384 bytes, under its header. So an exec brief is at
-most 86288 characters and a check brief 86289, inside the engine's limit of
-200000 per brief; a brief whose assignment is over 20000 is refused, never
-cut. On a real instance (role files about 0.6 KB, contract 0.5 KB, meta-rules
-5.2 KB, verify discipline 6.5 KB) the rules add about 13.5 KB to each brief.
+Each frozen brief holds no rules text, only the line `Your rules files follow
+this brief, between a begin line and an end line, and bind you.` The
+20000-character cap bounds the brief as before.
 
-For the Guardian, the frozen arguments carry `guardRules`: the guard's role
-file and `agents/chaos.md` under the same headings. The engine requires it
-with `standingBatch` and refuses it without (a nonempty string of at most
-33256 characters, both files at their bound), and appends it to the standing
-Guardian prompt. A run that is not a standing batch gets the prompt it always
-had.
+Sizes. Each file is at most 16384 bytes. The engine requires `workerRules`
+and `guardRules` with `standingBatch` and refuses them without; a worker
+section is at most 66510 characters and the Guardian's 33473, every file at
+its bound (`WORKER_RULES_MAX` and `GUARD_RULES_MAX`, which a test ties to the
+engine's constants). The arguments, which the freeze reads as bounded JSON and
+the launch script embeds, may hold 1048576 bytes; a board past that is refused
+with `ARGS_TOO_LARGE`, naming the bytes of the briefs and of the rules. With
+every rules file at its bound a board of 100 fixture tickets still freezes. On
+a real instance (role files about 0.6 KB, contract 0.5 KB, meta-rules 5.2 KB,
+verify discipline 6.5 KB, chaos 8.5 KB) the rules take about 37 KB of the
+arguments, once.
 
-A file found in neither place, empty, not UTF-8 text or over 16384 bytes
-refuses `before` with `WORKER_RULES_MISSING`, naming the path; nothing is
-opened. The compiler also refuses a standing input without the seven files
-and an offline one with them. The batch record holds `workerRules`: for each
-file its path as read, its digest and its size in bytes; `rw-smoke.mjs verify`
-judges the frozen briefs against these digests.
+A file found in neither place, empty, not UTF-8 text or over 16384 bytes, or a
+path in the team root that is a link or a folder (it would let the kit's copy
+stand in unnoticed), refuses `before` with `WORKER_RULES_MISSING`, naming the
+path; nothing is opened. The compiler also refuses a standing input without
+the seven files and an offline one with them. The batch record holds
+`workerRules`: for each file its path as read, its digest and its size in
+bytes; `rw-smoke.mjs verify` walks each section of the frozen arguments by
+these sizes and digests.
 
 A team without `profiles/packages.json` puts project conventions its workers
 must follow in `agents/worker-exec.md` and `agents/worker-check.md`, its own
-files: they now reach the briefs whole. A packaged ticket also carries its
-package's conventions (see "Packages of one repository").
+files: they reach every prompt of that duty whole. A packaged ticket also
+carries its package's conventions (see "Packages of one repository").
 
 ### Moves and deletions
 
@@ -2030,8 +2036,9 @@ Limits:
 - A ticket that ran before carries no `replan`, or the one its latest run
   froze; a ticket that never ran carries one (see "Earlier runs of a ticket").
 - The batch cannot be frozen: an estimate above the authorization, a roster that does not staff the three workers.
-- A rules file of the workers is missing, empty, not UTF-8 text or over 16384
-  bytes (`WORKER_RULES_MISSING`, see "The workers' rules").
+- A rules file of the workers is missing, a link or a folder in the team root,
+  empty, not UTF-8 text or over 16384 bytes (`WORKER_RULES_MISSING`, see "The
+  workers' rules").
 - The launch preflight or the isolation check does not pass.
 
 The limits not being the ones the ledger binds is refused with its own code,

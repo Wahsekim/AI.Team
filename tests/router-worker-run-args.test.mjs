@@ -8,9 +8,10 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { freezeRun, accountRun, guardianHold } from '../src/router-worker/run-args.mjs';
-import { compile, guardRules } from '../src/router-worker/compile.mjs';
-import { digest } from '../src/loop/contracts.mjs';
+import { freezeRun, accountRun, guardianHold, MAX_ARGS_BYTES } from '../src/router-worker/run-args.mjs';
+import { compile } from '../src/router-worker/compile.mjs';
+import { rulesSection, RULE_FILES, MAX_RULE_BYTES } from '../src/router-worker/worker-rules.mjs';
+import { digest, bytesDigest, canonical } from '../src/loop/contracts.mjs';
 import { runWorkflow, makeAgentImpl, makeBudget } from '../scripts/lib/workflow-harness.mjs';
 import { loadMethods, methodCatalog } from '../src/router-worker/methods.mjs';
 import { inputFixture, workerRulesFixture } from './fixtures/router-worker/input.mjs';
@@ -115,14 +116,37 @@ test('Q5 budget stop before the verifier: no check call, no later ticket, Guardi
   assert.ok(account.blockers.includes('budget-gate') && account.blockers.includes('run-incomplete'), JSON.stringify(account.blockers));
 });
 
-test('a standing batch\'s frozen arguments carry the guard duty\'s rules, which the engine appends to the Guardian prompt; other arguments carry none', async t => {
+test('a standing batch\'s frozen arguments carry each duty\'s rules once, which the engine places in every prompt of that duty; other arguments carry none', async t => {
   const team = fixture(t), standing = await freezeRun({ inputs: [inputFixture({ standing: true }), second({ standing: true })], run: RUN, teamRoot: team, standingBatch: true });
   assert.equal(standing.errors, undefined, JSON.stringify(standing.errors));
-  assert.equal(standing.args.guardRules, guardRules(workerRulesFixture()));
-  const { calls } = await engine(team, standing.args), guardian = calls.find(call => call.opts.agentType === 'sample-worker-guard');
-  assert.ok(guardian.prompt.endsWith(standing.args.guardRules));
-  assert.equal((await freeze(team)).args.guardRules, undefined);
+  const rules = workerRulesFixture();
+  assert.deepEqual([standing.args.workerRules, standing.args.guardRules], [{ exec: rulesSection(rules, 'exec'), check: rulesSection(rules, 'check') }, rulesSection(rules, 'guard')]);
+  assert.ok(standing.args.plan.every(item => !item.brief.includes('Rules file') && !item.verifierBrief.includes('Rules file')), 'no ticket\'s brief repeats them');
+  const budget = makeBudget({ total: 100_000_000 }), { calls } = await engine(team, standing.args, { budgetImpl: budget });
+  const guardian = calls.find(call => call.opts.agentType === 'sample-worker-guard'), worker = calls.find(call => call.opts.agentType === 'sample-worker-exec');
+  assert.ok(guardian.prompt.includes(`${standing.args.guardRules}\n\nAudit for:`)); assert.ok(worker.prompt.endsWith(`\n\n${standing.args.workerRules.exec}`));
+  const plain = (await freeze(team)).args;
+  assert.deepEqual([plain.workerRules, plain.guardRules], [undefined, undefined]);
   assert.equal((await freezeRun({ inputs: [inputFixture(), second()], run: RUN, teamRoot: team, standingBatch: true })).errors?.[0].field, 'policy.workerRules', 'a standing batch without the rules is not frozen');
+});
+
+// Once per batch, the rules leave room for a full board; a board past the bound of the arguments is refused by its size, not as unreadable input.
+test('a hundred tickets freeze with every rules file at its bound; a board past the bound of the arguments is refused with its sizes', async t => {
+  const team = fixture(t), big = 'x'.repeat(MAX_RULE_BYTES);
+  const atBound = Object.fromEntries(Object.keys(RULE_FILES).map(name => [name, { path: `kit/${RULE_FILES[name]}`, digest: bytesDigest(big), text: big }]));
+  const board = n => Array.from({ length: n }, (_, i) => {
+    const input = inputFixture({ standing: true }), id = `US-${100 + i}`;
+    input.policy.workerRules = atBound; input.mandate.policyDigest = digest(input.policy);
+    input.ticket.id = id; input.mandate.ticketId = id; input.proposal.assignmentId = `${id}.exec.1`; input.proposal.checkAssignmentId = `${id}.check.1`;
+    return input;
+  });
+  const runOf = n => ({ ...RUN, rounds: n, budgetCeilingTokens: n * 15000, estimatedOutputTokens: n * 7500, guardianEstimateTokens: 20000 });
+  const hundred = await freezeRun({ inputs: board(100), run: runOf(100), teamRoot: team, standingBatch: true });
+  assert.equal(hundred.errors, undefined, JSON.stringify(hundred.errors));
+  assert.ok(Buffer.byteLength(canonical(hundred.args)) <= MAX_ARGS_BYTES);
+  const over = await freezeRun({ inputs: board(150), run: runOf(150), teamRoot: team, standingBatch: true });
+  assert.equal(over.errors?.[0].code, 'ARGS_TOO_LARGE');
+  assert.match(over.errors[0].reason, /^The frozen arguments are \d+ bytes, over the 1048576 the engine's arguments may hold: 150 ticket\(s\), whose briefs take \d+ bytes, and the workers' rules \d+ bytes\. Move tickets to a later batch/);
 });
 
 test('for arguments frozen with standingBatch, the blockers judge the budget gate from the engine\'s trace of its decisions', async t => {

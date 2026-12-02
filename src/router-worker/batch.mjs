@@ -22,7 +22,7 @@ import { checkBase } from './baseline.mjs';
 import { loadMethods, methodCatalog, selectMethods, MethodError } from './methods.mjs';
 import { unusedSetup, setupDigest, setupProblem, usedLine, OWNER_COMMAND as SETUP_COMMAND } from './setup.mjs';
 import { pinnedKit } from './smoke-evidence.mjs';
-import { RULE_FILES, MAX_RULE_BYTES } from './compile.mjs';
+import { RULE_FILES, MAX_RULE_BYTES } from './worker-rules.mjs';
 
 // ADR 0010, decisions 8 to 12: the one command a PM runs before a batch in a standing Router/Worker team.
 // It builds the engine's inputs from the PM's tickets, checks the product repository, computes the ceiling,
@@ -369,6 +369,9 @@ function inputOf(ticket, { batch, profile, wrappers, product, productRoot, limit
 // the briefs: a worker that skips its wrapper's reading list still has them. A batch whose workers would have none does not open.
 function workerRules(instance) {
   return Object.fromEntries(Object.entries(RULE_FILES).map(([name, file]) => {
+    // A link or a folder in the team root would let the kit's copy stand in for the team's file unnoticed.
+    const own = lstatSync(join(instance, file), { throwIfNoEntry: false });
+    need(!own || own.isFile(), `${file} in the team root is ${own?.isSymbolicLink() ? 'a symbolic link' : 'not a regular file'}; the workers of a batch get their rules from it, and a link is not followed. Nothing was started. Replace it with the file itself`, 'WORKER_RULES_MISSING');
     const at = teamFile(instance, file);
     need(at, `${file} is found neither in the team root nor under kit/ (a link is not followed); the workers of a batch get their rules from it, and a kit seed (.template.md) is not a stand-in. Nothing was started. Restore it from the team's history; a Router/Worker role file or the contract is also installed again by: team-mode.mjs switch specialist, then switch router-worker`, 'WORKER_RULES_MISSING');
     const bytes = readFileSync(join(instance, at));

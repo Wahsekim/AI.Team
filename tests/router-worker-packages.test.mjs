@@ -7,6 +7,7 @@ import { join, dirname } from 'node:path';
 import { abortBatch, BATCH_FILE } from '../src/router-worker/batch.mjs';
 import { bytesDigest, digest } from '../src/loop/contracts.mjs';
 import { compile } from '../src/router-worker/compile.mjs';
+import { RULES_NOTE } from '../src/router-worker/worker-rules.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { inputFixture } from './fixtures/router-worker/input.mjs';
 import { ticket, live, runBatch, batchOf, edits, refusal } from './fixtures/router-worker/review.mjs';
@@ -15,8 +16,8 @@ const PACKAGES = 'profiles/packages.json';
 const taskData = brief => JSON.parse(brief.split('\n').find(line => line.startsWith('{"assignmentId"')));
 const briefsOf = open => open.args.plan.flatMap(item => [item.brief, item.verifierBrief]);
 // What varies from one fixture to the next: the temporary folders, the product's commit and every digest that holds them.
-// The rules section is left out: it holds the kit's own files whole, which change with the kit (router-worker-replan pins it).
-const normalized = (f, brief) => brief.replace(/^Your rules follow[\s\S]*?\n(?=The following canonical JSON|Selected method|Package conventions)/m, '').replaceAll(f.product, '<product>').replaceAll(f.root, '<team>').replace(/sha256:[a-f0-9]{64}/g, 'sha256:<d>').replace(/\b[a-f0-9]{40}\b/g, '<sha>');
+// A standing brief's one line on the workers' rules files is left out: the briefs are pinned as the kit built them before packages existed.
+const normalized = (f, brief) => brief.replace(`${RULES_NOTE}\n`, '').replaceAll(f.product, '<product>').replaceAll(f.root, '<team>').replace(/sha256:[a-f0-9]{64}/g, 'sha256:<d>').replace(/\b[a-f0-9]{40}\b/g, '<sha>');
 // The briefs and the record entry of a ticket without package, as the kit built them before packages existed.
 const PINNED_BRIEFS = 'sha256:c25bd19b94853296d8fd7258ce8a99321650835a74460a3d3c4b7e3cf4ed1bd9';
 const PINNED_ENTRY = ['id', 'title', 'goal', 'acceptance', 'commitMessage', 'paths', 'expectedPaths', 'dependsOn', 'moves', 'deletes', 'declared', 'methods', 'earlierRuns'];

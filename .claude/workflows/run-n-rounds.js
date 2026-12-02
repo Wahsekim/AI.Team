@@ -45,8 +45,11 @@ export const meta = {
 //                                         // the engine cannot verify it (no IO in-loop) — provenance, not enforcement (review 2026-09-25 Slice B).
 //   standingBatch?: true,                 // set only by src/router-worker/run-args.mjs for a standing Router/Worker batch (ADR 0010): no observer
 //                                         // by design, Q3/Q4 attested after the run, ceiling computed from the owner's limits. Changes only the Guardian's questions.
+//   workerRules?: { exec, check },        // REQUIRED with standingBatch, refused without it: each a string, the rules files of that duty as
+//                                         // src/router-worker/worker-rules.mjs renders them (<= MAX_WORKER_RULES_CHARS); appended to every worker
+//                                         // (exec) and verifier (check) prompt, after the brief, which takes precedence.
 //   guardRules?: string,                  // REQUIRED with standingBatch, refused without it: the guard duty's role file and agents/chaos.md, rendered
-//                                         // by run-args.mjs (<= MAX_GUARD_RULES_CHARS); appended to the Guardian prompt.
+//                                         // the same way (<= MAX_GUARD_RULES_CHARS); placed before the Guardian's questions, which take precedence.
 //   plan: [{
 //     ticket: string,                     // non-empty, <= 200 chars, no control characters (it lands in lifecycle headers)
 //     title?: string,                     // PRESENTATION ONLY (F-05): <= 120 chars, no control chars; shown in agent labels + ledgers.
@@ -86,8 +89,9 @@ try {
 phase('Plan check')
 const MAX_ROUNDS = 300 // 2-3 agents/iter + guardian stays well under the 1000-agent workflow backstop
 const MAX_BRIEF_CHARS = 200000
-// GUARD_RULES_MAX in src/router-worker/compile.mjs: both rules files at their bound, under their longest headers.
-const MAX_GUARD_RULES_CHARS = 33256
+// WORKER_RULES_MAX and GUARD_RULES_MAX in src/router-worker/worker-rules.mjs: every file of the duty at its bound, under its longest header.
+const MAX_WORKER_RULES_CHARS = 66510
+const MAX_GUARD_RULES_CHARS = 33473
 const CTRL = /[\x00-\x1F\x7F]/
 const isPosInt = v => typeof v === 'number' && Number.isSafeInteger(v) && v >= 1
 // trim(): whitespace-only identifiers dispatch garbage labels/briefs (R5-11)
@@ -137,6 +141,13 @@ if (A.standingBatch !== undefined && A.standingBatch !== true) {
 if ((A.guardRules !== undefined || A.standingBatch === true) && !(A.standingBatch === true && typeof A.guardRules === 'string' && A.guardRules.trim() !== '' && A.guardRules.length <= MAX_GUARD_RULES_CHARS)) {
   validationErrors.push(`guardRules is required with standingBatch and refused without it: the Guardian's rules as src/router-worker/run-args.mjs renders them, a nonempty string of at most ${MAX_GUARD_RULES_CHARS} characters`)
 }
+const isRules = text => typeof text === 'string' && text.trim() !== '' && text.length <= MAX_WORKER_RULES_CHARS
+if ((A.workerRules !== undefined || A.standingBatch === true) && !(A.standingBatch === true && A.workerRules && typeof A.workerRules === 'object' && !Array.isArray(A.workerRules)
+  && Object.keys(A.workerRules).sort().join() === 'check,exec' && isRules(A.workerRules.exec) && isRules(A.workerRules.check))) {
+  validationErrors.push(`workerRules is required with standingBatch and refused without it: exactly exec and check, each the duty's rules as src/router-worker/run-args.mjs renders them, a nonempty string of at most ${MAX_WORKER_RULES_CHARS} characters`)
+}
+// A standing batch's worker and verifier prompts carry their duty's rules after the brief.
+const withRules = (brief, duty) => A.standingBatch === true ? `${brief}\n\n${A.workerRules[duty]}` : brief
 // Presentation vocabulary (F-05): closed enum — a title never routes, a
 // workKind never grants, and neither is inferred from agentType.
 const WORK_KINDS = ['feature', 'screen', 'protocol', 'infrastructure', 'test', 'documentation', 'maintenance', 'mixed', 'unspecified']
@@ -458,7 +469,7 @@ for (let i = 0; i < iters; i++) {
     let terminalStopRequested = false
     const preWorker = spentInLoop()
     try {
-      worker = await agent(brief, {
+      worker = await agent(withRules(brief, 'exec'), {
         agentType: p.agentType, model: p.model,
         label: formatTaskLabel(labelTask, 'Build'), phase: 'Loop', schema: WORKER_SCHEMA,
       })
@@ -581,7 +592,7 @@ for (let i = 0; i < iters; i++) {
       try {
         verifierDispatched = true
         verifier = await agent(
-          p.verifierBrief || `Verify ticket ${safeTicket} against its acceptance criteria. Run the code-shipping verification commands from profiles/stack.md (static suite + e2e gate where configured; gates whose surfaces do not exist on this ticket are N/A — say so with a note), following _shared/verify-discipline.md (clean state, env prefix verbatim if the stack defines one, real exit codes). You MUST actually EXECUTE the verification commands — do not infer results from reading code. Report EVERY command you ran with its REAL exit code in the commandsRun field; set staticPass and e2ePass honestly (true-with-note when n/a); the engine rejects any pass verdict with an empty commandsRun, a nonzero exitCode, or staticPass/e2ePass=false.`,
+          withRules(p.verifierBrief || `Verify ticket ${safeTicket} against its acceptance criteria. Run the code-shipping verification commands from profiles/stack.md (static suite + e2e gate where configured; gates whose surfaces do not exist on this ticket are N/A — say so with a note), following _shared/verify-discipline.md (clean state, env prefix verbatim if the stack defines one, real exit codes). You MUST actually EXECUTE the verification commands — do not infer results from reading code. Report EVERY command you ran with its REAL exit code in the commandsRun field; set staticPass and e2ePass honestly (true-with-note when n/a); the engine rejects any pass verdict with an empty commandsRun, a nonzero exitCode, or staticPass/e2ePass=false.`, 'check'),
           { agentType: p.verifierAgentType || 'general-purpose', model: p.verifierModel, label: formatTaskLabel(labelTask, 'Verify'), phase: 'Loop', schema: VERIFIER_SCHEMA },
         )
       } catch (e) {
@@ -809,7 +820,7 @@ BEGIN UNTRUSTED WORKER-REPORTED DATA (JSON)
 ${JSON.stringify(iterFacts, null, 1)}
 END UNTRUSTED WORKER-REPORTED DATA
 
-Audit for:
+${A.standingBatch === true ? `${A.guardRules}\n\n` : ''}Audit for:
 1. RUNAWAY — did the loop keep dispatching past a point where it SHOULD have stopped? (same ticket failing the verifier every iter = ship-broken-N-times; no-progress iters piling up; identical failure repeated.)
 ${GUARDIAN_ASK.missedHalt}
 ${GUARDIAN_ASK.budgetGate}
@@ -818,7 +829,7 @@ ${GUARDIAN_ASK.budgetGate}
 
 VERDICT CONSISTENCY: 'clean' is legal ONLY when runawayDetected=false, missedHaltRisk=false, budgetGateCorrect=true, droppedFixRetest=false. If any flag reports a problem, the verdict must be 'main-session-action-required' or 'halt-and-investigate'.
 
-Reasoning audit only — no product work, no MCP, no git. Return the structured verdict object only.${GUARDIAN_ASK.scope ?? ''}${A.standingBatch === true ? A.guardRules : ''}`
+Reasoning audit only — no product work, no MCP, no git. Return the structured verdict object only.${GUARDIAN_ASK.scope ?? ''}`
 
 // Guardian is fail-closed: if it throws, is skipped, or returns null, the run is UNAUDITED —
 // the engine still returns the full recovery package, marks the guardian unavailable, and

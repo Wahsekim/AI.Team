@@ -1,5 +1,5 @@
 import { digest, bytesDigest } from '../../../src/loop/contracts.mjs';
-import { RULE_FILES } from '../../../src/router-worker/compile.mjs';
+import { RULE_FILES } from '../../../src/router-worker/worker-rules.mjs';
 
 const ref = (id, value) => ({ id, digest: digest(value) });
 
