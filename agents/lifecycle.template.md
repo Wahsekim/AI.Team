@@ -11,7 +11,7 @@ Rotation: slim-active + archive — the standing rule in
 - Ticket: {{TICKET_ID | none}}
 - Spawned by: {{PM_NAME}}
 - Brief: {{ONE_LINE_SCOPE}}
-- Method: {{METHOD_ID | none}}           # the kit method the brief carries (agents/templates.md); none is a normal answer
+- Method: {{METHOD_ID | none}}           # the kit method the brief carries (agents/templates.md); none is a normal answer, and a reason may follow in parentheses
 - Model: {{MODEL | per agents/roster.md}}
 - Reasoning: {{REASONING | per agents/roster.md}}
 - Estimated tokens: {{INTEGER}}
