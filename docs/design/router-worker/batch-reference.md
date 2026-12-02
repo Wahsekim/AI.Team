@@ -37,6 +37,7 @@ the kit does not cover. The runbook sends you to a section here by its title.
 | `dependsOn` (optional) | Ids of tickets this one builds on: an earlier ticket of the batch, or a ticket of an archived batch. Frozen in the record (`[]` when absent); an escalated ticket blocks every ticket that depends on it, directly or through others (see "Review verdict, commit gate and escalation"). Inside the batch it is a delivery dependency: the kit commits a ticket only when every ticket of the batch it depends on, directly or through others, is committed, or passed and changed nothing (see "After", step 8, and "Resolve"). A dependency on a ticket of an archived batch is not checked at commit (see "Not covered") |
 | `moves` (optional) | Tracked files the worker renames: `[{ "from": "src/a.js", "to": "lib/a.js" }]`. Each gives the exec worker one exact command, `mkdir -p -- "<folder>" && git --literal-pathspecs mv -- "<from>" "<to>"`, where `<folder>` is the folder of `to` (Git does not create it, and an earlier `git rm` may have removed it); a `to` at the top of the product gives the `git mv` alone. An empty list declares nothing, as an absent one. Frozen in the record (`[]` when absent). See "Moves and deletions" |
 | `deletes` (optional) | Tracked files the worker deletes: `["src/old.js"]`. Each gives the exec worker one exact command, `git --literal-pathspecs rm -q -- "<path>"`. An empty list declares nothing, as an absent one. Frozen in the record (`[]` when absent) |
+| `setupCommands` (optional) | 1 to 10 distinct one-off commands (a project generator, a dependency addition), each printable ASCII on one line. Makes the ticket a setup ticket. See "Setup tickets" |
 | `verificationCommands` (optional, per ticket) | 1 or more of the batch's `verificationCommands`, each once. The ticket's exec and check briefs list only these, so a ticket that changes a document need not run the product's test suite. Absent, the ticket runs the batch's whole list. The hook still accepts the batch's whole list from any worker, and the review's re-verification runs the whole list. Frozen in the ticket's entry of the record when given |
 | `resume` (optional) | A patch in the team's folder that holds the work an earlier batch left for this ticket, as `left` prints it: `"left/<run id>/US-08.patch"`. "before" applies it to the product, so what it changes is the ticket's. See "Resuming left work" |
 | `continues` (optional) | The id of the earlier ticket whose work this one takes up under a new id, when it resumes no saved patch of it: a new attempt from nothing, or one part of a split. That ticket's earlier runs count as this one's (see "Earlier runs of a ticket"). Refused when it names the ticket itself or an id no archived batch holds. Frozen in the batch record and named in the ledger line. |
@@ -133,10 +134,12 @@ budget per ticket. Those come from the team.
    were already changed, each ticket's paths, the sensitive paths, the
    verification commands, the limits. It holds `outsideCommits`, the commits
    made outside the kit (below): `{since: {runId, commit}, commits: [id,
-   ...], count}`, the first 100 ids, oldest first, and how many there are, or
-   `{since, commits: null, reason}` when they could not be told (`since` is
-   null when no batch was archived on the branch, and its `commit` is null when
-   the newest archive on the branch cannot be read). Each ticket's entry holds
+   ...], count}`, every id, oldest first, and how many there are, with a
+   `reason` when the end of the newest batch could not be told and they were
+   counted another way (below; its `commit` is null when the newest archive on
+   the branch cannot be read), or `{since, commits: null, reason}` when they
+   could not be listed (`since` is null when no batch was archived on the
+   branch). Each ticket's entry holds
    `earlierRuns` (below): `{runs: [{runId, ticket, status}], count}`, the
    newest 20 runs, oldest batch first, and how many there are (`runs` is
    empty and `count` 0 when there are none), and its `replan` when it has one.
@@ -161,13 +164,18 @@ batch on the same branch (by `openedAt`) ended at its last kit commit
 (`commit.json`, or `commits.json` for a batch aborted part-way through
 `commit`), or at its start commit when the kit committed nothing. When that end
 is an ancestor of HEAD, every commit between them was made outside `commit`:
-by hand, by a merge, or during the batch itself. The first 100 of their ids
-and their count are frozen in the record, so a merge that brings thousands of
-commits does not swell it, and once the record is written one ledger line
+by hand, by a merge, or during the batch itself. Every id and their count are
+frozen in the record: none is cut, since each one counts toward the periodic
+review. When that end cannot be told (the newest batch record cannot be read,
+the branch was rebuilt, or Git cannot tell the ancestry), they are the commits
+of HEAD that no archived batch holds (none of its kit commits or start
+commits), and `reason` says why. Once the record is written one ledger line
 names them for the owner's spot review: `BATCH <run> COMMITS MADE OUTSIDE THE
 KIT (owner spot review): <n> commit(s) on <branch> since batch <run> ended at
-<commit> (<the first ten ids>, ...)`. There is no line when there are none.
-With no archived batch on the branch the record says so, and there is no line.
+<commit> (<the first ten ids>, ...)`, with the reason in the place of `ended
+at <commit>` when they were counted the other way. There is no line when there
+are none. With no archived batch on the branch the record says so, and there
+is no line.
 When an earlier batch is archived on the branch and the commits cannot be told,
 the record gives the reason and one line says it, for the owner's spot review:
 `BATCH <run> COMMITS MADE OUTSIDE THE KIT CANNOT BE TOLD (owner spot review): on
@@ -413,6 +421,38 @@ belongs to no ticket may then be committed by hand. When a batch that is not
 held leaves paths behind, `next` names `left` too, to run once the batch is
 committed or archived.
 
+## Setup tickets
+
+[ADR 0010](../../../decisions/0010-router-worker-second-mode.md), amendment
+of 2026-12-01. A ticket with `setupCommands` runs commands that are not among
+the commands the owner confirmed for the team.
+
+- **Confirmation.** The owner runs, at an interactive terminal,
+  `node kit/scripts/team-mode.mjs setup SETUP.json --instance <instance-root>`,
+  with `SETUP.json` = `{"commands": [...]}`, every setup command of the
+  batch. It prints the proposal and asks for its code, as `limits` does;
+  anywhere else it changes nothing (exit 2). The ledger gets `SETUP COMMANDS
+  CONFIRMED: ...; proposal <digest> was confirmed by its code, typed at an
+  interactive terminal; commands <digest>.`
+- **One batch.** `before` looks for the latest confirmation of exactly the
+  batch's setup commands (as a set) with no later `BATCH <run> RUNS SETUP
+  COMMANDS ...` line naming its proposal. Without one it refuses
+  `SETUP_NOT_CONFIRMED` and names the owner's command. With one it writes that
+  line among its ledger lines, which uses the confirmation up, even when the
+  batch is later aborted.
+- **Record.** Each setup ticket's entry keeps `setupCommands`; the record
+  keeps `setup: {proposal, commandsDigest, tickets}`.
+- **Running.** The ticket's exec brief lists `setupCommands` and their `runAs`
+  form; no other ticket's brief and no checker's brief names them. The hook
+  approves them for the batch's exec workers, every ticket's, and refuses them
+  to the checkers and the Guardian: its approved commands carry no ticket, so
+  the brief alone keeps them to the setup ticket. Each setup command belongs
+  to one ticket of the batch.
+- **Verification and review.** The ticket runs the verification commands like
+  any ticket. It is declared sensitive (`setup` in `declared`), so Security
+  reviews every path it changed, less the team's `generated` files, and it is
+  not committed without a passed Security verdict.
+
 ## The workers' shell
 
 Nobody answers a permission prompt in a batch the owner does not attend
@@ -429,6 +469,7 @@ their shell:
 |---|---|
 | exec worker or checker, `cd "<product root>" && <command>` with a command of the batch | approved: no permission prompt |
 | exec worker, the same with a Git command of the batch's declared `moves` or `deletes` (see "Moves and deletions") | approved; the checker and the Guardian are refused it |
+| exec worker, the same with a setup command of a ticket of the batch (see "Setup tickets") | approved; the checker and the Guardian are refused it |
 | the same with the product root unquoted, when its path needs no quotes | approved |
 | the same command alone, when the shell is at the product root | approved |
 | any other text: an argument added, two commands joined, a pipe, another folder, a command of the team's list that is not this batch's | refused, and the refusal names the commands that run |
@@ -1235,6 +1276,7 @@ What no trigger flags is read by Security once and Architect once every
   sealed `batches/*/commit.json` records, and, for a batch archived without
   commit by `abort`, the commits the kit had made before it stopped
   (`commits.json` of the same run, each named in the sealed `abandoned.json`),
+  and the commits made outside the kit (see [Outside review](#outside-review)),
   whose commit no final periodic line of that reviewer counted. Each commit is
   counted once. A final line is `accepted`, `not-obtained` or
   `nothing-to-review`. A refused attempt counts nothing.
@@ -1244,7 +1286,8 @@ What no trigger flags is read by Security once and Architect once every
 - **Scope.** `periodic-brief --reviewer R` runs only between batches (no
   `rw-batch.json` or `rw-batch-after.json`) and only when R is due. Its scope is
   R's counted tickets less those R's own triggered review passed in their batch
-  (`batches/<run>/reviews.json`). The other reviewer's pass does not remove a
+  (`batches/<run>/reviews.json`), and less the commits made outside the kit
+  that an accepted outside review of R passed. The other reviewer's pass does not remove a
   ticket. A ticket id committed twice is one entry with both commits. The brief
   names each ticket's goal and acceptance, its commits and every path those
   commits changed, as an absolute path to open with Read as it stands now,
@@ -1307,6 +1350,51 @@ The brief is kept, sealed per attempt, in `rw-periodic-review-<reviewer>.json`:
 tickets: [{id, runs, shas, changedPaths, flaggedFiles, content, links}], ruleIds,
 adrs, retryReason?}`. The ledger gets one `PERIODIC REVIEW <id> <reviewer>`
 line per judgment.
+
+## Outside review
+
+[ADR 0011](../../../decisions/0011-router-worker-batch-review.md), amendment
+of 2026-12-01. Commits made on the product outside the kit's batches, read by
+Security and Architect on the PM's demand under the rules of a
+[periodic review](#periodic-review), with these differences.
+
+- **Commits.** Those the sealed batch records in `batches/*/batch.json` froze
+  as `outsideCommits` when they opened; those on the product's current branch
+  since the newest batch archived on it (as `before` tells them); and those
+  the PM names with `--commit <sha>`, a full or abbreviated id, which must be
+  on the current branch and not a commit the kit made in a batch. A commit
+  made before the first batch is reached only by name. When the commits since
+  the newest batch cannot be listed (the product is not on a branch, or Git
+  fails), every command that counts them refuses and says why: the periodic
+  count, and with it `before`, `periodic-brief` and `outside-brief`.
+- **Scope.** For reviewer R: those commits that no accepted outside line of R
+  judged, plus the named ones. With none and no outside review open,
+  `outside-brief` refuses; with an outside review open, it records
+  `nothing-to-review` for R. Each commit is one entry, `commit-<first 12 hex
+  characters of its id>`, titled by its subject; the brief names no goal or
+  acceptance, and the rules are judged on the files the commit changed, as
+  they stand now. A merge's files are those it leaves unlike every parent
+  (`git diff-tree --cc`): what its resolution brought, an evil merge's
+  additions included; the commits it merges are listed apart. A commit that
+  changes no file of its own (an empty commit, a clean merge) is counted with
+  nothing to read.
+  When nothing is left to read, `nothing-to-review` is recorded, and such a
+  line counts as judged for R.
+- **Review state.** The first brief arms the review state with `periodic:
+  true` and the id `outside-<time>`. A periodic brief is refused while it is
+  open, and the other way round. It closes once each reviewer of the kit has
+  an outcome under that id.
+- **Counting.** Each commit made outside the kit that the kit knows of counts
+  toward the periodic interval; one an accepted outside line names in
+  `passed` leaves that reviewer's periodic scope.
+
+`reviews/outside.jsonl` holds one sealed line per judgment, shaped as a
+periodic line with `stage: "outside-review"` and `passed: [sha]`, the
+commits the reviewer's accepted report passed. The brief is kept in
+`rw-outside-review-<reviewer>.json` (`stage: "outside-brief"`), at
+`reviews/briefs/<id>/R-<n>.md`, with the heading `# Outside review brief: R,
+review <id>, attempt <n>`. The ledger gets one `OUTSIDE REVIEW <id>
+<reviewer>` line per judgment.
 
 ## The lock of a command
 
@@ -1886,16 +1974,14 @@ The limits not being the ones the ledger binds is refused with its own code,
   careless PM, not a deliberate one.
 - **The periodic review reads files as they stand, not each commit's diff.** A
   path a later ticket changed again is read in its later state, and a path
-  deleted since is not read. Commits made by hand, outside `commit`, are named
-  in the ledger by the next `before` for the owner's spot review, but the
-  periodic review does not count or read them.
+  deleted since is not read.
 - **`abort` weighs only the reviewers `after` required.** An elective review
   (`review-brief --ticket`) is not weighed: a ticket that only an elective
   reviewer rejected stays in the work tree after `abort`.
 - **The commits made outside the kit are told by the archive's end commit**,
   which a PM session can rewrite with the archive. A branch rebuilt since the
-  last archived batch, or one with no archived batch, is not compared; the
-  ledger says so for the rebuilt branch. Only the first 100 ids are frozen.
+  last archived batch counts every commit no archive holds, rewritten kit
+  commits included. A branch with no archived batch is not compared.
 - **Earlier runs are told by id, by `continues` and by the saved patch a ticket
   resumes.** The same work filed under a new id and done again from nothing,
   with no `continues`, starts a new count: the kit cannot tell it from new

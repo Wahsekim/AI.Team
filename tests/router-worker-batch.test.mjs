@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync, existsSync, mkdirSync, rmSync, appendFileSync, readdirSync, chmodSync, symlinkSync, cpSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { beforeBatch, abortBatch, BATCH_FILE, AFTER_FILE, RETURN_FILE, RECORDS } from '../src/router-worker/batch.mjs';
+import { beforeBatch, abortBatch, outsideNow, BATCH_FILE, AFTER_FILE, RETURN_FILE, RECORDS } from '../src/router-worker/batch.mjs';
 import { commitBatch, HOLD_ALL, LIMITS_PROPOSAL } from '../src/router-worker/batch-close.mjs';
 import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
@@ -895,34 +895,38 @@ test('before names the commits made on the branch outside the kit since the newe
   assert.deepEqual(named.outsideCommits, { since: { runId: f.open.runId, commit: tip }, commits: hand, count: 11 });
   assert.deepEqual(lines(), [`${named.openedAt.slice(0, 10)} BATCH ${named.runId} COMMITS MADE OUTSIDE THE KIT (owner spot review): 11 commit(s) on work since batch ${f.open.runId} ended at ${tip.slice(0, 8)} (${hand.slice(0, 10).map(sha => sha.slice(0, 8)).join(', ')}, ...).`]);
   abort();
-  // The branch rebuilt under the batch's last commit: nothing can be compared, nothing is refused, and the owner is told why.
+  // The branch rebuilt under the batch's last commit: every commit of HEAD that no archived batch holds is counted, and the
+  // owner is told why.
   git(f.product, 'reset', '-q', '--hard', f.open.productHead); git(f.product, 'commit', '-q', '--allow-empty', '-m', 'rebuilt');
-  const rebuilt = await f.before(one);
-  assert.equal(rebuilt.errors, undefined, JSON.stringify(rebuilt.errors)); assert.equal(rebuilt.outsideCommits.commits, null);
-  assert.deepEqual(rebuilt.outsideCommits.since, { runId: f.open.runId, commit: tip }); assert.match(rebuilt.outsideCommits.reason, /is not an ancestor of HEAD: the branch was rebuilt since/);
-  assert.deepEqual(lines().slice(1), [`${rebuilt.openedAt.slice(0, 10)} BATCH ${rebuilt.runId} COMMITS MADE OUTSIDE THE KIT CANNOT BE TOLD (owner spot review): on work since batch ${f.open.runId}: ${rebuilt.outsideCommits.reason}.`]);
+  const rebuiltSha = git(f.product, 'rev-parse', 'HEAD').trim(), rebuilt = await f.before(one);
+  assert.equal(rebuilt.errors, undefined, JSON.stringify(rebuilt.errors)); assert.deepEqual([rebuilt.outsideCommits.commits, rebuilt.outsideCommits.count], [[rebuiltSha], 1]);
+  assert.deepEqual(rebuilt.outsideCommits.since, { runId: f.open.runId, commit: tip });
+  assert.match(rebuilt.outsideCommits.reason, /is not an ancestor of HEAD: the branch was rebuilt since; counted instead: every commit of HEAD that no archived batch holds/);
+  assert.deepEqual(lines().slice(1), [`${rebuilt.openedAt.slice(0, 10)} BATCH ${rebuilt.runId} COMMITS MADE OUTSIDE THE KIT (owner spot review): 1 commit(s) on work since batch ${f.open.runId}: ${rebuilt.outsideCommits.reason} (${rebuiltSha.slice(0, 8)}).`]);
   abort();
   // An end commit the repository does not hold makes Git fail: that is not said to be a rebuilt branch.
   const record = join(f.root, 'batches', f.open.runId, 'commit.json'), kept = readFileSync(record, 'utf8'), forged = JSON.parse(kept);
   writeFileSync(record, JSON.stringify({ ...forged, commits: [...forged.commits.slice(0, -1), { ...forged.commits.at(-1), sha: 'e'.repeat(40) }] }));
   const unknown = await f.before(one); writeFileSync(record, kept);
-  assert.equal(unknown.errors, undefined, JSON.stringify(unknown.errors)); assert.equal(unknown.outsideCommits.commits, null);
-  assert.match(unknown.outsideCommits.reason, /Git could not tell whether .*eeeeeeee/); assert.doesNotMatch(unknown.outsideCommits.reason, /not an ancestor/);
+  assert.equal(unknown.errors, undefined, JSON.stringify(unknown.errors)); assert.deepEqual(unknown.outsideCommits.commits, [rebuiltSha]);
+  assert.match(unknown.outsideCommits.reason, /Git could not tell whether .*eeeeeeee.*; counted instead/); assert.doesNotMatch(unknown.outsideCommits.reason, /not an ancestor/);
   assert.equal(lines().length, 3);
   abort();
-  // A merge can bring thousands of commits: the record keeps the oldest hundred and the count.
+  // A merge can bring thousands of commits: the record keeps every id, none cut, since each counts toward the periodic review
+  // (ADR 0011, amendment of 2026-12-01), which is then due before the next batch.
   git(f.product, 'reset', '-q', '--hard', tip);
   for (let i = 1; i <= 101; i++) git(f.product, 'commit', '-q', '--allow-empty', '-m', `merged ${i}`);
-  const many = await f.before(one), all = git(f.product, 'rev-list', '--reverse', `${tip}..HEAD`).trim().split('\n');
-  assert.equal(many.errors, undefined, JSON.stringify(many.errors));
-  assert.deepEqual(many.outsideCommits, { since: { runId: f.open.runId, commit: tip }, commits: all.slice(0, 100), count: 101 }); assert.match(lines().at(-1), /: 101 commit\(s\) on work since/);
-  abort();
-  // The newest archive on the branch cannot be read: its own commits would be counted as made outside the kit.
+  const all = git(f.product, 'rev-list', '--reverse', `${tip}..HEAD`).trim().split('\n');
+  assert.equal(all.length, 101);
+  assert.deepEqual(outsideNow(f.root, f.product), { since: { runId: f.open.runId, commit: tip }, commits: all, count: 101 });
+  assert.match(refusal(await f.before(one)).reason, /A periodic review is due.*security \(102 committed tickets since its last\)/);
+  // The newest archive on the branch cannot be read: the commits no archive holds are counted all the same, the kit's own
+  // commits of that batch left out.
   writeFileSync(join(f.root, 'batches', f.open.runId, 'batch.json'), 'not json');
-  const unread = await f.before(one);
-  assert.equal(unread.errors, undefined, JSON.stringify(unread.errors));
-  assert.deepEqual([unread.outsideCommits.since, unread.outsideCommits.commits], [{ runId: f.open.runId, commit: null }, null]); assert.match(unread.outsideCommits.reason, /batch record of .* cannot be read/);
-  assert.match(lines().at(-1), new RegExp(`BATCH ${unread.runId} COMMITS MADE OUTSIDE THE KIT CANNOT BE TOLD \\(owner spot review\\): on work since batch ${f.open.runId}: `));
+  const unread = outsideNow(f.root, f.product);
+  assert.deepEqual([unread.since, unread.commits, unread.count], [{ runId: f.open.runId, commit: null }, all, 101]);
+  assert.match(unread.reason, /batch record of .* cannot be read.*; counted instead: every commit of HEAD that no archived batch holds/);
+  assert.match(refusal(await f.before(one)).reason, /A periodic review is due.*security \(102 committed tickets since its last\)/, 'no commit goes uncounted');
 });
 
 test('settle sets each ticket\'s measured usage against its authorization, before or after the commit, and reports a ticket over it', async t => {

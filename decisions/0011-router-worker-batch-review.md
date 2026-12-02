@@ -365,3 +365,41 @@ and for an owner escalation; the kit does not check that it was committed.
 The other reading, kept open for the owner: leave `dependsOn` as an ordering
 hint and let decision 15 alone decide. Then this amendment is withdrawn and
 the field's row in the reference says it holds nothing.
+
+## Amendment of 2026-12-01: commits made outside a batch are reviewed
+
+Status: Proposed (the owner has not confirmed it; merging the pull request
+that adds this amendment ratifies it).
+
+A real instance's first day of batches began with attended commits by the PM
+(a project skeleton, dependency additions), made outside any batch. Neither
+the batch review nor the periodic review read them: decision 7 counts only the
+tickets in the batch archives. The PM dispatched both reviewers by hand, and
+no command built their brief or recorded their verdict.
+
+`rw-batch.mjs outside-brief` and `outside` now brief and judge Security and
+Architect on those commits under the rules of a periodic review: the same
+brief (files to open, no diff, the reviewer's rules and the ADRs), the same
+evidence rules, two attempts, findings for the PM to file as tickets, nothing
+held. The commits are those each batch record froze when it opened
+(`outsideCommits`), those on the branch since the newest archived batch, and
+any the PM names with `--commit` (a commit made before the first batch, which
+no batch record can name). A named commit must be on the product's current
+branch and not one the kit made in a batch. The review runs between batches
+under the review state of decision 7, and no batch opens until each reviewer
+has an outcome.
+
+Those commits now count toward decision 7's interval like committed tickets.
+None is dropped: a batch record freezes every id, not the first hundred; where
+the end of the newest batch cannot be told, the commits of HEAD that no
+archived batch holds are counted; where they cannot be listed at all, the
+count refuses. A merge is read for what its resolution brought (`git
+diff-tree --cc`), and may be named with `--commit`.
+A commit a reviewer passed in an accepted outside review leaves that
+reviewer's periodic scope, as a ticket its triggered review passed does.
+
+Kept open for the owner: an outside review is on the PM's demand, so a batch
+still opens with commits made outside the kit that no outside review read;
+`before` names them for the owner's spot review, as before, and they bring the
+periodic review closer. The stricter reading makes `before` refuse while any
+known commit made outside the kit has no outside review of each reviewer.

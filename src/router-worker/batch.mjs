@@ -10,7 +10,7 @@ import { observeIsolation } from './isolation.mjs';
 import { limitsOf, COUNT_LIMITS, LATER_LIMITS, boundLimits, rosterWrapper, GATE_PATH_OFF } from './switch.mjs';
 import { loadReview, isReviewListError, triggerChanges, recordFrozen } from './review-triggers.mjs';
 import { blockedTickets, exhaustion, runSaid } from './escalations.mjs';
-import { periodicDue, periodicDueReason } from './review-periodic.mjs';
+import { periodicDue, periodicDueReason, betweenOpen } from './review-periodic.mjs';
 import { resumePathProblem, resumePlan, applyResume, revertResume } from './batch-resume.mjs';
 import { holdUnpassed, savedWhole, attributable, heldAt, BY_HAND, HELD } from './review-resolve.mjs';
 import { earlierRuns } from './earlier-runs.mjs';
@@ -19,6 +19,7 @@ import { leftAt, LEFT } from './batch-left.mjs';
 import { loadPackages, isPackagesError, packagedTickets, packageOf, PACKAGES } from './packages.mjs';
 import { checkBase } from './baseline.mjs';
 import { loadMethods, methodCatalog, selectMethods, MethodError } from './methods.mjs';
+import { unusedSetup, setupDigest, setupProblem, usedLine, OWNER_COMMAND as SETUP_COMMAND } from './setup.mjs';
 
 // ADR 0010, decisions 8 to 12: the one command a PM runs before a batch in a standing Router/Worker team.
 // It builds the engine's inputs from the PM's tickets, checks the product repository, computes the ceiling,
@@ -38,7 +39,7 @@ export const HOOKS_FIRST = 'A commit by hand runs the repository\'s commit hooks
 export const HOOKS_MOVED = `The repository's commit hooks were changed or moved since the batch opened. ${HOOKS_FIRST}`;
 const MODE_FILE = 'profiles/team-mode.json', JOURNAL = 'holiday/.switch-in-progress.json', LEDGER = 'pm-decisions.md';
 const IN_PROGRESS = ['index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'rebase-merge', 'rebase-apply'];
-const TICKET_FIELDS = ['id', 'title', 'goal', 'acceptance', 'paths', 'estimate'], TICKET_OPTIONAL = ['expectedPaths', 'commitMessage', 'dependsOn', 'riskFlags', 'moves', 'deletes', 'resume', 'continues', 'replan', 'verificationCommands', 'package', 'methods'], BATCH_FIELDS = ['tickets', 'verificationCommands', 'sensitivePaths', 'nextLifecycleNumber'];
+const TICKET_FIELDS = ['id', 'title', 'goal', 'acceptance', 'paths', 'estimate'], TICKET_OPTIONAL = ['expectedPaths', 'commitMessage', 'dependsOn', 'riskFlags', 'moves', 'deletes', 'resume', 'continues', 'replan', 'verificationCommands', 'package', 'methods', 'setupCommands'], BATCH_FIELDS = ['tickets', 'verificationCommands', 'sensitivePaths', 'nextLifecycleNumber'];
 // The compiler's estimate is input-side; outputTokens is the PM's estimate in the unit the engine's gate meters.
 const INPUT_ESTIMATE = ['execTokens', 'checkTokens', 'reworkTokens'], ESTIMATE = [...INPUT_ESTIMATE, 'outputTokens'], MAX_PATHS = 100, MAX_FLAGS = 10;
 // ADR 0010, amendment of 2026-11-27: what the PM writes for a ticket that runs again.
@@ -68,7 +69,7 @@ export const overlap = (a, b) => covers(a, b) || covers(b, a);
 const guards = (guarded, path) => overlap(path, guarded) || (!guarded.endsWith('/**') && overlap(path, `${guarded}/**`));
 // ADR 0011, decision 6: why a ticket is always reviewed by Security. Decision 12 bounds the worker by `paths`,
 // so the sensitive paths are judged against `paths`, not against the plan.
-const declaredOf = (ticket, sensitivePaths) => [...(ticket.riskFlags ?? []).map(flag => `riskFlag:${flag}`),
+const declaredOf = (ticket, sensitivePaths) => [...(ticket.riskFlags ?? []).map(flag => `riskFlag:${flag}`), ...(ticket.setupCommands ? ['setup'] : []),
   ...sensitivePaths.filter(guarded => ticket.paths.some(path => guards(guarded, path))).map(guarded => `sensitivePath:${guarded}`)];
 export const plain = text => String(text).replace(UNSAFE, '?');
 const strings = (value, min = 1) => Array.isArray(value) && value.length >= min && value.every(entry => typeof entry === 'string' && entry);
@@ -190,6 +191,7 @@ function checkBatch(batch, known, choices) {
     need(ticket.riskFlags === undefined || (strings(ticket.riskFlags) && ticket.riskFlags.length <= MAX_FLAGS && ticket.riskFlags.every(flag => TICKET_ID.test(flag))
       && new Set(ticket.riskFlags.map(flag => flag.toLowerCase())).size === ticket.riskFlags.length),
       `Ticket ${ticket.id}: riskFlags must list 1 to ${MAX_FLAGS} plain names ("auth", "payments"), each named once`);
+    need(ticket.setupCommands === undefined || !setupProblem(ticket.setupCommands), `Ticket ${ticket.id}: ${setupProblem(ticket.setupCommands)}`);
     const files = ticket.paths.filter(path => !path.endsWith('/**'));
     need(ticket.expectedPaths === undefined ? files.length > 0 : strings(ticket.expectedPaths), `Ticket ${ticket.id} grants only folders; add "expectedPaths" with at least one file the worker is expected to touch`);
     if (ticket.dependsOn === undefined) return;
@@ -208,6 +210,10 @@ function checkBatch(batch, known, choices) {
   }
   const all = new Set(batch.tickets.flatMap(ticket => ticket.paths));
   need(all.size <= MAX_PATHS, `The tickets of one batch may claim at most ${MAX_PATHS} paths in all (${all.size} given); use folder grants or a smaller batch`);
+  // The owner confirms each setup command for one ticket: the same command handed to two tickets would run twice.
+  const setup = batch.tickets.flatMap(ticket => (ticket.setupCommands ?? []).map(command => ({ id: ticket.id, command })));
+  const twice = setup.find((entry, i) => setup.findIndex(other => other.command === entry.command) !== i);
+  need(!twice, `Ticket ${twice?.id}: the setup command ${plain(twice?.command)} is another ticket's setup command too; give each setup command to one ticket`);
   const handled = batch.tickets.reduce((count, ticket) => count + (ticket.moves?.length ?? 0) + (ticket.deletes?.length ?? 0), 0);
   need(handled <= MAX_PATHS, `The tickets of one batch may move or delete at most ${MAX_PATHS} files in all (${handled} given); use a smaller batch`);
   // The commands run one after another: a path one of them creates or removes could redirect another that runs under it.
@@ -346,6 +352,7 @@ function inputOf(ticket, { batch, profile, wrappers, product, productRoot, limit
     ticket: { id: ticket.id, title: ticket.title, goal: ticket.goal, acceptance: ticket.acceptance, acceptanceRef: ref('acceptance', ticket.acceptance), isCodeShipping: true, deliveryRequired: false, riskFlags: ticket.riskFlags ?? [] },
     mandate: { ticketId: ticket.id, repoId, approvalRef: ref('batch-ticket', ticket), policyDigest: digest(policy), allowedWritePaths: ticket.paths, allowedTools: tools,
       budgetTokens: limits.authorizationPerTicket, stopConditions: STOP, ...(gitCommands.length ? { gitCommands } : {}), ...(resumedPaths ? { resumedPaths } : {}), ...(ranBefore ? { ranBefore } : {}), ...(ticket.verificationCommands ? { verificationCommands: ticket.verificationCommands } : {}),
+      ...(ticket.setupCommands ? { setupCommands: ticket.setupCommands } : {}),
       ...(pkg ? { package: { name: pkg.name, dir: pkg.dir, interfaces: pkg.interfaces, ...(pkg.conventions ? { conventions: pkg.conventions } : {}) } } : {}) },
     proposal: { assignmentId: `${ticket.id}.exec.1`, checkAssignmentId: `${ticket.id}.check.1`, duty: 'exec', attempt: 1, sessionRef: null, continuationOf: null, methodIds: selected(ticket, 'exec'),
       selectionReason: 'Planned by the PM from the backlog', checkMethodIds: selected(ticket, 'check'), checkSelectionReason: selected(ticket, 'check').length ? 'Method selected by the PM in the batch file' : 'Planned by the PM from the backlog', expectedPaths: ticket.expectedPaths ?? ticket.paths.filter(path => !path.endsWith('/**')), requestedTools: tools,
@@ -378,10 +385,11 @@ function liveTeam(teamRoot, instanceRoot) {
 }
 
 // ADR 0011, amendment of 2026-11-26: the commits on the branch since the end of the newest batch archived on it (its last
-// kit commit, or its start when the kit committed nothing) were made outside the kit: the first OUTSIDE_KEPT ids, oldest
-// first, and their `count`. `commits` is null, with a reason, when there is nothing to compare with or they cannot be told.
+// kit commit, or its start when the kit committed nothing) were made outside the kit: every id, oldest first, and their
+// `count`. When that end cannot be told, they are the commits of HEAD that no archived batch holds, and `reason` says why.
+// `commits` is null, with a reason, when no batch was archived on the branch or Git cannot list them.
 // `archived`: [{ id, record }], each archive's batch record as read, null when it cannot be read.
-const OUTSIDE_KEPT = 100;
+export const NO_BATCH_ON_BRANCH = 'No batch was archived on this branch';
 const failedRun = run => plain(run.error ? (run.error.code === 'ETIMEDOUT' ? 'timed out' : run.error.code ?? run.error.message) : `exit ${run.status}: ${String(run.stderr ?? '').trim().split('\n')[0]}`).slice(0, 200);
 function outsideCommits(instance, archived, productRoot, branch) {
   const placed = archived.map(({ id, record }) => {
@@ -393,17 +401,31 @@ function outsideCommits(instance, archived, productRoot, branch) {
       branch: [record?.branch, at('commit.json')?.branch].find(value => typeof value === 'string') ?? branch };
   }).filter(entry => entry.branch === branch).sort((a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
   const last = placed.at(-1);
-  if (!last) return { since: null, commits: null, reason: 'No batch was archived on this branch' };
-  if (!last.record) return { since: { runId: last.id, commit: null }, commits: null, reason: `The batch record of ${plain(last.id)}, the newest batch archived on this branch, cannot be read: where that batch ended is not known` };
-  const made = [readJSON(join(instance, ARCHIVE, last.id, 'commit.json'))?.commits, readJSON(join(instance, ARCHIVE, last.id, 'commits.json'))?.commits].find(Array.isArray)?.at(-1)?.sha;
+  if (!last) return { since: null, commits: null, reason: NO_BATCH_ON_BRANCH };
+  const madeOf = id => [readJSON(join(instance, ARCHIVE, id, 'commit.json'))?.commits, readJSON(join(instance, ARCHIVE, id, 'commits.json'))?.commits].find(Array.isArray) ?? [];
+  const list = (range, since, reason) => {
+    const listed = gitRun(productRoot, ['rev-list', '--reverse', '--ignore-missing', '--stdin'], { timeout: 60000, input: range.join('\n') + '\n' });
+    if (listed.status !== 0 || listed.error) return { since, commits: null, reason: `${reason ? `${reason}; ` : ''}Git could not list the commits made since (${failedRun(listed)})` };
+    const ids = listed.stdout.split('\n').filter(Boolean);
+    return { since, commits: ids, count: ids.length, ...(reason ? { reason } : {}) };
+  };
+  // Where the end is not known, every commit of HEAD that no archived batch holds is counted: a commit is never dropped.
+  const unknownEnd = (since, reason) => list(['HEAD', ...new Set(archived.flatMap(({ id, record }) => [record?.productHead, ...madeOf(id).map(commit => commit?.sha)]).filter(sha => SHA.test(sha ?? '')).map(sha => `^${sha}`))],
+    since, `${reason}; counted instead: every commit of HEAD that no archived batch holds`);
+  if (!last.record) return unknownEnd({ runId: last.id, commit: null }, `The batch record of ${plain(last.id)}, the newest batch archived on this branch, cannot be read: where that batch ended is not known`);
+  const made = madeOf(last.id).at(-1)?.sha;
   const since = { runId: last.id, commit: SHA.test(made ?? '') ? made : last.record.productHead }, end = `batch ${plain(last.id)} (${since.commit.slice(0, 8)})`;
   const ancestor = gitRun(productRoot, ['merge-base', '--is-ancestor', since.commit, 'HEAD'], { timeout: 60000 });
-  if (ancestor.status === 1 && !ancestor.error) return { since, commits: null, reason: `The end of ${end} is not an ancestor of HEAD: the branch was rebuilt since` };
-  if (ancestor.status !== 0 || ancestor.error) return { since, commits: null, reason: `Git could not tell whether the end of ${end} is an ancestor of HEAD (${failedRun(ancestor)})` };
-  const listed = gitRun(productRoot, ['rev-list', '--reverse', `${since.commit}..HEAD`], { timeout: 60000 });
-  if (listed.status !== 0 || listed.error) return { since, commits: null, reason: `Git could not list the commits since the end of ${end} (${failedRun(listed)})` };
-  const ids = listed.stdout.split('\n').filter(Boolean);
-  return { since, commits: ids.slice(0, OUTSIDE_KEPT), count: ids.length };
+  if (ancestor.status === 1 && !ancestor.error) return unknownEnd(since, `The end of ${end} is not an ancestor of HEAD: the branch was rebuilt since`);
+  if (ancestor.status !== 0 || ancestor.error) return unknownEnd(since, `Git could not tell whether the end of ${end} is an ancestor of HEAD (${failedRun(ancestor)})`);
+  return list([`${since.commit}..HEAD`], since);
+}
+// The same, between batches, on the branch the product is on now.
+export function outsideNow(instance, productRoot) {
+  const branch = git(productRoot, 'symbolic-ref', '--short', '-q', 'HEAD')?.trim();
+  if (!branch) return { since: null, commits: null, reason: 'The product repository is not on a branch; check out its working branch' };
+  let ids; try { ids = readdirSync(join(instance, ARCHIVE), { withFileTypes: true }).filter(entry => entry.isDirectory() && !entry.name.startsWith('.')).map(entry => entry.name); } catch { ids = []; }
+  return outsideCommits(instance, ids.map(id => ({ id, record: readJSON(join(instance, ARCHIVE, id, 'batch.json')) })), productRoot, branch);
 }
 
 // Where the PM reads why a ticket's earlier run was not committed.
@@ -423,6 +445,16 @@ function checkRunsAgain(instance, tickets, ran) {
     need(ticket.replan, `Ticket ${ticket.id} ran before and the kit did not commit it: ${count} earlier run(s), the latest in batch ${last.runId} as ${last.ticket} (${last.status}). A ticket that ran before, under its id, as the ticket it continues or as the one whose saved patch it resumes, is replanned, not handed out again. Read the evidence of that run: ${evidenceOf(instance, last)}. Decide whether it can be done, then add "replan": {"cause": "<why that run was not committed>", "feasible": "<why the ticket can be done as it is now written>", "change": "<what is different this time: the plan, the paths, the estimate, a split, a resumed patch>"}, each one line, and report it to the owner`);
     need(!replan || REPLAN.some(key => replan[key] !== ticket.replan[key]), `Ticket ${ticket.id}: its replan is the one batch ${last.runId} froze for it, and that run was not committed; a ticket is not handed out again unchanged. Read the evidence of that run (${evidenceOf(instance, last)}) and write what is different this time`);
   });
+}
+
+// ADR 0010, amendment of 2026-12-01: the setup commands of a batch run only on the owner's confirmation of exactly those
+// commands, typed at a terminal and not yet used by a batch.
+function setupConfirmation(instance, batch) {
+  const setup = batch.tickets.filter(ticket => ticket.setupCommands);
+  if (!setup.length) return null;
+  const commands = setup.flatMap(ticket => ticket.setupCommands), proposal = unusedSetup(instance, commands);
+  need(proposal, `The setup commands of ${setup.map(ticket => ticket.id).join(', ')} (${[...new Set(commands)].map(plain).join(' | ')}) have no confirmation by the owner that a batch has not used: a confirmation covers exactly its commands, for one batch. Nothing was started. The owner confirms them at an interactive terminal with: ${SETUP_COMMAND}`, 'SETUP_NOT_CONFIRMED');
+  return { proposal, commandsDigest: setupDigest(commands), tickets: setup.map(ticket => ticket.id) };
 }
 
 // In a batch a worker's shell runs the commands the owner confirmed for the team, and no other.
@@ -448,7 +480,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     ({ instance, productRoot, limits: early } = liveTeam(teamRoot, instanceRoot));
     need(!exists(join(instance, BATCH_FILE)) && !exists(join(instance, AFTER_FILE)), `A batch is already open (${BATCH_FILE}); close it with after and commit, or abort it, before starting another`);
     const standing = readBoundary(instance);
-    need(!standing?.periodic || stateOf(standing) !== 'review', `A periodic review (${plain(standing?.runId)}) is not over: no batch opens until each due reviewer has an outcome. Brief it with: rw-batch.mjs periodic-brief --reviewer <reviewer> --instance <instance-root>, and judge it with: rw-batch.mjs periodic --reviewer <reviewer> --transcript <agent-*.jsonl> --instance <instance-root>`);
+    need(!standing?.periodic || stateOf(standing) !== 'review', betweenOpen(standing?.runId));
     need(!standing || stateOf(standing) !== 'review', `Batch ${plain(standing?.runId ?? '(unnamed)')} is in review: no batch opens until its review is over. Brief each reviewer with: rw-batch.mjs review-brief --reviewer <reviewer> --instance <instance-root>; or abort it with: rw-batch.mjs abort --instance <instance-root>`);
     // ADR 0010, amendment of 2026-11-18: a batch that ran is settled, or marked as not metered, before the next one opens.
     let archives; try { archives = readdirSync(join(instance, ARCHIVE), { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name); } catch { archives = []; }
@@ -462,7 +494,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const choices = methodChoices(bundle);
     checkBatch(batch, new Set(archived.map(entry => entry.id.toLowerCase())), choices);
     // Read again under the lock below; checked now as well, since it needs nothing from the product.
-    confirmedOnly(batch, early);
+    confirmedOnly(batch, early); setupConfirmation(instance, batch);
     withinOutput(batch, early);
     // Owner rule of 2026-11-20: an escalated ticket blocks only itself and the tickets related to it; the rest of the plan goes on.
     const blocked = blockedTickets({ instance, tickets: batch.tickets, archived });
@@ -499,6 +531,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(quotable(productRoot), UNQUOTABLE);
     confirmedOnly(batch, limits);
     withinOutput(batch, limits);
+    const setup = setupConfirmation(instance, batch);
     // Decision 11: paths already changed are kept out of the tickets' commits, so none may lie where a ticket writes.
     const mixed = product.preexisting.filter(path => batch.tickets.some(ticket => ticket.paths.some(grant => covers(grant, path))));
     need(!mixed.length, `These paths are already changed and lie where a ticket of this batch writes (${mixed.slice(0, 5).map(plain).join(', ')}); they could not be kept out of its commit. Commit or discard them first`);
@@ -548,7 +581,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(readLease({ productRoot }).lease?.digest === lease, 'The lock on the product repository was released while the batch was being prepared; run the command again');
 
     // The write boundary opens last, once nothing can refuse the batch any more but the record itself.
-    const boundary = openBoundary({ teamRoot: instance, productRoot, writePaths: allPaths, commands: batch.verificationCommands, execCommands: gitCommands.flat() });
+    const boundary = openBoundary({ teamRoot: instance, productRoot, writePaths: allPaths, commands: batch.verificationCommands, execCommands: [...gitCommands.flat(), ...batch.tickets.flatMap(ticket => ticket.setupCommands ?? [])] });
     opened = true;
     for (const plan of plans.filter(Boolean)) { applyResume(productRoot, plan); applied.push(plan); }
     const at = new Date().toISOString(), runsAgain = batch.tickets.flatMap((ticket, i) => ran[i].count ? [{ ticket: ticket.id, count: ran[i].count, replan: ticket.replan }] : []);
@@ -557,9 +590,9 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
       limits, ceiling: { outputTokens: ceiling, stopLine: Math.floor(ceiling * 4 / 5) },
       tickets: batch.tickets.map((ticket, i) => ({ id: ticket.id, title: ticket.title, goal: ticket.goal, acceptance: ticket.acceptance, commitMessage: ticket.commitMessage ?? `${ticket.id}: ${ticket.title}`, paths: ticket.paths, expectedPaths: inputs[i].proposal.expectedPaths, dependsOn: ticket.dependsOn ?? [], moves: ticket.moves ?? [], deletes: ticket.deletes ?? [], declared: declaredOf(ticket, batch.sensitivePaths),
         // The receipt of each method injected into the frozen brief, or "none": what the PM chose, counted at settle.
-        methods: Object.fromEntries(Object.entries(ticket.methods).map(([duty, id]) => [duty, id === 'none' ? 'none' : selectMethods(bundle, methodCatalog(bundle), [id], duty, [id])[0].receipt])), earlierRuns: { runs: ran[i].runs, count: ran[i].count }, ...(ticket.continues ? { continues: ticket.continues } : {}), ...(ticket.replan ? { replan: ticket.replan } : {}), ...(ticket.verificationCommands ? { verificationCommands: ticket.verificationCommands } : {}),
+        methods: Object.fromEntries(Object.entries(ticket.methods).map(([duty, id]) => [duty, id === 'none' ? 'none' : selectMethods(bundle, methodCatalog(bundle), [id], duty, [id])[0].receipt])), earlierRuns: { runs: ran[i].runs, count: ran[i].count }, ...(ticket.continues ? { continues: ticket.continues } : {}), ...(ticket.replan ? { replan: ticket.replan } : {}), ...(ticket.verificationCommands ? { verificationCommands: ticket.verificationCommands } : {}), ...(ticket.setupCommands ? { setupCommands: ticket.setupCommands } : {}),
         ...(packages[i] ? { package: { name: packages[i].name, dir: packages[i].dir, interfaces: packages[i].interfaces, ...(packages[i].conventions ? { conventions: { path: packages[i].conventions.path, digest: packages[i].conventions.digest } } : {}) } } : {}), ...(plans[i] ? { resume: { patch: plans[i].patch, digest: plans[i].digest, paths: plans[i].paths, content: contentOf(productRoot, plans[i].paths) } } : {}) })),
-      ...(runsAgain.length ? { runsAgain } : {}), ...(team ? { packages: { file: PACKAGES, digest: team.digest, packages: team.packages.map(({ name, dir, interfaces }) => ({ name, dir, interfaces })) } } : {}), sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands, review, reviewWrappers, triggerChanges: triggerChanges(lastFrozen, review), outsideCommits: outside,
+      ...(runsAgain.length ? { runsAgain } : {}), ...(team ? { packages: { file: PACKAGES, digest: team.digest, packages: team.packages.map(({ name, dir, interfaces }) => ({ name, dir, interfaces })) } } : {}), sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands, review, reviewWrappers, triggerChanges: triggerChanges(lastFrozen, review), outsideCommits: outside, ...(setup ? { setup } : {}),
       launchManifest: manifest ? 'chained' : 'absent', runRecord: frozen.record, args: frozen.args };
     const record = { ...body, digest: digest(body) };
     // The ledger lines come before the record: a before that dies between leaves lines of a batch that never opened, which
@@ -569,11 +602,13 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
       appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${record.runId} STARTED AS IS: ${product.preexisting.length} path(s) were already changed and are kept out of the tickets' commits (${product.preexisting.slice(0, 10).map(plain).join(', ')}${product.preexisting.length > 10 ? ', ...' : ''}).\n`);
     // The resumed work enters the batch as the ticket's: the ledger names the patch it came from.
     const resumed = record.tickets.filter(entry => entry.resume).map(entry => `${at.slice(0, 10)} BATCH ${record.runId} RESUMES ${entry.id} from ${plain(entry.resume.patch)} (${entry.resume.digest.slice(0, 19)}…, ${entry.resume.paths.length} path(s)), applied to the work tree by before.\n`).join('');
-    const hand = outside.commits ?? [], made = hand.length ? `${at.slice(0, 10)} BATCH ${record.runId} COMMITS MADE OUTSIDE THE KIT (owner spot review): ${outside.count} commit(s) on ${plain(product.branch)} since batch ${plain(outside.since.runId)} ended at ${outside.since.commit.slice(0, 8)} (${hand.slice(0, 10).map(sha => sha.slice(0, 8)).join(', ')}${outside.count > 10 ? ', ...' : ''}).\n`
+    const hand = outside.commits ?? [], made = hand.length ? `${at.slice(0, 10)} BATCH ${record.runId} COMMITS MADE OUTSIDE THE KIT (owner spot review): ${outside.count} commit(s) on ${plain(product.branch)} ${outside.reason ? `since batch ${plain(outside.since.runId)}: ${outside.reason}` : `since batch ${plain(outside.since.runId)} ended at ${outside.since.commit.slice(0, 8)}`} (${hand.slice(0, 10).map(sha => sha.slice(0, 8)).join(', ')}${outside.count > 10 ? ', ...' : ''}).\n`
       : outside.commits === null && outside.since ? `${at.slice(0, 10)} BATCH ${record.runId} COMMITS MADE OUTSIDE THE KIT CANNOT BE TOLD (owner spot review): on ${plain(product.branch)} since batch ${plain(outside.since.runId)}: ${outside.reason}.\n` : '';
     // ADR 0010, amendment of 2026-11-27: a ticket whose work ran before and was not committed is named for the owner, with its replan.
     const again = record.tickets.filter(entry => entry.earlierRuns.count).map(({ id, continues, earlierRuns: { runs, count }, replan }) => `${at.slice(0, 10)} BATCH ${record.runId} RUNS ${id} AGAIN${continues ? ` (continues ${continues})` : ''} (owner spot review): ${count} earlier run(s) by the engine that the kit did not commit: ${count > 10 ? '..., ' : ''}${runs.slice(-10).map(run => `${plain(run.runId)} as ${plain(run.ticket)} (${run.status})`).join(', ')}. Replanned by the PM: cause: ${replan.cause}; feasible: ${replan.feasible}; change: ${replan.change}.\n`).join('');
-    if (made || again || resumed) appendFileSync(join(instance, LEDGER), made + again + resumed);
+    // The setup line uses the owner's confirmation up: no later batch runs those commands on it.
+    const setupRun = setup ? usedLine(at, record.runId, batch.tickets.filter(ticket => ticket.setupCommands), setup.proposal) : '';
+    if (made || again || resumed || setupRun) appendFileSync(join(instance, LEDGER), made + again + resumed + setupRun);
     recordFrozen({ instance, review, changes: record.triggerChanges, runId: record.runId, at });
     // No batch is open: a record of an earlier one still in the root must not be read or archived as this one's.
     for (const file of [PROGRESS_FILE, RETURN_FILE, SETTLE_FILE, VERDICTS_FILE, ...review.reviewers.map(REVIEW_FILE)]) rmSync(join(instance, file), { force: true });

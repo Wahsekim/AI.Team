@@ -119,7 +119,7 @@ function validateInput(input, bundle, standingBatch) {
   requireValue(policy.budgetUnit === 'input+cache_creation', 'policy.budgetUnit', 'Unsupported budget unit');
   positive(policy.maxTicketBudget, 'policy.maxTicketBudget');
 
-  fields(m, ['ticketId', 'repoId', 'approvalRef', 'policyDigest', 'allowedWritePaths', 'allowedTools', 'budgetTokens', 'stopConditions', ...['gitCommands', 'resumedPaths', 'ranBefore', 'verificationCommands', 'package'].filter(key => Object.hasOwn(m ?? {}, key))], 'mandate');
+  fields(m, ['ticketId', 'repoId', 'approvalRef', 'policyDigest', 'allowedWritePaths', 'allowedTools', 'budgetTokens', 'stopConditions', ...['gitCommands', 'setupCommands', 'resumedPaths', 'ranBefore', 'verificationCommands', 'package'].filter(key => Object.hasOwn(m ?? {}, key))], 'mandate');
   // ADR 0010, amendment of 2026-11-24: the moves and deletions a standing batch derived from its ticket; the input cannot vouch for itself.
   if (Object.hasOwn(m, 'verificationCommands')) {
     requireValue(standingBatch === true, 'mandate.verificationCommands', 'Only a standing batch narrows the verification commands of a ticket');
@@ -160,6 +160,10 @@ function validateInput(input, bundle, standingBatch) {
   if (Object.hasOwn(m, 'gitCommands')) {
     requireValue(standingBatch === true, 'mandate.gitCommands', 'Only a standing batch grants Git moves and deletions');
     list(m.gitCommands, 'mandate.gitCommands', (command, field) => requireValue(typeof command === 'string' && GIT_COMMAND.test(command), field, 'Expected a git mv or git rm command derived by the batch'));
+  }
+  if (Object.hasOwn(m, 'setupCommands')) {
+    requireValue(standingBatch === true, 'mandate.setupCommands', 'Only a standing batch runs setup commands the owner confirmed');
+    list(m.setupCommands, 'mandate.setupCommands', (command, field) => requireValue(typeof command === 'string' && /^[\x21-\x7e]+( [\x21-\x7e]+)*$/.test(command) && command.length <= 300, field, 'Expected a setup command the owner confirmed'));
   }
   requireValue(m.ticketId === t.id && m.repoId === b.repoId, 'mandate', 'Ticket or repository mismatch');
   ref(m.approvalRef, 'mandate.approvalRef');
@@ -224,7 +228,7 @@ const EXIT = 'Run each command in the foreground with a timeout long enough for 
 const RESUMED = 'resumedPaths hold an earlier attempt at this ticket, which the host applied before you started: read them first, keep what is right, finish the rest and verify. Do not start over.';
 const RAN_BEFORE = 'ranBefore names the earlier runs of this ticket that were not committed, and the PM\'s replan: why the latest was not committed, why the ticket can be done as written, and what is different this time. What failed before must not fail again.';
 const PACKAGE = 'package names the folder of the product this ticket belongs to: work inside package.dir; outside it read only the files package.interfaces name; the package conventions below, when there are any, are this package\'s own and replace the per-stack parts of profiles/stack.md; do not read another package\'s conventions or code.';
-const SHELL = 'Run only the verificationCommands and this ticket\'s own gitCommands listed here, each exactly as written, from the product root; run no other command, Git included. The host also accepts the moves and deletions the other tickets of this batch declare: they are not yours to run. Move or delete a tracked file only with these gitCommands. ' + EXIT;
+const SHELL = 'Run only the verificationCommands and this ticket\'s own gitCommands and setupCommands listed here, each exactly as written, from the product root; run no other command, Git included. setupCommands are one-off commands the owner confirmed for this batch only: run each once. The host also accepts the moves and deletions the other tickets of this batch declare: they are not yours to run. Move or delete a tracked file only with these gitCommands. ' + EXIT;
 
 function render(input, duty, methods, standingBatch) {
   const { ticket: t, mandate: m, proposal: p, policy, baseline } = input;
@@ -233,12 +237,12 @@ function render(input, duty, methods, standingBatch) {
     ticket: { id: t.id, title: t.title, goal: t.goal, acceptance: t.acceptance, acceptanceRef: t.acceptanceRef },
     duty, attempt: 1, baseline, plannedPaths: p.expectedPaths,
     ...(duty === 'exec' ? { writePaths: m.allowedWritePaths } : {}),
-    ...(duty === 'exec' && standingBatch ? { gitCommands: m.gitCommands ?? [], shell: SHELL } : {}),
+    ...(duty === 'exec' && standingBatch ? { gitCommands: m.gitCommands ?? [], setupCommands: m.setupCommands ?? [], shell: SHELL } : {}),
     ...(duty === 'exec' && m.resumedPaths ? { resumedPaths: m.resumedPaths, resumed: RESUMED } : {}),
     ...(m.ranBefore ? { ranBefore: m.ranBefore, ranBeforeNote: RAN_BEFORE } : {}),
     ...(m.package ? { package: { name: m.package.name, dir: m.package.dir, interfaces: m.package.interfaces }, packageNote: PACKAGE } : {}),
     // The exact text the hook accepts, from any folder: the worker's shell does not start at the product root.
-    ...(policy.productRoot ? { runAs: [...(m.verificationCommands ?? policy.verificationCommands), ...(duty === 'exec' ? m.gitCommands ?? [] : [])].map(command => `cd "${policy.productRoot}" && ${command}`) } : {}),
+    ...(policy.productRoot ? { runAs: [...(m.verificationCommands ?? policy.verificationCommands), ...(duty === 'exec' ? [...m.gitCommands ?? [], ...m.setupCommands ?? []] : [])].map(command => `cd "${policy.productRoot}" && ${command}`) } : {}),
     writeBoundary: duty === 'exec' ? 'Write only inside writePaths; plannedPaths are the files expected to change. The host refuses any other write' : standingBatch ? `No product write; run only the listed verification commands, from the product root. ${EXIT}` : 'No product mutation; use the approved isolated verification runner',
     requestedExecTools: p.requestedTools,
     permissionRef: policy.profiles[duty].permissionRef,
