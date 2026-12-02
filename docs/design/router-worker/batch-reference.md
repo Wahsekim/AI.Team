@@ -421,7 +421,8 @@ retyping cost comes back.
    | `HOOK_SAW_NO_WORKER` | files changed and the hook logged no call of the batch's three workers since the batch opened (a call of another agent of the team does not count): the session did not load it, so the write limits were not enforced during the run, or the hook ran and could not append to its log. A resumed path that still holds what `before` applied is not such a change | all held |
    | `VERIFICATION_FAILED` | the kit's own run of the passed tickets' verification commands on the tree of the planned commits (step 4) had a command that failed or timed out, and again when run a second time (`commands`: each with the second run's `exit`, `timedOut`, and `overflowed` when its output passed the buffer limit), or no confirmed command left to run (`commands` empty, `dropped` the ones the passed tickets need). `next` names the commands, then `abort` and `left` | all held |
    | `VERIFICATION_CHANGED_TREE` | the kit's run of the commands passed, but changed what a commit would record of the planned commits (a formatter, a generator; a write outside every ticket, such as a report or a cache, decides nothing and is named by `WRITE_OUTSIDE_PATHS`), so the kit ran every command once more on the tree the first pass left, and that pass passed and changed `paths` again: no pass judged the bytes to be committed. The first pass is kept in `verification.rewrittenByFirstPass`. A pass after a rewrite runs once, never more. When the second pass leaves the tree as it was, it alone judges the tree and nothing is found; when it fails, `VERIFICATION_FAILED` holds every commit | not held; the committed tree is `not-verified` |
-   | `VERIFICATION_WROTE_OUTSIDE` | the kit's run of the commands passed, but it changed a tracked path outside the planned commits (`tracked`, from `verification.outsideTracked`), or a command passed only on its second run (`retried`) after the commands wrote outside them (`created`: the new files). The pass may rest on what no commit carries, so it says nothing of the commits. `next` names the paths and commands: put such a file in a ticket's paths, ignore a generated output in `.gitignore`, or fix the flaky command. What the commands wrote stays in the work tree | not held; the committed tree is `not-verified` |
+   | `VERIFICATION_WROTE_OUTSIDE` | the kit's run of the commands passed, but it changed a tracked path outside the planned commits (`tracked`, from `verification.outsideTracked`), or a second complete pass ran on a tree that held files the first created outside them (`created`). The pass may rest on what no commit carries, so it says nothing of the commits. `next` names the paths: put such a file in a ticket's paths, ignore a generated output in `.gitignore`, or make the commands leave the tree as they found it. What the commands wrote stays in the work tree | not held; the committed tree is `not-verified` |
+   | `VERIFICATION_PASSED_ON_RETRY` | the kit's run of the commands passed, but `commands` passed only on their second run, in either complete pass. A retry can pass on a write Git does not show at the end (an ignored file, a file a command restored), so it does not show that the commit passes. `next` says to fix the command or its inputs, or to commit without `--verified-only` once the PM has decided to | not held; the committed tree is `not-verified` |
    | `TICKET_FILES_CHANGED_BY_COMMANDS` | the second file check (step 2), on the tree the commands left, failed for a ticket still passed: `tickets` as in `TICKET_FILES_FAILED`. `next` says to replan them | all held |
    | `ENTRIES_NOT_READ` | Git refused to stage a changed path of a passed ticket (a repository with no commit where a file was, a path beyond a symbolic link, a line-ending rule), so the kit cannot pin what a commit would hold; `tickets` names them | all held |
    | `VERIFICATION_NOT_RUN` | the kit did not run the commands, since the tree held more than the planned commits after step 3 (`reason`, and `paths`: each path in the way, changed before the batch, outside every planned commit, or of a ticket that could not be set aside). `next` says the kit did not verify the tree it will commit, and why | not held |
@@ -752,14 +753,18 @@ a command"). It pushes nothing.
   or, once `resolve` held one, its own run, passed and changing no file to
   commit. `after`'s run counts only when its last complete pass left the tree
   as it found it (review R30-01), and a run counts only when its
-  `outsideTracked` is empty and no command passed only on its second run while
-  `outside` is not empty (review R02-01); `after`'s run is held to that rule
+  `outsideTracked` is empty, `outside` is empty when a second complete pass
+  ran, and no command, in either pass, passed only on its second run: a
+  retry can pass on a write Git does not show at the end, an ignored file or
+  one a command restored (review R02-01); `after`'s run is held to that rule
   even once `resolve` ran again. Otherwise it is `not-verified`, with the
   `reason`: a path stood in `after`'s way (`VERIFICATION_NOT_RUN`), the commands
   changed the tree they judged (`VERIFICATION_CHANGED_TREE`), they changed a
-  tracked path outside the commits, or a command passed on its retry after a
-  write outside them (`VERIFICATION_WROTE_OUTSIDE`; the reason names the paths
-  and commands), the batch was closed, or resolved, by an earlier kit that did
+  tracked path outside the commits, or a second pass judged what the first
+  created outside them (`VERIFICATION_WROTE_OUTSIDE`), a command passed only
+  on its retry (`VERIFICATION_PASSED_ON_RETRY`; fix the command or its inputs,
+  or commit without the flag once the PM has decided to; each reason names the
+  paths or commands), the batch was closed, or resolved, by an earlier kit that did
   not record one of those, or tickets were held after
   the last run and what is left was not run alone. The facts are beside it:
   `verification.after` (`passed` or `not-run`) and, for a reviewed batch,
@@ -1290,7 +1295,9 @@ never changed by it. Then:
    `verification-failed-after-removal`. If a command changed an earlier
    ticket's path, the holding starts at that ticket. The run records
    `outside` and `outsideTracked` as `after`'s does, over the paths not to be
-   committed; `commit` judges them by the same rule (see "Commit").
+   committed; `commit` judges them by the same rule (see "Commit"). After
+   these holds the file check of step 2 runs again, until it holds nothing
+   more, so no ticket is committed with a link to a ticket step 3 held.
 4. **Paths written since `after`.** Every time, whether the commands ran again
    or not, each path that is changed in the product now, was not left by
    `after`, and is no path of a ticket to commit is recorded as `wrote`: a

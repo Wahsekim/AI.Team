@@ -213,6 +213,21 @@ test('resolve holds a ticket whose link names a file of a ticket a review held, 
   assert.deepEqual([done.commits.map(commit => commit.ticket), done.verification.committedTree], [['US-05'], 'verified']);
 });
 
+test('resolve checks the files again after its commands held more tickets: a link to a ticket they held is held too, even by a plain commit', async t => {
+  const f = live(t, { commands: ['node gate.cjs'] });
+  seeded(f, { 'gate.cjs': "const f=require('fs');process.exit(f.existsSync('src/list/c.js')&&!f.existsSync('src/authz.js')?1:0);" });
+  const tickets = [ticket('US-03', ['docs/guide.md']), ticket('US-01', ['src/authz.js']), ticket('US-05', ['src/list/c.js'])];
+  await runBatch(f, tickets, { 'docs/guide.md': '[c](../src/list/c.js)\n', 'src/authz.js': '// a\n', 'src/list/c.js': '// c\n' });
+  const brief = f.brief('security');
+  assert.equal(f.judge('security', transcriptOf(f, brief, { report: failing(reportOf(brief), 'US-01', 'kit.sec.secret-in-code') })).outcome, 'accepted');
+  const resolved = f.resolve();
+  assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
+  assert.deepEqual(resolved.removed.map(({ ticket: id, reason }) => [id, reason]), [['US-01', 'rejected'], ['US-05', 'verification-failed-after-removal'], ['US-03', 'ticket-files-failed']]);
+  const start = headOf(f), done = f.commit();
+  assert.equal(done.errors, undefined, JSON.stringify(done.errors));
+  assert.deepEqual([done.commits, headOf(f)], [[], start]);
+});
+
 test('after passes a document ticket whose planned files exist and whose links resolve', async t => {
   const f = live(t);
   const guide = GUIDE.replace('![a chart](./img/chart.png)', 'a chart');

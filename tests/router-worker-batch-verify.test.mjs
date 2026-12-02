@@ -53,7 +53,8 @@ test('with the commands passing both tickets are planned and the after record ho
   assert.deepEqual(closed.findings.find(finding => finding.code === 'WRITE_OUTSIDE_PATHS')?.paths, ['build.txt']); assert.deepEqual(closed.left, ['build.txt']); assert.equal(closed.holdAll, false);
   const done = f.commit();
   assert.equal(done.errors, undefined, JSON.stringify(done.errors)); assert.deepEqual(done.commits.map(commit => commit.ticket), ['US-01', 'US-03']); assert.deepEqual(done.left, ['build.txt']);
-  assert.deepEqual(done.verification, { committedTree: 'verified', after: 'passed' }); assert.doesNotMatch(f.ledger(), /did not verify the committed tree/);
+  // The formatter's rewrite ran a second pass on a tree that still held build.txt from the first: no pass judged the commits alone.
+  assert.deepEqual([done.verification.committedTree, done.verification.after], ['not-verified', 'passed']); assert.match(done.verification.reason, /still held build\.txt/);
   assert.equal(git(f.product, 'show', `${done.commits[0].sha}:src/list/a.js`), '// formatted\n');
   assert.deepEqual(changed(f), ['build.txt']); assert.equal(log(f, open).split('\n').length, 2);
 });

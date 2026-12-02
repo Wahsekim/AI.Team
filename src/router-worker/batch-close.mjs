@@ -156,14 +156,18 @@ const listOf = paths => `${paths.slice(0, 10).map(plain).join(', ')}${paths.leng
 // A command that passed only on its second run, in either complete pass.
 const retriedOf = verification => [...new Set([...(verification.rewrittenByFirstPass?.commands ?? []), ...(verification.commands ?? [])]
   .filter(entry => entry.again && entry.again.exit === 0 && !entry.again.timedOut).map(entry => entry.command))];
-// Why a passing run of the commands says nothing of the commits, or null: it changed a tracked file they do not carry, or a command
-// passed only when run again on a tree other commands had written to. `run` names whose run, for a record of an earlier kit.
-export function outsideReason(verification, run) {
+// The second complete pass judged a tree that still held what the first created outside the candidate.
+const secondPassOutside = verification => verification.rewrittenByFirstPass && verification.outside.length > 0;
+// Why a passing run of the commands says nothing of the commits, or null: it changed a tracked file they do not carry, a second pass
+// ran on what the first wrote outside them, or a command passed only when run again, which a write Git does not show (an ignored
+// file, one a command restored) can explain. `run` names whose run, for a record of an earlier kit.
+export function strictReason(verification, run) {
   const { outside, outsideTracked } = verification;
   if (!Array.isArray(outside) || !Array.isArray(outsideTracked)) return `${run} was recorded by an earlier kit that did not record what the verification commands wrote outside the commits`;
   if (outsideTracked.length) return `the verification commands (${listOf((verification.commands ?? []).map(entry => entry.command))}) changed ${listOf(outsideTracked)}, which no commit carries as they left it, so their pass may rest on it: put such a file in a ticket's paths so that it is committed, or make the commands leave it as they found it`;
+  if (secondPassOutside(verification)) return `the second complete pass of the verification commands ran on a tree that still held ${listOf(outside)}, which the first wrote outside the commits, so its pass may rest on it: ignore such a generated output in the product's .gitignore, or make the commands leave the tree as they found it`;
   const retried = retriedOf(verification);
-  if (retried.length && outside.length) return `${listOf(retried)} passed only when run again, after the verification commands wrote ${listOf(outside)} outside the commits: a pass on a tree other commands changed says nothing of the commits. Ignore such a generated output in the product's .gitignore, or fix the flaky command`;
+  if (retried.length) return `${listOf(retried)} passed only when run again: a pass on a retry does not show that the commit passes. Fix the command or its inputs, or commit without --verified-only once the PM has decided to`;
   return null;
 }
 
@@ -293,7 +297,8 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
         verification = verifyTree(instance, batch, passedTickets, run);
         if (verification.failed) findings.push({ code: 'VERIFICATION_FAILED', commands: failedRuns(verification.commands.map(lastRun)).map(({ command, exit, timedOut, overflowed }) => ({ command, exit, timedOut, ...(overflowed ? { overflowed } : {}) })), dropped: verification.dropped });
         else if (verification.changed.length) findings.push({ code: 'VERIFICATION_CHANGED_TREE', paths: verification.changed });
-        if (!verification.failed && outsideReason(verification, 'after')) findings.push({ code: 'VERIFICATION_WROTE_OUTSIDE', tracked: verification.outsideTracked, created: verification.outside.filter(path => !verification.outsideTracked.includes(path)), retried: retriedOf(verification) });
+        if (!verification.failed && (verification.outsideTracked.length || secondPassOutside(verification))) findings.push({ code: 'VERIFICATION_WROTE_OUTSIDE', tracked: verification.outsideTracked, created: verification.outside.filter(path => !verification.outsideTracked.includes(path)) });
+        if (!verification.failed && retriedOf(verification).length) findings.push({ code: 'VERIFICATION_PASSED_ON_RETRY', commands: retriedOf(verification) });
         // A command that writes where the hooks live holds every commit, as a worker's write does.
         if (hooksOf(product).digest !== batch.hooks?.digest) findings.push({ code: 'HOOKS_CHANGED' });
         const hookedByRun = hookedIn(changedNow());
@@ -358,7 +363,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     if (filesFailed.length) next.push(`The kit's check of the files of ${filesSaid(filesFailed)} failed: ${dependents.length ? `they, and ${dependents.join(', ')}, which build on them,` : 'they'} did not pass and are not committed. Replan them for a later batch`);
     const rewrittenFiles = findings.find(finding => finding.code === 'TICKET_FILES_CHANGED_BY_COMMANDS')?.tickets ?? [];
     if (rewrittenFiles.length) next.push(`After the verification commands ran, the kit's check of the files of ${filesSaid(rewrittenFiles)} failed: a command changed files the check had passed, and the commands judged a tree that held them, so no ticket is committed. Replan these tickets for a later batch, with commands that leave their files as written`);
-    const wroteOutside = findings.some(finding => finding.code === 'VERIFICATION_WROTE_OUTSIDE') ? outsideReason(verification, 'after') : null;
+    const wroteOutside = findings.some(finding => ['VERIFICATION_WROTE_OUTSIDE', 'VERIFICATION_PASSED_ON_RETRY'].includes(finding.code)) ? strictReason(verification, 'after') : null;
     if (wroteOutside) next.push(`The verification commands passed, but ${wroteOutside}. commit --verified-only commits nothing, and a plain commit says not-verified; what the commands wrote is left in the work tree`);
     if (unread.length) next.push(`The kit could not read what Git would record for the changed paths of ${unread.join(', ')} (git add refuses one of them: a repository with no commit, a path beyond a symbolic link, a line-ending rule), so it cannot say what a commit would hold`);
     const aside = setAsideList.filter(entry => entry.state === 'patch'), stuck = setAsideList.filter(entry => entry.state === 'in-tree'), advice = patchAdvice(setAsideList);
@@ -468,8 +473,8 @@ export function commitBatch({ teamRoot, instanceRoot, verifiedOnly = false }) {
     // A run that changed the tree judged bytes other than those committed; an earlier kit's after did not look (review R30-01).
     // A pass that may rest on a write outside the commits judged another tree than the one committed (review R02-01).
     const ranAfter = after.verification?.ran === true, settled = Array.isArray(after.verification?.changed) && !after.verification.changed.length;
-    const outsideAfter = ranAfter && settled ? outsideReason(after.verification, 'after\'s run of the commands') : null;
-    const reran = !held.length || (rerun.ran === true && !rerun.failed && !(rerun.changed ?? []).length), outsideRerun = held.length && reran ? outsideReason(rerun, 'resolve\'s run of the commands') : null;
+    const outsideAfter = ranAfter && settled ? strictReason(after.verification, 'after\'s run of the commands') : null;
+    const reran = !held.length || (rerun.ran === true && !rerun.failed && !(rerun.changed ?? []).length), outsideRerun = held.length && reran ? strictReason(rerun, 'resolve\'s run of the commands') : null;
     const verified = ranAfter && settled && !outsideAfter && reran && !outsideRerun;
     const verification = { committedTree: verified ? 'verified' : 'not-verified',
       ...(verified ? {} : { reason: !ranAfter ? after.verification?.reason ?? 'no command was run'

@@ -130,7 +130,7 @@ test('a command that repairs a tracked file outside every ticket turns a failed 
   const closed = afterBatch({ ...f.common, result });
   assert.equal(closed.errors, undefined, JSON.stringify(closed));
   assert.deepEqual([closed.verification.commands[0].exit, closed.verification.commands[0].again?.exit, closed.verification.outside, closed.verification.outsideTracked], [1, 0, ['schema-version.txt'], ['schema-version.txt']]);
-  assert.deepEqual(closed.findings.find(finding => finding.code === 'VERIFICATION_WROTE_OUTSIDE'), { code: 'VERIFICATION_WROTE_OUTSIDE', tracked: ['schema-version.txt'], created: [], retried: ['node check.cjs'] });
+  assert.deepEqual(closed.findings.filter(finding => finding.code.startsWith('VERIFICATION_')), [{ code: 'VERIFICATION_WROTE_OUTSIDE', tracked: ['schema-version.txt'], created: [] }, { code: 'VERIFICATION_PASSED_ON_RETRY', commands: ['node check.cjs'] }]);
   assert.equal(closed.holdAll, false);
   assert.ok(closed.next.some(line => /changed schema-version\.txt, which no commit carries/.test(line)), JSON.stringify(closed.next));
   const start = head(f), strict = commitBatch({ ...f.common, verifiedOnly: true });
@@ -151,9 +151,44 @@ test('a command that passes only on its retry, after another created an untracke
   const closed = afterBatch({ ...f.common, result });
   assert.equal(closed.errors, undefined, JSON.stringify(closed));
   assert.deepEqual([closed.verification.failed, closed.verification.outside, closed.verification.outsideTracked], [false, ['gen.txt'], []]);
-  assert.deepEqual(closed.findings.find(finding => finding.code === 'VERIFICATION_WROTE_OUTSIDE'), { code: 'VERIFICATION_WROTE_OUTSIDE', tracked: [], created: ['gen.txt'], retried: ['node gate.cjs'] });
+  assert.deepEqual(closed.findings.filter(finding => finding.code.startsWith('VERIFICATION_')), [{ code: 'VERIFICATION_PASSED_ON_RETRY', commands: ['node gate.cjs'] }]);
   const start = head(f), strict = commitBatch({ ...f.common, verifiedOnly: true });
-  assert.match(strict.errors?.[0]?.reason ?? '', /node gate\.cjs passed only when run again, after the verification commands wrote gen\.txt outside the commits/);
+  assert.match(strict.errors?.[0]?.reason ?? '', /node gate\.cjs passed only when run again: a pass on a retry does not show that the commit passes/);
+  assert.equal(head(f), start);
+});
+
+// Independent review of the fix: a retry passes on a write Git does not show at the end, so any retried pass is not verified.
+const strictRefusesRetry = async (t, files, commands) => {
+  const f = live(t, { commands });
+  seed(f, files);
+  const { result } = await engineRun(f, [ticket('T-1', ['src/revision.txt'])], { 'src/revision.txt': '2' });
+  const closed = afterBatch({ ...f.common, result });
+  assert.equal(closed.errors, undefined, JSON.stringify(closed));
+  assert.deepEqual([closed.verification.commands[0].exit, closed.verification.commands[0].again?.exit, closed.verification.outside], [1, 0, []]);
+  const start = head(f), strict = commitBatch({ ...f.common, verifiedOnly: true });
+  assert.match(strict.errors?.[0]?.reason ?? '', /node check\.cjs passed only when run again/);
+  assert.equal(head(f), start);
+};
+
+test('a check that restores the tracked file another command repaired passes on its retry, with nothing left outside: not verified', t => strictRefusesRetry(t, { ...SCHEMA,
+  'check.cjs': "const r=p=>require('fs').readFileSync(p,'utf8'),ok=r('src/revision.txt')===r('schema-version.txt');require('child_process').execSync('git checkout -- schema-version.txt');process.exit(ok?0:1);" },
+['node check.cjs', 'node refresh.cjs']));
+
+test('a check that reads an ignored output a later command builds passes on its retry: not verified', t => strictRefusesRetry(t, { 'src/revision.txt': '1', '.gitignore': 'dist/\n',
+  'check.cjs': "const f=require('fs');process.exit(f.existsSync('dist/v')&&f.readFileSync('dist/v','utf8')===f.readFileSync('src/revision.txt','utf8')?0:1);",
+  'build.cjs': "const f=require('fs');f.mkdirSync('dist',{recursive:true});f.copyFileSync('src/revision.txt','dist/v');" }, ['node check.cjs', 'node build.cjs']));
+
+test('a second complete pass on a tree that still holds a file the first created outside the commits is not verified', async t => {
+  const f = live(t, { commands: ['node check.cjs', 'node gen.cjs', 'node fmt.cjs'] });
+  seed(f, { 'src/sample.txt': 'raw\n', 'check.cjs': "const f=require('fs');process.exit(f.readFileSync('src/sample.txt','utf8')==='formatted\\n'&&!f.existsSync('gen.txt')?1:0);",
+    'gen.cjs': "require('fs').writeFileSync('gen.txt','x');", 'fmt.cjs': "require('fs').writeFileSync('src/sample.txt','formatted\\n');" });
+  const { result } = await engineRun(f, [ticket('T-1', ['src/sample.txt'])], { 'src/sample.txt': 'raw, edited\n' });
+  const closed = afterBatch({ ...f.common, result });
+  assert.equal(closed.errors, undefined, JSON.stringify(closed));
+  assert.deepEqual([closed.verification.rewrittenByFirstPass?.paths, closed.verification.failed, closed.verification.changed, closed.verification.outside], [['src/sample.txt'], false, [], ['gen.txt']]);
+  assert.deepEqual(closed.findings.find(finding => finding.code === 'VERIFICATION_WROTE_OUTSIDE'), { code: 'VERIFICATION_WROTE_OUTSIDE', tracked: [], created: ['gen.txt'] });
+  const start = head(f), strict = commitBatch({ ...f.common, verifiedOnly: true });
+  assert.match(strict.errors?.[0]?.reason ?? '', /second complete pass .* still held gen\.txt/);
   assert.equal(head(f), start);
 });
 

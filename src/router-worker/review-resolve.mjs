@@ -218,15 +218,19 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
     commits.forEach((commit, i) => { if (reasons[i]) hold(commit, reasons[i]); });
     holdDependents();
     // A link to a file a held ticket wrote no longer resolves (review R02-02): the files of the tickets still to commit are checked
-    // again on the tree that will be committed. ticketFiles takes out what fails until none does; their dependents follow.
-    if (journal.removed.length && !journal.verification) {
+    // again on the tree that will be committed, after every hold, until a check holds nothing more; their dependents follow.
+    const holdFailingFiles = () => {
       const listed = gitRun(product, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', batch.productHead]);
       need(ok(listed), `The files of the product's commit ${batch.productHead} cannot be listed (git ls-tree failed); run resolve again`);
-      const failedFiles = ticketFiles({ productRoot: product, tickets: batch.tickets, passed: commits.filter(commit => !isRemoved(commit.ticket)).map(commit => commit.ticket),
-        changed: changedPaths(product).filter(file => !batch.preexisting.includes(file)), head: listed.stdout.split('\0').filter(Boolean), dependents: ids => Object.keys(waitingOn(batch.tickets, ids)) });
-      for (const { ticket, missing, brokenLinks } of failedFiles) hold(commits.find(commit => commit.ticket === ticket), FILES_FAILED, { missing, brokenLinks });
-      holdDependents();
-    }
+      for (let count = -1; count !== journal.removed.length;) {
+        count = journal.removed.length;
+        const failedFiles = ticketFiles({ productRoot: product, tickets: batch.tickets, passed: commits.filter(commit => !isRemoved(commit.ticket)).map(commit => commit.ticket),
+          changed: changedPaths(product).filter(file => !batch.preexisting.includes(file)), head: listed.stdout.split('\0').filter(Boolean), dependents: ids => Object.keys(waitingOn(batch.tickets, ids)) });
+        for (const { ticket, missing, brokenLinks } of failedFiles) hold(commits.find(commit => commit.ticket === ticket), FILES_FAILED, { missing, brokenLinks });
+        holdDependents();
+      }
+    };
+    if (journal.removed.length && !journal.verification) holdFailingFiles();
 
     const first = firstOut();
     if (first !== -1 && !journal.verification && commits.slice(first + 1).some(commit => !isRemoved(commit.ticket))) {
@@ -242,6 +246,7 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
         changed: drift(toCommit).sort(), ...writesOutside(product, batch.productHead, aside, rest()) } });
     }
     for (const commit of heldAfterVerification(commits, first, journal.verification)) hold(commit, AFTER_REMOVAL);
+    if (journal.removed.length) holdFailingFiles();
 
     const now = readBoundary(instance);
     if (now && stateOf(now) === 'review') closeBoundary({ teamRoot: instance });
