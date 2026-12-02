@@ -55,6 +55,7 @@ of reason on standard error; it exits 0 only when all pass.
 | `kit-commit` | the batch record holds the kit commit `before` sealed in it; a batch opened by an earlier kit, or on an unpinned kit, fails. The evidence names that commit, never the pin at verify time |
 | `launch-script` | the archived launch script is the pinned engine with the frozen arguments |
 | `after-accepted` | the batch, `after` and the kept return are intact and chained, the return accounted |
+| `worker-rules` | the frozen exec brief holds the exec role file and the contract, the check brief the check role file and the contract, and the Guardian's rules the guard role file, each matching the digest and size `before` recorded. The team's files as they are now are not read; a batch record without `workerRules` (an earlier kit) fails |
 | `monitoring-attested` | `reconcile-run.mjs --monitoring` attested the run (`complete` or `partial`); `missing` fails |
 | `ticket-passed`, `checker-dispatched`, `guardian-verdict` | the ticket passed, its checker ran, the Guardian returned `clean` |
 | `verification-settled` | `after` ran the commands, they passed and changed nothing, the committed tree is `verified` |
@@ -69,7 +70,8 @@ For each reviewer it records how the brief was carried (`file-read` or
 `inline`) and where the report came from (`SubagentHandback` or `text`). It
 also records the tokens per duty, per reviewer and of the main session, the
 wall clock from open to settle, and the Claude Code version the transcripts
-carry (`version`).
+carry (`version`). The full record also holds the sizes of the rules files and of
+the three briefs (`workerRules`); the evidence holds only the check's result.
 
 `verify` writes the full record to `smoke/<run id>.json` in the instance, and
 prints on standard output the sanitized evidence: kit commit, engine digest,
