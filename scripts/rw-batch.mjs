@@ -2,8 +2,9 @@
 // The batch commands of a standing Router/Worker team (ADR 0010, decisions 8 to 12).
 // before BATCH.json --instance <instance-root> [--start-as-is] [--receipt]
 //   Checks and freezes the tickets, checks the product repository, computes the ceiling, takes the lock and
-//   opens the write boundary. Prints the batch record; its `args` are the arguments of run-n-rounds. --receipt prints
-//   only the run id, the record's digest and path, what the PM tells the owner, the next step and the same `args`.
+//   opens the write boundary. Prints the batch record and writes rw-batch-launch.js, the engine with the record's `args`
+//   in it. --receipt prints only the run id, the record's digest and path, what the PM tells the owner, the launch
+//   script's path and the next step.
 // BATCH.json: {"tickets": [{"id", "title", "goal", "acceptance": [...], "paths": [...], "estimate": {"execTokens", "checkTokens", "reworkTokens", "outputTokens"}, "methods": {"check": "<method id>" | "none"}}],
 //              "verificationCommands": [...], "sensitivePaths": [...], "nextLifecycleNumber": n, "runId"?, "date"?}
 // abort --instance <instance-root>
@@ -63,7 +64,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beforeBatch, abortBatch, BATCH_FILE } from '../src/router-worker/batch.mjs';
+import { beforeBatch, abortBatch, BATCH_FILE, LAUNCH_FILE } from '../src/router-worker/batch.mjs';
 import { afterBatch, commitBatch } from '../src/router-worker/batch-close.mjs';
 import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
@@ -195,10 +196,10 @@ let batch; try { batch = JSON.parse(readFileSync(file, 'utf8')); } catch { batch
 const instanceRoot = resolve(instance);
 const result = batch === undefined ? { errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: `${file} is not readable JSON` }] }
   : await beforeBatch({ teamRoot: join(instanceRoot, 'kit'), instanceRoot, batch, startAsIs: others.includes('--start-as-is'), manifest });
-// The receipt: what the PM passes to the engine or tells the owner. The record stays whole in rw-batch.json.
-const receiptOf = record => ({ runId: record.runId, digest: record.digest, record: join(instanceRoot, BATCH_FILE), ceiling: record.ceiling,
+// The receipt: how the PM launches the engine and what it tells the owner. The record, its `args` with it, stays whole in rw-batch.json.
+const receiptOf = record => ({ runId: record.runId, digest: record.digest, record: join(instanceRoot, BATCH_FILE), ceiling: record.ceiling, scriptPath: join(instanceRoot, LAUNCH_FILE),
   ...(record.startedAsIs ? { startedAsIs: true, preexisting: record.preexisting } : {}), ...(record.runsAgain ? { runsAgain: record.runsAgain } : {}),
   ...(record.tickets.some(ticket => ticket.resume) ? { resumes: record.tickets.filter(ticket => ticket.resume).map(ticket => ({ ticket: ticket.id, patch: ticket.resume.patch })) } : {}),
   triggerChanges: record.triggerChanges, outsideCommits: record.outsideCommits,
-  next: 'Run run-n-rounds with `args` exactly as printed, then: rw-batch.mjs after RESULT.json --instance <instance-root>', args: record.args });
+  next: `Call the Workflow tool with ${JSON.stringify({ scriptPath: join(instanceRoot, LAUNCH_FILE) })} and no args, then: rw-batch.mjs after RESULT.json --instance <instance-root>` });
 print(result.errors || !others.includes('--receipt') ? result : receiptOf(result));

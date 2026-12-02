@@ -129,7 +129,8 @@ budget per ticket. Those come from the team.
    outside the kit, runs again, resumes, review triggers) are appended just
    before it: a `before` that dies between leaves lines of a batch that never
    opened (no record, no archive under that run id), and the next `before`
-   writes them again under its own run id. Its `args` are the arguments the PM passes to `run-n-rounds`. It
+   writes them again under its own run id. Its `args` are the arguments of `run-n-rounds`; the launch script
+   `rw-batch-launch.js` is written beside it just before (see "Launch script"), and `launch: {script, digest}` names it. It
    also holds what "after" will need: the branch and commit, the paths that
    were already changed, each ticket's paths, the sensitive paths, the
    verification commands, the limits. It holds `outsideCommits`, the commits
@@ -151,9 +152,9 @@ budget per ticket. Those come from the team.
    `record` (the absolute path of `rw-batch.json`), `ceiling`, `startedAsIs`
    and `preexisting` when the batch started as is, `runsAgain` when present,
    `resumes: [{ticket, patch}]` when a ticket resumes a patch,
-   `triggerChanges`, `outsideCommits`, `next`, and `args`. The `args` are the
-   record's, unchanged (the same JSON, so the same launch digest). A refusal
-   prints the same with or without it.
+   `triggerChanges`, `outsideCommits`, `scriptPath` (the absolute path of
+   `rw-batch-launch.js`) and `next`. It holds no `args`: they stay in the record
+   and in the launch script. A refusal prints the same with or without it.
 
 Any refusal after step 4 releases the lock, and closes the boundary if it was
 opened. A patch already applied in step 8 is taken back out of the work tree.
@@ -260,6 +261,34 @@ Each archive's batch record is read once, its `after.json`, `commit.json` and
 `commits.json` once each, with no Git call; the digest of saved patches is read
 only for a `resume` outside `left/` and `reviews/held/`.
 
+### Launch script
+
+`rw-batch-launch.js` is the pinned engine (`.claude/workflows/run-n-rounds.js`
+of the team, the bytes whose digest the run record holds as `engineDigest`)
+with its one read of the runtime's arguments,
+`(typeof args === 'string' ? JSON.parse(args) : args) || {}`, replaced by the
+frozen `args` as a JSON literal. Nothing else changes: `meta` comes first, as
+the Workflow tool requires of a script launched by path. `before` refuses,
+and opens nothing, when the engine reads its arguments in other than exactly
+one place, or changed while the batch was frozen.
+
+The PM calls the Workflow tool with `{"scriptPath": "<instance>/rw-batch-launch.js"}`
+and no `args`. It never reads or retypes the arguments: a real instance's
+first day of batches printed 22 to 42 KB of them per launch, read once and
+typed once. A launch with `args` as well would be ignored by the script.
+
+`after` checks the script first-hand, before it claims the close: its digest
+is the record's `launch.digest`, and taking the record's `args` out of it
+gives back the bytes of `engineDigest`. A script that is missing or fails
+either check is refused, and nothing changes (as for a return that is not the
+batch's). `commit` and `abort` archive it as `launch.js`. A batch opened by an
+earlier kit has no `launch` and is not checked.
+
+If the runtime refuses `scriptPath`, the fallback is the earlier launch: run
+`run-n-rounds` by name with the `args` of `rw-batch.json`, unchanged. The
+launch digest and `after`'s checks of the return are the same; only the
+retyping cost comes back.
+
 ## After
 
 `after RESULT.json` takes the engine's return.
@@ -268,7 +297,8 @@ only for a `resume` outside `left/` and `reviews/held/`.
    arguments: run id, rounds, ceiling, attempts, the plan's tickets and workers
    in order, the Guardian's record, the lifecycle count. A return that does not
    match is refused and **nothing changes**: the lock stays held and the write
-   boundary stays open.
+   boundary stays open. So is a launch script that is missing or not the
+   pinned engine with the frozen `args` (see "Launch script").
 
    **Whose lock is it?** Then, before the close is claimed and before anything
    changes, `after` reads the lock on the product. The batch's own lock is

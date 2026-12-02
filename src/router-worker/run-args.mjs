@@ -9,7 +9,7 @@ import { compile } from './compile.mjs';
 // and Guardian are frozen facts of the run and not values a caller may omit.
 const DUTIES = ['exec', 'check', 'guard'];
 const RUN_FIELDS = ['rounds', 'date', 'nextLifecycleNumber', 'runId', 'budgetCeilingTokens', 'estimatedOutputTokens', 'guardianEstimateTokens'];
-const ENGINE = '.claude/workflows/run-n-rounds.js';
+export const ENGINE = '.claude/workflows/run-n-rounds.js';
 const ROSTER = 'agents/roster.md';
 const WRAPPER = /^\.claude\/agents\/([A-Za-z0-9._-]+)\.md$/;
 const UNRESOLVED = ['in-run-owner-stop-observation', 'guardian-runtime-prompt', 'runtime-isolation-and-lease-at-launch',
@@ -103,6 +103,20 @@ export async function freezeRun({ inputs, run, teamRoot, methodBundle, standingB
     if (error instanceof Refusal) return { errors: [{ code: error.code, field: 'run', reason: error.message }] };
     return { errors: [{ code: 'INVALID_RUN', field: 'run', reason: 'Expected bounded, canonical JSON inputs' }] };
   }
+}
+
+// The engine's one read of the runtime's `args`. A launch script is the engine with this expression replaced by the frozen
+// arguments as a JSON literal, so the PM launches it by path and never retypes the arguments.
+const ARGS_READ = "(typeof args === 'string' ? JSON.parse(args) : args) || {}";
+// Null when the engine does not read its arguments in exactly that one place.
+export function launchScript(engine, args) {
+  const parts = engine.toString('utf8').split(ARGS_READ);
+  return parts.length === 2 ? parts.join(JSON.stringify(args)) : null;
+}
+// The script is the engine of `engineDigest` with exactly `args` in the place of the read: the inverse of launchScript.
+export function launchedAs(script, args, engineDigest) {
+  const parts = script.toString('utf8').split(JSON.stringify(args));
+  return parts.length === 2 && bytesDigest(Buffer.from(parts.join(ARGS_READ), 'utf8')) === engineDigest;
 }
 
 const SPAWNS = ['worker', 'verifier'];

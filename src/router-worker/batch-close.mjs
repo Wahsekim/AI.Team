@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { git, gitRun, acquireLease, releaseLease, readLease, alive } from './lease.mjs';
-import { accountRun, guardianHold } from './run-args.mjs';
+import { accountRun, guardianHold, launchedAs } from './run-args.mjs';
 import { readBoundary, closeBoundary, reviewBoundary, stateOf, within, LOG_FILE } from './write-boundary.mjs';
 import { flagPaths } from './review-triggers.mjs';
 import { reviewGate, verdictsOf } from './review-judge.mjs';
@@ -12,7 +12,7 @@ import { runCommands, confirmedOf } from './run-commands.mjs';
 import { setAside, productState } from './review-resolve.mjs';
 import { leftAt, resumeOf, patchAdvice } from './batch-left.mjs';
 import { interfaceChanges } from './packages.mjs';
-import { BATCH_FILE, AFTER_FILE, PROGRESS_FILE, RETURN_FILE, RESOLUTION_FILE, RECORDS, ARCHIVE, RUN_ID, TICKET_ID, oneLine, changedPaths, contentOf, entriesOf, treeEntriesOf, hooksOf, archiveBatch, plain, proposedTokens, HOOKS_FIRST, HOOKS_MOVED } from './batch.mjs';
+import { BATCH_FILE, LAUNCH_FILE, AFTER_FILE, PROGRESS_FILE, RETURN_FILE, RESOLUTION_FILE, RECORDS, ARCHIVE, RUN_ID, TICKET_ID, oneLine, changedPaths, contentOf, entriesOf, treeEntriesOf, hooksOf, archiveBatch, plain, proposedTokens, HOOKS_FIRST, HOOKS_MOVED } from './batch.mjs';
 
 // ADR 0010, decisions 12 and 13: what a PM runs when a batch ends in a standing Router/Worker team.
 // after: the engine's return is matched against what was frozen, the product is compared with the tickets'
@@ -177,6 +177,12 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     // A return that is not this batch's return changes nothing: the lock stays held and the boundary open.
     const account = accountRun({ args: batch.args, record: batch.runRecord, result });
     need(account.status === 'accounted', `The engine return is not the return of this batch: ${account.findings.join(', ')}`);
+    // The script launched is checked first-hand: the pinned engine, by the digest frozen with the arguments, and those arguments. An earlier kit wrote none.
+    if (batch.launch !== undefined) {
+      let script = null; try { script = readFileSync(join(instance, LAUNCH_FILE)); } catch { /* judged below */ }
+      need(script && bytesDigest(script) === batch.launch.digest && launchedAs(script, batch.args, batch.runRecord.engineDigest),
+        `${LAUNCH_FILE} is missing or is not the pinned engine with the frozen arguments: what ran may not be what was frozen. ${ABANDON}`);
+    }
     need(Array.isArray(batch.review?.triggers) && Array.isArray(batch.review.reviewers) && batch.review.reviewers.every(reviewer => typeof batch.reviewWrappers?.[reviewer] === 'string'),
       `${BATCH_FILE} holds no frozen review trigger list or reviewer wrappers: an earlier kit opened it. ${ABANDON}`);
     const earlier = readJSON(afterPath);
