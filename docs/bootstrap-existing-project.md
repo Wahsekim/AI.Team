@@ -50,9 +50,15 @@ Create or update:
   in: `specialist` (the default) or `router-worker` (three workers execute,
   check and guard every ticket; no delivery role is hired —
   [ADR 0010](../decisions/0010-router-worker-second-mode.md)). Record the
-  answer in the attach ADR. For `router-worker` the hiring step covers the
-  governance roles only, and after the bootstrap gate the mode is put in place
-  as described in `docs/staffing.md` ("Router/Worker mode")
+  answer in the attach ADR. For `router-worker` there is no hiring step, no
+  roster and no wrapper written by hand: bootstrap with `--mode
+  router-worker`, and after the interview the owner installs the team as
+  described in `docs/staffing.md` ("Router/Worker mode"). If bootstrap ran
+  without that flag and without `--roles`, delete the `agents/roster.md` it
+  seeded and re-run it with the flag first. If it ran with `--roles`, or a
+  wrapper was written, the instance has a specialist team: install refuses
+  it, and the owner uses `team-mode.mjs switch rw` instead, which packs that
+  team under `holiday/specialist/`
 - **MERGE STEP:** ask the owner once who merges the team's requests and on
   what condition ("the owner merges", "the team merges its own request once
   the pipeline passes"). Check the product's own convention first: it is the
