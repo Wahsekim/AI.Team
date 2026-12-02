@@ -62,7 +62,7 @@ test('pinned impact method reaches only check and binds source, adapter and rend
   assert.equal(selected.receipt.renderedDigest, bytesDigest(selected.body));
   assert.equal(selected.receipt.sourceCommit, 'bb68f2365eceafa0cb2d253112f675acf5f144cc');
   assert.equal(selected.receipt.files.length, 2);
-  assert.deepEqual(output.assignment.skills, [selected.receipt]);
+  assert.deepEqual(output.assignment.methods, [selected.receipt]);
   assert.deepEqual(compileMethods(), output);
   const bodyData = JSON.parse(output.renderedBriefs.check.trim().split('\n').at(-1));
   assert.deepEqual(bodyData.methods, [selected.receipt]);
@@ -73,7 +73,7 @@ test('allowlisted method is not injected without explicit selection', () => {
   const input = methodInput(); input.proposal.checkMethodIds = [];
   input.proposal.checkSelectionReason = 'Small local change; existing verification is sufficient';
   const result = compileMethods(input);
-  assert.deepEqual(result.assignment.skills, []);
+  assert.deepEqual(result.assignment.methods, []);
   assert.doesNotMatch(result.renderedBriefs.check, /Selected method:/);
 });
 

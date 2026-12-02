@@ -237,6 +237,7 @@ function reviewBlock(tk, batch) {
   const estimate = r.estimate.value
     ? `<dt>Implement</dt><dd>${vs(r.estimate.value.exec, settled('exec'))}</dd><dt>Verification</dt><dd>${vs(r.estimate.value.check, settled('check'))}</dd><dt>Rework allowance</dt><dd>${int(r.estimate.value.rework ?? 0)}</dd>`
     : `<dt>Estimate</dt><dd>${field(r.estimate, String, { reason: true })}</dd>`
+  const methods = `<dt>Method</dt><dd data-methods>${r.methods.value ? r.methods.value.map(m => `${esc(m.duty)}: ${m.id === 'none' ? 'none' : `<code>${esc(m.id)}</code>`}`).join(' · ') : field(r.methods, String, { reason: true })}</dd>`
   const authorized = hasValue(tk.authorizedTokens) ? `<dt>Authorized</dt><dd>${int(tk.authorizedTokens.value)}</dd>` : ''
   const checker = r.checkerCommands.value
     ? (r.checkerCommands.value.length ? commandList(r.checkerCommands.value, c => `exit ${c.exit}`) : '<p class="small muted">The checker ran no command.</p>')
@@ -246,7 +247,7 @@ function reviewBlock(tk, batch) {
   const reviewers = known(r.reviewers) ? `<dt>Reviewers</dt><dd>${r.reviewers.value ? (r.reviewers.value.length ? r.reviewers.value.map(v => `${esc(v.name)}: ${esc(v.verdict)}`).join(' · ') : 'none required') : field(r.reviewers, String, { reason: true })}</dd>` : ''
   const commits = `<dt>Commit</dt><dd>${r.commits.length ? r.commits.map(sha => `<code>${esc(sha.slice(0, 12))}</code>`).join(', ') : 'none'}</dd>`
   return `<section class="review" aria-label="Review evidence"><div class="inspect-head"><div class="flex">${icon('shield-check')}<span class="inspect-title">${S.reviewTitle}</span></div><span class="small muted">${S.tokensUnit}</span></div>
-<div class="review-body"><dl class="review-facts">${estimate}${authorized}${reviewers}${commits}</dl><div><div class="section-label">Checker commands</div>${checker}${runs}${kit}<p class="small muted">${S.noLinks}</p></div></div></section>`
+<div class="review-body"><dl class="review-facts">${estimate}${authorized}${methods}${reviewers}${commits}</dl><div><div class="section-label">Checker commands</div>${checker}${runs}${kit}<p class="small muted">${S.noLinks}</p></div></div></section>`
 }
 
 function ticketView(tk, batch, selectedId, t) {

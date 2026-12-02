@@ -4,7 +4,7 @@
 //   Checks and freezes the tickets, checks the product repository, computes the ceiling, takes the lock and
 //   opens the write boundary. Prints the batch record; its `args` are the arguments of run-n-rounds. --receipt prints
 //   only the run id, the record's digest and path, what the PM tells the owner, the next step and the same `args`.
-// BATCH.json: {"tickets": [{"id", "title", "goal", "acceptance": [...], "paths": [...], "estimate": {"execTokens", "checkTokens", "reworkTokens"}}],
+// BATCH.json: {"tickets": [{"id", "title", "goal", "acceptance": [...], "paths": [...], "estimate": {"execTokens", "checkTokens", "reworkTokens"}, "methods": {"check": "<method id>" | "none"}}],
 //              "verificationCommands": [...], "sensitivePaths": [...], "nextLifecycleNumber": n, "runId"?, "date"?}
 // abort --instance <instance-root>
 //   Clears a batch that will not be run, or what a "before" that died left behind. Also ends a review. A batch that
