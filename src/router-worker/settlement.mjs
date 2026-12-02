@@ -1,5 +1,6 @@
 import { canonical, digest, parseJSON, requireThat } from '../loop/contracts.mjs';
 import { inspectRetryJournal } from './retries.mjs';
+import { TICKET_ID } from './ticket-id.mjs';
 
 // Rollout gate G-04. A per-ticket ledger of measured usage: one entry per real
 // call, cumulative meter reads applied as deltas, unknown usage kept as unknown.
@@ -25,7 +26,7 @@ const exact = (value, keys) => value && typeof value === 'object' && !Array.isAr
 const envelope = body => ({ ...body, digest: digest(body) });
 
 export function createSettlementLedger({ ticketId, authorizedTokens }) {
-  expect(isId(ticketId) && Number.isSafeInteger(authorizedTokens) && authorizedTokens >= 1, 'A ticket id and a positive authorization are required');
+  expect(typeof ticketId === 'string' && TICKET_ID.test(ticketId) && Number.isSafeInteger(authorizedTokens) && authorizedTokens >= 1, 'A ticket id and a positive authorization are required');
   return envelope({ schemaVersion: 1, ticketId, authorizedTokens, unit: UNIT, events: [] });
 }
 

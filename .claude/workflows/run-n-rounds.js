@@ -354,8 +354,9 @@ const gate = (spawn, iter, attempt) => {
 }
 const lifecycleEntries = []      // preformatted numbered entry lines for agents/lifecycle.md (main session pastes verbatim)
 const msgBullets = []            // one bullet per round for the messages/<date>.md block
-// Log-field sanitizers: single line, markdown-header and '[NNN]' tokens neutralized (worker text
-// can never forge lifecycle entries), and common secret shapes redacted BEFORE anything reaches
+// Log-field sanitizers: single line and '[NNN]' tokens neutralized (worker text can never forge
+// lifecycle entries; every field sits behind a fixed line prefix, so a '#' in it cannot start a
+// header and is kept, as ticket ids carry it), and common secret shapes redacted BEFORE anything reaches
 // haltReason, lifecycle/messages blocks, or the guardian prompt. Every string that leaves the
 // engine goes through cleanLine — worker output, verifier commands, and ERROR MESSAGES alike.
 const redact = s => String(s || '')
@@ -387,7 +388,7 @@ const redactDeep = v => typeof v === 'string' ? redact(v)
   : Array.isArray(v) ? v.map(redactDeep)
   : (v && typeof v === 'object') ? Object.fromEntries(Object.entries(v).map(([k, x]) => [redact(k), redactDeep(x)]))
   : v
-const cleanLine = (s, max) => redact(s).replace(/\s+/g, ' ').replace(/#/g, '').replace(/\[(\d+)\]/g, '($1)').trim().slice(0, max || 200)
+const cleanLine = (s, max) => redact(s).replace(/\s+/g, ' ').replace(/\[(\d+)\]/g, '($1)').trim().slice(0, max || 200)
 const oneLine = s => cleanLine(s, 140)
 const emitLogs = (r, verdict) => {
   const entryNo = NNN(A.nextLifecycleNumber + lifecycleEntries.length)

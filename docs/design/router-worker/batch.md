@@ -93,7 +93,7 @@ the team's hook and its wrappers:
 
 | Field | What to write |
 |---|---|
-| `id`, `title`, `goal`, `acceptance` | The ticket. `id`: 1 to 40 letters, digits, dots, dashes or underscores, unique in the batch |
+| `id`, `title`, `goal`, `acceptance` | The ticket. `id`: the profile's `ticket_id_form` (`TRK#12`), 1 to 40 letters, digits, dots, dashes, underscores or `#`, unique in the batch |
 | `paths` | What the ticket's worker may write: files, or folders ending in `/**`. Never under `.git` or `.claude`. No two tickets claim one file; a folder grant claims every file under it, so two tickets of one batch cannot share a folder. At most 100 over the batch |
 | `expectedPaths` | The files the worker is expected to touch. Required when a ticket grants only folders |
 | `estimate` | Execution, check and rework tokens (input side). Their sum stays within the authorization per ticket. `outputTokens`: the output of exec and check together, thinking included (`agents/pm.md`, output column). `before` refuses a ticket whose `outputTokens` reaches `outputAllowancePerTicket` (`TICKET_OUTPUT_OVER_ALLOWANCE`): split it by document section or by component, with `dependsOn`. It refuses a batch whose sum plus the Guardian's share reaches the stop line, 80% of the ceiling (`BATCH_OUTPUT_OVER_STOP_LINE`): move tickets to a later batch or split them. Raising a limit is the owner's call, not the remedy |
@@ -225,7 +225,8 @@ over no batch, mode switch or change of limits starts. For each reviewer R
 that `after` names:
 
 1. `review-brief --reviewer R` keeps R's brief under `reviews/briefs/` and
-   prints a short dispatch prompt naming that file. When it warns on standard
+   prints a short dispatch prompt naming that file and its size. The brief
+   holds R's wrapper reading list whole, so R's budget starts from that size. When it warns on standard
    error that a verification command failed, and the failure is flaky or its
    cause is gone, brief again before dispatching.
 2. Dispatch R's wrapper from the PM's own session as a new agent, with the
@@ -244,9 +245,9 @@ that `after` names:
    review as not obtained.
 
 A failed rule rejects the ticket. `AMBER` does not: the ticket is committed
-and the PM files the concern as a backlog ticket. `--ticket <id>` adds an
-elective review of a ticket that passed with changes; it binds like a
-required one.
+and the PM files the concern as a backlog ticket. `--ticket <id>` (quote
+an id with `#` for the shell: `--ticket '#12'`) adds an elective review of
+a ticket that passed with changes; it binds like a required one.
 
 Once every reviewer has a final verdict, `resolve`. It saves each ticket a
 review rejected, or could not judge, and each ticket that depends on one, as a

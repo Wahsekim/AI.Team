@@ -554,3 +554,40 @@ test('the temporary file is the process\'s own, so a leftover .tmp does not bloc
   assert.equal(run('--out', join(dir, 'page.html')).status, 0)
   assert.match(readFileSync(join(dir, 'page.html'), 'utf8'), /<\/html>/)
 })
+
+const LIFECYCLE = ['# Agent Lifecycle Log', '', '## Format', '', '```md', '## [NNN] {{ROLE_DISPLAY_NAME}} ({{ROLE_ID}}) - {{UTC_TIMESTAMP}}', '```', '',
+  '## [001] Backend (backend) - 2026-11-24T08:00:00Z', '- Ticket: TRK#10', '- Status: completed', '',
+  // The BATCH block as the engine emits it and reconcile-run.mjs appends it: its entries are `## [NNN]` lines too.
+  `### BATCH 2026-11-24 ${RUN} — run-n-rounds N=1, dispatched 1, halt: count-complete`,
+  '## [002] proj-builder TRK#11 — verifier PASS, ~500 tok worker / ~200 tok verifier, done',
+  '## [003] guardian (chaos) — status: ok, verdict: clean, runaway=false, missedHalt=false, budgetGate=true, droppedFixRetest=false, ~100 tok', '',
+  '## [004] Security (security) - 2026-11-24T16:00:00Z', '- Ticket: TRK#12', '- Status: completed', '',
+  '## [005] Architect (architect) - 2026-11-24T17:00:00Z', '- Ticket: none', '- Status: running', '', '## Counter', '', 'Next NNN to assign: **006**', '']
+
+test('lifecycle entries the PM opened outside a BATCH block are listed as attended work, so the owner can tell it from a batch', () => {
+  const inst = instance()
+  mkdirSync(join(inst, 'agents'))
+  writeFileSync(join(inst, 'agents/lifecycle.md'), LIFECYCLE.join('\n'))
+  const snap = collect(inst, OPTS)
+  assert.equal(snap.attended.state, 'derived')
+  assert.deepEqual(snap.attended.value, { afterBatch: true, entries: [
+    { number: '004', title: 'Security (security) - 2026-11-24T16:00:00Z', ticket: 'TRK#12', status: 'completed' },
+    { number: '005', title: 'Architect (architect) - 2026-11-24T17:00:00Z', ticket: 'none', status: 'running' }] })
+  const html = render(snap)
+  assert.match(html, /data-attended="2"/)
+  assert.match(html, /Attended work since the last batch: 2 entries/)
+  assert.match(html, /\[005\] Architect \(architect\) - 2026-11-24T17:00:00Z · none · running/)
+
+  // A team marked live in Router/Worker mode with direct dispatches and no batch yet says so, entry by entry.
+  rmSync(join(inst, 'batches'), { recursive: true })
+  writeFileSync(join(inst, 'agents/lifecycle.md'), LIFECYCLE.filter(line => !/^### BATCH|^## \[00[23]\]/.test(line)).join('\n'))
+  const none = collect(inst, OPTS)
+  assert.equal(none.batch.state, 'unavailable')
+  assert.deepEqual(none.attended.value.entries.map(entry => entry.number), ['001', '004', '005'])
+  assert.match(render(none), /Attended work, no batch in the lifecycle: 3 entries/)
+
+  rmSync(join(inst, 'agents/lifecycle.md'))
+  const missing = collect(inst, OPTS)
+  assert.equal(missing.attended.state, 'unavailable')
+  assert.ok(!render(missing).includes('data-attended'))
+})

@@ -42,3 +42,5 @@ the owner says `start {{PROJECT_NAME | localized at bootstrap}}` or
 `start team`, begin at its PM Start Protocol. When `profiles/team-mode.json`
 says the team is live in Router/Worker mode, each cycle is a batch: run
 `kit/scripts/rw-batch.mjs` in the order of `kit/docs/design/router-worker/batch.md`.
+Open every cycle by telling the owner "this is a batch" or "this is attended
+work, no batch"; work done outside `rw-batch.mjs` is never a batch.

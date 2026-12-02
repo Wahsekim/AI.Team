@@ -474,8 +474,9 @@ export function commitBatch({ teamRoot, instanceRoot, verifiedOnly = false }) {
       const addable = commit.paths.filter(path => exists(join(product, path)) || (git(product, '--literal-pathspecs', 'ls-files', '--', path) ?? '').trim() !== '');
       const added = addable.length ? withPaths(product, ['add', '-A'], addable) : { status: 0 };
       need(added.status === 0 && !added.error, `git add failed for ticket ${commit.ticket}: ${said(added)}. ${ABANDON}`);
-      // --only: what else is staged, such as a path changed before the batch, is not carried into this commit.
-      const parent = head(), committed = withPaths(product, ['commit', '-q', '-m', commit.message, '--only'], commit.paths, 600000);
+      // --only: what else is staged, such as a path changed before the batch, is not carried into this commit. --cleanup=verbatim:
+      // a commit.cleanup=strip in the user's config would drop a message that starts with '#', as one for ticket #12 does.
+      const parent = head(), committed = withPaths(product, ['commit', '-q', '--cleanup=verbatim', '-m', commit.message, '--only'], commit.paths, 600000);
       need(committed.status === 0 && !committed.error, `git commit failed for ticket ${commit.ticket} (${done.length} of ${plan.length} made): ${said(committed)}. Fix the cause and run commit again. ${ABANDON}`);
       const sha = head();
       need(sha && sha !== parent && parentOf(sha) === parent, `The commit of ticket ${commit.ticket} did not land on the product branch. ${ABANDON}`);

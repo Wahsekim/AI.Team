@@ -1,6 +1,7 @@
 import { canonical, digest, bytesDigest, parseJSON } from '../loop/contracts.mjs';
 import { isAbsolute } from 'node:path';
 import { MethodError, methodCatalog, selectMethods } from './methods.mjs';
+import { TICKET_ID, ASSIGNMENT_ID } from './ticket-id.mjs';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const HASH = /^sha256:[a-f0-9]{64}$/;
@@ -34,7 +35,7 @@ function text(value, field, max = 4000) {
     field, `Expected nonempty single-line text of at most ${max} UTF-16 code units`);
 }
 
-function id(value, field) { requireValue(typeof value === 'string' && ID.test(value), field, 'Invalid identifier'); }
+function id(value, field, form = ID) { requireValue(typeof value === 'string' && form.test(value), field, 'Invalid identifier'); }
 function positive(value, field) { requireValue(Number.isSafeInteger(value) && value > 0, field, 'Expected a positive safe integer'); }
 function ref(value, field) {
   fields(value, ['id', 'digest'], field);
@@ -70,7 +71,7 @@ function validateInput(input, bundle, standingBatch) {
   const withMethods = input.schemaVersion === 2;
   const { ticket: t, mandate: m, proposal: p, catalog: c, policy: policy, baseline: b } = input;
   fields(t, ['id', 'title', 'goal', 'acceptance', 'acceptanceRef', 'isCodeShipping', 'deliveryRequired', 'riskFlags'], 'ticket');
-  id(t.id, 'ticket.id'); text(t.title, 'ticket.title', 120); text(t.goal, 'ticket.goal');
+  id(t.id, 'ticket.id', TICKET_ID); text(t.title, 'ticket.title', 120); text(t.goal, 'ticket.goal');
   list(t.acceptance, 'ticket.acceptance', text); ref(t.acceptanceRef, 'ticket.acceptanceRef');
   requireValue(t.acceptanceRef.digest === digest(t.acceptance), 'ticket.acceptanceRef', 'Acceptance digest mismatch', 'DIGEST_MISMATCH');
   requireValue(t.isCodeShipping === true && t.deliveryRequired === false, 'ticket',
@@ -134,7 +135,7 @@ function validateInput(input, bundle, standingBatch) {
     requireValue(standingBatch === true, 'mandate.ranBefore', 'Only a standing batch runs a ticket again');
     fields(m.ranBefore, ['runs', 'count', 'replan'], 'mandate.ranBefore');
     list(m.ranBefore.runs, 'mandate.ranBefore.runs', (run, field) => {
-      fields(run, ['runId', 'ticket', 'status'], field); id(run.runId, `${field}.runId`); id(run.ticket, `${field}.ticket`);
+      fields(run, ['runId', 'ticket', 'status'], field); id(run.runId, `${field}.runId`); id(run.ticket, `${field}.ticket`, TICKET_ID);
       requireValue(['passed', 'not-passed'].includes(run.status), `${field}.status`, 'Expected passed or not-passed');
     });
     positive(m.ranBefore.count, 'mandate.ranBefore.count');
@@ -182,7 +183,7 @@ function validateInput(input, bundle, standingBatch) {
   fields(p, ['assignmentId', 'checkAssignmentId', 'duty', 'attempt', 'sessionRef', 'continuationOf',
     'methodIds', 'selectionReason', 'expectedPaths', 'requestedTools', 'estimate',
     ...(withMethods ? ['checkMethodIds', 'checkSelectionReason'] : [])], 'proposal');
-  id(p.assignmentId, 'proposal.assignmentId'); id(p.checkAssignmentId, 'proposal.checkAssignmentId');
+  id(p.assignmentId, 'proposal.assignmentId', ASSIGNMENT_ID); id(p.checkAssignmentId, 'proposal.checkAssignmentId', ASSIGNMENT_ID);
   requireValue(p.assignmentId !== p.checkAssignmentId, 'proposal.checkAssignmentId', 'Assignment IDs must differ');
   requireValue(p.duty === 'exec' && p.attempt === 1 && p.sessionRef === null && p.continuationOf === null, 'proposal',
     'Only first-attempt exec/check previews are supported; continuation needs host accounting', 'UNSUPPORTED_CAPABILITY');

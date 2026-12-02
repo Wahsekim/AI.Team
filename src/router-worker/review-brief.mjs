@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, renameSync, mkdtempSync, rmSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, mkdtempSync, rmSync, mkdirSync, lstatSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,7 @@ import { AFTER_FILE, REVIEW_FILE, contentOf, plain } from './batch.mjs';
 import { openBatch, intact, Refusal } from './batch-close.mjs';
 import { briefsOf, verdictsOf, finalOf, headingOf, changedSince, madeBefore, briefFileOf } from './review-judge.mjs';
 import { READ_RULE, readingOf, linksOf, linesOf, limitOf, offsetsOf } from './read-coverage.mjs';
+import { mentions } from './stage.mjs';
 export { REVIEW_FILE };
 
 // ADR 0011, decisions 11 and 12: the brief a reviewer of a batch in review works from. The kit builds it from what
@@ -52,9 +53,34 @@ export function keepBrief(file, body, briefDigest) {
   mkdirSync(dirname(file), { recursive: true }); writeFileSync(`${file}.tmp`, brief); renameSync(`${file}.tmp`, file);
   const how = limit ? `in ranges, each Read with limit ${limit}, at offsets ${offsetsOf(count, limit)}` : 'in one Read with no offset and no limit';
   const prompt = [body.slice(0, body.indexOf('\n')),
-    `Your brief is the file ${file} (${count} lines). Before anything else, open it with your Read tool by that path and read all of it, ${how}. The kit accepts your report only when your Reads of that file together return each of its lines, through its briefDigest line, as the kit wrote them. Then follow the brief.`,
+    `Your brief is the file ${file} (${count} lines, about ${Math.ceil(Buffer.byteLength(brief) / 4)} tokens). Before anything else, open it with your Read tool by that path and read all of it, ${how}. The kit accepts your report only when your Reads of that file together return each of its lines, through its briefDigest line, as the kit wrote them. Then follow the brief.`,
     `briefDigest: ${briefDigest}`].join('\n\n') + '\n';
   return { brief, file, prompt };
+}
+
+const LISTED = /(?<![A-Za-z0-9_./-])(\/?(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.md)(?![A-Za-z0-9_/-])/g;
+// A seed-made wrapper lists its reads as the bullets under "Read before work"; the files it names elsewhere (the roster, the PM's
+// rules) are not its reading. A wrapper without that list, a Router/Worker draft, names only what it reads.
+const readingListOf = text => {
+  const rows = text.split('\n'), from = rows.findIndex(row => row.startsWith('Read before work'));
+  if (from === -1) return mentions(text);
+  const first = rows.findIndex((row, i) => i > from && row.startsWith('- ')), bullets = [];
+  for (let i = first; i !== -1 && i < rows.length && (rows[i].startsWith('- ') || /^\s+\S/.test(rows[i])); i++) bullets.push(rows[i]);
+  return [...new Set([...bullets.join('\n').matchAll(LISTED)].map(m => m[1]))];
+};
+
+// The files on the reviewer's wrapper's reading list, found as stage.mjs finds a wrapper's reads (the team folder first, then kit/),
+// each whole: reading the brief reads them, and the judging's read coverage of the brief covers them. One the brief cannot hold,
+// such as the base persona by its absolute path, is named for the reviewer to read from the wrapper.
+export function wrapperReading(instance, wrapper) {
+  const file = `.claude/agents/${wrapper}.md`, at = path => [path, `kit/${path}`].find(rel => lstatSync(join(instance, rel), { throwIfNoEntry: false })?.isFile());
+  const named = readingListOf(readFileSync(join(instance, file), 'utf8')).filter(path => path !== file).map(path => path.startsWith('_shared/') ? `agents/${path}` : path);
+  const outside = named.filter(path => path.startsWith('/') || path.split('/').includes('..')), inside = named.filter(path => !outside.includes(path));
+  const found = inside.filter(at).map(path => ({ path: at(path), text: readFileSync(join(instance, at(path)), 'utf8') }));
+  const missing = inside.filter(path => !at(path)), intro = `Your wrapper, ${file}, names the files below to read before work. Each is here whole, as the kit read it when it made this brief: reading this brief reads them, so do not open them again.`;
+  return [inside.length ? intro : `Your wrapper, ${file}, names no file in the team folder to read before work.`, ...found.map(({ path, text }) => `### ${path}\n${fenced(text, 'md')}`),
+    ...(outside.length ? [`Your wrapper also names ${outside.join(', ')} to read before work, which this brief does not hold: read it from your wrapper, by that path, with your Read tool.`] : []),
+    ...(missing.length ? [`Named by your wrapper and found neither in the team folder nor under kit/: ${missing.join(', ')}. Work without it and say so in residualRisk.`] : [])].join('\n\n');
 }
 
 // How a reviewer reads a flagged file, in a batch brief and a periodic one alike; the judging applies the same rule.
@@ -120,7 +146,7 @@ export const REPORT = (reviewer, briefDigest) => ({ schemaVersion: 1, reviewer, 
   items: [{ ticket: '<ticket id>', verdict: 'GREEN|AMBER|RED', finding: '<finding>', fix: '<fix>', control: { detects: '<what a control would detect>', variation: '<the variation it must also catch>', toolCanDetect: true } }],
   residualRisk: '<what remains>' });
 
-function render({ instance, batch, reviewer, attempt, tickets, diff, rules, adrs, verification, dropped, protocol, retryReason }) {
+function render({ instance, batch, reviewer, attempt, tickets, diff, rules, adrs, verification, dropped, protocol, reading, retryReason }) {
   const ticketText = tickets.map(({ ticket, frozen, elective, flaggedFiles, content, links, because }) => [
     `### ${ticket.id}: ${frozen.title}`, `Goal: ${frozen.goal}`, 'Acceptance:', lines(frozen.acceptance),
     `Review: ${elective ? 'elective (named by the PM; it binds like a required one)' : `required (${because.map(entry => `${entry.trigger ?? `declared ${plain(entry.declared)}`} on ${plain(entry.path)}`).join(', ')})`}`,
@@ -133,7 +159,7 @@ function render({ instance, batch, reviewer, attempt, tickets, diff, rules, adrs
   return bounded([headingOf(reviewer, batch.runId, attempt),
     `You review the tickets below as ${reviewer}. You write nothing in the product and run no shell command: the kit ran the verification commands and gives their output here. Follow the protocol.`,
     ...(retryReason ? ['## Why you are dispatched again', `Your earlier attempt was refused by the kit: ${retryReason}. This attempt is the last one.`] : []),
-    '## Protocol', protocol.trim(), '## Tickets', ticketText, `## Diff from ${batch.productHead}`, diffText,
+    '## Protocol', protocol.trim(), "## Your wrapper's reading list", reading, '## Tickets', ticketText, `## Diff from ${batch.productHead}`, diffText,
     '## Rules to check, for each ticket: pass, fail or not-checked, with file and line', lines(rules.map(rule => `${rule.id}: ${rule.text}`)),
     '## ADRs to check the change against', adrs.length ? lines(adrs) : 'None listed.',
     '## Verification run by the kit, from the product root', runs || 'No command was run.',
@@ -203,7 +229,7 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
     const rules = batch.review.rules.filter(rule => rule.reviewer === reviewer), adrs = batch.review.adrs.map(path => join(instance, path));
     const protocol = protocolOf(instance);
     const attempt = entries.length + 1, diff = diffOf(product, batch.productHead, briefed);
-    const body = render({ instance, batch, reviewer, attempt, tickets, diff, rules, adrs, verification, dropped, protocol, retryReason }), briefDigest = digest(body);
+    const body = render({ instance, batch, reviewer, attempt, tickets, diff, rules, adrs, verification, dropped, protocol, reading: wrapperReading(instance, wrapper), retryReason }), briefDigest = digest(body);
     const kept = keepBrief(briefFileOf(instance, batch.runId, reviewer, attempt), body, briefDigest);
     // The briefs of a batch are numbered across its reviewers, so resolve can tell which run of the commands came last.
     const seq = 1 + Math.max(0, ...batch.review.reviewers.flatMap(name => briefsOf(instance, name, batch.runId)).map(entry => entry.seq ?? 0));

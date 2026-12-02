@@ -60,16 +60,19 @@ function meteredRun(meter, wrappers, guardType, runId) {
   return [...own].sort((a, b) => order.indexOf(a.agentId) - order.indexOf(b.agentId));
 }
 
+// A ref id keeps the loop's plain alphabet; one journal holds one ticket, so the name only has to read.
+const refName = ticket => ticket.replaceAll('#', '_');
+
 // `attempts` is one {exec, check} pair of meter rows per attempt; `check` is null when the engine dispatched none.
 // Every attempt before the last ended in a failed verification, otherwise the engine would not have retried.
 function settleTicket({ item, planItem, outcome, attempts, launch, close, rules, findings }) {
   const ticket = item.ticket, ref = (id, value) => ({ id, digest: digest(value) }), last = attempts.length;
   const admission = { sourceRef: { id: 'rw-launch', digest: launch.digest }, gates: Object.fromEntries(GATES.map(gate => [gate, 'clear'])) };
   const receiptRef = { id: 'rw-close', digest: close.digest };
-  const closed = close.candidate ?? ref(`${ticket}-candidate`, { head: close.productHead, paths: close.changedPaths });
+  const closed = close.candidate ?? ref(`${refName(ticket)}-candidate`, { head: close.productHead, paths: close.changedPaths });
   // Only the state the run ended in was observed; an earlier attempt's candidate is named, not snapshotted.
-  const candidate = k => k === last ? closed : ref(`${ticket}-candidate-${k}`, { attempt: k, before: closed.digest });
-  const plan = (duty, k) => ({ id: `${ticket}-${duty}-plan-${k}`, digest: k === 1 ? item.previewDigest : digest({ preview: item.previewDigest, duty, attempt: k }) });
+  const candidate = k => k === last ? closed : ref(`${refName(ticket)}-candidate-${k}`, { attempt: k, before: closed.digest });
+  const plan = (duty, k) => ({ id: `${refName(ticket)}-${duty}-plan-${k}`, digest: k === 1 ? item.previewDigest : digest({ preview: item.previewDigest, duty, attempt: k }) });
   const call = row => ({ sessionRef: ref(`agent-${row.agentId}`, row.agentId), callRef: { id: `transcript-${row.agentId}`, digest: bytesDigest(readFileSync(row.file)) } });
   let journal = createRetryJournal({ ticketId: ticket, rules }), count = 0;
   const send = event => { journal = advanceRetryJournal({ journal, rules, expectedDigest: journal.digest, event: { eventId: `event-${++count}`, ...event } }).journal; };
@@ -116,9 +119,9 @@ function settleDispatched({ launch, close, meter, rules, events }) {
   const ticketRecords = dispatched.map(entry => {
     const index = launch.args.plan.findIndex(item => item.ticket === entry.ticket), item = launch.runRecord.items[index], planItem = launch.args.plan[index], ticket = entry.ticket;
     const own = summary.calls.filter(call => call.ticket === ticket), lastOf = duty => own.filter(call => call.duty === duty).at(-1);
-    const closed = close.candidate ?? ref(`${ticket}-candidate`, { head: close.productHead, paths: close.changedPaths });
-    const candidate = k => k === entry.attempts ? closed : ref(`${ticket}-candidate-${k}`, { attempt: k, before: closed.digest });
-    const plan = (duty, k) => ({ id: `${ticket}-${duty}-plan-${k}`, digest: k === 1 ? item.previewDigest : digest({ preview: item.previewDigest, duty, attempt: k }) });
+    const closed = close.candidate ?? ref(`${refName(ticket)}-candidate`, { head: close.productHead, paths: close.changedPaths });
+    const candidate = k => k === entry.attempts ? closed : ref(`${refName(ticket)}-candidate-${k}`, { attempt: k, before: closed.digest });
+    const plan = (duty, k) => ({ id: `${refName(ticket)}-${duty}-plan-${k}`, digest: k === 1 ? item.previewDigest : digest({ preview: item.previewDigest, duty, attempt: k }) });
     let journal = createRetryJournal({ ticketId: ticket, rules }), ledger = createSettlementLedger({ ticketId: ticket, authorizedTokens: item.authorizedTokens }), count = 0, usage = 0;
     const send = event => { journal = advanceRetryJournal({ journal, rules, expectedDigest: journal.digest, event: { eventId: `event-${++count}`, ...event } }).journal; };
     for (const call of own) {

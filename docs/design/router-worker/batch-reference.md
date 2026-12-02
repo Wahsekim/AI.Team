@@ -26,7 +26,7 @@ the kit does not cover. The runbook sends you to a section here by its title.
 
 | Field | Meaning |
 |---|---|
-| `id` | 1 to 40 letters, digits, dots, dashes or underscores; unique in the batch, whatever the case |
+| `id` | 1 to 40 letters, digits, dots, dashes, underscores or `#`, not starting with a dot or dash; unique in the batch, whatever the case. Write it in the profile's `ticket_id_form` (`TRK#12`, `#12`): the kit's ledger lines, patch names and commits then carry the same form as the PM's |
 | `paths` | What the ticket's worker may write: a file, or a folder grant ending in `/**`. Never under `.git` or `.claude`. At most 100 paths over the whole batch |
 | `expectedPaths` | The files the worker is expected to touch; by default the `paths` that are files. Required when a ticket grants only folders |
 | `estimate` | Input-side tokens for execution, check and rework; their sum may not exceed the authorization per ticket. `outputTokens`, required: the PM's estimate of the output tokens of exec and check together, thinking included, the unit the engine's gate meters; a whole number above 0, kept out of the compiler's input-side estimate. "before" refuses a ticket whose `outputTokens` reaches `outputAllowancePerTicket` (`TICKET_OUTPUT_OVER_ALLOWANCE`), and a batch whose summed `outputTokens` plus `guardianOutputShare` reaches the engine's stop line, 80% of the computed ceiling (`BATCH_OUTPUT_OVER_STOP_LINE`); it checks both before it takes the lock and again under it. The remedy is a split (by document section or by component, with `dependsOn` for order) or a later batch; a higher limit is the owner's decision through `team-mode.mjs limits`. The ceiling formula and the engine's gate are unchanged |
@@ -968,7 +968,7 @@ a narrower pattern would miss `oauth/` or `authz.js`.
   its output are kept with a digest of all of it. A frozen command the owner no
   longer confirms is named as not run.
 - **`--ticket ID`** adds an elective review of a ticket that passed with
-  changes; it binds like a required one, is recorded as `elective`, and stays in
+  changes (quote an id with `#` for the shell: `--ticket '#12'`); it binds like a required one, is recorded as `elective`, and stays in
   every later brief of that reviewer. Its flagged files are all its changed
   paths.
 - **Refused**: no batch in review; a reviewer the kit does not name, or one

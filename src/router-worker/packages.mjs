@@ -2,12 +2,12 @@ import { readFileSync, lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { bytesDigest } from '../loop/contracts.mjs';
 import { relativePath, globOf } from './review-triggers.mjs';
-import { TICKET_ID, overlap } from './batch.mjs';
+import { overlap } from './batch.mjs';
 import { MAX_CONVENTIONS_BYTES } from './compile.mjs';
 
 // ADR 0010, amendment of 2026-11-27: the packages of one product repository, each a folder with its own conventions, verification
 // commands and interface files. The file is optional; a team without it has no packages.
-export const PACKAGES = 'profiles/packages.json';
+export const PACKAGES = 'profiles/packages.json', PACKAGE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
 const KEYS = ['name', 'dir', 'conventions', 'verificationCommands', 'interfaces'];
 const FIX = 'Its shape is in docs/design/router-worker/batch-reference.md, "Packages of one repository"; a team without packages has no such file';
 const SHARED = 'one ticket per package; what two packages share goes through an interface file with a ticket of its own and dependsOn';
@@ -35,7 +35,7 @@ function conventionsOf(instance, entry) {
 }
 
 function checkPackage(instance, productRoot, entry) {
-  need(entry && typeof entry === 'object' && !Array.isArray(entry) && Object.keys(entry).every(key => KEYS.includes(key)) && typeof entry.name === 'string' && TICKET_ID.test(entry.name),
+  need(entry && typeof entry === 'object' && !Array.isArray(entry) && Object.keys(entry).every(key => KEYS.includes(key)) && typeof entry.name === 'string' && PACKAGE_NAME.test(entry.name),
     `each package holds a name (1 to 40 letters, digits, dots, dashes or underscores), a dir, and optionally conventions, verificationCommands and interfaces`);
   const at = `package ${entry.name}`;
   need(typeof entry.dir === 'string' && folder(entry.dir), `${at}: dir must be a folder of the product repository, relative, with no "..", no "." and no pattern`);

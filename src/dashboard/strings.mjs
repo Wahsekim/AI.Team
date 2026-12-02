@@ -70,4 +70,5 @@ export const STRINGS = {
   pmPending: 'Awaiting PM',
   archivedNote: 'Batch archived without commit',
   specialist: 'Batch view unavailable',
+  attended: { afterBatch: 'Attended work since the last batch', noBatch: 'Attended work, no batch in the lifecycle', none: 'none' },
 }
