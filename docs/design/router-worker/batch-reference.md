@@ -110,12 +110,13 @@ budget per ticket. Those come from the team.
    that exits other than 0 or times out refuses with
    `BASE_TREE_NOT_VERIFIED`, naming it, its exit code and the end of its
    output. So does a command that passes but changes what Git reports in the
-   work tree, or the commit hooks: the refusal names the paths and leaves
-   them, since `after` would find them in the way of its own run. A pass is
-   kept in the instance root's `rw-baseline.json` under the command, the
-   product's HEAD and, for a batch started as is, the content of the paths
-   already changed; a later `before` on the same tree does not run it again,
-   and only the current HEAD's passes are kept. The lock is released and
+   work tree (bytes, or a mode, a type, a link's target), or the commit
+   hooks: the refusal names the paths and leaves them, since `after` would
+   find them in the way of its own run. On a clean start a pass is kept in
+   the instance root's `rw-baseline.json` under the command and the
+   product's HEAD; a later clean `before` at that HEAD does not run it
+   again, and only the current HEAD's passes are kept. A batch started as is
+   runs every command each time and keeps no pass. The lock is released and
    nothing else is written.
 7. **The product is read once more**: what is there must be what step 3 found.
 8. **The write boundary opens**, last: the exec worker may write the tickets'
