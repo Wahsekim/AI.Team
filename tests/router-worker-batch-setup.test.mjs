@@ -2,7 +2,7 @@
 // one batch only; it is verified as any ticket, and reviewed by Security on every path it changed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { readBoundary, decideCall } from '../src/router-worker/write-boundary.mjs';
@@ -59,4 +59,18 @@ test('a setup ticket is verified like any ticket and flagged for Security on eac
   assert.deepEqual(after.reviews?.security?.tickets, ['T-SETUP']);
   const flagged = after.tickets[0].review.because.filter(entry => entry.reviewer === 'security' && entry.declared).map(entry => [entry.declared, entry.path]);
   assert.deepEqual(flagged, [['setup', 'package.json'], ['setup', 'web/index.js']]);
+});
+
+test('a confirmation line counts only with the digest of the proposal its commands make; a setup command belongs to one ticket', async t => {
+  const f = live(t);
+  const yes = confirmed(f, [GENERATE, ADD]), line = f.ledger().split('\n').find(text => text.includes('SETUP COMMANDS CONFIRMED'));
+  const open = await f.before(batchOf(setupTicket()));
+  assert.equal(open.errors, undefined, JSON.stringify(open.errors)); assert.equal(abortBatch(f.common).errors, undefined);
+  // A line written by hand with the right commands digest and another proposal's digest confirms nothing.
+  appendFileSync(join(f.root, 'pm-decisions.md'), line.replace(yes.proposal, 'sha256:' + '1'.repeat(64)) + '\n');
+  assert.equal(refusal(await f.before(batchOf(setupTicket()))).code, 'SETUP_NOT_CONFIRMED', 'a forged line must also forge the proposal digest');
+  // One confirmed command handed to two tickets is refused, though the confirmation covers it.
+  confirmed(f, [GENERATE]);
+  const shared = refusal(await f.before(batchOf(setupTicket([GENERATE]), ticket('T-2', ['src/app.js'], { setupCommands: [GENERATE] }))));
+  assert.match(shared.reason, /Ticket T-2: the setup command npx --yes create-fixture-app@1\.0\.0 web is another ticket's setup command too; give each setup command to one ticket/);
 });

@@ -29,9 +29,12 @@ function proposal({ teamRoot, instanceRoot, commands }) {
   need(profile?.mode === 'router-worker' && profile.status === 'live', 'The team is not live in Router/Worker mode');
   const problem = setupProblem(commands);
   need(!problem, problem);
-  const listed = [...commands].sort(), body = { schemaVersion: 1, stage: 'setup-proposed', commands: listed, covers: 'the next batch that runs these commands, and no other', commandsDigest: setupDigest(listed) };
-  return { instance, body: { ...body, digest: digest(body) } };
+  return { instance, body: proposalOf(commands) };
 }
+const proposalOf = commands => {
+  const listed = [...commands].sort(), body = { schemaVersion: 1, stage: 'setup-proposed', commands: listed, covers: 'the next batch that runs these commands, and no other', commandsDigest: setupDigest(listed) };
+  return { ...body, digest: digest(body) };
+};
 export function proposeSetup(options) { try { return proposal(options).body; } catch (error) { return refuse(error); } }
 
 export function confirmSetup({ confirm, atTerminal, ...options }) {
@@ -46,13 +49,14 @@ export function confirmSetup({ confirm, atTerminal, ...options }) {
   } catch (error) { return refuse(error); }
 }
 
-// The digest of the owner's latest confirmation of exactly these commands that no batch has used, or null.
+// The digest of the owner's latest confirmation of exactly these commands that no batch has used, or null. A line counts only
+// when it names the proposal these commands make, so a line written by hand must also carry that proposal's digest.
 export function unusedSetup(instance, commands) {
-  const wanted = setupDigest(commands);
+  const { commandsDigest: wanted, digest: proposed } = proposalOf(commands);
   let text; try { text = readFileSync(join(instance, LEDGER), 'utf8'); } catch { return null; }
   return text.split(/\r?\n/).reduce((open, line) => {
     const confirmed = CONFIRMED.exec(line);
-    if (confirmed) return confirmed[2] === wanted ? confirmed[1] : open;
+    if (confirmed) return confirmed[2] === wanted && confirmed[1] === proposed ? confirmed[1] : open;
     return USED.exec(line)?.[1] === open ? null : open;
   }, null);
 }

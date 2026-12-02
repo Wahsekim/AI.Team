@@ -451,8 +451,10 @@ session cannot confirm. `before` refuses `SETUP_NOT_CONFIRMED` without a
 confirmation of exactly those commands that no batch used, and writes the
 ledger line that uses it up, so a confirmation covers one batch. The commands
 are frozen in the ticket's record entry and the record's `setup`; only that
-ticket's exec worker is given them and the hook approves them for the exec
-worker only. The ticket is verified like any other and is declared sensitive
+ticket's exec brief names them; the hook approves them for the batch's exec
+workers (its approved commands carry no ticket) and refuses them to the
+checkers and the Guardian. A setup command belongs to one ticket of the
+batch. The ticket is verified like any other and is declared sensitive
 (`setup`): Security reviews every path it changed. Kept open for the owner: a
 setup ticket's review could also require Architect, or exclude generated
 files the team names in `generated`, as today. Detail: "The workers' shell";

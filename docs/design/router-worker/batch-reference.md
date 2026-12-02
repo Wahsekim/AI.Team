@@ -428,8 +428,11 @@ the commands the owner confirmed for the team.
 - **Record.** Each setup ticket's entry keeps `setupCommands`; the record
   keeps `setup: {proposal, commandsDigest, tickets}`.
 - **Running.** The ticket's exec brief lists `setupCommands` and their `runAs`
-  form; no other ticket and no checker gets them. The hook approves them for
-  the exec worker only.
+  form; no other ticket's brief and no checker's brief names them. The hook
+  approves them for the batch's exec workers, every ticket's, and refuses them
+  to the checkers and the Guardian: its approved commands carry no ticket, so
+  the brief alone keeps them to the setup ticket. Each setup command belongs
+  to one ticket of the batch.
 - **Verification and review.** The ticket runs the verification commands like
   any ticket. It is declared sensitive (`setup` in `declared`), so Security
   reviews every path it changed, less the team's `generated` files, and it is

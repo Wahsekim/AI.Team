@@ -205,6 +205,10 @@ function checkBatch(batch, known) {
   }
   const all = new Set(batch.tickets.flatMap(ticket => ticket.paths));
   need(all.size <= MAX_PATHS, `The tickets of one batch may claim at most ${MAX_PATHS} paths in all (${all.size} given); use folder grants or a smaller batch`);
+  // The owner confirms each setup command for one ticket: the same command handed to two tickets would run twice.
+  const setup = batch.tickets.flatMap(ticket => (ticket.setupCommands ?? []).map(command => ({ id: ticket.id, command })));
+  const twice = setup.find((entry, i) => setup.findIndex(other => other.command === entry.command) !== i);
+  need(!twice, `Ticket ${twice?.id}: the setup command ${plain(twice?.command)} is another ticket's setup command too; give each setup command to one ticket`);
   const handled = batch.tickets.reduce((count, ticket) => count + (ticket.moves?.length ?? 0) + (ticket.deletes?.length ?? 0), 0);
   need(handled <= MAX_PATHS, `The tickets of one batch may move or delete at most ${MAX_PATHS} files in all (${handled} given); use a smaller batch`);
   // The commands run one after another: a path one of them creates or removes could redirect another that runs under it.
