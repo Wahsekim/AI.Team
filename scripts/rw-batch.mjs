@@ -4,7 +4,7 @@
 //   Checks and freezes the tickets, checks the product repository, computes the ceiling, takes the lock and
 //   opens the write boundary. Prints the batch record and writes rw-batch-launch.js, the engine with the record's `args`
 //   in it. --receipt prints only the run id, the record's digest and path, what the PM tells the owner, the launch
-//   script's path and the next step.
+//   script's path, whether a live smoke is on record for this kit and Claude Code (rw-smoke.mjs), and the next step.
 // BATCH.json: {"tickets": [{"id", "title", "goal", "acceptance": [...], "paths": [...], "estimate": {"execTokens", "checkTokens", "reworkTokens", "outputTokens"}, "methods": {"check": "<method id>" | "none"}}],
 //              "verificationCommands": [...], "sensitivePaths": [...], "nextLifecycleNumber": n, "runId"?, "date"?}
 // abort --instance <instance-root>
@@ -74,6 +74,7 @@ import { resolveBatch } from '../src/router-worker/review-resolve.mjs';
 import { saveLeftWork } from '../src/router-worker/batch-left.mjs';
 import { periodicBrief, judgePeriodic, recordPeriodicNoAnswer, outsideBrief, judgeOutside, recordOutsideNoAnswer } from '../src/router-worker/review-periodic.mjs';
 import { monitoringOf, archivedMonitoring, MEANING } from '../src/router-worker/monitoring.mjs';
+import { smokeFor, smokeLine } from '../src/router-worker/smoke-evidence.mjs';
 
 // Printed beside a settlement, not sealed in it: the PM may attest the run after settling it.
 const attested = (record, root) => record.errors ? record : { ...record, monitoring: (m => ({ ...m, meaning: MEANING[m.status] }))(monitoringOf(resolve(root), record.runId)) };
@@ -196,10 +197,15 @@ let batch; try { batch = JSON.parse(readFileSync(file, 'utf8')); } catch { batch
 const instanceRoot = resolve(instance);
 const result = batch === undefined ? { errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: `${file} is not readable JSON` }] }
   : await beforeBatch({ teamRoot: join(instanceRoot, 'kit'), instanceRoot, batch, startAsIs: others.includes('--start-as-is'), manifest });
+// The first entries of each list and their counts; the whole lists stay in the record.
+const SHOWN = 5, shortChanges = ({ previous, added, removed }) => {
+  const more = Math.max(0, added.length - SHOWN) + Math.max(0, removed.length - SHOWN);
+  return { previous, addedCount: added.length, removedCount: removed.length, added: added.slice(0, SHOWN), removed: removed.slice(0, SHOWN), ...(more ? { more: `...and ${more} more in ${BATCH_FILE}` } : {}) };
+};
 // The receipt: how the PM launches the engine and what it tells the owner. The record, its `args` with it, stays whole in rw-batch.json.
 const receiptOf = record => ({ runId: record.runId, digest: record.digest, record: join(instanceRoot, BATCH_FILE), ceiling: record.ceiling, scriptPath: join(instanceRoot, LAUNCH_FILE),
   ...(record.startedAsIs ? { startedAsIs: true, preexisting: record.preexisting } : {}), ...(record.runsAgain ? { runsAgain: record.runsAgain } : {}),
   ...(record.tickets.some(ticket => ticket.resume) ? { resumes: record.tickets.filter(ticket => ticket.resume).map(ticket => ({ ticket: ticket.id, patch: ticket.resume.patch })) } : {}),
-  triggerChanges: record.triggerChanges, outsideCommits: record.outsideCommits,
+  triggerChanges: shortChanges(record.triggerChanges), outsideCommits: record.outsideCommits, smoke: smokeLine(smokeFor({ instance: instanceRoot })),
   next: `Call the Workflow tool with ${JSON.stringify({ scriptPath: join(instanceRoot, LAUNCH_FILE) })} and no args, then: rw-batch.mjs after RESULT.json --instance <instance-root>` });
 print(result.errors || !others.includes('--receipt') ? result : receiptOf(result));

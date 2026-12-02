@@ -49,6 +49,9 @@ Exit 0 done, 2 refused or (for `after` and `settle`) a batch in review, or (for
 | 7 | PM | `node kit/scripts/measure-spawn.mjs <session-dir> --json > METER.json`, then `settle METER.json --run <run id>`: usage per ticket. The next `before` is refused until this is done |
 | 8 | PM | when the batch left work in the product work tree: `left` (below); the next batch names each patch it prints as a ticket's `resume` |
 
+A first deployment, a kit upgrade or a new Claude Code is proven by one live
+smoke batch: [smoke.md](smoke.md); the receipt's `smoke` says if one is on record.
+
 After the last step the PM writes its next-wake notes in `memory/pm.md`, as in
 specialist mode: no command of the batch writes that file, and the validator
 warns when it is older than 14 days.

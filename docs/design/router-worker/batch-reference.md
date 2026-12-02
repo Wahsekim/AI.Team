@@ -152,7 +152,10 @@ budget per ticket. Those come from the team.
    `record` (the absolute path of `rw-batch.json`), `ceiling`, `startedAsIs`
    and `preexisting` when the batch started as is, `runsAgain` when present,
    `resumes: [{ticket, patch}]` when a ticket resumes a patch,
-   `triggerChanges`, `outsideCommits`, `scriptPath` (the absolute path of
+   `triggerChanges` (the counts and the first 5 added and removed entries, with
+   `more` naming how many more the record holds), `outsideCommits`, `smoke`
+   (whether a passing live smoke is on record for the pinned kit and the
+   installed Claude Code: [smoke.md](smoke.md)), `scriptPath` (the absolute path of
    `rw-batch-launch.js`) and `next`. It holds no `args`: they stay in the record
    and in the launch script. A refusal prints the same with or without it.
 

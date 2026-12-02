@@ -902,6 +902,27 @@ else
   fail "review-triggers" "$(printf '%s' "$RT_OUT" | head -1 | cut -c1-400)"
 fi
 
+# ------------- check 9: live smoke evidence (Router/Worker, docs/design/router-worker/smoke.md)
+# A WARN, never a FAIL: Claude Code updates often; making it blocking is the owner's choice.
+RW_LIVE=0
+SM_SRC="src/router-worker/smoke-evidence.mjs"
+if [ "$DEPLOYED" = 1 ] && [ "$TWO_ROOT" = 1 ] && [ -f "$KIT/$SM_SRC" ] && command -v node >/dev/null 2>&1; then
+  SM_OUT=$(node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { smokeFor } = await import(src); const { readFileSync } = await import("node:fs");
+let profile = null; try { profile = JSON.parse(readFileSync(`${root}/profiles/team-mode.json`, "utf8")); } catch {}
+if (profile?.mode !== "router-worker" || profile.status !== "live") process.exit(0);
+const s = smokeFor({ instance: root }), run = "run node kit/scripts/rw-smoke.mjs plan --instance . and follow its steps";
+if (s.runtime === "unknown") console.log(`WARN Claude Code version unknown (claude not on PATH, or it printed no version): smoke evidence cannot be matched; ${run} once it is installed`);
+else if (s.kitCommit === "unknown") console.log(`WARN the kit commit is not pinned (kit.lock): smoke evidence cannot be matched`);
+else if (s.passed) console.log(`PASS live smoke passed ${s.passed.date} (${s.passed.source}) for kit ${s.kitCommit.slice(0, 7)} on Claude Code ${s.runtime}`);
+else console.log(`WARN no live smoke evidence for kit ${s.kitCommit.slice(0, 7)} on Claude Code ${s.runtime} (smoke/*.json or kit/config/router-worker/smoke-evidence.json): ${run}`);' "$KIT/$SM_SRC" "$ROOT" 2>&1)
+  case "$SM_OUT" in
+    "") ;;
+    PASS*) RW_LIVE=1; pass "rw-smoke" "${SM_OUT#PASS }" ;;
+    WARN*) RW_LIVE=1; warn "rw-smoke" "${SM_OUT#WARN }" ;;
+    *) RW_LIVE=1; warn "rw-smoke" "smoke evidence could not be read: $(printf '%s' "$SM_OUT" | head -1 | cut -c1-300)" ;;
+  esac
+fi
+
 # ---------------------------------------------------------------------- summary
 if [ "$FAILURES" -gt 0 ]; then
   if [ "$DEPLOYED" = 1 ]; then
@@ -916,7 +937,11 @@ if [ "$DEPLOYED" = 1 ]; then
   # counters, wrapper schema), not semantic readiness — it does not start the
   # runtime, resolve stack commands, or dispatch a probe. "READY" is reserved
   # for a future semantic gate.
-  echo "RESULT: DEPLOYMENT-STRUCTURALLY-COMPLETE — no FAIL (PASS/WARN/SKIP only). Structural checks only: run a real dispatch smoke before trusting the deployment end-to-end."
+  if [ "$RW_LIVE" = 1 ]; then
+    echo "RESULT: DEPLOYMENT-STRUCTURALLY-COMPLETE — no FAIL (PASS/WARN/SKIP only). Structural checks only; the end-to-end check is the live smoke batch (rw-smoke above)."
+  else
+    echo "RESULT: DEPLOYMENT-STRUCTURALLY-COMPLETE — no FAIL (PASS/WARN/SKIP only). Structural checks only: run a real dispatch smoke before trusting the deployment end-to-end."
+  fi
 else
   echo "RESULT: KIT-VALID — no FAIL (PASS/WARN/SKIP only). Kit mode does NOT attest a deployment; run --mode deployment on deployed instances."
 fi

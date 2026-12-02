@@ -1,0 +1,94 @@
+import { readFileSync, writeFileSync, readdirSync, lstatSync } from 'node:fs';
+import { join, posix } from 'node:path';
+import { git } from './lease.mjs';
+import { BATCH_FILE, AFTER_FILE, ARCHIVE, defaultBranches } from './batch.mjs';
+import { loadReview, flagPaths, isReviewListError } from './review-triggers.mjs';
+
+// The live smoke batch (docs/design/router-worker/smoke.md): one ticket that writes one Markdown note where the kit's own
+// triggers require every reviewer, with a relative link for after's document check. The batch then runs as any other.
+export const SMOKE_FILE = 'SMOKE-BATCH.json', SMOKE_ID = /^SMOKE-(\d+)$/, FOLDER = 'docs/kit-smoke/migrations';
+const MODE_FILE = 'profiles/team-mode.json', LIFECYCLE = 'agents/lifecycle.md', CATALOG = 'config/router-worker/catalog.json';
+const COUNTER = /Next NNN to assign[^\d]*(\d+)/;
+class Refusal extends Error {}
+const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
+const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
+const exists = path => Boolean(lstatSync(path, { throwIfNoEntry: false }));
+
+// The archived batch records, oldest first by openedAt.
+export function archivedBatches(instance) {
+  let ids; try { ids = readdirSync(join(instance, ARCHIVE)).filter(id => !id.startsWith('.')); } catch { ids = []; }
+  return ids.map(id => ({ id, record: readJSON(join(instance, ARCHIVE, id, 'batch.json')) })).filter(({ record }) => record && typeof record.openedAt === 'string')
+    .sort((a, b) => a.record.openedAt.localeCompare(b.record.openedAt));
+}
+// The next lifecycle number, read from the counter line as reconcile-run.mjs reads it; null when there is none.
+export function nextLifecycleNumber(instance) {
+  let text = ''; try { text = readFileSync(join(instance, LIFECYCLE), 'utf8'); } catch { return null; }
+  const found = COUNTER.exec(text);
+  return found ? Number(found[1]) : null;
+}
+// Execution, check and rework within the authorization per ticket; output below the allowance and the batch's stop line.
+function estimateOf(limits) {
+  const auth = limits.authorizationPerTicket, allowance = limits.outputAllowancePerTicket, share = limits.guardianOutputShare;
+  const room = Math.ceil((4 * allowance - share) / 5) - 1, outputTokens = Math.min(6000, Math.floor(room / 2));
+  need(outputTokens >= 1000, `The team's output allowance per ticket (${allowance}) with the Guardian's share (${share}) leaves no room for a 1000-token ticket under the stop line; the owner sets the limits with team-mode.mjs limits`);
+  return { execTokens: Math.min(12000, Math.floor(auth / 2)), checkTokens: Math.min(6000, Math.floor(auth / 4)), reworkTokens: Math.min(6000, Math.floor(auth / 4)), outputTokens };
+}
+// A tracked file of the product the note links to: README.md when tracked, else the first plain path.
+function linkTarget(productRoot) {
+  const tracked = (git(productRoot, 'ls-files', '-z') ?? '').split('\0').filter(path => path && /^[A-Za-z0-9._/-]+$/.test(path) && !path.startsWith('docs/kit-smoke/')).sort();
+  const target = tracked.find(path => path === 'README.md') ?? tracked[0];
+  need(target, 'The product tracks no file with a plain name for the note to link to; commit one first');
+  return target;
+}
+const stampOf = at => at.toISOString().replace(/[-:]/g, '').slice(0, 15).toLowerCase();
+
+export function planSmoke({ instance, command, method, sensitive = [], now = new Date() }) {
+  try {
+    const profile = readJSON(join(instance, MODE_FILE)), limits = profile?.limits;
+    need(profile?.mode === 'router-worker' && profile.status === 'live', 'The team is not live in Router/Worker mode; the smoke batch runs only on a live Router/Worker team (team-mode.mjs switch router-worker)');
+    need(!exists(join(instance, BATCH_FILE)) && !exists(join(instance, AFTER_FILE)), `A batch is open (${BATCH_FILE}); finish it with after and commit, or abort it, then plan the smoke`);
+    const productRoot = profile.spec?.project?.productRoot;
+    need(typeof productRoot === 'string', `${MODE_FILE} does not name the product repository`);
+    const branch = git(productRoot, 'symbolic-ref', '--short', '-q', 'HEAD')?.trim();
+    need(branch, 'The product repository is not on a branch; the owner names a scratch branch for the smoke, and the PM checks it out');
+    need(!defaultBranches(productRoot).includes(branch), `The product repository is on its default branch (${branch}); the smoke commits a file, so the owner names a scratch branch for it, and the PM checks it out before planning`);
+    const allowed = Array.isArray(limits?.allowedCommands) ? limits.allowedCommands : [];
+    need(allowed.length, 'The team has no confirmed verification command (allowedCommands is empty); the owner confirms one with team-mode.mjs limits at a terminal');
+    const verify = command ?? allowed[0];
+    need(allowed.includes(verify), `${JSON.stringify(verify)} is not a command the owner confirmed for the team (allowedCommands); pass one of them with --command`);
+    const archived = archivedBatches(instance), sensitivePaths = sensitive.length ? sensitive : archived.at(-1)?.record.sensitivePaths ?? [];
+    need(Array.isArray(sensitivePaths) && sensitivePaths.length, 'No archived batch names the sensitive paths of this product; give them with --sensitive <path> (repeat it for each)');
+    const catalog = readJSON(join(instance, 'kit', CATALOG)), checks = (catalog?.methods ?? []).filter(entry => entry.allowedDuties?.includes('check') && entry.allowedModes?.includes('router-worker')).map(entry => entry.id);
+    const chosen = method ?? checks[0] ?? 'none';
+    need(chosen === 'none' || checks.includes(chosen), `${JSON.stringify(chosen)} is not a check method of the kit's catalog (${[...checks, 'none'].join(', ')})`);
+    // The path is judged by the kit's own trigger matcher, as after will judge it: the smoke must reach every reviewer.
+    const path = `${FOLDER}/session-note-${stampOf(now)}.md`;
+    let review; try { review = loadReview({ instance, kit: join(instance, 'kit') }); } catch (error) { if (isReviewListError(error)) need(false, error.message); throw error; }
+    const flagged = flagPaths(review, [path]), missing = review.reviewers.filter(name => !flagged.required.includes(name));
+    need(!missing.length, `${path} does not require ${missing.join(', ')} under the review triggers; the smoke must exercise every reviewer. The kit's triggers changed: update FOLDER in smoke-plan.mjs`);
+    const used = archived.flatMap(({ record }) => (record.tickets ?? []).map(entry => SMOKE_ID.exec(entry?.id ?? '')?.[1])).filter(Boolean).map(Number);
+    const id = `SMOKE-${Math.max(0, ...used) + 1}`, target = linkTarget(productRoot), link = posix.relative(posix.dirname(path), target), lifecycle = nextLifecycleNumber(instance);
+    const batch = { tickets: [{ id, title: 'Kit smoke note', goal: `Write a short session note at ${path} to prove a live batch end to end`,
+      acceptance: [`${path} exists and holds about 10 lines of Markdown: a title, the date, and a sentence saying it is a kit smoke note`, `The note links to ${target} with the relative link [${target}](${link})`, 'No other file is changed'],
+      paths: [path], estimate: estimateOf(limits), methods: { check: chosen } }],
+    verificationCommands: [verify], sensitivePaths, nextLifecycleNumber: lifecycle };
+    writeFileSync(join(instance, SMOKE_FILE), JSON.stringify(batch, null, 2) + '\n');
+    return { file: join(instance, SMOKE_FILE), ticket: id, path, link: target, branch, reviewers: flagged.required, because: flagged.because.map(entry => `${entry.reviewer} by ${entry.trigger}`),
+      method: chosen, verificationCommand: verify, nextLifecycleNumber: lifecycle,
+      ...(lifecycle === null ? { notice: `${LIFECYCLE} has no "Next NNN to assign" line: fill nextLifecycleNumber in ${SMOKE_FILE} before step 1` } : {}),
+      steps: [
+        `node kit/scripts/rw-batch.mjs before ${SMOKE_FILE} --instance . --receipt`,
+        'Call the Workflow tool with the receipt\'s scriptPath and no args; wait for its completion notice',
+        'node kit/scripts/rw-batch.mjs after <the task output file> --instance .',
+        'node kit/scripts/reconcile-run.mjs RESULT.json . --monitoring ATTESTATION.json',
+        ...review.reviewers.flatMap(reviewer => [`node kit/scripts/rw-batch.mjs review-brief --reviewer ${reviewer} --instance .`, `Dispatch the ${reviewer} wrapper as a new agent with the printed prompt unchanged`,
+          `node kit/scripts/rw-batch.mjs review --reviewer ${reviewer} --transcript <its agent-*.jsonl> --instance .`]),
+        'node kit/scripts/rw-batch.mjs resolve --instance .',
+        'node kit/scripts/rw-batch.mjs commit --instance .',
+        'node kit/scripts/measure-spawn.mjs <session-dir> --json > METER.json; node kit/scripts/rw-batch.mjs settle METER.json --instance . --run <run id>',
+        'node kit/scripts/rw-smoke.mjs verify --instance .'] };
+  } catch (error) {
+    if (error instanceof Refusal) return { errors: [{ code: 'SMOKE_REFUSED', reason: error.message }] };
+    throw error;
+  }
+}

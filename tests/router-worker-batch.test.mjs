@@ -318,7 +318,9 @@ test('CLI: before --receipt prints the run id, the digest, what the owner is tol
   assert.equal(receipt.args, undefined, 'the args stay in the record and in the launch script');
   assert.deepEqual([receipt.runId, receipt.digest, receipt.record, receipt.scriptPath], [record.runId, record.digest, join(f.root, BATCH_FILE), join(f.root, 'rw-batch-launch.js')]);
   assert.deepEqual([receipt.startedAsIs, receipt.preexisting], [true, ['notes.txt']]);
-  assert.deepEqual([receipt.triggerChanges, receipt.outsideCommits, receipt.ceiling], [record.triggerChanges, record.outsideCommits, record.ceiling]);
+  const { previous, added, removed } = record.triggerChanges;
+  assert.deepEqual([receipt.triggerChanges, receipt.outsideCommits, receipt.ceiling], [{ previous, addedCount: added.length, removedCount: removed.length, added, removed }, record.outsideCommits, record.ceiling]);
+  assert.match(receipt.smoke, /^none for kit \S+ on Claude Code \S+$/);
   assert.match(receipt.next, /Workflow tool with \{"scriptPath":.*rw-batch\.mjs after RESULT\.json/);
   const full = Buffer.byteLength(JSON.stringify(record, null, 2) + '\n'), short = Buffer.byteLength(done.stdout);
   t.diagnostic(`before prints ${full} bytes as the record, ${short} as the receipt; args ${Buffer.byteLength(JSON.stringify(record.args, null, 2))}`);
