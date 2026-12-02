@@ -241,7 +241,7 @@ function render(input, duty, methods, standingBatch) {
     ...(m.package ? { package: { name: m.package.name, dir: m.package.dir, interfaces: m.package.interfaces }, packageNote: PACKAGE } : {}),
     // The exact text the hook accepts, from any folder: the worker's shell does not start at the product root.
     ...(policy.productRoot ? { runAs: [...(m.verificationCommands ?? policy.verificationCommands), ...(duty === 'exec' ? m.gitCommands ?? [] : [])].map(command => `cd "${policy.productRoot}" && ${command}`) } : {}),
-    writeBoundary: duty === 'exec' ? 'Write only inside writePaths; plannedPaths are the files expected to change. The host refuses any other write' : standingBatch ? `No product write; run only the listed verification commands, each exactly as written, from the product root. ${REFUSED} ${EXIT}` : 'No product mutation; use the approved isolated verification runner',
+    writeBoundary: duty === 'exec' ? 'Write only inside writePaths; plannedPaths are the files expected to change: create each one that does not exist, and make each relative link in Markdown you change name a path in the product, or the kit fails the ticket. The host refuses any other write' : standingBatch ? `No product write; run only the listed verification commands, each exactly as written, from the product root. ${REFUSED} ${EXIT}` : 'No product mutation; use the approved isolated verification runner',
     requestedExecTools: p.requestedTools,
     permissionRef: policy.profiles[duty].permissionRef,
     verificationCommands: m.verificationCommands ?? policy.verificationCommands,

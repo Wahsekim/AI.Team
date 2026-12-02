@@ -279,13 +279,20 @@ only for a `resume` outside `left/` and `reviews/held/`.
    so they are judged on the tree the workers left, before anything below
    changes it. Then the kit checks the files of each ticket the engine passed
    that changed a path (one that changed nothing is not committed),
-   with no command, so no confirmation is needed: each of its `expectedPaths`
-   exists or was deleted or moved away in the batch, and each relative link
-   (inline link, image, reference definition; code blocks and spans are
-   skipped) in a Markdown file (`.md`, `.markdown`) it changed resolves to a
-   path that exists inside the product, a link that starts with `/` from the
-   product root. A link with a scheme, a protocol-relative one and an anchor
-   alone are not checked. A ticket that fails is `TICKET_FILES_FAILED`: it,
+   with no command, so no confirmation is needed. Each of its `expectedPaths`
+   is in the tree the commits leave (the batch's commit, less what a committed
+   ticket deleted, plus what it wrote), or was deleted or moved away in the
+   batch: a planned file that does not exist yet must be created. Each
+   relative link (inline link, image, reference definition; code blocks and
+   spans are skipped) in a Markdown file (`.md`, `.markdown`) it changed
+   names a file or folder of that tree, a link that starts with `/` from the
+   product root; an untracked or ignored file, a path no ticket commits and a
+   path beyond a symbolic link are not in it. A link with a scheme, a
+   protocol-relative one and an anchor alone are not checked. A Markdown file
+   over 1 MiB is not read, and fails the ticket. A ticket that fails is not
+   committed, so the check runs again on what is left until none fails. The
+   verdict is kept in the claim before anything is set aside, and a resumed
+   `after` takes it from there. A ticket that fails is `TICKET_FILES_FAILED`: it,
    and every ticket of the batch that depends on it directly or through
    others, does not pass from here on (`status: "not-passed"`, with
    `ticketFiles: "failed"` or `waitsOn`), as a failed verification would. The
@@ -365,7 +372,7 @@ only for a `resume` outside `left/` and `reviews/held/`.
    | `CHECK_RUNS_MISSING` | for a verification command of the batch, the hook logged fewer approved runs of it by the checker since the batch opened than there are passed tickets that verify with it (a ticket without its own `verificationCommands` verifies with the batch's whole list). Lists each such command with `needed` and `seen`. A run by the exec worker does not count. The log does not say which ticket's checker skipped its run, so no ticket is told apart. Not checked for a batch an earlier kit opened, whose hook did not log approved commands | all held |
    | `NESTED_REPOSITORY` | a worker created a Git repository inside the product; Git would commit a link to it, not its files | the folder is left uncommitted |
    | `PREEXISTING_PATH_CHANGED` | a path that was already changed when the batch started as is was changed again | not held; the path is never committed |
-   | `TICKET_FILES_FAILED` | the kit's file check (step 2) failed for a ticket the engine passed: `tickets` lists each with `missing` (planned files the batch neither wrote nor deleted) and `brokenLinks` (`{file, link}`). `next` names them and the tickets that depend on them | those tickets, and the tickets that depend on them, are not committed; their work is set aside at step 3 |
+   | `TICKET_FILES_FAILED` | the kit's file check (step 2) failed for a ticket the engine passed: `tickets` lists each with `missing` (planned files the batch neither wrote nor deleted), `brokenLinks` (`{file, link}`) and, when any, `tooLarge` (Markdown files over 1 MiB, not read). `next` names them and the tickets that depend on them | those tickets, and the tickets that depend on them, are not committed; their work is set aside at step 3 |
    | `LEDGER_NOT_WRITTEN` | `pm-decisions.md` could not be appended | not held |
    | `HOOKS_CHANGED` | the folder Git runs commit hooks from was moved, or a file in it was added, removed or changed since the batch opened, judged before the kit's run of the commands and again after it. A commit by hand runs the hooks as the PM, so `next`, the refusal of `commit` and `abort` tell the PM to inspect that folder and remove every hook the batch added or changed before any commit by hand | all held |
    | `HOOKS_WRITTEN` | a path was changed where the hooks live or beside husky's stub folder, through a worker's shell, or by the kit's run of the commands (judged again after it) | all held |
