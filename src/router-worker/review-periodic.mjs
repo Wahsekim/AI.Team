@@ -5,12 +5,12 @@ import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { git, gitRun } from './lease.mjs';
 import { readBoundary, reviewBoundary, closeBoundary, stateOf } from './write-boundary.mjs';
-import { BATCH_FILE, AFTER_FILE, ARCHIVE, contentOf, plain, outsideNow, NO_BATCH_ON_BRANCH } from './batch.mjs';
+import { BATCH_FILE, AFTER_FILE, ARCHIVE, contentOf, plain, outsideNow, guards, NO_BATCH_ON_BRANCH } from './batch.mjs';
 import { intact, Refusal } from './batch-close.mjs';
-import { loadReview } from './review-triggers.mjs';
+import { loadReview, flagPaths, triggerChanges } from './review-triggers.mjs';
 import { rosterWrapper } from './switch.mjs';
 import { finalOf, evidenceOf, derive, said, projectsOf, judgeFirst, changedSince, madeBefore, briefFileOf, AS_NEW } from './review-judge.mjs';
-import { fenced, lines, REPORT, protocolOf, OPEN_RULE, toOpen, bounded, keepBrief, wrapperReading } from './review-brief.mjs';
+import { fenced, lines, REPORT, protocolOf, OPEN_RULE, toOpen, bounded, keepBrief, wrapperReading, cutContext, overCap, DIFF_CAP } from './review-brief.mjs';
 import { linksOf } from './read-coverage.mjs';
 
 // ADR 0011, decision 7: every HARDENING_INTERVAL committed tickets, Security once and Architect once read what was
@@ -20,10 +20,11 @@ import { linksOf } from './read-coverage.mjs';
 // recorded and reported, and does not stop the next batch.
 // ADR 0011, amendment of 2026-12-01: the commits made on the product outside the kit's batches are read the same way, on the
 // PM's demand, by `outside-brief` and `outside`, and count toward the periodic interval like committed tickets.
+// Amendment of 2026-12-02: an outside brief holds each commit's diff and goes only to the reviewers the commit's paths trigger.
 const KIT = fileURLToPath(new URL('../../', import.meta.url));
 export const PERIODIC_FILE = 'reviews/periodic.jsonl', OUTSIDE_FILE = 'reviews/outside.jsonl';
 const LEDGER = 'pm-decisions.md', MODE_FILE = 'profiles/team-mode.json', ATTEMPTS = 2, DEFAULT_INTERVAL = 25, MAX_INTERVAL = 100;
-const FINAL = ['accepted', 'not-obtained', 'nothing-to-review'], SHA = /^[a-f0-9]{40}$/;
+const FINAL = ['accepted', 'not-obtained', 'nothing-to-review', 'not-triggered'], SHA = /^[a-f0-9]{40}$/;
 const commandsOf = name => `rw-batch.mjs ${name}-brief --reviewer <reviewer> --instance <instance-root>, dispatch the reviewer with that brief, then rw-batch.mjs ${name} --reviewer <reviewer> --transcript <agent-*.jsonl> --instance <instance-root> (or ${name} --no-answer "<reason>" --reviewer <reviewer> --instance <instance-root>)`;
 // The two reviews between batches. Each keeps its own lines, briefs and ledger word; both run under the review state of the
 // boundary armed with `periodic: true`, told apart by the prefix of their id.
@@ -86,10 +87,10 @@ function committedOf(instance) {
     .filter(entry => !seen.has(entry.sha) && seen.add(entry.sha));
   return [...kit, ...outsideOf(instance, seen)];
 }
-// The commits made outside the kit that this reviewer's accepted outside reviews judged, or found with no file to read, and
-// those it passed.
+// The commits made outside the kit that this reviewer's accepted outside reviews judged, found with no file to read or found
+// not to trigger it, and those it passed.
 function outsideJudged(instance, reviewer) {
-  const mine = linesOf(instance, KINDS.outside).filter(line => line.reviewer === reviewer && ['accepted', 'nothing-to-review'].includes(line.outcome));
+  const mine = linesOf(instance, KINDS.outside).filter(line => line.reviewer === reviewer && ['accepted', 'nothing-to-review', 'not-triggered'].includes(line.outcome));
   return { judged: new Set(mine.flatMap(line => line.counted)), passed: new Set(mine.flatMap(line => line.passed ?? [])) };
 }
 // The tickets of an archived batch that this reviewer's triggered review passed.
@@ -145,17 +146,19 @@ function briefsOf(instance, kind, reviewer, id) {
   return kept.entries;
 }
 
-function render({ kind, reviewer, id, attempt, interval, tickets, product, rules, adrs, protocol, reading, retryReason }) {
+function render({ kind, reviewer, id, attempt, interval, tickets, diff, product, rules, adrs, protocol, reading, retryReason }) {
+  const outside = kind === KINDS.outside;
   const ticketText = tickets.map(item => [`### ${item.id}: ${plain(item.title)}`,
     ...(item.runs.length ? [`Committed as ${item.shas.join(', ')} (run ${item.runs.join(', ')})`, `Goal: ${plain(item.goal)}`, 'Acceptance:', lines(item.acceptance.map(plain))]
       : [`Committed as ${item.shas.join(', ')}, outside the kit: no ticket states its goal or acceptance; judge the change by the rules`]),
-    `Files to open with your Read tool, every one, as they stand now, and to report in filesRead. ${OPEN_RULE}:`, toOpen(product, item, 'deleted since')].join('\n')).join('\n\n');
-  const outside = kind === KINDS.outside;
+    ...(outside ? [`Review: required (${item.because.map(entry => `${entry.trigger ?? `declared ${plain(entry.declared)}`} on ${plain(entry.path)}`).join(', ')})`] : []),
+    `Files to open with your Read tool, every one, as they stand now, and to report in filesRead. ${OPEN_RULE}:`, toOpen(product, item, 'deleted since'),
+    ...(outside ? [`Changed paths of the commit: ${item.changedPaths.join(', ')}`] : [])].join('\n')).join('\n\n');
   return bounded([heading(kind, reviewer, id, attempt),
-    outside ? `You review as ${reviewer} commits made on the product outside the kit's batches: no ticket froze them and no batch review read them. This brief holds no diff and no verification output: open the files. You write nothing in the product and run no shell command. Follow the protocol.`
+    outside ? `You review as ${reviewer} commits made on the product outside the kit's batches: no ticket froze them and no batch review read them. Each commit's diff is below, after the commits; this brief holds no verification output. The diff shows what a commit changed; the rules are judged on the files as they stand now, so open every file listed. You write nothing in the product and run no shell command. Follow the protocol.`
       : `You review as ${reviewer} what the team committed since your last periodic review (one every ${interval} committed tickets), less what a triggered review of yours passed. This brief holds no diff and no verification output: open the files. You write nothing in the product and run no shell command. Follow the protocol.`,
     ...(retryReason ? ['## Why you are dispatched again', `Your earlier attempt was refused by the kit: ${retryReason}. This attempt is the last one.`] : []),
-    '## Protocol', protocol.trim(), "## Your wrapper's reading list", reading, outside ? '## Commits made outside the kit' : '## Committed tickets', ticketText,
+    '## Protocol', protocol.trim(), "## Your wrapper's reading list", reading, outside ? '## Commits made outside the kit' : '## Committed tickets', ticketText, ...(outside ? ['## Diff of each commit, against its first parent', diff] : []),
     '## Rules to check, for each ticket: pass, fail or not-checked, with file and line', lines(rules.map(rule => `${rule.id}: ${rule.text}`)),
     '## ADRs to check the change against', adrs.length ? lines(adrs) : 'None listed.',
     '## Report', 'Return your report as JSON in this shape; return it as the last fenced json block of your final message.',
@@ -193,6 +196,20 @@ function outsideScope(instance, product, reviewer, named) {
   return [...new Set([...outsideOf(instance, kit).map(entry => entry.sha), ...shas])].filter(sha => !judged.has(sha)).map(outsideEntry);
 }
 
+// A merge is diffed against its first parent on its own paths (--cc) only: the commits it merges are read apart.
+function patchesOf(product, commits) {
+  const failed = sha => `The diff of the commit ${sha.slice(0, 8)} could not be made, so no brief was; run the command again`;
+  const patch = ({ sha, parents }, renames, paths) => {
+    const run = gitRun(product, ['--literal-pathspecs', 'diff-tree', '--root', '--no-commit-id', '-r', '-p', '--no-color', '--no-ext-diff', '--no-textconv', renames, ...parents.slice(0, 1), sha, ...(paths.length ? ['--', ...paths] : [])]);
+    need(run.status === 0 && !run.error, failed(sha));
+    return cutContext(run.stdout);
+  };
+  const read = commits.map(commit => { const listed = git(product, 'rev-list', '--parents', '-n', '1', commit.sha); need(listed, failed(commit.sha)); return { ...commit, parents: listed.trim().split(' ').slice(1) }; });
+  const whole = read.map(commit => commit.parents.length > 1 ? `${commit.id}, a merge: shown against its first parent, on the paths it leaves unlike every parent\n${fenced(patch(commit, '-M', commit.paths), 'diff')}`
+    : `${commit.id}\n${fenced(patch(commit, '-M', []), 'diff')}`).join('\n\n');
+  return whole.length <= DIFF_CAP ? whole : overCap({ whole, files: read.flatMap(commit => commit.paths.map(path => ({ path: `${commit.id} ${path}`, diff: patch(commit, '--no-renames', [path]) }))) }, []);
+}
+
 function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = []) {
   try {
     const period = periodOf({ teamRoot, instanceRoot, reviewer }, kind), { instance, review, product, kept } = period;
@@ -209,24 +226,41 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = []) {
       });
     } else {
       scope = outsideScope(instance, product, reviewer, named); counted = scope.map(entry => entry.sha);
-      need(scope.length || period.id, `No commit made outside the kit is left for ${reviewer} to review: an accepted outside review of ${reviewer} judged each one the kit knows of. Name another with --commit <sha>`);
+      need(scope.length || period.id, `No commit made outside the kit is left for ${reviewer} to review: each one the kit knows of was judged by an accepted outside review of ${reviewer}, or recorded as not triggering it. Name another with --commit <sha>`);
     }
     const id = period.id ?? `${kind.name}-${new Date().toISOString().replace(/[:.]/g, '-')}`, at = new Date().toISOString();
-    if (!scope.length) {
-      const line = sealed({ schemaVersion: 1, stage: kind.line, id, reviewer, attempt: 1, briefAttempt: null, briefDigest: null, interval, intervalSource, outcome: 'nothing-to-review', counted, scope: [],
-        refusals: [], transcript: null, reportDigest: null, tokens: null, authorizedTokens: null, overrun: null, findings: [], ...(kind === KINDS.outside ? { passed: [] } : {}), at });
-      append(instance, kind, line, kind === KINDS.periodic ? `NOTHING TO REVIEW: the ${counted.length} committed ticket(s) since its last were passed by its triggered reviews` : 'NOTHING TO REVIEW: its accepted outside reviews judged every commit made outside the kit that the kit knows of');
-      return { ...line, next: afterwards(kind, closeIfOver(kind, instance, review.reviewers, id)) };
-    }
+    const noBrief = (outcome, words, more = {}, first = '') => {
+      const line = sealed({ schemaVersion: 1, stage: kind.line, id, reviewer, attempt: 1, briefAttempt: null, briefDigest: null, interval, intervalSource, outcome, counted, scope: [],
+        refusals: [], transcript: null, reportDigest: null, tokens: null, authorizedTokens: null, overrun: null, findings: [], ...(kind === KINDS.outside ? { passed: [] } : {}), ...more, at });
+      append(instance, kind, line, words);
+      return { ...line, next: `${first}${afterwards(kind, closeIfOver(kind, instance, review.reviewers, id))}` };
+    };
+    if (!scope.length) return noBrief('nothing-to-review', kind === KINDS.periodic ? `NOTHING TO REVIEW: the ${counted.length} committed ticket(s) since its last were passed by its triggered reviews`
+      : 'NOTHING TO REVIEW: every commit made outside the kit that the kit knows of was judged by its accepted outside reviews or recorded as not triggering it');
     // A commit made outside the kit that changes no file of its own is counted and has nothing to read. A merge's own files are
     // those it leaves unlike every parent (--cc): what its resolution brought; the commits it merges are listed apart.
-    const changedOf = sha => (git(product, 'diff-tree', '--root', '--cc', '--no-commit-id', '--name-only', '--no-renames', '-r', '-z', sha) ?? '').split('\0').filter(Boolean);
+    const listed = new Map(), changedOf = sha => listed.get(sha) ?? listed.set(sha, (git(product, 'diff-tree', '--root', '--cc', '--no-commit-id', '--name-only', '--no-renames', '-r', '-z', sha) ?? '').split('\0').filter(Boolean)).get(sha);
     scope = scope.filter(entry => entry.runId || changedOf(entry.sha).length);
-    if (!scope.length) {
-      const line = sealed({ schemaVersion: 1, stage: kind.line, id, reviewer, attempt: 1, briefAttempt: null, briefDigest: null, interval, intervalSource, outcome: 'nothing-to-review', counted, scope: [],
-        refusals: [], transcript: null, reportDigest: null, tokens: null, authorizedTokens: null, overrun: null, findings: [], ...(kind === KINDS.outside ? { passed: [] } : {}), at });
-      append(instance, kind, line, `NOTHING TO REVIEW: the ${counted.length} ${kind.noun} counted change no file`);
-      return { ...line, next: afterwards(kind, closeIfOver(kind, instance, review.reviewers, id)) };
+    if (!scope.length) return noBrief('nothing-to-review', `NOTHING TO REVIEW: the ${counted.length} ${kind.noun} counted change no file`);
+    let decided = {}, notice;
+    if (kind === KINDS.outside) {
+      const frozen = archivesOf(instance).map(run => readJSON(join(instance, ARCHIVE, run, 'batch.json'))).filter(record => intact(record, 'batch-open')).sort((a, b) => a.openedAt.localeCompare(b.openedAt));
+      // Decision 10: no batch freezes the list here, so what it lost since the newest batch froze it is named for the owner now.
+      const lost = triggerChanges(frozen.at(-1)?.review, review).removed;
+      if (lost.length) appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} ${kind.word} ${id} ${reviewer} REVIEW TRIGGERS REMOVED OR NARROWED since the newest batch (owner spot review): ${lost.slice(0, 20).map(plain).join(', ')}${lost.length > 20 ? `, ... (${lost.length} in all)` : ''}.\n`);
+      // A path a batch froze as sensitive sends the commit that changes it to Security, as it sends a ticket granted it (decision 6).
+      const sensitive = [...new Set(frozen.flatMap(record => record.sensitivePaths ?? []))];
+      const triggers = scope.map(({ sha }) => {
+        const paths = changedOf(sha), { required, because } = flagPaths(review, paths, sensitive.filter(guarded => paths.some(path => guards(guarded, path))).map(guarded => `sensitivePath:${guarded}`));
+        return { sha, required, because };
+      });
+      const spared = triggers.filter(entry => !entry.required.includes(reviewer)).map(entry => entry.sha), some = (list, by) => `${list.slice(0, 10).join(by)}${list.length > 10 ? `${by}...` : ''}`;
+      const why = `${spared.length} commit(s) made outside the kit change no path that the review list gives to ${reviewer}: ${some(spared.map(sha => `${sha.slice(0, 8)} (${changedOf(sha).slice(0, 3).map(plain).join(', ')}${changedOf(sha).length > 3 ? ', ...' : ''})`), '; ')}`;
+      decided = { triggers, reviewList: review.digest };
+      scope = scope.filter(entry => !spared.includes(entry.sha));
+      if (!scope.length) return noBrief('not-triggered', `NOT TRIGGERED: no brief; the review list gives ${reviewer} no path of ${spared.length} commit(s) made outside the kit (${some(spared.map(sha => sha.slice(0, 8)), ', ')}); they stay in its periodic review`,
+        decided, `No brief was made for ${reviewer}, and it is not to be dispatched: ${why}. The kit recorded it in ${kind.file}; they stay in ${reviewer}'s periodic review. `);
+      if (spared.length) notice = `Not in this brief: ${why}. The kit records it with this review; they stay in ${reviewer}'s periodic review.`;
     }
     // One entry per ticket id; a ticket committed in two batches is read once, with both commits.
     const byTicket = new Map();
@@ -240,7 +274,9 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = []) {
       const item = byTicket.get(entry.ticket) ?? { id: entry.ticket, title, goal: ticket?.goal ?? '', acceptance: ticket?.acceptance ?? [], runs: [], shas: [], changedPaths: [] };
       byTicket.set(entry.ticket, { ...item, runs: entry.runId ? [...item.runs, entry.runId] : item.runs, shas: [...item.shas, entry.sha], changedPaths: [...new Set([...item.changedPaths, ...changedPaths])] });
     }
-    const tickets = [...byTicket.values()].map(item => ({ ...item, flaggedFiles: item.changedPaths, content: contentOf(product, item.changedPaths), links: linksOf(product, item.changedPaths) }));
+    const tickets = [...byTicket.values()].map(item => ({ ...item, flaggedFiles: item.changedPaths, content: contentOf(product, item.changedPaths), links: linksOf(product, item.changedPaths),
+      because: (decided.triggers ?? []).filter(entry => item.shas.includes(entry.sha)).flatMap(entry => entry.because.filter(cause => cause.reviewer === reviewer)) }));
+    const diff = kind === KINDS.outside ? patchesOf(product, tickets.flatMap(item => item.shas.map(sha => ({ id: item.id, sha, paths: changedOf(sha) })))) : null;
     if (!period.id) reviewBoundary({ teamRoot: instance, runId: id, reviewers: period.wrappers, periodic: true });
     const refused = triedOf(kept, reviewer, counted).at(-1), retryReason = refused ? refused.refusals.map(item => `${item.code}: ${item.detail}`).join('; ') : null;
     const briefs = briefsOf(instance, kind, reviewer, period.id), latest = briefs.at(-1), attempt = briefs.length + 1, rules = review.rules.filter(rule => rule.reviewer === reviewer);
@@ -248,13 +284,13 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = []) {
     // since its dispatch could not be judged.
     need(!latest || period.mine.some(line => line.briefAttempt === latest.attempt) || changedSince(product, latest).length || madeBefore(latest),
       `${reviewer}'s ${kind.name} brief ${latest?.attempt} has no judged transcript and no recorded no-answer; judge it first with: rw-batch.mjs ${kind.name} --reviewer ${reviewer} --transcript <agent-*.jsonl> --instance <instance-root>, or ${kind.name} --no-answer "<reason>" --reviewer ${reviewer} --instance <instance-root> if the dispatch left no transcript`);
-    const body = render({ kind, reviewer, id, attempt, interval, tickets, product, rules, adrs: review.adrs.map(path => join(instance, path)), protocol: protocolOf(instance), reading: wrapperReading(instance, period.wrappers[reviewer]), retryReason }), briefDigest = digest(body);
+    const body = render({ kind, reviewer, id, attempt, interval, tickets, diff, product, rules, adrs: review.adrs.map(path => join(instance, path)), protocol: protocolOf(instance), reading: wrapperReading(instance, period.wrappers[reviewer]), retryReason }), briefDigest = digest(body);
     const record = sealed({ schemaVersion: 1, stage: kind.briefStage, id, reviewer, wrapper: period.wrappers[reviewer], attempt, briefDigest, madeAt: at, interval, intervalSource, counted,
       tickets: tickets.map(({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links }) => ({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links })),
-      ruleIds: rules.map(rule => rule.id), adrs: review.adrs, ...(retryReason ? { retryReason } : {}) });
+      ruleIds: rules.map(rule => rule.id), adrs: review.adrs, ...decided, ...(retryReason ? { retryReason } : {}) });
     const made = keepBrief(briefFileOf(instance, id, reviewer, attempt), body, briefDigest), path = join(instance, BRIEF_FILE(kind, reviewer));
     writeFileSync(`${path}.tmp`, JSON.stringify({ schemaVersion: 1, id, reviewer, entries: [...briefs, record] }, null, 2) + '\n'); renameSync(`${path}.tmp`, path);
-    return { ...made, record };
+    return { ...made, record, ...(notice ? { notice } : {}) };
   } catch (error) { return refuse(kind, error); }
 }
 export const periodicBrief = options => briefOf(KINDS.periodic, options);
@@ -285,7 +321,8 @@ function record(kind, { instance, review, id, kept, brief }, reviewer, judged, m
   const passed = outcome !== 'accepted' ? [] : judged.tickets.filter(item => item.verdict === 'passed').flatMap(item => shasOf(item.id));
   const line = sealed({ schemaVersion: 1, stage: kind.line, id, reviewer, attempt, briefAttempt: brief.attempt, briefDigest: brief.briefDigest, interval: brief.interval, intervalSource: brief.intervalSource, outcome,
     counted: brief.counted, scope: brief.tickets.map(item => ({ ticket: item.id, runs: item.runs, shas: item.shas })), refusals: judged.refusals, transcript: judged.transcript ?? null,
-    reportDigest: judged.reportDigest ?? null, tokens, authorizedTokens, overrun: tokens === null || authorizedTokens === null ? null : tokens > authorizedTokens, findings, ...(kind === KINDS.outside ? { passed } : {}), at });
+    reportDigest: judged.reportDigest ?? null, tokens, authorizedTokens, overrun: tokens === null || authorizedTokens === null ? null : tokens > authorizedTokens, findings,
+    ...(kind === KINDS.outside ? { passed, ...(brief.triggers ? { triggers: brief.triggers, reviewList: brief.reviewList } : {}) } : {}), at });
   const codes = judged.refusals.map(item => item.code).join(', '), cost = tokens === null ? '' : `; ${tokens} token(s) of ${authorizedTokens ?? 'no'} authorized${line.overrun ? ', over' : ''}`;
   append(instance, kind, line, { accepted: `ACCEPTED (attempt ${line.attempt}): ${brief.tickets.length} ${kind.noun} reviewed, ${findings.length ? `${findings.length} finding(s) for the PM to file as tickets: ${findings.map(item => `${item.ticket} ${item.verdict}${item.fails.length ? ` (${item.fails.join(', ')})` : ''}`).join(', ')}` : 'no finding'}${cost}; nothing is held`,
     refused: `REFUSED (attempt ${line.attempt}): ${codes}${cost}`,
