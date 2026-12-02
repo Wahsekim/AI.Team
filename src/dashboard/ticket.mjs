@@ -210,7 +210,7 @@ function context(spec, run) {
   const events = journalOf(run.settlement, id)
   const exec = execState(result, events, id, live)
   return {
-    id, run, result, afterTicket, commit, events, exec, live, running: run.running?.byTicket.get(id) ?? null,
+    id, spec, run, result, afterTicket, commit, events, exec, live, running: run.running?.byTicket.get(id) ?? null,
     check: checkState(result, exec, live),
     planned: (run.after?.commits ?? []).some(c => c.ticket === id),
     status: statusOf({ result, afterTicket, committed: Boolean(commit), phase: run.phase, live }),
@@ -246,6 +246,12 @@ function estimateOf(plan) {
   } catch { return unavailable('the task data of the frozen brief is not JSON') }
 }
 
+// The kit method before injected per duty, or "none"; a batch opened before the kit recorded them has no entry.
+function methodsOf(spec) {
+  if (!spec.methods) return unavailable('not recorded: the batch opened before the kit recorded methods')
+  return available(Object.entries(spec.methods).map(([duty, choice]) => ({ duty, id: choice === 'none' ? 'none' : choice.id })), 'batch.json tickets[].methods')
+}
+
 function reviewOf(c) {
   const { run, id } = c
   const required = c.afterTicket?.review?.required ?? null
@@ -254,6 +260,7 @@ function reviewOf(c) {
   const total = run.totals.get(id)
   return {
     estimate: estimateOf(c.plan),
+    methods: methodsOf(c.spec),
     checkerCommands: commands ? available(commands.map(cmd => ({ command: cmd.command, exit: cmd.exitCode })), 'return.json results[].verifier.commandsRun') : unavailable('no verifier result yet'),
     reviewers: !run.after ? unavailable('batch not closed yet') : !required ? notApplicable('no reviewer trigger recorded for this ticket')
       : available(required.map(name => ({ name, verdict: last.get(name)?.tickets?.find(t => t.id === id)?.verdict ?? last.get(name)?.outcome ?? 'awaiting verdict' })), 'after.json tickets[].review.required, reviews.json entries[]'),
