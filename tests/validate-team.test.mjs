@@ -540,6 +540,28 @@ test('lifecycle entries from the method cutoff on FAIL without a Method line; ol
   assert.equal(code, 1, out)
   ;({ code, out } = await withFixture(COMPLETE_DEPLOYMENT, root => runValidator(root, '--mode', 'deployment')))
   assert.equal(code, 0, out); assert.match(out, /WARN - lifecycle-method: no 'Method required from: \[NNN\]' line/)
+  ;({ code, out } = await run(ledger(`## [002] builder - 2026-01-02T00:00:00Z\n- Brief: new\n- Method: none (a one-line fix)\n\n${engine}`)))
+  assert.equal(code, 0, out)
+  ;({ code, out } = await run(ledger(`## [002] builder - 2026-01-02T00:00:00Z\n- Brief: new\n- Method: (a one-line fix)\n\n${engine}`)))
+  assert.equal(code, 1, out); assert.match(out, /a reason may follow in parentheses/)
+})
+
+test('a charter cap restated in a review brief the kit wrote is not drift; one restated in a team file is', async () => {
+  const charter = '# Charter\n\n| Per-spawn worker cap | 200000 |\n'
+  const run = extra => withFixture({ ...COMPLETE_DEPLOYMENT, 'charter.md': charter, ...extra }, root => runValidator(root, '--mode', 'deployment'))
+  let { code, out } = await run({ 'reviews/briefs/rw-x/security-1.md': '# Brief\n\nThe charter, whole: Per-spawn worker cap 200000\n' })
+  assert.equal(code, 0, out); assert.match(out, /PASS - drift-caps/)
+  ;({ code, out } = await run({ 'agents/notes.md': 'Workers stop at 200000 tokens.\n' }))
+  assert.equal(code, 1, out); assert.match(out, /FAIL - drift-caps: charter cap value restated outside the charter table: 200000:\[agents\/notes\.md/)
+})
+
+test('a ticket diff quoted in a review brief is not band or model drift; the same lines in a team file are', async () => {
+  const quoted = '# Brief\n\n model: gpt-4o\n-model: sonnet\n| S | 45-75K |\n'
+  const run = path => withFixture({ ...COMPLETE_DEPLOYMENT, [path]: quoted }, root => runValidator(root, '--mode', 'deployment'))
+  let { code, out } = await run('reviews/briefs/rw-x/architect-1.md')
+  assert.equal(code, 0, out); assert.match(out, /PASS - drift-bands/); assert.match(out, /PASS - drift-models/)
+  ;({ code, out } = await run('docs/reviews/notes.md'))
+  assert.equal(code, 1, out); assert.match(out, /FAIL - drift-bands: .*docs\/reviews\/notes\.md/); assert.match(out, /FAIL - drift-models: .*docs\/reviews\/notes\.md/)
 })
 
 test('invalid --mode value fails fast', async () => {
