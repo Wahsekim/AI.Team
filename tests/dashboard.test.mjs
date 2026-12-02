@@ -4,8 +4,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, rmSync, existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, lstatSync, symlinkSync, chmodSync, rmSync, existsSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import { tmpdir } from 'node:os'
 import { collect } from '../src/dashboard/collect.mjs'
 import { render } from '../src/dashboard/render.mjs'
@@ -385,8 +385,8 @@ test('what this instance can never know is left out, not printed as unavailable 
   const snap = collect(join(FIXTURES, 'rw-instance'), OPTS)
   const html = render(snap)
   assert.equal(snap.quota.state, 'unavailable')
-  for (const named of [/quota-statusline\.mjs install/, /quota-statusline\.mjs decline/, /docs\/dashboard\.md/]) assert.match(snap.quota.reason, named, 'an undecided quota band names both answers and the doc')
-  assert.match(html, /data-quota-state="unavailable"[^]*quota-statusline\.mjs install/, 'the quota band says how it gets a source')
+  for (const named of [/quota-statusline\.mjs' install --instance '/, /quota-statusline\.mjs' decline --instance '/, /docs\/dashboard\.md/]) assert.match(snap.quota.reason, named, 'an undecided quota band names both answers and the doc')
+  assert.match(html, /data-quota-state="unavailable"[^]*quota-statusline\.mjs&#39; install --instance /, 'the quota band says how it gets a source')
   assert.ok(!html.includes('class="micro-fill"'), 'no quota bar without quota data')
   assert.ok(!/width:\s*0%/.test(html), 'no 0% bar')
   assert.equal(snap.milestone.state, 'not-applicable')
@@ -531,8 +531,12 @@ function userHome(settings) {
   }
   return home
 }
-const homeEnv = home => ({ ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), GIT_CONFIG_NOSYSTEM: '1' })
+function homeEnv(home, extra = {}) {
+  const { CLAUDE_CONFIG_DIR, ...env } = process.env
+  return { ...env, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), GIT_CONFIG_NOSYSTEM: '1', ...extra }
+}
 const quotaScript = (home, ...args) => spawnSync(process.execPath, [QUOTA_SCRIPT, ...args], { input: '', encoding: 'utf8', env: homeEnv(home) })
+const noTrace = result => assert.ok(!/^\s+at /m.test(result.stderr), `a message, not a stack trace: ${result.stderr}`)
 const asClaudeCode = (inst, home, input) => spawnSync('sh', ['-c', readJSON(join(inst, LOCAL_SETTINGS)).statusLine.command], { input, encoding: 'utf8', env: homeEnv(home) })
 
 test('install wires the status line for the instance, keeps the other settings and converges', () => {
@@ -577,27 +581,72 @@ test('install chains the status line of the user settings and prints nothing els
   assert.deepEqual(readJSON(join(inst, QUOTA_JSON)).windows, LIMITS)
 })
 
-test('--then falls back to the quota line when the chained command fails or hangs, and the sample is written either way', () => {
-  const inst = instance(), quota = join(inst, QUOTA_JSON)
+const pause = ms => new Promise(done => setTimeout(done, ms))
+const running = pid => { try { process.kill(pid, 0); return true } catch { return false } }
+const pidsIn = file => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(Number) : [])
+async function allGone(pids) {
+  for (let i = 0; i < 200 && pids.some(running); i++) await pause(10)
+  return !pids.some(running)
+}
+function killLeft(pids) {
+  for (const pid of pids.filter(running)) process.kill(pid, 'SIGKILL')
+}
+// A chained command that records its shell and one child, then outlives the timeout.
+const HANGS = pids => `echo $$ > '${pids}'; sleep 31 & echo $! >> '${pids}'; wait; echo late`
+
+test('--then falls back to the quota line when the chained command fails or hangs, and the sample is written either way', async () => {
+  const inst = instance(), quota = join(inst, QUOTA_JSON), pids = join(mkdtempSync(join(tmpdir(), 'dashboard-pids-')), 'pids')
   const run = (...then) => spawnSync(process.execPath, [QUOTA_SCRIPT, '--instance', inst, '--then', ...then], { input: statusline(LIMITS), encoding: 'utf8' })
   assert.equal(run('echo broken; exit 3').stdout, '5h 37%\n')
   assert.deepEqual(readJSON(quota).windows, LIMITS)
   rmSync(quota)
-  const started = Date.now()
-  assert.equal(run('sleep 20; echo late').stdout, '5h 37%\n')
-  assert.ok(Date.now() - started < 15000, 'a chained command that hangs is cut off')
+  try {
+    const started = Date.now()
+    assert.equal(run(`trap "" TERM; ${HANGS(pids)}`).stdout, '5h 37%\n')
+    assert.ok(Date.now() - started < 10000, 'a chained command that ignores SIGTERM is still cut off at the timeout')
+    assert.equal(pidsIn(pids).length, 2)
+    assert.ok(await allGone(pidsIn(pids)), 'the timeout leaves neither the shell nor its child running')
+  } finally { killLeft(pidsIn(pids)) }
   assert.deepEqual(readJSON(quota).windows, LIMITS)
   assert.equal(run().status, 2, '--then needs a command')
+  const empty = run('')
+  assert.equal(empty.status, 2, '--then needs a command that is not empty')
+  noTrace(empty)
+})
+
+test('a cancelled status line run takes the chained command with it', async () => {
+  const inst = instance(), pids = join(mkdtempSync(join(tmpdir(), 'dashboard-pids-')), 'pids')
+  const child = spawn(process.execPath, [QUOTA_SCRIPT, '--instance', inst, '--then', HANGS(pids)], { stdio: ['pipe', 'ignore', 'ignore'] })
+  try {
+    child.stdin.end(statusline(LIMITS))
+    for (let i = 0; i < 500 && pidsIn(pids).length < 2; i++) await pause(10)
+    assert.equal(pidsIn(pids).length, 2, 'the chained command started')
+    const closed = new Promise(done => child.on('close', done))
+    child.kill('SIGTERM')
+    await closed
+    assert.ok(await allGone(pidsIn(pids)), 'SIGTERM to the script leaves neither the shell nor its child running')
+  } finally { killLeft([child.pid, ...pidsIn(pids)]) }
+})
+
+test('--then does not wait for a job the chained command leaves in the background', () => {
+  const inst = instance(), pids = join(mkdtempSync(join(tmpdir(), 'dashboard-pids-')), 'pids')
+  try {
+    const started = Date.now()
+    const r = spawnSync(process.execPath, [QUOTA_SCRIPT, '--instance', inst, '--then', `sleep 31 & echo $! > '${pids}'; echo started`], { input: statusline(LIMITS), encoding: 'utf8' })
+    assert.equal(r.stdout, 'started\n')
+    assert.ok(Date.now() - started < 2500, 'the line is printed when the command exits, not at the timeout')
+  } finally { killLeft(pidsIn(pids)) }
 })
 
 test('install refuses another status line in settings.local.json until --replace', () => {
   const inst = instance(), home = userHome(), local = join(inst, LOCAL_SETTINGS)
   mkdirSync(join(inst, '.claude'), { recursive: true })
-  const other = JSON.stringify({ statusLine: { type: 'command', command: 'tee >(node quota-statusline.mjs --instance . >/dev/null) | sh other-line.sh' } })
+  const other = JSON.stringify({ statusLine: { type: 'command', command: 'tee >(node quota-statusline.mjs --instance . >/dev/null) | sh other-line.sh --key never-printed' } })
   writeFileSync(local, other)
   const refused = quotaScript(home, 'install', '--instance', inst)
   assert.equal(refused.status, 1)
-  assert.match(refused.stderr, /sh other-line\.sh[^]*--replace/, 'a line that pipes into the script by hand is still the owner\'s')
+  assert.match(refused.stderr, /settings\.local\.json already sets another status line[^]*--replace/, 'a line that pipes into the script by hand is still the owner\'s')
+  assert.ok(!refused.stderr.includes('never-printed'), 'the refusal prints nothing from the settings file')
   assert.equal(readFileSync(local, 'utf8'), other)
   assert.ok(!existsSync(join(inst, QUOTA_JSON)), 'a refused install writes nothing')
   assert.equal(quotaScript(home, 'install', '--instance', inst, '--replace').status, 0)
@@ -661,6 +710,145 @@ test('install and decline keep the machine-local files out of the instance\'s Gi
   writeFileSync(join(covered, '.gitignore'), '.claude/\n')
   assert.equal(quotaScript(home, 'install', '--instance', covered).status, 0)
   assert.equal(readFileSync(join(covered, '.gitignore'), 'utf8'), '.claude/\n', 'a wider rule already covers both files')
+})
+
+test('install and decline touch only the exact status line that install writes', () => {
+  const home = userHome()
+  const foreign = [
+    'node /opt/own/my-quota-statusline.mjs --instance prod --color',
+    `node /opt/own/my-statusline.js --theme dark; node ${QUOTA_SCRIPT} --instance /srv/x >/dev/null`,
+    `node '${QUOTA_SCRIPT}' --instance '/srv/x' | sh other-line.sh`,
+    `node '${QUOTA_SCRIPT}' --instance '/srv/x' --then 'sh own.sh'; sh other-line.sh`,
+  ]
+  for (const command of foreign) {
+    const inst = instance(), local = join(inst, LOCAL_SETTINGS), text = JSON.stringify({ statusLine: { type: 'command', command } })
+    writeFileSync(local, text)
+    assert.equal(quotaScript(home, 'install', '--instance', inst).status, 1, `install refuses: ${command}`)
+    assert.equal(quotaScript(home, 'decline', '--instance', inst).status, 0)
+    assert.equal(readFileSync(local, 'utf8'), text, `neither command changes: ${command}`)
+  }
+
+  const kit = join(mkdtempSync(join(tmpdir(), 'dashboard-kit-')), 'kit\nroot')
+  for (const part of ['scripts/quota-statusline.mjs', 'src/dashboard']) cpSync(fileURLToPath(new URL(`../${part}`, import.meta.url)), join(kit, part), { recursive: true })
+  const inst = instance(), local = join(inst, LOCAL_SETTINGS)
+  const copy = verb => spawnSync(process.execPath, [join(kit, 'scripts/quota-statusline.mjs'), verb, '--instance', inst], { input: '', encoding: 'utf8', env: homeEnv(home) })
+  assert.equal(copy('install').status, 0)
+  const again = copy('install')
+  assert.equal(again.status, 0, `a kit path with a newline is still the kit's line: ${again.stderr}`)
+  assert.equal(copy('decline').status, 0)
+  assert.deepEqual(readJSON(local), {}, 'and decline removes it')
+})
+
+test('the commands the undecided quota band names run as copied, from any folder', () => {
+  const home = userHome(), elsewhere = mkdtempSync(join(tmpdir(), 'dashboard-cwd-'))
+  for (const [index, source] of [[1, 'wired'], [2, 'declined']]) {
+    const inst = join(mkdtempSync(join(tmpdir(), 'dashboard-')), "team's root")
+    cpSync(join(FIXTURES, 'rw-instance'), inst, { recursive: true })
+    const reason = collect(relative(process.cwd(), inst), OPTS).quota.reason
+    const commands = reason.match(/(node '.*' install --instance '.*') to show the plan limits, or (node '.*' decline --instance '.*') to remove this band/)
+    assert.ok(commands, `the reason holds both commands: ${reason}`)
+    const ran = spawnSync('sh', ['-c', commands[index]], { cwd: elsewhere, input: '', encoding: 'utf8', env: homeEnv(home) })
+    assert.equal(ran.status, 0, ran.stderr)
+    assert.equal(readJSON(join(inst, QUOTA_JSON)).source, source)
+  }
+})
+
+test('install keeps the mode of the settings file and never writes over a symbolic link', () => {
+  const home = userHome(), inst = instance(), local = join(inst, LOCAL_SETTINGS)
+  writeFileSync(local, '{}')
+  chmodSync(local, 0o600)
+  assert.equal(quotaScript(home, 'install', '--instance', inst).status, 0)
+  assert.equal(statSync(local).mode & 0o777, 0o600, 'a private settings file stays private')
+
+  const linked = instance(), link = join(linked, LOCAL_SETTINGS), target = join(mkdtempSync(join(tmpdir(), 'dashboard-target-')), 'settings.json')
+  writeFileSync(target, '{"env":{"KEPT":"1"}}')
+  symlinkSync(target, link)
+  const refused = quotaScript(home, 'install', '--instance', linked)
+  assert.equal(refused.status, 1)
+  assert.match(refused.stderr, /settings\.local\.json is not a regular file \(a symbolic link is not followed\)/)
+  assert.ok(lstatSync(link).isSymbolicLink(), 'the link stays a link')
+  assert.equal(readFileSync(target, 'utf8'), '{"env":{"KEPT":"1"}}')
+  assert.ok(!existsSync(join(linked, QUOTA_JSON)), 'a refused install writes nothing')
+
+  for (const verb of ['install', 'decline']) {
+    const repo = instance(), ignore = join(repo, '.gitignore'), shared = join(mkdtempSync(join(tmpdir(), 'dashboard-target-')), 'ignore')
+    execFileSync('git', ['-C', repo, 'init', '-q'], { env: homeEnv(home) })
+    writeFileSync(shared, 'node_modules/\n')
+    symlinkSync(shared, ignore)
+    const r = quotaScript(home, verb, '--instance', repo)
+    assert.equal(r.status, 1, verb)
+    assert.match(r.stderr, /\.gitignore is not a regular file \(a symbolic link is not followed\)/)
+    assert.ok(lstatSync(ignore).isSymbolicLink())
+    assert.equal(readFileSync(shared, 'utf8'), 'node_modules/\n')
+    assert.ok(!existsSync(join(repo, LOCAL_SETTINGS)) && !existsSync(join(repo, QUOTA_JSON)), `a refused ${verb} writes nothing`)
+  }
+})
+
+test('install says when Git already tracks a machine-local file, and that the .gitignore change needs a commit', () => {
+  const home = userHome(), inst = instance()
+  execFileSync('git', ['-C', inst, 'init', '-q'], { env: homeEnv(home) })
+  writeFileSync(join(inst, LOCAL_SETTINGS), '{}')
+  execFileSync('git', ['-C', inst, 'add', LOCAL_SETTINGS], { env: homeEnv(home) })
+  const first = quotaScript(home, 'install', '--instance', inst)
+  assert.equal(first.status, 0, first.stderr)
+  assert.match(first.stdout, /^ignored: added [^\n]*\.gitignore[^\n]*Commit/m, 'the new ignore lines need a commit')
+  assert.match(first.stdout, /^tracked: [^\n]*git -C '[^\n]*' rm --cached \.claude\/settings\.local\.json\b/m, 'an ignore line does not untrack a file')
+  assert.ok(!/rm --cached[^\n]*quota\.json/.test(first.stdout), 'only the tracked file is named')
+  assert.match(quotaScript(home, 'install', '--instance', inst).stdout, /^tracked: /m, 'said again until the file is untracked')
+})
+
+test('install reads the user settings from CLAUDE_CONFIG_DIR when it is set', () => {
+  const inst = instance(), home = userHome({ statusLine: { type: 'command', command: 'echo "home line"' } })
+  const config = mkdtempSync(join(tmpdir(), 'dashboard-config-'))
+  writeFileSync(join(config, 'settings.json'), JSON.stringify({ statusLine: { type: 'command', command: 'echo "config dir line"' } }))
+  const installed = spawnSync(process.execPath, [QUOTA_SCRIPT, 'install', '--instance', inst], { input: '', encoding: 'utf8', env: homeEnv(home, { CLAUDE_CONFIG_DIR: config }) })
+  assert.equal(installed.status, 0, installed.stderr)
+  assert.match(installed.stdout, /^chained: [^\n]*user settings/m)
+  assert.equal(asClaudeCode(inst, home, statusline(LIMITS)).stdout, 'config dir line\n')
+})
+
+test('install chains the shared project status line before the user one, and names the level only', () => {
+  const inst = instance(), home = userHome({ statusLine: { type: 'command', command: 'echo "user line"' } })
+  writeFileSync(join(inst, '.claude/settings.json'), JSON.stringify({ statusLine: { type: 'command', command: 'echo "shared line" # never-printed' } }))
+  const installed = quotaScript(home, 'install', '--instance', inst)
+  assert.equal(installed.status, 0, installed.stderr)
+  assert.match(installed.stdout, /^chained: [^\n]*shared project settings/m)
+  assert.ok(!installed.stdout.includes('never-printed'), 'the output never holds the command')
+  assert.equal(asClaudeCode(inst, home, statusline(LIMITS)).stdout, 'shared line\n', 'the line the owner saw before install')
+
+  const userOnly = instance()
+  assert.match(quotaScript(home, 'install', '--instance', userOnly).stdout, /^chained: [^\n]*user settings/m)
+  assert.equal(asClaudeCode(userOnly, home, statusline(LIMITS)).stdout, 'user line\n')
+})
+
+test('a second install keeps the other keys of its status line, and never chains the kit script to itself', () => {
+  const inst = instance(), local = join(inst, LOCAL_SETTINGS)
+  const home = userHome({ statusLine: { type: 'command', command: `node ${QUOTA_SCRIPT} --instance ${inst}` } })
+  assert.equal(quotaScript(home, 'install', '--instance', inst).status, 0)
+  assert.ok(!readJSON(local).statusLine.command.includes('--then'), 'a user status line that is this script is not chained')
+  assert.equal(asClaudeCode(inst, home, statusline(LIMITS)).stdout, '5h 37%\n')
+  editJSON(local, settings => ({ ...settings, statusLine: { ...settings.statusLine, padding: 0, refreshInterval: 5 } }))
+  const edited = readJSON(local)
+  assert.equal(quotaScript(home, 'install', '--instance', inst).status, 0)
+  assert.deepEqual(readJSON(local), edited, 'padding and refreshInterval survive')
+})
+
+test('install answers a folder it cannot write with a message, not a stack trace', () => {
+  const home = userHome(), bare = mkdtempSync(join(tmpdir(), 'dashboard-'))
+  writeFileSync(join(bare, '.claude'), '')
+  const file = quotaScript(home, 'install', '--instance', bare)
+  assert.equal(file.status, 1)
+  assert.match(file.stderr, /\.claude/)
+  noTrace(file)
+
+  const inst = instance()
+  chmodSync(join(inst, '.claude'), 0o555)
+  try {
+    const readOnly = quotaScript(home, 'install', '--instance', inst)
+    assert.equal(readOnly.status, 1)
+    assert.match(readOnly.stderr, /\.claude/)
+    noTrace(readOnly)
+  } finally { chmodSync(join(inst, '.claude'), 0o755) }
 })
 
 function outRun() {

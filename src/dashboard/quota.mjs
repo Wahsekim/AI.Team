@@ -5,14 +5,19 @@
 //   { source: 'wired' | 'declined', decided_at }   the owner's answer, before any sample
 //   { sampled_at, windows, ... }                    a sample (`source: 'statusline'` when the script wrote it)
 import { readFileSync, existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { available, stale, unavailable, notApplicable } from './model.mjs'
 
 export const QUOTA_FILE = '.claude/quota.json'
 const STALE_MS = 5 * 60 * 1000
 const WINDOWS = ['five_hour', 'seven_day']
 
-const UNDECIDED = unavailable('not set up: run scripts/quota-statusline.mjs install to show the plan limits, or scripts/quota-statusline.mjs decline to remove this band (docs/dashboard.md, Quota)')
+export const QUOTA_SCRIPT = fileURLToPath(new URL('../../scripts/quota-statusline.mjs', import.meta.url))
+export const shellQuote = text => `'${text.replaceAll("'", "'\\''")}'`
+// Absolute paths, so the owner can paste either command into a terminal in any folder.
+const answer = (verb, inst) => `node ${shellQuote(QUOTA_SCRIPT)} ${verb} --instance ${shellQuote(resolve(inst))}`
+const undecided = inst => unavailable(`not set up: run ${answer('install', inst)} to show the plan limits, or ${answer('decline', inst)} to remove this band (docs/dashboard.md, Quota)`)
 const DECIDED = {
   wired: unavailable('wired, no sample yet: waiting for the first reply of a Claude Code session started in the instance folder'),
   declined: notApplicable('the owner declined the plan limits (scripts/quota-statusline.mjs decline)'),
@@ -21,7 +26,7 @@ const DECIDED = {
 // `path` is --quota; without it the instance's own file, which the statusline script writes.
 export function readQuota(inst, path, now) {
   const file = path ?? join(inst, QUOTA_FILE)
-  if (!path && !existsSync(file)) return UNDECIDED
+  if (!path && !existsSync(file)) return undecided(inst)
   let raw
   try { raw = JSON.parse(readFileSync(file, 'utf8')) } catch (error) { return unavailable(`quota file unreadable: ${error.message}`) }
   if (Object.hasOwn(DECIDED, raw?.source)) return DECIDED[raw.source]

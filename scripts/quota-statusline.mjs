@@ -8,17 +8,16 @@
 // As the status line, Claude Code pipes its statusline JSON on stdin; this writes its rate_limits
 // with the sampling time to <instance>/.claude/quota.json and prints one line.
 // It reads no credential, token or keychain: stdin, and for install the statusLine
-// command of the user settings. Contract: docs/dashboard.md.
-import { readFileSync, writeFileSync, renameSync, mkdirSync, rmSync, existsSync, statSync } from 'node:fs'
+// command of the shared project settings and of the user settings. Contract: docs/dashboard.md.
+import { readFileSync, writeFileSync, renameSync, mkdirSync, rmSync, chmodSync, existsSync, statSync, lstatSync } from 'node:fs'
 import { join, resolve, dirname } from 'node:path'
 import { homedir } from 'node:os'
-import { spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
-import { QUOTA_FILE } from '../src/dashboard/quota.mjs'
+import { spawn, spawnSync } from 'node:child_process'
+import { QUOTA_FILE, QUOTA_SCRIPT as SCRIPT, shellQuote as quote } from '../src/dashboard/quota.mjs'
 
-const SCRIPT = fileURLToPath(import.meta.url)
 const LOCAL_SETTINGS = '.claude/settings.local.json'
 const THEN_TIMEOUT_MS = 3000
+const BACKGROUND_GRACE_MS = 100
 const USAGE = 'usage: node scripts/quota-statusline.mjs [install|decline] --instance <root>   (status line: [--then \'<command>\']; install: [--replace])'
 // mode -> flag -> whether it takes a value
 const FLAGS = {
@@ -40,22 +39,32 @@ function parse(argv) {
     if (!Object.hasOwn(FLAGS[mode], flag) || (FLAGS[mode][flag] && args[i + 1] === undefined)) fail(USAGE, 2)
     opts[flag.slice(2)] = FLAGS[mode][flag] ? args[++i] : true
   }
-  if (!opts.instance) fail(USAGE, 2)
+  if (!opts.instance || opts.then?.trim() === '') fail(USAGE, 2)
   if (!existsSync(opts.instance) || !statSync(opts.instance).isDirectory())
     fail(`instance root not found: ${resolve(opts.instance)}; fix --instance${mode === 'sample' ? ' in the statusLine command' : ''}`, 2)
   return { mode, root: resolve(opts.instance), opts }
 }
 
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')) } catch { return null } }
-const quote = text => `'${text.replaceAll("'", "'\\''")}'`
-// A command that only pipes into this script is the owner's own line, not the one install writes.
-const ours = settings => /^node \S.*quota-statusline\.mjs'? --instance /.test(settings.statusLine?.command ?? '')
+const KIT = `node ${quote(SCRIPT)}`, WORD = String.raw`'(?:[^']|'\\'')*'`
+const INSTALLED = new RegExp(`^ --instance ${WORD}(?: --then ${WORD})?$`)
+// Only the whole command that install writes is the kit's to replace or remove. Anything before or after it makes the line the owner's.
+const ours = command => typeof command === 'string' && command.startsWith(KIT) && INSTALLED.test(command.slice(KIT.length))
+// The line an earlier doc had owners write by hand: this script alone, so there is nothing to chain.
+const byHand = command => /^node\s+(\S+)\s+--instance\s+[\w./~-]+$/.exec(command.trim())?.[1].replace(/^(['"])(.*)\1$/, '$2') === SCRIPT
+
+function regularOrAbsent(path) {
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (stat && !stat.isFile()) fail(`${path} is not a regular file (a symbolic link is not followed); put a regular file there, then run this again`, 1)
+  return stat
+}
 
 function writeAtomic(path, text) {
-  const tmp = `${path}.${process.pid}.tmp`
+  const tmp = `${path}.${process.pid}.tmp`, stat = regularOrAbsent(path), mode = stat ? stat.mode & 0o7777 : 0o666
   mkdirSync(dirname(path), { recursive: true })
   try {
-    writeFileSync(tmp, text)
+    writeFileSync(tmp, text, { mode })
+    if (stat) chmodSync(tmp, mode)
     renameSync(tmp, path)
   } catch (error) {
     rmSync(tmp, { force: true })
@@ -70,6 +79,19 @@ function readLocalSettings(path) {
   return settings
 }
 
+// The status line the owner sees without the kit's: the shared project one hides the user one.
+function ownerLine(root) {
+  const levels = [
+    ['shared project settings', join(root, '.claude/settings.json')],
+    ['user settings', join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json')],
+  ]
+  for (const [level, path] of levels) {
+    const command = readJSON(path)?.statusLine?.command
+    if (typeof command === 'string' && command.trim() !== '') return { level, path, command }
+  }
+  return null
+}
+
 // The owner's answer stays in the quota file until a sample replaces it. A repeated answer
 // keeps its date, and `wired` never replaces a sample.
 function recordDecision(root, source) {
@@ -79,41 +101,73 @@ function recordDecision(root, source) {
 }
 
 // Both files are local to this machine. check-ignore exits 1 for a path no rule covers,
-// and 128 outside a Git work tree, where nothing is written.
+// and 128 outside a Git work tree, where nothing is written. The write is returned, so that
+// a .gitignore this script will not write refuses the command before any other file changes.
 function ignoreInGit(root, files) {
-  const missing = files.filter(file => spawnSync('git', ['-C', root, 'check-ignore', '-q', '--no-index', file]).status === 1)
-  if (!missing.length) return ''
-  const path = join(root, '.gitignore'), text = existsSync(path) ? readFileSync(path, 'utf8') : ''
-  writeAtomic(path, `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}${missing.map(file => `${file}\n`).join('')}`)
-  return `ignored: added ${missing.join(' and ')} to ${path}, they are local to this machine\n`
+  const git = (...args) => spawnSync('git', ['-C', root, ...args]).status
+  const missing = files.filter(file => git('check-ignore', '-q', '--no-index', file) === 1)
+  const tracked = files.filter(file => git('ls-files', '--error-unmatch', '--', file) === 0)
+  const path = join(root, '.gitignore')
+  if (missing.length) regularOrAbsent(path)
+  return () => {
+    if (missing.length) {
+      const text = existsSync(path) ? readFileSync(path, 'utf8') : ''
+      writeAtomic(path, `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}${missing.map(file => `${file}\n`).join('')}`)
+    }
+    return (missing.length ? `ignored: added ${missing.join(' and ')} to ${path}, they are local to this machine. Commit that change\n` : '')
+      + (tracked.length ? `tracked: Git already tracks ${tracked.join(' and ')}, and an ignore line does not apply to a tracked file. Run git -C ${quote(root)} rm --cached ${tracked.join(' ')}, then commit\n` : '')
+  }
 }
 
 function install(root, { replace }) {
-  const path = join(root, LOCAL_SETTINGS), settings = readLocalSettings(path)
-  if (settings.statusLine !== undefined && !ours(settings) && !replace)
-    fail(`${path} already sets another status line (${settings.statusLine?.command ?? JSON.stringify(settings.statusLine)}); run install again with --replace to put the quota line in its place`, 1)
-  const userSettings = join(homedir(), '.claude/settings.json'), own = readJSON(userSettings)?.statusLine?.command
-  const chained = typeof own === 'string' && own.trim() !== ''
-  const command = `node ${quote(SCRIPT)} --instance ${quote(root)}${chained ? ` --then ${quote(own)}` : ''}`
-  writeAtomic(path, `${JSON.stringify({ ...settings, statusLine: { type: 'command', command } }, null, 2)}\n`)
+  const path = join(root, LOCAL_SETTINGS), settings = readLocalSettings(path), kept = ours(settings.statusLine?.command)
+  if (settings.statusLine !== undefined && !kept && !replace)
+    fail(`${path} already sets another status line; run install again with --replace to put the quota line in its place`, 1)
+  const own = ownerLine(root), chained = own !== null && !ours(own.command) && !byHand(own.command)
+  const command = `${KIT} --instance ${quote(root)}${chained ? ` --then ${quote(own.command)}` : ''}`
+  const ignore = ignoreInGit(root, [LOCAL_SETTINGS, QUOTA_FILE])
+  writeAtomic(path, `${JSON.stringify({ ...settings, statusLine: { ...(kept ? settings.statusLine : {}), type: 'command', command } }, null, 2)}\n`)
   recordDecision(root, 'wired')
   process.stdout.write(`wired: statusLine in ${path} runs this script for ${root}\n`
-    + (chained ? `chained: the status line command of ${userSettings} still prints the line (--then)\n` : '')
-    + ignoreInGit(root, [LOCAL_SETTINGS, QUOTA_FILE])
+    + (chained ? `chained: the status line of the ${own.level} (${own.path}) still prints the line (--then). It is copied as it is now: run install again after you change it\n`
+      : own ? `not chained: the status line of the ${own.level} (${own.path}) is this script already\n` : '')
+    + ignore()
     + `next: start a new Claude Code session in ${root} (one that already runs there also works), accept the workspace trust dialog, send one message. The dashboard shows the limits after the first reply.\n`)
 }
 
 function decline(root) {
-  const path = join(root, LOCAL_SETTINGS), settings = readLocalSettings(path), unwired = ours(settings)
-  if (unwired) writeAtomic(path, `${JSON.stringify(Object.fromEntries(Object.entries(settings).filter(([key]) => key !== 'statusLine')), null, 2)}\n`)
+  const path = join(root, LOCAL_SETTINGS), { statusLine, ...rest } = readLocalSettings(path), unwired = ours(statusLine?.command)
+  const ignore = ignoreInGit(root, [QUOTA_FILE])
+  if (unwired) writeAtomic(path, `${JSON.stringify(rest, null, 2)}\n`)
   recordDecision(root, 'declined')
   process.stdout.write(`declined: ${join(root, QUOTA_FILE)} records it, the dashboard leaves the quota band out\n`
     + (unwired ? `unwired: removed the statusLine that install wrote from ${path}\n` : '')
-    + ignoreInGit(root, [QUOTA_FILE])
+    + ignore()
     + 'To show the limits later, run install.\n')
 }
 
-function sample(root, { then }) {
+// The command gets its own process group, so the timeout and a cancelled run kill everything it started.
+function runChained(command, input) {
+  return new Promise(done => {
+    const child = spawn(command, { shell: true, detached: true, stdio: ['pipe', 'pipe', 'ignore'] })
+    const killGroup = () => { try { process.kill(-child.pid, 'SIGKILL') } catch { /* nothing left to kill */ } }
+    let out = ''
+    for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, () => { killGroup(); process.kill(process.pid, signal) })
+    setTimeout(() => { killGroup(); done(null) }, THEN_TIMEOUT_MS)
+    child.on('error', () => done(null))
+    child.stdin.on('error', () => {}) // a command that never reads stdin closes the pipe before the write
+    child.stdin.end(input)
+    child.stdout.setEncoding('utf8').on('data', chunk => { out += chunk })
+    child.once('exit', code => {
+      if (code !== 0) return done(null)
+      // A job the command left in the background holds stdout open: it is not waited for.
+      child.stdout.once('close', () => done(out))
+      setTimeout(() => done(out), BACKGROUND_GRACE_MS)
+    })
+  })
+}
+
+async function sample(root, { then }) {
   const raw = readFileSync(0)
   let input
   try { input = JSON.parse(raw.toString('utf8')) } catch { input = null }
@@ -124,9 +178,15 @@ function sample(root, { then }) {
   if (Object.keys(windows).length) writeAtomic(join(root, QUOTA_FILE), `${JSON.stringify({ source: 'statusline', sampled_at: new Date().toISOString(), windows })}\n`)
   const label = { five_hour: '5h', seven_day: '7d' }
   const line = `${Object.entries(windows).map(([key, w]) => `${label[key]} ${Math.round(w.used_percentage)}%`).join(' · ') || 'plan limits not reported yet'}\n`
-  const chained = then === undefined ? null : spawnSync(then, { shell: true, input: raw, timeout: THEN_TIMEOUT_MS, stdio: ['pipe', 'pipe', 'ignore'], encoding: 'utf8' })
-  process.stdout.write(chained?.status === 0 ? chained.stdout : line)
+  const chained = then === undefined ? null : await runChained(then, raw)
+  // Exit here: a background job of the chained command may still hold its pipe.
+  process.stdout.write(chained ?? line, () => process.exit(0))
 }
 
 const { mode, root, opts } = parse(process.argv.slice(2))
-;({ sample, install, decline })[mode](root, opts)
+try {
+  await ({ sample, install, decline })[mode](root, opts)
+} catch (error) {
+  if (!error?.syscall) throw error
+  fail(`${error.message}; the instance root and its .claude folder must be folders this user can write to. Fix that, then run this again`, 1)
+}
