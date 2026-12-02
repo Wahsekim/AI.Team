@@ -524,6 +524,24 @@ test('R-05: deployment lifecycle without a counter line FAILS', async () => {
   })
 })
 
+test('lifecycle entries from the method cutoff on FAIL without a Method line; older and engine entries are exempt', async () => {
+  const ledger = entries => `# Lifecycle\n\n## [001] builder - 2026-01-01T00:00:00Z\n- Brief: old\n\nMethod required from: [002]\n\n${entries}\nNext NNN to assign: 005\n`
+  const engine = '### BATCH 2026-01-02 rw-x — 1 round\n## [003] proj-exec worker — passed, ~1 tok, done\n## [004] guardian (chaos) — status: ok\n'
+  const run = text => withFixture({ ...COMPLETE_DEPLOYMENT, 'agents/lifecycle.md': text }, root => runValidator(root, '--mode', 'deployment'))
+  let { code, out } = await run(ledger(`## [002] builder - 2026-01-02T00:00:00Z\n- Brief: new\n- Method: none\n\n${engine}`))
+  assert.equal(code, 0, out); assert.match(out, /PASS - lifecycle-method: every entry from \[002\] on records its method/)
+  ;({ code, out } = await run(ledger(`## [002] builder - 2026-01-02T00:00:00Z\n- Brief: new\n- Method: matt/diagnosing-bugs\n\n${engine}`)))
+  assert.equal(code, 0, out)
+  ;({ code, out } = await run(ledger(`## [002] builder - 2026-01-02T00:00:00Z\n- Brief: new\n- Method: none           # copied with the template's comment\n\n${engine}`)))
+  assert.equal(code, 0, out)
+  ;({ code, out } = await run(ledger(`## [002] builder - 2026-01-02T00:00:00Z\n- Brief: new\n\n${engine}`)))
+  assert.equal(code, 1, out); assert.match(out, /FAIL - lifecycle-method: entries from \[002\] on without a '- Method: <id> \| none' line: 002 /)
+  ;({ code, out } = await run(ledger(`## [002] builder - 2026-01-02T00:00:00Z\n- Brief: new\n- Method:\n\n${engine}`)))
+  assert.equal(code, 1, out)
+  ;({ code, out } = await withFixture(COMPLETE_DEPLOYMENT, root => runValidator(root, '--mode', 'deployment')))
+  assert.equal(code, 0, out); assert.match(out, /WARN - lifecycle-method: no 'Method required from: \[NNN\]' line/)
+})
+
 test('invalid --mode value fails fast', async () => {
   await withFixture(FRESH_KIT, async root => {
     const { code, out } = await runValidator(root, '--mode', 'bogus')

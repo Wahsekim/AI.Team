@@ -11,6 +11,7 @@ Rotation: slim-active + archive — the standing rule in
 - Ticket: {{TICKET_ID | none}}
 - Spawned by: {{PM_NAME}}
 - Brief: {{ONE_LINE_SCOPE}}
+- Method: {{METHOD_ID | none}}           # the kit method the brief carries (agents/templates.md); none is a normal answer
 - Model: {{MODEL | per agents/roster.md}}
 - Reasoning: {{REASONING | per agents/roster.md}}
 - Estimated tokens: {{INTEGER}}
@@ -34,6 +35,14 @@ Rotation: slim-active + archive — the standing rule in
 ## Counter
 
 Next NNN to assign: **001**
+
+Method required from: [001]
+
+`scripts/validate-team.sh` fails on an entry numbered at or above this marker
+that has no `- Method:` line. A ledger started before the field existed adds
+the line once, with the next NNN to assign, so its older entries stay valid.
+Engine entries directly under a `### BATCH` header are exempt: the batch
+record holds their method.
 
 ## Counter and header rules
 

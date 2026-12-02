@@ -22,7 +22,7 @@ test('F1: deterministic detached preview, bounded cross-layer task, existing eng
   assert.equal(output.enginePlanItem.verifierAgentType, 'sample-worker-check');
   assert.equal(output.enginePlanItem.title, 'Retry failed tag-list loading');
   assert.deepEqual(output.assignment.expectedPaths, ['src/tag-list/view.ts', 'src/api/tags.ts', 'tests/tag-list/retry.test.ts']);
-  assert.deepEqual(output.assignment.skills, []);
+  assert.deepEqual(output.assignment.methods, []);
   for (const duty of ['exec', 'check']) {
     const brief = output.renderedBriefs[duty];
     assert.match(brief, /No commits, pushes, deployment, delegation/);

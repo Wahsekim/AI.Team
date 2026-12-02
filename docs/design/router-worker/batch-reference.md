@@ -15,7 +15,8 @@ the kit does not cover. The runbook sends you to a section here by its title.
       "goal": "Recover the list after a failed request",
       "acceptance": ["Failed loading shows Retry", "Retry reissues the request"],
       "paths": ["src/tag-list/**", "src/api/tags.ts"],
-      "estimate": { "execTokens": 12000, "checkTokens": 6000, "reworkTokens": 6000 } }
+      "estimate": { "execTokens": 12000, "checkTokens": 6000, "reworkTokens": 6000 },
+      "methods": { "check": "none" } }
   ],
   "verificationCommands": ["npm run test:tag-list"],
   "sensitivePaths": ["src/auth/**"],
@@ -29,6 +30,7 @@ the kit does not cover. The runbook sends you to a section here by its title.
 | `paths` | What the ticket's worker may write: a file, or a folder grant ending in `/**`. Never under `.git` or `.claude`. At most 100 paths over the whole batch |
 | `expectedPaths` | The files the worker is expected to touch; by default the `paths` that are files. Required when a ticket grants only folders |
 | `estimate` | Input-side tokens for execution, check and rework; their sum may not exceed the authorization per ticket |
+| `methods` | Required: for each duty that has an entry in `config/router-worker/catalog.json`, the id of one of its methods or `"none"`. A ticket without it, or with an id the catalog does not hold for that duty, is refused, and the refusal lists the valid values. "before" renders a chosen method into that duty's frozen brief (`Selected method: <id> (<digest>)`, under the 20000-character cap of a brief) and freezes its receipt in the ticket's record entry; `"none"` is frozen as is. `settle` writes `methods selected: <n> of <m> tickets` in its record and ledger line |
 | `sensitivePaths` | Paths whose tickets Security always reviews ([ADR 0011](../../../decisions/0011-router-worker-batch-review.md), decision 6). They are judged against `paths`, which is what bounds the worker, not against the plan: a ticket whose grant covers a sensitive path, or lies under one, is declared sensitive (`sensitivePath:<entry>`). An entry written as a bare folder (`src/auth`) guards everything under it. At least one entry |
 | `riskFlags` (optional) | 1 to 10 plain names (`auth`, `payments`), each named once. Each declares the ticket sensitive (`riskFlag:<name>`). What a ticket declares is frozen in the record as its `declared` list. A declared-sensitive ticket that passed and changed something is flagged for Security on every changed path, even when no trigger matches, and is not committed without a passed Security verdict; one that changed nothing is not committed, so it is not flagged |
 | `commitMessage` (optional) | The message of the ticket's commit, one line; by default `<id>: <title>` |

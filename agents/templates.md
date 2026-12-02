@@ -17,7 +17,11 @@ For a match run `node scripts/role-skills.mjs brief ROLE TASK` from the kit
 root. Use stdout in the PM's planning context or append it verbatim to **only**
 the matching worker/verifier brief. Count its size against the brief budget;
 do not read entire packs at wake. On verification/render error stop that
-selection and report it. See [update and distribution policy](../docs/role-skills.md).
+selection and report it. Record the choice in the lifecycle entry as
+`- Method: <source>/<name>` (as the `Selected method:` line names it, without
+`@<commit>`) or `- Method: none`; `scripts/validate-team.sh` fails an entry
+without it. A Router/Worker batch ticket takes its method in `BATCH.json`
+instead. See [update and distribution policy](../docs/role-skills.md).
 
 ## Global Worker Rules
 
