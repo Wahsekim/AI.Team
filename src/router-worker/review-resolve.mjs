@@ -6,7 +6,7 @@ import { git, gitRun, acquireLease, releaseLease } from './lease.mjs';
 import { readBoundary, closeBoundary, stateOf } from './write-boundary.mjs';
 import { runCommands, confirmedOf } from './run-commands.mjs';
 import { AFTER_FILE, RESOLUTION_FILE, RUN_ID, TICKET_ID, changedPaths, contentOf, entriesOf, hooksOf, plain, HOOKS_MOVED } from './batch.mjs';
-import { openBatch, intact, Refusal, IN_PROGRESS, ABANDON, HELD_REASONS, DEPENDENCY_HELD, waitingOn, alive } from './batch-close.mjs';
+import { openBatch, intact, Refusal, IN_PROGRESS, ABANDON, HELD_REASONS, DEPENDENCY_HELD, waitingOn, alive, treeOf, writesOutside } from './batch-close.mjs';
 import { reviewGate, verdictsOf, briefsOf, finalOf } from './review-judge.mjs';
 
 // ADR 0011, decisions 14 and 15, with the owner's answer of 2026-11-20: once the reviews are over, each ticket a review
@@ -215,14 +215,16 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
     for (const commit of commits.filter(entry => waits[entry.ticket])) hold(commit, DEPENDENCY_HELD, waits[commit.ticket]);
 
     if (first !== -1 && !journal.verification && commits.slice(first + 1).some(commit => !isRemoved(commit.ticket))) {
-      const toCommit = commits.filter(commit => !isRemoved(commit.ticket));
+      const toCommit = commits.filter(commit => !isRemoved(commit.ticket)), committing = new Set(toCommit.flatMap(commit => commit.paths));
       const { allowed, commands, dropped } = confirmedOf(instance, batch.verificationCommands);
+      // What Git shows outside the tickets to commit, as after keeps it (review R02-01).
+      const rest = () => treeOf(product, batch.productHead, file => !committing.has(file)), aside = rest();
       const runs = run({ productRoot: product, commands, frozen: batch.verificationCommands, allowed });
       need(!runs.errors, runs.errors?.[0]?.reason);
       // No confirmed command left to run proves nothing about the tickets that remain.
       const failed = !runs.length || runs.some(entry => entry.exit !== 0 || entry.timedOut);
       save({ ...journal, verification: { ran: true, failed, commands: runs.map(({ command, exit, timedOut, outputDigest, tail }) => ({ command, exit, timedOut, outputDigest, tail })), dropped,
-        changed: drift(toCommit).sort() } });
+        changed: drift(toCommit).sort(), ...writesOutside(product, batch.productHead, aside, rest()) } });
     }
     for (const commit of heldAfterVerification(commits, first, journal.verification)) hold(commit, AFTER_REMOVAL);
 
