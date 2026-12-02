@@ -37,6 +37,7 @@ one per ticket, in run order.
 | `executionMode` | always `wrappers` |
 | `failurePolicy` | always `halt-on-failure` (`continue` needs per-ticket isolation, which does not exist) |
 | `standingBatch` | `true` for a [standing batch](batch.md) only, absent otherwise: the engine tells the Guardian that no observer watches the run and that the ceiling comes from the owner's limits |
+| `workerRules`, `guardRules` | with `standingBatch` only: each duty's rules section, rendered once from the policy's `workerRules`; the engine appends `workerRules.exec` and `.check` to the worker and verifier prompts and places `guardRules` before the Guardian's questions. Arguments over 1048576 bytes are refused with `ARGS_TOO_LARGE`, naming the bytes of the briefs and of the rules |
 
 ## Inputs that select a method
 

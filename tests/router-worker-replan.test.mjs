@@ -9,6 +9,8 @@ import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { saveLeftWork } from '../src/router-worker/batch-left.mjs';
 import { proposeAcknowledge, acknowledgeEscalation } from '../src/router-worker/escalations.mjs';
 import { compile } from '../src/router-worker/compile.mjs';
+import { RULES_NOTE } from '../src/router-worker/worker-rules.mjs';
+import { bytesDigest } from '../src/loop/contracts.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { inputFixture } from './fixtures/router-worker/input.mjs';
 import { ticket, live, runBatch, batchOf, edits, checker, refusal } from './fixtures/router-worker/review.mjs';
@@ -194,8 +196,12 @@ test('a new id that resumes the saved patch of a failed ticket, at its place, as
 });
 
 test('the briefs of a ticket that never ran are the briefs the kit wrote before replans existed', () => {
-  const { renderedBriefs } = compile(inputFixture(), { standingBatch: true });
-  assert.deepEqual(compile(inputFixture(), { standingBatch: true }).manifest.briefDigests, {
+  const input = inputFixture({ standing: true }), { renderedBriefs } = compile(input, { standingBatch: true });
+  // A standing brief says that the workers' rules files follow it; without that line each brief is the pinned one, byte for byte.
+  assert.deepEqual(compile(input, { standingBatch: true }).manifest.briefDigests, {
+    exec: 'sha256:9c34315b56517c5a56ea17c124f6af7fd18b63e75c24ba7027f20d36aa03b2e1', check: 'sha256:83f344416a7d10525cdc1183f31b2727e6279ed6012a6b21eda08ae71192f3e8' });
+  const withoutRules = brief => brief.replace(`${RULES_NOTE}\n`, '');
+  assert.deepEqual({ exec: bytesDigest(withoutRules(renderedBriefs.exec)), check: bytesDigest(withoutRules(renderedBriefs.check)) }, {
     exec: 'sha256:1de4627e6257340985924151921679d9409a766839fb533d9bfab05c8d032b6d', check: 'sha256:2660ee5fe3ed67fe89ad08478ee856470d3f5ca97c53d38d906e85397a001ef9' });
   for (const brief of Object.values(renderedBriefs)) assert.doesNotMatch(brief, /ranBefore|replan/);
 });

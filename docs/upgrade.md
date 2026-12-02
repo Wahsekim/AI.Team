@@ -66,6 +66,14 @@ repository pinned by `kit.lock`. Run everything from the instance root.
 | `charter.md`, profiles, roster, role files, ledgers, `CLAUDE.md` | Unchanged; ported by hand from the `REVIEW` list |
 | Dashboard quota band | Unchanged; in an instance that never answered, the PM asks the owner once, then runs `kit/scripts/quota-statusline.mjs install` or `decline` (`docs/dashboard.md`, "Quota") |
 
+A Router/Worker team: a batch delivers each worker its role file and the files
+that role defers to, and not `profiles/stack.md`, `profiles/project.md`,
+`charter.md` or the lessons index. Move every convention a worker must follow
+from `profiles/stack.md` into `agents/worker-exec.md` and
+`agents/worker-check.md`, or into a package's conventions file
+([batch-reference.md](design/router-worker/batch-reference.md), "The workers'
+rules").
+
 ## Legacy single-root deployments
 
 A deployment bootstrapped inside a clone of this repository keeps project state

@@ -97,6 +97,7 @@ budget per ticket. Those come from the team.
    | authorization per ticket | the team's limit, the same for every ticket |
    | workers | the three wrappers the closed write boundary names |
    | baseline | the product's HEAD commit |
+   | workers' rules (`workerRules`, `guardRules`) | each duty's rules files, once per batch (see "The workers' rules") |
 
    The engine's own validator judges them in a dry run with no dispatch, and
    the static launch preflight's digest is chained into them.
@@ -574,6 +575,96 @@ tells it to run every verification command it lists, each exactly as given, and
 to omit none: a command a ticket does not need is left out by the PM, through
 the ticket's own `verificationCommands`, not by the checker. The exec worker is
 not told to run them all, and its runs are not counted.
+
+### The workers' rules
+
+Nothing checks that a worker reads the files its wrapper names, so the rules
+do not depend on that reading: `before` freezes them into the engine's
+arguments, once per batch. They are each duty's role file and the files that
+role defers to (`DUTY_RULES` in `src/router-worker/worker-rules.mjs`). Under
+the lock it reads each file in the team root when it is a regular file there,
+otherwise under `kit/` (the rule the briefs give, and the one `stage` and the
+review brief use):
+
+| File | Given to |
+|---|---|
+| `agents/worker-exec.md` | every exec prompt |
+| `agents/worker-check.md` | every check prompt |
+| `agents/router-worker-contract.md` | every exec and check prompt, and the Guardian's |
+| `agents/_shared/meta-rules.md` | every exec and check prompt, and the Guardian's |
+| `agents/_shared/verify-discipline.md` | every exec and check prompt (the exec worker runs the verification commands too) |
+| `agents/worker-guard.md` | the Guardian's prompt |
+| `agents/chaos.md` | the Guardian's prompt |
+
+`agents/_shared/verify-discipline.md` is instantiated by bootstrap; `kit/`
+holds only its seed (`.template.md`), which is not a stand-in.
+
+The rest of a wrapper's reading list is not delivered: `charter.md`,
+`profiles/project.md`, `profiles/stack.md` and the `agents/lessons.md` index
+(the kit's seeds of the four hold 23 KB before a team fills them in), and for
+the Guardian `agents/_shared/verify-discipline.md` too, since it runs no
+verification command. Each section says so in its first sentences: these files
+are not delivered with the batch, that sentence takes precedence over the
+wrapper's reading list for them, and what binds the ticket is the brief and
+the section. A worker reads one of them only when the two do not answer a
+question. `agents/_shared/browser-access.md` is not carried either, and no
+section names it: where a UI team's wrapper tells a worker to read it, that
+instruction stands.
+
+The arguments carry `workerRules: { exec, check }` and `guardRules`, each one
+section rendered by `rulesSection`: a begin line, the sentences on precedence
+and on the files not delivered, each file whole under
+`Rules file: <path> (<digest>), <n> bytes:`, and an end line. The engine
+appends the duty's section to each worker prompt (a retry's too) and each
+verifier prompt of a standing batch, after the brief; the section says the
+brief and its limits take precedence where a file differs.
+In the Guardian's prompt the section comes before the questions, and says the
+questions and the output format take precedence: `chaos.md` asks for things a
+standing batch's questions do not (a finding for a vacuous ceiling, a numbered
+report). A run that is not a standing batch gets no section.
+
+Each frozen brief holds no rules text, only the line `Your rules files follow
+this brief, between a begin line and an end line, and bind you.` The
+20000-character cap bounds the brief as before.
+
+Sizes. Each file is at most 16384 bytes. The engine requires `workerRules`
+and `guardRules` with `standingBatch` and refuses them without; a worker
+section is at most 66726 characters and the Guardian's 66760, every file at
+its bound (`WORKER_RULES_MAX` and `GUARD_RULES_MAX`, which a test ties to the
+engine's constants). The arguments, which the freeze reads as bounded JSON and
+the launch script embeds, may hold 1048576 bytes; a board past that refuses
+`before` with `ARGS_TOO_LARGE`, naming the bytes of the briefs and of the
+rules. With every rules file at its bound the rules take 200 KB of the
+arguments, and a board of 90 fixture tickets (8.7 KB of briefs each) still
+freezes. On a real instance (role files about 0.6 KB, contract 0.5 KB,
+meta-rules 5.2 KB, verify discipline 6.5 KB, chaos 8.5 KB) the rules take
+about 44 KB of the arguments, once, and about 14 KB of each exec and check
+prompt.
+
+`before` refuses with one of two codes, naming the path, and opens nothing:
+
+- `WORKER_RULES_MISSING`: no file of the team's or the kit's own is at the
+  path. The file is found in neither place; or the path in the team root is a
+  link or a folder (it would let the kit's copy stand in unnoticed); or the
+  file is reached through a linked folder (a file outside the team would be
+  frozen as the team's).
+- `WORKER_RULES_INVALID`: the file is there and its text cannot be frozen. It
+  is empty, not UTF-8 text or over 16384 bytes; or one of its lines begins,
+  after any indent, with `=== Rules files of the ` or `Rules file: `, as the
+  section's own marker lines do (a worker could take what follows for the end
+  of its rules). The message names the line.
+
+The compiler also refuses a standing input without the seven files and an
+offline one with them. The batch record holds `workerRules`: for each file its
+path as read, its digest and its size in bytes; `rw-smoke.mjs verify` walks
+each section of the frozen arguments by these sizes and digests.
+
+Conventions a worker must follow belong where a section or a brief carries
+them, because `profiles/stack.md` is not delivered to workers. A team without
+`profiles/packages.json` puts them in `agents/worker-exec.md` and
+`agents/worker-check.md`, its own files: they reach every prompt of that duty
+whole. A packaged ticket also carries its package's conventions (see "Packages
+of one repository").
 
 ### Moves and deletions
 
@@ -1969,6 +2060,12 @@ Limits:
 - A ticket that ran before carries no `replan`, or the one its latest run
   froze; a ticket that never ran carries one (see "Earlier runs of a ticket").
 - The batch cannot be frozen: an estimate above the authorization, a roster that does not staff the three workers.
+- A rules file of the workers is missing, a link or a folder in the team root,
+  or reached through a linked folder (`WORKER_RULES_MISSING`); or it is empty,
+  not UTF-8 text, over 16384 bytes or holds a line that begins as the section's
+  marker lines do (`WORKER_RULES_INVALID`). See "The workers' rules".
+- The frozen arguments pass 1048576 bytes (`ARGS_TOO_LARGE`): move tickets to
+  a later batch, or shorten the rules files.
 - The launch preflight or the isolation check does not pass.
 
 The limits not being the ones the ledger binds is refused with its own code,

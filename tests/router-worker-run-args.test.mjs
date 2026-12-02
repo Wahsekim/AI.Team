@@ -8,12 +8,13 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { freezeRun, accountRun, guardianHold } from '../src/router-worker/run-args.mjs';
+import { freezeRun, accountRun, guardianHold, MAX_ARGS_BYTES } from '../src/router-worker/run-args.mjs';
 import { compile } from '../src/router-worker/compile.mjs';
-import { digest } from '../src/loop/contracts.mjs';
+import { rulesSection, RULE_FILES, MAX_RULE_BYTES } from '../src/router-worker/worker-rules.mjs';
+import { digest, bytesDigest, canonical } from '../src/loop/contracts.mjs';
 import { runWorkflow, makeAgentImpl, makeBudget } from '../scripts/lib/workflow-harness.mjs';
 import { loadMethods, methodCatalog } from '../src/router-worker/methods.mjs';
-import { inputFixture } from './fixtures/router-worker/input.mjs';
+import { inputFixture, workerRulesFixture } from './fixtures/router-worker/input.mjs';
 
 const ENGINE = fileURLToPath(new URL('../.claude/workflows/run-n-rounds.js', import.meta.url));
 const RECONCILE = fileURLToPath(new URL('../scripts/reconcile-run.mjs', import.meta.url));
@@ -32,8 +33,8 @@ function fixture(t, rows) {
   copyFileSync(ENGINE, join(team, '.claude/workflows/run-n-rounds.js'));
   return team;
 }
-function second() {
-  const input = inputFixture();
+function second(options) {
+  const input = inputFixture(options);
   input.ticket.id = 'US-09'; input.ticket.title = 'Empty tag-list state'; input.mandate.ticketId = 'US-09';
   input.proposal.assignmentId = 'US-09.exec.1'; input.proposal.checkAssignmentId = 'US-09.check.1';
   return input;
@@ -115,8 +116,42 @@ test('Q5 budget stop before the verifier: no check call, no later ticket, Guardi
   assert.ok(account.blockers.includes('budget-gate') && account.blockers.includes('run-incomplete'), JSON.stringify(account.blockers));
 });
 
+test('a standing batch\'s frozen arguments carry each duty\'s rules once, which the engine places in every prompt of that duty; other arguments carry none', async t => {
+  const team = fixture(t), standing = await freezeRun({ inputs: [inputFixture({ standing: true }), second({ standing: true })], run: RUN, teamRoot: team, standingBatch: true });
+  assert.equal(standing.errors, undefined, JSON.stringify(standing.errors));
+  const rules = workerRulesFixture();
+  assert.deepEqual([standing.args.workerRules, standing.args.guardRules], [{ exec: rulesSection(rules, 'exec'), check: rulesSection(rules, 'check') }, rulesSection(rules, 'guard')]);
+  assert.ok(standing.args.plan.every(item => !item.brief.includes('Rules file') && !item.verifierBrief.includes('Rules file')), 'no ticket\'s brief repeats them');
+  const budget = makeBudget({ total: 100_000_000 }), { calls } = await engine(team, standing.args, { budgetImpl: budget });
+  const guardian = calls.find(call => call.opts.agentType === 'sample-worker-guard'), worker = calls.find(call => call.opts.agentType === 'sample-worker-exec');
+  assert.ok(guardian.prompt.includes(`${standing.args.guardRules}\n\nAudit for:`)); assert.ok(worker.prompt.endsWith(`\n\n${standing.args.workerRules.exec}`));
+  const plain = (await freeze(team)).args;
+  assert.deepEqual([plain.workerRules, plain.guardRules], [undefined, undefined]);
+  assert.equal((await freezeRun({ inputs: [inputFixture(), second()], run: RUN, teamRoot: team, standingBatch: true })).errors?.[0].field, 'policy.workerRules', 'a standing batch without the rules is not frozen');
+});
+
+// Once per batch, the rules at their bound (200 KB, the contract and M1-M6 in all three sections) leave room for ninety fixture tickets;
+// a board past the bound of the arguments is refused by its size, not as unreadable input.
+test('ninety tickets freeze with every rules file at its bound; a board past the bound of the arguments is refused with its sizes', async t => {
+  const team = fixture(t), big = 'x'.repeat(MAX_RULE_BYTES);
+  const atBound = Object.fromEntries(Object.keys(RULE_FILES).map(name => [name, { path: `kit/${RULE_FILES[name]}`, digest: bytesDigest(big), text: big }]));
+  const board = n => Array.from({ length: n }, (_, i) => {
+    const input = inputFixture({ standing: true }), id = `US-${100 + i}`;
+    input.policy.workerRules = atBound; input.mandate.policyDigest = digest(input.policy);
+    input.ticket.id = id; input.mandate.ticketId = id; input.proposal.assignmentId = `${id}.exec.1`; input.proposal.checkAssignmentId = `${id}.check.1`;
+    return input;
+  });
+  const runOf = n => ({ ...RUN, rounds: n, budgetCeilingTokens: n * 15000, estimatedOutputTokens: n * 7500, guardianEstimateTokens: 20000 });
+  const ninety = await freezeRun({ inputs: board(90), run: runOf(90), teamRoot: team, standingBatch: true });
+  assert.equal(ninety.errors, undefined, JSON.stringify(ninety.errors));
+  assert.ok(Buffer.byteLength(canonical(ninety.args)) <= MAX_ARGS_BYTES);
+  const over = await freezeRun({ inputs: board(150), run: runOf(150), teamRoot: team, standingBatch: true });
+  assert.equal(over.errors?.[0].code, 'ARGS_TOO_LARGE');
+  assert.match(over.errors[0].reason, /^The frozen arguments are \d+ bytes, over the 1048576 the engine's arguments may hold: 150 ticket\(s\), whose briefs take \d+ bytes, and the workers' rules \d+ bytes\. Move tickets to a later batch/);
+});
+
 test('for arguments frozen with standingBatch, the blockers judge the budget gate from the engine\'s trace of its decisions', async t => {
-  const team = fixture(t), standing = await freezeRun({ inputs: [inputFixture(), second()], run: RUN, teamRoot: team, standingBatch: true }), budget = makeBudget({ total: 100_000_000 }), impl = makeAgentImpl({});
+  const team = fixture(t), standing = await freezeRun({ inputs: [inputFixture({ standing: true }), second({ standing: true })], run: RUN, teamRoot: team, standingBatch: true }), budget = makeBudget({ total: 100_000_000 }), impl = makeAgentImpl({});
   const { result } = await engine(team, standing.args, { budgetImpl: budget, agentImpl: (p, o, i) => { budget.bump(40_000); return impl(p, o, i); } });
   assert.deepEqual(result.budgetStatus.gateTrace.map(entry => [entry.spawn, entry.iter, entry.loopSpent, entry.dispatched]), [['worker', 1, 0, true], ['verifier', 1, 40_000, false], ['worker', 2, 40_000, false]]);
   const blockers = (frozen, budgetStatus) => accountRun({ args: frozen.args, record: frozen.record, result: { ...result, budgetStatus } }).blockers;

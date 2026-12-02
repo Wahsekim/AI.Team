@@ -3,6 +3,7 @@ import { join, resolve, isAbsolute } from 'node:path';
 import { canonical, digest, bytesDigest, parseJSON } from '../loop/contracts.mjs';
 import { runWorkflow } from '../../scripts/lib/workflow-harness.mjs';
 import { compile } from './compile.mjs';
+import { rulesSection } from './worker-rules.mjs';
 
 // Rollout gate G-05. Builds the complete arguments of the existing count engine
 // from compiled previews and the roster, so count, Q5 ceiling, failure policy
@@ -30,6 +31,8 @@ function staffedWrappers(rosterText) {
   return Object.fromEntries(rows.map(cells => [cells[0], WRAPPER.exec(cells[2])[1]]));
 }
 
+// parseJSON's own default bound, named here so the refusal can state it.
+export const MAX_ARGS_BYTES = 1024 * 1024;
 const OPTIONAL_RUN_FIELDS = ['launchManifestDigest', 'maxAttemptsPerTicket', 'dispatch'];
 const DISPATCH = ['engine', 'main-session'];
 // Owner decision 2026-11-16: retries are made by the same agents. The engine cannot resume an agent, so an
@@ -80,12 +83,16 @@ export async function freezeRun({ inputs, run, teamRoot, methodBundle, standingB
       executionMode: 'wrappers', failurePolicy: 'halt-on-failure', maxAttemptsPerTicket: run.maxAttemptsPerTicket ?? DEFAULT_ATTEMPTS[run.dispatch ?? 'engine'],
       budgetCeilingTokens: run.budgetCeilingTokens,
       ...(run.launchManifestDigest === undefined ? {} : { launchManifestDigest: run.launchManifestDigest }),
-      ...(standingBatch === true ? { standingBatch: true } : {}),
+      // The workers' rules ride once per batch; the engine appends each duty's section to every prompt of that duty.
+      ...(standingBatch === true ? { standingBatch: true, workerRules: { exec: rulesSection(policy.workerRules, 'exec'), check: rulesSection(policy.workerRules, 'check') }, guardRules: rulesSection(policy.workerRules, 'guard') } : {}),
       guardianAgentType: policy.profiles.guard.wrapper, allowedAgentTypes: Object.values(staffed).sort(),
       plan: previews.map(preview => preview.enginePlanItem) };
     const engine = readRegular(teamRoot, ENGINE);
+    // The dry run reads the arguments as bounded JSON, and the launch script embeds them: a batch past that bound is refused by its size.
+    const size = Buffer.byteLength(canonical(args)), rules = standingBatch === true ? Buffer.byteLength(canonical([args.workerRules, args.guardRules])) : 0;
+    need(size <= MAX_ARGS_BYTES, 'ARGS_TOO_LARGE', `The frozen arguments are ${size} bytes, over the ${MAX_ARGS_BYTES} the engine's arguments may hold: ${frozen.length} ticket(s), whose briefs take ${size - rules} bytes, and the workers' rules ${rules} bytes. Move tickets to a later batch, or shorten the rules files`);
     // The real validator judges the arguments; the aborting agent keeps the dry run at zero dispatch.
-    const dry = await runWorkflow({ scriptPath: join(teamRoot, ENGINE), args: parseJSON(canonical(args)),
+    const dry = await runWorkflow({ scriptPath: join(teamRoot, ENGINE), args: parseJSON(canonical(args), MAX_ARGS_BYTES),
       agentImpl: () => { throw Error('freeze-abort: no dispatch while freezing') } });
     need(dry.result?.errorCode !== 'invalid-args', 'ENGINE_REJECTED',
       `The engine validator rejected the arguments: ${(dry.result?.validationErrors ?? []).join('; ').slice(0, 600)}`);

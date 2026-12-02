@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { parseJSON, canonical, bytesDigest } from '../loop/contracts.mjs';
 import { verifyDraft } from './draft.mjs';
 import { loadCoverage } from './coverage.mjs';
-import { instanceOf } from './roots.mjs';
+import { instanceOf, teamFile } from './roots.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const REGISTRY = '.claude/agents';
@@ -84,7 +84,7 @@ export const mentions = text => [...new Set([...text.matchAll(MENTION)].map(m =>
 // then under its kit/. Other files are leaves.
 function readClosures(staging, wrappers) {
   const nodes = new Map(), missing = [], estimatedTokens = {};
-  const locate = path => [path, `kit/${path}`].find(at => lstatSync(join(staging, at), { throwIfNoEntry: false })?.isFile());
+  const locate = path => teamFile(staging, path);
   const add = (path, reads) => {
     const at = locate(path), bytes = readFileSync(join(staging, at));
     nodes.set(path, { path, root: at === path ? 'instance' : 'kit', sha256: bytesDigest(bytes), bytes: bytes.length, reads });

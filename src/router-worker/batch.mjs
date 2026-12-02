@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, appendFileSync, rmSync, lstatSync, mkdirSy
 import { join, resolve, relative, isAbsolute, sep, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
-import { instanceOf } from './roots.mjs';
+import { instanceOf, teamFile } from './roots.mjs';
 import { git, gitRun, isRepositoryRoot, acquireLease, releaseLease, readLease, alive, commandRunning } from './lease.mjs';
 import { freezeRun, launchScript, ENGINE } from './run-args.mjs';
 import { TICKET_ID } from './ticket-id.mjs';
@@ -22,6 +22,7 @@ import { checkBase } from './baseline.mjs';
 import { loadMethods, methodCatalog, selectMethods, MethodError } from './methods.mjs';
 import { unusedSetup, setupDigest, setupProblem, usedLine, OWNER_COMMAND as SETUP_COMMAND } from './setup.mjs';
 import { pinnedKit } from './smoke-evidence.mjs';
+import { RULE_FILES, MAX_RULE_BYTES, markerLine } from './worker-rules.mjs';
 
 // ADR 0010, decisions 8 to 12: the one command a PM runs before a batch in a standing Router/Worker team.
 // It builds the engine's inputs from the PM's tickets, checks the product repository, computes the ceiling,
@@ -342,7 +343,7 @@ const gitCommandsOf = ticket => [
   ...(ticket.deletes ?? []).map(path => `git --literal-pathspecs rm -q -- "${path}"`)];
 
 // The compiler input of one ticket, built from what the PM wrote and what the team's mode profile holds.
-function inputOf(ticket, { batch, profile, wrappers, product, productRoot, limits, allPaths, gitCommands, resumedPaths, ranBefore, pkg, bundle, choices }) {
+function inputOf(ticket, { batch, profile, wrappers, product, productRoot, limits, allPaths, gitCommands, resumedPaths, ranBefore, pkg, bundle, choices, rules }) {
   const staffing = profile.staffing, tools = staffing.exec.tools, repoId = profile.spec.project.slug;
   const amounts = Object.fromEntries(INPUT_ESTIMATE.map(key => [key, ticket.estimate[key]]));
   const policy = { schemaVersion: 2, mode: 'router-worker', approvalRef: ref('mode-switch', profile.confirmedProposal ?? profile.specDigest), stackRef: ref('team-spec', profile.spec),
@@ -350,7 +351,7 @@ function inputOf(ticket, { batch, profile, wrappers, product, productRoot, limit
     profiles: Object.fromEntries(['exec', 'check', 'guard'].map(duty => [duty, { wrapper: wrappers[duty], permissionRef: ref(`${duty}-staffing`, staffing[duty]) }])),
     allowedWritePaths: allPaths, allowedTools: tools, sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands,
     maxBriefChars: 20000, budgetUnit: 'input+cache_creation', maxTicketBudget: limits.authorizationPerTicket, securityReview: 'standing-batch', productRoot,
-    methodAllowlist: Object.fromEntries(['exec', 'check', 'guard'].map(duty => [duty, choices[duty] ?? []])) };
+    methodAllowlist: Object.fromEntries(['exec', 'check', 'guard'].map(duty => [duty, choices[duty] ?? []])), workerRules: rules };
   return { schemaVersion: 2,
     ticket: { id: ticket.id, title: ticket.title, goal: ticket.goal, acceptance: ticket.acceptance, acceptanceRef: ref('acceptance', ticket.acceptance), isCodeShipping: true, deliveryRequired: false, riskFlags: ticket.riskFlags ?? [] },
     mandate: { ticketId: ticket.id, repoId, approvalRef: ref('batch-ticket', ticket), policyDigest: digest(policy), allowedWritePaths: ticket.paths, allowedTools: tools,
@@ -362,6 +363,29 @@ function inputOf(ticket, { batch, profile, wrappers, product, productRoot, limit
       estimate: { ref: ref('pm-estimate', amounts), ...amounts } },
     catalog: methodCatalog(bundle), policy,
     baseline: { repoId, commit: product.head, candidateRef: ref('product-head', product.head) } };
+}
+
+// The rules files the workers follow, each found as a worker reads it (the team root first, then kit/), for the engine's
+// arguments: a worker that skips its wrapper's reading list still has them. A batch whose workers would have none does not open.
+// WORKER_RULES_MISSING: no file of the team's or the kit's own is at the path. WORKER_RULES_INVALID: the file's text cannot be frozen.
+function workerRules(instance) {
+  const kit = realpathSync(join(instance, 'kit'));
+  return Object.fromEntries(Object.entries(RULE_FILES).map(([name, file]) => {
+    // A link or a folder in the team root would let the kit's copy stand in for the team's file unnoticed.
+    const own = lstatSync(join(instance, file), { throwIfNoEntry: false });
+    need(!own || own.isFile(), `${file} in the team root is ${own?.isSymbolicLink() ? 'a symbolic link' : 'not a regular file'}; the workers of a batch get their rules from it, and a link is not followed. Nothing was started. Replace it with the file itself`, 'WORKER_RULES_MISSING');
+    const at = teamFile(instance, file);
+    need(at, `${file} is found neither in the team root nor under kit/ (a link is not followed); the workers of a batch get their rules from it, and a kit seed (.template.md) is not a stand-in. Nothing was started. Restore it from the team's history`, 'WORKER_RULES_MISSING');
+    // lstat judges the last name of the path only: through a linked folder above it, a file outside the team would be frozen as the team's.
+    const real = realpathSync(join(instance, at));
+    need(real === join(at === file ? instance : kit, file), `${at} in the team root is reached through a symbolic link (it is ${real}); the workers of a batch get their rules from the team's own file or the kit's, and a link is not followed. Nothing was started. Replace the linked folder with the folder itself`, 'WORKER_RULES_MISSING');
+    const bytes = readFileSync(join(instance, at));
+    let text; try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch { text = null; }
+    need(text !== null && !text.includes('\0') && text.trim() && bytes.length <= MAX_RULE_BYTES, `${at} is empty, not UTF-8 text, or longer than ${MAX_RULE_BYTES} bytes (it holds ${bytes.length}); the workers of a batch get their rules from it whole. Nothing was started. Write the rules in it, within that size`, 'WORKER_RULES_INVALID');
+    const marked = markerLine(text);
+    need(!marked, `${at} line ${marked?.line} begins with "${marked?.mark}", as the lines do that mark where a worker's rules begin and end in its prompt; a worker could take the text after it for something other than this file. Nothing was started. Reword that line`, 'WORKER_RULES_INVALID');
+    return [name, { path: at, digest: bytesDigest(bytes), text }];
+  }));
 }
 
 // The team this command works on, or a refusal. Read again once the lock is held, so nothing changes under it.
@@ -529,7 +553,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(!taken.errors, `The lock on the product repository could not be taken: ${taken.errors?.[0]?.reason}`);
     lease = taken.lease.digest;
     // With the lock held, no switch and no change of limits can run: what is read now is what the batch uses.
-    const { profile, limits } = liveTeam(teamRoot, instanceRoot), product = checkProduct(productRoot, startAsIs === true), count = batch.tickets.length;
+    const { profile, limits } = liveTeam(teamRoot, instanceRoot), product = checkProduct(productRoot, startAsIs === true), count = batch.tickets.length, rules = workerRules(instance);
     // In a batch a worker's shell runs the commands the owner confirmed for the team, and no other, from the product root.
     need(quotable(productRoot), UNQUOTABLE);
     confirmedOnly(batch, limits);
@@ -564,14 +588,18 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const run = { rounds: count, date: batch.date ?? new Date().toISOString().slice(0, 10), nextLifecycleNumber: batch.nextLifecycleNumber, runId,
       budgetCeilingTokens: ceiling, estimatedOutputTokens: Math.floor(ceiling / 2), guardianEstimateTokens: limits.authorizationPerTicket, maxAttemptsPerTicket: limits.attemptsPerTicket };
     const inputs = batch.tickets.map((ticket, i) => inputOf(ticket, { batch, profile, wrappers, product, productRoot, limits, allPaths, gitCommands: gitCommands[i], resumedPaths: plans[i]?.paths,
-      ranBefore: ran[i].count ? { runs: ran[i].runs, count: ran[i].count, replan: ticket.replan } : null, pkg: packages[i], bundle, choices }));
-    let frozen = await freezeRun({ inputs, run, teamRoot: instance, methodBundle: bundle, standingBatch: true });
-    need(!frozen.errors, `The batch cannot be frozen: ${frozen.errors?.[0]?.field}: ${frozen.errors?.[0]?.reason}`);
+      ranBefore: ran[i].count ? { runs: ran[i].runs, count: ran[i].count, replan: ticket.replan } : null, pkg: packages[i], bundle, choices, rules }));
+    // A board past the bound of the arguments keeps its own code: the PM answers it by moving tickets, not by changing one.
+    const freeze = async given => {
+      const frozen = await freezeRun({ inputs, run: given, teamRoot: instance, methodBundle: bundle, standingBatch: true }), [refused] = frozen.errors ?? [];
+      need(!refused, `The batch cannot be frozen: ${refused?.field}: ${refused?.reason}`, refused?.code === 'ARGS_TOO_LARGE' ? 'ARGS_TOO_LARGE' : undefined);
+      return frozen;
+    };
+    let frozen = await freeze(run);
     if (manifest) {
       const chained = await manifest(frozen.args, { teamRoot: instance, productRoot, allowDirty: startAsIs === true });
       need(!chained.errors, chained.errors?.[0]?.reason);
-      frozen = await freezeRun({ inputs, run: { ...run, launchManifestDigest: chained.digest }, teamRoot: instance, methodBundle: bundle, standingBatch: true });
-      need(!frozen.errors, `The batch cannot be frozen: ${frozen.errors?.[0]?.reason}`);
+      frozen = await freeze({ ...run, launchManifestDigest: chained.digest });
     }
     // The PM launches the engine by this script's path: the frozen arguments are never retyped.
     const engine = readFileSync(join(instance, ENGINE)), script = launchScript(engine, frozen.args);
@@ -599,6 +627,8 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
         methods: Object.fromEntries(Object.entries(ticket.methods).map(([duty, id]) => [duty, id === 'none' ? 'none' : selectMethods(bundle, methodCatalog(bundle), [id], duty, [id])[0].receipt])), earlierRuns: { runs: ran[i].runs, count: ran[i].count }, ...(ticket.continues ? { continues: ticket.continues } : {}), ...(ticket.replan ? { replan: ticket.replan } : {}), ...(ticket.verificationCommands ? { verificationCommands: ticket.verificationCommands } : {}), ...(ticket.setupCommands ? { setupCommands: ticket.setupCommands } : {}),
         ...(packages[i] ? { package: { name: packages[i].name, dir: packages[i].dir, interfaces: packages[i].interfaces, ...(packages[i].conventions ? { conventions: { path: packages[i].conventions.path, digest: packages[i].conventions.digest } } : {}) } } : {}), ...(plans[i] ? { resume: { patch: plans[i].patch, digest: plans[i].digest, paths: plans[i].paths, content: contentOf(productRoot, plans[i].paths) } } : {}) })),
       ...(runsAgain.length ? { runsAgain } : {}), ...(team ? { packages: { file: PACKAGES, digest: team.digest, packages: team.packages.map(({ name, dir, interfaces }) => ({ name, dir, interfaces })) } } : {}), sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands, review, reviewWrappers, triggerChanges: triggerChanges(lastFrozen, review), outsideCommits: outside, ...(setup ? { setup } : {}),
+      // The files the sections of the arguments were rendered from; smoke-verify walks each section by these sizes and digests.
+      workerRules: Object.fromEntries(Object.entries(rules).map(([name, { path, digest: sealed, text }]) => [name, { path, digest: sealed, bytes: Buffer.byteLength(text) }])),
       launchManifest: manifest ? 'chained' : 'absent', kit: { commit: pinnedKit(instance) }, runRecord: frozen.record, args: frozen.args, launch: { script: LAUNCH_FILE, digest: bytesDigest(script) } };
     const record = { ...body, digest: digest(body) };
     // The ledger lines come before the record: a before that dies between leaves lines of a batch that never opened, which

@@ -109,7 +109,7 @@ the last attempt is drained by the main session under this rule.
 ```js
 { rounds, plan, date, nextLifecycleNumber, executionMode, budgetCeilingTokens,
   failurePolicy?, maxAttemptsPerTicket?, runId?, launchManifestDigest?,
-  standingBatch? }
+  standingBatch?, workerRules?, guardRules? }
 ```
 
 **Preflight first (review 2026-09-25, F-02 / Slice B).** Before invoking the
@@ -229,6 +229,15 @@ in lifecycle headers).
   requires does not change. The return adds `budgetStatus.gateTrace` (below),
   from which the kit judges the gate (ADR 0010, amendment of 2026-11-26 on the
   gate trace). Without it the Guardian's brief and the return are unchanged.
+- `workerRules` (`{ exec, check }`, each a string of at most 66726
+  characters) and `guardRules` (a string of at most 66760 characters) —
+  required with `standingBatch` and refused without it: each duty's rules
+  files as `src/router-worker/worker-rules.mjs` renders them, once per batch.
+  The engine appends `workerRules.exec` to every worker prompt and
+  `workerRules.check` to every verifier prompt, after the brief, and places
+  `guardRules` before the Guardian's questions; each section says what takes
+  precedence over it (`docs/design/router-worker/batch-reference.md`, "The
+  workers' rules").
 - `launchManifestDigest` (optional, `sha256:<64 hex>`) — the frozen-bundle
   digest from `scripts/preflight-run.mjs` (above); echoed, never verified
   in-loop (no IO).

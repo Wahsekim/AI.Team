@@ -1,8 +1,14 @@
-import { digest } from '../../../src/loop/contracts.mjs';
+import { digest, bytesDigest } from '../../../src/loop/contracts.mjs';
+import { RULE_FILES } from '../../../src/router-worker/worker-rules.mjs';
 
 const ref = (id, value) => ({ id, digest: digest(value) });
 
-export function inputFixture() {
+// The rules files a standing batch's before reads, as synthetic text.
+export const workerRulesFixture = () => Object.fromEntries(Object.entries(RULE_FILES)
+  .map(([name, path]) => { const text = `# ${name} rules\n\nFixture rules of the ${name} file.\n`; return [name, { path, digest: bytesDigest(text), text }]; }));
+
+// `standing`: the input a standing batch's before builds, which carries the workers' rules files.
+export function inputFixture({ standing = false } = {}) {
   const acceptance = ['Failed tag loading shows Retry', 'Retry reissues the request', 'Successful retry renders the list'];
   const amounts = { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000 };
   const policy = {
@@ -19,6 +25,7 @@ export function inputFixture() {
     sensitivePaths: ['src/auth/**', 'middleware/**', 'database/policies/**', 'package.json'],
     verificationCommands: ['npm run test:tag-list', 'npm run test:e2e:tag-list'],
     maxBriefChars: 10000, budgetUnit: 'input+cache_creation', maxTicketBudget: 24000,
+    ...(standing ? { workerRules: workerRulesFixture() } : {}),
   };
   return {
     schemaVersion: 1,

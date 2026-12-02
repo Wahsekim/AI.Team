@@ -1,9 +1,9 @@
-import { readFileSync, writeFileSync, renameSync, mkdtempSync, rmSync, mkdirSync, lstatSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, mkdtempSync, rmSync, mkdirSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { digest } from '../loop/contracts.mjs';
-import { instanceOf } from './roots.mjs';
+import { instanceOf, teamFile } from './roots.mjs';
 import { gitRun } from './lease.mjs';
 import { readBoundary, stateOf } from './write-boundary.mjs';
 import { runCommands, confirmedOf } from './run-commands.mjs';
@@ -73,7 +73,7 @@ const readingListOf = text => {
 // each whole: reading the brief reads them, and the judging's read coverage of the brief covers them. One the brief cannot hold,
 // such as the base persona by its absolute path, is named for the reviewer to read from the wrapper.
 export function wrapperReading(instance, wrapper) {
-  const file = `.claude/agents/${wrapper}.md`, at = path => [path, `kit/${path}`].find(rel => lstatSync(join(instance, rel), { throwIfNoEntry: false })?.isFile());
+  const file = `.claude/agents/${wrapper}.md`, at = path => teamFile(instance, path);
   const named = readingListOf(readFileSync(join(instance, file), 'utf8')).filter(path => path !== file).map(path => path.startsWith('_shared/') ? `agents/${path}` : path);
   const outside = named.filter(path => path.startsWith('/') || path.split('/').includes('..')), inside = named.filter(path => !outside.includes(path));
   const found = inside.filter(at).map(path => ({ path: at(path), text: readFileSync(join(instance, at(path)), 'utf8') }));

@@ -105,7 +105,7 @@ test('a whole smoke verifies: every check passes, the runtime observations are r
   const { f, open, rows, kitCommit } = await smokeRun(t, { markers: true }), verified = verifySmoke({ instance: f.root });
   assert.equal(verified.errors, undefined, JSON.stringify(verified.errors));
   assert.deepEqual(failed(verified), [], JSON.stringify(verified.record.checks, null, 1));
-  assert.deepEqual(verified.record.checks.map(entry => entry.name), ['kit-commit', 'launch-script', 'after-accepted', 'monitoring-attested', 'ticket-passed', 'checker-dispatched', 'guardian-verdict', 'verification-settled', 'document-check', 'reviewers-required',
+  assert.deepEqual(verified.record.checks.map(entry => entry.name), ['kit-commit', 'launch-script', 'after-accepted', 'worker-rules', 'monitoring-attested', 'ticket-passed', 'checker-dispatched', 'guardian-verdict', 'verification-settled', 'document-check', 'reviewers-required',
     'review-security', 'transcript-security', 'review-architect', 'transcript-architect', 'one-commit', 'settled-metered']);
   const { evidence } = verified;
   assert.deepEqual(evidence.observations, { security: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' }, architect: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' } });
@@ -148,6 +148,30 @@ test('verify records the kit the batch opened on, not the pin at verify time, an
   const earlier = verifySmoke({ instance: f.root });
   assert.ok(failed(earlier).includes('kit-commit'), failed(earlier).join(', ')); assert.equal(earlier.evidence.kitCommit, 'unknown', 'never the current pin');
   assert.match(earlier.record.checks.find(entry => entry.name === 'kit-commit').reason, /seals no kit commit: an earlier kit opened it/);
+  writeFileSync(record, kept);
+});
+
+test('verify passes worker-rules on the digests the record holds, records the sizes locally only, and fails it when the frozen rules lack a file', async t => {
+  const { f, open } = await smokeRun(t), record = join(f.root, 'batches', open.runId, 'batch.json'), kept = readFileSync(record, 'utf8'), batch = JSON.parse(kept);
+  // The team's files now are not read: a rules file changed after the run leaves the check as it was.
+  writeFileSync(join(f.root, 'agents/worker-exec.md'), '# changed after the run\n');
+  const verified = verifySmoke({ instance: f.root });
+  assert.deepEqual(failed(verified), []);
+  assert.deepEqual(Object.keys(verified.record.workerRules.files), ['exec', 'check', 'guard', 'contract', 'meta', 'verify', 'chaos']);
+  assert.ok(Object.values(verified.record.workerRules.files).every(Number.isSafeInteger) && Object.values(verified.record.workerRules.sections).every(Number.isSafeInteger));
+  assert.ok(!('workerRules' in verified.evidence) && !JSON.stringify(verified.evidence).includes('worker-exec.md'), 'the evidence holds the check, not the files');
+  const header = name => `Rules file: ${batch.workerRules[name].path} (${batch.workerRules[name].digest}), ${batch.workerRules[name].bytes} bytes:\n`;
+  assert.ok(batch.args.workerRules.check.includes(header('check')));
+  reseal(record, { args: { ...batch.args, workerRules: { ...batch.args.workerRules, check: batch.args.workerRules.check.replace(header('check'), '') } } });
+  const lacking = verifySmoke({ instance: f.root });
+  assert.ok(failed(lacking).includes('worker-rules'), failed(lacking).join(', '));
+  assert.match(lacking.record.checks.find(entry => entry.name === 'worker-rules').reason, /the frozen rules lack check: agents\/worker-check\.md, check: agents\/router-worker-contract\.md, check: kit\/agents\/_shared\/meta-rules\.md, check: agents\/_shared\/verify-discipline\.md$/);
+  writeFileSync(record, kept); reseal(record, { args: { ...batch.args, guardRules: batch.args.guardRules.replace(header('chaos'), '') } });
+  assert.match(verifySmoke({ instance: f.root }).record.checks.find(entry => entry.name === 'worker-rules').reason, /lack guard: kit\/agents\/chaos\.md$/);
+  writeFileSync(record, kept); reseal(record, { workerRules: { ...batch.workerRules, guard: { ...batch.workerRules.guard, digest: `sha256:${'0'.repeat(64)}` } } });
+  assert.match(verifySmoke({ instance: f.root }).record.checks.find(entry => entry.name === 'worker-rules').reason, /lack guard: agents\/worker-guard\.md, guard: agents\/router-worker-contract\.md, guard: kit\/agents\/_shared\/meta-rules\.md, guard: kit\/agents\/chaos\.md$/);
+  writeFileSync(record, kept); reseal(record, { workerRules: undefined });
+  assert.match(verifySmoke({ instance: f.root }).record.checks.find(entry => entry.name === 'worker-rules').reason, /names no rules files: an earlier kit opened it/);
   writeFileSync(record, kept);
 });
 
