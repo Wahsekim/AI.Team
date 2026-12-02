@@ -51,7 +51,9 @@ repository pinned by `kit.lock`. Run everything from the instance root.
    fails the deployment while any entry is open, so the project cannot keep
    running on old rules without a recorded decision.
 6. Validate: `kit/scripts/validate-team.sh --mode deployment .` must exit 0.
-7. Commit the instance root (new submodule pointer, `kit.lock`, engine copy and
+7. A Router/Worker team: when `rw-smoke` warns and the upgrade touches the
+   runtime boundary, run the live smoke batch ([smoke.md](design/router-worker/smoke.md)).
+8. Commit the instance root (new submodule pointer, `kit.lock`, engine copy and
    any ported changes) as one commit.
 
 ## What changes automatically and what does not
