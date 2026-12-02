@@ -17,7 +17,8 @@ const briefsOf = open => open.args.plan.flatMap(item => [item.brief, item.verifi
 // What varies from one fixture to the next: the temporary folders, the product's commit and every digest that holds them.
 const normalized = (f, brief) => brief.replaceAll(f.product, '<product>').replaceAll(f.root, '<team>').replace(/sha256:[a-f0-9]{64}/g, 'sha256:<d>').replace(/\b[a-f0-9]{40}\b/g, '<sha>');
 // The briefs and the record entry of a ticket without package, as the kit built them before packages existed.
-const PINNED_BRIEFS = 'sha256:c25bd19b94853296d8fd7258ce8a99321650835a74460a3d3c4b7e3cf4ed1bd9';
+// Re-pinned 2026-12-02: the standing briefs now hold the workers' rules files whole (batch-reference.md, "The workers' rules").
+const PINNED_BRIEFS = 'sha256:b237fcc91751c1996dd56d14e3ee3f7a87bc8369c0f23c4c935968032f4610b2';
 const PINNED_ENTRY = ['id', 'title', 'goal', 'acceptance', 'commitMessage', 'paths', 'expectedPaths', 'dependsOn', 'moves', 'deletes', 'declared', 'methods', 'earlierRuns'];
 
 // The packages file, each package's folder committed in the product, and the team's files (conventions) as given.
@@ -144,9 +145,10 @@ test('after names each interface file a ticket changed and the packages that rea
 
 test('the compiler takes a package only from a standing batch, with every write path inside its folder and conventions that match their digest', () => {
   const text = 'FIXTURE-MARK\n', conventions = { path: 'profiles/stack/web.md', digest: bytesDigest(text), text };
-  const of = pkg => { const input = inputFixture(); input.mandate.allowedWritePaths = ['src/tag-list/**', 'src/api/tags.ts']; input.proposal.expectedPaths = ['src/tag-list/view.ts', 'src/api/tags.ts']; input.mandate.package = pkg; return input; };
+  const of = pkg => { const input = inputFixture({ standing: true }); input.mandate.allowedWritePaths = ['src/tag-list/**', 'src/api/tags.ts']; input.proposal.expectedPaths = ['src/tag-list/view.ts', 'src/api/tags.ts']; input.mandate.package = pkg; return input; };
   const good = { name: 'web', dir: 'src', interfaces: ['schema/*.sql'], conventions };
-  assert.equal(compile(of(good)).errors?.[0].field, 'mandate.package');
+  const offline = of(good); delete offline.policy.workerRules; offline.mandate.policyDigest = digest(offline.policy);
+  assert.equal(compile(offline).errors?.[0].field, 'mandate.package');
   const { renderedBriefs } = compile(of(good), { standingBatch: true });
   for (const brief of Object.values(renderedBriefs)) { assert.deepEqual(taskData(brief).package, { name: 'web', dir: 'src', interfaces: ['schema/*.sql'] }); assert.ok(brief.includes(`Package conventions: profiles/stack/web.md (${conventions.digest})`) && brief.includes(text)); }
   assert.equal(compile(of({ ...good, conventions: { ...conventions, text: 'OTHER\n' } }), { standingBatch: true }).errors?.[0].code, 'DIGEST_MISMATCH');

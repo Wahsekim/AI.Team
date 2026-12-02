@@ -9,11 +9,11 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { freezeRun, accountRun, guardianHold } from '../src/router-worker/run-args.mjs';
-import { compile } from '../src/router-worker/compile.mjs';
+import { compile, guardRules } from '../src/router-worker/compile.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 import { runWorkflow, makeAgentImpl, makeBudget } from '../scripts/lib/workflow-harness.mjs';
 import { loadMethods, methodCatalog } from '../src/router-worker/methods.mjs';
-import { inputFixture } from './fixtures/router-worker/input.mjs';
+import { inputFixture, workerRulesFixture } from './fixtures/router-worker/input.mjs';
 
 const ENGINE = fileURLToPath(new URL('../.claude/workflows/run-n-rounds.js', import.meta.url));
 const RECONCILE = fileURLToPath(new URL('../scripts/reconcile-run.mjs', import.meta.url));
@@ -32,8 +32,8 @@ function fixture(t, rows) {
   copyFileSync(ENGINE, join(team, '.claude/workflows/run-n-rounds.js'));
   return team;
 }
-function second() {
-  const input = inputFixture();
+function second(options) {
+  const input = inputFixture(options);
   input.ticket.id = 'US-09'; input.ticket.title = 'Empty tag-list state'; input.mandate.ticketId = 'US-09';
   input.proposal.assignmentId = 'US-09.exec.1'; input.proposal.checkAssignmentId = 'US-09.check.1';
   return input;
@@ -115,8 +115,18 @@ test('Q5 budget stop before the verifier: no check call, no later ticket, Guardi
   assert.ok(account.blockers.includes('budget-gate') && account.blockers.includes('run-incomplete'), JSON.stringify(account.blockers));
 });
 
+test('a standing batch\'s frozen arguments carry the guard duty\'s rules, which the engine appends to the Guardian prompt; other arguments carry none', async t => {
+  const team = fixture(t), standing = await freezeRun({ inputs: [inputFixture({ standing: true }), second({ standing: true })], run: RUN, teamRoot: team, standingBatch: true });
+  assert.equal(standing.errors, undefined, JSON.stringify(standing.errors));
+  assert.equal(standing.args.guardRules, guardRules(workerRulesFixture().guard));
+  const { calls } = await engine(team, standing.args), guardian = calls.find(call => call.opts.agentType === 'sample-worker-guard');
+  assert.ok(guardian.prompt.endsWith(standing.args.guardRules));
+  assert.equal((await freeze(team)).args.guardRules, undefined);
+  assert.equal((await freezeRun({ inputs: [inputFixture(), second()], run: RUN, teamRoot: team, standingBatch: true })).errors?.[0].field, 'policy.workerRules', 'a standing batch without the rules is not frozen');
+});
+
 test('for arguments frozen with standingBatch, the blockers judge the budget gate from the engine\'s trace of its decisions', async t => {
-  const team = fixture(t), standing = await freezeRun({ inputs: [inputFixture(), second()], run: RUN, teamRoot: team, standingBatch: true }), budget = makeBudget({ total: 100_000_000 }), impl = makeAgentImpl({});
+  const team = fixture(t), standing = await freezeRun({ inputs: [inputFixture({ standing: true }), second({ standing: true })], run: RUN, teamRoot: team, standingBatch: true }), budget = makeBudget({ total: 100_000_000 }), impl = makeAgentImpl({});
   const { result } = await engine(team, standing.args, { budgetImpl: budget, agentImpl: (p, o, i) => { budget.bump(40_000); return impl(p, o, i); } });
   assert.deepEqual(result.budgetStatus.gateTrace.map(entry => [entry.spawn, entry.iter, entry.loopSpent, entry.dispatched]), [['worker', 1, 0, true], ['verifier', 1, 40_000, false], ['worker', 2, 40_000, false]]);
   const blockers = (frozen, budgetStatus) => accountRun({ args: frozen.args, record: frozen.record, result: { ...result, budgetStatus } }).blockers;

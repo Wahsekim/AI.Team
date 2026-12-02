@@ -8,7 +8,8 @@ import { abortBatch, BATCH_FILE } from '../src/router-worker/batch.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { saveLeftWork } from '../src/router-worker/batch-left.mjs';
 import { proposeAcknowledge, acknowledgeEscalation } from '../src/router-worker/escalations.mjs';
-import { compile } from '../src/router-worker/compile.mjs';
+import { compile, ruleBlock } from '../src/router-worker/compile.mjs';
+import { bytesDigest } from '../src/loop/contracts.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { inputFixture } from './fixtures/router-worker/input.mjs';
 import { ticket, live, runBatch, batchOf, edits, checker, refusal } from './fixtures/router-worker/review.mjs';
@@ -194,8 +195,12 @@ test('a new id that resumes the saved patch of a failed ticket, at its place, as
 });
 
 test('the briefs of a ticket that never ran are the briefs the kit wrote before replans existed', () => {
-  const { renderedBriefs } = compile(inputFixture(), { standingBatch: true });
-  assert.deepEqual(compile(inputFixture(), { standingBatch: true }).manifest.briefDigests, {
+  const input = inputFixture({ standing: true }), { renderedBriefs } = compile(input, { standingBatch: true });
+  // Re-pinned 2026-12-02 when the workers' rules files entered the standing briefs; without that section each brief is the earlier one, byte for byte.
+  assert.deepEqual(compile(input, { standingBatch: true }).manifest.briefDigests, {
+    exec: 'sha256:0915f9fc9e9f5a6bc105f48fd963d24bf3669224f854753e88efd07d3f7a27c1', check: 'sha256:c38f3683260db84523774eb412d006de8c98f9b6e29c53737fe0e365c193f6a0' });
+  const rules = input.policy.workerRules, withoutRules = (brief, duty) => { const note = brief.split('\n').find(line => line.startsWith('Your rules follow')); return brief.replace(`${[note, ruleBlock(rules[duty]), ruleBlock(rules.contract)].join('\n')}\n`, ''); };
+  assert.deepEqual({ exec: bytesDigest(withoutRules(renderedBriefs.exec, 'exec')), check: bytesDigest(withoutRules(renderedBriefs.check, 'check')) }, {
     exec: 'sha256:1de4627e6257340985924151921679d9409a766839fb533d9bfab05c8d032b6d', check: 'sha256:2660ee5fe3ed67fe89ad08478ee856470d3f5ca97c53d38d906e85397a001ef9' });
   for (const brief of Object.values(renderedBriefs)) assert.doesNotMatch(brief, /ranBefore|replan/);
 });

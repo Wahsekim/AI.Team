@@ -97,6 +97,7 @@ budget per ticket. Those come from the team.
    | authorization per ticket | the team's limit, the same for every ticket |
    | workers | the three wrappers the closed write boundary names |
    | baseline | the product's HEAD commit |
+   | Guardian's rules (`guardRules`) | the guard duty's role file, whole (see "The workers' rules") |
 
    The engine's own validator judges them in a dry run with no dispatch, and
    the static launch preflight's digest is chained into them.
@@ -557,6 +558,47 @@ tells it to run every verification command it lists, each exactly as given, and
 to omit none: a command a ticket does not need is left out by the PM, through
 the ticket's own `verificationCommands`, not by the checker. The exec worker is
 not told to run them all, and its runs are not counted.
+
+### The workers' rules
+
+A live smoke showed workers skipping the files their wrapper tells them to read:
+one looked for its role file under `kit/` and gave up, the others read nothing.
+So `before` freezes the rules into what each worker is given. Under the lock it
+reads four files, each in the team root when it is a regular file there,
+otherwise under `kit/` (the rule the briefs give, and the one `stage` and the
+review brief use; a link is not followed):
+
+| File | Given to |
+|---|---|
+| `agents/worker-exec.md` | the exec brief |
+| `agents/worker-check.md` | the check brief |
+| `agents/worker-guard.md` | the Guardian's prompt |
+| `agents/router-worker-contract.md` | the exec and check briefs |
+
+Each brief holds its files whole, each headed `Rules file: <path> (<digest>).`,
+after one sentence: these are your rules; the reading list in the wrapper is
+reference, read from it only when the brief does not answer a question. The
+path rule sentence stays. A worker's brief is its prompt, not a file it reads,
+so no line is folded. The brief's digest covers the rules, and the 20000-character
+cap still applies: a brief over it is refused, never cut.
+
+For the Guardian, the frozen arguments carry `guardRules`, the role file under
+the same heading. The engine requires it with `standingBatch` and refuses it
+without (a nonempty string of at most 20000 characters), and appends it to the
+standing Guardian prompt. A run that is not a standing batch gets the prompt it
+always had.
+
+A file found in neither place, empty, not UTF-8 text or over 8192 bytes refuses
+`before` with `WORKER_RULES_MISSING`, naming the path; nothing is opened. The
+compiler also refuses a standing input without the four files and an offline
+one with them. The batch record holds `workerRules`: for each file its path as
+read, its digest and its size in bytes; `rw-smoke.mjs verify` judges the frozen
+briefs against these digests.
+
+A team without `profiles/packages.json` puts project conventions its workers
+must follow in `agents/worker-exec.md` and `agents/worker-check.md`, its own
+files: they now reach the briefs whole. A packaged ticket also carries its
+package's conventions (see "Packages of one repository").
 
 ### Moves and deletions
 
@@ -1931,6 +1973,8 @@ Limits:
 - A ticket that ran before carries no `replan`, or the one its latest run
   froze; a ticket that never ran carries one (see "Earlier runs of a ticket").
 - The batch cannot be frozen: an estimate above the authorization, a roster that does not staff the three workers.
+- A rules file of the workers is missing, empty, not UTF-8 text or over 8192
+  bytes (`WORKER_RULES_MISSING`, see "The workers' rules").
 - The launch preflight or the isolation check does not pass.
 
 The limits not being the ones the ledger binds is refused with its own code,

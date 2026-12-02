@@ -109,7 +109,7 @@ the last attempt is drained by the main session under this rule.
 ```js
 { rounds, plan, date, nextLifecycleNumber, executionMode, budgetCeilingTokens,
   failurePolicy?, maxAttemptsPerTicket?, runId?, launchManifestDigest?,
-  standingBatch? }
+  standingBatch?, guardRules? }
 ```
 
 **Preflight first (review 2026-09-25, F-02 / Slice B).** Before invoking the
@@ -229,6 +229,10 @@ in lifecycle headers).
   requires does not change. The return adds `budgetStatus.gateTrace` (below),
   from which the kit judges the gate (ADR 0010, amendment of 2026-11-26 on the
   gate trace). Without it the Guardian's brief and the return are unchanged.
+- `guardRules` (string, at most 20000 characters) — required with
+  `standingBatch` and refused without it: the guard duty's role file as
+  `run-args.mjs` renders it, appended to the standing Guardian prompt
+  (`docs/design/router-worker/batch-reference.md`, "The workers' rules").
 - `launchManifestDigest` (optional, `sha256:<64 hex>`) — the frozen-bundle
   digest from `scripts/preflight-run.mjs` (above); echoed, never verified
   in-loop (no IO).

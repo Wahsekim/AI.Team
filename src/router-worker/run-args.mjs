@@ -2,7 +2,7 @@ import { readFileSync, realpathSync, lstatSync } from 'node:fs';
 import { join, resolve, isAbsolute } from 'node:path';
 import { canonical, digest, bytesDigest, parseJSON } from '../loop/contracts.mjs';
 import { runWorkflow } from '../../scripts/lib/workflow-harness.mjs';
-import { compile } from './compile.mjs';
+import { compile, guardRules } from './compile.mjs';
 
 // Rollout gate G-05. Builds the complete arguments of the existing count engine
 // from compiled previews and the roster, so count, Q5 ceiling, failure policy
@@ -80,7 +80,7 @@ export async function freezeRun({ inputs, run, teamRoot, methodBundle, standingB
       executionMode: 'wrappers', failurePolicy: 'halt-on-failure', maxAttemptsPerTicket: run.maxAttemptsPerTicket ?? DEFAULT_ATTEMPTS[run.dispatch ?? 'engine'],
       budgetCeilingTokens: run.budgetCeilingTokens,
       ...(run.launchManifestDigest === undefined ? {} : { launchManifestDigest: run.launchManifestDigest }),
-      ...(standingBatch === true ? { standingBatch: true } : {}),
+      ...(standingBatch === true ? { standingBatch: true, guardRules: guardRules(policy.workerRules.guard) } : {}),
       guardianAgentType: policy.profiles.guard.wrapper, allowedAgentTypes: Object.values(staffed).sort(),
       plan: previews.map(preview => preview.enginePlanItem) };
     const engine = readRegular(teamRoot, ENGINE);

@@ -11,11 +11,14 @@ import { live, ticket, batchOf, runBatch } from './fixtures/router-worker/review
 // Ceilings in bytes, by fixture and role, about 10% above the size measured when each was set. Raise one only with the reason the dispatch grew.
 // 2026-12-02: exec and record grew with the setupCommands line of the exec brief and the per-ticket output estimate,
 // methods and setup fields; the reviewer brief grew with the wrapper's reading list, inlined whole so it is read.
+// 2026-12-02, later: each ceiling raised by the measured growth when the workers' rules files entered the frozen dispatch:
+// exec +1660 (its role file and the contract), check +1689 (its role file and the contract), args +4371 (both briefs and
+// the Guardian's rules), record +5099 (the arguments and the files' digests and sizes).
 const CEILINGS = {
-  bare: { exec: 4150, check: 3850, args: 8900, record: 18300 },
-  package: { exec: 4800, check: 4550, args: 10300, record: 20300 },
-  resumed: { exec: 4400, check: 3850, args: 9200, record: 19100 },
-  reviewed: { exec: 4150, check: 3850, args: 8900, record: 18300, reviewer: 42600 },
+  bare: { exec: 5810, check: 5540, args: 13300, record: 23400 },
+  package: { exec: 6460, check: 6240, args: 14700, record: 25400 },
+  resumed: { exec: 6060, check: 5540, args: 13600, record: 24200 },
+  reviewed: { exec: 5810, check: 5540, args: 13300, record: 23400, reviewer: 42600 },
 };
 const ROLES = ['exec', 'check', 'args', 'record', 'reviewer'];
 const write = (root, path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
