@@ -118,10 +118,12 @@ budget per ticket. Those come from the team.
    were already changed, each ticket's paths, the sensitive paths, the
    verification commands, the limits. It holds `outsideCommits`, the commits
    made outside the kit (below): `{since: {runId, commit}, commits: [id,
-   ...], count}`, the first 100 ids, oldest first, and how many there are, or
-   `{since, commits: null, reason}` when they could not be told (`since` is
-   null when no batch was archived on the branch, and its `commit` is null when
-   the newest archive on the branch cannot be read). Each ticket's entry holds
+   ...], count}`, every id, oldest first, and how many there are, with a
+   `reason` when the end of the newest batch could not be told and they were
+   counted another way (below; its `commit` is null when the newest archive on
+   the branch cannot be read), or `{since, commits: null, reason}` when they
+   could not be listed (`since` is null when no batch was archived on the
+   branch). Each ticket's entry holds
    `earlierRuns` (below): `{runs: [{runId, ticket, status}], count}`, the
    newest 20 runs, oldest batch first, and how many there are (`runs` is
    empty and `count` 0 when there are none), and its `replan` when it has one.
@@ -146,13 +148,18 @@ batch on the same branch (by `openedAt`) ended at its last kit commit
 (`commit.json`, or `commits.json` for a batch aborted part-way through
 `commit`), or at its start commit when the kit committed nothing. When that end
 is an ancestor of HEAD, every commit between them was made outside `commit`:
-by hand, by a merge, or during the batch itself. The first 100 of their ids
-and their count are frozen in the record, so a merge that brings thousands of
-commits does not swell it, and once the record is written one ledger line
+by hand, by a merge, or during the batch itself. Every id and their count are
+frozen in the record: none is cut, since each one counts toward the periodic
+review. When that end cannot be told (the newest batch record cannot be read,
+the branch was rebuilt, or Git cannot tell the ancestry), they are the commits
+of HEAD that no archived batch holds (none of its kit commits or start
+commits), and `reason` says why. Once the record is written one ledger line
 names them for the owner's spot review: `BATCH <run> COMMITS MADE OUTSIDE THE
 KIT (owner spot review): <n> commit(s) on <branch> since batch <run> ended at
-<commit> (<the first ten ids>, ...)`. There is no line when there are none.
-With no archived batch on the branch the record says so, and there is no line.
+<commit> (<the first ten ids>, ...)`, with the reason in the place of `ended
+at <commit>` when they were counted the other way. There is no line when there
+are none. With no archived batch on the branch the record says so, and there
+is no line.
 When an earlier batch is archived on the branch and the commits cannot be told,
 the record gives the reason and one line says it, for the owner's spot review:
 `BATCH <run> COMMITS MADE OUTSIDE THE KIT CANNOT BE TOLD (owner spot review): on
@@ -1307,17 +1314,21 @@ Security and Architect on the PM's demand under the rules of a
   since the newest batch archived on it (as `before` tells them); and those
   the PM names with `--commit <sha>`, a full or abbreviated id, which must be
   on the current branch and not a commit the kit made in a batch. A commit
-  made before the first batch is reached only by name. `before` keeps at most
-  100 ids per batch, so beyond that a commit is reached by name too.
+  made before the first batch is reached only by name. When the commits since
+  the newest batch cannot be listed (the product is not on a branch, or Git
+  fails), every command that counts them refuses and says why: the periodic
+  count, and with it `before`, `periodic-brief` and `outside-brief`.
 - **Scope.** For reviewer R: those commits that no accepted outside line of R
   judged, plus the named ones. With none and no outside review open,
   `outside-brief` refuses; with an outside review open, it records
   `nothing-to-review` for R. Each commit is one entry, `commit-<first 12 hex
   characters of its id>`, titled by its subject; the brief names no goal or
   acceptance, and the rules are judged on the files the commit changed, as
-  they stand now. A commit that changes no file of its own (an empty commit, a
-  merge, whose merged commits are listed apart) is counted with nothing to
-  read; a merge named with `--commit` is refused: name the commits it merges.
+  they stand now. A merge's files are those it leaves unlike every parent
+  (`git diff-tree --cc`): what its resolution brought, an evil merge's
+  additions included; the commits it merges are listed apart. A commit that
+  changes no file of its own (an empty commit, a clean merge) is counted with
+  nothing to read.
   When nothing is left to read, `nothing-to-review` is recorded, and such a
   line counts as judged for R.
 - **Review state.** The first brief arms the review state with `periodic:
@@ -1914,16 +1925,14 @@ The limits not being the ones the ledger binds is refused with its own code,
   careless PM, not a deliberate one.
 - **The periodic review reads files as they stand, not each commit's diff.** A
   path a later ticket changed again is read in its later state, and a path
-  deleted since is not read. Commits made by hand, outside `commit`, are named
-  in the ledger by the next `before` for the owner's spot review, but the
-  periodic review does not count or read them.
+  deleted since is not read.
 - **`abort` weighs only the reviewers `after` required.** An elective review
   (`review-brief --ticket`) is not weighed: a ticket that only an elective
   reviewer rejected stays in the work tree after `abort`.
 - **The commits made outside the kit are told by the archive's end commit**,
   which a PM session can rewrite with the archive. A branch rebuilt since the
-  last archived batch, or one with no archived batch, is not compared; the
-  ledger says so for the rebuilt branch. Only the first 100 ids are frozen.
+  last archived batch counts every commit no archive holds, rewritten kit
+  commits included. A branch with no archived batch is not compared.
 - **Earlier runs are told by id, by `continues` and by the saved patch a ticket
   resumes.** The same work filed under a new id and done again from nothing,
   with no `continues`, starts a new count: the kit cannot tell it from new

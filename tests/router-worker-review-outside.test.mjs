@@ -6,6 +6,7 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
+import { outsideNow } from '../src/router-worker/batch.mjs';
 import { outsideBrief, judgeOutside, recordOutsideNoAnswer, periodicBrief, periodicDue } from '../src/router-worker/review-periodic.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, reportOf, failing, changed } from './fixtures/router-worker/review.mjs';
@@ -77,7 +78,7 @@ test('a commit made before the first batch is named with --commit; a kit commit,
   assert.match(refusal(f.outsideBrief('security', [kit])).reason, /was committed by the kit in a batch/);
 });
 
-test('an empty commit made outside the kit is counted with nothing to read; a named merge commit is refused', async t => {
+test('an empty commit made outside the kit is counted with nothing to read; a merge is read for what its resolution brought', async t => {
   const f = team(t);
   await committed(f, [ticket('US-01', ['src/one.js'])]);
   const base = git(f.product, 'rev-parse', 'HEAD').trim();
@@ -86,10 +87,42 @@ test('an empty commit made outside the kit is counted with nothing to read; a na
   assert.deepEqual([nothing.outcome, nothing.counted], ['nothing-to-review', [empty]], JSON.stringify(nothing.errors));
   assert.match(refusal(f.outsideBrief('security')).reason, /No commit made outside the kit is left for security/);
   git(f.product, 'checkout', '-q', '-b', 'side', base); const side = byHand(f, 'src/side.js');
-  git(f.product, 'checkout', '-q', 'work'); git(f.product, 'merge', '-q', '--no-ff', '-m', 'merge side', 'side');
-  const merge = git(f.product, 'rev-parse', 'HEAD').trim();
-  assert.match(refusal(f.outsideBrief('architect', [merge])).reason, /is a merge commit, which changes no file of its own; name the commits it merges/);
-  assert.deepEqual(f.outsideBrief('architect', [side]).record.tickets.map(item => item.shas), [[side]]);
+  // An evil merge: the resolution adds a file neither parent holds.
+  git(f.product, 'checkout', '-q', 'work'); git(f.product, 'merge', '-q', '--no-ff', '--no-commit', 'side');
+  writeFileSync(join(f.product, 'src/evil.js'), '// evil\n'); git(f.product, 'add', '--', 'src/evil.js'); git(f.product, 'commit', '-q', '-m', 'merge side');
+  const merge = git(f.product, 'rev-parse', 'HEAD').trim(), architect = f.outsideBrief('architect');
+  assert.equal(architect.errors, undefined, JSON.stringify(architect.errors));
+  assert.deepEqual(architect.record.tickets.map(item => [item.shas, item.flaggedFiles]), [[[side], ['src/side.js']], [[merge], ['src/evil.js']]]);
+  assert.ok(architect.brief.includes(join(f.product, 'src/evil.js')), 'the file the merge itself added is in the brief');
+  const named = f.outsideBrief('security', [merge]);
+  assert.equal(named.errors, undefined, JSON.stringify(named.errors));
+  assert.deepEqual(named.record.tickets.map(item => [item.shas, item.flaggedFiles]), [[[side], ['src/side.js']], [[merge], ['src/evil.js']]], 'a merge may be named with --commit');
+});
+
+test('every commit made outside the kit is counted and briefed, the 101st and later included', async t => {
+  const f = team(t);
+  await committed(f, [ticket('US-01', ['src/one.js'])]);
+  for (let i = 1; i <= 100; i++) git(f.product, 'commit', '-q', '--allow-empty', '-m', `empty ${i}`);
+  const late = byHand(f, 'src/late-secret.js'), security = f.outsideBrief('security');
+  assert.equal(security.errors, undefined, JSON.stringify(security.errors));
+  assert.equal(security.record.counted.length, 101);
+  assert.deepEqual(security.record.tickets.map(item => [item.shas, item.flaggedFiles]), [[[late], ['src/late-secret.js']]]);
+  assert.deepEqual(periodicDue({ instance: f.root, reviewers: ['security'], kit: f.kit }).due, [{ reviewer: 'security', pending: 102 }]);
+});
+
+test('commits made outside the kit are counted when the end of the newest batch cannot be told, and refused when they cannot be listed', async t => {
+  const f = team(t);
+  const done = await committed(f, [ticket('US-01', ['src/one.js'])]), start = JSON.parse(f.read(`batches/${done.runId}/batch.json`)).productHead;
+  const hand = byHand(f, 'src/hand.js');
+  writeFileSync(join(f.root, 'batches', done.runId, 'batch.json'), 'not json');
+  const security = f.outsideBrief('security');
+  assert.equal(security.errors, undefined, JSON.stringify(security.errors));
+  assert.deepEqual(security.record.counted, [hand], 'the newest batch record cannot be read: the commit is counted all the same');
+  git(f.product, 'reset', '-q', '--hard', start); const rebuilt = byHand(f, 'src/rebuilt.js');
+  assert.deepEqual(outsideNow(f.root, f.product).commits, [rebuilt], 'the branch rebuilt: the commit no archived batch holds is counted');
+  git(f.product, 'checkout', '-q', '--detach');
+  assert.match(refusal(f.outsideBrief('architect')).reason, /cannot be counted \(The product repository is not on a branch; check out its working branch\), and none may go uncounted/);
+  assert.throws(() => periodicDue({ instance: f.root, reviewers: ['security'], kit: f.kit }), /cannot be counted \(The product repository is not on a branch/);
 });
 
 test('commits made outside the kit count toward the periodic review; one a reviewer passed is out of its periodic scope', async t => {

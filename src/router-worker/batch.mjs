@@ -356,10 +356,11 @@ function liveTeam(teamRoot, instanceRoot) {
 }
 
 // ADR 0011, amendment of 2026-11-26: the commits on the branch since the end of the newest batch archived on it (its last
-// kit commit, or its start when the kit committed nothing) were made outside the kit: the first OUTSIDE_KEPT ids, oldest
-// first, and their `count`. `commits` is null, with a reason, when there is nothing to compare with or they cannot be told.
+// kit commit, or its start when the kit committed nothing) were made outside the kit: every id, oldest first, and their
+// `count`. When that end cannot be told, they are the commits of HEAD that no archived batch holds, and `reason` says why.
+// `commits` is null, with a reason, when no batch was archived on the branch or Git cannot list them.
 // `archived`: [{ id, record }], each archive's batch record as read, null when it cannot be read.
-const OUTSIDE_KEPT = 100;
+export const NO_BATCH_ON_BRANCH = 'No batch was archived on this branch';
 const failedRun = run => plain(run.error ? (run.error.code === 'ETIMEDOUT' ? 'timed out' : run.error.code ?? run.error.message) : `exit ${run.status}: ${String(run.stderr ?? '').trim().split('\n')[0]}`).slice(0, 200);
 function outsideCommits(instance, archived, productRoot, branch) {
   const placed = archived.map(({ id, record }) => {
@@ -371,22 +372,29 @@ function outsideCommits(instance, archived, productRoot, branch) {
       branch: [record?.branch, at('commit.json')?.branch].find(value => typeof value === 'string') ?? branch };
   }).filter(entry => entry.branch === branch).sort((a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
   const last = placed.at(-1);
-  if (!last) return { since: null, commits: null, reason: 'No batch was archived on this branch' };
-  if (!last.record) return { since: { runId: last.id, commit: null }, commits: null, reason: `The batch record of ${plain(last.id)}, the newest batch archived on this branch, cannot be read: where that batch ended is not known` };
-  const made = [readJSON(join(instance, ARCHIVE, last.id, 'commit.json'))?.commits, readJSON(join(instance, ARCHIVE, last.id, 'commits.json'))?.commits].find(Array.isArray)?.at(-1)?.sha;
+  if (!last) return { since: null, commits: null, reason: NO_BATCH_ON_BRANCH };
+  const madeOf = id => [readJSON(join(instance, ARCHIVE, id, 'commit.json'))?.commits, readJSON(join(instance, ARCHIVE, id, 'commits.json'))?.commits].find(Array.isArray) ?? [];
+  const list = (range, since, reason) => {
+    const listed = gitRun(productRoot, ['rev-list', '--reverse', '--ignore-missing', '--stdin'], { timeout: 60000, input: range.join('\n') + '\n' });
+    if (listed.status !== 0 || listed.error) return { since, commits: null, reason: `${reason ? `${reason}; ` : ''}Git could not list the commits made since (${failedRun(listed)})` };
+    const ids = listed.stdout.split('\n').filter(Boolean);
+    return { since, commits: ids, count: ids.length, ...(reason ? { reason } : {}) };
+  };
+  // Where the end is not known, every commit of HEAD that no archived batch holds is counted: a commit is never dropped.
+  const unknownEnd = (since, reason) => list(['HEAD', ...new Set(archived.flatMap(({ id, record }) => [record?.productHead, ...madeOf(id).map(commit => commit?.sha)]).filter(sha => SHA.test(sha ?? '')).map(sha => `^${sha}`))],
+    since, `${reason}; counted instead: every commit of HEAD that no archived batch holds`);
+  if (!last.record) return unknownEnd({ runId: last.id, commit: null }, `The batch record of ${plain(last.id)}, the newest batch archived on this branch, cannot be read: where that batch ended is not known`);
+  const made = madeOf(last.id).at(-1)?.sha;
   const since = { runId: last.id, commit: SHA.test(made ?? '') ? made : last.record.productHead }, end = `batch ${plain(last.id)} (${since.commit.slice(0, 8)})`;
   const ancestor = gitRun(productRoot, ['merge-base', '--is-ancestor', since.commit, 'HEAD'], { timeout: 60000 });
-  if (ancestor.status === 1 && !ancestor.error) return { since, commits: null, reason: `The end of ${end} is not an ancestor of HEAD: the branch was rebuilt since` };
-  if (ancestor.status !== 0 || ancestor.error) return { since, commits: null, reason: `Git could not tell whether the end of ${end} is an ancestor of HEAD (${failedRun(ancestor)})` };
-  const listed = gitRun(productRoot, ['rev-list', '--reverse', `${since.commit}..HEAD`], { timeout: 60000 });
-  if (listed.status !== 0 || listed.error) return { since, commits: null, reason: `Git could not list the commits since the end of ${end} (${failedRun(listed)})` };
-  const ids = listed.stdout.split('\n').filter(Boolean);
-  return { since, commits: ids.slice(0, OUTSIDE_KEPT), count: ids.length };
+  if (ancestor.status === 1 && !ancestor.error) return unknownEnd(since, `The end of ${end} is not an ancestor of HEAD: the branch was rebuilt since`);
+  if (ancestor.status !== 0 || ancestor.error) return unknownEnd(since, `Git could not tell whether the end of ${end} is an ancestor of HEAD (${failedRun(ancestor)})`);
+  return list([`${since.commit}..HEAD`], since);
 }
 // The same, between batches, on the branch the product is on now.
 export function outsideNow(instance, productRoot) {
   const branch = git(productRoot, 'symbolic-ref', '--short', '-q', 'HEAD')?.trim();
-  if (!branch) return { since: null, commits: null, reason: 'The product repository is not on a branch' };
+  if (!branch) return { since: null, commits: null, reason: 'The product repository is not on a branch; check out its working branch' };
   let ids; try { ids = readdirSync(join(instance, ARCHIVE), { withFileTypes: true }).filter(entry => entry.isDirectory() && !entry.name.startsWith('.')).map(entry => entry.name); } catch { ids = []; }
   return outsideCommits(instance, ids.map(id => ({ id, record: readJSON(join(instance, ARCHIVE, id, 'batch.json')) })), productRoot, branch);
 }
@@ -535,7 +543,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
       appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${record.runId} STARTED AS IS: ${product.preexisting.length} path(s) were already changed and are kept out of the tickets' commits (${product.preexisting.slice(0, 10).map(plain).join(', ')}${product.preexisting.length > 10 ? ', ...' : ''}).\n`);
     // The resumed work enters the batch as the ticket's: the ledger names the patch it came from.
     const resumed = record.tickets.filter(entry => entry.resume).map(entry => `${at.slice(0, 10)} BATCH ${record.runId} RESUMES ${entry.id} from ${plain(entry.resume.patch)} (${entry.resume.digest.slice(0, 19)}…, ${entry.resume.paths.length} path(s)), applied to the work tree by before.\n`).join('');
-    const hand = outside.commits ?? [], made = hand.length ? `${at.slice(0, 10)} BATCH ${record.runId} COMMITS MADE OUTSIDE THE KIT (owner spot review): ${outside.count} commit(s) on ${plain(product.branch)} since batch ${plain(outside.since.runId)} ended at ${outside.since.commit.slice(0, 8)} (${hand.slice(0, 10).map(sha => sha.slice(0, 8)).join(', ')}${outside.count > 10 ? ', ...' : ''}).\n`
+    const hand = outside.commits ?? [], made = hand.length ? `${at.slice(0, 10)} BATCH ${record.runId} COMMITS MADE OUTSIDE THE KIT (owner spot review): ${outside.count} commit(s) on ${plain(product.branch)} ${outside.reason ? `since batch ${plain(outside.since.runId)}: ${outside.reason}` : `since batch ${plain(outside.since.runId)} ended at ${outside.since.commit.slice(0, 8)}`} (${hand.slice(0, 10).map(sha => sha.slice(0, 8)).join(', ')}${outside.count > 10 ? ', ...' : ''}).\n`
       : outside.commits === null && outside.since ? `${at.slice(0, 10)} BATCH ${record.runId} COMMITS MADE OUTSIDE THE KIT CANNOT BE TOLD (owner spot review): on ${plain(product.branch)} since batch ${plain(outside.since.runId)}: ${outside.reason}.\n` : '';
     // ADR 0010, amendment of 2026-11-27: a ticket whose work ran before and was not committed is named for the owner, with its replan.
     const again = record.tickets.filter(entry => entry.earlierRuns.count).map(({ id, continues, earlierRuns: { runs, count }, replan }) => `${at.slice(0, 10)} BATCH ${record.runId} RUNS ${id} AGAIN${continues ? ` (continues ${continues})` : ''} (owner spot review): ${count} earlier run(s) by the engine that the kit did not commit: ${count > 10 ? '..., ' : ''}${runs.slice(-10).map(run => `${plain(run.runId)} as ${plain(run.ticket)} (${run.status})`).join(', ')}. Replanned by the PM: cause: ${replan.cause}; feasible: ${replan.feasible}; change: ${replan.change}.\n`).join('');
