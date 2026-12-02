@@ -67,7 +67,7 @@ test('before refuses a package the team does not have, a path outside the packag
   assert.match(outside?.reason, /T-01 writes lantern\/b\.js, outside the folder of its package quarry \(quarry\/\)/);
   assert.match(outside.reason, /one ticket per package/); assert.match(outside.reason, /interface file with a ticket of its own and dependsOn/);
   const command = refusal(await f.before({ ...batchOf(ticket('T-01', ['quarry/a.js'], { package: 'quarry' })), verificationCommands: ['echo verified-by-kit'] }));
-  assert.match(command?.reason, /package quarry verifies with pwd, which is not one of the batch's verificationCommands/);
+  assert.match(command?.reason, /package quarry verifies with pwd, which is not one of the batch's verificationCommands; add it to the batch's verificationCommands, or give the ticket its own verificationCommands, chosen from the batch's list$/);
   assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
   // The ticket's own commands win over its package's.
   const own = await f.before({ ...batchOf(ticket('T-01', ['quarry/a.js'], { package: 'quarry', verificationCommands: ['echo verified-by-kit'] })), verificationCommands: ['echo verified-by-kit'] });

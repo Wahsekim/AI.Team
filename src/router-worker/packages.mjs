@@ -80,7 +80,7 @@ export function packagedTickets(batch, team) {
     need(outside === undefined, `Ticket ${ticket.id} writes ${outside}, outside the folder of its package ${own.name} (${own.dir}/): ${SHARED}`);
     if (ticket.verificationCommands || !own.verificationCommands) return ticket;
     const unlisted = own.verificationCommands.find(command => !batch.verificationCommands.includes(command));
-    need(unlisted === undefined, `Ticket ${ticket.id}: package ${own.name} verifies with ${unlisted}, which is not one of the batch's verificationCommands; add it to the batch's, or give the ticket its own verificationCommands`);
+    need(unlisted === undefined, `Ticket ${ticket.id}: package ${own.name} verifies with ${unlisted}, which is not one of the batch's verificationCommands; add it to the batch's verificationCommands, or give the ticket its own verificationCommands, chosen from the batch's list`);
     return { ...ticket, verificationCommands: own.verificationCommands };
   });
 }

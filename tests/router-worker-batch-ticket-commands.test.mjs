@@ -23,5 +23,5 @@ test('a ticket\'s commands must be a non-empty list of the batch\'s own, each na
   const f = live(t);
   for (const commands of [[], ['npm test'], ['pwd', 'pwd'], 'pwd'])
     assert.match(refusal(await f.before(batchOf(ticket('T-1', ['docs/a.md'], { verificationCommands: commands }))))?.reason ?? '',
-      /Ticket T-1: verificationCommands must list 1 or more of the batch's verification commands, each once/, JSON.stringify(commands));
+      /Ticket T-1: verificationCommands must list 1 or more of the batch's verification commands, each once; its workers run only those\. A command the batch does not list is added to the batch's verificationCommands first/, JSON.stringify(commands));
 });

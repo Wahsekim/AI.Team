@@ -183,7 +183,7 @@ function checkBatch(batch, known, choices) {
     checkFiles(ticket);
     need(ticket.verificationCommands === undefined || (strings(ticket.verificationCommands) && ticket.verificationCommands.every(command => batch.verificationCommands.includes(command))
       && new Set(ticket.verificationCommands).size === ticket.verificationCommands.length),
-      `Ticket ${ticket.id}: verificationCommands must list 1 or more of the batch's verification commands, each once; its workers run only those`);
+      `Ticket ${ticket.id}: verificationCommands must list 1 or more of the batch's verification commands, each once; its workers run only those. A command the batch does not list is added to the batch's verificationCommands first`);
     need(ticket.package === undefined || (typeof ticket.package === 'string' && PACKAGE_NAME.test(ticket.package)), `Ticket ${ticket.id}: package must name a package of profiles/packages.json`);
     checkMethods(ticket, choices);
     const resumeProblem = resumePathProblem(ticket);
