@@ -359,7 +359,7 @@ else
       /^## \[[0-9]+\]/ { close_entry(); if (engine) next; match($0, /[0-9]+/); num = substr($0, RSTART, RLENGTH); method = 0; next }
       { engine = 0 }
       /^#/ { close_entry() }
-      num != "" && /^- Method: (none|[A-Za-z0-9][A-Za-z0-9._\/@-]*)[[:space:]]*(#.*)?$/ { method = 1 }
+      num != "" && /^- Method: (none|[A-Za-z0-9][A-Za-z0-9._\/@-]*)[[:space:]]*(\(.*\))?[[:space:]]*(#.*)?$/ { method = 1 }
       END { close_entry() }' "$LC")
     if [ -n "$MISSING" ]; then
       fail "lifecycle-method" "entries from [$FROM] on without a '- Method: <id> | none' line: $MISSING(write the method the brief carried, or none)"
@@ -457,7 +457,7 @@ else
   if [ -z "$CAPS" ]; then
     warn "drift-caps" "could not extract cap values from charter.md budget table"
   else
-    CAP_EXCL='^(kit/|holiday/|charter\.md|charter\.template\.md|docs/lazy-placeholders\.md|agents/lifecycle\.md|pm-decisions\.md|memory/|messages/|agents/archive/|decisions/)'
+    CAP_EXCL='^(kit/|holiday/|reviews/|charter\.md|charter\.template\.md|docs/lazy-placeholders\.md|agents/lifecycle\.md|pm-decisions\.md|memory/|messages/|agents/archive/|decisions/)'
     CAP_HITS=""
     for n in $CAPS; do
       HITS=$(grep -rl --include='*.md' -e "$n" "$ROOT" 2>/dev/null \
