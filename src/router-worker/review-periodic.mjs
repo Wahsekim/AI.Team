@@ -5,7 +5,7 @@ import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { git, gitRun } from './lease.mjs';
 import { readBoundary, reviewBoundary, closeBoundary, stateOf } from './write-boundary.mjs';
-import { BATCH_FILE, AFTER_FILE, ARCHIVE, contentOf, plain, outsideNow } from './batch.mjs';
+import { BATCH_FILE, AFTER_FILE, ARCHIVE, contentOf, plain, outsideNow, NO_BATCH_ON_BRANCH } from './batch.mjs';
 import { intact, Refusal } from './batch-close.mjs';
 import { loadReview } from './review-triggers.mjs';
 import { rosterWrapper } from './switch.mjs';
@@ -71,7 +71,9 @@ const outsideEntry = sha => ({ ticket: `commit-${sha.slice(0, 12)}`, sha, runId:
 function outsideOf(instance, kitShas = new Set()) {
   const frozen = archivesOf(instance).map(id => readJSON(join(instance, ARCHIVE, id, 'batch.json'))).filter(record => intact(record, 'batch-open') && Array.isArray(record.outsideCommits?.commits))
     .sort((a, b) => a.openedAt.localeCompare(b.openedAt)).flatMap(record => record.outsideCommits.commits);
-  const product = readJSON(join(instance, MODE_FILE))?.spec?.project?.productRoot, since = typeof product === 'string' ? outsideNow(instance, product).commits ?? [] : [];
+  const product = readJSON(join(instance, MODE_FILE))?.spec?.project?.productRoot, now = typeof product === 'string' ? outsideNow(instance, product) : { commits: [] };
+  need(now.commits || now.reason === NO_BATCH_ON_BRANCH, `The commits made on the product outside the kit since the newest batch cannot be counted (${now.reason}), and none may go uncounted for the periodic review. Fix that, then run the command again`);
+  const since = now.commits ?? [];
   const named = linesOf(instance, KINDS.outside).filter(line => FINAL.includes(line.outcome)).flatMap(line => line.counted);
   return [...new Set([...frozen, ...since, ...named])].filter(sha => SHA.test(sha) && !kitShas.has(sha)).map(outsideEntry);
 }
@@ -185,7 +187,6 @@ function outsideScope(instance, product, reviewer, named) {
     need(SHA.test(sha ?? ''), `${plain(given)} names no commit of the product repository`);
     need(!kit.has(sha), `${sha.slice(0, 8)} was committed by the kit in a batch; its review is the batch's, and the periodic one's`);
     need(gitRun(product, ['merge-base', '--is-ancestor', sha, 'HEAD']).status === 0, `${sha.slice(0, 8)} is not on the branch the product is on`);
-    need(!git(product, 'rev-parse', '-q', '--verify', `${sha}^2`), `${sha.slice(0, 8)} is a merge commit, which changes no file of its own; name the commits it merges`);
     return sha;
   });
   const { judged } = outsideJudged(instance, reviewer);
@@ -217,9 +218,9 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = []) {
       append(instance, kind, line, kind === KINDS.periodic ? `NOTHING TO REVIEW: the ${counted.length} committed ticket(s) since its last were passed by its triggered reviews` : 'NOTHING TO REVIEW: its accepted outside reviews judged every commit made outside the kit that the kit knows of');
       return { ...line, next: afterwards(kind, closeIfOver(kind, instance, review.reviewers, id)) };
     }
-    // A commit made outside the kit that changes no file of its own (an empty commit, a merge, whose merged commits are
-    // listed apart) is counted and has nothing to read.
-    const changedOf = sha => (git(product, 'diff-tree', '--root', '--no-commit-id', '--name-only', '--no-renames', '-r', '-z', sha) ?? '').split('\0').filter(Boolean);
+    // A commit made outside the kit that changes no file of its own is counted and has nothing to read. A merge's own files are
+    // those it leaves unlike every parent (--cc): what its resolution brought; the commits it merges are listed apart.
+    const changedOf = sha => (git(product, 'diff-tree', '--root', '--cc', '--no-commit-id', '--name-only', '--no-renames', '-r', '-z', sha) ?? '').split('\0').filter(Boolean);
     scope = scope.filter(entry => entry.runId || changedOf(entry.sha).length);
     if (!scope.length) {
       const line = sealed({ schemaVersion: 1, stage: kind.line, id, reviewer, attempt: 1, briefAttempt: null, briefDigest: null, interval, intervalSource, outcome: 'nothing-to-review', counted, scope: [],

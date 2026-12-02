@@ -390,6 +390,11 @@ under the review state of decision 7, and no batch opens until each reviewer
 has an outcome.
 
 Those commits now count toward decision 7's interval like committed tickets.
+None is dropped: a batch record freezes every id, not the first hundred; where
+the end of the newest batch cannot be told, the commits of HEAD that no
+archived batch holds are counted; where they cannot be listed at all, the
+count refuses. A merge is read for what its resolution brought (`git
+diff-tree --cc`), and may be named with `--commit`.
 A commit a reviewer passed in an accepted outside review leaves that
 reviewer's periodic scope, as a ticket its triggered review passed does.
 
