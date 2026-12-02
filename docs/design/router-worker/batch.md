@@ -79,7 +79,8 @@ the team's hook and its wrappers:
       "goal": "Recover the list after a failed request",
       "acceptance": ["Failed loading shows Retry", "Retry reissues the request"],
       "paths": ["src/tag-list/**", "src/api/tags.ts"],
-      "estimate": { "execTokens": 12000, "checkTokens": 6000, "reworkTokens": 6000 } }
+      "estimate": { "execTokens": 12000, "checkTokens": 6000, "reworkTokens": 6000 },
+      "methods": { "check": "none" } }
   ],
   "verificationCommands": ["npm run test:tag-list"],
   "sensitivePaths": ["src/auth/**"],
@@ -93,6 +94,7 @@ the team's hook and its wrappers:
 | `paths` | What the ticket's worker may write: files, or folders ending in `/**`. Never under `.git` or `.claude`. No two tickets claim one file; a folder grant claims every file under it, so two tickets of one batch cannot share a folder. At most 100 over the batch |
 | `expectedPaths` | The files the worker is expected to touch. Required when a ticket grants only folders |
 | `estimate` | Execution, check and rework tokens. Their sum stays within the authorization per ticket |
+| `methods` | Required. Per duty that has a kit method, its id or `"none"`; today `{"check": "pstack-blast-radius"}` or `{"check": "none"}`. `none` is a normal answer and needs no reason. `before` renders the method into the frozen brief and records it; `settle` counts the tickets with one ([docs/role-skills.md](../../role-skills.md)) |
 | `verificationCommands` | For the batch: commands the owner confirmed for the team (`allowedCommands`). Per ticket, optional: the ones that ticket needs |
 | `sensitivePaths` | At least one. A ticket whose `paths` cover one is always reviewed by Security |
 | `riskFlags` | Optional names (`auth`, `payments`) that make a ticket sensitive |

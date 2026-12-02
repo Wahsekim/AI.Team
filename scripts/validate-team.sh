@@ -342,6 +342,31 @@ else
       fail "lifecycle-counter" "counter says $CTR but last entry is $LAST (expected $(printf '%03d' "$EXPECT"))"
     fi
   fi
+
+  # 1e method decision of each brief the PM writes itself, from the cutoff marker on, so older ledgers stay valid.
+  # The engine's one-line entries directly under a '### BATCH' header are exempt: the batch record holds their method.
+  FROM=$(grep -E '^Method required from: \*{0,2}\[?[0-9]+' "$LC" | grep -oE '[0-9]+' | head -1)
+  if [ -z "$FROM" ]; then
+    if [ "$DEPLOYED" = 1 ]; then
+      warn "lifecycle-method" "no 'Method required from: [NNN]' line: entries are not checked for a Method field. Add the line with the next NNN to assign (agents/lifecycle.template.md)"
+    else
+      skip "lifecycle-method" "no cutoff marker"
+    fi
+  else
+    MISSING=$(awk -v from="$((10#$FROM))" '
+      function close_entry() { if (num != "" && num + 0 >= from && !method) printf "%s ", num; num = "" }
+      /^### BATCH / { close_entry(); engine = 1; next }
+      /^## \[[0-9]+\]/ { close_entry(); if (engine) next; match($0, /[0-9]+/); num = substr($0, RSTART, RLENGTH); method = 0; next }
+      { engine = 0 }
+      /^#/ { close_entry() }
+      num != "" && /^- Method: (none|[A-Za-z0-9][A-Za-z0-9._\/@-]*)[[:space:]]*(#.*)?$/ { method = 1 }
+      END { close_entry() }' "$LC")
+    if [ -n "$MISSING" ]; then
+      fail "lifecycle-method" "entries from [$FROM] on without a '- Method: <id> | none' line: $MISSING(write the method the brief carried, or none)"
+    else
+      pass "lifecycle-method" "every entry from [$FROM] on records its method"
+    fi
+  fi
 fi
 
 # --------------------- check 2: unresolved {{...}} placeholders in instantiated files
