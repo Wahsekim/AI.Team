@@ -42,35 +42,90 @@ instance's absolute path; keep it local.
 
 ## Quota
 
-The plan limits come from the JSON that Claude Code pipes to a `statusLine`
-command. The script reads `rate_limits.five_hour` and `rate_limits.seven_day`,
-each with `used_percentage` and `resets_at` (epoch seconds). These field names
-are inferred from strings in the Claude Code binary; no live statusline input
-has been captured yet. The script reads that JSON from stdin and nothing else:
-no credential, OAuth token or keychain entry.
+The band shows the 5-hour and weekly limits of the Claude subscription. It
+needs one answer from the owner, given once per instance. Until then it says
+"not set up" and prints both commands with the absolute paths of this kit and
+this instance, ready to paste into a terminal in any folder:
 
-Point the status line at the script in your own Claude Code settings:
-
-```json
-{ "statusLine": { "type": "command",
-  "command": "node <kit>/scripts/quota-statusline.mjs --instance <instance-root>" } }
+```bash
+node scripts/quota-statusline.mjs install --instance <instance-root>   # show the limits
+node scripts/quota-statusline.mjs decline --instance <instance-root>   # leave the band out
 ```
 
-It writes `<instance>/.claude/quota.json` (through a temporary file and a
-rename) and prints `5h 37% · 7d 12%` as the status line. To keep another
-status line, have that command pass the same stdin JSON to this script and
-discard its output. When the JSON holds no limit (inferred: before a
-session's first reply, or with an API key) the script prints "plan limits not
-reported yet" and keeps the last sample. The quota is account-wide, so any
-session of the account refreshes it. The file is local to the machine: the
-kit's `.gitignore` lists it, and an instance whose Git tracks `.claude/` needs
-the same line, since bootstrap seeds no `.gitignore`.
+In a two-root instance the script is `kit/scripts/quota-statusline.mjs`.
 
-Confirm the field names once: with the status line set as above, send one
-message in a Claude Code session. If the status line shows two percentages and
-`.claude/quota.json` appears, the names are right. If it keeps printing "plan
-limits not reported yet" after a reply on a subscription login, they are not:
-the dashboard then says "no sample yet", and nothing else changes.
+`install` sets `statusLine` in `<instance>/.claude/settings.local.json` to this
+script, with absolute paths, and keeps every other key and the file's mode. It
+also:
+
+- chains the status line you see today. That is the `statusLine` command of
+  the instance's shared `.claude/settings.json` when it has one, otherwise the
+  one of your user settings (`$CLAUDE_CONFIG_DIR/settings.json` when that
+  variable is set, otherwise `~/.claude/settings.json`). The installed command
+  ends with `--then '<that command>'`: the script writes the sample, runs the
+  command with the same stdin and prints its output. Install says which of the
+  two it chained, prints nothing else from either file and never writes to
+  them. A line that is this script alone is not chained;
+- copies that command as it is at install time. After you change your status
+  line, run `install` again. Other keys of your `statusLine`, such as
+  `padding`, are not carried over; add them to the installed entry, where a
+  later install keeps them;
+- refuses when `settings.local.json` already holds another status line.
+  `--replace` puts the quota line in its place. Only the whole command that
+  install writes counts as the kit's: a line that runs this script next to
+  something else is yours;
+- writes a marker to `.claude/quota.json`, so the band says "wired, no sample
+  yet" until the first sample;
+- in a Git work tree, adds `.claude/settings.local.json` and
+  `.claude/quota.json` to `<instance>/.gitignore` when no rule covers them, and
+  says to commit that change. Both files hold absolute paths of this machine.
+  An ignore line does not apply to a file Git already tracks: install names
+  such a file and the `git rm --cached` command to run.
+
+Install never writes through a symbolic link: when `settings.local.json` or
+`.gitignore` is one, it stops before changing anything and names the file.
+
+The chained command runs in its own process group, without a controlling
+terminal (`/dev/tty` cannot be opened). If it fails, the script prints its own
+line (`5h 37% · 7d 12%`). After 3 seconds, or when Claude Code cancels the
+run, the script kills the command with everything it started and prints its
+own line. A job the command leaves in the background is not waited for and
+keeps running.
+
+Running install again changes nothing. After install, start a new Claude Code
+session in the instance folder, accept the workspace trust dialog (the status
+line stays blank until then) and send one message. The first reply brings the
+first sample. Only sessions started in the instance folder refresh it.
+
+`decline` records the answer in `.claude/quota.json` and the dashboard leaves
+the band out. It removes the status line that install wrote, and adds the
+quota file to `.gitignore` as install does. A status line that you set
+elsewhere for this instance still writes samples, and a sample replaces the
+answer. Run `install` to change the answer.
+
+### Where the numbers come from
+
+Claude Code pipes a JSON object to the `statusLine` command. Its documentation
+(<https://code.claude.com/docs/en/statusline.md>) gives
+`rate_limits.five_hour.used_percentage` and
+`rate_limits.seven_day.used_percentage` (0 to 100, may be fractional), each
+with `resets_at` in Unix epoch seconds. The script reads these from stdin and
+nothing else: no credential, OAuth token or keychain entry.
+
+The same page says the object appears only for claude.ai subscribers (Pro, Max
+and Ultra), only after the first API response of the session, that each window
+may be absent, and that a window is dropped once its `resets_at` passes. With
+no window in the JSON, as with an API key, the script prints "plan limits not
+reported yet" and keeps what the file holds.
+
+The page names user settings and project settings as the place for
+`statusLine`, and the settings precedence puts
+`.claude/settings.local.json` above both. That this file is honored was seen
+live on Claude Code 2.1.334: a running session picked the entry up within
+seconds, without a restart, and the script wrote a sample with both windows.
+A project-level status line replaces the user-level one for sessions in that
+folder, and the local file replaces the shared one, which is why install
+chains yours.
 
 File format (`--quota` takes the same):
 
@@ -81,7 +136,10 @@ File format (`--quota` takes the same):
 ```
 
 `resets_at` takes an ISO string or epoch seconds. A sample older than 5
-minutes at collection renders as "Stale" with its sampling time.
+minutes at collection renders as "Stale" with its sampling time. Before any
+sample the file holds the owner's answer instead:
+`{ "source": "wired", "decided_at": "…" }` or
+`{ "source": "declined", "decided_at": "…" }`.
 
 The weekly limit per model (the per-model row of Claude Code's own usage view)
 is not in the statusline JSON, so the band says it is not shown rather than
@@ -93,7 +151,7 @@ guessing it.
 |---|---|
 | `src/dashboard/model.mjs` | The snapshot shape and the Field constructors. The only contract between collector and renderer. |
 | `src/dashboard/collect.mjs` | `collect(instanceRoot, opts) -> snapshot`. Read-only. Batch selection and batch-level fields. |
-| `src/dashboard/quota.mjs`, `scripts/quota-statusline.mjs` | Reads the quota sample; the statusline command that writes it. |
+| `src/dashboard/quota.mjs`, `scripts/quota-statusline.mjs` | Reads the quota sample or the owner's answer; the statusline command that writes the sample, with `install` and `decline`. |
 | `src/dashboard/ticket.mjs` | One ticket and its three steps, derived from the batch records. Pure. |
 | `src/dashboard/render.mjs` | `render(snapshot) -> html`. Escapes every instance string. |
 | `src/dashboard/strings.mjs`, `style.css`, `client.js`, `icons.mjs` | UI copy, styles (from the prototype), ticket and step selection, inline icons. |
@@ -108,7 +166,7 @@ Every value that could be mistaken for data is a Field
 | `derived` | Computed from records; `source` names the method. | The value, with "(approx.)" when the source is tool activity. |
 | `counting` | The record that settles it is not written yet. | "Counting". |
 | `stale` | Sampled too long ago (quota only). | The value plus "Stale" and its sampling time. |
-| `not-applicable` | The field has no meaning here, or can never be known in this instance: a model for a kit step, a milestone with no declared scope, a token split with no transcripts. | Left out: no row, band or line. |
+| `not-applicable` | The field has no meaning here, or can never be known in this instance: a model for a kit step, a milestone with no declared scope, a token split with no transcripts, a quota band the owner declined. | Left out: no row, band or line. |
 | `unavailable` | No source exists today. | "Unavailable" and the reason. Never a sample value, a zero or an empty bar. |
 
 The renderer marks every Field with `data-state`, which the tests read.
@@ -129,7 +187,7 @@ Paths are relative to the batch folder unless they start with `profiles/` or `.c
 |---|---|---|---|---|
 | App bar | Project name, slug | available | `profiles/team-mode.json` `spec.project`; specialist: `profiles/project.md` | No name in either file. |
 | App bar | Mode | available / derived | `team-mode.json` `mode`, `status`; no file means specialist | Never. |
-| Quota | 5-hour limit and weekly limit (all models): used %, reset time, sampling time | available / stale | `.claude/quota.json` or `--quota` | No sample yet, unreadable file, no valid window. The weekly limit per model is not shown: Claude Code does not pass it to the statusline. |
+| Quota | 5-hour limit and weekly limit (all models): used %, reset time, sampling time | available / stale | `.claude/quota.json` or `--quota` | Not set up (the reason names `install` and `decline`), wired with no sample yet, unreadable file, no valid window. Left out when the owner declined. The weekly limit per model is not shown: Claude Code does not pass it to the statusline. |
 | Project line | Milestone name and scope | none | none | Left out: no declared milestone exists in the instance; the tracker is PM-only. |
 | Project line | This batch tokens | available / derived / counting | `settlement.json` `run.totalTokens` (tickets + guardian, input + cache write). Before settlement, with `--transcripts`: the running sum of this batch's agents (below) | Counting until settlement, and the page says the figure exists at settlement. Unavailable, "not metered", when the batch was settled with `settle --not-metered`. |
 | Project line | PM session | available / derived / counting | `settlement.json` `mainSessionTokens`, which is the whole PM session up to settlement, not this batch alone. Before settlement, with `--transcripts`: the main session file so far | Counting until settlement without `--transcripts`. |

@@ -70,6 +70,14 @@ Create or update:
   then `git fetch origin main` to confirm the merge. Observed once, on GitLab
   CE 19.5.8; that push also passed `-o merge_request.auto_merge`, and which of
   the two options took effect was not tested
+- **QUOTA STEP:** ask the owner once whether the dashboard shows the Claude
+  subscription limits (5-hour and weekly). Yes: `node
+  scripts/quota-statusline.mjs install --instance <instance root>`; no: the
+  same command with `decline` in place of `install` (`kit/scripts/` in a
+  two-root instance). Install sets the status line for sessions in the
+  instance folder and keeps the owner's own line; the owner then starts a new
+  session there and accepts the trust dialog. Without an answer the quota
+  band stays "not set up" (`docs/dashboard.md`, "Quota")
 - **HIRING STEP (before wrapper instantiation):** run the staffing
   questionnaire in `docs/staffing.md` with the owner (the codebase inventory
   answers most questions — UI? DB? auth/payments? toolchains?). Default =
