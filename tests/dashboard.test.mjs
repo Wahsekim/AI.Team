@@ -385,7 +385,8 @@ test('what this instance can never know is left out, not printed as unavailable 
   const snap = collect(join(FIXTURES, 'rw-instance'), OPTS)
   const html = render(snap)
   assert.equal(snap.quota.state, 'unavailable')
-  assert.match(html, /data-quota-state="unavailable"[^]*no sample yet: the statusline script writes one/, 'the quota band says how it gets a source')
+  for (const named of [/quota-statusline\.mjs install/, /quota-statusline\.mjs decline/, /docs\/dashboard\.md/]) assert.match(snap.quota.reason, named, 'an undecided quota band names both answers and the doc')
+  assert.match(html, /data-quota-state="unavailable"[^]*quota-statusline\.mjs install/, 'the quota band says how it gets a source')
   assert.ok(!html.includes('class="micro-fill"'), 'no quota bar without quota data')
   assert.ok(!/width:\s*0%/.test(html), 'no 0% bar')
   assert.equal(snap.milestone.state, 'not-applicable')
@@ -485,7 +486,7 @@ test('the model label is the same while open and once settled (A10)', () => {
   assert.match(page(settledInst, { transcripts: tx }), /model claude-test/)
 })
 
-// The rate_limits block as inferred from the Claude Code binary (never captured live): five_hour and seven_day, epoch-second resets.
+// The rate_limits block as documented (https://code.claude.com/docs/en/statusline.md): five_hour and seven_day, epoch-second resets.
 const statusline = rateLimits => JSON.stringify({ session_id: 's', model: { id: 'claude-test', display_name: 'Test' }, ...(rateLimits ? { rate_limits: rateLimits } : {}) })
 
 test('the statusline script keeps the plan limits where the dashboard reads them by default', () => {
@@ -516,6 +517,150 @@ test('the statusline script keeps the plan limits where the dashboard reads them
   assert.match(wrong.stderr, /instance root not found/)
   assert.ok(!existsSync(missing), 'a mistyped --instance creates nothing')
   assert.deepEqual(readdirSync(join(inst, '.claude')).filter(name => name.includes('quota')), ['quota.json'], 'no temporary file is left')
+})
+
+const QUOTA_JSON = '.claude/quota.json', LOCAL_SETTINGS = '.claude/settings.local.json'
+const LIMITS = { five_hour: { used_percentage: 37, resets_at: 1764010800 } }
+
+// install and decline run under a temporary HOME: the script reads the user settings there, and Git finds no global ignore file.
+function userHome(settings) {
+  const home = mkdtempSync(join(tmpdir(), 'dashboard-home-'))
+  if (settings) {
+    mkdirSync(join(home, '.claude'))
+    writeFileSync(join(home, '.claude/settings.json'), JSON.stringify(settings))
+  }
+  return home
+}
+const homeEnv = home => ({ ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), GIT_CONFIG_NOSYSTEM: '1' })
+const quotaScript = (home, ...args) => spawnSync(process.execPath, [QUOTA_SCRIPT, ...args], { input: '', encoding: 'utf8', env: homeEnv(home) })
+const asClaudeCode = (inst, home, input) => spawnSync('sh', ['-c', readJSON(join(inst, LOCAL_SETTINGS)).statusLine.command], { input, encoding: 'utf8', env: homeEnv(home) })
+
+test('install wires the status line for the instance, keeps the other settings and converges', () => {
+  const inst = instance(), home = userHome(), local = join(inst, LOCAL_SETTINGS), quota = join(inst, QUOTA_JSON)
+  mkdirSync(join(inst, '.claude'), { recursive: true })
+  writeFileSync(local, JSON.stringify({ permissions: { allow: ['Bash(ls:*)'] } }))
+  const first = quotaScript(home, 'install', '--instance', inst)
+  assert.equal(first.status, 0, first.stderr)
+  assert.deepEqual(readJSON(local).permissions, { allow: ['Bash(ls:*)'] }, 'every other setting is kept')
+  assert.equal(readJSON(local).statusLine.type, 'command')
+  for (const step of [/new Claude Code session/, /trust/, /one message/]) assert.match(first.stdout, step, 'install says what the owner does next')
+  const wired = collect(inst, OPTS)
+  assert.equal(wired.quota.state, 'unavailable')
+  assert.match(wired.quota.reason, /wired[^]*first reply/)
+  assert.match(render(wired), /data-quota-state="unavailable"[^]*first reply/)
+
+  const written = [local, quota].map(path => readFileSync(path, 'utf8'))
+  assert.equal(quotaScript(home, 'install', '--instance', inst).status, 0)
+  assert.deepEqual([local, quota].map(path => readFileSync(path, 'utf8')), written, 'a second install changes nothing')
+
+  assert.equal(asClaudeCode(inst, home, statusline(null)).stdout, 'plan limits not reported yet\n')
+  assert.equal(readFileSync(quota, 'utf8'), written[1], 'a run without limits keeps the wired marker')
+  assert.equal(asClaudeCode(inst, home, statusline(LIMITS)).stdout, '5h 37%\n')
+  assert.equal(collect(inst, { ...OPTS, now: new Date() }).quota.state, 'available', 'the installed command feeds the dashboard')
+  assert.equal(quotaScript(home, 'install', '--instance', inst).status, 0)
+  assert.equal(readJSON(quota).source, 'statusline', 'install keeps a real sample')
+  assert.deepEqual(readdirSync(join(inst, '.claude')).filter(name => name.includes('tmp')), [], 'no temporary file is left')
+  assert.ok(!existsSync(join(inst, '.gitignore')), 'no .gitignore outside a Git work tree')
+})
+
+test('install chains the status line of the user settings and prints nothing else from them', () => {
+  const inst = join(mkdtempSync(join(tmpdir(), 'dashboard-')), "team's root")
+  cpSync(join(FIXTURES, 'rw-instance'), inst, { recursive: true })
+  const seen = join(mkdtempSync(join(tmpdir(), 'dashboard-seen-')), 'stdin.json')
+  const home = userHome({ env: { SAMPLE_SETTING: 'never-printed' }, statusLine: { type: 'command', command: `cat > '${seen}'; echo "owner's line"` } })
+  const installed = quotaScript(home, 'install', '--instance', inst)
+  assert.equal(installed.status, 0, installed.stderr)
+  assert.ok(!(installed.stdout + installed.stderr + readFileSync(join(inst, LOCAL_SETTINGS), 'utf8')).includes('never-printed'))
+  const input = statusline(LIMITS)
+  assert.equal(asClaudeCode(inst, home, input).stdout, "owner's line\n", 'the owner keeps their own line')
+  assert.equal(readFileSync(seen, 'utf8'), input, 'the chained command reads the same stdin')
+  assert.deepEqual(readJSON(join(inst, QUOTA_JSON)).windows, LIMITS)
+})
+
+test('--then falls back to the quota line when the chained command fails or hangs, and the sample is written either way', () => {
+  const inst = instance(), quota = join(inst, QUOTA_JSON)
+  const run = (...then) => spawnSync(process.execPath, [QUOTA_SCRIPT, '--instance', inst, '--then', ...then], { input: statusline(LIMITS), encoding: 'utf8' })
+  assert.equal(run('echo broken; exit 3').stdout, '5h 37%\n')
+  assert.deepEqual(readJSON(quota).windows, LIMITS)
+  rmSync(quota)
+  const started = Date.now()
+  assert.equal(run('sleep 20; echo late').stdout, '5h 37%\n')
+  assert.ok(Date.now() - started < 15000, 'a chained command that hangs is cut off')
+  assert.deepEqual(readJSON(quota).windows, LIMITS)
+  assert.equal(run().status, 2, '--then needs a command')
+})
+
+test('install refuses another status line in settings.local.json until --replace', () => {
+  const inst = instance(), home = userHome(), local = join(inst, LOCAL_SETTINGS)
+  mkdirSync(join(inst, '.claude'), { recursive: true })
+  const other = JSON.stringify({ statusLine: { type: 'command', command: 'tee >(node quota-statusline.mjs --instance . >/dev/null) | sh other-line.sh' } })
+  writeFileSync(local, other)
+  const refused = quotaScript(home, 'install', '--instance', inst)
+  assert.equal(refused.status, 1)
+  assert.match(refused.stderr, /sh other-line\.sh[^]*--replace/, 'a line that pipes into the script by hand is still the owner\'s')
+  assert.equal(readFileSync(local, 'utf8'), other)
+  assert.ok(!existsSync(join(inst, QUOTA_JSON)), 'a refused install writes nothing')
+  assert.equal(quotaScript(home, 'install', '--instance', inst, '--replace').status, 0)
+  assert.match(readJSON(local).statusLine.command, /quota-statusline\.mjs/)
+  writeFileSync(local, '{ not json')
+  const broken = quotaScript(home, 'install', '--instance', inst)
+  assert.equal(broken.status, 1)
+  assert.match(broken.stderr, /settings\.local\.json/)
+  assert.equal(readFileSync(local, 'utf8'), '{ not json')
+})
+
+test('decline leaves the band out until a real sample arrives, and unwires the kit status line only', () => {
+  const inst = instance(), home = userHome(), local = join(inst, LOCAL_SETTINGS), quota = join(inst, QUOTA_JSON)
+  assert.equal(quotaScript(home, 'decline', '--instance', inst).status, 0)
+  assert.equal(readJSON(quota).source, 'declined')
+  assert.ok(Math.abs(Date.parse(readJSON(quota).decided_at) - Date.now()) < 60000)
+  const snap = collect(inst, OPTS)
+  assert.equal(snap.quota.state, 'not-applicable')
+  assert.ok(!render(snap).includes('data-quota-state'), 'a declined band is left out')
+  const declined = readFileSync(quota, 'utf8')
+  assert.equal(quotaScript(home, 'decline', '--instance', inst).status, 0)
+  assert.equal(readFileSync(quota, 'utf8'), declined, 'a second decline changes nothing')
+
+  assert.equal(quotaScript(home, 'install', '--instance', inst).status, 0)
+  assert.equal(readJSON(quota).source, 'wired', 'install after decline is a new decision')
+  writeFileSync(local, JSON.stringify({ ...readJSON(local), env: { KEPT: '1' } }))
+  assert.equal(quotaScript(home, 'decline', '--instance', inst).status, 0)
+  assert.deepEqual(readJSON(local), { env: { KEPT: '1' } }, 'decline removes the status line that install wrote, and nothing else')
+  writeFileSync(local, JSON.stringify({ statusLine: { type: 'command', command: 'sh other-line.sh' } }))
+  assert.equal(quotaScript(home, 'decline', '--instance', inst).status, 0)
+  assert.equal(readJSON(local).statusLine.command, 'sh other-line.sh', 'a status line that is not the kit\'s stays')
+
+  spawnSync(process.execPath, [QUOTA_SCRIPT, '--instance', inst], { input: statusline(LIMITS), encoding: 'utf8' })
+  assert.equal(collect(inst, { ...OPTS, now: new Date() }).quota.state, 'available', 'a later real sample overwrites the decision')
+})
+
+test('install and decline keep the machine-local files out of the instance\'s Git', () => {
+  const home = userHome()
+  const repo = () => {
+    const inst = instance()
+    execFileSync('git', ['-C', inst, 'init', '-q'], { env: homeEnv(home) })
+    return inst
+  }
+  const offered = inst => execFileSync('git', ['-C', inst, 'status', '--porcelain', '--untracked-files=all', '--', '.claude/'], { env: homeEnv(home), encoding: 'utf8' })
+
+  const inst = repo(), ignore = join(inst, '.gitignore')
+  writeFileSync(ignore, 'node_modules/')
+  const installed = quotaScript(home, 'install', '--instance', inst)
+  assert.equal(installed.status, 0, installed.stderr)
+  assert.equal(readFileSync(ignore, 'utf8'), 'node_modules/\n.claude/settings.local.json\n.claude/quota.json\n', 'existing lines are kept')
+  assert.match(installed.stdout, /\.gitignore/)
+  assert.ok(!/settings\.local\.json|quota\.json/.test(offered(inst)), 'Git no longer offers either file')
+  assert.equal(quotaScript(home, 'install', '--instance', inst).status, 0)
+  assert.equal(readFileSync(ignore, 'utf8'), 'node_modules/\n.claude/settings.local.json\n.claude/quota.json\n', 'a second install adds nothing')
+
+  const declined = repo()
+  assert.equal(quotaScript(home, 'decline', '--instance', declined).status, 0)
+  assert.equal(readFileSync(join(declined, '.gitignore'), 'utf8'), '.claude/quota.json\n', 'decline creates the file for the one path it writes')
+
+  const covered = repo()
+  writeFileSync(join(covered, '.gitignore'), '.claude/\n')
+  assert.equal(quotaScript(home, 'install', '--instance', covered).status, 0)
+  assert.equal(readFileSync(join(covered, '.gitignore'), 'utf8'), '.claude/\n', 'a wider rule already covers both files')
 })
 
 function outRun() {
