@@ -25,7 +25,7 @@ const shellWord = word => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replac
 export const IN_PROGRESS = ['index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'rebase-merge', 'rebase-apply'];
 // Findings after which no ticket of the batch is committed by the kit: what ran is not what was frozen, or the tree it
 // would commit fails its verification and no ticket can be told apart.
-export const HOLD_ALL = ['BOUNDARY_CHANGED', 'PRODUCT_HEAD_MOVED', 'PRODUCT_BRANCH_CHANGED', 'GUARDIAN_NOT_CLEAN', 'HOOKS_CHANGED', 'HOOKS_WRITTEN', 'HOOK_SAW_NO_WORKER', 'CHECK_RUNS_MISSING', 'VERIFICATION_FAILED', 'ENTRIES_NOT_READ'];
+export const HOLD_ALL = ['BOUNDARY_CHANGED', 'PRODUCT_HEAD_MOVED', 'PRODUCT_BRANCH_CHANGED', 'GUARDIAN_NOT_CLEAN', 'HOOKS_CHANGED', 'HOOKS_WRITTEN', 'HOOK_SAW_NO_WORKER', 'CHECK_RUNS_MISSING', 'VERIFICATION_FAILED', 'ENTRIES_NOT_READ', 'TICKET_FILES_CHANGED_BY_COMMANDS'];
 // A claim that names no process, an earlier kit's, is taken to be running while it is this recent.
 const CLAIM_MS = 60000;
 export { alive };
@@ -267,10 +267,10 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     if (short.length) findings.push({ code: 'CHECK_RUNS_MISSING', commands: short });
     // The kit's file check fails a passed ticket as a failed verification would, and those of the batch that build on it; the
     // checker's runs above are still counted against the engine's outcomes.
-    const listed = judgedBefore || batch.productHead === null ? null : gitRun(product, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', batch.productHead]);
+    const listed = batch.productHead === null ? null : gitRun(product, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', batch.productHead]);
     need(!listed || (listed.status === 0 && !listed.error), `The files of the product's commit ${batch.productHead} cannot be listed (git ls-tree failed), so the kit cannot check the passed tickets' files. Nothing was set aside and no command was run: run after again`);
-    const filesFailed = judgedBefore ?? ticketFiles({ productRoot: product, tickets: batch.tickets, passed: batch.tickets.filter((ticket, i) => outcomes[i].status === 'passed').map(ticket => ticket.id),
-      changed: worked, head: listed?.stdout.split('\0').filter(Boolean) ?? [], dependents: ids => Object.keys(waitingOn(batch.tickets, ids)) });
+    const filesOf = (passedIds, changed) => ticketFiles({ productRoot: product, tickets: batch.tickets, passed: passedIds, changed, head: listed?.stdout.split('\0').filter(Boolean) ?? [], dependents: ids => Object.keys(waitingOn(batch.tickets, ids)) });
+    const filesFailed = judgedBefore ?? filesOf(batch.tickets.filter((ticket, i) => outcomes[i].status === 'passed').map(ticket => ticket.id), worked);
     if (!judgedBefore) replace(afterPath, { ...claimed, ticketFiles: filesFailed });
     if (filesFailed.length) findings.push({ code: 'TICKET_FILES_FAILED', tickets: filesFailed });
     const waits = waitingOn(batch.tickets, filesFailed.map(entry => entry.ticket));
@@ -299,6 +299,10 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
         const hookedByRun = hookedIn(changedNow());
         if (hookedByRun.length) findings.push({ code: 'HOOKS_WRITTEN', paths: hookedByRun });
       }
+      // The verdict above judged the files before the commands ran, or before an after that died ran them: a command may have rewritten
+      // one (review R02-02). The commands judged a tree that held the files, so a failure now holds every commit; it is not kept in the claim.
+      const rewrittenFiles = verification.failed ? [] : filesOf(passedTickets.map(ticket => ticket.id), changedNow());
+      if (rewrittenFiles.length) findings.push({ code: 'TICKET_FILES_CHANGED_BY_COMMANDS', tickets: rewrittenFiles });
     }
     const changed = changedNow();
     // A changed path that is a directory is a repository of its own inside the product: Git would commit a link to it, not its files.
@@ -350,7 +354,10 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     const broke = findings.find(finding => finding.code === 'VERIFICATION_FAILED');
     if (broke) next.push(`The kit ran the passed tickets' verification commands on the product as it stands and ${broke.commands.length ? `${broke.commands.map(entry => `${plain(entry.command)} (${ending(entry)})`).join(', ')} did not pass, again when run a second time` : `no verification command confirmed for the team was left to run (${broke.dropped.map(plain).join(' | ')})`}: the kit cannot tell which ticket broke the tree, so it commits none. Read the output in the record's verification`);
     const dependents = batch.tickets.filter((ticket, i) => judged[i].waitsOn).map(ticket => ticket.id);
-    if (filesFailed.length) next.push(`The kit's check of the files of ${filesFailed.map(({ ticket, missing, brokenLinks, tooLarge }) => `${ticket} (${[...missing.slice(0, 5).map(path => `planned file ${plain(path)} missing`), ...brokenLinks.slice(0, 5).map(({ file, link }) => `link ${plain(link)} in ${plain(file)} names no path the commits leave in the product`), ...(tooLarge ?? []).slice(0, 5).map(file => `${plain(file)} is over the ${READ_LIMIT} bytes the kit reads, so its links were not checked`)].join(', ')})`).join(', ')} failed: ${dependents.length ? `they, and ${dependents.join(', ')}, which build on them,` : 'they'} did not pass and are not committed. Replan them for a later batch`);
+    const filesSaid = list => list.map(({ ticket, missing, brokenLinks, tooLarge }) => `${ticket} (${[...missing.slice(0, 5).map(path => `planned file ${plain(path)} missing`), ...brokenLinks.slice(0, 5).map(({ file, link }) => `link ${plain(link)} in ${plain(file)} names no path the commits leave in the product`), ...(tooLarge ?? []).slice(0, 5).map(file => `${plain(file)} is over the ${READ_LIMIT} bytes the kit reads, so its links were not checked`)].join(', ')})`).join(', ');
+    if (filesFailed.length) next.push(`The kit's check of the files of ${filesSaid(filesFailed)} failed: ${dependents.length ? `they, and ${dependents.join(', ')}, which build on them,` : 'they'} did not pass and are not committed. Replan them for a later batch`);
+    const rewrittenFiles = findings.find(finding => finding.code === 'TICKET_FILES_CHANGED_BY_COMMANDS')?.tickets ?? [];
+    if (rewrittenFiles.length) next.push(`After the verification commands ran, the kit's check of the files of ${filesSaid(rewrittenFiles)} failed: a command changed files the check had passed, and the commands judged a tree that held them, so no ticket is committed. Replan these tickets for a later batch, with commands that leave their files as written`);
     const wroteOutside = findings.some(finding => finding.code === 'VERIFICATION_WROTE_OUTSIDE') ? outsideReason(verification, 'after') : null;
     if (wroteOutside) next.push(`The verification commands passed, but ${wroteOutside}. commit --verified-only commits nothing, and a plain commit says not-verified; what the commands wrote is left in the work tree`);
     if (unread.length) next.push(`The kit could not read what Git would record for the changed paths of ${unread.join(', ')} (git add refuses one of them: a repository with no commit, a path beyond a symbolic link, a line-ending rule), so it cannot say what a commit would hold`);
@@ -395,7 +402,8 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
 // The plan of a batch: after's commits, or for a reviewed batch the commits of its resolution, checked again against
 // the verdicts, after's plan and the held patches on disk.
 export const DEPENDENCY_HELD = 'dependency-held';
-export const HELD_REASONS = ['rejected', 'review-not-obtained', 'verification-failed-after-removal', DEPENDENCY_HELD];
+export const FILES_FAILED = 'ticket-files-failed';
+export const HELD_REASONS = ['rejected', 'review-not-obtained', 'verification-failed-after-removal', DEPENDENCY_HELD, FILES_FAILED];
 // Inside a batch dependsOn is a delivery dependency: a ticket is committed only when every ticket of the batch it builds on,
 // directly or through others, is delivered. `dropped`: the ids of the batch's tickets that are not. Returns, for each other
 // ticket that depends on one of them, the ids of the batch it waits on directly. before refuses a dependency later in the batch.

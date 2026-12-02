@@ -6,7 +6,8 @@ import { git, gitRun, acquireLease, releaseLease } from './lease.mjs';
 import { readBoundary, closeBoundary, stateOf } from './write-boundary.mjs';
 import { runCommands, confirmedOf } from './run-commands.mjs';
 import { AFTER_FILE, RESOLUTION_FILE, RUN_ID, TICKET_ID, changedPaths, contentOf, entriesOf, hooksOf, plain, HOOKS_MOVED } from './batch.mjs';
-import { openBatch, intact, Refusal, IN_PROGRESS, ABANDON, HELD_REASONS, DEPENDENCY_HELD, waitingOn, alive, treeOf, writesOutside } from './batch-close.mjs';
+import { openBatch, intact, Refusal, IN_PROGRESS, ABANDON, HELD_REASONS, DEPENDENCY_HELD, FILES_FAILED, waitingOn, alive, treeOf, writesOutside } from './batch-close.mjs';
+import { ticketFiles } from './ticket-files.mjs';
 import { reviewGate, verdictsOf, briefsOf, finalOf } from './review-judge.mjs';
 
 // ADR 0011, decisions 14 and 15, with the owner's answer of 2026-11-20: once the reviews are over, each ticket a review
@@ -176,14 +177,16 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
     save(journal);
     for (const entry of journal.removed) need(exists(join(instance, entry.patch)) && bytesDigest(readFileSync(join(instance, entry.patch))) === entry.patchDigest, `${plain(entry.patch)} is missing or was changed since resolve saved it. ${ABANDON}`);
 
-    const commits = after.commits, first = reasons.findIndex(Boolean), pinned = id => after.tickets.find(ticket => ticket.id === id) ?? {};
+    const commits = after.commits, pinned = id => after.tickets.find(ticket => ticket.id === id) ?? {};
     const isRemoved = id => journal.removed.some(entry => entry.ticket === id);
+    // The first ticket taken out: by a review, or by the file check below, which may hold an earlier ticket.
+    const firstOut = () => commits.findIndex((commit, i) => reasons[i] || isRemoved(commit.ticket));
     // What Git would record, as commit binds it; an earlier kit's record pinned only the bytes.
     const drift = list => list.flatMap(commit => { const { entries, content = {} } = pinned(commit.ticket), now = entries ? entriesOf(product, batch.productHead, commit.paths) : contentOf(product, commit.paths);
       return commit.paths.filter(file => now[file] !== (entries ?? content)[file]); });
     // What is not yet removed must be what after recorded and the reviewers read; on a resume, the tickets the commands
     // already condemned are exempt, since a command may have changed them.
-    const condemned = new Set(heldAfterVerification(commits, first, journal.verification).map(commit => commit.ticket));
+    const condemned = new Set(heldAfterVerification(commits, firstOut(), journal.verification).map(commit => commit.ticket));
     const moved = drift(commits.filter(commit => !isRemoved(commit.ticket) && !condemned.has(commit.ticket)));
     need(!moved.length, `${moved.slice(0, 5).map(plain).join(', ')} changed since after; what would be committed is not what was reviewed. Restore it, or abort the batch`);
 
@@ -200,20 +203,32 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
       }
       cleared(entry.ticket);
     }
-    const hold = (commit, reason, waitsOn) => {
+    const hold = (commit, reason, extra = {}) => {
       if (isRemoved(commit.ticket)) return;
       const patch = `${HELD}/${batch.runId}/${commit.ticket}.patch`, bytes = patchOf(product, batch.productHead, commit.paths);
       savePatch(instance, patch, bytes);
-      save({ ...journal, removed: [...journal.removed, { ticket: commit.ticket, reason, ...(waitsOn ? { waitsOn } : {}), patch, patchDigest: bytesDigest(bytes), paths: commit.paths }] });
+      save({ ...journal, removed: [...journal.removed, { ticket: commit.ticket, reason, ...extra, patch, patchDigest: bytesDigest(bytes), paths: commit.paths }] });
       removeFrom(product, batch.productHead, commit.paths);
       cleared(commit.ticket);
     };
-    commits.forEach((commit, i) => { if (reasons[i]) hold(commit, reasons[i]); });
     // Before the commands run again, so they judge the tree that is committed. The commands' own holds below take every commit
     // from one on, and a dependent comes later in the batch, so they need no second pass.
-    const waits = waitingOn(batch.tickets, journal.removed.map(entry => entry.ticket));
-    for (const commit of commits.filter(entry => waits[entry.ticket])) hold(commit, DEPENDENCY_HELD, waits[commit.ticket]);
+    const holdDependents = () => { const waits = waitingOn(batch.tickets, journal.removed.map(entry => entry.ticket));
+      for (const commit of commits.filter(entry => waits[entry.ticket])) hold(commit, DEPENDENCY_HELD, { waitsOn: waits[commit.ticket] }); };
+    commits.forEach((commit, i) => { if (reasons[i]) hold(commit, reasons[i]); });
+    holdDependents();
+    // A link to a file a held ticket wrote no longer resolves (review R02-02): the files of the tickets still to commit are checked
+    // again on the tree that will be committed. ticketFiles takes out what fails until none does; their dependents follow.
+    if (journal.removed.length && !journal.verification) {
+      const listed = gitRun(product, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', batch.productHead]);
+      need(ok(listed), `The files of the product's commit ${batch.productHead} cannot be listed (git ls-tree failed); run resolve again`);
+      const failedFiles = ticketFiles({ productRoot: product, tickets: batch.tickets, passed: commits.filter(commit => !isRemoved(commit.ticket)).map(commit => commit.ticket),
+        changed: changedPaths(product).filter(file => !batch.preexisting.includes(file)), head: listed.stdout.split('\0').filter(Boolean), dependents: ids => Object.keys(waitingOn(batch.tickets, ids)) });
+      for (const { ticket, missing, brokenLinks } of failedFiles) hold(commits.find(commit => commit.ticket === ticket), FILES_FAILED, { missing, brokenLinks });
+      holdDependents();
+    }
 
+    const first = firstOut();
     if (first !== -1 && !journal.verification && commits.slice(first + 1).some(commit => !isRemoved(commit.ticket))) {
       const toCommit = commits.filter(commit => !isRemoved(commit.ticket)), committing = new Set(toCommit.flatMap(commit => commit.paths));
       const { allowed, commands, dropped } = confirmedOf(instance, batch.verificationCommands);

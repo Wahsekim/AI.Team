@@ -338,7 +338,15 @@ retyping cost comes back.
    others, does not pass from here on (`status: "not-passed"`, with
    `ticketFiles: "failed"` or `waitsOn`), as a failed verification would. The
    checker's runs (`CHECK_RUNS_MISSING`) are still counted against the
-   tickets the engine passed.
+   tickets the engine passed. Once step 4 is done (its commands passed, or
+   did not run), the check runs again on the files of the tickets still
+   passed, as the tree now holds them: a command may have rewritten a file
+   the check passed (review R02-02), or an `after` that died after its run of
+   the commands left it so. A failure there is
+   `TICKET_FILES_CHANGED_BY_COMMANDS` and holds every commit, since the
+   commands judged a tree that held those files. That second verdict is not
+   kept in the claim: the first one still decides what is set aside, and a
+   resumed `after` runs the commands again and checks what they leave.
 3. **The work of each ticket that did not pass is set aside.** When none of
    those findings holds every commit and at least one ticket passed, each
    ticket that did not pass, or was not run, and whose paths show as changed is
@@ -413,7 +421,9 @@ retyping cost comes back.
    | `HOOK_SAW_NO_WORKER` | files changed and the hook logged no call of the batch's three workers since the batch opened (a call of another agent of the team does not count): the session did not load it, so the write limits were not enforced during the run, or the hook ran and could not append to its log. A resumed path that still holds what `before` applied is not such a change | all held |
    | `VERIFICATION_FAILED` | the kit's own run of the passed tickets' verification commands on the tree of the planned commits (step 4) had a command that failed or timed out, and again when run a second time (`commands`: each with the second run's `exit`, `timedOut`, and `overflowed` when its output passed the buffer limit), or no confirmed command left to run (`commands` empty, `dropped` the ones the passed tickets need). `next` names the commands, then `abort` and `left` | all held |
    | `VERIFICATION_CHANGED_TREE` | the kit's run of the commands passed, but changed what a commit would record of the planned commits (a formatter, a generator; a write outside every ticket, such as a report or a cache, decides nothing and is named by `WRITE_OUTSIDE_PATHS`), so the kit ran every command once more on the tree the first pass left, and that pass passed and changed `paths` again: no pass judged the bytes to be committed. The first pass is kept in `verification.rewrittenByFirstPass`. A pass after a rewrite runs once, never more. When the second pass leaves the tree as it was, it alone judges the tree and nothing is found; when it fails, `VERIFICATION_FAILED` holds every commit | not held; the committed tree is `not-verified` |
-   | `VERIFICATION_WROTE_OUTSIDE` | the kit's run of the commands passed, but it changed a tracked path outside the planned commits (`tracked`, from `verification.outsideTracked`), or a command passed only on its second run (`retried`) after the commands wrote outside them (`created`: the new files). The pass may rest on what no commit carries, so it says nothing of the commits. `next` names the paths and commands: put such a file in a ticket's paths, ignore a generated output in `.gitignore`, or fix the flaky command. What the commands wrote stays in the work tree | not held; the committed tree is `not-verified` |   | `ENTRIES_NOT_READ` | Git refused to stage a changed path of a passed ticket (a repository with no commit where a file was, a path beyond a symbolic link, a line-ending rule), so the kit cannot pin what a commit would hold; `tickets` names them | all held |
+   | `VERIFICATION_WROTE_OUTSIDE` | the kit's run of the commands passed, but it changed a tracked path outside the planned commits (`tracked`, from `verification.outsideTracked`), or a command passed only on its second run (`retried`) after the commands wrote outside them (`created`: the new files). The pass may rest on what no commit carries, so it says nothing of the commits. `next` names the paths and commands: put such a file in a ticket's paths, ignore a generated output in `.gitignore`, or fix the flaky command. What the commands wrote stays in the work tree | not held; the committed tree is `not-verified` |
+   | `TICKET_FILES_CHANGED_BY_COMMANDS` | the second file check (step 2), on the tree the commands left, failed for a ticket still passed: `tickets` as in `TICKET_FILES_FAILED`. `next` says to replan them | all held |
+   | `ENTRIES_NOT_READ` | Git refused to stage a changed path of a passed ticket (a repository with no commit where a file was, a path beyond a symbolic link, a line-ending rule), so the kit cannot pin what a commit would hold; `tickets` names them | all held |
    | `VERIFICATION_NOT_RUN` | the kit did not run the commands, since the tree held more than the planned commits after step 3 (`reason`, and `paths`: each path in the way, changed before the batch, outside every planned commit, or of a ticket that could not be set aside). `next` says the kit did not verify the tree it will commit, and why | not held |
    | `CHECK_RUNS_MISSING` | for a verification command of the batch, the hook logged fewer approved runs of it by the checker since the batch opened than there are passed tickets that verify with it (a ticket without its own `verificationCommands` verifies with the batch's whole list). Lists each such command with `needed` and `seen`. A run by the exec worker does not count. The log does not say which ticket's checker skipped its run, so no ticket is told apart. Not checked for a batch an earlier kit opened, whose hook did not log approved commands | all held |
    | `NESTED_REPOSITORY` | a worker created a Git repository inside the product; Git would commit a link to it, not its files | the folder is left uncommitted |
@@ -1263,6 +1273,13 @@ never changed by it. Then:
    it, and a dependent comes later in the batch. `dependency-held` is not a
    review outcome: it is not written to `reviews/tickets.jsonl` and does not
    count toward a second rejection.
+   **Files.** Then `after`'s file check runs again on the tickets still to be
+   committed, against the tree that will be committed: a link to a file a
+   held ticket wrote no longer resolves (review R02-02). Each ticket that
+   fails is held the same way, with the reason `ticket-files-failed` and its
+   `missing` and `brokenLinks`, and the tickets that depend on it with
+   `dependency-held`. Like `dependency-held`, it is not a review outcome.
+   The first removed ticket of step 3 may then be one of these.
 3. **Re-verification.** When a ticket after the first removed one is still to be
    committed, the kit runs the batch's verification commands from the product
    root, only those that are both frozen in the batch and still in the team's
@@ -1292,8 +1309,8 @@ the same record.
 **Resolution record** `rw-batch-resolution.json` (archived as
 `resolution.json`): `{stage: "batch-resolved", runId, batchDigest, afterDigest,
 reviewsDigest, resolvedAt, removed: [{ticket, reason:
-"rejected"|"review-not-obtained"|"verification-failed-after-removal"|"dependency-held",
-waitsOn?, patch, patchDigest, paths}], verification: {ran, failed, commands: [{command, exit,
+"rejected"|"review-not-obtained"|"verification-failed-after-removal"|"dependency-held"|"ticket-files-failed",
+waitsOn?, missing?, brokenLinks?, patch, patchDigest, paths}], verification: {ran, failed, commands: [{command, exit,
 timedOut, outputDigest, tail}], dropped, changed, outside?, outsideTracked?, wrote}, failedAtBrief:
 [{reviewer, attempt, command, exit, timedOut}], commits, left}`.
 The `RESOLVED` ledger line names each held ticket with its reason, and a

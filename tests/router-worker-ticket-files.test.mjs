@@ -5,14 +5,15 @@ import assert from 'node:assert/strict';
 import { writeFileSync, mkdtempSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { afterBatch } from '../src/router-worker/batch-close.mjs';
+import { afterBatch, commitBatch } from '../src/router-worker/batch-close.mjs';
+import { runCommands } from '../src/router-worker/run-commands.mjs';
 import { ticketFiles, linksOf, READ_LIMIT } from '../src/router-worker/ticket-files.mjs';
 import { runSaid } from '../src/router-worker/escalations.mjs';
 import { earlierRuns } from '../src/router-worker/earlier-runs.mjs';
 import { leftAt } from '../src/router-worker/batch-left.mjs';
 import { beforeBatch, AFTER_FILE } from '../src/router-worker/batch.mjs';
 import { git, passing } from './fixtures/router-worker/standing-team.mjs';
-import { ticket, live, changed, engineRun, batchOf } from './fixtures/router-worker/review.mjs';
+import { ticket, live, changed, engineRun, batchOf, runBatch, reportOf, failing, transcriptOf } from './fixtures/router-worker/review.mjs';
 
 const GUIDE = [
   '# Guide', '', 'See [setup](setup.md), [the list](/src/list/b.js "title"), ![a chart](./img/chart.png) and [later](setup.md#run).',
@@ -147,6 +148,69 @@ for (const between of [false, true]) test(`a resumed after keeps the file check'
   assert.deepEqual(closed.tickets.map(entry => [entry.id, entry.status, entry.ticketFiles ?? null, entry.waitsOn ?? null]), [['US-01', 'not-passed', 'failed', null], ['US-03', 'passed', null, null], ['US-05', 'not-passed', null, ['US-01']]]);
   assert.deepEqual(closed.findings.find(finding => finding.code === 'TICKET_FILES_FAILED')?.tickets, [{ ticket: 'US-01', missing: ['docs/setup.md'], brokenLinks: [] }]);
   assert.deepEqual(closed.commits.map(commit => commit.ticket), ['US-03']); assert.deepEqual(changed(f), ['src/list/b.js']);
+});
+
+// Review R02-02: a verification command that rewrites a file the check passed. The check runs again on what the commands left;
+// the commands judged a tree that held the file, so a failure holds every commit.
+const RENDER = 'node render.cjs', renderer = to => "const f=require('fs'),p='guide.md';if(f.existsSync(p))f.writeFileSync(p,f.readFileSync(p,'utf8').replace('src/app.js','" + to + "'));";
+const seeded = (f, files) => { for (const [path, body] of Object.entries(files)) writeFileSync(join(f.product, path), body); git(f.product, 'add', '.'); git(f.product, 'commit', '-qm', 'seed'); };
+const headOf = f => git(f.product, 'rev-parse', 'HEAD').trim();
+
+test('a command that rewrites a valid link to a missing target holds every commit, and HEAD does not move', async t => {
+  const f = live(t, { commands: [RENDER] });
+  seeded(f, { 'render.cjs': renderer('missing.md') });
+  const { result } = await engineRun(f, [ticket('T-2', ['guide.md'])], { 'guide.md': '[API](src/app.js)\n' });
+  const closed = afterBatch({ ...f.common, result });
+  assert.equal(closed.errors, undefined, JSON.stringify(closed.errors));
+  assert.ok(!closed.findings.some(finding => finding.code === 'TICKET_FILES_FAILED'), 'the files passed before the commands ran');
+  assert.deepEqual(closed.findings.find(finding => finding.code === 'TICKET_FILES_CHANGED_BY_COMMANDS'), { code: 'TICKET_FILES_CHANGED_BY_COMMANDS', tickets: [{ ticket: 'T-2', missing: [], brokenLinks: [{ file: 'guide.md', link: 'missing.md' }] }] });
+  assert.deepEqual([closed.holdAll, closed.commits], [true, []]);
+  assert.ok(closed.next.some(line => /After the verification commands ran, the kit's check of the files of T-2 \(link missing\.md in guide\.md .*\) failed.*Replan these tickets/.test(line)), JSON.stringify(closed.next));
+  const start = headOf(f);
+  assert.match(commitBatch({ ...f.common, verifiedOnly: true }).errors?.[0]?.reason ?? '', /Every commit of this batch is held \(.*TICKET_FILES_CHANGED_BY_COMMANDS/);
+  assert.equal(headOf(f), start);
+});
+
+test('a command that rewrites a valid link to another valid target commits as verified', async t => {
+  const f = live(t, { commands: [RENDER] });
+  seeded(f, { 'render.cjs': renderer('src/other.js'), 'src/other.js': 'export const y = 2;\n' });
+  const { result } = await engineRun(f, [ticket('T-2', ['guide.md'])], { 'guide.md': '[API](src/app.js)\n' });
+  const closed = afterBatch({ ...f.common, result });
+  assert.equal(closed.errors, undefined, JSON.stringify(closed.errors));
+  assert.ok(!closed.findings.some(finding => ['TICKET_FILES_FAILED', 'TICKET_FILES_CHANGED_BY_COMMANDS'].includes(finding.code)), JSON.stringify(closed.findings));
+  const done = commitBatch({ ...f.common, verifiedOnly: true });
+  assert.equal(done.errors, undefined, JSON.stringify(done.errors));
+  assert.equal(done.verification.committedTree, 'verified');
+});
+
+test('an after that died once the commands rewrote a link is resumed: its kept verdict passed, the check on the tree the commands leave holds every commit', async t => {
+  const f = live(t, { commands: [RENDER] });
+  seeded(f, { 'render.cjs': renderer('missing.md') });
+  const { result } = await engineRun(f, [ticket('T-2', ['guide.md'])], { 'guide.md': '[API](src/app.js)\n' });
+  const died = afterBatch({ ...f.common, result, run: options => { runCommands(options); throw new Error('killed after verifying'); } });
+  assert.match(died.errors?.[0]?.reason ?? '', /killed after verifying/);
+  const { pid, ...claim } = JSON.parse(f.read(AFTER_FILE));
+  assert.deepEqual(claim.ticketFiles, [], 'the kept verdict is the one before the commands');
+  writeFileSync(join(f.root, AFTER_FILE), JSON.stringify({ ...claim, claimedAt: '2000-01-01T00:00:00.000Z' }));
+  const closed = afterBatch({ ...f.common, result });
+  assert.equal(closed.errors, undefined, JSON.stringify(closed.errors));
+  assert.ok(!closed.findings.some(finding => finding.code === 'TICKET_FILES_FAILED'));
+  assert.deepEqual(closed.findings.find(finding => finding.code === 'TICKET_FILES_CHANGED_BY_COMMANDS')?.tickets, [{ ticket: 'T-2', missing: [], brokenLinks: [{ file: 'guide.md', link: 'missing.md' }] }]);
+  assert.equal(closed.holdAll, true);
+});
+
+test('resolve holds a ticket whose link names a file of a ticket a review held, and commits the rest as verified', async t => {
+  const f = live(t, { commands: ['pwd'] });
+  const tickets = [ticket('US-01', ['src/authz.js']), ticket('US-03', ['docs/guide.md']), ticket('US-05', ['src/list/c.js'])];
+  await runBatch(f, tickets, { 'src/authz.js': '// a\n', 'docs/guide.md': '[authz](../src/authz.js)\n', 'src/list/c.js': '// c\n' });
+  const brief = f.brief('security');
+  assert.equal(f.judge('security', transcriptOf(f, brief, { report: failing(reportOf(brief), 'US-01', 'kit.sec.secret-in-code') })).outcome, 'accepted');
+  const resolved = f.resolve();
+  assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
+  assert.deepEqual(resolved.removed.map(({ ticket: id, reason, brokenLinks }) => [id, reason, brokenLinks ?? null]), [['US-01', 'rejected', null], ['US-03', 'ticket-files-failed', [{ file: 'docs/guide.md', link: '../src/authz.js' }]]]);
+  const done = commitBatch({ ...f.common, verifiedOnly: true });
+  assert.equal(done.errors, undefined, JSON.stringify(done.errors));
+  assert.deepEqual([done.commits.map(commit => commit.ticket), done.verification.committedTree], [['US-05'], 'verified']);
 });
 
 test('after passes a document ticket whose planned files exist and whose links resolve', async t => {
