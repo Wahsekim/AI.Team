@@ -2,10 +2,12 @@
 // a batch is never planned on a command that cannot pass there. A pass is kept by command and HEAD.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync, mkdtempSync, rmSync, chmodSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { BATCH_FILE, beforeBatch, abortBatch } from '../src/router-worker/batch.mjs';
-import { BASELINE_FILE } from '../src/router-worker/baseline.mjs';
+import { BASELINE_FILE, checkBase } from '../src/router-worker/baseline.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { refusal, ticket, live, changed, batchOf } from './fixtures/router-worker/review.mjs';
@@ -51,4 +53,45 @@ test('a command that passes but writes into the tree refuses before and names wh
   assert.match(refused.reason, /Make Git ignore what the command writes/);
   nothingOpened(f); assert.equal(existsSync(join(f.root, BASELINE_FILE)), false, 'a write is no pass');
   assert.deepEqual(changed(f), ['build.txt', 'coverage/index.html']);
+});
+
+// Review R02-03: on a start as is, a pass is never kept nor reused; a mode or a link's target is not in the bytes of a file.
+function bare(t, seed) {
+  const root = mkdtempSync(join(tmpdir(), 'rw-base-')), instance = mkdtempSync(join(tmpdir(), 'rw-base-inst-'));
+  t.after(() => { rmSync(root, { recursive: true, force: true }); rmSync(instance, { recursive: true, force: true }); });
+  git(root, 'init', '-q'); seed(root); git(root, 'add', '.'); git(root, 'commit', '-qm', 'start');
+  const runs = join(instance, 'runs.txt'), options = (command, preexisting) => ({ instance, productRoot: root, head: git(root, 'rev-parse', 'HEAD').trim(), preexisting, commands: [command], allowed: [command] });
+  return { root, instance, options, count: () => existsSync(runs) ? readFileSync(runs, 'utf8').split('\n').filter(Boolean).length : 0, counted: command => `echo ran >> ${runs} && ${command}` };
+}
+
+test('a start as is with an executable bit removed since the last before runs the command again, and it refuses', t => {
+  const b = bare(t, root => writeFileSync(join(root, 'tool.sh'), 'original\n'));
+  writeFileSync(join(b.root, 'tool.sh'), 'changed\n'); chmodSync(join(b.root, 'tool.sh'), 0o755);
+  const options = b.options('test -x tool.sh', ['tool.sh']);
+  assert.equal(checkBase(options), null);
+  chmodSync(join(b.root, 'tool.sh'), 0o644);
+  assert.match(checkBase(options) ?? '', /test -x tool\.sh exited with 1 on the base tree/);
+  assert.equal(spawnSync('/bin/sh', ['-c', 'test -x tool.sh'], { cwd: b.root }).status, 1);
+  assert.equal(existsSync(join(b.instance, BASELINE_FILE)), false, 'a start as is keeps no pass');
+});
+
+test('a start as is with a symbolic link retargeted runs the command again', t => {
+  const b = bare(t, root => writeFileSync(join(root, 'target.txt'), 'x\n'));
+  symlinkSync('target.txt', join(b.root, 'link'));
+  const options = b.options(b.counted('test -e link'), ['link']);
+  assert.equal(checkBase(options), null); assert.equal(b.count(), 1);
+  rmSync(join(b.root, 'link')); symlinkSync('missing.txt', join(b.root, 'link'));
+  assert.match(checkBase(options) ?? '', /exited with 1 on the base tree/); assert.equal(b.count(), 2);
+});
+
+test('a clean start at the same HEAD reuses its pass', t => {
+  const b = bare(t, root => writeFileSync(join(root, 'tool.sh'), 'original\n'));
+  const options = b.options(b.counted('true'), []);
+  assert.equal(checkBase(options), null); assert.equal(checkBase(options), null); assert.equal(b.count(), 1);
+});
+
+test('a command that only changes a mode of a path changed before the batch wrote it: before refuses', t => {
+  const b = bare(t, root => writeFileSync(join(root, 'tool.sh'), 'original\n'));
+  writeFileSync(join(b.root, 'tool.sh'), 'changed\n');
+  assert.match(checkBase(b.options('chmod +x tool.sh', ['tool.sh'])) ?? '', /passed on the base tree but wrote tool\.sh/);
 });

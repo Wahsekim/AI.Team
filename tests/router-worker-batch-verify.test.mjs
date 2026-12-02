@@ -26,7 +26,7 @@ test('after runs the batch\'s commands on the product as it stands; a failed or 
   assert.equal(closed.errors, undefined, JSON.stringify(closed.errors));
   assert.deepEqual(calls.map(call => [call.productRoot, call.commands, call.frozen]), [[f.product, COMMANDS, COMMANDS], [f.product, ['pwd'], COMMANDS]], 'the frozen commands the owner confirms, from the product root, then the failed one once more');
   const run = { timedOut: false, outputDigest: 'sha256:run', tail: 'output' };
-  assert.deepEqual(closed.verification, { ran: true, failed: true, commands: [{ command: 'echo verified-by-kit', exit: 0, ...run }, { command: 'pwd', exit: 1, ...run, again: { exit: 1, ...run } }], dropped: [], changed: [] });
+  assert.deepEqual(closed.verification, { ran: true, failed: true, commands: [{ command: 'echo verified-by-kit', exit: 0, ...run }, { command: 'pwd', exit: 1, ...run, again: { exit: 1, ...run } }], dropped: [], changed: [], outside: [], outsideTracked: [] });
   assert.deepEqual(closed.findings.find(finding => finding.code === 'VERIFICATION_FAILED'), { code: 'VERIFICATION_FAILED', commands: [{ command: 'pwd', exit: 1, timedOut: false }], dropped: [] });
   assert.equal(closed.holdAll, true); assert.deepEqual(closed.commits, []); assert.deepEqual(closed.left, ['src/list/a.js', 'src/list/b.js']);
   const next = closed.next.join('\n');
@@ -53,7 +53,8 @@ test('with the commands passing both tickets are planned and the after record ho
   assert.deepEqual(closed.findings.find(finding => finding.code === 'WRITE_OUTSIDE_PATHS')?.paths, ['build.txt']); assert.deepEqual(closed.left, ['build.txt']); assert.equal(closed.holdAll, false);
   const done = f.commit();
   assert.equal(done.errors, undefined, JSON.stringify(done.errors)); assert.deepEqual(done.commits.map(commit => commit.ticket), ['US-01', 'US-03']); assert.deepEqual(done.left, ['build.txt']);
-  assert.deepEqual(done.verification, { committedTree: 'verified', after: 'passed' }); assert.doesNotMatch(f.ledger(), /did not verify the committed tree/);
+  // The formatter's rewrite ran a second pass on a tree that still held build.txt from the first: no pass judged the commits alone.
+  assert.deepEqual([done.verification.committedTree, done.verification.after], ['not-verified', 'passed']); assert.match(done.verification.reason, /still held build\.txt/);
   assert.equal(git(f.product, 'show', `${done.commits[0].sha}:src/list/a.js`), '// formatted\n');
   assert.deepEqual(changed(f), ['build.txt']); assert.equal(log(f, open).split('\n').length, 2);
 });
@@ -73,7 +74,7 @@ test('after runs no command on a batch another finding already holds, or with no
   const h = live(t), third = await engineRun(h, TWO, EDITS), mode = join(h.root, 'profiles/team-mode.json'), profile = JSON.parse(readFileSync(mode, 'utf8'));
   writeFileSync(mode, JSON.stringify({ ...profile, limits: { ...profile.limits, note: 'unbound' } }));
   const empty = afterBatch({ ...h.common, result: third.result });
-  assert.deepEqual(empty.verification, { ran: true, failed: true, commands: [], dropped: COMMANDS, changed: [] });
+  assert.deepEqual(empty.verification, { ran: true, failed: true, commands: [], dropped: COMMANDS, changed: [], outside: [], outsideTracked: [] });
   assert.deepEqual(empty.findings.find(finding => finding.code === 'VERIFICATION_FAILED'), { code: 'VERIFICATION_FAILED', commands: [], dropped: COMMANDS });
   assert.equal(empty.holdAll, true); assert.deepEqual(empty.commits, []); assert.match(empty.next.join('\n'), /no verification command confirmed for the team was left to run/);
 });
