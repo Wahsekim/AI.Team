@@ -12,7 +12,7 @@ import { digest } from '../src/loop/contracts.mjs';
 import { fixture, git, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 
 const refusal = result => result.errors?.[0];
-const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, ...extra });
+const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, methods: { check: 'none' }, ...extra });
 const batchOf = (...tickets) => ({ tickets, verificationCommands: ['npm test'], sensitivePaths: ['src/auth/**'], nextLifecycleNumber: 1 });
 const PROJECT = 'profiles/review.json';
 // US-01 filed again after a run the kit did not commit carries a replan of its own (ADR 0010, amendment of 2026-11-27).

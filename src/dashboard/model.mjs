@@ -44,7 +44,7 @@
 //   attempt, attemptCeiling: Field<number>
 //   tokens, authorizedTokens, outputTokens: Field<number>
 //   rework: 'none'|'suggested'|'redispatched'
-//   review: { estimate: Field<{ exec, check, rework }>, checkerCommands: Field<[{ command, exit }]>,
+//   review: { estimate: Field<{ exec, check, rework }>, methods: Field<[{ duty, id | 'none' }]>, checkerCommands: Field<[{ command, exit }]>,
 //             reviewers: Field<[{ name, verdict }]>, commits: sha[], allRuns: Field<{ tokens, runs }> }
 //   nodes: [Node exec, Node check, Node commit], focusNode: 0|1|2
 // }
