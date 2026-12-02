@@ -213,6 +213,7 @@ test('each reviewer is briefed on the commits whose paths trigger it, as a ticke
 test('a reviewer no commit triggers gets no brief: the kit records the commits as not triggering it and names them; the project\'s triggers and a batch\'s sensitive paths count; no batch waits for it', async t => {
   const f = team(t);
   projectTrigger(f, 'scan-config', '.scan.toml');
+  const early = byHand(f, 'docs/early.md');
   await committed(f, [ticket('US-01', ['src/one.js'])], { sensitivePaths: ['billing'] });
   const scan = byHand(f, '.scan.toml'), rates = byHand(f, 'billing/rates.js'), notes = byHand(f, 'docs/notes.md');
   const cli = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'outside-brief', '--reviewer', 'architect', '--instance', f.root], { encoding: 'utf8' });
@@ -244,6 +245,10 @@ test('a reviewer no commit triggers gets no brief: the kit records the commits a
   byHand(f, '.scan.toml', 'changed\n');
   assert.equal(f.outsideBrief('security').outcome, 'not-triggered');
   assert.match(f.ledger(), /OUTSIDE REVIEW outside-\S+ security REVIEW TRIGGERS REMOVED OR NARROWED since the newest batch \(owner spot review\): trigger scan-config security glob:\.scan\.toml\.\n/, 'a trigger the list lost since the newest batch froze it is named for the owner');
+  assert.deepEqual([f.outsideBrief('security', [early]).outcome, periodicDue({ instance: f.root, reviewers: ['security'], kit: f.kit }).due], ['not-triggered', []]);
+  writeFileSync(join(f.root, 'charter.md'), f.read('charter.md').replace(/At counter = `[^`]*`/, 'At counter = `7`'));
+  assert.deepEqual(periodicDue({ instance: f.root, reviewers: ['security'], kit: f.kit }).due, [{ reviewer: 'security', pending: 7 }], 'a named commit recorded as not triggering counts toward the periodic review like the six others');
+  writeFileSync(join(f.root, 'charter.md'), f.read('charter.md').replace(/At counter = `[^`]*`/, 'At counter = `25`'));
   assert.equal((await next(f)).errors, undefined, 'no batch waits for a reviewer that is not asked');
 });
 
@@ -266,7 +271,7 @@ test('a brief whose diff holds lines like a brief\'s markers, lines too long to 
   assert.match(small.brief, new RegExp(`^commit-${created.slice(0, 12)}\\n\`{4}diff\\n[^]*\\n\`{6}diff\\n`, 'm'), 'the fence of a diff is longer than any run of backticks in it');
   const judged = f.outside('security', byFile(f, small, 25));
   assert.deepEqual([judged.outcome, judged.refusals], ['accepted', []], JSON.stringify(judged.refusals ?? judged.errors));
-  assert.equal(f.outside('architect', byFile(f, f.outsideBrief('architect'))).outcome, 'accepted');
+  assert.equal(f.outside('architect', transcriptOf(f, f.outsideBrief('architect'))).outcome, 'accepted', 'the same diff carried in the prompt is accepted too');
   byHand(f, 'migrations/two.sql', 'drop table gone;\n');
   writeFileSync(join(f.product, 'migrations/one.sql'), rows('one')); writeFileSync(join(f.product, 'migrations/two.sql'), rows('two'));
   git(f.product, 'add', '-A'); git(f.product, 'commit', '-q', '-m', 'two large files');
