@@ -304,10 +304,12 @@ finding for the PM to file as a ticket. Detail:
 [Periodic review](batch-reference.md#periodic-review).
 
 **Commits made outside a batch** (attended work, a receipt's
-`outsideCommits`) are reviewed the same way, between batches, with
-`outside-brief` and `outside` in place of `periodic-brief` and `periodic`, for
-each reviewer. A commit made before the first batch is named with
-`--commit <sha>`. They count toward the periodic review. Detail:
+`outsideCommits`) are reviewed between batches, once, before the push, over
+all of them: `outside-brief --reviewer R` for each reviewer, then `outside`,
+as `periodic` above. One brief holds every commit that triggers R, each with
+its diff; when none does, the kit records `not-triggered`: dispatch nothing.
+A commit made before the first batch is named with `--commit <sha>`. They
+count toward the periodic review. Detail:
 [Outside review](batch-reference.md#outside-review).
 
 ## `left` and `abort`

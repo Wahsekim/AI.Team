@@ -1536,10 +1536,10 @@ line per judgment.
 
 ## Outside review
 
-[ADR 0011](../../../decisions/0011-router-worker-batch-review.md), amendment
-of 2026-12-01. Commits made on the product outside the kit's batches, read by
-Security and Architect on the PM's demand under the rules of a
-[periodic review](#periodic-review), with these differences.
+[ADR 0011](../../../decisions/0011-router-worker-batch-review.md), amendments
+of 2026-12-01 and 2026-12-02. Commits made on the product outside the kit's
+batches, read on the PM's demand by the reviewers their paths trigger, under
+the rules of a [periodic review](#periodic-review), with these differences.
 
 - **Commits.** Those the sealed batch records in `batches/*/batch.json` froze
   as `outsideCommits` when they opened; those on the product's current branch
@@ -1550,8 +1550,10 @@ Security and Architect on the PM's demand under the rules of a
   the newest batch cannot be listed (the product is not on a branch, or Git
   fails), every command that counts them refuses and says why: the periodic
   count, and with it `before`, `periodic-brief` and `outside-brief`.
-- **Scope.** For reviewer R: those commits that no accepted outside line of R
-  judged, plus the named ones. With none and no outside review open,
+- **Scope.** For reviewer R: those commits that no outside line of R judged
+  (`accepted`, `nothing-to-review` or `not-triggered`), plus the named ones;
+  of these, R's brief holds the ones that trigger R (below). With none and no
+  outside review open,
   `outside-brief` refuses; with an outside review open, it records
   `nothing-to-review` for R. Each commit is one entry, `commit-<first 12 hex
   characters of its id>`, titled by its subject; the brief names no goal or
@@ -1563,18 +1565,65 @@ Security and Architect on the PM's demand under the rules of a
   nothing to read.
   When nothing is left to read, `nothing-to-review` is recorded, and such a
   line counts as judged for R.
+- **Triggers.** A commit goes to R when its changed paths require R by the
+  rule that flags a ticket in a batch ([Review triggers](#review-triggers)):
+  the review list as it stands, the kit's part and `profiles/review.json`,
+  matched on the paths Git gives for the commit. A commit that changes a path
+  an archived batch record froze in `sensitivePaths` requires Security on
+  every path it changed, as a ticket granted such a path does. The PM names
+  neither paths nor reviewers. No batch freezes the list here, so each
+  `outside-brief` writes what the list lost since the newest archived batch
+  froze it to the ledger, `OUTSIDE REVIEW <id> <reviewer> REVIEW TRIGGERS
+  REMOVED OR NARROWED since the newest batch (owner spot review)`. Every
+  changed path of a briefed commit is a file to open, not only the paths that
+  matched. The commits of R's scope that do not require R are counted with the
+  review, kept in its line (`triggers`) and named on stderr by
+  `outside-brief`. When no commit requires R,
+  `outside-brief` makes no brief and arms no review state: it appends a line
+  with `outcome: "not-triggered"`, writes `OUTSIDE REVIEW <id> <reviewer> NOT
+  TRIGGERED` to the ledger and prints the line, whose `next` names the commits
+  with their first paths. R is not dispatched. Such a commit counts as judged
+  for R's outside review and is not passed: it stays in R's periodic scope, as
+  a ticket no trigger flagged does.
+- **One brief for many commits.** One brief holds every commit of R's scope
+  that triggers R, each `--commit` among them, and one accepted report records
+  each of them. The PM asks once, before the push, over all the commits since
+  the last outside review, not once for each commit.
+- **Diff.** After the commits, the brief holds each commit's patch against
+  its first parent (`git diff-tree -p -M`) under the commit's id; the commit's
+  entry lists its changed paths before that. Git names a rename and a binary
+  file, and their content is not shown. A merge is shown against its first
+  parent on the paths it leaves unlike every parent. The section is bounded as
+  the diff of a batch brief is ([Review state and brief](#review-state-and-brief)):
+  an unchanged line over 1,000 characters is cut and says so, any other long
+  line is folded, a carriage return is shown as `␍`, and over 60,000
+  characters each path follows in the order of the commits, whole while it
+  fits, then by its removed lines, then by a line naming it. The files to open
+  and the evidence the judging asks for are as before: the diff shows where
+  the change is, and the rules are judged on the files as they stand.
 - **Review state.** The first brief arms the review state with `periodic:
   true` and the id `outside-<time>`. A periodic brief is refused while it is
   open, and the other way round. It closes once each reviewer of the kit has
-  an outcome under that id.
+  an outcome under that id; `not-triggered` and `nothing-to-review` are
+  outcomes. A reviewer whose `not-triggered` line came before the review
+  opened has none under its id: `next` then names it, and its `outside-brief`
+  records `nothing-to-review`.
 - **Counting.** Each commit made outside the kit that the kit knows of counts
   toward the periodic interval; one an accepted outside line names in
   `passed` leaves that reviewer's periodic scope.
 
 `reviews/outside.jsonl` holds one sealed line per judgment, shaped as a
-periodic line with `stage: "outside-review"` and `passed: [sha]`, the
-commits the reviewer's accepted report passed. The brief is kept in
-`rw-outside-review-<reviewer>.json` (`stage: "outside-brief"`), at
+periodic line with `stage: "outside-review"`, `passed: [sha]`, the
+commits the reviewer's accepted report passed, and, since the amendment of
+2026-12-02, `triggers: [{sha, required: [reviewer], because: [{reviewer,
+trigger | declared, path}]}]`, one entry for each counted commit that changes
+a file, with `reviewList`, the digest of the review list that decided. A
+commit with an empty `required` triggers no reviewer. `outcome` may also be
+`"not-triggered"`: no brief, `briefAttempt` and `briefDigest` null, `scope`
+and `passed` empty. An earlier line has no `triggers` and reads as before.
+The brief is kept in
+`rw-outside-review-<reviewer>.json` (`stage: "outside-brief"`, with the same
+`triggers` and `reviewList`), at
 `reviews/briefs/<id>/R-<n>.md`, with the heading `# Outside review brief: R,
 review <id>, attempt <n>`. The ledger gets one `OUTSIDE REVIEW <id>
 <reviewer>` line per judgment.
