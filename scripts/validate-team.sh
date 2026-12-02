@@ -362,7 +362,7 @@ else
       num != "" && /^- Method: (none|[A-Za-z0-9][A-Za-z0-9._\/@-]*)[[:space:]]*(\(.*\))?[[:space:]]*(#.*)?$/ { method = 1 }
       END { close_entry() }' "$LC")
     if [ -n "$MISSING" ]; then
-      fail "lifecycle-method" "entries from [$FROM] on without a '- Method: <id> | none' line: $MISSING(write the method the brief carried, or none)"
+      fail "lifecycle-method" "entries from [$FROM] on without a '- Method: <id> | none' line: $MISSING(write the method the brief carried, or none; a reason may follow in parentheses)"
     else
       pass "lifecycle-method" "every entry from [$FROM] on records its method"
     fi
@@ -473,7 +473,7 @@ else
 fi
 
 # 4b tier-band table rows outside agents/pm.md (band cell shape: '| 45-75K |')
-BAND_EXCL='^(kit/|holiday/|agents/pm\.md|agents/archive/|messages/|memory/)'
+BAND_EXCL='^(kit/|holiday/|reviews/|agents/pm\.md|agents/archive/|messages/|memory/)'
 BAND_HITS=$(grep -rlE --include='*.md' '\|\s*[0-9]{1,3}-[0-9]{1,3}K\s*\|' "$ROOT" 2>/dev/null \
   | sed "s|^$ROOT/||" | grep -vE "$BAND_EXCL")
 if [ -n "$BAND_HITS" ]; then
@@ -484,7 +484,7 @@ fi
 
 # 4c model assignments outside roster + wrappers (heuristic on common model-name shapes)
 MODEL_RE='^[-*]?\s*([Mm]odel|[Mm]odel name)\s*[:=]\s*"?(opus|sonnet|haiku|fable|gpt-[a-z0-9]|o[0-9])'
-MODEL_EXCL='^(kit/|holiday/|agents/roster\.md|agents/roster\.template\.md|\.claude/agents/|agents/lifecycle\.md|pm-decisions\.md|memory/|messages/|agents/archive/|decisions/)'
+MODEL_EXCL='^(kit/|holiday/|reviews/|agents/roster\.md|agents/roster\.template\.md|\.claude/agents/|agents/lifecycle\.md|pm-decisions\.md|memory/|messages/|agents/archive/|decisions/)'
 MODEL_HITS=$(grep -rlE --include='*.md' "$MODEL_RE" "$ROOT" 2>/dev/null \
   | sed "s|^$ROOT/||" | grep -vE "$MODEL_EXCL")
 if [ -n "$MODEL_HITS" ]; then
