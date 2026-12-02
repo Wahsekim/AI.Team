@@ -8,6 +8,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { commitBatch } from '../src/router-worker/batch-close.mjs';
 import { resolveBatch } from '../src/router-worker/review-resolve.mjs';
 import { live, ticket, runBatch, reportOf, failing, transcriptOf } from './fixtures/router-worker/review.mjs';
+import { git } from './fixtures/router-worker/standing-team.mjs';
 
 const DEP = 'src/list/b.js', RESOLUTION = 'rw-batch-resolution.json';
 const ITEMS = [ticket('US-01', ['src/authz.js']), ticket('US-02', [DEP], { dependsOn: ['US-01'] }), ticket('US-03', ['src/list/c.js'])];
@@ -70,4 +71,21 @@ test('a removal done before a resolve died is not judged again: a command that w
   assert.equal(resumed.errors, undefined, JSON.stringify(resumed));
   assert.ok(resumed.verification.wrote.includes('src/authz.js'));
   assert.equal(fs.readFileSync(join(f.product, 'src/authz.js'), 'utf8'), '// written by a command\n');
+});
+
+// Review R02-01, through resolve: its run of the commands on what is left is held to the rule after's run is.
+test('resolve\'s run of the commands that changes a tracked file outside the commits: strict commit refuses and names it', async t => {
+  const f = live(t, { commands: ['pwd'] });
+  fs.writeFileSync(join(f.product, 'schema-version.txt'), '1'); git(f.product, 'add', '.'); git(f.product, 'commit', '-qm', 'schema');
+  await runBatch(f, ITEMS, EDITS);
+  const brief = f.brief('security');
+  assert.equal(f.judge('security', transcriptOf(f, brief, { report: failing(reportOf(brief), 'US-01', 'kit.sec.secret-in-code') })).outcome, 'accepted');
+  const resolved = resolveBatch({ ...f.common, run: recording([], root => fs.writeFileSync(join(root, 'schema-version.txt'), '2')) });
+  assert.equal(resolved.errors, undefined, JSON.stringify(resolved));
+  assert.deepEqual([resolved.verification.ran, resolved.verification.failed, resolved.verification.outside, resolved.verification.outsideTracked], [true, false, ['schema-version.txt'], ['schema-version.txt']]);
+  const start = git(f.product, 'rev-parse', 'HEAD'), strict = commitBatch({ ...f.common, verifiedOnly: true });
+  assert.match(strict.errors?.[0]?.reason ?? '', /changed schema-version\.txt, which no commit carries as they left it/);
+  assert.equal(git(f.product, 'rev-parse', 'HEAD'), start);
+  const done = commitBatch(f.common);
+  assert.deepEqual([done.errors, done.commits.map(commit => commit.ticket), done.verification.committedTree], [undefined, ['US-03'], 'not-verified']);
 });

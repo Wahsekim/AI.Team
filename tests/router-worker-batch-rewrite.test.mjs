@@ -79,7 +79,7 @@ test('commands that leave the tree as they found it run once, and strict commit 
   const closed = afterBatch({ ...f.common, result });
   assert.equal(closed.errors, undefined, JSON.stringify(closed));
   assert.equal(closed.verification.rewrittenByFirstPass, undefined);
-  assert.deepEqual([closed.verification.commands.length, closed.verification.changed], [1, []]);
+  assert.deepEqual([closed.verification.commands.length, closed.verification.changed, closed.verification.outside, closed.verification.outsideTracked], [1, [], [], []]);
   const done = commitBatch({ ...f.common, verifiedOnly: true });
   assert.equal(done.verification.committedTree, 'verified');
 });
@@ -109,7 +109,98 @@ test('a check that writes a new report on every run, outside every ticket, decid
   assert.equal(closed.errors, undefined, JSON.stringify(closed));
   assert.deepEqual([closed.verification.rewrittenByFirstPass, closed.verification.changed], [undefined, []]);
   assert.ok(!closed.findings.some(finding => finding.code === 'VERIFICATION_CHANGED_TREE'));
+  assert.deepEqual([closed.verification.outside, closed.verification.outsideTracked], [['report.xml'], []], 'a file a command created is not one the commits carry');
+  assert.ok(!closed.findings.some(finding => finding.code === 'VERIFICATION_WROTE_OUTSIDE'));
   const done = commitBatch({ ...f.common, verifiedOnly: true });
   assert.equal(done.errors, undefined, JSON.stringify(done));
   assert.equal(done.verification.committedTree, 'verified');
+});
+
+// Review R02-01: a pass that may rest on a write outside the commits is no evidence about them. The write is left in the work
+// tree and the plain commit goes on; strict commit refuses.
+const seed = (f, files) => { for (const [path, body] of Object.entries(files)) writeFileSync(join(f.product, path), body); git(f.product, 'add', '.'); git(f.product, 'commit', '-qm', 'seed'); };
+const SCHEMA = { 'src/revision.txt': '1', 'schema-version.txt': '1',
+  'check.cjs': "const r=p=>require('fs').readFileSync(p,'utf8');process.exit(r('src/revision.txt')===r('schema-version.txt')?0:1);",
+  'refresh.cjs': "require('fs').copyFileSync('src/revision.txt','schema-version.txt');" };
+
+test('a command that repairs a tracked file outside every ticket turns a failed check green: strict commit refuses, names the file, and HEAD does not move', async t => {
+  const f = live(t, { commands: ['node check.cjs', 'node refresh.cjs'] });
+  seed(f, SCHEMA);
+  const { result } = await engineRun(f, [ticket('T-1', ['src/revision.txt'])], { 'src/revision.txt': '2' });
+  const closed = afterBatch({ ...f.common, result });
+  assert.equal(closed.errors, undefined, JSON.stringify(closed));
+  assert.deepEqual([closed.verification.commands[0].exit, closed.verification.commands[0].again?.exit, closed.verification.outside, closed.verification.outsideTracked], [1, 0, ['schema-version.txt'], ['schema-version.txt']]);
+  assert.deepEqual(closed.findings.filter(finding => finding.code.startsWith('VERIFICATION_')), [{ code: 'VERIFICATION_WROTE_OUTSIDE', tracked: ['schema-version.txt'], created: [] }, { code: 'VERIFICATION_PASSED_ON_RETRY', commands: ['node check.cjs'] }]);
+  assert.equal(closed.holdAll, false);
+  assert.ok(closed.next.some(line => /changed schema-version\.txt, which no commit carries/.test(line)), JSON.stringify(closed.next));
+  const start = head(f), strict = commitBatch({ ...f.common, verifiedOnly: true });
+  assert.match(strict.errors?.[0]?.reason ?? '', /changed schema-version\.txt, which no commit carries as they left it/);
+  assert.match(strict.errors[0].reason, /put such a file in a ticket's paths/);
+  assert.equal(head(f), start);
+  assert.equal(readFileSync(join(f.product, 'schema-version.txt'), 'utf8'), '2', 'the command\'s write is left in place');
+  const done = commitBatch({ ...f.common });
+  assert.equal(done.errors, undefined, JSON.stringify(done));
+  assert.deepEqual([done.verification.committedTree, done.left], ['not-verified', ['schema-version.txt']]);
+});
+
+test('a command that passes only on its retry, after another created an untracked file, is not verified', async t => {
+  const f = live(t, { commands: [CHECK, 'node gate.cjs', 'node gen.cjs'] });
+  tools(f, '');
+  seed(f, { 'gate.cjs': "process.exit(require('fs').existsSync('gen.txt')?0:1);", 'gen.cjs': "require('fs').writeFileSync('gen.txt','x');" });
+  const { result } = await engineRun(f, [ticket('T-1', ['src/sample.txt'])], { 'src/sample.txt': 'expected\n' });
+  const closed = afterBatch({ ...f.common, result });
+  assert.equal(closed.errors, undefined, JSON.stringify(closed));
+  assert.deepEqual([closed.verification.failed, closed.verification.outside, closed.verification.outsideTracked], [false, ['gen.txt'], []]);
+  assert.deepEqual(closed.findings.filter(finding => finding.code.startsWith('VERIFICATION_')), [{ code: 'VERIFICATION_PASSED_ON_RETRY', commands: ['node gate.cjs'] }]);
+  const start = head(f), strict = commitBatch({ ...f.common, verifiedOnly: true });
+  assert.match(strict.errors?.[0]?.reason ?? '', /node gate\.cjs passed only when run again: a pass on a retry does not show that the commit passes/);
+  assert.equal(head(f), start);
+});
+
+// Independent review of the fix: a retry passes on a write Git does not show at the end, so any retried pass is not verified.
+const strictRefusesRetry = async (t, files, commands) => {
+  const f = live(t, { commands });
+  seed(f, files);
+  const { result } = await engineRun(f, [ticket('T-1', ['src/revision.txt'])], { 'src/revision.txt': '2' });
+  const closed = afterBatch({ ...f.common, result });
+  assert.equal(closed.errors, undefined, JSON.stringify(closed));
+  assert.deepEqual([closed.verification.commands[0].exit, closed.verification.commands[0].again?.exit, closed.verification.outside], [1, 0, []]);
+  const start = head(f), strict = commitBatch({ ...f.common, verifiedOnly: true });
+  assert.match(strict.errors?.[0]?.reason ?? '', /node check\.cjs passed only when run again/);
+  assert.equal(head(f), start);
+};
+
+test('a check that restores the tracked file another command repaired passes on its retry, with nothing left outside: not verified', t => strictRefusesRetry(t, { ...SCHEMA,
+  'check.cjs': "const r=p=>require('fs').readFileSync(p,'utf8'),ok=r('src/revision.txt')===r('schema-version.txt');require('child_process').execSync('git checkout -- schema-version.txt');process.exit(ok?0:1);" },
+['node check.cjs', 'node refresh.cjs']));
+
+test('a check that reads an ignored output a later command builds passes on its retry: not verified', t => strictRefusesRetry(t, { 'src/revision.txt': '1', '.gitignore': 'dist/\n',
+  'check.cjs': "const f=require('fs');process.exit(f.existsSync('dist/v')&&f.readFileSync('dist/v','utf8')===f.readFileSync('src/revision.txt','utf8')?0:1);",
+  'build.cjs': "const f=require('fs');f.mkdirSync('dist',{recursive:true});f.copyFileSync('src/revision.txt','dist/v');" }, ['node check.cjs', 'node build.cjs']));
+
+test('a second complete pass on a tree that still holds a file the first created outside the commits is not verified', async t => {
+  const f = live(t, { commands: ['node check.cjs', 'node gen.cjs', 'node fmt.cjs'] });
+  seed(f, { 'src/sample.txt': 'raw\n', 'check.cjs': "const f=require('fs');process.exit(f.readFileSync('src/sample.txt','utf8')==='formatted\\n'&&!f.existsSync('gen.txt')?1:0);",
+    'gen.cjs': "require('fs').writeFileSync('gen.txt','x');", 'fmt.cjs': "require('fs').writeFileSync('src/sample.txt','formatted\\n');" });
+  const { result } = await engineRun(f, [ticket('T-1', ['src/sample.txt'])], { 'src/sample.txt': 'raw, edited\n' });
+  const closed = afterBatch({ ...f.common, result });
+  assert.equal(closed.errors, undefined, JSON.stringify(closed));
+  assert.deepEqual([closed.verification.rewrittenByFirstPass?.paths, closed.verification.failed, closed.verification.changed, closed.verification.outside], [['src/sample.txt'], false, [], ['gen.txt']]);
+  assert.deepEqual(closed.findings.find(finding => finding.code === 'VERIFICATION_WROTE_OUTSIDE'), { code: 'VERIFICATION_WROTE_OUTSIDE', tracked: [], created: ['gen.txt'] });
+  const start = head(f), strict = commitBatch({ ...f.common, verifiedOnly: true });
+  assert.match(strict.errors?.[0]?.reason ?? '', /second complete pass .* still held gen\.txt/);
+  assert.equal(head(f), start);
+});
+
+test('a batch closed by an earlier kit, which recorded no writes outside the commits, is not verified', async t => {
+  const f = live(t, { commands: [CHECK] });
+  tools(f, '');
+  const { result } = await engineRun(f, [ticket('T-1', ['src/sample.txt'])], { 'src/sample.txt': 'expected\n' });
+  assert.equal(afterBatch({ ...f.common, result }).errors, undefined);
+  const { digest: _, verification: { outside, outsideTracked, ...verification }, ...body } = JSON.parse(readFileSync(join(f.root, AFTER_FILE), 'utf8'));
+  const earlier = { ...body, verification };
+  writeFileSync(join(f.root, AFTER_FILE), JSON.stringify({ ...earlier, digest: digest(earlier) }));
+  const start = head(f), strict = commitBatch({ ...f.common, verifiedOnly: true });
+  assert.match(strict.errors?.[0]?.reason ?? '', /recorded by an earlier kit that did not record what the verification commands wrote outside the commits/);
+  assert.equal(head(f), start);
 });
