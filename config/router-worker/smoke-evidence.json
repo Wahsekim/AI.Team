@@ -1,1 +1,103 @@
-[]
+[
+  {
+    "schemaVersion": 1,
+    "kitCommit": "53b9c7df976267f79c1d3a4a6a3d9f62feed115f",
+    "engineDigest": "sha256:3f49f47d28d253434d3a9101638dfb3f1fbf95afb213352c4e288a1da50af2a7",
+    "runtimeVersion": "2.1.336",
+    "date": "2026-12-03",
+    "passed": true,
+    "checks": [
+      {
+        "name": "kit-commit",
+        "pass": true
+      },
+      {
+        "name": "launch-script",
+        "pass": true
+      },
+      {
+        "name": "after-accepted",
+        "pass": true
+      },
+      {
+        "name": "worker-rules",
+        "pass": true
+      },
+      {
+        "name": "monitoring-attested",
+        "pass": true
+      },
+      {
+        "name": "ticket-passed",
+        "pass": true
+      },
+      {
+        "name": "checker-dispatched",
+        "pass": true
+      },
+      {
+        "name": "guardian-verdict",
+        "pass": true
+      },
+      {
+        "name": "verification-settled",
+        "pass": true
+      },
+      {
+        "name": "document-check",
+        "pass": true
+      },
+      {
+        "name": "reviewers-required",
+        "pass": true
+      },
+      {
+        "name": "review-security",
+        "pass": true
+      },
+      {
+        "name": "transcript-security",
+        "pass": true
+      },
+      {
+        "name": "review-architect",
+        "pass": true
+      },
+      {
+        "name": "transcript-architect",
+        "pass": true
+      },
+      {
+        "name": "one-commit",
+        "pass": true
+      },
+      {
+        "name": "settled-metered",
+        "pass": true
+      }
+    ],
+    "observations": {
+      "security": {
+        "briefCarriage": "file-read",
+        "reportSource": "SubagentHandback"
+      },
+      "architect": {
+        "briefCarriage": "file-read",
+        "reportSource": "SubagentHandback"
+      }
+    },
+    "tokens": {
+      "perDuty": {
+        "exec": 23891,
+        "check": 24284,
+        "guard": 19793
+      },
+      "reviewers": {
+        "security": 38511,
+        "architect": 39224
+      },
+      "mainSession": 61239
+    },
+    "wallClockSeconds": 688
+  }
+]
