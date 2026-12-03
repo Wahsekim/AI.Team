@@ -125,6 +125,13 @@ function readSplit(transcripts) {
   }
 }
 
+// The last step deliver recorded for the batch's commits (batch-reference.md, "Delivery after settle").
+function deliveryOf(inst, runId, commits) {
+  if (!commits?.commits?.length) return notApplicable('no commit to deliver')
+  const last = readLog(join(inst, ARCHIVE, runId, 'delivery.jsonl')).at(-1)
+  return last ? available(`${last.state}${last.ref ? ` · ${last.ref}` : ''}`, `${ARCHIVE}/${runId}/delivery.jsonl`) : unavailable('no delivery recorded yet: rw-batch.mjs deliver')
+}
+
 function collectBatch(inst, rec, ctx) {
   const batch = rec['batch.json'].data, ret = rec['return.json'].data, after = rec['after.json'].data
   const settlement = rec['settlement.json'].data, abandoned = rec['abandoned.json'].data
@@ -152,6 +159,7 @@ function collectBatch(inst, rec, ctx) {
     branch: batch.branch ? available(batch.branch, 'batch.json branch') : unavailable('no branch recorded'),
     openedAt: available(batch.openedAt, 'batch.json openedAt'),
     closedAt: end ? available(end, 'after.json closedAt') : unavailable('batch not closed yet'),
+    delivery: deliveryOf(inst, batch.runId, run.commits),
     archivedAt: abandoned ? available(abandoned.archivedAt, 'abandoned.json archivedAt') : notApplicable('not archived without commit'),
     roundCurrent: ret ? available(ret.itersRun, 'return.json itersRun')
       : !rounds.length ? derived(1, 'no worker call logged yet: the engine is on round 1 at most')

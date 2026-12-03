@@ -287,6 +287,17 @@ test('an open batch shows the running token figure from the transcripts, or when
   assert.match(page(inst), /figure exists at settlement, after the batch closes/)
 })
 
+test('the batch shows the last delivery step deliver recorded for its commits, or that none is recorded yet', () => {
+  const inst = instance()
+  assert.equal(collect(inst, OPTS).batch.value.delivery.state, 'not-applicable', 'a batch with no commit has nothing to deliver')
+  assert.doesNotMatch(page(inst), /<dt>Delivery/)
+  writeFileSync(batchFile(inst, 'commits.json'), JSON.stringify({ runId: RUN, commits: [{ ticket: 'T-1', sha: 'a'.repeat(40) }] }))
+  assert.match(page(inst), /no delivery recorded yet: rw-batch\.mjs deliver/)
+  writeFileSync(batchFile(inst, 'delivery.jsonl'), [{ state: 'pushed', ref: 'origin/work' }, { state: 'merged', ref: '!7' }].map(line => JSON.stringify(line)).join('\n') + '\n')
+  assert.equal(collect(inst, OPTS).batch.value.delivery.value, 'merged · !7')
+  assert.match(page(inst), /<dt>Delivery<\/dt><dd><span class="field" data-state="available">merged · !7</)
+})
+
 test('an earlier batch settled as not metered lends no agent to the running figure', () => {
   const inst = openBatch(instance(), { calls: [[EXEC, 0]] })
   writeFileSync(batchFile(inst, 'settlement.json'), JSON.stringify({ schemaVersion: 1, stage: 'batch-not-metered', runId: 'rw-0000000-L1-earlier', reason: 'transcripts gone', markedAt: '2026-11-24T16:50:00.000Z' }))

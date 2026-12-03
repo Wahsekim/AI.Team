@@ -1,0 +1,148 @@
+// What happens to a batch's commits after settle (push, pipeline, merge) is recorded by deliver, and before waits for it.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { digest } from '../src/loop/contracts.mjs';
+import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
+import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
+import { git } from './fixtures/router-worker/standing-team.mjs';
+import { live, ticket, refusal, runBatch, batchOf, edits, checker } from './fixtures/router-worker/review.mjs';
+
+// A team whose product has a remote, a bare repository standing for the forge, with main as its default branch.
+function remoted(t) {
+  const f = live(t), remote = join(f.base, 'forge.git');
+  git(f.base, 'init', '-q', '--bare', remote);
+  git(f.product, 'remote', 'add', 'origin', remote); git(f.product, 'push', '-q', 'origin', 'work:main'); git(f.product, 'remote', 'set-head', 'origin', 'main');
+  return { ...f, deliver: (runId, state, extra = {}) => recordDelivery({ ...f.common, runId, state, ...extra }), next: () => f.before(batchOf(ticket('US-02', ['src/list/b.js']))) };
+}
+// One batch run, committed and settled, as the PM leaves it before delivering it.
+async function settled(f, agents, tickets = [ticket('US-01', ['src/list/a.js'])]) {
+  const { open } = await runBatch(f, tickets, edits(tickets.flatMap(entry => entry.paths)), {}, agents);
+  const done = f.commit();
+  assert.equal(done.errors, undefined, JSON.stringify(done.errors));
+  assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
+  return open.runId;
+}
+// A clone of the forge standing for the forge's own merge of the pushed work onto main; `merge` runs in it, then the product fetches.
+function forgeMerge(f, merge) {
+  git(f.product, 'push', '-q', 'origin', 'work');
+  const forge = join(f.base, `forge-${Math.random().toString(36).slice(2)}`);
+  git(f.base, 'clone', '-q', join(f.base, 'forge.git'), forge); git(forge, 'checkout', '-q', 'main');
+  merge(forge); git(forge, 'push', '-q', 'origin', 'main'); git(f.product, 'fetch', '-q', 'origin');
+  return git(f.product, 'rev-parse', 'origin/main').trim();
+}
+const unrelated = (forge, name) => { writeFileSync(join(forge, name), `${name}\n`); git(forge, 'add', name); git(forge, 'commit', '-q', '-m', `forge: ${name}`); };
+const lines = (f, runId) => readFileSync(join(f.root, 'batches', runId, 'delivery.jsonl'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
+
+test('a committed batch blocks the next before until deliver records it merged; pushed and merged are checked against the remote refs', async t => {
+  const f = remoted(t), runId = await settled(f);
+  const blocked = refusal(await f.next());
+  assert.equal(blocked?.code, 'PREVIOUS_BATCH_UNDELIVERED', JSON.stringify(blocked));
+  assert.match(blocked.reason, new RegExp(`Batch ${runId} committed 1 commit\\(s\\) and has no final delivery state \\(last: none recorded\\)`));
+  assert.match(blocked.reason, /rw-batch\.mjs deliver --instance <instance-root> --run \S+ --state merged/);
+  assert.match(blocked.reason, /--state abandoned --note/);
+
+  assert.match(refusal(f.deliver(runId, 'pushed', { ref: 'origin/work' }))?.reason ?? '', /origin\/work is not a remote-tracking branch of the product/, 'nothing was pushed yet');
+  git(f.product, 'push', '-q', 'origin', 'work');
+  const cli = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'deliver', '--instance', f.root, '--run', runId, '--state', 'pushed', '--ref', 'origin/work'], { encoding: 'utf8' });
+  assert.equal(cli.status, 0, cli.stderr);
+  const pushed = JSON.parse(cli.stdout);
+  assert.equal(pushed.state, 'pushed'); assert.equal(pushed.evidence.verified, true);
+  assert.equal(pushed.evidence.remoteRef, 'refs/remotes/origin/work'); assert.equal(pushed.evidence.tip, git(f.product, 'rev-parse', 'origin/work').trim());
+  assert.match(refusal(await f.next())?.reason ?? '', /no final delivery state \(last: pushed on origin\/work/);
+
+  const failed = f.deliver(runId, 'pipeline-failed', { ref: '!7', note: 'the lint stage fails' });
+  assert.equal(failed.errors, undefined, JSON.stringify(failed.errors));
+  assert.equal(failed.evidence.verified, false); assert.match(failed.evidence.by, /the PM's statement/);
+
+  assert.match(refusal(f.deliver(runId, 'merged', { ref: '!7' }))?.reason ?? '', /not on refs\/remotes\/origin\/main: not by ancestry, not as the same patches/, 'not merged yet');
+  git(f.product, 'push', '-q', 'origin', 'work:main');
+  const merged = f.deliver(runId, 'merged', { ref: '!7' });
+  assert.equal(merged.errors, undefined, JSON.stringify(merged.errors));
+  assert.equal(merged.evidence.remoteRef, 'refs/remotes/origin/main'); assert.equal(merged.evidence.method, 'ancestry');
+  assert.deepEqual(lines(f, runId).map(line => line.state), ['pushed', 'pipeline-failed', 'merged']);
+  assert.ok(lines(f, runId).every(({ digest: sealed, ...body }) => sealed === digest(body)), 'each line is sealed');
+  assert.match(f.ledger(), new RegExp(`BATCH ${runId} DELIVERY merged \\(!7\\): verified \\(ancestry\\), its 1 commit\\(s\\) are on refs/remotes/origin/main`));
+  assert.match(refusal(f.deliver(runId, 'abandoned', { note: 'too late' }))?.reason ?? '', /already has its final delivery state \(merged\)/);
+
+  const opened = await f.next();
+  assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));
+});
+
+test('a batch recorded abandoned, with a note, no longer blocks', async t => {
+  const f = remoted(t), runId = await settled(f);
+  assert.equal(refusal(await f.next())?.code, 'PREVIOUS_BATCH_UNDELIVERED', 'it blocks before it is abandoned');
+  assert.match(refusal(f.deliver(runId, 'abandoned'))?.reason ?? '', /abandoned is recorded with --note/);
+  assert.equal(f.deliver(runId, 'abandoned', { note: 'replaced by a later batch' }).errors, undefined);
+  assert.equal((await f.next()).errors, undefined);
+});
+
+test('a rebase merge is verified by git cherry, a squash merge by its patch id', async t => {
+  const f = remoted(t), runId = await settled(f, undefined, [ticket('US-01', ['src/list/a.js']), ticket('US-03', ['src/list/c.js'])]);
+  const shas = JSON.parse(readFileSync(join(f.root, 'batches', runId, 'commit.json'), 'utf8')).commits.map(commit => commit.sha);
+  assert.equal(shas.length, 2);
+  const tip = forgeMerge(f, forge => { unrelated(forge, 'NOTES.md'); git(forge, 'cherry-pick', `${shas[0]}^..${shas[1]}`); });
+  const rebased = f.deliver(runId, 'merged', { ref: '!7' });
+  assert.equal(rebased.errors, undefined, JSON.stringify(rebased.errors));
+  assert.deepEqual({ ...rebased.evidence }, { verified: true, method: 'cherry', matched: shas, remoteRef: 'refs/remotes/origin/main', tip });
+
+  const g = remoted(t), squashedRun = await settled(g, undefined, [ticket('US-01', ['src/list/a.js']), ticket('US-03', ['src/list/c.js'])]);
+  const squash = forgeMerge(g, forge => { git(forge, 'merge', '-q', '--squash', 'origin/work'); git(forge, 'commit', '-q', '-m', 'squashed'); unrelated(forge, 'NOTES.md'); });
+  const squashed = g.deliver(squashedRun, 'merged', { ref: '!8' });
+  assert.equal(squashed.errors, undefined, JSON.stringify(squashed.errors));
+  assert.equal(squashed.evidence.method, 'squash-patch-id'); assert.deepEqual(squashed.evidence.matched, [git(g.product, 'rev-parse', `${squash}^`).trim()]);
+  assert.match(g.ledger(), new RegExp(`BATCH ${squashedRun} DELIVERY merged \\(!8\\): verified \\(squash-patch-id\\)`));
+  assert.equal((await g.next()).errors, undefined);
+});
+
+test('a merge the kit cannot match is recorded as the PM\'s statement, with --ref and --note; --ref names a non-default target', async t => {
+  const f = remoted(t), runId = await settled(f);
+  forgeMerge(f, forge => unrelated(forge, 'OTHER.md'));
+  assert.match(refusal(f.deliver(runId, 'merged', { ref: '!7' }))?.reason ?? '', /recorded as your statement with --ref <merge request> --note/);
+  const stated = f.deliver(runId, 'merged', { ref: '!7', note: 'conflicts resolved in the merge request' });
+  assert.equal(stated.errors, undefined, JSON.stringify(stated.errors));
+  assert.equal(stated.evidence.verified, false); assert.deepEqual(stated.evidence.searched, ['refs/remotes/origin/main']);
+  assert.match(f.ledger(), new RegExp(`BATCH ${runId} DELIVERY merged \\(!7\\): the PM's statement; the kit found the batch's commits on none of refs/remotes/origin/main; conflicts resolved`));
+  assert.match(refusal(f.deliver(runId, 'abandoned', { note: 'x' }))?.reason ?? '', /already has its final delivery state \(merged\)/, 'still final');
+
+  const g = remoted(t), developRun = await settled(g);
+  assert.match(refusal(g.deliver(developRun, 'merged', { ref: 'origin/develop' }))?.reason ?? '', /origin\/develop is not a remote-tracking branch/);
+  git(g.product, 'push', '-q', 'origin', 'work:develop'); git(g.product, 'fetch', '-q', 'origin');
+  const develop = g.deliver(developRun, 'merged', { ref: 'origin/develop' });
+  assert.equal(develop.errors, undefined, JSON.stringify(develop.errors));
+  assert.equal(develop.evidence.remoteRef, 'refs/remotes/origin/develop'); assert.equal(develop.evidence.method, 'ancestry');
+});
+
+test('whether delivery is needed is decided at settle: removing the remote later does not lift it', async t => {
+  const f = remoted(t), runId = await settled(f);
+  assert.deepEqual(JSON.parse(readFileSync(join(f.root, 'batches', runId, 'settlement.json'), 'utf8')).delivery.remotes, ['origin']);
+  git(f.product, 'remote', 'remove', 'origin');
+  assert.equal(refusal(await f.next())?.code, 'PREVIOUS_BATCH_UNDELIVERED');
+});
+
+test('a batch that committed nothing needs no delivery', async t => {
+  const f = remoted(t), runId = await settled(f, checker(1));
+  assert.match(refusal(f.deliver(runId, 'abandoned', { note: 'x' }))?.reason ?? '', /committed nothing; it needs no delivery/);
+  git(f.product, 'checkout', '-q', '--', '.'); git(f.product, 'clean', '-qfd');
+  assert.equal((await f.next()).errors, undefined);
+});
+
+test('a batch settled before the kit recorded delivery does not block', async t => {
+  const f = remoted(t), runId = await settled(f), path = join(f.root, 'batches', runId, 'settlement.json');
+  const { digest: _, delivery, ...body } = JSON.parse(readFileSync(path, 'utf8'));
+  assert.ok(delivery, 'a settlement made now records delivery');
+  writeFileSync(path, JSON.stringify({ ...body, digest: digest(body) }, null, 2) + '\n');
+  assert.equal((await f.next()).errors, undefined);
+});
+
+test('a product with no remote at settle has nothing to deliver to, even once a remote is added', async t => {
+  const f = live(t);
+  const { open } = await runBatch(f, [ticket('US-01', ['src/list/a.js'])], edits(['src/list/a.js']));
+  assert.equal(f.commit().errors, undefined);
+  assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
+  assert.deepEqual(JSON.parse(readFileSync(join(f.root, 'batches', open.runId, 'settlement.json'), 'utf8')).delivery.remotes, []);
+  git(f.base, 'init', '-q', '--bare', join(f.base, 'forge.git')); git(f.product, 'remote', 'add', 'origin', join(f.base, 'forge.git'));
+  assert.equal((await f.before(batchOf(ticket('US-02', ['src/list/b.js'])))).errors, undefined);
+});

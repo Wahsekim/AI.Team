@@ -1,0 +1,121 @@
+import { readFileSync, readdirSync, appendFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { digest } from '../loop/contracts.mjs';
+import { instanceOf } from './roots.mjs';
+import { git, gitRun } from './lease.mjs';
+import { ARCHIVE, RUN_ID, oneLine, plain, defaultBranches, settles } from './batch.mjs';
+import { intact } from './batch-close.mjs';
+import { archivedCommits } from './review-periodic.mjs';
+
+// What happens to a batch's commits after settle: pushed, the pipeline's result, merged, or abandoned. The kit checks pushed and
+// merged against the remote-tracking refs the PM fetched, read only; a pipeline's result, and a merge the kit cannot match, is the PM's statement.
+// Detail: batch-reference.md, "Delivery after settle".
+export const DELIVERY_FILE = 'delivery.jsonl', STATES = ['pushed', 'pipeline-passed', 'pipeline-failed', 'merged', 'abandoned'], FINAL = ['merged', 'abandoned'];
+export const DELIVER_COMMAND = 'rw-batch.mjs deliver --instance <instance-root> --run <run id> --state <pushed|pipeline-passed|pipeline-failed|merged|abandoned> [--ref <branch or merge request>] [--note "<text>"]';
+const LEDGER = 'pm-decisions.md', MODE_FILE = 'profiles/team-mode.json', STATEMENT = "the PM's statement; the kit cannot see the pipeline or the forge";
+// How far back on the target branch a squashed merge is looked for.
+const SQUASH_SCAN = 500;
+const REMOTE_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._/-]+$/;
+class Refusal extends Error {}
+const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
+const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
+
+// The sealed lines of a batch's delivery record, oldest first; a line that was changed is reported, never skipped.
+export function deliveryOf(instance, runId) {
+  let text; try { text = readFileSync(join(instance, ARCHIVE, runId, DELIVERY_FILE), 'utf8'); } catch { return { lines: [], last: null }; }
+  const lines = text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } });
+  const broken = lines.some(line => !intact(line, 'batch-delivery') || line.runId !== runId);
+  return { lines, last: lines.at(-1) ?? null, broken };
+}
+const said = line => line ? `${line.state}${line.ref ? ` on ${plain(line.ref)}` : ''} at ${line.recordedAt}` : 'none recorded';
+const reachable = (product, shas, ref) => shas.every(sha => gitRun(product, ['merge-base', '--is-ancestor', sha, ref]).status === 0);
+// The product's remotes, as settle records them for the batch; null when Git cannot say, which before reads as a remote.
+export const remotesOf = product => { const out = typeof product === 'string' ? git(product, 'remote') : null; return out === null ? null : out.split('\n').filter(Boolean).sort(); };
+
+// The newest settled batch that committed is merged or abandoned before the next batch opens. Not for a batch settled before the
+// kit recorded delivery, nor for one whose product had no remote when it was settled: the settlement decides it, once.
+export function undelivered(instance, archived) {
+  const newest = archived.filter(({ id, record }) => intact(record, 'batch-open') && record.runId === id && settles(readJSON(join(instance, ARCHIVE, id, 'settlement.json')), id))
+    .sort((a, b) => b.record.openedAt.localeCompare(a.record.openedAt))
+    .map(({ id }) => ({ id, commits: archivedCommits(instance, id)?.commits ?? [] })).find(entry => entry.commits.length);
+  const remotes = newest && readJSON(join(instance, ARCHIVE, newest.id, 'settlement.json')).delivery?.remotes;
+  if (remotes === undefined || (Array.isArray(remotes) && !remotes.length)) return null;
+  const { last, broken } = deliveryOf(instance, newest.id);
+  if (!broken && FINAL.includes(last?.state)) return null;
+  return `Batch ${plain(newest.id)} committed ${newest.commits.length} commit(s) and has no final delivery state (${broken ? `${ARCHIVE}/${plain(newest.id)}/${DELIVERY_FILE} was changed` : `last: ${said(last)}`}): a batch's work is done once its commits are merged. Nothing was started. Get it through in attended work (push, pipeline, merge as merge_policy in profiles/project.md says) and record each step: rw-batch.mjs deliver --instance <instance-root> --run ${plain(newest.id)} --state merged [--ref <merge request, or remote/branch when not the default>]; if it will not be delivered: rw-batch.mjs deliver --instance <instance-root> --run ${plain(newest.id)} --state abandoned --note "<why>"`;
+}
+
+// A patch-id per commit of `args` (a diff or a log -p), as [patch id, commit] pairs; null when Git fails.
+function patchIds(product, args) {
+  const diff = gitRun(product, [args[0], '--no-color', '--no-ext-diff', ...args.slice(1)]);
+  if (diff.status !== 0) return null;
+  const ids = gitRun(product, ['patch-id', '--stable'], { input: diff.stdout });
+  return ids.status === 0 ? ids.stdout.split('\n').filter(Boolean).map(line => line.split(' ')) : null;
+}
+// How `ref` holds the batch, read only: its commits themselves, the same patches (a rebase merge), or the batch's whole change as
+// one commit among the last SQUASH_SCAN of the branch (a squash merge; a merge commit counts by its diff to its first parent).
+function heldBy(product, shas, ref) {
+  if (reachable(product, shas, ref)) return { method: 'ancestry', matched: shas };
+  const base = `${shas[0]}^`, last = shas.at(-1);
+  if (!git(product, 'rev-parse', '--verify', '--quiet', `${base}^{commit}`)) return null;
+  const cherry = (git(product, 'cherry', ref, last, base) ?? '').split('\n');
+  if (shas.every(sha => cherry.includes(`- ${sha}`))) return { method: 'cherry', matched: shas };
+  const [batch] = patchIds(product, ['diff', base, last]) ?? [];
+  const squash = batch && (patchIds(product, ['log', '-p', '--diff-merges=first-parent', '--format=commit %H', `--max-count=${SQUASH_SCAN}`, `${base}..${ref}`]) ?? []).find(([id]) => id === batch[0]);
+  return squash ? { method: 'squash-patch-id', matched: [squash[1]] } : null;
+}
+const remoteBranch = (product, ref) => {
+  const name = `refs/remotes/${ref}`;
+  need(REMOTE_BRANCH.test(ref) && !ref.includes('..') && git(product, 'rev-parse', '--verify', '--quiet', `${name}^{commit}`), `${plain(ref)} is not a remote-tracking branch of the product ("origin/work"). The kit never fetches: push, then git fetch, then record it`);
+  return name;
+};
+
+// pushed: the named remote-tracking branch holds every commit. merged: a remote's default branch, or the <remote>/<branch> --ref
+// names, holds them by ancestry or as the same change; a merge the kit cannot match is the PM's statement, with --ref and --note.
+function evidenceOf(product, state, ref, note, shas) {
+  if (state === 'pushed') {
+    need(ref, 'pushed is recorded with --ref <remote>/<branch>, the remote-tracking branch the commits were pushed to ("origin/work")');
+    const name = remoteBranch(product, ref);
+    need(reachable(product, shas, name), `The batch's commits are not all on ${plain(ref)}: push them, then git fetch, then record it`);
+    return { verified: true, method: 'ancestry', remoteRef: name, tip: git(product, 'rev-parse', name).trim(), matched: shas };
+  }
+  if (state !== 'merged') return { verified: false, by: STATEMENT };
+  const named = ref && (remotesOf(product) ?? []).includes(ref.split('/')[0]) && ref.includes('/'), defaults = defaultBranches(product);
+  const targets = named ? [remoteBranch(product, ref)] : (git(product, 'for-each-ref', '--format=%(refname)', 'refs/remotes/') ?? '').split('\n')
+    .filter(name => name && defaults.includes(name.split('/').slice(3).join('/')));
+  for (const target of targets) {
+    const held = heldBy(product, shas, target);
+    if (held) return { verified: true, ...held, remoteRef: target, tip: git(product, 'rev-parse', target).trim() };
+  }
+  need(ref && note, `The batch's commits are not on ${targets.map(plain).join(', ') || 'a default branch of a remote (none found)'}: not by ancestry, not as the same patches (git cherry), and not as one squashed commit among its last ${SQUASH_SCAN}. git fetch, then record it; a merge to another branch is named with --ref <remote>/<branch>. A merge the kit cannot match (conflicts resolved in the merge request, several batches squashed together) is recorded as your statement with --ref <merge request> --note "<what was merged where>"`);
+  return { verified: false, by: `the PM's statement; the kit found the batch's commits on none of ${targets.join(', ') || 'the remotes\' default branches'}`, searched: targets };
+}
+
+export function recordDelivery({ teamRoot, instanceRoot, runId, state, ref, note }) {
+  try {
+    let instance;
+    try { instance = instanceOf(resolve(teamRoot), instanceRoot); } catch (error) { need(false, `The two-root layout is required (${error.message})`); }
+    need(instance, 'An instance root is required');
+    let folders; try { folders = readdirSync(join(instance, ARCHIVE)); } catch { folders = []; }
+    need(typeof runId === 'string' && RUN_ID.test(runId) && folders.includes(runId), 'No archived batch of that id; a batch is delivered once commit has archived it');
+    need(STATES.includes(state), `--state is one of ${STATES.join(', ')}`);
+    need(ref === undefined || oneLine(ref), '--ref is one line of at most 200 characters');
+    need(note === undefined || oneLine(note), '--note is one line of at most 200 characters');
+    need(state !== 'abandoned' || note, 'abandoned is recorded with --note "<why the commits will not be delivered>"');
+    const record = readJSON(join(instance, ARCHIVE, runId, 'batch.json')), product = readJSON(join(instance, MODE_FILE))?.spec?.project?.productRoot;
+    need(intact(record, 'batch-open') && record.runId === runId, `The batch record of ${runId} is missing or was changed`);
+    need(typeof product === 'string', 'The mode profile does not name the product repository');
+    const shas = (archivedCommits(instance, runId)?.commits ?? []).map(commit => commit.sha);
+    need(shas.length, `Batch ${runId} committed nothing; it needs no delivery`);
+    const { last, broken } = deliveryOf(instance, runId);
+    need(!broken, `${ARCHIVE}/${runId}/${DELIVERY_FILE} was changed; restore it from the team's history`);
+    need(!FINAL.includes(last?.state), `Batch ${runId} already has its final delivery state (${last?.state})`);
+    const evidence = evidenceOf(product, state, ref, note, shas);
+    const body = { schemaVersion: 1, stage: 'batch-delivery', runId, state, ...(ref ? { ref } : {}), ...(note ? { note } : {}), commits: shas.length, evidence, recordedAt: new Date().toISOString() }, line = { ...body, digest: digest(body) };
+    appendFileSync(join(instance, ARCHIVE, runId, DELIVERY_FILE), JSON.stringify(line) + '\n');
+    appendFileSync(join(instance, LEDGER), `${body.recordedAt.slice(0, 10)} BATCH ${runId} DELIVERY ${state}${ref ? ` (${plain(ref)})` : ''}: ${evidence.verified ? `verified (${evidence.method}), its ${shas.length} commit(s) are on ${evidence.remoteRef} at ${evidence.tip.slice(0, 8)}` : evidence.by}${note ? `; ${plain(note)}` : ''}.\n`);
+    return line;
+  } catch (error) {
+    return { errors: [{ code: 'DELIVERY_REFUSED', field: 'delivery', reason: error instanceof Refusal ? error.message : `The delivery could not be recorded: ${error?.code ?? error?.message}` }] };
+  }
+}

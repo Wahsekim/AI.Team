@@ -54,7 +54,8 @@ budget per ticket. Those come from the team.
    engine, the gate path off (`gatePath` false or absent in
    `profiles/team-mode.json`; anything else is refused with
    `GATE_PATH_REFUSED`, ADR 0010 decision 15), no interrupted mode switch, no batch already open, every archived
-   batch that ran settled or marked as not metered, limits that are
+   batch that ran settled or marked as not metered, the newest one that
+   committed merged or abandoned (see "Delivery after settle"), limits that are
    valid and are the ones the last ledger line binds (see "What decides the
    limits"), a valid review trigger list (see "Review triggers"), no batch in
    review, and both reviewers staffed: the roster names a wrapper for
@@ -1100,6 +1101,49 @@ outside the batch that needs its own outside review.
 - **Not at "before".** The kit does not run the check on the base: the range a
   pipeline judges starts at the remote's tip, which the kit does not track,
   and `BASE` equal to `HEAD` is an empty range every scanner of a range passes.
+
+## Delivery after settle
+
+For the owner a batch ends when its commits are merged; `settle` ends only
+the kit's part. The PM pushes, watches the pipeline and gets the merge request
+through in attended work, as the Git rules and `merge_policy` in
+`profiles/project.md` allow, and records each step on the archived batch:
+
+```text
+rw-batch.mjs deliver --instance <instance-root> --run <run id> --state <state> [--ref <branch or merge request>] [--note "<text>"]
+```
+
+Each call appends one sealed line to `batches/<run id>/delivery.jsonl`
+(`stage: batch-delivery`, `state`, `ref`, `note`, `commits`, `evidence`,
+`recordedAt`) and a `DELIVERY` line to `pm-decisions.md`. The kit never
+pushes, fetches or merges, and talks to no forge: it reads the
+remote-tracking refs the PM's own `git fetch` left.
+
+| State | What the kit checks |
+|---|---|
+| `pushed` | `--ref <remote>/<branch>` is a remote-tracking branch that holds every commit of the batch; `evidence` names the ref and its tip |
+| `pipeline-passed`, `pipeline-failed` | nothing: the PM's statement, recorded as such (`evidence.verified: false`) |
+| `merged` | a remote's default branch (its `HEAD`, or `main`/`master`), or the branch `--ref <remote>/<branch>` names (`origin/develop`), holds the batch: its commits (`ancestry`), the same patches (`cherry`: a rebase merge, by `git cherry`), or its whole change as one commit among the branch's last 500 (`squash-patch-id`: a squash merge, by `git patch-id --stable`; a merge commit counts by its diff to its first parent). `--ref` may name the merge request instead; a merge the kit cannot match is the PM's statement, with `--ref` and `--note` required |
+| `abandoned` | nothing; `--note` says why the commits will not be delivered |
+
+A verified line's `evidence` gives `method`, `remoteRef`, its `tip` and
+`matched`: the batch's commits, or for a squash merge the commit that carries
+them. A merge the kit cannot match (conflicts resolved in the merge request,
+several batches squashed into one commit, or older than the scan) is recorded
+with `evidence.verified: false` and the branches searched. `merged` and
+`abandoned` are final: no line follows them. A batch that committed nothing
+needs no delivery, and `deliver` refuses it.
+
+**`before` waits for it.** The newest settled batch that committed (by
+`openedAt`) must have a final state, or `before` refuses with
+`PREVIOUS_BATCH_UNDELIVERED`, naming the batch, its last state and both
+remedies. Whether a batch needs delivery is decided once, at settle: the
+settlement's `delivery.remotes` lists the product's remotes then (with the
+next step `settle` prints), and an empty list needs none. Removing or adding a
+remote later changes nothing for a settled batch. A settlement made before the
+kit recorded delivery has no `delivery` and blocks nothing.
+There is no owner waiver; `abandoned` with a note is the way past a batch that
+will not be merged, and its ledger line is the owner's to see.
 
 ## The verification environment
 
@@ -2344,7 +2388,8 @@ Limits:
 
 The limits not being the ones the ledger binds is refused with its own code,
 `LIMITS_NOT_BOUND`, and a ticket whose runs without a commit reached the cap with
-`TICKET_ATTEMPTS_EXHAUSTED`. `commit` refuses a failed push-gate check with
+`TICKET_ATTEMPTS_EXHAUSTED`, and a previous batch not yet merged or abandoned
+with `PREVIOUS_BATCH_UNDELIVERED` ("Delivery after settle"). `commit` refuses a failed push-gate check with
 `PUSH_GATE_FAILED` ("The push-gate check"), and `after` and `commit` refuse a
 verification environment changed since `before` with `VERIFICATION_ENV_CHANGED`
 ("The verification environment").
