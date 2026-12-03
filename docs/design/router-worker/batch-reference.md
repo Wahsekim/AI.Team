@@ -879,14 +879,21 @@ memory counters to the batches: a batch counts as after an entry when its
   `limits` list is not empty; the settlement holds no estimate, so this stands
   for the charter's variance trigger), `BATCH_FINDINGS` (a finding of `after`
   or of the settlement), `REVIEW_NOT_PASSED` (a refused report, or a ticket
-  rejected or not obtained), and `LIFECYCLE_ENTRIES` (10 or more entries
+  rejected or not obtained), `LIFECYCLE_ENTRIES` (the step 14 count of entries
   between `last_coaching_lifecycle_entry` in `memory/pm.md` and the counter
-  line of `agents/lifecycle.md`). **`coaching.queued`**: the triggers of the
+  line of `agents/lifecycle.md`), and `PM_QUEUED` (`coaching_triggers_queued`
+  in `memory/pm.md` is not 0). **`coaching.queued`**: the triggers of the
   archived batches opened after the last coaching, which no Coach has drained.
   `due` is true when either list holds one: the PM dispatches the Coach once
   with all of them, then sets `last_coaching_lifecycle_entry` to the Coach's
-  entry. That drains the queue: the next settle lists no batch opened before it.
-- **`hardening`**: `workflow` is WF-18's line in `profiles/project.md`;
+  entry and `coaching_triggers_queued` to 0. That drains the queue: the next
+  settle lists no batch opened before it.
+- **`ignored`**: a memory counter above names a lifecycle entry at or above the
+  counter line, or one in neither `agents/lifecycle.md` nor
+  `agents/archive/lifecycle-*.md`. It would hide a due coaching or recon, so it
+  counts as `none`, and `next` says which value to write.
+- **`hardening`**: `workflow` is WF-18's line in `profiles/project.md` (an
+  unfilled `{{WF18_STATUS | default:X}}` reads as X);
   `committedTicketsSinceReset` counts the tickets the kit committed in the
   archived batches opened after `last_hardening_reset_entry` (the charter's
   Hardening Wave defines the count); `interval` is the charter's. While WF-18 is
@@ -897,10 +904,12 @@ memory counters to the batches: a batch counts as after an entry when its
   for the owner's call on the status. A batch settled before `commit` is
   counted at the next settle.
 
-A batch marked `--not-metered` records no upkeep; its commits count at the next
-settle. `scripts/validate-team.sh --mode deployment` warns (`rw-upkeep`) when a
-batch settled with coaching due and two batches were settled after it with no
-coaching recorded, and when WF-18 is `deferred` while batches committed tickets.
+A batch marked `--not-metered` records the same upkeep from its records, but
+cannot judge `LIMIT_REACHED` without the meter; `coaching.notJudged` says so.
+`scripts/validate-team.sh --mode deployment` warns (`rw-upkeep`) on an ignored
+memory counter, when a batch settled with coaching due and `STALE_AFTER`
+(`src/router-worker/upkeep.mjs`) batches were settled after it with no coaching
+recorded, and when WF-18 is `deferred` while batches committed tickets.
 
 Settlement reports cost. It does not hold or undo a commit: a ticket that went
 over its authorization and passed its check is still committed. The

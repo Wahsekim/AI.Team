@@ -199,6 +199,14 @@ test('two-root: kit policy files, the pin and kit ADRs are frozen, and the bundl
   })
 })
 
+test('two-root: the team\'s agents/pm.local.md is frozen with the kit policy when present', async () => {
+  await withTeam({ ...TWO_ROOT_FILES, 'agents/pm.local.md': '# PM rules of this team\n' }, async (root, argsPath) => {
+    const r = await preflight(argsPath, root)
+    assert.equal(r.code, 0, r.err)
+    assert.match(JSON.parse(r.out).bundle.policies['agents/pm.local.md'] ?? '', /^sha256:/)
+  })
+})
+
 test('two-root: a missing kit policy, a shadowed kit policy and a stale engine copy FAIL', async () => {
   for (const [files, pattern] of [
     [Object.fromEntries(Object.entries(TWO_ROOT_FILES).filter(([k]) => k !== 'kit/agents/pm.md')), /FAIL - policy-bundle: .*agents\/pm\.md/],

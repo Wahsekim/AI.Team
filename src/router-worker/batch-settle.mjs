@@ -81,7 +81,17 @@ function coachingTriggers({ after, limits, findings, kept }) {
     codes.length ? { code: 'BATCH_FINDINGS', detail: codes.join(', ') } : null,
     reviews.length ? { code: 'REVIEW_NOT_PASSED', detail: reviews.join('; ') } : null].filter(Boolean);
 }
-const upkeepSaid = ({ coaching, hardening }) => `coaching ${coaching.due ? `due (${[...coaching.triggers.map(item => item.code), ...coaching.queued.map(item => `queued from ${item.runId}`)].join(', ')})` : 'not due'}; hardening ${hardening.committedTicketsSinceReset} of ${hardening.interval} committed ticket(s)${hardening.due ? ', due' : ''}${/^enabled\b/.test(hardening.workflow) ? '' : ` (WF-18 ${plain(hardening.workflow)})`}`;
+const upkeepSaid = ({ coaching, hardening, ignored }) => `coaching ${coaching.due ? `due (${[...coaching.triggers.map(item => item.code), ...coaching.queued.map(item => `queued from ${item.runId}`)].join(', ')})` : 'not due'}; hardening ${hardening.committedTicketsSinceReset} of ${hardening.interval} committed ticket(s)${hardening.due ? ', due' : ''}${/^enabled\b/.test(hardening.workflow) ? '' : ` (WF-18 ${plain(hardening.workflow)})`}${ignored ? `; ignored ${ignored.join(', ')} in memory/pm.md` : ''}`;
+// A batch marked not metered still fires its coaching triggers from its records; only a limit reached needs the meter.
+function unmeteredUpkeep({ instance, folder, names, id }) {
+  const batch = readJSON(join(folder, names.batch)), after = readJSON(join(folder, names.after)), kept = readJSON(join(folder, names.reviews));
+  const readable = intact(batch, 'batch-open') && intact(after, 'batch-closed') && after.batchDigest === batch.digest
+    && (!kept || (kept.runId === batch.runId && Array.isArray(kept.entries) && kept.entries.every(entry => intact(entry, 'review-verdict') && entry.runId === batch.runId)));
+  const notJudged = ['LIMIT_REACHED: the batch was not metered, so no usage was set against its authorizations',
+    ...(readable ? [] : ['BATCH_FINDINGS and REVIEW_NOT_PASSED: the records of after or of the review were missing or changed'])];
+  const upkeep = upkeepOf({ instance, runId: id, triggers: readable ? coachingTriggers({ after, limits: [], findings: [], kept }) : [] });
+  return { ...upkeep, coaching: { ...upkeep.coaching, notJudged } };
+}
 const refused = error => ({ errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: error instanceof Refusal || error instanceof SettlementRefusal ? error.message : `Settlement failed: ${error?.code ?? 'the return, the meter or a transcript could not be read'}` }] });
 
 export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
@@ -144,9 +154,10 @@ export function markNotMetered({ teamRoot, instanceRoot, reason, runId }) {
       'The records of the closed batch do not agree on its run id; abort it, then mark its archive with --run <run id>');
     need(oneLine(reason), 'A batch is marked as not metered with a reason: one line, at most 200 characters');
     need(!exists(target), 'This batch was already settled');
-    const body = { schemaVersion: 1, stage: 'batch-not-metered', runId: id, reason, markedAt: new Date().toISOString() }, record = { ...body, digest: digest(body) };
+    const upkeep = unmeteredUpkeep({ instance, folder, names, id });
+    const body = { schemaVersion: 1, stage: 'batch-not-metered', runId: id, reason, markedAt: new Date().toISOString(), upkeep }, record = { ...body, digest: digest(body) };
     // The ledger line goes first: a batch is never passed over without its line.
-    appendFileSync(join(instance, LEDGER), `${body.markedAt.slice(0, 10)} BATCH ${id} NOT METERED by rw-batch.mjs settle --not-metered: ${plain(reason)}. Its usage was not set against its authorization.\n`);
+    appendFileSync(join(instance, LEDGER), `${body.markedAt.slice(0, 10)} BATCH ${id} NOT METERED by rw-batch.mjs settle --not-metered: ${plain(reason)}. Its usage was not set against its authorization; ${upkeepSaid(upkeep)}.\n`);
     keep({ instance, folder, target, record, runId: id });
     return record;
   } catch (error) { return refused(error); }

@@ -12,7 +12,7 @@ import { readBoundary, decideCall, boundaryGap } from '../src/router-worker/writ
 import { bytesDigest, digest } from '../src/loop/contracts.mjs';
 import { fixture, git, CLI } from './fixtures/router-worker/standing-team.mjs';
 
-const SHARED = ['charter.md', 'CLAUDE.md', 'agents/lifecycle.md', 'agents/lessons.md', 'memory/pm.md', 'profiles/project.md', 'profiles/stack.md', 'kit.lock'];
+const SHARED = ['charter.md', 'CLAUDE.md', 'agents/lifecycle.md', 'agents/lessons.md', 'agents/pm.local.md', 'memory/pm.md', 'profiles/project.md', 'profiles/stack.md', 'kit.lock'];
 
 const refusal = result => result.errors?.[0];
 const sansLedger = tree => tree.split('\n').filter(line => !line.endsWith('./pm-decisions.md')).join('\n');

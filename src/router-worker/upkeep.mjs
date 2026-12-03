@@ -2,23 +2,50 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ARCHIVE } from './batch.mjs';
 import { intact } from './batch-close.mjs';
-import { hardeningInterval, archivedCommits } from './review-periodic.mjs';
+import { hardeningInterval, archivedCommits, placeholderDefault } from './review-periodic.mjs';
 import { nextLifecycleNumber } from './smoke-plan.mjs';
 
 // The coaching and hardening loop of agents/pm.md steps 14 and 15, in a standing Router/Worker team. Lifecycle numbers
 // tie the PM's memory counters to the batches: a batch opened after an entry has a first lifecycle number above it.
-const COACH_EVERY = 10, STALE_AFTER = 2, MEMORY = 'memory/pm.md', PROJECT = 'profiles/project.md';
+// COACH_EVERY is agents/pm.md step 14's "10+ lifecycle entries since last coaching".
+const COACH_EVERY = 10, STALE_AFTER = 2, MEMORY = 'memory/pm.md', PROJECT = 'profiles/project.md', LIFECYCLE = 'agents/lifecycle.md', LIFECYCLE_ARCHIVE = 'agents/archive';
+const SETTLED = ['batch-settled', 'batch-not-metered'];
+const COUNTERS = { last_coaching_lifecycle_entry: "the Coach's last dispatch", last_hardening_reset_entry: 'the last completed hardening recon' };
 const readText = path => { try { return readFileSync(path, 'utf8'); } catch { return null; } };
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
-const entryOf = n => n ? `[${String(n).padStart(3, '0')}]` : 'none';
+const NNN = n => String(n).padStart(3, '0');
+const entryOf = n => n ? `[${NNN(n)}]` : 'none';
 
 // A counter of memory/pm.md that names a lifecycle entry: its number, 0 for none, null when the line is missing.
 export function counterOf(instance, name) {
   const value = new RegExp(`^${name}:[ \\t]*\\[?([0-9]+|none)\\]?`, 'm').exec(readText(join(instance, MEMORY)) ?? '')?.[1];
   return value === undefined ? null : value === 'none' ? 0 : Number(value);
 }
-// WF-18's status line in profiles/project.md, which governs the hardening counter.
-export const hardeningWorkflow = instance => /^[ \t]*WF-18:[ \t]*"?([^"\n#]*)/m.exec(readText(join(instance, PROJECT)) ?? '')?.[1]?.trim() || 'not recorded';
+// The numbers of the `## [NNN]` entries in the lifecycle log and its rotated archives.
+function entryNumbers(instance) {
+  let archives; try { archives = readdirSync(join(instance, LIFECYCLE_ARCHIVE)).filter(name => /^lifecycle-.*\.md$/.test(name)).map(name => join(LIFECYCLE_ARCHIVE, name)); } catch { archives = []; }
+  return new Set([LIFECYCLE, ...archives].flatMap(path => [...(readText(join(instance, path)) ?? '').matchAll(/^## \[(\d+)\]/gm)].map(found => Number(found[1]))));
+}
+// A memory counter is the PM's to write. One at or above the log's counter, or naming no entry, would hide a due coaching or
+// recon forever, so the kit ignores it and counts from the start of the log; `problem` says so and how to fix it.
+function checkedCounter(instance, name, next) {
+  const n = counterOf(instance, name);
+  if (!n) return { n: 0, problem: null };
+  const why = next !== null && n >= next ? `at or above the lifecycle counter (Next NNN to assign: ${NNN(next)})` : entryNumbers(instance).has(n) ? null : `naming no entry in ${LIFECYCLE} or ${LIFECYCLE_ARCHIVE}/lifecycle-*.md`;
+  return why ? { n: 0, ignored: `${name} ${entryOf(n)}`, problem: `${name} is ${entryOf(n)} in ${MEMORY}, ${why}, so the kit ignored it and counted from the start of the log: set it to the lifecycle entry of ${COUNTERS[name]}, or to none` } : { n, problem: null };
+}
+// coaching_triggers_queued in memory/pm.md: triggers the PM queued by hand (agents/pm.md step 14), pending until the Coach runs.
+function queuedByPm(instance) {
+  const found = /^coaching_triggers_queued:[ \t]*(.*)((?:\n[ \t]+-.*)*)/m.exec(readText(join(instance, MEMORY)) ?? '');
+  const value = found ? `${found[1].replace(/[ \t]#.*$/, '')}${found[2]}`.replace(/\s+/g, ' ').trim() : '';
+  return /^(0|none|\[\]|""|''|)$/.test(value) ? null : { code: 'PM_QUEUED', detail: `coaching_triggers_queued in ${MEMORY}: ${value.slice(0, 200)}` };
+}
+// WF-18's status line in profiles/project.md, which governs the hardening counter; an unfilled placeholder stands for its default.
+export function hardeningWorkflow(instance) {
+  const line = /^[ \t]*WF-18:[ \t]*(.*)$/m.exec(readText(join(instance, PROJECT)) ?? '')?.[1] ?? '';
+  const raw = (/^(["'])(.*?)\1/.exec(line)?.[2] ?? line.replace(/[ \t]#.*$/, '')).trim();
+  return (placeholderDefault(raw) ?? raw).trim() || 'not recorded';
+}
 const enabled = status => /^enabled\b/.test(status);
 
 // The archived batches, oldest first, with their sealed settlement and the commits the kit made.
@@ -27,38 +54,43 @@ function archived(instance) {
   return ids.map(id => ({ id, batch: readJSON(join(instance, ARCHIVE, id, 'batch.json')), settlement: readJSON(join(instance, ARCHIVE, id, 'settlement.json')) }))
     .filter(entry => intact(entry.batch, 'batch-open') && entry.batch.runId === entry.id)
     .sort((a, b) => a.batch.openedAt.localeCompare(b.batch.openedAt))
-    .map(entry => ({ ...entry, first: entry.batch.args?.nextLifecycleNumber, commits: archivedCommits(instance, entry.id)?.commits.length ?? 0 }));
+    .map(entry => ({ ...entry, settled: SETTLED.some(stage => intact(entry.settlement, stage)) && entry.settlement.runId === entry.id,
+      first: entry.batch.args?.nextLifecycleNumber, commits: archivedCommits(instance, entry.id)?.commits.length ?? 0 }));
 }
 // A batch whose first lifecycle number is unknown counts as after the entry: the count errs toward a review.
 const after = (entry, n) => !Number.isSafeInteger(entry.first) || entry.first > n;
-const triggersOf = entry => intact(entry.settlement, 'batch-settled') && entry.settlement.runId === entry.id ? entry.settlement.upkeep?.coaching?.triggers ?? [] : [];
+const triggersOf = entry => entry.settled ? entry.settlement.upkeep?.coaching?.triggers ?? [] : [];
 // The hardening count of this mode: one per ticket a batch committed, since the last hardening reset.
 const committedSince = (batches, n) => batches.filter(entry => after(entry, n)).reduce((total, entry) => total + entry.commits, 0);
 
 // What `settle` records and prints: the coaching triggers this batch fired, those of earlier batches no coaching drained,
 // and the hardening count. `triggers` are the batch's own: [{ code, detail }].
 export function upkeepOf({ instance, runId, triggers }) {
-  const batches = archived(instance), lastCoaching = counterOf(instance, 'last_coaching_lifecycle_entry'), next = nextLifecycleNumber(instance);
-  const entriesSince = next === null ? null : Math.max(0, next - 1 - (lastCoaching ?? 0));
-  const own = [...triggers, ...(entriesSince >= COACH_EVERY ? [{ code: 'LIFECYCLE_ENTRIES', detail: `${entriesSince} lifecycle entries since the last coaching (${entryOf(lastCoaching)})` }] : [])];
-  const queued = batches.filter(entry => entry.id !== runId && after(entry, lastCoaching ?? 0)).map(entry => ({ runId: entry.id, triggers: triggersOf(entry) })).filter(entry => entry.triggers.length);
-  const workflow = hardeningWorkflow(instance), lastReset = counterOf(instance, 'last_hardening_reset_entry'), sinceReset = committedSince(batches, lastReset ?? 0), interval = hardeningInterval(instance).value;
-  const coaching = { due: own.length + queued.length > 0, lastCoaching: entryOf(lastCoaching), entriesSince, triggers: own, queued };
-  const hardening = { workflow, lastReset: entryOf(lastReset), committedTicketsSinceReset: sinceReset, interval, due: enabled(workflow) && sinceReset >= interval };
-  const todo = [
-    coaching.due ? `Dispatch the Coach once with every trigger listed${queued.length ? ', the queued ones included' : ''}; then set last_coaching_lifecycle_entry in memory/pm.md to the Coach's lifecycle entry` : null,
+  const batches = archived(instance), next = nextLifecycleNumber(instance);
+  const coach = checkedCounter(instance, 'last_coaching_lifecycle_entry', next), reset = checkedCounter(instance, 'last_hardening_reset_entry', next);
+  const entriesSince = next === null ? null : Math.max(0, next - 1 - coach.n), byPm = queuedByPm(instance);
+  const own = [...triggers, ...(entriesSince >= COACH_EVERY ? [{ code: 'LIFECYCLE_ENTRIES', detail: `${entriesSince} lifecycle entries since the last coaching (${entryOf(coach.n)})` }] : []), ...(byPm ? [byPm] : [])];
+  const queued = batches.filter(entry => entry.id !== runId && after(entry, coach.n)).map(entry => ({ runId: entry.id, triggers: triggersOf(entry) })).filter(entry => entry.triggers.length);
+  const workflow = hardeningWorkflow(instance), sinceReset = committedSince(batches, reset.n), interval = hardeningInterval(instance).value;
+  const coaching = { due: own.length + queued.length > 0, lastCoaching: entryOf(coach.n), entriesSince, triggers: own, queued };
+  const hardening = { workflow, lastReset: entryOf(reset.n), committedTicketsSinceReset: sinceReset, interval, due: enabled(workflow) && sinceReset >= interval };
+  const ignored = [coach, reset].filter(counter => counter.problem);
+  const todo = [...ignored.map(counter => counter.problem),
+    coaching.due ? `Dispatch the Coach once with every trigger listed${queued.length ? ', the queued ones included' : ''}; then set last_coaching_lifecycle_entry in memory/pm.md to the Coach's lifecycle entry${byPm ? ' and coaching_triggers_queued to 0' : ''}` : null,
     enabled(workflow) ? `Set feature_cycles_since_hardening in memory/pm.md to ${sinceReset}` : null,
     hardening.due ? `Dispatch the Auditor's light recon (charter, Hardening Wave); once it completes, set last_hardening_reset_entry in memory/pm.md to its lifecycle entry and feature_cycles_since_hardening to 0` : null,
     !enabled(workflow) && sinceReset ? `WF-18 is "${workflow}" in profiles/project.md while batches committed ${sinceReset} ticket(s), so no hardening counter runs: ask the owner to set it to enabled, or to disabled with a reason` : null].filter(Boolean);
-  return { coaching, hardening, next: todo };
+  return { coaching, hardening, ...(ignored.length ? { ignored: ignored.map(counter => counter.ignored) } : {}), next: todo };
 }
 
-// The validator's warnings for a deployed team: a coaching trigger left undrained across batches, and a deferred hardening
-// workflow while batches commit code.
+// The validator's warnings for a deployed team: a memory counter the kit ignores, a coaching trigger left undrained across
+// batches, and a deferred hardening workflow while batches commit code.
 export function upkeepWarnings(instance) {
-  const batches = archived(instance), settled = batches.filter(entry => intact(entry.settlement, 'batch-settled')), lastCoaching = counterOf(instance, 'last_coaching_lifecycle_entry') ?? 0;
-  const warnings = [], first = settled.findIndex(entry => after(entry, lastCoaching) && triggersOf(entry).length), later = settled.length - 1 - first;
-  if (first >= 0 && later >= STALE_AFTER) warnings.push(`batch ${settled[first].id} settled with coaching due (${triggersOf(settled[first]).map(item => item.code).join(', ')}) and ${later} batch(es) settled after it with no coaching recorded since (last_coaching_lifecycle_entry: ${entryOf(lastCoaching)}): dispatch the Coach once with the triggers the next settle lists, then set last_coaching_lifecycle_entry in memory/pm.md to the Coach's lifecycle entry`);
+  const batches = archived(instance), settled = batches.filter(entry => entry.settled), next = nextLifecycleNumber(instance);
+  const coach = checkedCounter(instance, 'last_coaching_lifecycle_entry', next), reset = checkedCounter(instance, 'last_hardening_reset_entry', next);
+  const warnings = [coach, reset].filter(counter => counter.problem).map(counter => counter.problem);
+  const first = settled.findIndex(entry => after(entry, coach.n) && triggersOf(entry).length), later = settled.length - 1 - first;
+  if (first >= 0 && later >= STALE_AFTER) warnings.push(`batch ${settled[first].id} settled with coaching due (${triggersOf(settled[first]).map(item => item.code).join(', ')}) and ${later} batch(es) settled after it with no coaching recorded since (last_coaching_lifecycle_entry: ${entryOf(coach.n)}): dispatch the Coach once with the triggers the next settle lists, then set last_coaching_lifecycle_entry in memory/pm.md to the Coach's lifecycle entry`);
   const workflow = hardeningWorkflow(instance), committed = committedSince(batches, 0);
   if (/^deferred\b/.test(workflow) && committed) warnings.push(`WF-18 is "${workflow}" in profiles/project.md while batches committed ${committed} ticket(s), so the hardening counter does not run: have the owner set it to enabled, or to disabled with a reason`);
   return warnings;

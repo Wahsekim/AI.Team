@@ -82,6 +82,7 @@ $(first_existing profiles/project.md profiles/project.template.md)
 $(first_existing profiles/stack.md profiles/stack.template.md)
 $(first_existing charter.md charter.template.md)
 agents/pm.md
+$(first_existing agents/pm.local.md agents/pm.local.template.md)
 agents/_shared/meta-rules.md
 docs/workflow-catalog.md
 $(first_existing agents/lessons.md agents/lessons.template.md)
