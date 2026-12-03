@@ -283,10 +283,11 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     const listed = batch.productHead === null ? null : gitRun(product, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', batch.productHead]);
     need(!listed || (listed.status === 0 && !listed.error), `The files of the product's commit ${batch.productHead} cannot be listed (git ls-tree failed), so the kit cannot check the passed tickets' files. Nothing was set aside and no command was run: run after again`);
     const filesOf = (passedIds, changed) => ticketFiles({ productRoot: product, tickets: batch.tickets, passed: passedIds, changed, head: listed?.stdout.split('\0').filter(Boolean) ?? [], dependents: ids => Object.keys(waitingOn(batch.tickets, ids)) });
-    const filesFailed = judgedBefore ?? filesOf(batch.tickets.filter((ticket, i) => outcomes[i].status === 'passed').map(ticket => ticket.id), worked);
+    // An owner whose follower did not pass is not committed: the check judges the tree without it.
+    const droppedFollowers = batch.tickets.filter((ticket, i) => ticket.sharedPaths && ran(i) && outcomes[i].status !== 'passed').map(ticket => ticket.id), heldOwners = waitingOn(batch.tickets, droppedFollowers);
+    const filesFailed = judgedBefore ?? filesOf(batch.tickets.filter((ticket, i) => outcomes[i].status === 'passed' && !heldOwners[ticket.id]).map(ticket => ticket.id), worked);
     if (!judgedBefore) replace(afterPath, { ...claimed, ticketFiles: filesFailed });
     if (filesFailed.length) findings.push({ code: 'TICKET_FILES_FAILED', tickets: filesFailed });
-    const droppedFollowers = batch.tickets.filter((ticket, i) => ticket.sharedPaths && ran(i) && outcomes[i].status !== 'passed').map(ticket => ticket.id);
     const fileWaits = waitingOn(batch.tickets, filesFailed.map(entry => entry.ticket)), waits = waitingOn(batch.tickets, [...filesFailed.map(entry => entry.ticket), ...droppedFollowers]);
     const judged = outcomes.map((outcome, i) => { const id = batch.tickets[i].id, failed = filesFailed.some(entry => entry.ticket === id);
       return outcome.status === 'passed' && (failed || waits[id]) ? { status: 'not-passed', workerStatus: plain(result.results[i].workerStatus ?? 'none'), verificationStatus: plain(result.results[i].verificationStatus ?? 'none'), ...(failed ? { ticketFiles: 'failed' } : { waitsOn: waits[id] }) } : outcome; });
@@ -332,10 +333,15 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     // read the bytes; commit binds what Git records (review finding F2): a mode, a link's target, an absence.
     // A passed ticket that changed nothing is not committed, so it is not flagged, even when it declared itself sensitive.
     const unread = [];
-    for (const ticket of tickets.filter(entry => entry.status === 'passed' && entry.changedPaths.length)) {
-      // The owner's work is in a shared file its follower commits: the file counts for the owner's review too.
-      const frozen = batch.tickets.find(entry => entry.id === ticket.id), reviewed = [...ticket.changedPaths, ...ownedShared(frozen, files)];
-      ticket.review = flagPaths(batch.review, reviewed, frozen.declared ?? []);
+    // The owner's work is in a shared file its follower commits: the file counts for the owner's review too, even when it is all the owner changed.
+    const frozenOf = id => batch.tickets.find(entry => entry.id === id), ownerOf = (follower, path) => batch.tickets.find(ticket => ticket.id !== follower && within(path, ticket.paths)).id;
+    const reviewedOf = ticket => [...ticket.changedPaths, ...ownedShared(frozenOf(ticket.id), files)], flagsOf = ticket => flagPaths(batch.review, reviewedOf(ticket), frozenOf(ticket.id).declared ?? []);
+    for (const ticket of tickets.filter(entry => entry.status === 'passed' && reviewedOf(entry).length)) {
+      // The follower's commit holds the owner's edit of a shared file: the owner's declared reasons count on that file for the follower too.
+      const inherited = ticket.changedPaths.filter(path => takenBy.get(path) === ticket.id)
+        .flatMap(path => flagsOf(tickets.find(entry => entry.id === ownerOf(ticket.id, path))).because.filter(entry => entry.declared && entry.path === path));
+      const own = flagsOf(ticket).because, because = [...own, ...inherited.filter(entry => !own.some(mine => JSON.stringify(mine) === JSON.stringify(entry)))], reviewed = reviewedOf(ticket);
+      ticket.review = { required: batch.review.reviewers.filter(name => because.some(entry => entry.reviewer === name)), because, flaggedFiles: [...new Set(because.map(entry => entry.path))] };
       ticket.content = contentOf(product, reviewed);
       // A path Git refuses to stage (a repository with no commit, a path beyond a link) could not be committed either: the close goes on and holds.
       try { ticket.entries = entriesOf(product, batch.productHead, ticket.changedPaths); } catch { unread.push(ticket.id); }
@@ -371,7 +377,6 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     const broke = findings.find(finding => finding.code === 'VERIFICATION_FAILED');
     if (broke) next.push(`The kit ran the passed tickets' verification commands on the product as it stands and ${broke.commands.length ? `${broke.commands.map(entry => `${plain(entry.command)} (${ending(entry)})`).join(', ')} did not pass, again when run a second time` : `no verification command confirmed for the team was left to run (${broke.dropped.map(plain).join(' | ')})`}: the kit cannot tell which ticket broke the tree, so it commits none. Read the output in the record's verification`);
     const dependents = batch.tickets.filter((ticket, i) => judged[i].waitsOn && fileWaits[ticket.id]).map(ticket => ticket.id);
-    const ownerOf = (follower, path) => batch.tickets.find(ticket => ticket.id !== follower && within(path, ticket.paths)).id;
     const shared = files.filter(path => takenBy.has(path)).map(path => ({ path, owner: ownerOf(takenBy.get(path), path), follower: takenBy.get(path) }));
     const sharedOut = batch.tickets.filter(ticket => droppedFollowers.includes(ticket.id)).flatMap(follower => follower.sharedPaths.map(path => ({ path, follower: follower.id, owner: ownerOf(follower.id, path) })))
       .filter(({ owner }) => judged[batch.tickets.findIndex(ticket => ticket.id === owner)].waitsOn);

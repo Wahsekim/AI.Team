@@ -73,3 +73,34 @@ test('resolve holds the owner with a follower a review rejected, since the share
   assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   assert.deepEqual(log(f, open), ['US-03: Ticket US-03']);
 });
+
+test('an owner whose only change is the shared file is still reviewed, and the follower that commits it carries the owner\'s declared reasons', async t => {
+  const f = live(t), owner = ticket('US-01', ['src/shared.js'], { riskFlags: ['auth'] });
+  const follower = ticket('US-02', ['src/b.js', 'src/shared.js'], { sharedPaths: ['src/shared.js'], dependsOn: ['US-01'] });
+  const { open, after } = await runBatch(f, [owner, follower], { 'src/shared.js': '// shared\n', 'src/b.js': '// b\n' });
+  assert.deepEqual(after.tickets.map(entry => [entry.id, entry.status, entry.changedPaths]), [['US-01', 'passed', []], ['US-02', 'passed', ['src/b.js', 'src/shared.js']]]);
+  assert.deepEqual(after.reviews.security.tickets, ['US-01', 'US-02']);
+  assert.deepEqual(after.tickets[0].review.flaggedFiles, ['src/shared.js']);
+  assert.ok(after.tickets[1].review.because.some(entry => entry.reviewer === 'security' && entry.declared === 'riskFlag:auth' && entry.path === 'src/shared.js'), JSON.stringify(after.tickets[1].review));
+  const made = f.brief('security');
+  assert.equal(made.errors, undefined, JSON.stringify(made.errors));
+  const body = made.brief;
+  assert.match(body, /Shared file src\/shared\.js: committed with US-02, which edited it after this ticket; its diff below carries US-02's edit too/);
+  assert.match(body, /\+\+\+ b\/src\/shared\.js/, 'the owner\'s brief holds the shared file\'s diff');
+  assert.equal(f.judge('security', transcriptOf(f, made)).outcome, 'accepted');
+  assert.equal(f.resolve().errors, undefined);
+  const done = f.commit();
+  assert.equal(done.errors, undefined, JSON.stringify(done.errors));
+  assert.deepEqual(log(f, open), ['US-02: Ticket US-02']);
+});
+
+test('the file check leaves out an owner its failed follower takes out: a link to the owner\'s new file fails that ticket, not the whole batch', async t => {
+  // The engine stops at a failed check, so the independent ticket runs first.
+  const f = live(t), a = ticket('US-01', ['docs/new.md', 'src/x.js']), b = ticket('US-02', ['src/x.js'], { sharedPaths: ['src/x.js'], dependsOn: ['US-01'] }), c = ticket('US-03', ['docs/c.md']);
+  const { after } = await runBatch(f, [c, a, b], { 'docs/new.md': '# New\n', 'src/x.js': '// x\n', 'docs/c.md': 'See [new](new.md).\n' }, {}, checker(3));
+  const codes = after.findings.map(finding => finding.code);
+  assert.ok(!codes.includes('TICKET_FILES_CHANGED_BY_COMMANDS'), codes.join(', '));
+  assert.deepEqual(after.findings.find(finding => finding.code === 'TICKET_FILES_FAILED')?.tickets.map(entry => entry.ticket), ['US-03']);
+  assert.deepEqual(after.tickets.map(entry => [entry.id, entry.status]), [['US-03', 'not-passed'], ['US-01', 'not-passed'], ['US-02', 'not-passed']]);
+  assert.equal(after.holdAll, false);
+});

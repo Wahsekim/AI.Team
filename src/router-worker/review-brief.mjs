@@ -147,12 +147,13 @@ export const REPORT = (reviewer, briefDigest) => ({ schemaVersion: 1, reviewer, 
   residualRisk: '<what remains>' });
 
 function render({ instance, batch, reviewer, attempt, tickets, diff, rules, adrs, verification, dropped, protocol, reading, retryReason }) {
-  const ticketText = tickets.map(({ ticket, frozen, elective, flaggedFiles, content, links, because }) => [
+  const ticketText = tickets.map(({ ticket, frozen, elective, flaggedFiles, content, links, because, shared }) => [
     `### ${ticket.id}: ${frozen.title}`, `Goal: ${frozen.goal}`, 'Acceptance:', lines(frozen.acceptance),
     `Review: ${elective ? 'elective (named by the PM; it binds like a required one)' : `required (${because.map(entry => `${entry.trigger ?? `declared ${plain(entry.declared)}`} on ${plain(entry.path)}`).join(', ')})`}`,
     `Files to open with your Read tool, every one, and to report in filesRead. ${OPEN_RULE}:`,
     toOpen(batch.productRoot, { flaggedFiles, content, links }, 'deleted by the ticket'),
-    `Changed paths of the ticket: ${ticket.changedPaths.join(', ')}`].join('\n')).join('\n\n');
+    `Changed paths of the ticket: ${ticket.changedPaths.join(', ')}`,
+    ...shared.map(({ path, follower }) => `Shared file ${plain(path)}: committed with ${follower}, which edited it after this ticket; its diff below carries ${follower}'s edit too`)].join('\n')).join('\n\n');
   const resumed = tickets.filter(({ frozen }) => frozen.resume).map(({ ticket, frozen }) => `${ticket.id} resumed earlier work: its patch is ${join(instance, frozen.resume.patch)}; read it whole for the change it made, then the changed paths for what this batch added`);
   const diffText = !diff.files ? fenced(diff.whole, 'diff') : overCap(diff, resumed);
   const runs = verification.map(run => `### \`${run.command}\`: exit ${run.exit}${run.timedOut ? ' (stopped at the time limit)' : ''}\n${fenced(run.tail)}`).join('\n\n');
@@ -209,14 +210,16 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
       need(!unsafe.length, `Ticket ${ticket.id} changed ${unsafe.slice(0, 5).map(path => JSON.stringify(path)).join(', ')}, a path holding a control character; it cannot be put in a brief. Rename it, or abort the batch`);
     }
     // What the reviewer reads is what after saw: a briefed path that changed since then is not reviewed.
-    const recorded = Object.assign({}, ...chosen.map(entry => entry.content ?? {})), briefed = [...new Set(chosen.flatMap(ticket => ticket.changedPaths))];
+    // An owner's edit of a shared file is committed with its follower: the brief reads that file's diff for the owner too.
+    const sharedOf = ticket => (after.shared ?? []).filter(entry => entry.owner === ticket.id);
+    const recorded = Object.assign({}, ...chosen.map(entry => entry.content ?? {})), briefed = [...new Set(chosen.flatMap(ticket => [...ticket.changedPaths, ...sharedOf(ticket).map(entry => entry.path)]))];
     const unchanged = () => { const now = contentOf(product, briefed); return briefed.filter(path => !Object.hasOwn(recorded, path) || now[path] !== recorded[path]); };
     const moved = unchanged();
     need(!moved.length, `${moved.slice(0, 5).map(plain).join(', ')} changed since after; the review would not see what is committed. Restore it, or abort the batch`);
     const tickets = chosen.map(ticket => {
       const because = elective.has(ticket.id) ? [] : ticket.review.because.filter(entry => entry.reviewer === reviewer);
       const flaggedFiles = elective.has(ticket.id) ? ticket.changedPaths : [...new Set(because.map(entry => entry.path))];
-      return { ticket, frozen: batch.tickets.find(entry => entry.id === ticket.id), elective: elective.has(ticket.id), because, flaggedFiles,
+      return { ticket, frozen: batch.tickets.find(entry => entry.id === ticket.id), elective: elective.has(ticket.id), because, flaggedFiles, shared: sharedOf(ticket),
         content: Object.fromEntries(flaggedFiles.map(path => [path, recorded[path]])), links: linksOf(product, flaggedFiles) };
     });
 
