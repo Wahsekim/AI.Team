@@ -147,8 +147,10 @@ export function recordedProduct(instance) {
 
 export function limitsOf(request) {
   const given = request?.limits ?? {};
-  need(given && typeof given === 'object' && !Array.isArray(given) && Object.keys(given).every(key => Object.hasOwn(DEFAULT_LIMITS, key))
+  // `pushGateCheck` is optional, so that the limits of a team without one keep their digest: batch-reference.md, "The push-gate check".
+  need(given && typeof given === 'object' && !Array.isArray(given) && Object.keys(given).every(key => Object.hasOwn(DEFAULT_LIMITS, key) || key === 'pushGateCheck')
     && COUNT_LIMITS.every(key => given[key] === undefined || (Number.isSafeInteger(given[key]) && given[key] >= 1)) && (given.attemptsPerTicket ?? 1) <= 3, 'limits may only set the known limits to positive integers');
+  need(given.pushGateCheck === undefined || given.pushGateCheck === null || oneCommand(given.pushGateCheck), 'pushGateCheck must be null or one command on one line of at most 300 printable ASCII characters with single spaces');
   const commands = given.allowedCommands === undefined ? [] : given.allowedCommands, rule = `allowedCommands must list at most ${MAX_COMMANDS} distinct commands, each on one line of at most 300 printable ASCII characters with single spaces`;
   need(Array.isArray(commands) && commands.length <= MAX_COMMANDS, rule);
   const unfit = commands.findIndex(command => !oneCommand(command)), repeated = commands.findIndex((command, i) => commands.indexOf(command) !== i), named = i => String(JSON.stringify(commands[i])).slice(0, 80);

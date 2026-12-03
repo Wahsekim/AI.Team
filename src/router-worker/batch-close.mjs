@@ -8,7 +8,8 @@ import { readBoundary, closeBoundary, reviewBoundary, stateOf, within, LOG_FILE 
 import { flagPaths } from './review-triggers.mjs';
 import { reviewGate, verdictsOf } from './review-judge.mjs';
 import { escalationsOf } from './escalations.mjs';
-import { runCommands, confirmedOf } from './run-commands.mjs';
+import { runCommands, confirmedOf, confirmedGate } from './run-commands.mjs';
+import { candidateCommits, runGate } from './push-gate.mjs';
 import { setAside, productState } from './review-resolve.mjs';
 import { leftAt, resumeOf, patchAdvice } from './batch-left.mjs';
 import { interfaceChanges } from './packages.mjs';
@@ -32,9 +33,10 @@ export { alive };
 export const LEFT_COMMAND = 'rw-batch.mjs left --instance <instance-root>';
 export const ABANDON = `If the batch cannot be committed by the kit, archive it with: rw-batch.mjs abort --instance <instance-root>, which saves each ticket flagged for review that no review passed as a patch under reviews/held/<run id>/ and takes it out of the work tree; then save the work each other ticket left as a patch, out of the work tree, with: ${LEFT_COMMAND}, and commit or discard the rest by hand`;
 
-export class Refusal extends Error {}
+// `detail`: the code and fields of a refusal that is not BATCH_REFUSED.
+export class Refusal extends Error { constructor(reason, detail = {}) { super(reason); this.detail = detail; } }
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
-const refuse = error => ({ errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: error instanceof Refusal ? error.message : `The batch could not be closed: ${error?.code ?? error?.message}` }] });
+const refuse = error => ({ errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: error instanceof Refusal ? error.message : `The batch could not be closed: ${error?.code ?? error?.message}`, ...(error instanceof Refusal ? error.detail : {}) }] });
 const exists = path => Boolean(lstatSync(path, { throwIfNoEntry: false }));
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 export const intact = (value, stage) => { if (!value || typeof value !== 'object') return false; const { digest: recorded, ...body } = value; return recorded === digest(body) && value.stage === stage; };
@@ -442,6 +444,25 @@ function resolutionOf(instance, batch, after) {
 const withPaths = (product, args, paths, timeout) => gitRun(product, ['--literal-pathspecs', ...args, '--pathspec-from-file=-', '--pathspec-file-nul'], { input: paths.join('\0'), timeout });
 const said = result => plain(`${result.error?.code ?? ''} ${result.stderr ?? ''} ${result.stdout ?? ''}`.trim().slice(0, 300));
 
+// The push-gate check frozen at "before", or one the owner declared since, on the commits still to make over `tip`; the range
+// starts at the batch's start, so a resumed commit judges the commits already made too. Null when the team declares none.
+function checkPushGate(instance, batch, todo, tip, unlike) {
+  const frozen = batch.limits?.pushGateCheck ?? null, confirmed = confirmedGate(instance), command = frozen ?? confirmed ?? null;
+  need(!frozen || confirmed === frozen, `The push-gate check frozen when the batch opened (${plain(frozen)}) is not the one the owner confirms for this team now, or no ledger line binds the limits in profiles/team-mode.json; the kit commits nothing without it. If the limits were edited by hand, the owner re-confirms them at an interactive terminal with: node kit/scripts/team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {} re-confirms them as they stand); if the owner changed the check, ${ABANDON}`);
+  if (!command) return null;
+  let shas;
+  try { shas = candidateCommits(batch.productRoot, tip, todo); } catch (error) { need(false, `The kit could not build the planned commits to run the push-gate check on them (${plain(error.message)}); nothing was committed. Fix the cause and run commit again. ${ABANDON}`); }
+  const unbound = todo.flatMap((commit, i) => unlike(shas[i], commit).map(path => `${commit.ticket}: ${plain(path)}`));
+  need(!unbound.length, `The commits the kit built to run the push-gate check on do not hold what after saw (${unbound.slice(0, 5).join(', ')}); nothing was committed. ${ABANDON}`);
+  let gate;
+  try { gate = runGate(batch.productRoot, command, batch.productHead, shas.at(-1)); } catch (error) { need(false, `The kit could not check out the planned commits to run the push-gate check (${plain(error.message)}); nothing was committed. Fix the cause and run commit again`); }
+  if (gate.exit === 0 && !gate.timedOut) return gate;
+  const ended = ending(gate).replace(/^exit /, 'exited with ');
+  try { appendFileSync(join(instance, LEDGER), `${new Date().toISOString().slice(0, 10)} BATCH ${batch.runId} PUSH GATE FAILED: ${plain(command)} ${ended} on the planned commits; nothing was committed.\n`); } catch { /* the refusal says it all */ }
+  throw new Refusal(`The push-gate check ${plain(command)} ${ended} on the ${todo.length} commit(s) commit would make (${String(batch.productHead ?? '').slice(0, 8)}..${gate.head.slice(0, 8)}): nothing was committed and HEAD did not move. Its output ends with: ${plain(gate.tail.slice(-1000).trim().replace(/\s*\n\s*/g, ' | '))}. Fix the finding in a ticket of a later batch, or have the owner decide an exception in the product's own scanner configuration. ${ABANDON}`,
+    { code: 'PUSH_GATE_FAILED', field: 'pushGate', command, exit: gate.exit, timedOut: gate.timedOut, tail: gate.tail.slice(-2000) });
+}
+
 export function commitBatch({ teamRoot, instanceRoot, verifiedOnly = false }) {
   let lease = null, product;
   try {
@@ -525,6 +546,7 @@ export function commitBatch({ teamRoot, instanceRoot, verifiedOnly = false }) {
     need(digest(pending) === digest(expected), `The product repository changed since the batch was closed. ${ABANDON}`);
     const moved = drift(todo);
     need(!moved.length, `${moved.slice(0, 5).map(plain).join(', ')} changed since the batch was closed; what would be committed is not what after saw${reviewed ? ' and the review read' : ''}. ${ABANDON}`);
+    const pushGate = todo.length ? checkPushGate(instance, batch, todo, head(), unlike) : null;
 
     for (const commit of todo) {
       // A path a worker already removed from the index has nothing to add; the commit below records its deletion.
@@ -546,9 +568,9 @@ export function commitBatch({ teamRoot, instanceRoot, verifiedOnly = false }) {
       replace(progressPath, { schemaVersion: 1, runId: batch.runId, commits: done });
     }
     const left = changedPaths(product).filter(path => !batch.preexisting.includes(path)), at = new Date().toISOString(), escalations = escalationsOf(instance, batch.runId);
-    const record = sealed({ schemaVersion: 1, stage: 'batch-committed', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, committedAt: at, branch: batch.branch, commits: done, held, verification, escalations, left, pushed: false });
+    const record = sealed({ schemaVersion: 1, stage: 'batch-committed', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, committedAt: at, branch: batch.branch, commits: done, held, verification, ...(pushGate ? { pushGate } : {}), escalations, left, pushed: false });
     let ledgerWritten = true;
-    try { appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${batch.runId} COMMITTED on ${plain(batch.branch)}: ${done.length} commit(s)${done.length ? ` (${done.map(commit => `${commit.ticket} ${commit.sha.slice(0, 8)}`).join(', ')})` : ''}; ${left.length} changed path(s) left uncommitted${left.length ? ` (${left.slice(0, 10).map(plain).join(', ')}${left.length > 10 ? ', ...' : ''})` : ''}${held.length ? `; held: ${held.map(entry => `${entry.ticket} (${entry.reason})`).join(', ')}` : ''}${escalations.length ? `; escalated to the owner: ${escalations.map(entry => entry.id).join(', ')}` : ''}${done.length && !verified ? '; the kit did not verify the committed tree' : ''}. Nothing was pushed.\n`); }
+    try { appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${batch.runId} COMMITTED on ${plain(batch.branch)}: ${done.length} commit(s)${done.length ? ` (${done.map(commit => `${commit.ticket} ${commit.sha.slice(0, 8)}`).join(', ')})` : ''}; ${left.length} changed path(s) left uncommitted${left.length ? ` (${left.slice(0, 10).map(plain).join(', ')}${left.length > 10 ? ', ...' : ''})` : ''}${held.length ? `; held: ${held.map(entry => `${entry.ticket} (${entry.reason})`).join(', ')}` : ''}${escalations.length ? `; escalated to the owner: ${escalations.map(entry => entry.id).join(', ')}` : ''}${done.length && !verified ? '; the kit did not verify the committed tree' : ''}${pushGate ? '; the push-gate check passed on the planned commits' : ''}. Nothing was pushed.\n`); }
     catch { ledgerWritten = false; }
     archiveBatch(instance, batch.runId, { 'commit.json': record }, RECORDS);
     return ledgerWritten ? record : { ...record, warning: `${LEDGER} could not be written; add the COMMITTED line by hand` };

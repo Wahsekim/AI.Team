@@ -870,6 +870,9 @@ a command"). It pushes nothing.
   committed and the gap is named. A commit that archived the batch and died
   is finished by the next `commit` whatever its flag; the archived record
   says what was verified.
+- When the team declares a push-gate check, it runs it on the commits it is
+  about to make before the first of them, and refuses on a failure (see "The
+  push-gate check").
 - It refuses when the product is no longer on the batch's branch, when a Git
   operation is in progress, when the commit hooks were changed or moved, when
   an archive of this batch was already started, when the work
@@ -939,6 +942,57 @@ a command"). It pushes nothing.
 
 The commits are made by the PM's session running this command, with the
 repository's Git identity ([ADR 0007](../../../decisions/0007-pm-only-commits.md)).
+
+## The push-gate check
+
+A team may declare the check its product's pipeline runs on every pushed
+commit, a secret scan of the commit range for instance, so that a finding
+holds the batch at `commit` and not after the push, when any fix is a commit
+outside the batch that needs its own outside review.
+
+- **Declared as a limit.** `pushGateCheck` in `profiles/team-mode.json` holds one
+  command (printable ASCII on one line, at most 300 characters, single spaces),
+  or `null`. The owner sets it as any limit, at the switch or with
+  `team-mode.mjs limits` and `{"pushGateCheck": "<command>"}`, by a code typed
+  at a terminal ("What decides the limits"); `{"pushGateCheck": null}` removes
+  it. A team without one commits as before.
+- **The pipeline's exact command.** Write the command the pipeline runs, with
+  the tool version it pins and every option it passes: a scanner of another
+  version can judge the same range differently. A local scanner one minor
+  version behind a pipeline's passed a range the pipeline refused, because the
+  newer version no longer loaded the repository's configuration file by
+  itself and the pipeline's command named it. Keeping the declared command in
+  step with the pipeline is the team's job; the kit runs only what is declared.
+  The output's tail reaches the PM's session and the batch record: use the
+  scanner's option that redacts what it finds.
+- **What it sees.** `commit` builds the commits it is about to make, through an
+  index of its own, over the branch as it stands: same paths, same messages,
+  same parents, in no branch. It checks that they hold what `after` recorded,
+  checks out the last one in a disposable work tree (no hook runs on that
+  checkout), and runs the command there with `BASE` set to the batch's starting
+  commit and `HEAD` to that last commit (`BASE` is empty when the product had
+  no commit). The range `BASE..HEAD` is every commit of the batch, those a
+  resumed `commit` already made included. The work tree is removed afterwards;
+  the built commits are left to Git's garbage collection. HEAD, the index and
+  the product's work tree do not move.
+- **A failure** (an exit other than 0, a time-out) refuses with
+  `PUSH_GATE_FAILED`, the command's `exit`, `timedOut` and the last 2000
+  characters of its output in `tail`, and a `PUSH GATE FAILED` line in
+  `pm-decisions.md`. Nothing is committed. The PM archives the batch with
+  `abort`, saves the tickets' work with `left`, and replans: the fix goes in a
+  ticket of a later batch, or the owner decides an exception in the product's
+  own scanner configuration. Run again, `commit` runs the check again.
+- **A pass** is recorded in `commit.json` as `pushGate` (`command`, `base`,
+  `head` of the built commits, `exit`, `outputDigest`, `tail`), beside
+  `verification`, and the ledger line says so. The commits then made carry
+  other ids (their time) but the same trees and messages.
+- **Not skipped.** `commit` takes no option for it and passes no argument the
+  PM gives. The check frozen in the batch's limits at "before" must still be
+  the one the owner confirms, by the ledger's binding of the limits, or
+  `commit` refuses; one the owner declared after "before" runs too.
+- **Not at "before".** The kit does not run the check on the base: the range a
+  pipeline judges starts at the remote's tip, which the kit does not track,
+  and `BASE` equal to `HEAD` is an empty range every scanner of a range passes.
 
 ## Review triggers
 
@@ -2127,7 +2181,8 @@ Limits:
 
 The limits not being the ones the ledger binds is refused with its own code,
 `LIMITS_NOT_BOUND`, and a ticket whose runs without a commit reached the cap with
-`TICKET_ATTEMPTS_EXHAUSTED`.
+`TICKET_ATTEMPTS_EXHAUSTED`. `commit` refuses a failed push-gate check with
+`PUSH_GATE_FAILED` ("The push-gate check").
 
 ## Not covered
 

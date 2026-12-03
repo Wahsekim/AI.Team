@@ -459,3 +459,19 @@ batch. The ticket is verified like any other and is declared sensitive
 setup ticket's review could also require Architect, or exclude generated
 files the team names in `generated`, as today. Detail: "The workers' shell";
 "Setup tickets".
+
+### 2026-12-03: commit runs the product's push-gate check
+
+Status: Proposed (merging the pull request that adds it ratifies it).
+
+On a deployed instance the product's pipeline scanned every pushed commit for
+secrets, and the kit committed without that scan: findings appeared at the
+push, after review, and each fix was a commit outside the batch. A team may
+now declare that check as the limit `pushGateCheck`, one command the owner
+confirms as any limit. `commit` builds the commits it is about to make without
+moving HEAD, runs the command on them in a disposable work tree with `BASE`
+and `HEAD` naming the range, and refuses `PUSH_GATE_FAILED`, committing
+nothing, when it fails. The PM cannot skip it or pass it arguments. The
+declared command must be the pipeline's own, with its pinned tool version.
+`before` does not run it on the base, which has no range the kit knows.
+Detail: "The push-gate check".
