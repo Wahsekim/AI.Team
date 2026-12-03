@@ -15,11 +15,15 @@ const chain = first => [ticket('US-01', [first]), ticket('US-02', ['src/list/b.j
 const work = first => ({ [first]: 'export const one = 1;\n', 'src/list/b.js': '// b\n', 'src/list/c.js': '// c\n', 'src/list/d.js': '// d\n' });
 const log = (f, open) => git(f.product, 'log', '--format=%s', `${open.productHead}..HEAD`).trim().split('\n').filter(Boolean).reverse();
 
-// after needs no dependency rule of its own while this holds: a dependent never runs once a ticket before it did not pass.
-test('the engine halts a batch at its first ticket that does not pass: no later ticket runs, so after plans none that depends on it', async t => {
-  const f = live(t), { after } = await runBatch(f, chain('src/list/a.js'), { 'src/list/a.js': '// a\n' }, {}, checker(1));
-  assert.deepEqual(after.tickets.map(entry => [entry.id, entry.status]), [['US-01', 'not-passed'], ['US-02', 'not-run'], ['US-03', 'not-run'], ['US-04', 'not-run']]);
-  assert.deepEqual(after.commits, []);
+// ADR 0010, amendment of 2026-12-03: the engine skips the dependents of a ticket whose check failed and runs the others.
+test('a ticket whose check failed skips the tickets that depend on it, transitively; after records them as not run, and commits the independent ticket', async t => {
+  const f = live(t), { open, after } = await runBatch(f, chain('src/list/a.js'), { 'src/list/a.js': '// a\n', 'src/list/d.js': '// d\n' }, {}, checker(1));
+  assert.deepEqual(after.tickets.map(entry => [entry.id, entry.status, entry.skippedBecauseOf]), [['US-01', 'not-passed', undefined], ['US-02', 'not-run', ['US-01']], ['US-03', 'not-run', ['US-01']], ['US-04', 'passed', undefined]]);
+  assert.deepEqual(after.commits.map(commit => commit.ticket), ['US-04']);
+  assert.ok(after.next.some(line => line.startsWith('US-02 (depends on US-01), US-03 (depends on US-01) did not run, because a ticket it depends on failed its check')), after.next.join('\n'));
+  const done = f.commit();
+  assert.equal(done.errors, undefined, JSON.stringify(done.errors));
+  assert.deepEqual(log(f, open), ['US-04: Ticket US-04']);
 });
 
 test('a batch in which no ticket passed and nothing is held: commit archives it with no commit and exits clean', async t => {

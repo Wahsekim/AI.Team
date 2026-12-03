@@ -91,7 +91,7 @@ function outputReached(limits, spent, guardian, count) {
 // Nothing here writes a limit.
 function limitsReached(limits, result, refused) {
   const report = [], ran = result.results;
-  if (result.budgetGateTripped === true && Number.isSafeInteger(result.budgetStatus?.loopSpent)) report.push(outputReached(limits, result.budgetStatus.loopSpent, result.guardianTokens, ran.length));
+  if (result.budgetGateTripped === true && Number.isSafeInteger(result.budgetStatus?.loopSpent)) report.push(outputReached(limits, result.budgetStatus.loopSpent, result.guardianTokens, ran.filter(r => r.workerStatus !== 'skipped').length));
   // The engine retries only a clean execution whose verification failed: such a ticket at the cap ran out of attempts.
   const spent = ran.filter(r => r.attempts >= limits.attemptsPerTicket && r.workerStatus === 'succeeded' && r.verificationStatus === 'failed');
   if (spent.length) report.push({ limit: 'attemptsPerTicket', observed: Math.max(...spent.map(r => r.attempts)), current: limits.attemptsPerTicket,
@@ -108,6 +108,8 @@ function limitsReached(limits, result, refused) {
 // A ticket passed when the engine says it is done and nothing else in its own record says otherwise.
 function outcomeOf(outcome) {
   if (!outcome) return { status: 'not-run' };
+  // Skipped by the engine (skip-dependents): never dispatched, as a ticket after a halt; accountRun checked the tickets it names.
+  if (outcome.workerStatus === 'skipped') return { status: 'not-run', skippedBecauseOf: outcome.skippedBecauseOf.map(plain) };
   // Every ticket of this mode ships code, so its verification must have passed, whatever the return says is required.
   const passed = outcome.done === true && outcome.needsFixRetest !== true && outcome.needsRecovery !== true && outcome.verifierPass !== false
     && outcome.verificationStatus === 'passed' && outcome.acceptanceStatus !== 'rejected';
@@ -362,6 +364,8 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     if (broke) next.push(`The kit ran the passed tickets' verification commands on the product as it stands and ${broke.commands.length ? `${broke.commands.map(entry => `${plain(entry.command)} (${ending(entry)})`).join(', ')} did not pass, again when run a second time` : `no verification command confirmed for the team was left to run (${broke.dropped.map(plain).join(' | ')})`}: the kit cannot tell which ticket broke the tree, so it commits none. Read the output in the record's verification`);
     const dependents = batch.tickets.filter((ticket, i) => judged[i].waitsOn).map(ticket => ticket.id);
     const filesSaid = list => list.map(({ ticket, missing, brokenLinks, tooLarge }) => `${ticket} (${[...missing.slice(0, 5).map(path => `planned file ${plain(path)} missing`), ...brokenLinks.slice(0, 5).map(({ file, link }) => `link ${plain(link)} in ${plain(file)} names no path the commits leave in the product`), ...(tooLarge ?? []).slice(0, 5).map(file => `${plain(file)} is over the ${READ_LIMIT} bytes the kit reads, so its links were not checked`)].join(', ')})`).join(', ');
+    const skipped = tickets.filter(ticket => ticket.skippedBecauseOf);
+    if (skipped.length) next.push(`${skipped.map(ticket => `${ticket.id} (depends on ${ticket.skippedBecauseOf.join(', ')})`).join(', ')} did not run, because a ticket it depends on failed its check, and is not committed. File it again in a later batch; it ran in none, so it needs no replan`);
     if (filesFailed.length) next.push(`The kit's check of the files of ${filesSaid(filesFailed)} failed: ${dependents.length ? `they, and ${dependents.join(', ')}, which build on them,` : 'they'} did not pass and are not committed. Replan them for a later batch`);
     const rewrittenFiles = findings.find(finding => finding.code === 'TICKET_FILES_CHANGED_BY_COMMANDS')?.tickets ?? [];
     if (rewrittenFiles.length) next.push(`After the verification commands ran, the kit's check of the files of ${filesSaid(rewrittenFiles)} failed: a command changed files the check had passed, and the commands judged a tree that held them, so no ticket is committed. Replan these tickets for a later batch, with commands that leave their files as written`);

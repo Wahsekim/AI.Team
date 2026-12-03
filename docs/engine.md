@@ -169,7 +169,18 @@ in lifecycle headers).
   iteration that needs recovery (unknown side effects, failed/missing
   verification, blocked/no-progress worker) — later workers never build on an
   unattested workspace. `'continue'` is legal ONLY for plans the caller
-  asserts are per-ticket isolated and dependency-free.
+  asserts are per-ticket isolated and dependency-free. `'skip-dependents'`
+  is legal ONLY with `standingBatch` (ADR 0010, amendment of 2026-12-03):
+  when a code ticket's verifier returns a FAILED verdict and the iteration has
+  no ownership violation, scope drift or pending delivery, the loop goes on;
+  every later item with a `dependsOn` path to it is closed without a dispatch
+  (`workerStatus`/`verificationStatus` `'skipped'`, `attempts: 0`,
+  `skippedBecauseOf`: the failed tickets, its own lifecycle entry ending
+  `not dispatched`), and the others run. Every other recovery case (worker
+  error, null or invalid report, blocked or no-progress worker whose check
+  passed, missing verdict, ownership violation, scope drift, pending
+  delivery) halts at once, as do terminal stops and the Q5 gate. The Guardian
+  is told that going on past a failed check is not runaway under this policy.
 - `maxAttemptsPerTicket` (optional, integer 1 to 3, default 1 = no in-loop
   retry): with a higher value, a code-shipping ticket whose verification
   FAILED on a clean execution is attempted again inside the same iteration by
@@ -192,7 +203,9 @@ in lifecycle headers).
   `### BATCH` header so a re-run can be detected before pasting twice.
 - `plan[]` items: `{ticket, title?, workKind?, layers?, agentType, model, brief,
   isCodeShipping, deliveryRequired?, estimatedTokens?, verifierEstimatedTokens?,
-  verifierBrief, verifierAgentType, verifierModel}`. Models/agentTypes come
+  verifierBrief, verifierAgentType, verifierModel, dependsOn?}`. `dependsOn`
+  (only with `failurePolicy: 'skip-dependents'`) lists tickets of earlier
+  items, each once. Models/agentTypes come
   from `agents/roster.md` (single source); briefs are built from
   `agents/templates.md` before the run; verifier briefs re-paste the stack's
   env/command discipline verbatim (`_shared/verify-discipline.md`).
@@ -265,7 +278,7 @@ in lifecycle headers).
 - **Three status axes per iteration (F-01 / Slice C)** — never collapse them:
 
   ```text
-  executionStatus  = workerStatus: succeeded | terminal_stop | blocked | no_progress | null_result | invalid_worker_result | error
+  executionStatus  = workerStatus: succeeded | terminal_stop | blocked | no_progress | null_result | invalid_worker_result | error | skipped (skip-dependents, no dispatch)
   acceptanceStatus = pending | accepted | rejected      (code: grounded verifier PASS/FAIL; non-code: execution ok + no drift/ownership violation)
   deliveryStatus   = not_required | pending | landed | failed   (landed needs a ref; the PM verifies the ref — self-report is not a receipt)
   done             = execution ok AND accepted AND (not_required | landed)
@@ -323,7 +336,8 @@ in lifecycle headers).
     report, so a `blocked` worker that wrote a file returns `progress: true`
     (E-02 smoke run, 2026-11-13: blocked, verification failed, `progress:
     true`). Under `halt-on-failure` this has no effect: the iteration goes to
-    recovery and the loop stops. Under `continue`, repeated blocked iterations
+    recovery and the loop stops. Under `continue`, and under `skip-dependents`
+    for a blocked worker whose check failed, repeated blocked iterations
     would not look like no-progress iterations; read `workerStatus` and
     `blocked`, not `progress`, when judging a pile-up. Owner decision
     2026-11-13: the engine is not changed for this;

@@ -154,7 +154,8 @@ test('for arguments frozen with standingBatch, the blockers judge the budget gat
   const team = fixture(t), standing = await freezeRun({ inputs: [inputFixture({ standing: true }), second({ standing: true })], run: RUN, teamRoot: team, standingBatch: true }), budget = makeBudget({ total: 100_000_000 }), impl = makeAgentImpl({});
   const { result } = await engine(team, standing.args, { budgetImpl: budget, agentImpl: (p, o, i) => { budget.bump(40_000); return impl(p, o, i); } });
   assert.deepEqual(result.budgetStatus.gateTrace.map(entry => [entry.spawn, entry.iter, entry.loopSpent, entry.dispatched]), [['worker', 1, 0, true], ['verifier', 1, 40_000, false], ['worker', 2, 40_000, false]]);
-  const blockers = (frozen, budgetStatus) => accountRun({ args: frozen.args, record: frozen.record, result: { ...result, budgetStatus } }).blockers;
+  // One standing return is judged against both argument sets, so it carries the policy each set froze.
+  const blockers = (frozen, budgetStatus) => accountRun({ args: frozen.args, record: frozen.record, result: { ...result, failurePolicy: frozen.args.failurePolicy, budgetStatus } }).blockers;
   assert.ok(!blockers(standing, result.budgetStatus).includes('guardian-not-clean'), 'a gate that stopped at the stop line is not a Guardian blocker');
   const { gateTrace, ...untraced } = result.budgetStatus;
   assert.ok(blockers(standing, untraced).includes('guardian-not-clean'), 'a standing return without its trace');
@@ -167,6 +168,29 @@ test('for arguments frozen with standingBatch, the blockers judge the budget gat
   assert.equal(guardianHold({ ...result, budgetStatus: untraced }, true)?.gateFault, 'trace-missing');
   const specialist = await freeze(team);
   assert.ok(!blockers(specialist, untraced).includes('guardian-not-clean'), 'arguments without standingBatch keep the earlier rule');
+});
+
+test('a standing batch is frozen with skip-dependents and its in-batch dependsOn; the account takes a skipped ticket as no call, and only one that depends on the failed ticket', async t => {
+  const team = fixture(t), inputs = [inputFixture({ standing: true }), second({ standing: true })];
+  const standing = await freezeRun({ inputs, run: RUN, teamRoot: team, standingBatch: true, dependsOn: [[], ['US-08']] });
+  assert.equal(standing.errors, undefined, JSON.stringify(standing.errors));
+  assert.equal(standing.args.failurePolicy, 'skip-dependents');
+  assert.deepEqual(standing.args.plan.map(item => item.dependsOn), [undefined, ['US-08']]);
+  assert.equal((await freezeRun({ inputs, run: RUN, teamRoot: team, standingBatch: true })).args.failurePolicy, 'skip-dependents', 'every standing batch skips dependents');
+  assert.equal((await freezeRun({ inputs: [inputFixture(), second()], run: RUN, teamRoot: team, dependsOn: [[], ['US-08']] })).errors?.[0].code, 'INVALID_RUN', 'only a standing batch is frozen with dependsOn');
+  assert.equal((await freezeRun({ inputs, run: RUN, teamRoot: team, standingBatch: true, dependsOn: [['US-09'], []] })).errors?.[0].code, 'ENGINE_REJECTED', 'a ticket depends only on one before it');
+  let checks = 0;
+  const failFirst = () => (++checks === 1 ? { pass: false, staticPass: false, e2ePass: true, summary: 'broken', commandsRun: [{ command: 'npm test', exitCode: 1 }], failures: ['x'] }
+    : { pass: true, staticPass: true, e2ePass: true, summary: 'green', commandsRun: [{ command: 'npm test', exitCode: 0 }], failures: [] });
+  const { result, calls } = await engine(team, standing.args, { budgetImpl: makeBudget({ total: 100_000_000 }), agentImpl: makeAgentImpl({ verifier: failFirst }) });
+  assert.equal(types(calls).filter(type => type === 'sample-worker-exec').length, 1);
+  assert.deepEqual(result.results.map(r => [r.ticket, r.workerStatus, r.skippedBecauseOf]), [['US-08', 'succeeded', undefined], ['US-09', 'skipped', ['US-08']]]);
+  const account = accountRun({ args: standing.args, record: standing.record, result });
+  assert.equal(account.status, 'accounted', JSON.stringify(account.findings));
+  assert.deepEqual([account.calls, account.attempts], [{ tickets: 2, exec: 1, check: 1, guard: 1 }, [1, 0]]);
+  assert.ok(account.blockers.includes('recovery-pending') && !account.blockers.includes('run-incomplete'), JSON.stringify(account.blockers));
+  const unlinked = { ...standing.args, plan: standing.args.plan.map(({ dependsOn, ...item }) => item) };
+  assert.deepEqual(accountRun({ args: unlinked, record: { ...standing.record, argsDigest: digest(unlinked) }, result }).findings, ['ARGS_NOT_THE_FROZEN_ARGS', 'SKIP_NOT_A_DEPENDENT'], 'a skip the frozen dependsOn does not explain');
 });
 
 test('a missing Guardian fails closed: work that passed is still not continuable', async t => {

@@ -1426,3 +1426,55 @@ test('the reconcile instructions name the command from a single-root kit and fro
   assert.match(monitoring, /`node kit\/scripts\/reconcile-run\.mjs <result\.json> \. --monitoring <attestation\.json>`/)
   assert.match(checklist[0], /kit\/scripts\/reconcile-run\.mjs/)
 })
+
+// ---------------------------------------------------------------- skip-dependents (standing batch)
+
+const FAIL = { pass: false, staticPass: false, e2ePass: true, summary: 'broken', commandsRun: [{ command: 'npm test', exitCode: 1 }], failures: ['x'] }
+const failsOn = ticket => prompt => (prompt.includes(`Verify ticket ${ticket} `) ? FAIL : { pass: true, staticPass: true, e2ePass: true, summary: 'green', commandsRun: [{ command: 'npm test', exitCode: 0 }], failures: [] })
+const chain = () => {
+  const [a, b, c, d] = mkPlan(4, { isCodeShipping: true })
+  return [a, { ...b, dependsOn: ['T-1'] }, c, { ...d, dependsOn: ['T-2'] }]
+}
+const SKIP = { ...STANDING, failurePolicy: 'skip-dependents' }
+
+test('skip-dependents: a ticket whose check failed skips the tickets that depend on it, transitively; the others run and the loop does not halt', async () => {
+  const { result, calls } = await run(mkArgs({ ...SKIP, rounds: 4, plan: chain() }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: failsOn('T-1') })
+  assert.deepEqual(workerCalls(calls).map(c => c.opts.label), ['T-1 · Build', 'T-3 · Build'], 'only the failed ticket and the independent one are dispatched')
+  assert.equal(result.failurePolicy, 'skip-dependents')
+  assert.deepEqual(result.results.map(r => [r.ticket, r.workerStatus, r.done]), [['T-1', 'succeeded', false], ['T-2', 'skipped', false], ['T-3', 'succeeded', true], ['T-4', 'skipped', false]])
+  assert.deepEqual(result.results.map(r => r.skippedBecauseOf), [undefined, ['T-1'], undefined, ['T-1']], 'each skipped ticket names the failed ticket it waits on')
+  assert.deepEqual([result.results[1].attempts, result.results[1].verificationStatus, result.results[1].needsRecovery], [0, 'skipped', false])
+  assert.equal(result.haltReason, 'count-complete'); assert.equal(result.runIncomplete, false)
+  assert.equal(result.dispatchedCount, 4); assert.equal(result.recoveryRequiredCount, 1); assert.equal(result.allPassed, false); assert.equal(result.nextInvocationBlocked, true)
+  assert.match(result.mainSessionTodo.lifecycleEntries[2], /^## \[042\] proj-builder T-2 — SKIPPED \(depends on T-1, whose check failed\), not dispatched$/)
+  const brief = guardianAsked(calls).brief
+  assert.match(brief, /failurePolicy=skip-dependents/)
+  assert.match(brief, /Continuing past a ticket whose check failed is NOT runaway under failurePolicy=skip-dependents/)
+})
+
+test('skip-dependents: a run-level condition still halts at once', async () => {
+  const cases = [
+    ['a worker whose side effects are unknown', { worker: () => null }],
+    ['a write to a PM-only surface', { worker: okWorker({ filesTouched: ['charter.md'] }), verifier: () => FAIL }],
+    ['a worker that is blocked but passed its check', { worker: okWorker({ blocked: true, filesTouched: ['src/a.js'] }) }],
+  ]
+  for (const [name, agents] of cases) {
+    const { result, calls } = await run(mkArgs({ ...SKIP, rounds: 3, plan: mkPlan(3, { isCodeShipping: true }) }), agents)
+    assert.equal(workerCalls(calls).length, 1, `${name}: no later worker`)
+    assert.match(result.haltReason, /^failure-policy halt at iter 1: .*\(failurePolicy=skip-dependents\)$/, name)
+    assert.equal(result.runIncomplete, true, name)
+  }
+})
+
+test('without skip-dependents nothing is skipped: dependsOn is refused, the policy needs a standing batch, and a failed check halts the loop', async () => {
+  const refused = await run(mkArgs({ rounds: 4, plan: chain() }))
+  assert.equal(refused.result.errorCode, 'invalid-args'); assert.equal(refused.calls.length, 0)
+  assert.ok(refused.result.validationErrors.some(e => /plan\[1\]\.dependsOn is legal only with failurePolicy 'skip-dependents'/.test(e)), refused.result.validationErrors.join('\n'))
+  const loose = await run(mkArgs({ failurePolicy: 'skip-dependents' }))
+  assert.ok(loose.result.validationErrors.some(e => /'skip-dependents' needs standingBatch/.test(e)), loose.result.validationErrors.join('\n'))
+  const later = await run(mkArgs({ ...SKIP, rounds: 2, plan: [{ ...mkPlan(1, { isCodeShipping: true })[0], dependsOn: ['T-2'] }, mkPlan(2, { isCodeShipping: true })[1]] }))
+  assert.ok(later.result.validationErrors.some(e => /plan\[0\]\.dependsOn/.test(e)), 'a ticket depends only on one that runs before it')
+  const { result, calls } = await run(mkArgs({ ...STANDING, rounds: 3, plan: mkPlan(3, { isCodeShipping: true }) }), { verifier: failsOn('T-1') })
+  assert.equal(workerCalls(calls).length, 1)
+  assert.match(result.haltReason, /\(failurePolicy=halt-on-failure\)$/)
+})
