@@ -7,9 +7,8 @@ names. [ADR 0010](../../../decisions/0010-router-worker-second-mode.md),
 decisions 8 to 12; [ADR 0011](../../../decisions/0011-router-worker-batch-review.md)
 for the review.
 
-Run every command from the team's root. Each prints its result; a `next` in
-it says what to do in the case at hand. Do what it says: this runbook does
-not repeat it.
+Run every command from the team's root. A `next` in its result says what to
+do in the case at hand. Do what it says: this runbook does not repeat it.
 
 ```sh
 node kit/scripts/rw-batch.mjs before BATCH.json --instance . [--start-as-is] --receipt
@@ -45,7 +44,7 @@ Exit 0 done, 2 refused or (for `after` and `settle`) a batch in review, or (for
 | 3 | PM | `after RESULT.json`, with the engine's return: the run is checked, the work of each ticket that did not pass is set aside as a patch, the kit runs the passed tickets' verification commands on a tree that holds only the planned commits, the write limits close, the lock is released. See "How long after takes". The completion notice cuts the return short: it is whole under `result` in the harness's task output file, which `after` takes as is; `after` keeps the bare return in `rw-batch-return.json`, the file for step 4 |
 | 4 | PM | `node kit/scripts/reconcile-run.mjs RESULT.json . --monitoring ATTESTATION.json`: lifecycle and message ledgers, as in specialist mode, and the PM's attestation of the run (`docs/engine.md`): who watched, over which interval, and each owner stop or hardware halt it saw. A headless PM attests `"coverage": "partial"` and says in `notes` that no owner channel existed. `settle` and `monitoring` show the run as `complete`, `partial` or `missing`; `missing` means no one attested it, not that no stop occurred |
 | 5 | PM | a flagged batch only: the review steps below, then `resolve` |
-| 6 | PM | `commit`: one commit per ticket that passed, or per ticket the resolution kept; the batch is archived. A batch whose commits are all held is archived with `abort` instead; `commit` refuses it. A batch in which no ticket passed and nothing is held is archived by `commit` with no commit (`commits: []`, exit 0) |
+| 6 | PM | `commit`: one commit per ticket that passed, or per ticket the resolution kept; the batch is archived. `commit` refuses a batch whose commits are all held: archive it with `abort`. A batch in which no ticket passed and nothing is held is archived by `commit` with `commits: []`, exit 0. A failed [push-gate check](batch-reference.md#the-push-gate-check) refuses `PUSH_GATE_FAILED` |
 | 7 | PM | `node kit/scripts/measure-spawn.mjs <session-dir> --json > METER.json`, then `settle METER.json --run <run id>`: usage per ticket. The next `before` is refused until this is done |
 | 8 | PM | when the batch left work in the product work tree: `left` (below); the next batch names each patch it prints as a ticket's `resume` |
 
@@ -58,8 +57,7 @@ warns when it is older than 14 days.
 
 `abort` replaces steps 2 to 7 for a batch that will not be run. `settle`
 refuses while a batch is in review; an unflagged batch may settle before
-`commit`, and an archived one settles with `--run <run id>`. It must come
-before the next batch.
+`commit`, and an archived one settles with `--run <run id>`.
 
 **A PM with no owner present** runs a batch from a headless session started in
 the team's root (`claude -p "<instructions>"`), which has the Workflow tool,
@@ -67,12 +65,11 @@ the team's hook and its wrappers:
 
 - It does not end its turn while the engine runs: it waits for the workflow's
   completion notice.
-- It leaves no background shell running when it finishes: `claude -p` does not
-  exit while one is alive.
+- It leaves no background shell running when it finishes: `claude -p` waits
+  for it to exit.
 - It stops only processes it started. A `pkill` by name also ends the owner's
   own, `caffeinate` among them.
-- On a Mac it is started with `caffeinate -i`, or the machine can sleep
-  mid-run.
+- On a Mac it is started with `caffeinate -i`, or the machine can sleep.
 - The owner's user settings apply to it too (`docs/claude-integration.md`,
   "Your Own Claude Code Settings").
 

@@ -1,5 +1,5 @@
 import { readFileSync, lstatSync, readlinkSync } from 'node:fs';
-import { resolve, join, dirname } from 'node:path';
+import { resolve, join, dirname, basename } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
 import { git, inside, canonicalDirectory, isRepositoryRoot, readLease } from './lease.mjs';
 import { boundaryGap } from './write-boundary.mjs';
@@ -19,6 +19,8 @@ export const STANDING_ACCEPTABLE = ['BASH_NOT_SANDBOXED', 'IGNORED_PATHS_PRESENT
 const NOT_OBSERVED = ['independent-sessions', 'runtime-tool-enforcement', 'canary-negatives', 'network-and-external-services'];
 
 const exists = path => Boolean(lstatSync(path, { throwIfNoEntry: false }));
+// The folder name of the push-gate check's disposable work trees (push-gate.mjs).
+export const GATE_TREE = 'rw-push-gate-';
 
 function observeProduct(product, team, add) {
   if (!isRepositoryRoot(product)) { add('PRODUCT_NOT_REPOSITORY_ROOT', 'blocked', 'the product root is not the top of its own Git repository'); return null; }
@@ -33,8 +35,9 @@ function observeProduct(product, team, add) {
   const gitDir = git(product, 'rev-parse', '--absolute-git-dir')?.trim();
   const busy = gitDir ? IN_PROGRESS.filter(name => exists(join(gitDir, name))) : [];
   if (busy.length) add('PRODUCT_OPERATION_IN_PROGRESS', 'blocked', `Git operation or lock in progress: ${busy.join(', ')}`);
-  const worktrees = (git(product, 'worktree', 'list', '--porcelain') ?? '').split('\n').filter(line => line.startsWith('worktree ')).length;
-  if (worktrees !== 1) add('PRODUCT_SHARED_METADATA', 'blocked', `${worktrees} work trees share this repository's metadata`);
+  const worktrees = (git(product, 'worktree', 'list', '--porcelain') ?? '').split('\n').filter(line => line.startsWith('worktree ')).map(line => line.slice('worktree '.length));
+  const leftover = worktrees.find(path => basename(path).startsWith(GATE_TREE));
+  if (worktrees.length !== 1) add('PRODUCT_SHARED_METADATA', 'blocked', `${worktrees.length} work trees share this repository's metadata${leftover ? `; ${leftover} is a push-gate work tree a commit left behind; clear it with: git -C ${product} worktree remove --force ${leftover}` : ''}`);
   const entries = (git(product, 'ls-files', '-s', '-z') ?? '').split('\0').filter(Boolean).map(entry => ({ mode: entry.slice(0, 6), path: entry.split('\t')[1] }));
   const submodules = entries.filter(entry => entry.mode === '160000').length;
   if (submodules) add('SUBMODULE_PRESENT', 'unknown', `${submodules} submodule(s): their content is outside the candidate diff`);
