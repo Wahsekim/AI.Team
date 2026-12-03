@@ -7,16 +7,21 @@ import { flagPaths } from './review-triggers.mjs';
 // flagged ticket. With no settled reviewer call of the team the parts are the kit's defaults, from a real instance's first
 // reviews (a first ticket 45000 to 110000 tokens, each further one 20000 to 30000).
 export const REVIEW_DEFAULT = { fixed: 60000, perTicket: 30000 };
+// Only a reviewer's latest calls are fitted, so one heavy call lifts its line until it ages out instead of for good.
+export const RECENT_CALLS = 10;
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const sealedAs = (value, stage) => Boolean(value) && typeof value === 'object' && value.stage === stage && (({ digest: recorded, ...body }) => recorded === digest(body))(value);
 const count = value => Number.isSafeInteger(value) && value > 0;
 
-// Every metered reviewer call of the archived batches: its reviewer, the tickets its last brief held and the tokens it spent.
-// A resumed reviewer's usage is counted on its last attempt, as settle counts it, with that attempt's tickets.
+// Every metered reviewer call of the archived batches, oldest settled first: its reviewer, the tickets its last brief held and
+// the tokens it spent. A resumed reviewer's usage is counted on its last attempt, as settle counts it, with that attempt's tickets.
 export function reviewHistory(instance, archiveIds) {
-  return archiveIds.flatMap(id => {
-    const settlement = readJSON(join(instance, 'batches', id, 'settlement.json')), verdicts = readJSON(join(instance, 'batches', id, 'reviews.json'))?.entries;
-    if (!sealedAs(settlement, 'batch-settled') || settlement.runId !== id || !Array.isArray(settlement.reviews) || !Array.isArray(verdicts)) return [];
+  const settled = archiveIds.map(id => ({ id, settlement: readJSON(join(instance, 'batches', id, 'settlement.json')) }))
+    .filter(({ id, settlement }) => sealedAs(settlement, 'batch-settled') && settlement.runId === id && typeof settlement.settledAt === 'string' && Array.isArray(settlement.reviews))
+    .sort((a, b) => a.settlement.settledAt.localeCompare(b.settlement.settledAt));
+  return settled.flatMap(({ id, settlement }) => {
+    const verdicts = readJSON(join(instance, 'batches', id, 'reviews.json'))?.entries;
+    if (!Array.isArray(verdicts)) return [];
     return settlement.reviews.filter(call => count(call?.spentTokens)).flatMap(call => {
       const verdict = verdicts.find(entry => sealedAs(entry, 'review-verdict') && entry.reviewer === call.reviewer && entry.attempt === call.attempt);
       return verdict && Array.isArray(verdict.tickets) && verdict.tickets.length ? [{ reviewer: call.reviewer, tickets: verdict.tickets.length, tokens: call.spentTokens }] : [];
@@ -24,8 +29,8 @@ export function reviewHistory(instance, archiveIds) {
   });
 }
 
-// The part per ticket is the least-squares slope of the team's calls when they span two ticket counts or more, never below the
-// default; the fixed part is then the least that puts every observed call on or under the line.
+// The part per ticket is the least-squares slope of the reviewer's recent calls when they span two ticket counts or more, never
+// below the default; the fixed part is then the least that puts every observed call on or under the line.
 function partsOf(observed) {
   if (!observed.length) return { ...REVIEW_DEFAULT, basis: 'default' };
   const mean = key => observed.reduce((sum, call) => sum + call[key], 0) / observed.length, n = mean('tickets'), t = mean('tokens');
@@ -35,16 +40,16 @@ function partsOf(observed) {
   return { fixed: Math.max(0, ...observed.map(call => call.tokens - perTicket * call.tickets)), perTicket, basis: 'history' };
 }
 
-// `tickets`: [{ id, paths, declared }]. Each reviewer the tickets' granted paths flag, with its estimate; `over` are the ones
-// at or past the authorization with two flagged tickets or more (one ticket cannot be split by moving tickets), `warnings`
+// `tickets`: [{ id, paths, declared }], paths being the granted and the expected ones. Each reviewer they flag, with its estimate;
+// `over` are the ones at or past the authorization with two flagged tickets or more (one ticket cannot be split by moving tickets), `warnings`
 // the lines for those at 80% of it or more otherwise.
 export function reviewEstimate({ review, tickets, authorization, history }) {
   const reviewers = review.reviewers.map(reviewer => {
     const flaggedIds = tickets.filter(ticket => flagPaths(review, ticket.paths, ticket.declared).required.includes(reviewer)).map(ticket => ticket.id);
-    const observed = history.filter(call => call.reviewer === reviewer), { fixed, perTicket, basis } = partsOf(observed);
+    const observed = history.filter(call => call.reviewer === reviewer).slice(-RECENT_CALLS), { fixed, perTicket, basis } = partsOf(observed);
     return { reviewer, tickets: flaggedIds, estimate: fixed + perTicket * flaggedIds.length, fixed, perTicket, basis, observations: observed.length };
   }).filter(entry => entry.tickets.length);
-  const said = entry => `${entry.reviewer}: ${entry.tickets.length} flagged ticket(s) (${entry.tickets.join(', ')}) are estimated at ${entry.estimate} tokens (${entry.fixed} + ${entry.perTicket} per ticket, ${entry.basis === 'history' ? `from ${entry.observations} settled reviewer call(s) of this team` : 'the kit default: no settled reviewer call of this team'})`;
+  const said = entry => `${entry.reviewer}: ${entry.tickets.length} flagged ticket(s) (${entry.tickets.join(', ')}) are estimated at ${entry.estimate} tokens (${entry.fixed} + ${entry.perTicket} per ticket, ${entry.basis === 'history' ? `from the last ${entry.observations} settled reviewer call(s) of this team` : 'the kit default: no settled reviewer call of this team'})`;
   const over = reviewers.filter(entry => entry.estimate >= authorization && entry.tickets.length > 1).map(entry => ({ ...entry,
     fit: Math.max(1, Math.ceil((authorization - entry.fixed) / entry.perTicket) - 1), said: said(entry) }));
   const warnings = reviewers.filter(entry => 5 * entry.estimate >= 4 * authorization && !over.some(other => other.reviewer === entry.reviewer))

@@ -164,18 +164,26 @@ budget per ticket. Those come from the team.
 **Reviewer call estimate** ([ADR 0011](../../../decisions/0011-router-worker-batch-review.md),
 decision 23). A reviewer call past `authorizationPerReviewerCall` is otherwise
 found only at `settle`, after the work. `before` flags each ticket by its
-granted `paths` and declared reasons with the frozen trigger list (`flagPaths`,
-as `after` does with the changed paths), and estimates each flagged reviewer's
-call as a fixed part plus a part per flagged ticket. The parts come from the
-team's own settled reviewer calls: every archived `settlement.json` entry with
-metered `spentTokens`, paired with the number of tickets in that attempt's
-verdict in `reviews.json`. The part per ticket is the least-squares slope of
-those calls when they span two ticket counts or more, and never below the
-default; the fixed part is the least that puts every observed call on or under
-the line, so the estimate never falls below a call the team has seen. With no
-settled call the kit's default applies: 60000 + 30000 per ticket, from a real
-instance's first reviews (a first ticket 45000 to 110000 tokens, each further
-one 20000 to 30000). An estimate that reaches the authorization with two
+granted `paths`, its `expectedPaths` and its declared reasons with the frozen
+trigger list (`flagPaths`, as `after` does with the changed paths), and
+estimates each flagged reviewer's call as a fixed part plus a part per flagged
+ticket. The parts come from the team's own settled reviewer calls: every
+archived `settlement.json` entry with metered `spentTokens`, paired with the
+number of tickets in that attempt's verdict in `reviews.json` (an attempt the
+judge refused holds no tickets, so its tokens are left out). Only the
+reviewer's last 10 calls by `settledAt` are fitted (`RECENT_CALLS`). The part
+per ticket is the least-squares slope of those calls when they span two ticket
+counts or more, and never below the default; the fixed part is the least that
+puts each of those calls on or under the line, so the estimate never falls
+below a recent call. One heavy call therefore lifts the line until 10 later
+calls push it out: 290000 tokens on one ticket sets the fixed part to 260000,
+and the reviewer fits one flagged ticket per batch meanwhile. The remedy is
+moving tickets, or the owner raising the authorization. With history the line
+can also lie under the default at ticket counts above those observed, as the
+part per ticket is only held to the default. With no settled call the kit's
+default applies: 60000 + 30000 per ticket, from a real instance's first
+reviews (a first ticket 45000 to 110000 tokens, each further one 20000 to
+30000). An estimate that reaches the authorization with two
 flagged tickets or more refuses the batch, `REVIEW_OVER_AUTHORIZATION`, naming
 the reviewer, the tickets, the estimate, its basis, the authorization and how
 many flagged tickets fit: move the others to a later batch. One flagged ticket
@@ -185,10 +193,10 @@ a batch fit; raising the authorization is the owner's decision. An estimate at
 and the receipt hold `reviewEstimate: {authorization, reviewers: [{reviewer,
 tickets, estimate, fixed, perTicket, basis, observations}], warnings}`, the
 reviewers with at least one flagged ticket. It is checked before the lock and
-again under it. Not counted: a ticket a trigger flags only by a file inside a
-wider grant (`src/**`), an elective review the PM names later, and periodic
-and outside reviews. The size of the brief would predict better, but it is
-built from the changed files, which do not exist at `before`.
+again under it. Not counted: a changed file that neither the grants nor
+`expectedPaths` name, an elective review the PM names later, and periodic and
+outside reviews. The size of the brief would predict better, but it is built
+from the changed files, which do not exist at `before`.
 
 Any refusal after step 4 releases the lock, and closes the boundary if it was
 opened. A patch already applied in step 8 is taken back out of the work tree.

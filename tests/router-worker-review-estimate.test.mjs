@@ -2,9 +2,12 @@
 // to a later batch. The estimate is a fixed part plus a part per flagged ticket, from the team's settled reviews when it has any.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { digest } from '../src/loop/contracts.mjs';
 import { abortBatch, BATCH_FILE } from '../src/router-worker/batch.mjs';
+import { reviewEstimate, reviewHistory, RECENT_CALLS } from '../src/router-worker/review-estimate.mjs';
 import { settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
@@ -59,4 +62,40 @@ test('the estimate follows the team\'s settled reviews: a Security call of 15000
   const opened = await f.before(batchOf(...flagged(5, 3)));
   assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));
   assert.deepEqual(security(opened), { reviewer: 'security', tickets: ['US-03', 'US-04', 'US-05', 'US-06', 'US-07'], estimate: 270000, fixed: 120000, perTicket: 30000, basis: 'history', observations: 1 });
+});
+
+test('tickets granted as folders are counted by the files they declare in expectedPaths, as the review flags the changed files', async t => {
+  const f = live(t), folders = Array.from({ length: 8 }, (_, i) => ticket(`US-0${i + 1}`, [`src/mod${i + 1}/**`], { expectedPaths: [`src/mod${i + 1}/auth.js`] }));
+  const stopped = refusal(await f.before(batchOf(...folders)));
+  assert.equal(stopped?.code, 'REVIEW_OVER_AUTHORIZATION');
+  assert.match(stopped.reason, /security: 8 flagged ticket\(s\).*estimated at 300000 tokens/);
+});
+
+const review = { reviewers: ['security', 'architect'], triggers: [{ id: 'auth', match: { contains: ['auth'] }, reviewers: ['security'] }] };
+const estimateOf = history => reviewEstimate({ review, tickets: [{ id: 'US-01', paths: ['src/auth1.js'], declared: [] }, { id: 'US-02', paths: ['src/auth2.js'], declared: [] }], authorization: 300000, history })
+  .reviewers.find(entry => entry.reviewer === 'security');
+const calls = (...pairs) => pairs.map(([tickets, tokens]) => ({ reviewer: 'security', tickets, tokens }));
+const parts = entry => [entry.fixed, entry.perTicket];
+
+test('the line is fitted on the reviewer\'s last ten calls: one heavy call lifts it until it ages out', () => {
+  assert.equal(RECENT_CALLS, 10);
+  const heavy = calls([5, 169000], [1, 290000]);
+  assert.deepEqual(parts(estimateOf(heavy)), [260000, 30000], 'one call of 290000 on one ticket sets the fixed part');
+  assert.deepEqual(parts(estimateOf(calls([1, 200000], [5, 100000]))), [170000, 30000], 'a falling slope keeps the default part per ticket');
+  assert.equal(estimateOf(calls([1, 10000], [2, 20000])).perTicket, 30000, 'never below the default part per ticket');
+  const later = calls(...Array.from({ length: RECENT_CALLS }, (_, i) => [1 + (i % 3), 70000 + 25000 * (i % 3)]));
+  assert.equal(estimateOf([...heavy, ...later.slice(1)]).fixed, 260000, 'the heavy call is still among the last ten');
+  const aged = estimateOf([...heavy, ...later]);
+  assert.deepEqual([...parts(aged), aged.observations, aged.estimate], [40000, 30000, 10, 100000], 'the heavy call aged out');
+});
+
+test('the history is ordered by when each batch settled, not by archive name, so the latest calls are the ones kept', t => {
+  const root = mkdtempSync(join(tmpdir(), 'rw-review-history-')), sealed = body => ({ ...body, digest: digest(body) });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const [id, settledAt, tokens] of [['rw-a', '2026-01-02T00:00:00.000Z', 200000], ['rw-b', '2026-01-01T00:00:00.000Z', 100000]]) {
+    mkdirSync(join(root, 'batches', id), { recursive: true });
+    writeFileSync(join(root, 'batches', id, 'settlement.json'), JSON.stringify(sealed({ stage: 'batch-settled', runId: id, settledAt, reviews: [{ reviewer: 'security', attempt: 1, spentTokens: tokens }] })));
+    writeFileSync(join(root, 'batches', id, 'reviews.json'), JSON.stringify({ entries: [sealed({ stage: 'review-verdict', reviewer: 'security', attempt: 1, tickets: ['US-01'] })] }));
+  }
+  assert.deepEqual(reviewHistory(root, ['rw-a', 'rw-b']).map(call => call.tokens), [100000, 200000]);
 });
