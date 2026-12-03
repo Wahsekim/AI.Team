@@ -23,6 +23,7 @@ import { loadMethods, methodCatalog, selectMethods, MethodError } from './method
 import { unusedSetup, setupDigest, setupProblem, usedLine, OWNER_COMMAND as SETUP_COMMAND } from './setup.mjs';
 import { pinnedKit } from './smoke-evidence.mjs';
 import { RULE_FILES, MAX_RULE_BYTES, markerLine } from './worker-rules.mjs';
+import { reviewHistory, reviewEstimate } from './review-estimate.mjs';
 
 // ADR 0010, decisions 8 to 12: the one command a PM runs before a batch in a standing Router/Worker team.
 // It builds the engine's inputs from the PM's tickets, checks the product repository, computes the ceiling,
@@ -499,6 +500,14 @@ function withinOutput(batch, limits) {
   need(5 * (total + share) < 4 * ceiling, `The tickets are estimated at ${total} output tokens; with the Guardian's share of ${share} that is ${total + share}, which reaches the engine's stop line of ${stopLine} (80% of the ceiling of ${ceiling}), where it stops dispatching and a check of written work is refused. Move tickets to a later batch, or split them into smaller tickets with "dependsOn" to keep their order. ${owner}`, 'BATCH_OUTPUT_OVER_STOP_LINE');
 }
 
+// A reviewer call past its authorization is only found at settle, after the work: a batch whose flagged tickets are estimated
+// to reach it is split before it runs. No review is lowered or skipped to make a batch fit.
+function withinReview(batch, review, authorization, history) {
+  const { over, ...estimate } = reviewEstimate({ review, tickets: batch.tickets.map(ticket => ({ id: ticket.id, paths: [...ticket.paths, ...(ticket.expectedPaths ?? [])], declared: declaredOf(ticket, batch.sensitivePaths) })), authorization, history });
+  need(!over.length, `${over.map(entry => `${entry.said}, which reaches the authorization per reviewer call of ${authorization}. Move flagged tickets to a later batch: at most ${entry.fit} of them fit in one batch for ${entry.reviewer}`).join('; ')}. Nothing was started. Raising the authorization is the owner's decision, at an interactive terminal with team-mode.mjs limits, and not the default remedy`, 'REVIEW_OVER_AUTHORIZATION');
+  return estimate;
+}
+
 export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = false, manifest, runner }) {
   let lease = null, opened = false, instance, productRoot;
   const applied = [];
@@ -537,6 +546,8 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const staffed = review.reviewers.map(reviewer => [reviewer, rosterWrapper(instance, reviewer)]), unstaffed = staffed.find(([, found]) => !found.name);
     need(!unstaffed, `The reviewer ${unstaffed?.[0]} is not staffed (${unstaffed?.[1].gap}); both reviewers (${review.reviewers.join(', ')}) are needed before a batch opens. Staff it in the Router/Worker team's governance, then switch again. Nothing was started`);
     const reviewWrappers = Object.fromEntries(staffed.map(([reviewer, found]) => [reviewer, found.name]));
+    const reviewedBefore = reviewHistory(instance, archivedAll.map(({ id }) => id));
+    withinReview(batch, review, early.authorizationPerReviewerCall, reviewedBefore);
     let team;
     try { team = loadPackages({ instance, productRoot }); } catch (error) { if (isPackagesError(error)) need(false, `${error.message}. Nothing was started`); throw error; }
     try { batch = { ...batch, tickets: packagedTickets(batch, team) }; } catch (error) { if (isPackagesError(error)) need(false, error.message); throw error; }
@@ -558,6 +569,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(quotable(productRoot), UNQUOTABLE);
     confirmedOnly(batch, limits);
     withinOutput(batch, limits);
+    const estimated = withinReview(batch, review, limits.authorizationPerReviewerCall, reviewedBefore);
     const setup = setupConfirmation(instance, batch);
     // Decision 11: paths already changed are kept out of the tickets' commits, so none may lie where a ticket writes.
     const mixed = product.preexisting.filter(path => batch.tickets.some(ticket => ticket.paths.some(grant => covers(grant, path))));
@@ -628,7 +640,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
         // The receipt of each method injected into the frozen brief, or "none": what the PM chose, counted at settle.
         methods: Object.fromEntries(Object.entries(ticket.methods).map(([duty, id]) => [duty, id === 'none' ? 'none' : selectMethods(bundle, methodCatalog(bundle), [id], duty, [id])[0].receipt])), earlierRuns: { runs: ran[i].runs, count: ran[i].count }, ...(ticket.continues ? { continues: ticket.continues } : {}), ...(ticket.replan ? { replan: ticket.replan } : {}), ...(ticket.verificationCommands ? { verificationCommands: ticket.verificationCommands } : {}), ...(ticket.setupCommands ? { setupCommands: ticket.setupCommands } : {}),
         ...(packages[i] ? { package: { name: packages[i].name, dir: packages[i].dir, interfaces: packages[i].interfaces, ...(packages[i].conventions ? { conventions: { path: packages[i].conventions.path, digest: packages[i].conventions.digest } } : {}) } } : {}), ...(plans[i] ? { resume: { patch: plans[i].patch, digest: plans[i].digest, paths: plans[i].paths, content: contentOf(productRoot, plans[i].paths) } } : {}) })),
-      ...(runsAgain.length ? { runsAgain } : {}), ...(team ? { packages: { file: PACKAGES, digest: team.digest, packages: team.packages.map(({ name, dir, interfaces }) => ({ name, dir, interfaces })) } } : {}), sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands, review, reviewWrappers, triggerChanges: triggerChanges(lastFrozen, review), outsideCommits: outside, ...(setup ? { setup } : {}),
+      ...(runsAgain.length ? { runsAgain } : {}), ...(team ? { packages: { file: PACKAGES, digest: team.digest, packages: team.packages.map(({ name, dir, interfaces }) => ({ name, dir, interfaces })) } } : {}), sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands, review, reviewWrappers, reviewEstimate: estimated, triggerChanges: triggerChanges(lastFrozen, review), outsideCommits: outside, ...(setup ? { setup } : {}),
       // The files the sections of the arguments were rendered from; smoke-verify walks each section by these sizes and digests.
       workerRules: Object.fromEntries(Object.entries(rules).map(([name, { path, digest: sealed, text }]) => [name, { path, digest: sealed, bytes: Buffer.byteLength(text) }])),
       launchManifest: manifest ? 'chained' : 'absent', kit: { commit: pinnedKit(instance) }, runRecord: frozen.record, args: frozen.args, launch: { script: LAUNCH_FILE, digest: bytesDigest(script) } };

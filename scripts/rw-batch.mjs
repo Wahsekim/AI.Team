@@ -209,6 +209,6 @@ const SHOWN = 5, shortChanges = ({ previous, added, removed }) => {
 const receiptOf = record => ({ runId: record.runId, digest: record.digest, record: join(instanceRoot, BATCH_FILE), ceiling: record.ceiling, scriptPath: join(instanceRoot, LAUNCH_FILE),
   ...(record.startedAsIs ? { startedAsIs: true, preexisting: record.preexisting } : {}), ...(record.runsAgain ? { runsAgain: record.runsAgain } : {}),
   ...(record.tickets.some(ticket => ticket.resume) ? { resumes: record.tickets.filter(ticket => ticket.resume).map(ticket => ({ ticket: ticket.id, patch: ticket.resume.patch })) } : {}),
-  triggerChanges: shortChanges(record.triggerChanges), outsideCommits: record.outsideCommits, smoke: smokeLine(smokeFor({ instance: instanceRoot })),
+  reviewEstimate: record.reviewEstimate, triggerChanges: shortChanges(record.triggerChanges), outsideCommits: record.outsideCommits, smoke: smokeLine(smokeFor({ instance: instanceRoot })),
   next: `Call the Workflow tool with ${JSON.stringify({ scriptPath: join(instanceRoot, LAUNCH_FILE) })} and no args, then: rw-batch.mjs after RESULT.json --instance <instance-root>` });
 print(result.errors || !others.includes('--receipt') ? result : receiptOf(result));
