@@ -21,12 +21,24 @@ export function confirmedOf(instance, frozen) {
 // undefined when no ledger line binds the limits.
 export const confirmedGate = instance => { const limits = confirmedLimits(instance); return limits ? { command: limits.pushGateCheck ?? null, paths: limits.pushGatePaths ?? [] } : undefined; };
 
-export function runCommands({ productRoot, commands, frozen, allowed, env = process.env, timeoutMs = TIMEOUT_MS }) {
+// The verification environment frozen when the batch opened (limits.verificationEnv), in `env` while the owner still confirms it
+// for the team, or the refusal's `reason`. Limits no ledger line binds confirm none: a batch that froze none runs as before.
+export const ENV_CHANGED = 'VERIFICATION_ENV_CHANGED';
+export const envSaid = env => Object.keys(env).length ? Object.entries(env).map(([name, value]) => `${name}=${value}`).join(' ') : 'none';
+export function declaredEnv(instance, batch) {
+  const frozen = batch.limits?.verificationEnv ?? {}, limits = confirmedLimits(instance), confirmed = limits ? limits.verificationEnv ?? {} : {};
+  if (digest(confirmed) === digest(frozen)) return { env: frozen };
+  return { reason: `The verification environment frozen when the batch opened (${envSaid(frozen)}) is not the one the owner confirms for this team now (${limits ? envSaid(confirmed) : 'no ledger line binds the limits in profiles/team-mode.json'}); the kit runs no verification command under another. If the limits were edited by hand, the owner re-confirms them at an interactive terminal with: node kit/scripts/team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {} re-confirms them as they stand); if the owner changed the environment, the next batch runs under it` };
+}
+// Only variables the kit and the owner add to `env`: the record of a run names `declared`, never the rest of the environment.
+export const envField = env => Object.keys(env).length ? { env } : {};
+
+export function runCommands({ productRoot, commands, frozen, allowed, declared = {}, env = process.env, timeoutMs = TIMEOUT_MS }) {
   const unfrozen = commands.find(command => !frozen.includes(command)), unconfirmed = commands.find(command => !allowed.includes(command));
   if (unfrozen !== undefined) return { errors: [{ code: 'COMMAND_REFUSED', field: 'commands', reason: `${unfrozen}: not frozen in this batch; the kit runs no other command` }] };
   if (unconfirmed !== undefined) return { errors: [{ code: 'COMMAND_REFUSED', field: 'commands', reason: `${unconfirmed}: not confirmed for this team by the owner; the kit runs no other command` }] };
   return commands.map(command => {
-    const run = spawnSync('/bin/sh', ['-c', command], { cwd: productRoot, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, killSignal: 'SIGKILL' });
+    const run = spawnSync('/bin/sh', ['-c', command], { cwd: productRoot, env: { ...env, ...declared }, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, killSignal: 'SIGKILL' });
     const output = `${run.stdout ?? ''}${run.stderr ? `\n[stderr]\n${run.stderr}` : ''}`;
     return { command, exit: run.status, timedOut: run.error?.code === 'ETIMEDOUT', ...(run.error?.code === 'ENOBUFS' ? { overflowed: true } : {}), outputDigest: digest(output), tail: output.slice(-TAIL) };
   });

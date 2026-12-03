@@ -25,6 +25,7 @@
 // Batch {
 //   runId, phase: BATCH_PHASES, branch: Field<string>
 //   openedAt, closedAt, archivedAt: Field<ISO>
+//   delivery: Field<string>              the last state deliver recorded, with its ref
 //   roundCurrent, roundCeiling, ticketTotal, acceptedCount: Field<number>
 //   roundIsLowerBound: boolean           open batch with retries: worker runs can exceed rounds
 //   tokens: Field<number> (input+cache_creation, settled or running); outputTokens: Field<number> (engine meter)

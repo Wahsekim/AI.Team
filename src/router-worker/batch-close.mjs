@@ -8,7 +8,7 @@ import { readBoundary, closeBoundary, reviewBoundary, stateOf, within, LOG_FILE 
 import { flagPaths } from './review-triggers.mjs';
 import { reviewGate, verdictsOf } from './review-judge.mjs';
 import { escalationsOf } from './escalations.mjs';
-import { runCommands, confirmedOf, confirmedGate } from './run-commands.mjs';
+import { runCommands, confirmedOf, confirmedGate, declaredEnv, envField, ENV_CHANGED } from './run-commands.mjs';
 import { candidateCommits, runGate, scannerFile } from './push-gate.mjs';
 import { setAside, productState } from './review-resolve.mjs';
 import { leftAt, resumeOf, patchAdvice } from './batch-left.mjs';
@@ -119,18 +119,18 @@ function outcomeOf(outcome) {
 // ADR 0010, amendment of 2026-11-26: the commands the passed tickets verify with, in the batch's order, as far as the owner still
 // confirms them, run by the kit on the product as it stands. No confirmed command left to run proves nothing about the tree.
 // A command that fails is run once more, its second run kept beside the first: after cannot be run again once it closed the batch.
-function verifyTree(instance, batch, passed, run) {
+function verifyTree(instance, batch, passed, run, declared) {
   const needed = batch.verificationCommands.filter(command => passed.some(ticket => (ticket.verificationCommands ?? batch.verificationCommands).includes(command)));
   const { allowed, commands, dropped } = confirmedOf(instance, needed);
   const runOf = list => {
-    const runs = list.length ? run({ productRoot: batch.productRoot, commands: list, frozen: batch.verificationCommands, allowed }) : [];
+    const runs = list.length ? run({ productRoot: batch.productRoot, commands: list, frozen: batch.verificationCommands, allowed, declared }) : [];
     need(!runs.errors, runs.errors?.[0]?.reason);
     return runs.map(({ command, exit, timedOut, overflowed, outputDigest, tail }) => ({ command, exit, timedOut, ...(overflowed ? { overflowed } : {}), outputDigest, tail }));
   };
   const pass = () => {
     const first = runOf(commands), again = runOf(failedRuns(first).map(entry => entry.command));
     const runs = first.map(entry => { const { command, ...second } = again.find(other => other.command === entry.command) ?? {}; return command ? { ...entry, again: second } : entry; });
-    return { failed: !runs.length || failedRuns(runs.map(lastRun)).length > 0, commands: runs };
+    return { failed: !runs.length || failedRuns(runs.map(lastRun)).length > 0, commands: runs, ...envField(declared) };
   };
   // A command that rewrites what would be committed (a formatter, a generator) leaves bytes no command judged (review R30-01).
   // One more complete pass judges the tree the first one left; one that changes it again is not verified, and is never passed
@@ -215,6 +215,8 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     }
     need(Array.isArray(batch.review?.triggers) && Array.isArray(batch.review.reviewers) && batch.review.reviewers.every(reviewer => typeof batch.reviewWrappers?.[reviewer] === 'string'),
       `${BATCH_FILE} holds no frozen review trigger list or reviewer wrappers: an earlier kit opened it. ${ABANDON}`);
+    const { env, reason: envChanged } = declaredEnv(instance, batch);
+    if (envChanged) throw new Refusal(`${envChanged}. Nothing was changed. ${ABANDON}`, { code: ENV_CHANGED });
     const earlier = readJSON(afterPath);
     need(!exists(afterPath) || earlier?.stage === 'batch-closing' || earlier?.stage !== 'batch-closed', 'This batch was already closed; finish it with: rw-batch.mjs commit --instance <instance-root>');
     // The lock is read before the close is claimed or anything is changed (review finding H2). Free (a resumed close whose earlier
@@ -298,7 +300,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
         verification = { ...verification, reason: inTheWay(batch, judged, blocking), paths: blocking };
         findings.push({ code: 'VERIFICATION_NOT_RUN', reason: verification.reason, paths: blocking });
       } else {
-        verification = verifyTree(instance, batch, passedTickets, run);
+        verification = verifyTree(instance, batch, passedTickets, run, env);
         if (verification.failed) findings.push({ code: 'VERIFICATION_FAILED', commands: failedRuns(verification.commands.map(lastRun)).map(({ command, exit, timedOut, overflowed }) => ({ command, exit, timedOut, ...(overflowed ? { overflowed } : {}) })), dropped: verification.dropped });
         else if (verification.changed.length) findings.push({ code: 'VERIFICATION_CHANGED_TREE', paths: verification.changed });
         if (!verification.failed && (verification.outsideTracked.length || secondPassOutside(verification))) findings.push({ code: 'VERIFICATION_WROTE_OUTSIDE', tracked: verification.outsideTracked, created: verification.outside.filter(path => !verification.outsideTracked.includes(path)) });
@@ -450,7 +452,7 @@ const said = result => plain(`${result.error?.code ?? ''} ${result.stderr ?? ''}
 
 // The push-gate check frozen at "before", or one the owner declared since, on the commits still to make over `tip`; the range
 // starts at the batch's start, so a resumed commit judges the commits already made too. Null when the team declares none.
-function checkPushGate(instance, batch, todo, tip, unlike) {
+function checkPushGate(instance, batch, todo, tip, unlike, declared) {
   const frozen = batch.limits?.pushGateCheck ?? null, confirmed = confirmedGate(instance);
   need(confirmed, `No line of ${LEDGER} binds the limits in profiles/team-mode.json, so the kit cannot tell which push-gate check the owner confirms for this team; nothing was committed. If the limits were edited by hand, the owner re-confirms them at an interactive terminal with: node kit/scripts/team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {} re-confirms them as they stand)`);
   need(!frozen || confirmed.command === frozen, `The push-gate check frozen when the batch opened (${plain(frozen)}) is not the one the owner confirms for this team now; the kit commits nothing without it. If the owner changed the check, ${ABANDON}`);
@@ -463,8 +465,8 @@ function checkPushGate(instance, batch, todo, tip, unlike) {
   const unbound = todo.flatMap((commit, i) => unlike(shas[i], commit).map(path => `${commit.ticket}: ${plain(path)}`));
   need(!unbound.length, `The commits the kit built to run the push-gate check on do not hold what after saw (${unbound.slice(0, 5).join(', ')}); nothing was committed. ${ABANDON}`);
   let gate;
-  try { gate = runGate(batch.productRoot, command, batch.productHead, shas.at(-1)); } catch (error) { need(false, `The kit could not check out the planned commits to run the push-gate check (${plain(error.message)}); nothing was committed. Fix the cause and run commit again`); }
-  if (gate.exit === 0 && !gate.timedOut) return { command, base: gate.base, head: gate.head, exit: gate.exit, outputDigest: gate.outputDigest };
+  try { gate = runGate(batch.productRoot, command, batch.productHead, shas.at(-1), undefined, declared); } catch (error) { need(false, `The kit could not check out the planned commits to run the push-gate check (${plain(error.message)}); nothing was committed. Fix the cause and run commit again`); }
+  if (gate.exit === 0 && !gate.timedOut) return { command, base: gate.base, head: gate.head, exit: gate.exit, outputDigest: gate.outputDigest, ...envField(declared) };
   const ended = ending(gate).replace(/^exit /, 'exited with ');
   try { appendFileSync(join(instance, LEDGER), `${new Date().toISOString().slice(0, 10)} BATCH ${batch.runId} PUSH GATE FAILED: ${plain(command)} ${ended} on the planned commits; nothing was committed.\n`); } catch { /* the refusal says it all */ }
   throw new Refusal(`The push-gate check ${plain(command)} ${ended} on the ${todo.length} commit(s) commit would make (${String(batch.productHead ?? '').slice(0, 8)}..${gate.head.slice(0, 8)}): nothing was committed and HEAD did not move. The last 2000 characters of its output are in tail. Fix the finding in a ticket of a later batch, or have the owner decide an exception in the product's own scanner configuration. ${ABANDON}`,
@@ -554,7 +556,9 @@ export function commitBatch({ teamRoot, instanceRoot, verifiedOnly = false }) {
     need(digest(pending) === digest(expected), `The product repository changed since the batch was closed. ${ABANDON}`);
     const moved = drift(todo);
     need(!moved.length, `${moved.slice(0, 5).map(plain).join(', ')} changed since the batch was closed; what would be committed is not what after saw${reviewed ? ' and the review read' : ''}. ${ABANDON}`);
-    const pushGate = todo.length ? checkPushGate(instance, batch, todo, head(), unlike) : null;
+    const { env, reason: envChanged } = declaredEnv(instance, batch);
+    if (envChanged) throw new Refusal(`${envChanged}; nothing was committed. ${ABANDON}`, { code: ENV_CHANGED });
+    const pushGate = todo.length ? checkPushGate(instance, batch, todo, head(), unlike, env) : null;
 
     for (const commit of todo) {
       // A path a worker already removed from the index has nothing to add; the commit below records its deletion.
