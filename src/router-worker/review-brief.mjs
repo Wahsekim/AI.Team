@@ -6,7 +6,7 @@ import { digest } from '../loop/contracts.mjs';
 import { instanceOf, teamFile } from './roots.mjs';
 import { gitRun } from './lease.mjs';
 import { readBoundary, stateOf } from './write-boundary.mjs';
-import { runCommands, confirmedOf } from './run-commands.mjs';
+import { runCommands, confirmedOf, declaredEnv } from './run-commands.mjs';
 import { AFTER_FILE, REVIEW_FILE, contentOf, plain } from './batch.mjs';
 import { openBatch, intact, Refusal } from './batch-close.mjs';
 import { briefsOf, verdictsOf, finalOf, headingOf, changedSince, madeBefore, briefFileOf } from './review-judge.mjs';
@@ -220,8 +220,10 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
         content: Object.fromEntries(flaggedFiles.map(path => [path, recorded[path]])), links: linksOf(product, flaggedFiles) };
     });
 
+    const { env, reason: envChanged } = declaredEnv(instance, batch);
+    need(!envChanged, `${envChanged}. No brief was made`);
     const { allowed, commands, dropped } = confirmedOf(instance, batch.verificationCommands);
-    const verification = run({ productRoot: product, commands, frozen: batch.verificationCommands, allowed });
+    const verification = run({ productRoot: product, commands, frozen: batch.verificationCommands, allowed, declared: env });
     need(!verification.errors, verification.errors?.[0]?.reason);
     const touched = unchanged();
     need(!touched.length, `A verification command changed ${touched.slice(0, 5).map(plain).join(', ')}; the review would not see what is committed. Restore it, or abort the batch`);
@@ -235,7 +237,7 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
     const seq = 1 + Math.max(0, ...batch.review.reviewers.flatMap(name => briefsOf(instance, name, batch.runId)).map(entry => entry.seq ?? 0));
     const record = sealed({ schemaVersion: 1, stage: 'review-brief', runId: batch.runId, reviewer, wrapper, attempt, seq, briefDigest, madeAt: new Date().toISOString(),
       tickets: tickets.map(({ ticket, frozen, elective: chosenElectively, flaggedFiles, content, links }) => ({ id: ticket.id, elective: chosenElectively, goal: frozen.goal, acceptance: frozen.acceptance, changedPaths: ticket.changedPaths, flaggedFiles, content, links })),
-      ruleIds: rules.map(rule => rule.id), adrs: batch.review.adrs, verification: verification.map(({ tail, ...kept }) => kept), dropped, ...(retryReason ? { retryReason } : {}) });
+      ruleIds: rules.map(rule => rule.id), adrs: batch.review.adrs, verification: verification.map(({ tail, ...kept }) => kept), ...(Object.keys(env).length ? { verificationEnv: env } : {}), dropped, ...(retryReason ? { retryReason } : {}) });
     const path = join(instance, REVIEW_FILE(reviewer));
     writeFileSync(`${path}.tmp`, JSON.stringify({ schemaVersion: 1, runId: batch.runId, reviewer, entries: [...entries, record] }, null, 2) + '\n'); renameSync(`${path}.tmp`, path);
     // resolve holds the batch on a failure here while it is the latest brief of the batch, so the PM hears of it now.

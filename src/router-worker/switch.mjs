@@ -33,6 +33,10 @@ export const LATER_LIMITS = ['authorizationPerReviewerCall'];
 export const MAX_COMMANDS = 50;
 export const oneCommand = value => typeof value === 'string' && /^[\x21-\x7e]+( [\x21-\x7e]+)*$/.test(value) && value.length <= 300;
 const GATE_LIMITS = ['pushGateCheck', 'pushGatePaths'];
+// Variables the kit adds to the environment of every verification command it runs (batch-reference.md, "The verification environment").
+// A name that could point Git, the shell, the loader or node elsewhere, or that the push-gate check sets itself, is refused.
+export const MAX_ENV = 20;
+const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/, REDIRECTING = /^(GIT_|LD_|DYLD_)|^(PATH|HOME|SHELL|ENV|BASH_ENV|IFS|NODE_OPTIONS|BASE|HEAD)$/;
 const scannerPath = value => oneCommand(value) && !value.startsWith('/') && !value.endsWith('/') && !value.split('/').includes('..');
 // ADR 0010, decisions 14 and 15: the gate path (main-session dispatch through the gate hook) is a setting of the team,
 // stored with its mode and changed only by the switch. It is off, and turning it on in a standing team is refused.
@@ -150,13 +154,18 @@ export function recordedProduct(instance) {
 export function limitsOf(request) {
   const given = request?.limits ?? {};
   // The push-gate check is optional, so that the limits of a team without one keep their digest: batch-reference.md, "The push-gate check".
-  need(given && typeof given === 'object' && !Array.isArray(given) && Object.keys(given).every(key => Object.hasOwn(DEFAULT_LIMITS, key) || GATE_LIMITS.includes(key))
+  need(given && typeof given === 'object' && !Array.isArray(given) && Object.keys(given).every(key => Object.hasOwn(DEFAULT_LIMITS, key) || GATE_LIMITS.includes(key) || key === 'verificationEnv')
     && COUNT_LIMITS.every(key => given[key] === undefined || (Number.isSafeInteger(given[key]) && given[key] >= 1)) && (given.attemptsPerTicket ?? 1) <= 3, 'limits may only set the known limits to positive integers');
   need(given.pushGateCheck === undefined || given.pushGateCheck === null || oneCommand(given.pushGateCheck), 'pushGateCheck must be null or one command on one line of at most 300 printable ASCII characters with single spaces');
   const scanner = given.pushGatePaths ?? null;
   need(scanner === null || (Array.isArray(scanner) && scanner.length >= 1 && scanner.length <= MAX_COMMANDS && new Set(scanner).size === scanner.length && scanner.every(scannerPath)),
     `pushGatePaths must list 1 to ${MAX_COMMANDS} distinct paths in the product (files, or folders as "ci" or "ci/**"; relative, no ".." part, printable ASCII with single spaces), or be null`);
   need(Boolean(given.pushGateCheck) === Boolean(scanner), 'pushGateCheck and pushGatePaths go together: give with the check every file of the product it reads (its script, configuration, allowlist) as pushGatePaths, and set both to null to remove it');
+  const env = given.verificationEnv ?? null, names = env && typeof env === 'object' && !Array.isArray(env) ? Object.keys(env) : null;
+  need(env === null || (names && names.length >= 1 && names.length <= MAX_ENV && names.every(name => ENV_NAME.test(name) && name.length <= 100 && typeof env[name] === 'string' && /^[\x20-\x7e]*$/.test(env[name]) && env[name].length <= 300)),
+    `verificationEnv must map 1 to ${MAX_ENV} names (capitals, digits and _, not starting with a digit) to values of at most 300 printable ASCII characters on one line, or be null`);
+  const redirecting = (names ?? []).filter(name => REDIRECTING.test(name));
+  need(!redirecting.length, `verificationEnv may not set ${redirecting.join(', ')}: such a variable could redirect Git, the shell, the loader or node, or is set by the push-gate check itself`);
   const commands = given.allowedCommands === undefined ? [] : given.allowedCommands, rule = `allowedCommands must list at most ${MAX_COMMANDS} distinct commands, each on one line of at most 300 printable ASCII characters with single spaces`;
   need(Array.isArray(commands) && commands.length <= MAX_COMMANDS, rule);
   const unfit = commands.findIndex(command => !oneCommand(command)), repeated = commands.findIndex((command, i) => commands.indexOf(command) !== i), named = i => String(JSON.stringify(commands[i])).slice(0, 80);
