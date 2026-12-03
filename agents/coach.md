@@ -64,7 +64,7 @@ plus advisories. In that mode the PM cites lessons on the tickets of
 `BATCH.json`, not again in the batch's lifecycle entry, so a lesson is not
 counted twice for one piece of work. Counts live on stdout only, never in the index.
 Thresholds (single source — not restated in `lessons.md`):
-- `candidate` -> `active`: >=2 citations in distinct lifecycle entries;
+- `candidate` -> `active`: >=2 citations in distinct citing entries;
 - `active` -> `obsolete` candidate: 0 citations across the last 30
   dispatches in the active file (advisory — a lesson younger than the window
   is not stale; silent until 30 entries exist after a rotation);

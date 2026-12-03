@@ -15,13 +15,20 @@ const SCRIPT = fileURLToPath(new URL('../scripts/lessons-stats.sh', import.meta.
 const { digest } = await import(new URL('../src/loop/contracts.mjs', import.meta.url))
 const sealed = body => ({ ...body, digest: digest(body) })
 
-// An archived batch as before and commit seal it: `tickets` [{ id, lessons }], `committed` the ids commit made.
-function archiveBatch(root, runId, { openedAt, tickets, committed, batch = b => b, commit = c => c }) {
+// An archived batch as before and commit seal it: `tickets` [{ id, lessons }], `committed` the ids commit made; or, with
+// `abandoned`, archived without commit after making the commits of `made` and naming those of `abandoned` in its note.
+function archiveBatch(root, runId, { openedAt, tickets, committed, committedAt = openedAt, made, abandoned, batch = b => b, commit = c => c }) {
   const dir = join(root, 'batches', runId)
   mkdirSync(dir, { recursive: true })
   const record = batch(sealed({ schemaVersion: 1, stage: 'batch-open', runId, openedAt, tickets: tickets.map(({ id, lessons }) => ({ id, ...(lessons ? { lessons } : {}) })) }))
   writeFileSync(join(dir, 'batch.json'), JSON.stringify(record))
-  if (committed) writeFileSync(join(dir, 'commit.json'), JSON.stringify(commit(sealed({ schemaVersion: 1, stage: 'batch-committed', runId, batchDigest: record.digest, commits: committed.map((ticket, i) => ({ ticket, sha: String(i).repeat(40) })) }))))
+  const shas = ids => ids.map((ticket, i) => ({ ticket, sha: String(i).repeat(40) }))
+  if (committed) writeFileSync(join(dir, 'commit.json'), JSON.stringify(commit(sealed({ schemaVersion: 1, stage: 'batch-committed', runId, batchDigest: record.digest, committedAt, commits: shas(committed) }))))
+  if (abandoned) {
+    writeFileSync(join(dir, 'commits.json'), JSON.stringify({ runId, commits: shas(made) }))
+    const named = shas(made).filter(({ ticket }) => abandoned.includes(ticket)).map(({ ticket, sha }) => `${ticket} ${sha.slice(0, 8)}`)
+    writeFileSync(join(dir, 'abandoned.json'), JSON.stringify(sealed({ schemaVersion: 1, stage: 'batch-archived-without-commit', runId, archivedAt: committedAt, commitsMade: named })))
+  }
 }
 
 const entry = (n, role, roleId, lessons) => [
@@ -141,6 +148,23 @@ test('a ticket not committed, a batch never committed, and a record that is not 
   const { stdout } = await exec('bash', [SCRIPT, root])
   assert.match(stdout, /^L02 candidate cited=1 roles=1 last=none lifecycle=0 batches=1 lastBatch=rw-held\/T-2$/m)
   assert.doesNotMatch(stdout, /WARN - promote/)
+})
+
+test('a batch archived without commit counts the tickets its sealed note names as committed', async () => {
+  const root = makeRoot({ index: INDEX, active: entry(1, 'QA', 'qa', 'none') })
+  archiveBatch(root, 'rw-a', { openedAt: '2026-11-01T00:00:00Z', tickets: [{ id: 'T-1', lessons: ['L02'] }, { id: 'T-2', lessons: ['L02'] }], made: ['T-1', 'T-2'], abandoned: ['T-1'] })
+  const { stdout } = await exec('bash', [SCRIPT, root])
+  assert.match(stdout, /^L02 candidate cited=1 roles=1 last=none lifecycle=0 batches=1 lastBatch=rw-a\/T-1$/m)
+})
+
+test('a ticket committed after the stale window opened keeps its lesson from going stale; one committed before does not', async () => {
+  const thirty = Array.from({ length: 30 }, (_, i) => entry(i + 1, 'QA', 'qa', 'none')).join('\n')
+  const root = makeRoot({ index: INDEX, active: thirty })
+  archiveBatch(root, 'rw-new', { openedAt: '2026-11-05T00:00:00Z', committedAt: '2026-11-06T00:00:00.000Z', tickets: [{ id: 'T-1', lessons: ['L01'] }], committed: ['T-1'] })
+  archiveBatch(root, 'rw-old', { openedAt: '2026-11-01T00:00:00Z', committedAt: '2026-11-01T00:00:00.000Z', tickets: [{ id: 'T-2', lessons: ['L03'] }], committed: ['T-2'] })
+  const { stdout } = await exec('bash', [SCRIPT, root])
+  assert.doesNotMatch(stdout, /WARN - stale: L01/)
+  assert.match(stdout, /^WARN - stale: L03 active uncited in last 30 dispatches/m)
 })
 
 test('a lesson a committed ticket names that the index no longer holds is reported with its batch', async () => {

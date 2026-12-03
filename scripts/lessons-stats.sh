@@ -7,7 +7,8 @@
 # Bash + awk; node reads the archived batch records (batches/<run id>/). Reads
 # agents/lessons.md (index lines only) and every lifecycle file (active +
 # agents/archive/lifecycle-*.md, so counts survive rotation). A committed batch
-# ticket counts as one citing entry of role "batch". Prints one line per lesson
+# ticket counts as one citing entry of role "batch", and inside the stale window
+# when its batch committed after the window's oldest active entry. Prints one line per lesson
 # (lifecycle=N batches=M say where its count came from) plus WARN advisories for the Coach
 # thresholds in agents/coach.md -> Lessons Regime. Counts are printed, NEVER
 # written into the index. WARN never fails; exit 1 only on args/missing files.
@@ -37,7 +38,7 @@ BATCH_FILE=$(mktemp) || { echo "FAIL - files: no temporary file"; exit 1; }
 trap 'rm -f "$BATCH_FILE"' EXIT
 if ! command -v node >/dev/null 2>&1; then
   echo "INFO - batches: node not found; citations of batch tickets were not counted"
-elif ! node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { batchCitations } = await import(src); for (const { runId, ticket, lessons } of batchCitations(root)) console.log(`${runId}/${ticket}\t${lessons.join(" ")}`);' "$SCRIPT_DIR/../src/router-worker/lessons.mjs" "$ROOT" > "$BATCH_FILE"; then
+elif ! node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { batchCitations } = await import(src); for (const { runId, ticket, lessons, at } of batchCitations(root)) console.log(`${runId}/${ticket}\t${lessons.join(" ")}\t${at ?? ""}`);' "$SCRIPT_DIR/../src/router-worker/lessons.mjs" "$ROOT" > "$BATCH_FILE"; then
   echo "WARN - batches: the archived batch records could not be read (node said why, above); citations of batch tickets were not counted"
   : > "$BATCH_FILE"
 fi
@@ -74,9 +75,13 @@ BEGIN {
   close(index_file)
 }
 FILENAME == batch_file {
-  if (split($0, cols, "\t") != 2) next
+  if (split($0, cols, "\t") != 3) next
   ntok = split(cols[2], toks, " ")
-  for (ti = 1; ti <= ntok; ti++) cite(toks[ti], cols[1], "batch", "batches")
+  at = substr(cols[3], 1, 19)
+  for (ti = 1; ti <= ntok; ti++) {
+    cite(toks[ti], cols[1], "batch", "batches")
+    if (at > batch_at[toks[ti]]) batch_at[toks[ti]] = at
+  }
   next
 }
 FNR == 1 { entry = ""; role = "" }
@@ -84,7 +89,10 @@ FNR == 1 { entry = ""; role = "" }
   entry = $2; sub(/^\[/, "", entry); sub(/\]$/, "", entry)
   role = ""
   if (match($0, /\([^)]*\)/)) role = substr($0, RSTART + 1, RLENGTH - 2)
-  if (FILENAME == active_file) active_entries[++active_n] = entry
+  if (FILENAME == active_file) {
+    active_entries[++active_n] = entry
+    active_at[active_n] = (match($0, /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/) ? substr($0, RSTART, RLENGTH) : "")
+  }
   next
 }
 /^- Lessons:/ {
@@ -111,7 +119,9 @@ END {
     if (c >= fold_min && r >= fold_roles)
       printf "WARN - fold: %s cited=%d roles=%d -> Coach: fold proposal (coach.md Lessons Regime)\n", id, c, r
     if (status[id] == "active" && active_n >= stale_window) {
-      hit = 0
+      # A ticket committed since the window opened is a dispatch inside it.
+      since = active_at[active_n - stale_window + 1]
+      hit = (since != "" && batch_at[id] >= since)
       for (j = active_n - stale_window + 1; j <= active_n; j++) if ((id SUBSEP active_entries[j]) in cited_in) hit = 1
       if (!hit) printf "WARN - stale: %s active uncited in last %d dispatches -> obsolete candidate (Coach judges; new lessons may trip this)\n", id, stale_window
     }
