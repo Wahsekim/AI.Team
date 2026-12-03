@@ -320,6 +320,7 @@ test('CLI: before --receipt prints the run id, the digest, what the owner is tol
   assert.deepEqual([receipt.startedAsIs, receipt.preexisting], [true, ['notes.txt']]);
   const { previous, added, removed } = record.triggerChanges;
   assert.deepEqual([receipt.triggerChanges, receipt.outsideCommits, receipt.ceiling], [{ previous, addedCount: added.length, removedCount: removed.length, added, removed }, record.outsideCommits, record.ceiling]);
+  assert.deepEqual(receipt.reviewEstimate, { authorization: 300000, reviewers: [], warnings: [] }, 'no ticket is flagged for a reviewer');
   assert.match(receipt.smoke, /^none for kit \S+ on Claude Code \S+$/);
   assert.match(receipt.next, /Workflow tool with \{"scriptPath":.*rw-batch\.mjs after RESULT\.json/);
   const full = Buffer.byteLength(JSON.stringify(record, null, 2) + '\n'), short = Buffer.byteLength(done.stdout);
