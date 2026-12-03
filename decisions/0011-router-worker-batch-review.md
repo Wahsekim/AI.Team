@@ -403,3 +403,56 @@ still opens with commits made outside the kit that no outside review read;
 `before` names them for the owner's spot review, as before, and they bring the
 periodic review closer. The stricter reading makes `before` refuse while any
 known commit made outside the kit has no outside review of each reviewer.
+
+## Amendment of 2026-12-02: an outside review holds the diff and asks the triggered reviewers
+
+Status: Proposed (the owner has not confirmed it; merging the pull request
+that adds this amendment ratifies it).
+
+On a deployed instance, five small commits on two configuration files (1 to
+30 changed lines each) took ten reviewer dispatches and about 396,000 metered
+tokens. Each brief was about 850 lines, of which the change was a few. Three
+reviewers wrote that the brief gave no diff, so they could not tell which
+lines a commit changed. Both reviewers were dispatched for every commit, the
+Architect each time on a file no Architect trigger names.
+
+This amendment changes three points of the amendment of 2026-12-01. The
+reading list, the rules, the files to open and the evidence the judging asks
+for stay as they were.
+
+1. **The brief holds each commit's diff:** its patch against its first
+   parent, after its changed paths, bounded as the diff of a batch brief is.
+   Decision 11 gives a batch reviewer "the changes and the full flagged
+   files"; an outside reviewer now gets both too. This replaces "no diff" in
+   the amendment of 2026-12-01.
+2. **The kit asks only the reviewers a commit's paths require,** by the rule
+   of decision 3 on the paths Git gives for the commit: the trigger list as it
+   stands, both parts, and Security for a commit that changes a path a batch
+   froze as sensitive (decision 6). A commit that requires a reviewer is
+   always in that reviewer's brief. For a reviewer no commit requires, the kit
+   makes no brief and records the commits as not triggering it
+   (`not-triggered` in `reviews/outside.jsonl`, with the triggers that decided
+   for each commit). A commit that requires neither reviewer is recorded so
+   for each. The PM types no part of that decision. Such a commit is not
+   passed: it stays in that reviewer's periodic review (decision 7), which
+   reads what no triggered review passed. No batch freezes the list for an
+   outside review: what the list lost since the newest batch froze it is
+   written to the ledger for the owner's spot review when the call records a
+   brief or a `not-triggered` line (decision 10), and each line keeps the
+   digest of the list that decided. Before the first batch (no intact
+   archived batch record), nobody has audited the list and no sensitive path
+   is declared, so no reviewer is spared a commit: each reviewer asked gets
+   the brief over every commit it has not judged, with the diffs, as before
+   this amendment, and the brief and the command's output say so.
+3. **One review covers the commits since the last one.** One brief holds
+   every commit that requires the reviewer, and one accepted report records
+   each. The PM asks once, before the push, not once for each commit.
+
+Kept open for the owner:
+
+- The sensitive paths are those of every archived batch record. The narrower
+  reading takes the newest batch's only.
+- Every changed path of a briefed commit stays a file to open. A batch brief
+  asks only for the paths that matched a trigger; the cheaper reading does the
+  same here.
+- A periodic brief still holds no diff.

@@ -49,9 +49,11 @@
 // periodic --no-answer "<reason>" --reviewer <security|architect> --instance <instance-root>
 //   Records an attempt that brought no answer. Not obtained twice is reported to the owner and stops no batch.
 // outside-brief --reviewer <security|architect> --instance <instance-root> [--commit <sha> ...]
-//   Between batches (ADR 0011, amendment of 2026-12-01): prints and records the brief over the commits made on the product outside
-//   the kit that no accepted outside review of the reviewer judged: those the batch records name, those since the newest batch, and
-//   each one --commit names (a commit made before the first batch). Enters the review state. They count toward the periodic review.
+//   Between batches (ADR 0011, amendments of 2026-12-01 and 2026-12-02): prints and records one brief, each commit's diff in it, over
+//   the commits made on the product outside the kit that no accepted outside review of the reviewer judged and whose paths the review
+//   list gives to the reviewer (every one before the first batch): those the batch records name, those since the newest batch, and each one --commit names (a commit made
+//   before the first batch). Enters the review state. When no commit triggers the reviewer, makes no brief: records the commits as
+//   not triggering it and prints that record. They count toward the periodic review.
 // outside --reviewer <security|architect> --transcript <agent-*.jsonl> --instance <instance-root> [--meter METER.json] [REPORT.json]
 // outside --no-answer "<reason>" --reviewer <security|architect> --instance <instance-root>
 //   Judges it like a periodic review and appends it to reviews/outside.jsonl; holds nothing.
@@ -124,6 +126,7 @@ if (process.argv[2] === 'periodic-brief' || process.argv[2] === 'outside-brief')
   if (!options['--reviewer'] || !options['--instance']) { console.error(USAGE); process.exit(1); }
   const common = { teamRoot: join(resolve(options['--instance']), 'kit'), instanceRoot: resolve(options['--instance']), reviewer: options['--reviewer'] };
   const made = outside ? outsideBrief({ ...common, commits }) : periodicBrief(common);
+  if (made.notice) console.error(made.notice);
   // With nothing to review, the record is printed.
   if (made.prompt) await new Promise(done => process.stdout.write(made.prompt, done)); else print(made);
   process.exit();

@@ -19,7 +19,7 @@ export { REVIEW_FILE };
 // Each brief is recorded, sealed, in rw-batch-review-<reviewer>.json, which the judging of the review reads.
 const KIT = fileURLToPath(new URL('../../', import.meta.url));
 const PROTOCOL = 'agents/router-worker-review.md', KIT_PROTOCOL = 'config/router-worker/review-protocol.md';
-const DIFF_CAP = 60000;
+export const DIFF_CAP = 60000;
 // A fence longer than any backtick run in the text, so the text cannot close it.
 export const fenced = (text, info = '') => { const fence = '`'.repeat(Math.max(4, ...(text.match(/`+/g) ?? []).map(run => run.length + 1))); return `${fence}${info}\n${text}${text.endsWith('\n') ? '' : '\n'}${fence}`; };
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
@@ -123,7 +123,7 @@ function blocksOf({ path, diff }) {
 }
 // Over the cap, each changed path in ticket order, shown as fully as the room left allows; once not even its line fits, one line
 // names the rest while it fits and counts the others. Every character of the section counts against the cap.
-function overCap({ whole, files }, resumed) {
+export function overCap({ whole, files }, resumed) {
   const intro = `The diff is ${whole.length} characters, over the cap of ${DIFF_CAP}. Each changed path follows in ticket order: its whole diff while this section fits in the cap, otherwise its removed lines, otherwise a line naming it.`;
   const rest = (paths, named = 0) => `${paths.length} more changed path(s) of the tickets above are not shown here${named ? `: ${paths.slice(0, named).join(', ')}${named < paths.length ? `, and ${paths.length - named} more` : ''}` : ''}. Open each with your Read tool for its change. Their removed lines are not in this brief: report a rule that rests on them as not-checked, and do not guess.`;
   const reserved = rest(files.map(file => file.path)).length;
