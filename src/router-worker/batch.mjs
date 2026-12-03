@@ -24,6 +24,7 @@ import { unusedSetup, setupDigest, setupProblem, usedLine, OWNER_COMMAND as SETU
 import { pinnedKit } from './smoke-evidence.mjs';
 import { RULE_FILES, MAX_RULE_BYTES, markerLine } from './worker-rules.mjs';
 import { reviewHistory, reviewEstimate } from './review-estimate.mjs';
+import { lessonsWellFormed, unindexedLessons, LESSONS_FILE, MAX_LESSONS } from './lessons.mjs';
 
 // ADR 0010, decisions 8 to 12: the one command a PM runs before a batch in a standing Router/Worker team.
 // It builds the engine's inputs from the PM's tickets, checks the product repository, computes the ceiling,
@@ -44,7 +45,7 @@ export const HOOKS_FIRST = 'A commit by hand runs the repository\'s commit hooks
 export const HOOKS_MOVED = `The repository's commit hooks were changed or moved since the batch opened. ${HOOKS_FIRST}`;
 const MODE_FILE = 'profiles/team-mode.json', JOURNAL = 'holiday/.switch-in-progress.json', LEDGER = 'pm-decisions.md';
 const IN_PROGRESS = ['index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'rebase-merge', 'rebase-apply'];
-const TICKET_FIELDS = ['id', 'title', 'goal', 'acceptance', 'paths', 'estimate'], TICKET_OPTIONAL = ['expectedPaths', 'commitMessage', 'dependsOn', 'riskFlags', 'moves', 'deletes', 'resume', 'continues', 'replan', 'verificationCommands', 'package', 'methods', 'setupCommands'], BATCH_FIELDS = ['tickets', 'verificationCommands', 'sensitivePaths', 'nextLifecycleNumber'];
+const TICKET_FIELDS = ['id', 'title', 'goal', 'acceptance', 'paths', 'estimate'], TICKET_OPTIONAL = ['expectedPaths', 'commitMessage', 'dependsOn', 'riskFlags', 'moves', 'deletes', 'resume', 'continues', 'replan', 'verificationCommands', 'package', 'methods', 'setupCommands', 'lessons'], BATCH_FIELDS = ['tickets', 'verificationCommands', 'sensitivePaths', 'nextLifecycleNumber'];
 // The compiler's estimate is input-side; outputTokens is the PM's estimate in the unit the engine's gate meters.
 const INPUT_ESTIMATE = ['execTokens', 'checkTokens', 'reworkTokens'], ESTIMATE = [...INPUT_ESTIMATE, 'outputTokens'], MAX_PATHS = 100, MAX_FLAGS = 10;
 // ADR 0010, amendment of 2026-11-27: what the PM writes for a ticket that runs again.
@@ -197,6 +198,7 @@ function checkBatch(batch, known, choices) {
       && new Set(ticket.riskFlags.map(flag => flag.toLowerCase())).size === ticket.riskFlags.length),
       `Ticket ${ticket.id}: riskFlags must list 1 to ${MAX_FLAGS} plain names ("auth", "payments"), each named once`);
     need(ticket.setupCommands === undefined || !setupProblem(ticket.setupCommands), `Ticket ${ticket.id}: ${setupProblem(ticket.setupCommands)}`);
+    need(ticket.lessons === undefined || lessonsWellFormed(ticket.lessons), `Ticket ${ticket.id}: lessons must list 1 to ${MAX_LESSONS} lesson ids as ${LESSONS_FILE} writes them ("L07"), each named once`);
     const files = ticket.paths.filter(path => !path.endsWith('/**'));
     need(ticket.expectedPaths === undefined ? files.length > 0 : strings(ticket.expectedPaths), `Ticket ${ticket.id} grants only folders; add "expectedPaths" with at least one file the worker is expected to touch`);
     if (ticket.dependsOn === undefined) return;
@@ -529,6 +531,8 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     try { bundle = loadMethods(); } catch (error) { if (error instanceof MethodError) need(false, `The kit's method catalog cannot be verified (${error.message}); nothing was started. Restore the kit's pinned config/router-worker/catalog.json and agents/skill-packs/ files`); throw error; }
     const choices = methodChoices(bundle);
     checkBatch(batch, new Set(archived.map(entry => entry.id.toLowerCase())), choices);
+    const unindexed = unindexedLessons(instance, batch.tickets);
+    need(!unindexed.length, `These lessons are not in the index ${LESSONS_FILE}: ${unindexed.join('; ')}. A ticket names only lessons the index holds: drop the id, or have the Coach add the lesson first. Nothing was started`);
     // Read again under the lock below; checked now as well, since it needs nothing from the product.
     confirmedOnly(batch, early); setupConfirmation(instance, batch);
     withinOutput(batch, early);
@@ -638,7 +642,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
       limits, ceiling: { outputTokens: ceiling, stopLine: Math.floor(ceiling * 4 / 5) },
       tickets: batch.tickets.map((ticket, i) => ({ id: ticket.id, title: ticket.title, goal: ticket.goal, acceptance: ticket.acceptance, commitMessage: ticket.commitMessage ?? `${ticket.id}: ${ticket.title}`, paths: ticket.paths, expectedPaths: inputs[i].proposal.expectedPaths, dependsOn: ticket.dependsOn ?? [], moves: ticket.moves ?? [], deletes: ticket.deletes ?? [], declared: declaredOf(ticket, batch.sensitivePaths),
         // The receipt of each method injected into the frozen brief, or "none": what the PM chose, counted at settle.
-        methods: Object.fromEntries(Object.entries(ticket.methods).map(([duty, id]) => [duty, id === 'none' ? 'none' : selectMethods(bundle, methodCatalog(bundle), [id], duty, [id])[0].receipt])), earlierRuns: { runs: ran[i].runs, count: ran[i].count }, ...(ticket.continues ? { continues: ticket.continues } : {}), ...(ticket.replan ? { replan: ticket.replan } : {}), ...(ticket.verificationCommands ? { verificationCommands: ticket.verificationCommands } : {}), ...(ticket.setupCommands ? { setupCommands: ticket.setupCommands } : {}),
+        methods: Object.fromEntries(Object.entries(ticket.methods).map(([duty, id]) => [duty, id === 'none' ? 'none' : selectMethods(bundle, methodCatalog(bundle), [id], duty, [id])[0].receipt])), earlierRuns: { runs: ran[i].runs, count: ran[i].count }, ...(ticket.continues ? { continues: ticket.continues } : {}), ...(ticket.replan ? { replan: ticket.replan } : {}), ...(ticket.verificationCommands ? { verificationCommands: ticket.verificationCommands } : {}), ...(ticket.setupCommands ? { setupCommands: ticket.setupCommands } : {}), ...(ticket.lessons ? { lessons: ticket.lessons } : {}),
         ...(packages[i] ? { package: { name: packages[i].name, dir: packages[i].dir, interfaces: packages[i].interfaces, ...(packages[i].conventions ? { conventions: { path: packages[i].conventions.path, digest: packages[i].conventions.digest } } : {}) } } : {}), ...(plans[i] ? { resume: { patch: plans[i].patch, digest: plans[i].digest, paths: plans[i].paths, content: contentOf(productRoot, plans[i].paths) } } : {}) })),
       ...(runsAgain.length ? { runsAgain } : {}), ...(team ? { packages: { file: PACKAGES, digest: team.digest, packages: team.packages.map(({ name, dir, interfaces }) => ({ name, dir, interfaces })) } } : {}), sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands, review, reviewWrappers, reviewEstimate: estimated, triggerChanges: triggerChanges(lastFrozen, review), outsideCommits: outside, ...(setup ? { setup } : {}),
       // The files the sections of the arguments were rendered from; smoke-verify walks each section by these sizes and digests.
