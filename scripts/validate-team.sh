@@ -926,8 +926,10 @@ fi
 # ------------- check 10: coaching and hardening upkeep of Router/Worker batches (agents/pm.md steps 14-15)
 # WARNs only: both are the PM's dispatches, which the kit cannot make.
 UK_SRC="src/router-worker/upkeep.mjs"
-if [ "$DEPLOYED" = 1 ] && [ "$TWO_ROOT" = 1 ] && [ -d "$ROOT/batches" ] && [ -f "$KIT/$UK_SRC" ] && command -v node >/dev/null 2>&1; then
-  if UK_OUT=$(node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { upkeepWarnings } = await import(src); for (const line of upkeepWarnings(root)) console.log(line.replace(/\n/g, " "));' "$KIT/$UK_SRC" "$ROOT" 2>&1); then
+if [ "$DEPLOYED" = 1 ] && [ "$TWO_ROOT" = 1 ] && [ -d "$ROOT/batches" ] && [ -f "$KIT/$UK_SRC" ]; then
+  if ! command -v node >/dev/null 2>&1; then
+    skip "rw-upkeep" "node not found — coaching triggers and the hardening count of the batches were not checked"
+  elif UK_OUT=$(node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { upkeepWarnings } = await import(src); for (const line of upkeepWarnings(root)) console.log(line.replace(/\n/g, " "));' "$KIT/$UK_SRC" "$ROOT" 2>&1); then
     if [ -z "$UK_OUT" ]; then
       pass "rw-upkeep" "no coaching trigger left undrained; the hardening workflow status fits the committed batches"
     else
