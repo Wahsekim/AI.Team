@@ -15,11 +15,12 @@ import { live, ticket, batchOf, runBatch } from './fixtures/router-worker/review
 // exec and check hold the brief (its one line on the rules, +88) and the duty's rules section (11695 and 11726 bytes on these
 // fixtures' files); each ceiling is the brief's own plus that section, so the brief has the room it had. args hold the three
 // sections once (+37340) and record those and each file's digest and size (+38634).
+// Each worker role file carries a Rules heading (+268 bytes per role file: +270 on exec and check, +810 on args and record).
 const CEILINGS = {
-  bare: { exec: 15940, check: 15670, args: 46250, record: 56940 },
-  package: { exec: 16590, check: 16370, args: 47650, record: 58940 },
-  resumed: { exec: 16190, check: 15670, args: 46550, record: 57740 },
-  reviewed: { exec: 15940, check: 15670, args: 46250, record: 56940, reviewer: 42600 },
+  bare: { exec: 16210, check: 15940, args: 47060, record: 57750 },
+  package: { exec: 16860, check: 16640, args: 48460, record: 59750 },
+  resumed: { exec: 16460, check: 15940, args: 47360, record: 58550 },
+  reviewed: { exec: 16210, check: 15940, args: 47060, record: 57750, reviewer: 42600 },
 };
 const ROLES = ['exec', 'check', 'args', 'record', 'reviewer'];
 const write = (root, path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
