@@ -252,6 +252,34 @@ test('a reviewer no commit triggers gets no brief: the kit records the commits a
   assert.equal((await next(f)).errors, undefined, 'no batch waits for a reviewer that is not asked');
 });
 
+test('before the first batch no reviewer is spared a commit: no list was audited and no sensitive path declared, so each reviewer asked reads every commit', async t => {
+  const f = team(t);
+  const rates = byHand(f, 'billing/rates.js'), notes = byHand(f, 'docs/notes.md');
+  for (const reviewer of ['security', 'architect']) {
+    const made = f.outsideBrief(reviewer, [rates, notes]);
+    assert.equal(made.errors, undefined, JSON.stringify(made.errors));
+    assert.deepEqual(made.record.tickets.map(item => item.shas), [[rates], [notes]], `${reviewer} is briefed on every commit`);
+    assert.equal(made.record.triggers, undefined, 'no trigger decided which commit goes to whom');
+    assert.match(made.notice, /^Every commit is in this brief: no archived batch has frozen the review list/);
+    assert.match(made.brief, /^Review: required \(no archived batch has frozen the review list yet, so every commit goes to each reviewer asked\)$/m);
+    assert.ok(made.brief.includes('+// billing/rates.js by hand'), 'the diff is still in the brief');
+    assert.equal(f.outside(reviewer, transcriptOf(f, made)).outcome, 'accepted');
+  }
+  assert.ok(!f.outsideLines().some(line => line.outcome === 'not-triggered'));
+});
+
+test('the triggers the list lost since the newest batch are written once, by the call that records something', async t => {
+  const f = team(t);
+  projectTrigger(f, 'scan-config', '.scan.toml');
+  await committed(f, [ticket('US-01', ['src/one.js'])]);
+  writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [], rules: [], adrs: [] }));
+  byHand(f, 'src/session/login.js');
+  const lost = () => f.ledger().match(/REVIEW TRIGGERS REMOVED OR NARROWED since the newest batch/g) ?? [];
+  assert.equal(f.outsideBrief('security').errors, undefined);
+  assert.match(refusal(f.outsideBrief('security')).reason, /has no judged transcript/);
+  assert.equal(lost().length, 1, 'a refused call writes no second line');
+});
+
 test('a brief whose diff holds lines like a brief\'s markers, lines too long to read, carriage returns and a fence reads back from its file and is accepted; a diff over the cap is shown path by path as in a batch brief', async t => {
   const f = team(t);
   await committed(f, [ticket('US-01', ['src/one.js'])]);

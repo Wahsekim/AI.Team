@@ -151,7 +151,7 @@ function render({ kind, reviewer, id, attempt, interval, tickets, diff, product,
   const ticketText = tickets.map(item => [`### ${item.id}: ${plain(item.title)}`,
     ...(item.runs.length ? [`Committed as ${item.shas.join(', ')} (run ${item.runs.join(', ')})`, `Goal: ${plain(item.goal)}`, 'Acceptance:', lines(item.acceptance.map(plain))]
       : [`Committed as ${item.shas.join(', ')}, outside the kit: no ticket states its goal or acceptance; judge the change by the rules`]),
-    ...(outside ? [`Review: required (${item.because.map(entry => `${entry.trigger ?? `declared ${plain(entry.declared)}`} on ${plain(entry.path)}`).join(', ')})`] : []),
+    ...(outside ? [`Review: required (${item.because.length ? item.because.map(entry => `${entry.trigger ?? `declared ${plain(entry.declared)}`} on ${plain(entry.path)}`).join(', ') : 'no archived batch has frozen the review list yet, so every commit goes to each reviewer asked'})`] : []),
     `Files to open with your Read tool, every one, as they stand now, and to report in filesRead. ${OPEN_RULE}:`, toOpen(product, item, 'deleted since'),
     ...(outside ? [`Changed paths of the commit: ${item.changedPaths.join(', ')}`] : [])].join('\n')).join('\n\n');
   return bounded([heading(kind, reviewer, id, attempt),
@@ -242,12 +242,15 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = []) {
     const listed = new Map(), changedOf = sha => listed.get(sha) ?? listed.set(sha, (git(product, 'diff-tree', '--root', '--cc', '--no-commit-id', '--name-only', '--no-renames', '-r', '-z', sha) ?? '').split('\0').filter(Boolean)).get(sha);
     scope = scope.filter(entry => entry.runId || changedOf(entry.sha).length);
     if (!scope.length) return noBrief('nothing-to-review', `NOTHING TO REVIEW: the ${counted.length} ${kind.noun} counted change no file`);
-    let decided = {}, notice;
-    if (kind === KINDS.outside) {
-      const frozen = archivesOf(instance).map(run => readJSON(join(instance, ARCHIVE, run, 'batch.json'))).filter(record => intact(record, 'batch-open')).sort((a, b) => a.openedAt.localeCompare(b.openedAt));
-      // Decision 10: no batch freezes the list here, so what it lost since the newest batch froze it is named for the owner now.
-      const lost = triggerChanges(frozen.at(-1)?.review, review).removed;
-      if (lost.length) appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} ${kind.word} ${id} ${reviewer} REVIEW TRIGGERS REMOVED OR NARROWED since the newest batch (owner spot review): ${lost.slice(0, 20).map(plain).join(', ')}${lost.length > 20 ? `, ... (${lost.length} in all)` : ''}.\n`);
+    let decided = {}, notice, spotReview = () => {};
+    const frozen = kind === KINDS.outside ? archivesOf(instance).map(run => readJSON(join(instance, ARCHIVE, run, 'batch.json'))).filter(record => intact(record, 'batch-open')).sort((a, b) => a.openedAt.localeCompare(b.openedAt)) : [];
+    // Before the first batch nobody has audited the list and no sensitive path is declared, so no reviewer is spared a commit.
+    if (kind === KINDS.outside && !frozen.length) notice = `Every commit is in this brief: no archived batch has frozen the review list or declared sensitive paths yet, so each reviewer asked reads every commit made outside the kit that it has not judged.`;
+    if (frozen.length) {
+      // Decision 10: no batch freezes the list here, so what it lost since the newest batch froze it is named for the owner, once
+      // the call records something.
+      const lost = triggerChanges(frozen.at(-1).review, review).removed;
+      if (lost.length) spotReview = () => appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} ${kind.word} ${id} ${reviewer} REVIEW TRIGGERS REMOVED OR NARROWED since the newest batch (owner spot review): ${lost.slice(0, 20).map(plain).join(', ')}${lost.length > 20 ? `, ... (${lost.length} in all)` : ''}.\n`);
       // A path a batch froze as sensitive sends the commit that changes it to Security, as it sends a ticket granted it (decision 6).
       const sensitive = [...new Set(frozen.flatMap(record => record.sensitivePaths ?? []))];
       const triggers = scope.map(({ sha }) => {
@@ -258,8 +261,8 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = []) {
       const why = `${spared.length} commit(s) made outside the kit change no path that the review list gives to ${reviewer}: ${some(spared.map(sha => `${sha.slice(0, 8)} (${changedOf(sha).slice(0, 3).map(plain).join(', ')}${changedOf(sha).length > 3 ? ', ...' : ''})`), '; ')}`;
       decided = { triggers, reviewList: review.digest };
       scope = scope.filter(entry => !spared.includes(entry.sha));
-      if (!scope.length) return noBrief('not-triggered', `NOT TRIGGERED: no brief; the review list gives ${reviewer} no path of ${spared.length} commit(s) made outside the kit (${some(spared.map(sha => sha.slice(0, 8)), ', ')}); they stay in its periodic review`,
-        decided, `No brief was made for ${reviewer}, and it is not to be dispatched: ${why}. The kit recorded it in ${kind.file}; they stay in ${reviewer}'s periodic review. `);
+      if (!scope.length) { spotReview(); return noBrief('not-triggered', `NOT TRIGGERED: no brief; the review list gives ${reviewer} no path of ${spared.length} commit(s) made outside the kit (${some(spared.map(sha => sha.slice(0, 8)), ', ')}); they stay in its periodic review`,
+        decided, `No brief was made for ${reviewer}, and it is not to be dispatched: ${why}. The kit recorded it in ${kind.file}; they stay in ${reviewer}'s periodic review. `); }
       if (spared.length) notice = `Not in this brief: ${why}. The kit records it with this review; they stay in ${reviewer}'s periodic review.`;
     }
     // One entry per ticket id; a ticket committed in two batches is read once, with both commits.
@@ -288,6 +291,7 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = []) {
     const record = sealed({ schemaVersion: 1, stage: kind.briefStage, id, reviewer, wrapper: period.wrappers[reviewer], attempt, briefDigest, madeAt: at, interval, intervalSource, counted,
       tickets: tickets.map(({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links }) => ({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links })),
       ruleIds: rules.map(rule => rule.id), adrs: review.adrs, ...decided, ...(retryReason ? { retryReason } : {}) });
+    spotReview();
     const made = keepBrief(briefFileOf(instance, id, reviewer, attempt), body, briefDigest), path = join(instance, BRIEF_FILE(kind, reviewer));
     writeFileSync(`${path}.tmp`, JSON.stringify({ schemaVersion: 1, id, reviewer, entries: [...briefs, record] }, null, 2) + '\n'); renameSync(`${path}.tmp`, path);
     return { ...made, record, ...(notice ? { notice } : {}) };

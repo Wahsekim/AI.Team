@@ -1571,10 +1571,15 @@ the rules of a [periodic review](#periodic-review), with these differences.
   matched on the paths Git gives for the commit. A commit that changes a path
   an archived batch record froze in `sensitivePaths` requires Security on
   every path it changed, as a ticket granted such a path does. The PM names
-  neither paths nor reviewers. No batch freezes the list here, so each
-  `outside-brief` writes what the list lost since the newest archived batch
-  froze it to the ledger, `OUTSIDE REVIEW <id> <reviewer> REVIEW TRIGGERS
-  REMOVED OR NARROWED since the newest batch (owner spot review)`. Every
+  neither paths nor reviewers. No batch freezes the list here, so an
+  `outside-brief` that records a brief or a `not-triggered` line first writes
+  what the list lost since the newest archived batch froze it to the ledger,
+  `OUTSIDE REVIEW <id> <reviewer> REVIEW TRIGGERS REMOVED OR NARROWED since
+  the newest batch (owner spot review)`; a refused call writes nothing. With
+  no intact archived batch record, no list has been audited and no sensitive
+  path declared, so no commit is left out: R's brief holds every commit of its
+  scope, with its diff, as before the amendment of 2026-12-02, the brief's
+  `Review:` line and stderr say so, and the line keeps no `triggers`. Every
   changed path of a briefed commit is a file to open, not only the paths that
   matched. The commits of R's scope that do not require R are counted with the
   review, kept in its line (`triggers`) and named on stderr by
@@ -1584,7 +1589,10 @@ the rules of a [periodic review](#periodic-review), with these differences.
   TRIGGERED` to the ledger and prints the line, whose `next` names the commits
   with their first paths. R is not dispatched. Such a commit counts as judged
   for R's outside review and is not passed: it stays in R's periodic scope, as
-  a ticket no trigger flagged does.
+  a ticket no trigger flagged does, and counts toward the periodic interval.
+  A recorded `not-triggered` decision is not made again when
+  `profiles/review.json` later widens, as a batch ticket's flags stay those
+  frozen at `before`; the periodic review reads such a commit.
 - **One brief for many commits.** One brief holds every commit of R's scope
   that triggers R, each `--commit` among them, and one accepted report records
   each of them. The PM asks once, before the push, over all the commits since

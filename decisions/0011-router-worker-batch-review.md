@@ -437,8 +437,13 @@ for stay as they were.
    passed: it stays in that reviewer's periodic review (decision 7), which
    reads what no triggered review passed. No batch freezes the list for an
    outside review: what the list lost since the newest batch froze it is
-   written to the ledger for the owner's spot review when the brief is asked
-   (decision 10), and each line keeps the digest of the list that decided.
+   written to the ledger for the owner's spot review when the call records a
+   brief or a `not-triggered` line (decision 10), and each line keeps the
+   digest of the list that decided. Before the first batch (no intact
+   archived batch record), nobody has audited the list and no sensitive path
+   is declared, so no reviewer is spared a commit: each reviewer asked gets
+   the brief over every commit it has not judged, with the diffs, as before
+   this amendment, and the brief and the command's output say so.
 3. **One review covers the commits since the last one.** One brief holds
    every commit that requires the reviewer, and one accepted report records
    each. The PM asks once, before the push, not once for each commit.

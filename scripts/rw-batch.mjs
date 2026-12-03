@@ -51,7 +51,7 @@
 // outside-brief --reviewer <security|architect> --instance <instance-root> [--commit <sha> ...]
 //   Between batches (ADR 0011, amendments of 2026-12-01 and 2026-12-02): prints and records one brief, each commit's diff in it, over
 //   the commits made on the product outside the kit that no accepted outside review of the reviewer judged and whose paths the review
-//   list gives to the reviewer: those the batch records name, those since the newest batch, and each one --commit names (a commit made
+//   list gives to the reviewer (every one before the first batch): those the batch records name, those since the newest batch, and each one --commit names (a commit made
 //   before the first batch). Enters the review state. When no commit triggers the reviewer, makes no brief: records the commits as
 //   not triggering it and prints that record. They count toward the periodic review.
 // outside --reviewer <security|architect> --transcript <agent-*.jsonl> --instance <instance-root> [--meter METER.json] [REPORT.json]
