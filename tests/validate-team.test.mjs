@@ -839,6 +839,22 @@ test('ADR 0009: complete two-root deployment passes; kit content is not scanned 
   })
 })
 
+test('a two-root team keeps its own band rows in agents/pm.local.md; band rows anywhere else still fail', async () => {
+  const local = '# PM rules of this team\n\n| Tier | Shape | Start band (tokens) |\n|---|---|---|\n| rw-doc-check | document check | 40-55K |\n'
+  await withFixture({ ...TWO_ROOT, 'agents/pm.local.md': local }, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out); assert.match(out, /PASS - drift-bands/)
+  })
+  await withFixture({ ...TWO_ROOT, 'agents/pm.local.md': local, 'agents/router-worker-router.md': local }, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 1, out); assert.match(out, /FAIL - drift-bands: [^\n]*: agents\/router-worker-router\.md \n/)
+  })
+  await withFixture({ ...COMPLETE_DEPLOYMENT, 'agents/pm.local.md': local }, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 1, out); assert.match(out, /FAIL - drift-bands: [^\n]*agents\/pm\.local\.md/)
+  })
+})
+
 test('ADR 0009: an unversioned kit validates with a WARN, never a silent pass', async () => {
   await withFixture(TWO_ROOT, async root => {
     const { code, out } = await runValidator(root, '--mode', 'deployment')
@@ -1019,6 +1035,7 @@ test('a Router/Worker deployment warns on a coaching trigger undrained for two b
     ...TWO_ROOT,
     'profiles/project.md': `# Project profile\n\nworkflow_status:\n  WF-18: "${wf18}"\n`,
     'memory/pm.md': `# PM memory\n\nlast_coaching_lifecycle_entry: ${coaching}\nlast_hardening_reset_entry: none\n`,
+    'agents/lifecycle.md': `# Lifecycle\n\n${Array.from({ length: 30 }, (_, i) => `## [${String(i + 1).padStart(3, '0')}] Worker (worker) - x\n`).join('')}\nNext NNN to assign: 031\n`,
     ...batch('rw-a', 1, 1, ['US-01'], [{ code: 'LIFECYCLE_ENTRIES', detail: '10' }]),
     ...batch('rw-b', 2, 10, ['US-02'], []),
     ...batch('rw-c', 3, 20, [], []),
@@ -1036,5 +1053,10 @@ test('a Router/Worker deployment warns on a coaching trigger undrained for two b
   await withKit(team('enabled', '[030]'), async root => {
     const { code, out } = await runValidator(root, '--mode', 'deployment')
     assert.equal(code, 0, out); assert.match(out, /PASS - rw-upkeep:/)
+  })
+  await withKit(team('enabled', '[040]'), async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out)
+    assert.match(out, /WARN - rw-upkeep: last_coaching_lifecycle_entry is \[040\] in memory\/pm\.md, at or above the lifecycle counter \(Next NNN to assign: 031\).*set it to the lifecycle entry of the Coach's last dispatch/)
   })
 })

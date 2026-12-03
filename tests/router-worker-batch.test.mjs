@@ -1085,6 +1085,23 @@ test('settle records and prints the coaching triggers and the hardening count of
   assert.match(f.read('pm-decisions.md'), /SETTLED \(clear\).*; coaching due \(LIFECYCLE_ENTRIES\); hardening 2 of 25 committed ticket\(s\)\.\n/);
 });
 
+test('a batch marked not metered still seals its coaching triggers and the hardening count; only a limit reached is not judged', async t => {
+  const guard = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' }, agents: { guardian: () => ({ verdict: 'runaway', findings: ['the worker looped'], summary: 'not clean' }) } });
+  assert.equal(guard.after().errors, undefined);
+  const marked = markNotMetered({ teamRoot: guard.kit, instanceRoot: guard.root, reason: 'no meter on this machine' });
+  assert.equal(marked.errors, undefined, JSON.stringify(marked.errors));
+  assert.ok(marked.upkeep.coaching.triggers.some(item => item.code === 'BATCH_FINDINGS' && /GUARDIAN_NOT_CLEAN/.test(item.detail)), JSON.stringify(marked.upkeep));
+  assert.equal(marked.upkeep.coaching.due, true);
+  assert.deepEqual(marked.upkeep.coaching.notJudged, ['LIMIT_REACHED: the batch was not metered, so no usage was set against its authorizations']);
+  assert.match(guard.read('pm-decisions.md'), /NOT METERED .*; coaching due \(BATCH_FINDINGS\); hardening 0 of 25 committed ticket\(s\)/);
+  const clean = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 't\n' } });
+  assert.equal(clean.after().errors, undefined); assert.equal(clean.commit().errors, undefined);
+  writeFileSync(join(clean.root, 'profiles/project.md'), 'workflow_status:\n  WF-18: "enabled"\n');
+  const counted = markNotMetered({ teamRoot: clean.kit, instanceRoot: clean.root, reason: 'no meter on this machine', runId: clean.open.runId });
+  assert.equal(counted.upkeep.hardening.committedTicketsSinceReset, 2);
+  assert.deepEqual(JSON.parse(readFileSync(join(clean.root, 'batches', clean.open.runId, 'settlement.json'), 'utf8')).upkeep, counted.upkeep, 'sealed in the mark');
+});
+
 test('the next batch does not open until the last one is settled, or marked as not metered with a reason', async t => {
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }), next = () => f.before(batchOf(ticket('US-07', ['src/q.js'])));
   const mark = (reason, extra = {}) => markNotMetered({ teamRoot: f.kit, instanceRoot: f.root, reason, ...extra });

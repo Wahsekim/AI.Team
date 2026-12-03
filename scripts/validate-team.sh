@@ -472,14 +472,16 @@ else
   fi
 fi
 
-# 4b tier-band table rows outside agents/pm.md (band cell shape: '| 45-75K |')
+# 4b tier-band table rows outside agents/pm.md and the team's agents/pm.local.md (band cell shape: '| 45-75K |')
+# agents/pm.local.md holds a two-root team's own rows; a single-root deployment edits agents/pm.md itself.
 BAND_EXCL='^(kit/|holiday/|reviews/|agents/pm\.md|agents/archive/|messages/|memory/)'
+[ "$TWO_ROOT" = 1 ] && BAND_EXCL='^(kit/|holiday/|reviews/|agents/pm\.md|agents/pm\.local\.md|agents/archive/|messages/|memory/)'
 BAND_HITS=$(grep -rlE --include='*.md' '\|\s*[0-9]{1,3}-[0-9]{1,3}K\s*\|' "$ROOT" 2>/dev/null \
   | sed "s|^$ROOT/||" | grep -vE "$BAND_EXCL")
 if [ -n "$BAND_HITS" ]; then
-  fail "drift-bands" "tier-band table rows outside agents/pm.md: $(echo $BAND_HITS | tr '\n' ' ')"
+  fail "drift-bands" "tier-band table rows outside agents/pm.md and agents/pm.local.md: $(echo $BAND_HITS | tr '\n' ' ')"
 else
-  pass "drift-bands" "tier-band rows live only in agents/pm.md"
+  pass "drift-bands" "tier-band rows live only in agents/pm.md and agents/pm.local.md"
 fi
 
 # 4c model assignments outside roster + wrappers (heuristic on common model-name shapes)
@@ -926,8 +928,10 @@ fi
 # ------------- check 10: coaching and hardening upkeep of Router/Worker batches (agents/pm.md steps 14-15)
 # WARNs only: both are the PM's dispatches, which the kit cannot make.
 UK_SRC="src/router-worker/upkeep.mjs"
-if [ "$DEPLOYED" = 1 ] && [ "$TWO_ROOT" = 1 ] && [ -d "$ROOT/batches" ] && [ -f "$KIT/$UK_SRC" ] && command -v node >/dev/null 2>&1; then
-  if UK_OUT=$(node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { upkeepWarnings } = await import(src); for (const line of upkeepWarnings(root)) console.log(line.replace(/\n/g, " "));' "$KIT/$UK_SRC" "$ROOT" 2>&1); then
+if [ "$DEPLOYED" = 1 ] && [ "$TWO_ROOT" = 1 ] && [ -d "$ROOT/batches" ] && [ -f "$KIT/$UK_SRC" ]; then
+  if ! command -v node >/dev/null 2>&1; then
+    skip "rw-upkeep" "node not found — coaching triggers and the hardening count of the batches were not checked"
+  elif UK_OUT=$(node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { upkeepWarnings } = await import(src); for (const line of upkeepWarnings(root)) console.log(line.replace(/\n/g, " "));' "$KIT/$UK_SRC" "$ROOT" 2>&1); then
     if [ -z "$UK_OUT" ]; then
       pass "rw-upkeep" "no coaching trigger left undrained; the hardening workflow status fits the committed batches"
     else
