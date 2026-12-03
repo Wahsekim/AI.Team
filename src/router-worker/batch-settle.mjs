@@ -6,12 +6,15 @@ import { settleEngineRun, Refusal as SettlementRefusal } from './launch-settle.m
 import { readBoundary, stateOf } from './write-boundary.mjs';
 import { BATCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, VERDICTS_FILE, ARCHIVE, RUN_ID, oneLine, plain, proposedTokens } from './batch.mjs';
 import { upkeepOf } from './upkeep.mjs';
+import { DELIVER_COMMAND } from './batch-deliver.mjs';
 
 // ADR 0010, decision 12: usage settled per ticket. The agents the runtime metered are matched to the calls
 // of the batch, each call's transcript is checked for its frozen brief, and each ticket's measured usage is
 // set against its authorization. It judges cost, not work: a batch over its authorization is reported, and
 // its commits are not undone.
 const LEDGER = 'pm-decisions.md';
+// Its presence tells the next before that this batch's delivery is recorded; a settlement made before it existed blocks nothing.
+const DELIVERY = { next: `Once the batch's commits are on the remote, record each step (pushed, the pipeline's result, merged) with: ${DELIVER_COMMAND}. The next before is refused while a batch that committed is neither merged nor abandoned; a product with no remote needs none` };
 class Refusal extends Error {}
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
 const exists = path => Boolean(lstatSync(path, { throwIfNoEntry: false }));
@@ -130,7 +133,7 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
     const upkeep = upkeepOf({ instance, runId: batch.runId, triggers: coachingTriggers({ after, limits, findings, kept }) });
     const body = { schemaVersion: 1, stage: 'batch-settled', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, settledAt: new Date().toISOString(), status: settled.status === 'clear' && !findings.length && !over.length ? 'clear' : 'review',
       tickets, limits, calls: settled.calls, reviews, reviewCost, mainSessionTokens: Number.isSafeInteger(meter?.session?.harnessEq) ? meter.session.harnessEq : null,
-      findings, run: settled.run, ticketRecords: settled.ticketRecords, journalSource: 'reconstructed-after-run', methods: methodsSelected(batch.tickets), upkeep };
+      findings, run: settled.run, ticketRecords: settled.ticketRecords, journalSource: 'reconstructed-after-run', methods: methodsSelected(batch.tickets), upkeep, delivery: DELIVERY };
     const record = { ...body, digest: digest(body) };
     keep({ instance, folder, target: at('settlement'), record, runId: batch.runId });
     // Tickets that never ran are not in the comparison: the authorization named is that of the tickets settled.
@@ -155,7 +158,7 @@ export function markNotMetered({ teamRoot, instanceRoot, reason, runId }) {
     need(oneLine(reason), 'A batch is marked as not metered with a reason: one line, at most 200 characters');
     need(!exists(target), 'This batch was already settled');
     const upkeep = unmeteredUpkeep({ instance, folder, names, id });
-    const body = { schemaVersion: 1, stage: 'batch-not-metered', runId: id, reason, markedAt: new Date().toISOString(), upkeep }, record = { ...body, digest: digest(body) };
+    const body = { schemaVersion: 1, stage: 'batch-not-metered', runId: id, reason, markedAt: new Date().toISOString(), upkeep, delivery: DELIVERY }, record = { ...body, digest: digest(body) };
     // The ledger line goes first: a batch is never passed over without its line.
     appendFileSync(join(instance, LEDGER), `${body.markedAt.slice(0, 10)} BATCH ${id} NOT METERED by rw-batch.mjs settle --not-metered: ${plain(reason)}. Its usage was not set against its authorization; ${upkeepSaid(upkeep)}.\n`);
     keep({ instance, folder, target, record, runId: id });

@@ -113,6 +113,7 @@ function batchFacts(batch, t) {
     ['Branch', field(batch.branch)],
     ['Opened', at(batch.openedAt)],
     ['Closed', at(batch.closedAt)],
+    ['Delivery', field(batch.delivery, String, { reason: true }), batch.delivery],
     ...(batch.phase === 'archived' ? [['Archived', at(batch.archivedAt)]] : []),
     ['Run time', field(batch.runElapsedMs, duration)],
     ['Waiting for PM', field(batch.waitingMs, duration), batch.waitingMs],

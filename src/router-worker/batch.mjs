@@ -24,6 +24,7 @@ import { unusedSetup, setupDigest, setupProblem, usedLine, OWNER_COMMAND as SETU
 import { pinnedKit } from './smoke-evidence.mjs';
 import { RULE_FILES, MAX_RULE_BYTES, markerLine } from './worker-rules.mjs';
 import { reviewHistory, reviewEstimate } from './review-estimate.mjs';
+import { undelivered } from './batch-deliver.mjs';
 
 // ADR 0010, decisions 8 to 12: the one command a PM runs before a batch in a standing Router/Worker team.
 // It builds the engine's inputs from the PM's tickets, checks the product repository, computes the ceiling,
@@ -65,7 +66,7 @@ const exists = path => Boolean(lstatSync(path, { throwIfNoEntry: false }));
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const ref = (id, value) => ({ id, digest: digest(value) });
 // A settlement, or a mark of not metered, of that run, sealed as settle writes it.
-const settles = (record, id) => ['batch-settled', 'batch-not-metered'].includes(record?.stage) && record.runId === id && (({ digest: sealed, ...body }) => sealed === digest(body))(record);
+export const settles = (record, id) => ['batch-settled', 'batch-not-metered'].includes(record?.stage) && record.runId === id && (({ digest: sealed, ...body }) => sealed === digest(body))(record);
 // Compared without case: on a case-insensitive file system src/A.js and src/a.js are one file. Only for whether two claims meet;
 // whether a path lies inside a ticket's grant is `within`, exact, as after and the hook judge it.
 export const covers = (grant, other) => { const [g, o] = [grant.toLowerCase(), other.toLowerCase()]; return g.endsWith('/**') ? o === g || o.startsWith(g.slice(0, -2)) : o === g; };
@@ -524,6 +525,8 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(!unsettled.length, `The usage of ${unsettled.length === 1 ? 'batch' : 'batches'} ${unsettled.slice(0, 5).map(plain).join(', ')} was not settled. Settle it first: rw-batch.mjs settle METER.json --instance <instance-root> --run ${plain(unsettled[0])}; if it cannot be measured: rw-batch.mjs settle --not-metered "<reason>" --instance <instance-root> --run ${plain(unsettled[0])}`);
     // Each archive's batch record is read once here; one that cannot be read is kept, as null, for the commits made outside the kit.
     const archivedAll = archives.filter(id => !id.startsWith('.')).map(id => ({ id, record: readJSON(join(instance, ARCHIVE, id, 'batch.json')) })), archivedRecords = archivedAll.filter(({ record }) => record && typeof record === 'object');
+    const pending = undelivered(instance, archivedAll, productRoot);
+    need(!pending, pending, 'PREVIOUS_BATCH_UNDELIVERED');
     const archived = archivedRecords.flatMap(({ record }) => Array.isArray(record.tickets) ? record.tickets : []).filter(entry => typeof entry?.id === 'string');
     let bundle;
     try { bundle = loadMethods(); } catch (error) { if (error instanceof MethodError) need(false, `The kit's method catalog cannot be verified (${error.message}); nothing was started. Restore the kit's pinned config/router-worker/catalog.json and agents/skill-packs/ files`); throw error; }
