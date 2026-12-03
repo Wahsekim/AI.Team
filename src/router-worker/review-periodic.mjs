@@ -44,11 +44,14 @@ const COMMANDS = commandsOf('periodic');
 // Why no batch opens while a review between batches is open.
 export const betweenOpen = id => `A${kindOf(id) === KINDS.outside ? 'n outside' : ' periodic'} review (${plain(id)}) is not over: no batch opens until each ${kindOf(id) === KINDS.outside ? '' : 'due '}reviewer has an outcome. Brief it with: rw-batch.mjs ${kindOf(id).name}-brief --reviewer <reviewer> --instance <instance-root>, and judge it with: rw-batch.mjs ${kindOf(id).name} --reviewer <reviewer> --transcript <agent-*.jsonl> --instance <instance-root>`;
 
+// The default of a `{{NAME | default:X}}` placeholder that bootstrap left unfilled, or undefined when the value is not one.
+export const placeholderDefault = (value, name = '[A-Z0-9_]+') => new RegExp(`^\\{\\{${name} \\| default:([^}]*)\\}\\}$`).exec(value ?? '')?.[1];
+
 // The charter's hardening interval, which the PM can edit: trusted from 1 to MAX_INTERVAL, clamped above, the kit's
 // default otherwise. `source` is charter, clamped or default; `note` says why, for the refusal and the brief.
 export function hardeningInterval(instance, kit = KIT) {
   let text; try { text = readFileSync(join(instance, 'charter.md'), 'utf8'); } catch { text = readFileSync(join(kit, 'charter.template.md'), 'utf8'); }
-  const raw = /At counter = `([^`\n]*)`/.exec(text)?.[1], placeholder = /^\{\{HARDENING_INTERVAL \| default:(\d+)\}\}$/.exec(raw ?? '')?.[1];
+  const raw = /At counter = `([^`\n]*)`/.exec(text)?.[1], filled = placeholderDefault(raw, 'HARDENING_INTERVAL'), placeholder = /^\d+$/.test(filled ?? '') ? filled : undefined;
   const digits = placeholder ?? (/^\d+$/.test(raw ?? '') ? raw : null), value = digits === null ? NaN : Number(digits);
   if (value > MAX_INTERVAL) return { value: MAX_INTERVAL, source: 'clamped', note: `charter.md gives ${digits}; the kit trusts at most ${MAX_INTERVAL}` };
   if (value >= 1) return placeholder ? { value, source: 'default', note: "the placeholder's default in charter.md" } : { value, source: 'charter', note: 'set in charter.md' };
