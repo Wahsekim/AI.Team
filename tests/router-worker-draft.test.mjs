@@ -68,6 +68,7 @@ test('draft is deterministic, keeps governance roles and never writes a registry
     // ADR 0010, amendment of 2026-11-27: only the exec and check workers skip the shared stack file for a ticket of a package.
     assert.equal(/profiles\/stack\.md \(not when the assignment carries a package/.test(wrapper), duty === 'exec' || duty === 'check');
     assert.match(result.draft.files[`agents/worker-${duty}.md`], /## Base Agent\n\nsynthetic/);
+    assert.match(result.draft.files[`agents/worker-${duty}.md`], new RegExp(`## Rules\\n\\nProject rules this duty must follow go here.*every ${duty} prompt of a batch`));
   }
   const root = temporary(t), target = join(root, 'team.rw-draft.json');
   writeDraft(result.draft, target);
