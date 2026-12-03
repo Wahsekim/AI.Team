@@ -952,10 +952,13 @@ outside the batch that needs its own outside review.
 
 - **Declared as a limit.** `pushGateCheck` in `profiles/team-mode.json` holds one
   command (printable ASCII on one line, at most 300 characters, single spaces),
-  or `null`. The owner sets it as any limit, at the switch or with
-  `team-mode.mjs limits` and `{"pushGateCheck": "<command>"}`, by a code typed
-  at a terminal ("What decides the limits"); `{"pushGateCheck": null}` removes
-  it. A team without one commits as before.
+  or `null`. `pushGatePaths` goes with it: every file of the product the check
+  reads (its script, configuration, allowlist), as files or folders (`ci`,
+  `ci/**`). The owner sets both as any limit, at the switch or with
+  `team-mode.mjs limits` and `{"pushGateCheck": "<command>", "pushGatePaths":
+  ["<path>", ...]}`, by a code typed at a terminal ("What decides the
+  limits"); `{"pushGateCheck": null, "pushGatePaths": null}` removes it. A team
+  without one commits as before.
 - **The pipeline's exact command.** Write the command the pipeline runs, with
   the tool version it pins and every option it passes: a scanner of another
   version can judge the same range differently. A local scanner one minor
@@ -965,6 +968,12 @@ outside the batch that needs its own outside review.
   step with the pipeline is the team's job; the kit runs only what is declared.
   The output's tail reaches the PM's session and the batch record: use the
   scanner's option that redacts what it finds.
+- **The scanner's files are not a ticket's.** The check runs from the commits
+  it judges, so a ticket that edits its script, configuration or allowlist
+  could change what judges it. `before` refuses a ticket whose paths grant a
+  path of `pushGatePaths`, and `commit` refuses planned commits that change
+  one (a check the owner declared after "before" included). The scanner's
+  files change through an owner-reviewed commit outside the batch.
 - **What it sees.** `commit` builds the commits it is about to make, through an
   index of its own, over the branch as it stands: same paths, same messages,
   same parents, in no branch. It checks that they hold what `after` recorded,
@@ -972,24 +981,37 @@ outside the batch that needs its own outside review.
   checkout), and runs the command there with `BASE` set to the batch's starting
   commit and `HEAD` to that last commit (`BASE` is empty when the product had
   no commit). The range `BASE..HEAD` is every commit of the batch, those a
-  resumed `commit` already made included. The work tree is removed afterwards;
-  the built commits are left to Git's garbage collection. HEAD, the index and
-  the product's work tree do not move.
+  resumed `commit` already made included. Commits made outside the batch since
+  the last push are not in that range, so this check does not scan them. The
+  work tree is removed afterwards; the built commits are left to Git's garbage
+  collection. HEAD, the index and the product's work tree do not move.
+- **Its environment.** The command runs with `/bin/sh` and the PM's environment
+  without any `GIT_*` variable, which could point Git at another repository or
+  configuration, plus `BASE` and `HEAD`. `PATH` and the shell are trusted from
+  the PM's environment, as for the verification commands.
+- **A work tree left behind.** The work trees are named `rw-push-gate-*` in the
+  system's temporary folder. A `commit` killed mid-check leaves one registered,
+  and `before` then refuses `PRODUCT_SHARED_METADATA` naming it and the
+  `git worktree remove --force` command that clears it. The next check
+  removes such work trees first, and no other.
 - **A failure** (an exit other than 0, a time-out) refuses with
   `PUSH_GATE_FAILED`, the command's `exit`, `timedOut` and the last 2000
-  characters of its output in `tail`, and a `PUSH GATE FAILED` line in
-  `pm-decisions.md`. Nothing is committed. The PM archives the batch with
+  characters of its output in `tail` (given once: the `reason` does not repeat
+  it), and a `PUSH GATE FAILED` line in `pm-decisions.md`. Nothing is committed. The PM archives the batch with
   `abort`, saves the tickets' work with `left`, and replans: the fix goes in a
   ticket of a later batch, or the owner decides an exception in the product's
   own scanner configuration. Run again, `commit` runs the check again.
 - **A pass** is recorded in `commit.json` as `pushGate` (`command`, `base`,
-  `head` of the built commits, `exit`, `outputDigest`, `tail`), beside
+  `head` of the built commits, `exit`, `outputDigest`; no output), beside
   `verification`, and the ledger line says so. The commits then made carry
-  other ids (their time) but the same trees and messages.
+  other ids (their time) but the same trees and, unless a `commit-msg` hook
+  of the product rewrites them, the same messages: the check does not see
+  what such a hook changes.
 - **Not skipped.** `commit` takes no option for it and passes no argument the
-  PM gives. The check frozen in the batch's limits at "before" must still be
-  the one the owner confirms, by the ledger's binding of the limits, or
-  `commit` refuses; one the owner declared after "before" runs too.
+  PM gives. When no ledger line binds the limits, `commit` refuses, whether
+  or not the batch froze a check. The check frozen in the batch's limits at
+  "before" must still be the one the owner confirms, or `commit` refuses; one
+  the owner declared after "before" runs too.
 - **Not at "before".** The kit does not run the check on the base: the range a
   pipeline judges starts at the remote's tip, which the kit does not track,
   and `BASE` equal to `HEAD` is an empty range every scanner of a range passes.

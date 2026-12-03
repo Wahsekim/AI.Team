@@ -9,7 +9,7 @@ import { flagPaths } from './review-triggers.mjs';
 import { reviewGate, verdictsOf } from './review-judge.mjs';
 import { escalationsOf } from './escalations.mjs';
 import { runCommands, confirmedOf, confirmedGate } from './run-commands.mjs';
-import { candidateCommits, runGate } from './push-gate.mjs';
+import { candidateCommits, runGate, scannerFile } from './push-gate.mjs';
 import { setAside, productState } from './review-resolve.mjs';
 import { leftAt, resumeOf, patchAdvice } from './batch-left.mjs';
 import { interfaceChanges } from './packages.mjs';
@@ -447,19 +447,23 @@ const said = result => plain(`${result.error?.code ?? ''} ${result.stderr ?? ''}
 // The push-gate check frozen at "before", or one the owner declared since, on the commits still to make over `tip`; the range
 // starts at the batch's start, so a resumed commit judges the commits already made too. Null when the team declares none.
 function checkPushGate(instance, batch, todo, tip, unlike) {
-  const frozen = batch.limits?.pushGateCheck ?? null, confirmed = confirmedGate(instance), command = frozen ?? confirmed ?? null;
-  need(!frozen || confirmed === frozen, `The push-gate check frozen when the batch opened (${plain(frozen)}) is not the one the owner confirms for this team now, or no ledger line binds the limits in profiles/team-mode.json; the kit commits nothing without it. If the limits were edited by hand, the owner re-confirms them at an interactive terminal with: node kit/scripts/team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {} re-confirms them as they stand); if the owner changed the check, ${ABANDON}`);
+  const frozen = batch.limits?.pushGateCheck ?? null, confirmed = confirmedGate(instance);
+  need(confirmed, `No line of ${LEDGER} binds the limits in profiles/team-mode.json, so the kit cannot tell which push-gate check the owner confirms for this team; nothing was committed. If the limits were edited by hand, the owner re-confirms them at an interactive terminal with: node kit/scripts/team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {} re-confirms them as they stand)`);
+  need(!frozen || confirmed.command === frozen, `The push-gate check frozen when the batch opened (${plain(frozen)}) is not the one the owner confirms for this team now; the kit commits nothing without it. If the owner changed the check, ${ABANDON}`);
+  const command = frozen ?? confirmed.command, scanner = [...new Set([...batch.limits?.pushGatePaths ?? [], ...confirmed.paths])];
   if (!command) return null;
+  const read = todo.flatMap(commit => commit.paths.filter(path => scannerFile(scanner, path)).map(path => `${commit.ticket}: ${plain(path)}`));
+  need(!read.length, `The planned commits change files the push-gate check reads (${read.slice(0, 5).join(', ')}; pushGatePaths: ${scanner.map(plain).join(', ')}); nothing was committed. The check runs from the commits it judges, so the scanner's files change through an owner-reviewed commit outside the batch. ${ABANDON}`);
   let shas;
   try { shas = candidateCommits(batch.productRoot, tip, todo); } catch (error) { need(false, `The kit could not build the planned commits to run the push-gate check on them (${plain(error.message)}); nothing was committed. Fix the cause and run commit again. ${ABANDON}`); }
   const unbound = todo.flatMap((commit, i) => unlike(shas[i], commit).map(path => `${commit.ticket}: ${plain(path)}`));
   need(!unbound.length, `The commits the kit built to run the push-gate check on do not hold what after saw (${unbound.slice(0, 5).join(', ')}); nothing was committed. ${ABANDON}`);
   let gate;
   try { gate = runGate(batch.productRoot, command, batch.productHead, shas.at(-1)); } catch (error) { need(false, `The kit could not check out the planned commits to run the push-gate check (${plain(error.message)}); nothing was committed. Fix the cause and run commit again`); }
-  if (gate.exit === 0 && !gate.timedOut) return gate;
+  if (gate.exit === 0 && !gate.timedOut) return { command, base: gate.base, head: gate.head, exit: gate.exit, outputDigest: gate.outputDigest };
   const ended = ending(gate).replace(/^exit /, 'exited with ');
   try { appendFileSync(join(instance, LEDGER), `${new Date().toISOString().slice(0, 10)} BATCH ${batch.runId} PUSH GATE FAILED: ${plain(command)} ${ended} on the planned commits; nothing was committed.\n`); } catch { /* the refusal says it all */ }
-  throw new Refusal(`The push-gate check ${plain(command)} ${ended} on the ${todo.length} commit(s) commit would make (${String(batch.productHead ?? '').slice(0, 8)}..${gate.head.slice(0, 8)}): nothing was committed and HEAD did not move. Its output ends with: ${plain(gate.tail.slice(-1000).trim().replace(/\s*\n\s*/g, ' | '))}. Fix the finding in a ticket of a later batch, or have the owner decide an exception in the product's own scanner configuration. ${ABANDON}`,
+  throw new Refusal(`The push-gate check ${plain(command)} ${ended} on the ${todo.length} commit(s) commit would make (${String(batch.productHead ?? '').slice(0, 8)}..${gate.head.slice(0, 8)}): nothing was committed and HEAD did not move. The last 2000 characters of its output are in tail. Fix the finding in a ticket of a later batch, or have the owner decide an exception in the product's own scanner configuration. ${ABANDON}`,
     { code: 'PUSH_GATE_FAILED', field: 'pushGate', command, exit: gate.exit, timedOut: gate.timedOut, tail: gate.tail.slice(-2000) });
 }
 

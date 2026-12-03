@@ -32,6 +32,8 @@ export const LATER_LIMITS = ['authorizationPerReviewerCall'];
 // As the owner reads it in the proposal, so it runs: printable ASCII on one line, no space at either end, no run of spaces to hide a tail.
 export const MAX_COMMANDS = 50;
 export const oneCommand = value => typeof value === 'string' && /^[\x21-\x7e]+( [\x21-\x7e]+)*$/.test(value) && value.length <= 300;
+const GATE_LIMITS = ['pushGateCheck', 'pushGatePaths'];
+const scannerPath = value => oneCommand(value) && !value.startsWith('/') && !value.endsWith('/') && !value.split('/').includes('..');
 // ADR 0010, decisions 14 and 15: the gate path (main-session dispatch through the gate hook) is a setting of the team,
 // stored with its mode and changed only by the switch. It is off, and turning it on in a standing team is refused.
 export const GATE_PATH_OFF = 'gatePath may only be false: the gate path is not completed, and turning it on in a standing team is refused (ADR 0010, decision 15)';
@@ -147,10 +149,14 @@ export function recordedProduct(instance) {
 
 export function limitsOf(request) {
   const given = request?.limits ?? {};
-  // `pushGateCheck` is optional, so that the limits of a team without one keep their digest: batch-reference.md, "The push-gate check".
-  need(given && typeof given === 'object' && !Array.isArray(given) && Object.keys(given).every(key => Object.hasOwn(DEFAULT_LIMITS, key) || key === 'pushGateCheck')
+  // The push-gate check is optional, so that the limits of a team without one keep their digest: batch-reference.md, "The push-gate check".
+  need(given && typeof given === 'object' && !Array.isArray(given) && Object.keys(given).every(key => Object.hasOwn(DEFAULT_LIMITS, key) || GATE_LIMITS.includes(key))
     && COUNT_LIMITS.every(key => given[key] === undefined || (Number.isSafeInteger(given[key]) && given[key] >= 1)) && (given.attemptsPerTicket ?? 1) <= 3, 'limits may only set the known limits to positive integers');
   need(given.pushGateCheck === undefined || given.pushGateCheck === null || oneCommand(given.pushGateCheck), 'pushGateCheck must be null or one command on one line of at most 300 printable ASCII characters with single spaces');
+  const scanner = given.pushGatePaths ?? null;
+  need(scanner === null || (Array.isArray(scanner) && scanner.length >= 1 && scanner.length <= MAX_COMMANDS && new Set(scanner).size === scanner.length && scanner.every(scannerPath)),
+    `pushGatePaths must list 1 to ${MAX_COMMANDS} distinct paths in the product (files, or folders as "ci" or "ci/**"; relative, no ".." part, printable ASCII with single spaces), or be null`);
+  need(Boolean(given.pushGateCheck) === Boolean(scanner), 'pushGateCheck and pushGatePaths go together: give with the check every file of the product it reads (its script, configuration, allowlist) as pushGatePaths, and set both to null to remove it');
   const commands = given.allowedCommands === undefined ? [] : given.allowedCommands, rule = `allowedCommands must list at most ${MAX_COMMANDS} distinct commands, each on one line of at most 300 printable ASCII characters with single spaces`;
   need(Array.isArray(commands) && commands.length <= MAX_COMMANDS, rule);
   const unfit = commands.findIndex(command => !oneCommand(command)), repeated = commands.findIndex((command, i) => commands.indexOf(command) !== i), named = i => String(JSON.stringify(commands[i])).slice(0, 80);

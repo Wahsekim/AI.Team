@@ -468,7 +468,8 @@ On a deployed instance the product's pipeline scanned every pushed commit for
 secrets, and the kit committed without that scan: findings appeared at the
 push, after review, and each fix was a commit outside the batch. A team may
 now declare that check as the limit `pushGateCheck`, one command the owner
-confirms as any limit. `commit` builds the commits it is about to make without
+confirms as any limit, with `pushGatePaths`, the scanner files it reads, which
+no ticket may write. `commit` builds the commits it is about to make without
 moving HEAD, runs the command on them in a disposable work tree with `BASE`
 and `HEAD` naming the range, and refuses `PUSH_GATE_FAILED`, committing
 nothing, when it fails. The PM cannot skip it or pass it arguments. The
