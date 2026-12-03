@@ -849,6 +849,10 @@ test('a two-root team keeps its own band rows in agents/pm.local.md; band rows a
     const { code, out } = await runValidator(root, '--mode', 'deployment')
     assert.equal(code, 1, out); assert.match(out, /FAIL - drift-bands: [^\n]*: agents\/router-worker-router\.md \n/)
   })
+  await withFixture({ ...COMPLETE_DEPLOYMENT, 'agents/pm.local.md': local }, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 1, out); assert.match(out, /FAIL - drift-bands: [^\n]*agents\/pm\.local\.md/)
+  })
 })
 
 test('ADR 0009: an unversioned kit validates with a WARN, never a silent pass', async () => {

@@ -50,7 +50,7 @@ Instantiated names; pre-bootstrap, the `.template.md` seed stands in.
 | `profiles/project.md` | project facts and placeholders | PM + owner |
 | `profiles/stack.md` | stack conventions, commands, brief adapter blocks | Architect + PM |
 | `agents/pm.md` | persistent PM loop + tier bands (single source) | PM |
-| `agents/pm.local.md` | a two-root team's band rows and PM rules; kit hard rules win, its band row replaces the kit row of the same tier | Coach + PM |
+| `agents/pm.local.md` | a two-root team's band rows and PM rules; the charter and the Rules of the kit's `agents/pm.md` win, its band row replaces the kit row of the same tier | Coach + PM |
 | `agents/roster.md` | team roles; models/reasoning (single source) | owner + PM |
 | `agents/_shared/meta-rules.md` | standing meta-rules M1-M6 | Coach |
 | `agents/_shared/verify-discipline.md` + `browser-access.md` | verification + browser disciplines | Architect + PM |
