@@ -179,8 +179,13 @@ in lifecycle headers).
   `not dispatched`), and the others run. Every other recovery case (worker
   error, null or invalid report, blocked or no-progress worker whose check
   passed, missing verdict, ownership violation, scope drift, pending
-  delivery) halts at once, as do terminal stops and the Q5 gate. The Guardian
-  is told that going on past a failed check is not runaway under this policy.
+  delivery) halts at once, as do terminal stops and the Q5 gate. Two more
+  halts belong to this policy: a `pass: true` rejected for its grounding is a
+  broken checker (`broken-checker halt`), and two consecutive dispatched
+  tickets whose checks failed the same way (the same failing commands, or the
+  same summary when the verifier names none; a pass between them resets it)
+  give `repeated-failure halt`. The Guardian is told that one isolated failed
+  check is not runaway, and an identical failure repeated still is.
 - `maxAttemptsPerTicket` (optional, integer 1 to 3, default 1 = no in-loop
   retry): with a higher value, a code-shipping ticket whose verification
   FAILED on a clean execution is attempted again inside the same iteration by

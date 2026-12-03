@@ -26,7 +26,7 @@ const shellWord = word => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replac
 export const IN_PROGRESS = ['index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'rebase-merge', 'rebase-apply'];
 // Findings after which no ticket of the batch is committed by the kit: what ran is not what was frozen, or the tree it
 // would commit fails its verification and no ticket can be told apart.
-export const HOLD_ALL = ['BOUNDARY_CHANGED', 'PRODUCT_HEAD_MOVED', 'PRODUCT_BRANCH_CHANGED', 'GUARDIAN_NOT_CLEAN', 'HOOKS_CHANGED', 'HOOKS_WRITTEN', 'HOOK_SAW_NO_WORKER', 'CHECK_RUNS_MISSING', 'VERIFICATION_FAILED', 'ENTRIES_NOT_READ', 'TICKET_FILES_CHANGED_BY_COMMANDS'];
+export const HOLD_ALL = ['BOUNDARY_CHANGED', 'PRODUCT_HEAD_MOVED', 'PRODUCT_BRANCH_CHANGED', 'GUARDIAN_NOT_CLEAN', 'HOOKS_CHANGED', 'HOOKS_WRITTEN', 'HOOK_SAW_NO_WORKER', 'CHECK_RUNS_MISSING', 'VERIFICATION_FAILED', 'ENTRIES_NOT_READ', 'TICKET_FILES_CHANGED_BY_COMMANDS', 'WRITTEN_BESIDE_FAILED'];
 // A claim that names no process, an earlier kit's, is taken to be running while it is this recent.
 const CLAIM_MS = 60000;
 export { alive };
@@ -190,6 +190,7 @@ function setAsideUnpassed(instance, batch, outcomes, worked) {
   });
 }
 
+const notRunWhy = findings => { const notRun = findings.find(finding => finding.code === 'VERIFICATION_NOT_RUN'); return notRun ? ` (${notRun.reason})` : ''; };
 // Why the tree holds more than the planned commits, by the kind of each path in the way.
 function inTheWay(batch, outcomes, paths) {
   const unpassed = batch.tickets.filter((ticket, i) => outcomes[i].status !== 'passed');
@@ -315,6 +316,12 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
       const rewrittenFiles = verification.failed ? [] : filesOf(passedTickets.map(ticket => ticket.id), changedNow());
       if (rewrittenFiles.length) findings.push({ code: 'TICKET_FILES_CHANGED_BY_COMMANDS', tickets: rewrittenFiles });
     }
+    // ADR 0010, amendment of 2026-12-03: a ticket that passed after one whose check failed was written and checked beside that work,
+    // which stays in the tree until it is set aside here; unless the kit verified the passed tickets alone, nothing is committed.
+    const ranBefore = i => batch.tickets.filter((ticket, j) => j < i && result.results[j] && result.results[j].workerStatus !== 'skipped' && outcomes[j].status !== 'passed').map(ticket => ticket.id);
+    const beside = verification.ran ? [] : batch.tickets.map((ticket, i) => ({ ticket: ticket.id, after: ranBefore(i) }))
+      .filter((entry, i) => judged[i].status === 'passed' && entry.after.length && worked.some(path => within(path, batch.tickets[i].paths)));
+    if (beside.length) findings.push({ code: 'WRITTEN_BESIDE_FAILED', tickets: beside });
     const changed = changedNow();
     // A changed path that is a directory is a repository of its own inside the product: Git would commit a link to it, not its files.
     const nested = changed.filter(path => path.endsWith('/')), files = changed.filter(path => !path.endsWith('/'));
@@ -366,6 +373,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     if (broke) next.push(`The kit ran the passed tickets' verification commands on the product as it stands and ${broke.commands.length ? `${broke.commands.map(entry => `${plain(entry.command)} (${ending(entry)})`).join(', ')} did not pass, again when run a second time` : `no verification command confirmed for the team was left to run (${broke.dropped.map(plain).join(' | ')})`}: the kit cannot tell which ticket broke the tree, so it commits none. Read the output in the record's verification`);
     const dependents = batch.tickets.filter((ticket, i) => judged[i].waitsOn).map(ticket => ticket.id);
     const filesSaid = list => list.map(({ ticket, missing, brokenLinks, tooLarge }) => `${ticket} (${[...missing.slice(0, 5).map(path => `planned file ${plain(path)} missing`), ...brokenLinks.slice(0, 5).map(({ file, link }) => `link ${plain(link)} in ${plain(file)} names no path the commits leave in the product`), ...(tooLarge ?? []).slice(0, 5).map(file => `${plain(file)} is over the ${READ_LIMIT} bytes the kit reads, so its links were not checked`)].join(', ')})`).join(', ');
+    if (beside.length) next.push(`${beside.map(entry => `${entry.ticket} (after ${entry.after.join(', ')})`).join(', ')} passed after a ticket whose check failed, so it was written and checked beside that ticket's work, and the kit did not run the commands on the passed tickets alone${notRunWhy(findings)}: it commits none. Archive the batch with: rw-batch.mjs abort --instance <instance-root>, save each ticket's work as a patch with: ${LEFT_COMMAND}, and file the passed tickets again in a later batch`);
     const skipped = tickets.filter(ticket => ticket.skippedBecauseOf);
     if (skipped.length) next.push(`${skipped.map(ticket => `${ticket.id} (depends on ${ticket.skippedBecauseOf.join(', ')})`).join(', ')} did not run, because a ticket it depends on failed its check, and is not committed. File it again in a later batch; it ran in none, so it needs no replan`);
     if (filesFailed.length) next.push(`The kit's check of the files of ${filesSaid(filesFailed)} failed: ${dependents.length ? `they, and ${dependents.join(', ')}, which build on them,` : 'they'} did not pass and are not committed. Replan them for a later batch`);

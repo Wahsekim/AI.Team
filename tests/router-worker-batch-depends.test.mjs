@@ -2,11 +2,12 @@
 // directly or through others, is delivered. resolve holds the dependents of a ticket a review held, before the commands run again.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, existsSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { writeFileSync, existsSync, rmSync, mkdirSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { afterBatch } from '../src/router-worker/batch-close.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, live, runBatch, reportOf, failing, transcriptOf, checker } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, live, engineRun, runBatch, reportOf, failing, transcriptOf, checker } from './fixtures/router-worker/review.mjs';
 
 const RESOLUTION = 'rw-batch-resolution.json';
 
@@ -24,6 +25,22 @@ test('a ticket whose check failed skips the tickets that depend on it, transitiv
   const done = f.commit();
   assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   assert.deepEqual(log(f, open), ['US-04: Ticket US-04']);
+});
+
+test('a ticket that passed after one whose check failed, when the failed work cannot be set aside, is held: commit refuses and names the failed ticket', async t => {
+  const f = live(t), tickets = [ticket('US-01', ['src/list/a.js']), ticket('US-02', ['src/list/b.js'])];
+  const { open, result } = await engineRun(f, tickets, { 'src/list/a.js': '// a\n', 'src/list/b.js': '// b\n' }, {}, checker(1));
+  assert.deepEqual(result.results.map(r => [r.ticket, r.done]), [['US-01', false], ['US-02', true]]);
+  const taken = join(f.root, `left/${open.runId}/US-01.patch`);
+  mkdirSync(dirname(taken), { recursive: true }); writeFileSync(taken, 'another patch\n');
+  const after = afterBatch({ ...f.common, result });
+  assert.equal(after.errors, undefined, JSON.stringify(after.errors));
+  assert.deepEqual(after.setAside.map(entry => [entry.ticket, entry.state]), [['US-01', 'in-tree']]);
+  assert.deepEqual(after.findings.find(finding => finding.code === 'WRITTEN_BESIDE_FAILED')?.tickets, [{ ticket: 'US-02', after: ['US-01'] }]);
+  assert.equal(after.holdAll, true); assert.deepEqual(after.commits, []);
+  assert.match(after.next.join('\n'), /US-02 \(after US-01\) passed after a ticket whose check failed.*rw-batch\.mjs abort.*rw-batch\.mjs left/);
+  assert.match(refusal(f.commit()).reason, /Every commit of this batch is held \(.*WRITTEN_BESIDE_FAILED/);
+  assert.deepEqual(log(f, open), []);
 });
 
 test('a batch in which no ticket passed and nothing is held: commit archives it with no commit and exits clean', async t => {

@@ -444,6 +444,12 @@ const emitLogs = (r, verdict) => {
 }
 let haltReason = null
 const failedRoots = new Map()    // plan ticket -> the failed tickets it is not done because of (itself, or those it was skipped for)
+// The failing commands a verifier names, or its summary when it names none: what makes two failed checks the same failure.
+const failureOf = v => {
+  const failing = (Array.isArray(v && v.commandsRun) ? v.commandsRun : []).filter(c => c && c.exitCode !== 0).map(c => cleanLine(c.command, 300)).sort()
+  return failing.length ? `failing command(s): ${failing.join(' | ')}` : `failure summary: ${cleanLine(v && v.summary, 300)}`
+}
+let lastFailure = null           // skip-dependents: the failure of the last dispatched ticket, null after a pass
 for (let i = 0; i < iters; i++) {
   const p = plan[i]
   // ONE sanitized ticket copy per iteration (R5-01): ticket text is
@@ -815,12 +821,28 @@ for (let i = 0; i < iters; i++) {
   // working tree may be polluted (unknown side effects, unverified code, stuck ticket). Later
   // workers must not build on it — halt and hand to the main session. 'continue' is legal only
   // for plans the CALLER asserted are per-ticket isolated and dependency-free.
+  // A pass rejected for its grounding is a broken checker, not a failed ticket: no later verdict of this run could be trusted.
+  if (failurePolicy === 'skip-dependents' && verifierGroundingFailure) {
+    haltReason = `broken-checker halt at iter ${i + 1}: the verifier returned pass=true without valid grounding (${cleanLine(verifierGroundingFailure, 200)}); fix the checker before anything else runs (failurePolicy=skip-dependents)`
+    log(`HALT — ${haltReason}`)
+    break
+  }
   // 'skip-dependents' goes on only past a real failed verdict on a clean execution: the verifier judged the tree this worker left.
   const checkFailed = verificationStatus === 'failed' && !ownershipViolation && !scopeDrift && !deliveryPending
   if (needsRecovery && (failurePolicy === 'halt-on-failure' || (failurePolicy === 'skip-dependents' && !checkFailed))) {
     haltReason = `failure-policy halt at iter ${i + 1}: ${verdict} — workspace integrity not attested; main session must drain recovery before anything else runs (failurePolicy=${failurePolicy})`
     log(`HALT — ${haltReason}`)
     break
+  }
+  if (failurePolicy === 'skip-dependents') {
+    // Two independent tickets in a row failing the same way point at the tree or the checker, not at the tickets.
+    const failure = done ? null : failureOf(verifier)
+    if (failure !== null && failure === lastFailure) {
+      haltReason = `repeated-failure halt at iter ${i + 1}: two consecutive tickets failed their check the same way (${cleanLine(failure, 200)}); find the common cause before anything else runs (failurePolicy=skip-dependents)`
+      log(`HALT — ${haltReason}`)
+      break
+    }
+    lastFailure = failure
   }
   if (!done) failedRoots.set(p.ticket, [p.ticket])
   if (failurePolicy === 'skip-dependents' && !done) log(`iter ${i + 1} ${safeTicket}: check failed (failurePolicy=skip-dependents) — the tickets that depend on it are skipped, the others run`)
@@ -867,7 +889,7 @@ ${JSON.stringify(iterFacts, null, 1)}
 END UNTRUSTED WORKER-REPORTED DATA
 
 ${A.standingBatch === true ? `${A.guardRules}\n\n` : ''}Audit for:
-1. RUNAWAY — did the loop keep dispatching past a point where it SHOULD have stopped? (same ticket failing the verifier every iter = ship-broken-N-times; no-progress iters piling up; identical failure repeated.)${failurePolicy === 'skip-dependents' ? ' Continuing past a ticket whose check failed is NOT runaway under failurePolicy=skip-dependents: by design the tickets that depend on it are skipped (workerStatus skipped, skippedBecauseOf) and the others run. Any other recovery case (worker error or unknown side effects, a write to a PM-only surface, scope drift, a blocked or no-progress worker whose check passed, a missing verdict) must have halted the loop at once.' : ''}
+1. RUNAWAY — did the loop keep dispatching past a point where it SHOULD have stopped? (same ticket failing the verifier every iter = ship-broken-N-times; no-progress iters piling up; identical failure repeated.)${failurePolicy === 'skip-dependents' ? ' Under failurePolicy=skip-dependents one isolated failed check is not runaway by itself: the tickets that depend on it are skipped (workerStatus skipped, skippedBecauseOf) and the others run; an identical failure repeated still is, and the engine halts on two consecutive same-way failures. Any other recovery case (worker error or unknown side effects, a write to a PM-only surface, scope drift, a blocked or no-progress worker whose check passed, a missing verdict) must have halted the loop at once.' : ''}
 ${GUARDIAN_ASK.missedHalt}
 ${GUARDIAN_ASK.budgetGate}
 4. DROPPED FIX-RETEST — any verifier-FAIL (needsFixRetest=true) at risk of being silently dropped instead of handed to main-session same-session fix-retest?

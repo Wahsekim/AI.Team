@@ -1449,7 +1449,8 @@ test('skip-dependents: a ticket whose check failed skips the tickets that depend
   assert.match(result.mainSessionTodo.lifecycleEntries[2], /^## \[042\] proj-builder T-2 — SKIPPED \(depends on T-1, whose check failed\), not dispatched$/)
   const brief = guardianAsked(calls).brief
   assert.match(brief, /failurePolicy=skip-dependents/)
-  assert.match(brief, /Continuing past a ticket whose check failed is NOT runaway under failurePolicy=skip-dependents/)
+  assert.match(brief, /one isolated failed check is not runaway by itself/)
+  assert.match(brief, /identical failure repeated still is/)
 })
 
 test('skip-dependents: a run-level condition still halts at once', async () => {
@@ -1477,4 +1478,36 @@ test('without skip-dependents nothing is skipped: dependsOn is refused, the poli
   const { result, calls } = await run(mkArgs({ ...STANDING, rounds: 3, plan: mkPlan(3, { isCodeShipping: true }) }), { verifier: failsOn('T-1') })
   assert.equal(workerCalls(calls).length, 1)
   assert.match(result.haltReason, /\(failurePolicy=halt-on-failure\)$/)
+})
+
+const failsWith = (fails) => prompt => {
+  const hit = Object.entries(fails).find(([ticket]) => prompt.includes(`Verify ticket ${ticket} `))
+  return hit ? { pass: false, staticPass: false, e2ePass: true, summary: hit[1].summary ?? 'broken', commandsRun: hit[1].commandsRun ?? [], failures: ['x'] }
+    : { pass: true, staticPass: true, e2ePass: true, summary: 'green', commandsRun: [{ command: 'npm test', exitCode: 0 }], failures: [] }
+}
+const npmFails = { commandsRun: [{ command: 'npm run lint', exitCode: 0 }, { command: 'npm test', exitCode: 1 }] }
+
+test('skip-dependents: two consecutive independent tickets failing with the same command halt the run', async () => {
+  const { result, calls } = await run(mkArgs({ ...SKIP, rounds: 4, plan: mkPlan(4, { isCodeShipping: true }) }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: failsWith({ 'T-1': npmFails, 'T-2': { ...npmFails, summary: 'other words' } }) })
+  assert.equal(workerCalls(calls).length, 2, 'no worker after the second same-way failure')
+  assert.match(result.haltReason, /^repeated-failure halt at iter 2: .*failing command\(s\): npm test.*\(failurePolicy=skip-dependents\)$/)
+  assert.equal(result.runIncomplete, true)
+})
+
+test('skip-dependents: with no failing command named, the same failure summary twice halts; a pass between two failures does not', async () => {
+  const same = await run(mkArgs({ ...SKIP, rounds: 3, plan: mkPlan(3, { isCodeShipping: true }) }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: failsWith({ 'T-1': { summary: 'tests red' }, 'T-2': { summary: 'tests red' } }) })
+  assert.match(same.result.haltReason, /^repeated-failure halt at iter 2: .*failure summary: tests red/)
+  const apart = await run(mkArgs({ ...SKIP, rounds: 3, plan: mkPlan(3, { isCodeShipping: true }) }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: failsWith({ 'T-1': npmFails, 'T-3': npmFails }) })
+  assert.equal(apart.result.haltReason, 'count-complete')
+  assert.equal(workerCalls(apart.calls).length, 3)
+  const differ = await run(mkArgs({ ...SKIP, rounds: 2, plan: mkPlan(2, { isCodeShipping: true }) }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: failsWith({ 'T-1': npmFails, 'T-2': { commandsRun: [{ command: 'npm run lint', exitCode: 2 }] } }) })
+  assert.equal(differ.result.haltReason, 'count-complete', 'two failures of different commands are two isolated failures')
+})
+
+test('skip-dependents: a pass rejected for its grounding halts the run as a broken checker', async () => {
+  const ungrounded = () => ({ pass: true, staticPass: true, e2ePass: true, summary: 'green', commandsRun: [], failures: [] })
+  const { result, calls } = await run(mkArgs({ ...SKIP, rounds: 3, plan: mkPlan(3, { isCodeShipping: true }) }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: ungrounded })
+  assert.equal(workerCalls(calls).length, 1)
+  assert.match(result.haltReason, /^broken-checker halt at iter 1: .*commandsRun.*\(failurePolicy=skip-dependents\)$/)
+  assert.equal(result.runIncomplete, true)
 })
