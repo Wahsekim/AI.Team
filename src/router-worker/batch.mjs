@@ -527,7 +527,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(!unsettled.length, `The usage of ${unsettled.length === 1 ? 'batch' : 'batches'} ${unsettled.slice(0, 5).map(plain).join(', ')} was not settled. Settle it first: rw-batch.mjs settle METER.json --instance <instance-root> --run ${plain(unsettled[0])}; if it cannot be measured: rw-batch.mjs settle --not-metered "<reason>" --instance <instance-root> --run ${plain(unsettled[0])}`);
     // Each archive's batch record is read once here; one that cannot be read is kept, as null, for the commits made outside the kit.
     const archivedAll = archives.filter(id => !id.startsWith('.')).map(id => ({ id, record: readJSON(join(instance, ARCHIVE, id, 'batch.json')) })), archivedRecords = archivedAll.filter(({ record }) => record && typeof record === 'object');
-    const pending = undelivered(instance, archivedAll, productRoot);
+    const pending = undelivered(instance, archivedAll);
     need(!pending, pending, 'PREVIOUS_BATCH_UNDELIVERED');
     const archived = archivedRecords.flatMap(({ record }) => Array.isArray(record.tickets) ? record.tickets : []).filter(entry => typeof entry?.id === 'string');
     let bundle;

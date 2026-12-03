@@ -1122,21 +1122,25 @@ remote-tracking refs the PM's own `git fetch` left.
 |---|---|
 | `pushed` | `--ref <remote>/<branch>` is a remote-tracking branch that holds every commit of the batch; `evidence` names the ref and its tip |
 | `pipeline-passed`, `pipeline-failed` | nothing: the PM's statement, recorded as such (`evidence.verified: false`) |
-| `merged` | a remote's default branch (its `HEAD`, or `main`/`master`) holds every commit of the batch; `--ref` may name the merge request |
+| `merged` | a remote's default branch (its `HEAD`, or `main`/`master`), or the branch `--ref <remote>/<branch>` names (`origin/develop`), holds the batch: its commits (`ancestry`), the same patches (`cherry`: a rebase merge, by `git cherry`), or its whole change as one commit among the branch's last 500 (`squash-patch-id`: a squash merge, by `git patch-id --stable`; a merge commit counts by its diff to its first parent). `--ref` may name the merge request instead; a merge the kit cannot match is the PM's statement, with `--ref` and `--note` required |
 | `abandoned` | nothing; `--note` says why the commits will not be delivered |
 
-`merged` and `abandoned` are final: no line follows them. A merge that
-squashed or rebased the commits leaves other commits on the default branch,
-which the kit cannot match: record that batch `abandoned`, with a note naming
-the merge. A batch that committed nothing needs no delivery, and `deliver`
-refuses it.
+A verified line's `evidence` gives `method`, `remoteRef`, its `tip` and
+`matched`: the batch's commits, or for a squash merge the commit that carries
+them. A merge the kit cannot match (conflicts resolved in the merge request,
+several batches squashed into one commit, or older than the scan) is recorded
+with `evidence.verified: false` and the branches searched. `merged` and
+`abandoned` are final: no line follows them. A batch that committed nothing
+needs no delivery, and `deliver` refuses it.
 
 **`before` waits for it.** The newest settled batch that committed (by
 `openedAt`) must have a final state, or `before` refuses with
 `PREVIOUS_BATCH_UNDELIVERED`, naming the batch, its last state and both
-remedies. It does not apply to a product with no remote, nor to a batch
-settled before the kit recorded delivery: a settlement made now carries
-`delivery` (with the next step `settle` prints), an older one does not.
+remedies. Whether a batch needs delivery is decided once, at settle: the
+settlement's `delivery.remotes` lists the product's remotes then (with the
+next step `settle` prints), and an empty list needs none. Removing or adding a
+remote later changes nothing for a settled batch. A settlement made before the
+kit recorded delivery has no `delivery` and blocks nothing.
 There is no owner waiver; `abandoned` with a note is the way past a batch that
 will not be merged, and its ledger line is the owner's to see.
 

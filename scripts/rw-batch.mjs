@@ -26,7 +26,8 @@
 //   Marks a batch whose usage cannot be measured, with the reason, in the place of its settlement.
 // deliver --instance <instance-root> --run <run id> --state <pushed|pipeline-passed|pipeline-failed|merged|abandoned> [--ref <branch or merge request>] [--note "<text>"]
 //   Records a step of an archived batch's delivery in batches/<run id>/delivery.jsonl. pushed (--ref <remote>/<branch>) and merged are
-//   checked against the remote-tracking refs, read only; a pipeline's result is the PM's statement. The next "before" is refused
+//   checked against the remote-tracking refs, read only, merged also as a rebase or squash merge; a pipeline's result, and a merge
+//   the kit cannot match (--ref and --note required), is the PM's statement. The next "before" is refused
 //   while the newest settled batch that committed is neither merged nor abandoned (--note required).
 // review-brief --reviewer <security|architect> --instance <instance-root> [--ticket <id> ...]
 //   For a batch in review: runs the confirmed verification commands, prints the reviewer's brief and records it,
