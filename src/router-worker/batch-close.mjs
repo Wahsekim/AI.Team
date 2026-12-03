@@ -174,12 +174,12 @@ export function strictReason(verification, run) {
 }
 
 // Each ticket that did not pass and left changes is saved at left/<run id>/<ticket>.patch and taken out of the tree, as left would.
-function setAsideUnpassed(instance, batch, outcomes, worked) {
+function setAsideUnpassed(instance, batch, outcomes, worked, claims) {
   const product = batch.productRoot, { head, changed, problem } = productState(product, {});
   // With -z Git writes each path unquoted after the second tab.
   const pathsOf = patch => gitRun(product, ['apply', '--numstat', '-z', join(instance, patch)]).stdout.split('\0').filter(Boolean).map(entry => entry.split('\t').slice(2).join('\t'));
   return batch.tickets.flatMap((ticket, i) => {
-    const recorded = worked.filter(path => !path.endsWith('/') && within(path, ticket.paths)), patch = leftAt(batch.runId, ticket.id);
+    const recorded = worked.filter(path => !path.endsWith('/') && claims(ticket, path)), patch = leftAt(batch.runId, ticket.id);
     if (outcomes[i].status === 'passed') return [];
     // A ticket with nothing left in the tree may be one an after that died already set aside: its saved patch names it.
     const out = setAside({ instance, productRoot: product, head, changed, problem, recorded, patch, found: [patch] });
@@ -264,6 +264,11 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     const hooked = hookedIn(worked);
     if (hooked.length) findings.push({ code: 'HOOKS_WRITTEN', paths: hooked });
     const outcomes = batch.tickets.map((ticket, i) => outcomeOf(result.results[i]));
+    // A shared file belongs to the follower once it ran, and to its owner while it did not: before allows one of each.
+    const ran = i => Boolean(result.results[i]) && result.results[i].workerStatus !== 'skipped';
+    const takenBy = new Map(batch.tickets.flatMap((ticket, i) => ran(i) ? (ticket.sharedPaths ?? []).map(path => [path, ticket.id]) : []));
+    const claims = (ticket, path) => within(path, ticket.paths) && (takenBy.has(path) ? takenBy.get(path) === ticket.id : !(ticket.sharedPaths ?? []).includes(path));
+    const ownedShared = (ticket, paths) => paths.filter(path => takenBy.has(path) && takenBy.get(path) !== ticket.id && within(path, ticket.paths));
     const { refused, checkRuns, ...hook } = hookSeen(instance, workers, batch.args.plan[0].verifierAgentType, batch.openedAt);
     // A resumed path that still holds what "before" applied was written by the PM, not by a worker.
     const applied = Object.assign({}, ...batch.tickets.map(ticket => ticket.resume?.content ?? {})), now = contentOf(product, Object.keys(applied));
@@ -281,7 +286,8 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     const filesFailed = judgedBefore ?? filesOf(batch.tickets.filter((ticket, i) => outcomes[i].status === 'passed').map(ticket => ticket.id), worked);
     if (!judgedBefore) replace(afterPath, { ...claimed, ticketFiles: filesFailed });
     if (filesFailed.length) findings.push({ code: 'TICKET_FILES_FAILED', tickets: filesFailed });
-    const waits = waitingOn(batch.tickets, filesFailed.map(entry => entry.ticket));
+    const droppedFollowers = batch.tickets.filter((ticket, i) => ticket.sharedPaths && ran(i) && outcomes[i].status !== 'passed').map(ticket => ticket.id);
+    const fileWaits = waitingOn(batch.tickets, filesFailed.map(entry => entry.ticket)), waits = waitingOn(batch.tickets, [...filesFailed.map(entry => entry.ticket), ...droppedFollowers]);
     const judged = outcomes.map((outcome, i) => { const id = batch.tickets[i].id, failed = filesFailed.some(entry => entry.ticket === id);
       return outcome.status === 'passed' && (failed || waits[id]) ? { status: 'not-passed', workerStatus: plain(result.results[i].workerStatus ?? 'none'), verificationStatus: plain(result.results[i].verificationStatus ?? 'none'), ...(failed ? { ticketFiles: 'failed' } : { waitsOn: waits[id] }) } : outcome; });
     const outsideOf = paths => paths.filter(path => !path.endsWith('/') && !batch.tickets.some(ticket => within(path, ticket.paths))), strays = outsideOf(worked);
@@ -291,7 +297,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     const passedTickets = batch.tickets.filter((ticket, i) => judged[i].status === 'passed');
     let verification = { ran: false, failed: false, commands: [], dropped: [] }, setAsideList = [];
     if (!findings.some(finding => HOLD_ALL.includes(finding.code)) && passedTickets.length) {
-      setAsideList = setAsideUnpassed(instance, batch, judged, worked);
+      setAsideList = setAsideUnpassed(instance, batch, judged, worked, claims);
       const planned = path => !batch.preexisting.includes(path) && !path.endsWith('/') && passedTickets.some(ticket => within(path, ticket.paths));
       const blocking = changedPaths(product).filter(path => !planned(path));
       if (blocking.length) {
@@ -320,15 +326,17 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     const was = batch.preexistingContent ?? {}, is = contentOf(product, batch.preexisting);
     const rechanged = batch.preexisting.filter(path => Object.hasOwn(was, path) && was[path] !== is[path]);
     if (rechanged.length) findings.push({ code: 'PREEXISTING_PATH_CHANGED', paths: rechanged });
-    const tickets = batch.tickets.map((ticket, i) => ({ id: ticket.id, ...judged[i], changedPaths: files.filter(path => within(path, ticket.paths)) }));
+    const tickets = batch.tickets.map((ticket, i) => ({ id: ticket.id, ...judged[i], changedPaths: files.filter(path => claims(ticket, path)) }));
     // ADR 0011, decision 3: the reviewers each passed ticket's changes require, by the list frozen at "before"; commit is gated on their verdicts.
     // Every changed path is pinned, flagged or not: an elective review reads what after saw, not what is there later. The reviews
     // read the bytes; commit binds what Git records (review finding F2): a mode, a link's target, an absence.
     // A passed ticket that changed nothing is not committed, so it is not flagged, even when it declared itself sensitive.
     const unread = [];
     for (const ticket of tickets.filter(entry => entry.status === 'passed' && entry.changedPaths.length)) {
-      ticket.review = flagPaths(batch.review, ticket.changedPaths, batch.tickets.find(entry => entry.id === ticket.id).declared ?? []);
-      ticket.content = contentOf(product, ticket.changedPaths);
+      // The owner's work is in a shared file its follower commits: the file counts for the owner's review too.
+      const frozen = batch.tickets.find(entry => entry.id === ticket.id), reviewed = [...ticket.changedPaths, ...ownedShared(frozen, files)];
+      ticket.review = flagPaths(batch.review, reviewed, frozen.declared ?? []);
+      ticket.content = contentOf(product, reviewed);
       // A path Git refuses to stage (a repository with no commit, a path beyond a link) could not be committed either: the close goes on and holds.
       try { ticket.entries = entriesOf(product, batch.productHead, ticket.changedPaths); } catch { unread.push(ticket.id); }
     }
@@ -362,7 +370,12 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     if (holdAll) next.push(`No ticket of this batch is committed by the kit. ${hooksTouched ? `${HOOKS_FIRST}. ` : ''}${ABANDON}`);
     const broke = findings.find(finding => finding.code === 'VERIFICATION_FAILED');
     if (broke) next.push(`The kit ran the passed tickets' verification commands on the product as it stands and ${broke.commands.length ? `${broke.commands.map(entry => `${plain(entry.command)} (${ending(entry)})`).join(', ')} did not pass, again when run a second time` : `no verification command confirmed for the team was left to run (${broke.dropped.map(plain).join(' | ')})`}: the kit cannot tell which ticket broke the tree, so it commits none. Read the output in the record's verification`);
-    const dependents = batch.tickets.filter((ticket, i) => judged[i].waitsOn).map(ticket => ticket.id);
+    const dependents = batch.tickets.filter((ticket, i) => judged[i].waitsOn && fileWaits[ticket.id]).map(ticket => ticket.id);
+    const ownerOf = (follower, path) => batch.tickets.find(ticket => ticket.id !== follower && within(path, ticket.paths)).id;
+    const shared = files.filter(path => takenBy.has(path)).map(path => ({ path, owner: ownerOf(takenBy.get(path), path), follower: takenBy.get(path) }));
+    const sharedOut = batch.tickets.filter(ticket => droppedFollowers.includes(ticket.id)).flatMap(follower => follower.sharedPaths.map(path => ({ path, follower: follower.id, owner: ownerOf(follower.id, path) })))
+      .filter(({ owner }) => judged[batch.tickets.findIndex(ticket => ticket.id === owner)].waitsOn);
+    for (const { path, owner, follower } of sharedOut) next.push(`${owner} is not committed: its shared file ${plain(path)} went with ${follower}, which did not pass. Replan both for a later batch`);
     const filesSaid = list => list.map(({ ticket, missing, brokenLinks, tooLarge }) => `${ticket} (${[...missing.slice(0, 5).map(path => `planned file ${plain(path)} missing`), ...brokenLinks.slice(0, 5).map(({ file, link }) => `link ${plain(link)} in ${plain(file)} names no path the commits leave in the product`), ...(tooLarge ?? []).slice(0, 5).map(file => `${plain(file)} is over the ${READ_LIMIT} bytes the kit reads, so its links were not checked`)].join(', ')})`).join(', ');
     if (filesFailed.length) next.push(`The kit's check of the files of ${filesSaid(filesFailed)} failed: ${dependents.length ? `they, and ${dependents.join(', ')}, which build on them,` : 'they'} did not pass and are not committed. Replan them for a later batch`);
     const rewrittenFiles = findings.find(finding => finding.code === 'TICKET_FILES_CHANGED_BY_COMMANDS')?.tickets ?? [];
@@ -401,7 +414,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     // The engine's return is kept beside the record, which carries its digest: the settlement of usage needs it, and so does anyone who audits the batch.
     const kept = JSON.parse(JSON.stringify(result));
     const record = sealed({ schemaVersion: 1, stage: 'batch-closed', runId: batch.runId, batchDigest: batch.digest, closedAt: at, status: status(),
-      account, returnDigest: digest(kept), tickets, reviews, commits, left, holdAll, ...(crossed.length ? { interfaceChanges: crossed } : {}), hook, ...(counted ? { checkRuns: { attribution: 'batch', commands: counted } } : {}), setAside: setAsideList, verification, findings, limits, boundaryClosed, leaseReleased, ...(retaken ? { lockRetaken: true } : {}), next });
+      account, returnDigest: digest(kept), tickets, reviews, commits, left, holdAll, ...(shared.length ? { shared } : {}), ...(crossed.length ? { interfaceChanges: crossed } : {}), hook, ...(counted ? { checkRuns: { attribution: 'batch', commands: counted } } : {}), setAside: setAsideList, verification, findings, limits, boundaryClosed, leaseReleased, ...(retaken ? { lockRetaken: true } : {}), next });
     replace(join(instance, RETURN_FILE), kept);
     replace(afterPath, record);
     return record;
@@ -416,11 +429,16 @@ export const HELD_REASONS = ['rejected', 'review-not-obtained', 'verification-fa
 // Inside a batch dependsOn is a delivery dependency: a ticket is committed only when every ticket of the batch it builds on,
 // directly or through others, is delivered. `dropped`: the ids of the batch's tickets that are not. Returns, for each other
 // ticket that depends on one of them, the ids of the batch it waits on directly. before refuses a dependency later in the batch.
+// An owner waits on the follower that shares its file, since the file goes with the follower: that runs backwards, so the walk repeats.
 export function waitingOn(tickets, dropped) {
   const out = new Set(dropped.map(id => String(id).toLowerCase())), waits = {};
-  for (const ticket of tickets) {
-    const on = out.has(ticket.id.toLowerCase()) ? [] : (ticket.dependsOn ?? []).filter(id => out.has(id.toLowerCase()));
-    if (on.length) { waits[ticket.id] = on; out.add(ticket.id.toLowerCase()); }
+  const followers = ticket => tickets.filter(other => other !== ticket && (other.sharedPaths ?? []).some(path => within(path, ticket.paths))).map(other => other.id);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const ticket of tickets.filter(entry => !out.has(entry.id.toLowerCase()))) {
+      const on = [...(ticket.dependsOn ?? []), ...followers(ticket)].filter(id => out.has(id.toLowerCase()));
+      if (on.length) { waits[ticket.id] = on; out.add(ticket.id.toLowerCase()); grew = true; }
+    }
   }
   return waits;
 }

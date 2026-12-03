@@ -36,6 +36,7 @@ the kit does not cover. The runbook sends you to a section here by its title.
 | `lessons` (optional) | 1 to 10 lesson ids of `agents/lessons.md` (`L07`), each named once: the lessons the PM applied when planning the ticket. "before" refuses an id the instance's index does not hold, naming it, and freezes the list in the ticket's entry of the record. Planning data only: it grants nothing and is not put in the briefs. `scripts/lessons-stats.sh` counts it as a citation once the kit committed the ticket (see `agents/coach.md`, Lessons Regime) |
 | `commitMessage` (optional) | The message of the ticket's commit, one line; by default `<id>: <title>` |
 | `dependsOn` (optional) | Ids of tickets this one builds on: an earlier ticket of the batch, or a ticket of an archived batch. Frozen in the record (`[]` when absent); an escalated ticket blocks every ticket that depends on it, directly or through others (see "Review verdict, commit gate and escalation"). Inside the batch it is a delivery dependency: the kit commits a ticket only when every ticket of the batch it depends on, directly or through others, is committed, or passed and changed nothing (see "After", step 8, and "Resolve"). A dependency on a ticket of an archived batch is not checked at commit (see "Not covered") |
+| `sharedPaths` (optional) | Exact files of the ticket's own `paths` (no folder grant) that one earlier ticket of the batch also claims: the owner, which this ticket lists in `dependsOn`. A ticket that drops a database column can then fix the seeder another ticket owns. Each file has one owner and this one follower: "before" refuses a file no other ticket claims, a third ticket on it (split the batch), an owner that runs later or is not in `dependsOn`, an owner that writes the file in another case, and a shared file either ticket moves or deletes; every other path stays disjoint. The kit sees only the final tree, so the file goes whole into the follower's commit, with the owner's edit in it; the owner's commit holds its other files. While the follower did not run, the file is the owner's. The file counts for both tickets' review triggers. When the follower does not pass, or a review or the file check holds it, its owner is held with it (`waitsOn` names the follower; the owner's edit cannot be split out of the file), and both are set aside; `after` records each shared file that changed as `shared: [{path, owner, follower}]`. Frozen in the record when given |
 | `moves` (optional) | Tracked files the worker renames: `[{ "from": "src/a.js", "to": "lib/a.js" }]`. Each gives the exec worker one exact command, `mkdir -p -- "<folder>" && git --literal-pathspecs mv -- "<from>" "<to>"`, where `<folder>` is the folder of `to` (Git does not create it, and an earlier `git rm` may have removed it); a `to` at the top of the product gives the `git mv` alone. An empty list declares nothing, as an absent one. Frozen in the record (`[]` when absent). See "Moves and deletions" |
 | `deletes` (optional) | Tracked files the worker deletes: `["src/old.js"]`. Each gives the exec worker one exact command, `git --literal-pathspecs rm -q -- "<path>"`. An empty list declares nothing, as an absent one. Frozen in the record (`[]` when absent) |
 | `setupCommands` (optional) | 1 to 10 distinct one-off commands (a project generator, a dependency addition), each printable ASCII on one line. Makes the ticket a setup ticket. See "Setup tickets" |
@@ -63,7 +64,8 @@ budget per ticket. Those come from the team.
    decision of 2026-11-20). No ticket of the batch is blocked by an escalation
    the owner has not acknowledged (see "Review verdict, commit gate and
    escalation"; refused with `TICKET_ESCALATED`).
-2. **The tickets**: each is complete, and no two tickets claim the same file. A
+2. **The tickets**: each is complete, and no two tickets claim the same file,
+   except a file the later one lists in `sharedPaths` (see the field). A
    folder grant claims every file under it; for this question alone paths are
    compared without case, since on a case-insensitive file system `src/A.js`
    and `src/a.js` are one file. Each file a ticket moves or deletes is one
@@ -2354,8 +2356,9 @@ Limits:
 
 - The team is not live in Router/Worker mode, a mode switch was interrupted, or
   a batch is already open.
-- A ticket is incomplete, or two tickets claim the same file. The message names
-  the tickets and the paths.
+- A ticket is incomplete, or two tickets claim the same file and the later one
+  does not share it as `sharedPaths` allows. The message names the tickets and
+  the paths.
 - A ticket claims a path under `.git` or `.claude`, or grants only folders
   without `expectedPaths`. A ticket whose grants cover a `sensitivePaths` entry,
   or that carries a `riskFlags` entry, is not refused: `before` records it as

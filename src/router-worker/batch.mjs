@@ -46,7 +46,7 @@ export const HOOKS_FIRST = 'A commit by hand runs the repository\'s commit hooks
 export const HOOKS_MOVED = `The repository's commit hooks were changed or moved since the batch opened. ${HOOKS_FIRST}`;
 const MODE_FILE = 'profiles/team-mode.json', JOURNAL = 'holiday/.switch-in-progress.json', LEDGER = 'pm-decisions.md';
 const IN_PROGRESS = ['index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'rebase-merge', 'rebase-apply'];
-const TICKET_FIELDS = ['id', 'title', 'goal', 'acceptance', 'paths', 'estimate'], TICKET_OPTIONAL = ['expectedPaths', 'commitMessage', 'dependsOn', 'riskFlags', 'moves', 'deletes', 'resume', 'continues', 'replan', 'verificationCommands', 'package', 'methods', 'setupCommands', 'lessons'], BATCH_FIELDS = ['tickets', 'verificationCommands', 'sensitivePaths', 'nextLifecycleNumber'];
+const TICKET_FIELDS = ['id', 'title', 'goal', 'acceptance', 'paths', 'estimate'], TICKET_OPTIONAL = ['expectedPaths', 'commitMessage', 'dependsOn', 'sharedPaths', 'riskFlags', 'moves', 'deletes', 'resume', 'continues', 'replan', 'verificationCommands', 'package', 'methods', 'setupCommands', 'lessons'], BATCH_FIELDS = ['tickets', 'verificationCommands', 'sensitivePaths', 'nextLifecycleNumber'];
 // The compiler's estimate is input-side; outputTokens is the PM's estimate in the unit the engine's gate meters.
 const INPUT_ESTIMATE = ['execTokens', 'checkTokens', 'reworkTokens'], ESTIMATE = [...INPUT_ESTIMATE, 'outputTokens'], MAX_PATHS = 100, MAX_FLAGS = 10;
 // ADR 0010, amendment of 2026-11-27: what the PM writes for a ticket that runs again.
@@ -202,6 +202,8 @@ function checkBatch(batch, known, choices) {
     need(ticket.lessons === undefined || lessonsWellFormed(ticket.lessons), `Ticket ${ticket.id}: lessons must list 1 to ${MAX_LESSONS} lesson ids as ${LESSONS_FILE} writes them ("L07"), each named once`);
     const files = ticket.paths.filter(path => !path.endsWith('/**'));
     need(ticket.expectedPaths === undefined ? files.length > 0 : strings(ticket.expectedPaths), `Ticket ${ticket.id} grants only folders; add "expectedPaths" with at least one file the worker is expected to touch`);
+    need(ticket.sharedPaths === undefined || (strings(ticket.sharedPaths) && ticket.sharedPaths.every(path => !path.includes('*') && files.includes(path)) && new Set(ticket.sharedPaths).size === ticket.sharedPaths.length),
+      `Ticket ${ticket.id}: sharedPaths must list exact files of its own paths, each once, no folder grant: each a file that an earlier ticket of the batch, which this one depends on, also claims`);
     if (ticket.dependsOn === undefined) return;
     need(Array.isArray(ticket.dependsOn) && ticket.dependsOn.length <= MAX_PATHS && ticket.dependsOn.every(id => typeof id === 'string' && TICKET_ID.test(id)) && new Set(ticket.dependsOn.map(id => id.toLowerCase())).size === ticket.dependsOn.length,
       `Ticket ${ticket.id}: dependsOn must be a list of ticket ids, each named once`);
@@ -211,10 +213,25 @@ function checkBatch(batch, known, choices) {
     const unknown = ticket.dependsOn.find(id => !ids.has(id.toLowerCase()) && !known.has(id.toLowerCase()));
     need(!unknown, `Ticket ${ticket.id} depends on ${unknown}, which is not a ticket of this batch or of an archived batch`);
   });
-  // Decision 8: two tickets may not claim the same file, so each can be committed on its own.
+  // A shared file has one owner and one follower: a third claim would leave no order to commit it in.
+  for (const ticket of batch.tickets) for (const path of ticket.sharedPaths ?? []) {
+    const owners = batch.tickets.filter(other => other !== ticket && other.paths.some(entry => overlap(entry, path)));
+    need(owners.length, `Ticket ${ticket.id} shares ${path}, which no other ticket of the batch claims; leave it out of sharedPaths`);
+    need(owners.length === 1, `${path} is claimed by ${[ticket, ...owners].map(entry => entry.id).join(', ')}: a file is shared by two tickets at most, the earlier one that claims it and one that depends on it; split the batch`);
+    need(![ticket, owners[0]].some(entry => named(entry).some(other => fold(other) === fold(path))), `Ticket ${ticket.id} shares ${path}, which ${[ticket, owners[0]].find(entry => named(entry).some(other => fold(other) === fold(path)))?.id} moves or deletes; a shared file is edited, never moved or deleted`);
+  }
+  // Decision 8: two tickets may not claim the same file, so each can be committed on its own; a file the later one shares is
+  // committed with it, after the earlier one's commit.
   for (let i = 0; i < batch.tickets.length; i++) for (let j = i + 1; j < batch.tickets.length; j++) {
-    const a = batch.tickets[i], b = batch.tickets[j], shared = a.paths.filter(path => b.paths.some(other => overlap(path, other)));
-    need(!shared.length, `Tickets ${a.id} and ${b.id} claim the same file (${shared.slice(0, 5).join(', ')}); put them in different batches, or make one ticket of them`);
+    const a = batch.tickets[i], b = batch.tickets[j], met = a.paths.flatMap(path => b.paths.filter(other => overlap(path, other)).map(other => [path, other]));
+    const backwards = met.find(([path]) => (a.sharedPaths ?? []).includes(path));
+    need(!backwards, `Ticket ${a.id} shares ${backwards?.[0]}, which ${b.id} claims, but ${b.id} runs after it: the ticket that shares a file comes after the one that claims it, and depends on it`);
+    const shared = met.filter(([, other]) => (b.sharedPaths ?? []).includes(other)).map(([, other]) => other), unshared = met.filter(([, other]) => !shared.includes(other)).map(([path]) => path);
+    need(!unshared.length, `Tickets ${a.id} and ${b.id} claim the same file (${unshared.slice(0, 5).join(', ')}); put them in different batches, make one ticket of them, or let the later one depend on the earlier and list the file in its sharedPaths`);
+    if (!shared.length) continue;
+    need((b.dependsOn ?? []).some(id => id.toLowerCase() === a.id.toLowerCase()), `Ticket ${b.id} shares ${shared[0]} with ${a.id}, but does not list ${a.id} in dependsOn: a shared file is edited by its owner first`);
+    const other = shared.find(path => !within(path, a.paths));
+    need(!other, `Ticket ${a.id} claims ${other} only in another case; write it in both tickets as ${b.id} shares it`);
   }
   const all = new Set(batch.tickets.flatMap(ticket => ticket.paths));
   need(all.size <= MAX_PATHS, `The tickets of one batch may claim at most ${MAX_PATHS} paths in all (${all.size} given); use folder grants or a smaller batch`);
@@ -643,7 +660,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const body = { schemaVersion: 1, stage: 'batch-open', runId: frozen.args.runId, openedAt: at, productRoot, productHead: product.head, branch: product.branch,
       startedAsIs: startAsIs === true, preexisting: product.preexisting, preexistingContent: contentOf(productRoot, product.preexisting), hooks, lease, boundaryDigest: boundary.digest, hookLogsCommands: true, isolationDigest: isolation.digest,
       limits, ceiling: { outputTokens: ceiling, stopLine: Math.floor(ceiling * 4 / 5) },
-      tickets: batch.tickets.map((ticket, i) => ({ id: ticket.id, title: ticket.title, goal: ticket.goal, acceptance: ticket.acceptance, commitMessage: ticket.commitMessage ?? `${ticket.id}: ${ticket.title}`, paths: ticket.paths, expectedPaths: inputs[i].proposal.expectedPaths, dependsOn: ticket.dependsOn ?? [], moves: ticket.moves ?? [], deletes: ticket.deletes ?? [], declared: declaredOf(ticket, batch.sensitivePaths),
+      tickets: batch.tickets.map((ticket, i) => ({ id: ticket.id, title: ticket.title, goal: ticket.goal, acceptance: ticket.acceptance, commitMessage: ticket.commitMessage ?? `${ticket.id}: ${ticket.title}`, paths: ticket.paths, expectedPaths: inputs[i].proposal.expectedPaths, dependsOn: ticket.dependsOn ?? [], ...(ticket.sharedPaths ? { sharedPaths: ticket.sharedPaths } : {}), moves: ticket.moves ?? [], deletes: ticket.deletes ?? [], declared: declaredOf(ticket, batch.sensitivePaths),
         // The receipt of each method injected into the frozen brief, or "none": what the PM chose, counted at settle.
         methods: Object.fromEntries(Object.entries(ticket.methods).map(([duty, id]) => [duty, id === 'none' ? 'none' : selectMethods(bundle, methodCatalog(bundle), [id], duty, [id])[0].receipt])), earlierRuns: { runs: ran[i].runs, count: ran[i].count }, ...(ticket.continues ? { continues: ticket.continues } : {}), ...(ticket.replan ? { replan: ticket.replan } : {}), ...(ticket.verificationCommands ? { verificationCommands: ticket.verificationCommands } : {}), ...(ticket.setupCommands ? { setupCommands: ticket.setupCommands } : {}), ...(ticket.lessons ? { lessons: ticket.lessons } : {}),
         ...(packages[i] ? { package: { name: packages[i].name, dir: packages[i].dir, interfaces: packages[i].interfaces, ...(packages[i].conventions ? { conventions: { path: packages[i].conventions.path, digest: packages[i].conventions.digest } } : {}) } } : {}), ...(plans[i] ? { resume: { patch: plans[i].patch, digest: plans[i].digest, paths: plans[i].paths, content: contentOf(productRoot, plans[i].paths) } } : {}) })),
