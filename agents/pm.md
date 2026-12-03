@@ -270,6 +270,11 @@ meta-rules point here; never restate bands elsewhere.
 | coach-retro | multi-area retro (5+ areas) | 100-150K |
 | audit-recon | auditor light recon / Mode 2 | 100-150K |
 | guardian | chaos guardian verdict / halt-investigation | 60-130K |
+| rw-design-exec | Router/Worker exec writing a design document (190-850 lines) | 75-140K |
+| rw-doc-check | Router/Worker check of a document | 40-55K |
+| rw-review-security | batch review, Security, per call, one ticket (+~20K per further ticket) | 60-110K |
+| rw-review-architect | batch review, Architect, per call, one ticket (+~30K per further ticket) | 45-50K |
+| rw-outside-review | outside review, per reviewer call | 35-45K |
 
 Output bands (Router/Worker `estimate.outputTokens`, exec + check, thinking
 included) are separate: the engine's gate meters output, not the bands above.
@@ -281,6 +286,9 @@ stays as the roster sets it. A ticket whose output estimate reaches
 `outputAllowancePerTicket` is split before planning, by document section or by
 component with `dependsOn`; `before` refuses it otherwise, and a batch whose
 estimates reach the engine's stop line.
+
+The rw- rows are input + cache_creation, measured on a deployed instance; a
+two-root team overrides any row in `agents/pm.local.md`.
 
 Recalibration protocol: 1 data point = bias-up note; 2+ same-shape data points
 = Coach adjusts the band HERE, or in `agents/pm.local.md` for a two-root team
