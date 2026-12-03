@@ -54,8 +54,13 @@ the Coach codifies a lesson she does all three:
 
 **Citation counts (mechanical):** every coaching read starts with
 `bash scripts/lessons-stats.sh .` — it counts `- Lessons:` lines across the
-active lifecycle file and its archives and prints `LNN status cited=N roles=R
-last=[NNN]` plus advisories. Counts live on stdout only, never in the index.
+active lifecycle file and its archives, and in Router/Worker mode the `lessons`
+of each ticket the kit committed (intact `batches/<run id>/batch.json` and
+`commit.json`; one citing entry of role `batch` per ticket), and prints `LNN
+status cited=N roles=R last=[NNN] lifecycle=N batches=M lastBatch=<run>/<ticket>`
+plus advisories. In that mode the PM cites lessons on the tickets of
+`BATCH.json`, not again in the batch's lifecycle entry, so a lesson is not
+counted twice for one piece of work. Counts live on stdout only, never in the index.
 Thresholds (single source — not restated in `lessons.md`):
 - `candidate` -> `active`: >=2 citations in distinct lifecycle entries;
 - `active` -> `obsolete` candidate: 0 citations across the last 30

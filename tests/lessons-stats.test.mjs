@@ -12,6 +12,17 @@ import { tmpdir } from 'node:os'
 
 const exec = promisify(execFile)
 const SCRIPT = fileURLToPath(new URL('../scripts/lessons-stats.sh', import.meta.url))
+const { digest } = await import(new URL('../src/loop/contracts.mjs', import.meta.url))
+const sealed = body => ({ ...body, digest: digest(body) })
+
+// An archived batch as before and commit seal it: `tickets` [{ id, lessons }], `committed` the ids commit made.
+function archiveBatch(root, runId, { openedAt, tickets, committed, batch = b => b, commit = c => c }) {
+  const dir = join(root, 'batches', runId)
+  mkdirSync(dir, { recursive: true })
+  const record = batch(sealed({ schemaVersion: 1, stage: 'batch-open', runId, openedAt, tickets: tickets.map(({ id, lessons }) => ({ id, ...(lessons ? { lessons } : {}) })) }))
+  writeFileSync(join(dir, 'batch.json'), JSON.stringify(record))
+  if (committed) writeFileSync(join(dir, 'commit.json'), JSON.stringify(commit(sealed({ schemaVersion: 1, stage: 'batch-committed', runId, batchDigest: record.digest, commits: committed.map((ticket, i) => ({ ticket, sha: String(i).repeat(40) })) }))))
+}
 
 const entry = (n, role, roleId, lessons) => [
   `## [${String(n).padStart(3, '0')}] ${role} (${roleId}) - 2026-11-05T00:00:00Z`,
@@ -51,10 +62,10 @@ test('counts distinct citing entries, roles and last entry per lesson', async ()
     archive: [entry(1, 'QA', 'qa', 'L01'), entry(2, 'QA', 'qa', 'L02')].join('\n'),
   })
   const { stdout } = await exec('bash', [SCRIPT, root])
-  assert.match(stdout, /^L01 active cited=4 roles=2 last=\[005\]$/m)
-  assert.match(stdout, /^L02 candidate cited=2 roles=1 last=\[003\]$/m)
-  assert.match(stdout, /^L03 active cited=0 roles=0 last=none$/m)
-  assert.match(stdout, /^L04 folded-M4 cited=0 roles=0 last=none$/m)
+  assert.match(stdout, /^L01 active cited=4 roles=2 last=\[005\] lifecycle=4 batches=0 lastBatch=none$/m)
+  assert.match(stdout, /^L02 candidate cited=2 roles=1 last=\[003\] lifecycle=2 batches=0 lastBatch=none$/m)
+  assert.match(stdout, /^L03 active cited=0 roles=0 last=none lifecycle=0 batches=0 lastBatch=none$/m)
+  assert.match(stdout, /^L04 folded-M4 cited=0 roles=0 last=none lifecycle=0 batches=0 lastBatch=none$/m)
   assert.match(stdout, /LESSONS-STATS-OK/)
 })
 
@@ -99,13 +110,44 @@ test('citation of a lesson missing from the index is reported; tokens inside wor
 test('a Lessons line before any entry header is ignored, and a root path with spaces works', async () => {
   const root = makeRoot({ index: INDEX, active: '- Lessons: L01\n\n' + entry(1, 'QA', 'qa', 'L01'), archive: '- Lessons: L01\n' })
   const { stdout } = await exec('bash', [SCRIPT, root])
-  assert.match(stdout, /^L01 active cited=1 roles=1 last=\[001\]$/m)
+  assert.match(stdout, /^L01 active cited=1 roles=1 last=\[001\] lifecycle=1 batches=0 lastBatch=none$/m)
   const spaced = join(mkdtempSync(join(tmpdir(), 'lessons stats ')), 'my kit')
   mkdirSync(join(spaced, 'agents'), { recursive: true })
   writeFileSync(join(spaced, 'agents', 'lessons.md'), INDEX)
   writeFileSync(join(spaced, 'agents', 'lifecycle.md'), entry(1, 'QA', 'qa', 'L01'))
   const r2 = await exec('bash', [SCRIPT, spaced])
-  assert.match(r2.stdout, /^L01 active cited=1 roles=1 last=\[001\]$/m)
+  assert.match(r2.stdout, /^L01 active cited=1 roles=1 last=\[001\] lifecycle=1 batches=0 lastBatch=none$/m)
+})
+
+test('a committed ticket of an intact archived batch counts each lesson it names, with where the count came from', async () => {
+  const root = makeRoot({ index: INDEX, active: entry(1, 'QA', 'qa', 'L02') })
+  archiveBatch(root, 'rw-b', { openedAt: '2026-11-02T00:00:00Z', tickets: [{ id: 'T-3', lessons: ['L02', 'L01'] }, { id: 'T#4', lessons: ['L01'] }], committed: ['T-3', 'T#4'] })
+  archiveBatch(root, 'rw-a', { openedAt: '2026-11-01T00:00:00Z', tickets: [{ id: 'T-1', lessons: ['L01'] }, { id: 'T-2' }], committed: ['T-1', 'T-2'] })
+  const { stdout } = await exec('bash', [SCRIPT, root])
+  assert.match(stdout, /^L01 active cited=3 roles=1 last=none lifecycle=0 batches=3 lastBatch=rw-b\/T#4$/m)
+  assert.match(stdout, /^L02 candidate cited=2 roles=2 last=\[001\] lifecycle=1 batches=1 lastBatch=rw-b\/T-3$/m)
+  assert.match(stdout, /^WARN - promote: L02 candidate cited=2/m)
+  assert.match(stdout, /LESSONS-STATS-OK/)
+})
+
+test('a ticket not committed, a batch never committed, and a record that is not intact cite nothing', async () => {
+  const root = makeRoot({ index: INDEX, active: entry(1, 'QA', 'qa', 'none') })
+  archiveBatch(root, 'rw-held', { openedAt: '2026-11-01T00:00:00Z', tickets: [{ id: 'T-1', lessons: ['L02'] }, { id: 'T-2', lessons: ['L02'] }], committed: ['T-2'] })
+  archiveBatch(root, 'rw-open', { openedAt: '2026-11-02T00:00:00Z', tickets: [{ id: 'T-3', lessons: ['L02'] }] })
+  archiveBatch(root, 'rw-edited', { openedAt: '2026-11-03T00:00:00Z', tickets: [{ id: 'T-4' }], committed: ['T-4'], batch: b => ({ ...b, tickets: [{ id: 'T-4', lessons: ['L02'] }] }) })
+  archiveBatch(root, 'rw-other', { openedAt: '2026-11-04T00:00:00Z', tickets: [{ id: 'T-5', lessons: ['L02'] }], committed: ['T-5'], commit: ({ digest: _, ...c }) => sealed({ ...c, batchDigest: 'sha256:' + '0'.repeat(64) }) })
+  mkdirSync(join(root, 'batches', 'rw-broken'))
+  writeFileSync(join(root, 'batches', 'rw-broken', 'batch.json'), '{ not json')
+  const { stdout } = await exec('bash', [SCRIPT, root])
+  assert.match(stdout, /^L02 candidate cited=1 roles=1 last=none lifecycle=0 batches=1 lastBatch=rw-held\/T-2$/m)
+  assert.doesNotMatch(stdout, /WARN - promote/)
+})
+
+test('a lesson a committed ticket names that the index no longer holds is reported with its batch', async () => {
+  const root = makeRoot({ index: INDEX, active: entry(1, 'QA', 'qa', 'none') })
+  archiveBatch(root, 'rw-a', { openedAt: '2026-11-01T00:00:00Z', tickets: [{ id: 'T-1', lessons: ['L77'] }], committed: ['T-1'] })
+  const { stdout } = await exec('bash', [SCRIPT, root])
+  assert.match(stdout, /^WARN - unknown: L77 cited in \[batch rw-a\/T-1\] but not in the index/m)
 })
 
 test('empty index is reported without failing', async () => {
