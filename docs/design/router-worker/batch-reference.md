@@ -154,12 +154,41 @@ budget per ticket. Those come from the team.
    `record` (the absolute path of `rw-batch.json`), `ceiling`, `startedAsIs`
    and `preexisting` when the batch started as is, `runsAgain` when present,
    `resumes: [{ticket, patch}]` when a ticket resumes a patch,
-   `triggerChanges` (the counts and the first 5 added and removed entries, with
+   `reviewEstimate` (below), `triggerChanges` (the counts and the first 5 added and removed entries, with
    `more` naming how many more the record holds), `outsideCommits`, `smoke`
    (whether a passing live smoke is on record for the pinned kit and the
    installed Claude Code: [smoke.md](smoke.md)), `scriptPath` (the absolute path of
    `rw-batch-launch.js`) and `next`. It holds no `args`: they stay in the record
    and in the launch script. A refusal prints the same with or without it.
+
+**Reviewer call estimate** ([ADR 0011](../../../decisions/0011-router-worker-batch-review.md),
+decision 23). A reviewer call past `authorizationPerReviewerCall` is otherwise
+found only at `settle`, after the work. `before` flags each ticket by its
+granted `paths` and declared reasons with the frozen trigger list (`flagPaths`,
+as `after` does with the changed paths), and estimates each flagged reviewer's
+call as a fixed part plus a part per flagged ticket. The parts come from the
+team's own settled reviewer calls: every archived `settlement.json` entry with
+metered `spentTokens`, paired with the number of tickets in that attempt's
+verdict in `reviews.json`. The part per ticket is the least-squares slope of
+those calls when they span two ticket counts or more, and never below the
+default; the fixed part is the least that puts every observed call on or under
+the line, so the estimate never falls below a call the team has seen. With no
+settled call the kit's default applies: 60000 + 30000 per ticket, from a real
+instance's first reviews (a first ticket 45000 to 110000 tokens, each further
+one 20000 to 30000). An estimate that reaches the authorization with two
+flagged tickets or more refuses the batch, `REVIEW_OVER_AUTHORIZATION`, naming
+the reviewer, the tickets, the estimate, its basis, the authorization and how
+many flagged tickets fit: move the others to a later batch. One flagged ticket
+is never refused, as no move splits it. No review is lowered or skipped to make
+a batch fit; raising the authorization is the owner's decision. An estimate at
+80% of the authorization or more opens with a line in `warnings`. The record
+and the receipt hold `reviewEstimate: {authorization, reviewers: [{reviewer,
+tickets, estimate, fixed, perTicket, basis, observations}], warnings}`, the
+reviewers with at least one flagged ticket. It is checked before the lock and
+again under it. Not counted: a ticket a trigger flags only by a file inside a
+wider grant (`src/**`), an elective review the PM names later, and periodic
+and outside reviews. The size of the brief would predict better, but it is
+built from the changed files, which do not exist at `before`.
 
 Any refusal after step 4 releases the lock, and closes the boundary if it was
 opened. A patch already applied in step 8 is taken back out of the work tree.
@@ -2199,6 +2228,9 @@ Limits:
   marker lines do (`WORKER_RULES_INVALID`). See "The workers' rules".
 - The frozen arguments pass 1048576 bytes (`ARGS_TOO_LARGE`): move tickets to
   a later batch, or shorten the rules files.
+- A reviewer's call is estimated to reach `authorizationPerReviewerCall`
+  (`REVIEW_OVER_AUTHORIZATION`): move flagged tickets to a later batch (see
+  "Reviewer call estimate").
 - The launch preflight or the isolation check does not pass.
 
 The limits not being the ones the ledger binds is refused with its own code,
