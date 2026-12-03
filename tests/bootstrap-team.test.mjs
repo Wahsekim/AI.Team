@@ -316,6 +316,7 @@ const KIT_ONLY = {
   'CLAUDE.instance.template.md': 'Instance primer. Say `start {{PROJECT_NAME | localized at bootstrap}}`.\n',
   '.claude/workflows/run-n-rounds.js': '// engine {{PROJECT_NAME}}\n',
   'profiles/review.template.json': '{"schemaVersion": 1, "triggers": [], "rules": [], "adrs": []}\n',
+  'agents/pm.local.template.md': '# PM rules of this team\n\n| Tier | Shape | Start band (tokens) |\n|---|---|---|\n',
   'agents/lifecycle.template.md': '# Lifecycle\n## [NNN] {{ROLE_DISPLAY_NAME}}\nNext NNN to assign: **001**\n',
   'agents/lessons.template.md': '# Lessons Index\n',
   'memory/pm.template.md': '# PM Memory\n',
@@ -385,6 +386,18 @@ test('ADR 0009: two-root bootstrap is idempotent and never overwrites instance e
     assert.equal(await readFile(join(root, 'CLAUDE.md'), 'utf8'), 'OWNER EDIT\n')
     assert.equal(await readFile(join(root, 'kit.lock'), 'utf8'), 'instance_schema=1\nkit_commit=pinned-by-owner\n')
     assert.match(await readFile(join(root, 'charter.md'), 'utf8'), /# X - AI Team Charter/)
+  })
+})
+
+test('two-root bootstrap seeds agents/pm.local.md once and never overwrites the team\'s rows', async () => {
+  await withInstance(async root => {
+    await run(root, '--project-name', 'X')
+    assert.equal(await readFile(join(root, 'agents/pm.local.md'), 'utf8'), KIT_ONLY['agents/pm.local.template.md'])
+    const own = `${KIT_ONLY['agents/pm.local.template.md']}| rw-doc-check | document check | 40-55K |\n`
+    await writeFile(join(root, 'agents/pm.local.md'), own)
+    const out = await run(root, '--project-name', 'X')
+    assert.match(out, /SKIP - agents\/pm\.local\.md: already present/)
+    assert.equal(await readFile(join(root, 'agents/pm.local.md'), 'utf8'), own)
   })
 })
 

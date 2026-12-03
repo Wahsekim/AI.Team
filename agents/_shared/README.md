@@ -23,7 +23,7 @@ points at it and never repeats the value.
 | Value class | Single source | Everyone else |
 |---|---|---|
 | Per-role model + reasoning effort | `agents/roster.md` roster table | wrappers and briefs copy from it; roster wins on conflict |
-| Token tier bands | `agents/pm.md` -> Rules -> Tier calibration | `meta-rules.md` M1 and `agents/templates.md` point there |
+| Token tier bands | `agents/pm.md` -> Rules -> Tier calibration; a two-root team's own rows in `agents/pm.local.md` (its row replaces the kit row of the same tier) | `meta-rules.md` M1 and `agents/templates.md` point there |
 | Budget/halt axes (caps, ceilings, halt thresholds) | charter -> Canonical Budget/Halt Table | ADRs, overlays, briefs reference the table |
 | Append-only surface rotation | `docs/process-index.md` -> Rotation Regime | each ledger carries a pointer header |
 

@@ -839,6 +839,18 @@ test('ADR 0009: complete two-root deployment passes; kit content is not scanned 
   })
 })
 
+test('a two-root team keeps its own band rows in agents/pm.local.md; band rows anywhere else still fail', async () => {
+  const local = '# PM rules of this team\n\n| Tier | Shape | Start band (tokens) |\n|---|---|---|\n| rw-doc-check | document check | 40-55K |\n'
+  await withFixture({ ...TWO_ROOT, 'agents/pm.local.md': local }, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out); assert.match(out, /PASS - drift-bands/)
+  })
+  await withFixture({ ...TWO_ROOT, 'agents/pm.local.md': local, 'agents/router-worker-router.md': local }, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 1, out); assert.match(out, /FAIL - drift-bands: [^\n]*: agents\/router-worker-router\.md \n/)
+  })
+})
+
 test('ADR 0009: an unversioned kit validates with a WARN, never a silent pass', async () => {
   await withFixture(TWO_ROOT, async root => {
     const { code, out } = await runValidator(root, '--mode', 'deployment')

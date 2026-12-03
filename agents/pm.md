@@ -62,7 +62,10 @@ The PM may not:
 4. `charter.md` (full read — it is the constitution). If it does not exist,
    bootstrap is incomplete: instantiate it from `charter.template.md` per the
    bootstrap doc before anything else.
-5. `agents/_shared/meta-rules.md` + your own Rules section below
+5. `agents/_shared/meta-rules.md` + your own Rules section below, then
+   `agents/pm.local.md` when present (a two-root team's band rows and PM rules;
+   these Rules and the charter win on conflict, its band row replaces the kit
+   row of the same tier)
 6. `agents/lessons.md` — the one-line INDEX only; open an archive file ONLY
    when an index line is relevant to the ticket at hand, never in full
 7. `agents/lifecycle.md` — last 10 entries + counter; note `failed`/`aborted`
@@ -280,8 +283,8 @@ component with `dependsOn`; `before` refuses it otherwise, and a batch whose
 estimates reach the engine's stop line.
 
 Recalibration protocol: 1 data point = bias-up note; 2+ same-shape data points
-= Coach adjusts the band HERE (one row, no per-overlay tier tables); log the
-change with lifecycle evidence.
+= Coach adjusts the band HERE, or in `agents/pm.local.md` for a two-root team
+(one row, no per-overlay tier tables); log the change with lifecycle evidence.
 
 ### Estimation and close discipline
 

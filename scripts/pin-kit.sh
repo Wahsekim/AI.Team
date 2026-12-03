@@ -100,6 +100,8 @@ EOF_SEEDS
 else
   echo "WARN - review: old pin '$OLD' is not available in kit/; changed seeds cannot be listed"
 fi
+[ -f "$ROOT/agents/pm.local.md" ] || [ ! -f "$KIT/agents/pm.local.template.md" ] \
+  || echo "NOTE - agents/pm.local.md: missing; copy kit/agents/pm.local.template.md there to hold this team's band rows and PM rules"
 
 if [ "$DRY" = 1 ]; then
   scope_reads

@@ -19,9 +19,9 @@ const MODES = ['specialist', 'router-worker'];
 const HOLIDAY = 'holiday', JOURNAL = `${HOLIDAY}/.switch-in-progress.json`, MANIFEST = 'manifest.json';
 const GUARDED = ['.claude/settings.json', BOUNDARY_FILE], HOOK = 'scripts/hooks/rw-write-boundary.mjs';
 const MODE_FILE = 'profiles/team-mode.json', ROSTER = 'agents/roster.md', REGISTRY = '.claude/agents', LEDGER = 'pm-decisions.md';
-// Roles of the team in either mode, and the team's ledgers: their files under agents/ are shared, never packed.
+// Roles of the team in either mode, the team's ledgers and its PM supplement: their files under agents/ are shared, never packed.
 const SHARED_ROLES = ['pm', 'architect', 'coach', 'auditor', 'security', 'chaos'];
-const SHARED_AGENT_FILES = [...SHARED_ROLES, 'lessons', 'lifecycle', 'self-improvement', 'templates'].map(name => `agents/${name}.md`);
+const SHARED_AGENT_FILES = [...SHARED_ROLES, 'pm.local', 'lessons', 'lifecycle', 'self-improvement', 'templates'].map(name => `agents/${name}.md`);
 const IN_PROGRESS = ['index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'rebase-merge', 'rebase-apply'];
 export const DEFAULT_LIMITS = { attemptsPerTicket: 1, outputAllowancePerTicket: 15000, guardianOutputShare: 6000, authorizationPerTicket: 200000, authorizationPerReviewerCall: 300000, allowedCommands: [] };
 // The limits that are counts. `allowedCommands` is the list of verification commands a worker of a batch
