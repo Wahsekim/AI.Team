@@ -20,7 +20,9 @@ export function settleRun({ record, account, tickets, guardian }) {
   // The engine dispatches the plan in order and may halt early: only the first `calls.tickets` tickets ran.
   expect(account?.status === 'accounted' && Number.isSafeInteger(account.calls?.tickets) && account.calls.tickets >= 0 && account.calls.tickets <= record.items.length,
     'The call accounting of this run (accountRun, status accounted) is required');
-  const all = record.items.map(item => item.ticket), planned = all.slice(0, account.calls.tickets), settled = tickets.map(entry => entry.ticketId);
+  // A ticket the engine skipped (skip-dependents) has a record of zero attempts: it made no call, so it is not dispatched and has nothing to settle.
+  const all = record.items.map(item => item.ticket), ran = all.slice(0, account.calls.tickets), settled = tickets.map(entry => entry.ticketId);
+  const skipped = ran.filter((_, i) => account.attempts?.[i] === 0), planned = ran.filter(id => !skipped.includes(id));
   expect(new Set(settled).size === settled.length && settled.every(id => planned.includes(id)), 'Ticket settlements must be distinct tickets this run dispatched');
   expect(guardian === null || (guardian && typeof guardian.agentId === 'string' && count(guardian.harnessEq) && [true, false, null].includes(guardian.finished)),
     'guardian must be a measure-spawn subagent row or null');
@@ -38,7 +40,7 @@ export function settleRun({ record, account, tickets, guardian }) {
   const body = { schemaVersion: 1, stage: 'offline-run-settlement', launchable: false, unit: UNIT, recordDigest: record.digest,
     authorizedTokens: record.tickets.authorized, guardianEstimateTokens: estimate, ticketTokens, guardianTokens, totalTokens: ticketTokens + (guardianTokens ?? 0),
     runGate: blocked.length ? 'blocked' : unknown.length ? 'unknown' : 'clear', reasons: [...blocked, ...unknown],
-    undispatchedTickets: all.slice(account.calls.tickets),
+    undispatchedTickets: all.slice(account.calls.tickets), skippedTickets: skipped,
     tickets: tickets.map(entry => ({ ticketId: entry.ticketId, spentTokens: entry.spentTokens, budgetGate: entry.budgetGate, settlementDigest: entry.digest })),
     unresolved: UNRESOLVED };
   return { ...body, digest: digest(body) };

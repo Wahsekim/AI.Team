@@ -35,10 +35,13 @@ export const meta = {
 //                                         // No silent fallback: an engine run without a declared ceiling is an invalid invocation.
 //   maxAttemptsPerTicket?: 1 | 2 | 3,     // default 1. >1: a ticket whose verification FAILED on a clean execution is attempted again
 //                                         // by a FRESH worker (frozen brief + the verifier's report as data) and a FRESH verifier.
-//   failurePolicy?: 'halt-on-failure' | 'continue',  // default 'halt-on-failure': the loop STOPS after any iteration needing recovery
+//   failurePolicy?: 'halt-on-failure' | 'continue' | 'skip-dependents',  // default 'halt-on-failure': the loop STOPS after any iteration needing recovery
 //                                         // (unknown side effects, failed/missing verification, blocked/no-progress worker) so later
 //                                         // workers never build on a polluted workspace. 'continue' is for explicitly isolated,
 //                                         // dependency-free plans ONLY (per-ticket worktree/sandbox) — the caller asserts that.
+//                                         // 'skip-dependents' (standingBatch only, ADR 0010 amendment of 2026-12-03): a ticket whose check
+//                                         // failed on a clean execution does not stop the loop; the tickets with a dependsOn path to it are
+//                                         // skipped and the others run. Every other recovery case still halts as under halt-on-failure.
 //   runId?: string,                       // idempotency key for reconciliation ([A-Za-z0-9._-]{1,64}); derived as run-<date>-<NNN> if omitted
 //   launchManifestDigest?: string,        // 'sha256:<64 hex>' from scripts/preflight-run.mjs — binds this run to the frozen policy/input
 //                                         // bundle (wrappers, charter, profiles, product primer, plan). Echoed in results + BATCH header;
@@ -65,6 +68,7 @@ export const meta = {
 //     verifierEstimatedTokens?: number,   // same for the verifier spawn
 //     verifierBrief?: string,             // verifier brief WITH stack env/prefix lines re-pasted verbatim (see _shared/verify-discipline.md)
 //     verifierAgentType?: string, verifierModel?: string    // per agents/roster.md; REQUIRED (non-generic) for code-shipping items in wrappers mode
+//     dependsOn?: string[],               // skip-dependents only: tickets of EARLIER plan items this one builds on
 //   }],
 //   guardianAgentType?: string, guardianModel?: string,     // per agents/roster.md; guardianAgentType REQUIRED (non-generic) in wrappers mode
 //   allowedAgentTypes?: string[]          // REQUIRED in wrappers mode (R7-03): the roster-derived list of legal wrapper
@@ -123,8 +127,12 @@ if (A.executionMode !== 'wrappers' && A.executionMode !== 'inline') {
 if (!(typeof A.budgetCeilingTokens === 'number' && isFinite(A.budgetCeilingTokens) && A.budgetCeilingTokens > 0)) {
   validationErrors.push('budgetCeilingTokens is REQUIRED and must be a finite number > 0 — an engine run without a declared Q5 ceiling is an invalid invocation (no silent budget.total fallback)')
 }
-if (A.failurePolicy !== undefined && A.failurePolicy !== 'halt-on-failure' && A.failurePolicy !== 'continue') {
-  validationErrors.push("failurePolicy, when given, must be 'halt-on-failure' (default) or 'continue' (isolated, dependency-free plans only)")
+if (A.failurePolicy !== undefined && A.failurePolicy !== 'halt-on-failure' && A.failurePolicy !== 'continue' && A.failurePolicy !== 'skip-dependents') {
+  validationErrors.push("failurePolicy, when given, must be 'halt-on-failure' (default), 'continue' (isolated, dependency-free plans only) or 'skip-dependents' (standing batch)")
+}
+// The kit's close re-runs the passed tickets' verification on a tree that holds only their commits; only a standing batch has that close.
+if (A.failurePolicy === 'skip-dependents' && A.standingBatch !== true) {
+  validationErrors.push("failurePolicy 'skip-dependents' needs standingBatch: only a standing Router/Worker batch is closed by a verification of the passed tickets alone")
 }
 if (A.maxAttemptsPerTicket !== undefined && !(Number.isSafeInteger(A.maxAttemptsPerTicket) && A.maxAttemptsPerTicket >= 1 && A.maxAttemptsPerTicket <= 3)) {
   validationErrors.push('maxAttemptsPerTicket, when given, must be an integer from 1 (default: no retry) to 3')
@@ -206,6 +214,13 @@ if (!Array.isArray(A.plan) || A.plan.length === 0) {
     // 'model: "\n"' or ' general-purpose ' must not reach a dispatch (F-10/R6-03).
     for (const k of ['model', 'verifierAgentType', 'verifierModel']) {
       if (p[k] !== undefined && !isIdent(p[k], 128)) validationErrors.push(`${at}.${k}, when given, must match [A-Za-z0-9._-]+ (<= 128 chars)`)
+    }
+    if (p.dependsOn !== undefined) {
+      const earlier = A.plan.slice(0, idx).map(q => q && q.ticket)
+      if (A.failurePolicy !== 'skip-dependents') validationErrors.push(`${at}.dependsOn is legal only with failurePolicy 'skip-dependents'`)
+      else if (!(Array.isArray(p.dependsOn) && p.dependsOn.length > 0 && new Set(p.dependsOn).size === p.dependsOn.length && p.dependsOn.every(t => earlier.includes(t)))) {
+        validationErrors.push(`${at}.dependsOn must be a nonempty list of distinct tickets of earlier plan items`)
+      }
     }
     if (p.verifierBrief !== undefined && (typeof p.verifierBrief !== 'string' || p.verifierBrief.trim().length === 0)) validationErrors.push(`${at}.verifierBrief, when given, must be a non-empty string`)
     if (p.verifierBrief !== undefined && typeof p.verifierBrief === 'string' && p.verifierBrief.length > MAX_BRIEF_CHARS) {
@@ -419,10 +434,22 @@ const emitLogs = (r, verdict) => {
   const tok = `~${r.workerTokens} tok worker` + (r.verifier ? ` / ~${r.verifierTokens} tok verifier` : '') + earlier
   // Title rides in the ledger for the reader (F-05); ticket stays the identity.
   const who = `${oneLine(r.ticket)}${r.display && r.display.title ? ` (${oneLine(r.display.title)})` : ''}`
+  if (r.workerStatus === 'skipped') {
+    lifecycleEntries.push(`## [${entryNo}] ${oneLine(r.agentType) || 'worker'} ${who} — ${verdict}, not dispatched`)
+    msgBullets.push(`- [${entryNo}] iter${r.iter} ${who} (${oneLine(r.agentType) || 'worker'}): ${verdict} — not dispatched`)
+    return
+  }
   lifecycleEntries.push(`## [${entryNo}] ${oneLine(r.agentType) || 'worker'} ${who} — ${verdict}, ${tok}, ${summary}`)
   msgBullets.push(`- [${entryNo}] iter${r.iter} ${who} (${oneLine(r.agentType) || 'worker'}): ${verdict} — ${summary}`)
 }
 let haltReason = null
+const failedRoots = new Map()    // plan ticket -> the failed tickets it is not done because of (itself, or those it was skipped for)
+// The failing commands a verifier names, or its summary when it names none: what makes two failed checks the same failure.
+const failureOf = v => {
+  const failing = (Array.isArray(v && v.commandsRun) ? v.commandsRun : []).filter(c => c && c.exitCode !== 0).map(c => cleanLine(c.command, 300)).sort()
+  return failing.length ? `failing command(s): ${failing.join(' | ')}` : `failure summary: ${cleanLine(v && v.summary, 300)}`
+}
+let lastFailure = null           // skip-dependents: the failure of the last dispatched ticket, null after a pass
 for (let i = 0; i < iters; i++) {
   const p = plan[i]
   // ONE sanitized ticket copy per iteration (R5-01): ticket text is
@@ -439,6 +466,26 @@ for (let i = 0; i < iters; i++) {
   }
   const labelTask = { ticket: safeTicket, title: display.title }
   const deliveryRequired = p.deliveryRequired === true
+  // skip-dependents: a ticket with a dependsOn path to a failed one is closed without a dispatch, naming the failed tickets.
+  const roots = Array.isArray(p.dependsOn) ? [...new Set(p.dependsOn.flatMap(t => failedRoots.get(t) || []))] : []
+  if (roots.length > 0) {
+    failedRoots.set(p.ticket, roots)
+    const r = {
+      iter: i + 1, ticket: safeTicket, agentType: p.agentType, display,
+      workerStatus: 'skipped', verificationStatus: 'skipped', sideEffects: 'none',
+      executionStatus: 'skipped', acceptanceStatus: 'pending', deliveryStatus: deliveryRequired ? 'pending' : 'not_required', deliveryRequired, done: false,
+      terminalStopRequested: false, scopeDrift: false, ownershipViolation: false, verificationRequired: p.isCodeShipping,
+      worker: null, verifier: null, verifierDispatched: false, workerTokens: 0, verifierTokens: 0, attempts: 0, priorAttempts: [],
+      estimates: { worker: null, verifier: null }, verifierPass: null, verifierGroundingFailure: null,
+      needsFixRetest: false, needsRecovery: false, progress: false, error: null,
+      skippedBecauseOf: roots.map(redact),
+    }
+    results.push(r)
+    spentTrace.push(spentInLoop())
+    emitLogs(r, `SKIPPED (depends on ${roots.map(oneLine).join(', ')}, whose check failed)`)
+    log(`iter ${i + 1} ${safeTicket}: SKIPPED — depends on ${roots.map(oneLine).join(', ')}, whose check failed`)
+    continue
+  }
   // Q5 token-burnout — the ONLY halt the script body can observe.
   // Q3 (hardware) and Q4 (owner mid-loop input) are invisible here BY DESIGN (no IO/clock in a
   // workflow body) -> the main session owns them.
@@ -774,11 +821,31 @@ for (let i = 0; i < iters; i++) {
   // working tree may be polluted (unknown side effects, unverified code, stuck ticket). Later
   // workers must not build on it — halt and hand to the main session. 'continue' is legal only
   // for plans the CALLER asserted are per-ticket isolated and dependency-free.
-  if (failurePolicy === 'halt-on-failure' && needsRecovery) {
-    haltReason = `failure-policy halt at iter ${i + 1}: ${verdict} — workspace integrity not attested; main session must drain recovery before anything else runs (failurePolicy=halt-on-failure)`
+  // A pass rejected for its grounding is a broken checker, not a failed ticket: no later verdict of this run could be trusted.
+  if (failurePolicy === 'skip-dependents' && verifierGroundingFailure) {
+    haltReason = `broken-checker halt at iter ${i + 1}: the verifier returned pass=true without valid grounding (${cleanLine(verifierGroundingFailure, 200)}); fix the checker before anything else runs (failurePolicy=skip-dependents)`
     log(`HALT — ${haltReason}`)
     break
   }
+  // 'skip-dependents' goes on only past a real failed verdict on a clean execution: the verifier judged the tree this worker left.
+  const checkFailed = verificationStatus === 'failed' && !ownershipViolation && !scopeDrift && !deliveryPending
+  if (needsRecovery && (failurePolicy === 'halt-on-failure' || (failurePolicy === 'skip-dependents' && !checkFailed))) {
+    haltReason = `failure-policy halt at iter ${i + 1}: ${verdict} — workspace integrity not attested; main session must drain recovery before anything else runs (failurePolicy=${failurePolicy})`
+    log(`HALT — ${haltReason}`)
+    break
+  }
+  if (failurePolicy === 'skip-dependents') {
+    // Two independent tickets in a row failing the same way point at the tree or the checker, not at the tickets.
+    const failure = done ? null : failureOf(verifier)
+    if (failure !== null && failure === lastFailure) {
+      haltReason = `repeated-failure halt at iter ${i + 1}: two consecutive tickets failed their check the same way (${cleanLine(failure, 200)}); find the common cause before anything else runs (failurePolicy=skip-dependents)`
+      log(`HALT — ${haltReason}`)
+      break
+    }
+    lastFailure = failure
+  }
+  if (!done) failedRoots.set(p.ticket, [p.ticket])
+  if (failurePolicy === 'skip-dependents' && !done) log(`iter ${i + 1} ${safeTicket}: check failed (failurePolicy=skip-dependents) — the tickets that depend on it are skipped, the others run`)
 }
 if (!haltReason && iters < rounds) haltReason = `board-exhausted: plan had ${plan.length} iters < N=${rounds}; grooming needs the tracker -> main session re-invokes for the rest`
 if (!haltReason) haltReason = 'count-complete'
@@ -806,6 +873,7 @@ const iterFacts = results.map(r => {
     workerReportedNotes: cleanLine(w.notes, 200),
     workerReportedOutcome: cleanLine(w.outcome, 200),
     error: r.error ? r.error.message : null,
+    ...(r.skippedBecauseOf ? { skippedBecauseOf: r.skippedBecauseOf } : {}),
   }
 })
 const guardianBrief = `You are the chaos-role Guardian (see agents/chaos.md), auditing a WORKFLOW-DRIVEN "run N rounds" loop (the mechanical engine).
@@ -821,7 +889,7 @@ ${JSON.stringify(iterFacts, null, 1)}
 END UNTRUSTED WORKER-REPORTED DATA
 
 ${A.standingBatch === true ? `${A.guardRules}\n\n` : ''}Audit for:
-1. RUNAWAY — did the loop keep dispatching past a point where it SHOULD have stopped? (same ticket failing the verifier every iter = ship-broken-N-times; no-progress iters piling up; identical failure repeated.)
+1. RUNAWAY — did the loop keep dispatching past a point where it SHOULD have stopped? (same ticket failing the verifier every iter = ship-broken-N-times; no-progress iters piling up; identical failure repeated.)${failurePolicy === 'skip-dependents' ? ' Under failurePolicy=skip-dependents one isolated failed check is not runaway by itself: the tickets that depend on it are skipped (workerStatus skipped, skippedBecauseOf) and the others run; an identical failure repeated still is, and the engine halts on two consecutive same-way failures. Any other recovery case (worker error or unknown side effects, a write to a PM-only surface, scope drift, a blocked or no-progress worker whose check passed, a missing verdict) must have halted the loop at once.' : ''}
 ${GUARDIAN_ASK.missedHalt}
 ${GUARDIAN_ASK.budgetGate}
 4. DROPPED FIX-RETEST — any verifier-FAIL (needsFixRetest=true) at risk of being silently dropped instead of handed to main-session same-session fix-retest?

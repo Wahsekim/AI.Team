@@ -94,7 +94,7 @@ budget per ticket. Those come from the team.
    |---|---|
    | rounds | the number of tickets |
    | output ceiling | N times the output allowance per ticket, plus the Guardian's share |
-   | failure policy | halt on failure |
+   | failure policy | skip dependents (`skip-dependents`, see "A failed check skips its dependents") |
    | attempts per ticket | the team's limit (1 by default) |
    | authorization per ticket | the team's limit, the same for every ticket |
    | workers | the three wrappers the closed write boundary names |
@@ -253,8 +253,8 @@ work done again from nothing or split under a new id; `before` refuses one that
 names the ticket itself or an id no archived batch holds. Tickets that
 only share a file are not one piece of work: paths count for nothing (owner
 rule of 2026-11-26). The engine ran a ticket when `after` recorded an outcome
-for it (`passed` or `not-passed`; a ticket the engine never reached, `not-run`,
-is not a run). The kit committed it when the archive's `commit.json` or
+for it (`passed` or `not-passed`; a ticket the engine never reached or skipped,
+`not-run`, is not a run). The kit committed it when the archive's `commit.json` or
 `commits.json` lists a commit for it. Runs before the latest archived batch
 that committed the ticket do not count: committed work is done, and the id
 filed again is new work. The same holds for a linked ticket: its runs before
@@ -396,10 +396,9 @@ retyping cost comes back.
    saved as a binary patch at `left/<run id>/<ticket>.patch` in the team folder
    and taken out of the product tree, with the step `left` uses (see "Resuming
    left work"): nothing is removed before the patch is on disk, and a patch
-   already at that place is never written over. The engine halts a batch at its
-   first failed ticket, so "earlier tickets passed, the last one failed" is the
-   usual shape of a batch with a failure, and that ticket's code would
-   otherwise fail the commands of the passed ones. The record lists each in
+   already at that place is never written over. A failed ticket's code stays in
+   the tree while the engine runs the tickets that do not depend on it, and
+   would otherwise fail the commands of the passed ones. The record lists each in
    `setAside`: `{ticket, state: "patch", patch, paths, resume, resumeProblem?}`,
    where `paths` are the paths taken out, which `left` counts as that ticket's
    once the PM has applied the patch back, and `resume` is the value a ticket
@@ -469,6 +468,7 @@ retyping cost comes back.
    | `TICKET_FILES_CHANGED_BY_COMMANDS` | the second file check (step 2), on the tree the commands left, failed for a ticket still passed: `tickets` as in `TICKET_FILES_FAILED`. `next` says to replan them | all held |
    | `ENTRIES_NOT_READ` | Git refused to stage a changed path of a passed ticket (a repository with no commit where a file was, a path beyond a symbolic link, a line-ending rule), so the kit cannot pin what a commit would hold; `tickets` names them | all held |
    | `VERIFICATION_NOT_RUN` | the kit did not run the commands, since the tree held more than the planned commits after step 3 (`reason`, and `paths`: each path in the way, changed before the batch, outside every planned commit, or of a ticket that could not be set aside). `next` says the kit did not verify the tree it will commit, and why | not held |
+   | `WRITTEN_BESIDE_FAILED` | the kit did not run the commands, and a passed ticket ran after a ticket whose check failed, so it was written and checked beside that work (`tickets`: each with the failed tickets it ran `after`). `next` says to abort, save the work with `left`, and file the passed tickets again | all held |
    | `CHECK_RUNS_MISSING` | for a verification command of the batch, the hook logged fewer approved runs of it by the checker since the batch opened than there are passed tickets that verify with it (a ticket without its own `verificationCommands` verifies with the batch's whole list). Lists each such command with `needed` and `seen`. A run by the exec worker does not count. The log does not say which ticket's checker skipped its run, so no ticket is told apart. Not checked for a batch an earlier kit opened, whose hook did not log approved commands | all held |
    | `NESTED_REPOSITORY` | a worker created a Git repository inside the product; Git would commit a link to it, not its files | the folder is left uncommitted |
    | `PREEXISTING_PATH_CHANGED` | a path that was already changed when the batch started as is was changed again | not held; the path is never committed |
@@ -490,12 +490,13 @@ retyping cost comes back.
    "Review state and brief").
 8. **The commit plan**: one commit for each ticket that passed and changed
    something, of that ticket's own paths. A ticket that did not pass, or was not
-   run because the batch halted, is not in the plan. A ticket passed when the
-   engine's record says it is done and nothing else in that record says
-   otherwise (a failed verification, a pending fix or recovery). The engine
-   halts a batch at its first ticket that does not pass, so no later ticket
-   runs: a ticket whose dependency in the batch did not pass is `not-run`, and
-   `after` needs no rule of its own for `dependsOn`.
+   run because the batch halted or the engine skipped it, is not in the plan. A
+   ticket passed when the engine's record says it is done and nothing else in
+   that record says otherwise (a failed verification, a pending fix or
+   recovery). A ticket whose dependency in the batch failed its check never
+   runs: it is `not-run` with `skippedBecauseOf`, the failed tickets, and `next`
+   says to file it again in a later batch. It ran in no batch, so it needs no
+   `replan` (see "A failed check skips its dependents").
 9. **The record** `rw-batch-after.json` and one line in `pm-decisions.md`.
    `status` is `clean` when there is no finding, the engine reports no
    blocker and no ticket is flagged for a reviewer, otherwise `review`. `next` says what the PM must do when something
@@ -531,6 +532,42 @@ the same for every other ticket's work (see "Resuming left work"): only what
 belongs to no ticket may then be committed by hand. When a batch that is not
 held leaves paths behind, `next` names `left` too, to run once the batch is
 committed or archived.
+
+### A failed check skips its dependents
+
+ADR 0010, amendment of 2026-12-03. A batch's arguments freeze the failure
+policy `skip-dependents` and, on each ticket that has them, its `dependsOn`
+inside the batch. When a ticket's checker returns a failed verdict on a clean
+execution (the worker's report is valid, it wrote no PM-only surface, and no
+landing step is pending), the engine does not stop: every later ticket with a
+`dependsOn` path to it, directly or through others, is closed without a
+dispatch (`workerStatus: "skipped"`, `attempts: 0`, `skippedBecauseOf`: the
+failed tickets), and the other tickets run. A blocked or no-progress worker
+counts as such a failure only when its checker returned that verdict.
+
+Every other case halts at once, as before: a worker error, a report that is
+missing or invalid (side effects unknown), a write to a PM-only surface, a
+missing or budget-blocked check, a blocked or no-progress worker whose check
+passed, a terminal stop, and the output ceiling. Two halts belong to this
+policy: a checker's pass rejected for its grounding (a broken checker), and
+two consecutive dispatched tickets whose checks failed with the same failing
+commands, or the same summary when none is named. The per-ticket attempts and
+the ceiling are unchanged. The Guardian is told that one isolated failed check
+is not a runaway, and an identical failure repeated still is.
+
+`accountRun` accepts a skipped record only under this policy, with no call,
+and only when every ticket it names failed its check earlier in the run and
+the frozen `dependsOn` lead to it (`SKIP_NOT_A_DEPENDENT` otherwise). `after`
+records it as `not-run` with `skippedBecauseOf`; nothing of it is committed,
+and since it never ran it is no run of the ticket: filed again in a later batch it needs no `replan`. `after` still verifies the
+passed tickets alone, on a tree from which the failed tickets' work is set
+aside, so a passed ticket that only passed beside a failed one's code is
+caught there. When that run cannot happen (`VERIFICATION_NOT_RUN`, such as a
+failed ticket's work that could not be set aside), each passed ticket that ran
+after a failed one gets `WRITTEN_BESIDE_FAILED` and every commit is held. The
+run settlement reports a skipped ticket in `skippedTickets`, not as
+dispatched. Arguments frozen without a standing batch keep
+`halt-on-failure` and carry no `dependsOn`.
 
 ## Setup tickets
 

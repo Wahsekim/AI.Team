@@ -141,8 +141,8 @@ test('before freezes and logs the earlier runs of a ticket the kit did not commi
   // Batch 1: US-02 passes and is committed; US-01 does not pass.
   const one = await runBatch(f, [ticket('US-02', ['src/list/b.js']), ticket('US-01', ['src/list/a.js'])], edits(['src/list/b.js', 'src/list/a.js']), {}, checker(2));
   assert.equal(f.commit().errors, undefined); discard(); settled(f, one.open.runId);
-  // Batch 2: US-01 does not pass again, and the engine halts before it runs US-04.
-  const two = await runBatch(f, [ticket('US-01', ['src/list/a.js'], { replan }), ticket('US-04', ['src/list/d.js'])], edits(['src/list/a.js']), {}, checker(1));
+  // Batch 2: US-01 does not pass again, and the engine skips US-04, which depends on it.
+  const two = await runBatch(f, [ticket('US-01', ['src/list/a.js'], { replan }), ticket('US-04', ['src/list/d.js'], { dependsOn: ['US-01'] })], edits(['src/list/a.js']), {}, checker(1));
   assert.deepEqual(two.after.tickets.map(entry => entry.status), ['not-passed', 'not-run']);
   assert.deepEqual(two.open.tickets.map(entry => entry.earlierRuns), [{ runs: [{ runId: one.open.runId, ticket: 'US-01', status: 'not-passed' }], count: 1 }, { runs: [], count: 0 }]);
   assert.equal(f.commit().errors, undefined); discard(); settled(f, two.open.runId);

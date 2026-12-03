@@ -476,3 +476,26 @@ nothing, when it fails. The PM cannot skip it or pass it arguments. The
 declared command must be the pipeline's own, with its pinned tool version.
 `before` does not run it on the base, which has no range the kit knows.
 Detail: "The push-gate check".
+
+### 2026-12-03: a failed check skips only its dependents
+
+Status: Proposed (merging the pull request that adds it ratifies it).
+
+On a deployed instance the sixth ticket of a batch failed on an environment
+fault and the engine halted, so the seventh, in another package with no
+dependency on it, did not run. A batch's arguments now freeze the engine's
+failure policy `skip-dependents` and each ticket's `dependsOn` inside the
+batch. A ticket whose checker returns a failed verdict on a clean execution
+no longer stops the batch: the tickets with a `dependsOn` path to it are
+closed without a dispatch, naming it, and the others run. Every other case
+that needs recovery (a worker error or unknown side effects, a write to a
+PM-only surface, a missing verdict, a blocked or no-progress worker whose
+check passed) still halts at once, as do a terminal stop and the output
+ceiling; the attempts per ticket and the ceiling are unchanged. The policy is
+legal only for a standing batch, because `after` verifies the passed tickets
+alone, with the failed ones' work set aside. `accountRun` accepts a skipped
+record only when the frozen `dependsOn` lead to a ticket that failed its
+check earlier in the run. `after` records it as `not-run`; it ran in no
+batch, so filed again it needs no replan. Kept open for the owner: a blocked
+worker whose check failed counts as a failed check; it could instead halt the
+batch. Detail: "A failed check skips its dependents".

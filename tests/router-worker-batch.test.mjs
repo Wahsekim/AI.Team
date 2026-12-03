@@ -33,7 +33,7 @@ test('before freezes N tickets, computes the ceiling, takes the lock and opens t
   const f = live(t), record = await f.before(batchOf(ticket('US-01', ['src/list/**', 'src/app.js']), ticket('US-02', ['src/api/tags.js'])));
   assert.equal(record.errors, undefined, JSON.stringify(record.errors));
   assert.equal(record.stage, 'batch-open'); assert.equal(record.branch, 'work'); assert.deepEqual(record.preexisting, []);
-  assert.equal(record.args.rounds, 2); assert.equal(record.args.failurePolicy, 'halt-on-failure'); assert.equal(record.args.maxAttemptsPerTicket, 1);
+  assert.equal(record.args.rounds, 2); assert.equal(record.args.failurePolicy, 'skip-dependents'); assert.equal(record.args.maxAttemptsPerTicket, 1);
   assert.equal(record.args.budgetCeilingTokens, 2 * DEFAULT_LIMITS.outputAllowancePerTicket + DEFAULT_LIMITS.guardianOutputShare, 'N times the allowance plus the Guardian\'s share');
   assert.deepEqual(record.ceiling, { outputTokens: 36000, stopLine: 28800 });
   assert.equal(record.args.guardianAgentType, 'tag-list-fixture-worker-guard'); assert.equal(record.args.plan.length, 2);
@@ -421,7 +421,8 @@ test('after refuses a return that is not this batch\'s and changes nothing; find
 
 test('after reports, and does not change, each limit that stopped work: the output ceiling, the attempts, a refused command', async t => {
   const failed = { pass: false, staticPass: false, e2ePass: false, summary: 'broken', commandsRun: [{ command: 'npm test', exitCode: 1 }], failures: ['the test fails'] };
-  const f = await ran(t, { tickets: two, agents: { verifier: () => failed } }), exec = 'tag-list-fixture-worker-exec';
+  // US-02 builds on US-01, so the engine skips it: the output per ticket is that of the one ticket that ran.
+  const f = await ran(t, { tickets: [two[0], { ...two[1], dependsOn: ['US-01'] }], agents: { verifier: () => failed } }), exec = 'tag-list-fixture-worker-exec';
   // A worker's shell command the hook refused during the batch, as the runtime runs the hook.
   const hook = command => spawnSync('sh', ['-c', JSON.parse(f.read('.claude/settings.json')).hooks.PreToolUse.at(-1).hooks[0].command], { encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: f.root },
     input: JSON.stringify({ tool_name: 'Bash', agent_type: exec, cwd: f.product, tool_input: { command } }) });
@@ -655,7 +656,7 @@ test('a commit that died after archiving is finished by the next call; nothing i
 });
 
 test('each finding that questions the run holds every commit; each check of commit refuses on its own', async t => {
-  assert.deepEqual([...HOLD_ALL].sort(), ['BOUNDARY_CHANGED', 'CHECK_RUNS_MISSING', 'ENTRIES_NOT_READ', 'GUARDIAN_NOT_CLEAN', 'HOOKS_CHANGED', 'HOOKS_WRITTEN', 'HOOK_SAW_NO_WORKER', 'PRODUCT_BRANCH_CHANGED', 'PRODUCT_HEAD_MOVED', 'TICKET_FILES_CHANGED_BY_COMMANDS', 'VERIFICATION_FAILED']);
+  assert.deepEqual([...HOLD_ALL].sort(), ['BOUNDARY_CHANGED', 'CHECK_RUNS_MISSING', 'ENTRIES_NOT_READ', 'GUARDIAN_NOT_CLEAN', 'HOOKS_CHANGED', 'HOOKS_WRITTEN', 'HOOK_SAW_NO_WORKER', 'PRODUCT_BRANCH_CHANGED', 'PRODUCT_HEAD_MOVED', 'TICKET_FILES_CHANGED_BY_COMMANDS', 'VERIFICATION_FAILED', 'WRITTEN_BESIDE_FAILED']);
   const edits = { 'src/app.js': 'x\n' }, holds = (closed, code) => { assert.ok(closed.findings.some(finding => finding.code === code), `${code}: ${JSON.stringify(closed.findings)}`); assert.equal(closed.holdAll, true); assert.deepEqual(closed.commits, []); };
   const boundary = await ran(t, { tickets: two, edits }), file = join(boundary.root, '.claude/rw-write-boundary.json'), body = (({ digest: _old, ...rest }) => rest)(JSON.parse(readFileSync(file, 'utf8')));
   const widened = { ...body, wrappers: { ...body.wrappers, 'tag-list-fixture-worker-exec': { duty: 'exec', writePaths: ['**'] } } };
@@ -1056,8 +1057,9 @@ test('a batch closed by the kit before the standing-batch argument settles after
 });
 
 test('settle after a run that halted: only the ticket that ran is settled, by the id of the archived batch, and exit 2 says it is in review', async t => {
-  const failed = { pass: false, staticPass: false, e2ePass: false, summary: 'broken', commandsRun: [{ command: 'npm test', exitCode: 1 }], failures: ['the test fails'] };
-  const f = await ran(t, { tickets: two, agents: { verifier: () => failed } });
+  // A blocked worker whose check passed is a halt, not a failed check, under skip-dependents.
+  const blocked = () => ({ outcome: 'blocked', progress: false, filesTouched: [], decisionsCount: 1, selfReportTokens: 100, blocked: true, terminalStop: false, notes: '' });
+  const f = await ran(t, { tickets: two, agents: { worker: blocked } });
   assert.equal(f.result.results.length, 1, 'the engine stopped at the first ticket'); assert.equal(f.after().errors, undefined); assert.equal(f.commit().errors, undefined);
   const meterFile = join(f.base, 'meter.json'); writeFileSync(meterFile, JSON.stringify(meterOf(f, [250000, 6000, 5000], { ticketsRun: 1 })));
   const done = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'settle', meterFile, '--instance', f.root, '--run', f.open.runId], { encoding: 'utf8' });

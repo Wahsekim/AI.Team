@@ -167,8 +167,9 @@ export function settleEngineRun({ launch, close, result, meter, rules }) {
   need(rows.length === expected.length && rows.every((row, i) => row.agentType === expected[i].agentType), 'The metered agents are not the calls of this run, in order');
 
   const findings = [], row = (index, attempt, duty) => rows[expected.findIndex(call => call.index === index && call.attempt === attempt && call.duty === duty)] ?? null;
-  const ticketRecords = launch.runRecord.items.slice(0, account.calls.tickets).map((item, index) => settleTicket({ item, planItem: plan[index], outcome: result.results[index],
-    attempts: Array.from({ length: account.attempts[index] }, (_, at) => ({ exec: row(index, at + 1, 'exec'), check: row(index, at + 1, 'check') })), launch, close, rules, findings }));
+  // A skipped ticket made no call: settleRun reports it as skipped, with no settlement.
+  const ticketRecords = launch.runRecord.items.slice(0, account.calls.tickets).flatMap((item, index) => account.attempts[index] === 0 ? [] : [settleTicket({ item, planItem: plan[index], outcome: result.results[index],
+    attempts: Array.from({ length: account.attempts[index] }, (_, at) => ({ exec: row(index, at + 1, 'exec'), check: row(index, at + 1, 'check') })), launch, close, rules, findings })]);
   const guard = rows.at(-1), run = settleRun({ record: launch.runRecord, account, tickets: ticketRecords.map(entry => entry.settlement), guardian: guard });
   return { status: run.runGate === 'clear' && !findings.length ? 'clear' : 'review',
     calls: expected.map((call, i) => ({ ticket: call.index === null ? null : plan[call.index].ticket, duty: call.duty, attempt: call.attempt, agentId: rows[i].agentId, tokens: rows[i].harnessEq, finished: rows[i].finished })),

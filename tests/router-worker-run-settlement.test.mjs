@@ -101,3 +101,11 @@ test('a run that halted early settles only the tickets it dispatched', async t =
   assert.equal(code(() => settleRun({ record, account: account(3), tickets: [], guardian: guardRow() })), 'INVALID_RUN_SETTLEMENT');
   assert.equal(code(() => settleRun({ record, tickets: [], guardian: guardRow() })), 'INVALID_RUN_SETTLEMENT', 'the call accounting is required');
 });
+
+test('a ticket the engine skipped is reported as skipped, not as dispatched, and needs no settlement', async t => {
+  const { record } = await frozenRecord(t), skipped = { ...account(), calls: { tickets: 2, exec: 1, check: 1, guard: 1 }, attempts: [1, 0] };
+  const result = settleRun({ record, account: skipped, tickets: [ticket('US-08')], guardian: guardRow() });
+  assert.equal(result.runGate, 'clear', JSON.stringify(result.reasons));
+  assert.deepEqual([result.skippedTickets, result.undispatchedTickets], [['US-09'], []]);
+  assert.equal(code(() => settleRun({ record, account: skipped, tickets: [ticket('US-08'), ticket('US-09')], guardian: guardRow() })), 'INVALID_RUN_SETTLEMENT', 'usage for a skipped ticket');
+});

@@ -69,7 +69,7 @@ test('after runs no command on a batch another finding already holds, or with no
   const failed = { pass: false, staticPass: false, e2ePass: false, summary: 'no', commandsRun: COMMANDS.map(command => ({ command, exitCode: 1 })), failures: ['x'] };
   const g = live(t), other = await engineRun(g, TWO, EDITS, {}, { verifier: () => failed });
   const nothing = afterBatch({ ...g.common, result: other.result, run: none });
-  assert.deepEqual(nothing.tickets.map(entry => entry.status), ['not-passed', 'not-run']); assert.equal(nothing.verification.ran, false);
+  assert.deepEqual(nothing.tickets.map(entry => entry.status), ['not-passed', 'not-passed']); assert.equal(nothing.verification.ran, false);
   // The limits no ledger line binds: no command is confirmed for the team any more.
   const h = live(t), third = await engineRun(h, TWO, EDITS), mode = join(h.root, 'profiles/team-mode.json'), profile = JSON.parse(readFileSync(mode, 'utf8'));
   writeFileSync(mode, JSON.stringify({ ...profile, limits: { ...profile.limits, note: 'unbound' } }));

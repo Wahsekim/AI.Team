@@ -31,11 +31,11 @@ one per ticket, in run order.
 
 | Argument | Source |
 |---|---|
-| `plan` | the compiled plan item of each input |
+| `plan` | the compiled plan item of each input; for a standing batch, with `dependsOn` (the earlier tickets of the run it builds on) when it has any |
 | `guardianAgentType` | `policy.profiles.guard.wrapper` of the inputs |
 | `allowedAgentTypes` | wrappers of the `active` rows of `agents/roster.md` in the team root |
 | `executionMode` | always `wrappers` |
-| `failurePolicy` | always `halt-on-failure` (`continue` needs per-ticket isolation, which does not exist) |
+| `failurePolicy` | `skip-dependents` for a standing batch ([batch reference](batch-reference.md), "A failed check skips its dependents"), `halt-on-failure` otherwise (`continue` needs per-ticket isolation, which does not exist) |
 | `standingBatch` | `true` for a [standing batch](batch.md) only, absent otherwise: the engine tells the Guardian that no observer watches the run and that the ceiling comes from the owner's limits |
 | `workerRules`, `guardRules` | with `standingBatch` only: each duty's rules section, rendered once from the policy's `workerRules`; the engine appends `workerRules.exec` and `.check` to the worker and verifier prompts and places `guardRules` before the Guardian's questions. Arguments over 1048576 bytes are refused with `ARGS_TOO_LARGE`, naming the bytes of the briefs and of the rules |
 
