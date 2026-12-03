@@ -162,7 +162,7 @@ if (opts.productRoot) {
 // under the path it was read from.
 const twoRoot = existsSync(join(ROOT, 'kit.lock'))
 const locate = p => existsSync(join(ROOT, p)) || !twoRoot || !existsSync(join(ROOT, 'kit', p)) ? p : `kit/${p}`
-const POLICY = ['charter.md', 'profiles/project.md', 'profiles/stack.md', 'agents/pm.md', 'agents/roster.md', 'agents/templates.md',
+const POLICY = ['charter.md', 'profiles/project.md', 'profiles/stack.md', 'agents/pm.md', 'agents/pm.local.md', 'agents/roster.md', 'agents/templates.md',
   'agents/_shared/meta-rules.md', 'agents/_shared/verify-discipline.md', 'agents/_shared/browser-access.md', 'CLAUDE.md']
 const KIT_POLICY = ['agents/pm.md', 'agents/templates.md', 'agents/_shared/meta-rules.md']
 const REQUIRED = [...(wrappersMode ? ['charter.md', 'profiles/project.md', 'profiles/stack.md', 'agents/roster.md'] : []), ...(twoRoot ? KIT_POLICY : [])]

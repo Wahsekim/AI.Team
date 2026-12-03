@@ -49,7 +49,9 @@ the Coach codifies a lesson she does all three:
 1. adds ONE index line (`- LNN - active - <=12-word gist`);
 2. lands the operational rule in the owning overlay's Rules section or the
    right `_shared/` file (tier-band changes edit `agents/pm.md` Rules — the
-   single source — never per-overlay tier tables);
+   single source — never per-overlay tier tables; in a two-root instance,
+   where `kit/` is read-only, band changes and PM rules go to
+   `agents/pm.local.md`);
 3. if long rationale is needed, writes a dated file under `agents/archive/`.
 
 **Citation counts (mechanical):** every coaching read starts with

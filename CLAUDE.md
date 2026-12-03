@@ -27,6 +27,7 @@ operational name and fills placeholders:
 | `profiles/stack.template.md` | `profiles/stack.md` |
 | `profiles/review.template.json` | `profiles/review.json` (Router/Worker review triggers, project part) |
 | `agents/roster.template.md` | `agents/roster.md` |
+| `agents/pm.local.template.md` | `agents/pm.local.md` (two-root only: the team's band rows and PM rules beside the kit's `agents/pm.md`) |
 | `agents/_shared/verify-discipline.template.md` | `agents/_shared/verify-discipline.md` |
 | `agents/lifecycle.template.md`, `agents/lessons.template.md`, `memory/pm.template.md`, `pm-decisions.template.md` | the same names without `.template` (ledgers; never tracked in the kit) |
 | `agents/_shared/browser-access.template.md` | `agents/_shared/browser-access.md` (UI projects) |
@@ -49,6 +50,7 @@ Instantiated names; pre-bootstrap, the `.template.md` seed stands in.
 | `profiles/project.md` | project facts and placeholders | PM + owner |
 | `profiles/stack.md` | stack conventions, commands, brief adapter blocks | Architect + PM |
 | `agents/pm.md` | persistent PM loop + tier bands (single source) | PM |
+| `agents/pm.local.md` | a two-root team's band rows and PM rules; the charter and the Rules of the kit's `agents/pm.md` win, its band row replaces the kit row of the same tier | Coach + PM |
 | `agents/roster.md` | team roles; models/reasoning (single source) | owner + PM |
 | `agents/_shared/meta-rules.md` | standing meta-rules M1-M6 | Coach |
 | `agents/_shared/verify-discipline.md` + `browser-access.md` | verification + browser disciplines | Architect + PM |
@@ -92,8 +94,9 @@ human owner / charter
 ```
 
 Single-source values (never restate — `agents/_shared/README.md`): models and
-reasoning live ONLY in the roster; tier bands ONLY in `agents/pm.md` Rules;
-budget/halt axes ONLY in the charter table.
+reasoning live ONLY in the roster; tier bands ONLY in `agents/pm.md` Rules
+(a two-root team's own rows in `agents/pm.local.md`); budget/halt axes ONLY in
+the charter table.
 
 A deployed session works from the operating documents above. The ADRs in
 `decisions/` record why a rule exists: open one only when an operating
@@ -113,10 +116,11 @@ When the owner says `start {{PROJECT_NAME | localized at bootstrap}}` or
    protocol in `profiles/stack.template.md`.
 3. Read `charter.md` (if missing: bootstrap is incomplete — instantiate from
    `charter.template.md` per the bootstrap doc).
-4. Read `agents/pm.md`, `agents/_shared/meta-rules.md`,
-   `docs/workflow-catalog.md`, `agents/lifecycle.md` last 10 entries,
-   `pm-decisions.md` last 20 lines, `memory/pm.md` counters + last blocks,
-   and the `agents/lessons.md` index (index-only — never full archives).
+4. Read `agents/pm.md`, then `agents/pm.local.md` when present,
+   `agents/_shared/meta-rules.md`, `docs/workflow-catalog.md`,
+   `agents/lifecycle.md` last 10 entries, `pm-decisions.md` last 20 lines,
+   `memory/pm.md` counters + last blocks, and the `agents/lessons.md` index
+   (index-only — never full archives).
 5. If this is a blank project, follow `docs/bootstrap-empty-project.md`.
 6. If this is an existing project, follow `docs/bootstrap-existing-project.md`.
    Both bootstrap paths include the HIRING STEP (`docs/staffing.md`) before

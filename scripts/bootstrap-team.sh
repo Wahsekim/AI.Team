@@ -106,7 +106,8 @@ fi
 # Verbatim copies: ledgers and role files hold format examples that must not be
 # substituted. The kit ships ledgers as seeds only, so both layouts create them.
 # Two-root adds the engine copy (the runtime loads workflows from the session
-# directory) and the project's review trigger list (ADR 0011), and makes every seed mandatory; single-root skips absent seeds.
+# directory) the project's review trigger list (ADR 0011) and the team's PM supplement
+# agents/pm.local.md (band rows and PM rules beside kit/agents/pm.md), and makes every seed mandatory; single-root skips absent seeds.
 # Two-root also writes .ignore and a read rule in .claude/settings.json (scripts/scope-kit-reads.mjs).
 LEDGER_PAIRS="
 agents/lifecycle.template.md:agents/lifecycle.md
@@ -124,6 +125,7 @@ else
   COPY_PAIRS="
 .claude/workflows/run-n-rounds.js:.claude/workflows/run-n-rounds.js
 profiles/review.template.json:profiles/review.json
+agents/pm.local.template.md:agents/pm.local.md
 $LEDGER_PAIRS"
   case ",$ROLES," in *,,*) [ -z "$ROLES" ] || failboot "args: --roles has an empty role name" ;; esac
   for role in $(printf '%s' "$ROLES" | tr ',' ' '); do

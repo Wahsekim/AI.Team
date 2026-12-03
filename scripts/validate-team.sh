@@ -472,14 +472,16 @@ else
   fi
 fi
 
-# 4b tier-band table rows outside agents/pm.md (band cell shape: '| 45-75K |')
+# 4b tier-band table rows outside agents/pm.md and the team's agents/pm.local.md (band cell shape: '| 45-75K |')
+# agents/pm.local.md holds a two-root team's own rows; a single-root deployment edits agents/pm.md itself.
 BAND_EXCL='^(kit/|holiday/|reviews/|agents/pm\.md|agents/archive/|messages/|memory/)'
+[ "$TWO_ROOT" = 1 ] && BAND_EXCL='^(kit/|holiday/|reviews/|agents/pm\.md|agents/pm\.local\.md|agents/archive/|messages/|memory/)'
 BAND_HITS=$(grep -rlE --include='*.md' '\|\s*[0-9]{1,3}-[0-9]{1,3}K\s*\|' "$ROOT" 2>/dev/null \
   | sed "s|^$ROOT/||" | grep -vE "$BAND_EXCL")
 if [ -n "$BAND_HITS" ]; then
-  fail "drift-bands" "tier-band table rows outside agents/pm.md: $(echo $BAND_HITS | tr '\n' ' ')"
+  fail "drift-bands" "tier-band table rows outside agents/pm.md and agents/pm.local.md: $(echo $BAND_HITS | tr '\n' ' ')"
 else
-  pass "drift-bands" "tier-band rows live only in agents/pm.md"
+  pass "drift-bands" "tier-band rows live only in agents/pm.md and agents/pm.local.md"
 fi
 
 # 4c model assignments outside roster + wrappers (heuristic on common model-name shapes)
