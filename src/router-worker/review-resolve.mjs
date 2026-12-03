@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { git, gitRun, acquireLease, releaseLease } from './lease.mjs';
 import { readBoundary, closeBoundary, stateOf } from './write-boundary.mjs';
-import { runCommands, confirmedOf } from './run-commands.mjs';
+import { runCommands, confirmedOf, declaredEnv, envField } from './run-commands.mjs';
 import { AFTER_FILE, RESOLUTION_FILE, RUN_ID, TICKET_ID, changedPaths, contentOf, entriesOf, hooksOf, plain, HOOKS_MOVED } from './batch.mjs';
 import { openBatch, intact, Refusal, IN_PROGRESS, ABANDON, HELD_REASONS, DEPENDENCY_HELD, FILES_FAILED, waitingOn, alive, treeOf, writesOutside } from './batch-close.mjs';
 import { ticketFiles } from './ticket-files.mjs';
@@ -145,6 +145,8 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
     need(boundary && ((stateOf(boundary) === 'review' && boundary.runId === batch.runId) || (kept && stateOf(boundary) === 'closed')), 'No batch is in review in this team: resolve follows the reviews of a flagged batch');
     const reviewsDigest = digest(verdictsOf(instance, batch.runId));
     need(!kept || kept.reviewsDigest === reviewsDigest, `${RESOLUTION_FILE} was started on other verdicts than those in the team now. ${ABANDON}`);
+    const { env, reason: envChanged } = declaredEnv(instance, batch);
+    need(!envChanged, `${envChanged}. Nothing was changed. ${ABANDON}`);
     const { reasons } = reviewGate(instance, batch, after);
     // The latest complete brief's run of the commands decides, whichever reviewer it was for: a failure there holds the batch when
     // the tree is exactly what would be committed; otherwise every failure is recorded. A record made before
@@ -238,11 +240,11 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
       const { allowed, commands, dropped } = confirmedOf(instance, batch.verificationCommands);
       // What Git shows outside the tickets to commit, as after keeps it (review R02-01).
       const rest = () => treeOf(product, batch.productHead, file => !committing.has(file)), aside = rest();
-      const runs = run({ productRoot: product, commands, frozen: batch.verificationCommands, allowed });
+      const runs = run({ productRoot: product, commands, frozen: batch.verificationCommands, allowed, declared: env });
       need(!runs.errors, runs.errors?.[0]?.reason);
       // No confirmed command left to run proves nothing about the tickets that remain.
       const failed = !runs.length || runs.some(entry => entry.exit !== 0 || entry.timedOut);
-      save({ ...journal, verification: { ran: true, failed, commands: runs.map(({ command, exit, timedOut, outputDigest, tail }) => ({ command, exit, timedOut, outputDigest, tail })), dropped,
+      save({ ...journal, verification: { ran: true, failed, commands: runs.map(({ command, exit, timedOut, outputDigest, tail }) => ({ command, exit, timedOut, outputDigest, tail })), dropped, ...envField(env),
         changed: drift(toCommit).sort(), ...writesOutside(product, batch.productHead, aside, rest()) } });
     }
     for (const commit of heldAfterVerification(commits, first, journal.verification)) hold(commit, AFTER_REMOVAL);

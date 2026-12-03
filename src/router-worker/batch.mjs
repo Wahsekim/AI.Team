@@ -625,7 +625,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const isolation = observeIsolation({ teamRoot: instance, productRoot, lease, dispatch: 'engine', standing: [...STANDING, ...(startAsIs === true ? ['PRODUCT_DIRTY'] : [])] });
     need(!isolation.errors && isolation.status === 'clear', `The team or the product is not in a state to run a batch: ${isolation.errors?.[0]?.reason ?? isolation.findings.filter(f => f.severity !== 'accepted').map(f => `${f.code} (${f.detail})`).join('; ')}`);
     // Last of the checks, as the slowest; under the lock, so no other team's batch writes the tree they judge.
-    const base = checkBase({ instance, productRoot, head: product.head, preexisting: product.preexisting, commands: batch.verificationCommands, allowed: limits.allowedCommands, run: runner });
+    const base = checkBase({ instance, productRoot, head: product.head, preexisting: product.preexisting, commands: batch.verificationCommands, allowed: limits.allowedCommands, declared: limits.verificationEnv ?? {}, run: runner });
     need(!base, base, 'BASE_TREE_NOT_VERIFIED');
     // Nothing may have appeared in the product since it was read: what is there now is what the record says was there.
     const now = checkProduct(productRoot, startAsIs === true);
