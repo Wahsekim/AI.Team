@@ -42,5 +42,5 @@ test('settle counts the tickets frozen with a method, in its record and its ledg
   const settled = settleBatch({ ...f.common, meter: meterOf({ ...f, open, guardianBrief }, [12000, 6000, 12000, 6000, 5000]), rules: loadRetryRules(f.common) });
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
   assert.equal(settled.methods, 'methods selected: 1 of 2 tickets');
-  assert.match(f.ledger(), /SETTLED \(clear\): .*; methods selected: 1 of 2 tickets\.\n/);
+  assert.match(f.ledger(), /SETTLED \(clear\): .*; methods selected: 1 of 2 tickets; coaching (not due|due \([^)]*\)); hardening \d+ of \d+ committed ticket\(s\)[^.]*\.\n/);
 });

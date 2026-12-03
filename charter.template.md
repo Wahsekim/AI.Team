@@ -151,6 +151,10 @@ section governs on conflict).
 - Counter `feature_cycles_since_hardening` lives in `memory/pm.md` (structured
   counter block = canonical), incremented at each feature-dispatch close.
   Verification spawns count; coach/auditor/security/chaos dispatches do not.
+  **Router/Worker mode:** one per ticket a batch committed, never per dispatch
+  close (a ticket's exec and check calls count once, together); `rw-batch.mjs
+  settle` derives it from the batch archives since `last_hardening_reset_entry`
+  and prints the value to record.
 - At counter = `{{HARDENING_INTERVAL | default:25}}`: PM dispatches an Auditor
   light recon (Mode 2, scoped).
 - Findings >= `{{WAVE_THRESHOLD | default:15}}` P1+ -> owner decision proposing

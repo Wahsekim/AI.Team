@@ -40,6 +40,7 @@ test('a reviewer call over its authorization is recorded and puts the batch in r
   assert.equal(settled.status, 'review', 'the overrun alone puts the batch in review');
   assert.deepEqual(settled.limits, [{ limit: 'authorizationPerReviewerCall', observed: 350000, current: 300000, proposal: { authorizationPerReviewerCall: 438000 }, reviews: [{ reviewer: 'security', attempt: 1 }] }]);
   assert.match(f.ledger(), /SETTLED \(review\): 36040 token\(s\) on 2 ticket\(s\) of 400000 authorized, Guardian 5010; review 350000 token\(s\) on 1 reviewer call\(s\) of 300000 authorized each, over: security attempt 1;/);
+  assert.deepEqual(settled.upkeep.coaching.triggers, [{ code: 'LIMIT_REACHED', detail: 'authorizationPerReviewerCall' }], 'a limit reached is a coaching trigger');
   assert.equal(git(f.product, 'rev-parse', 'HEAD').trim(), head, 'nothing is undone'); assert.deepEqual(committed.commits.map(commit => commit.ticket), ['US-01', 'US-02']);
 });
 
@@ -52,6 +53,7 @@ test('a judged reviewer call the meter does not hold is a finding, REVIEW_NOT_ME
   assert.deepEqual(settled.reviews.map(entry => [entry.reviewer, entry.spentTokens, entry.overrun]), [['security', null, null]]);
   assert.equal(settled.reviewCost, 0); assert.equal(settled.status, 'review'); assert.deepEqual(settled.limits, []);
   assert.match(f.ledger(), /SETTLED \(review\): .*; review 0 token\(s\) on 1 reviewer call\(s\) of 300000 authorized each; .*findings: REVIEW_NOT_METERED/);
+  assert.deepEqual(settled.upkeep.coaching.triggers, [{ code: 'BATCH_FINDINGS', detail: 'REVIEW_NOT_METERED' }]);
 });
 
 test('a team whose bound limits lack the authorization per reviewer call is stopped by before until the owner adds it with limits', async t => {
@@ -86,5 +88,6 @@ test('a reviewer resumed across attempts keeps one transcript, and its usage is 
   const settled = settleBatch({ ...f.common, meter, rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }), runId: open.runId });
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
   assert.equal(settled.reviewCost, 200000, 'one transcript, one count');
+  assert.deepEqual(settled.upkeep.coaching.triggers, [{ code: 'REVIEW_NOT_PASSED', detail: 'security attempt 1 refused; US-01 not-obtained by security' }], 'a refused report and a review not obtained are coaching triggers');
   assert.deepEqual(settled.reviews.map(entry => [entry.attempt, entry.spentTokens, entry.overrun]), [[1, null, null], [2, 200000, false]]);
 });

@@ -176,7 +176,8 @@ points at a nonexistent artifact.
     Feature-dispatch close → increment `feature_cycles_since_hardening` in
     `memory/pm.md` — structured counter line AND close-line increment
     atomically, never one without the other. At the charter interval →
-    Auditor light recon; reset to 0 on recon completion.
+    Auditor light recon; reset to 0 on recon completion. Router/Worker: steps
+    14-15 run from `settle`'s `upkeep` (count per committed ticket).
 16. Update `memory/pm.md` (delta only) and, if in a count-directed loop, log
     the Q-gate line (`Q1-Q5: Y/Y/N/N/N -> continue`) in the cycle close.
 17. Report to the owner in <=100 words: lead with operational state (ticket,

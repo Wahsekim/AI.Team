@@ -923,6 +923,21 @@ else console.log(`WARN no live smoke evidence for kit ${s.kitCommit.slice(0, 7)}
   esac
 fi
 
+# ------------- check 10: coaching and hardening upkeep of Router/Worker batches (agents/pm.md steps 14-15)
+# WARNs only: both are the PM's dispatches, which the kit cannot make.
+UK_SRC="src/router-worker/upkeep.mjs"
+if [ "$DEPLOYED" = 1 ] && [ "$TWO_ROOT" = 1 ] && [ -d "$ROOT/batches" ] && [ -f "$KIT/$UK_SRC" ] && command -v node >/dev/null 2>&1; then
+  if UK_OUT=$(node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { upkeepWarnings } = await import(src); for (const line of upkeepWarnings(root)) console.log(line.replace(/\n/g, " "));' "$KIT/$UK_SRC" "$ROOT" 2>&1); then
+    if [ -z "$UK_OUT" ]; then
+      pass "rw-upkeep" "no coaching trigger left undrained; the hardening workflow status fits the committed batches"
+    else
+      while IFS= read -r UK_LINE; do warn "rw-upkeep" "$UK_LINE"; done <<< "$UK_OUT"
+    fi
+  else
+    warn "rw-upkeep" "the batch archives could not be read for coaching and hardening: $( (printf "%s\n" "$UK_OUT" | grep -m1 Error || printf "%s\n" "$UK_OUT" | head -1) | cut -c1-300)"
+  fi
+fi
+
 # ---------------------------------------------------------------------- summary
 if [ "$FAILURES" -gt 0 ]; then
   if [ "$DEPLOYED" = 1 ]; then
