@@ -47,6 +47,7 @@ Exit 0 done, 2 refused or (for `after` and `settle`) a batch in review, or (for
 | 6 | PM | `commit`: one commit per ticket that passed, or per ticket the resolution kept; the batch is archived. `commit` refuses a batch whose commits are all held: archive it with `abort`. A batch in which no ticket passed and nothing is held is archived by `commit` with `commits: []`, exit 0. A failed [push-gate check](batch-reference.md#the-push-gate-check) refuses `PUSH_GATE_FAILED` |
 | 7 | PM | `node kit/scripts/measure-spawn.mjs <session-dir> --json > METER.json`, then `settle METER.json --run <run id>`: usage per ticket. The next `before` is refused until this is done |
 | 8 | PM | when the batch left work in the product work tree: `left` (below); the next batch names each patch it prints as a ticket's `resume` |
+| 9 | PM | what `settle`'s `upkeep.next` says: one Coach dispatch for every coaching trigger it lists, the Auditor's light recon at the hardening interval, the counters to write in `memory/pm.md`. [Coaching and hardening](batch-reference.md#coaching-and-hardening-after-settle) |
 
 A first deployment, a kit upgrade or a new Claude Code is proven by one live
 smoke batch: [smoke.md](smoke.md); the receipt's `smoke` says if one is on record.
@@ -135,10 +136,8 @@ kept each from it (a failed check, a rejection, a batch held or aborted after `a
 owner. Detail:
 [Earlier runs of a ticket](batch-reference.md#what-before-does-in-order).
 
-**Packages of one repository.** A product with several sub-projects lists
-them in the team's `profiles/packages.json`: a name, a folder, and optionally
-a conventions file, verification commands and the interface files outside the
-folder it builds against. A ticket that names its `package` writes only in the
+**Packages of one repository** are listed in the team's
+`profiles/packages.json`. A ticket that names its `package` writes only in the
 package's folder, verifies with the package's commands when it lists none, and
 gets the package's conventions inlined in its briefs. What two packages share
 goes through an interface file, with a ticket of its own and `dependsOn`.
@@ -270,12 +269,7 @@ Detail: [Review state and brief](batch-reference.md#review-state-and-brief),
 
 ## Settle
 
-```sh
-node kit/scripts/measure-spawn.mjs <session-dir> --json > METER.json
-node kit/scripts/rw-batch.mjs settle METER.json --instance . --run <run id>
-```
-
-`<session-dir>` is the folder of the session that ran the engine and the
+In step 7, `<session-dir>` is the folder of the session that ran the engine and the
 reviewers, under `~/.claude/projects/`. Exit 2 means `review`: read its
 findings and `limits`, which lists each limit a ticket or a reviewer call came
 near or passed, with a proposal for the owner. Settlement holds and undoes nothing. A batch whose

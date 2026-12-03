@@ -57,7 +57,7 @@ export function hardeningInterval(instance, kit = KIT) {
 
 // The commits of one archived batch: its sealed commit record, or, for a batch archived without commit, the commits the
 // kit made before it stopped, each named in the sealed abandon note.
-function archivedCommits(instance, id) {
+export function archivedCommits(instance, id) {
   const committed = readJSON(join(instance, ARCHIVE, id, 'commit.json'));
   if (intact(committed, 'batch-committed') && committed.runId === id && Array.isArray(committed.commits)) return { at: committed.committedAt, commits: committed.commits };
   const note = readJSON(join(instance, ARCHIVE, id, 'abandoned.json')), made = readJSON(join(instance, ARCHIVE, id, 'commits.json'));

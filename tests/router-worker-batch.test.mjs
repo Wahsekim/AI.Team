@@ -1070,6 +1070,21 @@ test('settle after a run that halted: only the ticket that ran is settled, by th
   assert.ok(existsSync(join(f.root, 'batches', f.open.runId, 'settlement.json')));
 });
 
+test('settle records and prints the coaching triggers and the hardening count of the committed batch, and names them on its ledger line', async t => {
+  const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 't\n' } });
+  assert.equal(f.after().status, 'clean'); assert.equal(f.commit().errors, undefined);
+  writeFileSync(join(f.root, 'profiles/project.md'), 'workflow_status:\n  WF-18: "enabled"\n');
+  writeFileSync(join(f.root, 'memory/pm.md'), 'last_coaching_lifecycle_entry: none\nlast_hardening_reset_entry: none\n');
+  writeFileSync(join(f.root, 'agents/lifecycle.md'), '# Lifecycle\n\nNext NNN to assign: 012\n');
+  const settled = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter: meterOf(f, [12000, 6000, 12000, 6000, 5000]), rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }), runId: f.open.runId });
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  assert.deepEqual(settled.upkeep.hardening, { workflow: 'enabled', lastReset: 'none', committedTicketsSinceReset: 2, interval: 25, due: false }, 'one per committed ticket, not per dispatch close');
+  assert.deepEqual(settled.upkeep.coaching, { due: true, lastCoaching: 'none', entriesSince: 11, triggers: [{ code: 'LIFECYCLE_ENTRIES', detail: '11 lifecycle entries since the last coaching (none)' }], queued: [] });
+  assert.match(settled.upkeep.next.join('\n'), /Dispatch the Coach once.*\nSet feature_cycles_since_hardening in memory\/pm\.md to 2$/);
+  assert.deepEqual(JSON.parse(readFileSync(join(f.root, 'batches', f.open.runId, 'settlement.json'), 'utf8')).upkeep, settled.upkeep, 'sealed in the settlement');
+  assert.match(f.read('pm-decisions.md'), /SETTLED \(clear\).*; coaching due \(LIFECYCLE_ENTRIES\); hardening 2 of 25 committed ticket\(s\)\.\n/);
+});
+
 test('the next batch does not open until the last one is settled, or marked as not metered with a reason', async t => {
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }), next = () => f.before(batchOf(ticket('US-07', ['src/q.js'])));
   const mark = (reason, extra = {}) => markNotMetered({ teamRoot: f.kit, instanceRoot: f.root, reason, ...extra });

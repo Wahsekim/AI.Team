@@ -864,6 +864,43 @@ PM may attest after settling. `rw-batch.mjs monitoring --instance .` prints,
 read only, the newest 10 archived batches (by `openedAt`) with the same status,
 and what each status means. Nothing is refused on it.
 
+### Coaching and hardening after settle
+
+`agents/pm.md` steps 14 and 15 run in this mode from the settlement: `settle`
+seals `upkeep: {coaching, hardening, next}` in the record, prints it, and ends
+its ledger line with `coaching due (<codes>)` or `coaching not due`, and
+`hardening <n> of <interval> committed ticket(s)`. The PM does what `next`
+says, after `settle` and before the next `before`. Lifecycle numbers tie the
+memory counters to the batches: a batch counts as after an entry when its
+`nextLifecycleNumber` is above it.
+
+- **`coaching.triggers`**, this batch's own: `LIMIT_REACHED` (the settlement's
+  `limits` list is not empty; the settlement holds no estimate, so this stands
+  for the charter's variance trigger), `BATCH_FINDINGS` (a finding of `after`
+  or of the settlement), `REVIEW_NOT_PASSED` (a refused report, or a ticket
+  rejected or not obtained), and `LIFECYCLE_ENTRIES` (10 or more entries
+  between `last_coaching_lifecycle_entry` in `memory/pm.md` and the counter
+  line of `agents/lifecycle.md`). **`coaching.queued`**: the triggers of the
+  archived batches opened after the last coaching, which no Coach has drained.
+  `due` is true when either list holds one: the PM dispatches the Coach once
+  with all of them, then sets `last_coaching_lifecycle_entry` to the Coach's
+  entry. That drains the queue: the next settle lists no batch opened before it.
+- **`hardening`**: `workflow` is WF-18's line in `profiles/project.md`;
+  `committedTicketsSinceReset` counts the tickets the kit committed in the
+  archived batches opened after `last_hardening_reset_entry` (the charter's
+  Hardening Wave defines the count); `interval` is the charter's. While WF-18 is
+  `enabled`, `next` names the value to write as
+  `feature_cycles_since_hardening`, and at the interval the Auditor's light
+  recon, after which the PM sets `last_hardening_reset_entry` to the recon's
+  entry. While it is not, `next` says how many tickets were committed and asks
+  for the owner's call on the status. A batch settled before `commit` is
+  counted at the next settle.
+
+A batch marked `--not-metered` records no upkeep; its commits count at the next
+settle. `scripts/validate-team.sh --mode deployment` warns (`rw-upkeep`) when a
+batch settled with coaching due and two batches were settled after it with no
+coaching recorded, and when WF-18 is `deferred` while batches committed tickets.
+
 Settlement reports cost. It does not hold or undo a commit: a ticket that went
 over its authorization and passed its check is still committed. The
 authorization is a limit judged afterwards, as ADR 0010 says; what a batch over
@@ -1429,9 +1466,15 @@ offline on transcript fixtures.
   detected (see "What these commands trust").
 - The kit checks the transcript's place, shape and content; it cannot prove that
   the reviewer, and not the PM's session, wrote it.
-- The Coach takes the findings from `reviews/tickets.jsonl` and the verdicts
-  after the batch, off the critical path, and writes a text rule only for a
-  class the reviewer reports no tool can detect; the Auditor measures the
+- The Coach takes the findings after the batch, off the critical path: every
+  verdict, with each ticket's `finding` and, for a failed rule, its `fix` and
+  proposed `control`, is in `batches/<run id>/reviews.json`
+  (`rw-batch-reviews.json` until the batch is archived);
+  `reviews/tickets.jsonl` holds only the outcomes that were not a pass, so it
+  does not exist until a ticket is rejected or not obtained; periodic and
+  outside reviews are in `reviews/periodic.jsonl` and `reviews/outside.jsonl`.
+  It writes a text rule only for a class the reviewer reports no tool can
+  detect; the Auditor measures the
   controls built from proposed ones (decisions 21 and 22).
 
 ## Resolve

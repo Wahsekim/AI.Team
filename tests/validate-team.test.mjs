@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
-import { readFileSync } from 'node:fs'
+import { readFileSync, cpSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -1001,5 +1001,40 @@ test('a team packed under holiday/ is dormant: its wrappers and tables are not d
     assert.equal(code, 0, out)
     assert.match(out, /PASS - drift-models/)
     assert.match(out, /PASS - drift-bands/)
+  })
+})
+
+test('a Router/Worker deployment warns on a coaching trigger undrained for two batches and on a deferred hardening workflow over committed tickets', async () => {
+  const { digest } = await import('../src/loop/contracts.mjs')
+  const sealed = body => JSON.stringify({ ...body, digest: digest(body) })
+  const batch = (id, day, first, tickets, triggers) => {
+    const at = `2026-11-0${day}T10:00:00.000Z`
+    return {
+      [`batches/${id}/batch.json`]: sealed({ stage: 'batch-open', runId: id, openedAt: at, args: { nextLifecycleNumber: first } }),
+      [`batches/${id}/commit.json`]: sealed({ stage: 'batch-committed', runId: id, committedAt: at, commits: tickets.map((ticket, i) => ({ ticket, sha: `${day}${i}`.padEnd(40, 'a') })) }),
+      [`batches/${id}/settlement.json`]: sealed({ stage: 'batch-settled', runId: id, upkeep: { coaching: { triggers } } }),
+    }
+  }
+  const team = (wf18, coaching) => ({
+    ...TWO_ROOT,
+    'profiles/project.md': `# Project profile\n\nworkflow_status:\n  WF-18: "${wf18}"\n`,
+    'memory/pm.md': `# PM memory\n\nlast_coaching_lifecycle_entry: ${coaching}\nlast_hardening_reset_entry: none\n`,
+    ...batch('rw-a', 1, 1, ['US-01'], [{ code: 'LIFECYCLE_ENTRIES', detail: '10' }]),
+    ...batch('rw-b', 2, 10, ['US-02'], []),
+    ...batch('rw-c', 3, 20, [], []),
+  })
+  const withKit = (files, fn) => withFixture(files, async root => {
+    for (const dir of ['src', 'config', 'scripts/lib']) cpSync(fileURLToPath(new URL(`../${dir}`, import.meta.url)), join(root, 'kit', dir), { recursive: true })
+    return fn(root)
+  })
+  await withKit(team('deferred: no code yet', 'none'), async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out)
+    assert.match(out, /WARN - rw-upkeep: batch rw-a settled with coaching due \(LIFECYCLE_ENTRIES\) and 2 batch\(es\) settled after it .*: dispatch the Coach once/)
+    assert.match(out, /WARN - rw-upkeep: WF-18 is "deferred: no code yet" in profiles\/project\.md while batches committed 2 ticket\(s\).*set it to enabled/)
+  })
+  await withKit(team('enabled', '[030]'), async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out); assert.match(out, /PASS - rw-upkeep:/)
   })
 })
