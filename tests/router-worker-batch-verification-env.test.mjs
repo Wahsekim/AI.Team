@@ -35,8 +35,12 @@ async function closed(f, paths = ['src/a.js']) {
 
 test('the declared environment is a bounded set of variables that cannot redirect Git, the shell or the loader', async t => {
   const f = live(t), refused = limits => refusal(proposeLimits({ ...f.common, limits: { verificationEnv: limits } }))?.reason ?? '';
-  for (const name of ['GIT_DIR', 'PATH', 'HOME', 'SHELL', 'ENV', 'BASH_ENV', 'IFS', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'NODE_OPTIONS', 'BASE', 'HEAD'])
+  for (const name of ['GIT_DIR', 'PATH', 'HOME', 'SHELL', 'ENV', 'BASH_ENV', 'IFS', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'NODE_OPTIONS', 'BASE', 'HEAD',
+    'XDG_CONFIG_HOME', 'NPM_CONFIG_IGNORE_SCRIPTS', 'CDPATH', 'SHELLOPTS', 'PYTHONPATH', 'PERL5OPT', 'RUBYOPT', 'JAVA_TOOL_OPTIONS', 'NODE_PATH', 'PHPRC', 'PHP_INI_SCAN_DIR'])
     assert.match(refused({ [name]: 'x' }), /verificationEnv may not set .*could redirect/, name);
+  for (const name of ['COMPOSER_AUTH', 'NPM_TOKEN', 'DB_PASSWORD', 'API_KEY', 'AWS_SECRET_ACCESS_KEY'])
+    assert.match(refused({ [name]: 'x' }), /verificationEnv may not set .*a secret has no place there/, name);
+  assert.doesNotMatch(refused({ PHP_MEMORY_LIMIT: '1G', MONKEY_COUNT: '2' }), /may not set/);
   assert.match(refused({ 'php memory': '1G' }), /verificationEnv must map 1 to 20 names/);
   assert.match(refused({ lower_case: '1G' }), /verificationEnv must map 1 to 20 names/);
   assert.match(refused({ PHP_MEMORY_LIMIT: 1024 }), /verificationEnv must map 1 to 20 names/);

@@ -1112,9 +1112,15 @@ happens to export.
 - **Declared as a limit.** `verificationEnv` in `profiles/team-mode.json` maps
   1 to 20 names (`^[A-Z_][A-Z0-9_]*$`) to values of at most 300 printable ASCII
   characters, or is `null`. A name that could redirect Git, the shell, the
-  loader or node (`GIT_*`, `PATH`, `HOME`, `SHELL`, `ENV`, `BASH_ENV`, `IFS`,
-  `LD_*`, `DYLD_*`, `NODE_OPTIONS`), or that the push-gate check sets (`BASE`,
-  `HEAD`), is refused. The owner sets it as any limit, with
+  loader or an interpreter (`GIT_*`, `XDG_*`, `NPM_CONFIG_*`, `LD_*`,
+  `DYLD_*`, `PATH`, `HOME`, `SHELL`, `ENV`, `BASH_ENV`, `IFS`, `CDPATH`,
+  `SHELLOPTS`, `BASHOPTS`, `NODE_OPTIONS`, `NODE_PATH`, the Python, Perl, Ruby,
+  Java and PHP load-path and option variables), or that the push-gate check
+  sets (`BASE`, `HEAD`), is refused, and so is a name that looks like a secret
+  (`TOKEN`, `SECRET`, `PASSWORD`, `KEY`, `AUTH`, ...): every value is written to
+  the ledger, the batch records and the reviewers' briefs. A declared variable
+  can still change what a check tests (an option that skips tests, say); that
+  is the owner's call when confirming it. The owner sets it as any limit, with
   `team-mode.mjs limits` and `{"verificationEnv": {"PHP_MEMORY_LIMIT": "1G"}}`
   ("What decides the limits"); `{"verificationEnv": null}` removes it. A team
   without one keeps its limits' digest and runs as before.

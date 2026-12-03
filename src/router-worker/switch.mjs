@@ -36,7 +36,9 @@ const GATE_LIMITS = ['pushGateCheck', 'pushGatePaths'];
 // Variables the kit adds to the environment of every verification command it runs (batch-reference.md, "The verification environment").
 // A name that could point Git, the shell, the loader or node elsewhere, or that the push-gate check sets itself, is refused.
 export const MAX_ENV = 20;
-const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/, REDIRECTING = /^(GIT_|LD_|DYLD_)|^(PATH|HOME|SHELL|ENV|BASH_ENV|IFS|NODE_OPTIONS|BASE|HEAD)$/;
+const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/, REDIRECTING = /^(GIT_|LD_|DYLD_|XDG_|NPM_CONFIG_)|^(PATH|HOME|SHELL|ENV|BASH_ENV|IFS|CDPATH|SHELLOPTS|BASHOPTS|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|PHPRC|PHP_INI_SCAN_DIR|BASE|HEAD)$/;
+// A value lands in the ledger, the batch records and the reviewers' briefs: a secret has no place in it.
+const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|(^|_)(API_)?KEY($|_)|(^|_)AUTH($|_)/;
 const scannerPath = value => oneCommand(value) && !value.startsWith('/') && !value.endsWith('/') && !value.split('/').includes('..');
 // ADR 0010, decisions 14 and 15: the gate path (main-session dispatch through the gate hook) is a setting of the team,
 // stored with its mode and changed only by the switch. It is off, and turning it on in a standing team is refused.
@@ -166,6 +168,8 @@ export function limitsOf(request) {
     `verificationEnv must map 1 to ${MAX_ENV} names (capitals, digits and _, not starting with a digit) to values of at most 300 printable ASCII characters on one line, or be null`);
   const redirecting = (names ?? []).filter(name => REDIRECTING.test(name));
   need(!redirecting.length, `verificationEnv may not set ${redirecting.join(', ')}: such a variable could redirect Git, the shell, the loader or node, or is set by the push-gate check itself`);
+  const secret = (names ?? []).filter(name => SECRET_NAME.test(name));
+  need(!secret.length, `verificationEnv may not set ${secret.join(', ')}: its value would be written to the ledger, the batch records and the reviewers' briefs, and a secret has no place there; give the product's own configuration the secret instead`);
   const commands = given.allowedCommands === undefined ? [] : given.allowedCommands, rule = `allowedCommands must list at most ${MAX_COMMANDS} distinct commands, each on one line of at most 300 printable ASCII characters with single spaces`;
   need(Array.isArray(commands) && commands.length <= MAX_COMMANDS, rule);
   const unfit = commands.findIndex(command => !oneCommand(command)), repeated = commands.findIndex((command, i) => commands.indexOf(command) !== i), named = i => String(JSON.stringify(commands[i])).slice(0, 80);
