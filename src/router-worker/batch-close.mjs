@@ -174,6 +174,8 @@ export function strictReason(verification, run) {
   if (retried.length) return `${listOf(retried)} passed only when run again: a pass on a retry does not show that the commit passes. Fix the command or its inputs, or commit without --verified-only once the PM has decided to`;
   return null;
 }
+const startedOutside = rerun => !Array.isArray(rerun.outsideAtStart) ? 'resolve\'s run of the commands was recorded by an earlier kit that did not record what the tree held outside the commits when it ran'
+  : rerun.outsideAtStart.length ? `resolve's run of the commands judged a tree that already held ${listOf(rerun.outsideAtStart)} outside the commits, an edit by hand or an earlier command's write, so its pass may rest on it: undo such an edit, or ignore such a generated output in the product's .gitignore` : null;
 
 // Each ticket that did not pass and left changes is saved at left/<run id>/<ticket>.patch and taken out of the tree, as left would.
 function setAsideUnpassed(instance, batch, outcomes, worked, claims) {
@@ -460,13 +462,13 @@ export function waitingOn(tickets, dropped) {
   return waits;
 }
 function resolutionOf(instance, batch, after) {
-  const { reasons, flagged } = reviewGate(instance, batch, after);
+  const { reasons, flagged, heldWithoutCommit } = reviewGate(instance, batch, after);
   if (!flagged) return { plan: after.commits, held: [], wrote: [], reviewed: false };
   const path = join(instance, RESOLUTION_FILE), resolution = readJSON(path);
   need(intact(resolution, 'batch-resolved'), `This batch was reviewed: resolve it first with: rw-batch.mjs resolve --instance <instance-root>${exists(path) ? `. ${RESOLUTION_FILE} is not a finished resolution: run resolve again` : ''}`);
   need(resolution.afterDigest === after.digest && resolution.reviewsDigest === digest(verdictsOf(instance, batch.runId)), `${RESOLUTION_FILE} belongs to another close of the batch or to other verdicts. ${ABANDON}`);
   const removed = Array.isArray(resolution.removed) ? resolution.removed : null, ids = new Set((removed ?? []).map(entry => entry?.ticket));
-  const plan = after.commits.filter(commit => !ids.has(commit.ticket)), waits = waitingOn(batch.tickets, [...ids]);
+  const plan = after.commits.filter(commit => !ids.has(commit.ticket)), waits = waitingOn(batch.tickets, [...ids, ...heldWithoutCommit]);
   need(removed && removed.every(entry => HELD_REASONS.includes(entry.reason) && after.commits.some(commit => commit.ticket === entry.ticket && digest(commit.paths) === digest(entry.paths))) && digest(resolution.commits) === digest(plan)
     && after.commits.every((commit, i) => !reasons[i] || ids.has(commit.ticket)) && plan.every(commit => !waits[commit.ticket]) && Array.isArray(resolution.verification?.wrote),
   `${RESOLUTION_FILE} does not hold after's commits less the tickets a review held and those that depend on them. ${ABANDON}`);
@@ -536,7 +538,7 @@ export function commitBatch({ teamRoot, instanceRoot, verifiedOnly = false }) {
     // A pass that may rest on a write outside the commits judged another tree than the one committed (review R02-01).
     const ranAfter = after.verification?.ran === true, settled = Array.isArray(after.verification?.changed) && !after.verification.changed.length;
     const outsideAfter = ranAfter && settled ? strictReason(after.verification, 'after\'s run of the commands') : null;
-    const reran = !held.length || (rerun.ran === true && !rerun.failed && !(rerun.changed ?? []).length), outsideRerun = held.length && reran ? strictReason(rerun, 'resolve\'s run of the commands') : null;
+    const reran = !held.length || (rerun.ran === true && !rerun.failed && !(rerun.changed ?? []).length), outsideRerun = held.length && reran ? startedOutside(rerun) ?? strictReason(rerun, 'resolve\'s run of the commands') : null;
     const verified = ranAfter && settled && !outsideAfter && reran && !outsideRerun;
     const verification = { committedTree: verified ? 'verified' : 'not-verified',
       ...(verified ? {} : { reason: !ranAfter ? after.verification?.reason ?? 'no command was run'

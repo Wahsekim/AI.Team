@@ -1,4 +1,5 @@
-import { readFileSync, lstatSync, readlinkSync } from 'node:fs';
+import { readFileSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve, join, dirname, basename } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
 import { git, inside, canonicalDirectory, isRepositoryRoot, readLease } from './lease.mjs';
@@ -21,6 +22,8 @@ const NOT_OBSERVED = ['independent-sessions', 'runtime-tool-enforcement', 'canar
 const exists = path => Boolean(lstatSync(path, { throwIfNoEntry: false }));
 // The folder name of the push-gate check's disposable work trees (push-gate.mjs).
 export const GATE_TREE = 'rw-push-gate-';
+// The kit makes them only directly in the temporary folder; Git lists canonical paths, and tmpdir() may be behind a symbolic link.
+export const isGateTree = path => basename(path).startsWith(GATE_TREE) && dirname(path) === realpathSync(tmpdir());
 
 function observeProduct(product, team, add) {
   if (!isRepositoryRoot(product)) { add('PRODUCT_NOT_REPOSITORY_ROOT', 'blocked', 'the product root is not the top of its own Git repository'); return null; }
@@ -36,7 +39,7 @@ function observeProduct(product, team, add) {
   const busy = gitDir ? IN_PROGRESS.filter(name => exists(join(gitDir, name))) : [];
   if (busy.length) add('PRODUCT_OPERATION_IN_PROGRESS', 'blocked', `Git operation or lock in progress: ${busy.join(', ')}`);
   const worktrees = (git(product, 'worktree', 'list', '--porcelain') ?? '').split('\n').filter(line => line.startsWith('worktree ')).map(line => line.slice('worktree '.length));
-  const leftover = worktrees.find(path => basename(path).startsWith(GATE_TREE));
+  const leftover = worktrees.find(isGateTree);
   if (worktrees.length !== 1) add('PRODUCT_SHARED_METADATA', 'blocked', `${worktrees.length} work trees share this repository's metadata${leftover ? `; ${leftover} is a push-gate work tree a commit left behind; clear it with: git -C ${product} worktree remove --force ${leftover}` : ''}`);
   const entries = (git(product, 'ls-files', '-s', '-z') ?? '').split('\0').filter(Boolean).map(entry => ({ mode: entry.slice(0, 6), path: entry.split('\t')[1] }));
   const submodules = entries.filter(entry => entry.mode === '160000').length;

@@ -1,9 +1,9 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, basename } from 'node:path';
+import { join } from 'node:path';
 import { gitRun } from './lease.mjs';
 import { runCommands } from './run-commands.mjs';
-import { GATE_TREE } from './isolation.mjs';
+import { GATE_TREE, isGateTree } from './isolation.mjs';
 
 // The product's push-gate check (its pipeline's scan of the pushed commits) judges the commits commit is about to make, before
 // HEAD moves: they are built through an index of their own, then checked out in a disposable work tree where the command runs.
@@ -33,7 +33,7 @@ export function candidateCommits(product, parent, plan) {
 function clearLeftovers(product) {
   const listed = gitRun(product, ['worktree', 'list', '--porcelain']);
   const paths = (listed.stdout ?? '').split('\n').filter(line => line.startsWith('worktree ')).map(line => line.slice('worktree '.length));
-  for (const path of paths.filter(path => basename(path).startsWith(GATE_TREE))) gitRun(product, ['worktree', 'remove', '--force', path]);
+  for (const path of paths.filter(isGateTree)) gitRun(product, ['worktree', 'remove', '--force', path]);
 }
 
 // Runs `command` at `head`, checked out, with BASE and HEAD naming the range; BASE is empty when the product had no commit.
@@ -49,5 +49,5 @@ export function runGate(product, command, base, head, timeoutMs, declared = {}) 
     if (added.status !== 0 || added.error) throw new Error(`git worktree add failed: ${said(added)}`);
     const [{ exit, timedOut, overflowed, outputDigest, tail }] = runCommands({ productRoot: tree, commands: [command], frozen: [command], allowed: [command], declared, env, timeoutMs });
     return { command, base, head, exit, timedOut, ...(overflowed ? { overflowed } : {}), outputDigest, tail };
-  } finally { clearLeftovers(product); rmSync(tree, { recursive: true, force: true }); }
+  } finally { gitRun(product, ['worktree', 'remove', '--force', tree]); rmSync(tree, { recursive: true, force: true }); }
 }

@@ -2,8 +2,10 @@
 // runs through the normal commands, verify judges the archive, and the validator and the receipt say whether one is on record.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync, rmSync, mkdirSync, renameSync, existsSync, readdirSync, chmodSync, accessSync, constants } from 'node:fs';
-import { join, delimiter } from 'node:path';
+import { writeFileSync, readFileSync, rmSync, mkdirSync, mkdtempSync, renameSync, existsSync, readdirSync, chmodSync, accessSync, constants } from 'node:fs';
+import { join, delimiter, dirname, relative, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { abortBatch, BATCH_FILE } from '../src/router-worker/batch.mjs';
@@ -11,7 +13,7 @@ import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { loadReview } from '../src/router-worker/review-triggers.mjs';
 import { planSmoke, SMOKE_FILE } from '../src/router-worker/smoke-plan.mjs';
 import { verifySmoke } from '../src/router-worker/smoke-verify.mjs';
-import { covers, smokeFor } from '../src/router-worker/smoke-evidence.mjs';
+import { covers, smokeFor, pinnedKit, RUNTIME_BOUNDARY, KIT_EVIDENCE } from '../src/router-worker/smoke-evidence.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
@@ -260,6 +262,42 @@ test('evidence run on an earlier kit commit covers the pin only when no runtime-
   assert.match(smokeLine(f, PATH)[0], new RegExp(`^WARN - rw-smoke: no live smoke evidence for kit ${boundary.slice(0, 7)} on Claude Code 9\\.9\\.9`));
   writeFileSync(list, JSON.stringify([evidenceOf(boundary, '9.9.9')]));
   assert.deepEqual(smokeFor({ instance: f.root, runtime: '9.9.9' }).passed, { date: '2026-12-02', source: 'kit', ranOn: boundary }, 'evidence for the pin itself');
+});
+
+const scratch = t => { const dir = mkdtempSync(join(tmpdir(), 'rw-smoke-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
+const commitAll = (dir, message) => { git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', message); return git(dir, 'rev-parse', 'HEAD').trim(); };
+
+test('the pinned kit is the kit.lock pin, else the HEAD of a repository rooted at kit/, never an enclosing instance repository', t => {
+  const root = scratch(t), lock = commit => writeFileSync(join(root, 'kit.lock'), `instance_schema=1\nkit_commit=${commit}\n`);
+  mkdirSync(join(root, 'kit')); writeFileSync(join(root, 'kit/example.txt'), 'kit\n'); lock('unversioned');
+  git(root, 'init', '-q'); commitAll(root, 'instance');
+  assert.equal(pinnedKit(root), 'unknown', 'a plain kit/ folder inside a Git-managed instance');
+  git(join(root, 'kit'), 'init', '-q'); const head = commitAll(join(root, 'kit'), 'kit');
+  assert.equal(pinnedKit(root), head, 'a real kit checkout');
+  lock(SHA); assert.equal(pinnedKit(root), SHA, 'an explicit pin wins');
+});
+
+test('a change to any file the launch runs is a runtime-boundary change; docs and the evidence list are not', t => {
+  const kit = scratch(t), paths = ['scripts/preflight-run.mjs', 'scripts/lib/workflow-harness.mjs', 'docs/later.md', KIT_EVIDENCE];
+  for (const path of paths) { mkdirSync(join(kit, path, '..'), { recursive: true }); writeFileSync(join(kit, path), 'one\n'); }
+  git(kit, 'init', '-q'); let ran = commitAll(kit, 'kit');
+  for (const [path, covered] of [['scripts/preflight-run.mjs', false], ['scripts/lib/workflow-harness.mjs', false], ['docs/later.md', true], [KIT_EVIDENCE, true]]) {
+    writeFileSync(join(kit, path), `${readFileSync(join(kit, path), 'utf8')}more\n`); const pin = commitAll(kit, path);
+    assert.equal(covers(kit, ran, pin), covered, path); ran = pin;
+  }
+});
+
+test('every file a live batch imports or spawns, from rw-batch, the hooks and the engine, is inside the runtime boundary', () => {
+  const kit = fileURLToPath(new URL('..', import.meta.url)), inBoundary = path => RUNTIME_BOUNDARY.some(entry => entry.endsWith('/') ? path.startsWith(entry) : path === entry);
+  const seen = new Set(), queue = ['scripts/rw-batch.mjs', 'scripts/hooks/rw-dispatch-gate.mjs', 'scripts/hooks/rw-write-boundary.mjs', '.claude/workflows/run-n-rounds.js'];
+  while (queue.length) {
+    const file = queue.shift(); if (seen.has(file)) continue; seen.add(file);
+    const text = readFileSync(join(kit, file), 'utf8');
+    const specs = [...text.matchAll(/^(?:import|export)\b[^;]*?\bfrom\s*['"](\.[^'"]+)['"]/gm), ...text.matchAll(/new URL\(\s*['"](\.[^'"]+\.m?js)['"],\s*import\.meta\.url\)/g)].map(match => match[1]);
+    queue.push(...specs.map(spec => relative(kit, resolve(kit, dirname(file), spec))));
+  }
+  assert.ok(seen.has('src/router-worker/batch.mjs') && seen.has('scripts/measure-spawn.mjs'), 'the walk follows imports and spawns');
+  assert.deepEqual([...seen].filter(path => !inBoundary(path)), []);
 });
 
 test('the receipt says whether a smoke is on record, and shows the first five trigger changes with their counts', t => {

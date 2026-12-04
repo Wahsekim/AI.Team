@@ -132,3 +132,15 @@ test('a commit that died mid-check leaves a work tree the next check clears and 
   assert.deepEqual(leftovers(f.product), [], 'a leftover whose folder is gone is removed too');
   assert.ok(worktreesOf(f.product).some(path => basename(path) === 'kept-tree'), 'another work tree is kept');
 });
+
+test('a work tree of the same name outside the temporary folder is not the kit\'s: the check keeps it and before gives no command to remove it', async t => {
+  const f = seeded(t), head = f.head(), mine = join(dirname(f.product), 'rw-push-gate-notes');
+  git(f.product, 'worktree', 'add', '--quiet', '--detach', mine, head);
+  writeFileSync(join(mine, 'draft.txt'), 'uncommitted work\n');
+  assert.equal(runGate(f.product, 'true', head, head).exit, 0);
+  assert.equal(readFileSync(join(mine, 'draft.txt'), 'utf8'), 'uncommitted work\n', 'the uncommitted file survives');
+  assert.ok(worktreesOf(f.product).includes(mine), 'the work tree stays registered');
+  const held = refusal(await f.before(batchOf(ticket('T-1', ['src/app.js']))));
+  assert.match(held?.reason ?? '', /2 work trees share this repository's metadata/, JSON.stringify(held));
+  assert.doesNotMatch(held.reason, /worktree remove --force/);
+});

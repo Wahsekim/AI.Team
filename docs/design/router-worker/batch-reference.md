@@ -975,14 +975,19 @@ a command"). It pushes nothing.
   ran, and no command, in either pass, passed only on its second run: a
   retry can pass on a write Git does not show at the end, an ignored file or
   one a command restored (review R02-01); `after`'s run is held to that rule
-  even once `resolve` ran again. Otherwise it is `not-verified`, with the
+  even once `resolve` ran again. `resolve`'s run counts only when it also
+  started on a tree that held no path outside the commits (`outsideAtStart`
+  empty): a path that already differed, an edit by hand or an output of an
+  earlier run, is no write of the run, yet its pass may rest on it. The path
+  stays in the work tree and in `left`. Otherwise it is `not-verified`, with the
   `reason`: a path stood in `after`'s way (`VERIFICATION_NOT_RUN`), the commands
   changed the tree they judged (`VERIFICATION_CHANGED_TREE`), they changed a
   tracked path outside the commits, or a second pass judged what the first
   created outside them (`VERIFICATION_WROTE_OUTSIDE`), a command passed only
   on its retry (`VERIFICATION_PASSED_ON_RETRY`; fix the command or its inputs,
   or commit without the flag once the PM has decided to; each reason names the
-  paths or commands), the batch was closed, or resolved, by an earlier kit that did
+  paths or commands), `resolve`'s run judged a tree that already held a path
+  outside the commits, the batch was closed, or resolved, by an earlier kit that did
   not record one of those, or tickets were held after
   the last run and what is left was not run alone. The facts are beside it:
   `verification.after` (`passed` or `not-run`) and, for a reviewed batch,
@@ -1114,11 +1119,13 @@ outside the batch that needs its own outside review.
   configuration, plus the team's declared verification environment ("The
   verification environment") and `BASE` and `HEAD`. `PATH` and the shell are
   trusted from the PM's environment, as for the verification commands.
-- **A work tree left behind.** The work trees are named `rw-push-gate-*` in the
-  system's temporary folder. A `commit` killed mid-check leaves one registered,
+- **A work tree left behind.** The work trees are named `rw-push-gate-*`,
+  directly in the system's temporary folder; a work tree of that name anywhere
+  else is not the kit's. A `commit` killed mid-check leaves one registered,
   and `before` then refuses `PRODUCT_SHARED_METADATA` naming it and the
   `git worktree remove --force` command that clears it. The next check
-  removes such work trees first, and no other.
+  removes such work trees first, and no other; each check removes only the
+  work tree it made when it ends.
 - **A failure** (an exit other than 0, a time-out) refuses with
   `PUSH_GATE_FAILED`, the command's `exit`, `timedOut` and the last 2000
   characters of its output in `tail` (given once: the `reason` does not repeat
@@ -1162,7 +1169,7 @@ remote-tracking refs the PM's own `git fetch` left.
 |---|---|
 | `pushed` | `--ref <remote>/<branch>` is a remote-tracking branch that holds every commit of the batch; `evidence` names the ref and its tip |
 | `pipeline-passed`, `pipeline-failed` | nothing: the PM's statement, recorded as such (`evidence.verified: false`) |
-| `merged` | a remote's default branch (its `HEAD`, or `main`/`master`), or the branch `--ref <remote>/<branch>` names (`origin/develop`), holds the batch: its commits (`ancestry`), the same patches (`cherry`: a rebase merge, by `git cherry`), or its whole change as one commit among the branch's last 500 (`squash-patch-id`: a squash merge, by `git patch-id --stable`; a merge commit counts by its diff to its first parent). `--ref` may name the merge request instead; a merge the kit cannot match is the PM's statement, with `--ref` and `--note` required |
+| `merged` | a remote's default branch (its `HEAD`, or `main`/`master`), or the branch `--ref <remote>/<branch>` names (`origin/develop`), holds the batch: its commits (`ancestry`), the same patches among the commits the branch gained since the batch's last commit (`cherry`: a rebase merge), or its whole change as one commit among the branch's last 500 (`squash-patch-id`: a squash merge; a merge commit counts by its diff to its first parent). Patches compare by `git patch-id --verbatim` (Git 2.39 or later), whitespace included; when Git cannot answer, the merge is not matched. `--ref` may name the merge request instead; a merge the kit cannot match is the PM's statement, with `--ref` and `--note` required |
 | `abandoned` | nothing; `--note` says why the commits will not be delivered |
 
 A verified line's `evidence` gives `method`, `remoteRef`, its `tip` and
@@ -1664,7 +1671,10 @@ never changed by it. Then:
    before step 3, so the commands judge the tree that will be committed. A
    ticket that passed and changed nothing is delivered and holds no dependent,
    unless it depends on a held ticket itself: the tickets that build on it are
-   then held through it, and their `waitsOn` names it.
+   then held through it, and their `waitsOn` names it. An owner whose only
+   change is a shared file has no commit, but its review still binds: when no
+   review passed it, it is not delivered, and the tickets that depend on it are
+   held, its follower first, whose commit carries the owner's edit.
    A ticket held by step 3 needs no such pass: step 3 holds every ticket after
    it, and a dependent comes later in the batch. `dependency-held` is not a
    review outcome: it is not written to `reviews/tickets.jsonl` and does not
@@ -1686,7 +1696,11 @@ never changed by it. Then:
    `verification-failed-after-removal`. If a command changed an earlier
    ticket's path, the holding starts at that ticket. The run records
    `outside` and `outsideTracked` as `after`'s does, over the paths not to be
-   committed; `commit` judges them by the same rule (see "Commit"). After
+   committed; `commit` judges them by the same rule (see "Commit"). It also
+   records `outsideAtStart`, the paths not to be committed that were already
+   changed when it started (an edit by hand, a write when a review was
+   briefed, an output of `after`'s run); a run that started on any does not
+   verify the commits (see "Commit"). After
    these holds the file check of step 2 runs again, until it holds nothing
    more, so no ticket is committed with a link to a ticket step 3 held.
 4. **Paths written since `after`.** Every time, whether the commands ran again
@@ -1709,7 +1723,7 @@ the same record.
 reviewsDigest, resolvedAt, removed: [{ticket, reason:
 "rejected"|"review-not-obtained"|"verification-failed-after-removal"|"dependency-held"|"ticket-files-failed",
 waitsOn?, missing?, brokenLinks?, patch, patchDigest, paths}], verification: {ran, failed, commands: [{command, exit,
-timedOut, outputDigest, tail}], dropped, changed, outside?, outsideTracked?, wrote}, failedAtBrief:
+timedOut, outputDigest, tail}], dropped, changed, outside?, outsideTracked?, outsideAtStart?, wrote}, failedAtBrief:
 [{reviewer, attempt, command, exit, timedOut}], commits, left}`.
 The `RESOLVED` ledger line names each held ticket with its reason, and a
 `dependency-held` one with the tickets it waits on (`<ticket> (dependency-held
@@ -1717,7 +1731,7 @@ on <ids>)`). To take the work back, file the held dependency again and each
 dependent with its patch as its `resume` (see "Resuming left work").
 `commit` checks it against the verdicts (`reviewsDigest`), `after`'s plan (the
 commits are after's commits less the removed tickets, every ticket a review
-held is removed, and so is every ticket that depends on a removed one) and the patches on disk (each at its exact path with its
+held is removed, and so is every ticket that depends on a removed one or on an owner with no commit that no review passed) and the patches on disk (each at its exact path with its
 digest). The work tree it expects is `after`'s, less the removed paths, plus
 `wrote`, and each path it commits must still have the content the review saw.
 
@@ -1954,7 +1968,8 @@ A batch that `after` closed and `commit` refuses (all commits held, the branch
 moved, a hook changed a commit, the records were edited) is not stuck:
 `abort` closes the write boundary and releases the lock if `after` did not get
 that far, takes out of the work tree each ticket flagged for review that no
-review passed (see "Abort"), archives the records under `batches/<run id>/`
+review passed and the follower of a shared file whose owner it takes out (see
+"Abort"), archives the records under `batches/<run id>/`
 with a note, writes "ARCHIVED WITHOUT COMMIT" to `pm-decisions.md`, and
 commits nothing. Commits the kit had already made for the batch stay on the
 branch and are named. The rest of what the batch changed is still in the
@@ -2060,7 +2075,9 @@ batch is not put in review) and that has no passed verdict from each of those
 reviewers, and each ticket `resolve` already held. The reason is `rejected`,
 `review-not-obtained`, `not-reviewed` (a required reviewer has no final
 verdict, or the verdicts cannot be read), or the reason `resolve` recorded
-(`dependency-held` among them).
+(`dependency-held` among them). It also holds, as `dependency-held`, the
+follower of a shared file whose owner it holds: the follower's file carries
+the owner's edit (`after`'s `shared`).
 With the lock taken, each held ticket whose changed paths (as `after` recorded
 them) still show as changed is saved and removed with `resolve`'s own
 functions: a binary patch of those paths against the product's HEAD at
