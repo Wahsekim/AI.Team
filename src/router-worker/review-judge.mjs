@@ -291,7 +291,8 @@ export function recordNoAnswer({ teamRoot, instanceRoot, reviewer, reason, proje
 }
 
 // Why a review holds each planned commit once the reviews are over: null, "rejected" or "review-not-obtained". A
-// flagged ticket, by a trigger or an elective brief, needs a passed verdict from each of its reviewers.
+// flagged ticket, by a trigger or an elective brief, needs a passed verdict from each of its reviewers. `heldWithoutCommit`: the
+// flagged tickets with no commit that a review holds, an owner whose only change is the shared file its follower commits.
 export function reviewGate(instance, batch, after) {
   const needs = new Map((after.tickets ?? []).filter(ticket => ticket.review?.required.length).map(ticket => [ticket.id, new Set(ticket.review.required)]));
   for (const reviewer of batch.review.reviewers) for (const brief of briefsOf(instance, reviewer, batch.runId))
@@ -301,15 +302,16 @@ export function reviewGate(instance, batch, after) {
   // verdict was kept, or verdicts changed or removed. Judging the same transcript again writes no second line.
   const lost = outcomesOf(instance, batch.runId).filter(line => finalOf(verdicts, line.reviewer)?.tickets.find(item => same(item.id, line.ticket))?.verdict !== line.outcome);
   need(!lost.length, `${lost.slice(0, 5).map(line => `${plain(String(line.ticket))} (${plain(String(line.outcome))} by ${plain(String(line.reviewer))})`).join(', ')} ${lost.length > 1 ? 'are' : 'is'} recorded in ${TICKETS} for this batch, but ${VERDICTS_FILE} does not show it: a judgment was lost, or the verdicts were changed. Judge that reviewer's transcript again with: rw-batch.mjs review --reviewer <reviewer> --transcript <agent-*.jsonl> --instance <instance-root> (or review --no-answer "<reason>" if it gave none), or abort the batch`);
-  const open = new Set(), reasons = after.commits.map(commit => {
-    const outcomes = [...(needs.get(commit.ticket) ?? [])].map(reviewer => {
+  const open = new Set(), reasonOf = id => {
+    const outcomes = [...(needs.get(id) ?? [])].map(reviewer => {
       const final = finalOf(verdicts, reviewer);
       if (!final) { open.add(reviewer); return null; }
-      const verdict = final.tickets.find(item => item.id === commit.ticket)?.verdict;
+      const verdict = final.tickets.find(item => item.id === id)?.verdict;
       return verdict === 'passed' ? null : verdict === 'rejected' ? 'rejected' : 'review-not-obtained';
     });
     return outcomes.find(reason => reason === 'rejected') ?? outcomes.find(Boolean) ?? null;
-  });
+  };
+  const reasons = after.commits.map(commit => reasonOf(commit.ticket)), heldWithoutCommit = [...needs.keys()].filter(id => !after.commits.some(commit => commit.ticket === id) && reasonOf(id));
   need(!open.size, `The review of this batch is not over: ${[...open].join(', ')} ${open.size > 1 ? 'have' : 'has'} no verdict. Brief, dispatch and judge with: rw-batch.mjs review-brief --reviewer <reviewer> --instance <instance-root>, then rw-batch.mjs review --reviewer <reviewer> --transcript <agent-*.jsonl> --instance <instance-root> (or review --no-answer "<reason>"), or abort the batch`);
-  return { reasons, flagged: needs.size > 0 };
+  return { reasons, flagged: needs.size > 0, heldWithoutCommit };
 }

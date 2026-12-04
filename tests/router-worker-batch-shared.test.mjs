@@ -2,8 +2,12 @@
 // (sharedPaths): the file goes into the follower's commit, and the owner is never committed without it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { digest } from '../src/loop/contracts.mjs';
+import { abortBatch } from '../src/router-worker/batch.mjs';
+import { verdictsOf } from '../src/router-worker/review-judge.mjs';
+import { RESOLUTION_FILE } from '../src/router-worker/review-resolve.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { refusal, ticket, batchOf, live, runBatch, reportOf, failing, transcriptOf, checker, changed } from './fixtures/router-worker/review.mjs';
 
@@ -13,6 +17,12 @@ const removal = (extra = {}) => ticket('US-02', ['db/schema.sql', 'db/seed.sql']
 const work = { 'src/seed.js': '// seeds\n', 'db/seed.sql': 'INSERT INTO items (name) VALUES (\'a\');\n', 'db/schema.sql': 'CREATE TABLE items (name TEXT);\n', 'src/other.js': '// other\n' };
 const log = (f, open) => git(f.product, 'log', '--format=%s', `${open.productHead}..HEAD`).trim().split('\n').filter(Boolean).reverse();
 const filesOf = (f, subject) => git(f.product, 'log', '--format=', '--name-only', '--grep', `^${subject}:`).trim().split('\n').filter(Boolean).sort();
+// US-01's only change is src/shared.js, which US-02 commits; Security reviews both for US-01's declared flag. US-03 is unrelated.
+const sharedOnly = () => [ticket('US-01', ['src/shared.js'], { riskFlags: ['auth'] }), ticket('US-02', ['src/b.js', 'src/shared.js'], { sharedPaths: ['src/shared.js'], dependsOn: ['US-01'] }), ticket('US-03', ['src/other.js'])];
+const sharedWork = { 'src/shared.js': '// shared\n', 'src/b.js': '// b\n', 'src/other.js': '// other\n' };
+const rejectedBy = (f, made, id) => assert.equal(f.judge('security', transcriptOf(f, made, { report: failing(reportOf(made), id, 'kit.sec.secret-in-code') })).outcome, 'accepted');
+const committedFiles = (f, open) => git(f.product, 'log', '--format=', '--name-only', `${open.productHead}..HEAD`).trim().split('\n').filter(Boolean).sort();
+const holdsShared = (f, patch) => assert.match(readFileSync(join(f.root, patch), 'utf8'), /^diff --git a\/src\/shared\.js /m);
 
 test('before refuses a shared claim that is not one exact file of an earlier ticket this one depends on', async t => {
   const f = live(t), refused = async (tickets, pattern) => assert.match(refusal(await f.before(batchOf(...tickets)))?.reason ?? 'opened', pattern);
@@ -92,6 +102,75 @@ test('an owner whose only change is the shared file is still reviewed, and the f
   const done = f.commit();
   assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   assert.deepEqual(log(f, open), ['US-02: Ticket US-02']);
+});
+
+test('a review that rejects an owner whose only change is the shared file holds the follower that commits it: the file is saved with the follower, and only the unrelated ticket commits', async t => {
+  const f = live(t), { open } = await runBatch(f, sharedOnly(), sharedWork);
+  rejectedBy(f, f.brief('security'), 'US-01');
+  const resolved = f.resolve();
+  assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
+  assert.deepEqual(resolved.removed.map(entry => [entry.ticket, entry.reason, entry.waitsOn]), [['US-02', 'dependency-held', ['US-01']]]);
+  holdsShared(f, `reviews/held/${open.runId}/US-02.patch`);
+  assert.deepEqual(changed(f), ['src/other.js']);
+  const done = f.commit();
+  assert.equal(done.errors, undefined, JSON.stringify(done.errors));
+  assert.deepEqual(log(f, open), ['US-03: Ticket US-03']); assert.deepEqual(committedFiles(f, open), ['src/other.js']);
+});
+
+test('a review that rejects the follower holds it with the shared file; the owner whose only change is that file commits nothing', async t => {
+  const f = live(t), { open } = await runBatch(f, sharedOnly(), sharedWork);
+  rejectedBy(f, f.brief('security'), 'US-02');
+  const resolved = f.resolve();
+  assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
+  assert.deepEqual(resolved.removed.map(entry => [entry.ticket, entry.reason]), [['US-02', 'rejected']]);
+  holdsShared(f, `reviews/held/${open.runId}/US-02.patch`);
+  assert.deepEqual(changed(f), ['src/other.js']);
+  assert.deepEqual(f.commit().commits.map(commit => commit.ticket), ['US-03']); assert.deepEqual(committedFiles(f, open), ['src/other.js']);
+});
+
+test('commit refuses a resolution that keeps the follower of an owner no review passed, as resolve made it before the owner held its follower', async t => {
+  const f = live(t), { open, after } = await runBatch(f, sharedOnly(), sharedWork);
+  rejectedBy(f, f.brief('security'), 'US-01');
+  const body = { schemaVersion: 1, stage: 'batch-resolved', runId: open.runId, batchDigest: after.batchDigest, afterDigest: after.digest, reviewsDigest: digest(verdictsOf(f.root, open.runId)), resolvedAt: new Date().toISOString(),
+    removed: [], verification: { ran: false, failed: false, commands: [], dropped: [], changed: [], wrote: [] }, failedAtBrief: [], commits: after.commits, left: after.left };
+  writeFileSync(join(f.root, RESOLUTION_FILE), JSON.stringify({ ...body, digest: digest(body) }));
+  assert.match(refusal(f.commit())?.reason ?? 'committed', /does not hold after's commits less the tickets a review held and those that depend on them/);
+  assert.equal(git(f.product, 'rev-parse', 'HEAD').trim(), open.productHead);
+});
+
+test('a command that failed when the review was briefed does not hold resolve when the review rejected an owner whose only change is the shared file: the tree then held its follower', async t => {
+  const f = live(t, { commands: base => [`test ! -f "${base}/gate-fails"`] }), { open } = await runBatch(f, sharedOnly(), sharedWork);
+  writeFileSync(join(f.base, 'gate-fails'), '');
+  const made = f.brief('security');
+  rmSync(join(f.base, 'gate-fails'));
+  rejectedBy(f, made, 'US-01');
+  const resolved = f.resolve();
+  assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
+  assert.deepEqual(resolved.removed.map(entry => [entry.ticket, entry.reason]), [['US-02', 'dependency-held']]);
+  assert.equal(resolved.verification.failed, false);
+  assert.deepEqual(f.commit().commits.map(commit => commit.ticket), ['US-03']); assert.deepEqual(committedFiles(f, open), ['src/other.js']);
+});
+
+test('abort before resolve takes out the follower that holds the edit of an owner a review rejected, whose only change is the shared file', async t => {
+  const f = live(t), { open } = await runBatch(f, sharedOnly(), sharedWork);
+  rejectedBy(f, f.brief('security'), 'US-01');
+  const aborted = abortBatch(f.common), patch = `reviews/held/${open.runId}/US-02.patch`;
+  assert.equal(aborted.errors, undefined, JSON.stringify(aborted.errors));
+  assert.deepEqual(aborted.held, [{ ticket: 'US-01', reason: 'rejected', state: 'not-in-tree' }, { ticket: 'US-02', reason: 'dependency-held', state: 'patch', patch, by: 'abort' }]);
+  holdsShared(f, patch);
+  assert.deepEqual(changed(f), ['src/other.js']);
+});
+
+test('abort before resolve takes out the follower of an owner a review rejected, with the owner\'s own files', async t => {
+  const f = live(t), { open } = await runBatch(f, [seeder(), removal(), ticket('US-03', ['src/other.js'])], work);
+  const security = f.brief('security'), architect = f.brief('architect');
+  rejectedBy(f, security, 'US-01');
+  assert.equal(f.judge('architect', transcriptOf(f, architect)).outcome, 'accepted');
+  const aborted = abortBatch(f.common), at = id => `reviews/held/${open.runId}/${id}.patch`;
+  assert.equal(aborted.errors, undefined, JSON.stringify(aborted.errors));
+  assert.deepEqual(aborted.held, [{ ticket: 'US-01', reason: 'rejected', state: 'patch', patch: at('US-01'), by: 'abort' }, { ticket: 'US-02', reason: 'dependency-held', state: 'patch', patch: at('US-02'), by: 'abort' }]);
+  assert.match(readFileSync(join(f.root, at('US-02')), 'utf8'), /^diff --git a\/db\/seed\.sql /m);
+  assert.deepEqual(changed(f), ['src/other.js']);
 });
 
 test('the file check leaves out an owner its failed follower takes out: a link to the owner\'s new file fails that ticket, not the whole batch', async t => {

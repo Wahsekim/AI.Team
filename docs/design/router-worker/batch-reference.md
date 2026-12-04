@@ -1664,7 +1664,10 @@ never changed by it. Then:
    before step 3, so the commands judge the tree that will be committed. A
    ticket that passed and changed nothing is delivered and holds no dependent,
    unless it depends on a held ticket itself: the tickets that build on it are
-   then held through it, and their `waitsOn` names it.
+   then held through it, and their `waitsOn` names it. An owner whose only
+   change is a shared file has no commit, but its review still binds: when no
+   review passed it, it is not delivered, and the tickets that depend on it are
+   held, its follower first, whose commit carries the owner's edit.
    A ticket held by step 3 needs no such pass: step 3 holds every ticket after
    it, and a dependent comes later in the batch. `dependency-held` is not a
    review outcome: it is not written to `reviews/tickets.jsonl` and does not
@@ -1717,7 +1720,7 @@ on <ids>)`). To take the work back, file the held dependency again and each
 dependent with its patch as its `resume` (see "Resuming left work").
 `commit` checks it against the verdicts (`reviewsDigest`), `after`'s plan (the
 commits are after's commits less the removed tickets, every ticket a review
-held is removed, and so is every ticket that depends on a removed one) and the patches on disk (each at its exact path with its
+held is removed, and so is every ticket that depends on a removed one or on an owner with no commit that no review passed) and the patches on disk (each at its exact path with its
 digest). The work tree it expects is `after`'s, less the removed paths, plus
 `wrote`, and each path it commits must still have the content the review saw.
 
@@ -1954,7 +1957,8 @@ A batch that `after` closed and `commit` refuses (all commits held, the branch
 moved, a hook changed a commit, the records were edited) is not stuck:
 `abort` closes the write boundary and releases the lock if `after` did not get
 that far, takes out of the work tree each ticket flagged for review that no
-review passed (see "Abort"), archives the records under `batches/<run id>/`
+review passed and the follower of a shared file whose owner it takes out (see
+"Abort"), archives the records under `batches/<run id>/`
 with a note, writes "ARCHIVED WITHOUT COMMIT" to `pm-decisions.md`, and
 commits nothing. Commits the kit had already made for the batch stay on the
 branch and are named. The rest of what the batch changed is still in the
@@ -2060,7 +2064,9 @@ batch is not put in review) and that has no passed verdict from each of those
 reviewers, and each ticket `resolve` already held. The reason is `rejected`,
 `review-not-obtained`, `not-reviewed` (a required reviewer has no final
 verdict, or the verdicts cannot be read), or the reason `resolve` recorded
-(`dependency-held` among them).
+(`dependency-held` among them). It also holds, as `dependency-held`, the
+follower of a shared file whose owner it holds: the follower's file carries
+the owner's edit (`after`'s `shared`).
 With the lock taken, each held ticket whose changed paths (as `after` recorded
 them) still show as changed is saved and removed with `resolve`'s own
 functions: a binary patch of those paths against the product's HEAD at

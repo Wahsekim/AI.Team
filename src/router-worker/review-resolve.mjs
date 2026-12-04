@@ -110,7 +110,10 @@ export function holdUnpassed({ instance, productRoot, runId }) {
   const reasonOf = ticket => { const resolved = byResolve.get(ticket.id)?.reason; if (HELD_REASONS.includes(resolved)) return resolved;
     const outcomes = (Array.isArray(ticket.review?.required) ? ticket.review.required : []).map(reviewer => outcome(ticket.id, reviewer));
     return outcomes.find(reason => reason === 'rejected') ?? outcomes.find(Boolean) ?? null; };
-  const held = tickets.map(ticket => ({ ticket: ticket.id, reason: reasonOf(ticket), recorded: ticket.changedPaths })).filter(entry => entry.reason);
+  // An owner's edit of a shared file is in its follower's file: the follower is held with an owner held here. Owners come first.
+  const reasons = new Map(), carried = id => (Array.isArray(after.shared) ? after.shared : []).some(entry => entry?.follower === id && reasons.get(entry.owner));
+  for (const ticket of tickets) reasons.set(ticket.id, reasonOf(ticket) ?? (carried(ticket.id) ? DEPENDENCY_HELD : null));
+  const held = tickets.map(ticket => ({ ticket: ticket.id, reason: reasons.get(ticket.id), recorded: ticket.changedPaths })).filter(entry => entry.reason);
   if (!held.length) return [];
   // abort releases this team's lock, which a resolve still running holds: its removals are not raced.
   if (resolving(resolution))
@@ -147,7 +150,7 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
     need(!kept || kept.reviewsDigest === reviewsDigest, `${RESOLUTION_FILE} was started on other verdicts than those in the team now. ${ABANDON}`);
     const { env, reason: envChanged } = declaredEnv(instance, batch);
     need(!envChanged, `${envChanged}. Nothing was changed. ${ABANDON}`);
-    const { reasons } = reviewGate(instance, batch, after);
+    const { reasons, heldWithoutCommit } = reviewGate(instance, batch, after);
     // The latest complete brief's run of the commands decides, whichever reviewer it was for: a failure there holds the batch when
     // the tree is exactly what would be committed; otherwise every failure is recorded. A record made before
     // briefs were numbered (no seq) comes before every numbered one.
@@ -158,7 +161,7 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
     const complete = briefs.filter(brief => brief.verification?.length && !brief.dropped?.length);
     const failedAtBrief = briefs.flatMap(failing), holding = complete.length ? briefs.slice(briefs.lastIndexOf(complete.at(-1))).flatMap(failing) : failedAtBrief;
     const named = runs => runs.map(run => `${plain(run.command)} (${run.reviewer}'s brief ${run.attempt}: ${run.timedOut ? 'timed out' : `exit ${run.exit}`})`).join(', '), failures = named(failedAtBrief);
-    need(!holding.length || batch.preexisting.length || after.left.length || reasons.some(Boolean), `A verification command failed when the review was briefed, on a work tree that held only what would be committed: ${named(holding)}. ${ABANDON}`);
+    need(!holding.length || batch.preexisting.length || after.left.length || reasons.some(Boolean) || heldWithoutCommit.length, `A verification command failed when the review was briefed, on a work tree that held only what would be committed: ${named(holding)}. ${ABANDON}`);
     product = batch.productRoot;
     const taken = acquireLease({ teamRoot: instance, productRoot: product, command: true });
     need(!taken.errors, `The lock on the product repository could not be taken: ${taken.errors?.[0]?.reason}`); lease = taken.lease.digest;
@@ -215,7 +218,7 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
     };
     // Before the commands run again, so they judge the tree that is committed. The commands' own holds below take every commit
     // from one on, and a dependent comes later in the batch, so they need no second pass.
-    const holdDependents = () => { const waits = waitingOn(batch.tickets, journal.removed.map(entry => entry.ticket));
+    const holdDependents = () => { const waits = waitingOn(batch.tickets, [...journal.removed.map(entry => entry.ticket), ...heldWithoutCommit]);
       for (const commit of commits.filter(entry => waits[entry.ticket])) hold(commit, DEPENDENCY_HELD, { waitsOn: waits[commit.ticket] }); };
     commits.forEach((commit, i) => { if (reasons[i]) hold(commit, reasons[i]); });
     holdDependents();

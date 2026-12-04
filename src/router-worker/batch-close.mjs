@@ -460,13 +460,13 @@ export function waitingOn(tickets, dropped) {
   return waits;
 }
 function resolutionOf(instance, batch, after) {
-  const { reasons, flagged } = reviewGate(instance, batch, after);
+  const { reasons, flagged, heldWithoutCommit } = reviewGate(instance, batch, after);
   if (!flagged) return { plan: after.commits, held: [], wrote: [], reviewed: false };
   const path = join(instance, RESOLUTION_FILE), resolution = readJSON(path);
   need(intact(resolution, 'batch-resolved'), `This batch was reviewed: resolve it first with: rw-batch.mjs resolve --instance <instance-root>${exists(path) ? `. ${RESOLUTION_FILE} is not a finished resolution: run resolve again` : ''}`);
   need(resolution.afterDigest === after.digest && resolution.reviewsDigest === digest(verdictsOf(instance, batch.runId)), `${RESOLUTION_FILE} belongs to another close of the batch or to other verdicts. ${ABANDON}`);
   const removed = Array.isArray(resolution.removed) ? resolution.removed : null, ids = new Set((removed ?? []).map(entry => entry?.ticket));
-  const plan = after.commits.filter(commit => !ids.has(commit.ticket)), waits = waitingOn(batch.tickets, [...ids]);
+  const plan = after.commits.filter(commit => !ids.has(commit.ticket)), waits = waitingOn(batch.tickets, [...ids, ...heldWithoutCommit]);
   need(removed && removed.every(entry => HELD_REASONS.includes(entry.reason) && after.commits.some(commit => commit.ticket === entry.ticket && digest(commit.paths) === digest(entry.paths))) && digest(resolution.commits) === digest(plan)
     && after.commits.every((commit, i) => !reasons[i] || ids.has(commit.ticket)) && plan.every(commit => !waits[commit.ticket]) && Array.isArray(resolution.verification?.wrote),
   `${RESOLUTION_FILE} does not hold after's commits less the tickets a review held and those that depend on them. ${ABANDON}`);
