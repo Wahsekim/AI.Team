@@ -975,14 +975,19 @@ a command"). It pushes nothing.
   ran, and no command, in either pass, passed only on its second run: a
   retry can pass on a write Git does not show at the end, an ignored file or
   one a command restored (review R02-01); `after`'s run is held to that rule
-  even once `resolve` ran again. Otherwise it is `not-verified`, with the
+  even once `resolve` ran again. `resolve`'s run counts only when it also
+  started on a tree that held no path outside the commits (`outsideAtStart`
+  empty): a path that already differed, an edit by hand or an output of an
+  earlier run, is no write of the run, yet its pass may rest on it. The path
+  stays in the work tree and in `left`. Otherwise it is `not-verified`, with the
   `reason`: a path stood in `after`'s way (`VERIFICATION_NOT_RUN`), the commands
   changed the tree they judged (`VERIFICATION_CHANGED_TREE`), they changed a
   tracked path outside the commits, or a second pass judged what the first
   created outside them (`VERIFICATION_WROTE_OUTSIDE`), a command passed only
   on its retry (`VERIFICATION_PASSED_ON_RETRY`; fix the command or its inputs,
   or commit without the flag once the PM has decided to; each reason names the
-  paths or commands), the batch was closed, or resolved, by an earlier kit that did
+  paths or commands), `resolve`'s run judged a tree that already held a path
+  outside the commits, the batch was closed, or resolved, by an earlier kit that did
   not record one of those, or tickets were held after
   the last run and what is left was not run alone. The facts are beside it:
   `verification.after` (`passed` or `not-run`) and, for a reviewed batch,
@@ -1689,7 +1694,11 @@ never changed by it. Then:
    `verification-failed-after-removal`. If a command changed an earlier
    ticket's path, the holding starts at that ticket. The run records
    `outside` and `outsideTracked` as `after`'s does, over the paths not to be
-   committed; `commit` judges them by the same rule (see "Commit"). After
+   committed; `commit` judges them by the same rule (see "Commit"). It also
+   records `outsideAtStart`, the paths not to be committed that were already
+   changed when it started (an edit by hand, a write when a review was
+   briefed, an output of `after`'s run); a run that started on any does not
+   verify the commits (see "Commit"). After
    these holds the file check of step 2 runs again, until it holds nothing
    more, so no ticket is committed with a link to a ticket step 3 held.
 4. **Paths written since `after`.** Every time, whether the commands ran again
@@ -1712,7 +1721,7 @@ the same record.
 reviewsDigest, resolvedAt, removed: [{ticket, reason:
 "rejected"|"review-not-obtained"|"verification-failed-after-removal"|"dependency-held"|"ticket-files-failed",
 waitsOn?, missing?, brokenLinks?, patch, patchDigest, paths}], verification: {ran, failed, commands: [{command, exit,
-timedOut, outputDigest, tail}], dropped, changed, outside?, outsideTracked?, wrote}, failedAtBrief:
+timedOut, outputDigest, tail}], dropped, changed, outside?, outsideTracked?, outsideAtStart?, wrote}, failedAtBrief:
 [{reviewer, attempt, command, exit, timedOut}], commits, left}`.
 The `RESOLVED` ledger line names each held ticket with its reason, and a
 `dependency-held` one with the tickets it waits on (`<ticket> (dependency-held

@@ -248,7 +248,7 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
       // No confirmed command left to run proves nothing about the tickets that remain.
       const failed = !runs.length || runs.some(entry => entry.exit !== 0 || entry.timedOut);
       save({ ...journal, verification: { ran: true, failed, commands: runs.map(({ command, exit, timedOut, outputDigest, tail }) => ({ command, exit, timedOut, outputDigest, tail })), dropped, ...envField(env),
-        changed: drift(toCommit).sort(), ...writesOutside(product, batch.productHead, aside, rest()) } });
+        changed: drift(toCommit).sort(), ...writesOutside(product, batch.productHead, aside, rest()), outsideAtStart: Object.keys(aside).sort() } });
     }
     for (const commit of heldAfterVerification(commits, first, journal.verification)) hold(commit, AFTER_REMOVAL);
     if (journal.removed.length) holdFailingFiles();

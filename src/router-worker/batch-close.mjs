@@ -174,6 +174,8 @@ export function strictReason(verification, run) {
   if (retried.length) return `${listOf(retried)} passed only when run again: a pass on a retry does not show that the commit passes. Fix the command or its inputs, or commit without --verified-only once the PM has decided to`;
   return null;
 }
+const startedOutside = rerun => !Array.isArray(rerun.outsideAtStart) ? 'resolve\'s run of the commands was recorded by an earlier kit that did not record what the tree held outside the commits when it ran'
+  : rerun.outsideAtStart.length ? `resolve's run of the commands judged a tree that already held ${listOf(rerun.outsideAtStart)} outside the commits, an edit by hand or an earlier command's write, so its pass may rest on it: undo such an edit, or ignore such a generated output in the product's .gitignore` : null;
 
 // Each ticket that did not pass and left changes is saved at left/<run id>/<ticket>.patch and taken out of the tree, as left would.
 function setAsideUnpassed(instance, batch, outcomes, worked, claims) {
@@ -536,7 +538,7 @@ export function commitBatch({ teamRoot, instanceRoot, verifiedOnly = false }) {
     // A pass that may rest on a write outside the commits judged another tree than the one committed (review R02-01).
     const ranAfter = after.verification?.ran === true, settled = Array.isArray(after.verification?.changed) && !after.verification.changed.length;
     const outsideAfter = ranAfter && settled ? strictReason(after.verification, 'after\'s run of the commands') : null;
-    const reran = !held.length || (rerun.ran === true && !rerun.failed && !(rerun.changed ?? []).length), outsideRerun = held.length && reran ? strictReason(rerun, 'resolve\'s run of the commands') : null;
+    const reran = !held.length || (rerun.ran === true && !rerun.failed && !(rerun.changed ?? []).length), outsideRerun = held.length && reran ? startedOutside(rerun) ?? strictReason(rerun, 'resolve\'s run of the commands') : null;
     const verified = ranAfter && settled && !outsideAfter && reran && !outsideRerun;
     const verification = { committedTree: verified ? 'verified' : 'not-verified',
       ...(verified ? {} : { reason: !ranAfter ? after.verification?.reason ?? 'no command was run'

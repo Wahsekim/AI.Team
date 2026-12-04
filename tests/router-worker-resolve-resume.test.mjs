@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { join } from 'node:path';
 import { syncBuiltinESMExports } from 'node:module';
-import { commitBatch } from '../src/router-worker/batch-close.mjs';
+import { commitBatch, afterBatch } from '../src/router-worker/batch-close.mjs';
 import { resolveBatch } from '../src/router-worker/review-resolve.mjs';
-import { live, ticket, runBatch, reportOf, failing, transcriptOf } from './fixtures/router-worker/review.mjs';
+import { live, ticket, runBatch, engineRun, reportOf, failing, transcriptOf } from './fixtures/router-worker/review.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 
 const DEP = 'src/list/b.js', RESOLUTION = 'rw-batch-resolution.json';
@@ -88,4 +88,47 @@ test('resolve\'s run of the commands that changes a tracked file outside the com
   assert.equal(git(f.product, 'rev-parse', 'HEAD'), start);
   const done = commitBatch(f.common);
   assert.deepEqual([done.errors, done.commits.map(commit => commit.ticket), done.verification.committedTree], [undefined, ['US-03'], 'not-verified']);
+});
+
+// Security rejects US-01, then compat.txt, tracked and in no ticket, is edited by hand before resolve runs the commands again.
+async function editedBeforeResolve(t) {
+  const f = live(t, { commands: ['node check.cjs'] });
+  fs.writeFileSync(join(f.product, 'compat.txt'), 'off');
+  fs.writeFileSync(join(f.product, 'check.cjs'), "const fs = require('fs'), onlyTicketTwo = fs.existsSync('src/item.js') && !fs.existsSync('src/authz.js'), compatOn = fs.readFileSync('compat.txt', 'utf8') === 'on'; process.exit(onlyTicketTwo && !compatOn ? 1 : 0);\n");
+  git(f.product, 'add', '.'); git(f.product, 'commit', '-qm', 'seed');
+  await runBatch(f, [ticket('US-01', ['src/authz.js']), ticket('US-02', ['src/item.js'])], { 'src/authz.js': '// a\n', 'src/item.js': '// b\n' });
+  const brief = f.brief('security');
+  assert.equal(f.judge('security', transcriptOf(f, brief, { report: failing(reportOf(brief), 'US-01', 'kit.sec.secret-in-code') })).outcome, 'accepted');
+  fs.writeFileSync(join(f.product, 'compat.txt'), 'on');
+  const resolved = f.resolve();
+  assert.deepEqual([resolved.errors, resolved.commits.map(commit => commit.ticket), resolved.verification.failed], [undefined, ['US-02'], false]);
+  return f;
+}
+
+test('a hand edit outside the commits that resolve\'s run of the commands started on: strict commit refuses and names it, and the edit stays', async t => {
+  const f = await editedBeforeResolve(t), start = git(f.product, 'rev-parse', 'HEAD');
+  assert.match(commitBatch({ ...f.common, verifiedOnly: true }).errors?.[0]?.reason ?? '', /judged a tree that already held compat\.txt/);
+  assert.equal(git(f.product, 'rev-parse', 'HEAD'), start);
+  assert.equal(fs.readFileSync(join(f.product, 'compat.txt'), 'utf8'), 'on');
+});
+
+test('the same hand edit under a plain commit: the ticket left is committed as not verified, and the edit stays in the tree and in left', async t => {
+  const f = await editedBeforeResolve(t), done = commitBatch(f.common);
+  assert.deepEqual([done.errors, done.commits.map(commit => commit.ticket), done.verification.committedTree, done.left], [undefined, ['US-02'], 'not-verified', ['compat.txt']]);
+  assert.match(done.verification.reason, /judged a tree that already held compat\.txt/);
+  assert.equal(fs.readFileSync(join(f.product, 'compat.txt'), 'utf8'), 'on');
+});
+
+test('an untracked output that after\'s run of the commands left in the tree counts the same: resolve\'s run started on it, so the commit is not verified', async t => {
+  const f = live(t, { commands: ['node report.cjs'] });
+  fs.writeFileSync(join(f.product, 'report.cjs'), "require('fs').writeFileSync('report.txt', 'same every run\\n');\n");
+  git(f.product, 'add', '.'); git(f.product, 'commit', '-qm', 'seed');
+  const { result } = await engineRun(f, [ticket('US-01', ['src/authz.js']), ticket('US-02', ['src/item.js'])], { 'src/authz.js': '// a\n', 'src/item.js': '// b\n' });
+  assert.equal(afterBatch({ ...f.common, result }).errors, undefined);
+  const brief = f.brief('security');
+  assert.equal(f.judge('security', transcriptOf(f, brief, { report: failing(reportOf(brief), 'US-01', 'kit.sec.secret-in-code') })).outcome, 'accepted');
+  assert.equal(f.resolve().errors, undefined);
+  const done = commitBatch(f.common);
+  assert.deepEqual([done.errors, done.commits.map(commit => commit.ticket), done.verification.committedTree], [undefined, ['US-02'], 'not-verified']);
+  assert.match(done.verification.reason, /judged a tree that already held report\.txt/);
 });
