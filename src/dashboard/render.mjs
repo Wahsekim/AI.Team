@@ -66,8 +66,11 @@ function quotaDetail(snap, t) {
   return `<div class="quota-detail" data-quota-state="${q.state}"><div class="flex">${icon('gauge')}<strong>${S.quotaTitle}</strong><span class="muted">${S.quotaScope} · ${S.quotaNote}</span></div><ul class="plain">${items}</ul></div>`
 }
 
+// What waits for the owner: the escalations the kit raised, then what the PM recorded.
+const ownerTodos = snap => [...snap.escalations.value, ...(snap.todos.value ?? [])]
+
 function todoButton(snap) {
-  const n = snap.todos.value?.length ?? 0
+  const n = ownerTodos(snap).length
   return `<button class="todo-button${n ? '' : ' empty'}" data-todo-toggle aria-expanded="false" aria-controls="todo">${icon('list-checks')}<span>${S.todo.button}</span>${n ? `<span class="count">${int(n)}</span>` : ''}</button>`
 }
 
@@ -158,7 +161,7 @@ function waiting(snap, batch, steps) {
     ...batch.tickets.flatMap(tk => tk.nodes.slice(0, 2).filter(n => n.state !== 'done').map(n => `${tk.id}.${n.key}`)),
     ...steps.filter(s => !['done', 'skipped'].includes(s.state)).map(s => `.${s.key}`),
   ])
-  const held = (snap.todos.value ?? []).map(todo => [`${todo.blocks[0].ticket ?? ''}.${todo.blocks[0].step}`, todo.id]).filter(([key]) => open.has(key))
+  const held = ownerTodos(snap).map(todo => [`${todo.blocks[0].ticket ?? ''}.${todo.blocks[0].step}`, todo.id]).filter(([key]) => open.has(key))
   return { byStep: new Map([...held].reverse()), now: new Set(held.map(([, id]) => id)) }
 }
 
@@ -352,23 +355,24 @@ function batchView(snap, batch, steps, waits, t) {
 const blockLabel = b => (b.note ? esc(b.note) : b.ticket ? `${esc(b.ticket)} · ${S.nodeTitle[b.step]}` : S.nodeTitle[b.step])
 
 function todoItem(todo, now, t) {
-  const meta = `<span class="todo-meta"><span class="pill">${S.todo.kind[todo.kind]}</span><span class="muted">asked ${esc(t.short.format(new Date(todo.askedAt)))}</span></span>`
+  const meta = `<span class="todo-meta"><span class="pill">${S.todo.kind[todo.kind]}</span>${todo.askedAt ? `<span class="muted">asked ${esc(t.short.format(new Date(todo.askedAt)))}</span>` : ''}</span>`
   const blocks = `<span class="todo-blocks">${S.todo.blocks} ${blockLabel(todo.blocks[0])}</span>`
   const step = (s, i) => `<li><span><strong class="num">${i + 1}.</strong> ${esc(s.text)}</span>${s.command ? `<span class="cmd"><code>${esc(s.command)}</code><button class="copy" data-copy aria-label="Copy command ${i + 1}">${icon('copy')}<span class="copy-label">${S.todo.copy}</span><span class="copied-label">${S.todo.copied}</span></button></span>` : ''}${s.expect ? `<span class="muted">${S.todo.expect}: <code>${esc(s.expect)}</code></span>` : ''}</li>`
-  const steps = [...todo.steps, { text: S.todo.tell, command: `done ${todo.id}` }].map(step).join('')
+  const raised = todo.kind === 'escalation'
+  const steps = [...todo.steps, ...(raised ? [] : [{ text: S.todo.tell, command: `done ${todo.id}` }])].map(step).join('')
   return `<div class="todo-item${now ? ' now' : ''}" data-todo-item="${todo.id}"><button class="todo-head" aria-expanded="false"><span class="todo-num">${todo.id}</span><span class="todo-summary">${meta}<span class="todo-title">${esc(todo.title)}</span>${blocks}</span><span class="todo-chevron">${icon('chevron-down')}</span></button>
 <div class="todo-detail" hidden><div class="todo-detail-head"><span class="todo-num">${todo.id}</span><div class="todo-summary">${meta}<h3>${esc(todo.title)}</h3>${blocks}</div></div>
 <div class="todo-detail-body"><div class="todo-facts"><div><div class="section-label">${S.todo.why}</div><p>${esc(todo.why)}</p></div><div><div class="section-label">${S.todo.blocked}</div><div class="chips">${todo.blocks.map((b, i) => `<span class="chip${i ? '' : ' now'}">${blockLabel(b)}</span>`).join('')}</div></div></div>
-<div><div class="section-label">${S.todo.commands}</div><ol class="todo-steps">${steps}</ol></div>${todo.message ? `<details class="detail"><summary>${S.todo.message}</summary><pre>${esc(todo.message)}</pre></details>` : ''}</div></div></div>`
+<div><div class="section-label">${S.todo.commands}</div><ol class="todo-steps">${steps}</ol></div>${todo.message ? `<details class="detail"><summary>${raised ? S.todo.found : S.todo.message}</summary><pre>${esc(todo.message)}</pre></details>` : ''}</div></div></div>`
 }
 
 function todoPanel(snap, now, t) {
-  const todos = snap.todos.value
-  const list = !todos ? `<p>${field(snap.todos, String, { reason: true })}</p>`
-    : todos.length ? `<p class="muted todo-hint">${S.todo.hint}</p><div class="todo-list" style="--n:${todos.length}">${todos.map(todo => todoItem(todo, now.has(todo.id), t)).join('')}</div>`
-    : `<p class="muted" data-todo-empty>${S.todo.none}</p>`
+  const todos = ownerTodos(snap)
+  const unread = snap.todos.value ? '' : `<p>${field(snap.todos, String, { reason: true })}</p>`
+  const list = todos.length ? `<p class="muted todo-hint">${S.todo.hint}</p>${unread}<div class="todo-list" style="--n:${todos.length}">${todos.map(todo => todoItem(todo, now.has(todo.id), t)).join('')}</div>`
+    : unread || `<p class="muted" data-todo-empty>${S.todo.none}</p>`
   const mode = (to, label) => `<button class="panel-button" data-todo-mode="${to}">${label}</button>`
-  return `<aside class="todo" id="todo" aria-label="${S.todo.title}" data-scroll="ty" data-todo-state="${snap.todos.state}"><div class="todo-inner"><div class="todo-top"><div class="flex">${icon('list-checks')}<h2>${S.todo.title}</h2>${todos?.length ? `<span class="count">${int(todos.length)}</span>` : ''}</div>
+  return `<aside class="todo" id="todo" aria-label="${S.todo.title}" data-scroll="ty" data-todo-state="${snap.todos.state}"><div class="todo-inner"><div class="todo-top"><div class="flex">${icon('list-checks')}<h2>${S.todo.title}</h2>${todos.length ? `<span class="count">${int(todos.length)}</span>` : ''}</div>
 <div class="flex">${mode('full', `${icon('maximize-2')}${S.todo.expand}`)}${mode('panel', `${icon('panel-right')}${S.todo.side}`)}${mode('hidden', `${S.todo.hide}${icon('chevron-right')}`)}</div></div>
 <div class="todo-body">${list}</div></div></aside>`
 }
