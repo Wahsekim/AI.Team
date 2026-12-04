@@ -1,8 +1,8 @@
 // What happens to a batch's commits after settle (push, pipeline, merge) is recorded by deliver, and before waits for it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { digest } from '../src/loop/contracts.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
@@ -79,7 +79,7 @@ test('a batch recorded abandoned, with a note, no longer blocks', async t => {
   assert.equal((await f.next()).errors, undefined);
 });
 
-test('a rebase merge is verified by git cherry, a squash merge by its patch id', async t => {
+test('a rebase merge is verified as the same patches, a squash merge by its patch id', async t => {
   const f = remoted(t), runId = await settled(f, undefined, [ticket('US-01', ['src/list/a.js']), ticket('US-03', ['src/list/c.js'])]);
   const shas = JSON.parse(readFileSync(join(f.root, 'batches', runId, 'commit.json'), 'utf8')).commits.map(commit => commit.sha);
   assert.equal(shas.length, 2);
@@ -95,6 +95,26 @@ test('a rebase merge is verified by git cherry, a squash merge by its patch id',
   assert.equal(squashed.evidence.method, 'squash-patch-id'); assert.deepEqual(squashed.evidence.matched, [git(g.product, 'rev-parse', `${squash}^`).trim()]);
   assert.match(g.ledger(), new RegExp(`BATCH ${squashedRun} DELIVERY merged \\(!8\\): verified \\(squash-patch-id\\)`));
   assert.equal((await g.next()).errors, undefined);
+});
+
+// The batch's two commits, made again on the forge with a.js differing only by a space inside its line: as two commits, or squashed into one.
+const tickets = [ticket('US-01', ['src/list/a.js']), ticket('US-03', ['src/list/c.js'])], respaced = { 'src/list/a.js': '//src/list/a.js\n' }, same = edits(['src/list/c.js']);
+const write = (forge, files, message) => { for (const [path, text] of Object.entries(files)) { mkdirSync(dirname(join(forge, path)), { recursive: true }); writeFileSync(join(forge, path), text); git(forge, 'add', path); } git(forge, 'commit', '-q', '-m', message); };
+for (const [shape, merge] of [['rebased', forge => { write(forge, respaced, 'a'); write(forge, same, 'c'); }], ['squashed', forge => write(forge, { ...respaced, ...same }, 'squashed')]]) {
+  test(`a change on the remote that differs from the batch only by whitespace inside a line is not the batch (${shape})`, async t => {
+    const f = remoted(t), runId = await settled(f, undefined, tickets);
+    forgeMerge(f, merge);
+    assert.match(refusal(f.deliver(runId, 'merged', { ref: '!7' }))?.reason ?? '', /recorded as your statement with --ref <merge request> --note/);
+    assert.equal(refusal(await f.next())?.code, 'PREVIOUS_BATCH_UNDELIVERED');
+  });
+}
+
+test('a textconv driver of the product does not make different content the same patch', async t => {
+  const f = remoted(t);
+  git(f.product, 'config', 'diff.head.textconv', 'head -c 2'); mkdirSync(join(f.product, '.git/info'), { recursive: true }); writeFileSync(join(f.product, '.git/info/attributes'), '*.js diff=head\n');
+  const runId = await settled(f);
+  forgeMerge(f, forge => write(forge, { 'src/list/a.js': '// other content\n' }, 'a'));
+  assert.match(refusal(f.deliver(runId, 'merged', { ref: '!7' }))?.reason ?? '', /recorded as your statement with --ref <merge request> --note/);
 });
 
 test('a merge the kit cannot match is recorded as the PM\'s statement, with --ref and --note; --ref names a non-default target', async t => {

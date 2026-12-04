@@ -45,21 +45,24 @@ export function undelivered(instance, archived) {
   return `Batch ${plain(newest.id)} committed ${newest.commits.length} commit(s) and has no final delivery state (${broken ? `${ARCHIVE}/${plain(newest.id)}/${DELIVERY_FILE} was changed` : `last: ${said(last)}`}): a batch's work is done once its commits are merged. Nothing was started. Get it through in attended work (push, pipeline, merge as merge_policy in profiles/project.md says) and record each step: rw-batch.mjs deliver --instance <instance-root> --run ${plain(newest.id)} --state merged [--ref <merge request, or remote/branch when not the default>]; if it will not be delivered: rw-batch.mjs deliver --instance <instance-root> --run ${plain(newest.id)} --state abandoned --note "<why>"`;
 }
 
-// A patch-id per commit of `args` (a diff or a log -p), as [patch id, commit] pairs; null when Git fails.
+// A patch-id per commit of `args` (a diff or a log -p), as [patch id, commit] pairs; null when Git fails, an older Git without --verbatim too.
+// Verbatim keeps whitespace: "New York" and "NewYork" are different changes.
 function patchIds(product, args) {
-  const diff = gitRun(product, [args[0], '--no-color', '--no-ext-diff', ...args.slice(1)]);
+  const diff = gitRun(product, [args[0], '--no-color', '--no-ext-diff', '--no-textconv', ...args.slice(1)]);
   if (diff.status !== 0) return null;
-  const ids = gitRun(product, ['patch-id', '--stable'], { input: diff.stdout });
+  const ids = gitRun(product, ['patch-id', '--verbatim'], { input: diff.stdout });
   return ids.status === 0 ? ids.stdout.split('\n').filter(Boolean).map(line => line.split(' ')) : null;
 }
-// How `ref` holds the batch, read only: its commits themselves, the same patches (a rebase merge), or the batch's whole change as
-// one commit among the last SQUASH_SCAN of the branch (a squash merge; a merge commit counts by its diff to its first parent).
+// How `ref` holds the batch, read only: its commits themselves, the same patches among the commits `ref` gained since the batch
+// (a rebase merge, the scope of git cherry), or the batch's whole change as one commit among the last SQUASH_SCAN of the branch
+// (a squash merge; a merge commit counts by its diff to its first parent).
 function heldBy(product, shas, ref) {
   if (reachable(product, shas, ref)) return { method: 'ancestry', matched: shas };
   const base = `${shas[0]}^`, last = shas.at(-1);
   if (!git(product, 'rev-parse', '--verify', '--quiet', `${base}^{commit}`)) return null;
-  const cherry = (git(product, 'cherry', ref, last, base) ?? '').split('\n');
-  if (shas.every(sha => cherry.includes(`- ${sha}`))) return { method: 'cherry', matched: shas };
+  const own = new Map((patchIds(product, ['log', '-p', '--format=commit %H', `${base}..${last}`]) ?? []).map(([id, sha]) => [sha, id]));
+  const landed = new Set((patchIds(product, ['log', '-p', '--format=commit %H', `${last}..${ref}`]) ?? []).map(([id]) => id));
+  if (shas.every(sha => landed.has(own.get(sha)))) return { method: 'cherry', matched: shas };
   const [batch] = patchIds(product, ['diff', base, last]) ?? [];
   const squash = batch && (patchIds(product, ['log', '-p', '--diff-merges=first-parent', '--format=commit %H', `--max-count=${SQUASH_SCAN}`, `${base}..${ref}`]) ?? []).find(([id]) => id === batch[0]);
   return squash ? { method: 'squash-patch-id', matched: [squash[1]] } : null;
@@ -87,7 +90,7 @@ function evidenceOf(product, state, ref, note, shas) {
     const held = heldBy(product, shas, target);
     if (held) return { verified: true, ...held, remoteRef: target, tip: git(product, 'rev-parse', target).trim() };
   }
-  need(ref && note, `The batch's commits are not on ${targets.map(plain).join(', ') || 'a default branch of a remote (none found)'}: not by ancestry, not as the same patches (git cherry), and not as one squashed commit among its last ${SQUASH_SCAN}. git fetch, then record it; a merge to another branch is named with --ref <remote>/<branch>. A merge the kit cannot match (conflicts resolved in the merge request, several batches squashed together) is recorded as your statement with --ref <merge request> --note "<what was merged where>"`);
+  need(ref && note, `The batch's commits are not on ${targets.map(plain).join(', ') || 'a default branch of a remote (none found)'}: not by ancestry, not as the same patches, and not as one squashed commit among its last ${SQUASH_SCAN} (patches compared by git patch-id --verbatim, whitespace included). git fetch, then record it; a merge to another branch is named with --ref <remote>/<branch>. A merge the kit cannot match (conflicts resolved in the merge request, several batches squashed together) is recorded as your statement with --ref <merge request> --note "<what was merged where>"`);
   return { verified: false, by: `the PM's statement; the kit found the batch's commits on none of ${targets.join(', ') || 'the remotes\' default branches'}`, searched: targets };
 }
 
