@@ -1,6 +1,7 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isRepositoryRoot } from './lease.mjs';
 
 // The live smoke batch (docs/design/router-worker/smoke.md): whether a passing smoke is on record for the kit this instance
 // pins and the Claude Code installed here. It never refuses anything: the validator warns and the receipt says it.
@@ -13,16 +14,18 @@ export function runtimeVersion() {
   const run = spawnSync('claude', ['--version'], { encoding: 'utf8', timeout: 5000 });
   return (run.status === 0 && /\d+\.\d+\.\d+/.exec(run.stdout ?? '')?.[0]) || 'unknown';
 }
-// The kit commit kit.lock pins, else kit/'s HEAD, else "unknown".
+// The kit commit kit.lock pins, else the HEAD of a repository rooted at kit/ (not one enclosing it), else "unknown".
 export function pinnedKit(instance) {
   let lock = ''; try { lock = readFileSync(join(instance, 'kit.lock'), 'utf8'); } catch { /* none */ }
   const pinned = /^kit_commit=([0-9a-f]{40})$/m.exec(lock)?.[1];
   if (pinned) return pinned;
-  const head = spawnSync('git', ['-C', join(instance, 'kit'), 'rev-parse', 'HEAD'], { encoding: 'utf8' });
+  let kit; try { kit = realpathSync(join(instance, 'kit')); } catch { return 'unknown'; }
+  if (!isRepositoryRoot(kit)) return 'unknown';
+  const head = spawnSync('git', ['-C', kit, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
   return head.status === 0 && COMMIT.test(head.stdout.trim()) ? head.stdout.trim() : 'unknown';
 }
 // What a live batch runs: a change to any of these between the smoke's commit and the pin can change what the smoke proved.
-export const RUNTIME_BOUNDARY = ['.claude/workflows/run-n-rounds.js', 'src/router-worker/', 'src/loop/', 'scripts/rw-batch.mjs', 'scripts/reconcile-run.mjs', 'scripts/measure-spawn.mjs', 'scripts/hooks/', 'config/router-worker/', `:(exclude)${KIT_EVIDENCE}`];
+export const RUNTIME_BOUNDARY = ['.claude/workflows/run-n-rounds.js', 'src/router-worker/', 'src/loop/', 'scripts/rw-batch.mjs', 'scripts/preflight-run.mjs', 'scripts/lib/', 'scripts/reconcile-run.mjs', 'scripts/measure-spawn.mjs', 'scripts/hooks/', 'config/router-worker/', `:(exclude)${KIT_EVIDENCE}`];
 // Evidence run on kit commit `ran` covers the pin when it is the pin, or an ancestor of it with no runtime-boundary change
 // since. What git cannot answer (a commit the clone lacks, an error) covers nothing.
 export function covers(kit, ran, pin) {

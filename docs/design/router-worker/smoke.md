@@ -89,10 +89,11 @@ Evidence run on kit commit A covers an instance that pins commit P on the same
 Claude Code version when A is P, or A is an ancestor of P in the instance's
 `kit/` clone and no file of the runtime boundary changed between them
 (`RUNTIME_BOUNDARY` in `src/router-worker/smoke-evidence.mjs`: the engine,
-`src/router-worker/`, `src/loop/`, `rw-batch.mjs`, `reconcile-run.mjs`,
-`measure-spawn.mjs`, `scripts/hooks/` and `config/router-worker/` except the
-evidence list). So the pull request that adds the evidence, and a later kit
-that changes only docs, are still covered. When git cannot answer (A is not in
+`src/router-worker/`, `src/loop/`, `rw-batch.mjs`, `preflight-run.mjs`,
+`scripts/lib/`, `reconcile-run.mjs`, `measure-spawn.mjs`, `scripts/hooks/`
+and `config/router-worker/` except the evidence list). So the pull request
+that adds the evidence, and a later kit that changes only docs, are still
+covered. When git cannot answer (A is not in
 the clone, or an error), the evidence covers nothing. The same rule applies to
 the instance's own `smoke/*.json`: an upgrade that leaves the boundary alone
 asks for no new smoke.
