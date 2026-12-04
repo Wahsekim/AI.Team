@@ -1119,11 +1119,13 @@ outside the batch that needs its own outside review.
   configuration, plus the team's declared verification environment ("The
   verification environment") and `BASE` and `HEAD`. `PATH` and the shell are
   trusted from the PM's environment, as for the verification commands.
-- **A work tree left behind.** The work trees are named `rw-push-gate-*` in the
-  system's temporary folder. A `commit` killed mid-check leaves one registered,
+- **A work tree left behind.** The work trees are named `rw-push-gate-*`,
+  directly in the system's temporary folder; a work tree of that name anywhere
+  else is not the kit's. A `commit` killed mid-check leaves one registered,
   and `before` then refuses `PRODUCT_SHARED_METADATA` naming it and the
   `git worktree remove --force` command that clears it. The next check
-  removes such work trees first, and no other.
+  removes such work trees first, and no other; each check removes only the
+  work tree it made when it ends.
 - **A failure** (an exit other than 0, a time-out) refuses with
   `PUSH_GATE_FAILED`, the command's `exit`, `timedOut` and the last 2000
   characters of its output in `tail` (given once: the `reason` does not repeat
