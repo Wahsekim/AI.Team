@@ -19,6 +19,7 @@
 //   history: [{ runId, phase, openedAt, halt, tickets, passed, commits, tokens: Field<number> }]   every batch, oldest first
 //   instanceTokens: Field<number>        settled input+cache_creation over every batch, one per runId
 //   attended: Field<{ afterBatch: boolean, entries: [{ number, title, ticket, status }] }>   lifecycle entries after the last BATCH block
+//   todos:    Field<Todo[]>             open owner to-dos, oldest first (todo.mjs)
 //   batch:    Field<Batch>
 //   sources:  [{ name, path, found }]     completeness, instance-relative paths
 // }
@@ -59,6 +60,11 @@
 //   artifacts: Artifact[]
 // }
 // Artifact { name, path (instance-relative), href (file URL) | null, version: string | null, available }
+// Todo {
+//   id, kind: 'environment'|'security'|'password'|'other', title, why, message?: string, askedAt: ISO, doneAt: null
+//   blocks: [{ ticket, step: 'exec'|'check' } | { step: 'review'|'commit'|'delivery' } | { note }]   the first is what waits now
+//   steps: [{ text, command?: string, expect?: string }]
+// }
 
 export const FIELD_STATES = ['available', 'derived', 'counting', 'stale', 'not-applicable', 'unavailable']
 
@@ -77,6 +83,7 @@ export const NODE_STATES = {
   waiting: { tone: 'grey', symbol: null },
   returned: { tone: 'grey', symbol: null },
   pending: { tone: 'grey', symbol: null },
+  skipped: { tone: 'grey', symbol: null },
 }
 
 const make = (state, value, source, reason) => ({ state, value, source, reason })

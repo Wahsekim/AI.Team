@@ -1,13 +1,15 @@
 # AI Team dashboard
 
 A read-only page that shows one team instance's latest Router/Worker batch, and the batches before it:
-which ticket ran, which step it reached, what it cost, and what waits for the
-PM. It is generated on demand as one static HTML file. It never writes into the
-instance and never changes how a batch runs.
+which ticket ran, which step it reached, what it cost, what waits for the
+PM, and what waits for the owner. It is generated on demand as one static HTML
+file. It never writes into the instance and never changes how a batch runs.
 
 Design source: the owner's design of 2026-11-18 (`AI-Team-Dashboard-Design`,
 v1.0, with `dashboard-prototype.html` as the visual reference). This is the
-first slice of its phase 1.
+first slice of its phase 1. The layout is the owner's redesign of 2026-12-04:
+one path for the whole batch, the detail behind closed sections, and the owner
+to-do panel.
 
 ## Usage
 
@@ -29,16 +31,109 @@ node scripts/dashboard.mjs --instance <instance-root> \
 | `--now <iso>` | no | Clock used for "waiting" and "still open" durations. Default: the host clock. |
 | `--out <file>` | no | Write the page to this file (through a temporary file and a rename) instead of stdout. |
 | `--watch <seconds>` | no | With `--out`: rewrite the file every `<seconds>` until stopped. It reads files only and calls no model, so it costs no tokens. A pass that fails (a record caught mid-write) keeps the last page and says so on stderr. Not with `--now`. |
-| `--refresh` | no | With `--watch`: add a reload tag with the same period, so an open browser tab follows the file. The selected ticket and step ride in the URL fragment and survive the reload. |
+| `--refresh` | no | With `--watch`: the page reloads itself with the same period, so an open browser tab follows the file. What the reader chose rides in the URL fragment and survives the reload ("Layout" below). |
 
 Exit 2 on a missing or wrong `--instance`, an unknown flag, a bad `--now`, or
 `--watch` / `--refresh` without what they need. Open the file in a browser.
 
-The page is self-contained: CSS, the selection script and the 12 Lucide icons
+The page is self-contained: CSS, the page script and the 22 Lucide icons
 (ISC licence notice in `src/dashboard/icons.mjs`) are inline, and a
 Content-Security-Policy of `default-src 'none'` blocks any fetch. Artifact
 chips link to the record files with `file://` URLs, so the page holds the
 instance's absolute path; keep it local.
+
+## Layout
+
+The top stays in place: the app bar (the two subscription limits, the theme
+switch, the **To do** button) and the project line (project, batch, and four
+figures: this batch's tokens, the round, the PM session, the batch blockers).
+Under it two panes scroll on their own, the page and the to-do panel.
+
+The page holds:
+
+- **Awaiting PM**, only when a halt waits for the PM or the batch was archived
+  without commit: the halt, the blockers and the next step.
+- **Execution path**: one lane per ticket with its two steps, Implement and
+  Independent verification, then the three steps of the batch: Review, Closing
+  commit and Delivery. Each card says who runs the step, its state and its
+  attempt. A step that waits for the owner is amber, says "Awaiting owner" and
+  names its to-do. A rework is a second, red arrow back to Implement, dashed
+  while it is only suggested. The guardian verdict shows under the path only
+  when it has findings.
+- **Step detail** of the selected card. The page opens on the step at work.
+- **Closed sections**, opened on demand: Review evidence (per ticket, then the
+  whole batch), Batch details, Attended work, Batches and Subscription detail.
+
+In a window too narrow for it the last three steps stack, first beside the
+lanes and then under them.
+
+The page follows the system's light or dark setting until the theme switch is
+used. The selected step, the opened sections, the to-do panel's state, the
+opened to-do, the theme and both scroll positions ride in the URL fragment, so
+a reload keeps them and a bookmark reopens the same view. The selected step
+is kept for its own batch: when another batch is shown, the page opens on the
+step at work again. `--refresh` reloads through the page script, because a
+reload tag goes back to the address the page was opened with and drops the
+fragment.
+
+## Owner to-do
+
+Some steps only the owner can run: start a service that asks for sudo, sign in
+to a registry, type a password. In the PM's terminal these scroll away. The PM
+records each one, and the dashboard lists them.
+
+```bash
+node scripts/owner-todo.mjs add --instance <instance-root> < todo.json   # prints the to-do's number
+node scripts/owner-todo.mjs done <number> --instance <instance-root>
+node scripts/owner-todo.mjs list --instance <instance-root>
+```
+
+In a two-root instance the script is `kit/scripts/owner-todo.mjs`. `add` reads
+one to-do as JSON on stdin:
+
+```json
+{ "kind": "environment",
+  "title": "Start the test database",
+  "why": "The tests of T-102 run on it, and starting it asks for the sudo password.",
+  "blocks": [{ "ticket": "T-102", "step": "exec" }, { "step": "review" }, { "note": "T-104, next batch" }],
+  "steps": [{ "text": "Start it.", "command": "sudo service <db> start" },
+            { "text": "Check that it answers.", "command": "<db>-admin ping", "expect": "alive" }],
+  "message": "What the PM told the owner, word for word." }
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `kind` | yes | `environment`, `security`, `password` or `other`. |
+| `title`, `why` | yes | What to do, and why only the owner can. |
+| `blocks` | yes, one or more | What waits until it is done. Each entry is a ticket step (`ticket` with `step` `exec` or `check`), a batch step (`step` `review`, `commit` or `delivery`) or a `note` in free text. **The first entry is what waits now**: its card on the path turns amber, unless that step is already done. |
+| `steps` | yes, one or more | In order. `text` says what to do; `command` is copied with one click; `expect` is the output that shows it worked and needs a `command`. |
+| `message` | no | The PM's own message, shown on demand. |
+
+A key the script does not know, a wrong value or a missing field is refused
+with exit 2 and the name of the field, and nothing is written. **A to-do holds
+commands, never a password, token or key value**: the owner types those at the
+prompt the command opens.
+
+The record is `<instance>/owner-todo.json`, one file, written through a
+temporary file and a rename. `add` and `done` hold `owner-todo.json.lock`
+while they read and write, so two calls at once lose nothing; a call that
+finds the lock for 5 seconds stops and names it. The script gives each to-do
+the next number and the time it was asked; `done` sets the time it was closed
+and keeps the entry.
+The commands in it are those of one machine, so keep the file out of Git
+unless the team wants it shared.
+
+The page cannot write, so a to-do is not ticked off in it. The page adds one
+last step to every to-do, "Tell the PM", with `done <number>` to type in the PM
+session. The PM checks the result and runs `owner-todo.mjs done <number>`
+(`agents/pm.md`, "Owner Escalation"); the to-do leaves the panel at the next
+pass of `--watch`.
+
+The **To do** button shows how many are open. It opens the panel beside the
+page, which keeps its own scroll. **Expand** gives the to-dos the full page,
+the list on the left and the selected one on the right; **Side panel** goes
+back, **Hide** closes it. A record the script did not write and cannot read
+shows as "Unavailable" with what is wrong in it.
 
 ## Quota
 
@@ -153,8 +248,10 @@ guessing it.
 | `src/dashboard/collect.mjs` | `collect(instanceRoot, opts) -> snapshot`. Read-only. Batch selection and batch-level fields. |
 | `src/dashboard/quota.mjs`, `scripts/quota-statusline.mjs` | Reads the quota sample or the owner's answer; the statusline command that writes the sample, with `install` and `decline`. |
 | `src/dashboard/ticket.mjs` | One ticket and its three steps, derived from the batch records. Pure. |
+| `src/dashboard/steps.mjs` | The three steps of the batch (review, closing commit, delivery) and the step the page opens on, read off the snapshot. Pure. |
+| `src/dashboard/todo.mjs`, `scripts/owner-todo.mjs` | The owner to-do record: its check, its reader, and the command the PM writes it with. |
 | `src/dashboard/render.mjs` | `render(snapshot) -> html`. Escapes every instance string. |
-| `src/dashboard/strings.mjs`, `style.css`, `client.js`, `icons.mjs` | UI copy, styles (from the prototype), ticket and step selection, inline icons. |
+| `src/dashboard/strings.mjs`, `style.css`, `client.js`, `icons.mjs` | UI copy, styles, the page script (selection, to-do panel, theme, what a reload keeps), inline icons. |
 | `scripts/dashboard.mjs` | Argument parsing and stdout. |
 
 Every value that could be mistaken for data is a Field
@@ -182,31 +279,36 @@ times are never used. Only an instance whose `profiles/team-mode.json` says
 ## Fields
 
 Paths are relative to the batch folder unless they start with `profiles/` or `.claude/`.
+The Panel column names where the field shows: the top (app bar, project line), the path and its step detail (Ticket, Step, Batch step), or a closed section (Batch details, Review evidence, Batches, Subscription detail).
 
 | Panel | Field | State when present | Source | When unavailable |
 |---|---|---|---|---|
 | App bar | Project name, slug | available | `profiles/team-mode.json` `spec.project`; specialist: `profiles/project.md` | No name in either file. |
-| App bar | Mode | available / derived | `team-mode.json` `mode`, `status`; no file means specialist | Never. |
-| Quota | 5-hour limit and weekly limit (all models): used %, reset time, sampling time | available / stale | `.claude/quota.json` or `--quota` | Not set up (the reason names `install` and `decline`), wired with no sample yet, unreadable file, no valid window. Left out when the owner declined. The weekly limit per model is not shown: Claude Code does not pass it to the statusline. |
+| Project line | Mode | available / derived | `team-mode.json` `mode`, `status`; no file means specialist | Never. |
+| App bar, Subscription detail | 5-hour limit and weekly limit (all models): used % in the app bar, with the reset time of the 5-hour limit; every reset time and the sampling time in the section | available / stale | `.claude/quota.json` or `--quota` | Not set up (the app bar says "unavailable" and opens the section, whose reason names `install` and `decline`), wired with no sample yet, unreadable file, no valid window. Left out when the owner declined. The weekly limit per model is not shown: Claude Code does not pass it to the statusline. |
+| App bar, to-do panel | Open owner to-dos | available / derived | `owner-todo.json` entries without `doneAt` ("Owner to-do" above); no file is an empty list | The file is not valid JSON or an entry fails the script's check. |
 | Project line | Milestone name and scope | none | none | Left out: no declared milestone exists in the instance; the tracker is PM-only. |
-| Project line | This batch tokens | available / derived / counting | `settlement.json` `run.totalTokens` (tickets + guardian, input + cache write). Before settlement, with `--transcripts`: the running sum of this batch's agents (below) | Counting until settlement, and the page says the figure exists at settlement. Unavailable, "not metered", when the batch was settled with `settle --not-metered`. |
-| Project line | PM session | available / derived / counting | `settlement.json` `mainSessionTokens`, which is the whole PM session up to settlement, not this batch alone. Before settlement, with `--transcripts`: the main session file so far | Counting until settlement without `--transcripts`. |
+| Project line, Batch details | This batch tokens | available / derived / counting | `settlement.json` `run.totalTokens` (tickets + guardian, input + cache write). Before settlement, with `--transcripts`: the running sum of this batch's agents (below) | Counting until settlement; Batch details says the figure exists at settlement. Unavailable, "not metered", when the batch was settled with `settle --not-metered`. |
+| Project line, Batch details | PM session | available / derived / counting | `settlement.json` `mainSessionTokens`, which is the whole PM session up to settlement, not this batch alone. Before settlement, with `--transcripts`: the main session file so far | Counting until settlement without `--transcripts`. |
 | Project line | Batch blockers | available | `after.json` `account.blockers` | Until the batch closes. Labelled batch blockers, not project blockers. |
-| Project line | Instance total | derived | Sum of `run.totalTokens` over every `settlement.json`, one per `runId` | No settled batch. |
-| Sidebar | Round and ceiling | available / derived | `return.json` `itersRun`; before it, the worker runs in the write-boundary log (below); `batch.json` `args.rounds` | Never: an open batch with no worker call logged shows round 1. |
-| Sidebar | Ticket total | available | `batch.json` `tickets[]` | Never for a batch. |
-| Sidebar | Accepted count | available / derived | `after.json` `tickets[].status == passed`; before close `return.json` `verificationStatus` | No engine result yet. |
-| Sidebar | Run, branch, opened, closed, archived | available | `batch.json`, `after.json`, `abandoned.json` | Closed/archived until they happen. |
-| Sidebar | Run time | derived | `closedAt - openedAt`, or now minus `openedAt` while open | Never. |
-| Sidebar | Waiting for PM | derived / not-applicable | now minus `closedAt` while a halt waits for acknowledgement | An archived batch: no record says when the halt was acknowledged. |
-| Sidebar | Guardian, reviews tokens (unattributed) | available / counting | `settlement.json` `calls[]` with `ticket: null`, `reviewCost` | Counting until settlement. Unavailable, "not metered", when the settlement holds no guardian call or no review cost (`settle --not-metered`). |
-| Sidebar | Output tokens (engine), ceiling, stop line | available / derived | `return.json` `budgetStatus.loopSpent`; `batch.json` `ceiling` (`outputTokens`, `stopLine`), or for an older record `return.json` `budgetStatus.ceiling` and 80% of it | Output: counting until the engine returns. Ceiling: no record holds one. |
+| Batch details | Instance total | derived | Sum of `run.totalTokens` over every `settlement.json`, one per `runId` | No settled batch. |
+| Project line | Round and ceiling | available / derived | `return.json` `itersRun`; before it, the worker runs in the write-boundary log (below); `batch.json` `args.rounds` | Never: an open batch with no worker call logged shows round 1. |
+| Batch details | Ticket total | available | `batch.json` `tickets[]` | Never for a batch. |
+| Batch details | Accepted count | available / derived | `after.json` `tickets[].status == passed`; before close `return.json` `verificationStatus` | No engine result yet. |
+| Batch details | Run, branch, opened, closed, archived | available | `batch.json`, `after.json`, `abandoned.json` | Closed/archived until they happen. |
+| Batch details | Run time | derived | `closedAt - openedAt`, or now minus `openedAt` while open | Never. |
+| Batch details | Waiting for PM | derived / not-applicable | now minus `closedAt` while a halt waits for acknowledgement | An archived batch: no record says when the halt was acknowledged. |
+| Batch details | Guardian verdict; guardian and reviews tokens (unattributed) | available / counting | `settlement.json` `calls[]` with `ticket: null`, `reviewCost` | Counting until settlement. Unavailable, "not metered", when the settlement holds no guardian call or no review cost (`settle --not-metered`). |
+| Batch details | Output tokens (engine), ceiling, stop line | available / derived | `return.json` `budgetStatus.loopSpent`; `batch.json` `ceiling` (`outputTokens`, `stopLine`), or for an older record `return.json` `budgetStatus.ceiling` and 80% of it | Output: counting until the engine returns. Ceiling: no record holds one. |
 | Ticket | Id, title, goal, acceptance | available | `batch.json` `tickets[]` | Goal missing from the record. |
 | Ticket | Status | derived | Rules below | Never. |
 | Ticket | Attempt and ceiling | available | `return.json` `results[].attempts`; `batch.json` `limits.attemptsPerTicket` | No engine result yet ("Not dispatched"). |
 | Ticket | Ticket tokens | available / derived / counting | `settlement.json` `tickets[].spentTokens`; before settlement, with `--transcripts`, the running sum of the ticket's agents | Counting until settlement. |
 | Ticket | Output tokens | available | `return.json` `workerTokens + verifierTokens` | No engine result yet. |
-| Step | State | derived | `return.json` `workerStatus`, `verificationStatus`; `commits.json`; `abandoned.json` | Pending until a result exists. |
+| Step | State | derived | `return.json` `workerStatus`, `verificationStatus` | Pending until a result exists. |
+| Batch step | Review | derived | Every ticket's reviewers and verdicts (Review evidence below): none required, a verdict awaited (a refused attempt that can be retried counts as awaited), all passed, or one rejected or not obtained | Not started until the batch closes. |
+| Batch step | Closing commit | derived | Per ticket: a sha in `commits.json` or `commit.json`; `abandoned.json`; a commit `after.json` plans. The card counts the committed tickets | Not started until a ticket is accepted. |
+| Batch step | Delivery | available | The last state in `delivery.jsonl`, in deliver's own word (`pushed`, `pipeline-passed`, `pipeline-failed`, `merged`, `abandoned`) | Not started while nothing is recorded; the detail says whether there is a commit to deliver. |
 | Step | Wrapper | available | `batch.json` `args.plan[]` | No plan entry. Commit step: not-applicable. |
 | Step | Model | available / derived | `team-mode.json` `staffing.<duty>` as `<model> · <effort>`, the same label open or settled; the model the transcripts observed is in the token split. Without a staffing entry, the observed model | Neither. |
 | Step | Activity, notes, failures, commands | available | `return.json` `worker.outcome/notes`, `verifier.summary/failures/commandsRun`; commit: `abandoned.json` / `after.json` `next` | No result yet. |
@@ -216,8 +318,8 @@ Paths are relative to the batch folder unless they start with `profiles/` or `.c
 | Step | Tokens | available / derived / counting | `settlement.json` `calls[]` by ticket and duty, one per `agentId`; before settlement, as for the ticket | Counting until settlement. |
 | Step | Token split | derived | `measure-spawn.mjs --json` row per `agentId`, with the observed model | The agent's transcript is not in that folder. No `--transcripts`: the row is left out. |
 | Step | Artifacts | available | The batch record files, with their `digest` as version | A missing record shows as "not written". |
-| Sidebar | Batches | available / counting | Every batch folder and the open batch, one per `runId`, newest first: phase (`abandoned.json` archived without commit, `commit.json` or a commit in `commits.json` committed, `after.json` closed), halt reason when the engine stopped before its count, passed tickets, commits, settled tokens ("not metered" for a batch settled with `settle --not-metered`) | Shown from the second batch on. |
-| Ticket | All runs | derived | `settlement.json` `tickets[].spentTokens` for this ticket over every settled batch, one per `runId`, labelled "all N settled runs": a run in progress is not in it | Shown when the ticket ran in two settled batches or more. |
+| Batches | Batches | available / counting | Every batch folder and the open batch, one per `runId`, newest first: phase (`abandoned.json` archived without commit, `commit.json` or a commit in `commits.json` committed, `after.json` closed), halt reason when the engine stopped before its count, passed tickets, commits, settled tokens ("not metered" for a batch settled with `settle --not-metered`) | Shown from the second batch on. |
+| Review evidence | All runs | derived | `settlement.json` `tickets[].spentTokens` for this ticket over every settled batch, one per `runId`, labelled "all N settled runs": a run in progress is not in it | Shown when the ticket ran in two settled batches or more. |
 | Review evidence | Estimate against settled, per step | available | The estimate in the task data of `batch.json` `args.plan[].brief` (`execTokens`, `checkTokens`, `reworkTokens`, input + cache write); settled or running tokens of each step; `authorizedTokens` | No task data in the brief. |
 | Review evidence | Checker commands and exits | available | `return.json` `results[].verifier.commandsRun` | No verifier result yet. |
 | Review evidence | Checker run count | available | `after.json` `checkRuns.commands` (`seen` of `needed`), for the whole batch: the log does not say which ticket a run was for | Left out when the record has none. |
@@ -288,7 +390,7 @@ recommended default:
 3. Milestone: no declared scope, so the project line has no milestone.
 4. Blockers: batch blockers from `after.json`, labelled as such.
 5. Worker blocked vs verification failed: the implement step is red "Blocked (scope/permission)", the ticket "Blocked · awaiting PM", no rework arrow; a verifier that ran no command because there was no candidate is grey "Stopped · no candidate".
-6. Guardian and reviews: three steps only; the guardian verdict sits under the path, guardian and review tokens in the unattributed lines.
+6. Guardian and reviews: the guardian is not a step. Its verdict is in Batch details, and under the path when it has findings; guardian and review tokens are in the unattributed lines. Since the redesign of 2026-12-04 the review is a step of the batch.
 7. No open batch: the latest archived batch with the pill "Last executed" and the halt, blockers and next step in a PM banner.
 8. Specialist instances: a reduced view stating that the batch view is unavailable and why. The lifecycle-only view is a later slice.
 9. Step time: approximated from the write-boundary log and labelled "approx."; with one tool call it is unavailable.
@@ -298,10 +400,10 @@ recommended default:
 13. Language: English strings in one table (`src/dashboard/strings.mjs`).
 14. Merged/delivered: not checked; the commit step stops at Committed.
 
-One choice beyond the spec: every ticket view and step panel is rendered on
-the server into hidden sections, and the inline script only toggles
-visibility. No instance text is built in the browser, so escaping happens in
-one place.
+One choice beyond the spec: every step panel, closed section and to-do is
+rendered on the server into hidden sections, and the inline script only
+toggles visibility. No instance text is built in the browser, so escaping
+happens in one place.
 
 ## Not in this slice
 

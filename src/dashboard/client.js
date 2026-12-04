@@ -1,39 +1,122 @@
 (() => {
-  const views = [...document.querySelectorAll('.ticket-view')]
-  const ticketButtons = [...document.querySelectorAll('[data-select-ticket]')]
-  const selectTicket = id => {
-    for (const v of views) v.hidden = v.dataset.ticket !== id
-    for (const b of ticketButtons) {
-      const on = b.dataset.selectTicket === id
-      b.classList.toggle('selected', on)
-      b.setAttribute('aria-pressed', String(on))
-    }
+  // What the owner chose rides in the URL fragment, so that a reload (--watch with --refresh) keeps it:
+  // node (selected step) with run (its batch), todo (panel|full), item (opened to-do), more (opened sections), theme, y and ty (scroll).
+  const root = document.documentElement
+  const saved = new URLSearchParams(location.hash.slice(1))
+  const remember = (key, value) => {
+    if (value) saved.set(key, value)
+    else saved.delete(key)
+    history.replaceState(null, '', `#${saved}`)
   }
-  const selectNode = (view, index) => {
-    for (const b of view.querySelectorAll('[data-select-node]')) {
-      const on = Number(b.dataset.selectNode) === index
-      b.classList.toggle('selected', on)
-      b.setAttribute('aria-pressed', String(on))
+  // Theme and to-do layout are set before the body is parsed, so a reload does not flash the default.
+  root.dataset.theme = saved.get('theme') ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+  root.dataset.todo = ['panel', 'full'].includes(saved.get('todo')) ? saved.get('todo') : 'hidden'
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const all = selector => [...document.querySelectorAll(selector)]
+    const press = (button, on) => {
+      button.classList.toggle('selected', on)
+      button.setAttribute('aria-pressed', String(on))
     }
-    for (const p of view.querySelectorAll('[data-panel]')) p.hidden = Number(p.dataset.panel) !== index
-  }
-  // The selection rides in the URL fragment so that a reload (--watch with --refresh) keeps it.
-  const remember = (id, index) => history.replaceState(null, '', `#${new URLSearchParams({ ticket: id, ...(index === undefined ? {} : { step: index }) })}`)
-  const saved = new URLSearchParams(location.hash.slice(1)), savedView = views.find(v => v.dataset.ticket === saved.get('ticket'))
-  if (savedView) {
-    selectTicket(savedView.dataset.ticket)
-    if (saved.has('step')) selectNode(savedView, Number(saved.get('step')))
-  }
-  document.addEventListener('click', event => {
-    const ticket = event.target.closest('[data-select-ticket]')
-    if (ticket) {
-      selectTicket(ticket.dataset.selectTicket)
-      return remember(ticket.dataset.selectTicket)
+    const selectNode = id => {
+      for (const button of all('[data-select-node]')) press(button, button.dataset.selectNode === id)
+      for (const panel of all('[data-panel]')) panel.hidden = panel.dataset.panel !== id
     }
-    const node = event.target.closest('[data-select-node]')
-    if (!node) return
-    const view = node.closest('.ticket-view')
-    selectNode(view, Number(node.dataset.selectNode))
-    remember(view.dataset.ticket, Number(node.dataset.selectNode))
+    const openItem = id => {
+      for (const item of all('[data-todo-item]')) {
+        const on = item.dataset.todoItem === id
+        item.classList.toggle('open', on)
+        item.querySelector('.todo-head').setAttribute('aria-expanded', String(on))
+        item.querySelector('.todo-detail').hidden = !on
+      }
+      remember('item', id)
+    }
+    const openedItem = () => document.querySelector('[data-todo-item].open')?.dataset.todoItem ?? null
+    const todoMode = mode => {
+      root.dataset.todo = mode
+      remember('todo', mode === 'hidden' ? null : mode)
+      for (const button of all('[data-todo-toggle]')) button.setAttribute('aria-expanded', String(mode !== 'hidden'))
+      // The full page always shows one to-do beside the list.
+      if (mode === 'full' && !openedItem()) openItem(document.querySelector('[data-todo-item]')?.dataset.todoItem ?? null)
+    }
+    const openMore = keys => {
+      for (const button of all('[data-more]')) button.setAttribute('aria-expanded', String(keys.includes(button.dataset.more)))
+      for (const panel of all('[data-more-panel]')) panel.hidden = !keys.includes(panel.dataset.morePanel)
+      remember('more', keys.join(','))
+    }
+    const opened = () => all('[data-more][aria-expanded=true]').map(button => button.dataset.more)
+    const copy = async button => {
+      const text = button.previousElementSibling.textContent
+      try {
+        await navigator.clipboard.writeText(text)
+      } catch {
+        const area = document.createElement('textarea')
+        area.value = text
+        document.body.append(area)
+        area.select()
+        document.execCommand('copy')
+        area.remove()
+      }
+      button.dataset.copied = ''
+      setTimeout(() => delete button.dataset.copied, 1500)
+    }
+
+    // A step chosen in an earlier batch is not this batch's: the page opens on the step at work again.
+    const run = document.querySelector('.dash').dataset.run
+    if (saved.get('run') === run && all('[data-select-node]').some(button => button.dataset.selectNode === saved.get('node'))) selectNode(saved.get('node'))
+    else remember('node', null)
+    if (all('[data-todo-item]').some(item => item.dataset.todoItem === saved.get('item'))) openItem(saved.get('item'))
+    else remember('item', null)
+    openMore((saved.get('more') ?? '').split(',').filter(key => all('[data-more]').some(button => button.dataset.more === key)))
+    // The last to-do was closed while it had the full page: give the page back.
+    todoMode(root.dataset.todo === 'full' && !document.querySelector('[data-todo-item]') ? 'panel' : root.dataset.todo)
+    const panes = all('[data-scroll]'), keepScroll = pane => remember(pane.dataset.scroll, String(Math.round(pane.scrollTop) || ''))
+    for (const pane of panes) {
+      let timer
+      pane.scrollTop = Number(saved.get(pane.dataset.scroll)) || 0
+      pane.addEventListener('scroll', () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => keepScroll(pane), 150)
+      })
+    }
+    // A reload tag would go back to the address the page was opened with and drop the fragment, so the page reloads itself.
+    const every = Number(root.dataset.refresh)
+    if (every) setTimeout(() => {
+      panes.forEach(keepScroll)
+      location.reload()
+    }, every * 1000)
+
+    const actions = [
+      ['[data-theme-switch]', () => {
+        root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'
+        remember('theme', root.dataset.theme)
+      }],
+      ['[data-todo-toggle]', () => todoMode(root.dataset.todo === 'hidden' ? 'panel' : 'hidden')],
+      ['[data-todo-mode]', button => todoMode(button.dataset.todoMode)],
+      ['[data-copy]', copy],
+      ['.todo-head', head => {
+        const id = head.closest('[data-todo-item]').dataset.todoItem
+        openItem(id === openedItem() && root.dataset.todo !== 'full' ? null : id)
+      }],
+      ['[data-more]', button => openMore(opened().includes(button.dataset.more) ? opened().filter(key => key !== button.dataset.more) : [...opened(), button.dataset.more])],
+      ['[data-more-open]', button => {
+        openMore([...new Set([...opened(), button.dataset.moreOpen])])
+        document.querySelector(`[data-more-panel="${button.dataset.moreOpen}"]`).scrollIntoView({ block: 'nearest' })
+      }],
+      ['[data-select-node]', button => {
+        selectNode(button.dataset.selectNode)
+        remember('node', button.dataset.selectNode)
+        remember('run', run)
+        if (!button.dataset.openTodo) return
+        if (root.dataset.todo === 'hidden') todoMode('panel')
+        openItem(button.dataset.openTodo)
+      }],
+    ]
+    document.addEventListener('click', event => {
+      for (const [selector, act] of actions) {
+        const target = event.target.closest(selector)
+        if (target) return act(target)
+      }
+    })
   })
 })()

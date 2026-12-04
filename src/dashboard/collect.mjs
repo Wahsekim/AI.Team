@@ -10,6 +10,7 @@ import { available, derived, counting, notApplicable, unavailable, UNSETTLED } f
 import { deriveTicket } from './ticket.mjs'
 import { roundsFromLog, liveProgress, runningTokens } from './live.mjs'
 import { readQuota, QUOTA_FILE } from './quota.mjs'
+import { readTodos, TODO_FILE } from './todo.mjs'
 
 const MODE_FILE = 'profiles/team-mode.json'
 const PROJECT_FILE = 'profiles/project.md'
@@ -284,6 +285,7 @@ export function collect(inst, opts = {}) {
     history: historyOf([...archived, ...(openRec?.['batch.json'].data ? [openRec] : [])]),
     instanceTokens: mode === 'router-worker' ? instanceTokens(settlements) : unavailable('specialist mode keeps no settled batch'),
     attended: attendedWork(inst),
+    todos: readTodos(inst),
     batch,
     sources: [
       { name: 'team mode', path: MODE_FILE, found: Boolean(teamMode) },
@@ -293,6 +295,7 @@ export function collect(inst, opts = {}) {
       { name: 'tool-activity log', path: LOG_FILE, found: ctx.log.length > 0 },
       { name: 'quota', path: opts.quota ? 'quota file (--quota)' : QUOTA_FILE, found: Boolean(opts.quota) || existsSync(join(inst, QUOTA_FILE)) },
       { name: 'transcripts', path: opts.transcripts ? 'session dir (--transcripts)' : 'not given', found: Boolean(ctx.split?.rows) },
+      { name: 'owner to-do', path: TODO_FILE, found: existsSync(join(inst, TODO_FILE)) },
       { name: 'milestone', path: 'not declared', found: false },
     ],
   }
