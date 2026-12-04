@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Writes a read-only, self-contained HTML dashboard of one team instance to stdout,
-// or to --out, which --watch rewrites every <seconds> (--refresh adds a reload tag).
+// or to --out, which --watch rewrites every <seconds> (--refresh makes the page reload itself).
 // Usage: node scripts/dashboard.mjs --instance <root> [--transcripts <session-dir>]
 //          [--quota <quota.json>] [--now <iso>] [--out <file> [--watch <seconds> [--refresh]]]
 // Reads only; nothing is written into the instance. Contract: docs/dashboard.md.

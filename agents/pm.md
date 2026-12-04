@@ -364,6 +364,15 @@ Escalate instead of deciding when:
 - a retry would repeat the same failure without divergence;
 - the third verification round-trip closes without Done.
 
+A step only the owner can run (a password to type, a login, a service that
+needs sudo) is not an escalation: record it, so the dashboard lists it. Pipe
+its purpose, what it blocks and the exact commands in order to
+`scripts/owner-todo.mjs add --instance <root>` (`kit/scripts/` in a two-root
+instance; fields in `docs/dashboard.md`, "Owner to-do"). Never write a
+password, token or key value in it. When the owner answers `done <number>`,
+check the expected output where the to-do names one, then run
+`owner-todo.mjs done <number> --instance <root>`.
+
 ## Anti-Patterns (do NOT do)
 
 - Dispatch without a recorded token estimate; skip or backdate ledgers.

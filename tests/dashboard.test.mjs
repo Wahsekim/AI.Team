@@ -200,9 +200,16 @@ function openBatch(inst, { calls = [], maxAttempts = 1 } = {}) {
   return inst
 }
 
-function ticketSection(html, id) {
-  const from = html.indexOf(`<section class="ticket-view" data-ticket="${id}"`), next = html.indexOf('<section class="ticket-view"', from + 1)
+// The detail panel of one step of the path: "<ticket index>.exec", "<ticket index>.check", "review", "commit" or "delivery".
+function stepPanel(html, id) {
+  const from = html.indexOf(`<section class="inspector" data-panel="${id}"`), next = html.indexOf('<section class="inspector"', from + 1)
+  assert.ok(from >= 0, `the page has a panel for step ${id}`)
   return html.slice(from, next < 0 ? undefined : next)
+}
+
+function stat(html, key) {
+  const from = html.indexOf(`data-stat="${key}"`)
+  return html.slice(from, html.indexOf('</div>', from))
 }
 
 test('a ticket whose worker the hook logged shows as running, not as not started (A1)', () => {
@@ -218,14 +225,14 @@ test('a ticket whose worker the hook logged shows as running, not as not started
   assert.equal(second.nodes[1].event.at.state, 'unavailable', 'the checker of the first ticket is not this one\'s')
   assert.equal(first.status, 'ran')
   assert.deepEqual(first.nodes.map(n => n.state), ['returned', 'returned', 'pending'])
-  const view = ticketSection(render(snap), 'T-2')
-  const eyebrow = view.slice(view.indexOf('class="eyebrow"'), view.indexOf('class="hero"'))
-  const execCard = view.slice(view.indexOf('data-select-node="0"'), view.indexOf('data-select-node="1"'))
-  assert.match(eyebrow, /Attempt 1 of 1/)
-  assert.ok(!eyebrow.includes('Not dispatched'), 'header')
-  assert.match(execCard, /data-node-state="running"[^]*<span>Running<\/span><span>Attempt 1<\/span>/, 'step card')
-  assert.match(view, /Worker at work/)
-  assert.ok(!view.includes('Implement: Not started'))
+  const html = render(snap), panel = stepPanel(html, '1.exec')
+  const execCard = html.slice(html.lastIndexOf('<button', html.indexOf('data-select-node="1.exec"')), html.indexOf('data-select-node="1.check"'))
+  assert.match(panel, /<dt>Attempt<\/dt><dd>1 of 1<\/dd>/)
+  assert.ok(!panel.includes('Not dispatched'), 'detail panel')
+  assert.match(execCard, /data-node-state="running"[^]*<span class="node-state">Running<\/span><span>Attempt 1<\/span>/, 'step card')
+  assert.match(execCard, /class="node blue selected"/, 'the page opens on the step at work')
+  assert.match(panel, /Worker at work/)
+  assert.ok(!html.includes('Implement: Not started'))
 })
 
 test('a checker at work makes the ticket checking and its worker finished (A1)', () => {
@@ -241,10 +248,10 @@ test('the round of an open batch comes from the log, or falls back to round 1 (A
   const live = collect(openBatch(instance(), { calls }), OPTS).batch.value
   assert.equal(live.roundCurrent.value, 2)
   assert.match(live.roundCurrent.source, /approx/)
-  assert.match(page(openBatch(instance(), { calls })), /<strong>Round <span class="field" data-state="derived">2 <span class="muted">\(approx\.\)<\/span><\/span><\/strong>/)
+  assert.match(stat(page(openBatch(instance(), { calls })), 'round'), /Round<\/span><span class="stat-value"><strong class="num"><span class="field" data-state="derived">2 <span class="muted">\(approx\.\)<\/span><\/span><\/strong>/)
   const empty = collect(openBatch(instance()), OPTS).batch.value
   assert.equal(empty.roundCurrent.value, 1)
-  assert.ok(!page(openBatch(instance())).includes('Round <span class="field" data-state="unavailable"'))
+  assert.match(stat(page(openBatch(instance())), 'round'), /<strong class="num"><span class="field" data-state="derived">1</)
   const retries = collect(openBatch(instance(), { maxAttempts: 2, calls }), OPTS).batch.value
   assert.equal(retries.roundCurrent.value, 1)
   assert.equal(retries.roundIsLowerBound, true)
@@ -337,7 +344,7 @@ test('the engine output figure shows its ceiling and its 80% stop line (A6)', ()
 test('the PM session cost sits in the headline and says it covers the whole session (A7)', () => {
   const html = page(instance())
   const from = html.indexOf('class="project-stats"'), stats = html.slice(from, html.indexOf('</div></div>', from))
-  assert.match(stats, /data-stat="main-session">PM session · whole session<strong class="num"><span class="field" data-state="available">137,732/)
+  assert.match(stats, /data-stat="main-session"><span class="stat-label">PM session<\/span><span class="stat-value"><strong class="num"><span class="field" data-state="available">137,732<\/span><\/strong><span class="muted">whole session</)
   assert.ok(!html.includes('<dt>Main session</dt>'))
 })
 
@@ -355,12 +362,12 @@ test('--watch rewrites the page from the instance, and --refresh adds the reload
   const child = spawn(process.execPath, [SCRIPT, '--instance', inst, '--out', out, '--watch', '1', '--refresh'], { stdio: 'ignore' })
   try {
     assert.ok(await until(() => existsSync(out) && readFileSync(out, 'utf8').includes('</html>')), 'first page written')
-    assert.match(readFileSync(out, 'utf8'), /<meta http-equiv="refresh" content="1">/)
+    assert.match(readFileSync(out, 'utf8'), /^<!doctype html>\n<html lang="en" data-refresh="1">/, 'the page script reloads it: a reload tag would drop the fragment')
     editJSON(batchFile(inst, 'batch.json'), b => ({ ...b, tickets: b.tickets.map(t => ({ ...t, title: 'Retitled while watching' })) }))
     assert.ok(await until(() => readFileSync(out, 'utf8').includes('Retitled while watching')), 'page rewritten from the changed instance')
   } finally { child.kill() }
   const once = execFileSync(process.execPath, [SCRIPT, '--instance', inst, '--now', NOW.toISOString()], { encoding: 'utf8' })
-  assert.ok(!once.includes('http-equiv="refresh"'), 'no reload tag unless asked')
+  assert.ok(!once.includes('data-refresh=') && !once.includes('http-equiv="refresh"'), 'no reload unless asked')
   for (const [args, message] of [[['--watch', '1'], /--out/], [['--out', out, '--refresh'], /--watch/], [['--out', out, '--watch', '0'], /whole seconds/]]) {
     const r = spawnSync(process.execPath, [SCRIPT, '--instance', inst, ...args], { encoding: 'utf8' })
     assert.equal(r.status, 2)
@@ -517,7 +524,7 @@ test('the statusline script keeps the plan limits where the dashboard reads them
   assert.equal(snap.quota.state, 'available')
   assert.deepEqual(snap.quota.value.windows.map(w => [w.key, w.usedPercentage, w.resetsAt]), [['five_hour', 37, '2025-11-24T19:00:00.000Z'], ['seven_day', 12.5, '2025-11-28T08:00:00.000Z']])
   const html = render(snap)
-  assert.match(html, /data-window="five_hour"><span class="muted">5-hour limit<\/span>[^]*width:37%[^]*37%<\/strong><span class="muted reset">resets 24 Nov, 19:00:00/)
+  assert.match(html, /data-window="five_hour"><span class="muted">5-hour limit<\/span>[^]*width:37%[^]*37%<\/strong><span class="muted reset">resets 24 Nov, 19:00</)
   assert.match(html, /Weekly · all models[^]*width:12.5%/)
   assert.match(html, /data-per-model>Weekly limit per model: not shown, Claude Code does not pass it to the status line/)
   assert.equal(collect(inst, { ...OPTS, now: new Date(now.getTime() + 5 * 60000) }).quota.state, 'stale', 'stale past five minutes')
@@ -935,3 +942,158 @@ test('lifecycle entries the PM opened outside a BATCH block are listed as attend
   assert.equal(missing.attended.state, 'unavailable')
   assert.ok(!render(missing).includes('data-attended'))
 })
+
+const TODO_SCRIPT = fileURLToPath(new URL('../scripts/owner-todo.mjs', import.meta.url))
+const todoCLI = (inst, args, input = '') => spawnSync(process.execPath, [TODO_SCRIPT, ...args, '--instance', inst], { input, encoding: 'utf8' })
+const TODO = {
+  kind: 'environment', title: 'Start the test database', why: 'The tests of T-1 need it, and starting it asks for a password.',
+  blocks: [{ ticket: 'T-1', step: 'exec' }, { step: 'review' }, { note: 'T-9, next batch' }],
+  steps: [{ text: 'Start it.', command: 'sudo service <db> start', expect: 'started' }, { text: 'Tell nobody the password.' }],
+  message: 'T-1 cannot go on.',
+}
+const addTodo = (inst, todo = TODO) => todoCLI(inst, ['add'], JSON.stringify(todo))
+
+test('the PM records an owner to-do, closes it by number, and the record never holds a half-written file', () => {
+  const inst = instance()
+  assert.match(addTodo(inst).stdout, /Owner to-do 1 recorded: Start the test database/)
+  assert.match(addTodo(inst, { ...TODO, kind: 'password', title: 'Second' }).stdout, /Owner to-do 2 recorded/)
+  const [first] = readJSON(join(inst, 'owner-todo.json')).items
+  assert.deepEqual({ ...first, askedAt: null }, { id: 1, ...TODO, askedAt: null, doneAt: null })
+  assert.ok(Math.abs(Date.parse(first.askedAt) - Date.now()) < 60000)
+  assert.equal(todoCLI(inst, ['list']).stdout, '1  environment  Start the test database\n2  password  Second\n')
+  assert.match(todoCLI(inst, ['done', '1']).stdout, /Owner to-do 1 closed/)
+  assert.match(todoCLI(inst, ['done', '1']).stdout, /already closed/, 'closing twice changes nothing')
+  assert.equal(todoCLI(inst, ['list']).stdout, '2  password  Second\n')
+  assert.match(addTodo(inst, { ...TODO, title: 'Third' }).stdout, /Owner to-do 3 recorded/, 'a closed number is not given again')
+  const missing = todoCLI(inst, ['done', '9'])
+  assert.deepEqual([missing.status, /no to-do 9; open ones: 2, 3/.test(missing.stderr)], [2, true])
+  assert.deepEqual(readdirSync(inst).filter(name => name.includes('.tmp') || name.includes('.lock')), [])
+})
+
+test('to-dos recorded at the same moment each get their own number and none is lost', async () => {
+  const inst = instance(), count = 8
+  const add = n => new Promise(done => {
+    const child = spawn(process.execPath, [TODO_SCRIPT, 'add', '--instance', inst], { stdio: ['pipe', 'ignore', 'ignore'] })
+    child.on('close', done)
+    child.stdin.end(JSON.stringify({ ...TODO, title: `To-do ${n}` }))
+  })
+  assert.deepEqual(await Promise.all(Array.from({ length: count }, (_, n) => add(n))), Array(count).fill(0))
+  const items = readJSON(join(inst, 'owner-todo.json')).items
+  assert.deepEqual(items.map(item => item.id), Array.from({ length: count }, (_, n) => n + 1))
+  assert.equal(new Set(items.map(item => item.title)).size, count)
+  assert.ok(!existsSync(join(inst, 'owner-todo.json.lock')))
+})
+
+test('a to-do the dashboard could not show is refused with the field that is wrong, and nothing is written', () => {
+  const inst = instance()
+  const refused = [
+    [{ ...TODO, kind: 'chore' }, /kind must be one of environment, security, password, other/],
+    [{ ...TODO, title: ' ' }, /title must be text/],
+    [{ ...TODO, blocks: [] }, /blocks must be a list with at least one entry/],
+    [{ ...TODO, blocks: [{ ticket: 'T-1', step: 'review' }] }, /blocks\[0\] must be one of/],
+    [{ ...TODO, steps: [{ text: 'x', expect: 'y' }] }, /steps\[0\]\.expect needs a command/],
+    [{ ...TODO, steps: [{ text: 'x', cmd: 'y' }] }, /steps\[0\] has an unknown key: cmd/],
+    [{ ...TODO, password: 'x' }, /the to-do has an unknown key: password/],
+  ]
+  for (const [todo, message] of refused) {
+    const r = addTodo(inst, todo)
+    assert.equal(r.status, 2)
+    assert.match(r.stderr, message)
+  }
+  assert.equal(todoCLI(inst, ['add'], 'not json').status, 2)
+  assert.ok(!existsSync(join(inst, 'owner-todo.json')))
+  assert.equal(spawnSync(process.execPath, [TODO_SCRIPT, 'list'], { encoding: 'utf8' }).status, 2, '--instance is required')
+})
+
+test('the snapshot holds the open to-dos only, and says so when the record cannot be read', () => {
+  const inst = instance()
+  assert.deepEqual([collect(inst, OPTS).todos.state, collect(inst, OPTS).todos.value], ['derived', []])
+  assert.match(page(inst), /data-todo-empty>Nothing waits for the owner\./)
+  assert.doesNotMatch(page(inst), /class="count"/, 'no count without a to-do')
+  addTodo(inst)
+  addTodo(inst, { ...TODO, title: 'Second' })
+  todoCLI(inst, ['done', '1'])
+  const snap = collect(inst, OPTS)
+  assert.deepEqual([snap.todos.state, snap.todos.value.map(todo => todo.title)], ['available', ['Second']])
+  assert.ok(snap.sources.find(source => source.name === 'owner to-do').found)
+  writeFileSync(join(inst, 'owner-todo.json'), JSON.stringify({ items: [{ id: 1, kind: 'environment', title: 'No steps', why: 'x', blocks: [{ note: 'x' }], askedAt: NOW.toISOString() }] }))
+  const broken = collect(inst, OPTS)
+  assert.deepEqual([broken.todos.state, broken.todos.reason], ['unavailable', 'owner-todo.json is not readable: items[0]: steps must be a list with at least one entry'])
+  assert.match(render(broken), /data-todo-state="unavailable"[^]*steps must be a list with at least one entry/)
+  const entry = { id: 1, ...TODO, askedAt: NOW.toISOString(), doneAt: null }
+  for (const [items, wrong] of [[[entry, entry], /two to-dos have the number 1/], [[{ ...entry, askedAt: '1' }], /askedAt and doneAt must be ISO times/]]) {
+    writeFileSync(join(inst, 'owner-todo.json'), JSON.stringify({ items }))
+    assert.match(collect(inst, OPTS).todos.reason, wrong)
+    assert.equal(todoCLI(inst, ['done', '1']).status, 2, 'the script does not write over a record it cannot read')
+  }
+})
+
+test('the page lists each to-do with its commands in order, and marks the step that waits for the owner', () => {
+  const inst = instance(), evil = '<img src=x onerror=alert(1)>'
+  addTodo(inst, { ...TODO, title: evil, steps: [{ text: 'Run it.', command: `echo "${evil}" && true` }] })
+  addTodo(inst, { ...TODO, title: 'Registry login', blocks: [{ step: 'delivery' }] })
+  addTodo(inst, { ...TODO, title: 'Later', blocks: [{ note: 'T-9, next batch' }, { ticket: 'T-1', step: 'check' }] })
+  const html = page(inst), card = id => html.slice(html.lastIndexOf('<button', html.indexOf(`data-select-node="${id}"`)), html.indexOf('</button>', html.indexOf(`data-select-node="${id}"`)))
+  assert.match(html, /data-todo-toggle[^>]*>[^]*?<span class="count">3<\/span>/)
+  assert.match(card('0.exec'), /class="node amber selected"[^>]*data-open-todo="1"[^]*Awaiting owner[^]*To do 1/)
+  assert.match(card('delivery'), /class="node amber"[^>]*data-open-todo="2"/)
+  assert.doesNotMatch(card('0.check'), /data-open-todo/, 'only the first thing a to-do blocks waits now')
+  const item = html.slice(html.indexOf('data-todo-item="1"'), html.indexOf('data-todo-item="2"'))
+  assert.match(item, /class="pill">Environment<[^]*Blocks T-1 · Implement/)
+  assert.match(item, /<span class="chip now">T-1 · Implement<\/span><span class="chip">Review<\/span><span class="chip">T-9, next batch<\/span>/)
+  assert.match(item, /<code>echo &quot;&lt;img src=x onerror=alert\(1\)&gt;&quot; &amp;&amp; true<\/code><button class="copy" data-copy/)
+  assert.match(item, /2\.<\/strong> Tell the PM\. Type this in the PM session\.<\/span><span class="cmd"><code>done 1<\/code>/, 'the last step is how the to-do gets closed')
+  assert.match(item, /Show the PM&#39;s message|Show the PM's message/)
+  assert.ok(!html.includes('<img src=x'))
+  assert.match(html, /class="todo-item" data-todo-item="3"/, 'a to-do that blocks nothing of this batch is not marked as waiting now')
+  assert.match(html, /class="todo-item now" data-todo-item="2"/)
+
+  // A step that is done no longer waits, whatever the record says: neither its card nor the to-do is marked.
+  const done = secondRun(instance())
+  addTodo(done)
+  assert.doesNotMatch(page(done), /data-open-todo/)
+  assert.match(page(done), /class="todo-item" data-todo-item="1"/)
+
+  // Two to-dos on one step: the card names the oldest, both are marked.
+  const two = instance()
+  addTodo(two)
+  addTodo(two, { ...TODO, title: 'Also needed' })
+  assert.match(page(two), /data-select-node="0\.exec"[^>]*data-open-todo="1"/)
+  assert.equal((page(two).match(/class="todo-item now"/g) ?? []).length, 2)
+})
+
+test('review, closing commit and delivery are steps of the batch, each with its own state', () => {
+  const steps = html => Object.fromEntries(['review', 'commit', 'delivery'].map(key => [key, /data-node-state="([a-z]+)"/.exec(html.slice(html.indexOf(`data-select-node="${key}"`)))[1]]))
+  assert.deepEqual(steps(page(instance())), { review: 'skipped', commit: 'archived', delivery: 'pending' }, 'a batch archived without commit, no reviewer required')
+  assert.deepEqual(steps(page(openBatch(instance()))), { review: 'pending', commit: 'pending', delivery: 'pending' })
+  const inst = secondRun(instance()), html = page(inst)
+  assert.deepEqual(steps(html), { review: 'waiting', commit: 'done', delivery: 'pending' }, 'one verdict is still awaited')
+  assert.match(stepPanel(html, 'review'), /T-1: security: passed · architect: awaiting verdict/)
+  assert.match(stepPanel(html, 'commit'), /T-1: <span class="field" data-state="available">Committed bbbbbbbb<[^]*<dt>Commits<\/dt><dd>1 of 1 tickets<\/dd>/)
+  assert.match(stepPanel(html, 'delivery'), /no delivery recorded yet: rw-batch\.mjs deliver/)
+  const verdict = (reviewer, value) => ({ reviewer, attempt: 3, outcome: 'accepted', tickets: [{ id: 'T-1', verdict: value }] })
+  editJSON(join(inst, 'batches', RUN2, 'reviews.json'), r => ({ ...r, entries: [...r.entries, verdict('architect', 'passed')] }))
+  writeFileSync(join(inst, 'batches', RUN2, 'delivery.jsonl'), `${JSON.stringify({ state: 'pushed', ref: 'origin/work' })}\n`)
+  assert.deepEqual(steps(page(inst)), { review: 'done', commit: 'done', delivery: 'running' })
+  assert.match(page(inst), /data-select-node="delivery"[^]*?<span class="node-state">pushed<\/span>/, 'the node says the state deliver recorded')
+  editJSON(join(inst, 'batches', RUN2, 'reviews.json'), r => ({ ...r, entries: [...r.entries, { reviewer: 'architect', attempt: 4, outcome: 'refused', tickets: [] }] }))
+  assert.equal(steps(page(inst)).review, 'waiting', 'a refused attempt can be retried: the verdict is still awaited')
+  for (const final of ['rejected', 'not-obtained']) {
+    editJSON(join(inst, 'batches', RUN2, 'reviews.json'), r => ({ ...r, entries: [...r.entries, verdict('architect', final)] }))
+    assert.equal(steps(page(inst)).review, 'failed', final)
+  }
+  writeFileSync(join(inst, 'batches', RUN2, 'delivery.jsonl'), `${JSON.stringify({ state: 'merged', ref: '!7' })}\n`)
+  assert.equal(steps(page(inst)).delivery, 'done')
+})
+
+test('the page keeps one script, in the head, and two panes that scroll on their own', () => {
+  const html = page(instance())
+  assert.ok(html.indexOf('<script>') < html.indexOf('</head>'), 'the theme is set before the body is drawn')
+  assert.match(html, new RegExp(`class="dash" data-run="${RUN}"`), 'a selected step is kept for its own batch only')
+  assert.deepEqual([...html.matchAll(/data-scroll="(\w+)"/g)].map(m => m[1]), ['y', 'ty'])
+  for (const control of ['data-theme-switch', 'data-todo-toggle', 'data-todo-mode="full"', 'data-todo-mode="panel"', 'data-todo-mode="hidden"']) assert.ok(html.includes(control), control)
+  const sections = [...html.matchAll(/data-more="(\w+)" aria-expanded="false"/g)].map(m => m[1])
+  assert.deepEqual(sections, ['review', 'batch', 'quota'], 'closed until asked for; no history with one batch, no attended work without a lifecycle')
+  for (const key of sections) assert.match(html, new RegExp(`data-more-panel="${key}" hidden`))
+})
+

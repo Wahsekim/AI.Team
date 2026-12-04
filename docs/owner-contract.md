@@ -44,6 +44,10 @@ the human side. Cross-linked from `charter.template.md` and `CLAUDE.md`.
    whole-state restore nothing continues automatically until you have stopped
    and reviewed each affected ticket
    (`docs/design/router-worker/storage-policy.md`).
+8. **Owner to-do.** Steps only you can run (a password, a login, a service
+   that needs sudo) are listed in the dashboard's to-do panel with their
+   commands in order. Run them, then tell the PM `done <number>`; the PM
+   closes the to-do (`docs/dashboard.md`, "Owner to-do").
 
 ## SAFE-MODE (owner absent)
 
