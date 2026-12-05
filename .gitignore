@@ -16,6 +16,8 @@
 .claude/settings.local.json
 # Account plan usage sampled by scripts/quota-statusline.mjs
 .claude/quota.json
+# Owner to-do record written by scripts/owner-todo.mjs: the commands of one machine
+/owner-todo.json
 
 # Runtime artifacts from verifies / watchdog (may capture app state or PII)
 screenshots/

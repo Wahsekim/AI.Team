@@ -1198,6 +1198,54 @@ test('an escalation says what happened to its ticket, whatever its kind, and no 
   assert.doesNotMatch(neither, /data-todo-empty/)
 })
 
+test('add keeps the record out of Git: its commands are those of one machine', () => {
+  // Neither the machine's Git settings nor a Git hook running the suite decides what is ignored here.
+  const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...env } = homeEnv(userHome())
+  const git = (dir, ...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', env })
+  const addTodo = (inst, todo = TODO) => spawnSync(process.execPath, [TODO_SCRIPT, 'add', '--instance', inst], { input: JSON.stringify(todo), encoding: 'utf8', env })
+  const repo = () => { const dir = instance(); git(dir, 'init', '-q'); return dir }
+  assert.match(readFileSync(new URL('../.gitignore', import.meta.url), 'utf8'), /^\/owner-todo\.json$/m, 'a single-root deployment ignores it from the kit\'s own .gitignore')
+
+  const outside = instance()
+  assert.doesNotMatch(addTodo(outside).stdout, /gitignore/)
+  assert.ok(!existsSync(join(outside, '.gitignore')), 'no .gitignore outside a Git work tree')
+
+  const inst = repo(), ignore = join(inst, '.gitignore')
+  writeFileSync(ignore, 'node_modules/')
+  const first = addTodo(inst)
+  assert.match(first.stdout, /Owner to-do 1 recorded[^]*ignored: added \/owner-todo\.json to .*\.gitignore.*Commit that change/)
+  assert.equal(readFileSync(ignore, 'utf8'), 'node_modules/\n/owner-todo.json\n')
+  assert.equal(git(inst, 'status', '--porcelain', '--', 'owner-todo.json').stdout, '')
+  assert.doesNotMatch(addTodo(inst).stdout, /gitignore/, 'the rule is added once')
+  assert.equal(readFileSync(ignore, 'utf8'), 'node_modules/\n/owner-todo.json\n')
+
+  const covered = repo()
+  writeFileSync(join(covered, '.gitignore'), '*.json\n')
+  addTodo(covered)
+  assert.equal(readFileSync(join(covered, '.gitignore'), 'utf8'), '*.json\n', 'a wider rule already covers it')
+
+  // An ignore line does not apply to a file Git already tracks: the script names the command that stops tracking it.
+  const tracked = repo()
+  addTodo(tracked)
+  git(tracked, 'add', '-f', 'owner-todo.json')
+  assert.match(addTodo(tracked).stdout, /tracked: Git already tracks owner-todo\.json[^]*rm --cached owner-todo\.json/)
+
+  // The to-do matters more than the rule: a .gitignore the script will not write is named, and the to-do is recorded.
+  if (process.platform !== 'win32') {
+    const linked = repo(), target = join(mkdtempSync(join(tmpdir(), 'dashboard-target-')), 'ignore')
+    writeFileSync(target, '')
+    symlinkSync(target, join(linked, '.gitignore'))
+    const r = addTodo(linked)
+    assert.equal(r.status, 0)
+    assert.match(r.stdout, /Owner to-do 1 recorded/)
+    assert.match(r.stdout, /not ignored: .*\.gitignore is a symbolic link, which is not followed; add the line \/owner-todo\.json/)
+    assert.equal(readFileSync(target, 'utf8'), '')
+  }
+  const folder = repo()
+  mkdirSync(join(folder, '.gitignore'))
+  assert.match(addTodo(folder).stdout, /Owner to-do 1 recorded[^]*not ignored: .*\.gitignore is not a regular file; add the line/)
+})
+
 test('the PM cannot record an escalation: the kit raises those', () => {
   const inst = instance()
   const refused = todoCLI(inst, ['add'], JSON.stringify({ ...TODO, kind: 'escalation' }))

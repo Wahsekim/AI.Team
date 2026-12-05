@@ -6,8 +6,9 @@
 //   node <kit>/scripts/owner-todo.mjs list --instance <root>               the open to-dos
 // A to-do holds commands, never a password, token or key value: the owner types those at the prompt.
 // Record and fields: docs/dashboard.md, "Owner to-do".
-import { readFileSync, writeFileSync, renameSync, rmSync, mkdirSync, rmdirSync, existsSync, statSync } from 'node:fs'
+import { readFileSync, writeFileSync, appendFileSync, renameSync, rmSync, mkdirSync, rmdirSync, existsSync, statSync, lstatSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { TODO_FILE, checkItem, readRecord } from '../src/dashboard/todo.mjs'
 
 const LOCK_WAIT_MS = 5000
@@ -45,6 +46,28 @@ function save(root, record) {
   }
 }
 
+// The record holds the commands of one machine. In a Git work tree, add puts it in the instance's .gitignore when no
+// rule covers it: check-ignore exits 1 for such a path, and 128 outside a work tree, where nothing is written.
+// Returns what to tell the PM; a .gitignore that cannot be written does not stop the to-do.
+function keepOutOfGit(root) {
+  const git = (...args) => spawnSync('git', ['-C', root, ...args]).status
+  const path = join(root, '.gitignore'), rule = `/${TODO_FILE}`, said = []
+  if (git('check-ignore', '-q', '--no-index', TODO_FILE) === 1) {
+    const stat = lstatSync(path, { throwIfNoEntry: false })
+    try {
+      if (stat && !stat.isFile()) throw new Error(stat.isSymbolicLink() ? `${path} is a symbolic link, which is not followed` : `${path} is not a regular file`)
+      const text = stat ? readFileSync(path, 'utf8') : ''
+      appendFileSync(path, `${text === '' || text.endsWith('\n') ? '' : '\n'}${rule}\n`)
+      said.push(`ignored: added ${rule} to ${path}, the record is local to this machine. Commit that change`)
+    } catch (error) {
+      said.push(`not ignored: ${error.message}; add the line ${rule} to the .gitignore of the instance`)
+    }
+  }
+  if (git('ls-files', '--error-unmatch', '--', TODO_FILE) === 0)
+    said.push(`tracked: Git already tracks ${TODO_FILE}, and an ignore line does not apply to a tracked file. In the instance folder, run git rm --cached ${TODO_FILE}, then commit`)
+  return said
+}
+
 // Two calls at once would each read the list, and the last to write would drop the other's to-do.
 // `change(record)` returns { record, said }; a record left as it is is not rewritten.
 function update(root, change) {
@@ -77,7 +100,7 @@ try {
       const next = Math.max(0, ...record.items.map(entry => entry.id)) + 1
       return {
         record: { ...record, items: [...record.items, { id: next, ...item, askedAt: new Date().toISOString(), doneAt: null }] },
-        said: `Owner to-do ${next} recorded: ${item.title}. The owner answers "done ${next}" in this session; then run: owner-todo.mjs done ${next} --instance <root>`,
+        said: [`Owner to-do ${next} recorded: ${item.title}. The owner answers "done ${next}" in this session; then run: owner-todo.mjs done ${next} --instance <root>`, ...keepOutOfGit(root)].join('\n'),
       }
     }))
   } else {
