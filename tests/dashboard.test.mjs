@@ -1114,18 +1114,22 @@ test('an open escalation is an owner to-do the kit raises itself, until the owne
   const html = render(snap), item = id => html.slice(html.indexOf(`data-todo-item="${id}"`), html.indexOf('data-todo-item="', html.indexOf(`data-todo-item="${id}"`) + 1))
   assert.match(html, /data-todo-toggle[^>]*>[^]*?<span class="count">3<\/span>/)
   assert.ok(html.indexOf('data-todo-item="E1"') < html.indexOf('data-todo-item="E3"') && html.indexOf('data-todo-item="E3"') < html.indexOf('data-todo-item="1"'), 'escalations first, then what the PM recorded')
-  assert.match(item('E1'), /class="pill">Escalation<[^]*asked 24 Nov, 17:00[^]*Review rejected T-7 twice[^]*Blocks T-7 in later batches/)
+  assert.match(item('E1'), /class="pill">Escalation<[^]*asked 24 Nov, 17:00[^]*Review rejected T-7 again[^]*Blocks T-7 in later batches/)
   assert.match(item('E1'), /T-7 was rejected in batches rw-a and rw-b\./)
   assert.match(item('E1'), /<code>node kit\/scripts\/team-mode\.mjs acknowledge ESC-T-7-rw-b --instance \.<\/code><button class="copy" data-copy/)
-  assert.match(item('E1'), /rw-a · security · rejected: &lt;img src=x onerror=alert\(1\)&gt;\nrw-b · security · rejected: The token is still logged\./)
+  assert.match(item('E1'), /rw-a · T-7 · security · rejected: &lt;img src=x onerror=alert\(1\)&gt;\nrw-b · T-7 · security · rejected: The token is still logged\./)
   assert.doesNotMatch(item('E1'), /done E1|Tell the PM\. Type this/, 'the owner lifts an escalation; no PM command closes it')
   assert.match(item('E3'), /T-8 ran 3 times without a commit/)
   assert.doesNotMatch(item('E3'), /asked /, 'a time that is not a time is left out')
   assert.match(item('1'), /<code>done 1<\/code>/)
   assert.ok(!html.includes('<img src=x'))
 
-  // Lifted at a terminal for the escalation as it stands: it leaves the list, and the other keeps its number.
-  appendFileSync(join(inst, 'reviews/acknowledged.jsonl'), JSON.stringify({ id: rejected.id, escalationDigest: digest(rejected), atTerminal: true }) + '\n')
+  // Only a line written at a terminal for the escalation as it stands lifts it; it then leaves the list, and the other keeps its number.
+  const ack = line => appendFileSync(join(inst, 'reviews/acknowledged.jsonl'), JSON.stringify({ id: rejected.id, escalationDigest: digest(rejected), atTerminal: true, ...line }) + '\n')
+  ack({ atTerminal: false })
+  ack({ escalationDigest: digest({ ...rejected, ticket: 'T-9' }) })
+  assert.deepEqual(collect(inst, OPTS).escalations.value.map(todo => todo.id), ['E1', 'E3'])
+  ack({})
   assert.deepEqual(collect(inst, OPTS).escalations.value.map(todo => todo.id), ['E3'])
 
   // The PM's record cannot be read: the page says so and still lists what the kit raised.
@@ -1138,6 +1142,41 @@ test('an open escalation is an owner to-do the kit raises itself, until the owne
   // An id is put in a command the owner copies: one that is not a plain word is quoted.
   writeFileSync(join(inst, 'reviews/escalations.jsonl'), JSON.stringify({ ...spent, id: "ESC-x; rm -rf ~ 'y'" }) + '\n')
   assert.match(page(inst), /acknowledge &#39;ESC-x; rm -rf ~ &#39;\\&#39;&#39;y&#39;\\&#39;&#39;&#39; --instance \./)
+})
+
+test('an escalation says what happened to its ticket, whatever its kind, and no line of the file stops the page', () => {
+  const inst = instance(), entry = (n, more) => ({ id: `ESC-${n}`, ticket: `T-${n}`, runIds: ['rw-a', 'rw-b'], paths: [], at: '2026-11-24T17:00:00.000Z', ...more })
+  const write = rows => { mkdirSync(join(inst, 'reviews'), { recursive: true }); writeFileSync(join(inst, 'reviews/escalations.jsonl'), rows.map(row => JSON.stringify(row) + '\n').join('')) }
+  const todos = () => collect(inst, OPTS).escalations.value
+  write([
+    entry(1, { kind: 'review-not-obtained-again' }),
+    entry(2, { kind: 'repeated-adverse' }),
+    entry(3, { kind: 'second-rejection', runIds: ['rw-a', 'rw-b', 'rw-c'] }),
+    entry(4, { kind: 'second-rejection', findings: [{ ticket: 'T-0', runId: 'rw-a', reviewer: 'security', outcome: 'rejected', finding: 'First.' }, { ticket: 'T-4', runId: 'rw-b', reviewer: 'security', outcome: 'rejected', finding: 'Second.' }] }),
+    entry(5, { kind: 'constructor' }),
+    entry(6, { kind: 'attempts-exhausted', ticket: 6, runIds: 'rw-a' }),
+    5, [], { id: 'ESC-7' }, { ticket: 'T-8' },
+  ])
+  assert.deepEqual(todos().map(todo => [todo.id, todo.title]), [
+    ['E1', 'T-1 could not be reviewed again'], ['E2', 'T-2 was rejected or could not be reviewed again'], ['E3', 'Review rejected T-3 again'],
+    ['E4', 'Review rejected T-4 again'], ['E5', 'T-5 was escalated'], ['E6', '6 ran 0 times without a commit'],
+  ])
+  assert.match(todos()[0].why, /^T-1 could not be reviewed in batches rw-a and rw-b\. /)
+  assert.match(todos()[2].why, /^T-3 was rejected in batches rw-a, rw-b and rw-c\. /)
+  assert.match(todos()[3].why, /^T-4 \(resuming the work of T-0\) was rejected in batches rw-a and rw-b\. /)
+  assert.equal(todos()[3].message, 'rw-a · T-0 · security · rejected: First.\nrw-b · T-4 · security · rejected: Second.')
+  assert.match(todos()[4].why, /^T-5 was escalated in batches rw-a and rw-b\. /)
+  assert.match(todos()[4].steps[0].text, /Read the line of ESC-5 in pm-decisions\.md\./)
+  assert.doesNotThrow(() => page(inst))
+
+  // A line the kit cannot compare with its acknowledgement: the page says the escalations are not readable and keeps the PM's to-dos.
+  addTodo(inst)
+  writeFileSync(join(inst, 'reviews/escalations.jsonl'), '{"id":"ESC-1","ticket":"T-1","x":1e400}\n')
+  writeFileSync(join(inst, 'reviews/acknowledged.jsonl'), '{"id":"ESC-1","atTerminal":true,"escalationDigest":"x"}\n')
+  const snap = collect(inst, OPTS)
+  assert.equal(snap.escalations.state, 'unavailable')
+  assert.match(snap.escalations.reason, /^reviews\/escalations\.jsonl is not readable: /)
+  assert.match(render(snap), /reviews\/escalations\.jsonl is not readable[^]*data-todo-item="1"/)
 })
 
 test('the PM cannot record an escalation: the kit raises those', () => {

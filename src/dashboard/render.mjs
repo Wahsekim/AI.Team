@@ -67,7 +67,7 @@ function quotaDetail(snap, t) {
 }
 
 // What waits for the owner: the escalations the kit raised, then what the PM recorded.
-const ownerTodos = snap => [...snap.escalations.value, ...(snap.todos.value ?? [])]
+const ownerTodos = snap => [...(snap.escalations.value ?? []), ...(snap.todos.value ?? [])]
 
 function todoButton(snap) {
   const n = ownerTodos(snap).length
@@ -368,7 +368,7 @@ function todoItem(todo, now, t) {
 
 function todoPanel(snap, now, t) {
   const todos = ownerTodos(snap)
-  const unread = snap.todos.value ? '' : `<p>${field(snap.todos, String, { reason: true })}</p>`
+  const unread = [snap.escalations, snap.todos].filter(source => !source.value).map(source => `<p>${field(source, String, { reason: true })}</p>`).join('')
   const list = todos.length ? `<p class="muted todo-hint">${S.todo.hint}</p>${unread}<div class="todo-list" style="--n:${todos.length}">${todos.map(todo => todoItem(todo, now.has(todo.id), t)).join('')}</div>`
     : unread || `<p class="muted" data-todo-empty>${S.todo.none}</p>`
   const mode = (to, label) => `<button class="panel-button" data-todo-mode="${to}">${label}</button>`
