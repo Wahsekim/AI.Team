@@ -1199,10 +1199,12 @@ test('an escalation says what happened to its ticket, whatever its kind, and no 
 })
 
 test('add keeps the record out of Git: its commands are those of one machine', () => {
-  const git = (dir, ...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' })
+  // Neither the machine's Git settings nor a Git hook running the suite decides what is ignored here.
+  const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...env } = homeEnv(userHome())
+  const git = (dir, ...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', env })
+  const addTodo = (inst, todo = TODO) => spawnSync(process.execPath, [TODO_SCRIPT, 'add', '--instance', inst], { input: JSON.stringify(todo), encoding: 'utf8', env })
   const repo = () => { const dir = instance(); git(dir, 'init', '-q'); return dir }
-  const KIT = fileURLToPath(new URL('..', import.meta.url))
-  assert.equal(git(KIT, 'check-ignore', '-q', '--no-index', 'owner-todo.json').status, 0, 'a single-root deployment ignores it from the kit\'s own .gitignore')
+  assert.match(readFileSync(new URL('../.gitignore', import.meta.url), 'utf8'), /^\/owner-todo\.json$/m, 'a single-root deployment ignores it from the kit\'s own .gitignore')
 
   const outside = instance()
   assert.doesNotMatch(addTodo(outside).stdout, /gitignore/)
@@ -1236,9 +1238,12 @@ test('add keeps the record out of Git: its commands are those of one machine', (
     const r = addTodo(linked)
     assert.equal(r.status, 0)
     assert.match(r.stdout, /Owner to-do 1 recorded/)
-    assert.match(r.stdout, /not ignored: .*\.gitignore is not a regular file[^]*add the line \/owner-todo\.json/)
+    assert.match(r.stdout, /not ignored: .*\.gitignore is a symbolic link, which is not followed; add the line \/owner-todo\.json/)
     assert.equal(readFileSync(target, 'utf8'), '')
   }
+  const folder = repo()
+  mkdirSync(join(folder, '.gitignore'))
+  assert.match(addTodo(folder).stdout, /Owner to-do 1 recorded[^]*not ignored: .*\.gitignore is not a regular file; add the line/)
 })
 
 test('the PM cannot record an escalation: the kit raises those', () => {

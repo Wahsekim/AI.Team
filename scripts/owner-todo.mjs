@@ -55,7 +55,7 @@ function keepOutOfGit(root) {
   if (git('check-ignore', '-q', '--no-index', TODO_FILE) === 1) {
     const stat = lstatSync(path, { throwIfNoEntry: false })
     try {
-      if (stat && !stat.isFile()) throw new Error(`${path} is not a regular file (a symbolic link is not followed)`)
+      if (stat && !stat.isFile()) throw new Error(stat.isSymbolicLink() ? `${path} is a symbolic link, which is not followed` : `${path} is not a regular file`)
       const text = stat ? readFileSync(path, 'utf8') : ''
       appendFileSync(path, `${text === '' || text.endsWith('\n') ? '' : '\n'}${rule}\n`)
       said.push(`ignored: added ${rule} to ${path}, the record is local to this machine. Commit that change`)
