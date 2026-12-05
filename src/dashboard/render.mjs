@@ -69,9 +69,16 @@ function quotaDetail(snap, t) {
 // What waits for the owner: the escalations the kit raised, then what the PM recorded.
 const ownerTodos = snap => [...(snap.escalations.value ?? []), ...(snap.todos.value ?? [])]
 
+const unreadTodos = snap => [snap.escalations, snap.todos].filter(source => !source.value)
+// While a source cannot be read the count is a lower bound, never "nothing": 2+ or ?.
+function todoCount(snap) {
+  const n = ownerTodos(snap).length, unread = unreadTodos(snap).length
+  return n || unread ? `<span class="count">${unread ? (n ? `${int(n)}+` : '?') : int(n)}</span>` : ''
+}
+
 function todoButton(snap) {
-  const n = ownerTodos(snap).length
-  return `<button class="todo-button${n ? '' : ' empty'}" data-todo-toggle aria-expanded="false" aria-controls="todo">${icon('list-checks')}<span>${S.todo.button}</span>${n ? `<span class="count">${int(n)}</span>` : ''}</button>`
+  const count = todoCount(snap)
+  return `<button class="todo-button${count ? '' : ' empty'}"${unreadTodos(snap).length ? ' data-todo-unread' : ''} data-todo-toggle aria-expanded="false" aria-controls="todo">${icon('list-checks')}<span>${S.todo.button}</span>${count}</button>`
 }
 
 function appbar(snap, t) {
@@ -368,11 +375,11 @@ function todoItem(todo, now, t) {
 
 function todoPanel(snap, now, t) {
   const todos = ownerTodos(snap)
-  const unread = [snap.escalations, snap.todos].filter(source => !source.value).map(source => `<p>${field(source, String, { reason: true })}</p>`).join('')
+  const unread = unreadTodos(snap).map(source => `<p>${field(source, String, { reason: true })}</p>`).join('')
   const list = todos.length ? `<p class="muted todo-hint">${S.todo.hint}</p>${unread}<div class="todo-list" style="--n:${todos.length}">${todos.map(todo => todoItem(todo, now.has(todo.id), t)).join('')}</div>`
     : unread || `<p class="muted" data-todo-empty>${S.todo.none}</p>`
   const mode = (to, label) => `<button class="panel-button" data-todo-mode="${to}">${label}</button>`
-  return `<aside class="todo" id="todo" aria-label="${S.todo.title}" data-scroll="ty" data-todo-state="${snap.todos.state}"><div class="todo-inner"><div class="todo-top"><div class="flex">${icon('list-checks')}<h2>${S.todo.title}</h2>${todos.length ? `<span class="count">${int(todos.length)}</span>` : ''}</div>
+  return `<aside class="todo" id="todo" aria-label="${S.todo.title}" data-scroll="ty" data-todo-state="${unreadTodos(snap).length ? 'unavailable' : snap.todos.state}"><div class="todo-inner"><div class="todo-top"><div class="flex">${icon('list-checks')}<h2>${S.todo.title}</h2>${todoCount(snap)}</div>
 <div class="flex">${mode('full', `${icon('maximize-2')}${S.todo.expand}`)}${mode('panel', `${icon('panel-right')}${S.todo.side}`)}${mode('hidden', `${S.todo.hide}${icon('chevron-right')}`)}</div></div>
 <div class="todo-body">${list}</div></div></aside>`
 }

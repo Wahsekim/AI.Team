@@ -14,27 +14,29 @@ const LIFT = 'The kit does not plan it again until you have read the escalation 
 const list = new Intl.ListFormat('en-GB', { type: 'conjunction' })
 const text = value => typeof value === 'string' && value.trim() !== ''
 const named = value => text(value) || Number.isFinite(value)
+// A line written by hand can hold anything: what is not a word or a number is shown as unknown.
+const say = value => (named(value) ? String(value) : '?')
 // The id goes into a command the owner copies into a shell.
 const word = id => (/^[\w.-]+$/.test(id) ? id : `'${id.replaceAll("'", "'\\''")}'`)
 
 function todo({ number, entry }) {
-  const id = String(entry.id), tk = String(entry.ticket), runs = Array.isArray(entry.runIds) ? entry.runIds.map(String) : [], batches = runs.length ? ` in batches ${list.format(runs)}` : ''
+  const id = String(entry.id), tk = String(entry.ticket), runs = Array.isArray(entry.runIds) ? entry.runIds.filter(named).map(String) : [], batches = runs.length ? ` in batches ${list.format(runs)}` : ''
   const spent = entry.kind === 'attempts-exhausted', review = REVIEW.get(entry.kind) ?? { title: () => `${tk} was escalated`, said: 'was escalated' }
   const ran = `${tk} ran ${runs.length} times without a commit`
-  const findings = (Array.isArray(entry.findings) ? entry.findings : []).filter(item => text(item?.finding))
+  const findings = Array.isArray(entry.findings) ? entry.findings.filter(item => item && typeof item === 'object') : [], found = findings.filter(item => text(item.finding))
   // A ticket that resumed saved work carries the findings of the ticket it resumed.
-  const before = [...new Set(findings.map(item => String(item.ticket)).filter(other => other.toLowerCase() !== tk.toLowerCase()))]
+  const before = [...new Set(findings.filter(item => named(item.ticket)).map(item => String(item.ticket)).filter(other => other.toLowerCase() !== tk.toLowerCase()))]
   return {
     id: `E${number}`, kind: 'escalation',
     title: spent ? ran : review.title(tk),
     why: `${spent ? ran : `${tk}${before.length ? ` (resuming the work of ${list.format(before)})` : ''} ${review.said}`}${batches}. ${LIFT}`,
     blocks: [{ note: `${tk} in later batches` }, { note: spent ? 'Tickets that continue its work or depend on it' : 'Tickets that share its files or depend on it' }],
     steps: [
-      { text: findings.length ? 'Read what the reviewers found, below.' : `Read the line of ${id} in pm-decisions.md.` },
+      { text: found.length ? 'Read what the reviewers found, below.' : `Read the line of ${id} in pm-decisions.md.` },
       { text: 'Lift the block. Run this in the instance folder, in a terminal, and type the code it asks for.', command: `node kit/scripts/team-mode.mjs acknowledge ${word(id)} --instance .` },
       { text: 'Tell the PM that the ticket may be planned again. This to-do leaves the page by itself.' },
     ],
-    ...(findings.length && { message: findings.map(item => `${item.runId} · ${item.ticket} · ${item.reviewer} · ${item.outcome}: ${item.finding}`).join('\n') }),
+    ...(found.length && { message: found.map(item => `${say(item.runId)} · ${say(item.ticket)} · ${say(item.reviewer)} · ${say(item.outcome)}: ${item.finding}`).join('\n') }),
     askedAt: text(entry.at) && !Number.isNaN(Date.parse(entry.at)) ? entry.at : null,
   }
 }

@@ -1137,7 +1137,7 @@ test('an open escalation is an owner to-do the kit raises itself, until the owne
   const broken = page(inst)
   assert.match(broken, /owner-todo\.json is not readable/)
   assert.match(broken, /data-todo-item="E3"/)
-  assert.match(broken, /data-todo-toggle[^>]*>[^]*?<span class="count">1<\/span>/)
+  assert.match(broken, /data-todo-toggle[^>]*>[^]*?<span class="count">1\+<\/span>/, 'at least one: the PM\'s to-dos are not counted')
 
   // An id is put in a command the owner copies: one that is not a plain word is quoted.
   writeFileSync(join(inst, 'reviews/escalations.jsonl'), JSON.stringify({ ...spent, id: "ESC-x; rm -rf ~ 'y'" }) + '\n')
@@ -1154,13 +1154,18 @@ test('an escalation says what happened to its ticket, whatever its kind, and no 
     entry(3, { kind: 'second-rejection', runIds: ['rw-a', 'rw-b', 'rw-c'] }),
     entry(4, { kind: 'second-rejection', findings: [{ ticket: 'T-0', runId: 'rw-a', reviewer: 'security', outcome: 'rejected', finding: 'First.' }, { ticket: 'T-4', runId: 'rw-b', reviewer: 'security', outcome: 'rejected', finding: 'Second.' }] }),
     entry(5, { kind: 'constructor' }),
-    entry(6, { kind: 'attempts-exhausted', ticket: 6, runIds: 'rw-a' }),
-    5, [], { id: 'ESC-7' }, { ticket: 'T-8' },
+    entry(6, { kind: 'attempts-exhausted', ticket: 6, runIds: ['rw-a', 'rw-b', 'rw-c'] }),
+    5, [], { id: 'ESC-7' }, { ticket: 'T-8' }, { id: true, ticket: {} },
+    entry(12, { id: 12, kind: 'second-rejection', runIds: ['rw-a', { toString: 1 }, 'rw-b'], findings: [{ ticket: 'T-0', runId: 'rw-a', reviewer: 'security', outcome: 'rejected', finding: null }, { ticket: { toString: 1 }, runId: 'rw-b', reviewer: null, outcome: 'rejected', finding: 'Second.' }] }),
   ])
   assert.deepEqual(todos().map(todo => [todo.id, todo.title]), [
     ['E1', 'T-1 could not be reviewed again'], ['E2', 'T-2 was rejected or could not be reviewed again'], ['E3', 'Review rejected T-3 again'],
-    ['E4', 'Review rejected T-4 again'], ['E5', 'T-5 was escalated'], ['E6', '6 ran 0 times without a commit'],
+    ['E4', 'Review rejected T-4 again'], ['E5', 'T-5 was escalated'], ['E6', '6 ran 3 times without a commit'], ['E12', 'Review rejected T-12 again'],
   ])
+  // A line written by hand is shown as far as it can be read: what is not a word or a number is a question mark.
+  assert.match(todos()[6].why, /^T-12 \(resuming the work of T-0\) was rejected in batches rw-a and rw-b\. /, 'the resumed ticket is named even when its finding has no text')
+  assert.equal(todos()[6].message, 'rw-b · ? · ? · rejected: Second.')
+  assert.match(todos()[6].steps[1].command, /acknowledge 12 --instance \.$/)
   assert.match(todos()[0].why, /^T-1 could not be reviewed in batches rw-a and rw-b\. /)
   assert.match(todos()[2].why, /^T-3 was rejected in batches rw-a, rw-b and rw-c\. /)
   assert.match(todos()[3].why, /^T-4 \(resuming the work of T-0\) was rejected in batches rw-a and rw-b\. /)
@@ -1177,6 +1182,13 @@ test('an escalation says what happened to its ticket, whatever its kind, and no 
   assert.equal(snap.escalations.state, 'unavailable')
   assert.match(snap.escalations.reason, /^reviews\/escalations\.jsonl is not readable: /)
   assert.match(render(snap), /reviews\/escalations\.jsonl is not readable[^]*data-todo-item="1"/)
+  // The button never says "nothing" or a full count while a source cannot be read.
+  assert.match(render(snap), /class="todo-button" data-todo-unread[^>]*>[^]*?<span class="count">1\+<\/span>/)
+  writeFileSync(join(inst, 'owner-todo.json'), '{')
+  const neither = page(inst)
+  assert.match(neither, /class="todo-button" data-todo-unread[^>]*>[^]*?<span class="count">\?<\/span>/)
+  assert.match(neither, /reviews\/escalations\.jsonl is not readable[^]*owner-todo\.json is not readable/)
+  assert.doesNotMatch(neither, /data-todo-empty/)
 })
 
 test('the PM cannot record an escalation: the kit raises those', () => {
