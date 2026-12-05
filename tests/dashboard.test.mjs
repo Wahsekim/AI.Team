@@ -4,11 +4,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, lstatSync, symlinkSync, chmodSync, rmSync, existsSync } from 'node:fs'
+import { appendFileSync, cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, lstatSync, symlinkSync, chmodSync, rmSync, existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { tmpdir } from 'node:os'
 import { collect } from '../src/dashboard/collect.mjs'
 import { render } from '../src/dashboard/render.mjs'
+import { digest } from '../src/loop/contracts.mjs'
 
 const FIXTURES = fileURLToPath(new URL('./fixtures/dashboard/', import.meta.url))
 const SCRIPT = fileURLToPath(new URL('../scripts/dashboard.mjs', import.meta.url))
@@ -952,6 +953,8 @@ const TODO = {
   message: 'T-1 cannot go on.',
 }
 const addTodo = (inst, todo = TODO) => todoCLI(inst, ['add'], JSON.stringify(todo))
+const todoButton = html => /<button class="todo-button[^>]*>(?:(?!<\/button>)[^])*<\/button>/.exec(html)[0]
+const todoHead = html => html.slice(html.indexOf('class="todo-top"'), html.indexOf('class="todo-body"'))
 
 test('the PM records an owner to-do, closes it by number, and the record never holds a half-written file', () => {
   const inst = instance()
@@ -1034,7 +1037,8 @@ test('the page lists each to-do with its commands in order, and marks the step t
   addTodo(inst, { ...TODO, title: 'Registry login', blocks: [{ step: 'delivery' }] })
   addTodo(inst, { ...TODO, title: 'Later', blocks: [{ note: 'T-9, next batch' }, { ticket: 'T-1', step: 'check' }] })
   const html = page(inst), card = id => html.slice(html.lastIndexOf('<button', html.indexOf(`data-select-node="${id}"`)), html.indexOf('</button>', html.indexOf(`data-select-node="${id}"`)))
-  assert.match(html, /data-todo-toggle[^>]*>[^]*?<span class="count">3<\/span>/)
+  assert.match(todoButton(html), /<span class="count">3<\/span>/)
+  assert.match(todoHead(html), /<span class="count">3<\/span>/)
   assert.match(card('0.exec'), /class="node amber selected"[^>]*data-open-todo="1"[^]*Awaiting owner[^]*To do 1/)
   assert.match(card('delivery'), /class="node amber"[^>]*data-open-todo="2"/)
   assert.doesNotMatch(card('0.check'), /data-open-todo/, 'only the first thing a to-do blocks waits now')
@@ -1097,3 +1101,106 @@ test('the page keeps one script, in the head, and two panes that scroll on their
   for (const key of sections) assert.match(html, new RegExp(`data-more-panel="${key}" hidden`))
 })
 
+
+test('an open escalation is an owner to-do the kit raises itself, until the owner lifts it', () => {
+  const inst = instance(), evil = '<img src=x onerror=alert(1)>'
+  assert.deepEqual([collect(inst, OPTS).escalations.state, collect(inst, OPTS).escalations.value], ['derived', []])
+  const rejected = { id: 'ESC-T-7-rw-b', kind: 'second-rejection', ticket: 'T-7', reviewer: 'security', runIds: ['rw-a', 'rw-b'], paths: ['src/a.mjs'], at: '2026-11-24T17:00:00.000Z',
+    findings: [{ ticket: 'T-7', runId: 'rw-a', reviewer: 'security', outcome: 'rejected', finding: evil }, { ticket: 'T-7', runId: 'rw-b', reviewer: 'security', outcome: 'rejected', finding: 'The token is still logged.' }] }
+  const spent = { id: 'ESC-T-8-exhausted-rw-c', kind: 'attempts-exhausted', ticket: 'T-8', tickets: ['T-8'], runIds: ['rw-a', 'rw-b', 'rw-c'], paths: [], at: 'yesterday' }
+  mkdirSync(join(inst, 'reviews'))
+  writeFileSync(join(inst, 'reviews/escalations.jsonl'), [JSON.stringify(rejected), 'not json', JSON.stringify({ kind: 'no id' }), JSON.stringify(spent)].join('\n') + '\n')
+  addTodo(inst)
+
+  const snap = collect(inst, OPTS)
+  assert.deepEqual([snap.escalations.state, snap.escalations.value.map(todo => [todo.id, todo.kind, todo.askedAt])], ['available', [['E1', 'escalation', rejected.at], ['E3', 'escalation', null]]])
+  const html = render(snap), item = id => html.slice(html.indexOf(`data-todo-item="${id}"`), html.indexOf('data-todo-item="', html.indexOf(`data-todo-item="${id}"`) + 1))
+  assert.match(todoButton(html), /<span class="count">3<\/span>/)
+  assert.match(todoHead(html), /<span class="count">3<\/span>/)
+  assert.ok(html.indexOf('data-todo-item="E1"') < html.indexOf('data-todo-item="E3"') && html.indexOf('data-todo-item="E3"') < html.indexOf('data-todo-item="1"'), 'escalations first, then what the PM recorded')
+  assert.match(item('E1'), /class="pill">Escalation<[^]*asked 24 Nov, 17:00[^]*Review rejected T-7 again[^]*Blocks T-7 in later batches/)
+  assert.match(item('E1'), /T-7 was rejected in batches rw-a and rw-b\./)
+  assert.match(item('E1'), /<code>node kit\/scripts\/team-mode\.mjs acknowledge ESC-T-7-rw-b --instance \.<\/code><button class="copy" data-copy/)
+  assert.match(item('E1'), /rw-a · T-7 · security · rejected: &lt;img src=x onerror=alert\(1\)&gt;\nrw-b · T-7 · security · rejected: The token is still logged\./)
+  assert.doesNotMatch(item('E1'), /done E1|Tell the PM\. Type this/, 'the owner lifts an escalation; no PM command closes it')
+  assert.match(item('E3'), /T-8 ran 3 times without a commit/)
+  assert.doesNotMatch(item('E3'), /asked /, 'a time that is not a time is left out')
+  assert.match(item('1'), /<code>done 1<\/code>/)
+  assert.ok(!html.includes('<img src=x'))
+
+  // Only a line written at a terminal for the escalation as it stands lifts it; it then leaves the list, and the other keeps its number.
+  const ack = line => appendFileSync(join(inst, 'reviews/acknowledged.jsonl'), JSON.stringify({ id: rejected.id, escalationDigest: digest(rejected), atTerminal: true, ...line }) + '\n')
+  ack({ atTerminal: false })
+  ack({ escalationDigest: digest({ ...rejected, ticket: 'T-9' }) })
+  assert.deepEqual(collect(inst, OPTS).escalations.value.map(todo => todo.id), ['E1', 'E3'])
+  ack({})
+  assert.deepEqual(collect(inst, OPTS).escalations.value.map(todo => todo.id), ['E3'])
+
+  // The PM's record cannot be read: the page says so and still lists what the kit raised.
+  writeFileSync(join(inst, 'owner-todo.json'), '{')
+  const broken = page(inst)
+  assert.match(broken, /owner-todo\.json is not readable/)
+  assert.match(broken, /data-todo-item="E3"/)
+  assert.match(todoButton(broken), /<span class="count">1\+<\/span>/, 'at least one: the PM\'s to-dos are not counted')
+
+  // An id is put in a command the owner copies: one that is not a plain word is quoted.
+  writeFileSync(join(inst, 'reviews/escalations.jsonl'), JSON.stringify({ ...spent, id: "ESC-x; rm -rf ~ 'y'" }) + '\n')
+  assert.match(page(inst), /acknowledge &#39;ESC-x; rm -rf ~ &#39;\\&#39;&#39;y&#39;\\&#39;&#39;&#39; --instance \./)
+})
+
+test('an escalation says what happened to its ticket, whatever its kind, and no line of the file stops the page', () => {
+  const inst = instance(), entry = (n, more) => ({ id: `ESC-${n}`, ticket: `T-${n}`, runIds: ['rw-a', 'rw-b'], paths: [], at: '2026-11-24T17:00:00.000Z', ...more })
+  const write = rows => { mkdirSync(join(inst, 'reviews'), { recursive: true }); writeFileSync(join(inst, 'reviews/escalations.jsonl'), rows.map(row => JSON.stringify(row) + '\n').join('')) }
+  const todos = () => collect(inst, OPTS).escalations.value
+  write([
+    entry(1, { kind: 'review-not-obtained-again' }),
+    entry(2, { kind: 'repeated-adverse' }),
+    entry(3, { kind: 'second-rejection', runIds: ['rw-a', 'rw-b', 'rw-c'] }),
+    entry(4, { kind: 'second-rejection', findings: [{ ticket: 'T-0', runId: 'rw-a', reviewer: 'security', outcome: 'rejected', finding: 'First.' }, { ticket: 'T-4', runId: 'rw-b', reviewer: 'security', outcome: 'rejected', finding: 'Second.' }] }),
+    entry(5, { kind: 'constructor' }),
+    entry(6, { kind: 'attempts-exhausted', ticket: 6, runIds: ['rw-a', 'rw-b', 'rw-c'] }),
+    5, [], { id: 'ESC-7' }, { ticket: 'T-8' }, { id: true, ticket: {} },
+    entry(12, { id: 12, kind: 'second-rejection', runIds: ['rw-a', { toString: 1 }, 'rw-b'], findings: [{ ticket: 'T-0', runId: 'rw-a', reviewer: 'security', outcome: 'rejected', finding: null }, { ticket: { toString: 1 }, runId: 'rw-b', reviewer: null, outcome: 'rejected', finding: 'Second.' }] }),
+  ])
+  assert.deepEqual(todos().map(todo => [todo.id, todo.title]), [
+    ['E1', 'T-1 could not be reviewed again'], ['E2', 'T-2 was rejected or could not be reviewed again'], ['E3', 'Review rejected T-3 again'],
+    ['E4', 'Review rejected T-4 again'], ['E5', 'T-5 was escalated'], ['E6', '6 ran 3 times without a commit'], ['E12', 'Review rejected T-12 again'],
+  ])
+  // A line written by hand is shown as far as it can be read: what is not a word or a number is a question mark.
+  assert.match(todos()[6].why, /^T-12 \(resuming the work of T-0\) was rejected in batches rw-a and rw-b\. /, 'the resumed ticket is named even when its finding has no text')
+  assert.equal(todos()[6].message, 'rw-b · ? · ? · rejected: Second.')
+  assert.match(todos()[6].steps[1].command, /acknowledge 12 --instance \.$/)
+  assert.match(todos()[0].why, /^T-1 could not be reviewed in batches rw-a and rw-b\. /)
+  assert.match(todos()[2].why, /^T-3 was rejected in batches rw-a, rw-b and rw-c\. /)
+  assert.match(todos()[3].why, /^T-4 \(resuming the work of T-0\) was rejected in batches rw-a and rw-b\. /)
+  assert.equal(todos()[3].message, 'rw-a · T-0 · security · rejected: First.\nrw-b · T-4 · security · rejected: Second.')
+  assert.match(todos()[4].why, /^T-5 was escalated in batches rw-a and rw-b\. /)
+  assert.match(todos()[4].steps[0].text, /Read the line of ESC-5 in pm-decisions\.md\./)
+  assert.doesNotThrow(() => page(inst))
+
+  // A line the kit cannot compare with its acknowledgement: the page says the escalations are not readable and keeps the PM's to-dos.
+  addTodo(inst)
+  writeFileSync(join(inst, 'reviews/escalations.jsonl'), '{"id":"ESC-1","ticket":"T-1","x":1e400}\n')
+  writeFileSync(join(inst, 'reviews/acknowledged.jsonl'), '{"id":"ESC-1","atTerminal":true,"escalationDigest":"x"}\n')
+  const snap = collect(inst, OPTS)
+  assert.equal(snap.escalations.state, 'unavailable')
+  assert.match(snap.escalations.reason, /^reviews\/escalations\.jsonl is not readable: /)
+  assert.match(render(snap), /reviews\/escalations\.jsonl is not readable[^]*data-todo-item="1"/)
+  // The button never says "nothing" or a full count while a source cannot be read.
+  assert.match(todoButton(render(snap)), /^<button class="todo-button" data-todo-unread[^]*<span class="count">1\+<\/span>/)
+  assert.match(todoHead(render(snap)), /<span class="count">1\+<\/span>/)
+  assert.match(render(snap), /data-todo-state="unavailable"/)
+  writeFileSync(join(inst, 'owner-todo.json'), '{')
+  const neither = page(inst)
+  assert.match(todoButton(neither), /^<button class="todo-button" data-todo-unread[^]*<span class="count">\?<\/span>/)
+  assert.match(todoHead(neither), /<span class="count">\?<\/span>/)
+  assert.match(neither, /reviews\/escalations\.jsonl is not readable[^]*owner-todo\.json is not readable/)
+  assert.doesNotMatch(neither, /data-todo-empty/)
+})
+
+test('the PM cannot record an escalation: the kit raises those', () => {
+  const inst = instance()
+  const refused = todoCLI(inst, ['add'], JSON.stringify({ ...TODO, kind: 'escalation' }))
+  assert.equal(refused.status, 2)
+  assert.match(refused.stderr, /kind must be one of environment, security, password, other/)
+})

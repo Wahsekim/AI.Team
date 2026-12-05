@@ -11,6 +11,7 @@ import { deriveTicket } from './ticket.mjs'
 import { roundsFromLog, liveProgress, runningTokens } from './live.mjs'
 import { readQuota, QUOTA_FILE } from './quota.mjs'
 import { readTodos, TODO_FILE } from './todo.mjs'
+import { escalationTodos } from './escalated.mjs'
 
 const MODE_FILE = 'profiles/team-mode.json'
 const PROJECT_FILE = 'profiles/project.md'
@@ -286,6 +287,7 @@ export function collect(inst, opts = {}) {
     instanceTokens: mode === 'router-worker' ? instanceTokens(settlements) : unavailable('specialist mode keeps no settled batch'),
     attended: attendedWork(inst),
     todos: readTodos(inst),
+    escalations: escalationTodos(inst),
     batch,
     sources: [
       { name: 'team mode', path: MODE_FILE, found: Boolean(teamMode) },

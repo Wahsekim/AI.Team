@@ -20,6 +20,7 @@
 //   instanceTokens: Field<number>        settled input+cache_creation over every batch, one per runId
 //   attended: Field<{ afterBatch: boolean, entries: [{ number, title, ticket, status }] }>   lifecycle entries after the last BATCH block
 //   todos:    Field<Todo[]>             open owner to-dos, oldest first (todo.mjs)
+//   escalations: Field<Todo[]>          open escalations as owner to-dos, oldest first (escalated.mjs)
 //   batch:    Field<Batch>
 //   sources:  [{ name, path, found }]     completeness, instance-relative paths
 // }
@@ -62,6 +63,7 @@
 // Artifact { name, path (instance-relative), href (file URL) | null, version: string | null, available }
 // Todo {
 //   id, kind: 'environment'|'security'|'password'|'other', title, why, message?: string, askedAt: ISO, doneAt: null
+//   an escalation: id 'E<its place among the escalations in the file>', kind 'escalation', askedAt: ISO | null, no doneAt; the owner lifts it, no PM command closes it
 //   blocks: [{ ticket, step: 'exec'|'check' } | { step: 'review'|'commit'|'delivery' } | { note }]   the first is what waits now
 //   steps: [{ text, command?: string, expect?: string }]
 // }

@@ -56,6 +56,8 @@ const liftedIn = instance => {
   return entry => acks.some(ack => same(ack.id, entry.id) && ack.escalationDigest === digest(entry));
 };
 const openEscalations = instance => { const lifted = liftedIn(instance); return linesOf(join(instance, ESCALATIONS)).filter(entry => !lifted(entry)); };
+// Every escalation with its place in the file, which stays the same because the file only grows, and whether it is still open.
+export const numberedEscalations = instance => { const lifted = liftedIn(instance); return linesOf(join(instance, ESCALATIONS)).map((entry, at) => ({ number: at + 1, entry, open: !lifted(entry) })); };
 
 // decisions/0008: a ticket runs at most three times, the initial run and two retries.
 const MAX_UNCOMMITTED_RUNS = 3;

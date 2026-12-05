@@ -133,7 +133,22 @@ The **To do** button shows how many are open. It opens the panel beside the
 page, which keeps its own scroll. **Expand** gives the to-dos the full page,
 the list on the left and the selected one on the right; **Side panel** goes
 back, **Hide** closes it. A record the script did not write and cannot read
-shows as "Unavailable" with what is wrong in it.
+shows as "Unavailable" with what is wrong in it. While a source cannot be
+read the count is a lower bound: `2+`, or `?` when nothing else is listed.
+
+### Escalations
+
+One kind of to-do needs no PM. When a ticket is escalated (rejected or not
+reviewed in a second batch, or run three times without a commit), the kit
+writes it to `reviews/escalations.jsonl` and plans the ticket again only after
+the owner lifts the block at a terminal. The dashboard lists every open
+escalation as a to-do, before those the PM recorded. Its number is `E` and
+the escalation's place among those in that file, so it stays the same while
+others close.
+It gives what the reviewers found and the command that lifts the block,
+`node kit/scripts/team-mode.mjs acknowledge <escalation id> --instance .`.
+It leaves the page once that command has run; `owner-todo.mjs done` does not
+close it, and the script refuses the kind `escalation`.
 
 ## Quota
 
@@ -250,6 +265,7 @@ guessing it.
 | `src/dashboard/ticket.mjs` | One ticket and its three steps, derived from the batch records. Pure. |
 | `src/dashboard/steps.mjs` | The three steps of the batch (review, closing commit, delivery) and the step the page opens on, read off the snapshot. Pure. |
 | `src/dashboard/todo.mjs`, `scripts/owner-todo.mjs` | The owner to-do record: its check, its reader, and the command the PM writes it with. |
+| `src/dashboard/escalated.mjs` | Open escalations as owner to-dos, read from `reviews/escalations.jsonl` less `reviews/acknowledged.jsonl`. |
 | `src/dashboard/render.mjs` | `render(snapshot) -> html`. Escapes every instance string. |
 | `src/dashboard/strings.mjs`, `style.css`, `client.js`, `icons.mjs` | UI copy, styles, the page script (selection, to-do panel, theme, what a reload keeps), inline icons. |
 | `scripts/dashboard.mjs` | Argument parsing and stdout. |
@@ -287,6 +303,7 @@ The Panel column names where the field shows: the top (app bar, project line), t
 | Project line | Mode | available / derived | `team-mode.json` `mode`, `status`; no file means specialist | Never. |
 | App bar, Subscription detail | 5-hour limit and weekly limit (all models): used % in the app bar, with the reset time of the 5-hour limit; every reset time and the sampling time in the section | available / stale | `.claude/quota.json` or `--quota` | Not set up (the app bar says "unavailable" and opens the section, whose reason names `install` and `decline`), wired with no sample yet, unreadable file, no valid window. Left out when the owner declined. The weekly limit per model is not shown: Claude Code does not pass it to the statusline. |
 | App bar, to-do panel | Open owner to-dos | available / derived | `owner-todo.json` entries without `doneAt` ("Owner to-do" above); no file is an empty list | The file is not valid JSON or an entry fails the script's check. |
+| App bar, to-do panel | Open escalations | available / derived | `reviews/escalations.jsonl` lines the owner has not lifted in `reviews/acknowledged.jsonl` ("Escalations" above); no file is an empty list | The kit cannot compare a line with its acknowledgement (a hand-written line its digest refuses). A line that is not JSON, or whose id or ticket is not a word or a number, is left out; the kit writes none. |
 | Project line | Milestone name and scope | none | none | Left out: no declared milestone exists in the instance; the tracker is PM-only. |
 | Project line, Batch details | This batch tokens | available / derived / counting | `settlement.json` `run.totalTokens` (tickets + guardian, input + cache write). Before settlement, with `--transcripts`: the running sum of this batch's agents (below) | Counting until settlement; Batch details says the figure exists at settlement. Unavailable, "not metered", when the batch was settled with `settle --not-metered`. |
 | Project line, Batch details | PM session | available / derived / counting | `settlement.json` `mainSessionTokens`, which is the whole PM session up to settlement, not this batch alone. Before settlement, with `--transcripts`: the main session file so far | Counting until settlement without `--transcripts`. |
