@@ -953,6 +953,8 @@ const TODO = {
   message: 'T-1 cannot go on.',
 }
 const addTodo = (inst, todo = TODO) => todoCLI(inst, ['add'], JSON.stringify(todo))
+const todoButton = html => /<button class="todo-button[^>]*>(?:(?!<\/button>)[^])*<\/button>/.exec(html)[0]
+const todoHead = html => html.slice(html.indexOf('class="todo-top"'), html.indexOf('class="todo-body"'))
 
 test('the PM records an owner to-do, closes it by number, and the record never holds a half-written file', () => {
   const inst = instance()
@@ -1035,7 +1037,8 @@ test('the page lists each to-do with its commands in order, and marks the step t
   addTodo(inst, { ...TODO, title: 'Registry login', blocks: [{ step: 'delivery' }] })
   addTodo(inst, { ...TODO, title: 'Later', blocks: [{ note: 'T-9, next batch' }, { ticket: 'T-1', step: 'check' }] })
   const html = page(inst), card = id => html.slice(html.lastIndexOf('<button', html.indexOf(`data-select-node="${id}"`)), html.indexOf('</button>', html.indexOf(`data-select-node="${id}"`)))
-  assert.match(html, /data-todo-toggle[^>]*>[^]*?<span class="count">3<\/span>/)
+  assert.match(todoButton(html), /<span class="count">3<\/span>/)
+  assert.match(todoHead(html), /<span class="count">3<\/span>/)
   assert.match(card('0.exec'), /class="node amber selected"[^>]*data-open-todo="1"[^]*Awaiting owner[^]*To do 1/)
   assert.match(card('delivery'), /class="node amber"[^>]*data-open-todo="2"/)
   assert.doesNotMatch(card('0.check'), /data-open-todo/, 'only the first thing a to-do blocks waits now')
@@ -1112,7 +1115,8 @@ test('an open escalation is an owner to-do the kit raises itself, until the owne
   const snap = collect(inst, OPTS)
   assert.deepEqual([snap.escalations.state, snap.escalations.value.map(todo => [todo.id, todo.kind, todo.askedAt])], ['available', [['E1', 'escalation', rejected.at], ['E3', 'escalation', null]]])
   const html = render(snap), item = id => html.slice(html.indexOf(`data-todo-item="${id}"`), html.indexOf('data-todo-item="', html.indexOf(`data-todo-item="${id}"`) + 1))
-  assert.match(html, /data-todo-toggle[^>]*>[^]*?<span class="count">3<\/span>/)
+  assert.match(todoButton(html), /<span class="count">3<\/span>/)
+  assert.match(todoHead(html), /<span class="count">3<\/span>/)
   assert.ok(html.indexOf('data-todo-item="E1"') < html.indexOf('data-todo-item="E3"') && html.indexOf('data-todo-item="E3"') < html.indexOf('data-todo-item="1"'), 'escalations first, then what the PM recorded')
   assert.match(item('E1'), /class="pill">Escalation<[^]*asked 24 Nov, 17:00[^]*Review rejected T-7 again[^]*Blocks T-7 in later batches/)
   assert.match(item('E1'), /T-7 was rejected in batches rw-a and rw-b\./)
@@ -1137,7 +1141,7 @@ test('an open escalation is an owner to-do the kit raises itself, until the owne
   const broken = page(inst)
   assert.match(broken, /owner-todo\.json is not readable/)
   assert.match(broken, /data-todo-item="E3"/)
-  assert.match(broken, /data-todo-toggle[^>]*>[^]*?<span class="count">1\+<\/span>/, 'at least one: the PM\'s to-dos are not counted')
+  assert.match(todoButton(broken), /<span class="count">1\+<\/span>/, 'at least one: the PM\'s to-dos are not counted')
 
   // An id is put in a command the owner copies: one that is not a plain word is quoted.
   writeFileSync(join(inst, 'reviews/escalations.jsonl'), JSON.stringify({ ...spent, id: "ESC-x; rm -rf ~ 'y'" }) + '\n')
@@ -1183,10 +1187,13 @@ test('an escalation says what happened to its ticket, whatever its kind, and no 
   assert.match(snap.escalations.reason, /^reviews\/escalations\.jsonl is not readable: /)
   assert.match(render(snap), /reviews\/escalations\.jsonl is not readable[^]*data-todo-item="1"/)
   // The button never says "nothing" or a full count while a source cannot be read.
-  assert.match(render(snap), /class="todo-button" data-todo-unread[^>]*>[^]*?<span class="count">1\+<\/span>/)
+  assert.match(todoButton(render(snap)), /^<button class="todo-button" data-todo-unread[^]*<span class="count">1\+<\/span>/)
+  assert.match(todoHead(render(snap)), /<span class="count">1\+<\/span>/)
+  assert.match(render(snap), /data-todo-state="unavailable"/)
   writeFileSync(join(inst, 'owner-todo.json'), '{')
   const neither = page(inst)
-  assert.match(neither, /class="todo-button" data-todo-unread[^>]*>[^]*?<span class="count">\?<\/span>/)
+  assert.match(todoButton(neither), /^<button class="todo-button" data-todo-unread[^]*<span class="count">\?<\/span>/)
+  assert.match(todoHead(neither), /<span class="count">\?<\/span>/)
   assert.match(neither, /reviews\/escalations\.jsonl is not readable[^]*owner-todo\.json is not readable/)
   assert.doesNotMatch(neither, /data-todo-empty/)
 })
