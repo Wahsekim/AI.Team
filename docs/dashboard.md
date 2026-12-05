@@ -120,8 +120,13 @@ while they read and write, so two calls at once lose nothing; a call that
 finds the lock for 5 seconds stops and names it. The script gives each to-do
 the next number and the time it was asked; `done` sets the time it was closed
 and keeps the entry.
-The commands in it are those of one machine, so keep the file out of Git
-unless the team wants it shared.
+The commands in it are those of one machine, so the record stays out of Git.
+In a Git work tree, `add` puts `/owner-todo.json` in `<instance>/.gitignore`
+when no rule covers it, and says to commit that change. An ignore line does
+not apply to a file Git already tracks: `add` names such a file and the
+`git rm --cached` command to run. A `.gitignore` that is a symbolic link is
+not written: `add` says so and still records the to-do. The kit's own
+`.gitignore` has the line, for a single-root deployment.
 
 The page cannot write, so a to-do is not ticked off in it. The page adds one
 last step to every to-do, "Tell the PM", with `done <number>` to type in the PM
