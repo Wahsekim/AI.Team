@@ -102,8 +102,8 @@ Create or update:
   `agents/lessons.md` (empty index), `pm-decisions.md`, `messages/`, and
   `memory/pm.md` — replace the seed's placeholder block with a real dated
   attach-note block
-- localized `CLAUDE.md` (project name in the start phrase; Authority Map
-  filenames resolve to instantiated files)
+- localized `CLAUDE.md` (project name in the start phrase; the Authority Map
+  filenames of `docs/process-index.md` resolve to instantiated files)
 - workflow status recorded (including WF-31 engine mode if count-directed
   loops are expected — see `docs/engine.md`)
 - `docs/doc-completeness.md` status table

@@ -40,7 +40,7 @@ Run kit scripts from this folder and pass it as the root:
 ## Start
 
 Then read `kit/CLAUDE.md` and follow it with the path rule above: its
-authority map, PM Start Protocol and Hard Rules apply to this instance. When
+authority order, PM Start Protocol and Hard Rules apply to this instance. When
 the owner says `start {{PROJECT_NAME | localized at bootstrap}}` or
 `start team`, begin at its PM Start Protocol. When `profiles/team-mode.json`
 says the team is live in Router/Worker mode, each cycle is a batch: run
