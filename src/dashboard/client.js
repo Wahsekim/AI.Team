@@ -47,18 +47,26 @@
     const opened = () => all('[data-more][aria-expanded=true]').map(button => button.dataset.more)
     const copy = async button => {
       const text = button.previousElementSibling.textContent
+      let copied = true
       try {
         await navigator.clipboard.writeText(text)
       } catch {
         const area = document.createElement('textarea')
         area.value = text
         document.body.append(area)
-        area.select()
-        document.execCommand('copy')
-        area.remove()
+        try {
+          area.select()
+          copied = document.execCommand('copy') === true
+        } catch {
+          copied = false
+        } finally {
+          area.remove()
+        }
       }
-      button.dataset.copied = ''
-      setTimeout(() => delete button.dataset.copied, 1500)
+      const state = copied ? 'copied' : 'copyFailed'
+      delete button.dataset[copied ? 'copyFailed' : 'copied']
+      button.dataset[state] = ''
+      setTimeout(() => delete button.dataset[state], 1500)
     }
 
     // A step chosen in an earlier batch is not this batch's: the page opens on the step at work again.
