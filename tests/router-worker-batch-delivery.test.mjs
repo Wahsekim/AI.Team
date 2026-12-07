@@ -184,7 +184,7 @@ test('without --ref, merged is checked on each remote\'s own default branch, not
   assert.equal((await f.next()).errors, undefined);
 });
 
-test('a remote with no HEAD, as git remote add leaves it, is checked on its main and master', async t => {
+test('a remote with no HEAD is checked on its main and master', async t => {
   const f = remoted(t), runId = await settled(f);
   git(f.product, 'remote', 'set-head', 'origin', '--delete');
   assert.equal(git(f.product, 'for-each-ref', 'refs/remotes/origin/HEAD'), '');
@@ -217,4 +217,28 @@ test('content that is not UTF-8 is compared as bytes: a different byte is not th
   const rebased = g.deliver(rebasedRun, 'merged', { ref: '!8' });
   assert.equal(rebased.errors, undefined, JSON.stringify(rebased.errors));
   assert.deepEqual({ ...rebased.evidence }, { verified: true, method: 'cherry', matched: shas, remoteRef: 'refs/remotes/origin/main', tip });
+});
+
+test('a remote HEAD that names a branch decides alone: main is not a merge target by its name', async t => {
+  const f = remoted(t), runId = await settled(f);
+  git(f.product, 'push', '-q', 'origin', 'refs/remotes/origin/main:refs/heads/develop'); git(f.product, 'remote', 'set-head', 'origin', 'develop');
+  git(f.product, 'push', '-q', 'origin', 'work:main');
+  assert.match(refusal(f.deliver(runId, 'merged'))?.reason ?? '', /not on refs\/remotes\/origin\/develop:/);
+  const named = f.deliver(runId, 'merged', { ref: 'origin/main' });
+  assert.equal(named.errors, undefined, JSON.stringify(named.errors));
+  assert.equal(named.evidence.remoteRef, 'refs/remotes/origin/main');
+});
+
+test('a remote HEAD that names no branch of that remote is read as no HEAD', async t => {
+  const f = remoted(t), runId = await settled(f);
+  git(f.product, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/heads/work');
+  assert.match(refusal(f.deliver(runId, 'merged'))?.reason ?? '', /not on refs\/remotes\/origin\/main:/, 'the local branch holds the batch, and is no merge target');
+  assert.equal(refusal(await f.next())?.code, 'PREVIOUS_BATCH_UNDELIVERED');
+  // The forge renamed its default branch: the old name is gone and HEAD still names it.
+  git(f.product, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/master');
+  git(f.product, 'push', '-q', 'origin', 'work:main');
+  const merged = f.deliver(runId, 'merged');
+  assert.equal(merged.errors, undefined, JSON.stringify(merged.errors));
+  assert.equal(merged.evidence.remoteRef, 'refs/remotes/origin/main');
+  assert.equal((await f.next()).errors, undefined);
 });
