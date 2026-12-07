@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { git, gitRun } from './lease.mjs';
-import { ARCHIVE, RUN_ID, oneLine, plain, defaultBranches, settles } from './batch.mjs';
+import { ARCHIVE, RUN_ID, oneLine, plain, settles } from './batch.mjs';
 import { intact } from './batch-close.mjs';
 import { archivedCommits } from './review-periodic.mjs';
 
@@ -48,7 +48,8 @@ export function undelivered(instance, archived) {
 // A patch-id per commit of `args` (a diff or a log -p), as [patch id, commit] pairs; null when Git fails, an older Git without --verbatim too.
 // Verbatim keeps whitespace: "New York" and "NewYork" are different changes.
 function patchIds(product, args) {
-  const diff = gitRun(product, [args[0], '--no-color', '--no-ext-diff', '--no-textconv', ...args.slice(1)]);
+  // Bytes, not text: decoding would turn every byte that is not UTF-8 into the same replacement character.
+  const diff = gitRun(product, [args[0], '--no-color', '--no-ext-diff', '--no-textconv', ...args.slice(1)], { encoding: 'buffer' });
   if (diff.status !== 0) return null;
   const ids = gitRun(product, ['patch-id', '--verbatim'], { input: diff.stdout });
   return ids.status === 0 ? ids.stdout.split('\n').filter(Boolean).map(line => line.split(' ')) : null;
@@ -67,6 +68,9 @@ function heldBy(product, shas, ref) {
   const squash = batch && (patchIds(product, ['log', '-p', '--diff-merges=first-parent', '--format=commit %H', `--max-count=${SQUASH_SCAN}`, `${base}..${ref}`]) ?? []).find(([id]) => id === batch[0]);
   return squash ? { method: 'squash-patch-id', matched: [squash[1]] } : null;
 }
+// A remote's own default: the branch of that remote its HEAD names. With no HEAD, or one that names no such branch (the forge renamed it), its main and master.
+const defaultsOf = (product, remote) => { const own = `refs/remotes/${remote}/`, at = name => git(product, 'rev-parse', '--verify', '--quiet', `${name}^{commit}`), head = git(product, 'symbolic-ref', '--quiet', `${own}HEAD`)?.trim();
+  return head?.startsWith(own) && at(head) ? [head] : ['main', 'master'].map(name => own + name).filter(at); };
 const remoteBranch = (product, ref) => {
   const name = `refs/remotes/${ref}`;
   need(REMOTE_BRANCH.test(ref) && !ref.includes('..') && git(product, 'rev-parse', '--verify', '--quiet', `${name}^{commit}`), `${plain(ref)} is not a remote-tracking branch of the product ("origin/work"). The kit never fetches: push, then git fetch, then record it`);
@@ -83,9 +87,8 @@ function evidenceOf(product, state, ref, note, shas) {
     return { verified: true, method: 'ancestry', remoteRef: name, tip: git(product, 'rev-parse', name).trim(), matched: shas };
   }
   if (state !== 'merged') return { verified: false, by: STATEMENT };
-  const named = ref && (remotesOf(product) ?? []).includes(ref.split('/')[0]) && ref.includes('/'), defaults = defaultBranches(product);
-  const targets = named ? [remoteBranch(product, ref)] : (git(product, 'for-each-ref', '--format=%(refname)', 'refs/remotes/') ?? '').split('\n')
-    .filter(name => name && defaults.includes(name.split('/').slice(3).join('/')));
+  const remotes = remotesOf(product) ?? [], named = ref && remotes.includes(ref.split('/')[0]) && ref.includes('/');
+  const targets = named ? [remoteBranch(product, ref)] : remotes.flatMap(remote => defaultsOf(product, remote));
   for (const target of targets) {
     const held = heldBy(product, shas, target);
     if (held) return { verified: true, ...held, remoteRef: target, tip: git(product, 'rev-parse', target).trim() };

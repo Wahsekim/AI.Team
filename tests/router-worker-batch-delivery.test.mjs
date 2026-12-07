@@ -18,8 +18,8 @@ function remoted(t) {
   return { ...f, deliver: (runId, state, extra = {}) => recordDelivery({ ...f.common, runId, state, ...extra }), next: () => f.before(batchOf(ticket('US-02', ['src/list/b.js']))) };
 }
 // One batch run, committed and settled, as the PM leaves it before delivering it.
-async function settled(f, agents, tickets = [ticket('US-01', ['src/list/a.js'])]) {
-  const { open } = await runBatch(f, tickets, edits(tickets.flatMap(entry => entry.paths)), {}, agents);
+async function settled(f, agents, tickets = [ticket('US-01', ['src/list/a.js'])], files = edits(tickets.flatMap(entry => entry.paths))) {
+  const { open } = await runBatch(f, tickets, files, {}, agents);
   const done = f.commit();
   assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
@@ -165,4 +165,80 @@ test('a product with no remote at settle has nothing to deliver to, even once a 
   assert.deepEqual(JSON.parse(readFileSync(join(f.root, 'batches', open.runId, 'settlement.json'), 'utf8')).delivery.remotes, []);
   git(f.base, 'init', '-q', '--bare', join(f.base, 'forge.git')); git(f.product, 'remote', 'add', 'origin', join(f.base, 'forge.git'));
   assert.equal((await f.before(batchOf(ticket('US-02', ['src/list/b.js'])))).errors, undefined);
+});
+
+test('without --ref, merged is checked on each remote\'s own default branch, not on a branch named like another remote\'s default', async t => {
+  const f = remoted(t), mirror = join(f.base, 'mirror.git');
+  git(f.base, 'init', '-q', '--bare', mirror);
+  git(f.product, 'remote', 'add', 'mirror', mirror); git(f.product, 'push', '-q', 'mirror', 'work:integration'); git(f.product, 'remote', 'set-head', 'mirror', 'integration');
+  const runId = await settled(f);
+  git(f.product, 'push', '-q', 'origin', 'work:integration');
+  const refused = refusal(f.deliver(runId, 'merged'));
+  assert.equal(refused?.code, 'DELIVERY_REFUSED', JSON.stringify(refused));
+  assert.match(refused.reason, /not on refs\/remotes\/mirror\/integration, refs\/remotes\/origin\/main:/);
+  assert.equal(refusal(await f.next())?.code, 'PREVIOUS_BATCH_UNDELIVERED');
+  git(f.product, 'push', '-q', 'origin', 'work:main');
+  const merged = f.deliver(runId, 'merged');
+  assert.equal(merged.errors, undefined, JSON.stringify(merged.errors));
+  assert.equal(merged.evidence.remoteRef, 'refs/remotes/origin/main'); assert.equal(merged.evidence.method, 'ancestry');
+  assert.equal((await f.next()).errors, undefined);
+});
+
+test('a remote with no HEAD is checked on its main and master', async t => {
+  const f = remoted(t), runId = await settled(f);
+  git(f.product, 'remote', 'set-head', 'origin', '--delete');
+  assert.equal(git(f.product, 'for-each-ref', 'refs/remotes/origin/HEAD'), '');
+  assert.equal(refusal(f.deliver(runId, 'merged'))?.code, 'DELIVERY_REFUSED', 'origin/main does not hold the batch');
+  git(f.product, 'push', '-q', 'origin', 'work:master');
+  const merged = f.deliver(runId, 'merged');
+  assert.equal(merged.errors, undefined, JSON.stringify(merged.errors));
+  assert.equal(merged.evidence.remoteRef, 'refs/remotes/origin/master'); assert.equal(merged.evidence.method, 'ancestry');
+  assert.equal((await f.next()).errors, undefined);
+});
+
+test('a local init.defaultBranch does not make a remote branch of that name a merge target', async t => {
+  const f = remoted(t), runId = await settled(f);
+  git(f.product, 'config', 'init.defaultBranch', 'develop'); git(f.product, 'push', '-q', 'origin', 'work:develop');
+  assert.equal(refusal(f.deliver(runId, 'merged'))?.code, 'DELIVERY_REFUSED');
+  assert.equal(refusal(await f.next())?.code, 'PREVIOUS_BATCH_UNDELIVERED');
+});
+
+// cafe with a single-byte accent: e9 and e8 are both invalid UTF-8.
+const city = byte => ({ 'src/list/city.txt': Buffer.from([0x63, 0x61, 0x66, byte, 0x0a]) }), cityTicket = [ticket('US-01', ['src/list/city.txt'])];
+test('content that is not UTF-8 is compared as bytes: a different byte is not the batch, the same bytes rebased are', async t => {
+  const f = remoted(t), runId = await settled(f, undefined, cityTicket, city(0xe9));
+  forgeMerge(f, forge => write(forge, city(0xe8), 'city'));
+  assert.match(refusal(f.deliver(runId, 'merged', { ref: '!7' }))?.reason ?? '', /recorded as your statement with --ref <merge request> --note/);
+  assert.equal(refusal(await f.next())?.code, 'PREVIOUS_BATCH_UNDELIVERED');
+
+  const g = remoted(t), rebasedRun = await settled(g, undefined, cityTicket, city(0xe9));
+  const shas = JSON.parse(readFileSync(join(g.root, 'batches', rebasedRun, 'commit.json'), 'utf8')).commits.map(commit => commit.sha);
+  const tip = forgeMerge(g, forge => { unrelated(forge, 'NOTES.md'); git(forge, 'cherry-pick', shas[0]); });
+  const rebased = g.deliver(rebasedRun, 'merged', { ref: '!8' });
+  assert.equal(rebased.errors, undefined, JSON.stringify(rebased.errors));
+  assert.deepEqual({ ...rebased.evidence }, { verified: true, method: 'cherry', matched: shas, remoteRef: 'refs/remotes/origin/main', tip });
+});
+
+test('a remote HEAD that names a branch decides alone: main is not a merge target by its name', async t => {
+  const f = remoted(t), runId = await settled(f);
+  git(f.product, 'push', '-q', 'origin', 'refs/remotes/origin/main:refs/heads/develop'); git(f.product, 'remote', 'set-head', 'origin', 'develop');
+  git(f.product, 'push', '-q', 'origin', 'work:main');
+  assert.match(refusal(f.deliver(runId, 'merged'))?.reason ?? '', /not on refs\/remotes\/origin\/develop:/);
+  const named = f.deliver(runId, 'merged', { ref: 'origin/main' });
+  assert.equal(named.errors, undefined, JSON.stringify(named.errors));
+  assert.equal(named.evidence.remoteRef, 'refs/remotes/origin/main');
+});
+
+test('a remote HEAD that names no branch of that remote is read as no HEAD', async t => {
+  const f = remoted(t), runId = await settled(f);
+  git(f.product, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/heads/work');
+  assert.match(refusal(f.deliver(runId, 'merged'))?.reason ?? '', /not on refs\/remotes\/origin\/main:/, 'the local branch holds the batch, and is no merge target');
+  assert.equal(refusal(await f.next())?.code, 'PREVIOUS_BATCH_UNDELIVERED');
+  // The forge renamed its default branch: the old name is gone and HEAD still names it.
+  git(f.product, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/master');
+  git(f.product, 'push', '-q', 'origin', 'work:main');
+  const merged = f.deliver(runId, 'merged');
+  assert.equal(merged.errors, undefined, JSON.stringify(merged.errors));
+  assert.equal(merged.evidence.remoteRef, 'refs/remotes/origin/main');
+  assert.equal((await f.next()).errors, undefined);
 });
