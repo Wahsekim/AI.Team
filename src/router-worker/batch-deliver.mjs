@@ -68,9 +68,9 @@ function heldBy(product, shas, ref) {
   const squash = batch && (patchIds(product, ['log', '-p', '--diff-merges=first-parent', '--format=commit %H', `--max-count=${SQUASH_SCAN}`, `${base}..${ref}`]) ?? []).find(([id]) => id === batch[0]);
   return squash ? { method: 'squash-patch-id', matched: [squash[1]] } : null;
 }
-// A remote's own default: the branch its HEAD names; a remote added by hand has no HEAD, then its main and master.
-const defaultsOf = (product, remote) => { const head = git(product, 'symbolic-ref', '--quiet', `refs/remotes/${remote}/HEAD`)?.trim();
-  return head ? [head] : ['main', 'master'].map(name => `refs/remotes/${remote}/${name}`).filter(name => git(product, 'rev-parse', '--verify', '--quiet', `${name}^{commit}`)); };
+// A remote's own default: the branch of that remote its HEAD names. With no HEAD, or one that names no such branch (the forge renamed it), its main and master.
+const defaultsOf = (product, remote) => { const own = `refs/remotes/${remote}/`, at = name => git(product, 'rev-parse', '--verify', '--quiet', `${name}^{commit}`), head = git(product, 'symbolic-ref', '--quiet', `${own}HEAD`)?.trim();
+  return head?.startsWith(own) && at(head) ? [head] : ['main', 'master'].map(name => own + name).filter(at); };
 const remoteBranch = (product, ref) => {
   const name = `refs/remotes/${ref}`;
   need(REMOTE_BRANCH.test(ref) && !ref.includes('..') && git(product, 'rev-parse', '--verify', '--quiet', `${name}^{commit}`), `${plain(ref)} is not a remote-tracking branch of the product ("origin/work"). The kit never fetches: push, then git fetch, then record it`);
