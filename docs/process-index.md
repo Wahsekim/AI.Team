@@ -8,7 +8,7 @@ a duplicate of the authoritative files.
 | If you want to... | Read | Edit authority |
 |---|---|---|
 | Start the team | `CLAUDE.md`, `agents/pm.md` | PM |
-| Understand templates vs instantiated files | `CLAUDE.md` -> Templates vs Deployed Instance | PM |
+| Understand templates vs instantiated files | `CLAUDE.md` -> Templates vs Deployed Instance; the table of seeds below | PM |
 | Read the constitution | `charter.md` (seed: `charter.template.md`) | human owner |
 | Configure project facts (incl. tracker adapter, workflow status) | `profiles/project.md` | PM + owner |
 | Configure stack facts (incl. brief adapter blocks, gates) | `profiles/stack.md` | Architect + PM |
@@ -39,7 +39,70 @@ a duplicate of the authoritative files.
 | Port an instance lesson to the template | `docs/backport-ritual.md` | human owner |
 | Check doc completeness | `docs/doc-completeness.md` | PM |
 | Record an ADR | `decisions/0000-template.md` | owner-ratified |
-| Wire Claude project agents | `.claude/agents/README.md` | PM/owner |
+| Wire Claude project agents, workflows and watchdog hooks | `docs/claude-integration.md`, `.claude/agents/README.md` | PM/owner |
+
+## Authority Map
+
+Instantiated names; pre-bootstrap, the `.template.md` seed stands in.
+Conflicts resolve upward in the order `CLAUDE.md` gives.
+
+| Surface | Purpose | Default owner |
+|---|---|---|
+| `charter.md` | constitution, loop modes, canonical budget/halt table | human owner |
+| `profiles/project.md` | project facts and placeholders | PM + owner |
+| `profiles/stack.md` | stack conventions, commands, brief adapter blocks | Architect + PM |
+| `agents/pm.md` | persistent PM loop + tier bands (single source) | PM |
+| `agents/pm.local.md` | a two-root team's band rows and PM rules; the charter and the Rules of the kit's `agents/pm.md` win, its band row replaces the kit row of the same tier | Coach + PM |
+| `agents/roster.md` | team roles; models/reasoning (single source) | owner + PM |
+| `agents/_shared/meta-rules.md` | standing meta-rules M1-M6 | Coach |
+| `agents/_shared/verify-discipline.md` + `browser-access.md` | verification + browser disciplines | Architect + PM |
+| `agents/templates.md` | per-role brief templates | Coach |
+| `agents/lifecycle.md` | append-only spawn log (counter rules) | PM |
+| `pm-decisions.md` | terse PM dispatch ledger | PM |
+| `memory/pm.md` | PM state, atomic counters, next-wake notes | PM |
+| `agents/lessons.md` | one-line lessons index (Coach curates) | Coach |
+| `agents/self-improvement.md` | coaching/audit loops (catalog: `docs/failure-classes.md`) | Coach + Auditor |
+| `docs/failure-classes.md` | canonical failure-class catalog + mechanical controls | Coach + Auditor |
+| `scripts/validate-team.sh` | mechanical integrity checker (PM wake step 0, bootstrap gate; `--mode deployment` on deployed instances) | PM |
+| `scripts/check-claude-compat.sh` | runtime version + wrapper-frontmatter gate (pre-bootstrap) | PM |
+| `scripts/bootstrap-team.sh` | idempotent template instantiation (mechanical half of bootstrap); in a two-root instance writes only the instance root, never `kit/` (ADR 0009) | PM |
+| `scripts/pin-kit.sh` + `docs/upgrade.md` | record a reviewed kit upgrade in a two-root instance (`kit.lock`, engine copy, seeds to port) | PM |
+| `scripts/migrate-to-instance.sh` | one-time move of a single-root deployment into an instance root | PM + owner |
+| `scripts/preflight-run.mjs` | static launch preflight (engine dry-validation, live-wrapper registry, session freshness, product candidate) + frozen launch-bundle digest | PM |
+| `scripts/reconcile-run.mjs` | atomic engine-run reconciliation (ledgers + counter, per-target idempotent; `--monitoring` Q3/Q4 attestation) | PM |
+| `scripts/now-utc.sh` | the only sanctioned ledger timestamp source (host UTC) | PM |
+| `scripts/check-public-data.sh` | CI gate: no tracker ids or denylisted client names in the tracked tree (names in the `PUBLIC_DATA_DENYLIST` secret) | owner |
+| `scripts/owner-todo.mjs` | owner to-do list the dashboard shows: steps only the owner can run (`docs/dashboard.md`, "Owner to-do") | PM |
+| `scripts/measure-spawn.mjs` | per-subagent token meter from Claude Code transcripts (M4 fallback, lifecycle Harness Rule 9) | PM |
+| `scripts/lessons-stats.sh` | lesson citation counts from lifecycle `Lessons:` lines (Coach thresholds in `agents/coach.md`) | Coach |
+| `scripts/measure-context.sh` + `docs/context-budget.md` | cold-start context ratchet | PM + Coach |
+| `tests/` (`node --test tests/*.test.mjs`) | fault-injection suite for engine, validator, compat gate, watchdog | PM + Auditor |
+| `docs/staffing.md` | hiring step, MVT, expansion/retirement triggers | Coach proposes, owner ratifies |
+| `docs/harness-assumptions.md` | runtime contract, degradation table, deployment hooks | PM |
+| `docs/owner-contract.md` | owner duties + SAFE-MODE (human half of the charter) | human owner |
+| `docs/backport-ritual.md` | instance-lesson → template porting ritual | human owner |
+| `.claude/workflows/run-n-rounds.js` + `docs/engine.md` | count-directed loop engine + contract | PM |
+| `decisions/` | ADRs and decision history | owner-ratified |
+| `docs/process-index.md` | map of process surfaces + rotation regime | PM |
+| `docs/workflow-catalog.md` | portable workflow inventory | PM + Auditor |
+
+## Seeds And Their Instantiated Names
+
+Bootstrap instantiates each `.template.md` seed into its operational name and
+fills placeholders (`scripts/bootstrap-team.sh` is the mechanical half).
+
+| Seed | Instantiated as (what deployed sessions read) |
+|---|---|
+| `charter.template.md` | `charter.md` |
+| `profiles/project.template.md` | `profiles/project.md` |
+| `profiles/stack.template.md` | `profiles/stack.md` |
+| `profiles/review.template.json` | `profiles/review.json` (Router/Worker review triggers, project part) |
+| `agents/roster.template.md` | `agents/roster.md` |
+| `agents/pm.local.template.md` | `agents/pm.local.md` (two-root only: the team's band rows and PM rules beside the kit's `agents/pm.md`) |
+| `agents/_shared/verify-discipline.template.md` | `agents/_shared/verify-discipline.md` |
+| `agents/lifecycle.template.md`, `agents/lessons.template.md`, `memory/pm.template.md`, `pm-decisions.template.md` | the same names without `.template` (ledgers; never tracked in the kit) |
+| `agents/_shared/browser-access.template.md` | `agents/_shared/browser-access.md` (UI projects) |
+| `agents/_seeds/role-wrapper.template.md` | `.claude/agents/<slug>-<role>.md` (one per spawnable role) — or `.claude/agents/INLINE_BASE_AGENT_MODE.md` from `agents/_seeds/INLINE_BASE_AGENT_MODE.template.md` (seeds live OUTSIDE the runtime agent registry: the runtime registers every frontmatter file under `.claude/agents/` as a live agent type) |
 
 ## Rotation Regime (THE standing rule for append-only surfaces)
 

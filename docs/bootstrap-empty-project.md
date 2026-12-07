@@ -116,8 +116,8 @@ deployed instance").
     credential). `_shared/meta-rules.md` applies as-is from day 1. PM cycle
     step 6 (fold `_shared/` excerpts) is unexecutable until this is done.
 13. **Localize `CLAUDE.md`:** fill the project name into the start phrase,
-    confirm every Authority Map filename now resolves to an instantiated file,
-    and note the deployment date. A cold second session reads `CLAUDE.md`
+    confirm every Authority Map filename (`docs/process-index.md`) now resolves
+    to an instantiated file, and note the deployment date. A cold second session reads `CLAUDE.md`
     first — if it still describes the un-instantiated kit, every later step
     re-breaks.
 14. Initialize the rotation-regime surfaces from their seeds:
@@ -159,7 +159,8 @@ deployed instance").
 The bootstrap is done when:
 
 - `charter.md` exists with first-start placeholders resolved;
-- `CLAUDE.md` is localized (authority map resolves to instantiated files);
+- `CLAUDE.md` is localized (the Authority Map of `docs/process-index.md`
+  resolves to instantiated files);
 - stack profile is locked or an explicit spike is open;
 - product repo exists at `product_repo_path` with a runnable skeleton or a
   documented first-slice plan;

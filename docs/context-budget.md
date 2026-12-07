@@ -76,4 +76,5 @@ Every rule surface should be readable as one of (see
   (`drift-caps`/`drift-bands`/`drift-models`).
 
 Rule of thumb: a rule lives in exactly ONE authority surface (per the
-CLAUDE.md Authority Map); every other mention is a pointer, not a paraphrase.
+Authority Map in `docs/process-index.md`); every other mention is a pointer,
+not a paraphrase.
