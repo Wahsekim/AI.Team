@@ -53,6 +53,7 @@ export function readRecord(inst) {
   const path = join(inst, TODO_FILE)
   if (!existsSync(path)) return { schemaVersion: 1, items: [] }
   const record = JSON.parse(readFileSync(path, 'utf8'))
+  if (record?.schemaVersion !== 1) throw new Error(`schemaVersion must be 1, found ${JSON.stringify(record?.schemaVersion)}`)
   if (!Array.isArray(record?.items)) throw new Error('no items list')
   const twice = record.items.map(item => item?.id).find((id, i, ids) => ids.indexOf(id) !== i)
   if (twice !== undefined) throw new Error(`two to-dos have the number ${twice}`)

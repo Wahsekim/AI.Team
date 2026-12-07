@@ -82,6 +82,7 @@ export const STRINGS = {
     found: 'Show what was found',
     copy: 'Copy',
     copied: 'Copied',
+    copyFailed: 'Copy failed',
     expand: 'Expand',
     side: 'Side panel',
     hide: 'Hide',
