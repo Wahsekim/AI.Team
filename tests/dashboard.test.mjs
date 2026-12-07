@@ -7,12 +7,14 @@ import { fileURLToPath } from 'node:url'
 import { appendFileSync, cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, lstatSync, symlinkSync, chmodSync, rmSync, existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { tmpdir } from 'node:os'
+import { runInNewContext } from 'node:vm'
 import { collect } from '../src/dashboard/collect.mjs'
 import { render } from '../src/dashboard/render.mjs'
 import { digest } from '../src/loop/contracts.mjs'
 
 const FIXTURES = fileURLToPath(new URL('./fixtures/dashboard/', import.meta.url))
 const SCRIPT = fileURLToPath(new URL('../scripts/dashboard.mjs', import.meta.url))
+const CLIENT = fileURLToPath(new URL('../src/dashboard/client.js', import.meta.url))
 const QUOTA_SCRIPT = fileURLToPath(new URL('../scripts/quota-statusline.mjs', import.meta.url))
 const RUN = 'rw-3c9e1a42-L101-n2k8q4vz'
 const NOW = new Date('2026-11-24T18:00:00Z')
@@ -1019,16 +1021,33 @@ test('the snapshot holds the open to-dos only, and says so when the record canno
   const snap = collect(inst, OPTS)
   assert.deepEqual([snap.todos.state, snap.todos.value.map(todo => todo.title)], ['available', ['Second']])
   assert.ok(snap.sources.find(source => source.name === 'owner to-do').found)
-  writeFileSync(join(inst, 'owner-todo.json'), JSON.stringify({ items: [{ id: 1, kind: 'environment', title: 'No steps', why: 'x', blocks: [{ note: 'x' }], askedAt: NOW.toISOString() }] }))
+  writeFileSync(join(inst, 'owner-todo.json'), JSON.stringify({ schemaVersion: 1, items: [{ id: 1, kind: 'environment', title: 'No steps', why: 'x', blocks: [{ note: 'x' }], askedAt: NOW.toISOString() }] }))
   const broken = collect(inst, OPTS)
   assert.deepEqual([broken.todos.state, broken.todos.reason], ['unavailable', 'owner-todo.json is not readable: items[0]: steps must be a list with at least one entry'])
   assert.match(render(broken), /data-todo-state="unavailable"[^]*steps must be a list with at least one entry/)
   const entry = { id: 1, ...TODO, askedAt: NOW.toISOString(), doneAt: null }
   for (const [items, wrong] of [[[entry, entry], /two to-dos have the number 1/], [[{ ...entry, askedAt: '1' }], /askedAt and doneAt must be ISO times/]]) {
-    writeFileSync(join(inst, 'owner-todo.json'), JSON.stringify({ items }))
+    writeFileSync(join(inst, 'owner-todo.json'), JSON.stringify({ schemaVersion: 1, items }))
     assert.match(collect(inst, OPTS).todos.reason, wrong)
     assert.equal(todoCLI(inst, ['done', '1']).status, 2, 'the script does not write over a record it cannot read')
   }
+})
+
+test('a record of another version is shown as unavailable, and the script does not rewrite it as version 1', () => {
+  const inst = instance(), path = join(inst, 'owner-todo.json')
+  const entry = { id: 1, ...TODO, askedAt: NOW.toISOString(), doneAt: null }
+  const bytes = JSON.stringify({ schemaVersion: 2, items: [entry], otherOwnerState: ['keep'] })
+  writeFileSync(path, bytes)
+  const todos = collect(inst, OPTS).todos
+  assert.deepEqual([todos.state, /schemaVersion/.test(todos.reason)], ['unavailable', true])
+  for (const r of [addTodo(inst), todoCLI(inst, ['done', '1'])]) {
+    assert.equal(r.status, 2)
+    assert.match(r.stderr, /schemaVersion/)
+  }
+  assert.equal(readFileSync(path, 'utf8'), bytes, 'the record is left byte for byte')
+  writeFileSync(path, JSON.stringify({ schemaVersion: 1, items: [entry] }))
+  assert.equal(collect(inst, OPTS).todos.state, 'available')
+  assert.match(addTodo(inst).stdout, /Owner to-do 2 recorded/)
 })
 
 test('the page lists each to-do with its commands in order, and marks the step that waits for the owner', () => {
@@ -1251,4 +1270,38 @@ test('the PM cannot record an escalation: the kit raises those', () => {
   const refused = todoCLI(inst, ['add'], JSON.stringify({ ...TODO, kind: 'escalation' }))
   assert.equal(refused.status, 2)
   assert.match(refused.stderr, /kind must be one of environment, security, password, other/)
+})
+
+// client.js runs in a page; a stand-in for the few DOM calls the copy button makes is enough to drive it.
+async function pressCopy({ writeText, execCommand }) {
+  const handlers = {}, inPage = new Set()
+  const button = { dataset: {}, previousElementSibling: { textContent: 'sudo service <db> start' }, closest: selector => (selector === '[data-copy]' ? button : null) }
+  const document = {
+    documentElement: { dataset: {} }, addEventListener: (name, fn) => { handlers[name] = fn },
+    querySelectorAll: () => [], querySelector: () => ({ dataset: {} }),
+    body: { append: node => inPage.add(node) },
+    createElement: () => { const area = { select() {}, remove: () => inPage.delete(area) }; return area },
+    execCommand,
+  }
+  runInNewContext(readFileSync(CLIENT, 'utf8'), {
+    document, URLSearchParams, location: { hash: '' }, history: { replaceState() {} }, matchMedia: () => ({ matches: false }), setTimeout() {},
+    navigator: { clipboard: { writeText } },
+  })
+  handlers.DOMContentLoaded()
+  await handlers.click({ target: button })
+  return { copied: 'copied' in button.dataset, failed: 'copyFailed' in button.dataset, leftInPage: inPage.size }
+}
+
+test('the copy button says Copied only when the command reached the clipboard, and Copy failed otherwise', async () => {
+  const denied = async () => { throw new Error('denied') }
+  const cases = [
+    ['clipboard API', { writeText: async () => {}, execCommand: () => assert.fail('no fallback needed') }, { copied: true, failed: false, leftInPage: 0 }],
+    ['fallback copies', { writeText: denied, execCommand: () => true }, { copied: true, failed: false, leftInPage: 0 }],
+    ['fallback refused', { writeText: denied, execCommand: () => false }, { copied: false, failed: true, leftInPage: 0 }],
+    ['fallback throws', { writeText: denied, execCommand: () => { throw new Error('blocked') } }, { copied: false, failed: true, leftInPage: 0 }],
+  ]
+  for (const [name, clipboard, shown] of cases) assert.deepEqual(await pressCopy(clipboard), shown, name)
+  const inst = instance()
+  addTodo(inst)
+  assert.match(page(inst), /<button class="copy" data-copy[^>]*>(?:(?!<\/button>)[^])*Copy failed/)
 })
