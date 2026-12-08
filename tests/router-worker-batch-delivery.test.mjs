@@ -287,12 +287,19 @@ test('a batch partly fast-forwarded and partly replayed is the batch; without th
   assert.equal(refusal(g.deliver(halfRun, 'merged', { ref: '!8' }))?.code, 'DELIVERY_REFUSED');
 });
 
-test('a merge driver of the product that keeps one side does not make the wrong section the batch', async t => {
-  const { f, runId } = await configured(t, { 'settings.ini': settings('north') });
-  git(f.product, 'config', 'merge.keep.driver', 'true'); mkdirSync(join(f.product, '.git/info'), { recursive: true }); writeFileSync(join(f.product, '.git/info/attributes'), 'settings.ini merge=keep\n');
-  forgeMerge(f, forge => write(forge, { 'settings.ini': settings('south') }, 'south'));
-  assert.equal(refusal(f.deliver(runId, 'merged', { ref: '!7' }))?.code, 'DELIVERY_REFUSED');
-});
+// A merge driver that keeps one side resolves every merge to the candidate, chosen by an attribute, by merge.default, or over a built-in's name.
+for (const [how, setup] of [
+  ['merge=keep', product => { git(product, 'config', 'merge.keep.driver', 'true'); writeFileSync(join(product, '.git/info/attributes'), 'settings.ini merge=keep\n'); }],
+  ['merge.default', product => { git(product, 'config', 'merge.keep.driver', 'true'); git(product, 'config', 'merge.default', 'keep'); }],
+  ['merge.text.driver', product => { git(product, 'config', 'merge.text.driver', 'true'); writeFileSync(join(product, '.git/info/attributes'), 'settings.ini merge=text\n'); }],
+]) {
+  test(`a merge driver of the product that keeps one side does not make the wrong section the batch (${how})`, async t => {
+    const { f, runId } = await configured(t, { 'settings.ini': settings('north') });
+    mkdirSync(join(f.product, '.git/info'), { recursive: true }); setup(f.product);
+    forgeMerge(f, forge => write(forge, { 'settings.ini': settings('south') }, 'south'));
+    assert.equal(refusal(f.deliver(runId, 'merged', { ref: '!7' }))?.code, 'DELIVERY_REFUSED');
+  });
+}
 
 test('a newer commit with the same patch that lacks the rest of the batch does not hide the replay that holds it', async t => {
   const twoFiles = [ticket('US-01', ['src/list/a.js']), ticket('US-03', ['src/list/c.js'])];
