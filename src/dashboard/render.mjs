@@ -361,16 +361,31 @@ function batchView(snap, batch, steps, waits, t) {
 
 const blockLabel = b => (b.note ? esc(b.note) : b.ticket ? `${esc(b.ticket)} · ${S.nodeTitle[b.step]}` : S.nodeTitle[b.step])
 
+// One numbered block per decision; the optional fields only when given.
+function decisionList(decisions) {
+  const L = S.todo.decision, row = (label, value) => `<dt>${label}</dt><dd>${value}</dd>`
+  const item = (d, i) => `<li class="decision"><div class="decision-title"><strong class="num">${i + 1}.</strong> ${esc(d.title)}</div><dl class="decision-facts">${[
+    row(L.now, esc(d.now)), row(L.change, esc(d.change)),
+    row(L.recommend, `<span class="verdict ${d.recommend}">${S.todo.answer[d.recommend]}</span> ${esc(d.reason)}`),
+    d.source && row(L.source, esc(d.source)), d.ifRejected && row(L.ifRejected, esc(d.ifRejected)),
+    d.files && row(L.files, d.files.map(file => `<code>${esc(file)}</code>`).join('<br>')),
+    d.options && row(L.options, `<span class="chips">${d.options.map(option => `<span class="chip">${esc(option)}</span>`).join('')}</span>`),
+  ].filter(Boolean).join('')}</dl></li>`
+  return `<div><div class="section-label">${S.todo.decisions}</div><ol class="decisions">${decisions.map(item).join('')}</ol></div>`
+}
+
 function todoItem(todo, now, t) {
-  const meta = `<span class="todo-meta"><span class="pill">${S.todo.kind[todo.kind]}</span>${todo.askedAt ? `<span class="muted">asked ${esc(t.short.format(new Date(todo.askedAt)))}</span>` : ''}</span>`
+  const decides = todo.kind === 'decision'
+  const meta = `<span class="todo-meta"><span class="pill">${S.todo.kind[todo.kind]}</span>${decides ? `<span class="muted">${S.todo.decisionCount(todo.decisions.length)}</span>` : ''}${todo.askedAt ? `<span class="muted">asked ${esc(t.short.format(new Date(todo.askedAt)))}</span>` : ''}</span>`
   const blocks = `<span class="todo-blocks">${S.todo.blocks} ${blockLabel(todo.blocks[0])}</span>`
   const step = (s, i) => `<li><span><strong class="num">${i + 1}.</strong> ${esc(s.text)}</span>${s.command ? `<span class="cmd"><code>${esc(s.command)}</code><button class="copy" data-copy aria-label="Copy command ${i + 1}">${icon('copy')}<span class="copy-label">${S.todo.copy}</span><span class="copied-label">${S.todo.copied}</span><span class="copy-failed-label">${S.todo.copyFailed}</span></button></span>` : ''}${s.expect ? `<span class="muted">${S.todo.expect}: <code>${esc(s.expect)}</code></span>` : ''}</li>`
   const raised = todo.kind === 'escalation'
-  const steps = [...todo.steps, ...(raised ? [] : [{ text: S.todo.tell, command: `done ${todo.id}` }])].map(step).join('')
+  const close = decides ? { text: S.todo.answerStep, command: `done ${todo.id}: accept` } : { text: S.todo.tell, command: `done ${todo.id}` }
+  const steps = [...(todo.steps ?? []), ...(raised ? [] : [close])].map(step).join('')
   return `<div class="todo-item${now ? ' now' : ''}" data-todo-item="${todo.id}"><button class="todo-head" aria-expanded="false"><span class="todo-num">${todo.id}</span><span class="todo-summary">${meta}<span class="todo-title">${esc(todo.title)}</span>${blocks}</span><span class="todo-chevron">${icon('chevron-down')}</span></button>
 <div class="todo-detail" hidden><div class="todo-detail-head"><span class="todo-num">${todo.id}</span><div class="todo-summary">${meta}<h3>${esc(todo.title)}</h3>${blocks}</div></div>
 <div class="todo-detail-body"><div class="todo-facts"><div><div class="section-label">${S.todo.why}</div><p>${esc(todo.why)}</p></div><div><div class="section-label">${S.todo.blocked}</div><div class="chips">${todo.blocks.map((b, i) => `<span class="chip${i ? '' : ' now'}">${blockLabel(b)}</span>`).join('')}</div></div></div>
-<div><div class="section-label">${S.todo.commands}</div><ol class="todo-steps">${steps}</ol></div>${todo.message ? `<details class="detail"><summary>${raised ? S.todo.found : S.todo.message}</summary><pre>${esc(todo.message)}</pre></details>` : ''}</div></div></div>`
+${decides ? decisionList(todo.decisions) : ''}<div><div class="section-label">${decides ? S.todo.answerLabel : S.todo.commands}</div><ol class="todo-steps">${steps}</ol></div>${todo.message ? `<details class="detail"><summary>${raised ? S.todo.found : S.todo.message}</summary><pre>${esc(todo.message)}</pre></details>` : ''}</div></div></div>`
 }
 
 function todoPanel(snap, now, t) {

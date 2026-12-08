@@ -208,6 +208,18 @@ body{margin:0;background:light-dark(#eef0f4,#0e1015)}
 .dash .copy{flex:none;display:flex;align-items:center;gap:6px;min-height:32px;padding:0 10px;font-size:13px;background:var(--paper);border:1px solid var(--edge);border-radius:6px}
 .dash .copy .icon{width:14px;height:14px}
 .dash .copy:is([data-copied],[data-copy-failed]) .copy-label,.dash .copy:not([data-copied]) .copied-label,.dash .copy:not([data-copy-failed]) .copy-failed-label{display:none}
+.dash .decisions{list-style:none;margin:0;padding:0;display:grid}
+.dash .decision{display:grid;gap:8px;padding:12px 0}
+.dash .decision:first-child{padding-top:2px}
+.dash .decision+.decision{border-top:1px solid var(--edge)}
+.dash .decision-title{font-weight:600;line-height:1.4}
+.dash .decision-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:0}
+.dash .decision-facts dt{color:var(--muted)}
+.dash .decision-facts dd{margin:0;line-height:1.55}
+.dash .verdict{font-weight:600;padding:1px 7px;border-radius:4px;margin-right:4px;color:var(--blue);background:var(--bluebg)}
+.dash .verdict.yes{color:var(--green);background:var(--greenbg)}
+.dash .verdict.no{color:var(--red);background:var(--redbg)}
+.dash .verdict.wait{color:var(--amber);background:var(--amberbg)}
 .dash .copy[data-copied]{color:var(--green);border-color:var(--green)}
 .dash .copy[data-copy-failed]{color:var(--red);border-color:var(--red)}
 :root[data-todo=full] .dash .page{display:none}
@@ -230,3 +242,4 @@ body{margin:0;background:light-dark(#eef0f4,#0e1015)}
 :root[data-todo=full] .dash .todo-facts{grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:18px 32px}
 @media(max-width:900px){.dash .inspect-body,.dash .review-body{grid-template-columns:1fr}.dash .inspect-facts{border:0;border-top:1px solid var(--edge);padding:12px 0 0}.dash .crumb{display:none}:root[data-todo=panel] .dash .page{display:none}:root[data-todo=panel] .dash .todo{width:100%;border-left:0}:root[data-todo=full] .dash .todo-list{grid-template-columns:minmax(0,1fr);grid-template-rows:none}:root[data-todo=full] .dash .todo-detail{grid-column:1;grid-row:auto}}
 @media(max-width:620px){.dash .appbar{padding:10px 14px}.dash .projectline{padding:12px 14px}.dash .project-stats{gap:8px 24px}.dash .main{padding:16px 12px}.dash .canvas{padding:12px 10px}.dash .footer{padding:10px 14px}:root[data-todo=full] .dash .todo-inner{padding:14px 12px 20px}}
+@media(max-width:620px){.dash .decision-facts{grid-template-columns:minmax(0,1fr);gap:2px}.dash .decision-facts dd+dt{margin-top:6px}}
