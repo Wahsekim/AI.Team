@@ -1085,6 +1085,141 @@ test('the page lists each to-do with its commands in order, and marks the step t
   assert.equal((page(two).match(/class="todo-item now"/g) ?? []).length, 2)
 })
 
+const DECISION = {
+  kind: 'decision', title: 'Decide three rule changes', why: 'The coach review proposes them; each changes how the team works.',
+  blocks: [{ note: 'next batch' }],
+  decisions: [
+    { title: 'Raise the ticket cap', now: 'The cap is 60k tokens, set after a runaway ticket.', change: 'The cap becomes 80k; touches the roster.', recommend: 'yes', reason: 'Three tickets stopped just under the cap.', source: 'Coach review [3]', ifRejected: 'Large tickets keep being split.', files: ['agents/roster.md'] },
+    { title: 'Which writes need a lock', now: 'Every write takes the lock.', change: 'Only some writes take it.', recommend: 'change', reason: 'Single writes never collided.', options: ['all writes', 'bulk writes only'] },
+    { title: 'Drop the weekly summary', now: 'The PM writes it every Friday.', change: 'No summary.', recommend: 'wait', reason: 'Too early to judge.' },
+  ],
+}
+
+test('a decision to-do is refused with the path of the field that is wrong, and no other kind holds decisions', () => {
+  const inst = instance()
+  const item = (at, edit) => ({ ...DECISION, decisions: DECISION.decisions.map((d, i) => (i === at ? edit(d) : d)) })
+  const without = key => d => Object.fromEntries(Object.entries(d).filter(([k]) => k !== key))
+  const refused = [
+    ...['title', 'now', 'change', 'reason'].map(key => [item(2, without(key)), new RegExp(`decisions\\[2\\]\\.${key} must be text`)]),
+    [item(1, d => ({ ...d, reason: ' ' })), /decisions\[1\]\.reason must be text/],
+    [item(0, without('recommend')), /decisions\[0\]\.recommend must be one of yes, no, wait, change/],
+    [item(0, d => ({ ...d, recommend: 'maybe' })), /decisions\[0\]\.recommend must be one of yes, no, wait, change/],
+    [item(0, d => ({ ...d, files: [] })), /decisions\[0\]\.files must be a list of paths, at least one/],
+    [item(1, d => ({ ...d, options: ['all writes'] })), /decisions\[1\]\.options must be a list of at least two choices/],
+    [item(0, d => ({ ...d, source: '' })), /decisions\[0\]\.source must be text when given/],
+    [item(0, d => ({ ...d, vote: 'yes' })), /decisions\[0\] has an unknown key: vote/],
+    [{ ...DECISION, decisions: [] }, /decisions must be a list with at least one item/],
+    [without('decisions')(DECISION), /decisions must be a list with at least one item/],
+    [{ ...TODO, decisions: DECISION.decisions }, /only a decision to-do has decisions/],
+  ]
+  for (const [todo, message] of refused) {
+    const r = addTodo(inst, todo)
+    assert.equal(r.status, 2, String(message))
+    assert.match(r.stderr, message)
+  }
+  assert.ok(!existsSync(join(inst, 'owner-todo.json')))
+  assert.match(addTodo(inst, DECISION).stdout, /Owner to-do 1 recorded: Decide three rule changes/, 'a decision needs no steps')
+  assert.deepEqual(readJSON(join(inst, 'owner-todo.json')).items[0].decisions, DECISION.decisions)
+})
+
+test('a decision to-do shows each decision as a numbered block with its recommendation, and how to answer', () => {
+  const inst = instance(), evil = '<img src=x onerror=alert(1)>'
+  addTodo(inst, { ...DECISION, decisions: [{ ...DECISION.decisions[0], reason: evil }, ...DECISION.decisions.slice(1)] })
+  addTodo(inst, { ...DECISION, title: 'One decision', decisions: [DECISION.decisions[2]] })
+  const html = page(inst), item = html.slice(html.indexOf('data-todo-item="1"'), html.indexOf('data-todo-item="2"'))
+  const blocks = item.slice(item.indexOf('class="decisions"')).split('class="decision"').slice(1)
+  assert.equal(blocks.length, 3)
+  assert.match(item, /class="pill">Decision</)
+  assert.match(blocks[0], /<strong class="num">1\.<\/strong>[^]*Raise the ticket cap/)
+  assert.match(blocks[0], /Today<\/dt><dd>The cap is 60k tokens, set after a runaway ticket\.<\/dd>/)
+  assert.match(blocks[0], /Change<\/dt><dd>The cap becomes 80k; touches the roster\.<\/dd>/)
+  assert.match(blocks[0], /Recommendation<\/dt><dd><span class="verdict yes">Yes<\/span> &lt;img src=x onerror=alert\(1\)&gt;<\/dd>/)
+  assert.match(blocks[0], /Source<\/dt><dd>Coach review \[3\]<\/dd>/)
+  assert.match(blocks[0], /If rejected<\/dt><dd>Large tickets keep being split\.<\/dd>/)
+  assert.match(blocks[0], /Files<\/dt><dd><code>agents\/roster\.md<\/code><\/dd>/)
+  assert.match(blocks[1], /<strong class="num">2\.<\/strong>[^]*<span class="verdict change">Change<\/span> Single writes never collided\./)
+  assert.match(blocks[1], /Options<\/dt><dd><span class="chips"><span class="chip">all writes<\/span><span class="chip">bulk writes only<\/span><\/span><\/dd>/)
+  assert.match(blocks[2], /<span class="verdict wait">Wait<\/span>/)
+  assert.doesNotMatch(blocks[2], /Source|If rejected|Files|Options/, 'an optional field not given is not shown')
+  assert.match(item, /Answer each number in the PM session, for example 1=yes, 2=wait, or accept the recommendations\.<\/span><span class="cmd"><code>done 1: accept<\/code>/)
+  assert.ok(!html.includes('<img src=x'))
+  const single = html.slice(html.indexOf('data-todo-item="2"'))
+  assert.equal(single.slice(single.indexOf('class="decisions"')).split('class="decision"').length - 1, 1)
+})
+
+test('closing a decision to-do needs the owner\'s words and an outcome for every item', () => {
+  const inst = instance()
+  addTodo(inst, DECISION)
+  addTodo(inst)
+  const refused = [
+    [['done', '1', '--accept'], /a decision is closed with --quote "<the owner's words>"/],
+    [['done', '1', '--quote', 'ok'], /no outcome for items 1, 2, 3: give --accept or --answer <number>=<answer>/],
+    [['done', '1', '--quote', 'ok', '--answer', '1=yes'], /no outcome for items 2, 3/],
+    [['done', '1', '--quote', 'ok', '--answer', '4=yes', '--accept'], /there is no item 4; this decision has 3/],
+    [['done', '1', '--quote', 'ok', '--answer', '1=maybe', '--accept'], /item 1 takes yes, no, wait or change/],
+    [['done', '1', '--quote', 'ok', '--answer', '1=yes', '--answer', '1=no'], /item 1 is answered twice/],
+    [['done', '1', '--quote', 'ok', '--answer', 'yes', '--accept'], /--answer takes <number>=<answer>/],
+    [['done', '2', '--quote', 'ok'], /only a decision to-do takes --quote, --accept or --answer/],
+  ]
+  for (const [args, message] of refused) {
+    const r = todoCLI(inst, args)
+    assert.equal(r.status, 2, args.join(' '))
+    assert.match(r.stderr, message)
+  }
+  assert.equal(readJSON(join(inst, 'owner-todo.json')).items[0].doneAt, null, 'a refused close writes nothing')
+  const r = todoCLI(inst, ['done', '1', '--quote', 'Take your advice on all three.', '--accept'])
+  assert.equal(r.status, 0, r.stderr)
+  const [closed, , again] = readJSON(join(inst, 'owner-todo.json')).items
+  assert.equal(closed.quote, 'Take your advice on all three.')
+  assert.deepEqual(closed.outcomes, [
+    { number: 1, answer: 'yes', from: 'recommendation' }, { number: 2, answer: 'change', from: 'recommendation' }, { number: 3, answer: 'wait', from: 'recommendation' },
+  ])
+  assert.ok(closed.doneAt)
+  assert.match(r.stdout, /Owner to-do 1 closed[^]*item 3 waits: recorded again as owner to-do 3/)
+  assert.deepEqual({ ...again, askedAt: null }, { id: 3, kind: 'decision', title: DECISION.title, why: DECISION.why, blocks: DECISION.blocks, decisions: [DECISION.decisions[2]], askedAt: null, doneAt: null })
+  assert.deepEqual(collect(inst, OPTS).todos.value.map(todo => todo.id), [2, 3], 'the record with outcomes still reads')
+  assert.match(todoCLI(inst, ['done', '2']).stdout, /Owner to-do 2 closed/, 'other kinds close as before')
+})
+
+test('--answer overrides a recommendation and takes free text, commas included, for an item with options', () => {
+  const inst = instance()
+  addTodo(inst, DECISION)
+  const r = todoCLI(inst, ['done', '1', '--quote', 'Yes to 1, lock bulk writes, and no summary.', '--answer', '1=yes,2=bulk writes, then audit', '--answer', '3=no'])
+  assert.equal(r.status, 0, r.stderr)
+  const [closed] = readJSON(join(inst, 'owner-todo.json')).items
+  assert.deepEqual(closed.outcomes, [
+    { number: 1, answer: 'yes', from: 'owner' }, { number: 2, answer: 'bulk writes, then audit', from: 'owner' }, { number: 3, answer: 'no', from: 'owner' },
+  ])
+  assert.doesNotMatch(r.stdout, /waits/, 'no item waits, no to-do is added')
+  assert.equal(readJSON(join(inst, 'owner-todo.json')).items.length, 1)
+  addTodo(inst, DECISION)
+  todoCLI(inst, ['done', '2', '--quote', 'Wait on the first two.', '--accept', '--answer', '1=wait', '--answer', '2=wait'])
+  assert.deepEqual(readJSON(join(inst, 'owner-todo.json')).items[2].decisions, DECISION.decisions, 'every waiting item comes back, in order')
+})
+
+test('stored outcomes are checked when the record is read, and old records without them still read', () => {
+  const inst = instance(), path = join(inst, 'owner-todo.json')
+  const old = { id: 1, ...TODO, askedAt: NOW.toISOString(), doneAt: null }
+  const done = { id: 2, ...DECISION, askedAt: NOW.toISOString(), doneAt: NOW.toISOString(), quote: 'ok', outcomes: DECISION.decisions.map((d, i) => ({ number: i + 1, answer: d.recommend, from: 'recommendation' })) }
+  const write = items => writeFileSync(path, JSON.stringify({ schemaVersion: 1, items }))
+  write([old, done])
+  assert.deepEqual(collect(inst, OPTS).todos.value.map(todo => todo.id), [1])
+  const wrong = [
+    [{ ...done, quote: undefined }, /items\[1\]: a closed decision needs quote and outcomes/],
+    [{ ...done, outcomes: done.outcomes.slice(1) }, /items\[1\]: outcomes must give items 1 to 3 in order/],
+    [{ ...done, outcomes: [{ ...done.outcomes[0], answer: 'maybe' }, ...done.outcomes.slice(1)] }, /items\[1\]: outcomes\[0\]\.answer must be yes, no, wait or change/],
+    [{ ...done, outcomes: [{ ...done.outcomes[0], from: 'pm' }, ...done.outcomes.slice(1)] }, /items\[1\]: outcomes\[0\]\.from must be recommendation or owner/],
+    [{ ...done, doneAt: null }, /items\[1\]: only a closed decision has quote and outcomes/],
+    [{ ...old, quote: 'ok', doneAt: NOW.toISOString() }, /items\[0\]: only a closed decision has quote and outcomes/],
+  ]
+  for (const [entry, message] of wrong) {
+    write(entry.id === 1 ? [entry, done] : [old, entry])
+    assert.match(collect(inst, OPTS).todos.reason ?? '', message)
+  }
+  write([old, { ...done, outcomes: [done.outcomes[0], { ...done.outcomes[1], answer: 'bulk writes only', from: 'owner' }, done.outcomes[2]] }])
+  assert.equal(collect(inst, OPTS).todos.state, 'available', 'free text is kept for an item with options')
+})
+
 test('review, closing commit and delivery are steps of the batch, each with its own state', () => {
   const steps = html => Object.fromEntries(['review', 'commit', 'delivery'].map(key => [key, /data-node-state="([a-z]+)"/.exec(html.slice(html.indexOf(`data-select-node="${key}"`)))[1]]))
   assert.deepEqual(steps(page(instance())), { review: 'skipped', commit: 'archived', delivery: 'pending' }, 'a batch archived without commit, no reviewer required')
