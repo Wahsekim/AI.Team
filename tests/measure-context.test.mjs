@@ -59,7 +59,7 @@ function instance(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'measure-two-root-'))), kit = join(root, 'kit')
   t.after(() => rmSync(root, { recursive: true, force: true }))
   for (const path of execFileSync('git', ['-C', ROOT, 'ls-files', '-co', '--exclude-standard'], { encoding: 'utf8' }).split('\n')
-    .filter(path => path && (path === 'docs/design/router-worker/batch.md' || !/^(tests|src|docs\/design|\.github)\//.test(path)))) {
+    .filter(path => path && (path === 'docs/design/router-worker/batch.md' || !/^(tests|docs\/design|\.github)\//.test(path)))) {
     mkdirSync(dirname(join(kit, path)), { recursive: true }); cpSync(join(ROOT, path), join(kit, path))
   }
   const boot = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--project-name', 'Meter Fixture', root], { encoding: 'utf8' })
@@ -73,11 +73,11 @@ test('two-root: required reads that live in kit/ are counted, and both primers a
   const f = instance(t), run = f.measure('--budget-pm', '60000', '--budget-worker', '60000')
   assert.equal(run.status, 0, run.stdout)
   assert.doesNotMatch(run.stdout, /\(missing\)/)
-  for (const path of ['kit/agents/pm.md', 'kit/agents/_shared/meta-rules.md', 'kit/docs/workflow-catalog.md', 'kit/CLAUDE.md', 'kit/agents/templates.md', 'kit/agents/backend.md', 'kit/docs/design/router-worker/batch.md'])
+  for (const path of ['kit/agents/pm.md', 'kit/agents/_shared/meta-rules.md', 'kit/docs/workflow-catalog.md', 'kit/CLAUDE.md', 'kit/agents/backend.md', 'kit/docs/design/router-worker/batch.md'])
     assert.match(run.stdout, new RegExp(`~ *\\d+ tok  ${path.replace(/[.]/g, '\\.')}\\n`), `${path} is counted`)
   for (const path of ['CLAUDE.md', 'charter.md', 'profiles/project.md', 'agents/lessons.md', '.claude/agents/meter-fixture-backend.md'])
     assert.match(run.stdout, new RegExp(`tok  ${path.replace(/[.]/g, '\\.')}\\n`), `${path} is read from the instance`)
-  assert.match(run.stdout, /Worker read set \(\.claude\/agents\/meter-fixture-backend\.md \+ kit\/agents\/backend\.md\)/)
+  assert.match(run.stdout, /Worker read set \(\.claude\/agents\/meter-fixture-backend\.md\)/)
   assert.match(run.stdout, /RESULT: CONTEXT-BUDGETS-OK/)
 })
 
@@ -115,4 +115,35 @@ test('two-root: the PM set counts the roster and the decision index it is told t
   assert.equal(pm(after) - pm(before), 8000)
   const ratchet = f.measure('--budget-pm', String(pm(before) + 7999), '--budget-worker', '60000')
   assert.equal(ratchet.status, 1, ratchet.stdout); assert.match(ratchet.stdout, /FAIL - PM wake set exceeds its context budget/)
+})
+
+// A worker set is what its wrapper names: the laundry instance's prose wrappers name no templates.md, and do name charter.md,
+// the contract, and a conditional browser-access file (2026-12-08 instance feedback).
+const set = (stdout, label) => stdout.split('\n== ').find(block => block.startsWith(label)) ?? ''
+test('two-root: a worker set counts the files its wrapper names, and no others', t => {
+  const f = instance(t)
+  writeFileSync(join(f.root, '.claude/agents/meter-fixture-backend.md'), '---\nname: "meter-fixture-backend"\n---\n\nRead agents/worker-exec.md, agents/router-worker-contract.md, charter.md, profiles/stack.md, agents/_shared/meta-rules.md and the relevant agents/lessons.md index lines.\n\nRead agents/_shared/browser-access.md for real UI verification.\n')
+  for (const name of ['agents/_shared/browser-access.md', 'agents/worker-exec.md', 'agents/router-worker-contract.md']) writeFileSync(join(f.root, name), `${name}\n`)
+  const run = f.measure('--budget-pm', '60000', '--budget-worker', '60000'), worker = set(run.stdout, 'Worker read set (.claude/agents/meter-fixture-backend.md)')
+  assert.equal(run.status, 0, run.stdout)
+  for (const path of ['.claude/agents/meter-fixture-backend.md', 'agents/worker-exec.md', 'agents/router-worker-contract.md', 'charter.md', 'profiles/stack.md', 'kit/agents/_shared/meta-rules.md', 'agents/lessons.md', 'agents/_shared/browser-access.md'])
+    assert.match(worker, new RegExp(`tok  ${path.replace(/[.]/g, '\\.')}\\n`), `${path} is counted`)
+  assert.doesNotMatch(worker, /templates\.md|profiles\/project\.md|verify-discipline/)
+})
+
+test('two-root: a live Router/Worker team also measures each batch duty\'s frozen rules against their own budget', t => {
+  const f = instance(t), before = f.measure('--budget-pm', '60000', '--budget-worker', '60000')
+  assert.doesNotMatch(before.stdout, /Batch duty/, 'not live: no duty sets')
+  writeFileSync(join(f.root, 'profiles/team-mode.json'), JSON.stringify({ mode: 'router-worker', status: 'live' }))
+  for (const name of ['worker-exec', 'worker-check', 'worker-guard', 'router-worker-contract']) writeFileSync(join(f.root, `agents/${name}.md`), `# ${name}\n`)
+  const run = f.measure('--budget-pm', '60000', '--budget-worker', '60000')
+  assert.equal(run.status, 0, run.stdout)
+  const files = { exec: ['worker-exec', 'router-worker-contract', '_shared/meta-rules', '_shared/verify-discipline'], check: ['worker-check', 'router-worker-contract', '_shared/meta-rules', '_shared/verify-discipline'], guard: ['worker-guard', 'router-worker-contract', '_shared/meta-rules', 'chaos'] }
+  for (const [duty, names] of Object.entries(files)) {
+    const block = set(run.stdout, `Batch duty read set (${duty})`)
+    assert.match(block, /TOTAL ~\d+ tokens \(budget 5000\)/, `${duty} is measured against 5000`)
+    assert.deepEqual([...block.matchAll(/tok  (\S+)\n/g)].map(m => m[1].replace(/^kit\//, '').replace(/^agents\//, '').replace(/(\.template)?\.md$/, '')), names)
+  }
+  const over = f.measure('--budget-pm', '60000', '--budget-worker', '60000', '--budget-duty', '100')
+  assert.equal(over.status, 1, over.stdout); assert.match(over.stdout, /FAIL - Batch duty read set \(exec\) exceeds its context budget/)
 })
