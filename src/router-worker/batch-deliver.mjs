@@ -54,27 +54,32 @@ function patchIds(product, args) {
   const ids = gitRun(product, ['patch-id', '--verbatim'], { input: diff.stdout });
   return ids.status === 0 ? ids.stdout.split('\n').filter(Boolean).map(line => line.split(' ')) : null;
 }
+// Git's own merges; a merge driver of the product (merge=ours-like) can resolve to one side, and so prove nothing.
+const BUILT_IN_MERGES = ['unspecified', 'set', 'unset', 'text', 'binary', 'union'];
 // Whether commit `at` holds the batch's whole change (base to last) in place: merging the batch into `at` changes nothing.
 // A same patch is not enough: it can sit in another section of a file whose lines repeat. Writes objects, never a ref.
 const holds = (product, base, last, at) => {
+  const paths = git(product, 'diff', '--name-only', '-z', '--no-renames', base, last)?.split('\0').filter(Boolean);
+  const attrs = paths?.length ? git(product, 'check-attr', '-z', 'merge', '--', ...paths)?.split('\0') : [];
+  if (!attrs || attrs.some((value, i) => i % 3 === 2 && value && !BUILT_IN_MERGES.includes(value))) return false;
   const merged = gitRun(product, ['merge-tree', '--write-tree', '--merge-base', base, at, last]);
   return merged.status === 0 && merged.stdout.split('\n')[0] === git(product, 'rev-parse', `${at}^{tree}`)?.trim();
 };
 // How `ref` holds the batch, read only but for the objects `holds` writes: its commits themselves; each commit there or as the same
 // patch among the commits `ref` gained since the batch's base (a rebase merge, the scope of git cherry); or the batch's whole change as
 // one commit among the last SQUASH_SCAN of the branch (a squash merge; a merge commit counts by its diff to its first parent). A
-// patch match counts only once the newest matched commit holds the batch's change in place.
+// patch match counts only once one of the matched commits holds the batch's change in place.
 function heldBy(product, shas, ref) {
   if (reachable(product, shas, ref)) return { method: 'ancestry', matched: shas };
   const base = `${shas[0]}^`, last = shas.at(-1);
   if (!git(product, 'rev-parse', '--verify', '--quiet', `${base}^{commit}`)) return null;
   const own = new Map((patchIds(product, ['log', '-p', '--format=commit %H', `${base}..${last}`]) ?? []).map(([id, sha]) => [sha, id]));
-  const landed = patchIds(product, ['log', '-p', '--format=commit %H', `${base}..${ref}`]) ?? [];
-  const at = landed.findIndex(([id]) => [...own.values()].includes(id));
-  if (shas.every(sha => landed.some(([id]) => id === own.get(sha))) && holds(product, base, last, landed[at][1])) return { method: 'cherry', matched: shas };
+  const landed = (patchIds(product, ['log', '-p', '--format=commit %H', `${base}..${ref}`]) ?? []).filter(([id]) => [...own.values()].includes(id));
+  if (shas.every(sha => landed.some(([id]) => id === own.get(sha))) && landed.some(([, sha]) => holds(product, base, last, sha))) return { method: 'cherry', matched: shas };
   const [batch] = patchIds(product, ['diff', base, last]) ?? [];
-  const squash = batch && (patchIds(product, ['log', '-p', '--diff-merges=first-parent', '--format=commit %H', `--max-count=${SQUASH_SCAN}`, `${base}..${ref}`]) ?? []).find(([id]) => id === batch[0]);
-  return squash && holds(product, base, last, squash[1]) ? { method: 'squash-patch-id', matched: [squash[1]] } : null;
+  const squash = batch && (patchIds(product, ['log', '-p', '--diff-merges=first-parent', '--format=commit %H', `--max-count=${SQUASH_SCAN}`, `${base}..${ref}`]) ?? [])
+    .find(([id, sha]) => id === batch[0] && holds(product, base, last, sha));
+  return squash ? { method: 'squash-patch-id', matched: [squash[1]] } : null;
 }
 // A remote's own default: the branch of that remote its HEAD names. With no HEAD, or one that names no such branch (the forge renamed it), its main and master.
 const defaultsOf = (product, remote) => { const own = `refs/remotes/${remote}/`, at = name => git(product, 'rev-parse', '--verify', '--quiet', `${name}^{commit}`), head = git(product, 'symbolic-ref', '--quiet', `${own}HEAD`)?.trim();
