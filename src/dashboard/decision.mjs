@@ -35,7 +35,7 @@ const fits = (item, answer) => ANSWERS.includes(answer) || (item.options !== und
 
 export function checkOutcomes(outcomes, decisions) {
   const numbers = decisions.map((_, i) => i + 1)
-  if (!Array.isArray(outcomes) || outcomes.map(outcome => outcome?.number).join() !== numbers.join())
+  if (!Array.isArray(outcomes) || outcomes.length !== numbers.length || outcomes.some((outcome, i) => outcome?.number !== numbers[i]))
     throw new Error(`outcomes must give items 1 to ${decisions.length} in order`)
   return outcomes.map((outcome, i) => {
     only(outcome, ['number', 'answer', 'from'], `outcomes[${i}]`)
@@ -54,7 +54,9 @@ export function parseAnswers(values) {
     if (!found || !found[2].trim()) throw new Error(`--answer takes <number>=<answer>, found "${part}"`)
     const number = Number(found[1])
     if (answers.has(number)) throw new Error(`item ${number} is answered twice`)
-    answers.set(number, found[2].trim())
+    const answer = found[2].trim()
+    // The page shows the answers capitalised: "Yes" is yes, also on an item that takes free text.
+    answers.set(number, ANSWERS.includes(answer.toLowerCase()) ? answer.toLowerCase() : answer)
   }
   return answers
 }

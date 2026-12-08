@@ -193,12 +193,15 @@ node scripts/owner-todo.mjs done <number> --quote "<the owner's words>" \
 or overrides one item with `yes`, `no`, `wait` or `change`, or free text for an
 item with `options`. `--answer` may be repeated, and one value may hold several
 items, `--answer 1=yes,3=wait`: it is split only at a comma followed by
-`<number>=`, so free text keeps its own commas. Without `--quote`, an answer
+`<number>=`, so free text keeps its own commas; `Yes`, `Wait` and the others are
+read as the page spells them. Without `--quote`, an answer
 that does not fit, or an item without an outcome (the refusal names its
 number), `done` writes nothing. The closed to-do keeps `quote` and `outcomes`,
 one `{ "number", "answer", "from": "recommendation" | "owner" }` per item.
 Every item answered `wait` comes back as a new open decision to-do, with the
-same `why`, `blocks` and the waiting items only; `done` prints its number.
+same `title`, `why`, `blocks`, `steps` and `message` and the waiting items
+only, numbered from 1 again; `done` prints its number. Steps or a message that
+name item numbers do not hold after that renumbering: write them without.
 
 ### Escalations
 
