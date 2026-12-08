@@ -3,18 +3,12 @@
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { available, derived, unavailable } from './model.mjs'
+import { text, only, checkDecisions, checkOutcomes } from './decision.mjs'
 
 export const TODO_FILE = 'owner-todo.json'
-export const KINDS = ['environment', 'security', 'password', 'other']
+export const KINDS = ['environment', 'security', 'password', 'other', 'decision']
 // What a to-do can hold back: a step of one ticket, or a step of the whole batch.
 export const TICKET_STEPS = ['exec', 'check'], BATCH_STEPS = ['review', 'commit', 'delivery']
-
-const text = value => typeof value === 'string' && value.trim() !== ''
-const only = (object, keys, where) => {
-  if (!object || typeof object !== 'object' || Array.isArray(object)) throw new Error(`${where} must be an object`)
-  const extra = Object.keys(object).filter(key => !keys.includes(key))
-  if (extra.length) throw new Error(`${where} has an unknown key: ${extra.join(', ')} (allowed: ${keys.join(', ')})`)
-}
 
 function block(entry, where) {
   only(entry, ['ticket', 'step', 'note'], where)
@@ -34,17 +28,30 @@ function step(entry, where) {
 
 // What the PM gives for one to-do -> the stored fields. Throws with the field that is wrong.
 export function checkItem(input) {
-  only(input, ['kind', 'title', 'why', 'blocks', 'steps', 'message'], 'the to-do')
+  only(input, ['kind', 'title', 'why', 'blocks', 'steps', 'message', 'decisions'], 'the to-do')
   if (!KINDS.includes(input.kind)) throw new Error(`kind must be one of ${KINDS.join(', ')}`)
   for (const key of ['title', 'why']) if (!text(input[key])) throw new Error(`${key} must be text`)
   if (input.message !== undefined && !text(input.message)) throw new Error('message must be text when given')
-  for (const key of ['blocks', 'steps']) if (!Array.isArray(input[key]) || !input[key].length) throw new Error(`${key} must be a list with at least one entry`)
+  const decides = input.kind === 'decision'
+  if (!decides && input.decisions !== undefined) throw new Error('only a decision to-do has decisions')
+  // A decision asks for an answer, not commands: its steps are optional.
+  for (const key of decides && input.steps === undefined ? ['blocks'] : ['blocks', 'steps']) if (!Array.isArray(input[key]) || !input[key].length) throw new Error(`${key} must be a list with at least one entry`)
   return {
     kind: input.kind, title: input.title.trim(), why: input.why.trim(),
     blocks: input.blocks.map((entry, i) => block(entry, `blocks[${i}]`)),
-    steps: input.steps.map((entry, i) => step(entry, `steps[${i}]`)),
+    ...(input.steps !== undefined && { steps: input.steps.map((entry, i) => step(entry, `steps[${i}]`)) }),
     ...(input.message && { message: input.message.trim() }),
+    ...(decides && { decisions: checkDecisions(input.decisions) }),
   }
+}
+
+// A closed decision keeps the owner's words and the outcome of each item; nothing else holds them.
+function closing({ quote, outcomes, ...rest }, doneAt) {
+  const item = checkItem(rest), given = quote !== undefined || outcomes !== undefined
+  if (given && (item.kind !== 'decision' || doneAt === null)) throw new Error('only a closed decision has quote and outcomes')
+  if (item.kind !== 'decision' || doneAt === null) return item
+  if (!text(quote) || outcomes === undefined) throw new Error('a closed decision needs quote and outcomes')
+  return { ...item, quote, outcomes: checkOutcomes(outcomes, item.decisions) }
 }
 
 const isTime = value => typeof value === 'string' && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value
@@ -64,7 +71,7 @@ export function readRecord(inst) {
       try {
         if (!Number.isInteger(id) || id < 1) throw new Error('id must be a whole number, 1 or more')
         if (!isTime(askedAt) || (doneAt !== null && !isTime(doneAt))) throw new Error('askedAt and doneAt must be ISO times, as the script writes them')
-        return { id, ...checkItem(rest), askedAt, doneAt }
+        return { id, ...closing(rest, doneAt), askedAt, doneAt }
       } catch (error) { throw new Error(`items[${i}]: ${error.message}`) }
     }),
   }

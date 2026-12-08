@@ -3,6 +3,7 @@
 // Usage:
 //   node <kit>/scripts/owner-todo.mjs add --instance <root> < todo.json     record one to-do, print its number
 //   node <kit>/scripts/owner-todo.mjs done <number> --instance <root>      close it once the owner has done it
+//     a decision: add --quote "<the owner's words>" and --accept and/or --answer <number>=<answer> (repeatable)
 //   node <kit>/scripts/owner-todo.mjs list --instance <root>               the open to-dos
 // A to-do holds commands, never a password, token or key value: the owner types those at the prompt.
 // Record and fields: docs/dashboard.md, "Owner to-do".
@@ -10,13 +11,28 @@ import { readFileSync, writeFileSync, appendFileSync, renameSync, rmSync, mkdirS
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { TODO_FILE, checkItem, readRecord } from '../src/dashboard/todo.mjs'
+import { parseAnswers, resolveOutcomes } from '../src/dashboard/decision.mjs'
 
 const LOCK_WAIT_MS = 5000
-const USAGE = 'usage: node scripts/owner-todo.mjs add --instance <root> < todo.json | done <number> --instance <root> | list --instance <root>'
+const USAGE = 'usage: node scripts/owner-todo.mjs add --instance <root> < todo.json | done <number> [--quote <text> --accept --answer <number>=<answer>] --instance <root> | list --instance <root>'
 
 function die(message) {
   console.error(`owner-todo: ${message}`)
   process.exit(2)
+}
+
+// done's own options: --quote <text>, --accept, --answer <n>=<answer> (repeatable). Returns the rest.
+function closeOptions(args) {
+  const close = { quote: undefined, accept: false, answers: [] }, rest = []
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--accept') close.accept = true
+    else if (args[i] === '--quote' || args[i] === '--answer') {
+      if (args[i + 1] === undefined) die(`${args[i]} needs a value\n${USAGE}`)
+      if (args[i] === '--quote') close.quote = args[++i]
+      else close.answers.push(args[++i])
+    } else rest.push(args[i])
+  }
+  return { close, rest }
 }
 
 function parse(argv) {
@@ -24,10 +40,11 @@ function parse(argv) {
   if (!['add', 'done', 'list'].includes(mode)) die(USAGE)
   const at = rest.indexOf('--instance')
   if (at < 0 || rest[at + 1] === undefined) die(`--instance is required\n${USAGE}`)
-  const root = resolve(rest[at + 1]), others = rest.filter((_, i) => i !== at && i !== at + 1)
+  const root = resolve(rest[at + 1]), { close, rest: others } = closeOptions(rest.filter((_, i) => i !== at && i !== at + 1))
   if (!existsSync(root) || !statSync(root).isDirectory()) die(`instance root not found: ${root}`)
-  if (others.length !== (mode === 'done' ? 1 : 0)) die(USAGE)
-  return { mode, root, id: mode === 'done' ? Number(others[0]) : null, asked: others[0] }
+  const closing = close.quote !== undefined || close.accept || close.answers.length > 0
+  if (others.length !== (mode === 'done' ? 1 : 0) || (closing && mode !== 'done')) die(USAGE)
+  return { mode, root, id: mode === 'done' ? Number(others[0]) : null, asked: others[0], close: closing ? close : null }
 }
 
 function load(root) {
@@ -86,8 +103,24 @@ function update(root, change) {
   } finally { rmdirSync(lock) }
 }
 
-const { mode, root, id, asked } = parse(process.argv.slice(2))
+const { mode, root, id, asked, close } = parse(process.argv.slice(2))
 const open = record => record.items.filter(item => !item.doneAt)
+const nextId = record => Math.max(0, ...record.items.map(entry => entry.id)) + 1
+
+// A decision is closed with the owner's words and an outcome per item; the items that wait come back as a new to-do.
+function decide(record, found, now) {
+  if (found.kind !== 'decision') {
+    if (close) throw new Error('only a decision to-do takes --quote, --accept or --answer')
+    return { closed: { ...found, doneAt: now }, added: [], said: [] }
+  }
+  if (!close?.quote?.trim()) throw new Error(`a decision is closed with --quote "<the owner's words>", and --accept or --answer <number>=<answer>`)
+  const outcomes = resolveOutcomes(found.decisions, parseAnswers(close.answers), close.accept)
+  const waiting = outcomes.filter(outcome => outcome.answer === 'wait').map(outcome => outcome.number)
+  const closed = { ...found, doneAt: now, quote: close.quote, outcomes }
+  if (!waiting.length) return { closed, added: [], said: [] }
+  const again = { ...found, id: nextId(record), decisions: waiting.map(number => found.decisions[number - 1]), askedAt: now, doneAt: null }
+  return { closed, added: [again], said: [`item${waiting.length > 1 ? 's' : ''} ${waiting.join(', ')} wait${waiting.length > 1 ? '' : 's'}: recorded again as owner to-do ${again.id}`] }
+}
 
 try {
   if (mode === 'list') {
@@ -97,10 +130,12 @@ try {
     let item
     try { item = checkItem(JSON.parse(readFileSync(0, 'utf8'))) } catch (error) { throw new Error(`the to-do on stdin is not valid: ${error.message}`) }
     console.log(update(root, record => {
-      const next = Math.max(0, ...record.items.map(entry => entry.id)) + 1
+      const next = nextId(record)
       return {
         record: { ...record, items: [...record.items, { id: next, ...item, askedAt: new Date().toISOString(), doneAt: null }] },
-        said: [`Owner to-do ${next} recorded: ${item.title}. The owner answers "done ${next}" in this session; then run: owner-todo.mjs done ${next} --instance <root>`, ...keepOutOfGit(root)].join('\n'),
+        said: [item.kind === 'decision'
+          ? `Owner to-do ${next} recorded: ${item.title}. The owner answers each number or accepts the recommendations in this session; then run: owner-todo.mjs done ${next} --quote "<the owner's words>" --accept and/or --answer <number>=<answer> --instance <root>`
+          : `Owner to-do ${next} recorded: ${item.title}. The owner answers "done ${next}" in this session; then run: owner-todo.mjs done ${next} --instance <root>`, ...keepOutOfGit(root)].join('\n'),
       }
     }))
   } else {
@@ -108,9 +143,10 @@ try {
       const found = record.items.find(item => item.id === id)
       if (!found) throw new Error(`no to-do ${asked}; open ones: ${open(record).map(item => item.id).join(', ') || 'none'}`)
       if (found.doneAt) return { record, said: `Owner to-do ${id} was already closed at ${found.doneAt}.` }
+      const { closed, added, said } = decide(record, found, new Date().toISOString())
       return {
-        record: { ...record, items: record.items.map(item => (item === found ? { ...item, doneAt: new Date().toISOString() } : item)) },
-        said: `Owner to-do ${id} closed: ${found.title}`,
+        record: { ...record, items: [...record.items.map(item => (item === found ? closed : item)), ...added] },
+        said: [`Owner to-do ${id} closed: ${found.title}`, ...said].join('\n'),
       }
     }))
   }

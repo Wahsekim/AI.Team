@@ -62,10 +62,11 @@
 // }
 // Artifact { name, path (instance-relative), href (file URL) | null, version: string | null, available }
 // Todo {
-//   id, kind: 'environment'|'security'|'password'|'other', title, why, message?: string, askedAt: ISO, doneAt: null
+//   id, kind: 'environment'|'security'|'password'|'other'|'decision', title, why, message?: string, askedAt: ISO, doneAt: null
+//   a decision: decisions: [{ title, now, change, recommend: 'yes'|'no'|'wait'|'change', reason, source?, ifRejected?, files?, options? }], steps optional
 //   an escalation: id 'E<its place among the escalations in the file>', kind 'escalation', askedAt: ISO | null, no doneAt; the owner lifts it, no PM command closes it
 //   blocks: [{ ticket, step: 'exec'|'check' } | { step: 'review'|'commit'|'delivery' } | { note }]   the first is what waits now
-//   steps: [{ text, command?: string, expect?: string }]
+//   steps: [{ text, command?: string, expect?: string }]   absent on a decision given none
 // }
 
 export const FIELD_STATES = ['available', 'derived', 'counting', 'stale', 'not-applicable', 'unavailable']

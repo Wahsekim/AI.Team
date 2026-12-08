@@ -103,11 +103,12 @@ one to-do as JSON on stdin:
 
 | Field | Required | Meaning |
 |---|---|---|
-| `kind` | yes | `environment`, `security`, `password` or `other`. |
+| `kind` | yes | `environment`, `security`, `password`, `other` or `decision`. |
 | `title`, `why` | yes | What to do, and why only the owner can. |
 | `blocks` | yes, one or more | What waits until it is done. Each entry is a ticket step (`ticket` with `step` `exec` or `check`), a batch step (`step` `review`, `commit` or `delivery`) or a `note` in free text. **The first entry is what waits now**: its card on the path turns amber, unless that step is already done. |
-| `steps` | yes, one or more | In order. `text` says what to do; `command` is copied with one click; `expect` is the output that shows it worked and needs a `command`. |
+| `steps` | yes, one or more; optional for `decision` | In order. `text` says what to do; `command` is copied with one click; `expect` is the output that shows it worked and needs a `command`. |
 | `message` | no | The PM's own message, shown on demand. |
+| `decisions` | `decision` only, one or more | One item per decision; no other kind has it. See below. |
 
 A key the script does not know, a wrong value or a missing field is refused
 with exit 2 and the name of the field, and nothing is written. **A to-do holds
@@ -140,6 +141,67 @@ the list on the left and the selected one on the right; **Side panel** goes
 back, **Hide** closes it. A record the script did not write and cannot read
 shows as "Unavailable" with what is wrong in it. While a source cannot be
 read the count is a lower bound: `2+`, or `?` when nothing else is listed.
+
+### Decisions
+
+A to-do that asks the owner to decide is of kind `decision`: `why` says in
+one or two sentences why the owner must decide, and each decision is one item
+of `decisions`. The page shows the items as numbered blocks.
+
+| Item field | Required | Meaning |
+|---|---|---|
+| `title` | yes | The change in one line. |
+| `now` | yes | The rule or state today, and why it exists. Shown as "Today". |
+| `change` | yes | What exactly changes and what it touches. |
+| `recommend` | yes | The PM's recommendation: `yes`, `no`, `wait` or `change`. |
+| `reason` | yes | Why that recommendation. |
+| `source` | no | Where the proposal comes from, e.g. `Coach review [12]`. |
+| `ifRejected` | no | What stays as it is, or what risk remains. |
+| `files` | no, one or more | Paths the change touches. |
+| `options` | no, two or more | Choices, for an item answered with a value rather than yes or no. Such an item also takes free text. |
+
+```json
+{ "kind": "decision",
+  "title": "Decide two rule changes from the coach review",
+  "why": "Both change a rule only the owner sets.",
+  "blocks": [{ "note": "next batch planning" }],
+  "decisions": [
+    { "title": "Raise the per-ticket token cap",
+      "now": "The cap is 60k tokens, set after a ticket spent a whole window.",
+      "change": "The cap becomes 80k. Touches the roster.",
+      "recommend": "yes", "reason": "Three tickets stopped just under the cap.",
+      "source": "Coach review [3]", "ifRejected": "Large tickets keep being split by hand.",
+      "files": ["agents/roster.md"] },
+    { "title": "Which writes take the record lock",
+      "now": "Every write takes it.", "change": "Only some writes take it.",
+      "recommend": "change", "reason": "Single writes never collided.",
+      "options": ["all writes", "bulk writes only"] } ] }
+```
+
+The page's last step for a decision asks the owner to answer per number in
+the PM session (`1=yes, 2=wait`), or to accept the recommendations with
+`done <number>: accept`. An owner decision is recorded only with the owner's message
+quoted, and every item needs an outcome:
+
+```bash
+node scripts/owner-todo.mjs done <number> --quote "<the owner's words>" --accept --instance <instance-root>
+node scripts/owner-todo.mjs done <number> --quote "<the owner's words>" \
+  --answer 1=yes --answer "2=bulk writes, then audit" --instance <instance-root>
+```
+
+`--accept` takes each item's recommendation; `--answer <number>=<answer>` sets
+or overrides one item with `yes`, `no`, `wait` or `change`, or free text for an
+item with `options`. `--answer` may be repeated, and one value may hold several
+items, `--answer 1=yes,3=wait`: it is split only at a comma followed by
+`<number>=`, so free text keeps its own commas; `Yes`, `Wait` and the others are
+read as the page spells them. Without `--quote`, an answer
+that does not fit, or an item without an outcome (the refusal names its
+number), `done` writes nothing. The closed to-do keeps `quote` and `outcomes`,
+one `{ "number", "answer", "from": "recommendation" | "owner" }` per item.
+Every item answered `wait` comes back as a new open decision to-do, with the
+same `title`, `why`, `blocks`, `steps` and `message` and the waiting items
+only, numbered from 1 again; `done` prints its number. Steps or a message that
+name item numbers do not hold after that renumbering: write them without.
 
 ### Escalations
 

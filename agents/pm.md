@@ -371,7 +371,10 @@ its purpose, what it blocks and the exact commands in order to
 instance; fields in `docs/dashboard.md`, "Owner to-do"). Never write a
 password, token or key value in it. When the owner answers `done <number>`,
 check the expected output where the to-do names one, then run
-`owner-todo.mjs done <number> --instance <root>`. A ticket the kit escalated
+`owner-todo.mjs done <number> --instance <root>`. A to-do that asks the owner
+to decide is of kind `decision`, one item per decision; close it with the
+owner's message quoted (`done <number> --quote "..." --accept` or
+`--answer <number>=<answer>`). A ticket the kit escalated
 (`reviews/escalations.jsonl`) needs no to-do: the dashboard lists it by itself.
 
 ## Anti-Patterns (do NOT do)
