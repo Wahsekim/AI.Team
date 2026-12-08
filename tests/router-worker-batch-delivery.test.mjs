@@ -286,3 +286,24 @@ test('a batch partly fast-forwarded and partly replayed is the batch; without th
   forgeMerge(g, forge => { git(forge, 'merge', '-q', '--ff-only', first); unrelated(forge, 'NOTES.md'); });
   assert.equal(refusal(g.deliver(halfRun, 'merged', { ref: '!8' }))?.code, 'DELIVERY_REFUSED');
 });
+
+test('a merge driver of the product that keeps one side does not make the wrong section the batch', async t => {
+  const { f, runId } = await configured(t, { 'settings.ini': settings('north') });
+  git(f.product, 'config', 'merge.keep.driver', 'true'); mkdirSync(join(f.product, '.git/info'), { recursive: true }); writeFileSync(join(f.product, '.git/info/attributes'), 'settings.ini merge=keep\n');
+  forgeMerge(f, forge => write(forge, { 'settings.ini': settings('south') }, 'south'));
+  assert.equal(refusal(f.deliver(runId, 'merged', { ref: '!7' }))?.code, 'DELIVERY_REFUSED');
+});
+
+test('a newer commit with the same patch that lacks the rest of the batch does not hide the replay that holds it', async t => {
+  const twoFiles = [ticket('US-01', ['src/list/a.js']), ticket('US-03', ['src/list/c.js'])];
+  const f = remoted(t), runId = await settled(f, undefined, twoFiles);
+  const shas = JSON.parse(readFileSync(join(f.root, 'batches', runId, 'commit.json'), 'utf8')).commits.map(commit => commit.sha);
+  const later = (forge, ...args) => assert.equal(spawnSync('git', ['-C', forge, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8', env: { ...process.env, GIT_COMMITTER_DATE: '2099-01-01T00:00:00Z' } }).stderr, '');
+  forgeMerge(f, forge => {
+    git(forge, 'checkout', '-q', '-b', 'release'); later(forge, 'cherry-pick', shas[1]);
+    git(forge, 'checkout', '-q', 'main'); git(forge, 'cherry-pick', `${shas[0]}^..${shas[1]}`); git(forge, 'merge', '-q', '--no-edit', 'release');
+  });
+  const merged = f.deliver(runId, 'merged', { ref: '!7' });
+  assert.equal(merged.errors, undefined, JSON.stringify(merged.errors));
+  assert.equal(merged.evidence.method, 'cherry');
+});
