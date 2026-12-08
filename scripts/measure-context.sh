@@ -69,9 +69,9 @@ measure_set() { # measure_set <label> <budget> <file...>
   fi
 }
 
-# PM wake set (CLAUDE.md PM Start Protocol; instantiated names first,
-# template seeds pre-bootstrap). Ledgers are partial reads in practice —
-# counted in full here, which keeps the ratchet conservative.
+# PM wake set (CLAUDE.md PM Start Protocol and agents/pm.md load order;
+# instantiated names first, template seeds pre-bootstrap). Ledgers
+# (lifecycle, pm-decisions, memory/pm.md) are partial reads and are not counted.
 # An instance primer sends the reader on to the kit primer, so both are read.
 KIT_PRIMER=""
 [ "$TWO_ROOT" = 1 ] && KIT_PRIMER="kit/CLAUDE.md"
@@ -86,6 +86,8 @@ $(first_existing agents/pm.local.md agents/pm.local.template.md)
 agents/_shared/meta-rules.md
 docs/workflow-catalog.md
 $(first_existing agents/lessons.md agents/lessons.template.md)
+$(first_existing agents/roster.md agents/roster.template.md)
+decisions/README.md
 "
 
 # Worker read sets: EVERY live wrapper in .claude/agents/ (deployment) with the

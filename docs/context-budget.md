@@ -25,7 +25,7 @@ recorded budgets with `--budget-pm`, `--budget-worker` and `--budget-runbook`.
 
 | Set | Files | Estimated tokens | Budget (ratchet) |
 |---|---|---|---|
-| PM wake set | CLAUDE.md, profiles x2, charter, agents/pm.md, meta-rules, workflow-catalog, lessons index | ~17,900 | 25,000 |
+| PM wake set | CLAUDE.md, profiles x2, charter, agents/pm.md, pm.local, meta-rules, workflow-catalog, lessons index, roster, decision index | ~21,500 (2026-12-08, roster and decision index added) | 25,000 |
 | Worker read set (backend) | wrapper, role file, profiles x2, templates.md, meta-rules, verify-discipline, lessons index | ~8,300 | 10,000 |
 | Router/Worker runbook (2026-11-26) | `docs/design/router-worker/batch.md` | ~4,000 | 6,000 |
 
