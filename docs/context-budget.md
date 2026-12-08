@@ -19,15 +19,17 @@ root. Each file is read from the instance if it exists there, otherwise from
 instance `CLAUDE.md` and `kit/CLAUDE.md`. A required file found in neither root
 ends the run with `CONTEXT-MEASUREMENT-INCOMPLETE` (exit 1). The default budgets
 are the kit's own; an instance with larger role files or profiles passes its
-recorded budgets with `--budget-pm`, `--budget-worker` and `--budget-runbook`.
+recorded budgets with `--budget-pm`, `--budget-worker`, `--budget-runbook` and
+`--budget-duty`.
 
 ## Measured baseline (2026-07-16, fresh kit)
 
 | Set | Files | Estimated tokens | Budget (ratchet) |
 |---|---|---|---|
 | PM wake set | CLAUDE.md, profiles x2, charter, agents/pm.md, pm.local, meta-rules, workflow-catalog, lessons index, roster, decision index | ~21,500 (2026-12-08, roster and decision index added) | 25,000 |
-| Worker read set (backend) | wrapper, role file, profiles x2, templates.md, meta-rules, verify-discipline, lessons index | ~8,300 | 10,000 |
+| Worker read set, one per live wrapper (fresh kit: the wrapper seed for backend) | the wrapper and the files its own reading list names | ~9,800 (fresh kit) | 10,000 |
 | Router/Worker runbook (2026-11-26) | `docs/design/router-worker/batch.md` | ~4,000 | 6,000 |
+| Batch duty read set, live Router/Worker teams only (2026-12-08) | each duty's rules as `before` freezes them (`DUTY_RULES`): exec and check: role file, contract, meta-rules, verify-discipline; guard: role file, contract, meta-rules, chaos | ~2,900 to 3,300 (first instance) | 5,000 |
 
 The runbook is what the PM of a Router/Worker team reads for every batch
 (`CLAUDE.md` PM Start Protocol step 7). It holds the steps and the commands;
@@ -35,9 +37,17 @@ the detail it links to is in `docs/design/router-worker/batch-reference.md`,
 which is read only when a step needs it and is not measured. When the runbook
 nears its budget, move detail to the reference instead of raising the budget.
 
+A worker set is what the wrapper names (`scripts/read-sets.mjs`, the same
+reading-list rule as the review brief): a seed-made wrapper's bullets under
+"Read before work", otherwise every file the wrapper mentions. A batch worker
+of a live Router/Worker team gets its duty's rules frozen into its prompt
+instead; the duty set measures those, the wrapper set a direct dispatch.
+
 Notes on conservatism: ledgers (`lifecycle`, `pm-decisions`, `memory/pm.md`)
 are partial reads by protocol (last N entries/lines) and are excluded;
-`templates.md` is counted in full although a dispatch uses one section.
+`templates.md` and the lessons index are counted in full although a dispatch
+uses one section or the relevant lines; a conditional read a wrapper names
+counts; the duty set counts its files, not the section's few header lines.
 
 ## Budget regime
 

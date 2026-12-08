@@ -7,6 +7,7 @@ import { parseJSON, canonical, bytesDigest } from '../loop/contracts.mjs';
 import { verifyDraft } from './draft.mjs';
 import { loadCoverage } from './coverage.mjs';
 import { instanceOf, teamFile } from './roots.mjs';
+import { mentions } from './reading-list.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const REGISTRY = '.claude/agents';
@@ -76,8 +77,6 @@ function stagedRoles(staging) {
     && (row[2] === 'main session' || lstatSync(join(staging, row[2]), { throwIfNoEntry: false })?.isFile())).map(row => row[0]));
 }
 
-const MENTION = /(?<![A-Za-z0-9_./-])((?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.md)(?![A-Za-z0-9_/-])/g;
-export const mentions = text => [...new Set([...text.matchAll(MENTION)].map(m => m[1]).filter(path => !path.startsWith('kit/') && !path.includes('..')))].sort();
 
 // The read closure of each staged wrapper: the team files the wrapper names, plus
 // the files its own role file names. Paths resolve in the staging copy first,

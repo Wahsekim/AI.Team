@@ -11,7 +11,7 @@ import { AFTER_FILE, REVIEW_FILE, contentOf, plain } from './batch.mjs';
 import { openBatch, intact, Refusal } from './batch-close.mjs';
 import { briefsOf, verdictsOf, finalOf, headingOf, changedSince, madeBefore, briefFileOf } from './review-judge.mjs';
 import { READ_RULE, readingOf, linksOf, linesOf, limitOf, offsetsOf } from './read-coverage.mjs';
-import { mentions } from './stage.mjs';
+import { readingListOf } from './reading-list.mjs';
 export { REVIEW_FILE };
 
 // ADR 0011, decisions 11 and 12: the brief a reviewer of a batch in review works from. The kit builds it from what
@@ -57,17 +57,6 @@ export function keepBrief(file, body, briefDigest) {
     `briefDigest: ${briefDigest}`].join('\n\n') + '\n';
   return { brief, file, prompt };
 }
-
-const LISTED = /(?<![A-Za-z0-9_./-])(\/?(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.md)(?![A-Za-z0-9_/-])/g;
-// A seed-made wrapper lists its reads as the bullets under "Read before work"; the files it names elsewhere (the roster, the PM's
-// rules) are not its reading. A wrapper without that list, a Router/Worker draft, names only what it reads.
-const readingListOf = text => {
-  const rows = text.split('\n'), from = rows.findIndex(row => row.startsWith('Read before work'));
-  if (from === -1) return mentions(text);
-  const first = rows.findIndex((row, i) => i > from && row.startsWith('- ')), bullets = [];
-  for (let i = first; i !== -1 && i < rows.length && (rows[i].startsWith('- ') || /^\s+\S/.test(rows[i])); i++) bullets.push(rows[i]);
-  return [...new Set([...bullets.join('\n').matchAll(LISTED)].map(m => m[1]))];
-};
 
 // The files on the reviewer's wrapper's reading list, found as stage.mjs finds a wrapper's reads (the team folder first, then kit/),
 // each whole: reading the brief reads them, and the judging's read coverage of the brief covers them. One the brief cannot hold,
