@@ -104,3 +104,15 @@ test('a missing required file also fails in a single-root kit', t => {
   const broken = spawnSync('bash', [join(f.kit, 'scripts/measure-context.sh'), f.kit], { encoding: 'utf8' })
   assert.equal(broken.status, 1, broken.stdout); assert.match(broken.stdout, /RESULT: CONTEXT-MEASUREMENT-INCOMPLETE/)
 })
+
+test('two-root: the PM set counts the roster and the decision index it is told to read, and their growth', t => {
+  const f = instance(t), pm = run => Number(run.stdout.match(/== PM wake set ==[\s\S]*?TOTAL ~(\d+) tokens/)[1])
+  const before = f.measure('--budget-pm', '60000', '--budget-worker', '60000')
+  assert.equal(before.status, 0, before.stdout)
+  assert.match(before.stdout, /tok  agents\/roster\.md\n/); assert.match(before.stdout, /tok  (kit\/)?decisions\/README\.md\n/)
+  appendFileSync(join(f.root, 'agents/roster.md'), 'roster note 123\n'.repeat(2000))
+  const after = f.measure('--budget-pm', '60000', '--budget-worker', '60000')
+  assert.equal(pm(after) - pm(before), 8000)
+  const ratchet = f.measure('--budget-pm', String(pm(before) + 7999), '--budget-worker', '60000')
+  assert.equal(ratchet.status, 1, ratchet.stdout); assert.match(ratchet.stdout, /FAIL - PM wake set exceeds its context budget/)
+})
