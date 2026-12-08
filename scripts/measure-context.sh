@@ -3,7 +3,7 @@
 # a representative worker read set (remediation plan P1-05) and the
 # Router/Worker runbook a PM reads for every batch.
 #
-# Usage: scripts/measure-context.sh [--budget-pm TOKENS] [--budget-worker TOKENS] [--budget-runbook TOKENS] [ROOT]
+# Usage: scripts/measure-context.sh [--budget-pm TOKENS] [--budget-worker TOKENS] [--budget-runbook TOKENS] [--budget-duty TOKENS] [ROOT]
 #
 # Tokens are ESTIMATED as bytes/4 (order-of-magnitude gauge, not billing).
 # Budgets are RATCHETS: exceeding one exits 1 so doc growth is a deliberate
@@ -19,12 +19,14 @@ set -u
 BUDGET_PM=25000
 BUDGET_WORKER=10000
 BUDGET_RUNBOOK=6000
+BUDGET_DUTY=5000
 ROOT="."
 while [ $# -gt 0 ]; do
   case "$1" in
     --budget-pm) BUDGET_PM="${2:-}"; shift 2 ;;
     --budget-worker) BUDGET_WORKER="${2:-}"; shift 2 ;;
     --budget-runbook) BUDGET_RUNBOOK="${2:-}"; shift 2 ;;
+    --budget-duty) BUDGET_DUTY="${2:-}"; shift 2 ;;
     -*) echo "FAIL - args: unknown flag '$1'"; exit 1 ;;
     *) ROOT="$1"; shift ;;
   esac
@@ -90,40 +92,23 @@ $(first_existing agents/roster.md agents/roster.template.md)
 decisions/README.md
 "
 
-# Worker read sets: EVERY live wrapper in .claude/agents/ (deployment) with the
-# role file it points at — the complete active-role read closure, not a
-# template/backend proxy (review 2026-09-25, I-1). A fresh kit measures the
-# seed + backend.md. templates.md is counted in full though briefs use one section.
-live_wrappers() {
-  found=0
-  for w in "$ROOT"/.claude/agents/*.md; do
-    [ -f "$w" ] || continue
-    case "$w" in *.template.md|*/README.md|*INLINE_BASE_AGENT_MODE.md) continue ;; esac
-    echo "${w#"$ROOT"/}"; found=1
-  done
-  [ "$found" = 1 ] || first_existing agents/_seeds/role-wrapper.template.md
-}
-role_file_of() { # role_file_of <wrapper> -> the agents/<role>.md the wrapper body reads, else backend.md
-  rf=$(grep -oE 'agents/[a-z][a-z0-9_-]*\.md' "$ROOT/$1" 2>/dev/null | grep -v '_shared/\|_seeds/\|templates\.md\|lessons\.md\|roster\.md\|pm\.md\|lifecycle\.md' | head -1)
-  if [ -n "$rf" ] && [ -f "$ROOT/$(located "$rf")" ]; then located "$rf"; else located "agents/backend.md"; fi
-}
-SHARED_SET="
-$(first_existing profiles/project.md profiles/project.template.md)
-$(first_existing profiles/stack.md profiles/stack.template.md)
-agents/templates.md
-agents/_shared/meta-rules.md
-$(first_existing agents/_shared/verify-discipline.md agents/_shared/verify-discipline.template.md)
-$(first_existing agents/lessons.md agents/lessons.template.md)
-"
+# Worker read sets (scripts/read-sets.mjs): each live wrapper in .claude/agents/ with
+# the files its own reading list names, each whole (a fresh kit: the wrapper seed
+# for backend), and in a live Router/Worker team each batch duty's frozen rules.
+# Instance feedback 2026-12-08: a fixed shared set measured files no wrapper names.
+SETS=$(node "$(dirname "$0")/read-sets.mjs" "$ROOT") || { echo "FAIL - read-sets.mjs could not list the worker read sets"; exit 1; }
 
 # shellcheck disable=SC2086
 measure_set "PM wake set" "$BUDGET_PM" $PM_SET
-for WRAPPER in $(live_wrappers); do
-  ROLE_FILE=$(role_file_of "$WRAPPER")
+while IFS=$'\t' read -r KIND LABEL FILES; do
+  [ -n "$KIND" ] || continue
+  BUDGET=$BUDGET_WORKER; [ "$KIND" = duty ] && BUDGET=$BUDGET_DUTY
   echo
-  # shellcheck disable=SC2086
-  measure_set "Worker read set ($WRAPPER + $ROLE_FILE)" "$BUDGET_WORKER" "$WRAPPER" "$ROLE_FILE" $SHARED_SET
-done
+  # shellcheck disable=SC2046 # the paths hold no spaces; splitting them is the point
+  measure_set "$LABEL" "$BUDGET" $(printf '%s' "$FILES" | tr '\t' ' ')
+done <<EOF_SETS
+$SETS
+EOF_SETS
 
 echo
 measure_set "Router/Worker runbook" "$BUDGET_RUNBOOK" docs/design/router-worker/batch.md
