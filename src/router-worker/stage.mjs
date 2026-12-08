@@ -77,7 +77,6 @@ function stagedRoles(staging) {
     && (row[2] === 'main session' || lstatSync(join(staging, row[2]), { throwIfNoEntry: false })?.isFile())).map(row => row[0]));
 }
 
-
 // The read closure of each staged wrapper: the team files the wrapper names, plus
 // the files its own role file names. Paths resolve in the staging copy first,
 // then under its kit/. Other files are leaves.

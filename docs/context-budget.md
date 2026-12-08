@@ -37,11 +37,13 @@ the detail it links to is in `docs/design/router-worker/batch-reference.md`,
 which is read only when a step needs it and is not measured. When the runbook
 nears its budget, move detail to the reference instead of raising the budget.
 
-A worker set is what the wrapper names (`scripts/read-sets.mjs`, the same
-reading-list rule as the review brief): a seed-made wrapper's bullets under
-"Read before work", otherwise every file the wrapper mentions. A batch worker
-of a live Router/Worker team gets its duty's rules frozen into its prompt
-instead; the duty set measures those, the wrapper set a direct dispatch.
+A worker set is what the wrapper has its worker read (`scripts/read-sets.mjs`):
+a seed-made wrapper's bullets under "Read before work", otherwise the files
+named in its sentences that start with "Read"; a file it only mentions is not
+counted. A batch worker of a live Router/Worker team gets its duty's rules
+frozen into its prompt; the duty set measures those files (the wrapper body
+is in context too and is counted in its wrapper set), the wrapper set a
+direct dispatch.
 
 Notes on conservatism: ledgers (`lifecycle`, `pm-decisions`, `memory/pm.md`)
 are partial reads by protocol (last N entries/lines) and are excluded;
