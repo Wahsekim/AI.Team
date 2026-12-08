@@ -122,13 +122,13 @@ test('two-root: the PM set counts the roster and the decision index it is told t
 const set = (stdout, label) => stdout.split('\n== ').find(block => block.startsWith(label)) ?? ''
 test('two-root: a worker set counts the files its wrapper names, and no others', t => {
   const f = instance(t)
-  writeFileSync(join(f.root, '.claude/agents/meter-fixture-backend.md'), '---\nname: "meter-fixture-backend"\n---\n\nRead agents/worker-exec.md, agents/router-worker-contract.md, charter.md, profiles/stack.md, agents/_shared/meta-rules.md and the relevant agents/lessons.md index lines.\n\nRead agents/_shared/browser-access.md for real UI verification.\n')
+  writeFileSync(join(f.root, '.claude/agents/meter-fixture-backend.md'), '---\nname: "meter-fixture-backend"\n---\n\nRead agents/worker-exec.md, agents/router-worker-contract.md, charter.md, profiles/stack.md, kit/agents/_shared/meta-rules.md and the relevant agents/lessons.md index lines.\n\nRead agents/_shared/browser-access.md for real UI verification.\n\nModel and effort are copied from agents/roster.md. Do not read agents/templates.md.\n')
   for (const name of ['agents/_shared/browser-access.md', 'agents/worker-exec.md', 'agents/router-worker-contract.md']) writeFileSync(join(f.root, name), `${name}\n`)
   const run = f.measure('--budget-pm', '60000', '--budget-worker', '60000'), worker = set(run.stdout, 'Worker read set (.claude/agents/meter-fixture-backend.md)')
   assert.equal(run.status, 0, run.stdout)
   for (const path of ['.claude/agents/meter-fixture-backend.md', 'agents/worker-exec.md', 'agents/router-worker-contract.md', 'charter.md', 'profiles/stack.md', 'kit/agents/_shared/meta-rules.md', 'agents/lessons.md', 'agents/_shared/browser-access.md'])
     assert.match(worker, new RegExp(`tok  ${path.replace(/[.]/g, '\\.')}\\n`), `${path} is counted`)
-  assert.doesNotMatch(worker, /templates\.md|profiles\/project\.md|verify-discipline/)
+  assert.doesNotMatch(worker, /templates\.md|roster|profiles\/project\.md|verify-discipline/, 'a file the wrapper only mentions is not read')
 })
 
 test('two-root: a live Router/Worker team also measures each batch duty\'s frozen rules against their own budget', t => {
