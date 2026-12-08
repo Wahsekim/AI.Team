@@ -242,3 +242,75 @@ test('a remote HEAD that names no branch of that remote is read as no HEAD', asy
   assert.equal(merged.evidence.remoteRef, 'refs/remotes/origin/main');
   assert.equal((await f.next()).errors, undefined);
 });
+
+// Two sections with the same lines around enabled=: a change to one section has the same patch as the change to the other.
+const settings = (section, limit = 4) => ['north', 'south'].map(name => [`[${name}]`, 'mode=auto', 'locale=en', `limit=${name === 'south' ? limit : 4}`, `enabled=${name === section ? 'yes' : 'no'}`, 'retries=2', 'interval=60', 'log=normal', ''].join('\n')).join('\n');
+async function configured(t, files) {
+  const f = remoted(t);
+  write(f.product, { 'settings.ini': settings(null) }, 'base settings'); git(f.product, 'push', '-q', 'origin', 'work:main');
+  const runId = await settled(f, undefined, Object.keys(files).map((path, i) => ticket(`US-0${i + 1}`, [path])), files);
+  return { f, runId, shas: JSON.parse(readFileSync(join(f.root, 'batches', runId, 'commit.json'), 'utf8')).commits.map(commit => commit.sha) };
+}
+test('the same patch in the wrong section of a file is not the batch, rebased or squashed', async t => {
+  const { f, runId } = await configured(t, { 'settings.ini': settings('north') });
+  forgeMerge(f, forge => write(forge, { 'settings.ini': settings('south') }, 'south'));
+  assert.match(refusal(f.deliver(runId, 'merged', { ref: '!7' }))?.reason ?? '', /recorded as your statement with --ref <merge request> --note/);
+  assert.equal(refusal(await f.next())?.code, 'PREVIOUS_BATCH_UNDELIVERED');
+
+  const { f: g, runId: squashedRun } = await configured(t, { 'settings.ini': settings('north'), 'src/list/c.js': '//src/list/c.js\n' });
+  forgeMerge(g, forge => write(forge, { 'settings.ini': settings('south'), 'src/list/c.js': '//src/list/c.js\n' }, 'squashed'));
+  assert.match(refusal(g.deliver(squashedRun, 'merged', { ref: '!8' }))?.reason ?? '', /recorded as your statement with --ref <merge request> --note/);
+  assert.equal(refusal(await g.next())?.code, 'PREVIOUS_BATCH_UNDELIVERED');
+});
+
+test('the batch replayed onto a file the target changed elsewhere is the batch', async t => {
+  const { f, runId, shas } = await configured(t, { 'settings.ini': settings('north') });
+  const tip = forgeMerge(f, forge => { write(forge, { 'settings.ini': settings(null, 5) }, 'south limit'); git(forge, 'cherry-pick', shas[0]); });
+  const rebased = f.deliver(runId, 'merged', { ref: '!7' });
+  assert.equal(rebased.errors, undefined, JSON.stringify(rebased.errors));
+  assert.deepEqual({ ...rebased.evidence }, { verified: true, method: 'cherry', matched: shas, remoteRef: 'refs/remotes/origin/main', tip });
+});
+
+test('a batch partly fast-forwarded and partly replayed is the batch; without the replay it is not', async t => {
+  const twoFiles = [ticket('US-01', ['src/list/a.js']), ticket('US-03', ['src/list/c.js'])];
+  const f = remoted(t), runId = await settled(f, undefined, twoFiles);
+  const shas = JSON.parse(readFileSync(join(f.root, 'batches', runId, 'commit.json'), 'utf8')).commits.map(commit => commit.sha);
+  const tip = forgeMerge(f, forge => { git(forge, 'merge', '-q', '--ff-only', shas[0]); unrelated(forge, 'NOTES.md'); git(forge, 'cherry-pick', shas[1]); });
+  const mixed = f.deliver(runId, 'merged', { ref: '!7' });
+  assert.equal(mixed.errors, undefined, JSON.stringify(mixed.errors));
+  assert.deepEqual({ ...mixed.evidence }, { verified: true, method: 'cherry', matched: shas, remoteRef: 'refs/remotes/origin/main', tip });
+  assert.equal((await f.next()).errors, undefined);
+
+  const g = remoted(t), halfRun = await settled(g, undefined, twoFiles);
+  const first = JSON.parse(readFileSync(join(g.root, 'batches', halfRun, 'commit.json'), 'utf8')).commits[0].sha;
+  forgeMerge(g, forge => { git(forge, 'merge', '-q', '--ff-only', first); unrelated(forge, 'NOTES.md'); });
+  assert.equal(refusal(g.deliver(halfRun, 'merged', { ref: '!8' }))?.code, 'DELIVERY_REFUSED');
+});
+
+// A merge driver that keeps one side resolves every merge to the candidate, chosen by an attribute, by merge.default, or over a built-in's name.
+for (const [how, setup] of [
+  ['merge=keep', product => { git(product, 'config', 'merge.keep.driver', 'true'); writeFileSync(join(product, '.git/info/attributes'), 'settings.ini merge=keep\n'); }],
+  ['merge.default', product => { git(product, 'config', 'merge.keep.driver', 'true'); git(product, 'config', 'merge.default', 'keep'); }],
+  ['merge.text.driver', product => { git(product, 'config', 'merge.text.driver', 'true'); writeFileSync(join(product, '.git/info/attributes'), 'settings.ini merge=text\n'); }],
+]) {
+  test(`a merge driver of the product that keeps one side does not make the wrong section the batch (${how})`, async t => {
+    const { f, runId } = await configured(t, { 'settings.ini': settings('north') });
+    mkdirSync(join(f.product, '.git/info'), { recursive: true }); setup(f.product);
+    forgeMerge(f, forge => write(forge, { 'settings.ini': settings('south') }, 'south'));
+    assert.equal(refusal(f.deliver(runId, 'merged', { ref: '!7' }))?.code, 'DELIVERY_REFUSED');
+  });
+}
+
+test('a newer commit with the same patch that lacks the rest of the batch does not hide the replay that holds it', async t => {
+  const twoFiles = [ticket('US-01', ['src/list/a.js']), ticket('US-03', ['src/list/c.js'])];
+  const f = remoted(t), runId = await settled(f, undefined, twoFiles);
+  const shas = JSON.parse(readFileSync(join(f.root, 'batches', runId, 'commit.json'), 'utf8')).commits.map(commit => commit.sha);
+  const later = (forge, ...args) => assert.equal(spawnSync('git', ['-C', forge, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8', env: { ...process.env, GIT_COMMITTER_DATE: '2099-01-01T00:00:00Z' } }).stderr, '');
+  forgeMerge(f, forge => {
+    git(forge, 'checkout', '-q', '-b', 'release'); later(forge, 'cherry-pick', shas[1]);
+    git(forge, 'checkout', '-q', 'main'); git(forge, 'cherry-pick', `${shas[0]}^..${shas[1]}`); git(forge, 'merge', '-q', '--no-edit', 'release');
+  });
+  const merged = f.deliver(runId, 'merged', { ref: '!7' });
+  assert.equal(merged.errors, undefined, JSON.stringify(merged.errors));
+  assert.equal(merged.evidence.method, 'cherry');
+});
