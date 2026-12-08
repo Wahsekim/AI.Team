@@ -1195,6 +1195,11 @@ test('--answer overrides a recommendation and takes free text, commas included, 
   addTodo(inst, DECISION)
   todoCLI(inst, ['done', '2', '--quote', 'Wait on the first two.', '--accept', '--answer', '1=wait', '--answer', '2=wait'])
   assert.deepEqual(readJSON(join(inst, 'owner-todo.json')).items[2].decisions, DECISION.decisions, 'every waiting item comes back, in order')
+  addTodo(inst, DECISION)
+  const capital = todoCLI(inst, ['done', '4', '--quote', 'Yes, wait, no.', '--answer', '1=Yes,2=Wait,3=No'])
+  assert.equal(capital.status, 0, capital.stderr)
+  assert.deepEqual(readJSON(join(inst, 'owner-todo.json')).items.find(item => item.id === 4).outcomes.map(outcome => outcome.answer), ['yes', 'wait', 'no'], 'an answer is read as the page spells it, Yes or yes')
+  assert.match(capital.stdout, /item 2 waits/, 'Wait on an item with options is a wait, not free text')
 })
 
 test('stored outcomes are checked when the record is read, and old records without them still read', () => {
@@ -1207,6 +1212,7 @@ test('stored outcomes are checked when the record is read, and old records witho
   const wrong = [
     [{ ...done, quote: undefined }, /items\[1\]: a closed decision needs quote and outcomes/],
     [{ ...done, outcomes: done.outcomes.slice(1) }, /items\[1\]: outcomes must give items 1 to 3 in order/],
+    [{ ...done, outcomes: [{ ...done.outcomes[0], number: '1' }, ...done.outcomes.slice(1)] }, /items\[1\]: outcomes must give items 1 to 3 in order/],
     [{ ...done, outcomes: [{ ...done.outcomes[0], answer: 'maybe' }, ...done.outcomes.slice(1)] }, /items\[1\]: outcomes\[0\]\.answer must be yes, no, wait or change/],
     [{ ...done, outcomes: [{ ...done.outcomes[0], from: 'pm' }, ...done.outcomes.slice(1)] }, /items\[1\]: outcomes\[0\]\.from must be recommendation or owner/],
     [{ ...done, doneAt: null }, /items\[1\]: only a closed decision has quote and outcomes/],
