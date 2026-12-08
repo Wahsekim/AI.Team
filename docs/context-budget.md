@@ -39,8 +39,7 @@ nears its budget, move detail to the reference instead of raising the budget.
 
 A worker set is what the wrapper has its worker read (`scripts/read-sets.mjs`):
 a seed-made wrapper's bullets under "Read before work", otherwise the files
-named in its sentences that start with "Read"; a file it only mentions is not
-counted. A batch worker of a live Router/Worker team gets its duty's rules
+named in its sentences that say read; a file it only mentions is not counted. A batch worker of a live Router/Worker team gets its duty's rules
 frozen into its prompt; the duty set measures those files (the wrapper body
 is in context too and is counted in its wrapper set), the wrapper set a
 direct dispatch.
