@@ -7,22 +7,28 @@ import { TODO_FILE } from './todo.mjs'
 import { loadRecord, updateRecord, closeTodo, openItems, waitingNote } from './todo-store.mjs'
 
 const TODO = /^todo\s+(\d+)\s*:\s*(.*)$/i
-// A longer line is not a closing line; the bound also keeps the answer patterns fast on any input.
-const MAX_LINE = 2000
-// Pasted text arrives between these lines: it is what the owner pasted, not what the owner typed. A paste may hold
-// such lines itself, so everything from the first opening line to the last closing line counts as pasted.
-const PASTED = /^<pasted_content id="[^"]*">\r?$[^]*^<\/pasted_content id="[^"]*">\r?$/m
+// More typed text than this is not a closing message; the bound also keeps the patterns below fast on any input.
+const MAX_TYPED = 4000
+// Pasted text arrives between these lines: it is what the owner pasted, not what the owner typed.
+const PASTE_OPENS = /^<pasted_content id="[^"]*">\r?$/, PASTE_CLOSES = /^<\/pasted_content id="[^"]*">\r?$/
+
+// The text outside the pastes. A paste may hold marker lines itself, so everything from the first opening line to
+// the last closing line counts as pasted.
+function typedOf(prompt) {
+  const lines = prompt.split('\n'), first = lines.findIndex(line => PASTE_OPENS.test(line)), last = lines.findLastIndex(line => PASTE_CLOSES.test(line))
+  return (first >= 0 && last > first ? [...lines.slice(0, first), ...lines.slice(last + 1)] : lines).join('\n').trim()
+}
 
 // "accept 1=no 2=bulk writes, then audit" -> { accept, answers }. "accept" comes first and takes the recommendation
 // for the items not named: after an answer it would be part of that answer.
 function answersOf(body) {
-  const [, accept, rest] = /^(accept\b[\s,]*)?(.*)$/i.exec(body)
+  const [, accept, rest] = /^(accept\b[\s,]*)?(.*)$/i.exec(body.replace(/[\s,]+$/, ''))
   if (rest && !/^\d+=/.test(rest)) throw new Error('the line is todo <n>: done, or for a decision accept, <number>=<answer> per item, or accept and then the items that differ')
   return { accept: Boolean(accept), answers: rest ? rest.split(/[\s,]+(?=\d+=)/) : [] }
 }
 
 function closingLine(line) {
-  const todo = line.length > MAX_LINE ? null : TODO.exec(line.trim())
+  const todo = TODO.exec(line.trim())
   if (!todo) return null
   const id = Number(todo[1])
   if (/^done$/i.test(todo[2])) return { id, decision: false }
@@ -33,6 +39,7 @@ function closingLine(line) {
 // { id, error }. The hook also runs on a subagent's report and on another session's message, which may quote such a
 // line: a message closes a to-do only when closing lines are all it holds.
 export function ownerLines(typed) {
+  if (typed.length > MAX_TYPED) return []
   const lines = typed.split(/\r?\n/).filter(line => line.trim()).map(closingLine)
   return lines.every(Boolean) ? lines : []
 }
@@ -80,7 +87,7 @@ function reminder(root) {
 // The one line for the model's context, or null for silence. Never throws.
 export function answerPrompt(root, prompt) {
   if (!existsSync(join(root, TODO_FILE))) return null
-  const typed = prompt.replace(PASTED, '').trim(), lines = ownerLines(typed)
+  const typed = typedOf(prompt), lines = ownerLines(typed)
   try {
     return lines.length ? closeLines(root, lines, typed) : reminder(root)
   } catch (error) {

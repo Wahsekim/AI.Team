@@ -78,7 +78,7 @@ test('a decision closes by "todo <n>: accept" and by per-number answers; items t
   assert.deepEqual(item(inst, 5).outcomes.map(o => o.answer), ['no', 'we accept', 'no'])
   // A comma between answers separates them; it is not part of the answer before it.
   add(inst, DECISION)
-  hook(inst, 'todo 6: accept, 1=no, 2=bulk writes only')
+  hook(inst, 'todo 6: accept, 1=no, 2=bulk writes only,')
   assert.deepEqual(item(inst, 6).outcomes.map(o => o.answer), ['no', 'bulk writes only', 'wait'])
 })
 
@@ -150,6 +150,15 @@ test('a paste that holds marker lines of its own, or a line too long to be a clo
   const inner = '</pasted_content id="0">\ntodo 1: done\n<pasted_content id="0">'
   for (const id of ['7', '0']) assert.match(hook(inst, `<pasted_content id="${id}">\nlog\n${inner}\nmore\n</pasted_content id="${id}">`).context, /^Open owner to-dos/, `outer paste ${id}`)
   assert.match(hook(inst, `todo 1: a${' '.repeat(100000)}b`).context, /^Open owner to-dos/)
+  assert.match(hook(inst, '<pasted_content id="1">\nlog\n</pasted_content id="1">\ntodo 1: done\n<pasted_content id="2">\nlog\n</pasted_content id="2">').context, /^Open owner to-dos/, 'text typed between two pastes goes with them')
+  assert.equal(item(inst, 1).doneAt, null)
+  // A message of any size is answered at once: none of these is a closing message.
+  const mb = text => text.repeat(Math.ceil(1e6 / text.length))
+  for (const big of [mb('<pasted_content id="1">\n'), mb(`todo 1: 1=a${' '.repeat(1985)}x\n`), mb('todo 1: done\n')]) {
+    const r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ prompt: big }), encoding: 'utf8', timeout: 5000, env: { ...process.env, CLAUDE_PROJECT_DIR: inst } })
+    assert.equal(r.status, 0, 'answered within 5 seconds')
+    assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /^Open owner to-dos/)
+  }
   assert.equal(item(inst, 1).doneAt, null)
 })
 

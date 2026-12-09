@@ -147,9 +147,10 @@ line is, whole and in any letter case, `todo <number>: done` (any kind but
 `<number>=<answer>` per item separated by spaces or commas, or `accept` and
 then the items that differ (`todo 15: accept 2=no`). An answer in free text
 may not hold a space or comma followed by `<number>=`. Pasted text is not
-read, from the first pasted-content marker to the last: a paste may go before
-or after the closing lines, and a decision keeps the typed text without it as
-its quote. The hook then adds one line to the model's context:
+read, from the first opening pasted-content marker to the last closing one: a
+paste may go before or after the closing lines, text typed between two pastes
+goes with them, and a decision keeps the typed text without the paste as its
+quote. More than 4,000 typed characters are not a closing message. The hook then adds one line to the model's context:
 what it closed, each outcome, and the number of a to-do recorded again for
 items that wait. A line closes nothing, and gets one line saying why, when:
 
