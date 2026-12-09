@@ -443,6 +443,18 @@ test('a ticket the close record does not pass for a reason of its own keeps that
     /data-ticket="T-1"[^]*?data-status="held"[^]*?data-close-note>The close record gives it as not passed\.</)
 })
 
+test('a check-only ticket shows its implementation as not run and its check as run', () => {
+  const alone = { workerStatus: 'check_only', executionStatus: 'check_only', worker: null, workerTokens: 0 }
+  const of = (result, entry) => { const snap = collect(pairRun(instance(), [result, {}], [entry, { status: 'passed' }]), OPTS); return { ticket: snap.batch.value.tickets[0], html: render(snap) } }
+  const passed = of(alone, { status: 'passed' })
+  assert.equal(passed.ticket.status, 'accepted'); assert.deepEqual(passed.ticket.nodes.map(n => n.state).slice(0, 2), ['notRun', 'done'])
+  assert.match(JSON.stringify(passed.ticket.nodes[0].activity), /resumed work that passed its check in an earlier batch/)
+  const lane = passed.html.slice(passed.html.indexOf('data-ticket="T-1"'), passed.html.indexOf('data-ticket="T-2"'))
+  assert.ok(!lane.includes('Not passed') && !lane.includes('one it depends on failed'), 'neither failed nor waiting on another ticket')
+  const failed = of({ ...alone, ...NOT_PASSED, workerStatus: 'check_only' }, { status: 'not-passed', workerStatus: 'check_only', verificationStatus: 'failed' }).ticket
+  assert.equal(failed.status, 'failed'); assert.deepEqual(failed.nodes.map(n => n.state).slice(0, 2), ['notRun', 'failed'])
+})
+
 test('a ticket skipped for a failed dependency is shown as not run, with the ticket it depends on', () => {
   const inst = pairRun(instance(), [NOT_PASSED, SKIPPED], [
     { status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'failed' },

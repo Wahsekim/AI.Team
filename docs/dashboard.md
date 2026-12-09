@@ -414,7 +414,8 @@ The Panel column names where the field shows: the top (app bar, project line), t
 
 Ticket status, first match wins: a `commits.json` entry with a sha is
 Committed; a worker status `skipped` is Not run, with the tickets it depends
-on; in a closed batch `after.json` `passed` is Accepted · awaiting commit,
+on (a check-only ticket keeps its own status: only its implementation step
+reads Not run); in a closed batch `after.json` `passed` is Accepted · awaiting commit,
 and so is `verificationStatus` passed before the close; a ticket the close
 record holds (`waitsOn`, or the kit's check of its files) is Held at batch
 close · not committed, with that reason, and its steps keep the checker's

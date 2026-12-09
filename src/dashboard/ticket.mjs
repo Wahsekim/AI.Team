@@ -16,6 +16,7 @@ const LIVE_TEXT = {
 }
 
 const NOT_RUN = 'the engine did not run this ticket: one it depends on failed its check'
+const CHECK_ONLY = 'no worker ran: the batch resumed work that passed its check in an earlier batch, and the engine ran the checker alone'
 
 const lastResult = (ret, id) => (ret?.results ?? []).filter(r => r.ticket === id).at(-1) ?? null
 
@@ -103,8 +104,8 @@ function modelOf(teamMode, duty, splitField) {
   return unavailable('no staffing entry in profiles/team-mode.json')
 }
 
-function execState(result, events, id, live) {
-  if (result?.workerStatus === 'skipped') return 'notRun'
+function execState(result, events, id, live, plan) {
+  if (result?.workerStatus === 'skipped' || result?.workerStatus === 'check_only' || (!result && plan.checkOnly === true)) return 'notRun'
   if (result) return WORKER[result.workerStatus] ?? 'failed'
   if (live?.windows.exec) return live.active && live.step === 'exec' ? 'running' : 'returned'
   const own = events.filter(e => e.assignmentId?.startsWith(`${id}.exec.`))
@@ -114,7 +115,7 @@ function execState(result, events, id, live) {
 function checkState(result, exec, live) {
   if (!result && live?.windows.check) return live.active ? 'running' : 'returned'
   if (!result) return 'pending'
-  if (exec === 'notRun') return 'notRun'
+  if (result.workerStatus === 'skipped') return 'notRun'
   const state = VERIFIER[result.verificationStatus]
   // A verifier that stopped on "no candidate" ran no command: grey, not a red verdict.
   if (exec === 'blocked' && state === 'failed' && !(result.verifier?.commandsRun ?? []).length) return 'stopped'
@@ -165,7 +166,7 @@ function execNode(c) {
     attempt: c.attempt,
     activity: result?.worker?.outcome ? available(result.worker.outcome, 'return.json results[].worker.outcome')
       : c.exec === 'running' ? derived(LIVE_TEXT.running, c.live.source) : c.exec === 'returned' ? derived(LIVE_TEXT.returned, c.live.source)
-      : c.exec === 'notRun' ? notApplicable(NOT_RUN) : unavailable('no worker result yet'),
+      : c.exec === 'notRun' ? notApplicable(c.plan.checkOnly === true || result?.workerStatus === 'check_only' ? CHECK_ONLY : NOT_RUN) : unavailable('no worker result yet'),
     detail: result?.worker?.notes ? available(result.worker.notes, 'return.json results[].worker.notes') : unavailable('no worker notes'),
     files: result ? available(result.worker?.filesTouched ?? [], 'return.json results[].worker.filesTouched') : unavailable('no worker result yet'),
     artifacts: [c.run.artifacts.return, c.run.artifacts.batch].filter(Boolean),
@@ -225,13 +226,14 @@ function context(spec, run) {
   const afterTicket = run.after?.tickets?.find(t => t.id === id) ?? null
   const commit = (run.commits?.commits ?? []).find(c => c.ticket === id && /^[a-f0-9]{40}$/.test(c.sha ?? '')) ?? null
   const events = journalOf(run.settlement, id)
-  const exec = execState(result, events, id, live)
+  const plan = run.batch.args?.plan?.find(p => p.ticket === id) ?? {}
+  const exec = execState(result, events, id, live, plan)
   return {
     id, spec, run, result, afterTicket, commit, events, exec, live, running: run.running?.byTicket.get(id) ?? null,
     check: checkState(result, exec, live),
     planned: (run.after?.commits ?? []).some(c => c.ticket === id),
     status: statusOf({ result, afterTicket, committed: Boolean(commit), phase: run.phase, live }),
-    plan: run.batch.args?.plan?.find(p => p.ticket === id) ?? {},
+    plan,
     window: { from: run.batch.openedAt, to: run.after?.closedAt ?? run.now },
     attempt: result ? available(result.attempts, 'return.json results[].attempts')
       : live ? derived(1, 'batch.json args.maxAttemptsPerTicket is 1') : unavailable('no engine result yet'),
