@@ -381,8 +381,11 @@ function todoItem(todo, now, t) {
   const blocks = `<span class="todo-blocks">${S.todo.blocks} ${blockLabel(todo.blocks[0])}</span>`
   const step = (s, i) => `<li><span><strong class="num">${i + 1}.</strong> ${esc(s.text)}</span>${s.command ? `<span class="cmd"><code>${esc(s.command)}</code><button class="copy" data-copy aria-label="Copy command ${i + 1}">${icon('copy')}<span class="copy-label">${S.todo.copy}</span><span class="copied-label">${S.todo.copied}</span><span class="copy-failed-label">${S.todo.copyFailed}</span></button></span>` : ''}${s.expect ? `<span class="muted">${S.todo.expect}: <code>${esc(s.expect)}</code></span>` : ''}</li>`
   const raised = todo.kind === 'escalation'
-  const close = decides ? { text: S.todo.answerStep, command: `done ${todo.id}: accept` } : { text: S.todo.tell, command: `done ${todo.id}` }
-  const steps = [...(todo.steps ?? []), ...(raised ? [] : [close])].map(step).join('')
+  // The owner's line in the PM session closes the to-do: the owner-todo hook reads it.
+  const close = decides
+    ? [{ text: S.todo.answerStep, command: `todo ${todo.id}: accept` }, { text: S.todo.answerEach, command: `todo ${todo.id}: ${todo.decisions.map((d, i) => `${i + 1}=${d.recommend}`).join(' ')}` }]
+    : [{ text: S.todo.tell, command: `todo ${todo.id}: done` }]
+  const steps = [...(todo.steps ?? []), ...(raised ? [] : close)].map(step).join('')
   return `<div class="todo-item${now ? ' now' : ''}" data-todo-item="${todo.id}"><button class="todo-head" aria-expanded="false"><span class="todo-num">${todo.id}</span><span class="todo-summary">${meta}<span class="todo-title">${esc(todo.title)}</span>${blocks}</span><span class="todo-chevron">${icon('chevron-down')}</span></button>
 <div class="todo-detail" hidden><div class="todo-detail-head"><span class="todo-num">${todo.id}</span><div class="todo-summary">${meta}<h3>${esc(todo.title)}</h3>${blocks}</div></div>
 <div class="todo-detail-body"><div class="todo-facts"><div><div class="section-label">${S.todo.why}</div><p>${esc(todo.why)}</p></div><div><div class="section-label">${S.todo.blocked}</div><div class="chips">${todo.blocks.map((b, i) => `<span class="chip${i ? '' : ' now'}">${blockLabel(b)}</span>`).join('')}</div></div></div>

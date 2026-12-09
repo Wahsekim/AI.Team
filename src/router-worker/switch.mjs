@@ -10,6 +10,7 @@ import { instanceOf } from './roots.mjs';
 import { git, isRepositoryRoot, readLease, acquireLease, releaseLease } from './lease.mjs';
 import { standBoundary, dropBoundary, closeBoundary, readBoundary, settingsGap, hookGap, stateOf, quotable, UNQUOTABLE, BOUNDARY_FILE } from './write-boundary.mjs';
 import { randomBytes } from 'node:crypto';
+import { TODO_HOOK } from './todo-hook.mjs';
 
 // ADR 0010: a deployed team is switched between specialist and Router/Worker mode. The live mode's own
 // files (roster, delivery role files, wrappers, mode profile) are moved into holiday/<mode>/ and the
@@ -229,7 +230,7 @@ function plan({ to, request, teamRoot, instanceRoot, productRoot, firstInstall =
   need(!taken.length, `holiday/${live.name} already holds a packed team (${taken.slice(0, 5).join(', ')}); it is never overwritten. Move it away by hand if it is not needed`);
 
   // Hooks must be able to run only where the team is going into Router/Worker mode.
-  const gap = settingsGap(instance, { hooksNeeded: to === 'router-worker' }) ?? (to === 'router-worker' ? hookGap(join(kit, HOOK)) : null);
+  const gap = settingsGap(instance, { hooksNeeded: to === 'router-worker' }) ?? (to === 'router-worker' ? hookGap(join(kit, HOOK)) ?? hookGap(join(kit, TODO_HOOK)) : null);
   need(!gap, `${gap}; the switch changes the team's hooks and will not guess`);
 
   const packed = packedTeam(instance, to), base = { schemaVersion: 1, stage: 'switch-proposed', from: live.name, to, pack };
@@ -302,7 +303,7 @@ function setWriteLimits(instance, kit, to, productRoot, backupName) {
   // Written last: it says the copies are whole, and which of the two files existed.
   writeFileSync(join(backup, 'complete'), JSON.stringify(present));
   if (to === 'specialist') return dropBoundary({ teamRoot: instance });
-  standBoundary({ teamRoot: instance, productRoot, hookPath: join(kit, HOOK), wrappers: workerWrappers(instance) });
+  standBoundary({ teamRoot: instance, productRoot, hookPath: join(kit, HOOK), todoHookPath: join(kit, TODO_HOOK), wrappers: workerWrappers(instance) });
 }
 // The wrapper the live roster names for a role, by the name its file declares: {name}, or {gap} saying why there is none.
 export function rosterWrapper(instance, role) {

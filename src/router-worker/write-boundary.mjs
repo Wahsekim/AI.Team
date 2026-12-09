@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, lstatSync, statSync, realpathSync, readlin
 import { join, resolve, dirname, basename, relative, isAbsolute, sep } from 'node:path';
 import { canonical, digest, parseJSON } from '../loop/contracts.mjs';
 import { compile } from './compile.mjs';
+import { withTodoHook, withoutTodoHook } from './todo-hook.mjs';
 
 // Runtime write boundary of one Router/Worker run. Arming freezes, per wrapper,
 // the product paths its file tools may write; the PreToolUse hook judges each
@@ -76,8 +77,8 @@ export function settingsGap(teamRoot, { hooksNeeded = true } = {}) {
     if (!stat.isFile()) return `${SETTINGS} is not a regular file (a symbolic link is not followed)`;
     let settings; try { settings = JSON.parse(readFileSync(join(teamRoot, SETTINGS), 'utf8')); } catch { settings = null; }
     const plain = value => value && typeof value === 'object' && !Array.isArray(value), hooks = settings?.hooks;
-    if (!plain(settings) || (hooks !== undefined && !plain(hooks)) || (hooks?.PreToolUse !== undefined && !Array.isArray(hooks.PreToolUse))
-      || (hooks?.PreToolUse ?? []).some(entry => !plain(entry) || (entry.hooks !== undefined && !Array.isArray(entry.hooks))))
+    const listed = event => hooks?.[event] === undefined || (Array.isArray(hooks[event]) && hooks[event].every(entry => plain(entry) && (entry.hooks === undefined || Array.isArray(entry.hooks))));
+    if (!plain(settings) || (hooks !== undefined && !plain(hooks)) || !listed('PreToolUse') || !listed('UserPromptSubmit'))
       return `${SETTINGS} is not a JSON object with hooks in the documented shape`;
   }
   if (hooksNeeded) for (const file of [SETTINGS, '.claude/settings.local.json']) {
@@ -97,18 +98,19 @@ const withoutOurs = entries => entries.map(entry => holdsOurs(entry) ? { ...entr
 
 // Why this hook file cannot be registered; null when it can.
 export const hookGap = hookPath => typeof hookPath === 'string' && isAbsolute(hookPath) && !/["$`\\]/.test(hookPath) && lstatSync(hookPath, { throwIfNoEntry: false })?.isFile()
-  ? null : 'The write-boundary hook is missing from the kit, or the kit\'s path holds a character that cannot be quoted in a hook command';
+  ? null : `The hook ${typeof hookPath === 'string' ? basename(hookPath) : ''} is missing from the kit, or the kit's path holds a character that cannot be quoted in a hook command`;
 
 // A standing team between batches: the hook is registered and the three workers may write nothing.
-// Any other agent of the team is not judged.
-export function standBoundary({ teamRoot, productRoot, wrappers, hookPath }) {
+// Any other agent of the team is not judged. The owner-todo hook (`todoHookPath`) belongs to the mode too.
+export function standBoundary({ teamRoot, productRoot, wrappers, hookPath, todoHookPath }) {
   need(DUTIES.every(duty => typeof wrappers?.[duty] === 'string' && wrappers[duty]) && new Set(DUTIES.map(duty => wrappers[duty])).size === DUTIES.length, 'One wrapper per duty is required');
-  need(hookGap(hookPath) === null, hookGap(hookPath));
+  need(hookGap(hookPath) === null && hookGap(todoHookPath) === null, hookGap(hookPath) ?? hookGap(todoHookPath));
   const { path, settings } = teamSettings(teamRoot, true), existing = settings.hooks?.PreToolUse ?? [];
   const body = { schemaVersion: 1, state: 'closed', productRoot, wrappers: Object.fromEntries(DUTIES.map(duty => [wrappers[duty], { duty, writePaths: [], commands: [] }])) };
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(join(teamRoot, BOUNDARY_FILE), JSON.stringify({ ...body, digest: digest(body) }, null, 2) + '\n');
-  writeFileSync(path, JSON.stringify({ ...settings, hooks: { ...settings.hooks, PreToolUse: [...withoutOurs(existing), { matcher: MATCHER, hooks: [{ type: 'command', command: `node "${hookPath}"` }] }] } }, null, 2) + '\n');
+  const guarded = { ...settings, hooks: { ...settings.hooks, PreToolUse: [...withoutOurs(existing), { matcher: MATCHER, hooks: [{ type: 'command', command: `node "${hookPath}"` }] }] } };
+  writeFileSync(path, JSON.stringify(withTodoHook(guarded, todoHookPath), null, 2) + '\n');
 }
 
 // A batch opens in a standing team: the closed boundary becomes the batch's, with the exec worker's write
@@ -150,14 +152,18 @@ export function reviewBoundary({ teamRoot, runId, reviewers, periodic = false })
   return { digest: digest(body) };
 }
 
-// The team leaves Router/Worker mode: the hook is unregistered and the boundary removed. Other settings stay.
+function withoutGuard(settings, existing) {
+  const { PreToolUse, ...otherHooks } = settings.hooks, { hooks, ...rest } = settings, kept = withoutOurs(existing);
+  const nextHooks = kept.length ? { ...otherHooks, PreToolUse: kept } : otherHooks;
+  return Object.keys(nextHooks).length ? { ...rest, hooks: nextHooks } : rest;
+}
+// The team leaves Router/Worker mode: the hooks are unregistered and the boundary removed. Other settings stay.
 export function dropBoundary({ teamRoot }) {
   rmSync(join(teamRoot, BOUNDARY_FILE), { force: true });
   const { path, settings } = teamSettings(teamRoot, false), existing = settings.hooks?.PreToolUse ?? [];
-  if (!existing.some(holdsOurs)) return;
-  const { PreToolUse, ...otherHooks } = settings.hooks, { hooks, ...rest } = settings, kept = withoutOurs(existing);
-  const nextHooks = kept.length ? { ...otherHooks, PreToolUse: kept } : otherHooks, next = Object.keys(nextHooks).length ? { ...rest, hooks: nextHooks } : rest;
-  // A settings file that held nothing but our hook is removed with it.
+  const unguarded = existing.some(holdsOurs) ? withoutGuard(settings, existing) : settings, next = withoutTodoHook(unguarded);
+  if (next === settings) return;
+  // A settings file that held nothing but our hooks is removed with them.
   if (Object.keys(next).length) writeFileSync(path, JSON.stringify(next, null, 2) + '\n'); else rmSync(path);
 }
 

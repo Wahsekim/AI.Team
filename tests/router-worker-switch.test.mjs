@@ -376,7 +376,7 @@ test('a switch that dies at any write is undone by recover: the tree is as befor
 
 test('the switch installs the write-limit hook: between batches no worker may write, a governance role is not judged; switching back removes it', t => {
   const f = fixture(t), settings = join(f.root, '.claude/settings.json'), other = { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo watchdog' }] };
-  writeFileSync(settings, JSON.stringify({ env: { KEEP: '1' }, permissions: { deny: ['Read(./kit/tests/**)'] }, hooks: { PreToolUse: [other], Stop: [other] } }));
+  writeFileSync(settings, JSON.stringify({ env: { KEEP: '1' }, permissions: { deny: ['Read(./kit/tests/**)'] }, hooks: { PreToolUse: [other], Stop: [other], UserPromptSubmit: [other] } }));
   const before = readFileSync(settings, 'utf8');
   assert.equal(f.apply().errors, undefined);
   const boundary = readBoundary(f.root), wrappers = Object.fromEntries(['exec', 'check', 'guard'].map(duty => [duty, `tag-list-fixture-worker-${duty}`]));
@@ -391,6 +391,7 @@ test('the switch installs the write-limit hook: between batches no worker may wr
   assert.equal(shell('tag-list-fixture-architect', 'ls').decision, 'allow'); assert.equal(shell(null, 'git status').decision, 'allow', 'the main session is not judged');
   const live = JSON.parse(readFileSync(settings, 'utf8'));
   assert.deepEqual(live.env, { KEEP: '1' }); assert.deepEqual(live.hooks.Stop, [other]); assert.deepEqual(live.hooks.PreToolUse[0], other); assert.equal(live.hooks.PreToolUse.length, 2);
+  assert.deepEqual(live.hooks.UserPromptSubmit, [other, { hooks: [{ type: 'command', command: `node "${join(f.kit, 'scripts/hooks/owner-todo-answer.mjs')}"` }] }], 'the owner-todo hook comes with the mode');
   assert.deepEqual(readdirSync(join(f.root, 'holiday')), ['specialist'], 'the copy kept aside is gone');
   // The hook as registered, run as the runtime runs it.
   const hook = (agent, path, root = f.root) => spawnSync('sh', ['-c', live.hooks.PreToolUse[1].hooks[0].command], { encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: root },
@@ -431,7 +432,7 @@ test('the switch installs the write-limit hook: between batches no worker may wr
   const mismatch = renamed.tree();
   assert.match(refusal(renamed.apply('router-worker', {}, undefined, { validate: passes })).reason, /declares the name other-name/); assert.equal(renamed.tree(), mismatch);
   // Settings the switch cannot change safely stop it before anything moves.
-  for (const [content, pattern] of [['not json', /documented shape/], ['[]', /documented shape/], ['{"hooks":[]}', /documented shape/], ['{"hooks":{"PreToolUse":{}}}', /documented shape/], ['{"disableAllHooks":true}', /disables all hooks/]]) {
+  for (const [content, pattern] of [['not json', /documented shape/], ['[]', /documented shape/], ['{"hooks":[]}', /documented shape/], ['{"hooks":{"PreToolUse":{}}}', /documented shape/], ['{"hooks":{"UserPromptSubmit":[1]}}', /documented shape/], ['{"disableAllHooks":true}', /disables all hooks/]]) {
     const odd = fixture(t); writeFileSync(join(odd.root, '.claude/settings.json'), content); const tree = odd.tree();
     assert.match(refusal(odd.apply()).reason, pattern, content); assert.equal(odd.tree(), tree);
   }
