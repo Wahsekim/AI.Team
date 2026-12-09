@@ -87,6 +87,14 @@
         timer = setTimeout(() => keepScroll(pane), 150)
       })
     }
+    // A title on two lines moves its ticket's steps down, and the wires to the tail follow them (style.css --wire).
+    const wires = new ResizeObserver(entries => entries.forEach(({ target: head }) => {
+      if (!head.offsetHeight) return
+      const lane = head.parentElement, wire = `${104 + head.offsetHeight - 22}px`
+      lane.style.setProperty('--wire', wire)
+      if (!lane.previousElementSibling) lane.closest('.graph').style.setProperty('--wire', wire)
+    }))
+    all('.lane-head').forEach(head => wires.observe(head))
     // A reload tag would go back to the address the page was opened with and drop the fragment, so the page reloads itself.
     const every = Number(root.dataset.refresh)
     if (every) setTimeout(() => {

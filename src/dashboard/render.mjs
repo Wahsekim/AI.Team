@@ -192,7 +192,7 @@ function lane(tk, at, selected, waits) {
     waits: waits.get(`${tk.id}.${n.key}`),
   }))
   const { back, note } = rework(tk)
-  return `<div class="lane" data-ticket="${esc(tk.id)}"><div class="lane-head"><span class="lane-id">${esc(tk.id)}</span><span class="lane-title" title="${esc(tk.title)}">· ${esc(tk.title)}</span></div>
+  return `<div class="lane" data-ticket="${esc(tk.id)}"><div class="lane-head"><span class="lane-id">${esc(tk.id)}</span><span class="lane-title">· ${esc(tk.title)}</span></div>
 <div class="lane-nodes">${cards[0]}<span class="link"><span class="arrow" aria-hidden="true"></span>${back}</span>${cards[1]}</div>
 <div class="lane-foot"><span class="status-chip ${statusTone(tk.status)}" data-status="${tk.status}">${S.ticketStatus[tk.status]}</span>${note}</div></div>`
 }

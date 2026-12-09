@@ -68,16 +68,16 @@ body{margin:0;background:light-dark(#eef0f4,#0e1015)}
 .dash .canvas-bottom{margin-top:12px;font-size:13px;color:var(--red)}
 .dash .graph-scroll{overflow-x:auto;padding:8px 6px 6px 0}
 .dash .graph{display:flex;align-items:flex-start;width:max-content}
-.dash .lanes{flex:none;width:560px;display:grid;gap:16px}
+.dash .lanes{flex:none;width:560px;display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 .dash .lane{position:relative;background:var(--bg);border:1px solid var(--edge);border-radius:10px;padding:11px 15px 12px}
-.dash .lane:after{content:'';position:absolute;left:100%;top:104px;width:25px;border-top:1.5px solid var(--muted)}
+.dash .lane:after{content:'';position:absolute;left:100%;top:var(--wire,104px);width:25px;border-top:1.5px solid var(--muted)}
 .dash .lane:before{content:'';position:absolute;left:calc(100% + 24px);top:-1px;bottom:-18px;border-left:1.5px solid var(--muted)}
-.dash .lane:first-child:before{top:104px}
-.dash .lane:last-child:before{bottom:auto;height:106px}
+.dash .lane:first-child:before{top:var(--wire,104px)}
+.dash .lane:last-child:before{bottom:auto;height:calc(var(--wire,104px) + 2px)}
 .dash .lane:only-child:before{display:none}
-.dash .lane-head{display:flex;gap:6px;height:22px;line-height:22px;font-size:14px;white-space:nowrap}
+.dash .lane-head{display:flex;gap:6px;line-height:22px;font-size:14px}
 .dash .lane-id{flex:none;font-weight:600;color:var(--blue)}
-.dash .lane-title{color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+.dash .lane-title{min-width:0;color:var(--muted);overflow-wrap:anywhere}
 .dash .lane-nodes{display:flex;align-items:flex-start;margin-top:12px}
 .dash .lane-foot{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:12px;font-size:13px}
 .dash .return-caption{color:var(--red)}
@@ -110,7 +110,7 @@ body{margin:0;background:light-dark(#eef0f4,#0e1015)}
 .dash .arrow.back{border-top-color:var(--red)}
 .dash .arrow.back:after{right:auto;left:-1px;border-left:0;border-right:7px solid var(--red)}
 .dash .arrow.back.suggested{border-top-style:dashed}
-.dash .tail{flex:none;display:grid;grid-template-columns:24px 240px;grid-template-areas:"in review" ". turn" ". commit" ". down" ". delivery";margin:46px 0 0 24px}
+.dash .tail{flex:none;display:grid;grid-template-columns:24px 240px;grid-template-areas:"in review" ". turn" ". commit" ". down" ". delivery";margin:calc(var(--wire,104px) - 58px) 0 0 24px}
 .dash .tail .in{grid-area:in;width:24px;margin-top:58px}
 .dash .tail [data-select-node=review]{grid-area:review}
 .dash .tail [data-select-node=commit]{grid-area:commit}
