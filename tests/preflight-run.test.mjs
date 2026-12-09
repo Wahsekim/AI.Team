@@ -9,6 +9,8 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, utimes, copyFile } from 'node:
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createHash } from 'node:crypto'
+import { canonical } from '../src/loop/contracts.mjs'
 
 const exec = promisify(execFile)
 const SCRIPT = fileURLToPath(new URL('../scripts/preflight-run.mjs', import.meta.url))
@@ -46,6 +48,25 @@ async function preflight(argsPath, root, ...extra) {
     return { code: 0, out: stdout, err: stderr }
   } catch (e) { return { code: e.code, out: e.stdout || '', err: e.stderr || '' } }
 }
+
+// docs/engine.md: the digest is compared at reconciliation by running the preflight again on the arguments the run kept.
+test('the digest is the same from another args file path, another spacing, and with the digest itself echoed into the arguments', async () => {
+  await withTeam(BASE_FILES, async (root, argsPath) => {
+    const first = JSON.parse((await preflight(argsPath, root)).out)
+    const kept = join(root, 'kept', 'launch-args.json')
+    await mkdir(dirname(kept)); await writeFile(kept, JSON.stringify({ ...ARGS, launchManifestDigest: first.launchManifestDigest }, null, 2))
+    const replay = await preflight(kept, root)
+    assert.equal(replay.code, 0, replay.err)
+    const again = JSON.parse(replay.out)
+    assert.equal(again.launchManifestDigest, first.launchManifestDigest)
+    assert.equal(again.launchManifestDigest, `sha256:${createHash('sha256').update(canonical(again.bundle)).digest('hex')}`, 'the digest is of the bundle the manifest shows')
+    assert.equal(again.observed.argsFile.path, kept)
+    await writeFile(kept, JSON.stringify({ ...ARGS, rounds: 2, launchManifestDigest: first.launchManifestDigest }))
+    assert.notEqual(JSON.parse((await preflight(kept, root)).out).launchManifestDigest, first.launchManifestDigest, 'another argument changes it')
+    await writeFile(join(root, 'charter.md'), '# Charter edited\n')
+    assert.notEqual(JSON.parse((await preflight(argsPath, root)).out).launchManifestDigest, first.launchManifestDigest, 'a policy edit changes it')
+  })
+})
 
 test('valid wrappers-mode launch passes, emits a stable sha256 digest and freezes wrappers + policies', async () => {
   await withTeam(BASE_FILES, async (root, argsPath) => {
@@ -139,15 +160,19 @@ test('product root: missing dir, non-git dir, dirty tree FAIL; clean repo record
     assert.equal(clean.code, 0, clean.err)
     const m = JSON.parse(clean.out)
     assert.match(m.bundle.product.candidate, /^[0-9a-f]{40}$/)
-    assert.equal(m.bundle.product.dirty, false)
+    assert.equal(m.observed.productDirty, false)
     assert.equal(m.bundle.product.primer.path, 'CLAUDE.md')
     await writeFile(join(repo, 'dirty.txt'), 'x')
     const dirty = await preflight(argsPath, root, '--product-root', repo)
     assert.equal(dirty.code, 2); assert.match(dirty.err, /has uncommitted changes/)
     const allowed = await preflight(argsPath, root, '--product-root', repo, '--allow-dirty-product')
     assert.equal(allowed.code, 0, allowed.err)
-    assert.equal(JSON.parse(allowed.out).bundle.product.dirty, true)
+    assert.equal(JSON.parse(allowed.out).observed.productDirty, true)
     assert.match(allowed.err, /WARN - product-root/)
+    assert.equal(JSON.parse(allowed.out).launchManifestDigest, m.launchManifestDigest, 'what a worker left uncommitted does not change the digest of the launch')
+    await git('add', '.'); await git('commit', '-q', '-m', 'next')
+    const moved = await preflight(argsPath, root, '--product-root', repo)
+    assert.notEqual(JSON.parse(moved.out).launchManifestDigest, m.launchManifestDigest, 'another candidate commit changes it')
   })
 })
 

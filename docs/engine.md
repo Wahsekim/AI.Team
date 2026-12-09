@@ -136,7 +136,12 @@ engine copy differs from the kit engine, or when a versioned `kit/` has local
 changes or is not at the commit in `kit.lock`. Pass that digest as
 `args.launchManifestDigest`: the engine echoes it in `results` and the `### BATCH`
 header, so a mid-run policy edit is detectable at reconciliation by re-running
-the preflight and comparing digests. The preflight is static: it cannot see the
+the preflight and comparing digests. Re-run it with the same flags, before the
+closing commit, on the arguments the run kept (a Router/Worker batch keeps
+them as `args` in `rw-batch.json`). The digest covers the manifest's `bundle`.
+Where the args file lies, how it is spaced, the digest echoed into it and
+whether the product tree has uncommitted changes are recorded under `observed`
+and do not change it; the candidate commit does. The preflight is static: it cannot see the
 runtime's live registry — a `PREFLIGHT-PASS` with `session.freshness: unknown`
 records that uncertainty rather than pretending the guardian was probed.
 

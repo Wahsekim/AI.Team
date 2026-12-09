@@ -301,6 +301,12 @@ test('CLI: before prints the batch record with the preflight manifest chained in
   const done = run('before', file, '--instance', f.root);
   assert.equal(done.status, 0, done.stdout + done.stderr); const record = JSON.parse(done.stdout);
   assert.equal(record.stage, 'batch-open'); assert.equal(record.launchManifest, 'chained'); assert.deepEqual(JSON.parse(f.read('rw-baseline.json')).passes.map(pass => [pass.command, pass.head]), [['npm test', record.productHead]]); assert.match(record.args.launchManifestDigest, /^sha256:[a-f0-9]{64}$/);
+  // The digest can be had again from the record the batch kept, with a worker's edit in the tree, and a policy edit changes it.
+  const kept = join(f.base, 'kept-args.json'), replay = () => { const again = spawnSync(process.execPath, [join(f.kit, 'scripts/preflight-run.mjs'), kept, '--team-root', f.root, '--product-root', f.product, '--allow-dirty-product'], { encoding: 'utf8' }); return JSON.parse(again.stdout).launchManifestDigest; };
+  writeFileSync(kept, JSON.stringify(JSON.parse(f.read('rw-batch.json')).args)); writeFileSync(join(f.product, 'src/a.js'), 'worked\n');
+  assert.equal(replay(), record.args.launchManifestDigest);
+  const charter = f.read('charter.md'); writeFileSync(join(f.root, 'charter.md'), charter + '\nedited mid-run\n');
+  assert.notEqual(replay(), record.args.launchManifestDigest); writeFileSync(join(f.root, 'charter.md'), charter); git(f.product, 'checkout', '--', '.'); spawnSync('git', ['-C', f.product, 'clean', '-fdq']);
   const again = run('before', file, '--instance', f.root);
   assert.equal(again.status, 2); assert.match(again.stderr, /already open/);
   assert.equal(run('before', join(f.base, 'absent.json'), '--instance', f.root).status, 2);
