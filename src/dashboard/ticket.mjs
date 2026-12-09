@@ -37,7 +37,7 @@ function statusOf({ result, afterTicket, committed, phase, live }) {
   if (afterTicket ? afterTicket.status === 'passed' : result?.verificationStatus === 'passed') return 'accepted'
   if (heldFor(afterTicket)) return 'held'
   if (WORKER[result?.workerStatus] === 'blocked') return 'blocked'
-  if (result?.verificationStatus === 'failed' || WORKER[result?.workerStatus] === 'failed') return 'failed'
+  if (result?.verificationStatus === 'failed' || (WORKER[result?.workerStatus] === 'failed' && result.verificationStatus !== 'passed')) return 'failed'
   if (afterTicket && result) return 'held'
   if (result) return result.verificationStatus === 'running' ? 'checking' : 'running'
   if (live) return live.active ? (live.step === 'check' ? 'checking' : 'running') : live.ran ? 'ran' : 'queued'

@@ -432,6 +432,8 @@ test('a ticket the close record does not pass for a reason of its own keeps that
   const close = (result, entry) => collect(pairRun(instance(), [result, {}], [entry, { status: 'passed' }]), { ...OPTS }).batch.value.tickets[0]
   const blocked = close({ workerStatus: 'blocked', needsRecovery: true }, { status: 'not-passed', workerStatus: 'blocked', verificationStatus: 'passed' })
   assert.deepEqual([blocked.status, blocked.closeNote], ['blocked', null], 'a blocked worker whose check passed is blocked, not held by another ticket')
+  const idle = close({ workerStatus: 'no_progress', needsRecovery: true }, { status: 'not-passed', workerStatus: 'no_progress', verificationStatus: 'passed' })
+  assert.deepEqual([idle.status, idle.nodes.map(n => n.state)], ['held', ['failed', 'done', 'pending']], 'a passed check is not labelled as a verification that did not pass')
   const pending = close({ done: false, deliveryStatus: 'pending' }, { status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'passed' })
   assert.deepEqual([pending.status, pending.closeNote], ['held', { kind: 'held', tickets: [] }])
   assert.match(render(collect(pairRun(instance(), [{ done: false }, {}], [{ status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'passed' }, { status: 'passed' }]), OPTS)),
