@@ -82,13 +82,20 @@ A standing team also registers `scripts/hooks/rw-command-exit.mjs` under
 never blocks, never prints and always exits 0. For a Bash call whose shell the
 boundary judges (the same agents as the `judged` field above), it appends one
 line to the same log: `at`, `tool`, `agentType`, `agentId` when the input has
-one, `event: "exit"`, `toolUseId`, and `exit`. `exit` is 0 after
-`PostToolUse`, which fires only after a command that succeeded; after
-`PostToolUseFailure` it is the N of a first line `Exit code N` of the error,
-and `null` when there is no such line (the shell could not start) or the call
-was interrupted (then `interrupted: true`). The line holds no command text and
-no output. The runtime passes no exit field; the first line of the error is the
-only documented source.
+one, `event: "exit"`, `toolUseId`, and `exit`.
+
+| Event and input | `exit` |
+|---|---|
+| `PostToolUse`, the result is an object that names no `backgroundTaskId`, no `returnCodeInterpretation` and no `interrupted: true` | 0 |
+| `PostToolUse`, the result names one of those (the command was moved to the background, for instance past its timeout, was interrupted, or the runtime read its return code as no error), or there is no result | `null` |
+| `PostToolUse`, the result is text (the runtime's form for a failed call) | the N of a first line `Exit code N`, else `null` |
+| `PostToolUseFailure` | the N of a first line `Exit code N` of `error`, else `null` (the shell could not start) |
+| `PostToolUseFailure`, `is_interrupt` true | `null`, with `interrupted: true` |
+
+The line holds no command text and no output. The runtime passes no exit
+field: the first line of the failure text is the only documented source, and
+the three result fields above are read from the runtime as it behaves, not
+from its hooks reference.
 
 An exit line is paired with its approved call by `toolUseId`. The runtime
 documents tool events inside subagents for `PreToolUse` and `PostToolUse`, not
