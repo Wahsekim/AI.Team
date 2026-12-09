@@ -150,9 +150,10 @@ may not hold a space or comma followed by `<number>=`. Pasted text is not
 read, from the first opening pasted-content marker to the last closing one: a
 paste may go before or after the closing lines, text typed between two pastes
 goes with them, and a decision keeps the typed text without the paste as its
-quote. More than 4,000 typed characters are not a closing message. The hook then adds one line to the model's context:
-what it closed, each outcome, and the number of a to-do recorded again for
-items that wait. A line closes nothing, and gets one line saying why, when:
+quote. More than 4,000 typed characters are not a closing message. The hook
+then adds one line to the model's context: what it closed, each outcome, and
+the number of a to-do recorded again for items that wait. A line closes
+nothing, and gets one line saying why, when:
 
 - its number names no to-do the record held when the message came, a closed
   one, or one of the other kind;
