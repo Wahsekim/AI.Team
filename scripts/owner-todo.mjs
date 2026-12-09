@@ -69,8 +69,8 @@ function keepOutOfGit(root) {
 }
 
 const recorded = (next, item) => item.kind === 'decision'
-  ? `Owner to-do ${next} recorded: ${item.title}. Tell the owner to send, as a message of its own in this session, "todo ${next}: accept", "todo ${next}: 1=yes 2=no" for each item, or "todo ${next}: accept 2=no" for the items that differ; the owner-todo hook then closes it and says so. When no hook line says it closed, run: owner-todo.mjs done ${next} --quote "<the owner's words>" --accept and/or --answer <number>=<answer> --instance <root>`
-  : `Owner to-do ${next} recorded: ${item.title}. Tell the owner to send "todo ${next}: done" as a message of its own in this session; the owner-todo hook then closes it and says so. When no hook line says it closed, run: owner-todo.mjs done ${next} --instance <root>`
+  ? `Owner to-do ${next} recorded: ${item.title}. Tell the owner to send, as a message of its own in this session, "todo ${next}: accept", "todo ${next}: 1=yes 2=no" for each item, or "todo ${next}: accept 2=no" for the items that differ; in a Router/Worker team the owner-todo hook then closes it and says so. When no hook line says it closed, run: owner-todo.mjs done ${next} --quote "<the owner's words>" --accept and/or --answer <number>=<answer> --instance <root>`
+  : `Owner to-do ${next} recorded: ${item.title}. Tell the owner to send "todo ${next}: done" as a message of its own in this session; in a Router/Worker team the owner-todo hook then closes it and says so. When no hook line says it closed, run: owner-todo.mjs done ${next} --instance <root>`
 
 const { mode, root, id, asked, close } = parse(process.argv.slice(2))
 

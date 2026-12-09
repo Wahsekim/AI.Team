@@ -76,6 +76,10 @@ test('a decision closes by "todo <n>: accept" and by per-number answers; items t
   add(inst, DECISION)
   hook(inst, 'todo 5: 1=no 2=we accept 3=no')
   assert.deepEqual(item(inst, 5).outcomes.map(o => o.answer), ['no', 'we accept', 'no'])
+  // A comma between answers separates them; it is not part of the answer before it.
+  add(inst, DECISION)
+  hook(inst, 'todo 6: accept, 1=no, 2=bulk writes only')
+  assert.deepEqual(item(inst, 6).outcomes.map(o => o.answer), ['no', 'bulk writes only', 'wait'])
 })
 
 test('only a message made of closing lines alone closes anything: prose, and a closing line among other text, never do', t => {
@@ -138,8 +142,15 @@ test('a to-do whose step names an expected output is left to the PM, who checks 
     assert.match(hook(inst, line).context, new RegExp(`to-do ${id} not closed: a step names an expected output; check it, then run owner-todo\\.mjs done ${id}`))
     assert.equal(item(inst, id).doneAt, null)
   }
-  // A paste that holds marker lines of its own is still a paste.
-  assert.match(hook(inst, '<pasted_content id="7">\n</pasted_content id="0">\ntodo 1: done\n<pasted_content id="0">\n</pasted_content id="7">').context, /^Open owner to-dos/)
+})
+
+test('a paste that holds marker lines of its own, or a line too long to be a closing line, closes nothing', t => {
+  const inst = instance(t)
+  add(inst, TODO)
+  const inner = '</pasted_content id="0">\ntodo 1: done\n<pasted_content id="0">'
+  for (const id of ['7', '0']) assert.match(hook(inst, `<pasted_content id="${id}">\nlog\n${inner}\nmore\n</pasted_content id="${id}">`).context, /^Open owner to-dos/, `outer paste ${id}`)
+  assert.match(hook(inst, `todo 1: a${' '.repeat(100000)}b`).context, /^Open owner to-dos/)
+  assert.equal(item(inst, 1).doneAt, null)
 })
 
 test('removing the hook from a team\'s settings keeps the hooks it shared an entry with, and every other setting', async () => {
@@ -175,8 +186,8 @@ test('the reminder names open numbers and kinds only, with the close command per
 
 test('a broken record, a held lock or unreadable input never blocks the prompt: one line names the problem', t => {
   const inst = instance(t)
-  writeFileSync(join(inst, 'owner-todo.json'), '{')
-  assert.match(hook(inst, 'hello').context, /^owner-todo hook: owner-todo\.json is not readable/)
+  writeFileSync(join(inst, 'owner-todo.json'), '{"items":[{"title":"Start the test database"\n')
+  assert.equal(hook(inst, 'hello').context, 'owner-todo hook: owner-todo.json is not readable, fix or remove it', 'no text of the record')
   assert.match(hook(inst, 'todo 1: done').context, /^owner-todo hook: owner-todo\.json is not readable[^]*nothing was closed/)
   assert.match(hook(inst, null, 'not json').context, /^owner-todo hook: /)
 

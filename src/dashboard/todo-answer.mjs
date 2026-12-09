@@ -6,20 +6,23 @@ import { join } from 'node:path'
 import { TODO_FILE } from './todo.mjs'
 import { loadRecord, updateRecord, closeTodo, openItems, waitingNote } from './todo-store.mjs'
 
-const TODO = /^\s*todo\s+(\d+)\s*:\s*(.*?)\s*$/i
-// Pasted text arrives between these lines: it is what the owner pasted, not what the owner typed.
-const PASTED = /^<pasted_content id="([^"]*)">\r?$[^]*?^<\/pasted_content id="\1">\r?$/gm
+const TODO = /^todo\s+(\d+)\s*:\s*(.*)$/i
+// A longer line is not a closing line; the bound also keeps the answer patterns fast on any input.
+const MAX_LINE = 2000
+// Pasted text arrives between these lines: it is what the owner pasted, not what the owner typed. A paste may hold
+// such lines itself, so everything from the first opening line to the last closing line counts as pasted.
+const PASTED = /^<pasted_content id="[^"]*">\r?$[^]*^<\/pasted_content id="[^"]*">\r?$/m
 
 // "accept 1=no 2=bulk writes, then audit" -> { accept, answers }. "accept" comes first and takes the recommendation
 // for the items not named: after an answer it would be part of that answer.
 function answersOf(body) {
   const [, accept, rest] = /^(accept\b[\s,]*)?(.*)$/i.exec(body)
   if (rest && !/^\d+=/.test(rest)) throw new Error('the line is todo <n>: done, or for a decision accept, <number>=<answer> per item, or accept and then the items that differ')
-  return { accept: Boolean(accept), answers: rest ? rest.split(/\s+(?=\d+=)/) : [] }
+  return { accept: Boolean(accept), answers: rest ? rest.split(/[\s,]+(?=\d+=)/) : [] }
 }
 
 function closingLine(line) {
-  const todo = TODO.exec(line)
+  const todo = line.length > MAX_LINE ? null : TODO.exec(line.trim())
   if (!todo) return null
   const id = Number(todo[1])
   if (/^done$/i.test(todo[2])) return { id, decision: false }
@@ -81,6 +84,7 @@ export function answerPrompt(root, prompt) {
   try {
     return lines.length ? closeLines(root, lines, typed) : reminder(root)
   } catch (error) {
-    return `owner-todo hook: ${error.message}${lines.length ? '; nothing was closed' : ''}`
+    // What follows the colon may quote the record or a path's detail: the headline is enough to act on.
+    return `owner-todo hook: ${error.message.split(': ')[0]}${lines.length ? '; nothing was closed' : ''}`
   }
 }

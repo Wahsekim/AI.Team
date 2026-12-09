@@ -144,11 +144,12 @@ to-do without the model. A message that holds nothing but closing lines
 closes their to-dos through the same code as `owner-todo.mjs done`. A closing
 line is, whole and in any letter case, `todo <number>: done` (any kind but
 `decision`) or `todo <number>: <answers>` (a decision). Answers are `accept`,
-`<number>=<answer>` per item separated by spaces, or `accept` and then the
-items that differ (`todo 15: accept 2=no`). An answer in free text may not
-hold a space followed by `<number>=`. Text between pasted-content markers is not read: a
-paste may go with the closing lines, and a decision keeps the typed text
-without it as its quote. The hook then adds one line to the model's context:
+`<number>=<answer>` per item separated by spaces or commas, or `accept` and
+then the items that differ (`todo 15: accept 2=no`). An answer in free text
+may not hold a space or comma followed by `<number>=`. Pasted text is not
+read, from the first pasted-content marker to the last: a paste may go before
+or after the closing lines, and a decision keeps the typed text without it as
+its quote. The hook then adds one line to the model's context:
 what it closed, each outcome, and the number of a to-do recorded again for
 items that wait. A line closes nothing, and gets one line saying why, when:
 
