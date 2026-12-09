@@ -211,21 +211,25 @@ if (failures.length) {
   process.exit(2)
 }
 
-// The digest is compared by running this again on the arguments the run kept (docs/engine.md). Those hold the digest itself,
-// lie at another path, and the run has changed the work tree by then: such facts are recorded as observed, outside the bundle.
+// The digest is compared by running this again on the arguments the run kept (docs/engine.md). Those hold the digest itself
+// and lie at another path; by then the run has changed the work tree, a file may have been written again with the same bytes,
+// and the CLI may have updated itself. Such facts are recorded as observed, outside the bundle the digest covers.
 const { launchManifestDigest: _echoed, ...launched } = A
+const content = ({ mtimeUtc: _modified, ...record }) => record
+const engine = fileRecord(ENGINE)
 const bundle = {
   teamRoot: ROOT,
-  engine: fileRecord(ENGINE),
+  engine: content(engine),
   args: { canonicalDigest: sha256(canonical(launched)),
     planItems: plan.length, executionMode: A.executionMode ?? null, rounds: A.rounds ?? null, runId: A.runId ?? null,
     titledItems: plan.filter(p => typeof p.title === 'string').length, deliveryRequiredItems: plan.filter(p => p.deliveryRequired === true).length },
-  agents, policies, product,
+  agents: Object.fromEntries(Object.entries(agents).map(([type, record]) => [type, content(record)])), policies, product,
   ...(kit ? { kit } : {}),
-  runtime: { claudeVersion, node: process.version },
   session,
 }
-const observed = { argsFile: { path: resolve(opts.argsPath), sha256: sha256(argsText), bytes: Buffer.byteLength(argsText) }, productDirty }
+const observed = { argsFile: { path: resolve(opts.argsPath), sha256: sha256(argsText), bytes: Buffer.byteLength(argsText) }, productDirty,
+  modified: Object.fromEntries([engine, ...Object.values(agents)].map(record => [record.path, record.mtimeUtc])),
+  runtime: { claudeVersion, node: process.version } }
 const manifest = { schemaVersion: 2, createdAtUtc: new Date().toISOString(), launchManifestDigest: sha256(canonical(bundle)), bundle, observed }
 const text = `${JSON.stringify(manifest, null, 2)}\n`
 if (opts.out) writeFileSync(resolve(opts.out), text)

@@ -68,6 +68,26 @@ test('the digest is the same from another args file path, another spacing, and w
   })
 })
 
+test('a file written again with the same bytes, or another Claude Code version, does not change the digest', async () => {
+  await withTeam(BASE_FILES, async (root, argsPath) => {
+    const bin = join(root, 'bin'), claude = join(bin, 'claude')
+    const withClaude = async version => {
+      await mkdir(bin, { recursive: true }); await writeFile(claude, `#!/bin/sh\necho "${version}"\n`, { mode: 0o755 })
+      const { stdout } = await exec('node', [SCRIPT, argsPath, '--team-root', root], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } })
+      return JSON.parse(stdout)
+    }
+    const first = await withClaude('9.0.1 (Claude Code)')
+    const later = new Date(Date.now() + 60000)
+    await utimes(join(root, '.claude', 'workflows', 'run-n-rounds.js'), later, later); await utimes(join(root, '.claude', 'agents', 'proj-qa.md'), later, later)
+    const again = await withClaude('9.0.2 (Claude Code)')
+    assert.equal(again.launchManifestDigest, first.launchManifestDigest)
+    assert.equal(again.observed.runtime.claudeVersion, '9.0.2 (Claude Code)')
+    assert.notEqual(again.observed.modified['.claude/agents/proj-qa.md'], first.observed.modified['.claude/agents/proj-qa.md'])
+    await writeFile(join(root, '.claude', 'agents', 'proj-qa.md'), wrapper('proj-qa') + 'One more rule.\n')
+    assert.notEqual((await withClaude('9.0.2 (Claude Code)')).launchManifestDigest, first.launchManifestDigest, 'other bytes change it')
+  })
+})
+
 test('valid wrappers-mode launch passes, emits a stable sha256 digest and freezes wrappers + policies', async () => {
   await withTeam(BASE_FILES, async (root, argsPath) => {
     const a = await preflight(argsPath, root)
