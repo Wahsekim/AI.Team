@@ -17,7 +17,7 @@ const FOREVER = caffeinate('caffeinate asserting forever'), SESSION = caffeinate
 const WRAPPED = caffeinate('caffeinate asserting on behalf of \'claude\' (pid 700)');
 // A header this reader cannot take apart, with a timer of its own under it.
 const ODD = '   pid 3000(Foo (Helper)): [0x0008434200098c8d] 00:00:09 UserIsActive\n\tTimeout will fire in 12 secs Action=TimeoutActionRelease\n';
-const on = (...parts) => canSleep({ platform: 'darwin', read: () => ({ status: 0, stdout: HEAD + parts.join('') }), own: () => new Set([900, 800, 700]) });
+const on = (...parts) => canSleep({ platform: 'darwin', read: () => ({ status: 0, stdout: HEAD + parts.join('') }), above: () => new Set([800, 700]) });
 
 test('each assertion is read with its owner, its kind and what caffeinate says it lasts for', () => {
   assert.deepEqual(sleepHolds(HEAD + DISPLAY + TIMED + SESSION + ODD), [
@@ -28,7 +28,7 @@ test('each assertion is read with its owner, its kind and what caffeinate says i
   ]);
 });
 
-test('a caffeinate that lasts for ever, or as long as a process this one runs under, keeps the Mac awake for a batch', () => {
+test('a caffeinate that lasts for ever, or as long as the session this command runs under, keeps the Mac awake for a batch', () => {
   for (const [parts, why] of [[[FOREVER], 'for ever'], [[SESSION], 'waiting on the session'], [[WRAPPED], 'started around the session'], [[TIMED, SESSION, ODD, DISPLAY], 'whatever is listed around it']])
     assert.equal(on(...parts), null, why);
 });
@@ -45,6 +45,16 @@ test('a host that is not a Mac is not checked, and a Mac whose assertions cannot
   assert.equal(canSleep({ platform: 'linux', read: () => { throw new Error('not read'); } }), null);
   assert.match(canSleep({ platform: 'darwin', read: () => ({ status: 1, stdout: '' }) }), /cannot be read/);
   assert.match(canSleep({ platform: 'darwin', read: () => ({ status: null, stdout: '', error: new Error('ENOENT') }) }), /cannot be read/);
+  assert.match(canSleep({ platform: 'darwin', read: () => ({ status: 0, stdout: HEAD + FOREVER }), above: () => null }), /processes \(ps\) cannot be read/);
+});
+
+// What a PM told to keep the Mac awake may try first: such a hold ends when before returns.
+test('a caffeinate wrapped around the command, or waiting on the shell that runs it, is refused on this Mac', { skip: process.platform !== 'darwin' || canSleep() === null }, () => {
+  const probe = 'import(process.argv[1]).then(m => console.log(JSON.stringify(m.canSleep())))', module = new URL('../src/router-worker/host-awake.mjs', import.meta.url).href;
+  const shell = script => JSON.parse(spawnSync('/bin/sh', ['-c', script, 'sh', process.execPath, probe, module], { encoding: 'utf8', detached: true }).stdout);
+  assert.match(shell('caffeinate -i "$1" -e "$2" "$3"'), /Nothing keeps this Mac awake/, 'wrapped around the command');
+  assert.match(shell('caffeinate -i -w $$ & sleep 0.3; "$1" -e "$2" "$3"; kill $!'), /Nothing keeps this Mac awake/, 'waiting on the shell of the call');
+  assert.equal(shell('caffeinate -i -w $PPID & sleep 0.3; "$1" -e "$2" "$3"; kill $!'), null, 'waiting on the process above the call, as the refusal says');
 });
 
 // The other files that run the CLI hold a caffeinate for their own process (tests/support/awake.mjs); this one holds none.

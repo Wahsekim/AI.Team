@@ -68,17 +68,19 @@ budget per ticket. Those come from the team.
    On a Mac, something must keep the host awake for the whole batch: a sleep
    mid-run ends the workers' calls and the Guardian's, and the batch is held
    whole. The CLI reads `pmset -g assertions` and needs a `caffeinate` that
-   holds `PreventUserIdleSystemSleep` (`-i`) for ever, or for as long as a
-   process the command runs under: the session it waits on (`-w`) or was
-   started around. The system-wide flags are not read: `powerd` holds one
-   while the display is on and the desktop app while it is busy. A `caffeinate
-   -t`, one that waits on some other process, and `-s` alone (it holds on
-   mains power only) do not count. The refusal names the command, `caffeinate
-   -i -w $PPID` in a background Bash call of the PM session (`$PPID` is the
-   session there, so the hold lasts as long as it does); a headless PM
-   started as `caffeinate -i claude -p ...` passes too. With the lid closed on
-   battery a Mac sleeps whatever is held: keep it open or on power. Other
-   hosts are not checked.
+   holds `PreventUserIdleSystemSleep` (`-i`) for ever, or for as long as the
+   session: a process the command runs under, outside the command's own
+   process group, that the `caffeinate` waits on (`-w`) or was started
+   around. The system-wide flags are not read: `powerd` holds one while the
+   display is on and the desktop app while it is busy. Not counted: a
+   `caffeinate -t`; one that waits on some other process; one wrapped around
+   the `before` command or waiting on the shell that runs it (`$$`), since it
+   ends when `before` returns; `-s` alone, which holds on mains power only.
+   The refusal names the command, `caffeinate -i -w $PPID &` in a Bash call
+   of the PM session (`$PPID` is the session there, so the hold lasts as long
+   as it does); a headless PM started as `caffeinate -i claude -p ...` passes
+   too. With the lid closed on battery a Mac sleeps whatever is held: keep it
+   open or on power. Other hosts are not checked.
 2. **The tickets**: each is complete, and no two tickets claim the same file,
    except a file the later one lists in `sharedPaths` (see the field). A
    folder grant claims every file under it; for this question alone paths are
@@ -934,8 +936,8 @@ memory counters to the batches: a batch counts as after an entry when its
 `nextLifecycleNumber` is above it.
 
 - **`coaching.triggers`**, this batch's own: `LIMIT_REACHED` (the settlement's
-  `limits` list holds an entry other than the one for a call that did not
-  finish; the settlement holds no estimate, so this stands for the charter's
+  `limits` list holds an entry other than the one for a ticket whose call
+  did not finish; the settlement holds no estimate, so this stands for the charter's
   variance trigger), `BATCH_FINDINGS` (a finding of `after`
   or of the settlement), `REVIEW_NOT_PASSED` (a refused report, or a ticket
   rejected or not obtained), `LIFECYCLE_ENTRIES` (the step 14 count of entries

@@ -16,7 +16,7 @@ import { DEFAULT_LIMITS, proposeLimits, changeLimits, boundLimits } from '../src
 import { fixture, git, runUnderHook, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { digest } from '../src/loop/contracts.mjs';
-import { stayAwake } from './support/awake.mjs';
+import { stayAwake, AS_SESSION } from './support/awake.mjs';
 
 stayAwake();
 
@@ -304,7 +304,7 @@ test('before refuses on a host that can sleep, before anything is taken or writt
 });
 
 test('CLI: before prints the batch record with the preflight manifest chained into the arguments; exit 0 open, 2 refused, 1 usage', t => {
-  const f = npmTestPasses(live(t)), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });
+  const f = npmTestPasses(live(t)), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { ...AS_SESSION, encoding: 'utf8' });
   writeFileSync(file, JSON.stringify(batchOf(ticket('US-01', ['src/a.js']))));
   assert.equal(run('before').status, 1); assert.equal(run('before', file, '--instance', f.root, '--bogus').status, 1); assert.equal(run('finish', file, '--instance', f.root).status, 1);
   const done = run('before', file, '--instance', f.root);
@@ -324,7 +324,7 @@ test('CLI: before prints the batch record with the preflight manifest chained in
 });
 
 test('CLI: before --receipt prints the run id, the digest, what the owner is told, the launch script and the next step, in fewer bytes', t => {
-  const f = npmTestPasses(live(t)), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });
+  const f = npmTestPasses(live(t)), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { ...AS_SESSION, encoding: 'utf8' });
   writeFileSync(file, JSON.stringify(batchOf(ticket('US-01', ['src/a.js'])))); writeFileSync(join(f.product, 'notes.txt'), 'x\n');
   assert.equal(run('before', file, '--instance', f.root, '--receipt', '--receipt').status, 1);
   const done = run('before', file, '--instance', f.root, '--receipt', '--start-as-is');

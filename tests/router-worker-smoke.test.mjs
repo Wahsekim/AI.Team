@@ -18,7 +18,7 @@ import { digest } from '../src/loop/contracts.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { live, runBatch, transcriptOf, reportOf, failing, briefReads, flaggedReads, COMMANDS } from './fixtures/router-worker/review.mjs';
-import { stayAwake } from './support/awake.mjs';
+import { stayAwake, AS_SESSION } from './support/awake.mjs';
 
 stayAwake();
 
@@ -314,7 +314,7 @@ test('the receipt says whether a smoke is on record, and shows the first five tr
   writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [{ id: 'billing', reviewers: ['security'], match: { glob: Array.from({ length: 7 }, (_, i) => `src/billing${i}/**`) } }], rules: [], adrs: [] }));
   writeFileSync(file, JSON.stringify({ tickets: [{ id: 'US-01', title: 'One', goal: 'One', acceptance: ['works'], paths: ['src/a.js'], estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, methods: { check: 'none' } }],
     verificationCommands: COMMANDS, sensitivePaths: ['src/auth/**'], nextLifecycleNumber: 1 }));
-  const before = PATH => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'before', file, '--instance', f.root, '--receipt'], { encoding: 'utf8', env: { ...process.env, PATH } });
+  const before = PATH => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'before', file, '--instance', f.root, '--receipt'], { ...AS_SESSION, encoding: 'utf8', env: { ...process.env, PATH } });
   const PATH = runtimePath(t, f, '9.9.9'), first = before(PATH);
   assert.equal(first.status, 0, first.stdout + first.stderr);
   const receipt = JSON.parse(first.stdout), record = JSON.parse(f.read(BATCH_FILE));

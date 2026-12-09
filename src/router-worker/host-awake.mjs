@@ -17,29 +17,32 @@ export function sleepHolds(listing) {
   return holds;
 }
 
-// A hold lasts the batch when caffeinate keeps it for ever, or for a process this one runs under (the PM session).
-const lasts = (hold, own) => {
+// A hold lasts the batch when caffeinate keeps it for ever, or for the session this command runs under.
+const lasts = (hold, session) => {
   if (hold.owner !== 'caffeinate' || hold.kind !== 'PreventUserIdleSystemSleep') return false;
   const bound = BOUND.exec(hold.details ?? '');
-  return hold.details === 'caffeinate asserting forever' || (bound !== null && own.has(Number(bound[1] ?? bound[2])));
+  return hold.details === 'caffeinate asserting forever' || (bound !== null && session.has(Number(bound[1] ?? bound[2])));
 };
 
 const assertions = () => spawnSync('/usr/bin/pmset', ['-g', 'assertions'], { encoding: 'utf8', timeout: 5000 });
-function lineage() {
-  const listed = spawnSync('/bin/ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8', timeout: 5000 });
-  const parent = new Map((listed.stdout ?? '').split('\n').map(line => line.trim().split(/\s+/).map(Number)));
-  const own = new Set();
-  for (let pid = process.pid; pid > 1 && !own.has(pid); pid = parent.get(pid)) own.add(pid);
-  return own;
+// The processes this command runs under, outside its own process group: the shell of the call, a wrapper around the
+// command and the command itself end with it, and a hold tied to one of them ends there too. Null when ps fails.
+function sessionAbove() {
+  const listed = spawnSync('/bin/ps', ['-axo', 'pid=,ppid=,pgid='], { encoding: 'utf8', timeout: 5000 });
+  if (listed.status !== 0 || listed.error) return null;
+  const rows = new Map(listed.stdout.trim().split('\n').map(line => { const [pid, ppid, pgid] = line.trim().split(/\s+/).map(Number); return [pid, { ppid, pgid }]; }));
+  const group = rows.get(process.pid)?.pgid, seen = new Set(), above = new Set();
+  for (let pid = process.pid; pid > 1 && rows.has(pid) && !seen.has(pid); pid = rows.get(pid).ppid) { seen.add(pid); if (rows.get(pid).pgid !== group) above.add(pid); }
+  return above;
 }
 
 // The system-wide flags say nothing: powerd holds one while the display is on and the desktop app while it is busy.
 // Null when the host stays awake, else the refusal.
-export function canSleep({ platform = process.platform, read = assertions, own = lineage } = {}) {
+export function canSleep({ platform = process.platform, read = assertions, above = sessionAbove } = {}) {
   if (platform !== 'darwin') return null;
   const listed = read();
-  if (listed.status !== 0 || listed.error) return 'This Mac\'s sleep assertions cannot be read (pmset -g assertions failed), so the kit cannot tell whether it stays awake for the batch';
-  const running = own();
-  if (sleepHolds(listed.stdout).some(hold => lasts(hold, running))) return null;
-  return `Nothing keeps this Mac awake for the whole batch: a sleep mid-run ends the workers' calls and holds every commit. In a background Bash call of the PM session run: ${AWAKE_COMMAND} (it lasts as long as the session), then run before again. A caffeinate with -t, or one that waits on a process this session does not run under, does not count: it can end mid-batch. With the lid closed on battery a Mac sleeps whatever is held`;
+  const session = above();
+  if (listed.status !== 0 || listed.error || !session) return `This Mac's ${session ? 'sleep assertions (pmset -g assertions)' : 'processes (ps)'} cannot be read, so the kit cannot tell whether it stays awake for the batch`;
+  if (sleepHolds(listed.stdout).some(hold => lasts(hold, session))) return null;
+  return `Nothing keeps this Mac awake for the whole batch: a sleep mid-run ends the workers' calls and holds every commit. In a Bash call of the PM session run: ${AWAKE_COMMAND} & (it lasts as long as the session), then run before again, as it was. A caffeinate with -t does not count, nor one wrapped around this command or waiting on its shell ($$): it ends before the batch does. With the lid closed on battery a Mac sleeps whatever is held`;
 }

@@ -10,7 +10,7 @@ import { readLease } from '../src/router-worker/lease.mjs';
 import { runWorkflow, makeAgentImpl, makeBudget } from '../scripts/lib/workflow-harness.mjs';
 import { fixture, git, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 import { bytesDigest } from '../src/loop/contracts.mjs';
-import { stayAwake } from './support/awake.mjs';
+import { stayAwake, AS_SESSION } from './support/awake.mjs';
 
 stayAwake();
 
@@ -75,7 +75,7 @@ test('CLI: the receipt names the launch script and a one-line Workflow call, and
   const f = fixture(t); assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: ['npm test'] } }).errors, undefined); git(f.product, 'checkout', '-q', '-b', 'work');
   writeFileSync(join(f.product, 'package.json'), '{"private": true, "scripts": {"test": "exit 0"}}\n'); git(f.product, 'add', 'package.json'); git(f.product, 'commit', '-q', '-m', 'package');
   const file = join(f.base, 'batch.json'); writeFileSync(file, JSON.stringify(batch));
-  const done = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'before', file, '--instance', f.root, '--receipt'], { encoding: 'utf8' });
+  const done = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'before', file, '--instance', f.root, '--receipt'], { ...AS_SESSION, encoding: 'utf8' });
   assert.equal(done.status, 0, done.stdout + done.stderr);
   const receipt = JSON.parse(done.stdout), record = JSON.parse(readFileSync(join(f.root, BATCH_FILE), 'utf8'));
   assert.equal(receipt.args, undefined); assert.equal(receipt.scriptPath, join(f.root, LAUNCH));
