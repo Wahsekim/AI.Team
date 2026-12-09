@@ -1152,7 +1152,7 @@ test('the page lists each to-do with its commands in order, and marks the step t
   assert.match(item, /class="pill">Environment<[^]*Blocks T-1 · Implement/)
   assert.match(item, /<span class="chip now">T-1 · Implement<\/span><span class="chip">Review<\/span><span class="chip">T-9, next batch<\/span>/)
   assert.match(item, /<code>echo &quot;&lt;img src=x onerror=alert\(1\)&gt;&quot; &amp;&amp; true<\/code><button class="copy" data-copy/)
-  assert.match(item, /2\.<\/strong> Tell the PM\. Type this in the PM session\.<\/span><span class="cmd"><code>done 1<\/code>/, 'the last step is how the to-do gets closed')
+  assert.match(item, /2\.<\/strong> Tell the PM\. Send this in the PM session as a message of its own\.<\/span><span class="cmd"><code>todo 1: done<\/code>/, 'the last step is how the to-do gets closed')
   assert.match(item, /Show the PM&#39;s message|Show the PM's message/)
   assert.ok(!html.includes('<img src=x'))
   assert.match(html, /class="todo-item" data-todo-item="3"/, 'a to-do that blocks nothing of this batch is not marked as waiting now')
@@ -1228,7 +1228,9 @@ test('a decision to-do shows each decision as a numbered block with its recommen
   assert.match(blocks[1], /Options<\/dt><dd><span class="chips"><span class="chip">all writes<\/span><span class="chip">bulk writes only<\/span><\/span><\/dd>/)
   assert.match(blocks[2], /<span class="verdict wait">Wait<\/span>/)
   assert.doesNotMatch(blocks[2], /Source|If rejected|Files|Options/, 'an optional field not given is not shown')
-  assert.match(item, /Answer each number in the PM session, for example 1=yes, 2=wait, or accept the recommendations\.<\/span><span class="cmd"><code>done 1: accept<\/code>/)
+  // The owner types either line in the PM session; the owner-todo hook closes the to-do from it.
+  assert.match(item, /1\.<\/strong> Accept the recommendations\. Send this in the PM session as a message of its own\.<\/span><span class="cmd"><code>todo 1: accept<\/code><button class="copy" data-copy/)
+  assert.match(item, /2\.<\/strong> Or answer each number with yes, no, wait or change: edit this line, then send it as a message of its own\.<\/span><span class="cmd"><code>todo 1: 1=yes 2=change 3=wait<\/code><button class="copy" data-copy/)
   assert.ok(!html.includes('<img src=x'))
   const single = html.slice(html.indexOf('data-todo-item="2"'))
   assert.equal(single.slice(single.indexOf('class="decisions"')).split('class="decision"').length - 1, 1)
@@ -1369,10 +1371,10 @@ test('an open escalation is an owner to-do the kit raises itself, until the owne
   assert.match(item('E1'), /T-7 was rejected in batches rw-a and rw-b\./)
   assert.match(item('E1'), /<code>node kit\/scripts\/team-mode\.mjs acknowledge ESC-T-7-rw-b --instance \.<\/code><button class="copy" data-copy/)
   assert.match(item('E1'), /rw-a · T-7 · security · rejected: &lt;img src=x onerror=alert\(1\)&gt;\nrw-b · T-7 · security · rejected: The token is still logged\./)
-  assert.doesNotMatch(item('E1'), /done E1|Tell the PM\. Type this/, 'the owner lifts an escalation; no PM command closes it')
+  assert.doesNotMatch(item('E1'), /todo E1|Tell the PM\. Send this/, 'the owner lifts an escalation; no PM command closes it')
   assert.match(item('E3'), /T-8 ran 3 times without a commit/)
   assert.doesNotMatch(item('E3'), /asked /, 'a time that is not a time is left out')
-  assert.match(item('1'), /<code>done 1<\/code>/)
+  assert.match(item('1'), /<code>todo 1: done<\/code>/)
   assert.ok(!html.includes('<img src=x'))
 
   // Only a line written at a terminal for the escalation as it stands lifts it; it then leaves the list, and the other keeps its number.

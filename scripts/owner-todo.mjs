@@ -7,13 +7,12 @@
 //   node <kit>/scripts/owner-todo.mjs list --instance <root>               the open to-dos
 // A to-do holds commands, never a password, token or key value: the owner types those at the prompt.
 // Record and fields: docs/dashboard.md, "Owner to-do".
-import { readFileSync, writeFileSync, appendFileSync, renameSync, rmSync, mkdirSync, rmdirSync, existsSync, statSync, lstatSync } from 'node:fs'
+import { readFileSync, appendFileSync, existsSync, statSync, lstatSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { TODO_FILE, checkItem, readRecord } from '../src/dashboard/todo.mjs'
-import { parseAnswers, resolveOutcomes } from '../src/dashboard/decision.mjs'
+import { TODO_FILE, checkItem } from '../src/dashboard/todo.mjs'
+import { loadRecord, updateRecord, closeTodo, openItems, nextId, waitingNote } from '../src/dashboard/todo-store.mjs'
 
-const LOCK_WAIT_MS = 5000
 const USAGE = 'usage: node scripts/owner-todo.mjs add --instance <root> < todo.json | done <number> [--quote <text> --accept --answer <number>=<answer>] --instance <root> | list --instance <root>'
 
 function die(message) {
@@ -47,22 +46,6 @@ function parse(argv) {
   return { mode, root, id: mode === 'done' ? Number(others[0]) : null, asked: others[0], close: closing ? close : null }
 }
 
-function load(root) {
-  try { return readRecord(root) } catch (error) { throw new Error(`${TODO_FILE} is not readable, fix or remove it: ${error.message}`) }
-}
-
-// A reader never sees a half-written record: write beside the target, then rename over it.
-function save(root, record) {
-  const path = join(root, TODO_FILE), tmp = `${path}.${process.pid}.tmp`
-  try {
-    writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`)
-    renameSync(tmp, path)
-  } catch (error) {
-    rmSync(tmp, { force: true })
-    throw new Error(`could not write ${path}: ${error.message}`)
-  }
-}
-
 // The record holds the commands of one machine. In a Git work tree, add puts it in the instance's .gitignore when no
 // rule covers it: check-ignore exits 1 for such a path, and 128 outside a work tree, where nothing is written.
 // Returns what to tell the PM; a .gitignore that cannot be written does not stop the to-do.
@@ -85,69 +68,32 @@ function keepOutOfGit(root) {
   return said
 }
 
-// Two calls at once would each read the list, and the last to write would drop the other's to-do.
-// `change(record)` returns { record, said }; a record left as it is is not rewritten.
-function update(root, change) {
-  const lock = join(root, `${TODO_FILE}.lock`), giveUp = Date.now() + LOCK_WAIT_MS
-  for (;;) {
-    try { mkdirSync(lock); break } catch (error) {
-      if (error.code !== 'EEXIST') die(`could not lock ${lock}: ${error.message}`)
-      if (Date.now() > giveUp) die(`another owner-todo call holds ${lock}; when none is running, remove that folder and run this again`)
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
-    }
-  }
-  try {
-    const before = load(root), { record, said } = change(before)
-    if (record !== before) save(root, record)
-    return said
-  } finally { rmdirSync(lock) }
-}
+const recorded = (next, item) => item.kind === 'decision'
+  ? `Owner to-do ${next} recorded: ${item.title}. Tell the owner to send, as a message of its own in this session, "todo ${next}: accept", "todo ${next}: 1=yes 2=no" for each item, or "todo ${next}: accept 2=no" for the items that differ; in a Router/Worker team the owner-todo hook then closes it and says so. When no hook line says it closed, run: owner-todo.mjs done ${next} --quote "<the owner's words>" --accept and/or --answer <number>=<answer> --instance <root>`
+  : `Owner to-do ${next} recorded: ${item.title}. Tell the owner to send "todo ${next}: done" as a message of its own in this session; in a Router/Worker team the owner-todo hook then closes it and says so. When no hook line says it closed, run: owner-todo.mjs done ${next} --instance <root>`
 
 const { mode, root, id, asked, close } = parse(process.argv.slice(2))
-const open = record => record.items.filter(item => !item.doneAt)
-const nextId = record => Math.max(0, ...record.items.map(entry => entry.id)) + 1
-
-// A decision is closed with the owner's words and an outcome per item; the items that wait come back as a new to-do.
-function decide(record, found, now) {
-  if (found.kind !== 'decision') {
-    if (close) throw new Error('only a decision to-do takes --quote, --accept or --answer')
-    return { closed: { ...found, doneAt: now }, added: [], said: [] }
-  }
-  if (!close?.quote?.trim()) throw new Error(`a decision is closed with --quote "<the owner's words>", and --accept or --answer <number>=<answer>`)
-  const outcomes = resolveOutcomes(found.decisions, parseAnswers(close.answers), close.accept)
-  const waiting = outcomes.filter(outcome => outcome.answer === 'wait').map(outcome => outcome.number)
-  const closed = { ...found, doneAt: now, quote: close.quote, outcomes }
-  if (!waiting.length) return { closed, added: [], said: [] }
-  const again = { ...found, id: nextId(record), decisions: waiting.map(number => found.decisions[number - 1]), askedAt: now, doneAt: null }
-  return { closed, added: [again], said: [`item${waiting.length > 1 ? 's' : ''} ${waiting.join(', ')} wait${waiting.length > 1 ? '' : 's'}: recorded again as owner to-do ${again.id}`] }
-}
 
 try {
   if (mode === 'list') {
-    const items = open(load(root))
+    const items = openItems(loadRecord(root))
     console.log(items.length ? items.map(item => `${item.id}  ${item.kind}  ${item.title}`).join('\n') : 'No open owner to-do.')
   } else if (mode === 'add') {
     let item
     try { item = checkItem(JSON.parse(readFileSync(0, 'utf8'))) } catch (error) { throw new Error(`the to-do on stdin is not valid: ${error.message}`) }
-    console.log(update(root, record => {
+    console.log(updateRecord(root, record => {
       const next = nextId(record)
       return {
         record: { ...record, items: [...record.items, { id: next, ...item, askedAt: new Date().toISOString(), doneAt: null }] },
-        said: [item.kind === 'decision'
-          ? `Owner to-do ${next} recorded: ${item.title}. The owner answers each number or accepts the recommendations in this session; then run: owner-todo.mjs done ${next} --quote "<the owner's words>" --accept and/or --answer <number>=<answer> --instance <root>`
-          : `Owner to-do ${next} recorded: ${item.title}. The owner answers "done ${next}" in this session; then run: owner-todo.mjs done ${next} --instance <root>`, ...keepOutOfGit(root)].join('\n'),
+        said: [recorded(next, item), ...keepOutOfGit(root)].join('\n'),
       }
     }))
   } else {
-    console.log(update(root, record => {
-      const found = record.items.find(item => item.id === id)
-      if (!found) throw new Error(`no to-do ${asked}; open ones: ${open(record).map(item => item.id).join(', ') || 'none'}`)
-      if (found.doneAt) return { record, said: `Owner to-do ${id} was already closed at ${found.doneAt}.` }
-      const { closed, added, said } = decide(record, found, new Date().toISOString())
-      return {
-        record: { ...record, items: [...record.items.map(item => (item === found ? closed : item)), ...added] },
-        said: [`Owner to-do ${id} closed: ${found.title}`, ...said].join('\n'),
-      }
+    console.log(updateRecord(root, record => {
+      if (!record.items.some(item => item.id === id)) throw new Error(`no to-do ${asked}; open ones: ${openItems(record).map(item => item.id).join(', ') || 'none'}`)
+      const { record: next, found, again, waiting } = closeTodo(record, id, close, new Date().toISOString())
+      if (next === record) return { record, said: `Owner to-do ${id} was already closed at ${found.doneAt}.` }
+      return { record: next, said: [`Owner to-do ${id} closed: ${found.title}`, ...(again ? [waitingNote(waiting, again)] : [])].join('\n') }
     }))
   }
 } catch (error) {

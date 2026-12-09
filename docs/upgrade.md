@@ -35,9 +35,12 @@ repository pinned by `kit.lock`. Run everything from the instance root.
    `.ignore` lines that keep `kit/tests/` and `kit/.github/` out of the
    session's searches, and a
    `Read(./kit/tests/**)` deny rule in `.claude/settings.json`, keeping every
-   other setting. It does this even when the pin is unchanged.
+   other setting. It does this even when the pin is unchanged. In a live
+   Router/Worker team it also registers the owner-todo hook in
+   `.claude/settings.json` when it is missing (`scripts/install-todo-hook.mjs`;
+   [dashboard.md](dashboard.md), "The owner-todo hook").
    It writes the review entries first, then the engine copy, then the read
-   scope, then `kit.lock`.
+   scope and the owner-todo hook, then `kit.lock`.
    If it fails part-way (`RESULT: PIN-FAILED`), `kit.lock` still names the old
    commit: fix the cause and run it again. Entries already recorded, open or
    ticked, are not added twice. A `.pin-lock` directory serializes runs; remove
@@ -64,6 +67,7 @@ repository pinned by `kit.lock`. Run everything from the instance root.
 | Kit scripts, docs, shared rules, methodologies, `agents/pm.md`, skill packs | Updated with `kit/` |
 | Loop engine copy | Re-copied by `pin-kit.sh`; a locally edited copy is refused |
 | `.ignore`, the read rule in `.claude/settings.json` | Missing lines and the rule added by `pin-kit.sh`; nothing else in either file changes |
+| The owner-todo hook in `.claude/settings.json` (live Router/Worker team) | Added by `pin-kit.sh` when missing; other hooks kept |
 | `charter.md`, profiles, roster, role files, ledgers, `CLAUDE.md` | Unchanged; ported by hand from the `REVIEW` list |
 | `agents/pm.local.md` (the team's band rows and PM rules) | Never overwritten; an instance without it copies `kit/agents/pm.local.template.md` once, as `pin-kit.sh` notes |
 | Dashboard quota band | Unchanged; in an instance that never answered, the PM asks the owner once, then runs `kit/scripts/quota-statusline.mjs install` or `decline` (`docs/dashboard.md`, "Quota") |
