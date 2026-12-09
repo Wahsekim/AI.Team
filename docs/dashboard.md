@@ -179,7 +179,7 @@ line and nothing else still closes the to-do.
 Only a Router/Worker team has the hook: the switch into that mode registers it
 in the team's `.claude/settings.json` and the switch back removes it; a team
 that went live before gets it from `pin-kit.sh`, which runs
-`scripts/install-todo-hook.mjs` (`docs/upgrade.md`). A session started after
+`scripts/install-team-hooks.mjs` (`docs/upgrade.md`). A session started after
 that runs it. In a specialist team the page shows the same lines and the PM
 closes the to-do.
 

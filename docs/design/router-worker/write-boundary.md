@@ -50,8 +50,9 @@ names the wrapper and the product-relative path, never a host path.
 
 The hook appends one line per call to `.claude/rw-write-boundary.log.jsonl` in
 the activated copy: time, tool name, the agent name the runtime passed (or
-`null`), whether the call was judged against the boundary, and the decision. A
-write tool's line holds no path. In a batch a worker's shell line holds a
+`null`), the agent's id and the tool call's id when the runtime passes them
+(`agentId`, `toolUseId`), whether the call was judged against the boundary,
+and the decision. A write tool's line holds no path. In a batch a worker's shell line holds a
 command only in two cases: the checker's approved call carries the verification
 command it matched, as the batch froze it, which `after` counts; a refused call
 carries its own text, redacted and at most 300 characters, which `after`
@@ -73,6 +74,33 @@ The log tells apart three ways a forbidden write can get through:
 | a Bash line for the wrapper and no refused write | the write went through the shell, which the hook does not bound |
 
 `launch-router-worker.mjs close` puts the counts in the close record (`hookLog`).
+
+## The command-exit hook
+
+A standing team also registers `scripts/hooks/rw-command-exit.mjs` under
+`PostToolUse` and `PostToolUseFailure`, matcher `Bash`. It records only: it
+never blocks, never prints and always exits 0. For a Bash call whose shell the
+boundary judges (the same agents as the `judged` field above), it appends one
+line to the same log: `at`, `tool`, `agentType`, `agentId` when the input has
+one, `event: "exit"`, `toolUseId`, and `exit`. `exit` is 0 after
+`PostToolUse`, which fires only after a command that succeeded; after
+`PostToolUseFailure` it is the N of a first line `Exit code N` of the error,
+and `null` when there is no such line (the shell could not start) or the call
+was interrupted (then `interrupted: true`). The line holds no command text and
+no output. The runtime passes no exit field; the first line of the error is the
+only documented source.
+
+An exit line is paired with its approved call by `toolUseId`. The runtime
+documents tool events inside subagents for `PreToolUse` and `PostToolUse`, not
+by name for `PostToolUseFailure`, so a missing exit line means **not
+recorded**: neither a pass nor a failure. Exit lines are no hook decision:
+`after` leaves them out of the call counts (`HOOK_SAW_NO_WORKER` still needs a
+decision line), records the exits beside the checker's runs (`checkExits`,
+[batch-reference.md](batch-reference.md#the-workers-shell)), and nothing is
+held or refused on them. The switch registers the hook with the write-boundary
+hook and removes it on the switch back; a team that went live earlier gets it
+from `pin-kit.sh` ([upgrade.md](../../upgrade.md)). A disposable copy
+(`armBoundary`) does not register it.
 
 ## Limits
 
