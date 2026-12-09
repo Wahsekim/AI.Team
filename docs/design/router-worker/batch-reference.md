@@ -2340,16 +2340,25 @@ ticket again and change nothing. With `"checkOnly": true` beside `resume`
 ([ADR 0010](../../../decisions/0010-router-worker-second-mode.md), amendment
 of 2026-12-09) the engine dispatches its checker alone. `left` prints
 `checkOnly: true` in the entry of each ticket that qualifies at that moment,
-and says so in `next`.
+and says so in `next`. Two tickets that share a file are offered together or
+not at all; an owner that changed nothing but the shared file left no patch,
+so its follower is not offered.
 
 "before" decides it from the sealed records of the archived batch the patch
 names, and refuses the batch, naming the condition, when one does not hold:
 
 - `resume` is the patch the kit saved for this ticket id:
   `left/<run id>/<ticket>.patch`, or `reviews/held/<run id>/<ticket>.patch`
-  when that batch's `abandoned.json` (its digest checked) lists it as held
-  by `abort` with reason `not-reviewed` or `dependency-held`. A patch held
-  on a reviewer's verdict, or by `resolve`, is not accepted;
+  when `abort` held it;
+- that batch was archived by `abort`, and its `abandoned.json` (its digest
+  checked) does not list the ticket as held on a review: a hold with reason
+  `not-reviewed` or `dependency-held` is accepted, since no reviewer judged
+  the work, and any other reason is refused, whether abort took the work out
+  of the tree or `left` saved it later. A patch held by `resolve` is not
+  accepted;
+- that batch is the ticket's latest run the kit did not commit. If a later
+  batch ran the ticket again and it did not pass, the older patch is not
+  checked alone again: the ticket resumes with the exec worker;
 - that batch's `batch.json` and `after.json` are the records "before" and
   `after` sealed, and the close record gives the ticket as `passed`;
 - the product HEAD is that batch's `productHead`;

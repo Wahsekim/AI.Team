@@ -8,12 +8,13 @@ import { spawnSync } from 'node:child_process';
 import { beforeBatch, abortBatch } from '../src/router-worker/batch.mjs';
 import { markNotMetered, settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
+import { digest } from '../src/loop/contracts.mjs';
 import { git, passing, afterBatch } from './fixtures/router-worker/standing-team.mjs';
 import { ticket, live, changed, runBatch, engineRun, batchOf, checker, refusal } from './fixtures/router-worker/review.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 
 const replan = { cause: 'The batch was held whole for a cause outside the ticket', feasible: 'The goal fits the paths as written', change: 'The saved work is checked again' };
-const left = f => JSON.parse(spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'left', '--instance', f.root], { encoding: 'utf8' }).stdout);
+const left = (f, ...run) => JSON.parse(spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'left', '--instance', f.root, ...run], { encoding: 'utf8' }).stdout);
 const put = (f, path, text) => { mkdirSync(dirname(join(f.root, path)), { recursive: true }); writeFileSync(join(f.root, path), text); };
 const TICKETS = { 'US-01': ['src/list/a.js'], 'US-03': ['src/authz.js'], 'US-02': ['src/app.js'] };
 const WORK = { 'src/list/a.js': '// a\n', 'src/authz.js': 'export const token = "x";\n', 'src/app.js': 'export const x = 2;\n' };
@@ -57,7 +58,17 @@ test('before refuses a check-only ticket whose conditions do not hold, names the
   // The records of the archive are the ones the kit sealed, or nothing is taken from them.
   const abandoned = `batches/${open.runId}/abandoned.json`, sealed = f.read(abandoned);
   put(f, abandoned, sealed.replace('"not-reviewed"', '"rejected"'));
-  await refused([again('US-03')], /its patch was held on a review of batch .*, or the record of that hold is not the one abort wrote/, 'a changed hold record');
+  await refused([again('US-03')], /US-03 cannot run check-only: batch .* was not archived by abort, or the record abort wrote was changed/, 'a changed hold record');
+  // abort names a ticket it could not take out of the tree, with the review that did not pass it; left saves its work later.
+  const { digest: _, ...note } = JSON.parse(sealed), judged = { ...note, held: [...note.held, { ticket: 'US-01', reason: 'rejected', state: 'in-tree', paths: TICKETS['US-01'] }] };
+  put(f, abandoned, JSON.stringify({ ...judged, digest: digest(judged) }));
+  await refused([again('US-01')], /US-01 cannot run check-only: its work was held on a review of batch /, 'a left patch of work a reviewer rejected');
+  assert.deepEqual(left(f, '--run', open.runId).tickets.map(entry => [entry.ticket, entry.checkOnly]), [['US-01', undefined], ['US-03', true], ['US-02', undefined]], 'and left does not offer it');
+  const verdict = { ...note, held: note.held.map(entry => ({ ...entry, reason: 'rejected' })) };
+  put(f, abandoned, JSON.stringify({ ...verdict, digest: digest(verdict) }));
+  await refused([again('US-03')], /US-03 cannot run check-only: its work was held on a review of batch .* \(rejected\)/, 'a patch abort held on a reviewer\'s verdict');
+  put(f, abandoned, '{}');
+  await refused([again('US-01')], new RegExp(`US-01 cannot run check-only: batch ${open.runId} was not archived by abort, or the record abort wrote was changed`), 'no record of what abort held');
   put(f, abandoned, sealed);
   // A patch changed since it was saved no longer gives the content that passed.
   const patch = saved.tickets[0].resume, bytes = f.read(patch);
@@ -84,4 +95,38 @@ test('a check-only ticket runs its checker alone, and is closed, settled as one 
   assert.ok(settled.tickets[0].spentTokens < settled.tickets[1].spentTokens, 'the check-only ticket spent its check call alone');
   const committed = f.commit();
   assert.equal(committed.errors, undefined, JSON.stringify(committed.errors)); assert.deepEqual(committed.commits.map(commit => commit.ticket), ['US-01', 'US-04']);
+});
+
+test('work that failed its check since is not checked alone again from the older batch that passed it', async t => {
+  const { f, open, saved, again, before } = await archived(t);
+  const second = await engineRun(f, [again('US-01')], {}, {}, checker(1)), closed = afterBatch({ ...f.common, result: second.result });
+  assert.deepEqual(closed.tickets.map(entry => [entry.id, entry.status]), [['US-01', 'not-passed']]);
+  assert.equal(abortBatch(f.common).errors, undefined); left(f);
+  assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: second.open.runId }).errors, undefined);
+  const older = again('US-01', { replan: { ...replan, change: 'The older saved work is checked again' } });
+  assert.equal(older.resume, saved.tickets[0].resume);
+  assert.match(refusal(await before(older))?.reason, new RegExp(`US-01 cannot run check-only: it ran again since batch ${open.runId}, in batch ${second.open.runId} \\(not-passed\\)\\. Leave checkOnly out`));
+  assert.equal(left(f, '--run', open.runId).tickets.find(entry => entry.ticket === 'US-01').checkOnly, undefined, 'and left no longer offers it');
+});
+
+test('two tickets that share a file are checked alone together or not at all', async t => {
+  const f = live(t), owner = (extra = {}) => ticket('US-01', ['src/a.js', 'src/shared.js'], extra), follower = (extra = {}) => ticket('US-02', ['src/b.js', 'src/shared.js'], { sharedPaths: ['src/shared.js'], dependsOn: ['US-01'], ...extra });
+  const { open } = await runBatch(f, [owner(), follower()], { 'src/a.js': '// a\n', 'src/shared.js': '// shared\n', 'src/b.js': '// b\n' });
+  assert.equal(abortBatch(f.common).errors, undefined); const saved = left(f);
+  assert.deepEqual(saved.tickets.map(entry => [entry.ticket, entry.checkOnly]), [['US-01', true], ['US-02', true]]);
+  assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
+  const resume = id => ({ resume: saved.tickets.find(entry => entry.ticket === id).resume, replan }), before = (...tickets) => beforeBatch({ runner: passing, ...f.common, batch: batchOf(...tickets) });
+  for (const [first, second] of [[{ checkOnly: true }, {}], [{}, { checkOnly: true }]])
+    assert.match(refusal(await before(owner({ ...resume('US-01'), ...first }), follower({ ...resume('US-02'), ...second })))?.reason, /Tickets US-01 and US-02 share src\/shared\.js: they run check-only together or not at all/);
+  assert.deepEqual(changed(f), []);
+  const both = await before(owner({ ...resume('US-01'), checkOnly: true }), follower({ ...resume('US-02'), checkOnly: true }));
+  assert.equal(both.errors, undefined, JSON.stringify(both.errors));
+  assert.deepEqual(both.args.plan.map(item => item.checkOnly), [true, true]); assert.deepEqual(changed(f), ['src/a.js', 'src/b.js', 'src/shared.js']);
+});
+
+test('left does not offer check-only to a ticket whose shared file is all its owner changed: the owner left no work to resume', async t => {
+  const f = live(t);
+  await runBatch(f, [ticket('US-01', ['src/shared.js']), ticket('US-02', ['src/b.js', 'src/shared.js'], { sharedPaths: ['src/shared.js'], dependsOn: ['US-01'] })], { 'src/shared.js': '// shared\n', 'src/b.js': '// b\n' });
+  assert.equal(abortBatch(f.common).errors, undefined); const saved = left(f);
+  assert.deepEqual(saved.tickets.map(entry => [entry.ticket, entry.checkOnly]), [['US-02', undefined]]); assert.doesNotMatch(saved.next, /checkOnly/);
 });

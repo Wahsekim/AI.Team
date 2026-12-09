@@ -635,7 +635,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
       // The receipt of each method injected into the frozen brief, or "none": what the PM chose, counted at settle.
       methods: Object.fromEntries(Object.entries(ticket.methods).map(([duty, id]) => [duty, id === 'none' ? 'none' : selectMethods(bundle, methodCatalog(bundle), [id], duty, [id])[0].receipt])), ...(ticket.verificationCommands ? { verificationCommands: ticket.verificationCommands } : {}), ...(ticket.setupCommands ? { setupCommands: ticket.setupCommands } : {}), ...(ticket.lessons ? { lessons: ticket.lessons } : {}),
       ...(packages[i] ? { package: { name: packages[i].name, dir: packages[i].dir, interfaces: packages[i].interfaces, ...(packages[i].conventions ? { conventions: { path: packages[i].conventions.path, digest: packages[i].conventions.digest } } : {}) } } : {}) }));
-    const checks = batch.tickets.map((ticket, i) => (ticket.checkOnly ? checkOnlySource({ instance, head: product.head, ticket, plan: plans[i], sealed: sealed[i], commands: batch.verificationCommands }) : null));
+    const checks = batch.tickets.map((ticket, i) => (ticket.checkOnly ? checkOnlySource({ instance, head: product.head, ticket, plan: plans[i], sealed: sealed[i], commands: batch.verificationCommands, runs: ran[i].every }) : null));
     for (const check of checks) need(!check?.problem, check?.problem);
     // An owner's exec worker could rewrite a shared file after its follower's work passed, and a follower's patch holds its owner's edit of it.
     for (const ticket of batch.tickets) for (const path of ticket.sharedPaths ?? []) {

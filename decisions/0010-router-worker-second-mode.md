@@ -511,8 +511,9 @@ verification commands and changed no file; the two resumes cost about three
 quarters of a first run. A ticket may now carry `"checkOnly": true` beside
 `resume`. "before" opens it only when the sealed records of the archived
 batch prove the case: the patch is the one the kit saved for the ticket
-(`left/` or, held by `abort` with no reviewer's verdict, `reviews/held/`),
-that batch's close record gives the ticket as passed, the product HEAD is
+(`left/` or `reviews/held/`), that batch was archived by `abort` and no
+reviewer's verdict held the ticket, it is the ticket's latest run without a
+commit, its close record gives the ticket as passed, the product HEAD is
 that batch's, the ticket's sealed text and the verification commands are
 unchanged, and the patch applied on HEAD gives back, path for path, the
 content that close sealed. Anything else is refused with the condition that

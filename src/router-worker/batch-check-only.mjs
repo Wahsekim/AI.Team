@@ -31,25 +31,30 @@ function archiveOf(instance, ticketId, patch) {
   return { runId, held: folder === HELD, batch: at('batch.json'), after: at('after.json'), abandoned: at('abandoned.json') };
 }
 
-// Whether that batch gives the ticket's saved work as passed and judged by no reviewer: {problem} or {runId, batch, after, frozen, earlier}.
-export function passedIn(instance, ticketId, patch) {
+// Whether that batch gives the ticket's saved work as passed, judged by no reviewer and not run since: {problem} or
+// {runId, batch, after, frozen, earlier}. `runs`: the ticket's runs the kit did not commit, oldest first (earlier-runs.mjs).
+export function passedIn(instance, ticketId, patch, runs) {
   const archive = archiveOf(instance, ticketId, patch);
   if (!archive) return { problem: `its resume is not the patch the kit saved for it (${LEFT}/<run id>/${plain(ticketId)}.patch or ${HELD}/<run id>/${plain(ticketId)}.patch)` };
   const { runId, batch, after, abandoned } = archive;
   if (!attributable(batch, after) || batch.runId !== runId) return { problem: `the records of batch ${runId} are not the ones before and after wrote` };
   const earlier = after.tickets.find(entry => entry?.id === ticketId), frozen = batch.tickets.find(entry => entry?.id === ticketId);
   if (earlier?.status !== 'passed' || !frozen || !Array.isArray(earlier.changedPaths) || !earlier.entries) return { problem: `batch ${runId} does not give it as passed` };
-  const hold = archive.held && intact(abandoned, 'batch-archived-without-commit') && Array.isArray(abandoned.held) ? abandoned.held.find(entry => entry?.ticket === ticketId) : null;
-  // No reviewer judged such a ticket; the review runs again in the new batch.
-  if (archive.held && !(hold?.state === 'patch' && hold.patch === patch && hold.by === 'abort' && ['not-reviewed', DEPENDENCY_HELD].includes(hold.reason)))
-    return { problem: `its patch was held on a review of batch ${runId}, or the record of that hold is not the one abort wrote; only work no reviewer judged is checked again alone` };
+  // Only abort archives passed work with no commit, and its record names each ticket no review passed, taken out of the tree or not.
+  if (!intact(abandoned, 'batch-archived-without-commit') || !Array.isArray(abandoned.held)) return { problem: `batch ${runId} was not archived by abort, or the record abort wrote was changed` };
+  const hold = abandoned.held.find(entry => entry?.ticket === ticketId);
+  // With these reasons no reviewer judged the ticket; the review runs again in the new batch.
+  if (hold && !['not-reviewed', DEPENDENCY_HELD].includes(hold.reason)) return { problem: `its work was held on a review of batch ${runId} (${plain(String(hold.reason))}); only work no reviewer judged is checked again alone` };
+  if (archive.held && !(hold?.state === 'patch' && hold.patch === patch && hold.by === 'abort')) return { problem: `its resume is not the patch abort held for it in batch ${runId}` };
+  const last = runs.at(-1);
+  if (last?.runId !== runId) return { problem: last ? `it ran again since batch ${runId}, in batch ${last.runId} (${last.status})` : `batch ${runId} is not a run of it the kit left uncommitted` };
   return { runId, batch, after, frozen, earlier };
 }
 
 // {problem} or {source, paths, entries}. `sealed`: the ticket as this batch seals it; `commands`: this batch's verification commands.
-export function checkOnlySource({ instance, head, ticket, plan, sealed, commands }) {
+export function checkOnlySource({ instance, head, ticket, plan, sealed, commands, runs }) {
   const refuse = why => ({ problem: `Ticket ${ticket.id} cannot run check-only: ${why}. Leave checkOnly out and the exec worker takes up the resumed work` });
-  const found = passedIn(instance, ticket.id, ticket.resume);
+  const found = passedIn(instance, ticket.id, ticket.resume, runs);
   if (found.problem) return refuse(found.problem);
   const { runId, batch, after, frozen, earlier } = found;
   if (batch.productHead !== head) return refuse(`the product HEAD moved since batch ${runId} (${String(batch.productHead).slice(0, 8)} then, ${head.slice(0, 8)} now), so the earlier check judged another tree`);

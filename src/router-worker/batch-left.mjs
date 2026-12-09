@@ -7,7 +7,7 @@ import { BATCH_FILE, AFTER_FILE, ARCHIVE, RUN_ID, TICKET_ID, plain } from './bat
 import { Refusal, intact, LEFT_COMMAND } from './batch-close.mjs';
 import { setAside, heldAt, savedWhole, productState, attributable, resolving, BY_HAND } from './review-resolve.mjs';
 import { resumePlan } from './batch-resume.mjs';
-import { committedIn } from './earlier-runs.mjs';
+import { committedIn, earlierRuns } from './earlier-runs.mjs';
 import { passedIn, needsExec } from './batch-check-only.mjs';
 
 // ADR 0010, amendment of 2026-11-26: the work an archived batch left in the product work tree is saved as one patch per
@@ -102,6 +102,7 @@ export function saveLeftWork({ teamRoot, instanceRoot, runId }) {
     // A path no ticket of this batch changed may be what a ticket of another archived batch left.
     const claims = outside.length ? claimsOf(instance, all, id) : [], claimOf = path => claims.find(entry => entry.paths.includes(path));
     const claimed = outside.flatMap(path => { const claim = claimOf(path); return claim ? [{ path, runId: claim.runId, ticket: claim.ticket }] : []; }), unclaimed = outside.filter(path => !claimOf(path));
+    const runsOf = earlierRuns(instance, all.filter(entry => entry.batch && typeof entry.batch === 'object').map(entry => ({ id: entry.id, record: entry.batch })));
     const done = tickets.map(({ ticket, recorded }) => {
       const whole = partial.get(ticket.id), inTree = changed.some(path => recorded.includes(path)), found = whole ? [whole] : [heldAt(after.runId, ticket.id), heldAt(id, ticket.id), leftAt(id, ticket.id)];
       const out = whole ? setAside({ instance, productRoot, head, changed, recorded, problem: 'abort saved this ticket\'s patch and could not take all of it out of the work tree', patch: whole, found })
@@ -109,11 +110,14 @@ export function saveLeftWork({ teamRoot, instanceRoot, runId }) {
       if (out.state === 'not-in-tree') return null;
       if (out.state === 'in-tree') return { entry: { ticket: ticket.id, ...out, ...(whole ? { patch: whole } : {}) }, now: false };
       const by = out.patch === byAfter.get(ticket.id)?.patch ? 'after' : out.patch.startsWith(`${LEFT}/`) ? 'left' : resolved.has(ticket.id) ? 'resolve' : 'abort', also = [...new Set(found)].filter(path => path && path !== out.patch && exists(join(instance, path)));
-      const resume = resumeOf({ instance, productRoot, ticket, patch: out.patch }), alone = resume.resume && !needsExec(ticket) && !passedIn(instance, ticket.id, resume.resume).problem;
+      const resume = resumeOf({ instance, productRoot, ticket, patch: out.patch }), alone = resume.resume && !needsExec(ticket) && !passedIn(instance, ticket.id, resume.resume, runsOf(ticket, { patch: resume.resume }).every).problem;
       return { entry: { ticket: ticket.id, state: 'patch', patch: out.patch, by, ...(also.length ? { also } : {}), ...resume, ...(alone ? { checkOnly: true } : {}) }, now: inTree };
     }).filter(Boolean);
+    // Two tickets that share a file are checked alone together or not at all (batch.mjs), so one is offered only with the other.
+    const alone = new Set(done.filter(({ entry }) => entry.checkOnly).map(({ entry }) => entry.ticket));
+    for (let size = -1; size !== alone.size;) { size = alone.size; for (const { owner, follower } of Array.isArray(after.shared) ? after.shared : []) if (alone.has(owner) !== alone.has(follower)) { alone.delete(owner); alone.delete(follower); } }
 
-    const entries = done.map(({ entry }) => entry), now = done.filter(({ now: saved }) => saved).map(({ entry }) => entry), stuck = entries.filter(entry => entry.state === 'in-tree');
+    const entries = done.map(({ entry: { checkOnly, ...entry } }) => (alone.has(entry.ticket) ? { ...entry, checkOnly } : entry)), now = entries.filter((entry, i) => done[i].now), stuck = entries.filter(entry => entry.state === 'in-tree');
     const advice = patchAdvice(entries);
     const next = [advice.ready, advice.refused,
       entries.some(entry => entry.also) ? `These tickets also have a patch written before the one named: ${entries.filter(entry => entry.also).map(entry => `${entry.ticket} (${entry.also.join(', ')})`).join(', ')}` : '',
