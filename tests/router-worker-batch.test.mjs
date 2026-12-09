@@ -16,6 +16,9 @@ import { DEFAULT_LIMITS, proposeLimits, changeLimits, boundLimits } from '../src
 import { fixture, git, runUnderHook, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { digest } from '../src/loop/contracts.mjs';
+import { stayAwake, AS_SESSION } from './support/awake.mjs';
+
+stayAwake();
 
 const refusal = result => result.errors?.[0];
 const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, methods: { check: 'none' }, ...extra });
@@ -294,8 +297,14 @@ test('start as is: a repository that is not clean starts only on the explicit wo
 // The CLI runs the batch's commands on the base tree for real: the product's 'npm test' passes.
 const npmTestPasses = f => { writeFileSync(join(f.product, 'package.json'), '{"private": true, "scripts": {"test": "exit 0"}}\n'); git(f.product, 'add', 'package.json'); git(f.product, 'commit', '-q', '-m', 'package'); return f; };
 
+test('before refuses on a host that can sleep, before anything is taken or written', async t => {
+  const f = live(t), refused = refusal(await f.before(batchOf(ticket('US-01', ['src/a.js'])), { canSleep: () => 'Nothing keeps this Mac awake for the whole batch' }));
+  assert.equal(refused.code, 'BATCH_REFUSED'); assert.match(refused.reason, /Nothing keeps this Mac awake/); f.untouched();
+  assert.equal((await f.before(batchOf(ticket('US-01', ['src/a.js'])), { canSleep: () => null })).errors, undefined);
+});
+
 test('CLI: before prints the batch record with the preflight manifest chained into the arguments; exit 0 open, 2 refused, 1 usage', t => {
-  const f = npmTestPasses(live(t)), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });
+  const f = npmTestPasses(live(t)), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { ...AS_SESSION, encoding: 'utf8' });
   writeFileSync(file, JSON.stringify(batchOf(ticket('US-01', ['src/a.js']))));
   assert.equal(run('before').status, 1); assert.equal(run('before', file, '--instance', f.root, '--bogus').status, 1); assert.equal(run('finish', file, '--instance', f.root).status, 1);
   const done = run('before', file, '--instance', f.root);
@@ -315,7 +324,7 @@ test('CLI: before prints the batch record with the preflight manifest chained in
 });
 
 test('CLI: before --receipt prints the run id, the digest, what the owner is told, the launch script and the next step, in fewer bytes', t => {
-  const f = npmTestPasses(live(t)), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });
+  const f = npmTestPasses(live(t)), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { ...AS_SESSION, encoding: 'utf8' });
   writeFileSync(file, JSON.stringify(batchOf(ticket('US-01', ['src/a.js'])))); writeFileSync(join(f.product, 'notes.txt'), 'x\n');
   assert.equal(run('before', file, '--instance', f.root, '--receipt', '--receipt').status, 1);
   const done = run('before', file, '--instance', f.root, '--receipt', '--start-as-is');
@@ -1045,6 +1054,21 @@ test('settle sets each ticket\'s measured usage against its authorization, befor
   const done = run('settle', meterFile, '--instance', cli.root);
   assert.equal(done.status, 0, done.stdout + done.stderr); assert.equal(JSON.parse(done.stdout).status, 'clear'); assert.deepEqual(JSON.parse(done.stdout).limits, []);
   const again = run('settle', meterFile, '--instance', cli.root); assert.equal(again.status, 2); assert.match(again.stderr, /already settled/);
+});
+
+test('settle proposes no higher authorization from a ticket whose worker call did not finish', async t => {
+  const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); assert.equal(f.after().errors, undefined);
+  const rules = loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }), NOTE = /did not finish[^]*does not measure the ticket/;
+  const settled = (tokens, unfinished) => { const meter = meterOf(f, tokens); for (const id of unfinished) meter.subagents.find(row => row.agentId === id).finished = false;
+    const record = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter, rules }); assert.equal(record.errors, undefined, JSON.stringify(record.errors)); rmSync(join(f.root, 'rw-batch-settlement.json')); return { limits: record.limits, reached: record.upkeep.coaching.triggers.filter(trigger => trigger.code === 'LIMIT_REACHED').map(trigger => trigger.detail) }; };
+  // The host slept: the call re-sent its context and died. Its spend says nothing of what the ticket needs.
+  const dead = settled([12000, 6000, 250000, 10000, 5000], ['wf_1-exec1']), [died, ...none] = dead.limits;
+  assert.deepEqual([died.limit, died.observed, died.proposal, died.tickets, none.length], ['authorizationPerTicket', 260020, null, ['US-02'], 0]); assert.match(died.note, NOTE);
+  assert.deepEqual(dead.reached, [], 'a call that died is not a limit reached');
+  // A ticket that ran to its end beside it is still measured, alone.
+  const both = settled([150000, 12000, 250000, 10000, 5000], ['wf_1-exec1']), [measured, beside] = both.limits;
+  assert.deepEqual(measured, { limit: 'authorizationPerTicket', observed: 162020, current: 200000, proposal: { authorizationPerTicket: 203000 }, tickets: ['US-01'] });
+  assert.deepEqual([beside.proposal, beside.tickets, both.reached], [null, ['US-02'], ['authorizationPerTicket']]);
 });
 
 test('a batch closed by the kit before the standing-batch argument settles after the upgrade, with the blockers it was closed with', async t => {

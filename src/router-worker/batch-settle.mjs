@@ -119,8 +119,13 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
       close: { digest: after.digest, account: after.account, productHead: batch.productHead, changedPaths }, result, meter, rules });
     const tickets = settled.ticketRecords.map(({ settlement }) => ({ ticket: settlement.ticketId, authorizedTokens: settlement.authorizedTokens, spentTokens: settlement.spentTokens, remainingTokens: settlement.remainingTokens, budgetGate: settlement.budgetGate }));
     // Reported for the owner, who decides: tickets over, or above 80% of, their authorization.
-    const near = tickets.filter(entry => 5 * entry.spentTokens > 4 * entry.authorizedTokens), most = Math.max(0, ...near.map(entry => entry.spentTokens));
-    const limits = near.length ? [{ limit: 'authorizationPerTicket', observed: most, current: near[0].authorizedTokens, proposal: { authorizationPerTicket: proposedTokens(most) }, tickets: near.map(entry => entry.ticket) }] : [];
+    // A call that did not finish (an API error, a host that slept) spent what the failure cost, not what its ticket needs.
+    const cut = new Set([...settled.calls.filter(call => call.finished === false).map(call => call.ticket), ...result.results.filter(entry => ['null_result', 'error'].includes(entry.workerStatus)).map(entry => entry.ticket)]);
+    const near = tickets.filter(entry => 5 * entry.spentTokens > 4 * entry.authorizedTokens);
+    const entryOf = (list, rest) => { const most = Math.max(0, ...list.map(entry => entry.spentTokens));
+      return list.length ? [{ limit: 'authorizationPerTicket', observed: most, current: list[0].authorizedTokens, ...rest(most), tickets: list.map(entry => entry.ticket) }] : []; };
+    const unmeasured = entryOf(near.filter(entry => cut.has(entry.ticket)), () => ({ proposal: null, note: 'a worker call of the ticket did not finish, so its spend does not measure the ticket; nothing is proposed from it' }));
+    const limits = [...entryOf(near.filter(entry => !cut.has(entry.ticket)), most => ({ proposal: { authorizationPerTicket: proposedTokens(most) } })), ...unmeasured];
     // A worker call that used every turn its staffing allows stopped there; staffing is not a limit, so it is named here.
     const staffing = readJSON(join(instance, 'profiles/team-mode.json'))?.staffing ?? {}, turnsOf = call => (meter?.subagents ?? []).find(row => row?.agentId === call.agentId)?.uniqueMessages;
     for (const duty of ['exec', 'check', 'guard']) {
@@ -132,7 +137,7 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
     const kept = readJSON(at('reviews')), { reviews, findings: reviewFindings } = reviewCalls({ batch, after, kept, meter }), over = reviews.filter(entry => entry.overrun);
     const reviewCost = reviews.reduce((total, entry) => total + (entry.spentTokens ?? 0), 0), findings = [...settled.findings, ...reviewFindings];
     if (over.length) { const observed = Math.max(...over.map(entry => entry.spentTokens)); limits.push({ limit: 'authorizationPerReviewerCall', observed, current: over[0].authorizedTokens, proposal: { authorizationPerReviewerCall: proposedTokens(observed) }, reviews: over.map(({ reviewer, attempt }) => ({ reviewer, attempt })) }); }
-    const upkeep = upkeepOf({ instance, runId: batch.runId, triggers: coachingTriggers({ after, limits, findings, kept }) });
+    const upkeep = upkeepOf({ instance, runId: batch.runId, triggers: coachingTriggers({ after, limits: limits.filter(entry => !unmeasured.includes(entry)), findings, kept }) });
     const body = { schemaVersion: 1, stage: 'batch-settled', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, settledAt: new Date().toISOString(), status: settled.status === 'clear' && !findings.length && !over.length ? 'clear' : 'review',
       tickets, limits, calls: settled.calls, reviews, reviewCost, mainSessionTokens: Number.isSafeInteger(meter?.session?.harnessEq) ? meter.session.harnessEq : null,
       findings, run: settled.run, ticketRecords: settled.ticketRecords, journalSource: 'reconstructed-after-run', methods: methodsSelected(batch.tickets), upkeep, delivery: deliveryOf(instance) };
