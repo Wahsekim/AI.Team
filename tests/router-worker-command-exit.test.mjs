@@ -13,12 +13,15 @@ import { digest } from '../src/loop/contracts.mjs';
 
 const HOOK = fileURLToPath(new URL('../scripts/hooks/rw-command-exit.mjs', import.meta.url));
 const boundary = { schemaVersion: 1, state: 'batch', productRoot: '/p', wrappers: { 'demo-check': { duty: 'check', writePaths: [], commands: ['npm test'] }, 'demo-exec': { duty: 'exec', writePaths: ['src/**'], commands: ['npm test'] } } };
-const ran = (event, extra = {}) => ({ session_id: 's', cwd: '/p', hook_event_name: event, tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_use_id: 'toolu_01', agent_type: 'demo-check', agent_id: 'agent-1', duration_ms: 12, ...extra });
+const ran = (event, extra = {}) => ({ session_id: 's', cwd: '/p', hook_event_name: event, tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_use_id: 'toolu_01', agent_type: 'demo-check', agent_id: 'agent-1', duration_ms: 12, ...(event === 'PostToolUse' ? { tool_response: { stdout: 'ok', stderr: '', interrupted: false } } : {}), ...extra });
 const entry = input => exitEntry({ input, boundary, at: 'now' });
 const line = (exit, extra = {}) => ({ at: 'now', tool: 'Bash', agentType: 'demo-check', agentId: 'agent-1', event: 'exit', toolUseId: 'toolu_01', exit, ...extra });
 
 test('a worker\'s shell command is recorded with its exit: 0 after success, N from the first line "Exit code N", null when there is none', () => {
-  assert.deepEqual(entry(ran('PostToolUse', { tool_response: { stdout: 'ok' } })), line(0));
+  assert.deepEqual(entry(ran('PostToolUse')), line(0));
+  for (const [response, why] of [[{ stdout: '', backgroundTaskId: 'b1' }, 'moved to the background: it has not ended'], [{ stdout: '', interrupted: true }, 'interrupted'],
+    [{ stdout: '', returnCodeInterpretation: 'No matches found' }, 'the runtime read its return code as no error'], [null, 'no result'], [undefined, 'no result']])
+    assert.deepEqual(entry(ran('PostToolUse', { tool_response: response })), line(null), why);
   assert.deepEqual(entry(ran('PostToolUseFailure', { error: 'Exit code 1\n1 test failed', is_interrupt: false })), line(1));
   assert.deepEqual(entry(ran('PostToolUseFailure', { error: 'Exit code 137' })), line(137));
   assert.deepEqual(entry(ran('PostToolUse', { tool_response: 'Exit code 2\nfailed' })), line(2), 'a failed call the runtime reports through PostToolUse is not a success');
@@ -64,25 +67,31 @@ test('the hook, run as the runtime runs it, appends the exit line, prints nothin
   assert.deepEqual([gone.status, gone.stdout], [0, ''], 'a project it cannot write to changes nothing');
 });
 
-test('the checker\'s approved runs are paired with their exits by tool call id; a run with none recorded is null, and an earlier kit\'s batch is all null', () => {
-  const runs = [{ command: 'npm test', toolUseId: 'a' }, { command: 'npm run lint', toolUseId: 'b' }, { command: 'npm test', toolUseId: 'c' }, { command: 'npm test' }];
+test('the checker\'s approved runs are paired with their exits by tool call id and name their agent; a run with none recorded is null, and an earlier kit\'s batch is all null', () => {
+  const run = (agentId, exit) => ({ agentId, exit });
+  const runs = [{ command: 'npm test', toolUseId: 'a', agentId: 'k1' }, { command: 'npm run lint', toolUseId: 'b', agentId: 'k1' }, { command: 'npm test', toolUseId: 'c', agentId: 'k2' }, { command: 'npm test' }];
   const exits = [{ toolUseId: 'c', exit: 1 }, { toolUseId: 'a', exit: 0 }, { toolUseId: 'x', exit: 2 }, { toolUseId: 'b', exit: null, interrupted: true }];
   assert.deepEqual(checkExitsOf({ commands: ['npm test', 'npm run lint'], runs, exits, recorded: true }),
-    [{ command: 'npm test', exits: [0, 1, null] }, { command: 'npm run lint', exits: [null] }]);
+    [{ command: 'npm test', runs: [run('k1', 0), run('k2', 1), run(null, null)] }, { command: 'npm run lint', runs: [run('k1', null)] }]);
   assert.deepEqual(checkExitsOf({ commands: ['npm test', 'npm run lint'], runs, exits, recorded: false }),
-    [{ command: 'npm test', exits: [null, null, null] }, { command: 'npm run lint', exits: [null] }], 'not recorded, never missing');
-  assert.deepEqual(checkExitsOf({ commands: ['npm test'], runs: [{ command: 'npm test', toolUseId: 'a' }], exits: [{ toolUseId: 'a', exit: 'one' }], recorded: true }), [{ command: 'npm test', exits: [null] }], 'an exit that is not an integer is not recorded');
+    [{ command: 'npm test', runs: [run('k1', null), run('k2', null), run(null, null)] }, { command: 'npm run lint', runs: [run('k1', null)] }], 'not recorded, never missing');
+  assert.deepEqual(checkExitsOf({ commands: ['npm test'], runs: [{ command: 'npm test', toolUseId: 'a' }], exits: [{ toolUseId: 'a', exit: 'one' }], recorded: true }), [{ command: 'npm test', runs: [run(null, null)] }], 'an exit that is not an integer is not recorded');
 });
 
-test('the settlement notes a command whose last recorded exit was not 0 while a ticket that verifies with it passed', () => {
+test('the settlement notes a passed ticket whose own last checker call last ran one of its commands with an exit other than 0', () => {
   const batch = { verificationCommands: ['npm test', 'npm run lint'], tickets: [{ id: 'US-01' }, { id: 'US-02', verificationCommands: ['npm test'] }, { id: 'US-03' }] };
-  const after = commands => ({ tickets: [{ id: 'US-01', status: 'passed' }, { id: 'US-02', status: 'passed' }, { id: 'US-03', status: 'not-passed' }], checkExits: { attribution: 'batch', commands } });
-  const notes = exitNotes({ batch, after: after([{ command: 'npm test', exits: [1, 0, 2, null] }, { command: 'npm run lint', exits: [0, null] }]) });
-  assert.equal(notes.length, 1); assert.deepEqual({ ...notes[0], note: undefined }, { command: 'npm test', lastExit: 2, tickets: ['US-01', 'US-02'], note: undefined });
+  const after = commands => ({ tickets: [{ id: 'US-01', status: 'passed' }, { id: 'US-02', status: 'passed' }, { id: 'US-03', status: 'not-passed' }], checkExits: { commands } });
+  const calls = [{ ticket: 'US-01', duty: 'exec', agentId: 'e1' }, { ticket: 'US-01', duty: 'check', agentId: 'k1a' }, { ticket: 'US-01', duty: 'check', agentId: 'k1' }, { ticket: 'US-02', duty: 'check', agentId: 'k2' }, { ticket: 'US-03', duty: 'check', agentId: 'k3' }, { ticket: null, duty: 'guard', agentId: 'g' }];
+  const run = (agentId, exit) => ({ agentId, exit }), bare = notes => notes.map(({ note: _note, ...rest }) => rest);
+  const notes = exitNotes({ batch, calls, after: after([{ command: 'npm test', runs: [run('k1a', 1), run('k1', 0), run('k2', 0), run('k2', 2), run('k2', null), run('k3', 1), run(null, 1)] }, { command: 'npm run lint', runs: [run('k1', 3), run('k2', 4)] }]) });
+  assert.deepEqual(bare(notes), [{ ticket: 'US-01', command: 'npm run lint', lastExit: 3 }, { ticket: 'US-02', command: 'npm test', lastExit: 2 }],
+    'an earlier checker call, another ticket\'s run, a run of no known agent, a command the ticket does not verify with and a ticket that did not pass are no note');
   assert.match(notes[0].note, /nothing is held/);
-  assert.deepEqual(exitNotes({ batch, after: after([{ command: 'npm test', exits: [2, 0] }, { command: 'npm run lint', exits: [null, null] }]) }), [], 'the last recorded exit was 0; none recorded is no note');
-  assert.deepEqual(exitNotes({ batch: { ...batch, tickets: [{ id: 'US-02', verificationCommands: ['npm test'] }] }, after: { ...after([{ command: 'npm run lint', exits: [1] }]), tickets: [{ id: 'US-02', status: 'passed' }] } }), [], 'no passed ticket verifies with it');
-  assert.equal(exitNotes({ batch, after: { tickets: [] } }), null, 'a close record without exits: not recorded');
+  assert.deepEqual(exitNotes({ batch, calls, after: after([{ command: 'npm test', runs: [run('k1', 0), run('k2', 1), run('k2', 0)] }, { command: 'npm run lint', runs: [run('k1', null)] }]) }), [], 'the last recorded exit was 0; none recorded is no note');
+  assert.deepEqual(bare(exitNotes({ batch, calls, after: after([{ command: 'npm test', runs: [run('k1', 2), run('k2', 0)] }]) })), [{ ticket: 'US-01', command: 'npm test', lastExit: 2 }], 'another ticket\'s later pass of the command does not hide it');
+  assert.deepEqual(exitNotes({ batch, calls, after: after([{ command: 'npm test' }]) }), [], 'a command entry without runs is no note');
+  assert.deepEqual(exitNotes({ batch, calls: [], after: after([{ command: 'npm test', runs: [run('k1', 1)] }]) }), [], 'no metered checker call for the ticket: not recorded');
+  assert.equal(exitNotes({ batch, calls, after: { tickets: [] } }), null, 'a close record without exits: not recorded');
 });
 
 test('the command-exit hook is registered under PostToolUse and PostToolUseFailure for Bash, replaces an old registration and leaves the team\'s other hooks', () => {

@@ -7,10 +7,14 @@ const EXIT_LINE = /^Exit code (\d{1,9})$/;
 // The failure text of a command that ran and exited starts with the line `Exit code N`; the rest is display text.
 const failedExit = text => { const code = typeof text === 'string' ? EXIT_LINE.exec(text.split('\n', 1)[0].trim())?.[1] : undefined; return code === undefined ? null : Number(code); };
 
-// PostToolUse follows a command that succeeded; where the runtime sends a failed call through it, `tool_response` is the
-// failure text. PostToolUseFailure carries no exit field: its `error` is that text.
+// A result that says the command ended and the runtime read nothing into its return code. One moved to the background or
+// interrupted has not ended, and one whose return code the runtime interpreted may not have exited 0.
+const ended = response => response !== null && typeof response === 'object' && response.interrupted !== true && response.backgroundTaskId === undefined && response.returnCodeInterpretation === undefined;
+
+// PostToolUse follows a call the runtime does not report as failed; where it sends a failed call through it, `tool_response`
+// is the failure text. PostToolUseFailure carries no exit field: its `error` is that text.
 function exitOf(input) {
-  if (input.hook_event_name === 'PostToolUse') return { exit: typeof input.tool_response === 'string' ? failedExit(input.tool_response) : 0 };
+  if (input.hook_event_name === 'PostToolUse') return { exit: typeof input.tool_response === 'string' ? failedExit(input.tool_response) : ended(input.tool_response) ? 0 : null };
   if (input.hook_event_name !== 'PostToolUseFailure') return null;
   return input.is_interrupt === true ? { exit: null, interrupted: true } : { exit: failedExit(input.error) };
 }
@@ -23,22 +27,26 @@ export function exitEntry({ input, boundary, at }) {
   return result && { at, tool: 'Bash', agentType: input.agent_type, ...callIds(input), event: 'exit', ...result };
 }
 
-// Per verification command, the exits of the checker's approved runs in order, paired by tool call id; null where none was
-// recorded. `recorded` is false for a batch an earlier kit opened, whose hook recorded no exit.
+// Per verification command, the checker's approved runs in order, each with the agent that ran it and its exit, paired by tool
+// call id; null where none was recorded. `recorded` is false for a batch an earlier kit opened, whose hook recorded no exit.
 export function checkExitsOf({ commands, runs, exits, recorded }) {
   const byCall = new Map(recorded ? exits.filter(entry => typeof entry.toolUseId === 'string').map(entry => [entry.toolUseId, Number.isSafeInteger(entry.exit) ? entry.exit : null]) : []);
-  return commands.map(command => ({ command, exits: runs.filter(run => run.command === command).map(run => byCall.get(run.toolUseId) ?? null) }));
+  return commands.map(command => ({ command, runs: runs.filter(run => run.command === command).map(run => ({ agentId: typeof run.agentId === 'string' ? run.agentId : null, exit: byCall.get(run.toolUseId) ?? null })) }));
 }
 
-const NOTE = 'the last exit of this command the hook recorded in the batch was not 0 while a ticket that verifies with it passed; the checker\'s verdict and the command disagree. Information for the owner: nothing is held on it';
-// For the settlement: each verification command whose last recorded exit was not 0 while a ticket that verifies with it passed.
+const NOTE = 'the checker call that passed this ticket last ran this command with an exit other than 0, as the hook recorded it. Information for the owner: nothing is held on it';
+// For the settlement: each passed ticket and verification command of it whose last recorded exit, among the runs of the ticket's
+// last checker call, was not 0. A run the hook tied to no agent, or to another call, says nothing about the ticket.
 // null when the close record carries no exits (a batch an earlier kit closed): not recorded.
-export function exitNotes({ batch, after }) {
+export function exitNotes({ batch, after, calls }) {
   if (!Array.isArray(after.checkExits?.commands)) return null;
   const passed = new Set(after.tickets.filter(ticket => ticket.status === 'passed').map(ticket => ticket.id));
-  return after.checkExits.commands.flatMap(({ command, exits }) => {
-    const lastExit = exits.filter(exit => exit !== null).at(-1);
-    const tickets = batch.tickets.filter(ticket => passed.has(ticket.id) && (ticket.verificationCommands ?? batch.verificationCommands).includes(command)).map(ticket => ticket.id);
-    return lastExit !== undefined && lastExit !== 0 && tickets.length ? [{ command, lastExit, tickets, note: NOTE }] : [];
+  return batch.tickets.filter(ticket => passed.has(ticket.id)).flatMap(ticket => {
+    const checker = calls.filter(call => call.ticket === ticket.id && call.duty === 'check').at(-1)?.agentId;
+    if (typeof checker !== 'string') return [];
+    return (ticket.verificationCommands ?? batch.verificationCommands).flatMap(command => {
+      const runs = after.checkExits.commands.find(entry => entry.command === command)?.runs, lastExit = (Array.isArray(runs) ? runs : []).filter(run => run.agentId === checker && run.exit !== null).at(-1)?.exit;
+      return lastExit !== undefined && lastExit !== 0 ? [{ ticket: ticket.id, command, lastExit, note: NOTE }] : [];
+    });
   });
 }

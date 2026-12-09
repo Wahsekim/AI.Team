@@ -64,7 +64,7 @@ export function openBatch(teamRoot, instanceRoot) {
 
 // What the write-boundary hook logged since the batch opened. No worker call after a batch that changed files means
 // the session never loaded the hook, so the write limits were not enforced, or the hook could not append to its log.
-// `checkRuns`: the batch's commands the hook approved for the checker, one entry per run, with the call's id.
+// `checkRuns`: the batch's commands the hook approved for the checker, one entry per run, with the ids of the call and of its agent.
 // `exits`: the checker's exit lines (scripts/hooks/rw-command-exit.mjs). They are no hook decision, so no count above includes them.
 function hookSeen(instance, wrappers, checker, since) {
   let text = '';
@@ -73,7 +73,7 @@ function hookSeen(instance, wrappers, checker, since) {
   const calls = lines.filter(call => call.event !== 'exit'), exits = lines.filter(call => call.event === 'exit' && call.agentType === checker);
   const workers = calls.filter(call => wrappers.includes(call.agentType));
   const refused = [...new Set(workers.filter(call => call.tool === 'Bash' && call.decision === 'deny' && typeof call.command === 'string' && call.command).map(call => call.command))].slice(0, 20);
-  const checkRuns = workers.filter(call => call.agentType === checker && call.tool === 'Bash' && call.decision === 'approve' && typeof call.command === 'string').map(call => ({ command: call.command, toolUseId: call.toolUseId }));
+  const checkRuns = workers.filter(call => call.agentType === checker && call.tool === 'Bash' && call.decision === 'approve' && typeof call.command === 'string').map(call => ({ command: call.command, toolUseId: call.toolUseId, agentId: call.agentId }));
   return { calls: calls.length, workerCalls: workers.length, denied: workers.filter(call => call.decision === 'deny').length, refused, checkRuns, exits };
 }
 
@@ -438,7 +438,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     // The engine's return is kept beside the record, which carries its digest: the settlement of usage needs it, and so does anyone who audits the batch.
     const kept = JSON.parse(JSON.stringify(result));
     const record = sealed({ schemaVersion: 1, stage: 'batch-closed', runId: batch.runId, batchDigest: batch.digest, closedAt: at, status: status(),
-      account, returnDigest: digest(kept), tickets, reviews, commits, left, holdAll, ...(shared.length ? { shared } : {}), ...(crossed.length ? { interfaceChanges: crossed } : {}), hook, ...(counted ? { checkRuns: { attribution: 'batch', commands: counted }, checkExits: { attribution: 'batch', commands: checkExits } } : {}), setAside: setAsideList, verification, findings, limits, boundaryClosed, leaseReleased, ...(retaken ? { lockRetaken: true } : {}), next });
+      account, returnDigest: digest(kept), tickets, reviews, commits, left, holdAll, ...(shared.length ? { shared } : {}), ...(crossed.length ? { interfaceChanges: crossed } : {}), hook, ...(counted ? { checkRuns: { attribution: 'batch', commands: counted }, checkExits: { commands: checkExits } } : {}), setAside: setAsideList, verification, findings, limits, boundaryClosed, leaseReleased, ...(retaken ? { lockRetaken: true } : {}), next });
     replace(join(instance, RETURN_FILE), kept);
     replace(afterPath, record);
     return record;
