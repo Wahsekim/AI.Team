@@ -422,10 +422,20 @@ test('a ticket that passed its own check and is held at batch close is not shown
   assert.equal(snap.batch.value.acceptedCount.value, 0)
   assert.deepEqual([held.status, failed.status], ['held', 'failed'])
   assert.deepEqual(held.nodes.map(n => n.state), ['done', 'done', 'pending'], 'the checker verdict stays as step history')
-  assert.match(html, /data-ticket="T-1"[^]*?data-status="held">Check passed · not committed<[^]*?data-close-note>Held at batch close: it waits on T-2, which did not pass\.</)
+  assert.match(html, /data-ticket="T-1"[^]*?data-status="held">Held at batch close · not committed<[^]*?data-close-note>It waits on T-2, which did not pass\.</)
   assert.ok(!html.includes('Accepted · awaiting commit'), 'no ticket label contradicts 0 accepted')
   editJSON(join(inst, 'batches', RUN2, 'after.json'), a => ({ ...a, tickets: a.tickets.map(t => (t.id === 'T-1' ? { ...t, waitsOn: undefined, ticketFiles: 'failed' } : t)) }))
-  assert.match(page(inst), /data-ticket="T-1"[^]*?data-status="held"[^]*?data-close-note>Held at batch close: the kit&#39;s check of its files failed\.</)
+  assert.match(page(inst), /data-ticket="T-1"[^]*?data-status="held"[^]*?data-close-note>The kit&#39;s check of its files failed\.</)
+})
+
+test('a ticket the close record does not pass for a reason of its own keeps that reason, and is never shown in progress', () => {
+  const close = (result, entry) => collect(pairRun(instance(), [result, {}], [entry, { status: 'passed' }]), { ...OPTS }).batch.value.tickets[0]
+  const blocked = close({ workerStatus: 'blocked', needsRecovery: true }, { status: 'not-passed', workerStatus: 'blocked', verificationStatus: 'passed' })
+  assert.deepEqual([blocked.status, blocked.closeNote], ['blocked', null], 'a blocked worker whose check passed is blocked, not held by another ticket')
+  const pending = close({ done: false, deliveryStatus: 'pending' }, { status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'passed' })
+  assert.deepEqual([pending.status, pending.closeNote], ['held', { kind: 'held', tickets: [] }])
+  assert.match(render(collect(pairRun(instance(), [{ done: false }, {}], [{ status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'passed' }, { status: 'passed' }]), OPTS)),
+    /data-ticket="T-1"[^]*?data-status="held"[^]*?data-close-note>The close record gives it as not passed\.</)
 })
 
 test('a ticket skipped for a failed dependency is shown as not run, with the ticket it depends on', () => {

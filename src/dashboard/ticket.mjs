@@ -28,14 +28,17 @@ function settledCalls(settlement, id, duty) {
   return [...byAgent.values()]
 }
 
+const heldFor = afterTicket => (afterTicket?.waitsOn?.length ? 'waitsOn' : afterTicket?.ticketFiles === 'failed' ? 'files' : null)
+
 function statusOf({ result, afterTicket, committed, phase, live }) {
   if (committed) return 'committed'
   if (result?.workerStatus === 'skipped') return 'skipped'
   // The close record has the last word: it holds a ticket that passed its own check when one it is delivered with did not.
-  if (afterTicket) { if (afterTicket.status === 'passed') return 'accepted'; if (result?.verificationStatus === 'passed') return 'held' }
-  else if (result?.verificationStatus === 'passed') return 'accepted'
+  if (afterTicket ? afterTicket.status === 'passed' : result?.verificationStatus === 'passed') return 'accepted'
+  if (heldFor(afterTicket)) return 'held'
   if (WORKER[result?.workerStatus] === 'blocked') return 'blocked'
   if (result?.verificationStatus === 'failed' || WORKER[result?.workerStatus] === 'failed') return 'failed'
+  if (afterTicket && result) return 'held'
   if (result) return result.verificationStatus === 'running' ? 'checking' : 'running'
   if (live) return live.active ? (live.step === 'check' ? 'checking' : 'running') : live.ran ? 'ran' : 'queued'
   return phase === 'open' ? 'unrecorded' : 'queued'
@@ -45,8 +48,7 @@ function statusOf({ result, afterTicket, committed, phase, live }) {
 function closeNoteOf(status, result, afterTicket) {
   if (status === 'skipped') return { kind: 'skipped', tickets: afterTicket?.skippedBecauseOf ?? result.skippedBecauseOf ?? [] }
   if (status !== 'held') return null
-  if (afterTicket.waitsOn?.length) return { kind: 'waitsOn', tickets: afterTicket.waitsOn }
-  return { kind: afterTicket.ticketFiles === 'failed' ? 'files' : 'held', tickets: [] }
+  return { kind: heldFor(afterTicket) ?? 'held', tickets: afterTicket.waitsOn ?? [] }
 }
 
 const SETTLED_WHEN = 'figure exists at settlement, after the batch closes'
