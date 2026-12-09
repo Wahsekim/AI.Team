@@ -1426,7 +1426,7 @@ async function pressCopy({ writeText, execCommand }) {
   }
   runInNewContext(readFileSync(CLIENT, 'utf8'), {
     document, URLSearchParams, location: { hash: '' }, history: { replaceState() {} }, matchMedia: () => ({ matches: false }), setTimeout() {},
-    navigator: { clipboard: { writeText } },
+    navigator: { clipboard: { writeText } }, ResizeObserver: class { observe() {} },
   })
   handlers.DOMContentLoaded()
   await handlers.click({ target: button })
