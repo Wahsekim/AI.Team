@@ -407,7 +407,8 @@ in lifecycle headers).
 - `results[i].workerTokens` / `results[i].verifierTokens` are the per-spawn
   harness figures for lifecycle attribution and coaching KPIs;
   `selfReportTokens` is the distrusted M4 self-report (dual-record >30%
-  divergence). With retries they describe the LAST attempt of the ticket;
+  divergence). It is optional in the worker report: a report without it is
+  valid; when present it must be a non-negative integer. With retries they describe the LAST attempt of the ticket;
   `results[i].attempts` is the number of attempts made and
   `results[i].priorAttempts` lists the earlier ones (worker and verification
   status, their own worker and verifier tokens, a short verifier summary).

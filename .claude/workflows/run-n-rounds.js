@@ -305,13 +305,13 @@ log(`run-n-rounds ${runId}: N=${rounds}, plan=${plan.length} iters -> running ${
 
 const WORKER_SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['outcome', 'progress', 'filesTouched', 'decisionsCount', 'selfReportTokens', 'blocked'],
+  required: ['outcome', 'progress', 'filesTouched', 'decisionsCount', 'blocked'],
   properties: {
     outcome: { type: 'string', minLength: 1, maxLength: 2000, description: 'one-phrase close outcome (-> lifecycle Outcome field); must be non-empty (R7-02)' },
     progress: { type: 'boolean', description: '>=1 of {written artifact, ticket transition, recorded decision} produced (harness mandatory-progress rule). FALSE routes this iteration to the recovery queue and, under halt-on-failure, stops the loop. ENFORCED (R7-02): true with zero filesTouched AND zero decisionsCount is evidence-free and is demoted to no_progress (transitions are banned in-loop, so files/decisions are the only in-loop evidence).' },
     filesTouched: { type: 'array', maxItems: 500, items: { type: 'string', maxLength: 500 }, description: 'repo-relative POSIX paths of files written (progress evidence + scope/ownership tripwires)' },
     decisionsCount: { type: 'integer', description: 'recorded decisions this iteration (progress evidence); non-negative' },
-    selfReportTokens: { type: 'integer', description: 'worker token self-estimate, non-negative (meta-rule M4: distrust — the engine records harness spend deltas per spawn; guardian cross-checks)' },
+    selfReportTokens: { type: 'integer', description: 'optional worker token self-estimate, non-negative (meta-rule M4: distrust — the engine records harness spend deltas per spawn; guardian cross-checks)' },
     blocked: { type: 'boolean', description: 'this TICKET is blocked (recoverable). It does NOT count as success: the iteration enters the recovery queue and, under halt-on-failure, stops the loop for main-session triage.' },
     terminalStop: { type: 'boolean', description: 'this WHOLE LOOP must stop now (terminal signal the engine can break on deterministically). Distinct from blocked. The stopping iteration STILL gets its verifier gate if code-shipping. Only catches stops a worker can surface; pure out-of-band owner-input Q4 still needs the main-session batch discipline.' },
     delivery: {
@@ -553,7 +553,7 @@ for (let i = 0; i < iters; i++) {
         && worker.filesTouched.length <= 500
         && worker.filesTouched.every(f => typeof f === 'string' && f.length <= 500)
         && Number.isSafeInteger(worker.decisionsCount) && worker.decisionsCount >= 0
-        && Number.isSafeInteger(worker.selfReportTokens) && worker.selfReportTokens >= 0
+        && (worker.selfReportTokens === undefined || (Number.isSafeInteger(worker.selfReportTokens) && worker.selfReportTokens >= 0))
         && (worker.terminalStop === undefined || typeof worker.terminalStop === 'boolean')
         && (worker.notes === undefined || (typeof worker.notes === 'string' && worker.notes.length <= 4000))
         // delivery (F-01) is optional but, when present, must be the contract
