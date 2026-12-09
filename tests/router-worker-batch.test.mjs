@@ -1056,6 +1056,20 @@ test('settle sets each ticket\'s measured usage against its authorization, befor
   const again = run('settle', meterFile, '--instance', cli.root); assert.equal(again.status, 2); assert.match(again.stderr, /already settled/);
 });
 
+test('settle proposes no higher authorization from a ticket whose worker call did not finish', async t => {
+  const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); assert.equal(f.after().errors, undefined);
+  const rules = loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }), NOTE = /did not finish[^]*does not measure the ticket/;
+  const settled = (tokens, unfinished) => { const meter = meterOf(f, tokens); for (const id of unfinished) meter.subagents.find(row => row.agentId === id).finished = false;
+    const record = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter, rules }); assert.equal(record.errors, undefined, JSON.stringify(record.errors)); rmSync(join(f.root, 'rw-batch-settlement.json')); return record.limits; };
+  // The host slept: the call re-sent its context and died. Its spend says nothing of what the ticket needs.
+  const [died, ...none] = settled([12000, 6000, 250000, 10000, 5000], ['wf_1-exec1']);
+  assert.deepEqual([died.limit, died.observed, died.proposal, died.tickets, none.length], ['authorizationPerTicket', 260020, null, ['US-02'], 0]); assert.match(died.note, NOTE);
+  // A ticket that ran to its end beside it is still measured, alone.
+  const [measured, beside] = settled([150000, 12000, 250000, 10000, 5000], ['wf_1-exec1']);
+  assert.deepEqual(measured, { limit: 'authorizationPerTicket', observed: 162020, current: 200000, proposal: { authorizationPerTicket: 203000 }, tickets: ['US-01'] });
+  assert.deepEqual([beside.proposal, beside.tickets], [null, ['US-02']]);
+});
+
 test('a batch closed by the kit before the standing-batch argument settles after the upgrade, with the blockers it was closed with', async t => {
   const unwatched = () => ({ runawayDetected: false, missedHaltRisk: true, budgetGateCorrect: true, droppedFixRetest: false, verdict: 'main-session-action-required', findings: ['no observer'], newPatternCandidates: [] });
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 't\n' }, agents: { guardian: unwatched } });
