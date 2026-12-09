@@ -369,11 +369,13 @@ needs sudo) is not an escalation: record it, so the dashboard lists it. Pipe
 its purpose, what it blocks and the exact commands in order to
 `scripts/owner-todo.mjs add --instance <root>` (`kit/scripts/` in a two-root
 instance; fields in `docs/dashboard.md`, "Owner to-do"). Never write a
-password, token or key value in it. When the owner answers `done <number>`,
-check the expected output where the to-do names one, then run
-`owner-todo.mjs done <number> --instance <root>`. A to-do that asks the owner
-to decide is of kind `decision`, one item per decision; close it with the
-owner's message quoted (`done <number> --quote "..." --accept` or
+password, token or key value in it. A to-do that asks the owner to decide is
+of kind `decision`, one item per decision. In a Router/Worker team the
+owner-todo hook closes a to-do from a message that is only its line
+(`todo 3: done`, `todo 15: accept`) and says so. When no hook line says the
+to-do closed (a specialist team has no hook), check the expected output where
+the to-do names one, then run `owner-todo.mjs done <number> --instance <root>`,
+for a decision with the owner's message quoted (`--quote "..." --accept` or
 `--answer <number>=<answer>`). A ticket the kit escalated
 (`reviews/escalations.jsonl`) needs no to-do: the dashboard lists it by itself.
 

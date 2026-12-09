@@ -207,7 +207,9 @@ write-boundary hook in the team's `.claude/settings.json` and writes
 `.claude/rw-write-boundary.json` in its "no batch open" form: the three workers
 are named and may write nothing. Any other agent of the team, a governance role
 for example, is not judged. A batch's "before" command ([batch.md](batch.md)) replaces
-that file with the batch's own write paths.
+that file with the batch's own write paths. The switch also registers the
+owner-todo hook (`UserPromptSubmit`, [dashboard.md](../../dashboard.md), "The
+owner-todo hook"), and the switch back removes it with the write-boundary hook.
 
 The three workers are named as the live roster names them. A roster that does
 not name a wrapper file for one of them stops the switch.

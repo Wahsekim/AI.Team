@@ -129,11 +129,56 @@ not apply to a file Git already tracks: `add` names such a file and the
 not written: `add` says so and still records the to-do. The kit's own
 `.gitignore` has the line, for a single-root deployment.
 
-The page cannot write, so a to-do is not ticked off in it. The page adds one
-last step to every to-do, "Tell the PM", with `done <number>` to type in the PM
-session. The PM checks the result and runs `owner-todo.mjs done <number>`
-(`agents/pm.md`, "Owner Escalation"); the to-do leaves the panel at the next
-pass of `--watch`.
+The page cannot write, so a to-do is not ticked off in it. After the steps of
+a to-do the page gives the line to send in the PM session as a message of its
+own: `todo <number>: done`, or for a decision `todo <number>: accept` and
+`todo <number>: 1=yes 2=change 3=wait` (see "Decisions"). An escalated ticket
+has no such line: it leaves the page by itself. The to-do leaves the panel at
+the next pass of `--watch`.
+
+### The owner-todo hook
+
+`scripts/hooks/owner-todo-answer.mjs` is a `UserPromptSubmit` hook: it reads
+each message submitted in the PM session before the model does, and closes a
+to-do without the model. A message that holds nothing but closing lines
+closes their to-dos through the same code as `owner-todo.mjs done`. A closing
+line is, whole and in any letter case, `todo <number>: done` (any kind but
+`decision`) or `todo <number>: <answers>` (a decision). Answers are `accept`,
+`<number>=<answer>` per item separated by spaces, or `accept` and then the
+items that differ (`todo 15: accept 2=no`). An answer in free text may not
+hold a space followed by `<number>=`. Text between pasted-content markers is not read: a
+paste may go with the closing lines, and a decision keeps the typed text
+without it as its quote. The hook then adds one line to the model's context:
+what it closed, each outcome, and the number of a to-do recorded again for
+items that wait. A line closes nothing, and gets one line saying why, when:
+
+- its number names no to-do the record held when the message came, a closed
+  one, or one of the other kind;
+- its answers do not fit;
+- a step of the to-do, of any kind, names an expected output (`expect`): the
+  owner's word does not replace that check, so the PM checks the output and
+  runs `owner-todo.mjs done`.
+
+Any other message, while a to-do is open, gets one line listing the open
+numbers and kinds and the `owner-todo.mjs done` form, so the PM closes a to-do
+the owner answered in other words (`agents/pm.md`, "Owner Escalation"). With
+no open to-do, or no record, the hook prints nothing. It never prints a title
+or other to-do text, and never blocks a message: a record it cannot read or a
+lock held past 5 seconds gives one line naming the problem.
+
+The runtime runs the hook on every message it submits: also a scheduled task,
+a background agent reporting back and a message from another session, and it
+gives the hook nothing to tell these from the owner's typing. Such a message
+may quote a closing line, so a closing line among other text closes nothing
+and gets the reminder. A message from one of those sources that is a closing
+line and nothing else still closes the to-do.
+
+Only a Router/Worker team has the hook: the switch into that mode registers it
+in the team's `.claude/settings.json` and the switch back removes it; a team
+that went live before gets it from `pin-kit.sh`, which runs
+`scripts/install-todo-hook.mjs` (`docs/upgrade.md`). A session started after
+that runs it. In a specialist team the page shows the same lines and the PM
+closes the to-do.
 
 The **To do** button shows how many are open. It opens the panel beside the
 page, which keeps its own scroll. **Expand** gives the to-dos the full page,
@@ -178,10 +223,11 @@ of `decisions`. The page shows the items as numbered blocks.
       "options": ["all writes", "bulk writes only"] } ] }
 ```
 
-The page's last step for a decision asks the owner to answer per number in
-the PM session (`1=yes, 2=wait`), or to accept the recommendations with
-`done <number>: accept`. An owner decision is recorded only with the owner's message
-quoted, and every item needs an outcome:
+The page's last steps for a decision give the owner two lines to send in the
+PM session: `todo <number>: accept`, and `todo <number>: ` with each item's
+recommendation to edit. An owner decision is recorded only with the owner's
+message quoted, and every item needs an outcome. The hook does this from those
+lines; for an answer in other words the PM runs:
 
 ```bash
 node scripts/owner-todo.mjs done <number> --quote "<the owner's words>" --accept --instance <instance-root>
