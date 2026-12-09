@@ -138,16 +138,19 @@ changes or is not at the commit in `kit.lock`. Pass that digest as
 header, so a mid-run policy edit is detectable at reconciliation by re-running
 the preflight and comparing digests. Re-run it before the closing commit, on
 the arguments the run kept (a Router/Worker batch keeps them as `args` in
-`rw-batch.json`), with the same flags plus `--allow-dirty-product`, since the
-workers' changes are uncommitted by then. The digest covers the manifest's
-`bundle`: the content of the arguments, engine, wrappers and policy files,
-the kit pin, the product's candidate commit and primer, and the session
-start. Recorded under `observed`, and not part of it: where the args file
-lies and how it is spaced, the digest echoed into it, whether the product
-tree has uncommitted changes, each file's modification time, and the Claude
-Code and Node versions. The preflight is static: it cannot see the
-runtime's live registry — a `PREFLIGHT-PASS` with `session.freshness: unknown`
-records that uncertainty rather than pretending the guardian was probed.
+`rw-batch.json`), with the same `--team-root` and `--product-root`, with
+`--allow-dirty-product`, since the workers' changes are uncommitted by then,
+and without `--session-started`. The digest covers the manifest's `bundle`:
+the team root path, the arguments in canonical form and their counts, the
+engine, each dispatched wrapper and the role files it names, the policy
+files, the kit pin, and the product's root path, candidate commit and primer.
+Recorded under `observed`, and not part of it: where the args file lies and
+how it is spaced, the digest echoed into it, whether the product tree has
+uncommitted changes, each file's modification time, the session start and
+freshness, and the Claude Code and Node versions. The preflight is static:
+it cannot see the runtime's live registry — a `PREFLIGHT-PASS` with
+`observed.session.freshness: unknown` records that uncertainty rather than
+pretending the guardian was probed.
 
 **Policy freeze + owner directive inbox (recommendations 4, 15, 16).** From
 preflight to reconciliation, every file in the frozen bundle is READ-ONLY —

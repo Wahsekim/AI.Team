@@ -212,8 +212,9 @@ if (failures.length) {
 }
 
 // The digest is compared by running this again on the arguments the run kept (docs/engine.md). Those hold the digest itself
-// and lie at another path; by then the run has changed the work tree, a file may have been written again with the same bytes,
-// and the CLI may have updated itself. Such facts are recorded as observed, outside the bundle the digest covers.
+// and lie at another path; by then the run has changed the work tree, a file may have been written again with the same bytes
+// (which the session check would refuse), and the CLI may have updated itself. Such facts are recorded as observed, outside
+// the bundle the digest covers.
 const { launchManifestDigest: _echoed, ...launched } = A
 const content = ({ mtimeUtc: _modified, ...record }) => record
 const engine = fileRecord(ENGINE)
@@ -225,11 +226,10 @@ const bundle = {
     titledItems: plan.filter(p => typeof p.title === 'string').length, deliveryRequiredItems: plan.filter(p => p.deliveryRequired === true).length },
   agents: Object.fromEntries(Object.entries(agents).map(([type, record]) => [type, content(record)])), policies, product,
   ...(kit ? { kit } : {}),
-  session,
 }
 const observed = { argsFile: { path: resolve(opts.argsPath), sha256: sha256(argsText), bytes: Buffer.byteLength(argsText) }, productDirty,
   modified: Object.fromEntries([engine, ...Object.values(agents)].map(record => [record.path, record.mtimeUtc])),
-  runtime: { claudeVersion, node: process.version } }
+  runtime: { claudeVersion, node: process.version }, session }
 const manifest = { schemaVersion: 2, createdAtUtc: new Date().toISOString(), launchManifestDigest: sha256(canonical(bundle)), bundle, observed }
 const text = `${JSON.stringify(manifest, null, 2)}\n`
 if (opts.out) writeFileSync(resolve(opts.out), text)
