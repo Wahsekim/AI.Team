@@ -2339,7 +2339,7 @@ checks. Resumed the usual way, such a ticket pays an exec worker to read the
 ticket again and change nothing. With `"checkOnly": true` beside `resume`
 ([ADR 0010](../../../decisions/0010-router-worker-second-mode.md), amendment
 of 2026-12-09) the engine dispatches its checker alone. `left` prints
-`checkOnly: true` in the entry of each ticket that qualifies at that moment,
+`checkOnly: true` in the entry of each ticket that passes the conditions it can check,
 and says so in `next`. It checks the conditions below on the patch, the
 archived batch, the product HEAD, `moves`, `deletes`, `setupCommands` and
 shared files; it does not compare the ticket and the verification commands
