@@ -53,13 +53,15 @@ function validateRun(run, count) {
 }
 
 // `dependsOn`: standing batch only, per input the ids of earlier tickets of this run it builds on.
-export async function freezeRun({ inputs, run, teamRoot, methodBundle, standingBatch, dependsOn }) {
+// `checkOnly`: standing batch only, per input whether the engine dispatches the checker alone (the kit decides it, batch.mjs).
+export async function freezeRun({ inputs, run, teamRoot, methodBundle, standingBatch, dependsOn, checkOnly }) {
   try {
     need(typeof teamRoot === 'string' && isAbsolute(teamRoot) && resolve(teamRoot) === teamRoot
       && lstatSync(teamRoot, { throwIfNoEntry: false })?.isDirectory() && realpathSync(teamRoot) === teamRoot, 'INVALID_RUN', 'A canonical team root is required');
     need(Array.isArray(inputs) && inputs.length >= 1 && inputs.length <= 300, 'INVALID_RUN', 'inputs must list 1 to 300 compiler inputs');
     need(dependsOn === undefined || (standingBatch === true && Array.isArray(dependsOn) && dependsOn.length === inputs.length
       && dependsOn.every(ids => Array.isArray(ids) && ids.every(id => typeof id === 'string'))), 'INVALID_RUN', 'dependsOn is given only for a standing batch, one list of ticket ids per input');
+    need(checkOnly === undefined || (standingBatch === true && Array.isArray(checkOnly) && checkOnly.length === inputs.length && checkOnly.every(flag => typeof flag === 'boolean')), 'INVALID_RUN', 'checkOnly is given only for a standing batch, one boolean per input');
     const frozen = inputs.map(input => parseJSON(canonical(input))), previews = frozen.map(input => compile(input, { methodBundle, standingBatch }));
     const failed = previews.find(preview => preview.errors);
     if (failed) return { errors: failed.errors };
@@ -90,7 +92,7 @@ export async function freezeRun({ inputs, run, teamRoot, methodBundle, standingB
       // The workers' rules ride once per batch; the engine appends each duty's section to every prompt of that duty.
       ...(standingBatch === true ? { standingBatch: true, workerRules: { exec: rulesSection(policy.workerRules, 'exec'), check: rulesSection(policy.workerRules, 'check') }, guardRules: rulesSection(policy.workerRules, 'guard') } : {}),
       guardianAgentType: policy.profiles.guard.wrapper, allowedAgentTypes: Object.values(staffed).sort(),
-      plan: previews.map((preview, i) => dependsOn?.[i]?.length ? { ...preview.enginePlanItem, dependsOn: dependsOn[i] } : preview.enginePlanItem) };
+      plan: previews.map((preview, i) => ({ ...preview.enginePlanItem, ...(dependsOn?.[i]?.length ? { dependsOn: dependsOn[i] } : {}), ...(checkOnly?.[i] ? { checkOnly: true } : {}) })) };
     const engine = readRegular(teamRoot, ENGINE);
     // The dry run reads the arguments as bounded JSON, and the launch script embeds them: a batch past that bound is refused by its size.
     const size = Buffer.byteLength(canonical(args)), rules = standingBatch === true ? Buffer.byteLength(canonical([args.workerRules, args.guardRules])) : 0;
@@ -175,8 +177,8 @@ function blockersOf(result, standing) {
 // read `blockers` for that.
 // An engine return from before verifierDispatched carried a verifier estimate for every checker call.
 export const checkerCalled = r => r.verifierDispatched ?? (r.estimates?.verifier != null);
-// A retried ticket made `attempts` exec calls, and every attempt before the last was verified.
-const callsOf = results => ({ exec: sum(results.map(r => r.attempts)), check: sum(results.map(r => Math.max(0, r.attempts - 1) + (checkerCalled(r) ? 1 : 0))) });
+// A retried ticket made `attempts` exec calls, and every attempt before the last was verified. A check-only ticket's one attempt has no exec call.
+const callsOf = results => ({ exec: sum(results.map(r => (r.workerStatus === 'check_only' ? 0 : r.attempts))), check: sum(results.map(r => Math.max(0, r.attempts - 1) + (checkerCalled(r) ? 1 : 0))) });
 
 // A skipped record is explained when each ticket it names failed its check earlier in the run and the frozen dependsOn lead to it.
 function skipExplained(args, results, i) {
@@ -203,6 +205,8 @@ export function accountRun({ args, record, result }) {
     check(results.every(r => Number.isSafeInteger(r.attempts) && r.attempts >= (r.workerStatus === 'skipped' ? 0 : 1) && r.attempts <= (r.workerStatus === 'skipped' ? 0 : args.maxAttemptsPerTicket ?? 1)
       && Array.isArray(r.priorAttempts) && r.priorAttempts.length === Math.max(0, r.attempts - 1)), 'ATTEMPTS_NOT_IN_CAP');
     check(results.every((r, i) => r.workerStatus !== 'skipped' || skipExplained(args, results, i)), 'SKIP_NOT_A_DEPENDENT');
+    // The frozen plan decides which tickets run the checker alone; such a record is one attempt with no worker report.
+    check(results.every((r, i) => (r.workerStatus === 'check_only' ? args.plan[i]?.checkOnly === true && r.attempts === 1 && r.worker === null : args.plan[i]?.checkOnly !== true || r.workerStatus === 'skipped')), 'CHECK_ONLY_NOT_PLANNED');
     check(typeof result.guardian?.status === 'string', 'GUARDIAN_RECORD_MISSING');
     const todo = result.mainSessionTodo;
     check(todo.lifecycleEntries.length === results.length + 2

@@ -193,6 +193,27 @@ test('a standing batch is frozen with skip-dependents and its in-batch dependsOn
   assert.deepEqual(accountRun({ args: unlinked, record: { ...standing.record, argsDigest: digest(unlinked) }, result }).findings, ['ARGS_NOT_THE_FROZEN_ARGS', 'SKIP_NOT_A_DEPENDENT'], 'a skip the frozen dependsOn does not explain');
 });
 
+test('a standing batch freezes a check-only ticket; the account counts its checker call and no exec call, only where the plan asked for it', async t => {
+  const team = fixture(t), inputs = [inputFixture({ standing: true }), second({ standing: true })];
+  const frozen = await freezeRun({ inputs, run: RUN, teamRoot: team, standingBatch: true, checkOnly: [true, false] });
+  assert.equal(frozen.errors, undefined, JSON.stringify(frozen.errors));
+  assert.deepEqual(frozen.args.plan.map(item => item.checkOnly), [true, undefined]);
+  assert.equal((await freezeRun({ inputs: [inputFixture(), second()], run: RUN, teamRoot: team, checkOnly: [true, false] })).errors?.[0].code, 'INVALID_RUN', 'only a standing batch is frozen with checkOnly');
+  assert.equal((await freezeRun({ inputs, run: RUN, teamRoot: team, standingBatch: true, checkOnly: [true] })).errors?.[0].code, 'INVALID_RUN', 'one flag per input');
+  const { result, calls } = await engine(team, frozen.args, { budgetImpl: makeBudget({ total: 100_000_000 }), agentImpl: makeAgentImpl({}) });
+  assert.deepEqual(types(calls), ['sample-worker-check', 'sample-worker-exec', 'sample-worker-check', 'sample-worker-guard']);
+  const account = accountRun({ args: frozen.args, record: frozen.record, result });
+  assert.equal(account.status, 'accounted', JSON.stringify(account.findings));
+  assert.deepEqual([account.calls, account.attempts, account.blockers], [{ tickets: 2, exec: 1, check: 2, guard: 1 }, [1, 1], []]);
+  // The status is the plan's to ask for: a return cannot claim it, or drop it, on its own.
+  const asked = { ...frozen.args, plan: frozen.args.plan.map(({ checkOnly, ...item }) => item) };
+  assert.deepEqual(accountRun({ args: asked, record: { ...frozen.record, argsDigest: digest(asked) }, result }).findings, ['ARGS_NOT_THE_FROZEN_ARGS', 'CHECK_ONLY_NOT_PLANNED'], 'the plan asked for a worker');
+  const worked = { ...result, results: result.results.map((r, i) => (i ? r : { ...r, workerStatus: 'succeeded' })) };
+  assert.deepEqual(accountRun({ args: frozen.args, record: frozen.record, result: worked }).findings, ['CHECK_ONLY_NOT_PLANNED'], 'the plan asked for the checker alone');
+  const reported = { ...result, results: result.results.map((r, i) => (i ? r : { ...r, worker: { outcome: 'done' } })) };
+  assert.deepEqual(accountRun({ args: frozen.args, record: frozen.record, result: reported }).findings, ['CHECK_ONLY_NOT_PLANNED'], 'a check-only record carries no worker report');
+});
+
 test('a missing Guardian fails closed: work that passed is still not continuable', async t => {
   const team = fixture(t), { args, record } = await freeze(team);
   const { result } = await engine(team, args, { agentImpl: makeAgentImpl({ guardian: () => { throw new Error('guardian unavailable'); } }) });
