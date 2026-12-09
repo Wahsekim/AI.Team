@@ -166,7 +166,7 @@ function collectBatch(inst, rec, ctx) {
     roundCurrent: ret ? available(ret.itersRun, 'return.json itersRun')
       : !rounds.length ? derived(1, 'no worker call logged yet: the engine is on round 1 at most')
       : derived(Math.min(Math.ceil(rounds.length / maxAttempts), plan.length || Infinity), `worker runs in ${LOG_FILE} (approx. from tool activity)`),
-    roundIsLowerBound: Boolean(rounds?.length) && maxAttempts > 1,
+    roundIsLowerBound: Boolean(rounds?.length) && (maxAttempts > 1 || rounds.at(-1).unsure === true),
     roundCeiling: Number.isInteger(batch.args?.rounds) ? available(batch.args.rounds, 'batch.json args.rounds') : unavailable('no round count in batch.json args'),
     ticketTotal: available(tickets.length, 'batch.json tickets[]'),
     acceptedCount: after ? available(after.tickets.filter(t => t.status === 'passed').length, 'after.json tickets[].status == passed')

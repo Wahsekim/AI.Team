@@ -440,6 +440,11 @@ the page reads two other sources, and labels both "approx.":
   calls only, so a worker that has only read files so far does not show yet.
   When `maxAttemptsPerTicket` is above 1 a worker run may be a retry, so the
   round shows as "at least" k and no ticket is named.
+  A check-only ticket's round is its checker alone, started by the first
+  checker call when it is the first ticket. A log line does not say which
+  agent wrote it, so once a checker has run, a checker call while the next
+  ticket is check-only may be either checker's: from there the round shows as
+  "at least" k and no ticket is named.
 - **Running tokens** from `--transcripts`: the subagents whose type is one
   of the batch's wrappers, whose engine label names one of its tickets (or
   `guardian · <runId>`), and whose first transcript entry falls between the

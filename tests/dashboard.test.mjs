@@ -262,6 +262,26 @@ test('the round of an open batch comes from the log, or falls back to round 1 (A
   assert.deepEqual(retries.tickets.map(t => t.status), ['unrecorded', 'unrecorded'])
 })
 
+test('a check-only ticket opens its round with its checker; the page names no ticket where the log cannot tell checkers apart', () => {
+  const live = (checkOnly, calls) => {
+    const inst = openBatch(instance(), { calls })
+    editJSON(join(inst, 'rw-batch.json'), b => ({ ...b, args: { ...b.args, plan: b.args.plan.map((p, i) => ({ ...p, checkOnly: checkOnly[i] })) } }))
+    const batch = collect(inst, OPTS).batch.value
+    return [batch.activeTicketId, batch.tickets.map(t => t.status), batch.roundCurrent.value, batch.roundIsLowerBound]
+  }
+  const first = [CHECK, 0], second = [[EXEC, 4], [CHECK, 8]]
+  assert.deepEqual(live([true, false], [first]), ['T-1', ['checking', 'unrecorded'], 1, false])
+  assert.deepEqual(live([true, false], [first, second[0]]), ['T-2', ['ran', 'running'], 2, false], 'the next worker is the next ticket\'s')
+  assert.deepEqual(live([true, false], [first, ...second]), ['T-2', ['ran', 'checking'], 2, false])
+  // One checker writes many lines: a second checker line may be the next check-only ticket's checker.
+  assert.deepEqual(live([false, true], [[EXEC, 0], [CHECK, 5]]), ['T-1', ['checking', 'unrecorded'], 1, false])
+  assert.deepEqual(live([false, true], [[EXEC, 0], [CHECK, 5], [CHECK, 7]]), [null, ['unrecorded', 'unrecorded'], 1, true])
+  assert.deepEqual(live([true, true], [first, [CHECK, 3]]), [null, ['unrecorded', 'unrecorded'], 1, true])
+  // A worker call where a check-only ticket is next is no round the plan can name.
+  assert.deepEqual(live([false, true], [[EXEC, 0], [CHECK, 5], [EXEC, 9]]), [null, ['unrecorded', 'unrecorded'], 1, true])
+  assert.deepEqual(live([true, false], [[EXEC, 0]]), [null, ['unrecorded', 'unrecorded'], 1, true])
+})
+
 // A Claude Code session folder as measure-spawn.mjs reads it.
 function transcripts(agents, session = 50000) {
   const dir = join(mkdtempSync(join(tmpdir(), 'dashboard-tx-')), 'session')

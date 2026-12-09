@@ -1,6 +1,10 @@
 // What an open engine batch has done so far, before return.json exists.
 // The engine runs the plan in order, one worker then its checker per round,
-// so a worker call after a checker call (or the first one) starts a round.
+// so a worker call after a checker call (or the first one) starts a round. A
+// check-only ticket's round has its checker alone: its first checker call
+// starts it. Once a checker has run, a checker call before the next worker call
+// may be either checker's, so a call that would start a check-only ticket's
+// round and is not its first checker call stops the rounds, marked unsure.
 
 const LOG_SOURCE = '.claude/rw-write-boundary.log.jsonl (approx. from tool activity)'
 
@@ -9,8 +13,10 @@ export function roundsFromLog(log, plan, window) {
   const calls = log.filter(l => role.has(l.agentType) && l.at >= window.from && l.at <= window.to).sort((a, b) => a.at.localeCompare(b.at))
   const rounds = []
   for (const call of calls) {
-    const duty = role.get(call.agentType), cur = rounds.at(-1)
+    const duty = role.get(call.agentType), cur = rounds.at(-1), checkOnly = plan[rounds.length]?.checkOnly === true
+    if (checkOnly && (cur ? cur.check : duty === 'exec')) { if (cur) cur.unsure = true; else rounds.push({ exec: null, check: null, unsure: true }); break }
     if (duty === 'exec' && (!cur || cur.check)) rounds.push({ exec: { from: call.at, to: call.at }, check: null })
+    else if (duty === 'check' && checkOnly && !cur) rounds.push({ exec: null, check: { from: call.at, to: call.at } })
     else if (cur) cur[duty] = { from: cur[duty]?.from ?? call.at, to: call.at }
   }
   return rounds
@@ -19,7 +25,7 @@ export function roundsFromLog(log, plan, window) {
 // Round i is plan[i] only when no ticket can be attempted twice; with retries a
 // worker run may be a second attempt, so no ticket is named.
 export function liveProgress(rounds, plan, maxAttempts) {
-  if (maxAttempts !== 1 || !rounds.length) return null
+  if (maxAttempts !== 1 || !rounds.length || rounds.at(-1).unsure) return null
   const n = Math.min(rounds.length, plan.length), cur = rounds[n - 1]
   return {
     activeId: plan[n - 1].ticket,
