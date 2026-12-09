@@ -27,9 +27,10 @@ repository pinned by `kit.lock`. Run everything from the instance root.
    ```
 
    `pin-kit.sh` rewrites `kit.lock`, re-copies `.claude/workflows/run-n-rounds.js`
-   and prints one `REVIEW` line per changed seed whose instantiated file exists
-   in the instance. It appends the same items to `kit-upgrade-review.md` as
-   open `- [ ]` entries.
+   and prints one `REVIEW` line per instance file instantiated from a changed
+   seed, including each `.claude/agents/` wrapper, the inline base-agent file
+   and each role file the kit does not ship. It appends the same items to
+   `kit-upgrade-review.md` as open `- [ ]` entries.
    It also adds what is missing of the read scope (`scripts/scope-kit-reads.mjs`):
    `.ignore` lines that keep `kit/tests/` and `kit/.github/` out of the
    session's searches, and a

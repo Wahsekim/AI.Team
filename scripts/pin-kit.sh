@@ -80,20 +80,36 @@ if [ -f "$ROOT/$ENGINE" ] && ! cmp -s "$ROOT/$ENGINE" "$KIT/$ENGINE"; then
 fi
 
 ITEMS=""
+review_item() {
+  [ -f "$ROOT/$1" ] || return 0
+  echo "REVIEW - $1: kit/$2 changed since the old pin; port what applies by hand (git -C kit diff $OLD $NEW -- $2)"
+  ITEMS="$ITEMS$1 <- kit/$2 ($(printf '%.7s' "$OLD")..$(printf '%.7s' "$NEW"))
+"
+}
 if [ "$OLD" != "unversioned" ] && git -C "$KIT" cat-file -e "$OLD^{commit}" 2>/dev/null; then
   while IFS= read -r seed; do
     [ -n "$seed" ] || continue
     case "$seed" in
-      CLAUDE.instance.template.md) target="CLAUDE.md" ;;
-      *.template.md) target="${seed%.template.md}.md" ;;
-      *.template.json) target="${seed%.template.json}.json" ;;
-      agents/*.md) target="$seed" ;;
-      *) continue ;;
+      agents/_seeds/role-wrapper.template.md)
+        # Router/Worker wrappers carry the same heading, so every installed wrapper is listed.
+        for f in "$ROOT"/.claude/agents/*.md; do
+          case "${f##*/}" in README.md|INLINE_BASE_AGENT_MODE.md|*.template.md) continue ;; esac
+          review_item ".claude/agents/${f##*/}" "$seed"
+        done ;;
+      agents/_seeds/INLINE_BASE_AGENT_MODE.template.md) review_item ".claude/agents/INLINE_BASE_AGENT_MODE.md" "$seed" ;;
+      agents/agent-file.template.md)
+        # A role file the kit ships is already listed by its own path.
+        for f in "$ROOT"/agents/*.md; do
+          case "${f##*/}" in pm.md) continue ;; esac
+          [ ! -e "$KIT/agents/${f##*/}" ] || continue
+          grep -qiE '^##[[:space:]]+base agent' "$f" 2>/dev/null || continue
+          review_item "agents/${f##*/}" "$seed"
+        done ;;
+      CLAUDE.instance.template.md) review_item "CLAUDE.md" "$seed" ;;
+      *.template.md) review_item "${seed%.template.md}.md" "$seed" ;;
+      *.template.json) review_item "${seed%.template.json}.json" "$seed" ;;
+      agents/*.md) review_item "$seed" "$seed" ;;
     esac
-    [ -f "$ROOT/$target" ] || continue
-    echo "REVIEW - $target: kit/$seed changed since the old pin; port what applies by hand (git -C kit diff $OLD $NEW -- $seed)"
-    ITEMS="$ITEMS$target <- kit/$seed ($(printf '%.7s' "$OLD")..$(printf '%.7s' "$NEW"))
-"
   done <<EOF_SEEDS
 $(git -C "$KIT" diff --name-only "$OLD" "$NEW")
 EOF_SEEDS
