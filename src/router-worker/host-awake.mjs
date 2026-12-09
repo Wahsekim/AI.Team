@@ -31,7 +31,8 @@ function sessionAbove() {
   const listed = spawnSync('/bin/ps', ['-axo', 'pid=,ppid=,pgid='], { encoding: 'utf8', timeout: 5000 });
   if (listed.status !== 0 || listed.error) return null;
   const rows = new Map(listed.stdout.trim().split('\n').map(line => { const [pid, ppid, pgid] = line.trim().split(/\s+/).map(Number); return [pid, { ppid, pgid }]; }));
-  const group = rows.get(process.pid)?.pgid, seen = new Set(), above = new Set();
+  if (!rows.has(process.pid)) return null;
+  const group = rows.get(process.pid).pgid, seen = new Set(), above = new Set();
   for (let pid = process.pid; pid > 1 && rows.has(pid) && !seen.has(pid); pid = rows.get(pid).ppid) { seen.add(pid); if (rows.get(pid).pgid !== group) above.add(pid); }
   return above;
 }

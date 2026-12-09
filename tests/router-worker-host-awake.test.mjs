@@ -52,9 +52,11 @@ test('a host that is not a Mac is not checked, and a Mac whose assertions cannot
 test('a caffeinate wrapped around the command, or waiting on the shell that runs it, is refused on this Mac', { skip: process.platform !== 'darwin' || canSleep() === null }, () => {
   const probe = 'import(process.argv[1]).then(m => console.log(JSON.stringify(m.canSleep())))', module = new URL('../src/router-worker/host-awake.mjs', import.meta.url).href;
   const shell = script => JSON.parse(spawnSync('/bin/sh', ['-c', script, 'sh', process.execPath, probe, module], { encoding: 'utf8', detached: true }).stdout);
+  // The probe runs once pmset lists the hold, so neither case is decided by how fast caffeinate starts.
+  const waitingOn = pid => `caffeinate -i -w ${pid} & n=0; until /usr/bin/pmset -g assertions | grep -q "on behalf of Process ID ${pid}$"; do n=$((n+1)); [ $n -gt 200 ] && exit 9; sleep 0.05; done; "$1" -e "$2" "$3"; kill $!`;
   assert.match(shell('caffeinate -i "$1" -e "$2" "$3"'), /Nothing keeps this Mac awake/, 'wrapped around the command');
-  assert.match(shell('caffeinate -i -w $$ & sleep 0.3; "$1" -e "$2" "$3"; kill $!'), /Nothing keeps this Mac awake/, 'waiting on the shell of the call');
-  assert.equal(shell('caffeinate -i -w $PPID & sleep 0.3; "$1" -e "$2" "$3"; kill $!'), null, 'waiting on the process above the call, as the refusal says');
+  assert.match(shell(waitingOn('$$')), /Nothing keeps this Mac awake/, 'waiting on the shell of the call');
+  assert.equal(shell(waitingOn('$PPID')), null, 'waiting on the process above the call, as the refusal says');
 });
 
 // The other files that run the CLI hold a caffeinate for their own process (tests/support/awake.mjs); this one holds none.
