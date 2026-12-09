@@ -26,8 +26,8 @@ const start = (duty, n, overrides = {}) => ({ type: 'start', assignmentId: `${du
 const close = (duty, n, outcome, overrides = {}) => ({ type: 'close', assignmentId: `${duty}-${n}`, outcome,
   progress: true, outcomeKey: `observed-${duty}-${n}`, candidateRef: outcome === 'candidate' || duty === 'check' ? candidate(n) : null,
   receiptRef: reference(`host-receipt-${duty}-${n}`), ...overrides });
-function rig() {
-  let journal = createRetryJournal({ ticketId: 'US-08', rules }), seq = 0;
+function rig(opened = {}) {
+  let journal = createRetryJournal({ ticketId: 'US-08', rules, ...opened }), seq = 0;
   return {
     get journal() { return structuredClone(journal); },
     state() { return inspectRetryJournal({ journal, rules }); },
@@ -200,6 +200,19 @@ test('check candidate must come from the latest successful author close; author 
   r.send(close('check', 1, 'pass'));
   assert.equal(r.state().deliveryAuthorized, false);
   throws(() => r.send(prepare('exec', 2)), 'RETRY_STOPPED');
+});
+
+test('a journal opened on the candidate an earlier batch left: the check judges that candidate with no author call, and no other', () => {
+  const left = candidate(7), r = rig({ baseCandidate: left });
+  throws(() => r.send(prepare('check', 1)), 'CANDIDATE_MISMATCH');
+  r.send(prepare('check', 1, { candidateRef: left })); r.send(start('check', 1));
+  throws(() => r.send(close('check', 1, 'pass')), 'CANDIDATE_MISMATCH');
+  r.send(close('check', 1, 'pass', { candidateRef: left }));
+  assert.deepEqual([r.state().started, r.state().stops], [{ exec: 0, check: 1 }, []]);
+  throws(() => inspectRetryJournal({ journal: { ...r.journal, baseCandidate: candidate(8) }, rules }), 'RETRY_JOURNAL_MISMATCH');
+  // A journal opened on nothing is the record it was: no new field, and a check still needs its author.
+  assert.equal('baseCandidate' in createRetryJournal({ ticketId: 'US-08', rules }), false); assert.equal('baseCandidate' in rig().state(), false);
+  assert.throws(() => createRetryJournal({ ticketId: 'US-08', rules, baseCandidate: { id: 'no digest' } }));
 });
 
 test('a shipping author cannot skip independent check by calling its next assignment a repair', () => {
