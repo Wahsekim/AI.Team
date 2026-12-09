@@ -419,8 +419,8 @@ and so is `verificationStatus` passed before the close; a ticket the close
 record holds (`waitsOn`, or the kit's check of its files) is Held at batch
 close · not committed, with that reason, and its steps keep the checker's
 verdict; worker `blocked` or `terminal_stop` is Blocked · awaiting PM;
-verification failed or a worker error is Verification not passed · awaiting
-PM; any other result of a closed batch is Held at batch close; any other
+verification failed, or a worker error whose check did not pass, is
+Verification not passed · awaiting PM; any other result of a closed batch is Held at batch close; any other
 engine result is in progress; no result is Not dispatched, or, in an open
 batch, "progress not recorded in the instance".
 

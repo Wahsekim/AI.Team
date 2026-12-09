@@ -434,6 +434,9 @@ test('a ticket the close record does not pass for a reason of its own keeps that
   assert.deepEqual([blocked.status, blocked.closeNote], ['blocked', null], 'a blocked worker whose check passed is blocked, not held by another ticket')
   const idle = close({ workerStatus: 'no_progress', needsRecovery: true }, { status: 'not-passed', workerStatus: 'no_progress', verificationStatus: 'passed' })
   assert.deepEqual([idle.status, idle.nodes.map(n => n.state)], ['held', ['failed', 'done', 'pending']], 'a passed check is not labelled as a verification that did not pass')
+  const halted = (result, entry) => { const inst = pairRun(instance(), [result, {}], [entry, { status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'passed', waitsOn: ['T-1'] }])
+    editJSON(join(inst, 'batches', RUN2, 'return.json'), r => ({ ...r, haltRequiresAcknowledgement: true })); return collect(inst, OPTS).batch.value.tickets.map(t => t.pmPending) }
+  assert.deepEqual(halted({ workerStatus: 'no_progress', needsRecovery: true }, { status: 'not-passed', workerStatus: 'no_progress', verificationStatus: 'passed' }), [true, false], 'the halt waits for the PM on the ticket that stopped it, not on one held with it')
   const pending = close({ done: false, deliveryStatus: 'pending' }, { status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'passed' })
   assert.deepEqual([pending.status, pending.closeNote], ['held', { kind: 'held', tickets: [] }])
   assert.match(render(collect(pairRun(instance(), [{ done: false }, {}], [{ status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'passed' }, { status: 'passed' }]), OPTS)),

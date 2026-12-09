@@ -292,14 +292,15 @@ export function deriveTicket(spec, run) {
   const redispatched = (c.result?.priorAttempts ?? []).length > 0 || c.events.some(e => e.type === 'prepare' && e.continuationOf)
   const suggested = Boolean(c.result?.needsFixRetest) || (run.ret?.fixRetestQueue ?? []).some(q => q.ticket === c.id)
   const limit = run.batch.limits?.attemptsPerTicket
+  const closeNote = closeNoteOf(c.status, c.result, c.afterTicket)
   return {
     id: c.id,
     title: spec.title,
     goal: spec.goal ? available(spec.goal, 'batch.json tickets[].goal') : unavailable('no goal in the batch record'),
     acceptance: spec.acceptance ?? [],
     status: c.status,
-    closeNote: closeNoteOf(c.status, c.result, c.afterTicket),
-    pmPending: Boolean(run.ret?.haltRequiresAcknowledgement) && ['blocked', 'failed'].includes(c.status),
+    closeNote,
+    pmPending: Boolean(run.ret?.haltRequiresAcknowledgement) && (['blocked', 'failed'].includes(c.status) || closeNote?.kind === 'held'),
     archivedWithoutCommit: Boolean(run.abandoned) && !c.commit,
     attempt: c.attempt,
     attemptCeiling: limit ? available(limit, 'batch.json limits.attemptsPerTicket') : unavailable('no attempt limit recorded'),
