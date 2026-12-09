@@ -173,7 +173,9 @@ flag, `mainSessionTokens`, the findings, the run settlement, and per dispatched
 ticket its retry journal, usage ledger and ticket settlement (`ticketRecords`).
 
 The retry journal in step 3 is written after the run from the engine return
-(`journalSource: reconstructed-after-run`). Its admission gates are recorded as
+(`journalSource: reconstructed-after-run`). A check closes as `pass` only
+when the engine's `verificationStatus` is `passed`: the engine rejects a pass
+the checker gives without evidence. Its admission gates are recorded as
 clear with the launch record as their source, because the engine issued those
 calls and no host judged them one by one. It shows what was called, not that a
 gate was observed at call time; it will not catch a retry-cap breach inside a

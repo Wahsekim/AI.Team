@@ -97,6 +97,17 @@ test('a check-only ticket runs its checker alone, and is closed, settled as one 
   assert.equal(committed.errors, undefined, JSON.stringify(committed.errors)); assert.deepEqual(committed.commits.map(commit => commit.ticket), ['US-01', 'US-04']);
 });
 
+test('settlement journals the check the engine rejected as a fail, though the checker said pass', async t => {
+  const { f, again } = await archived(t), ungrounded = { pass: true, staticPass: true, e2ePass: true, summary: 'ok', commandsRun: [], failures: [] };
+  const run = await engineRun(f, [again('US-01')], {}, {}, { verifier: () => ungrounded });
+  assert.deepEqual(run.result.results.map(r => [r.ticket, r.workerStatus, r.verificationStatus]), [['US-01', 'check_only', 'failed']]);
+  assert.deepEqual(afterBatch({ ...f.common, result: run.result }).tickets.map(entry => [entry.id, entry.status]), [['US-01', 'not-passed']]);
+  const settled = settleBatch({ ...f.common, meter: meterOf({ ...f, open: run.open, guardianBrief: run.guardianBrief }, [6000, 5000]), rules: loadRetryRules(f.common) });
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  const closes = settled.ticketRecords[0].journal.events.filter(event => event.type === 'close').map(event => [event.assignmentId, event.outcome, event.outcomeKey]);
+  assert.deepEqual(closes, [['US-01.check.1', 'fail', 'check-1-fail']]);
+});
+
 test('work that failed its check since is not checked alone again from the older batch that passed it', async t => {
   const { f, open, saved, again, before } = await archived(t);
   const second = await engineRun(f, [again('US-01')], {}, {}, checker(1)), closed = afterBatch({ ...f.common, result: second.result });
