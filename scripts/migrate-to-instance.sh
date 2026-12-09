@@ -127,14 +127,16 @@ project_file() {
 "
   fi
 }
-# The two lists below are read from a pipe, where a failed listing would pass for an empty one.
-{ git -C "$OLD" ls-files -z --others >/dev/null && git -C "$OLD" diff --name-status -z --no-renames "$BASE" >/dev/null; } \
+# Each list goes to a file first: read from a pipe, a failed listing would pass for an empty one.
+LISTS=$(mktemp -d) || failmig "list: no temporary directory for the file lists"
+trap 'rm -rf "$LISTS"' EXIT
+{ git -C "$OLD" ls-files -z --others > "$LISTS/others" && git -C "$OLD" diff --name-status -z --no-renames "$BASE" > "$LISTS/changed"; } \
   || failmig "list: Git could not list the files of OLD; repair the checkout and rerun"
 # Untracked and ignored files (directories expanded); -z gives literal paths, unquoted.
 while IFS= read -r -d '' f; do
   [ -n "$f" ] || continue
   project_file "$f"
-done < <(git -C "$OLD" ls-files -z --others)
+done < "$LISTS/others"
 # Everything that differs from the kit baseline: local commits, index and work tree.
 while IFS= read -r -d '' status && IFS= read -r -d '' f; do
   [ -n "$f" ] || continue
@@ -149,7 +151,7 @@ while IFS= read -r -d '' status && IFS= read -r -d '' f; do
     PORT="$PORT$f
 "
   fi
-done < <(git -C "$OLD" diff --name-status -z --no-renames "$BASE")
+done < "$LISTS/changed"
 
 COPIED=0
 while IFS= read -r f; do
