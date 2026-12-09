@@ -51,13 +51,15 @@ function validateRules(rules) {
 }
 
 const envelope = body => ({ ...body, digest: digest(body) });
-export function createRetryJournal({ ticketId, rules }) {
+// `baseCandidate`: the work the ticket resumes, which passed its check in an earlier batch. A check may judge it with no author call.
+export function createRetryJournal({ ticketId, rules, baseCandidate }) {
   formed(ticketId, TICKET_ID); validateRules(rules);
-  return envelope({ schemaVersion: 1, ticketId, rulesDigest: digest(rules), events: [] });
+  if (baseCandidate !== undefined) reference(baseCandidate);
+  return envelope({ schemaVersion: 1, ticketId, rulesDigest: digest(rules), ...(baseCandidate ? { baseCandidate } : {}), events: [] });
 }
 
-function initial(ticketId) {
-  return { ticketId, assignments: [], started: { exec: 0, check: 0 }, sessions: { exec: null, check: null }, usedSessions: { exec: [], check: [] },
+function initial(ticketId, baseCandidate) {
+  return { ticketId, ...(baseCandidate ? { baseCandidate } : {}), assignments: [], started: { exec: 0, check: 0 }, sessions: { exec: null, check: null }, usedSessions: { exec: [], check: [] },
     stops: [], closes: [], fixVerifyRoundTrips: 0, pendingRepair: null };
 }
 const pending = state => state.assignments.some(a => ['prepared', 'started', 'unknown'].includes(a.status));
@@ -128,7 +130,8 @@ function transition(before, event, rules) {
       'Initial call cannot claim continuation or divergence');
     if (event.duty === 'check') {
       const author = state.assignments.filter(a => a.duty === 'exec' && a.status === 'closed').at(-1);
-      expect((author?.outcome === 'candidate' || author?.returnedWork) && same(author.candidateRef, event.candidateRef), 'Check must target the latest author candidate', 'CANDIDATE_MISMATCH');
+      const judged = author ? (author.outcome === 'candidate' || author.returnedWork) && author.candidateRef : state.baseCandidate;
+      expect(judged && same(judged, event.candidateRef), 'Check must target the latest author candidate', 'CANDIDATE_MISMATCH');
     } else if (previous?.outcome === 'candidate' || previous?.returnedWork) {
       expect(lastCheck?.outcome === 'fail' && same(lastCheck.candidateRef, previous.candidateRef),
         'A completed author candidate requires independent check failure before automatic repair', 'CHECK_REQUIRED');
@@ -194,11 +197,12 @@ function transition(before, event, rules) {
 
 function replay(journal, rules) {
   validateRules(rules);
-  fields(journal, ['schemaVersion', 'ticketId', 'rulesDigest', 'events', 'digest'], 'Retry journal'); formed(journal.ticketId, TICKET_ID);
+  fields(journal, ['schemaVersion', 'ticketId', 'rulesDigest', ...(Object.hasOwn(journal, 'baseCandidate') ? ['baseCandidate'] : []), 'events', 'digest'], 'Retry journal'); formed(journal.ticketId, TICKET_ID);
+  if (Object.hasOwn(journal, 'baseCandidate')) reference(journal.baseCandidate);
   const { digest: expected, ...body } = journal;
   expect(journal.schemaVersion === 1 && expected === digest(body) && journal.rulesDigest === digest(rules), 'Journal or source rules changed', 'RETRY_JOURNAL_MISMATCH');
   expect(Array.isArray(journal.events) && journal.events.length <= 256, 'Journal event limit exceeded');
-  let state = initial(journal.ticketId);
+  let state = initial(journal.ticketId, journal.baseCandidate);
   const ids = new Set();
   for (const event of journal.events) {
     expect(!ids.has(event.eventId), 'Duplicate journal event ID', 'IDEMPOTENCY_CONFLICT'); ids.add(event.eventId);
@@ -227,6 +231,6 @@ export function advanceRetryJournal({ journal, rules, expectedDigest, event }) {
   expect(frozen.events.length < 256, 'Journal event limit exceeded');
   const after = transition(state, next, policy);
   const updated = envelope({ schemaVersion: frozen.schemaVersion, ticketId: frozen.ticketId,
-    rulesDigest: frozen.rulesDigest, events: [...frozen.events, next] });
+    rulesDigest: frozen.rulesDigest, ...(frozen.baseCandidate ? { baseCandidate: frozen.baseCandidate } : {}), events: [...frozen.events, next] });
   return { journal: updated, state: summary(after, updated), applied: true };
 }

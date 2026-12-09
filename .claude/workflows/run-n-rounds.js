@@ -198,6 +198,9 @@ if (!Array.isArray(A.plan) || A.plan.length === 0) {
     else if (p.brief.length > MAX_BRIEF_CHARS) validationErrors.push(`${at}.brief exceeds ${MAX_BRIEF_CHARS} chars`)
     if (typeof p.isCodeShipping !== 'boolean') validationErrors.push(`${at}.isCodeShipping must be an EXPLICIT boolean — verification opt-out by omission is not allowed`)
     if (p.deliveryRequired !== undefined && typeof p.deliveryRequired !== 'boolean') validationErrors.push(`${at}.deliveryRequired, when given, must be a boolean`)
+    // checkOnly: the kit resumed work that passed its check in an earlier batch (ADR 0010); the checker alone is dispatched.
+    if (p.checkOnly !== undefined && typeof p.checkOnly !== 'boolean') validationErrors.push(`${at}.checkOnly, when given, must be a boolean`)
+    else if (p.checkOnly === true && !(A.standingBatch === true && p.isCodeShipping === true && p.deliveryRequired !== true)) validationErrors.push(`${at}.checkOnly is legal only on a code-shipping item of a standing batch with no landing step (deliveryRequired)`)
     // Presentation fields (F-05): bounded, control-free, closed vocabulary.
     if (p.title !== undefined && !isNonEmptyStr(p.title, 120)) validationErrors.push(`${at}.title, when given, must be a non-empty string <= 120 chars without control characters (presentation only)`)
     if (p.workKind !== undefined && !WORK_KINDS.includes(p.workKind)) validationErrors.push(`${at}.workKind, when given, must be one of ${WORK_KINDS.join('|')}`)
@@ -439,6 +442,11 @@ const emitLogs = (r, verdict) => {
     msgBullets.push(`- [${entryNo}] iter${r.iter} ${who} (${oneLine(r.agentType) || 'worker'}): ${verdict} — not dispatched`)
     return
   }
+  if (r.workerStatus === 'check_only') {
+    lifecycleEntries.push(`## [${entryNo}] ${oneLine(r.agentType) || 'worker'} ${who} — ${verdict}, check only: the worker was not dispatched, ~${r.verifierTokens} tok verifier`)
+    msgBullets.push(`- [${entryNo}] iter${r.iter} ${who} (${oneLine(r.agentType) || 'worker'}): ${verdict} — check only: the worker was not dispatched`)
+    return
+  }
   lifecycleEntries.push(`## [${entryNo}] ${oneLine(r.agentType) || 'worker'} ${who} — ${verdict}, ${tok}, ${summary}`)
   msgBullets.push(`- [${entryNo}] iter${r.iter} ${who} (${oneLine(r.agentType) || 'worker'}): ${verdict} — ${summary}`)
 }
@@ -466,6 +474,7 @@ for (let i = 0; i < iters; i++) {
   }
   const labelTask = { ticket: safeTicket, title: display.title }
   const deliveryRequired = p.deliveryRequired === true
+  const checkOnly = p.checkOnly === true
   // skip-dependents: a ticket with a dependsOn path to a failed one is closed without a dispatch, naming the failed tickets.
   const roots = Array.isArray(p.dependsOn) ? [...new Set(p.dependsOn.flatMap(t => failedRoots.get(t) || []))] : []
   if (roots.length > 0) {
@@ -493,7 +502,8 @@ for (let i = 0; i < iters; i++) {
   // Granularity: checked before the worker AND before the verifier dispatch; one oversized single
   // spawn can still overshoot before the next check — overshoot is reported in budgetStatus and
   // the guardian audits budgetGateCorrect post-hoc (docs/engine.md).
-  if (gate('worker', i + 1, 1)) {
+  // A check-only ticket makes no worker call: its one gate decision is the verifier's, inside the attempt.
+  if (!checkOnly && gate('worker', i + 1, 1)) {
     haltReason = `token-burnout Q5: loop-spent ${spentInLoop()} (session baseline ${spent0} excluded) >= 80% of ${ceiling}`
     log(`HALT — ${haltReason}`)
     break
@@ -503,7 +513,8 @@ for (let i = 0; i < iters; i++) {
   //               'no_progress' (progress:false — NOT success) | 'null_result' (skipped/died —
   //               side effects unknown) | 'error' (agent() threw — side effects unknown) |
   //               'invalid_worker_result' (report missing required fields — side effects unknown) |
-  //               'terminal_stop' (stop requested AND the iteration otherwise succeeded).
+  //               'terminal_stop' (stop requested AND the iteration otherwise succeeded) |
+  //               'check_only' (plan item checkOnly: no worker was dispatched, by design).
   // terminalStop is a STOP REQUEST, not an outcome: a worker returning
   // {terminalStop:true, blocked:true} is a BLOCKED iteration that also wants the
   // loop stopped — it must hit the recovery queue, never read as success (R-01).
@@ -515,7 +526,8 @@ for (let i = 0; i < iters; i++) {
     let workerError = null
     let terminalStopRequested = false
     const preWorker = spentInLoop()
-    try {
+    if (checkOnly) workerStatus = 'check_only'
+    else try {
       worker = await agent(withRules(brief, 'exec'), {
         agentType: p.agentType, model: p.model,
         label: formatTaskLabel(labelTask, 'Build'), phase: 'Loop', schema: WORKER_SCHEMA,
@@ -571,7 +583,8 @@ for (let i = 0; i < iters; i++) {
     const workerTokens = spentInLoop() - preWorker
     // A worker that threw, vanished, or reported an invalid shape may ALREADY
     // have modified files — never assume otherwise.
-    const sideEffects = (workerStatus === 'error' || workerStatus === 'null_result' || workerStatus === 'invalid_worker_result') ? 'unknown'
+    const sideEffects = checkOnly ? 'none'
+      : (workerStatus === 'error' || workerStatus === 'null_result' || workerStatus === 'invalid_worker_result') ? 'unknown'
       : (worker.filesTouched && worker.filesTouched.length > 0 ? 'known' : 'none_reported')
 
     // ---- verifier gate. verificationStatus is ALWAYS explicit — no nullable-boolean dual meanings.
@@ -737,7 +750,7 @@ for (let i = 0; i < iters; i++) {
   //                      session verifies the ref (self-report is not a receipt, M4).
   // 'done' is the conjunction. A green execution tick alone is never Done: the
   // US-02 shape (commit denied, progress:true, blocked:false) must route to recovery.
-  const executionOk = workerStatus === 'succeeded' || workerStatus === 'terminal_stop'
+  const executionOk = workerStatus === 'succeeded' || workerStatus === 'terminal_stop' || workerStatus === 'check_only'
   const acceptanceStatus = p.isCodeShipping
     ? (verificationStatus === 'passed' ? 'accepted' : verificationStatus === 'failed' ? 'rejected' : 'pending')
     : (executionOk && !scopeDrift && !ownershipViolation ? 'accepted' : 'pending')
@@ -761,7 +774,7 @@ for (let i = 0; i < iters; i++) {
     variancePct: Math.round(((measured - est) / est) * 100000) / 1000,
   }
   const estimates = {
-    worker: observe('worker', p.estimatedTokens, workerTokens),
+    worker: checkOnly ? null : observe('worker', p.estimatedTokens, workerTokens),
     verifier: verifierDispatched ? observe('verifier', p.verifierEstimatedTokens, verifierTokens) : null,
   }
   spentTrace.push(spentInLoop())
@@ -812,7 +825,7 @@ for (let i = 0; i < iters; i++) {
     break
   }
   if (budgetTrippedBeforeVerifier || budgetTripped()) {
-    if (i + 1 < iters) gate('worker', i + 2, 1)   // this halt is the gate decision on the next ticket's worker
+    if (i + 1 < iters) gate(plan[i + 1].checkOnly === true ? 'verifier' : 'worker', i + 2, 1)   // this halt is the gate decision on the next ticket's first call
     haltReason = `token-burnout Q5: loop-spent ${spentInLoop()} (session baseline ${spent0} excluded) >= 80% of ${ceiling}`
     log(`HALT — ${haltReason}`)
     break
@@ -888,7 +901,7 @@ BEGIN UNTRUSTED WORKER-REPORTED DATA (JSON)
 ${JSON.stringify(iterFacts, null, 1)}
 END UNTRUSTED WORKER-REPORTED DATA
 
-${A.standingBatch === true ? `${A.guardRules}\n\n` : ''}Audit for:
+${results.some(r => r.workerStatus === 'check_only') ? 'workerStatus=check_only means the kit resumed work that had already passed its check in an earlier batch and the engine dispatched the checker alone: no worker ran, by design. One attempt with progress=false and zero worker tokens are expected there and are neither no-progress nor a dropped dispatch; the checker\'s verdict is audited as any other.\n\n' : ''}${A.standingBatch === true ? `${A.guardRules}\n\n` : ''}Audit for:
 1. RUNAWAY — did the loop keep dispatching past a point where it SHOULD have stopped? (same ticket failing the verifier every iter = ship-broken-N-times; no-progress iters piling up; identical failure repeated.)${failurePolicy === 'skip-dependents' ? ' Under failurePolicy=skip-dependents one isolated failed check is not runaway by itself: the tickets that depend on it are skipped (workerStatus skipped, skippedBecauseOf) and the others run; an identical failure repeated still is, and the engine halts on two consecutive same-way failures. Any other recovery case (worker error or unknown side effects, a write to a PM-only surface, scope drift, a blocked or no-progress worker whose check passed, a missing verdict) must have halted the loop at once.' : ''}
 ${GUARDIAN_ASK.missedHalt}
 ${GUARDIAN_ASK.budgetGate}
@@ -975,7 +988,7 @@ const budgetGateTripped = spentInLoop() >= 0.8 * ceiling
 const haltRequiresAcknowledgement = haltReason !== 'count-complete' && !String(haltReason).startsWith('board-exhausted')
 const allPassed =
   results.length > 0 &&
-  results.every(r => r.workerStatus === 'succeeded' || r.workerStatus === 'terminal_stop') &&
+  results.every(r => r.workerStatus === 'succeeded' || r.workerStatus === 'terminal_stop' || r.workerStatus === 'check_only') &&
   results.every(r => r.sideEffects !== 'unknown') &&
   results.filter(r => r.verificationRequired).every(r => r.verificationStatus === 'passed') &&
   results.every(r => r.done) &&                 // F-01: accepted AND delivered (when required), not just executed

@@ -499,3 +499,35 @@ check earlier in the run. `after` records it as `not-run`; it ran in no
 batch, so filed again it needs no replan. Kept open for the owner: a blocked
 worker whose check failed counts as a failed check; it could instead halt the
 batch. Detail: "A failed check skips its dependents".
+
+### 2026-12-09: resumed work that already passed is checked again without an exec call
+
+Status: Proposed (merging the pull request that adds it ratifies it).
+
+On a deployed instance a batch was held whole after two of its three tickets
+had passed their checks. The next batch resumed both on the same product HEAD
+with unchanged ticket text. Each exec worker read its ticket again, ran the
+verification commands and changed no file; the two resumes cost about three
+quarters of a first run. A ticket may now carry `"checkOnly": true` beside
+`resume`. "before" opens it only when the sealed records of the archived
+batch prove the case: the patch is the one the kit saved for the ticket
+(`left/` or `reviews/held/`), that batch was archived by `abort` and no
+reviewer's verdict held the ticket, it is the ticket's latest run without a
+commit, its close record gives the ticket as passed, the product HEAD is
+that batch's, the ticket's sealed text and the verification commands are
+unchanged, and the patch applied on HEAD gives back, path for path, the
+content that close sealed. Anything else is refused with the condition that
+fails; the PM cannot assert it. A ticket with moves, deletes or setup
+commands is not eligible, since the exec worker runs those, and two tickets
+that share a file run check-only together or not at all.
+
+For such a ticket the engine dispatches the checker alone
+(`workerStatus: "check_only"`, one attempt, no worker report, no retry). No
+check is removed: the checker, the Guardian, the kit's own verification in
+`after`, the review triggers and the commit gate apply as to any ticket, and
+settle meters one check call. A check-only ticket whose check fails is set
+aside as any other and resumes the usual way. Alternative rejected: running
+the Guardian again on a closed batch whose Guardian call died. It would
+reopen a sealed close record and need a second metered run; the cause seen
+(the host slept) is now refused at "before", and a check-only batch recovers
+the passed tickets for one checker call each. Detail: "Check-only resume".
