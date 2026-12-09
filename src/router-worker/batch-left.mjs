@@ -110,7 +110,8 @@ export function saveLeftWork({ teamRoot, instanceRoot, runId }) {
       if (out.state === 'not-in-tree') return null;
       if (out.state === 'in-tree') return { entry: { ticket: ticket.id, ...out, ...(whole ? { patch: whole } : {}) }, now: false };
       const by = out.patch === byAfter.get(ticket.id)?.patch ? 'after' : out.patch.startsWith(`${LEFT}/`) ? 'left' : resolved.has(ticket.id) ? 'resolve' : 'abort', also = [...new Set(found)].filter(path => path && path !== out.patch && exists(join(instance, path)));
-      const resume = resumeOf({ instance, productRoot, ticket, patch: out.patch }), alone = resume.resume && !needsExec(ticket) && !passedIn(instance, ticket.id, resume.resume, runsOf(ticket, { patch: resume.resume }).every).problem;
+      // The HEAD is compared here; whether the patch still gives the content that passed, only before can tell, once it applies it.
+      const resume = resumeOf({ instance, productRoot, ticket, patch: out.patch }), passed = resume.resume && !needsExec(ticket) && passedIn(instance, ticket.id, resume.resume, runsOf(ticket, { patch: resume.resume }).every), alone = passed && !passed.problem && passed.batch.productHead === head;
       return { entry: { ticket: ticket.id, state: 'patch', patch: out.patch, by, ...(also.length ? { also } : {}), ...resume, ...(alone ? { checkOnly: true } : {}) }, now: inTree };
     }).filter(Boolean);
     // Two tickets that share a file are checked alone together or not at all (batch.mjs), so one is offered only with the other.

@@ -2340,7 +2340,11 @@ ticket again and change nothing. With `"checkOnly": true` beside `resume`
 ([ADR 0010](../../../decisions/0010-router-worker-second-mode.md), amendment
 of 2026-12-09) the engine dispatches its checker alone. `left` prints
 `checkOnly: true` in the entry of each ticket that qualifies at that moment,
-and says so in `next`. Two tickets that share a file are offered together or
+and says so in `next`. It checks the conditions below on the patch, the
+archived batch, the product HEAD, `moves`, `deletes`, `setupCommands` and
+shared files; it does not compare the ticket and the verification commands
+of a batch not yet written, or the paths and content the patch gives, which
+need the patch applied: "before" decides those. Two tickets that share a file are offered together or
 not at all; an owner that changed nothing but the shared file left no patch,
 so its follower is not offered.
 

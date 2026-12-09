@@ -108,6 +108,17 @@ test('settlement journals the check the engine rejected as a fail, though the ch
   assert.deepEqual(closes, [['US-01.check.1', 'fail', 'check-1-fail']]);
 });
 
+test('left offers check-only only on the product HEAD the earlier check judged, and leaves the patch content to before', async t => {
+  const { f, open, saved } = await archived(t), offered = () => left(f, '--run', open.runId).tickets.map(entry => [entry.ticket, entry.checkOnly]);
+  // left does not apply a patch to give a hint: a changed patch is still offered, and before refuses it (the test above).
+  const patch = saved.tickets[0].resume, bytes = f.read(patch);
+  put(f, patch, bytes.replace('+// a', '+// b'));
+  assert.deepEqual(offered(), [['US-01', true], ['US-03', true], ['US-02', undefined]]);
+  put(f, patch, bytes);
+  writeFileSync(join(f.product, 'README.md'), 'moved\n'); git(f.product, 'add', 'README.md'); git(f.product, 'commit', '-q', '-m', 'docs: move the head');
+  assert.deepEqual(offered(), [['US-01', undefined], ['US-03', undefined], ['US-02', undefined]], 'on another HEAD the earlier pass judged another tree');
+});
+
 test('work that failed its check since is not checked alone again from the older batch that passed it', async t => {
   const { f, open, saved, again, before } = await archived(t);
   const second = await engineRun(f, [again('US-01')], {}, {}, checker(1)), closed = afterBatch({ ...f.common, result: second.result });
