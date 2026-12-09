@@ -63,7 +63,8 @@ function meteredRun(meter, wrappers, guardType, runId) {
 // A ref id keeps the loop's plain alphabet; one journal holds one ticket, so the name only has to read.
 const refName = ticket => ticket.replaceAll('#', '_');
 
-// `attempts` is one {exec, check} pair of meter rows per attempt; `check` is null when the engine dispatched none.
+// `attempts` is one {exec, check} pair of meter rows per attempt; `check` is null when the engine dispatched none, and
+// `exec` for a check-only ticket, whose check judges the work the batch resumed.
 // Every attempt before the last ended in a failed verification, otherwise the engine would not have retried.
 function settleTicket({ item, planItem, outcome, attempts, launch, close, rules, findings }) {
   const ticket = item.ticket, ref = (id, value) => ({ id, digest: digest(value) }), last = attempts.length;
@@ -74,7 +75,7 @@ function settleTicket({ item, planItem, outcome, attempts, launch, close, rules,
   const candidate = k => k === last ? closed : ref(`${refName(ticket)}-candidate-${k}`, { attempt: k, before: closed.digest });
   const plan = (duty, k) => ({ id: `${refName(ticket)}-${duty}-plan-${k}`, digest: k === 1 ? item.previewDigest : digest({ preview: item.previewDigest, duty, attempt: k }) });
   const call = row => ({ sessionRef: ref(`agent-${row.agentId}`, row.agentId), callRef: { id: `transcript-${row.agentId}`, digest: bytesDigest(readFileSync(row.file)) } });
-  let journal = createRetryJournal({ ticketId: ticket, rules }), count = 0;
+  let journal = createRetryJournal({ ticketId: ticket, rules, ...(attempts[0].exec ? {} : { baseCandidate: closed }) }), count = 0;
   const send = event => { journal = advanceRetryJournal({ journal, rules, expectedDigest: journal.digest, event: { eventId: `event-${++count}`, ...event } }).journal; };
   const run = (duty, k, row, candidateRef, closing) => {
     const assignmentId = `${ticket}.${duty}.${k}`;
@@ -89,9 +90,11 @@ function settleTicket({ item, planItem, outcome, attempts, launch, close, rules,
   attempts.forEach(({ exec, check }, index) => {
     const k = index + 1, final = k === last;
     const blocked = final && outcome.worker?.blocked === true, progress = final ? outcome.worker?.progress === true : true;
-    run('exec', k, exec, k === 1 ? ref('launch-product-head', launch.productHead) : candidate(k - 1),
-      { outcome: blocked ? 'blocked' : 'candidate', progress, outcomeKey: `exec-${k}-${blocked ? 'blocked' : 'candidate'}`, candidateRef: blocked && !check ? null : candidate(k) });
-    meter(exec);
+    if (exec) {
+      run('exec', k, exec, k === 1 ? ref('launch-product-head', launch.productHead) : candidate(k - 1),
+        { outcome: blocked ? 'blocked' : 'candidate', progress, outcomeKey: `exec-${k}-${blocked ? 'blocked' : 'candidate'}`, candidateRef: blocked && !check ? null : candidate(k) });
+      meter(exec);
+    }
     if (check) {
       const pass = final && outcome.verifier?.pass === true;
       run('check', k, check, candidate(k), { outcome: pass ? 'pass' : 'fail', progress: true, outcomeKey: `check-${k}-${pass ? 'pass' : 'fail'}`, candidateRef: candidate(k) });
@@ -160,7 +163,7 @@ export function settleEngineRun({ launch, close, result, meter, rules }) {
   const rows = meteredRun(meter, [...new Set([guardType, ...plan.flatMap(item => [item.agentType, item.verifierAgentType])])].filter(Boolean), guardType, result.runId);
   const expected = [];
   for (let i = 0; i < account.calls.tickets; i++) for (let k = 1; k <= account.attempts[i]; k++) {
-    expected.push({ index: i, attempt: k, duty: 'exec', agentType: plan[i].agentType });
+    if (result.results[i].workerStatus !== 'check_only') expected.push({ index: i, attempt: k, duty: 'exec', agentType: plan[i].agentType });
     if (k < account.attempts[i] || checkerCalled(result.results[i])) expected.push({ index: i, attempt: k, duty: 'check', agentType: plan[i].verifierAgentType });
   }
   expected.push({ index: null, attempt: null, duty: 'guard', agentType: guardType });

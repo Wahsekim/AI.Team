@@ -6,9 +6,11 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { beforeBatch, abortBatch } from '../src/router-worker/batch.mjs';
-import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
-import { git, passing } from './fixtures/router-worker/standing-team.mjs';
-import { ticket, live, changed, runBatch, batchOf, checker, refusal } from './fixtures/router-worker/review.mjs';
+import { markNotMetered, settleBatch } from '../src/router-worker/batch-settle.mjs';
+import { loadRetryRules } from '../src/router-worker/retries.mjs';
+import { git, passing, afterBatch } from './fixtures/router-worker/standing-team.mjs';
+import { ticket, live, changed, runBatch, engineRun, batchOf, checker, refusal } from './fixtures/router-worker/review.mjs';
+import { meterOf } from './fixtures/router-worker/meter.mjs';
 
 const replan = { cause: 'The batch was held whole for a cause outside the ticket', feasible: 'The goal fits the paths as written', change: 'The saved work is checked again' };
 const left = f => JSON.parse(spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'left', '--instance', f.root], { encoding: 'utf8' }).stdout);
@@ -65,4 +67,21 @@ test('before refuses a check-only ticket whose conditions do not hold, names the
   // Last, since it moves the product: on another HEAD the earlier pass judged another tree.
   writeFileSync(join(f.product, 'README.md'), 'moved\n'); git(f.product, 'add', 'README.md'); git(f.product, 'commit', '-q', '-m', 'docs: move the head');
   assert.match(refusal(await before(again('US-01')))?.reason, /US-01 cannot run check-only: the product HEAD moved since batch/);
+});
+
+test('a check-only ticket runs its checker alone, and is closed, settled as one check call and committed like any other', async t => {
+  const { f, again } = await archived(t);
+  const run = await engineRun(f, [again('US-01'), ticket('US-04', ['src/extra.js'])], { 'src/extra.js': '// extra\n' });
+  assert.deepEqual(run.result.results.map(r => [r.ticket, r.workerStatus, r.attempts, r.done]), [['US-01', 'check_only', 1, true], ['US-04', 'succeeded', 1, true]]);
+  const after = afterBatch({ ...f.common, result: run.result });
+  assert.equal(after.errors, undefined, JSON.stringify(after.errors));
+  assert.deepEqual(after.tickets.map(entry => [entry.id, entry.status, entry.changedPaths]), [['US-01', 'passed', ['src/list/a.js']], ['US-04', 'passed', ['src/extra.js']]]);
+  assert.deepEqual(after.findings.map(finding => finding.code).filter(code => code !== 'GUARDIAN_ATTENTION'), [], 'resumed work no worker touched is not an unexplained write');
+  const settled = settleBatch({ ...f.common, meter: meterOf({ ...f, open: run.open, guardianBrief: run.guardianBrief }, [6000, 12000, 6000, 5000]), rules: loadRetryRules(f.common) });
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  assert.deepEqual(settled.calls.map(call => [call.ticket, call.duty]), [['US-01', 'check'], ['US-04', 'exec'], ['US-04', 'check'], [null, 'guard']]);
+  assert.deepEqual(settled.tickets.map(entry => [entry.ticket, entry.budgetGate]), [['US-01', 'clear'], ['US-04', 'clear']]); assert.equal(settled.status, 'clear', JSON.stringify(settled.findings));
+  assert.ok(settled.tickets[0].spentTokens < settled.tickets[1].spentTokens, 'the check-only ticket spent its check call alone');
+  const committed = f.commit();
+  assert.equal(committed.errors, undefined, JSON.stringify(committed.errors)); assert.deepEqual(committed.commits.map(commit => commit.ticket), ['US-01', 'US-04']);
 });
