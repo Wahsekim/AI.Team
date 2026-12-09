@@ -934,8 +934,9 @@ memory counters to the batches: a batch counts as after an entry when its
 `nextLifecycleNumber` is above it.
 
 - **`coaching.triggers`**, this batch's own: `LIMIT_REACHED` (the settlement's
-  `limits` list is not empty; the settlement holds no estimate, so this stands
-  for the charter's variance trigger), `BATCH_FINDINGS` (a finding of `after`
+  `limits` list holds an entry other than the one for a call that did not
+  finish; the settlement holds no estimate, so this stands for the charter's
+  variance trigger), `BATCH_FINDINGS` (a finding of `after`
   or of the settlement), `REVIEW_NOT_PASSED` (a refused report, or a ticket
   rejected or not obtained), `LIFECYCLE_ENTRIES` (the step 14 count of entries
   between `last_coaching_lifecycle_entry` in `memory/pm.md` and the counter

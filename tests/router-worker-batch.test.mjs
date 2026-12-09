@@ -1060,14 +1060,15 @@ test('settle proposes no higher authorization from a ticket whose worker call di
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); assert.equal(f.after().errors, undefined);
   const rules = loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }), NOTE = /did not finish[^]*does not measure the ticket/;
   const settled = (tokens, unfinished) => { const meter = meterOf(f, tokens); for (const id of unfinished) meter.subagents.find(row => row.agentId === id).finished = false;
-    const record = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter, rules }); assert.equal(record.errors, undefined, JSON.stringify(record.errors)); rmSync(join(f.root, 'rw-batch-settlement.json')); return record.limits; };
+    const record = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter, rules }); assert.equal(record.errors, undefined, JSON.stringify(record.errors)); rmSync(join(f.root, 'rw-batch-settlement.json')); return { limits: record.limits, reached: record.upkeep.coaching.triggers.filter(trigger => trigger.code === 'LIMIT_REACHED').map(trigger => trigger.detail) }; };
   // The host slept: the call re-sent its context and died. Its spend says nothing of what the ticket needs.
-  const [died, ...none] = settled([12000, 6000, 250000, 10000, 5000], ['wf_1-exec1']);
+  const dead = settled([12000, 6000, 250000, 10000, 5000], ['wf_1-exec1']), [died, ...none] = dead.limits;
   assert.deepEqual([died.limit, died.observed, died.proposal, died.tickets, none.length], ['authorizationPerTicket', 260020, null, ['US-02'], 0]); assert.match(died.note, NOTE);
+  assert.deepEqual(dead.reached, [], 'a call that died is not a limit reached');
   // A ticket that ran to its end beside it is still measured, alone.
-  const [measured, beside] = settled([150000, 12000, 250000, 10000, 5000], ['wf_1-exec1']);
+  const both = settled([150000, 12000, 250000, 10000, 5000], ['wf_1-exec1']), [measured, beside] = both.limits;
   assert.deepEqual(measured, { limit: 'authorizationPerTicket', observed: 162020, current: 200000, proposal: { authorizationPerTicket: 203000 }, tickets: ['US-01'] });
-  assert.deepEqual([beside.proposal, beside.tickets], [null, ['US-02']]);
+  assert.deepEqual([beside.proposal, beside.tickets, both.reached], [null, ['US-02'], ['authorizationPerTicket']]);
 });
 
 test('a batch closed by the kit before the standing-batch argument settles after the upgrade, with the blockers it was closed with', async t => {
