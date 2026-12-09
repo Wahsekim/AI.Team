@@ -96,7 +96,8 @@ function settleTicket({ item, planItem, outcome, attempts, launch, close, rules,
       meter(exec);
     }
     if (check) {
-      const pass = final && outcome.verifier?.pass === true;
+      // The engine's verdict: it rejects a pass with no evidence of the commands run.
+      const pass = final && outcome.verificationStatus === 'passed';
       run('check', k, check, candidate(k), { outcome: pass ? 'pass' : 'fail', progress: true, outcomeKey: `check-${k}-${pass ? 'pass' : 'fail'}`, candidateRef: candidate(k) });
       meter(check);
     }

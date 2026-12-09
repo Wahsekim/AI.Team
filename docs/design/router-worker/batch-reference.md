@@ -858,8 +858,9 @@ The record is `rw-batch-settlement.json`, archived with the batch
 one `authorizationPerTicket` entry when a ticket used more than 80% of its
 authorization: the largest usage observed, the tickets, and a proposal; a
 ticket with a worker call that did not finish (an API error, a host that
-slept), or whose engine result is `null_result` or `error`, is named in an
-entry of its own with no proposal, since its spend does not measure it; and
+slept), whose engine result is `null_result` or `error`, or whose checker
+the engine dispatched and got no verdict from (`verificationStatus`
+`missing`), is named in an entry of its own with no proposal, since its spend does not measure it; and
 one `staffing.<duty>.maxTurns` entry when a worker call used every turn its
 staffing allows (the meter's `uniqueMessages`), which is how a call that ended
 without a report stopped at its turn limit. Staffing is not a limit: the entry
@@ -2339,8 +2340,12 @@ checks. Resumed the usual way, such a ticket pays an exec worker to read the
 ticket again and change nothing. With `"checkOnly": true` beside `resume`
 ([ADR 0010](../../../decisions/0010-router-worker-second-mode.md), amendment
 of 2026-12-09) the engine dispatches its checker alone. `left` prints
-`checkOnly: true` in the entry of each ticket that qualifies at that moment,
-and says so in `next`. Two tickets that share a file are offered together or
+`checkOnly: true` in the entry of each ticket that passes the conditions it can check,
+and says so in `next`. It checks the conditions below on the patch, the
+archived batch, the product HEAD, `moves`, `deletes`, `setupCommands` and
+shared files; it does not compare the ticket and the verification commands
+of a batch not yet written, or the paths and content the patch gives, which
+need the patch applied: "before" decides those. Two tickets that share a file are offered together or
 not at all; an owner that changed nothing but the shared file left no patch,
 so its follower is not offered.
 
