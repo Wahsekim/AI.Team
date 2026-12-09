@@ -144,10 +144,10 @@ test('every hook call is logged without paths or commands, so a write that got t
   runHook(f, '{broken');
   const text = readFileSync(join(f.team, '.claude/rw-write-boundary.log.jsonl'), 'utf8'), lines = text.trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(lines.map(({ at, ...rest }) => rest), [
-    { tool: 'Write', agentType: 'sample-worker-exec', judged: true, decision: 'allow' },
-    { tool: 'Write', agentType: 'sample-worker-exec', judged: true, decision: 'deny' },
+    { tool: 'Write', agentType: 'sample-worker-exec', agentId: 'a1', judged: true, decision: 'allow' },
+    { tool: 'Write', agentType: 'sample-worker-exec', agentId: 'a1', judged: true, decision: 'deny' },
     { tool: 'Write', agentType: null, judged: false, decision: 'allow' },
-    { tool: 'Bash', agentType: 'sample-worker-exec', judged: false, decision: 'allow' },
+    { tool: 'Bash', agentType: 'sample-worker-exec', agentId: 'a1', judged: false, decision: 'allow' },
     { tool: null, agentType: null, judged: false, decision: 'deny' }]);
   assert.ok(lines.every(line => !Number.isNaN(Date.parse(line.at))));
   assert.ok(!text.includes('TOP-SECRET') && !text.includes(f.base), 'no command and no host path');
@@ -198,6 +198,16 @@ test('the checker\'s approved command is logged as the batch\'s own command, the
   assert.deepEqual(logged('API_TOKEN=abc npm test'), { tool: 'Bash', agentType: 'w', judged: true, decision: 'deny', command: 'API_TOKEN=<redacted> npm test' });
   // A declared move or deletion names product paths; only the checker's runs are counted, so the exec worker's carry no command.
   for (const command of [move, 'npm test']) assert.deepEqual(logged(command, '/p', 'x'), { tool: 'Bash', agentType: 'x', judged: true, decision: 'approve' }, command);
+});
+
+test('a log line carries the tool call\'s id and the agent\'s id when the input has them, so an approved command can be paired with its exit', () => {
+  const boundary = { productRoot: '/p', wrappers: { w: { duty: 'check', writePaths: [], commands: ['npm test'] } } };
+  const input = { tool_name: 'Bash', agent_type: 'w', agent_id: 'agent-7', tool_use_id: 'toolu_01', cwd: '/p', tool_input: { command: 'npm test' } }, verdict = decideCall({ input, boundary });
+  assert.deepEqual(logEntry({ input, boundary, decision: verdict.decision, command: verdict.command, at: 'now' }),
+    { at: 'now', tool: 'Bash', agentType: 'w', agentId: 'agent-7', toolUseId: 'toolu_01', judged: true, decision: 'approve', command: 'npm test' });
+  const { agent_id: _a, tool_use_id: _t, ...bare } = input;
+  assert.deepEqual(logEntry({ input: bare, boundary, decision: 'approve', command: 'npm test', at: 'now' }), { at: 'now', tool: 'Bash', agentType: 'w', judged: true, decision: 'approve', command: 'npm test' }, 'nothing else about the line changes');
+  assert.deepEqual(logEntry({ input: { ...bare, agent_id: 7, tool_use_id: null }, boundary, decision: 'approve', command: 'npm test', at: 'now' }), { at: 'now', tool: 'Bash', agentType: 'w', judged: true, decision: 'approve', command: 'npm test' }, 'an id that is not a string is left out');
 });
 
 test('a command asked to run outside the sandbox is refused whatever value asks for it', () => {

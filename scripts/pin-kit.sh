@@ -13,8 +13,8 @@
 # ported or declined with a note), so a missed port cannot stay silent.
 #
 # Write order: review items, then the engine copy, then the read scope
-# (scope-kit-reads.mjs) and the owner-todo hook of a Router/Worker team
-# (install-todo-hook.mjs), then kit.lock. kit.lock is
+# (scope-kit-reads.mjs) and the owner-todo and command-exit hooks of a Router/Worker
+# team (install-team-hooks.mjs), then kit.lock. kit.lock is
 # the commit point, so a run that fails part-way leaves the old pin and a retry
 # repeats the remaining steps; items already recorded (open or ticked) are not
 # appended again.
@@ -56,12 +56,12 @@ DIRTY=$(git -C "$KIT" status --porcelain | cut -c4- | head -5 | tr '\n' ' ')
 # deployed before that gets them here, also when its pin is unchanged.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 scope_reads() {
-  # A Router/Worker team that went live before the switch registered the owner-todo hook gets it here too.
+  # A Router/Worker team that went live before the switch registered the owner-todo or command-exit hook gets it here too.
   if [ "$DRY" = 1 ]; then
     node "$SCRIPT_DIR/scope-kit-reads.mjs" --check "$ROOT" >/dev/null 2>&1 \
       || echo "PLAN - .ignore, .claude/settings.json: would keep kit tests and CI out of searches and reads"
-    SOUT=$(node "$SCRIPT_DIR/install-todo-hook.mjs" --check "$ROOT" 2>&1) || case "$SOUT" in
-      MISSING*) echo "PLAN - .claude/settings.json: would register the owner-todo hook" ;;
+    SOUT=$(node "$SCRIPT_DIR/install-team-hooks.mjs" --check "$ROOT" 2>&1) || case "$SOUT" in
+      MISSING*) echo "PLAN - .claude/settings.json: would register ${SOUT#MISSING - .claude/settings.json: }" ;;
       *) printf '%s\n' "$SOUT" ;;
     esac
     return 0
@@ -69,8 +69,8 @@ scope_reads() {
   SOUT=$(node "$SCRIPT_DIR/scope-kit-reads.mjs" "$ROOT" 2>&1) \
     || { printf '%s\n' "$SOUT"; failpin "scope: kit development material could not be kept out of reads; the pin is unchanged"; }
   printf '%s\n' "$SOUT"
-  SOUT=$(node "$SCRIPT_DIR/install-todo-hook.mjs" "$ROOT" 2>&1) \
-    || { printf '%s\n' "$SOUT"; failpin "hook: the owner-todo hook could not be registered; the pin is unchanged"; }
+  SOUT=$(node "$SCRIPT_DIR/install-team-hooks.mjs" "$ROOT" 2>&1) \
+    || { printf '%s\n' "$SOUT"; failpin "hook: the team's hooks could not be registered; the pin is unchanged"; }
   printf '%s\n' "$SOUT"
 }
 

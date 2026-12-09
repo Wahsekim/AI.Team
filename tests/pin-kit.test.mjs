@@ -134,21 +134,23 @@ test('an instance deployed before the read scope gets .ignore and the read rule 
   })
 })
 
-test('a live Router/Worker team gets the owner-todo hook at its next pin, also when the pin is unchanged; a specialist team does not', async () => {
+test('a live Router/Worker team gets the owner-todo and command-exit hooks at its next pin, also when the pin is unchanged; a specialist team does not', async () => {
   await withUpgradeableInstance(async ({ root }) => {
-    const settings = join(root, '.claude/settings.json'), hook = fileURLToPath(new URL('../scripts/hooks/owner-todo-answer.mjs', import.meta.url))
-    let r = await pin(root); assert.equal(r.code, 0, r.out); assert.match(r.out, /SKIP - owner-todo hook: the team is not a live Router\/Worker team/)
+    const settings = join(root, '.claude/settings.json'), hook = fileURLToPath(new URL('../scripts/hooks/owner-todo-answer.mjs', import.meta.url)), exitHook = fileURLToPath(new URL('../scripts/hooks/rw-command-exit.mjs', import.meta.url))
+    let r = await pin(root); assert.equal(r.code, 0, r.out); assert.match(r.out, /SKIP - team hooks: the team is not a live Router\/Worker team/)
     assert.equal(JSON.parse(await readFile(settings, 'utf8')).hooks, undefined)
     await writeFile(join(root, 'profiles/team-mode.json'), JSON.stringify({ mode: 'router-worker', status: 'live' }))
-    r = await pin(root, '--dry-run'); assert.match(r.out, /PLAN - \.claude\/settings\.json: would register the owner-todo hook/)
+    r = await pin(root, '--dry-run'); assert.match(r.out, /PLAN - \.claude\/settings\.json: would register the owner-todo hook \(hooks\.UserPromptSubmit\), the command-exit hook \(hooks\.PostToolUse, hooks\.PostToolUseFailure\)\n/)
     assert.equal(JSON.parse(await readFile(settings, 'utf8')).hooks, undefined, 'a dry run writes nothing')
-    r = await pin(root); assert.equal(r.code, 0, r.out); assert.match(r.out, /DONE - \.claude\/settings\.json: registered the owner-todo hook[^]*RESULT: KIT-PIN-UNCHANGED/)
+    r = await pin(root); assert.equal(r.code, 0, r.out); assert.match(r.out, /DONE - \.claude\/settings\.json: registered the owner-todo hook, the command-exit hook[^]*RESULT: KIT-PIN-UNCHANGED/)
     const live = JSON.parse(await readFile(settings, 'utf8'))
     assert.deepEqual(live.hooks.UserPromptSubmit, [{ hooks: [{ type: 'command', command: `node "${hook}"` }] }])
+    const exitEntry = { matcher: 'Bash', hooks: [{ type: 'command', command: `node "${exitHook}"` }] }
+    assert.deepEqual([live.hooks.PostToolUse, live.hooks.PostToolUseFailure], [[exitEntry], [exitEntry]])
     assert.deepEqual(live.permissions.deny, ['Read(./kit/tests/**)'], 'the read rule is kept')
     await writeFile(settings, '{"hooks":{"UserPromptSubmit":{}}}')
-    r = await pin(root, '--dry-run'); assert.match(r.out, /FAIL - owner-todo hook: /, 'a dry run names what the pin would refuse'); assert.doesNotMatch(r.out, /would register the owner-todo hook/)
-    r = await pin(root); assert.equal(r.code, 1, r.out); assert.match(r.out, /FAIL - owner-todo hook: [^]*RESULT: PIN-FAILED/)
+    r = await pin(root, '--dry-run'); assert.match(r.out, /FAIL - team hooks: /, 'a dry run names what the pin would refuse'); assert.doesNotMatch(r.out, /would register/)
+    r = await pin(root); assert.equal(r.code, 1, r.out); assert.match(r.out, /FAIL - team hooks: [^]*RESULT: PIN-FAILED/)
   })
 })
 

@@ -55,6 +55,20 @@ export function runUnderHook(root, agentType, commands) {
     return ran.status === 2 ? 'deny' : ran.stdout ? 'approve' : 'allow';
   });
 }
+// Each command as the runtime runs it through the registered hooks: the PreToolUse call, then its exit through the command-exit
+// hook (`exit` 0 after success, N as "Exit code N"; null: no exit hook fires). `pre: false` runs the exit hook alone.
+let callNumber = 0;
+export function runWithExits(root, agentType, runs, { pre = true } = {}) {
+  const hooks = JSON.parse(readFileSync(join(root, '.claude/settings.json'), 'utf8')).hooks, env = { ...process.env, CLAUDE_PROJECT_DIR: root };
+  const cwd = JSON.parse(readFileSync(join(root, '.claude/rw-write-boundary.json'), 'utf8')).productRoot;
+  return runs.map(({ command, exit }) => {
+    const call = { tool_name: 'Bash', agent_type: agentType, agent_id: `agent-${agentType}`, tool_use_id: `toolu_${++callNumber}`, cwd, tool_input: { command } };
+    const ran = pre ? spawnSync('sh', ['-c', hooks.PreToolUse.at(-1).hooks[0].command], { encoding: 'utf8', env, input: JSON.stringify({ hook_event_name: 'PreToolUse', ...call }) }) : null;
+    const event = exit === 0 ? 'PostToolUse' : 'PostToolUseFailure';
+    if (exit !== null) assert.equal(spawnSync('sh', ['-c', hooks[event].at(-1).hooks[0].command], { encoding: 'utf8', env, input: JSON.stringify({ hook_event_name: event, ...call, ...(exit === 0 ? { tool_response: {} } : { error: `Exit code ${exit}\nfailed` }) }) }).status, 0);
+    return !ran ? null : ran.status === 2 ? 'deny' : ran.stdout ? 'approve' : 'allow';
+  });
+}
 // What the hook logs in a real run of an open batch: its checker runs each ticket's verification commands once.
 export const checksRan = (root, record) => runUnderHook(root, record.args.plan[0].verifierAgentType, record.tickets.flatMap(entry => entry.verificationCommands ?? record.verificationCommands));
 // after runs the batch's commands on the product; a test about something else gets them passing, and no command is started.
