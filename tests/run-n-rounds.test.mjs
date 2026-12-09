@@ -1511,3 +1511,45 @@ test('skip-dependents: a pass rejected for its grounding halts the run as a brok
   assert.match(result.haltReason, /^broken-checker halt at iter 1: .*commandsRun.*\(failurePolicy=skip-dependents\)$/)
   assert.equal(result.runIncomplete, true)
 })
+
+// ---------------------------------------------------------------- check-only tickets (standing batch)
+
+const checkOnlyItem = over => ({ ...mkPlan(1, { isCodeShipping: true })[0], checkOnly: true, ...over })
+
+test('check-only: the worker is not dispatched, the checker is, and a passed check makes the ticket done', async () => {
+  const { result, calls } = await run(mkArgs({ ...STANDING, rounds: 2, plan: [checkOnlyItem(), mkPlan(2, { isCodeShipping: true })[1]] }), { worker: okWorker({ filesTouched: ['src/a.js'] }) })
+  assert.deepEqual(workerCalls(calls).map(c => c.opts.label), ['T-2 · Build'])
+  assert.deepEqual(verifierCalls(calls).map(c => c.opts.label), ['T-1 · Verify', 'T-2 · Verify'])
+  const [first] = result.results
+  assert.deepEqual([first.workerStatus, first.executionStatus, first.attempts, first.priorAttempts, first.worker, first.workerTokens, first.sideEffects, first.estimates.worker],
+    ['check_only', 'check_only', 1, [], null, 0, 'none', null])
+  assert.deepEqual([first.verifierDispatched, first.verificationStatus, first.acceptanceStatus, first.done, first.needsFixRetest, first.needsRecovery], [true, 'passed', 'accepted', true, false, false])
+  assert.equal(result.allPassed, true); assert.equal(result.safeToContinue, true); assert.equal(result.doneCount, 2); assert.equal(result.workerSucceededCount, 1)
+  assert.deepEqual(result.budgetStatus.gateTrace.map(e => [e.spawn, e.iter, e.dispatched]), [['verifier', 1, true], ['worker', 2, true], ['verifier', 2, true]], 'no worker gate decision for a call that is never made')
+  assert.match(result.mainSessionTodo.lifecycleEntries[1], /^## \[041\] proj-builder T-1 — verifier PASS, check only: the worker was not dispatched, ~\d+ tok verifier$/)
+  const { brief } = guardianAsked(calls)
+  assert.match(brief, /"workerStatus": "check_only"/)
+  assert.match(brief, /workerStatus=check_only means the kit resumed work that had already passed its check in an earlier batch and the engine dispatched the checker alone: no worker ran, by design\. One attempt with progress=false and zero worker tokens are expected there and are neither no-progress nor a dropped dispatch/)
+})
+
+test('check-only: a failed check is not retried, needs fix-retest, and under skip-dependents skips its dependents', async () => {
+  const { result, calls } = await run(mkArgs({ ...SKIP, rounds: 2, maxAttemptsPerTicket: 2, plan: [checkOnlyItem(), { ...mkPlan(2, { isCodeShipping: true })[1], dependsOn: ['T-1'] }] }), { verifier: failsOn('T-1') })
+  assert.equal(workerCalls(calls).length, 0); assert.equal(verifierCalls(calls).length, 1)
+  assert.deepEqual(result.results.map(r => [r.workerStatus, r.attempts, r.done, r.needsFixRetest]), [['check_only', 1, false, true], ['skipped', 0, false, false]])
+  assert.deepEqual(result.results[1].skippedBecauseOf, ['T-1']); assert.equal(result.allPassed, false)
+})
+
+test('check-only: a budget gate tripped before the ticket declines its checker, and the trace says so', async () => {
+  const { result, calls } = await spending(mkArgs({ ...STANDING, rounds: 2, budgetCeilingTokens: 1000, plan: [mkPlan(1, { isCodeShipping: true })[0], { ...checkOnlyItem(), ticket: 'T-2' }] }), 500)
+  assert.deepEqual(verifierCalls(calls).map(c => c.opts.label), ['T-1 · Verify']); assert.equal(result.results.length, 1)
+  assert.deepEqual(result.budgetStatus.gateTrace.map(e => [e.spawn, e.iter, e.dispatched]), [['worker', 1, true], ['verifier', 1, true], ['verifier', 2, false]])
+  assert.match(result.haltReason, /^token-burnout Q5/)
+})
+
+test('check-only: legal only as a boolean on a code-shipping item of a standing batch with no landing step', async () => {
+  for (const [name, args] of [['not a standing batch', mkArgs({ plan: [checkOnlyItem()] })], ['not code-shipping', mkArgs({ ...STANDING, plan: [checkOnlyItem({ isCodeShipping: false })] })],
+    ['a landing step', mkArgs({ ...STANDING, plan: [checkOnlyItem({ deliveryRequired: true })] })], ['not a boolean', mkArgs({ ...STANDING, plan: [checkOnlyItem({ checkOnly: 'yes' })] })]]) {
+    const { result, calls } = await run(args)
+    assert.equal(calls.length, 0, name); assert.ok(result.validationErrors.some(error => /checkOnly/.test(error)), name)
+  }
+})
