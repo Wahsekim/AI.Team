@@ -413,11 +413,15 @@ The Panel column names where the field shows: the top (app bar, project line), t
 | Footer | Collected at, timezone, sources found and missing | derived | Host clock and `Intl` timezone | Never. |
 
 Ticket status, first match wins: a `commits.json` entry with a sha is
-Committed; `verificationStatus` passed is Accepted · awaiting commit; worker
-`blocked` or `terminal_stop` is Blocked · awaiting PM; verification failed or a
-worker error is Verification not passed · awaiting PM; any other engine result
-is in progress; no result is Not dispatched, or, in an open batch,
-"progress not recorded in the instance".
+Committed; a worker status `skipped` is Not run, with the tickets it depends
+on; `verificationStatus` passed is Accepted · awaiting commit, unless the
+batch is closed and `after.json` does not give the ticket as `passed`: it is
+then Check passed · not committed, with the reason the close record gives
+(`waitsOn`, or the kit's check of its files), and its steps keep the
+checker's verdict; worker `blocked` or `terminal_stop` is Blocked · awaiting
+PM; verification failed or a worker error is Verification not passed ·
+awaiting PM; any other engine result is in progress; no result is Not
+dispatched, or, in an open batch, "progress not recorded in the instance".
 
 ## An open batch
 

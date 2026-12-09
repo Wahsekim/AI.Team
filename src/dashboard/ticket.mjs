@@ -15,6 +15,8 @@ const LIVE_TEXT = {
   returned: 'Finished. The outcome is recorded when the engine returns.',
 }
 
+const NOT_RUN = 'the engine did not run this ticket: one it depends on failed its check'
+
 const lastResult = (ret, id) => (ret?.results ?? []).filter(r => r.ticket === id).at(-1) ?? null
 
 const journalOf = (settlement, id) => settlement?.ticketRecords?.find(r => r.ticketId === id)?.journal?.events ?? []
@@ -28,12 +30,23 @@ function settledCalls(settlement, id, duty) {
 
 function statusOf({ result, afterTicket, committed, phase, live }) {
   if (committed) return 'committed'
-  if (result?.verificationStatus === 'passed' || afterTicket?.status === 'passed') return 'accepted'
+  if (result?.workerStatus === 'skipped') return 'skipped'
+  // The close record has the last word: it holds a ticket that passed its own check when one it is delivered with did not.
+  if (afterTicket) { if (afterTicket.status === 'passed') return 'accepted'; if (result?.verificationStatus === 'passed') return 'held' }
+  else if (result?.verificationStatus === 'passed') return 'accepted'
   if (WORKER[result?.workerStatus] === 'blocked') return 'blocked'
   if (result?.verificationStatus === 'failed' || WORKER[result?.workerStatus] === 'failed') return 'failed'
   if (result) return result.verificationStatus === 'running' ? 'checking' : 'running'
   if (live) return live.active ? (live.step === 'check' ? 'checking' : 'running') : live.ran ? 'ran' : 'queued'
   return phase === 'open' ? 'unrecorded' : 'queued'
+}
+
+// Why a ticket that did not fail its own check is not committed, as the engine return and the close record give it.
+function closeNoteOf(status, result, afterTicket) {
+  if (status === 'skipped') return { kind: 'skipped', tickets: afterTicket?.skippedBecauseOf ?? result.skippedBecauseOf ?? [] }
+  if (status !== 'held') return null
+  if (afterTicket.waitsOn?.length) return { kind: 'waitsOn', tickets: afterTicket.waitsOn }
+  return { kind: afterTicket.ticketFiles === 'failed' ? 'files' : 'held', tickets: [] }
 }
 
 const SETTLED_WHEN = 'figure exists at settlement, after the batch closes'
@@ -89,6 +102,7 @@ function modelOf(teamMode, duty, splitField) {
 }
 
 function execState(result, events, id, live) {
+  if (result?.workerStatus === 'skipped') return 'notRun'
   if (result) return WORKER[result.workerStatus] ?? 'failed'
   if (live?.windows.exec) return live.active && live.step === 'exec' ? 'running' : 'returned'
   const own = events.filter(e => e.assignmentId?.startsWith(`${id}.exec.`))
@@ -98,6 +112,7 @@ function execState(result, events, id, live) {
 function checkState(result, exec, live) {
   if (!result && live?.windows.check) return live.active ? 'running' : 'returned'
   if (!result) return 'pending'
+  if (exec === 'notRun') return 'notRun'
   const state = VERIFIER[result.verificationStatus]
   // A verifier that stopped on "no candidate" ran no command: grey, not a red verdict.
   if (exec === 'blocked' && state === 'failed' && !(result.verifier?.commandsRun ?? []).length) return 'stopped'
@@ -114,7 +129,7 @@ function commitState(status, committed, planned, run) {
 function focusOf(nodes) {
   const live = nodes.findIndex(n => ['running', 'failed', 'blocked'].includes(n.state))
   if (live >= 0) return live
-  return Math.max(0, nodes.findLastIndex(n => n.state !== 'pending'))
+  return Math.max(0, nodes.findLastIndex(n => !['pending', 'notRun'].includes(n.state)))
 }
 
 function node(key, fields) {
@@ -148,7 +163,7 @@ function execNode(c) {
     attempt: c.attempt,
     activity: result?.worker?.outcome ? available(result.worker.outcome, 'return.json results[].worker.outcome')
       : c.exec === 'running' ? derived(LIVE_TEXT.running, c.live.source) : c.exec === 'returned' ? derived(LIVE_TEXT.returned, c.live.source)
-      : unavailable('no worker result yet'),
+      : c.exec === 'notRun' ? notApplicable(NOT_RUN) : unavailable('no worker result yet'),
     detail: result?.worker?.notes ? available(result.worker.notes, 'return.json results[].worker.notes') : unavailable('no worker notes'),
     files: result ? available(result.worker?.filesTouched ?? [], 'return.json results[].worker.filesTouched') : unavailable('no worker result yet'),
     artifacts: [c.run.artifacts.return, c.run.artifacts.batch].filter(Boolean),
@@ -164,7 +179,7 @@ function checkNode(c) {
     attempt: c.check !== 'pending' && hasValue(c.attempt) ? c.attempt : unavailable('not dispatched'),
     activity: verifier?.summary ? available(verifier.summary, 'return.json results[].verifier.summary')
       : c.check === 'running' ? derived(LIVE_TEXT.checking, c.live.source) : c.check === 'returned' ? derived(LIVE_TEXT.returned, c.live.source)
-      : unavailable('no verifier result yet'),
+      : c.check === 'notRun' ? notApplicable(NOT_RUN) : unavailable('no verifier result yet'),
     detail: verifier ? available(commands || 'No verification command was run.', 'return.json results[].verifier.commandsRun') : unavailable('no verifier result yet'),
     failures: verifier?.failures ?? [],
     artifacts: [c.run.artifacts.return].filter(Boolean),
@@ -281,6 +296,7 @@ export function deriveTicket(spec, run) {
     goal: spec.goal ? available(spec.goal, 'batch.json tickets[].goal') : unavailable('no goal in the batch record'),
     acceptance: spec.acceptance ?? [],
     status: c.status,
+    closeNote: closeNoteOf(c.status, c.result, c.afterTicket),
     pmPending: Boolean(run.ret?.haltRequiresAcknowledgement) && ['blocked', 'failed'].includes(c.status),
     archivedWithoutCommit: Boolean(run.abandoned) && !c.commit,
     attempt: c.attempt,
