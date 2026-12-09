@@ -1433,6 +1433,33 @@ async function pressCopy({ writeText, execCommand }) {
   return { copied: 'copied' in button.dataset, failed: 'copyFailed' in button.dataset, leftInPage: inPage.size }
 }
 
+// The wires from each ticket to the batch tail sit at --wire; a title on more lines moves them down with the steps.
+function wiresFor(headHeights) {
+  const props = el => ({ style: { props: {}, setProperty(name, value) { this.props[name] = value } }, ...el })
+  const graph = props({})
+  const lanes = headHeights.map(() => props({ closest: () => graph }))
+  lanes.forEach((lane, i) => { lane.previousElementSibling = lanes[i - 1] ?? null })
+  const heads = headHeights.map((offsetHeight, i) => ({ offsetHeight, parentElement: lanes[i] }))
+  let report
+  const handlers = {}
+  runInNewContext(readFileSync(CLIENT, 'utf8'), {
+    document: {
+      documentElement: { dataset: {} }, addEventListener: (name, fn) => { handlers[name] = fn },
+      querySelectorAll: selector => (selector === '.lane-head' ? heads : []), querySelector: () => ({ dataset: {} }),
+    },
+    URLSearchParams, location: { hash: '' }, history: { replaceState() {} }, matchMedia: () => ({ matches: false }), setTimeout() {},
+    ResizeObserver: class { constructor(fn) { report = fn } observe() {} },
+  })
+  handlers.DOMContentLoaded()
+  report(heads.map(target => ({ target })))
+  return { lanes: lanes.map(lane => lane.style.props['--wire']), graph: graph.style.props['--wire'] }
+}
+
+test('a ticket title on two lines moves its wires down a line, and the tail follows the first ticket', () => {
+  assert.deepEqual(wiresFor([44, 22, 66]), { lanes: ['126px', '104px', '148px'], graph: '126px' })
+  assert.deepEqual(wiresFor([0]), { lanes: [undefined], graph: undefined })
+})
+
 test('the copy button says Copied only when the command reached the clipboard, and Copy failed otherwise', async () => {
   const denied = async () => { throw new Error('denied') }
   const cases = [
