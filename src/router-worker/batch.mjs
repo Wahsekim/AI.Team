@@ -528,12 +528,14 @@ function withinReview(batch, review, authorization, history) {
   return estimate;
 }
 
-export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = false, manifest, runner }) {
+export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = false, manifest, runner, canSleep }) {
   let lease = null, opened = false, instance, productRoot;
   const applied = [];
   try {
     let early;
     ({ instance, productRoot, limits: early } = liveTeam(teamRoot, instanceRoot));
+    const asleep = canSleep?.();
+    need(!asleep, asleep);
     need(!exists(join(instance, BATCH_FILE)) && !exists(join(instance, AFTER_FILE)), `A batch is already open (${BATCH_FILE}); close it with after and commit, or abort it, before starting another`);
     const standing = readBoundary(instance);
     need(!standing?.periodic || stateOf(standing) !== 'review', betweenOpen(standing?.runId));

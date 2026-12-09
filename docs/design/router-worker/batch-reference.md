@@ -64,6 +64,18 @@ budget per ticket. Those come from the team.
    decision of 2026-11-20). No ticket of the batch is blocked by an escalation
    the owner has not acknowledged (see "Review verdict, commit gate and
    escalation"; refused with `TICKET_ESCALATED`).
+
+   On a Mac, something must keep the host awake for the whole batch: a sleep
+   mid-run ends the workers' calls and the Guardian's, and the batch is held
+   whole. The CLI reads `pmset -g assertions` and needs a `caffeinate` with no
+   timer that holds `PreventUserIdleSystemSleep` or `PreventSystemSleep`. The
+   system-wide flags are not read: `powerd` holds one while the display is on,
+   the desktop app while it is busy, and a `caffeinate -t` ends on its own.
+   The refusal names the command, `caffeinate -i -w $PPID` in a background
+   Bash call of the PM session (`$PPID` is the session there, so the hold
+   lasts as long as it does); a headless PM started as `caffeinate -i claude
+   -p ...` passes too. With the lid closed on battery a Mac sleeps whatever is
+   held: keep it open or on power. Other hosts are not checked.
 2. **The tickets**: each is complete, and no two tickets claim the same file,
    except a file the later one lists in `sharedPaths` (see the field). A
    folder grant claims every file under it; for this question alone paths are

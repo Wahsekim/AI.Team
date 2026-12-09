@@ -83,6 +83,7 @@ import { saveLeftWork } from '../src/router-worker/batch-left.mjs';
 import { periodicBrief, judgePeriodic, recordPeriodicNoAnswer, outsideBrief, judgeOutside, recordOutsideNoAnswer } from '../src/router-worker/review-periodic.mjs';
 import { monitoringOf, archivedMonitoring, MEANING } from '../src/router-worker/monitoring.mjs';
 import { smokeFor, smokeLine } from '../src/router-worker/smoke-evidence.mjs';
+import { canSleep } from '../src/router-worker/host-awake.mjs';
 
 // Printed beside a settlement, not sealed in it: the PM may attest the run after settling it.
 const attested = (record, root) => record.errors ? record : { ...record, monitoring: (m => ({ ...m, meaning: MEANING[m.status] }))(monitoringOf(resolve(root), record.runId)) };
@@ -216,7 +217,7 @@ function manifest(args, { teamRoot, productRoot, allowDirty }) {
 let batch; try { batch = JSON.parse(readFileSync(file, 'utf8')); } catch { batch = undefined; }
 const instanceRoot = resolve(instance);
 const result = batch === undefined ? { errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: `${file} is not readable JSON` }] }
-  : await beforeBatch({ teamRoot: join(instanceRoot, 'kit'), instanceRoot, batch, startAsIs: others.includes('--start-as-is'), manifest });
+  : await beforeBatch({ teamRoot: join(instanceRoot, 'kit'), instanceRoot, batch, startAsIs: others.includes('--start-as-is'), manifest, canSleep });
 // The first entries of each list and their counts; the whole lists stay in the record.
 const SHOWN = 5, shortChanges = ({ previous, added, removed }) => {
   const more = Math.max(0, added.length - SHOWN) + Math.max(0, removed.length - SHOWN);

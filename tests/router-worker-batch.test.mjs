@@ -16,6 +16,9 @@ import { DEFAULT_LIMITS, proposeLimits, changeLimits, boundLimits } from '../src
 import { fixture, git, runUnderHook, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { digest } from '../src/loop/contracts.mjs';
+import { stayAwake } from './support/awake.mjs';
+
+stayAwake();
 
 const refusal = result => result.errors?.[0];
 const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, methods: { check: 'none' }, ...extra });
@@ -293,6 +296,12 @@ test('start as is: a repository that is not clean starts only on the explicit wo
 
 // The CLI runs the batch's commands on the base tree for real: the product's 'npm test' passes.
 const npmTestPasses = f => { writeFileSync(join(f.product, 'package.json'), '{"private": true, "scripts": {"test": "exit 0"}}\n'); git(f.product, 'add', 'package.json'); git(f.product, 'commit', '-q', '-m', 'package'); return f; };
+
+test('before refuses on a host that can sleep, before anything is taken or written', async t => {
+  const f = live(t), refused = refusal(await f.before(batchOf(ticket('US-01', ['src/a.js'])), { canSleep: () => 'Nothing keeps this Mac awake for the whole batch' }));
+  assert.equal(refused.code, 'BATCH_REFUSED'); assert.match(refused.reason, /Nothing keeps this Mac awake/); f.untouched();
+  assert.equal((await f.before(batchOf(ticket('US-01', ['src/a.js'])), { canSleep: () => null })).errors, undefined);
+});
 
 test('CLI: before prints the batch record with the preflight manifest chained into the arguments; exit 0 open, 2 refused, 1 usage', t => {
   const f = npmTestPasses(live(t)), file = join(f.base, 'batch.json'), run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });

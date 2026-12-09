@@ -18,6 +18,9 @@ import { digest } from '../src/loop/contracts.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { live, runBatch, transcriptOf, reportOf, failing, briefReads, flaggedReads, COMMANDS } from './fixtures/router-worker/review.mjs';
+import { stayAwake } from './support/awake.mjs';
+
+stayAwake();
 
 const MARK = 'ZQXMARK';
 const handedBack = report => `Review done.\n\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n`;

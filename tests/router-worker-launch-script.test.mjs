@@ -10,6 +10,9 @@ import { readLease } from '../src/router-worker/lease.mjs';
 import { runWorkflow, makeAgentImpl, makeBudget } from '../scripts/lib/workflow-harness.mjs';
 import { fixture, git, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 import { bytesDigest } from '../src/loop/contracts.mjs';
+import { stayAwake } from './support/awake.mjs';
+
+stayAwake();
 
 const LAUNCH = 'rw-batch-launch.js', ENGINE = '.claude/workflows/run-n-rounds.js';
 const ticket = (id, paths) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, methods: { check: 'none' } });
