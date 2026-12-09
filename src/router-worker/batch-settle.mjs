@@ -120,11 +120,12 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
     const tickets = settled.ticketRecords.map(({ settlement }) => ({ ticket: settlement.ticketId, authorizedTokens: settlement.authorizedTokens, spentTokens: settlement.spentTokens, remainingTokens: settlement.remainingTokens, budgetGate: settlement.budgetGate }));
     // Reported for the owner, who decides: tickets over, or above 80% of, their authorization.
     // A call that did not finish (an API error, a host that slept) spent what the failure cost, not what its ticket needs.
-    const cut = new Set([...settled.calls.filter(call => call.finished === false).map(call => call.ticket), ...result.results.filter(entry => ['null_result', 'error'].includes(entry.workerStatus)).map(entry => entry.ticket)]);
+    // A checker dispatched with no verdict back died, whatever the meter could read of its end.
+    const cut = new Set([...settled.calls.filter(call => call.finished === false).map(call => call.ticket), ...result.results.filter(entry => ['null_result', 'error'].includes(entry.workerStatus) || (entry.verifierDispatched === true && entry.verificationStatus === 'missing')).map(entry => entry.ticket)]);
     const near = tickets.filter(entry => 5 * entry.spentTokens > 4 * entry.authorizedTokens);
     const entryOf = (list, rest) => { const most = Math.max(0, ...list.map(entry => entry.spentTokens));
       return list.length ? [{ limit: 'authorizationPerTicket', observed: most, current: list[0].authorizedTokens, ...rest(most), tickets: list.map(entry => entry.ticket) }] : []; };
-    const unmeasured = entryOf(near.filter(entry => cut.has(entry.ticket)), () => ({ proposal: null, note: 'a worker call of the ticket did not finish, so its spend does not measure the ticket; nothing is proposed from it' }));
+    const unmeasured = entryOf(near.filter(entry => cut.has(entry.ticket)), () => ({ proposal: null, note: 'a call of the ticket did not finish or gave no result, so its spend does not measure the ticket; nothing is proposed from it' }));
     const limits = [...entryOf(near.filter(entry => !cut.has(entry.ticket)), most => ({ proposal: { authorizationPerTicket: proposedTokens(most) } })), ...unmeasured];
     // A worker call that used every turn its staffing allows stopped there; staffing is not a limit, so it is named here.
     const staffing = readJSON(join(instance, 'profiles/team-mode.json'))?.staffing ?? {}, turnsOf = call => (meter?.subagents ?? []).find(row => row?.agentId === call.agentId)?.uniqueMessages;

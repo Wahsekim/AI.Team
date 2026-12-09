@@ -858,8 +858,9 @@ The record is `rw-batch-settlement.json`, archived with the batch
 one `authorizationPerTicket` entry when a ticket used more than 80% of its
 authorization: the largest usage observed, the tickets, and a proposal; a
 ticket with a worker call that did not finish (an API error, a host that
-slept), or whose engine result is `null_result` or `error`, is named in an
-entry of its own with no proposal, since its spend does not measure it; and
+slept), whose engine result is `null_result` or `error`, or whose checker
+the engine dispatched and got no verdict from (`verificationStatus`
+`missing`), is named in an entry of its own with no proposal, since its spend does not measure it; and
 one `staffing.<duty>.maxTurns` entry when a worker call used every turn its
 staffing allows (the meter's `uniqueMessages`), which is how a call that ended
 without a report stopped at its turn limit. Staffing is not a limit: the entry
