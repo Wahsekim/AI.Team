@@ -55,8 +55,8 @@ test('left saves the work each ticket of an archived batch left in the work tree
   assert.match(aborted.next, /rw-batch\.mjs left --instance/, 'abort names the command for the rest of the work');
   const saved = left(f);
   assert.equal(saved.status, 0, JSON.stringify(saved.refused));
-  assert.deepEqual(saved.out.tickets, [{ ticket: 'US-01', state: 'patch', patch: at('US-01'), by: 'left', resume: at('US-01') },
-    { ticket: 'US-03', state: 'patch', patch: held, by: 'abort', resume: held }, { ticket: 'US-02', state: 'patch', patch: at('US-02'), by: 'after', resume: at('US-02') }]);
+  assert.deepEqual(saved.out.tickets, [{ ticket: 'US-01', state: 'patch', patch: at('US-01'), by: 'left', resume: at('US-01'), checkOnly: true },
+    { ticket: 'US-03', state: 'patch', patch: held, by: 'abort', resume: held, checkOnly: true }, { ticket: 'US-02', state: 'patch', patch: at('US-02'), by: 'after', resume: at('US-02') }]);
   assert.deepEqual(saved.out.outside, ['notes.txt']); assert.deepEqual(changed(f), ['notes.txt'], 'the path of no ticket is left as it is');
   assert.equal(inTree(f, 'src/app.js'), 'export const x = 1;\n'); assert.match(saved.out.next, /"resume".*notes\.txt/);
   assert.match(f.ledger(), new RegExp(`BATCH ${open.runId} LEFT WORK SAVED by rw-batch\\.mjs left: US-01 ${at('US-01')}; 1 path\\(s\\) of no ticket left as they are \\(notes\\.txt\\)\\.`));

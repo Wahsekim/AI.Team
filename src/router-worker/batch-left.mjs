@@ -8,6 +8,7 @@ import { Refusal, intact, LEFT_COMMAND } from './batch-close.mjs';
 import { setAside, heldAt, savedWhole, productState, attributable, resolving, BY_HAND } from './review-resolve.mjs';
 import { resumePlan } from './batch-resume.mjs';
 import { committedIn } from './earlier-runs.mjs';
+import { passedIn, needsExec } from './batch-check-only.mjs';
 
 // ADR 0010, amendment of 2026-11-26: the work an archived batch left in the product work tree is saved as one patch per
 // ticket in the team folder and taken out of the tree, so that it comes back only as the resume of a later ticket. A patch
@@ -108,7 +109,8 @@ export function saveLeftWork({ teamRoot, instanceRoot, runId }) {
       if (out.state === 'not-in-tree') return null;
       if (out.state === 'in-tree') return { entry: { ticket: ticket.id, ...out, ...(whole ? { patch: whole } : {}) }, now: false };
       const by = out.patch === byAfter.get(ticket.id)?.patch ? 'after' : out.patch.startsWith(`${LEFT}/`) ? 'left' : resolved.has(ticket.id) ? 'resolve' : 'abort', also = [...new Set(found)].filter(path => path && path !== out.patch && exists(join(instance, path)));
-      return { entry: { ticket: ticket.id, state: 'patch', patch: out.patch, by, ...(also.length ? { also } : {}), ...resumeOf({ instance, productRoot, ticket, patch: out.patch }) }, now: inTree };
+      const resume = resumeOf({ instance, productRoot, ticket, patch: out.patch }), alone = resume.resume && !needsExec(ticket) && !passedIn(instance, ticket.id, resume.resume).problem;
+      return { entry: { ticket: ticket.id, state: 'patch', patch: out.patch, by, ...(also.length ? { also } : {}), ...resume, ...(alone ? { checkOnly: true } : {}) }, now: inTree };
     }).filter(Boolean);
 
     const entries = done.map(({ entry }) => entry), now = done.filter(({ now: saved }) => saved).map(({ entry }) => entry), stuck = entries.filter(entry => entry.state === 'in-tree');
@@ -116,6 +118,7 @@ export function saveLeftWork({ teamRoot, instanceRoot, runId }) {
     const next = [advice.ready, advice.refused,
       entries.some(entry => entry.also) ? `These tickets also have a patch written before the one named: ${entries.filter(entry => entry.also).map(entry => `${entry.ticket} (${entry.also.join(', ')})`).join(', ')}` : '',
       advice.stuck,
+      entries.some(entry => entry.checkOnly) ? `These tickets passed their check in this batch: ${entries.filter(entry => entry.checkOnly).map(entry => entry.ticket).join(', ')}. With "checkOnly": true beside "resume", on the same product HEAD and with the ticket unchanged, the next batch runs their checker alone, with no exec call` : '',
       claimed.length ? `These changed paths are work a ticket of another archived batch left, and were left as they are: ${claimed.slice(0, 10).map(entry => `${plain(entry.path)} (${entry.ticket} of batch ${entry.runId})`).join(', ')}${claimed.length > 10 ? ', ...' : ''}; save it with: ${[...new Set(claimed.map(entry => entry.runId))].map(run => `${LEFT_COMMAND} --run ${run}`).join(', then ')}` : '',
       unclaimed.length ? `These changed paths are no ticket's work and were left as they are: ${listed(unclaimed)}; commit or discard them by hand, or start the next batch as is` : ''].filter(Boolean);
     const savedAt = new Date().toISOString();
