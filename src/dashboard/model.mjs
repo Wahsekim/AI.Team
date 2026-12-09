@@ -73,7 +73,7 @@ export const FIELD_STATES = ['available', 'derived', 'counting', 'stale', 'not-a
 
 export const BATCH_PHASES = ['open', 'returned', 'closed', 'committed', 'archived']
 
-export const TICKET_STATUSES = ['committed', 'accepted', 'checking', 'running', 'ran', 'failed', 'blocked', 'queued', 'unrecorded']
+export const TICKET_STATUSES = ['committed', 'accepted', 'checking', 'running', 'ran', 'failed', 'blocked', 'held', 'skipped', 'queued', 'unrecorded']
 
 // tone drives colour; the label always carries the state in text as well.
 export const NODE_STATES = {
@@ -87,6 +87,7 @@ export const NODE_STATES = {
   returned: { tone: 'grey', symbol: null },
   pending: { tone: 'grey', symbol: null },
   skipped: { tone: 'grey', symbol: null },
+  notRun: { tone: 'grey', symbol: null },
 }
 
 const make = (state, value, source, reason) => ({ state, value, source, reason })

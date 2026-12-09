@@ -32,6 +32,7 @@ const KIT = {
   'agents/lifecycle.md': '# Lifecycle\n', 'agents/lessons.md': '# Lessons\n', 'memory/pm.md': '# PM Memory\n', 'pm-decisions.md': '# PM Decisions\n',
   'agents/backend.md': '# Backend\n\n## Base Agent\n\nsynthetic\n', 'agents/qa.md': '# QA\n\n## Base Agent\n\nsynthetic\n',
   'agents/pm.md': '# PM\n', 'docs/process-index.md': '# Process index\n',
+  'docs/étape*.md': '# Kit step\n', 'docs/étapes.md': '# Kit steps\n',
   '.gitignore': 'charter.md\nprofiles/project.md\nprofiles/stack.md\nagents/roster.md\nagents/_shared/verify-discipline.md\n.claude/agents/*.md\n.venv/\nmessages/*.md\n',
 }
 
@@ -158,6 +159,56 @@ test('committed, staged and unstaged project changes are all retained against th
     assert.equal(await readFile(join(next, 'pm-decisions.md'), 'utf8'), '# PM Decisions\nstaged decision\n')
     assert.equal(await readFile(join(next, 'docs/staged-project.md'), 'utf8'), '# Staged\n')
     assert.match(await readFile(join(next, 'migration-review/agents/pm.md.diff'), 'utf8'), /\+Unstaged PM edit\./)
+  })
+})
+
+// Git quotes these names by default (core.quotePath); the migration must use the literal path.
+const ODD_NAMES = ['étude.md', '项目说明.md', 'with space.md', 'tab\there.md', 'say "hi".md', 'back\\slash.md', 'glob*.md']
+
+test('project files with non-ASCII or special characters are migrated byte for byte, committed, staged or untracked', async () => {
+  await withLegacy(async ({ old, next }) => {
+    const baseline = (await git(old, 'rev-parse', 'HEAD')).stdout.trim()
+    const files = state => Object.fromEntries(ODD_NAMES.map(name => [`docs/${state}/${name}`, `# ${state} ${name}\n`]))
+    await write(old, files('committed')); await git(old, 'add', 'docs/committed'); await git(old, 'commit', '-q', '-m', 'local docs')
+    await write(old, files('staged')); await git(old, 'add', 'docs/staged')
+    await write(old, files('untracked'))
+    const { code, out } = await migrate('--baseline', baseline, old, next)
+    assert.equal(code, 0, out); assert.match(out, /RESULT: MIGRATED/); assert.doesNotMatch(out, /WARN - .*deleted in OLD/)
+    for (const state of ['committed', 'staged', 'untracked']) {
+      for (const rel of Object.keys(files(state))) assert.deepEqual(await readFile(join(next, rel)), await readFile(join(old, rel)), rel)
+    }
+  })
+})
+
+test('an edited kit file with a non-ASCII or glob name is routed to review with its own diff only', async () => {
+  await withLegacy(async ({ old, next }) => {
+    await appendFile(join(old, 'docs/étape*.md'), 'Project step.\n')
+    await appendFile(join(old, 'docs/étapes.md'), 'Project steps.\n')
+    const { code, out } = await migrate(old, next)
+    assert.equal(code, 0, out); assert.match(out, /PORT - docs\/étape\*\.md: local edits/); assert.match(out, /RESULT: MIGRATED/)
+    const diff = await readFile(join(next, 'migration-review/docs/étape*.md.diff'), 'utf8')
+    assert.match(diff, /\+Project step\./); assert.doesNotMatch(diff, /Project steps/)
+    assert.match(await readFile(join(next, 'kit-upgrade-review.md'), 'utf8'), /^- \[ \] docs\/étape\*\.md <- local edits to a kit file/m)
+  })
+})
+
+test('a project path that contains a newline fails the migration', async () => {
+  for (const stage of [false, true]) {
+    await withLegacy(async ({ old, next }) => {
+      await write(old, { 'docs/line\nbreak.md': '# Newline\n' })
+      if (stage) await git(old, 'add', 'docs')
+      const { code, out } = await migrate(old, next)
+      assert.notEqual(code, 0, out); assert.doesNotMatch(out, /RESULT: MIGRATED/); assert.match(out, /RESULT: MIGRATION-FAILED/)
+      assert.match(out, /newline/)
+    })
+  }
+})
+
+test('an old checkout whose files Git cannot list fails the migration instead of migrating nothing', async () => {
+  await withLegacy(async ({ old, next }) => {
+    await write(old, { 'docs/notes.md': '# Notes\n', '.git/index': 'not an index\n' })
+    const { code, out } = await migrate(old, next)
+    assert.notEqual(code, 0, out); assert.doesNotMatch(out, /RESULT: MIGRATED/); assert.match(out, /FAIL - list:/)
   })
 })
 

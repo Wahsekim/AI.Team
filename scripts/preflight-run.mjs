@@ -22,7 +22,8 @@
 //      the candidate the run starts from.
 // It then hashes the full policy/input bundle (wrappers, role files, charter,
 // profiles, shared rules, decisions, product primer, engine, args) so a
-// mid-run edit is detectable at reconciliation. In a two-root instance the bundle
+// mid-run edit is detectable at reconciliation, by running it again on the kept
+// args. In a two-root instance the bundle
 // also covers kit/ policy files, kit ADRs and kit.lock, and the kit must be at
 // its pin with an engine identical to the instance copy. Static only: it cannot see the
 // runtime's registry — record capability uncertainty rather than pretend.
@@ -136,7 +137,7 @@ if (opts.sessionStarted) {
 } else warn('session', 'no --session-started given: wrapper freshness vs the live session is UNKNOWN (the runtime may not have reloaded new wrappers)')
 
 // ---- 5. product root (optional): git repo, clean tree, candidate = HEAD
-let product = null
+let product = null, productDirty = null
 if (opts.productRoot) {
   const pr = resolve(opts.productRoot)
   if (!existsSync(pr) || !statSync(pr).isDirectory()) fail('product-root', `${pr} does not exist or is not a directory`)
@@ -149,8 +150,9 @@ if (opts.productRoot) {
     const dirty = status.status === 0 ? status.stdout.trim().length > 0 : null
     if (dirty === true) (opts.allowDirty ? warn : fail)('product-root', `${pr} has uncommitted changes — the candidate is not a clean attested tree${opts.allowDirty ? ' (allowed by --allow-dirty-product)' : ' (pass --allow-dirty-product to record it as a warning)'}`)
     const primerPath = ['CLAUDE.md', 'AGENTS.md'].map(f => join(pr, f)).find(existsSync) || null
+    productDirty = dirty
     product = {
-      root: pr, candidate: head.status === 0 ? head.stdout.trim() : null, dirty,
+      root: pr, candidate: head.status === 0 ? head.stdout.trim() : null,
       primer: primerPath ? { path: relative(pr, primerPath), sha256: sha256(readFileSync(primerPath)) } : null,
     }
   }
@@ -209,18 +211,26 @@ if (failures.length) {
   process.exit(2)
 }
 
+// The digest is compared by running this again on the arguments the run kept (docs/engine.md). Those hold the digest itself
+// and lie at another path; by then the run has changed the work tree, a file may have been written again with the same bytes
+// (which the session check would refuse), and the CLI may have updated itself. Such facts are recorded as observed, outside
+// the bundle the digest covers.
+const { launchManifestDigest: _echoed, ...launched } = A
+const content = ({ mtimeUtc: _modified, ...record }) => record
+const engine = fileRecord(ENGINE)
 const bundle = {
   teamRoot: ROOT,
-  engine: fileRecord(ENGINE),
-  args: { path: resolve(opts.argsPath), sha256: sha256(argsText), canonicalDigest: sha256(canonical(A)), bytes: Buffer.byteLength(argsText),
+  engine: content(engine),
+  args: { canonicalDigest: sha256(canonical(launched)),
     planItems: plan.length, executionMode: A.executionMode ?? null, rounds: A.rounds ?? null, runId: A.runId ?? null,
     titledItems: plan.filter(p => typeof p.title === 'string').length, deliveryRequiredItems: plan.filter(p => p.deliveryRequired === true).length },
-  agents, policies, product,
+  agents: Object.fromEntries(Object.entries(agents).map(([type, record]) => [type, content(record)])), policies, product,
   ...(kit ? { kit } : {}),
-  runtime: { claudeVersion, node: process.version },
-  session,
 }
-const manifest = { schemaVersion: 1, createdAtUtc: new Date().toISOString(), launchManifestDigest: sha256(canonical(bundle)), bundle }
+const observed = { argsFile: { path: resolve(opts.argsPath), sha256: sha256(argsText), bytes: Buffer.byteLength(argsText) }, productDirty,
+  modified: Object.fromEntries([engine, ...Object.values(agents)].map(record => [record.path, record.mtimeUtc])),
+  runtime: { claudeVersion, node: process.version }, session }
+const manifest = { schemaVersion: 2, createdAtUtc: new Date().toISOString(), launchManifestDigest: sha256(canonical(bundle)), bundle, observed }
 const text = `${JSON.stringify(manifest, null, 2)}\n`
 if (opts.out) writeFileSync(resolve(opts.out), text)
 else process.stdout.write(text)

@@ -111,9 +111,14 @@ is_role() {
 COPY=""
 PORT=""
 PORT_FILES=""
+# COPY, PORT and PORT_FILES hold one path per line.
+no_newline() {
+  case "$1" in *$'\n'*) failmig "path: $(printf '%q' "$1") contains a newline and cannot be migrated; rename it in OLD and rerun" ;; esac
+}
 # A project file: copied, unless the new kit ships the same path (it would shadow it).
 project_file() {
   junk "$1" && return 0
+  no_newline "$1"
   if [ -e "$NEW/kit/$1" ] && ! is_ledger "$1" && ! is_role "$1"; then
     PORT_FILES="$PORT_FILES$1
 "
@@ -122,16 +127,20 @@ project_file() {
 "
   fi
 }
-# Untracked and ignored files, one path per line (directories expanded).
-while IFS= read -r f; do
+# Each list goes to a file first: read from a pipe, a failed listing would pass for an empty one.
+LISTS=$(mktemp -d) || failmig "list: no temporary directory for the file lists"
+trap 'rm -rf "$LISTS"' EXIT
+{ git -C "$OLD" ls-files -z --others > "$LISTS/others" && git -C "$OLD" diff --name-status -z --no-renames "$BASE" > "$LISTS/changed"; } \
+  || failmig "list: Git could not list the files of OLD; repair the checkout and rerun"
+# Untracked and ignored files (directories expanded); -z gives literal paths, unquoted.
+while IFS= read -r -d '' f; do
   [ -n "$f" ] || continue
   project_file "$f"
-done <<EOF_OTHERS
-$(git -C "$OLD" ls-files --others)
-EOF_OTHERS
+done < "$LISTS/others"
 # Everything that differs from the kit baseline: local commits, index and work tree.
-while IFS="	" read -r status f; do
+while IFS= read -r -d '' status && IFS= read -r -d '' f; do
   [ -n "$f" ] || continue
+  no_newline "$f"
   [ -f "$OLD/$f" ] || { echo "WARN - $f: kit file deleted in OLD; not migrated"; continue; }
   if [ "$status" = "A" ]; then
     project_file "$f"
@@ -142,9 +151,7 @@ while IFS="	" read -r status f; do
     PORT="$PORT$f
 "
   fi
-done <<EOF_CHANGED
-$(git -C "$OLD" diff --name-status --no-renames "$BASE")
-EOF_CHANGED
+done < "$LISTS/changed"
 
 COPIED=0
 while IFS= read -r f; do
@@ -173,7 +180,7 @@ while IFS= read -r f; do
   echo "PORT - $f: local edits to a kit file; port by hand into the instance (diff: migration-review/$f.diff)"
   [ "$DRY" = 1 ] && continue
   mkdir -p "$(dirname "$NEW/migration-review/$f")" || failmig "mkdir: migration-review failed"
-  git -C "$OLD" diff "$BASE" -- "$f" > "$NEW/migration-review/$f.diff" || failmig "diff: $f failed"
+  git -C "$OLD" --literal-pathspecs diff "$BASE" -- "$f" > "$NEW/migration-review/$f.diff" || failmig "diff: $f failed"
   review_item "$f <- local edits to a kit file (migration-review/$f.diff)"
 done <<EOF_PORT
 $PORT

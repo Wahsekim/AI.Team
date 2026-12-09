@@ -402,6 +402,61 @@ function secondRun(inst, { sha = 'b'.repeat(40) } = {}) {
   return inst
 }
 
+// A closed, uncommitted batch of two tickets, T-1 and T-2: each result and each entry of the close record is the caller's.
+function pairRun(inst, results, closed) {
+  const dir = join(secondRun(inst), 'batches', RUN2), ids = ['T-1', 'T-2']
+  rmSync(join(dir, 'commit.json'))
+  editJSON(join(dir, 'batch.json'), b => ({ ...b, tickets: ids.map(id => ({ ...b.tickets[0], id })), args: { ...b.args, plan: ids.map(id => ({ ...b.args.plan[0], ticket: id })) } }))
+  editJSON(join(dir, 'return.json'), r => ({ ...r, results: results.map((over, i) => ({ ...r.results[0], iter: i + 1, ticket: ids[i], ...over })) }))
+  editJSON(join(dir, 'after.json'), a => ({ ...a, commits: [], tickets: closed.map((entry, i) => ({ id: ids[i], changedPaths: [], ...entry })) }))
+  return inst
+}
+const NOT_PASSED = { workerStatus: 'succeeded', verificationStatus: 'failed', needsFixRetest: true, verifier: { summary: 'One test fails.', failures: ['npm test'], commandsRun: [{ command: 'npm test', exitCode: 1 }] } }
+const SKIPPED = { workerStatus: 'skipped', verificationStatus: 'skipped', executionStatus: 'skipped', worker: null, verifier: null, workerTokens: 0, verifierTokens: 0, attempts: 0, needsFixRetest: false, skippedBecauseOf: ['T-1'] }
+
+test('a ticket that passed its own check and is held at batch close is not shown as accepted', () => {
+  const inst = pairRun(instance(), [{}, NOT_PASSED], [
+    { status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'passed', waitsOn: ['T-2'] },
+    { status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'failed' }])
+  const snap = collect(inst, OPTS), [held, failed] = snap.batch.value.tickets, html = render(snap)
+  assert.equal(snap.batch.value.acceptedCount.value, 0)
+  assert.deepEqual([held.status, failed.status], ['held', 'failed'])
+  assert.deepEqual(held.nodes.map(n => n.state), ['done', 'done', 'pending'], 'the checker verdict stays as step history')
+  assert.match(html, /data-ticket="T-1"[^]*?data-status="held">Held at batch close · not committed<[^]*?data-close-note>It waits on T-2, which did not pass\.</)
+  assert.ok(!html.includes('Accepted · awaiting commit'), 'no ticket label contradicts 0 accepted')
+  editJSON(join(inst, 'batches', RUN2, 'after.json'), a => ({ ...a, tickets: a.tickets.map(t => (t.id === 'T-1' ? { ...t, waitsOn: undefined, ticketFiles: 'failed' } : t)) }))
+  assert.match(page(inst), /data-ticket="T-1"[^]*?data-status="held"[^]*?data-close-note>The kit&#39;s check of its files failed\.</)
+})
+
+test('a ticket the close record does not pass for a reason of its own keeps that reason, and is never shown in progress', () => {
+  const close = (result, entry) => collect(pairRun(instance(), [result, {}], [entry, { status: 'passed' }]), { ...OPTS }).batch.value.tickets[0]
+  const blocked = close({ workerStatus: 'blocked', needsRecovery: true }, { status: 'not-passed', workerStatus: 'blocked', verificationStatus: 'passed' })
+  assert.deepEqual([blocked.status, blocked.closeNote], ['blocked', null], 'a blocked worker whose check passed is blocked, not held by another ticket')
+  const idle = close({ workerStatus: 'no_progress', needsRecovery: true }, { status: 'not-passed', workerStatus: 'no_progress', verificationStatus: 'passed' })
+  assert.deepEqual([idle.status, idle.nodes.map(n => n.state)], ['held', ['failed', 'done', 'pending']], 'a passed check is not labelled as a verification that did not pass')
+  const halted = (result, entry) => { const inst = pairRun(instance(), [result, {}], [entry, { status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'passed', waitsOn: ['T-1'] }])
+    editJSON(join(inst, 'batches', RUN2, 'return.json'), r => ({ ...r, haltRequiresAcknowledgement: true })); return collect(inst, OPTS).batch.value.tickets.map(t => t.pmPending) }
+  assert.deepEqual(halted({ workerStatus: 'no_progress', needsRecovery: true }, { status: 'not-passed', workerStatus: 'no_progress', verificationStatus: 'passed' }), [true, false], 'the halt waits for the PM on the ticket that stopped it, not on one held with it')
+  const pending = close({ done: false, deliveryStatus: 'pending' }, { status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'passed' })
+  assert.deepEqual([pending.status, pending.closeNote], ['held', { kind: 'held', tickets: [] }])
+  assert.match(render(collect(pairRun(instance(), [{ done: false }, {}], [{ status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'passed' }, { status: 'passed' }]), OPTS)),
+    /data-ticket="T-1"[^]*?data-status="held"[^]*?data-close-note>The close record gives it as not passed\.</)
+})
+
+test('a ticket skipped for a failed dependency is shown as not run, with the ticket it depends on', () => {
+  const inst = pairRun(instance(), [NOT_PASSED, SKIPPED], [
+    { status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'failed' },
+    { status: 'not-run', skippedBecauseOf: ['T-1'] }])
+  const snap = collect(inst, OPTS), skipped = snap.batch.value.tickets[1], html = render(snap)
+  assert.equal(skipped.status, 'skipped')
+  assert.deepEqual(skipped.nodes.map(n => n.state), ['notRun', 'notRun', 'pending'])
+  assert.match(html, /data-ticket="T-2"[^]*?data-status="skipped">Not run<[^]*?data-close-note>It depends on T-1, whose check failed\.</)
+  const lane = html.slice(html.indexOf('data-ticket="T-2"'), html.indexOf('class="tail"'))
+  assert.ok(!lane.includes('Implementation in progress') && !lane.includes('Not passed'), 'neither in progress nor failed')
+  rmSync(join(inst, 'batches', RUN2, 'after.json'))
+  assert.equal(collect(inst, OPTS).batch.value.tickets[1].status, 'skipped', 'the engine return says so before the batch is closed')
+})
+
 test('what this instance can never know is left out, not printed as unavailable (A8)', () => {
   const snap = collect(join(FIXTURES, 'rw-instance'), OPTS)
   const html = render(snap)

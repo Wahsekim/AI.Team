@@ -209,3 +209,66 @@ test('pin-kit refuses to run while another pin-kit holds the instance lock', asy
     await assert.rejects(readFile(join(root, '.pin-lock')), 'the lock is released after a run')
   })
 })
+
+// Seeds installed under another name: wrappers and role files are review targets too.
+const reviewOf = root => readFile(join(root, 'kit-upgrade-review.md'), 'utf8')
+const itemsFor = (review, seed) => [...review.matchAll(new RegExp(`^- \\[[ x]\\] (.+) <- kit/${seed.replace(/\./g, '\\.')} \\(`, 'gm'))].map(m => m[1])
+
+test('a role-wrapper seed change lists every installed wrapper once, keeps wrapper edits, and a retry adds no duplicate', async () => {
+  await withUpgradeableInstance(async ({ upstream, root, kit }) => {
+    const seed = 'agents/_seeds/role-wrapper.template.md'
+    await write(root, {
+      '.claude/agents/demo-backend.md': '# demo-backend\n\nwrapper\n',
+      '.claude/agents/demo-qa lead.md': '# demo-qa lead\n\nwrapper with a local edit\n',
+      '.claude/agents/README.md': '# Wrappers\n',
+      '.claude/agents/x.template.md': '# {{ROLE}}\n',
+    })
+    const workflows = join(root, '.claude/workflows')
+    await release(upstream, { [seed]: '# {{ROLE}} wrapper v2\n', '.claude/workflows/run-n-rounds.js': '// engine v2\n' }, 'v2')
+    await git(kit, 'pull', '-q', '--ff-only')
+    await exec('chmod', ['555', workflows])
+    const failed = await pin(root)
+    await exec('chmod', ['755', workflows])
+    assert.equal(failed.code, 1, failed.out)
+    assert.deepEqual(itemsFor(await reviewOf(root), seed), ['.claude/agents/demo-backend.md', '.claude/agents/demo-qa lead.md'])
+    assert.match(failed.out, /^REVIEW - \.claude\/agents\/demo-qa lead\.md: kit\/agents\/_seeds\/role-wrapper\.template\.md changed/m)
+    assert.doesNotMatch(failed.out, /REVIEW - .*(README|x\.template)\.md/)
+    const reviewPath = join(root, 'kit-upgrade-review.md')
+    await writeFile(reviewPath, (await reviewOf(root)).replace(/^- \[ \] (\.claude\/agents\/demo-backend\.md <- .*)$/m, '- [x] $1 — ported'))
+    const retry = await pin(root)
+    assert.equal(retry.code, 0, retry.out); assert.match(retry.out, /RESULT: KIT-PINNED/)
+    const review = await reviewOf(root)
+    assert.deepEqual(itemsFor(review, seed), ['.claude/agents/demo-backend.md', '.claude/agents/demo-qa lead.md'], 'no item is appended twice')
+    assert.match(review, /^- \[x\] \.claude\/agents\/demo-backend\.md <- .* — ported$/m, 'a ticked item stays ticked')
+    assert.equal(await readFile(join(root, '.claude/agents/demo-qa lead.md'), 'utf8'), '# demo-qa lead\n\nwrapper with a local edit\n')
+  })
+})
+
+test('the inline base-agent seed maps to its installed file', async () => {
+  await withUpgradeableInstance(async ({ upstream, root, kit }) => {
+    const seed = 'agents/_seeds/INLINE_BASE_AGENT_MODE.template.md'
+    await write(root, { '.claude/agents/INLINE_BASE_AGENT_MODE.md': '# Inline mode\n' })
+    await release(upstream, { [seed]: '# Inline mode v2\n' }, 'v2'); await git(kit, 'pull', '-q', '--ff-only')
+    const { code, out } = await pin(root)
+    assert.equal(code, 0, out)
+    assert.match(out, /^REVIEW - \.claude\/agents\/INLINE_BASE_AGENT_MODE\.md: kit\/agents\/_seeds\/INLINE_BASE_AGENT_MODE\.template\.md changed/m)
+    assert.deepEqual(itemsFor(await reviewOf(root), seed), ['.claude/agents/INLINE_BASE_AGENT_MODE.md'])
+  })
+})
+
+test('the agent-file seed maps to instance role files the kit does not ship', async () => {
+  await withUpgradeableInstance(async ({ upstream, root, kit }) => {
+    const seed = 'agents/agent-file.template.md'
+    await write(root, {
+      'agents/frontend.md': '# Frontend\n\n## base agent\n\nsynthetic\n',
+      'agents/pm.md': '# PM\n\n## Base Agent\n\nsynthetic\n',
+      'agents/notes.md': '# Notes\n',
+      'agents/sub/deep.md': '# Deep\n\n## Base Agent\n',
+    })
+    await release(upstream, { [seed]: '# {{ROLE}}\n\n## Base Agent\n\nv2\n' }, 'v2'); await git(kit, 'pull', '-q', '--ff-only')
+    const { code, out } = await pin(root)
+    assert.equal(code, 0, out)
+    assert.deepEqual(itemsFor(await reviewOf(root), seed), ['agents/frontend.md'], 'not pm.md, not the kit-shipped backend.md, not a non-role or nested file')
+    assert.match(out, /^REVIEW - agents\/frontend\.md: kit\/agents\/agent-file\.template\.md changed/m)
+  })
+})
