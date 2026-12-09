@@ -42,6 +42,7 @@ the kit does not cover. The runbook sends you to a section here by its title.
 | `setupCommands` (optional) | 1 to 10 distinct one-off commands (a project generator, a dependency addition), each printable ASCII on one line. Makes the ticket a setup ticket. See "Setup tickets" |
 | `verificationCommands` (optional, per ticket) | 1 or more of the batch's `verificationCommands`, each once. The ticket's exec and check briefs list only these, so a ticket that changes a document need not run the product's test suite. Absent, the ticket runs the batch's whole list. The hook still accepts the batch's whole list from any worker, and the review's re-verification runs the whole list. Frozen in the ticket's entry of the record when given |
 | `resume` (optional) | A patch in the team's folder that holds the work an earlier batch left for this ticket, as `left` prints it: `"left/<run id>/US-08.patch"`. "before" applies it to the product, so what it changes is the ticket's. See "Resuming left work" |
+| `checkOnly` (optional) | `true`, beside `resume`, on a ticket whose resumed work passed its check in the archived batch the patch comes from: the engine runs its checker alone, with no exec call. `left` prints it for the tickets that qualify; "before" refuses it when a condition does not hold. Not for a ticket with `moves`, `deletes` or `setupCommands`. See "Check-only resume" |
 | `continues` (optional) | The id of the earlier ticket whose work this one takes up under a new id, when it resumes no saved patch of it: a new attempt from nothing, or one part of a split. That ticket's earlier runs count as this one's (see "Earlier runs of a ticket"). Refused when it names the ticket itself or an id no archived batch holds. Frozen in the batch record and named in the ledger line. |
 | `replan` (optional) | Required on a ticket that ran before and was not committed (see "Earlier runs of a ticket"), refused on any other: `{ "cause": "<why the earlier run was not committed>", "feasible": "<why the ticket can be done as it is now written>", "change": "<what is different this time>" }`, exactly these three, each one line of at most 200 characters with no space at either end. Frozen in the ticket's entry of the record, logged for the owner, and put in the ticket's exec and check briefs |
 | `runId`, `date` (optional) | Default: `rw-<commit>-L<nextLifecycleNumber>-<time>`, new at every `before`, and today |
@@ -2281,7 +2282,7 @@ the advice to commit or discard it. Only an archive whose records `left --run`
 would accept counts, and those records are read once, only when such a path
 exists. The output: `{stage:
 "left-work-saved", runId, savedAt, tickets: [{ticket, state: "patch", patch,
-by: "left"|"after"|"abort"|"resolve", also?, resume, resumeProblem?} | {ticket, state:
+by: "left"|"after"|"abort"|"resolve", also?, resume, resumeProblem?, checkOnly?} | {ticket, state:
 "in-tree", paths, problem, patch?}], outside, claimed: [{path, runId,
 ticket}], next}`. `resume` is the value to put in the ticket of the
 next `BATCH.json`, or null when `before` would refuse the patch as it stands
@@ -2330,6 +2331,57 @@ is not taken for a write no worker made, `HOOK_SAW_NO_WORKER`), the checker veri
 ticket's risk flags apply to it, and `commit` commits it with what the worker
 added. If the ticket does not pass, `after` sets it aside again as a patch, as
 any batch's.
+
+### Check-only resume
+
+A batch can be held whole, or aborted, after some of its tickets passed their
+checks. Resumed the usual way, such a ticket pays an exec worker to read the
+ticket again and change nothing. With `"checkOnly": true` beside `resume`
+([ADR 0010](../../../decisions/0010-router-worker-second-mode.md), amendment
+of 2026-12-09) the engine dispatches its checker alone. `left` prints
+`checkOnly: true` in the entry of each ticket that qualifies at that moment,
+and says so in `next`.
+
+"before" decides it from the sealed records of the archived batch the patch
+names, and refuses the batch, naming the condition, when one does not hold:
+
+- `resume` is the patch the kit saved for this ticket id:
+  `left/<run id>/<ticket>.patch`, or `reviews/held/<run id>/<ticket>.patch`
+  when that batch's `abandoned.json` (its digest checked) lists it as held
+  by `abort` with reason `not-reviewed` or `dependency-held`. A patch held
+  on a reviewer's verdict, or by `resolve`, is not accepted;
+- that batch's `batch.json` and `after.json` are the records "before" and
+  `after` sealed, and the close record gives the ticket as `passed`;
+- the product HEAD is that batch's `productHead`;
+- the ticket as this batch seals it equals the ticket that batch sealed
+  (title, goal, acceptance, commit message, paths, expected paths,
+  `dependsOn`, `sharedPaths`, declared risk, methods, lessons, package, its
+  own verification commands), and the batch's verification commands are the
+  same. `resume`, `replan`, `earlierRuns` and `continues` are not compared;
+  the estimate is not sealed;
+- the patch changes exactly the paths that batch recorded as the ticket's
+  changes; and once every resumed patch is applied, those paths hold, as Git
+  would record them, the entries that close sealed. A patch edited since it
+  was saved fails here, and "before" takes every patch back out;
+- the ticket has no `moves`, `deletes` or `setupCommands`: the exec worker
+  runs those, and a patch carries none of them;
+- a ticket and the owner of a file it shares are check-only together or not
+  at all: an owner's exec worker could rewrite the file after the follower's
+  work passed, and the follower's patch holds the owner's edit of it.
+
+The batch record seals `checkOnly: {runId, batchDigest, afterDigest}` in the
+ticket's entry, the plan item carries `checkOnly: true`, and one line goes to
+`pm-decisions.md` (`BATCH <run> CHECKS <ticket> ONLY: ...`). The engine's
+record for the ticket is `workerStatus: "check_only"` with one attempt, no
+worker report and no retry; `accountRun` refuses a return that carries the
+status where the frozen plan did not ask for it, or lacks it where it did
+(`CHECK_ONLY_NOT_PLANNED`). Everything after the exec call is unchanged: the
+checker verifies the work tree, the Guardian audits the run and is told what
+the status means, `after` runs the kit's verification and the file check, the
+review triggers and the commit gate apply, and `settle` meters one check call
+against the ticket's authorization. A check-only ticket that does not pass is
+set aside as any other; the next batch resumes it without `checkOnly`. A
+`replan` is still required: the ticket ran before and was not committed.
 
 ## Packages of one repository
 

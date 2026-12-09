@@ -220,9 +220,12 @@ in lifecycle headers).
   `### BATCH` header so a re-run can be detected before pasting twice.
 - `plan[]` items: `{ticket, title?, workKind?, layers?, agentType, model, brief,
   isCodeShipping, deliveryRequired?, estimatedTokens?, verifierEstimatedTokens?,
-  verifierBrief, verifierAgentType, verifierModel, dependsOn?}`. `dependsOn`
+  verifierBrief, verifierAgentType, verifierModel, dependsOn?, checkOnly?}`. `dependsOn`
   (only with `failurePolicy: 'skip-dependents'`) lists tickets of earlier
-  items, each once. Models/agentTypes come
+  items, each once. `checkOnly: true` (only with `standingBatch`, on a
+  code-shipping item with no landing step; ADR 0010, amendment of
+  2026-12-09) dispatches the item's verifier alone: the kit resumed work that
+  passed its check in an earlier batch. Models/agentTypes come
   from `agents/roster.md` (single source); briefs are built from
   `agents/templates.md` before the run; verifier briefs re-paste the stack's
   env/command discipline verbatim (`_shared/verify-discipline.md`).
@@ -295,7 +298,7 @@ in lifecycle headers).
 - **Three status axes per iteration (F-01 / Slice C)** — never collapse them:
 
   ```text
-  executionStatus  = workerStatus: succeeded | terminal_stop | blocked | no_progress | null_result | invalid_worker_result | error | skipped (skip-dependents, no dispatch)
+  executionStatus  = workerStatus: succeeded | terminal_stop | blocked | no_progress | null_result | invalid_worker_result | error | skipped (skip-dependents, no dispatch) | check_only (checkOnly item: the verifier alone)
   acceptanceStatus = pending | accepted | rejected      (code: grounded verifier PASS/FAIL; non-code: execution ok + no drift/ownership violation)
   deliveryStatus   = not_required | pending | landed | failed   (landed needs a ref; the PM verifies the ref — self-report is not a receipt)
   done             = execution ok AND accepted AND (not_required | landed)
@@ -340,8 +343,11 @@ in lifecycle headers).
 - Per-iteration records carry three explicit state fields (no nullable
   booleans with dual meanings):
   - `workerStatus`: `succeeded | blocked | no_progress | null_result | error
-    | invalid_worker_result | terminal_stop` — `blocked`/`no_progress` route
+    | invalid_worker_result | terminal_stop | check_only` — `blocked`/`no_progress` route
     to `recoveryQueue` (dispatched ≠ effectively done);
+    `check_only` is a `checkOnly` plan item: no worker call, `worker: null`,
+    one attempt, never retried, done when its verifier passes, and one
+    `verifier` entry in the gate trace with no `worker` entry;
     `null_result`/`error`/`invalid_worker_result` mean the worker vanished,
     threw, or returned a report missing required fields (the engine
     shape-checks the RAW report itself before sanitizing — runtime schema
