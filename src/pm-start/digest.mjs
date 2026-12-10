@@ -9,17 +9,19 @@ const sized = text => `${Buffer.byteLength(text)} bytes, ${text.split('\n').leng
 // Each `## [NNN]` entry on one line, with the indented lines that continue a kept field. The template pads a comment after
 // two spaces or more: that padding is cut, a `#` in a value is not.
 export function lifecycleSlice(text, count = LIFECYCLE_ENTRIES) {
-  const entries = []; let open = null;
+  const entries = []; let open = null, gap = false;
   for (const line of text.split('\n')) {
     if (/^## \[\d+\]/.test(line)) { entries.push({ head: line.slice(3).trim(), fields: [] }); open = null; continue; }
-    const entry = entries.at(-1), field = /^- ([A-Za-z][\w -]*):\s*(.*)$/.exec(line);
+    const entry = entries.at(-1), field = /^- ([A-Za-z][\w -]*):(.*)$/.exec(line);
     if (!entry) continue;
     if (field) { const said = field[2].replace(/\s{2,}#.*$/, '').trim();
       open = KEPT.includes(field[1]) ? { name: field[1], parts: said && !NONE.test(said) ? [said] : [] } : null;
-      if (open) entry.fields.push(open); }
-    else if (open && /^\s+\S/.test(line)) open.parts.push(line.trim().replace(/^[-*+] /, ''));
-    // A blank line ends a field that has text; a list that has not started yet waits across it.
-    else if (line.trim() || open?.parts.length) open = null;
+      if (open) entry.fields.push(open);
+      gap = false; }
+    else if (!line.trim()) gap = true;
+    // After a blank line only a list item still belongs to the field.
+    else if (open && /^\s+\S/.test(line) && (!gap || /^\s+[-*+] /.test(line))) { open.parts.push(line.trim().replace(/^[-*+] /, '')); gap = false; }
+    else open = null;
   }
   const counter = /^Next NNN to assign[^\d\n]*(\d+)/m.exec(text)?.[1] ?? null;
   return { counter, total: entries.length, entries: entries.slice(-count).map(({ head, fields }) => [head, ...fields.filter(field => field.parts.length).map(field => `${field.name}: ${field.parts.join('; ')}`)].join(' | ')) };
