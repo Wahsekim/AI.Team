@@ -148,6 +148,65 @@ function gateFaultOf(result, standing) {
   return traced('worker') === calls.exec && traced('verifier') === calls.check ? null : 'calls-not-traced';
 }
 
+// The engine's own rules, as .claude/workflows/run-n-rounds.js applies them to a result (ADR 0010, amendment of 2026-12-10).
+const UNKNOWN_EFFECTS = ['error', 'null_result', 'invalid_worker_result'];
+const fixRetestOf = r => r.workerStatus !== 'skipped' && r.verificationRequired === true && r.verificationStatus !== 'passed';
+const deliveryPending = r => r.deliveryStatus === 'pending' || r.deliveryStatus === 'failed';
+const recoveryOf = r => r.workerStatus !== 'skipped' && (fixRetestOf(r) || [...UNKNOWN_EFFECTS, 'blocked', 'no_progress'].includes(r.workerStatus)
+  || r.scopeDrift === true || r.ownershipViolation === true || deliveryPending(r));
+// What the engine compares two failed checks by, uncleaned. Equal keys are the same failure to the engine; unequal keys may still
+// be, since it cleans the text first (redaction, whitespace, a cut at 300 characters), which the return cannot settle.
+function failureKey(verifier) {
+  const failing = (Array.isArray(verifier?.commandsRun) ? verifier.commandsRun : []).filter(c => c && c.exitCode !== 0).map(c => JSON.stringify(c.command) ?? '').sort();
+  return JSON.stringify(failing.length ? { failing } : { summary: verifier?.summary });
+}
+const failureAfter = (r, policy) => policy === 'skip-dependents' && r.done !== true ? failureKey(r.verifier) : null;
+// The halt the engine's rules require after a dispatched result, in the engine's order; the budget gate is judged by gateFaultOf.
+// 'repeated-failure-undecided': the engine may have read this failure as the one before it.
+function haltOf(r, policy, lastFailure) {
+  if (r.workerStatus === 'error') return 'worker-error';
+  if (r.terminalStopRequested === true) return 'terminal-stop';
+  if (policy === 'skip-dependents' && r.verifierGroundingFailure) return 'broken-checker';
+  const checkFailed = r.verificationStatus === 'failed' && r.ownershipViolation !== true && r.scopeDrift !== true && !deliveryPending(r);
+  if (recoveryOf(r) && (policy === 'halt-on-failure' || (policy === 'skip-dependents' && !checkFailed))) return 'failure-policy-halt';
+  const failure = failureAfter(r, policy);
+  return failure === null || lastFailure === null ? null : failure === lastFailure ? 'repeated-failure' : 'repeated-failure-undecided';
+}
+const HALT_REASON = { 'worker-error': 'agent\\(\\) threw', 'terminal-stop': 'terminal-stop', 'broken-checker': 'broken-checker halt', 'failure-policy-halt': 'failure-policy halt', 'repeated-failure': 'repeated-failure halt' };
+const sameRecords = (queue, records) => Array.isArray(queue) && queue.length === records.length && queue.every((entry, i) => JSON.stringify(entry) === JSON.stringify(records[i]));
+
+// The engine's return read against the engine's own rules, for a standing batch: no ticket dispatched after a result at which they
+// stop the loop, a halt reason the results explain, and every result they send to fix-retest or recovery in that queue. Whether two
+// failures that differ in text are one failure is not judged. Returns the rule that failed, or null.
+export function runFaultOf(result, standing) {
+  if (!standing) return null;
+  const results = result.results, policy = result.failurePolicy;
+  if (!Array.isArray(results) || !results.every(r => r && typeof r === 'object')) return 'results-unreadable';
+  let lastFailure = null, halt = null;
+  for (const [i, r] of results.entries()) {
+    if (r.workerStatus === 'skipped') continue;
+    // The engine retries only a clean execution whose check failed, on a ticket with no landing step.
+    if (Array.isArray(r.priorAttempts) && r.priorAttempts.length && !(r.verificationRequired === true && r.deliveryRequired !== true
+      && r.priorAttempts.every(a => a?.workerStatus === 'succeeded' && a?.verificationStatus === 'failed'))) return 'retry-not-retryable';
+    halt = haltOf(r, policy, lastFailure);
+    if (halt && halt !== 'repeated-failure-undecided' && i < results.length - 1) return `dispatched-after-${halt}`;
+    lastFailure = failureAfter(r, policy);
+  }
+  const reason = String(result.haltReason), n = results.length, named = kind => new RegExp(`^${HALT_REASON[kind]} at iter ${n}(?!\\d)`).test(reason);
+  if (halt === 'repeated-failure-undecided') halt = named('repeated-failure') ? 'repeated-failure' : null;
+  if (halt === 'worker-error' || halt === 'terminal-stop' || (halt && !reason.startsWith('token-burnout Q5'))) {
+    if (!named(halt)) return 'halt-reason-not-the-halt';
+  } else if (!halt && !reason.startsWith('token-burnout Q5')) {
+    if (reason === 'count-complete') { if (result.planShortfall !== false || n !== result.rounds) return 'count-complete-not-complete'; }
+    else if (!(reason.startsWith('board-exhausted') && result.planShortfall === true && result.runIncomplete === false)) return 'halt-reason-without-cause';
+  }
+  const acknowledge = reason !== 'count-complete' && !reason.startsWith('board-exhausted');
+  if (result.haltRequiresAcknowledgement !== acknowledge || (acknowledge && result.nextInvocationBlocked !== true)) return 'halt-not-acknowledged';
+  if (!sameRecords(result.fixRetestQueue, results.filter(fixRetestOf)) || !results.every(r => r.needsFixRetest === fixRetestOf(r))) return 'fix-retest-queue-mismatch';
+  if (!sameRecords(result.recoveryQueue, results.filter(recoveryOf)) || !results.every(r => r.needsRecovery === recoveryOf(r))) return 'recovery-queue-mismatch';
+  return (result.fixRetestQueue.length || result.recoveryQueue.length) && result.nextInvocationBlocked !== true ? 'queue-not-blocking' : null;
+}
+
 // ADR 0010, amendments of 2026-11-25 and 2026-11-26: what holds a standing batch's commits is a problem in the run itself.
 // The budget gate is judged from the engine's own figures, not from the Guardian's view of the ceiling, which is the owner's limits.
 // `standing`: the arguments were frozen with standingBatch. Returns null when nothing holds the commits.

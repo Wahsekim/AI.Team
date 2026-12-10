@@ -112,6 +112,32 @@ Arguments frozen without it keep the earlier rule, every verdict but `clean`,
 because settlement recomputes the account and compares it with the one the
 batch was closed with.
 
+`runFaultOf(result, standing)` reads an engine return against the engine's
+own rules (ADR 0010, amendment of 2026-12-10), for arguments frozen with
+`standingBatch` only; for others it returns null. In order: no result after
+one at which the engine stops the loop (a worker error, a terminal stop, and
+under the failure policy a broken checker, a recovery case that is not a
+failed check on a clean execution, or a second consecutive failed check whose
+failing commands, or summary when none failed, are identical), and no earlier
+attempt that was not a clean execution with a failed check, on a ticket
+with a check and no landing step; a `haltReason`
+that names the halt the last result requires, or the budget gate's, and
+`count-complete` only with one result per planned ticket; `haltRequiresAcknowledgement`
+as the engine derives it, with the next run blocked when it is true; the
+fix-retest and recovery queues exactly the results the engine's rules send
+there, with each result's `needsFixRetest` and `needsRecovery` as those rules
+give them; a queue that is not empty blocks the next run. It returns the name
+of the first rule that fails, or null. The budget gate stays with
+`guardianHold`. The engine compares two failed checks after cleaning their
+text (redaction, whitespace, a cut at 300 characters), which the kit does
+not repeat. Identical texts are the same failure. Texts that
+differ are not judged: a `repeated-failure` halt the engine names for them is
+accepted, and so is a run that went on. The rules read fields every return of
+this kit's engine carries; a flag a result does not carry reads as false. `after` holds a batch on
+it (`RUN_FAULT`) only when the batch record carries `runFaultJudged`; it is
+not one of the blockers, since settlement recomputes them for batches closed
+before it.
+
 Writing the ledgers stays with `scripts/reconcile-run.mjs`, unchanged.
 
 ## Injected faults (tests, real engine, mock agents)
