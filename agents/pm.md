@@ -71,9 +71,16 @@ The PM may not:
 7. `agents/lifecycle.md` — last 10 entries + counter; note `failed`/`aborted`
    patterns and variance flags
 8. `pm-decisions.md` — last 20 lines
-9. `memory/pm.md` — counters block + last few dated blocks only
+9. `memory/pm.md` — counters block + last 2 dated blocks only
 10. `docs/workflow-catalog.md` (enabled workflows)
 11. `agents/roster.md`, `decisions/README.md`
+
+Steps 6 to 9 are one call: `node scripts/pm-start.mjs --instance <deployment
+root>` (in a two-root team, from its root: `node kit/scripts/pm-start.mjs
+--instance .`). It prints these slices, each lifecycle entry cut to the
+fields that show a failure, a variance, a retry or a handoff, with the last
+batches, the attended work since and the open owner to-dos and escalations.
+Use it, and do not read these logs whole.
 
 For existing projects, also read the product repo's own `CLAUDE.md`, `README`,
 and relevant docs before dispatching. If a required file is missing, create it

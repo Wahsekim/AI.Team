@@ -66,10 +66,11 @@ When the owner says `start {{PROJECT_NAME | localized at bootstrap}}` or
 3. Read `charter.md` (if missing: bootstrap is incomplete — instantiate from
    `charter.template.md` per the bootstrap doc).
 4. Read `agents/pm.md`, then `agents/pm.local.md` when present,
-   `agents/_shared/meta-rules.md`, `docs/workflow-catalog.md`,
-   `agents/lifecycle.md` last 10 entries, `pm-decisions.md` last 20 lines,
-   `memory/pm.md` counters + last blocks, and the `agents/lessons.md` index
-   (index-only — never full archives).
+   `agents/_shared/meta-rules.md`, `docs/workflow-catalog.md`, then run
+   `node scripts/pm-start.mjs --instance <team root>` (`kit/scripts/` in a
+   two-root team): the slices of the logs a cold session needs, and the
+   lessons index. Never read `agents/lifecycle.md`, `pm-decisions.md`,
+   `memory/pm.md` or a lessons archive whole.
 5. If this is a blank project, follow `docs/bootstrap-empty-project.md`.
 6. If this is an existing project, follow `docs/bootstrap-existing-project.md`.
    Both bootstrap paths include the HIRING STEP (`docs/staffing.md`) before
