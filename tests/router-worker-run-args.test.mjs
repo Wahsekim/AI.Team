@@ -8,7 +8,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { freezeRun, accountRun, guardianHold, MAX_ARGS_BYTES } from '../src/router-worker/run-args.mjs';
+import { freezeRun, accountRun, guardianHold, runFaultOf, MAX_ARGS_BYTES } from '../src/router-worker/run-args.mjs';
 import { compile } from '../src/router-worker/compile.mjs';
 import { rulesSection, RULE_FILES, MAX_RULE_BYTES } from '../src/router-worker/worker-rules.mjs';
 import { digest, bytesDigest, canonical } from '../src/loop/contracts.mjs';
@@ -168,6 +168,93 @@ test('for arguments frozen with standingBatch, the blockers judge the budget gat
   assert.equal(guardianHold({ ...result, budgetStatus: untraced }, true)?.gateFault, 'trace-missing');
   const specialist = await freeze(team);
   assert.ok(!blockers(specialist, untraced).includes('guardian-not-clean'), 'arguments without standingBatch keep the earlier rule');
+});
+
+test('for arguments frozen with standingBatch, the code judges from the engine\'s return whether a halt was honoured and no failed check was dropped', async t => {
+  const team = fixture(t), inputs = [inputFixture({ standing: true }), second({ standing: true })];
+  const frozen = await freezeRun({ inputs, run: { ...RUN, maxAttemptsPerTicket: 2 }, teamRoot: team, standingBatch: true });
+  assert.equal(frozen.errors, undefined, JSON.stringify(frozen.errors));
+  const run = async (agents, spend = 0) => { const budget = makeBudget({ total: 100_000_000 }), impl = makeAgentImpl(agents);
+    return (await engine(team, frozen.args, { budgetImpl: budget, agentImpl: (p, o, i) => { budget.bump(spend); return impl(p, o, i); } })).result; };
+  const failing = (command = 'npm test') => ({ pass: false, staticPass: false, e2ePass: true, summary: 'broken', commandsRun: [{ command, exitCode: 1 }], failures: ['x'] });
+  const green = { pass: true, staticPass: true, e2ePass: true, summary: 'green', commandsRun: [{ command: 'npm test', exitCode: 0 }], failures: [] };
+  const worker = extra => () => ({ outcome: 'done', progress: true, filesTouched: [], decisionsCount: 1, blocked: false, terminalStop: false, notes: '', ...extra });
+  let checks = 0;
+  const returns = {
+    'count-complete': await run({}),
+    'one failed check, the other ticket runs': await run({ verifier: () => (++checks <= 2 ? failing() : green) }),
+    'a retry that passed': await run({ verifier: (() => { let n = 0; return () => (++n === 1 ? failing() : green); })() }),
+    'two failed checks that differ': await run({ verifier: (() => { let n = 0; return () => failing(++n <= 2 ? 'npm test' : 'npm run lint'); })() }),
+    'worker error': await run({ worker: () => { throw new Error('turn limit'); } }),
+    'terminal stop': await run({ worker: worker({ terminalStop: true }) }),
+    'broken checker': await run({ verifier: () => ({ ...green, commandsRun: [] }) }),
+    'blocked worker whose check passed': await run({ worker: worker({ blocked: true }) }),
+    'repeated failure': await run({ verifier: () => failing() }),
+    'budget gate': await run({}, 40_000),
+    // The engine cleans the text before it compares two failures: these differ in the return and are one failure to it.
+    'repeated failure the engine sees through spacing': await run({ verifier: (() => { let n = 0; return () => failing(++n <= 2 ? 'npm test' : 'npm  test'); })() }),
+    'repeated failure by a summary that differs in a line break': await run({ verifier: (() => { let n = 0; return () => ({ ...failing(), commandsRun: [{ command: 'npm test', exitCode: 0 }], summary: ++n <= 2 ? 'tests\nfailed' : 'tests failed' }); })() }),
+  };
+  assert.deepEqual(Object.values(returns).map(result => result.haltReason.replace(/[ :(].*$/, '')),
+    ['count-complete', 'count-complete', 'count-complete', 'count-complete', 'agent', 'terminal-stop', 'broken-checker', 'failure-policy', 'repeated-failure', 'token-burnout', 'repeated-failure', 'repeated-failure']);
+  for (const [kind, result] of Object.entries(returns)) {
+    assert.equal(runFaultOf(result, true), null, kind);
+    assert.equal(runFaultOf(JSON.parse(JSON.stringify(result)), true), null, `${kind}, as saved to a file`);
+  }
+
+  // A ticket dispatched after the result at which the engine's rules required the loop to stop.
+  const after = (result, i, change = {}) => { const broken = structuredClone(result); broken.results[i] = { ...broken.results[i], ...change };
+    if (i === broken.results.length - 1) broken.results.push({ ...structuredClone(broken.results[i]), iter: i + 2, ticket: 'US-10' }); return broken; };
+  const clean = returns['count-complete'];
+  assert.equal(runFaultOf(after(clean, 0, { workerStatus: 'error', executionStatus: 'error', sideEffects: 'unknown' }), true), 'dispatched-after-worker-error');
+  assert.equal(runFaultOf(after(clean, 0, { terminalStopRequested: true }), true), 'dispatched-after-terminal-stop');
+  assert.equal(runFaultOf(after(clean, 0, { verifierGroundingFailure: 'pass=true with missing/empty commandsRun' }), true), 'dispatched-after-broken-checker');
+  for (const halted of ['worker error', 'terminal stop', 'broken checker', 'blocked worker whose check passed', 'repeated failure']) {
+    const extra = after(returns[halted], returns[halted].results.length - 1);
+    assert.match(String(runFaultOf(extra, true)), /^dispatched-after-/, halted);
+  }
+  assert.equal(runFaultOf(after(returns['blocked worker whose check passed'], 0), true), 'dispatched-after-failure-policy-halt');
+  assert.equal(runFaultOf(after(returns['repeated failure'], 1), true), 'dispatched-after-repeated-failure');
+  // A retry is made only of a clean execution whose check failed.
+  const retried = structuredClone(returns['a retry that passed']); retried.results[0].priorAttempts[0].workerStatus = 'blocked';
+  assert.equal(runFaultOf(retried, true), 'retry-not-retryable');
+  const landed = structuredClone(returns['a retry that passed']); landed.results[0].deliveryRequired = true;
+  assert.equal(runFaultOf(landed, true), 'retry-not-retryable', 'a ticket with a landing step is not retried');
+
+  // The halt the return declares is the one its results require.
+  const declared = (result, haltReason) => ({ ...structuredClone(result), haltReason });
+  assert.equal(runFaultOf(declared(returns['repeated failure'], 'count-complete'), true), 'halt-reason-not-the-halt');
+  assert.equal(runFaultOf(declared(returns['worker error'], 'token-burnout Q5: loop-spent 1 >= 80% of 2'), true), 'halt-reason-not-the-halt', 'a worker error comes before the budget');
+  assert.equal(runFaultOf(declared(returns['broken checker'], 'token-burnout Q5: loop-spent 1 >= 80% of 2'), true), null, 'the budget comes before the checker; the gate is judged from its trace');
+  assert.equal(runFaultOf(declared(clean, 'failure-policy halt at iter 2: x'), true), 'halt-reason-without-cause');
+  const short = structuredClone(clean); short.results.pop();
+  assert.equal(runFaultOf(short, true), 'count-complete-not-complete');
+  assert.equal(runFaultOf({ ...structuredClone(clean), planShortfall: true }, true), 'count-complete-not-complete');
+  assert.equal(runFaultOf({ ...structuredClone(short), haltReason: 'board-exhausted: plan had 1 iters < N=2', planShortfall: true, runIncomplete: false }, true), null, 'a plan shorter than the count');
+  assert.equal(runFaultOf({ ...structuredClone(short), haltReason: 'board-exhausted: plan had 1 iters < N=2', planShortfall: true, runIncomplete: true }, true), 'halt-reason-without-cause');
+  assert.equal(runFaultOf({ ...structuredClone(short), haltReason: 'board-exhausted: plan had 1 iters < N=2', planShortfall: false, runIncomplete: false }, true), 'halt-reason-without-cause');
+  assert.equal(runFaultOf({ ...structuredClone(clean), results: null }, true), 'results-unreadable');
+  // Two failures the return shows as different stop the loop only when the engine says it read them as one.
+  assert.equal(runFaultOf(declared(returns['repeated failure the engine sees through spacing'], 'count-complete'), true), 'halt-not-acknowledged', 'the reason no longer needs acknowledging, the return still says it does');
+  assert.equal(runFaultOf({ ...structuredClone(returns['repeated failure']), haltRequiresAcknowledgement: false }, true), 'halt-not-acknowledged');
+  assert.equal(runFaultOf({ ...structuredClone(returns['terminal stop']), nextInvocationBlocked: false }, true), 'halt-not-acknowledged');
+
+  // Every result the engine's rules send to fix-retest or recovery is in that queue, the queues hold nothing else, and they block the next run.
+  const failedFirst = returns['one failed check, the other ticket runs'];
+  assert.deepEqual([failedFirst.fixRetestQueue.length, failedFirst.recoveryQueue.length], [1, 1]);
+  const edited = change => { const broken = structuredClone(failedFirst); change(broken); return runFaultOf(broken, true); };
+  assert.equal(edited(r => { r.fixRetestQueue = []; }), 'fix-retest-queue-mismatch');
+  assert.equal(edited(r => { r.results[0].needsFixRetest = false; r.fixRetestQueue = []; }), 'fix-retest-queue-mismatch');
+  assert.equal(edited(r => { r.fixRetestQueue.push(structuredClone(r.results[1])); }), 'fix-retest-queue-mismatch');
+  assert.equal(edited(r => { r.recoveryQueue = []; }), 'recovery-queue-mismatch');
+  assert.equal(edited(r => { r.results[0].needsRecovery = false; r.recoveryQueue = []; }), 'recovery-queue-mismatch');
+  assert.equal(edited(r => { r.nextInvocationBlocked = false; }), 'queue-not-blocking');
+  // The mark on the result itself, with its queue entries edited to match it.
+  assert.equal(edited(r => { for (const entry of [r.results[0], r.fixRetestQueue[0], r.recoveryQueue[0]]) entry.needsFixRetest = false; }), 'fix-retest-queue-mismatch');
+  assert.equal(edited(r => { for (const entry of [r.results[0], r.fixRetestQueue[0], r.recoveryQueue[0]]) entry.needsRecovery = false; }), 'recovery-queue-mismatch');
+
+  // Arguments frozen without standingBatch keep the earlier rule.
+  assert.equal(runFaultOf(after(clean, 0, { terminalStopRequested: true }), false), null);
 });
 
 test('a standing batch is frozen with skip-dependents and its in-batch dependsOn; the account takes a skipped ticket as no call, and only one that depends on the failed ticket', async t => {

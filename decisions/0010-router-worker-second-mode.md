@@ -102,8 +102,8 @@ not the goal.
     the switch and judges only the three workers. Changed by the amendments
     of 2026-11-18 and 2026-11-24 on the workers' shell, of 2026-11-25 and
     2026-11-26 on what `after` checks, what holds a commit and a command's
-    lock, and of 2026-11-27 on the lock at the close, what a commit holds and
-    packages.
+    lock, of 2026-11-27 on the lock at the close, what a commit holds and
+    packages, and of 2026-12-10 on the run judged in code.
 13. **The PM commits at reconciliation**, one commit per ticket, on a working
     branch, never on the default branch
     ([ADR 0007](0007-pm-only-commits.md)). Workers do not commit.
@@ -197,7 +197,7 @@ holds the rules in full, unless it names another file. The amendments of
 2026-11-18 to 2026-11-25 are ratified by merging the pull request that adds
 each. The owner decided those of 2026-11-18 and 2026-11-20 in session, and
 those of 2026-11-26 in session by accepting the recommendation of that day's
-review of the kit. The owner decided that of 2026-12-10 in session.
+review of the kit. The owner decided those of 2026-12-10 in session.
 
 ### 2026-11-18: the workers' shell in a batch
 
@@ -553,3 +553,35 @@ Settlement still names a call that used every turn its
 staffing allows (`staffing.<duty>.maxTurns`). Detail:
 [mode-switch.md](../docs/design/router-worker/mode-switch.md), "The request,
 drafted by the kit".
+
+### 2026-12-10: the run of a batch is judged in code
+
+Status: Accepted (owner decision given in session on 2026-12-10).
+
+Three of the Guardian's flags ask mechanical questions of the run:
+`runawayDetected`, `droppedFixRetest` and `missedHaltRisk`. The kit now
+answers them from the engine's own return, as it judges the budget gate
+(amendment of 2026-11-26). Read in order, the results must show no ticket
+dispatched after one at which the engine's halt rules stop the loop (a worker
+error, a terminal stop, a broken checker, a failure-policy halt, a second
+consecutive check failing the same way), and no retry of an attempt the engine
+does not retry. The return's `haltReason` must be the halt its last result
+requires, or the budget gate's, and `count-complete` must come with one result
+per planned ticket. A return whose halt needs acknowledging must say so and
+block the next run. Every result the engine's rules send to fix-retest or
+recovery must be in that queue, the queues must hold nothing else, and a queue
+that is not empty must block the next run. Whether two failed checks whose
+texts differ are one failure is not judged, since the engine cleans the text
+before it compares them: the engine's own answer is accepted either way.
+`after` holds every commit of the batch when one fails (`RUN_FAULT`, with
+`rule`); the Guardian did not say it, so it is not `GUARDIAN_NOT_CLEAN`.
+
+In this step the Guardian keeps its questions and its flags, and what they
+hold is unchanged: `GUARDIAN_NOT_CLEAN` and `GUARDIAN_ATTENTION` apply as
+before. The close record of every batch opened from now on carries both
+readings (`runCheck`: the code's `fault`, or null, beside the Guardian's
+three flags). Removing the three flags from the Guardian's ask is a later
+step, taken only once live batches show the two readings agree. A batch
+opened before this amendment (no `runFaultJudged` in its record) is closed by
+the earlier rule. Specialist mode does not change. Detail: "After";
+[run-args.md](../docs/design/router-worker/run-args.md), "Call accounting".
