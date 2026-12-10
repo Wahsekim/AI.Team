@@ -1,7 +1,7 @@
 // The helper session of a team (scripts/helper.mjs): a second Claude Code session beside the PM, for the owner to
 // talk to. The launch removes its dispatch tools and adds a hook that refuses a file-tool write outside its scratch
 // folder, a git or gh command that is not a read, and the batch tools. The hook stops a mistake, not intent.
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export const HOOK = 'scripts/hooks/helper-boundary.mjs';
 const FILE_TOOLS = { Write: 'file_path', Edit: 'file_path', NotebookEdit: 'notebook_path' };
@@ -94,5 +94,5 @@ export function helperLaunch({ kit, instance, scratch, plugins = [], rest = [] }
     hooks: { PreToolUse: [{ matcher: 'Bash|Write|Edit|NotebookEdit', hooks: [{ type: 'command', command: `node ${quoted(join(kit, HOOK))} ${quoted(scratch)}` }] }] },
     ...(plugins.length ? { enabledPlugins: Object.fromEntries(plugins.map(id => [id, true])) } : {}),
   };
-  return { command: 'claude', cwd: instance, args: ['--name', 'helper', '--settings', JSON.stringify(settings), '--append-system-prompt', role({ kit, instance, scratch }), ...rest] };
+  return { command: 'claude', cwd: instance, args: ['--name', `helper-${basename(instance)}`, '--settings', JSON.stringify(settings), '--append-system-prompt', role({ kit, instance, scratch }), ...rest] };
 }

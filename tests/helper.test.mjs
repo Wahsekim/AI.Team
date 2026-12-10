@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, existsSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { decideHelperCall, helperLaunch, HOOK } from '../src/helper/launch.mjs';
@@ -56,7 +56,7 @@ test('git reads, and nothing that changes the work tree the PM is using', () => 
 
 test('the launch carries the limits, for that session only', () => {
   const kit = '/kits/it\'s here', launch = helperLaunch({ kit, instance: TEAM, scratch: SCRATCH, plugins: ['a@m', 'b@m'], rest: ['--bg', 'what failed?'] });
-  assert.deepEqual([launch.command, launch.cwd, launch.args.slice(0, 3).filter((_, at) => at !== 2), launch.args.slice(-2)], ['claude', TEAM, ['--name', 'helper'], ['--bg', 'what failed?']]);
+  assert.deepEqual([launch.command, launch.cwd, launch.args.slice(0, 3).filter((_, at) => at !== 2), launch.args.slice(-2)], ['claude', TEAM, ['--name', 'helper-team'], ['--bg', 'what failed?']]);
   const settings = JSON.parse(launch.args[launch.args.indexOf('--settings') + 1]), role = launch.args[launch.args.indexOf('--append-system-prompt') + 1];
   assert.deepEqual(settings.permissions, { deny: ['Agent', 'Task', 'Workflow'], additionalDirectories: [SCRATCH] });
   assert.deepEqual(settings.env, { GIT_OPTIONAL_LOCKS: '0' });
@@ -76,8 +76,8 @@ test('the hook and the launcher as commands', () => {
 
   const dir = mkdtempSync(join(tmpdir(), 'helper-')), run = (...args) => spawnSync('node', [SCRIPT, ...args], { encoding: 'utf8' });
   try {
-    for (const args of [[], ['--print'], ['--instance'], ['--instance', dir, '--plugin'], ['--instance', dir, '--scratch', '--print'], ['--instance', dir, '--other', 'x'], ['--instance', dir, '--instance', dir]]) {
-      const bad = run(...args); assert.equal(bad.status, 1, args.join(' ')); assert.match(bad.stderr, /^usage: node scripts\/helper\.mjs --instance <root>/);
+    for (const args of [['--instance'], ['--instance', dir, '--plugin'], ['--instance', dir, '--scratch', '--print'], ['--instance', dir, '--other', 'x'], ['--instance', dir, '--instance', dir]]) {
+      const bad = run(...args); assert.equal(bad.status, 1, args.join(' ')); assert.match(bad.stderr, /^usage: node scripts\/helper\.mjs \[--instance <root>\]/);
     }
     const missing = run('--instance', join(dir, 'absent'), '--print');
     assert.equal(missing.status, 2); assert.match(missing.stderr, /^helper: not a folder: /);
@@ -87,6 +87,16 @@ test('the hook and the launcher as commands', () => {
     assert.ok(existsSync(scratch), 'the scratch folder is there before the session starts');
     assert.deepEqual([launch.cwd, launch.args.slice(-2), settings.permissions.additionalDirectories, settings.enabledPlugins], [dir, ['--bg', '--print'], [realpathSync(scratch)], { 'a@m': true }]);
     assert.ok(settings.hooks.PreToolUse[0].hooks[0].command.startsWith(`node '${HOOK_SCRIPT}' '`), 'the hook is the kit\'s own, by its full path');
+    const here = spawnSync('node', [SCRIPT, '--print'], { encoding: 'utf8', cwd: dir });
+    assert.equal(JSON.parse(here.stdout).cwd, realpathSync(dir), 'no --instance: the folder it is run from');
+    const profile = join(dir, 'profiles', 'helper.json'), pluginsOf = (...args) => JSON.parse(JSON.parse(run('--instance', dir, '--scratch', scratch, '--print', ...args).stdout).args[3]).enabledPlugins;
+    mkdirSync(join(dir, 'profiles')); writeFileSync(profile, JSON.stringify({ plugins: ['t@m', 'a@m'] }));
+    assert.deepEqual([pluginsOf(), pluginsOf('--plugin', 'a@m', '--plugin', 'b@m')], [{ 't@m': true, 'a@m': true }, { 't@m': true, 'a@m': true, 'b@m': true }], 'the team\'s plugins, then the ones asked for');
+    for (const wrong of ['{', '[]', '{"plugins":"t@m"}', '{"plugins":["t"]}', '{"plugins":["t@m",3]}', '{"plugin":["t@m"]}']) {
+      writeFileSync(profile, wrong);
+      const bad = run('--instance', dir, '--scratch', scratch, '--print'); assert.equal(bad.status, 2, wrong); assert.match(bad.stderr, /^helper: profiles\/helper\.json must be \{"plugins": \["<plugin>@<marketplace>", \.\.\.\]\}/, wrong);
+    }
+    rmSync(profile);
     const twin = join(dir, 'other', 'team'), first = join(dir, 'team'), scratchOf = root => JSON.parse(JSON.parse(run('--instance', root, '--print').stdout).args[3]).permissions.additionalDirectories[0];
     mkdirSync(twin, { recursive: true }); mkdirSync(first);
     const defaults = [scratchOf(first), scratchOf(twin)];
