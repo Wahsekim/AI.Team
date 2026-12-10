@@ -73,8 +73,8 @@ not the goal.
    without the owner means nobody answers permission prompts: the workers use
    an allow-list for the project's verification commands. Changed by the
    amendments of 2026-11-18: the workers' shell in a batch, 2026-11-20: who
-   changes the limits, and 2026-11-24: a worker moves and deletes the files
-   its ticket declares.
+   changes the limits, 2026-11-24: a worker moves and deletes the files
+   its ticket declares, and 2026-12-10: turn limits of the two workers.
 
 ### Running a batch
 
@@ -197,7 +197,7 @@ holds the rules in full, unless it names another file. The amendments of
 2026-11-18 to 2026-11-25 are ratified by merging the pull request that adds
 each. The owner decided those of 2026-11-18 and 2026-11-20 in session, and
 those of 2026-11-26 in session by accepting the recommendation of that day's
-review of the kit.
+review of the kit. The owner decided that of 2026-12-10 in session.
 
 ### 2026-11-18: the workers' shell in a batch
 
@@ -531,3 +531,25 @@ the Guardian again on a closed batch whose Guardian call died. It would
 reopen a sealed close record and need a second metered run; the cause seen
 (the host slept) is now refused at "before", and a check-only batch recovers
 the passed tickets for one checker call each. Detail: "Check-only resume".
+
+### 2026-12-10: turn limits of the two workers
+
+Status: Accepted (owner decision given in session on 2026-12-10).
+
+The proposed default of decision 7 becomes 60 turns for the worker that
+executes and 40 for the worker that checks, in place of 120 and 80. The
+Guardian's 40 is unchanged. On a deployed instance, across 47 archived
+batches, 125 exec calls used 13 turns at the median and 47 at most, and 120
+checker calls 6 and 30; no settlement named a call that stopped at its limit.
+A limit that far above real use stops a runaway call only after several times
+the cost of the worst normal one.
+
+A team that is already installed keeps the staffing its owner confirmed. Only
+a switch into a new Router/Worker team writes staffing, from its request; a
+packed team comes back with the staffing it was packed with. An installed team
+therefore takes other turn limits only as a new team: switched back, with
+`holiday/router-worker` moved away, and switched in again with a new request.
+Settlement still names a call that used every turn its
+staffing allows (`staffing.<duty>.maxTurns`). Detail:
+[mode-switch.md](../docs/design/router-worker/mode-switch.md), "The request,
+drafted by the kit".

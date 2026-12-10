@@ -105,8 +105,8 @@ project's name, slug and product repository, one status per workflow from its
 
 | Role | Model | Effort | Turns | Tools |
 |---|---|---|---|---|
-| exec | `opus` (or `--model`) | high | 120 | read, search, bash, write, edit |
-| check | same | medium | 80 | read, search, bash |
+| exec | `opus` (or `--model`) | high | 60 | read, search, bash, write, edit |
+| check | same | medium | 40 | read, search, bash |
 | guard | same | high | 40 | read, search |
 | architect, coach | same | medium | 40 | read, search, write, edit |
 | auditor, security | same | medium | 40 | read, search |
