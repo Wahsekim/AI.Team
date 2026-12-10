@@ -36,11 +36,15 @@ repository pinned by `kit.lock`. Run everything from the instance root.
    session's searches, and a
    `Read(./kit/tests/**)` deny rule in `.claude/settings.json`, keeping every
    other setting. It does this even when the pin is unchanged. In a live
-   Router/Worker team it also registers the owner-todo hook in
-   `.claude/settings.json` when it is missing (`scripts/install-todo-hook.mjs`;
-   [dashboard.md](dashboard.md), "The owner-todo hook").
+   Router/Worker team it also registers, in `.claude/settings.json`, each of
+   the team's hooks that is missing (`scripts/install-team-hooks.mjs`): the
+   owner-todo hook ([dashboard.md](dashboard.md), "The owner-todo hook") and
+   the command-exit hook, which records the exit code of each shell command a
+   worker runs ([write-boundary.md](design/router-worker/write-boundary.md));
+   a registration of an older kit path is replaced. `--dry-run` names what it
+   would register.
    It writes the review entries first, then the engine copy, then the read
-   scope and the owner-todo hook, then `kit.lock`.
+   scope and the team's hooks, then `kit.lock`.
    If it fails part-way (`RESULT: PIN-FAILED`), `kit.lock` still names the old
    commit: fix the cause and run it again. Entries already recorded, open or
    ticked, are not added twice. A `.pin-lock` directory serializes runs; remove

@@ -13,7 +13,7 @@ import { readLease, acquireLease, releaseLease } from '../src/router-worker/leas
 import { observeIsolation } from '../src/router-worker/isolation.mjs';
 import { readBoundary, decideCall, closeBoundary } from '../src/router-worker/write-boundary.mjs';
 import { DEFAULT_LIMITS, proposeLimits, changeLimits, boundLimits } from '../src/router-worker/switch.mjs';
-import { fixture, git, runUnderHook, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
+import { fixture, git, runUnderHook, runWithExits, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 import { stayAwake, AS_SESSION } from './support/awake.mjs';
@@ -808,6 +808,44 @@ test('a batch the earlier kit opened is still held when the hook logged no call 
   assert.deepEqual(runUnderHook(f.root, 'tag-list-fixture-architect', ['ls']), ['allow']);
   const closed = f.after(); held(closed, 'HOOK_SAW_NO_WORKER');
   assert.deepEqual(closed.findings.filter(finding => finding.code === 'CHECK_RUNS_MISSING'), [], 'only HOOK_SAW_NO_WORKER holds this batch');
+});
+
+test('the close record pairs each approved checker run with the exit the hook recorded for it, null where none was; nothing is held on it', async t => {
+  const f = await ran(t, { tickets: two, edits: edited, hook: false });
+  assert.equal(f.open.hookLogsExits, true, 'the batch says its hook records exits');
+  assert.deepEqual(runWithExits(f.root, CHECK, [{ command: 'npm test', exit: 1 }, { command: 'npm test', exit: 0 }, { command: 'npm test', exit: null }], { agentId: 'wf_1-check0' }), ['approve', 'approve', 'approve']);
+  // An exit without its approved call (the exec worker's) is no checker run and pairs with nothing.
+  runWithExits(f.root, EXEC, [{ command: 'npm test', exit: 2 }]);
+  const closed = f.after(); assert.equal(closed.status, 'clean', JSON.stringify(closed.findings)); assert.deepEqual(closed.commits.map(commit => commit.ticket), ['US-01', 'US-02']);
+  assert.deepEqual(closed.checkExits, { commands: [{ command: 'npm test', runs: [{ agentId: 'wf_1-check0', exit: 1 }, { agentId: 'wf_1-check0', exit: 0 }, { agentId: 'wf_1-check0', exit: null }] }] });
+  assert.deepEqual(closed.checkRuns.commands, [{ command: 'npm test', needed: 2, seen: 3 }]);
+  assert.equal(closed.hook.workerCalls, 4, 'exit lines are no hook decision: only the four PreToolUse calls count');
+  const settled = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter: meterOf(f, [12000, 6000, 12000, 6000, 5000]), rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }) });
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors)); assert.deepEqual(settled.exitNotes, [], 'the last recorded exit was 0');
+});
+
+test('the settlement notes a passed ticket whose own checker last ran its command with an exit other than 0, as information only; another ticket\'s run is no note', async t => {
+  const f = await ran(t, { tickets: two, edits: edited, hook: false });
+  runWithExits(f.root, CHECK, [{ command: 'npm test', exit: 0 }], { agentId: 'wf_1-check0' }); runWithExits(f.root, CHECK, [{ command: 'npm test', exit: 2 }], { agentId: 'wf_1-check1' });
+  const closed = f.after(); assert.equal(closed.status, 'clean', JSON.stringify(closed.findings));
+  assert.deepEqual(closed.checkExits.commands, [{ command: 'npm test', runs: [{ agentId: 'wf_1-check0', exit: 0 }, { agentId: 'wf_1-check1', exit: 2 }] }]);
+  const settled = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter: meterOf(f, [12000, 6000, 12000, 6000, 5000]), rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }) });
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  assert.deepEqual(settled.exitNotes.map(({ note: _note, ...rest }) => rest), [{ ticket: 'US-02', command: 'npm test', lastExit: 2 }]);
+  assert.match(settled.exitNotes[0].note, /nothing is held on it/);
+  assert.deepEqual([settled.findings, settled.limits], [[], []], 'no finding and no limit proposal comes of it');
+});
+
+test('a batch the earlier kit opened records its checker\'s exits as not recorded, and exit lines alone never stand for the hook seeing the workers', async t => {
+  const f = await ran(t, { tickets: two, edits: edited, hook: false });
+  const { hookLogsExits: _marker, ...earlier } = f.open; writeFileSync(join(f.root, BATCH_FILE), JSON.stringify(sealAgain(earlier)));
+  runWithExits(f.root, CHECK, [{ command: 'npm test', exit: 1 }, { command: 'npm test', exit: 1 }]);
+  const closed = f.after(); assert.equal(closed.status, 'clean', JSON.stringify(closed.findings));
+  assert.deepEqual(closed.checkExits.commands.map(entry => entry.runs.map(run => run.exit)), [[null, null]], 'not recorded, never missing');
+  const unseen = await ran(t, { tickets: two, edits: edited, hook: false });
+  assert.deepEqual(runWithExits(unseen.root, CHECK, [{ command: 'npm test', exit: 0 }, { command: 'npm test', exit: 0 }], { pre: false }), [null, null]);
+  const blind = unseen.after(); held(blind, 'HOOK_SAW_NO_WORKER'); assert.equal(blind.hook.workerCalls, 0);
+  assert.deepEqual(blind.checkExits.commands, [{ command: 'npm test', runs: [] }], 'no approved run, so nothing to pair');
 });
 
 test('abort after a claimed or closed batch always frees the team; a forged archive never stands in for a commit', async t => {

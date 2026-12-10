@@ -209,7 +209,11 @@ are named and may write nothing. Any other agent of the team, a governance role
 for example, is not judged. A batch's "before" command ([batch.md](batch.md)) replaces
 that file with the batch's own write paths. The switch also registers the
 owner-todo hook (`UserPromptSubmit`, [dashboard.md](../../dashboard.md), "The
-owner-todo hook"), and the switch back removes it with the write-boundary hook.
+owner-todo hook") and the command-exit hook (`PostToolUse` and
+`PostToolUseFailure`, matcher `Bash`, [write-boundary.md](write-boundary.md),
+"The command-exit hook"), and the switch back removes both with the
+write-boundary hook. A team that went live before a kit added one of them gets
+it from `pin-kit.sh` ([upgrade.md](../../upgrade.md)).
 
 The three workers are named as the live roster names them. A roster that does
 not name a wrapper file for one of them stops the switch.
@@ -222,7 +226,9 @@ The two files are copied to `holiday/.switch-backup-<id>/` before they are
 changed, so a switch that fails or dies puts them back byte for byte.
 
 The switch is refused before anything moves when `.claude/settings.json` is a
-symbolic link, is not a JSON object with hooks in the documented shape, or when
+symbolic link, is not a JSON object with hooks in the documented shape (each of
+`PreToolUse`, `UserPromptSubmit`, `PostToolUse` and `PostToolUseFailure` a list
+of entries when present), or when
 it or `settings.local.json` disables all hooks (a team may always leave
 Router/Worker mode, whatever its hooks).
 

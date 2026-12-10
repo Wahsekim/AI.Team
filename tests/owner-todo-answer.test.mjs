@@ -11,7 +11,8 @@ import { render } from '../src/dashboard/render.mjs'
 
 const HOOK = fileURLToPath(new URL('../scripts/hooks/owner-todo-answer.mjs', import.meta.url))
 const TODO_SCRIPT = fileURLToPath(new URL('../scripts/owner-todo.mjs', import.meta.url))
-const INSTALL = fileURLToPath(new URL('../scripts/install-todo-hook.mjs', import.meta.url))
+const INSTALL = fileURLToPath(new URL('../scripts/install-team-hooks.mjs', import.meta.url))
+const EXIT_HOOK = fileURLToPath(new URL('../scripts/hooks/rw-command-exit.mjs', import.meta.url))
 
 const TODO = { kind: 'environment', title: 'Start the test database', why: 'The tests of US-01 need it.', blocks: [{ ticket: 'US-01', step: 'exec' }], steps: [{ text: 'Start it.', command: 'sudo service <db> start' }] }
 const DECISION = {
@@ -207,26 +208,32 @@ test('a broken record, a held lock or unreadable input never blocks the prompt: 
   assert.equal(item(locked, 1).doneAt, null)
 })
 
-test('install-todo-hook registers the hook in a live Router/Worker team once, keeps every other setting, and leaves other teams alone', t => {
+test('install-team-hooks registers the owner-todo and command-exit hooks in a live Router/Worker team once, keeps every other setting, and leaves other teams alone', t => {
   const inst = instance(t), settings = join(inst, '.claude/settings.json'), run = (...args) => spawnSync(process.execPath, [INSTALL, ...args], { encoding: 'utf8' })
   assert.match(run(inst).stdout, /^SKIP - /, 'not a Router/Worker team')
   assert.ok(!existsSync(settings))
   mkdirSync(join(inst, 'profiles')); mkdirSync(join(inst, '.claude'))
   writeFileSync(join(inst, 'profiles/team-mode.json'), JSON.stringify({ mode: 'router-worker', status: 'live' }))
   const other = { hooks: [{ type: 'command', command: 'echo audit' }] }
-  writeFileSync(settings, JSON.stringify({ permissions: { deny: ['Read(./kit/tests/**)'] }, hooks: { UserPromptSubmit: [other], PreToolUse: [{ matcher: 'Bash', hooks: [] }] } }))
+  writeFileSync(settings, JSON.stringify({ permissions: { deny: ['Read(./kit/tests/**)'] }, hooks: { UserPromptSubmit: [other], PreToolUse: [{ matcher: 'Bash', hooks: [] }], PostToolUse: [other] } }))
   const check = run('--check', inst)
-  assert.deepEqual([check.status, /^MISSING - /.test(check.stdout)], [1, true])
-  assert.match(run(inst).stdout, /^DONE - /)
-  const live = JSON.parse(readFileSync(settings, 'utf8'))
+  assert.deepEqual([check.status, check.stdout], [1, 'MISSING - .claude/settings.json: the owner-todo hook (hooks.UserPromptSubmit), the command-exit hook (hooks.PostToolUse, hooks.PostToolUseFailure)\n'])
+  assert.match(run(inst).stdout, /^DONE - .claude\/settings.json: registered the owner-todo hook, the command-exit hook;/)
+  const live = JSON.parse(readFileSync(settings, 'utf8')), exitEntry = { matcher: 'Bash', hooks: [{ type: 'command', command: `node "${EXIT_HOOK}"` }] }
   assert.deepEqual(live.permissions, { deny: ['Read(./kit/tests/**)'] }); assert.deepEqual(live.hooks.PreToolUse, [{ matcher: 'Bash', hooks: [] }])
   assert.deepEqual(live.hooks.UserPromptSubmit, [other, { hooks: [{ type: 'command', command: `node "${HOOK}"` }] }])
+  assert.deepEqual([live.hooks.PostToolUse, live.hooks.PostToolUseFailure], [[other, exitEntry], [exitEntry]])
   assert.match(run(inst).stdout, /^SKIP - /, 'once')
   assert.equal(run('--check', inst).status, 0)
   // An old registration (the kit moved) is replaced, not doubled.
-  writeFileSync(settings, JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'node "/old/kit/scripts/hooks/owner-todo-answer.mjs"' }] }] } }))
+  writeFileSync(settings, JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'node "/old/kit/scripts/hooks/owner-todo-answer.mjs"' }] }], PostToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'node "/old/kit/scripts/hooks/rw-command-exit.mjs"' }] }] } }))
+  assert.match(run('--check', inst).stdout, /^MISSING - .*the owner-todo hook \(hooks.UserPromptSubmit\), the command-exit hook/, 'an old registration is missing')
   run(inst)
-  assert.deepEqual(JSON.parse(readFileSync(settings, 'utf8')).hooks.UserPromptSubmit, [{ hooks: [{ type: 'command', command: `node "${HOOK}"` }] }])
+  assert.deepEqual(JSON.parse(readFileSync(settings, 'utf8')).hooks, { UserPromptSubmit: [{ hooks: [{ type: 'command', command: `node "${HOOK}"` }] }], PostToolUse: [exitEntry], PostToolUseFailure: [exitEntry] })
+  // A team that has only one of the two gets only the other.
+  writeFileSync(settings, JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: `node "${HOOK}"` }] }] } }))
+  assert.equal(run('--check', inst).stdout, 'MISSING - .claude/settings.json: the command-exit hook (hooks.PostToolUse, hooks.PostToolUseFailure)\n')
+  assert.match(run(inst).stdout, /^DONE - .claude\/settings.json: registered the command-exit hook;/)
   // The registered command runs as the runtime runs it.
   add(inst, TODO)
   const ran = spawnSync('sh', ['-c', JSON.parse(readFileSync(settings, 'utf8')).hooks.UserPromptSubmit[0].hooks[0].command], { input: JSON.stringify({ prompt: 'todo 1: done' }), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: inst } })

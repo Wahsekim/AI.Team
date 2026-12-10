@@ -672,6 +672,19 @@ to omit none: a command a ticket does not need is left out by the PM, through
 the ticket's own `verificationCommands`, not by the checker. The exec worker is
 not told to run them all, and its runs are not counted.
 
+The command-exit hook ([write-boundary.md](write-boundary.md), "The
+command-exit hook") appends the exit code of each of the workers' shell calls
+to the same log. `after` pairs each approved checker run with its exit by the
+call's id and records them as `checkExits` (per verification command of the
+batch, `command` and `runs`: the checker's
+approved runs of it in the order of the log, each with `agentId`, the agent
+that ran it as the hook was told, and `exit`; either is `null` where none was
+recorded). It is written only beside `checkRuns`. `before` marks the batch
+record (`hookLogsExits`); for a batch an earlier kit opened every exit is
+`null`. A `null` means **not recorded**, never a pass or a failure. Nothing is
+held or refused on `checkExits`: no finding comes of it, and
+`CHECK_RUNS_MISSING` counts the approved runs as before.
+
 ### The workers' rules
 
 Nothing checks that a worker reads the files its wrapper names, so the rules
@@ -866,6 +879,21 @@ staffing allows (the meter's `uniqueMessages`), which is how a call that ended
 without a report stopped at its turn limit. Staffing is not a limit: the entry
 has no proposal and says it changes with a mode switch. Empty otherwise. `status` is `clear`
 or `review`; exit 2 on review. A batch is settled once.
+
+**Exit notes.** For the owner's information, the record's `exitNotes` lists
+each passed ticket and verification command of it whose last recorded exit
+(`checkExits`, the last one that is not `null`) was not 0, counting only the
+runs of the ticket's last checker call, matched by `agentId` to that call in
+`calls`: `ticket`, `command`, `lastExit` and a `note`. The call that passed the
+ticket then last saw that command fail. A run of another call or another
+ticket, and a run the hook tied to no agent, say nothing about the ticket.
+The match rests on the hook's `agent_id` being the id the meter reads for the
+same agent of an engine run, which no live batch has confirmed yet: where they
+differ no note is written, and an empty `exitNotes` then proves nothing. It
+is a note: no finding, no limit proposal, and it does not change `status`. A
+command with no recorded exit is not listed. `exitNotes` is absent when the
+record of `after` carries no `checkExits` (a batch an earlier kit closed): not
+recorded.
 
 **Reviewer calls**
 ([ADR 0011](../../../decisions/0011-router-worker-batch-review.md), decision 23).

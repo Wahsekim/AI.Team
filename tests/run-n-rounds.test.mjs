@@ -1122,11 +1122,17 @@ test('R7-02: progress:true with zero files AND zero decisions is no_progress (ev
 })
 
 test('R7-02: empty/whitespace outcome or negative counters are invalid_worker_result', async () => {
-  for (const over of [{ outcome: '' }, { outcome: '   ' }, { decisionsCount: -1 }, { selfReportTokens: -5 }]) {
+  for (const over of [{ outcome: '' }, { outcome: '   ' }, { decisionsCount: -1 }, { selfReportTokens: -5 }, { selfReportTokens: 2.5 }, { selfReportTokens: '10' }]) {
     const impl = makeAgentImpl({ worker: okWorker(over) })
     const { result } = await runWorkflow({ scriptPath: SCRIPT, args: mkArgs(), agentImpl: impl, enforceSchema: false })
     assert.equal(result.results[0].workerStatus, 'invalid_worker_result', JSON.stringify(over))
   }
+})
+
+test('a worker report without selfReportTokens is valid: the field is optional', async () => {
+  const { selfReportTokens, ...report } = okWorker()()
+  const { result } = await run(mkArgs(), { worker: () => report })
+  assert.equal(result.results[0].workerStatus, 'succeeded')
 })
 
 test('R7-03: wrappers mode without allowedAgentTypes is invalid-args', async () => {

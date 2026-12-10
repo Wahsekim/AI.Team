@@ -376,7 +376,7 @@ test('a switch that dies at any write is undone by recover: the tree is as befor
 
 test('the switch installs the write-limit hook: between batches no worker may write, a governance role is not judged; switching back removes it', t => {
   const f = fixture(t), settings = join(f.root, '.claude/settings.json'), other = { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo watchdog' }] };
-  writeFileSync(settings, JSON.stringify({ env: { KEEP: '1' }, permissions: { deny: ['Read(./kit/tests/**)'] }, hooks: { PreToolUse: [other], Stop: [other], UserPromptSubmit: [other] } }));
+  writeFileSync(settings, JSON.stringify({ env: { KEEP: '1' }, permissions: { deny: ['Read(./kit/tests/**)'] }, hooks: { PreToolUse: [other], Stop: [other], UserPromptSubmit: [other], PostToolUse: [other] } }));
   const before = readFileSync(settings, 'utf8');
   assert.equal(f.apply().errors, undefined);
   const boundary = readBoundary(f.root), wrappers = Object.fromEntries(['exec', 'check', 'guard'].map(duty => [duty, `tag-list-fixture-worker-${duty}`]));
@@ -392,6 +392,13 @@ test('the switch installs the write-limit hook: between batches no worker may wr
   const live = JSON.parse(readFileSync(settings, 'utf8'));
   assert.deepEqual(live.env, { KEEP: '1' }); assert.deepEqual(live.hooks.Stop, [other]); assert.deepEqual(live.hooks.PreToolUse[0], other); assert.equal(live.hooks.PreToolUse.length, 2);
   assert.deepEqual(live.hooks.UserPromptSubmit, [other, { hooks: [{ type: 'command', command: `node "${join(f.kit, 'scripts/hooks/owner-todo-answer.mjs')}"` }] }], 'the owner-todo hook comes with the mode');
+  const exitEntry = { matcher: 'Bash', hooks: [{ type: 'command', command: `node "${join(f.kit, 'scripts/hooks/rw-command-exit.mjs')}"` }] };
+  assert.deepEqual([live.hooks.PostToolUse, live.hooks.PostToolUseFailure], [[other, exitEntry], [exitEntry]], 'the command-exit hook comes with the mode, under both events');
+  const exitRun = spawnSync('sh', ['-c', live.hooks.PostToolUseFailure[0].hooks[0].command], { encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: f.root },
+    input: JSON.stringify({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', agent_type: 'tag-list-fixture-worker-check', tool_use_id: 'toolu_01', cwd: f.product, tool_input: { command: 'npm test' }, error: 'Exit code 1' }) });
+  assert.deepEqual([exitRun.status, exitRun.stdout], [0, ''], 'the registered command-exit hook loads, records only and never blocks');
+  assert.deepEqual(readFileSync(join(f.root, '.claude/rw-write-boundary.log.jsonl'), 'utf8').trim().split('\n').map(text => JSON.parse(text)).filter(line => line.event === 'exit').map(({ at: _at, ...rest }) => rest),
+    [{ tool: 'Bash', agentType: 'tag-list-fixture-worker-check', event: 'exit', toolUseId: 'toolu_01', exit: 1 }]);
   assert.deepEqual(readdirSync(join(f.root, 'holiday')), ['specialist'], 'the copy kept aside is gone');
   // The hook as registered, run as the runtime runs it.
   const hook = (agent, path, root = f.root) => spawnSync('sh', ['-c', live.hooks.PreToolUse[1].hooks[0].command], { encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: root },
@@ -410,10 +417,13 @@ test('the switch installs the write-limit hook: between batches no worker may wr
   assert.equal(readFileSync(settings, 'utf8'), afterRoundTrip, 'byte for byte'); assert.deepEqual(readdirSync(join(f.root, 'holiday')), ['router-worker']);
   // A hook of the team's that shares an entry with ours is kept, in and out.
   const shared = fixture(t), ours = { type: 'command', command: 'node "/old/kit/scripts/hooks/rw-write-boundary.mjs"' }, audit = { type: 'command', command: 'echo USER-AUDIT' };
-  writeFileSync(join(shared.root, '.claude/settings.json'), JSON.stringify({ permissions: { deny: ['Read(./kit/tests/**)'] }, hooks: { PreToolUse: [{ matcher: 'Write|Edit|NotebookEdit|MultiEdit|Bash', hooks: [ours, audit] }] } }));
+  const oldExit = { type: 'command', command: 'node "/old/kit/scripts/hooks/rw-command-exit.mjs"' };
+  writeFileSync(join(shared.root, '.claude/settings.json'), JSON.stringify({ permissions: { deny: ['Read(./kit/tests/**)'] }, hooks: { PreToolUse: [{ matcher: 'Write|Edit|NotebookEdit|MultiEdit|Bash', hooks: [ours, audit] }], PostToolUse: [{ matcher: 'Bash', hooks: [oldExit, audit] }] } }));
   assert.equal(shared.apply().errors, undefined);
   const kept = JSON.parse(shared.read('.claude/settings.json')).hooks.PreToolUse;
   assert.deepEqual(kept[0].hooks, [audit]); assert.equal(kept.length, 2, 'the old registration is replaced, not doubled');
+  const keptAfter = JSON.parse(shared.read('.claude/settings.json')).hooks.PostToolUse;
+  assert.deepEqual(keptAfter.map(entry => entry.hooks), [[audit], [{ type: 'command', command: `node "${join(shared.kit, 'scripts/hooks/rw-command-exit.mjs')}"` }]], 'an old command-exit registration is replaced too');
   writeFileSync(join(shared.root, '.claude/settings.json'), JSON.stringify({ permissions: { deny: ['Read(./kit/tests/**)'] }, hooks: { PreToolUse: [{ matcher: 'X', hooks: [] }, ...kept] } }));
   assert.equal(shared.apply('specialist', {}).errors, undefined); assert.deepEqual(JSON.parse(shared.read('.claude/settings.json')).hooks.PreToolUse, [{ matcher: 'X', hooks: [] }, { ...kept[0] }], 'an entry of the team\'s that was already empty is kept');
   // A worker is named as the roster names it, not by a convention.
@@ -432,7 +442,7 @@ test('the switch installs the write-limit hook: between batches no worker may wr
   const mismatch = renamed.tree();
   assert.match(refusal(renamed.apply('router-worker', {}, undefined, { validate: passes })).reason, /declares the name other-name/); assert.equal(renamed.tree(), mismatch);
   // Settings the switch cannot change safely stop it before anything moves.
-  for (const [content, pattern] of [['not json', /documented shape/], ['[]', /documented shape/], ['{"hooks":[]}', /documented shape/], ['{"hooks":{"PreToolUse":{}}}', /documented shape/], ['{"hooks":{"UserPromptSubmit":[1]}}', /documented shape/], ['{"disableAllHooks":true}', /disables all hooks/]]) {
+  for (const [content, pattern] of [['not json', /documented shape/], ['[]', /documented shape/], ['{"hooks":[]}', /documented shape/], ['{"hooks":{"PreToolUse":{}}}', /documented shape/], ['{"hooks":{"UserPromptSubmit":[1]}}', /documented shape/], ['{"hooks":{"PostToolUse":{}}}', /documented shape/], ['{"hooks":{"PostToolUseFailure":[7]}}', /documented shape/], ['{"disableAllHooks":true}', /disables all hooks/]]) {
     const odd = fixture(t); writeFileSync(join(odd.root, '.claude/settings.json'), content); const tree = odd.tree();
     assert.match(refusal(odd.apply()).reason, pattern, content); assert.equal(odd.tree(), tree);
   }

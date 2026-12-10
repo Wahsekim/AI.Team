@@ -1,5 +1,5 @@
 // The owner-todo hook (UserPromptSubmit) in a team's settings: added by the switch into Router/Worker mode and by
-// scripts/install-todo-hook.mjs, removed by the switch back. The team's other hooks are kept.
+// scripts/install-team-hooks.mjs, removed by the switch back. The team's other hooks are kept.
 export const TODO_HOOK = 'scripts/hooks/owner-todo-answer.mjs';
 const EVENT = 'UserPromptSubmit';
 

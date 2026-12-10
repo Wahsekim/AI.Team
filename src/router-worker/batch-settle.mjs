@@ -7,6 +7,7 @@ import { readBoundary, stateOf } from './write-boundary.mjs';
 import { BATCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, VERDICTS_FILE, ARCHIVE, RUN_ID, oneLine, plain, proposedTokens } from './batch.mjs';
 import { upkeepOf } from './upkeep.mjs';
 import { DELIVER_COMMAND, remotesOf } from './batch-deliver.mjs';
+import { exitNotes } from './command-exit.mjs';
 
 // ADR 0010, decision 12: usage settled per ticket. The agents the runtime metered are matched to the calls
 // of the batch, each call's transcript is checked for its frozen brief, and each ticket's measured usage is
@@ -139,9 +140,11 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
     const reviewCost = reviews.reduce((total, entry) => total + (entry.spentTokens ?? 0), 0), findings = [...settled.findings, ...reviewFindings];
     if (over.length) { const observed = Math.max(...over.map(entry => entry.spentTokens)); limits.push({ limit: 'authorizationPerReviewerCall', observed, current: over[0].authorizedTokens, proposal: { authorizationPerReviewerCall: proposedTokens(observed) }, reviews: over.map(({ reviewer, attempt }) => ({ reviewer, attempt })) }); }
     const upkeep = upkeepOf({ instance, runId: batch.runId, triggers: coachingTriggers({ after, limits: limits.filter(entry => !unmeasured.includes(entry)), findings, kept }) });
+    // Information for the owner, outside the status: a ticket that passed while its checker last saw one of its commands exit other than 0.
+    const exits = exitNotes({ batch, after, calls: settled.calls });
     const body = { schemaVersion: 1, stage: 'batch-settled', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, settledAt: new Date().toISOString(), status: settled.status === 'clear' && !findings.length && !over.length ? 'clear' : 'review',
       tickets, limits, calls: settled.calls, reviews, reviewCost, mainSessionTokens: Number.isSafeInteger(meter?.session?.harnessEq) ? meter.session.harnessEq : null,
-      findings, run: settled.run, ticketRecords: settled.ticketRecords, journalSource: 'reconstructed-after-run', methods: methodsSelected(batch.tickets), upkeep, delivery: deliveryOf(instance) };
+      findings, run: settled.run, ticketRecords: settled.ticketRecords, journalSource: 'reconstructed-after-run', methods: methodsSelected(batch.tickets), ...(exits ? { exitNotes: exits } : {}), upkeep, delivery: deliveryOf(instance) };
     const record = { ...body, digest: digest(body) };
     keep({ instance, folder, target: at('settlement'), record, runId: batch.runId });
     // Tickets that never ran are not in the comparison: the authorization named is that of the tickets settled.

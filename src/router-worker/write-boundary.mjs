@@ -3,6 +3,7 @@ import { join, resolve, dirname, basename, relative, isAbsolute, sep } from 'nod
 import { canonical, digest, parseJSON } from '../loop/contracts.mjs';
 import { compile } from './compile.mjs';
 import { withTodoHook, withoutTodoHook } from './todo-hook.mjs';
+import { withExitHook, withoutExitHook } from './exit-hook.mjs';
 
 // Runtime write boundary of one Router/Worker run. Arming freezes, per wrapper,
 // the product paths its file tools may write; the PreToolUse hook judges each
@@ -78,7 +79,7 @@ export function settingsGap(teamRoot, { hooksNeeded = true } = {}) {
     let settings; try { settings = JSON.parse(readFileSync(join(teamRoot, SETTINGS), 'utf8')); } catch { settings = null; }
     const plain = value => value && typeof value === 'object' && !Array.isArray(value), hooks = settings?.hooks;
     const listed = event => hooks?.[event] === undefined || (Array.isArray(hooks[event]) && hooks[event].every(entry => plain(entry) && (entry.hooks === undefined || Array.isArray(entry.hooks))));
-    if (!plain(settings) || (hooks !== undefined && !plain(hooks)) || !listed('PreToolUse') || !listed('UserPromptSubmit'))
+    if (!plain(settings) || (hooks !== undefined && !plain(hooks)) || !['PreToolUse', 'UserPromptSubmit', 'PostToolUse', 'PostToolUseFailure'].every(listed))
       return `${SETTINGS} is not a JSON object with hooks in the documented shape`;
   }
   if (hooksNeeded) for (const file of [SETTINGS, '.claude/settings.local.json']) {
@@ -101,16 +102,17 @@ export const hookGap = hookPath => typeof hookPath === 'string' && isAbsolute(ho
   ? null : `The hook ${typeof hookPath === 'string' ? basename(hookPath) : ''} is missing from the kit, or the kit's path holds a character that cannot be quoted in a hook command`;
 
 // A standing team between batches: the hook is registered and the three workers may write nothing.
-// Any other agent of the team is not judged. The owner-todo hook (`todoHookPath`) belongs to the mode too.
-export function standBoundary({ teamRoot, productRoot, wrappers, hookPath, todoHookPath }) {
+// Any other agent of the team is not judged. The owner-todo hook (`todoHookPath`) and the command-exit hook (`exitHookPath`) belong to the mode too.
+export function standBoundary({ teamRoot, productRoot, wrappers, hookPath, todoHookPath, exitHookPath }) {
   need(DUTIES.every(duty => typeof wrappers?.[duty] === 'string' && wrappers[duty]) && new Set(DUTIES.map(duty => wrappers[duty])).size === DUTIES.length, 'One wrapper per duty is required');
-  need(hookGap(hookPath) === null && hookGap(todoHookPath) === null, hookGap(hookPath) ?? hookGap(todoHookPath));
+  const gap = [hookPath, todoHookPath, exitHookPath].map(hookGap).find(Boolean);
+  need(!gap, gap);
   const { path, settings } = teamSettings(teamRoot, true), existing = settings.hooks?.PreToolUse ?? [];
   const body = { schemaVersion: 1, state: 'closed', productRoot, wrappers: Object.fromEntries(DUTIES.map(duty => [wrappers[duty], { duty, writePaths: [], commands: [] }])) };
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(join(teamRoot, BOUNDARY_FILE), JSON.stringify({ ...body, digest: digest(body) }, null, 2) + '\n');
   const guarded = { ...settings, hooks: { ...settings.hooks, PreToolUse: [...withoutOurs(existing), { matcher: MATCHER, hooks: [{ type: 'command', command: `node "${hookPath}"` }] }] } };
-  writeFileSync(path, JSON.stringify(withTodoHook(guarded, todoHookPath), null, 2) + '\n');
+  writeFileSync(path, JSON.stringify(withExitHook(withTodoHook(guarded, todoHookPath), exitHookPath), null, 2) + '\n');
 }
 
 // A batch opens in a standing team: the closed boundary becomes the batch's, with the exec worker's write
@@ -161,7 +163,7 @@ function withoutGuard(settings, existing) {
 export function dropBoundary({ teamRoot }) {
   rmSync(join(teamRoot, BOUNDARY_FILE), { force: true });
   const { path, settings } = teamSettings(teamRoot, false), existing = settings.hooks?.PreToolUse ?? [];
-  const unguarded = existing.some(holdsOurs) ? withoutGuard(settings, existing) : settings, next = withoutTodoHook(unguarded);
+  const unguarded = existing.some(holdsOurs) ? withoutGuard(settings, existing) : settings, next = withoutExitHook(withoutTodoHook(unguarded));
   if (next === settings) return;
   // A settings file that held nothing but our hooks is removed with them.
   if (Object.keys(next).length) writeFileSync(path, JSON.stringify(next, null, 2) + '\n'); else rmSync(path);
@@ -217,12 +219,17 @@ export const redacted = command => command
 export function logEntry({ input, boundary, decision, command: matched, at }) {
   const tool = typeof input?.tool_name === 'string' ? input.tool_name : null, agentType = typeof input?.agent_type === 'string' ? input.agent_type : null;
   const entry = boundary && agentType !== null && Object.hasOwn(boundary.wrappers, agentType) ? boundary.wrappers[agentType] : null;
-  const judged = agentType !== null && (WRITE_TOOLS.includes(tool) ? !boundary || entry !== null : tool === 'Bash' && (!boundary || Array.isArray(entry?.commands)));
+  const judged = agentType !== null && (WRITE_TOOLS.includes(tool) ? !boundary || entry !== null : tool === 'Bash' && judgesShell(boundary, agentType));
   const shell = tool === 'Bash' && Array.isArray(entry?.commands);
   const command = shell && decision === 'approve' && entry.duty === 'check' && entry.commands.includes(matched) ? matched
     : shell && decision === 'deny' && typeof input.tool_input?.command === 'string' ? redacted(input.tool_input.command.trim()).slice(0, 300) : null;
-  return { at, tool, agentType, judged, decision, ...(command ? { command } : {}) };
+  return { at, tool, agentType, ...callIds(input), judged, decision, ...(command ? { command } : {}) };
 }
+// Whether the shell of this agent is judged: any subagent's with no readable boundary, otherwise a wrapper's that carries a command list.
+export const judgesShell = (boundary, agentType) => typeof agentType === 'string'
+  && (!boundary || (Object.hasOwn(boundary.wrappers, agentType) && Array.isArray(boundary.wrappers[agentType]?.commands)));
+// The ids that pair a call's line with the line of its exit (scripts/hooks/rw-command-exit.mjs).
+export const callIds = input => ({ ...(typeof input?.agent_id === 'string' ? { agentId: input.agent_id } : {}), ...(typeof input?.tool_use_id === 'string' ? { toolUseId: input.tool_use_id } : {}) });
 
 // A path that cannot be resolved (a dangling link, a file taken for a folder, no permission) is judged as written.
 // A dangling link is followed by its text, so a Write through it is judged where it would create the file.
