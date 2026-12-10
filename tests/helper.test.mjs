@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { decideHelperCall, helperLaunch, HOOK } from '../src/helper/launch.mjs';
@@ -109,5 +109,35 @@ test('the hook and the launcher as commands', () => {
       const noClaude = spawnSync(process.execPath, [SCRIPT, '--instance', dir, '--scratch', scratch], { encoding: 'utf8', env: { PATH: dir } });
       assert.equal(noClaude.status, 2); assert.match(noClaude.stderr, /^helper: claude did not start: /);
     } finally { for (const made of defaults) rmSync(made, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a hand-off on standard input is the first message of a background helper', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'helper-')), scratch = join(dir, 'scratch');
+  const run = (input, ...args) => spawnSync('node', [SCRIPT, '--instance', dir, '--scratch', scratch, '--handoff', '--print', ...args], { encoding: 'utf8', input });
+  try {
+    for (const empty of ['', ' \n']) {
+      const bad = run(empty); assert.equal(bad.status, 2, JSON.stringify(empty)); assert.match(bad.stderr, /^helper: the hand-off is empty: pipe its text on standard input/);
+    }
+    assert.deepEqual(readdirSync(scratch), [], 'no hand-off, no file');
+    const printed = run('The owner asked why ticket T-3 failed.\n');
+    assert.equal(printed.status, 0, printed.stderr);
+    const notes = readdirSync(scratch), args = JSON.parse(printed.stdout).args;
+    assert.equal(notes.length, 1); assert.match(notes[0], /^handoff-\d{8}T\d{9}Z\.md$/);
+    assert.equal(readFileSync(join(scratch, notes[0]), 'utf8'), 'The owner asked why ticket T-3 failed.\n');
+    const role = args.indexOf('--append-system-prompt') + 1;
+    assert.deepEqual([args.length, args[role + 1]], [role + 3, '--bg'], 'a hand-off starts in the background');
+    assert.match(args.at(-1), /^The PM session handed a conversation with the owner over to you\. Read /); assert.ok(args.at(-1).includes(join(realpathSync(scratch), notes[0])));
+    assert.ok(!args.some(arg => arg.includes('ticket T-3')), 'the text stays in the file, out of the arguments');
+    for (const flag of ['--bg', '--background']) {
+      const asked = JSON.parse(run('x', '--', flag, '--add-dir', '/d').stdout).args;
+      assert.deepEqual([asked.slice(-3), asked.filter(arg => arg === '--bg' || arg === '--background').length], [[flag, '--add-dir', '/d'], 1], 'asked for already, not added twice');
+      assert.match(asked.at(-4), /^The PM session handed/, 'the message comes before an option that takes several values');
+    }
+    assert.equal(readdirSync(scratch).length, 3, 'each hand-off has a file of its own');
+    const slow = spawnSync('sh', ['-c', `(sleep 1; echo late) | node "$0" --instance "$1" --scratch "$2" --handoff --print`, SCRIPT, dir, scratch], { encoding: 'utf8' });
+    assert.equal(slow.status, 0, slow.stderr); assert.equal(readdirSync(scratch).length, 4, 'a text that arrives after the launcher started is still read');
+    const plain = JSON.parse(spawnSync('node', [SCRIPT, '--instance', dir, '--scratch', scratch, '--print'], { encoding: 'utf8', input: 'ignored' }).stdout).args;
+    assert.equal(plain.at(-2), '--append-system-prompt', 'no --handoff: no first message, no --bg');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

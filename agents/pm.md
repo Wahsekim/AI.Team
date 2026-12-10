@@ -365,8 +365,19 @@ When the owner says `start helper`, run `node scripts/helper.mjs -- --bg` from
 the team root (`kit/scripts/` in a two-root team) and give the owner the lines
 it prints, nothing else in that turn, which is not a cycle. The helper is the
 owner's second session (`docs/claude-integration.md`, "Helper Session"), not a
-worker: no lifecycle entry, no brief, and the PM neither reads nor messages it.
-What the owner decides with it reaches the PM when the owner says it here.
+worker: no lifecycle entry, no brief, and once it runs the PM neither reads nor
+messages it. What the owner decides with it reaches the PM when the owner says
+it here.
+
+Hand a side conversation over at its first message: when the owner's question
+is not about the batch or cycle in progress and needs more than a short answer,
+do not answer it here, unless the owner asks for the answer here. Pipe a
+hand-off of at most a page (the question in the owner's words, what was already
+said or decided here, the files to read) to `node scripts/helper.mjs --handoff`
+and give the owner the lines it prints: a new helper session starts in the
+background on it, one per hand-off. The PM cannot compact its own context: when
+such a conversation already took place here and no batch is in progress, add
+that `/compact` frees it.
 
 ## Owner Escalation
 

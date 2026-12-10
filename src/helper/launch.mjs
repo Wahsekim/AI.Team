@@ -85,8 +85,10 @@ const role = ({ kit, instance, scratch }) => [
   '- When the owner decides something that changes the team or the product, give them the exact line to say to the PM.',
 ].join('\n');
 
-// What starts the helper: the command, its folder and its arguments. `rest` goes to claude as given.
-export function helperLaunch({ kit, instance, scratch, plugins = [], rest = [] }) {
+// What starts the helper: the command, its folder and its arguments. `rest` goes to claude as given. With a hand-off
+// file the session starts in the background, with the file as what its first message tells it to read; the message
+// comes before `rest`, where an option of `rest` that takes several values cannot take it.
+export function helperLaunch({ kit, instance, scratch, plugins = [], rest = [], handoff = null }) {
   const settings = {
     permissions: { deny: ['Agent', 'Task', 'Workflow'], additionalDirectories: [scratch] },
     // A read such as `git status` must not take the index lock while the PM commits.
@@ -94,5 +96,7 @@ export function helperLaunch({ kit, instance, scratch, plugins = [], rest = [] }
     hooks: { PreToolUse: [{ matcher: 'Bash|Write|Edit|NotebookEdit', hooks: [{ type: 'command', command: `node ${quoted(join(kit, HOOK))} ${quoted(scratch)}` }] }] },
     ...(plugins.length ? { enabledPlugins: Object.fromEntries(plugins.map(id => [id, true])) } : {}),
   };
-  return { command: 'claude', cwd: instance, args: ['--name', `helper-${basename(instance)}`, '--settings', JSON.stringify(settings), '--append-system-prompt', role({ kit, instance, scratch }), ...rest] };
+  const first = handoff ? [...(rest.includes('--bg') || rest.includes('--background') ? [] : ['--bg']),
+    `The PM session handed a conversation with the owner over to you. Read ${handoff}, answer what it leaves open, then wait for the owner.`] : [];
+  return { command: 'claude', cwd: instance, args: ['--name', `helper-${basename(instance)}`, '--settings', JSON.stringify(settings), '--append-system-prompt', role({ kit, instance, scratch }), ...first, ...rest] };
 }
