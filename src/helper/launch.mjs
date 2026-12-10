@@ -1,0 +1,92 @@
+// The helper session of a team (scripts/helper.mjs): a second Claude Code session beside the PM, for the owner to
+// talk to. The launch removes its dispatch tools and adds a hook that refuses a file-tool write outside its scratch
+// folder, a git or gh command that is not a read, and the batch tools. The hook stops a mistake, not intent.
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+
+export const HOOK = 'scripts/hooks/helper-boundary.mjs';
+const FILE_TOOLS = { Write: 'file_path', Edit: 'file_path', NotebookEdit: 'notebook_path' };
+const GIT_READS = ['status', 'log', 'diff', 'show', 'blame', 'ls-files', 'ls-tree', 'rev-parse', 'rev-list', 'grep', 'describe', 'cat-file', 'shortlog', 'merge-base', 'for-each-ref',
+  'check-ignore', 'show-ref', 'ls-remote', 'name-rev', 'version', 'help'];
+// Subcommands that read only in some forms: what may follow them.
+const GIT_LISTS = {
+  branch: /^(?: (?:-a|-r|-vv?|--all|--remotes|--verbose|--show-current|(?:-l|--list|--merged|--no-merged|--contains|--no-contains|--points-at)(?: [^-\s]\S*)?))*$/,
+  tag: /^(?: (?:--sort=\S+|(?:-l|--list|--merged|--contains|--points-at)(?: [^-\s]\S*)?))*$/,
+  remote: /^(?: -v| show \S+| get-url \S+)?$/,
+  stash: /^ (?:list|show(?: \S+)*)$/,
+  worktree: /^ list(?: --porcelain)?$/,
+  config: /^(?: --(?:global|local|system|show-origin|show-scope))* (?:--get(?:-all|-regexp)? \S+|--list|-l)$/,
+  reflog: /^(?!.* (?:expire|delete|drop)\b)/,
+};
+const VALUE_OPTIONS = { git: ['-C', '-c', '--git-dir', '--work-tree', '--namespace'], gh: ['-R', '--repo'] };
+const GH_READS = /^(?:(?:pr|issue|run|repo|release|workflow|label) (?:view|list|diff|checks|status|watch)\b|search\b|auth status\b|api graphql\b(?![^]*\bmutation\b)|api\b(?! graphql\b)(?!.* (?:-X|-f|-F|--method|--field|--raw-field|--input)))/;
+const BATCH_TOOLS = /\b(rw-batch|launch-router-worker)\.mjs\b/;
+const PROGRAM = /(?<![\w.-])(git|gh)(?=\s|$)/g, WORD = /\s*((?:"[^"]*"|'[^']*'|[^\s;&|()<>`"'])+)/y;
+const QUOTED = /"(?:\\.|[^"\\])*"|'[^']*'/g;
+// A redirection with its target, or a quoted text to keep as it is.
+const REDIRECT = /("(?:\\.|[^"\\])*"|'[^']*')|\d*(?:<{1,2}|&?>{1,2})&?\s*(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s;&|()"'])+/g;
+// A quoted text that a shell is asked to run.
+const SHELL_TEXT = /(?:\b(?:ba|z|da|k)?sh\b[^;&|\n]*?\s-\w*c|\beval)\s+("(?:\\.|[^"\\])*"|'[^']*')/g;
+const TO_PM = 'that is the PM\'s: give the owner the line to say to the PM';
+
+const inside = (root, path) => { const rest = relative(root, path); return rest !== '' && rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest); };
+const deny = reason => ({ decision: 'deny', reason });
+
+// The words of one simple command that follow its program name, options of the program itself left out.
+function wordsAfter(command, from, valueOptions) {
+  const words = []; WORD.lastIndex = from;
+  for (let found; (found = WORD.exec(command));) words.push(found[1].replace(/["']/g, ''));
+  let at = 0; while (words[at]?.startsWith('-')) at += valueOptions.includes(words[at]) ? 2 : 1;
+  return words.slice(at);
+}
+
+// The first git or gh call in a shell command that is not a read, as the text to show, or null. A program named
+// inside a quoted text is not a call (a search for "git commit" is a read), unless a shell is asked to run that text.
+function writeIn(shell) {
+  for (const [, text] of shell.matchAll(SHELL_TEXT)) { const write = writeIn(text.slice(1, -1)); if (write) return write; }
+  const command = shell.replace(/\\\n/g, ' ').replace(REDIRECT, (all, kept) => kept ?? ' ');
+  for (const found of command.replace(QUOTED, text => '_'.repeat(text.length)).matchAll(PROGRAM)) {
+    const program = found[1], [sub, ...rest] = wordsAfter(command, found.index + program.length, VALUE_OPTIONS[program]);
+    if (!sub) continue;
+    const said = rest.map(word => ` ${word}`).join('');
+    const read = program === 'gh' ? GH_READS.test(`${sub}${said}`) : GIT_READS.includes(sub) || (GIT_LISTS[sub]?.test(said) ?? false);
+    if (!read) return `${program} ${sub}${program === 'gh' || sub in GIT_LISTS ? said : ''}`.slice(0, 60);
+  }
+  return null;
+}
+
+// One PreToolUse call of the helper session: {decision: 'allow'} or {decision: 'deny', reason}.
+export function decideHelperCall(input, { scratch }) {
+  const tool = input?.tool_name, asked = input?.tool_input ?? {};
+  if (tool in FILE_TOOLS) {
+    const path = asked[FILE_TOOLS[tool]];
+    const full = typeof path !== 'string' ? null : isAbsolute(path) ? resolve(path) : typeof input.cwd === 'string' ? resolve(input.cwd, path) : null;
+    return full && inside(scratch, full) ? { decision: 'allow' } : deny(`the helper writes files only under ${scratch}; a change to the team or the product, ${TO_PM}`);
+  }
+  if (tool !== 'Bash') return { decision: 'allow' };
+  const command = typeof asked.command === 'string' ? asked.command : '';
+  const batchTool = BATCH_TOOLS.exec(command)?.[0];
+  if (batchTool) return deny(`the helper does not run ${batchTool}; a batch, ${TO_PM}`);
+  const write = writeIn(command);
+  return write ? deny(`the helper runs git and gh only to read, not "${write}"; a change to the repository, ${TO_PM}`) : { decision: 'allow' };
+}
+
+const quoted = text => `'${text.replaceAll('\'', '\'\\\'\'')}'`;
+const role = ({ kit, instance, scratch }) => [
+  'You are the helper session of this AI team: a second session beside the PM, for the owner to talk to. The PM does the work.',
+  '- You are not the PM. Do not run the PM Start Protocol of CLAUDE.md, a cycle or a batch, and do not act on "start team".',
+  `- Read the state of the team with: node ${quoted(join(kit, 'scripts/pm-start.mjs'))} --instance ${quoted(instance)}. Never read agents/lifecycle.md, pm-decisions.md or memory/pm.md whole.`,
+  `- You have no tool to dispatch an agent or run a workflow. A hook refuses a file write outside ${scratch}, a git or gh command that is not a read, and the batch tools: do not work around it.`,
+  '- When the owner decides something that changes the team or the product, give them the exact line to say to the PM.',
+].join('\n');
+
+// What starts the helper: the command, its folder and its arguments. `rest` goes to claude as given.
+export function helperLaunch({ kit, instance, scratch, plugins = [], rest = [] }) {
+  const settings = {
+    permissions: { deny: ['Agent', 'Task', 'Workflow'], additionalDirectories: [scratch] },
+    // A read such as `git status` must not take the index lock while the PM commits.
+    env: { GIT_OPTIONAL_LOCKS: '0' },
+    hooks: { PreToolUse: [{ matcher: 'Bash|Write|Edit|NotebookEdit', hooks: [{ type: 'command', command: `node ${quoted(join(kit, HOOK))} ${quoted(scratch)}` }] }] },
+    ...(plugins.length ? { enabledPlugins: Object.fromEntries(plugins.map(id => [id, true])) } : {}),
+  };
+  return { command: 'claude', cwd: instance, args: ['--name', 'helper', '--settings', JSON.stringify(settings), '--append-system-prompt', role({ kit, instance, scratch }), ...rest] };
+}
