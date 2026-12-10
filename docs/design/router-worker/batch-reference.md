@@ -357,6 +357,25 @@ retyping cost comes back.
 
 `after RESULT.json` takes the engine's return.
 
+With `--receipt`, as its last word, `after` writes the same record and prints
+a receipt in its place: `runId`, `status`, `record` and `return` (the
+absolute paths of `rw-batch-after.json` and `rw-batch-return.json`), `run`
+(the engine's `haltReason`, each ticket's worker and check status, the
+budget's `ceiling`, `loopSpent` and `tripped`, the Guardian's `status`,
+`verdict` and its count of findings), then the record's own fields. Whole:
+`findings`, `next`, `holdAll`, `account`, `reviews`, `limits`, `setAside`,
+`runCheck`, and the rest not named here. Cut: a ticket loses its `content`
+and `entries`, its `changedPaths` become their count and its `review` the
+reviewers it needs; a planned commit's `paths` become their count; `left`
+beyond 5 paths becomes `{count, first, more}`; each run of a verification
+command (the second run `again` and those of `rewrittenByFirstPass` too)
+loses its `outputDigest`, and one that exited 0 in time gives `tailBytes` in
+the place of `tail`, while one that failed or timed out keeps its `tail`.
+Left out: `schemaVersion`, `stage`, `closedAt`, the record's digests, `hook`,
+`checkRuns`, `checkExits`. The exit status is that of the record, and a
+refusal is printed as without the flag. What a reviewer is given does not
+change.
+
 1. **Is it this batch's return?** The return is matched against the frozen
    arguments: run id, rounds, ceiling, attempts, the plan's tickets and workers
    in order, the Guardian's record, the lifecycle count. A return that does not
@@ -850,6 +869,11 @@ that shell.
 `settle METER.json` sets each ticket's measured usage against its
 authorization. `METER.json` is what `scripts/measure-spawn.mjs` reads from the
 session's transcripts: one row per agent, with its tokens.
+
+With `--receipt`, as its last word, either form of `settle` keeps the same
+record and prints it without `ticketRecords` (each ticket's retry journal,
+usage ledger and settlement), with `record`, the absolute path of the
+settlement: in the batch's archive folder once the batch is archived.
 
 1. The engine's return, kept by `after` (`rw-batch-return.json`), must still
    be the return the batch was closed with: its digest is in the record of

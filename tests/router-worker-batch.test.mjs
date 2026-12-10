@@ -17,6 +17,7 @@ import { fixture, git, runUnderHook, runWithExits, checksRan, afterBatch, passin
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 import { stayAwake, AS_SESSION } from './support/awake.mjs';
+import { afterReceipt } from '../src/router-worker/receipts.mjs';
 
 stayAwake();
 
@@ -1111,6 +1112,65 @@ test('settle sets each ticket\'s measured usage against its authorization, befor
   const done = run('settle', meterFile, '--instance', cli.root);
   assert.equal(done.status, 0, done.stdout + done.stderr); assert.equal(JSON.parse(done.stdout).status, 'clear'); assert.deepEqual(JSON.parse(done.stdout).limits, []);
   const again = run('settle', meterFile, '--instance', cli.root); assert.equal(again.status, 2); assert.match(again.stderr, /already settled/);
+});
+
+test('CLI: after --receipt and settle --receipt print what the PM decides from and where the whole record is, in fewer bytes', async t => {
+  const f = await ran(t, { tickets: two, seed: { 'package.json': `{ "scripts": { "test": "node -e \\"console.log('ok '.repeat(400))\\"" } }\n` }, edits: { 'src/app.js': 'export const x = 2;\n', 'src/api/tags.js': 'export const tags = [];\n' } }), file = join(f.base, 'result.json');
+  const run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });
+  // The harness's task output file: the receipt's `run` is read from the return inside it.
+  writeFileSync(file, JSON.stringify({ summary: 's', agentCount: 5, logs: [], result: f.result, workflowProgress: [], totalTokens: 1, totalToolCalls: 1 }));
+  assert.equal(run('after', file, '--instance', f.root, '--receipt', '--receipt').status, 1); assert.equal(run('after', file, '--receipt', '--instance', f.root).status, 1);
+  const refused = run('after', join(f.base, 'absent.json'), '--instance', f.root, '--receipt');
+  assert.deepEqual([refused.status, refused.stdout, refused.stderr], (plain => [2, '', plain.stderr])(run('after', join(f.base, 'absent.json'), '--instance', f.root)), 'a refusal is printed as it is without the flag');
+  const closed = run('after', file, '--instance', f.root, '--receipt');
+  const receipt = JSON.parse(closed.stdout), record = JSON.parse(readFileSync(join(f.root, 'rw-batch-after.json'), 'utf8'));
+  assert.equal(closed.status, record.status === 'clean' ? 0 : 2, 'the exit is that of the record');
+  assert.deepEqual([receipt.runId, receipt.status, receipt.record, receipt.return], [record.runId, record.status, join(f.root, 'rw-batch-after.json'), join(f.root, 'rw-batch-return.json')]);
+  for (const key of ['findings', 'next', 'holdAll', 'account', 'reviews', 'limits', 'setAside', 'left', 'boundaryClosed', 'leaseReleased', 'runCheck'])
+    { assert.notEqual(record[key], undefined, key); assert.deepEqual(receipt[key], record[key], `${key} is the record's, whole`); }
+  assert.deepEqual(receipt.tickets, record.tickets.map(({ id, status, changedPaths }) => ({ id, status, changedPaths: changedPaths.length })));
+  assert.deepEqual(record.tickets.map(entry => entry.changedPaths), [['src/app.js'], ['src/api/tags.js']]); assert.ok(record.tickets.every(entry => entry.content && entry.entries), 'the record keeps the digests of each ticket');
+  assert.deepEqual(receipt.commits, record.commits.map(({ ticket, message, paths }) => ({ ticket, message, paths: paths.length }))); assert.equal(receipt.commits.length, 2);
+  assert.deepEqual(receipt.run, { haltReason: f.result.haltReason, tickets: f.result.results.map(entry => ({ ticket: entry.ticket, worker: entry.workerStatus, check: entry.verificationStatus, done: entry.done })),
+    budget: { ceiling: f.result.budgetStatus.ceiling, loopSpent: f.result.budgetStatus.loopSpent, tripped: f.result.budgetStatus.tripped }, guardian: { status: f.result.guardian.status, verdict: f.result.guardian.verdict, findings: f.result.guardian.findings.length } });
+  // What a command that passed printed stays in the record; the receipt says how much there is.
+  assert.equal(record.verification.ran, true); assert.match(record.verification.commands[0].tail, /ok ok ok/);
+  assert.deepEqual(receipt.verification, { ...record.verification, commands: record.verification.commands.map(({ command, exit, timedOut, tail }) => ({ command, exit, timedOut, tailBytes: Buffer.byteLength(tail) })) });
+  for (const key of ['digest', 'batchDigest', 'returnDigest', 'hook', 'checkRuns', 'checkExits']) assert.equal(receipt[key], undefined, key);
+  const sizes = [Buffer.byteLength(JSON.stringify(record, null, 2) + '\n'), Buffer.byteLength(closed.stdout)];
+  t.diagnostic(`after prints ${sizes[0]} bytes as the record, ${sizes[1]} as the receipt`); assert.ok(sizes[1] < sizes[0] / 2, sizes.join(' / 2 > '));
+  // A command that failed or timed out keeps what it printed, a review names its reviewers, and a long list of left paths is cut to its first five.
+  const failed = { command: 'npm test', exit: 1, timedOut: false, outputDigest: 'sha256:x', tail: 'FAIL a.test.js', again: { exit: 0, timedOut: false, outputDigest: 'sha256:z', tail: 'ok' } }, slow = { command: 'npm run lint', exit: 0, timedOut: true, outputDigest: 'sha256:y', tail: 'still linting' };
+  const other = afterReceipt({ ...record, left: ['a', 'b', 'c', 'd', 'e', 'f'], verification: { ...record.verification, failed: true, commands: [failed, slow], rewrittenByFirstPass: { paths: ['a'], commands: [{ command: 'npm test', exit: 0, timedOut: false, outputDigest: 'sha256:w', tail: 'wrote a' }] } },
+    tickets: [{ ...record.tickets[0], review: { required: ['security'], because: [{ reviewer: 'security', path: 'src/app.js', trigger: 'T1' }], flaggedFiles: ['src/app.js'] } }, { ...record.tickets[1], review: { required: [], because: [], flaggedFiles: [] } }] },
+  { result: {}, recordFile: 'after.json', returnFile: 'return.json' });
+  assert.deepEqual(other.verification.commands, [{ command: 'npm test', exit: 1, timedOut: false, tail: 'FAIL a.test.js', again: { exit: 0, timedOut: false, tailBytes: 2 } }, { command: 'npm run lint', exit: 0, timedOut: true, tail: 'still linting' }]);
+  assert.deepEqual(other.verification.rewrittenByFirstPass, { paths: ['a'], commands: [{ command: 'npm test', exit: 0, timedOut: false, tailBytes: 7 }] });
+  assert.deepEqual(other.tickets.map(entry => entry.review), [['security'], undefined]); assert.deepEqual(other.left, { count: 6, first: ['a', 'b', 'c', 'd', 'e'], more: '...and 1 more in after.json' });
+  assert.deepEqual(other.run, { haltReason: undefined, tickets: [], budget: { ceiling: undefined, loopSpent: undefined, tripped: undefined }, guardian: { status: undefined, verdict: undefined, findings: 0 } });
+
+  // Settled before it is committed: the settlement is beside the batch.
+  const meterFile = join(f.base, 'meter.json'); writeFileSync(meterFile, JSON.stringify(meterOf(f, [12000, 6000, 12000, 6000, 5000])));
+  assert.equal(run('settle', meterFile, '--receipt', '--instance', f.root).status, 1); assert.equal(run('settle', meterFile, '--instance', f.root, '--receipt', '--receipt').status, 1);
+  const done = run('settle', meterFile, '--instance', f.root, '--receipt');
+  const kept = join(f.root, 'rw-batch-settlement.json'), settlement = JSON.parse(readFileSync(kept, 'utf8')), short = JSON.parse(done.stdout);
+  assert.equal(done.status, settlement.status === 'clear' ? 0 : 2, done.stderr);
+  assert.equal(short.record, kept); assert.equal(short.ticketRecords, undefined); assert.ok(settlement.ticketRecords.length);
+  const { ticketRecords, ...rest } = settlement, { record: _, monitoring, ...printed } = short;
+  assert.deepEqual(printed, rest, 'every other field is the record\'s, whole'); assert.ok(monitoring.status);
+  t.diagnostic(`settle prints ${Buffer.byteLength(JSON.stringify(settlement, null, 2))} bytes as the record, ${Buffer.byteLength(done.stdout)} as the receipt`);
+  assert.ok(Buffer.byteLength(done.stdout) < Buffer.byteLength(JSON.stringify(settlement, null, 2)) / 2, 'fewer bytes');
+  const again = run('settle', meterFile, '--instance', f.root, '--receipt');
+  assert.deepEqual([again.status, again.stdout, again.stderr], (plain => [2, '', plain.stderr])(run('settle', meterFile, '--instance', f.root))); assert.match(again.stderr, /already settled/);
+
+  // Marked not metered once it is archived: the mark is in the batch's archive folder.
+  const g = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }), mark = (...argv) => spawnSync(process.execPath, [join(g.kit, 'scripts/rw-batch.mjs'), 'settle', '--not-metered', ...argv], { encoding: 'utf8' });
+  assert.equal(g.after().errors, undefined); assert.equal(g.commit().errors, undefined);
+  assert.equal(mark('no meter', '--receipt', '--instance', g.root).status, 1); assert.equal(mark('no meter', '--instance', g.root, '--run', g.open.runId, '--receipt', '--receipt').status, 1);
+  const marked = mark('no meter', '--instance', g.root, '--run', g.open.runId, '--receipt'), archived = join(g.root, 'batches', g.open.runId, 'settlement.json');
+  assert.equal(marked.status, 0, marked.stderr);
+  const { record: where, monitoring: watched, ...said } = JSON.parse(marked.stdout);
+  assert.equal(where, archived); assert.ok(watched.status); assert.deepEqual(said, JSON.parse(readFileSync(archived, 'utf8')));
 });
 
 test('settle proposes no higher authorization from a ticket whose worker call did not finish', async t => {
