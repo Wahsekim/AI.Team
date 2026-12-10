@@ -94,3 +94,41 @@ CLAUDE_CONFIG_DIR="$HOME/.claude-team" claude -p "..."  # a headless batch
 That folder holds its own login, settings and plugins: log in once with it,
 and add to it only what the team needs. Without it, record in the instance's
 `CLAUDE.md` that the team runs with the owner's user settings.
+
+## Helper Session
+
+To talk about the team while the PM works, start a helper session beside it
+instead of asking the PM: each question to the PM costs a turn at its full
+context and stays in its history.
+
+Say `start helper` to the PM: it starts the helper as a background session and
+gives back the line that opens it (`claude attach <id>`; `claude agents` lists
+it as `helper-<team folder>`). The session waits for a first message. Or start
+it from the team root, in a terminal of its own or in the background:
+
+```sh
+node scripts/helper.mjs            # kit/scripts/ in a two-root team; --instance <team root> from another folder
+node scripts/helper.mjs -- --bg    # as a background session
+```
+
+Claude Code starts a background session only in a folder whose trust prompt
+was accepted, which a team folder with a PM session is.
+
+The helper is a separate Claude Code session in the team's folder, with its own
+context: nothing it says reaches the PM. The launch sets two limits for that
+session only (`src/helper/launch.mjs`):
+
+- no `Agent`, `Task` or `Workflow` tool, so it cannot dispatch a worker or run the engine;
+- a hook (`scripts/hooks/helper-boundary.mjs`) refuses a file-tool write outside
+  its scratch folder, a `git` or `gh` command that is not a read, and the batch tools.
+
+Its role text tells it to read the team's state with `scripts/pm-start.mjs` and
+never a log whole. The hook guards against a mistake, not against intent: a
+shell command can still write a file, and a command whose own words spell a
+git write outside quotes, such as a comment, is refused too. The plugins named in the team's `profiles/helper.json`
+(`{"plugins": ["<plugin>@<marketplace>"]}`, a file the owner writes) are on for
+the helper only, whatever the folder's settings say, and
+`--plugin <plugin@marketplace>` adds one for a single launch. `--scratch <folder>` moves its scratch folder (default: a folder per team
+under the system's temporary directory), `--print` shows the launch without
+starting it, and what follows `--` goes to `claude` as given. A decision taken
+with the helper reaches the team when the owner says it to the PM.
