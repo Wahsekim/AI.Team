@@ -16,21 +16,20 @@ import { helperLaunch } from '../src/helper/launch.mjs';
 
 const usage = () => { console.error('usage: node scripts/helper.mjs [--instance <root>] [--plugin <plugin@marketplace>]... [--scratch <folder>] [--print] [-- <claude arguments>]'); process.exit(1); };
 const argv = process.argv.slice(2), cut = argv.indexOf('--'), own = cut < 0 ? argv : argv.slice(0, cut), rest = cut < 0 ? [] : argv.slice(cut + 1);
-const asked = { plugins: [], print: false };
+const asked = { plugins: [], print: false }, PLUGIN = /^[^@\s]+@[^@\s]+$/;
 for (let at = 0; at < own.length; at++) {
   const flag = own[at], value = own[at + 1];
   if (flag === '--print') { asked.print = true; continue; }
-  if (!['--instance', '--plugin', '--scratch'].includes(flag) || !value || value.startsWith('--') || flag.slice(2) in asked) usage();
+  if (!['--instance', '--plugin', '--scratch'].includes(flag) || !value || value.startsWith('--') || flag.slice(2) in asked || (flag === '--plugin' && !PLUGIN.test(value))) usage();
   if (flag === '--plugin') asked.plugins.push(value); else asked[flag.slice(2)] = value;
   at++;
 }
 const refuse = message => { console.error(`helper: ${message}`); process.exit(2); };
 const instance = resolve(asked.instance ?? '.');
 if (!statSync(instance, { throwIfNoEntry: false })?.isDirectory()) refuse(`not a folder: ${instance}`);
-const PLUGIN = /^[^@\s]+@[^@\s]+$/;
 function teamPlugins() {
   let text;
-  try { text = readFileSync(join(instance, 'profiles/helper.json'), 'utf8'); } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  try { text = readFileSync(join(instance, 'profiles/helper.json'), 'utf8'); } catch (error) { if (error.code === 'ENOENT') return []; refuse(`profiles/helper.json cannot be read: ${error.message}`); }
   let listed = null;
   try { listed = JSON.parse(text)?.plugins; } catch { /* refused below with the shape to write */ }
   if (!Array.isArray(listed) || !listed.every(id => typeof id === 'string' && PLUGIN.test(id))) refuse('profiles/helper.json must be {"plugins": ["<plugin>@<marketplace>", ...]}');
