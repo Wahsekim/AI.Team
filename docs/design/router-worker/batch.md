@@ -12,8 +12,8 @@ do in the case at hand. Do what it says: this runbook does not repeat it.
 
 ```sh
 node kit/scripts/rw-batch.mjs before BATCH.json --instance . [--start-as-is] --receipt
-node kit/scripts/rw-batch.mjs after RESULT.json --instance .
-node kit/scripts/rw-batch.mjs settle METER.json --instance . [--run <run id>]
+node kit/scripts/rw-batch.mjs after RESULT.json --instance . --receipt
+node kit/scripts/rw-batch.mjs settle METER.json --instance . [--run <run id>] --receipt
 node kit/scripts/rw-batch.mjs settle --not-metered "<reason>" --instance . [--run <run id>]
 node kit/scripts/rw-batch.mjs review-brief --reviewer <security|architect> --instance . [--ticket <id> ...]
 node kit/scripts/rw-batch.mjs review --reviewer <security|architect> --transcript <agent-*.jsonl> --instance . [REPORT.json]
