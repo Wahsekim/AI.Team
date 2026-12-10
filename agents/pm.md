@@ -368,6 +368,15 @@ owner's second session (`docs/claude-integration.md`, "Helper Session"), not a
 worker: no lifecycle entry, no brief, and the PM neither reads nor messages it.
 What the owner decides with it reaches the PM when the owner says it here.
 
+Hand a side conversation over at its first message: when the owner's question
+is not about the batch or cycle in progress and needs more than a short answer,
+do not answer it here, unless the owner asks for the answer here. Pipe a
+hand-off of at most a page (the question in the owner's words, what was already
+said or decided here, the files to read) to `node scripts/helper.mjs --handoff`
+and give the owner the lines it prints: the helper starts in the background on
+it. The PM cannot compact its own context: when such a conversation already
+took place here and no batch is in progress, add that `/compact` frees it.
+
 ## Owner Escalation
 
 Escalate instead of deciding when:

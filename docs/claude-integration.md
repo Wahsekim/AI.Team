@@ -114,6 +114,17 @@ node scripts/helper.mjs -- --bg    # as a background session
 Claude Code starts a background session only in a folder whose trust prompt
 was accepted, which a team folder with a PM session is.
 
+The PM also hands a side conversation over by itself (`agents/pm.md`, "Helper
+Session"): a question that is not about the batch or cycle in progress and
+needs more than a short answer is not answered in the PM's context. The PM
+pipes a hand-off to `node scripts/helper.mjs --handoff`, which keeps the text
+in the helper's scratch folder and starts the helper in the background with
+that file as the first thing to read, so the helper opens on the question. A
+session cannot compact itself: only the owner's `/compact` removes a
+conversation already held with the PM. For a short question about what the PM
+is doing, `/btw <question>` is answered from the PM's context without entering
+its history.
+
 The helper is a separate Claude Code session in the team's folder, with its own
 context: nothing it says reaches the PM. The launch sets two limits for that
 session only (`src/helper/launch.mjs`):
