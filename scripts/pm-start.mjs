@@ -1,0 +1,23 @@
+#!/usr/bin/env node
+// Prints the start state of one team instance: the slices of its logs that the PM's load order names
+// (agents/pm.md, "Pre-Cycle Load Order", steps 6 to 9), with the batches, attended work, open owner to-dos and
+// escalations the dashboard collects. Reads only. Exit 1 on usage, 2 when the instance or one of its files cannot be read.
+// Usage: node scripts/pm-start.mjs --instance <root>
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { collect } from '../src/dashboard/collect.mjs';
+import { startDigest } from '../src/pm-start/digest.mjs';
+
+const refuse = message => { console.error(`pm-start: ${message}`); process.exit(2); };
+const [flag, root, ...extra] = process.argv.slice(2);
+if (flag !== '--instance' || !root || extra.length) { console.error('usage: node scripts/pm-start.mjs --instance <root>'); process.exit(1); }
+const instance = resolve(root);
+if (!statSync(instance, { throwIfNoEntry: false })?.isDirectory()) refuse(`not a folder: ${instance}`);
+const PATHS = { lifecycle: 'agents/lifecycle.md', decisions: 'pm-decisions.md', memory: 'memory/pm.md', lessons: 'agents/lessons.md' };
+const files = { missing: [] };
+for (const [name, path] of Object.entries(PATHS)) {
+  if (!existsSync(join(instance, path))) { files[name] = null; files.missing.push(path); continue; }
+  try { files[name] = readFileSync(join(instance, path), 'utf8').replaceAll('\r\n', '\n'); } catch (error) { refuse(`${path} cannot be read: ${error.message}`); }
+}
+let collected; try { collected = collect(instance); } catch (error) { refuse(`the records of the instance cannot be read: ${error.message}`); }
+process.stdout.write(startDigest({ collected, files }) + '\n');
