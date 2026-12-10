@@ -5,7 +5,7 @@
 // it; the plugins in the team's profiles/helper.json are on in that session, with the ones --plugin adds. With --handoff,
 // the text on standard input is kept in the scratch folder and the helper starts in the background on it. Exit 1 on
 // usage, 2 when the instance is not a folder, profiles/helper.json is not readable as a plugin list, the scratch folder
-// cannot be made, the hand-off is empty or claude does not start, else the exit of claude.
+// cannot be made, the hand-off is empty or cannot be kept, or claude does not start, else the exit of claude.
 // Usage: node scripts/helper.mjs [--instance <root>] [--plugin <plugin@marketplace>]... [--scratch <folder>] [--handoff] [--print] [-- <claude arguments>]
 import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -41,15 +41,18 @@ const plugins = [...new Set([...teamPlugins(), ...asked.plugins])];
 const wanted = resolve(asked.scratch ?? join(tmpdir(), 'ai-team-helper', `${basename(instance)}-${createHash('sha256').update(instance).digest('hex').slice(0, 8)}`));
 try { mkdirSync(wanted, { recursive: true }); } catch (error) { refuse(`the scratch folder cannot be made: ${error.message}`); }
 const scratch = realpathSync(wanted);
-function keptHandoff() {
+async function keptHandoff() {
   // At a terminal nothing is piped: reading would wait for the keyboard.
-  if (process.stdin.isTTY) usage();
-  const text = readFileSync(0, 'utf8'), file = join(scratch, `handoff-${new Date().toISOString().replace(/[-:]|\.\d+/g, '')}.md`);
+  if (process.stdin.isTTY) { console.error('helper: --handoff reads the hand-off on standard input: pipe its text'); process.exit(1); }
+  let text = '';
+  try { for await (const part of process.stdin.setEncoding('utf8')) text += part; } catch (error) { refuse(`the hand-off cannot be read: ${error.message}`); }
   if (!text.trim()) refuse('the hand-off is empty: pipe its text on standard input');
-  writeFileSync(file, text);
+  // The time to the millisecond, and no overwrite: two hand-offs never share a file.
+  const file = join(scratch, `handoff-${new Date().toISOString().replace(/[-:.]/g, '')}.md`);
+  try { writeFileSync(file, text, { flag: 'wx' }); } catch (error) { refuse(`the hand-off cannot be kept: ${error.message}`); }
   return file;
 }
-const launch = helperLaunch({ kit: resolve(dirname(fileURLToPath(import.meta.url)), '..'), instance, scratch, plugins, rest, handoff: asked.handoff ? keptHandoff() : null });
+const launch = helperLaunch({ kit: resolve(dirname(fileURLToPath(import.meta.url)), '..'), instance, scratch, plugins, rest, handoff: asked.handoff ? await keptHandoff() : null });
 if (asked.print) { console.log(JSON.stringify(launch, null, 2)); process.exit(0); }
 const ran = spawnSync(launch.command, launch.args, { cwd: launch.cwd, stdio: 'inherit' });
 if (ran.error) refuse(`claude did not start: ${ran.error.message}`);

@@ -119,9 +119,10 @@ Session"): a question that is not about the batch or cycle in progress and
 needs more than a short answer is not answered in the PM's context. The PM
 pipes a hand-off to `node scripts/helper.mjs --handoff`, which keeps the text
 in the helper's scratch folder and starts the helper in the background with
-that file as the first thing to read, so the helper opens on the question. A
-session cannot compact itself: only the owner's `/compact` removes a
-conversation already held with the PM. For a short question about what the PM
+that file as the first thing to read, so the helper opens on the question.
+Each hand-off starts a helper session of its own; `claude stop <id>` ends one.
+The PM cannot run `/compact` itself, the owner can: that is what frees the
+PM's context of a conversation already held there. For a short question about what the PM
 is doing, `/btw <question>` is answered from the PM's context without entering
 its history.
 

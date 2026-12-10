@@ -86,7 +86,8 @@ const role = ({ kit, instance, scratch }) => [
 ].join('\n');
 
 // What starts the helper: the command, its folder and its arguments. `rest` goes to claude as given. With a hand-off
-// file the session starts in the background, with the file as what its first message tells it to read.
+// file the session starts in the background, with the file as what its first message tells it to read; the message
+// comes before `rest`, where an option of `rest` that takes several values cannot take it.
 export function helperLaunch({ kit, instance, scratch, plugins = [], rest = [], handoff = null }) {
   const settings = {
     permissions: { deny: ['Agent', 'Task', 'Workflow'], additionalDirectories: [scratch] },
@@ -97,5 +98,5 @@ export function helperLaunch({ kit, instance, scratch, plugins = [], rest = [], 
   };
   const first = handoff ? [...(rest.includes('--bg') || rest.includes('--background') ? [] : ['--bg']),
     `The PM session handed a conversation with the owner over to you. Read ${handoff}, answer what it leaves open, then wait for the owner.`] : [];
-  return { command: 'claude', cwd: instance, args: ['--name', `helper-${basename(instance)}`, '--settings', JSON.stringify(settings), '--append-system-prompt', role({ kit, instance, scratch }), ...rest, ...first] };
+  return { command: 'claude', cwd: instance, args: ['--name', `helper-${basename(instance)}`, '--settings', JSON.stringify(settings), '--append-system-prompt', role({ kit, instance, scratch }), ...first, ...rest] };
 }
