@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { git, gitRun, acquireLease, releaseLease, readLease, alive } from './lease.mjs';
-import { accountRun, guardianHold, launchedAs } from './run-args.mjs';
+import { accountRun, guardianHold, runFaultOf, launchedAs } from './run-args.mjs';
 import { readBoundary, closeBoundary, reviewBoundary, stateOf, within, LOG_FILE } from './write-boundary.mjs';
 import { flagPaths } from './review-triggers.mjs';
 import { reviewGate, verdictsOf } from './review-judge.mjs';
@@ -27,7 +27,7 @@ const shellWord = word => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replac
 export const IN_PROGRESS = ['index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'rebase-merge', 'rebase-apply'];
 // Findings after which no ticket of the batch is committed by the kit: what ran is not what was frozen, or the tree it
 // would commit fails its verification and no ticket can be told apart.
-export const HOLD_ALL = ['BOUNDARY_CHANGED', 'PRODUCT_HEAD_MOVED', 'PRODUCT_BRANCH_CHANGED', 'GUARDIAN_NOT_CLEAN', 'HOOKS_CHANGED', 'HOOKS_WRITTEN', 'HOOK_SAW_NO_WORKER', 'CHECK_RUNS_MISSING', 'VERIFICATION_FAILED', 'ENTRIES_NOT_READ', 'TICKET_FILES_CHANGED_BY_COMMANDS', 'WRITTEN_BESIDE_FAILED'];
+export const HOLD_ALL = ['BOUNDARY_CHANGED', 'PRODUCT_HEAD_MOVED', 'PRODUCT_BRANCH_CHANGED', 'GUARDIAN_NOT_CLEAN', 'RUN_FAULT', 'HOOKS_CHANGED', 'HOOKS_WRITTEN', 'HOOK_SAW_NO_WORKER', 'CHECK_RUNS_MISSING', 'VERIFICATION_FAILED', 'ENTRIES_NOT_READ', 'TICKET_FILES_CHANGED_BY_COMMANDS', 'WRITTEN_BESIDE_FAILED'];
 // A claim that names no process, an earlier kit's, is taken to be running while it is this recent.
 const CLAIM_MS = 60000;
 export { alive };
@@ -264,6 +264,10 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     const guardian = result.guardian ?? {}, hold = guardianHold(result, batch.args.standingBatch === true);
     if (hold) findings.push({ code: 'GUARDIAN_NOT_CLEAN', status: plain(guardian.status ?? 'none'), verdict: plain(guardian.verdict ?? 'none'), ...(hold.gateFault ? { budgetGate: 'inconsistent' } : {}) });
     else if (guardian.verdict !== 'clean') findings.push({ code: 'GUARDIAN_ATTENTION', verdict: plain(guardian.verdict ?? 'none'), missedHaltRisk: guardian.missedHaltRisk === true, budgetGateCorrect: guardian.budgetGateCorrect === true });
+    // ADR 0010, amendment of 2026-12-10: the code's reading of the run beside the Guardian's flags, which still hold as above. A batch an earlier kit opened is closed by the earlier rule.
+    const runCheck = batch.runFaultJudged === true ? { fault: runFaultOf(result, batch.args.standingBatch === true),
+      guardian: Object.fromEntries(['runawayDetected', 'droppedFixRetest', 'missedHaltRisk'].map(flag => [flag, typeof guardian[flag] === 'boolean' ? guardian[flag] : null])) } : null;
+    if (runCheck?.fault) findings.push({ code: 'RUN_FAULT', rule: runCheck.fault });
 
     // What the batch changed: everything the work tree holds now that was not already there when it opened.
     const changedNow = () => changedPaths(product).filter(path => !batch.preexisting.includes(path)), worked = changedNow();
@@ -390,6 +394,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     if (!boundaryClosed) next.push('The write-boundary file is missing or was changed: every subagent write and shell command is refused until a mode switch to specialist and back rebuilds it');
     const hooksTouched = findings.some(finding => ['HOOKS_CHANGED', 'HOOKS_WRITTEN'].includes(finding.code));
     if (holdAll) next.push(`No ticket of this batch is committed by the kit. ${hooksTouched ? `${HOOKS_FIRST}. ` : ''}${ABANDON}`);
+    if (runCheck?.fault) next.push(`The engine's return breaks the engine's own rule ${runCheck.fault}: read the results, haltReason and queues of the engine's return kept with the batch (${RETURN_FILE}) before anything of it is committed by hand`);
     const broke = findings.find(finding => finding.code === 'VERIFICATION_FAILED');
     if (broke) next.push(`The kit ran the passed tickets' verification commands on the product as it stands and ${broke.commands.length ? `${broke.commands.map(entry => `${plain(entry.command)} (${ending(entry)})`).join(', ')} did not pass, again when run a second time` : `no verification command confirmed for the team was left to run (${broke.dropped.map(plain).join(' | ')})`}: the kit cannot tell which ticket broke the tree, so it commits none. Read the output in the record's verification`);
     const dependents = batch.tickets.filter((ticket, i) => judged[i].waitsOn && fileWaits[ticket.id]).map(ticket => ticket.id);
@@ -438,7 +443,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     // The engine's return is kept beside the record, which carries its digest: the settlement of usage needs it, and so does anyone who audits the batch.
     const kept = JSON.parse(JSON.stringify(result));
     const record = sealed({ schemaVersion: 1, stage: 'batch-closed', runId: batch.runId, batchDigest: batch.digest, closedAt: at, status: status(),
-      account, returnDigest: digest(kept), tickets, reviews, commits, left, holdAll, ...(shared.length ? { shared } : {}), ...(crossed.length ? { interfaceChanges: crossed } : {}), hook, ...(counted ? { checkRuns: { attribution: 'batch', commands: counted }, checkExits: { commands: checkExits } } : {}), setAside: setAsideList, verification, findings, limits, boundaryClosed, leaseReleased, ...(retaken ? { lockRetaken: true } : {}), next });
+      account, returnDigest: digest(kept), tickets, reviews, commits, left, holdAll, ...(shared.length ? { shared } : {}), ...(crossed.length ? { interfaceChanges: crossed } : {}), hook, ...(runCheck ? { runCheck } : {}), ...(counted ? { checkRuns: { attribution: 'batch', commands: counted }, checkExits: { commands: checkExits } } : {}), setAside: setAsideList, verification, findings, limits, boundaryClosed, leaseReleased, ...(retaken ? { lockRetaken: true } : {}), next });
     replace(join(instance, RETURN_FILE), kept);
     replace(afterPath, record);
     return record;
