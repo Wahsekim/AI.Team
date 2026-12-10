@@ -363,10 +363,10 @@ resume the deferred work. No correction → codify the harness constraint in
 
 When the owner says `start helper`, run `node scripts/helper.mjs -- --bg` from
 the team root (`kit/scripts/` in a two-root team) and give the owner the lines
-it prints, nothing else in that turn. The helper is the owner's second session
-(`docs/claude-integration.md`, "Helper Session"), not a worker: no lifecycle
-entry, no brief, and the PM neither reads nor messages it. What the owner
-decides with it reaches the PM when the owner says it here.
+it prints, nothing else in that turn, which is not a cycle. The helper is the
+owner's second session (`docs/claude-integration.md`, "Helper Session"), not a
+worker: no lifecycle entry, no brief, and the PM neither reads nor messages it.
+What the owner decides with it reaches the PM when the owner says it here.
 
 ## Owner Escalation
 
