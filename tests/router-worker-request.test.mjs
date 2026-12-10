@@ -25,8 +25,8 @@ test('the request is drafted from the team\'s own profile with the ADR\'s staffi
   assert.equal(drafted.errors, undefined, JSON.stringify(drafted.errors));
   const { spec, limits } = drafted.request;
   assert.deepEqual(spec.project, { name: 'Tag List Fixture', slug: 'tag-list-fixture', productRoot: f.product, ui: false });
-  assert.deepEqual(spec.profiles.exec, { model: 'opus', effort: 'high', maxTurns: 120, tools: ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit'] });
-  assert.deepEqual(spec.profiles.check, { model: 'opus', effort: 'medium', maxTurns: 80, tools: ['Read', 'Grep', 'Glob', 'Bash'] });
+  assert.deepEqual(spec.profiles.exec, { model: 'opus', effort: 'high', maxTurns: 60, tools: ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit'] });
+  assert.deepEqual(spec.profiles.check, { model: 'opus', effort: 'medium', maxTurns: 40, tools: ['Read', 'Grep', 'Glob', 'Bash'] });
   assert.deepEqual(spec.profiles.guard, { model: 'opus', effort: 'high', maxTurns: 40, tools: ['Read', 'Grep', 'Glob'] });
   const writes = { model: 'opus', effort: 'medium', maxTurns: 40, tools: ['Read', 'Grep', 'Glob', 'Write', 'Edit'] }, reads = { ...writes, tools: ['Read', 'Grep', 'Glob'] };
   assert.deepEqual(spec.governance, { architect: writes, coach: writes, auditor: reads, security: reads });
