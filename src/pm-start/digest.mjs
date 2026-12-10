@@ -3,7 +3,7 @@
 export const LIFECYCLE_ENTRIES = 10, DECISION_LINES = 20, MEMORY_BLOCKS = 2, BATCHES = 3;
 // What shows a failure, an abort, a variance, a retry or an open need; a field that says "none" is left out.
 const KEPT = ['Ticket', 'Status', 'Tokens', 'Variance', 'Outcome', 'Progress', 'Handoffs', 'Retry-of', 'Diverged-from', 'Round-trip', 'Notes'];
-const NONE = /^none(\s*[-(].*)?$/i;
+const NONE = /^none(\s+-.*|\s*\(.*)?$/i;
 const sized = text => `${Buffer.byteLength(text)} bytes, ${text.split('\n').length} lines`;
 
 // Each `## [NNN]` entry on one line, with the indented lines that continue a kept field. The template pads a comment after
@@ -18,7 +18,8 @@ export function lifecycleSlice(text, count = LIFECYCLE_ENTRIES) {
       open = KEPT.includes(field[1]) ? { name: field[1], parts: said && !NONE.test(said) ? [said] : [] } : null;
       if (open) entry.fields.push(open); }
     else if (open && /^\s+\S/.test(line)) open.parts.push(line.trim().replace(/^[-*+] /, ''));
-    else if (line.trim()) open = null;
+    // A blank line ends a field that has text; a list that has not started yet waits across it.
+    else if (line.trim() || open?.parts.length) open = null;
   }
   const counter = /^Next NNN to assign[^\d\n]*(\d+)/m.exec(text)?.[1] ?? null;
   return { counter, total: entries.length, entries: entries.slice(-count).map(({ head, fields }) => [head, ...fields.filter(field => field.parts.length).map(field => `${field.name}: ${field.parts.join('; ')}`)].join(' | ')) };
