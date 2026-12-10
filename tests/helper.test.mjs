@@ -34,14 +34,17 @@ test('git reads, and nothing that changes the work tree the PM is using', () => 
     'cat .git/HEAD .gitignore docs/git/notes.md', 'ls legit; git-lfs env', 'gh pr view 12 --json state', 'gh pr checks 12', 'gh -R o/r run list', 'gh api repos/o/r/pulls', 'gh auth status', 'git ls-remote origin gh-pages',
     'grep -rn "git commit" docs', 'rg -n \'git push\' .', 'git log --oneline --grep="git commit"', 'git log -S"git push" | grep "git push"', 'echo "remember: git commit is the PM\'s"', 'echo "say \\"git push\\" to the PM"',
     'git branch --list \'feat/*\'', 'git branch --merged main', 'git branch -r --contains HEAD', 'git tag -l \'v*\'', 'git tag --sort=-creatordate', 'git stash show -p stash@{0}', 'git remote show origin',
-    'git config --get-regexp user', 'git config --show-origin --list', 'gh label list', 'gh api graphql -f query=\'query { viewer { login } }\'', 'git status 2>&1 | head', 'git log <<< x'])
+    'git config --get-regexp user', 'git config --show-origin --list', 'gh label list', 'gh api graphql -f query=\'query { viewer { login } }\'', 'git status 2>&1 | head', 'git log <<< x',
+    'cat > /tmp/n.md <<\'EOF\'\nnext: git push, then git commit\nEOF', 'cat <<EOF\nEOF\ngit status', 'git branch -vv --no-color', 'git branch --format="%(refname:short)"', 'git tag -n'])
     assert.equal(bash(command), 'allow', command);
   for (const command of ['git commit -m x', 'git -C /x push origin main', 'cd product && git checkout main', 'git -c user.name=a commit --amend', 'git status; git stash', '(git reset --hard)', 'echo $(git tag v1)',
     'git --git-dir=/x/.git merge other', 'git branch new', 'git add -A', '/usr/bin/git commit -m x', 'git --git-dir /x commit', 'git -C"/a b" commit', 'bash -c "git commit -m x"', 'sh -c \'git push\'',
     'git "commit" -m x', 'git \\\n  commit', 'git\tpush', 'xargs git rm', 'GIT_DIR=x git push', 'git branch -D old', 'git tag -d v1', 'git remote add o url', 'git stash', 'git stash pop', 'git worktree add ../w',
     'git config user.name x', 'git reflog expire --all', 'gh pr merge 12 --merge', 'gh pr create --fill', 'gh api -X PUT repos/o/r/pulls/1/merge', 'gh api repos/o/r/issues -f title=x', 'gh repo delete o/r', 'gh workflow run ci.yml',
     'git branch </dev/null newb', 'git branch &>/dev/null newb', 'git branch > "x y" newb', 'git branch 2>/dev/null newb', 'git tag <x v1', 'git tag --sort=x v1', 'git reflog --expire=now expire', 'git branch -a newb',
-    'eval "git push"', 'bash -lc \'cd x && git commit -m "y"\'', 'gh api graphql -f query=\'mutation { x }\'', 'gh pr comment 1 -b x', 'gh run rerun 5', 'time git push', 'ls # then git commit'])
+    'eval "git push"', 'bash -lc \'cd x && git commit -m "y"\'', 'gh api graphql -f query=\'mutation { x }\'', 'gh pr comment 1 -b x', 'gh run rerun 5', 'time git push', 'ls # then git commit',
+    'cat > /tmp/n.md <<\'EOF\'\ndon\'t forget\nEOF\ngit commit -m \'x\'', 'cat <<EOF > /tmp/n.md && git push\nnotes\nEOF', 'bash <<EOF\ngit push\nEOF', 'cat <<EOF | sh\ngit push\nEOF',
+    'echo "$(git push)"', 'echo "now: `git push`"', 'git branch --format=x newb', 'git tag -n v1'])
     assert.equal(bash(command), 'deny', command);
   assert.match(decideHelperCall({ tool_name: 'Bash', tool_input: { command: 'git status && git push' } }, { scratch: SCRATCH }).reason, /git and gh only to read, not "git push"; a change to the repository/);
   assert.match(decideHelperCall({ tool_name: 'Bash', tool_input: { command: 'git branch -D old' } }, { scratch: SCRATCH }).reason, /not "git branch -D old"/);

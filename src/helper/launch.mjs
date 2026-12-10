@@ -9,8 +9,8 @@ const GIT_READS = ['status', 'log', 'diff', 'show', 'blame', 'ls-files', 'ls-tre
   'check-ignore', 'show-ref', 'ls-remote', 'name-rev', 'version', 'help'];
 // Subcommands that read only in some forms: what may follow them.
 const GIT_LISTS = {
-  branch: /^(?: (?:-a|-r|-vv?|--all|--remotes|--verbose|--show-current|(?:-l|--list|--merged|--no-merged|--contains|--no-contains|--points-at)(?: [^-\s]\S*)?))*$/,
-  tag: /^(?: (?:--sort=\S+|(?:-l|--list|--merged|--contains|--points-at)(?: [^-\s]\S*)?))*$/,
+  branch: /^(?: (?:-a|-r|-vv?|--all|--remotes|--verbose|--show-current|--no-color|--format=\S+|(?:-l|--list|--merged|--no-merged|--contains|--no-contains|--points-at)(?: [^-\s]\S*)?))*$/,
+  tag: /^(?: (?:--sort=\S+|--format=\S+|-n\d*|(?:-l|--list|--merged|--contains|--points-at)(?: [^-\s]\S*)?))*$/,
   remote: /^(?: -v| show \S+| get-url \S+)?$/,
   stash: /^ (?:list|show(?: \S+)*)$/,
   worktree: /^ list(?: --porcelain)?$/,
@@ -24,6 +24,10 @@ const PROGRAM = /(?<![\w.-])(git|gh)(?=\s|$)/g, WORD = /\s*((?:"[^"]*"|'[^']*'|[
 const QUOTED = /"(?:\\.|[^"\\])*"|'[^']*'/g;
 // A redirection with its target, or a quoted text to keep as it is.
 const REDIRECT = /("(?:\\.|[^"\\])*"|'[^']*')|\d*(?:<{1,2}|&?>{1,2})&?\s*(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s;&|()"'])+/g;
+// A here-document: what follows its word on that line, then its body. Its body is text, unless a shell reads it.
+const HEREDOC = /<<-?\s*(['"]?)(\w+)\1([^\n]*)\n(?:([^]*?)\n)?[ \t]*\2[ \t]*(?=\n|$)/g, SHELL = /\b(?:ba|z|da|k)?sh\b/;
+// Inside double quotes the shell still runs a command substitution.
+const SUBSTITUTED = /\$\([^)]*\)|`[^`]*`|[^]/g;
 // A quoted text that a shell is asked to run.
 const SHELL_TEXT = /(?:\b(?:ba|z|da|k)?sh\b[^;&|\n]*?\s-\w*c|\beval)\s+("(?:\\.|[^"\\])*"|'[^']*')/g;
 const TO_PM = 'that is the PM\'s: give the owner the line to say to the PM';
@@ -42,9 +46,11 @@ function wordsAfter(command, from, valueOptions) {
 // The first git or gh call in a shell command that is not a read, as the text to show, or null. A program named
 // inside a quoted text is not a call (a search for "git commit" is a read), unless a shell is asked to run that text.
 function writeIn(shell) {
-  for (const [, text] of shell.matchAll(SHELL_TEXT)) { const write = writeIn(text.slice(1, -1)); if (write) return write; }
-  const command = shell.replace(/\\\n/g, ' ').replace(REDIRECT, (all, kept) => kept ?? ' ');
-  for (const found of command.replace(QUOTED, text => '_'.repeat(text.length)).matchAll(PROGRAM)) {
+  const flat = shell.replace(HEREDOC, (all, quote, word, rest, body = '', at) => SHELL.test(shell.slice(shell.lastIndexOf('\n', at) + 1, at) + rest) ? `${rest}\n${body}` : rest);
+  for (const [, text] of flat.matchAll(SHELL_TEXT)) { const write = writeIn(text.slice(1, -1)); if (write) return write; }
+  const command = flat.replace(/\\\n/g, ' ').replace(REDIRECT, (all, kept) => kept ?? ' ');
+  const bare = command.replace(QUOTED, text => text[0] === '"' ? text.replace(SUBSTITUTED, part => part.length > 1 ? part : '_') : '_'.repeat(text.length));
+  for (const found of bare.matchAll(PROGRAM)) {
     const program = found[1], [sub, ...rest] = wordsAfter(command, found.index + program.length, VALUE_OPTIONS[program]);
     if (!sub) continue;
     const said = rest.map(word => ` ${word}`).join('');
