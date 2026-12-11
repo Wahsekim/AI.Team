@@ -89,6 +89,7 @@ import { periodicBrief, judgePeriodic, recordPeriodicNoAnswer, outsideBrief, jud
 import { monitoringOf, archivedMonitoring, MEANING } from '../src/router-worker/monitoring.mjs';
 import { smokeFor, smokeLine } from '../src/router-worker/smoke-evidence.mjs';
 import { canSleep } from '../src/router-worker/host-awake.mjs';
+import { engineReturn } from '../src/loop/task-output.mjs';
 
 // Printed beside a settlement, not sealed in it: the PM may attest the run after settling it.
 const attested = (record, root) => record.errors ? record : { ...record, monitoring: (m => ({ ...m, meaning: MEANING[m.status] }))(monitoringOf(resolve(root), record.runId)) };
@@ -97,7 +98,6 @@ const print = result => { if (result.errors) { console.error(JSON.stringify(resu
 const receiptAsked = argv => argv.at(-1) === '--receipt' ? [argv.slice(0, -1), true] : [argv, false];
 // A settlement is kept with its batch: in the archive once the batch is there.
 const settledAs = (record, root, short) => { if (!short || record.errors) return record; const archived = join(resolve(root), ARCHIVE, record.runId, 'settlement.json'); return settleReceipt(record, existsSync(archived) ? archived : join(resolve(root), SETTLE_FILE)); };
-const TASK_OUTPUT = ['summary', 'agentCount', 'logs', 'result', 'workflowProgress', 'totalTokens', 'totalToolCalls'];
 const USAGE = 'usage:node scripts/rw-batch.mjs before BATCH.json --instance <instance-root> [--start-as-is] [--receipt]\n       node scripts/rw-batch.mjs after RESULT.json --instance <instance-root> [--receipt]\n       node scripts/rw-batch.mjs settle METER.json --instance <instance-root> [--run <run id>] [--receipt]\n       node scripts/rw-batch.mjs settle --not-metered "<reason>" --instance <instance-root> [--run <run id>] [--receipt]\n       node scripts/rw-batch.mjs deliver --instance <instance-root> --run <run id> --state <pushed|pipeline-passed|pipeline-failed|merged|abandoned> [--ref <branch or merge request>] [--note "<text>"]\n       node scripts/rw-batch.mjs review-brief --reviewer <security|architect> --instance <instance-root> [--ticket <id> ...]\n       node scripts/rw-batch.mjs review --reviewer <security|architect> --transcript <agent-*.jsonl> --instance <instance-root> [REPORT.json]\n       node scripts/rw-batch.mjs review --no-answer "<reason>" --reviewer <security|architect> --instance <instance-root>\n       node scripts/rw-batch.mjs resolve --instance <instance-root>\n       node scripts/rw-batch.mjs commit --instance <instance-root> [--verified-only]\n       node scripts/rw-batch.mjs periodic-brief --reviewer <security|architect> --instance <instance-root>\n       node scripts/rw-batch.mjs periodic --reviewer <security|architect> --transcript <agent-*.jsonl> --instance <instance-root> [--meter METER.json] [REPORT.json]\n       node scripts/rw-batch.mjs periodic --no-answer "<reason>" --reviewer <security|architect> --instance <instance-root>\n       node scripts/rw-batch.mjs outside-brief --reviewer <security|architect> --instance <instance-root> [--commit <sha> ...]\n       node scripts/rw-batch.mjs outside --reviewer <security|architect> --transcript <agent-*.jsonl> --instance <instance-root> [--meter METER.json] [REPORT.json]\n       node scripts/rw-batch.mjs outside --no-answer "<reason>" --reviewer <security|architect> --instance <instance-root>\n       node scripts/rw-batch.mjs abort --instance <instance-root>\n       node scripts/rw-batch.mjs left --instance <instance-root> [--run <run id>]\n       node scripts/rw-batch.mjs monitoring --instance <instance-root>';
 if (['abort', 'commit', 'resolve'].includes(process.argv[2])) {
   const [flag, root, ...extra] = process.argv.slice(3), verifiedOnly = process.argv[2] === 'commit' && extra.length === 1 && extra[0] === '--verified-only';
@@ -199,10 +199,9 @@ if (process.argv[2] === 'after') {
   const [[resultFile, flag, root, ...extra], short] = receiptAsked(process.argv.slice(3));
   if (!resultFile || flag !== '--instance' || !root || extra.length) { console.error(USAGE); process.exit(1); }
   let result; try { result = JSON.parse(readFileSync(resultFile, 'utf8')); } catch { result = undefined; }
-  // The harness's task output file holds the engine's return under `result`, beside keys the engine never returns.
-  const wrapped = TASK_OUTPUT.filter(key => Object.hasOwn(result ?? {}, key));
-  if (wrapped.length === TASK_OUTPUT.length && result.result && typeof result.result === 'object' && !Array.isArray(result.result)) result = result.result;
-  else if (wrapped.length) { print({ errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: `${resultFile} has ${wrapped.join(', ')} but is neither the engine's return nor a whole task output file of the harness (keys ${TASK_OUTPUT.join(', ')}, the return as the object under result): pass the task output file as the harness wrote it, or the engine's return alone` }] }); process.exit(); }
+  const unwrapped = engineReturn(result, resultFile);
+  if (unwrapped.refused) { print({ errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: unwrapped.refused }] }); process.exit(); }
+  result = unwrapped.result;
   const closed = afterBatch({ teamRoot: join(resolve(root), 'kit'), instanceRoot: resolve(root), result });
   print(short && !closed.errors ? afterReceipt(closed, { result, recordFile: join(resolve(root), AFTER_FILE), returnFile: join(resolve(root), RETURN_FILE) }) : closed);
   if (!closed.errors && closed.status !== 'clean') process.exitCode = 2;

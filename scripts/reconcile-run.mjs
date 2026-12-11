@@ -3,7 +3,7 @@
 // to the audit ledgers (remediation N-09: manual multi-file pasting was
 // non-atomic, idempotency looked only at lifecycle, and the counter drifted).
 //
-// Usage: node scripts/reconcile-run.mjs <engine-result.json> [TEAM_ROOT]
+// Usage: node scripts/reconcile-run.mjs <engine-result.json | task output file> [TEAM_ROOT]
 //
 // What it does, per target, independently (so a crash between targets is
 // repaired by simply re-running):
@@ -24,6 +24,7 @@
 import { readFile, writeFile, rename, mkdir } from 'node:fs/promises'
 import { existsSync, rmSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { engineReturn } from '../src/loop/task-output.mjs'
 
 const die = msg => { console.error(`FAIL - ${msg}`); process.exit(1) }
 
@@ -104,6 +105,9 @@ try {
 } catch (e) {
   die(`cannot read/parse result JSON at ${resultPath}: ${e.message}`)
 }
+const unwrapped = engineReturn(result, resultPath)
+if (unwrapped.refused) die(unwrapped.refused)
+result = unwrapped.result
 
 const runId = result.runId
 const todo = result.mainSessionTodo
