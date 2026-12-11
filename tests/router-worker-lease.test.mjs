@@ -176,6 +176,23 @@ test('two commands that find one dead command\'s lease: exactly one takes it ove
   for (const { taken } of takers.filter(entry => entry !== won[0])) assert.match(taken.errors[0].reason, /still running|taking over or releasing/);
 });
 
+test('a lease removed between the existence check and the read is free: the command that meets the gap takes the product', t => {
+  const f = fixture(t), mine = { teamRoot: f.team, productRoot: f.product, command: true }, path = join(f.product, '.git/rw-ownership-lease.json');
+  // The read that follows the existence check finds the file gone, as when another command takes a dead lease over.
+  const gap = act => {
+    const read = fs.readFileSync; let met = 0;
+    fs.readFileSync = (file, ...rest) => { if (file === path && met++ === 0) rmSync(path); return read(file, ...rest); };
+    syncBuiltinESMExports();
+    try { return [act(), met]; } finally { fs.readFileSync = read; syncBuiltinESMExports(); }
+  };
+  ended(mine);
+  assert.deepEqual(gap(() => readLease({ productRoot: f.product })), [{ status: 'free' }, 1]);
+  ended(mine);
+  const [taken, reads] = gap(() => acquireLease(mine));
+  assert.equal(taken.status, 'held', JSON.stringify(taken.errors)); assert.ok(reads >= 1, 'the gap was met');
+  assert.equal(readLease({ productRoot: f.product }).lease.digest, taken.lease.digest);
+});
+
 test('CLI: acquire, status and release with exit 0 held/free-as-asked, 2 refused, 1 usage', t => {
   const f = fixture(t), run = (...args) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8' });
   const free = run('status', '--product-root', f.product);

@@ -58,7 +58,7 @@ function parse(path) {
       && [body.teamRoot, body.productRoot, body.nonce, body.acquiredAt].every(value => typeof value === 'string'))
       return { status: 'held', lease: { ...body, digest: recorded } };
   } catch (error) {
-    // A lease released between the two looks is free; anything else unreadable is reported as unknown below.
+    // A lease removed between the two looks, released or taken over, is free; anything else unreadable is unknown.
     if (error.code === 'ENOENT' && !lstatSync(path, { throwIfNoEntry: false })) return { status: 'free' };
   }
   return { status: 'unknown' };
