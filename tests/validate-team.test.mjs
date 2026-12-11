@@ -935,6 +935,23 @@ test('ADR 0009: an instance copy of a kit file is a shadow FAIL; generated files
   })
 })
 
+test('ADR 0009: in a kit checkout only the files the kit tracks can be shadowed', async () => {
+  await withFixture({ ...TWO_ROOT, 'kit/.gitignore': '.DS_Store\n' }, async root => {
+    const kit = join(root, 'kit'), git = (...args) => exec('git', ['-C', kit, ...args])
+    await git('init', '-q'); await git('add', '-A')
+    await git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'kit')
+    const { stdout: head } = await git('rev-parse', 'HEAD')
+    await writeFile(join(root, 'kit.lock'), `instance_schema=1\nkit_commit=${head.trim()}\n`)
+    // Finder writes .DS_Store into every folder it shows, the kit's included.
+    await writeFile(join(kit, '.DS_Store'), 'finder\n'); await writeFile(join(root, '.DS_Store'), 'finder\n')
+    let { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out); assert.match(out, /PASS - kit-shadow:/)
+    await writeFile(join(root, 'charter.template.md'), '# local copy\n');
+    ({ code, out } = await runValidator(root, '--mode', 'deployment'))
+    assert.equal(code, 1, out); assert.match(out, /FAIL - kit-shadow: .*charter\.template\.md/)
+  })
+})
+
 test('ADR 0009: a wrapper-dispatched role needs its role file in the instance, not only in kit/', async () => {
   const noRole = Object.fromEntries(Object.entries(TWO_ROOT).filter(([k]) => k !== 'agents/builder.md'))
   await withFixture(noRole, async root => {

@@ -71,6 +71,19 @@ test('fresh apply: blocks appended to lifecycle + messages, counter advanced', a
   })
 })
 
+test('the task output file of the harness is read as the engine return it holds', async () => {
+  await withDeployment(async (root, resultPath) => {
+    const output = { summary: 'done', agentCount: 2, logs: [], result: RESULT, workflowProgress: [], totalTokens: 1, totalToolCalls: 1 }
+    await writeFile(resultPath, JSON.stringify(output))
+    const { code, out } = await runTool(resultPath, root)
+    assert.equal(code, 0, out); assert.match(out, /RESULT: RECONCILED/)
+    assert.match(await readFile(join(root, 'agents', 'lifecycle.md'), 'utf8'), /### BATCH 2026-07-16 run-2026-07-16-002/)
+    await writeFile(resultPath, JSON.stringify({ summary: 'done', result: RESULT }))
+    const partial = await runTool(resultPath, root)
+    assert.equal(partial.code, 1, partial.out); assert.match(partial.out, /neither the engine's return nor a whole task output file/)
+  })
+})
+
 test('second run: fully idempotent, nothing duplicated', async () => {
   await withDeployment(async (root, resultPath) => {
     await runTool(resultPath, root)

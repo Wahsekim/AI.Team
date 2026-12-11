@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { isRepositoryRoot } from './lease.mjs';
 
@@ -9,8 +9,11 @@ export const KIT_EVIDENCE = 'config/router-worker/smoke-evidence.json', SMOKE_DI
 export const VERSION = /^\d+\.\d+\.\d+$/, COMMIT = /^[0-9a-f]{40}$/;
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 
-// `claude --version`, or "unknown" when the binary is missing or prints no version.
-export function runtimeVersion() {
+// The Claude Code this session runs: the version its binary is named after (a native install keeps one binary per
+// version, and a session keeps running its own after an update), else `claude --version`, else "unknown".
+export function runtimeVersion({ execPath = process.env.CLAUDE_CODE_EXECPATH } = {}) {
+  const session = basename(execPath ?? '');
+  if (VERSION.test(session)) return session;
   const run = spawnSync('claude', ['--version'], { encoding: 'utf8', timeout: 5000 });
   return (run.status === 0 && /\d+\.\d+\.\d+/.exec(run.stdout ?? '')?.[0]) || 'unknown';
 }

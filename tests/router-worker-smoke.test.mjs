@@ -13,7 +13,7 @@ import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { loadReview } from '../src/router-worker/review-triggers.mjs';
 import { planSmoke, SMOKE_FILE } from '../src/router-worker/smoke-plan.mjs';
 import { verifySmoke } from '../src/router-worker/smoke-verify.mjs';
-import { covers, smokeFor, pinnedKit, RUNTIME_BOUNDARY, KIT_EVIDENCE } from '../src/router-worker/smoke-evidence.mjs';
+import { covers, smokeFor, pinnedKit, runtimeVersion, RUNTIME_BOUNDARY, KIT_EVIDENCE } from '../src/router-worker/smoke-evidence.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
@@ -84,6 +84,7 @@ test('plan writes one ticket whose new note every reviewer must review by the ki
   assert.deepEqual([only.id, only.paths, batch.verificationCommands, batch.sensitivePaths, only.methods], ['SMOKE-1', ['docs/kit-smoke/migrations/session-note-20261202t100000.md'], [COMMANDS[0]], ['src/auth/**'], { check: 'pstack-blast-radius' }]);
   assert.deepEqual(first.reviewers, ['security', 'architect']);
   assert.ok(first.because.includes('architect by kit.migration') && first.because.includes('security by kit.migration') && first.because.includes('security by kit.sensitive-word'), first.because.join(', '));
+  assert.equal(first.warning, undefined, 'a branch with no remote is taken as the scratch branch');
   assert.equal(first.link, 'src/app.js'); assert.ok(only.acceptance.some(line => line.includes('(../../../src/app.js)')));
   assert.equal(batch.nextLifecycleNumber, 1, 'read from the lifecycle counter line');
   assert.ok(only.estimate.outputTokens < 15000 && 5 * (only.estimate.outputTokens + 6000) < 4 * 21000, 'within the allowance and the stop line');
@@ -92,6 +93,14 @@ test('plan writes one ticket whose new note every reviewer must review by the ki
   assert.match(refused(planSmoke({ instance: f.root, sensitive: ['src/auth/**'], command: 'rm -rf /' })), /not a command the owner confirmed/);
   assert.match(refused(planSmoke({ instance: f.root, sensitive: ['src/auth/**'], method: 'other' })), /not a check method/);
   assert.match(refused(planSmoke({ instance: f.root })), /--sensitive <path>/);
+});
+
+test('plan warns, and still plans, when the product\'s branch tracks a remote branch', t => {
+  const f = live(t), remote = join(f.base, 'remote.git'), branch = git(f.product, 'symbolic-ref', '--short', 'HEAD').trim();
+  git(f.base, 'init', '-q', '--bare', remote); git(f.product, 'remote', 'add', 'origin', remote); git(f.product, 'push', '-q', '-u', 'origin', branch);
+  const plan = planSmoke({ instance: f.root, sensitive: ['src/auth/**'] });
+  assert.equal(plan.errors, undefined, JSON.stringify(plan.errors));
+  assert.match(plan.warning, new RegExp(`on ${branch}, which tracks origin/${branch}: .*switch --no-track -c chore/kit-smoke-`));
 });
 
 test('plan refuses, saying what to do, a team that is not live, an open batch, the default branch and no confirmed command', t => {
@@ -229,10 +238,10 @@ function runtimePath(t, f, version) {
   if (version) { writeFileSync(join(bin, 'claude'), `#!/bin/sh\necho "${version} (Claude Code)"\n`); chmodSync(join(bin, 'claude'), 0o755); }
   return [bin, ...clean].join(delimiter);
 }
-const smokeLine = (f, PATH) => spawnSync('bash', [join(f.kit, 'scripts/validate-team.sh'), '--mode', 'deployment', f.root], { encoding: 'utf8', env: { ...process.env, PATH } }).stdout.split('\n').filter(line => line.includes('rw-smoke'));
+const smokeLine = (f, PATH) => spawnSync('bash', [join(f.kit, 'scripts/validate-team.sh'), '--mode', 'deployment', f.root], { encoding: 'utf8', env: { ...process.env, PATH, CLAUDE_CODE_EXECPATH: '' } }).stdout.split('\n').filter(line => line.includes('rw-smoke'));
 const SHA = 'a'.repeat(40), evidenceOf = (kitCommit, runtimeVersion) => ({ schemaVersion: 1, kitCommit, runtimeVersion, date: '2026-12-02', passed: true });
 
-test('validate-team --mode deployment warns until a passing smoke is on record for the pinned kit and the installed Claude Code, and never fails for it', t => {
+test('validate-team --mode deployment warns until a passing smoke is on record for the pinned kit and the session\'s Claude Code, and never fails for it', t => {
   const f = live(t);
   writeFileSync(join(f.root, 'kit.lock'), `instance_schema=1\nkit_commit=${SHA}\n`);
   assert.deepEqual(smokeLine(f, runtimePath(t, f, null)), ['WARN - rw-smoke: Claude Code version unknown (claude not on PATH, or it printed no version): smoke evidence cannot be matched; run node kit/scripts/rw-smoke.mjs plan --instance . and follow its steps once it is installed']);
@@ -248,6 +257,17 @@ test('validate-team --mode deployment warns until a passing smoke is on record f
   const profile = JSON.parse(f.read('profiles/team-mode.json'));
   writeFileSync(join(f.root, 'profiles/team-mode.json'), JSON.stringify({ ...profile, mode: 'specialist' }));
   assert.deepEqual(smokeLine(f, PATH), [], 'only a live Router/Worker team is checked');
+});
+
+test('the runtime is the Claude Code the session runs, named by its binary, else the installed one; a smoke counts for the session that ran it', t => {
+  assert.equal(runtimeVersion({ execPath: '/home/someone/.local/share/claude/versions/9.9.8' }), '9.9.8');
+  const f = live(t), PATH = runtimePath(t, f, '9.9.9');
+  writeFileSync(join(f.root, 'kit.lock'), `instance_schema=1\nkit_commit=${SHA}\n`);
+  mkdirSync(join(f.root, 'smoke')); writeFileSync(join(f.root, 'smoke/run.json'), JSON.stringify({ passed: true, evidence: evidenceOf(SHA, '9.9.8') }));
+  const line = execPath => spawnSync('bash', [join(f.kit, 'scripts/validate-team.sh'), '--mode', 'deployment', f.root], { encoding: 'utf8', env: { ...process.env, PATH, CLAUDE_CODE_EXECPATH: execPath } }).stdout.split('\n').filter(text => text.includes('rw-smoke'));
+  assert.deepEqual(line('/opt/claude/versions/9.9.8'), ['PASS - rw-smoke: live smoke passed 2026-12-02 (instance) for kit aaaaaaa on Claude Code 9.9.8'], 'the session that ran the smoke, still on its version after an update');
+  assert.match(line('/opt/claude/versions/9.9.9')[0], /^WARN - rw-smoke: no live smoke evidence for kit aaaaaaa on Claude Code 9\.9\.9/, 'a session on the updated version needs its own smoke');
+  assert.match(line('/usr/local/bin/node')[0], /on Claude Code 9\.9\.9/, 'a binary not named after a version: the installed claude answers');
 });
 
 test('evidence run on an earlier kit commit covers the pin only when no runtime-boundary file changed since, in the kit list and in the instance\'s records', t => {
@@ -314,7 +334,7 @@ test('the receipt says whether a smoke is on record, and shows the first five tr
   writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [{ id: 'billing', reviewers: ['security'], match: { glob: Array.from({ length: 7 }, (_, i) => `src/billing${i}/**`) } }], rules: [], adrs: [] }));
   writeFileSync(file, JSON.stringify({ tickets: [{ id: 'US-01', title: 'One', goal: 'One', acceptance: ['works'], paths: ['src/a.js'], estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, methods: { check: 'none' } }],
     verificationCommands: COMMANDS, sensitivePaths: ['src/auth/**'], nextLifecycleNumber: 1 }));
-  const before = PATH => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'before', file, '--instance', f.root, '--receipt'], { ...AS_SESSION, encoding: 'utf8', env: { ...process.env, PATH } });
+  const before = PATH => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'before', file, '--instance', f.root, '--receipt'], { ...AS_SESSION, encoding: 'utf8', env: { ...process.env, PATH, CLAUDE_CODE_EXECPATH: '' } });
   const PATH = runtimePath(t, f, '9.9.9'), first = before(PATH);
   assert.equal(first.status, 0, first.stdout + first.stderr);
   const receipt = JSON.parse(first.stdout), record = JSON.parse(f.read(BATCH_FILE));
