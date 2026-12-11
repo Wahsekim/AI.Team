@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { sleepHolds, canSleep } from '../src/router-worker/host-awake.mjs';
 import { BATCH_FILE } from '../src/router-worker/batch.mjs';
-import { fixture, git } from './fixtures/router-worker/standing-team.mjs';
+import { fixture } from './fixtures/router-worker/standing-team.mjs';
 
 const HEAD = 'Assertion status system-wide:\n   PreventUserIdleSystemSleep     1\n   PreventSystemSleep             0\nListed by owning process:\n';
 const caffeinate = (details, kind = 'PreventUserIdleSystemSleep', timeout = '') => `   pid 2001(caffeinate): [0x0008434200018c8a] 00:00:05 ${kind} named: "caffeinate command-line tool"  \n\tDetails: ${details}\n\tLocalized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.\n${timeout}`;
