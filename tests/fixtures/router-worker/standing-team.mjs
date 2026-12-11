@@ -21,7 +21,7 @@ const readOnly = { model: 'sonnet', effort: 'medium', maxTurns: 12, tools: ['Rea
 // place of its own.
 const COPY = { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE }, places = new Map();
 // A folder a test left unremovable stays in the temporary folder: the file's result is its tests'.
-process.on('exit', () => { for (const kind of places.values()) for (const { base } of kind) for (const dir of [base, `${base}.built`]) try { rmSync(dir, { recursive: true, force: true }); } catch { /* left behind */ } });
+process.on('exit', () => { for (const kind of places.values()) for (const { base } of kind) for (const dir of [base, `${base}.built`]) try { rmSync(dir, { recursive: true, force: true }); } catch (error) { process.stderr.write(`left behind: ${dir} (${error.code})\n`); } });
 function place(t, kind, build) {
   const known = places.get(kind) ?? places.set(kind, []).get(kind);
   let slot = known.find(candidate => !candidate.busy);
@@ -59,7 +59,7 @@ function bootstrap(base, { roles, blank, mode }) {
 // `switched`: the team is already switched to Router/Worker mode with these commands confirmed (a list, or a pure function
 // of the base folder), and its product is on the branch `work`.
 export function fixture(t, { roles = 'backend', blank = false, mode = 'specialist', switched = null } = {}) {
-  // A function is told apart by the commands it builds, and from a list that spells the same text.
+  // A function is keyed by the commands it builds for a placeholder base, and kept apart from a list that spells the same text.
   const kind = JSON.stringify([roles, blank, mode, typeof switched === 'function' ? { built: switched('<base>') } : switched]);
   return handles(place(t, kind, base => {
     bootstrap(base, { roles, blank, mode });
