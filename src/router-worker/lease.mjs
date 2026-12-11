@@ -57,7 +57,10 @@ function parse(path) {
       && Object.keys(common).sort().join() === 'acquiredAt,kind,nonce,productRoot,schemaVersion,teamRoot' && (commandPid === undefined || (Number.isSafeInteger(commandPid) && commandPid > 0))
       && [body.teamRoot, body.productRoot, body.nonce, body.acquiredAt].every(value => typeof value === 'string'))
       return { status: 'held', lease: { ...body, digest: recorded } };
-  } catch { /* unreadable: reported as unknown below */ }
+  } catch (error) {
+    // A lease released between the two looks is free; anything else unreadable is reported as unknown below.
+    if (error.code === 'ENOENT' && !lstatSync(path, { throwIfNoEntry: false })) return { status: 'free' };
+  }
   return { status: 'unknown' };
 }
 
