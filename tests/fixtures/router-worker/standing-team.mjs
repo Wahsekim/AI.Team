@@ -56,9 +56,10 @@ function bootstrap(base, { roles, blank, mode }) {
 // `blank`: the product holds only what docs/bootstrap-empty-project.md step 6 has the PM create, no code.
 // `mode: 'router-worker'`: bootstrapped with --mode router-worker, so no team is installed (no roster, no delivery role).
 // `switched`: the team is already switched to Router/Worker mode with these commands confirmed (a list, or a function of the
-// base folder that reads nothing else), and its product is on the branch `work`.
+// base folder), and its product is on the branch `work`.
 export function fixture(t, { roles = 'backend', blank = false, mode = 'specialist', switched = null } = {}) {
-  const kind = JSON.stringify([roles, blank, mode, typeof switched === 'function' ? String(switched) : switched]);
+  // A function is told apart by what it returns, so two that differ only in what they close over build two teams.
+  const kind = JSON.stringify([roles, blank, mode, typeof switched === 'function' ? switched('<base>') : switched]);
   return handles(place(t, kind, base => {
     bootstrap(base, { roles, blank, mode });
     if (!switched) return;
