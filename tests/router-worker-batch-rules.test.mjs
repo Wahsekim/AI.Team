@@ -8,12 +8,12 @@ import { lackingRules, RULE_FILES, RULES_NOTE, MAX_RULE_BYTES } from '../src/rou
 import { readLease } from '../src/router-worker/lease.mjs';
 import { readBoundary } from '../src/router-worker/write-boundary.mjs';
 import { bytesDigest } from '../src/loop/contracts.mjs';
-import { fixture, git, passing } from './fixtures/router-worker/standing-team.mjs';
+import { fixture, passing } from './fixtures/router-worker/standing-team.mjs';
 
 const ticket = (id, paths, more = {}) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, methods: { check: 'none' }, ...more });
 const batchOf = (...tickets) => ({ tickets, verificationCommands: ['npm test'], sensitivePaths: ['src/auth/**'], nextLifecycleNumber: 1 });
 function live(t) {
-  const f = fixture(t); assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: ['npm test'] } }).errors, undefined); git(f.product, 'checkout', '-q', '-b', 'work');
+  const f = fixture(t, { switched: ['npm test'] });
   const before = batch => beforeBatch({ teamRoot: f.kit, instanceRoot: f.root, batch, runner: passing });
   return { ...f, before };
 }

@@ -27,7 +27,7 @@ const agents = { worker: () => ({ outcome: 'done', progress: true, filesTouched:
   verifier: () => ({ pass: true, staticPass: true, e2ePass: true, summary: 'CHECKER-VERDICT-MARKER', commandsRun: COMMANDS.map(command => ({ command, exitCode: 0 })), failures: [] }) };
 
 function live(t) {
-  const f = fixture(t); assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: COMMANDS } }).errors, undefined); git(f.product, 'checkout', '-q', '-b', 'work');
+  const f = fixture(t, { switched: COMMANDS });
   writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [], rules: [{ id: 'no-raw-sql', reviewer: 'security', text: 'Queries go through the repository layer.' }], adrs: ['decisions/0003-auth.md'] }));
   const common = { teamRoot: f.kit, instanceRoot: f.root };
   return { ...f, common, before: batch => beforeBatch({ runner: passing, ...common, batch }), abort: () => abortBatch(common), brief: (reviewer, tickets) => reviewBrief({ ...common, reviewer, ...(tickets ? { tickets } : {}) }),

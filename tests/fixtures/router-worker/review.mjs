@@ -24,8 +24,7 @@ export const checker = (...failing) => { let n = 0; const pass = agentsOf(COMMAN
 
 // `commands`: the verification commands the batch freezes and the owner confirms, or a function of the fixture's base folder.
 export function live(t, { commands = COMMANDS, blank = false } = {}) {
-  const f = fixture(t, { blank }), confirmed = typeof commands === 'function' ? commands(f.base) : commands;
-  assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: confirmed } }).errors, undefined); git(f.product, 'checkout', '-q', '-b', 'work');
+  const f = fixture(t, { blank, switched: commands }), confirmed = typeof commands === 'function' ? commands(f.base) : commands;
   writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [], rules: [], adrs: [] }));
   const common = { teamRoot: f.kit, instanceRoot: f.root }, projectsRoot = join(f.base, 'projects');
   return { ...f, common, projectsRoot, commands: confirmed,
