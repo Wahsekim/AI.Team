@@ -84,6 +84,7 @@ test('plan writes one ticket whose new note every reviewer must review by the ki
   assert.deepEqual([only.id, only.paths, batch.verificationCommands, batch.sensitivePaths, only.methods], ['SMOKE-1', ['docs/kit-smoke/migrations/session-note-20261202t100000.md'], [COMMANDS[0]], ['src/auth/**'], { check: 'pstack-blast-radius' }]);
   assert.deepEqual(first.reviewers, ['security', 'architect']);
   assert.ok(first.because.includes('architect by kit.migration') && first.because.includes('security by kit.migration') && first.because.includes('security by kit.sensitive-word'), first.because.join(', '));
+  assert.equal(first.warning, undefined, 'a branch with no remote is taken as the scratch branch');
   assert.equal(first.link, 'src/app.js'); assert.ok(only.acceptance.some(line => line.includes('(../../../src/app.js)')));
   assert.equal(batch.nextLifecycleNumber, 1, 'read from the lifecycle counter line');
   assert.ok(only.estimate.outputTokens < 15000 && 5 * (only.estimate.outputTokens + 6000) < 4 * 21000, 'within the allowance and the stop line');
@@ -92,6 +93,14 @@ test('plan writes one ticket whose new note every reviewer must review by the ki
   assert.match(refused(planSmoke({ instance: f.root, sensitive: ['src/auth/**'], command: 'rm -rf /' })), /not a command the owner confirmed/);
   assert.match(refused(planSmoke({ instance: f.root, sensitive: ['src/auth/**'], method: 'other' })), /not a check method/);
   assert.match(refused(planSmoke({ instance: f.root })), /--sensitive <path>/);
+});
+
+test('plan warns, and still plans, when the product\'s branch tracks a remote branch', t => {
+  const f = live(t), remote = join(f.base, 'remote.git'), branch = git(f.product, 'symbolic-ref', '--short', 'HEAD').trim();
+  git(f.base, 'init', '-q', '--bare', remote); git(f.product, 'remote', 'add', 'origin', remote); git(f.product, 'push', '-q', '-u', 'origin', branch);
+  const plan = planSmoke({ instance: f.root, sensitive: ['src/auth/**'] });
+  assert.equal(plan.errors, undefined, JSON.stringify(plan.errors));
+  assert.match(plan.warning, new RegExp(`on ${branch}, which tracks origin/${branch}: .*switch -c chore/kit-smoke`));
 });
 
 test('plan refuses, saying what to do, a team that is not live, an open batch, the default branch and no confirmed command', t => {
