@@ -241,6 +241,8 @@ else
   while IFS= read -r f; do
     f="${f#./}"
     [ -f "$KIT/$f" ] || continue
+    # A file the kit's repository does not track (Finder's .DS_Store, an editor backup) is not the kit's.
+    [ -z "${KIT_HEAD:-}" ] || git -C "$KIT" ls-files --error-unmatch -- "$f" >/dev/null 2>&1 || continue
     case "$f" in
       CLAUDE.md|.gitignore|README.md|*/README.md|"$ENGINE_REL") continue ;;
       agents/pm.md) ;;
