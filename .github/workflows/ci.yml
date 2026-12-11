@@ -17,11 +17,12 @@ concurrency:
 
 jobs:
   test:
-    # The kit runs on macOS only (owner, 2026-11-25). The suite is split into 4 shards that run side
-    # by side, within the 5 macOS jobs an account runs at once: one runner took up to 22 minutes.
+    # The kit runs on macOS only (owner, 2026-11-25). The suite is split into 2 shards that run side
+    # by side: each shard needs a macOS runner of its own, and a runner that is not acquired costs the
+    # run 15 minutes, so the split is no finer than the suite's length asks for.
     strategy:
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2]
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -29,8 +30,8 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 24
-      - name: Fault-injection test suite (shard ${{ matrix.shard }} of 4)
-        run: node --test --test-shard=${{ matrix.shard }}/4 tests/*.test.mjs
+      - name: Fault-injection test suite (shard ${{ matrix.shard }} of 2)
+        run: node --test --test-shard=${{ matrix.shard }}/2 tests/*.test.mjs
       - name: Shell syntax
         if: matrix.shard == 1
         run: |
