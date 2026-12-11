@@ -1,6 +1,6 @@
 // A bootstrapped two-root specialist team and a clean product repository, for tests of the standing Router/Worker mode.
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync, cpSync, existsSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync, cpSync, existsSync, readdirSync, constants } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -16,12 +16,26 @@ export const git = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'user
 const GOVERNANCE = ['architect', 'coach', 'auditor', 'security'];
 const readOnly = { model: 'sonnet', effort: 'medium', maxTurns: 12, tools: ['Read', 'Grep', 'Glob'] };
 
-// A bootstrapped two-root specialist team with one delivery role (backend) and its wrapper, and a clean product repository.
-// `blank`: the product holds only what docs/bootstrap-empty-project.md step 6 has the PM create, no code.
-// `mode: 'router-worker'`: bootstrapped with --mode router-worker, so no team is installed (no roster, no delivery role).
-export function fixture(t, { roles = 'backend', blank = false, mode = 'specialist' } = {}) {
-  const base = realpathSync(mkdtempSync(join(tmpdir(), 'rw-switch-'))), root = join(base, 'fixture.team'), kit = join(root, 'kit'), product = join(base, 'product');
-  t.after(() => rmSync(base, { recursive: true, force: true }));
+// Building a team takes seconds, so a test file builds each kind once and every test starts from a copy of it at the same
+// path: the team's files hold absolute paths, and digests of those files. A second team alive in the same test gets a
+// place of its own.
+const COPY = { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE }, places = new Map();
+process.on('exit', () => { for (const kind of places.values()) for (const { base } of kind) for (const dir of [base, `${base}.built`]) rmSync(dir, { recursive: true, force: true }); });
+function place(t, kind, build) {
+  const known = places.get(kind) ?? places.set(kind, []).get(kind);
+  let slot = known.find(candidate => !candidate.busy);
+  if (slot) { rmSync(slot.base, { recursive: true, force: true }); cpSync(`${slot.base}.built`, slot.base, COPY); }
+  else {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'rw-switch-')));
+    try { build(base); cpSync(base, `${base}.built`, COPY); } catch (error) { rmSync(base, { recursive: true, force: true }); rmSync(`${base}.built`, { recursive: true, force: true }); throw error; }
+    slot = { base }; known.push(slot);
+  }
+  slot.busy = true; t.after(() => { slot.busy = false; });
+  return slot.base;
+}
+
+function bootstrap(base, { roles, blank, mode }) {
+  const root = join(base, 'fixture.team'), kit = join(root, 'kit'), product = join(base, 'product');
   const tracked = execFileSync('git', ['-C', ROOT, 'ls-files', '-co', '--exclude-standard'], { encoding: 'utf8' }).split('\n')
     .filter(path => path && !/^(tests|docs\/design|\.github)\//.test(path));
   for (const path of tracked) { mkdirSync(dirname(join(kit, path)), { recursive: true }); cpSync(join(ROOT, path), join(kit, path)); }
@@ -36,6 +50,25 @@ export function fixture(t, { roles = 'backend', blank = false, mode = 'specialis
     writeFileSync(join(root, path), readFileSync(join(root, path), 'utf8').replace(/\{\{[^}]*\}\}/g, 'fixture-answer'));
   mkdirSync(join(root, '.claude/agents'), { recursive: true });
   if (roles) writeFileSync(join(root, '.claude/agents/tag-list-fixture-backend.md'), '---\nname: "tag-list-fixture-backend"\ndescription: "specialist backend"\nmodel: "opus"\n---\n\nRead agents/backend.md.\n');
+}
+
+// A bootstrapped two-root specialist team with one delivery role (backend) and its wrapper, and a clean product repository.
+// `blank`: the product holds only what docs/bootstrap-empty-project.md step 6 has the PM create, no code.
+// `mode: 'router-worker'`: bootstrapped with --mode router-worker, so no team is installed (no roster, no delivery role).
+// `switched`: the team is already switched to Router/Worker mode with these commands confirmed (a list, or a function of the
+// base folder that reads nothing else), and its product is on the branch `work`.
+export function fixture(t, { roles = 'backend', blank = false, mode = 'specialist', switched = null } = {}) {
+  const kind = JSON.stringify([roles, blank, mode, typeof switched === 'function' ? String(switched) : switched]);
+  return handles(place(t, kind, base => {
+    bootstrap(base, { roles, blank, mode });
+    if (!switched) return;
+    const f = handles(base);
+    assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: typeof switched === 'function' ? switched(base) : switched } }).errors, undefined);
+    git(f.product, 'checkout', '-q', '-b', 'work');
+  }));
+}
+function handles(base) {
+  const root = join(base, 'fixture.team'), kit = join(root, 'kit'), product = join(base, 'product');
   const spec = { ...draftSpecFixture(), project: { ...draftSpecFixture().project, productRoot: product },
     governance: Object.fromEntries(GOVERNANCE.map(role => [role, ['architect', 'coach'].includes(role) ? { ...readOnly, tools: [...readOnly.tools, 'Write', 'Edit'] } : readOnly])) };
   const common = { teamRoot: kit, instanceRoot: root, productRoot: product };

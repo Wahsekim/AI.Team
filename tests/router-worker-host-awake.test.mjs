@@ -61,7 +61,7 @@ test('a caffeinate wrapped around the command, or waiting on the shell that runs
 
 // The other files that run the CLI hold a caffeinate for their own process (tests/support/awake.mjs); this one holds none.
 test('CLI: before refuses on this Mac while nothing keeps it awake, and opens nothing', { skip: process.platform !== 'darwin' || canSleep() === null }, t => {
-  const f = fixture(t); assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: ['npm test'] } }).errors, undefined); git(f.product, 'checkout', '-q', '-b', 'work');
+  const f = fixture(t, { switched: ['npm test'] });
   const file = join(f.base, 'batch.json'); writeFileSync(file, '{}');
   const done = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'before', file, '--instance', f.root], { encoding: 'utf8' });
   assert.equal(done.status, 2, done.stdout + done.stderr);

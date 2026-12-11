@@ -19,7 +19,7 @@ const ticket = (id, paths) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, ac
 const batch = { tickets: [{ ...ticket('US-01', ['src/list/**']), expectedPaths: ['src/list/view.js'] }, ticket('US-02', ['src/api/tags.js'])], verificationCommands: ['npm test'], sensitivePaths: ['src/auth/**'], nextLifecycleNumber: 1 };
 
 async function opened(t) {
-  const f = fixture(t); assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: ['npm test'] } }).errors, undefined); git(f.product, 'checkout', '-q', '-b', 'work');
+  const f = fixture(t, { switched: ['npm test'] });
   const open = await beforeBatch({ teamRoot: f.kit, instanceRoot: f.root, batch, runner: passing });
   assert.equal(open.errors, undefined, JSON.stringify(open.errors));
   // The same mock agents, the same spend: a run is a function of its script and its arguments.
@@ -72,7 +72,7 @@ test('after refuses a launch script that is not the pinned engine with the froze
 });
 
 test('CLI: the receipt names the launch script and a one-line Workflow call, and carries no args', t => {
-  const f = fixture(t); assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: ['npm test'] } }).errors, undefined); git(f.product, 'checkout', '-q', '-b', 'work');
+  const f = fixture(t, { switched: ['npm test'] });
   writeFileSync(join(f.product, 'package.json'), '{"private": true, "scripts": {"test": "exit 0"}}\n'); git(f.product, 'add', 'package.json'); git(f.product, 'commit', '-q', '-m', 'package');
   const file = join(f.base, 'batch.json'); writeFileSync(file, JSON.stringify(batch));
   const done = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'before', file, '--instance', f.root, '--receipt'], { ...AS_SESSION, encoding: 'utf8' });
@@ -85,7 +85,7 @@ test('CLI: the receipt names the launch script and a one-line Workflow call, and
 });
 
 test('before refuses an engine that does not read its arguments in exactly one place, and opens nothing', async t => {
-  const f = fixture(t); assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: ['npm test'] } }).errors, undefined); git(f.product, 'checkout', '-q', '-b', 'work');
+  const f = fixture(t, { switched: ['npm test'] });
   const engine = readFileSync(join(f.root, ENGINE), 'utf8');
   writeFileSync(join(f.root, ENGINE), `${engine}\n// A = (typeof args === 'string' ? JSON.parse(args) : args) || {}\n`);
   assert.match((await beforeBatch({ teamRoot: f.kit, instanceRoot: f.root, batch, runner: passing })).errors?.[0]?.reason ?? '', /does not read its arguments in exactly one place/);

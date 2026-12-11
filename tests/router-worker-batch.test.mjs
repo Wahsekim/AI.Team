@@ -26,7 +26,7 @@ const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `D
 const batchOf = (...tickets) => ({ tickets, verificationCommands: ['npm test'], sensitivePaths: ['src/auth/**'], nextLifecycleNumber: 1 });
 // A live Router/Worker team whose product is on a working branch.
 function live(t) {
-  const f = fixture(t); assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: ['npm test', 'npm run lint'] } }).errors, undefined); git(f.product, 'checkout', '-q', '-b', 'work');
+  const f = fixture(t, { switched: ['npm test', 'npm run lint'] });
   const before = (batch, extra = {}) => beforeBatch({ teamRoot: f.kit, instanceRoot: f.root, batch, runner: passing, ...extra });
   const untouched = () => { assert.equal(readLease({ productRoot: f.product }).status, 'free'); assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
     assert.ok(Object.values(readBoundary(f.root).wrappers).every(entry => entry.writePaths.length === 0), 'the boundary is closed'); };

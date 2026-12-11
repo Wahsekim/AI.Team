@@ -19,7 +19,7 @@ const PROJECT = 'profiles/review.json';
 const again = n => batchOf(ticket('US-01', ['src/a.js'], { replan: { cause: `Run ${n} was archived without commit`, feasible: 'The goal fits the paths as written', change: `Filing ${n + 1} runs it under the new trigger list` } }));
 
 function live(t) {
-  const f = fixture(t); assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: ['npm test'] } }).errors, undefined); git(f.product, 'checkout', '-q', '-b', 'work');
+  const f = fixture(t, { switched: ['npm test'] });
   const before = batch => beforeBatch({ teamRoot: f.kit, instanceRoot: f.root, batch, runner: passing }), abort = () => assert.equal(abortBatch({ teamRoot: f.kit, instanceRoot: f.root }).errors, undefined);
   const project = review => writeFileSync(join(f.root, PROJECT), JSON.stringify(review, null, 2));
   return { ...f, before, abort, project };
