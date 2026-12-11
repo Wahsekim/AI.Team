@@ -20,7 +20,8 @@ const readOnly = { model: 'sonnet', effort: 'medium', maxTurns: 12, tools: ['Rea
 // path: the team's files hold absolute paths, and digests of those files. A second team alive in the same test gets a
 // place of its own.
 const COPY = { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE }, places = new Map();
-process.on('exit', () => { for (const kind of places.values()) for (const { base } of kind) for (const dir of [base, `${base}.built`]) rmSync(dir, { recursive: true, force: true }); });
+// A folder a test left unremovable stays in the temporary folder: the file's result is its tests'.
+process.on('exit', () => { for (const kind of places.values()) for (const { base } of kind) for (const dir of [base, `${base}.built`]) try { rmSync(dir, { recursive: true, force: true }); } catch { /* left behind */ } });
 function place(t, kind, build) {
   const known = places.get(kind) ?? places.set(kind, []).get(kind);
   let slot = known.find(candidate => !candidate.busy);
@@ -55,11 +56,11 @@ function bootstrap(base, { roles, blank, mode }) {
 // A bootstrapped two-root specialist team with one delivery role (backend) and its wrapper, and a clean product repository.
 // `blank`: the product holds only what docs/bootstrap-empty-project.md step 6 has the PM create, no code.
 // `mode: 'router-worker'`: bootstrapped with --mode router-worker, so no team is installed (no roster, no delivery role).
-// `switched`: the team is already switched to Router/Worker mode with these commands confirmed (a list, or a function of the
-// base folder), and its product is on the branch `work`.
+// `switched`: the team is already switched to Router/Worker mode with these commands confirmed (a list, or a pure function
+// of the base folder), and its product is on the branch `work`.
 export function fixture(t, { roles = 'backend', blank = false, mode = 'specialist', switched = null } = {}) {
-  // A function is told apart by what it returns, so two that differ only in what they close over build two teams.
-  const kind = JSON.stringify([roles, blank, mode, typeof switched === 'function' ? switched('<base>') : switched]);
+  // A function is told apart by the commands it builds, and from a list that spells the same text.
+  const kind = JSON.stringify([roles, blank, mode, typeof switched === 'function' ? { built: switched('<base>') } : switched]);
   return handles(place(t, kind, base => {
     bootstrap(base, { roles, blank, mode });
     if (!switched) return;
