@@ -103,7 +103,7 @@ rw-smoke` when passing smoke evidence that covers the pinned kit commit on the
 session's Claude Code is in the instance's `smoke/` or in the kit's list, and
 it names the commit the smoke ran on when that is not the pin; otherwise a
 WARN that names what is missing and the command to run, or that the version
-is unknown when `claude` is not on the path. The session's Claude Code is the
+is unknown when neither names one. The session's Claude Code is the
 version its binary is named after (a native install keeps one binary per
 version, and a session keeps its own after an update), else what `claude
 --version` prints. A smoke therefore counts in the session that ran it even

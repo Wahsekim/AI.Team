@@ -53,7 +53,7 @@ export function planSmoke({ instance, command, method, sensitive = [], now = new
     const branch = git(productRoot, 'symbolic-ref', '--short', '-q', 'HEAD')?.trim();
     need(branch, 'The product repository is not on a branch; the owner names a scratch branch for the smoke, and the PM checks it out');
     need(!defaultBranches(productRoot).includes(branch), `The product repository is on its default branch (${branch}); the smoke commits a file, so the owner names a scratch branch for it, and the PM checks it out before planning`);
-    // A branch that tracks a remote is shared work, not a scratch branch: the smoke's commit would land there.
+    // A branch that tracks another branch is shared work, not a scratch branch: the smoke's commit would land there.
     const upstream = git(productRoot, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', `${branch}@{upstream}`)?.trim();
     const allowed = Array.isArray(limits?.allowedCommands) ? limits.allowedCommands : [];
     need(allowed.length, 'The team has no confirmed verification command (allowedCommands is empty); the owner confirms one with team-mode.mjs limits at a terminal');
@@ -78,7 +78,7 @@ export function planSmoke({ instance, command, method, sensitive = [], now = new
     writeFileSync(join(instance, SMOKE_FILE), JSON.stringify(batch, null, 2) + '\n');
     return { file: join(instance, SMOKE_FILE), ticket: id, path, link: target, branch, reviewers: flagged.required, because: flagged.because.map(entry => `${entry.reviewer} by ${entry.trigger}`),
       method: chosen, verificationCommand: verify, nextLifecycleNumber: lifecycle,
-      ...(upstream ? { warning: `The product is on ${branch}, which tracks ${upstream}: the smoke commits a file on it. Unless the owner named this branch for the smoke, cut a scratch branch from the default branch (git -C <product> switch -c chore/kit-smoke <default branch>) and plan again` } : {}),
+      ...(upstream ? { warning: `The product is on ${branch}, which tracks ${upstream}: the smoke commits a file on it. Unless the owner named this branch for the smoke, cut a scratch branch from the default branch (git -C <product> switch --no-track -c chore/kit-smoke-<date> <default branch>) and plan again` } : {}),
       ...(lifecycle === null ? { notice: `${LIFECYCLE} has no "Next NNN to assign" line: fill nextLifecycleNumber in ${SMOKE_FILE} before step 1` } : {}),
       steps: [
         `node kit/scripts/rw-batch.mjs before ${SMOKE_FILE} --instance . --receipt`,

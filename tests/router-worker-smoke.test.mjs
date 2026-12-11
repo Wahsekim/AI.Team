@@ -100,7 +100,7 @@ test('plan warns, and still plans, when the product\'s branch tracks a remote br
   git(f.base, 'init', '-q', '--bare', remote); git(f.product, 'remote', 'add', 'origin', remote); git(f.product, 'push', '-q', '-u', 'origin', branch);
   const plan = planSmoke({ instance: f.root, sensitive: ['src/auth/**'] });
   assert.equal(plan.errors, undefined, JSON.stringify(plan.errors));
-  assert.match(plan.warning, new RegExp(`on ${branch}, which tracks origin/${branch}: .*switch -c chore/kit-smoke`));
+  assert.match(plan.warning, new RegExp(`on ${branch}, which tracks origin/${branch}: .*switch --no-track -c chore/kit-smoke-`));
 });
 
 test('plan refuses, saying what to do, a team that is not live, an open batch, the default branch and no confirmed command', t => {
@@ -241,7 +241,7 @@ function runtimePath(t, f, version) {
 const smokeLine = (f, PATH) => spawnSync('bash', [join(f.kit, 'scripts/validate-team.sh'), '--mode', 'deployment', f.root], { encoding: 'utf8', env: { ...process.env, PATH, CLAUDE_CODE_EXECPATH: '' } }).stdout.split('\n').filter(line => line.includes('rw-smoke'));
 const SHA = 'a'.repeat(40), evidenceOf = (kitCommit, runtimeVersion) => ({ schemaVersion: 1, kitCommit, runtimeVersion, date: '2026-12-02', passed: true });
 
-test('validate-team --mode deployment warns until a passing smoke is on record for the pinned kit and the installed Claude Code, and never fails for it', t => {
+test('validate-team --mode deployment warns until a passing smoke is on record for the pinned kit and the session\'s Claude Code, and never fails for it', t => {
   const f = live(t);
   writeFileSync(join(f.root, 'kit.lock'), `instance_schema=1\nkit_commit=${SHA}\n`);
   assert.deepEqual(smokeLine(f, runtimePath(t, f, null)), ['WARN - rw-smoke: Claude Code version unknown (claude not on PATH, or it printed no version): smoke evidence cannot be matched; run node kit/scripts/rw-smoke.mjs plan --instance . and follow its steps once it is installed']);
