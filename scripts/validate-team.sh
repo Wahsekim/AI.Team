@@ -32,6 +32,9 @@ fi
 ROOT="${1:-.}"
 FAILURES=0
 STALE_DAYS=14
+# Exported GIT_* settings (GIT_DIR, GIT_INDEX_FILE, GIT_LITERAL_PATHSPECS) would redirect or reshape the git checks below;
+# as in src/router-worker/lease.mjs, only a commit identity is kept.
+for v in $(compgen -e | grep -E '^GIT_' | grep -vE '^GIT_(AUTHOR|COMMITTER)_'); do unset "$v"; done
 
 say()  { printf '%s - %s: %s\n' "$1" "$2" "$3"; }
 pass() { say "PASS" "$1" "$2"; }
@@ -199,9 +202,11 @@ else
       else
         fail "kit-pin" "kit/ HEAD $KIT_HEAD differs from kit.lock ($LOCK_COMMIT) — after a reviewed kit upgrade, update kit.lock and the engine copy"
       fi
-      KIT_DIRTY=$(git -C "$KIT" status --porcelain 2>/dev/null | cut -c4- | head -5 | tr '\n' ' ')
-      if [ -n "$KIT_DIRTY" ]; then
-        fail "kit-clean" "kit/ has local changes — the kit is read-only for deployments; move project content to the instance root: $KIT_DIRTY"
+      # A file the kit ignores (a ledger, notes) is a write too. Only .DS_Store is exempt, by name: Finder writes it into any folder.
+      if ! KIT_STATUS=$(set -o pipefail; git -C "$KIT" status --porcelain -z --ignored --untracked-files=all 2>/dev/null | tr '\0' '\n'); then
+        fail "kit-clean" "git status failed in kit/ — writes under it cannot be ruled out"
+      elif KIT_DIRTY=$(printf '%s\n' "$KIT_STATUS" | cut -c4- | grep -vE '^$|(^|/)\.DS_Store$' | head -5 | tr '\n' ' '); [ -n "$KIT_DIRTY" ]; then
+        fail "kit-clean" "kit/ has local changes or files its repository ignores — the kit is read-only for deployments; move project content to the instance root: $KIT_DIRTY"
       else
         pass "kit-clean" "kit/ work tree is clean"
       fi
@@ -915,7 +920,7 @@ if [ "$DEPLOYED" = 1 ] && [ "$TWO_ROOT" = 1 ] && [ -f "$KIT/$SM_SRC" ] && comman
 let profile = null; try { profile = JSON.parse(readFileSync(`${root}/profiles/team-mode.json`, "utf8")); } catch {}
 if (profile?.mode !== "router-worker" || profile.status !== "live") process.exit(0);
 const s = smokeFor({ instance: root }), run = "run node kit/scripts/rw-smoke.mjs plan --instance . and follow its steps";
-if (s.runtime === "unknown") console.log(`WARN Claude Code version unknown (claude not on PATH, or it printed no version): smoke evidence cannot be matched; ${run} once it is installed`);
+if (s.runtime === "unknown") console.log(`WARN Claude Code version unknown (neither CLAUDE_CODE_EXECPATH nor claude --version gives one): smoke evidence cannot be matched; ${run}`);
 else if (s.kitCommit === "unknown") console.log(`WARN the kit commit is not pinned (kit.lock): smoke evidence cannot be matched`);
 else if (s.passed) console.log(`PASS live smoke passed ${s.passed.date} (${s.passed.source}) for kit ${s.kitCommit.slice(0, 7)} on Claude Code ${s.runtime}${ranOn(s)}`);
 else console.log(`WARN no live smoke evidence for kit ${s.kitCommit.slice(0, 7)} on Claude Code ${s.runtime} (smoke/*.json or kit/config/router-worker/smoke-evidence.json): ${run}`);' "$KIT/$SM_SRC" "$ROOT" 2>&1)
