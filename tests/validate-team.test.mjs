@@ -949,6 +949,12 @@ test('ADR 0009: in a kit checkout only the files the kit tracks can be shadowed'
     await writeFile(join(root, 'charter.template.md'), '# local copy\n');
     ({ code, out } = await runValidator(root, '--mode', 'deployment'))
     assert.equal(code, 1, out); assert.match(out, /FAIL - kit-shadow: .*charter\.template\.md/)
+    const exported = process.env.GIT_LITERAL_PATHSPECS
+    process.env.GIT_LITERAL_PATHSPECS = '1'
+    try { ({ code, out } = await runValidator(root, '--mode', 'deployment')) } finally {
+      if (exported === undefined) delete process.env.GIT_LITERAL_PATHSPECS; else process.env.GIT_LITERAL_PATHSPECS = exported
+    }
+    assert.equal(code, 1, out); assert.match(out, /FAIL - kit-shadow: .*charter\.template\.md/, 'an exported GIT_LITERAL_PATHSPECS does not hide a shadow')
   })
 })
 

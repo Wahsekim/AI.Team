@@ -308,6 +308,10 @@ test('a change to any file the launch runs is a runtime-boundary change; docs an
     writeFileSync(join(kit, path), `${readFileSync(join(kit, path), 'utf8')}more\n`); const pin = commitAll(kit, path);
     assert.equal(covers(kit, ran, pin), covered, path); ran = pin;
   }
+  const exported = process.env.GIT_LITERAL_PATHSPECS; process.env.GIT_LITERAL_PATHSPECS = '1';
+  t.after(() => { if (exported === undefined) delete process.env.GIT_LITERAL_PATHSPECS; else process.env.GIT_LITERAL_PATHSPECS = exported; });
+  writeFileSync(join(kit, KIT_EVIDENCE), 'exported\n');
+  assert.equal(covers(kit, ran, commitAll(kit, 'evidence')), true, 'an exported GIT_LITERAL_PATHSPECS does not pull the evidence list into the boundary');
 });
 
 test('every file a live batch imports or spawns, from rw-batch, the hooks and the engine, is inside the runtime boundary', () => {

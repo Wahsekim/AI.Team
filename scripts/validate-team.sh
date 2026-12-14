@@ -32,6 +32,9 @@ fi
 ROOT="${1:-.}"
 FAILURES=0
 STALE_DAYS=14
+# Exported GIT_* settings (GIT_DIR, GIT_INDEX_FILE, GIT_LITERAL_PATHSPECS) would redirect or reshape the git checks below;
+# as in src/router-worker/lease.mjs, only a commit identity is kept.
+for v in $(compgen -e | grep -E '^GIT_' | grep -vE '^GIT_(AUTHOR|COMMITTER)_'); do unset "$v"; done
 
 say()  { printf '%s - %s: %s\n' "$1" "$2" "$3"; }
 pass() { say "PASS" "$1" "$2"; }

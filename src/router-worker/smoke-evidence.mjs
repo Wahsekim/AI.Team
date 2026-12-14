@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { isRepositoryRoot } from './lease.mjs';
+import { git, gitRun, isRepositoryRoot } from './lease.mjs';
 
 // The live smoke batch (docs/design/router-worker/smoke.md): whether a passing smoke is on record for the kit this instance
 // pins and the Claude Code installed here. It never refuses anything: the validator warns and the receipt says it.
@@ -24,8 +24,8 @@ export function pinnedKit(instance) {
   if (pinned) return pinned;
   let kit; try { kit = realpathSync(join(instance, 'kit')); } catch { return 'unknown'; }
   if (!isRepositoryRoot(kit)) return 'unknown';
-  const head = spawnSync('git', ['-C', kit, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
-  return head.status === 0 && COMMIT.test(head.stdout.trim()) ? head.stdout.trim() : 'unknown';
+  const head = git(kit, 'rev-parse', 'HEAD')?.trim();
+  return COMMIT.test(head ?? '') ? head : 'unknown';
 }
 // What a live batch runs: a change to any of these between the smoke's commit and the pin can change what the smoke proved.
 export const RUNTIME_BOUNDARY = ['.claude/workflows/run-n-rounds.js', 'src/router-worker/', 'src/loop/', 'scripts/rw-batch.mjs', 'scripts/preflight-run.mjs', 'scripts/lib/', 'scripts/reconcile-run.mjs', 'scripts/measure-spawn.mjs', 'scripts/hooks/', 'config/router-worker/', `:(exclude)${KIT_EVIDENCE}`];
@@ -34,8 +34,9 @@ export const RUNTIME_BOUNDARY = ['.claude/workflows/run-n-rounds.js', 'src/route
 export function covers(kit, ran, pin) {
   if (!COMMIT.test(ran ?? '') || !COMMIT.test(pin ?? '')) return false;
   if (ran === pin) return true;
-  const git = args => spawnSync('git', ['-C', kit, ...args], { encoding: 'utf8' }).status;
-  return git(['merge-base', '--is-ancestor', ran, pin]) === 0 && git(['diff', '--quiet', ran, pin, '--', ...RUNTIME_BOUNDARY]) === 0;
+  // gitRun drops exported GIT_* settings: under GIT_LITERAL_PATHSPECS, `:(exclude)` would exclude nothing.
+  const status = args => gitRun(kit, args).status;
+  return status(['merge-base', '--is-ancestor', ran, pin]) === 0 && status(['diff', '--quiet', ran, pin, '--', ...RUNTIME_BOUNDARY]) === 0;
 }
 const passing = evidence => evidence?.passed === true && typeof evidence.date === 'string' && typeof evidence.runtimeVersion === 'string';
 
