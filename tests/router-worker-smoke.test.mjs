@@ -244,7 +244,7 @@ const SHA = 'a'.repeat(40), evidenceOf = (kitCommit, runtimeVersion) => ({ schem
 test('validate-team --mode deployment warns until a passing smoke is on record for the pinned kit and the session\'s Claude Code, and never fails for it', t => {
   const f = live(t);
   writeFileSync(join(f.root, 'kit.lock'), `instance_schema=1\nkit_commit=${SHA}\n`);
-  assert.deepEqual(smokeLine(f, runtimePath(t, f, null)), ['WARN - rw-smoke: Claude Code version unknown (claude not on PATH, or it printed no version): smoke evidence cannot be matched; run node kit/scripts/rw-smoke.mjs plan --instance . and follow its steps once it is installed']);
+  assert.deepEqual(smokeLine(f, runtimePath(t, f, null)), ['WARN - rw-smoke: Claude Code version unknown (neither CLAUDE_CODE_EXECPATH nor claude --version gives one): smoke evidence cannot be matched; run node kit/scripts/rw-smoke.mjs plan --instance . and follow its steps']);
   const PATH = runtimePath(t, f, '9.9.9');
   assert.match(smokeLine(f, PATH)[0], /^WARN - rw-smoke: no live smoke evidence for kit aaaaaaa on Claude Code 9\.9\.9 .*rw-smoke\.mjs plan --instance \./);
   mkdirSync(join(f.root, 'smoke')); writeFileSync(join(f.root, 'smoke/other.json'), JSON.stringify({ passed: true, evidence: evidenceOf(SHA, '9.9.8') }));
