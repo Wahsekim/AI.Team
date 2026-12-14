@@ -958,6 +958,29 @@ test('ADR 0009: in a kit checkout only the files the kit tracks can be shadowed'
   })
 })
 
+test('ADR 0009: a file the kit ignores, written under kit/, fails kit-clean; Finder\'s .DS_Store does not', async () => {
+  await withFixture({ ...TWO_ROOT, 'kit/.gitignore': '.DS_Store\n*.local.md\n/archive/\n' }, async root => {
+    const kit = await commitKit(root)
+    // Finder leaves .DS_Store in any folder it shows, an ignored one or one whose name git would quote included.
+    for (const dir of ['.', 'docs', 'archive', 'My Notes', 'café']) {
+      await mkdir(join(kit, dir), { recursive: true }); await writeFile(join(kit, dir, '.DS_Store'), 'finder\n')
+    }
+    const exported = process.env.GIT_INDEX_FILE
+    process.env.GIT_INDEX_FILE = join(root, 'no-such-index')
+    let code, out
+    try { ({ code, out } = await runValidator(root, '--mode', 'deployment')) } finally {
+      if (exported === undefined) delete process.env.GIT_INDEX_FILE; else process.env.GIT_INDEX_FILE = exported
+    }
+    assert.equal(code, 0, out); assert.match(out, /PASS - kit-clean:/, 'only .DS_Store, and an exported GIT_INDEX_FILE does not redirect the check')
+    await writeFile(join(kit, 'archive/old.md'), '# a ledger in an ignored folder\n'); await writeFile(join(kit, 'notes.local.md'), '# project notes in the kit\n');
+    ({ code, out } = await runValidator(root, '--mode', 'deployment'))
+    assert.equal(code, 1, out); assert.match(out, /FAIL - kit-clean: .*ignores.*archive\/old\.md.*notes\.local\.md/)
+    await writeFile(join(kit, '.git/index'), 'not an index\n');
+    ({ code, out } = await runValidator(root, '--mode', 'deployment'))
+    assert.equal(code, 1, out); assert.match(out, /FAIL - kit-clean: git status failed in kit\//)
+  })
+})
+
 test('ADR 0009: a wrapper-dispatched role needs its role file in the instance, not only in kit/', async () => {
   const noRole = Object.fromEntries(Object.entries(TWO_ROOT).filter(([k]) => k !== 'agents/builder.md'))
   await withFixture(noRole, async root => {

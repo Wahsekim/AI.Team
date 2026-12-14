@@ -202,9 +202,11 @@ else
       else
         fail "kit-pin" "kit/ HEAD $KIT_HEAD differs from kit.lock ($LOCK_COMMIT) — after a reviewed kit upgrade, update kit.lock and the engine copy"
       fi
-      KIT_DIRTY=$(git -C "$KIT" status --porcelain 2>/dev/null | cut -c4- | head -5 | tr '\n' ' ')
-      if [ -n "$KIT_DIRTY" ]; then
-        fail "kit-clean" "kit/ has local changes — the kit is read-only for deployments; move project content to the instance root: $KIT_DIRTY"
+      # A file the kit ignores (a ledger, notes) is a write too. Only .DS_Store is exempt, by name: Finder writes it into any folder.
+      if ! KIT_STATUS=$(set -o pipefail; git -C "$KIT" status --porcelain -z --ignored --untracked-files=all 2>/dev/null | tr '\0' '\n'); then
+        fail "kit-clean" "git status failed in kit/ — writes under it cannot be ruled out"
+      elif KIT_DIRTY=$(printf '%s\n' "$KIT_STATUS" | cut -c4- | grep -vE '^$|(^|/)\.DS_Store$' | head -5 | tr '\n' ' '); [ -n "$KIT_DIRTY" ]; then
+        fail "kit-clean" "kit/ has local changes or files its repository ignores — the kit is read-only for deployments; move project content to the instance root: $KIT_DIRTY"
       else
         pass "kit-clean" "kit/ work tree is clean"
       fi
