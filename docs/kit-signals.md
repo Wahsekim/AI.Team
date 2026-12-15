@@ -68,8 +68,9 @@ are unknown until both hold `WINDOW` runs.
 `before` takes one context reading as the batch opens and seals it in
 `batch.json` as `readings.context`: `{ sets: [{ key, tokens, budget }] }`, or
 `{ problem }` when none can be taken. It runs the serving kit's own
-`scripts/measure-context.sh` on the team root, with a time limit and an
-output limit, and keeps each set's `TOTAL` line. The keys are `pm` (PM wake
+`scripts/measure-context.sh` on the team root, with a time limit, an output
+limit and only `PATH` and `HOME` of the caller's environment, and keeps each
+set's `TOTAL` line. The keys are `pm` (PM wake
 set), `runbook` (Router/Worker runbook), `duty:<duty>` (a batch duty read
 set) and `wrapper:<path>` (a worker read set). `RESULT:
 CONTEXT-BUDGETS-OK` and `CONTEXT-BUDGET-EXCEEDED` are readings;
@@ -79,8 +80,8 @@ script that cannot run give a `problem` of one line. A reading never refuses
 a batch. Sealed in the record, the same batch always gives the same reading.
 
 A batch whose reading has a problem, that holds none, or whose sealed sets
-are not each a key, tokens and a budget, gives each `context-budget` signal as
-`unknown`: an older reading is never used in its
+are not each one key with its tokens and budget, gives each `context-budget`
+signal as `unknown`: an older reading is never used in its
 place.
 
 ## At settle

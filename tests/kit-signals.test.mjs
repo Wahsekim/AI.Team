@@ -206,11 +206,19 @@ test('a set over budget that is no longer measured clears once, and a set that a
 
 test('a context reading with a set that is not a key, tokens and a budget is no reading: an open signal stays open', () => {
   const sealed = sets => ({ readings: { context: { sets } } });
-  for (const sets of [[{ key: 'pm', budget: 1000 }], [{ key: 'pm', tokens: 'many', budget: 1000 }], [{ tokens: 1100, budget: 1000 }], [null], 'pm']) {
+  const once = { key: 'pm', tokens: 900, budget: 1000 };
+  for (const sets of [[{ key: 'pm', budget: 1000 }], [{ key: 'pm', tokens: 'many', budget: 1000 }], [{ tokens: 1100, budget: 1000 }], [null], 'pm',
+    [once, { ...once, tokens: 1200 }], [{ ...once, tokens: -1 }], [{ ...once, budget: 0 }]]) {
     const plan = [measured(['pm', 1100, 1000]), sealed(sets), measured(['pm', 1100, 1000])], history = runs(plan.length, n => plan[n]);
     assert.deepEqual(states(history, 'context-budget:pm'), ['new', 'unknown', 'same'], JSON.stringify(sets));
     assert.match(timeline(history)[1].find(signal => signal.id === 'context-budget:pm').reason, /rw-001 is malformed/);
   }
+});
+
+test('a context reading that holds a problem is never read for its sets, and exactly 5% more is the same signal', () => {
+  const both = { readings: { context: { problem: 'the script failed', sets: [] } } };
+  const plan = [measured(['pm', 1100, 1000]), both, measured(['pm', 1155, 1000]), measured(['pm', 1156, 1000])];
+  assert.deepEqual(states(runs(plan.length, n => plan[n]), 'context-budget:pm'), ['new', 'unknown', 'same', 'worse']);
 });
 
 test('a history whose batches hold no context reading has no context-budget signal', () => {

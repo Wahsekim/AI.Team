@@ -74,6 +74,14 @@ test('output the reading cannot trust is one problem line and no sets', t => {
   assert.deepEqual(good, { sets: [{ key: 'pm', tokens: 30, budget: 20 }, { key: 'wrapper:.claude/agents/x.md', tokens: 5, budget: 20 }] });
 });
 
+test('the reading does not depend on what the caller\'s shell would have bash source first', t => {
+  const startup = join(temporary(t), 'startup.sh'), before = process.env.BASH_ENV;
+  writeFileSync(startup, 'exit 0\n');
+  process.env.BASH_ENV = startup;
+  t.after(() => { if (before === undefined) delete process.env.BASH_ENV; else process.env.BASH_ENV = before; });
+  assert.deepEqual(contextReading('.', { script: stub(t, `${set('PM wake set', 10, 100)}RESULT: CONTEXT-BUDGETS-OK`) }), { sets: [{ key: 'pm', tokens: 10, budget: 100 }] });
+});
+
 test('a script that does not finish in time, or prints past the output limit, gives a problem', t => {
   const slow = contextReading(ROOT, { script: stub(t, set('PM wake set', 10, 20), 'exec sleep 5'), timeout: 300 });
   assert.match(slow.problem, /no answer within 300 ms/);

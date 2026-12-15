@@ -33,7 +33,7 @@ function readingOf(output) {
 }
 
 export function contextReading(root, { script = SCRIPT, timeout = READING_TIMEOUT_MS } = {}) {
-  const ran = spawnSync('bash', [script, root], { encoding: 'utf8', timeout, maxBuffer: READING_MAX_BYTES, killSignal: 'SIGKILL' });
+  const ran = spawnSync('bash', [script, root], { encoding: 'utf8', timeout, maxBuffer: READING_MAX_BYTES, killSignal: 'SIGKILL', env: { PATH: process.env.PATH, HOME: process.env.HOME, LC_ALL: 'C' } });
   if (ran.error) return problem(`measure-context.sh ${ran.error.code === 'ETIMEDOUT' ? `gave no answer within ${timeout} ms` : `could not be read (${ran.error.code ?? ran.error.message})`}`);
   return readingOf(ran.stdout);
 }
