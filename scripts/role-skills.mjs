@@ -14,6 +14,8 @@ const sources = {
   matt: { repo: 'https://github.com/mattpocock/skills.git', prefix: '', skillDir: 'skills/engineering', paths: [
     'LICENSE', 'skills/engineering/to-spec/SKILL.md', 'skills/engineering/to-tickets/SKILL.md',
     'skills/engineering/diagnosing-bugs/SKILL.md', 'skills/engineering/diagnosing-bugs/scripts/hitl-loop.template.sh',
+    // The deepening scan's excerpt, config/router-worker/scan-method.md, is written from these: no route renders them.
+    'skills/engineering/improve-codebase-architecture/SKILL.md', 'skills/engineering/codebase-design/SKILL.md', 'skills/engineering/codebase-design/DEEPENING.md',
   ] },
   pstack: { repo: 'https://github.com/cursor/plugins.git', prefix: 'pstack/', skillDir: 'skills', paths: [
     'LICENSE', 'skills/blast-radius/SKILL.md',
