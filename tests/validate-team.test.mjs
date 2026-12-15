@@ -555,6 +555,15 @@ test('a charter cap restated in a review brief the kit wrote is not drift; one r
   assert.equal(code, 1, out); assert.match(out, /FAIL - drift-caps: charter cap value restated outside the charter table: 200000:\[agents\/notes\.md/)
 })
 
+test('the Git work trees of other branches under .claude/worktrees/ are not drift; any other folder there is', async () => {
+  const copy = { '.claude/worktrees/fix.x/.git': 'gitdir: /elsewhere/.git/worktrees/fix.x\n', '.claude/worktrees/fix.x/docs/notes.md': '| S | 45-75K |\n\nmodel: sonnet\n' }
+  const run = extra => withFixture({ ...COMPLETE_DEPLOYMENT, ...copy, ...extra }, root => runValidator(root, '--mode', 'deployment'))
+  let { code, out } = await run({})
+  assert.equal(code, 0, out); assert.match(out, /PASS - drift-bands/); assert.match(out, /PASS - drift-models/)
+  ;({ code, out } = await run({ '.claude/worktrees/fixax/docs/notes.md': '| S | 45-75K |\n' }))
+  assert.equal(code, 1, out); assert.match(out, /FAIL - drift-bands: [^\n]*: \.claude\/worktrees\/fixax\/docs\/notes\.md \n/)
+})
+
 test('a ticket diff quoted in a review brief is not band or model drift; the same lines in a team file are', async () => {
   const quoted = '# Brief\n\n model: gpt-4o\n-model: sonnet\n| S | 45-75K |\n'
   const run = path => withFixture({ ...COMPLETE_DEPLOYMENT, [path]: quoted }, root => runValidator(root, '--mode', 'deployment'))
