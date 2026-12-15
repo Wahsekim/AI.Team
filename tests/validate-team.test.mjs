@@ -1205,3 +1205,29 @@ test('a set over budget beside a missing file gets both context-budget WARNs, an
     assert.equal(out.match(/^WARN - context-budget/gm).length, 1, out)
   })
 })
+
+const FINDING = { id: 'F-001', recordedAt: '2026-11-02T09:00:00.000Z', title: 'The board shows a closed ticket as running', foundBy: 'owner', firstSeen: { kind: 'owner-report', ref: '2026-11-02' }, detection: null, adoptions: [] }
+const findings = items => JSON.stringify({ schemaVersion: 1, items })
+
+test('findings.json: an owner finding without a detection is a WARN that keeps the verdict; a broken record FAILs with the reader\'s message; none prints nothing', async () => {
+  await withFixture(COMPLETE_DEPLOYMENT, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out); assert.doesNotMatch(out, /findings/)
+  })
+  await withFixture({ ...COMPLETE_DEPLOYMENT, 'findings.json': findings([FINDING, { ...FINDING, id: 'F-002', title: 'Another', foundBy: 'system', detection: { signal: 'not-metered' } }]) }, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out)
+    assert.match(out, /WARN - findings: owner finding\(s\) without a detection: F-001; resolve each with node scripts\/finding\.mjs detect /, 'a single-root team has no kit/ folder')
+    assert.match(out, /DEPLOYMENT-STRUCTURALLY-COMPLETE/)
+  })
+  await withFixture({ ...COMPLETE_DEPLOYMENT, 'findings.json': findings([{ ...FINDING, foundBy: 'someone' }]) }, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 1, out)
+    assert.match(out, /FAIL - findings: findings\.json is not readable, fix it: items\[0\]: foundBy must be owner or system/)
+  })
+  await withFixture({ ...COMPLETE_DEPLOYMENT, 'findings.json': findings([{ ...FINDING, detection: { signal: 'board-stale' } }]) }, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out)
+    assert.match(out, /PASS - findings: 1 finding: 0 found by the system first, 1 by the owner first; every owner finding has a detection/)
+  })
+})

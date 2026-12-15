@@ -407,6 +407,9 @@ for a decision with the owner's message quoted (`--quote "..." --accept` or
 `--answer <number>=<answer>`). A ticket the kit escalated
 (`reviews/escalations.jsonl`) needs no to-do: the dashboard lists it by itself.
 
+Record with `finding.mjs add` (`docs/findings.md`) each problem the owner reports
+that the team missed, and each one a signal showed that the Coach or you confirm.
+
 ## Anti-Patterns (do NOT do)
 
 - Dispatch without a recorded token estimate; skip or backdate ledgers.
