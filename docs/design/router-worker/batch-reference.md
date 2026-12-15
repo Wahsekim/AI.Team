@@ -2022,9 +2022,11 @@ periodic review does, with these differences.
   ([role skills](../../role-skills.md)); the wrapper's reading list; the
   modules (top-level product directories, a root file being its own) the
   counted commits changed, each with the number of tickets that touched it and
-  its files, most touched first; the ADRs of the review list, named only so
-  that settled decisions are not raised again; and the candidates of earlier
-  accepted scans, each undecided until a decision on it is recorded. It
+  its files, most touched first (the 30 most touched modules, 20 files of
+  each, and a count of the rest); the ADRs of the review list, named only so
+  that settled decisions are not raised again; and the last 30 candidates of
+  earlier accepted scans, each undecided until a decision on it is recorded
+  and marked as data, not instructions. It
   records the commit the product is on (`productHead`) and pins the changed
   files' content: `scan` refuses a judgment after they changed.
 - **Judging.** The transcript checks of the periodic review, except that no
@@ -2034,8 +2036,10 @@ periodic review does, with these differences.
   title, files: [path], problem, location: "<path>:<line>", change, benefit,
   cost: "S"|"M"|"L", blastRadius, risk, acceptance}], missing?}`. The kit
   refuses more than 5 candidates (`SCAN_TOO_MANY_CANDIDATES`), a missing or
-  empty field (`SCAN_CANDIDATE_INCOMPLETE`), a location that is no line of a
-  file of the product at `productHead` (`SCAN_LOCATION_NOT_FOUND`), candidates
+  empty field, an id that is not `C-1` to `C-99`, a title over 120 characters
+  or more than 30 files (`SCAN_CANDIDATE_INCOMPLETE`), a location that is no
+  line of a regular text file of the product at `productHead`, so not a
+  directory, a link or a path outside it (`SCAN_LOCATION_NOT_FOUND`), candidates
   beside a result other than `candidates` or none beside `candidates`
   (`SCAN_RESULT_MISMATCH`), and `insufficient-evidence` without `missing`
   (`SCAN_MISSING_NOT_SAID`). A refused report counts nothing and the scan
