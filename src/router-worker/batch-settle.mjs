@@ -92,7 +92,8 @@ function coachingTriggers({ after, limits, findings, kept }) {
 const OPEN = ['new', 'worse', 'same'];
 const signalsSaid = ({ signals, signalsProblem }, news) => signals ? `signals ${news} news of ${signals.filter(signal => OPEN.includes(signal.state)).length} open` : `signals not computed: ${plain(signalsProblem)}`;
 const verdicts = effects => Object.entries(effects.reduce((counts, effect) => ({ ...counts, [effect.verdict]: (counts[effect.verdict] ?? 0) + 1 }), {})).map(([verdict, n]) => `${verdict} ${n}`).join(', ');
-const effectsSaid = ({ effects, effectsProblem }) => effects ? (effects.length ? `; effects: ${verdicts(effects)}` : '') : `; effects not computed: ${plain(effectsProblem)}`;
+// When the signals failed, the effects carry the same problem: the line names it once.
+const effectsSaid = ({ signals, effects, effectsProblem }) => effects ? (effects.length ? `; effects: ${verdicts(effects)}` : '') : signals ? `; effects not computed: ${plain(effectsProblem)}` : '';
 const upkeepSaid = ({ upkeep: { coaching, hardening, ignored, ...rest }, news }) => `coaching ${coaching.due ? `due (${[...coaching.triggers.map(item => item.code), ...coaching.queued.map(item => `queued from ${item.runId}`)].join(', ')})` : 'not due'}; hardening ${hardening.committedTicketsSinceReset} of ${hardening.interval} committed ticket(s)${hardening.due ? ', due' : ''}${/^enabled\b/.test(hardening.workflow) ? '' : ` (WF-18 ${plain(hardening.workflow)})`}${ignored ? `; ignored ${ignored.join(', ')} in memory/pm.md` : ''}; ${signalsSaid(rest, news)}${effectsSaid(rest)}`;
 // The upkeep of a settlement, with the signals and the effects as of its batch computed from `records` (signalsAtSettle). Neither ever
 // costs a team its settlement: what cannot be computed has its problem recorded in its place.

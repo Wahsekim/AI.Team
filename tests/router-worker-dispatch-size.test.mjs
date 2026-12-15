@@ -17,11 +17,13 @@ import { live, ticket, batchOf, runBatch } from './fixtures/router-worker/review
 // sections once (+37340) and record those and each file's digest and size (+38634).
 // Each worker role file carries a Rules heading (+268 bytes per role file: +270 on exec and check, +810 on args and record).
 // The record holds the reviewer call estimate of "before" (+300 on record; measured +96 bytes with no flagged reviewer, +330 with one).
+// 2026-12-15: the record holds the readings sealed at open for the kit's signals (+150 on record; measured +66 bytes for the
+// dispatch spend, and the adoptions reading adds 44). No worker receives them: exec, check and args are as they were.
 const CEILINGS = {
-  bare: { exec: 16210, check: 15940, args: 47060, record: 58050 },
-  package: { exec: 16860, check: 16640, args: 48460, record: 60050 },
-  resumed: { exec: 16460, check: 15940, args: 47360, record: 58850 },
-  reviewed: { exec: 16210, check: 15940, args: 47060, record: 58050, reviewer: 42600 },
+  bare: { exec: 16210, check: 15940, args: 47060, record: 58200 },
+  package: { exec: 16860, check: 16640, args: 48460, record: 60200 },
+  resumed: { exec: 16460, check: 15940, args: 47360, record: 59000 },
+  reviewed: { exec: 16210, check: 15940, args: 47060, record: 58200, reviewer: 42600 },
 };
 const ROLES = ['exec', 'check', 'args', 'record', 'reviewer'];
 const write = (root, path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };

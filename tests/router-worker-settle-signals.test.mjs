@@ -139,8 +139,8 @@ test('settle records the effect of each adoption its batch sealed, the same when
   const b = await closed(t, 'TK-1', register('not-metered'));
   b.history([earlier(0, { settlement: 'not-metered' })]);
   const { upkeep } = b.settle();
-  assert.deepEqual(upkeep.effects, [{ adoption: 'A-001', finding: 'F-001', signal: 'not-metered', since: b.open.runId, observed: 1, before: 'open', now: 'open', verdict: 'pending',
-    reason: '1 of 5 known runs since the adoption: the signal\'s window still holds runs from before it' }]);
+  assert.deepEqual(upkeep.effects, [{ adoption: 'A-001', finding: 'F-001', signal: 'not-metered', since: b.open.runId, fresh: 1, size: 2, before: 'open', now: 'open', verdict: 'pending',
+    reason: '1 of 2 measurements of the signal are from after the adoption' }]);
   assert.equal(upkeep.effectsProblem, undefined);
   assert.deepEqual(fired(upkeep), [{ code: 'SIGNALS', detail: 'not-metered same: rw-p0' }], 'an effect adds no coaching trigger');
   assert.match(b.lastLine(), /; signals 1 news of 1 open; effects: pending 1\.$/);
@@ -169,4 +169,14 @@ test('a batch with no adoption records an empty list of effects and says nothing
   const { upkeep } = b.settle();
   assert.deepEqual(upkeep.effects, []);
   assert.match(b.lastLine(), /; signals 1 news of 1 open\.$/);
+});
+
+test('when the signals cannot be computed, the effects are null with the same problem, and the line names it once', async t => {
+  const b = await closed(t, 'TK-1', register('not-metered'));
+  const odd = { afterTickets: [{ id: 'T-1', status: 'passed', review: { required: ['security'], because: 'not a list' } }] };
+  b.history(Array.from({ length: 2 * WINDOW }, (_, i) => earlier(i, odd)));
+  const { upkeep } = b.settle();
+  assert.deepEqual([upkeep.signals, upkeep.effects, upkeep.effectsProblem], [null, null, upkeep.signalsProblem]);
+  assert.match(b.lastLine(), /; signals not computed: [^;]*\.$/);
+  assert.doesNotMatch(b.lastLine(), /effects/);
 });

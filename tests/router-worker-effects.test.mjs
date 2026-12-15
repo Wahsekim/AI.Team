@@ -5,11 +5,11 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { EFFECT_RUNS, effectsOf } from '../src/router-worker/effects.mjs';
+import { effectsOf } from '../src/router-worker/effects.mjs';
 import { WINDOW, historyOf, seriesOf, signalsOf } from '../src/router-worker/signals.mjs';
 import { adoptionReading } from '../src/router-worker/dispatch-reading.mjs';
 import { BATCH_FILE } from '../src/router-worker/batch.mjs';
-import { archived } from './fixtures/router-worker/archive.mjs';
+import { archived, call } from './fixtures/router-worker/archive.mjs';
 import { live, ticket, batchOf } from './fixtures/router-worker/review.mjs';
 
 const day = n => new Date(Date.UTC(2030, 0, 1) + n * 3600e3).toISOString();
@@ -33,24 +33,23 @@ test('the series holds every run of the fold, and signalsOf is its last step', (
   assert.deepEqual(signalsOf([]), []);
 });
 
-test('open before, still inside the first EFFECT_RUNS runs since the adoption: pending', () => {
-  assert.equal(EFFECT_RUNS, WINDOW);
-  assert.deepEqual(effects(adoptedAfterBreach(EFFECT_RUNS)), { effects: [{ adoption: 'A-001', finding: 'F-001', signal: 'not-metered', since: 'rw-001', observed: EFFECT_RUNS - 1,
-    before: 'open', now: 'open', verdict: 'pending', reason: `${EFFECT_RUNS - 1} of ${EFFECT_RUNS} known runs since the adoption: the signal's window still holds runs from before it` }] });
+test('open before, with measurements in the window from before the adoption: pending, counted in measurements', () => {
+  assert.deepEqual(effects(adoptedAfterBreach(WINDOW)), { effects: [{ adoption: 'A-001', finding: 'F-001', signal: 'not-metered', since: 'rw-001', fresh: WINDOW - 1, size: WINDOW,
+    before: 'open', now: 'open', verdict: 'pending', reason: `${WINDOW - 1} of ${WINDOW} measurements of the signal are from after the adoption` }] });
 });
 
-test('open before and quiet after EFFECT_RUNS known runs: recovered, with no reason', () => {
-  assert.deepEqual(effects(adoptedAfterBreach(EFFECT_RUNS + 1)).effects, [{ adoption: 'A-001', finding: 'F-001', signal: 'not-metered', since: 'rw-001', observed: EFFECT_RUNS,
+test('open before and every measurement from after the adoption, quiet: recovered, with no reason', () => {
+  assert.deepEqual(effects(adoptedAfterBreach(WINDOW + 1)).effects, [{ adoption: 'A-001', finding: 'F-001', signal: 'not-metered', since: 'rw-001', fresh: WINDOW, size: WINDOW,
     before: 'open', now: 'quiet', verdict: 'recovered' }]);
 });
 
-test('open before and open after EFFECT_RUNS known runs: not recovered', () => {
-  const [effect] = effects(adoptedAfterBreach(EFFECT_RUNS + 1, { breached: () => true })).effects;
-  assert.deepEqual([effect.before, effect.now, effect.verdict, effect.reason], ['open', 'open', 'not-recovered', undefined]);
+test('open before and every measurement from after the adoption, open: not recovered', () => {
+  const [effect] = effects(adoptedAfterBreach(WINDOW + 1, { breached: () => true })).effects;
+  assert.deepEqual([effect.before, effect.now, effect.fresh, effect.size, effect.verdict, effect.reason], ['open', 'open', WINDOW, WINDOW, 'not-recovered', undefined]);
 });
 
 test('an adoption recorded before any breach is unknown: the signal was not open before it', () => {
-  const [effect] = effects(adoptedAfterBreach(EFFECT_RUNS + 2, { breached: n => n === 2 })).effects;
+  const [effect] = effects(adoptedAfterBreach(WINDOW + 2, { breached: n => n === 2 })).effects;
   assert.deepEqual([effect.since, effect.before, effect.now, effect.verdict, effect.reason], ['rw-001', 'quiet', 'open', 'unknown', 'the signal was not open before the adoption']);
   const [first] = effects(adoptedAfterBreach(3, { from: 0 })).effects;
   assert.deepEqual([first.since, first.before, first.verdict, first.reason], ['rw-000', null, 'unknown', 'no run before the adoption']);
@@ -58,10 +57,77 @@ test('an adoption recorded before any breach is unknown: the signal was not open
 
 test('a signal the kit does not compute, or cannot read at the last run, is unknown with the reason', () => {
   const [missing] = effects(adoptedAfterBreach(3, { signal: 'no-such-signal' })).effects;
-  assert.deepEqual([missing.before, missing.now, missing.observed, missing.verdict, missing.reason], ['unknown', 'unknown', 0, 'unknown', 'the kit computes no signal no-such-signal']);
+  assert.deepEqual([missing.before, missing.now, missing.fresh, missing.size, missing.verdict, missing.reason], ['unknown', 'unknown', null, null, 'unknown', 'the kit computes no signal no-such-signal']);
   const [unread] = effects(adoptedAfterBreach(3, { signal: 'first-pass-rate' })).effects;
   assert.deepEqual([unread.now, unread.verdict], ['unknown', 'unknown']);
   assert.match(unread.reason, /^3 business runs/, 'the signal\'s own reason');
+});
+
+test('a dynamic signal id the history never produced is unknown: rows of a duty or a context key exist once seen', () => {
+  const [effect] = effects(adoptedAfterBreach(3, { signal: 'context-budget:gone' })).effects;
+  assert.deepEqual([effect.now, effect.verdict, effect.reason], ['unknown', 'unknown', 'the kit computes no signal context-budget:gone']);
+});
+
+// Coach dispatches 1-5 at 100 tokens and 6-10 at 1000 open `tokens-per-dispatch:coach`; later ones cost 100.
+const coachUpTo = last => ({ dispatches: { coach: Array.from({ length: last }, (_, i) => ({ entry: i + 1, tokens: i >= 5 && i < 10 ? 1000 : 100 })), auditor: [] } });
+const coachRuns = lasts => runs(lasts.length, n => ({ readings: { ...coachUpTo(lasts[n]), ...(n >= 1 ? listed(adoption('tokens-per-dispatch:coach')) : {}) } }));
+
+test('runs with no new Coach dispatch since the adoption mature nothing: pending with 0 fresh, until the window holds only new dispatches', () => {
+  const [stale] = effects(coachRuns(Array(2 * WINDOW).fill(10))).effects;
+  assert.deepEqual([stale.before, stale.now, stale.fresh, stale.size, stale.verdict, stale.reason], ['open', 'open', 0, WINDOW, 'pending', `0 of ${WINDOW} measurements of the signal are from after the adoption`]);
+  const [partly] = effects(coachRuns([10, 10, 12])).effects;
+  assert.deepEqual([partly.fresh, partly.verdict], [2, 'pending']);
+  const [matured] = effects(coachRuns([10, 10, 10, 15])).effects;
+  assert.deepEqual([matured.fresh, matured.size, matured.now, matured.verdict], [WINDOW, WINDOW, 'quiet', 'recovered']);
+});
+
+test('a dispatch reading that lost its entries before the adoption does not make old dispatches fresh', () => {
+  const regressed = runs(3, n => ({ readings: { ...(n === 1 ? { dispatches: { coach: [], auditor: [] } } : coachUpTo(10)), ...(n >= 2 ? listed(adoption('tokens-per-dispatch:coach')) : {}) } }));
+  const [effect] = effects(regressed).effects;
+  assert.deepEqual([effect.before, effect.now, effect.fresh, effect.verdict], ['open', 'open', 0, 'pending']);
+});
+
+test('a long dispatch log before the adoption is judged, not refused for its length', () => {
+  const long = { dispatches: { coach: Array.from({ length: 100_000 }, (_, i) => ({ entry: i + 1, tokens: 100 })), auditor: [] } };
+  const [effect] = effects(runs(3, n => ({ readings: { ...long, ...(n >= 2 ? listed(adoption('tokens-per-dispatch:coach')) : {}) } }))).effects;
+  assert.equal(effect.fresh, 0);
+});
+
+test('a signal id that names a property of every object is still a signal the kit does not compute', () => {
+  const [effect] = effects(adoptedAfterBreach(3, { signal: 'constructor' })).effects;
+  assert.deepEqual([effect.before, effect.now, effect.verdict], ['unknown', 'unknown', 'unknown']);
+});
+
+test('a duty row counts only the runs that called the duty', () => {
+  // Runs 0-9 call exec (100, then 1000 tokens), which opens the signal at run 9; from run 10, only every other run calls it.
+  const make = n => ({ calls: n < 2 * WINDOW ? [call('T-1', 'exec', n < WINDOW ? 100 : 1000)] : n % 2 === 0 ? [call('T-1', 'exec', 100)] : [],
+    ...(n >= 2 * WINDOW ? { readings: listed(adoption('tokens-per-ticket-exec')) } : {}) });
+  const [some] = effects(runs(2 * WINDOW + 5, make)).effects;
+  assert.deepEqual([some.before, some.fresh, some.size, some.verdict], ['open', 3, WINDOW, 'pending']);
+  const [all] = effects(runs(2 * WINDOW + 9, make)).effects;
+  assert.deepEqual([all.fresh, all.size, all.now, all.verdict], [WINDOW, WINDOW, 'quiet', 'recovered']);
+});
+
+const context = (tokens, budget = 1000) => ({ context: { sets: [{ key: 'pm', tokens, budget }] } });
+test('a row that reads the last run only matures after one run', () => {
+  const plan = [context(1200), context(900)];
+  const [effect] = effects(runs(2, n => ({ readings: { ...plan[n], ...(n === 1 ? listed(adoption('context-budget:pm')) : {}) } }))).effects;
+  assert.deepEqual([effect.before, effect.fresh, effect.size, effect.now, effect.verdict], ['open', 1, 1, 'quiet', 'recovered']);
+});
+
+test('the baseline: open while the fold holds the signal open, even unread; unknown when it could not be read', () => {
+  const at = plan => effects(runs(plan.length, n => ({ readings: { ...plan[n], ...(n === plan.length - 1 ? listed(adoption('context-budget:pm')) : {}) } }))).effects[0];
+  const held = at([context(1200), { context: { problem: 'measure failed' } }, context(900)]);
+  assert.deepEqual([held.before, held.verdict], ['open', 'recovered']);
+  const unread = at([context(900), { context: { problem: 'measure failed' } }, context(1200)]);
+  assert.deepEqual([unread.before, unread.verdict, unread.reason], ['unknown', 'unknown', 'the signal could not be read at the run before the adoption: the context reading of rw-001 has a problem: measure failed']);
+  const unseen = at([{}, context(1200)]);
+  assert.deepEqual([unseen.before, unseen.reason], ['unknown', 'the signal could not be read at the run before the adoption: the kit computes no signal context-budget:pm']);
+});
+
+test('an adoption missing from one later reading keeps the run that first sealed it as since', () => {
+  const plan = [{}, listed(adoption('not-metered')), listed(), listed(adoption('not-metered'))];
+  assert.equal(effects(runs(4, n => ({ ...(n === 0 ? { settlement: 'not-metered' } : {}), readings: plan[n] }))).effects[0].since, 'rw-001');
 });
 
 test('since is the first run that sealed the adoption; each effect follows the last run\'s order', () => {
