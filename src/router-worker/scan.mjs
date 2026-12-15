@@ -71,9 +71,9 @@ function located(product, head, location) {
 }
 function candidateOf(item) {
   const texts = Object.fromEntries(TEXTS.map(key => [key, text(item?.[key])])), files = Array.isArray(item?.files) ? item.files.map(text) : [];
-  const id = typeof item?.id === 'string' && /^C-[1-9][0-9]?$/.test(item.id) ? item.id : null, location = typeof item?.location === 'string' && item.location.trim().length <= LOCATION_MAX ? plain(item.location.trim()) : '';
+  const id = typeof item?.id === 'string' && /^C-[1-9][0-9]?$/.test(item.id) ? item.id : null, given = typeof item?.location === 'string' ? item.location.trim() : '', location = given.length <= LOCATION_MAX && plain(given) === given ? given : '';
   const missing = [...TEXTS.filter(key => !texts[key]), ...(texts.title && item.title.trim().length > TITLE ? [`title (at most ${TITLE} characters)`] : []),
-    ...(!files.length || files.includes(null) ? ['files'] : files.length > MAX_FILES ? [`files (at most ${MAX_FILES})`] : []), ...(location ? [] : [`location (at most ${LOCATION_MAX} characters)`]),
+    ...(!files.length || files.includes(null) ? ['files'] : files.length > MAX_FILES ? [`files (at most ${MAX_FILES})`] : []), ...(location ? [] : [`location (at most ${LOCATION_MAX} characters, none a control character)`]),
     ...(COSTS.includes(item?.cost) ? [] : ['cost']), ...(id ? [] : ['id'])];
   return { missing, candidate: { id, ...texts, files, location, cost: item?.cost } };
 }
