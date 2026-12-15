@@ -8,22 +8,28 @@ import { TICKET_ID } from './ticket-id.mjs';
 export const PLAN_CHECKS = 'profiles/plan-checks.json', REFUSED = 'PLAN_CHECK_REFUSED';
 const MODES = ['off', 'hint', 'refuse'];
 
-const proseOf = ticket => [ticket.goal, ...ticket.acceptance];
+// Text that is not text is another check's to refuse, by its field.
+const proseOf = ticket => [ticket.goal, ...(Array.isArray(ticket.acceptance) ? ticket.acceptance : [])].filter(text => typeof text === 'string');
 const lower = text => text.toLowerCase();
+const wholeWord = word => new RegExp(`(^|[^A-Za-z0-9_])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^A-Za-z0-9_])`, 'i');
 const suiteWide = (ticket, { paths = [], words = [] }) => ticket.paths.some(path => paths.some(pattern => globOf(pattern).test(path)))
-  || words.some(word => proseOf(ticket).some(text => lower(text).includes(lower(word))));
+  || words.some(word => proseOf(ticket).some(text => wholeWord(word).test(text)));
+
+// Directly or through other tickets of the batch; before has refused a dependsOn that points forward, so this ends.
+const dependsOn = (tickets, later, earlier) => (later.dependsOn ?? []).some(id => lower(id) === lower(earlier.id)
+  || dependsOn(tickets, tickets.find(ticket => lower(ticket.id) === lower(id)) ?? {}, earlier));
 
 function suiteOrder(tickets, config) {
   const wide = ticket => suiteWide(ticket, config.suiteWide);
   return tickets.flatMap((ticket, i) => {
-    const after = tickets.slice(i + 1).filter(later => !wide(later) && !(later.dependsOn ?? []).some(id => lower(id) === lower(ticket.id))).map(later => later.id);
+    const after = tickets.slice(i + 1).filter(later => !wide(later) && !dependsOn(tickets, later, ticket)).map(later => later.id);
     return wide(ticket) && after.length ? [{ ticket: ticket.id, text: `changes what the whole test suite loads; place it after ${after.join(', ')}` }] : [];
   });
 }
 
 const VAGUE = /\b(here|this folder|a later ticket|later batch|a follow-up)\b/i;
 const DEICTIC = /\b(this|that) (folder|directory|file|document|page|section|table)\b|\b(here|above|below)\b/i;
-const PATH = /[\w.-]+\/[\w./-]+/;
+const PATH = /[\w.-]\/[\w.-]/;
 // A ticket id in prose: the kit's id form, with a digit, and a '#' or '-' that sets it apart from a plain word or a number.
 const namesTicket = sentence => sentence.split(/[\s,;:()'"]+/).map(word => word.replace(/[.!?]+$/, ''))
   .some(word => TICKET_ID.test(word) && /\d/.test(word) && /[A-Za-z#]/.test(word) && /[#-]/.test(word));
@@ -33,7 +39,7 @@ function unnamedReference(tickets) {
   return tickets.flatMap(ticket => [
     ...proseOf(ticket).flatMap(text => text.split(/(?<=\.)\s+/)).filter(sentence => VAGUE.test(sentence) && !PATH.test(sentence) && !namesTicket(sentence))
       .map(sentence => ({ ticket: ticket.id, text: `points without a name: ${sentence}` })),
-    ...ticket.acceptance.flatMap(quotedIn).filter(quoted => DEICTIC.test(quoted)).map(quoted => ({ ticket: ticket.id, text: `text to write points without a name: '${quoted}'` })),
+    ...proseOf({ acceptance: ticket.acceptance }).flatMap(quotedIn).filter(quoted => DEICTIC.test(quoted)).map(quoted => ({ ticket: ticket.id, text: `text to write points without a name: '${quoted}'` })),
   ]);
 }
 
@@ -57,7 +63,7 @@ function configProblem(config) {
     return 'suiteWide holds paths (relative glob patterns, each once) and words (each once), each a non-empty list';
   if (!isObject(rules)) return `rules maps a rule (${RULE_NAMES.join(', ')}) to its mode`;
   for (const [name, mode] of Object.entries(rules)) {
-    if (!RULES[name]) return `${name} is not a plan check; the checks are ${RULE_NAMES.join(', ')}`;
+    if (!Object.hasOwn(RULES, name)) return `${name} is not a plan check; the checks are ${RULE_NAMES.join(', ')}`;
     if (!RULES[name].modes.includes(mode)) return `${name} takes ${RULES[name].modes.slice(0, -1).join(', ')} or ${RULES[name].modes.at(-1)}`;
   }
   if (rules['suite-order'] && rules['suite-order'] !== 'off' && !wide) return 'suite-order needs suiteWide, the paths and words of a ticket that changes what the whole test suite loads';

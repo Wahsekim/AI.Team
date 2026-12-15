@@ -128,7 +128,7 @@ if (['abort', 'commit', 'resolve'].includes(process.argv[2])) {
 if (process.argv[2] === 'plan-check') {
   const given = process.argv.slice(3), at = given.indexOf('--instance'), root = at < 0 ? undefined : given[at + 1], [file, ...extra] = given.filter((_, i) => i !== at && i !== at + 1);
   const fail = reason => { console.error(reason); process.exit(2); };
-  if (!file || !root || extra.length) fail(USAGE);
+  if (!file || !root || root.startsWith('--') || extra.length) fail(USAGE);
   let draft; try { draft = JSON.parse(readFileSync(file, 'utf8')); } catch { fail(`${file} is not readable JSON`); }
   if (!draftReadable(draft)) fail(`${file} is not a batch draft: tickets, each with an id, a goal, acceptance, paths and optionally dependsOn`);
   const loaded = loadPlanChecks(resolve(root));

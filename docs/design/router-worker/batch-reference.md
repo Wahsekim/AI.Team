@@ -2733,10 +2733,11 @@ checked; `rw-batch.mjs plan-check DRAFT.json --instance <instance-root>` runs
 only these on a draft and writes nothing.
 
 - `suite-order`: a suite-wide ticket comes after every ticket of the batch
-  that is neither suite-wide nor depends on it (`dependsOn`). A ticket is
+  that is neither suite-wide nor depends on it (`dependsOn`, directly or
+  through other tickets of the batch). A ticket is
   suite-wide when one of its `paths` matches a pattern of `suiteWide.paths`
   (the glob form of the review triggers) or its goal or acceptance contains a
-  word of `suiteWide.words` (case ignored).
+  word of `suiteWide.words` as a whole word (case ignored).
 - `unnamed-reference`: a sentence of the goal or the acceptance that points
   ("here", "this folder", "a later ticket", "later batch", "a follow-up") and
   names no path (a word with a `/`) and no ticket id (the kit's id form with

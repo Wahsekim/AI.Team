@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { BATCH_FILE } from '../src/router-worker/batch.mjs';
 import { measuresOf } from '../src/router-worker/measures.mjs';
+import { runPlanChecks } from '../src/router-worker/plan-checks.mjs';
 import { live, ticket, batchOf, refusal } from './fixtures/router-worker/review.mjs';
 import { archived, instanceWith } from './fixtures/router-worker/archive.mjs';
 import { stayAwake, AS_SESSION } from './support/awake.mjs';
@@ -68,6 +69,28 @@ test('with no configuration suite-order does not apply and unnamed-reference hin
   assert.deepEqual(sealed(f).planChecks, { 'suite-order': { mode: 'off', applied: false, findings: [] }, 'unnamed-reference': quiet });
 });
 
+test('suite-order lets a chain of dependents follow the suite-wide ticket, and a word counts only as a whole word', async t => {
+  const f = live(t);
+  configure(f, { suiteWide: { ...SUITE, words: ['load'] }, rules: { 'suite-order': 'refuse' } });
+  const chain = batchOf(ticket('US-01', ['tests/setup.js']), ticket('US-02', ['src/a.js'], { dependsOn: ['US-01'] }), ticket('US-03', ['src/b.js'], { dependsOn: ['US-02'] }));
+  await opened(f, chain);
+  assert.deepEqual(sealed(f).planChecks['suite-order'], { mode: 'refuse', applied: true, findings: [] });
+  const tickets = [{ id: 'US-01', goal: 'Download the invoices.', acceptance: ['The page reloads.'], paths: ['src/a.js'] }, { id: 'US-02', goal: 'Sort the list.', acceptance: ['Sorted.'], paths: ['src/b.js'] }];
+  const config = { schemaVersion: 1, suiteWide: { words: ['load'] }, rules: { 'suite-order': 'refuse' } };
+  assert.equal(runPlanChecks(tickets, config)['suite-order'].applied, false, 'Download and reloads do not hold the word load');
+  assert.equal(runPlanChecks([{ ...tickets[0], goal: 'Change what tests load (setup).' }, tickets[1]], config)['suite-order'].findings.length, 1);
+});
+
+test('a ticket whose text is not text is left to the check that names the field, and long text costs no more than its length', async t => {
+  const f = live(t), wrong = batchOf(ticket('US-01', ['src/a.js']));
+  wrong.tickets[0].goal = 42;
+  const refused = refusal(await f.before(wrong));
+  assert.doesNotMatch(refused?.reason ?? '', /is not a function|split/, JSON.stringify(refused));
+  const started = Date.now(), long = [{ id: 'US-01', goal: `here ${'a'.repeat(200000)}`, acceptance: ['Done.'], paths: ['src/a.js'] }];
+  assert.equal(runPlanChecks(long, { schemaVersion: 1 })['unnamed-reference'].findings.length, 1);
+  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+});
+
 test('a malformed configuration refuses the batch with a message that names the file and the fix', async t => {
   const f = live(t);
   const cases = [
@@ -77,6 +100,7 @@ test('a malformed configuration refuses the batch with a message that names the 
     [{ suiteWide: { paths: [] } }, /suiteWide/],
     [{ suiteWide: { paths: ['/etc/passwd'] } }, /suiteWide/],
     [{ rules: { 'other-rule': 'hint' } }, /other-rule/],
+    [{ rules: { constructor: 'hint' } }, /constructor is not a plan check/],
     [{ suiteWide: SUITE, extra: true }, /schemaVersion 1/],
   ];
   for (const [config, message] of cases) {
@@ -139,6 +163,8 @@ test('CLI: plan-check exits 0 with no finding or hints only, 1 when a refuse rul
   assert.equal(run().status, 2);
   assert.equal(run(draft).status, 2);
   assert.equal(run(draft, '--instance', f.root, '--bogus').status, 2);
+  assert.equal(run(draft, '--instance', '--instance').status, 2, 'the flag is not its own value');
+  assert.equal(run(draft, '--instance', f.root, '--instance', f.root).status, 2, 'the flag is given once');
   assert.equal(run(join(f.base, 'absent.json'), '--instance', f.root).status, 2);
   writeFileSync(draft, '{ not json'); assert.equal(run(draft, '--instance', f.root).status, 2);
   writeFileSync(draft, JSON.stringify({ tickets: [{ id: 'US-01' }] })); assert.equal(run(draft, '--instance', f.root).status, 2);
