@@ -20,13 +20,14 @@ function die(message) {
 
 function parse(argv) {
   const [mode, ...args] = argv
-  if (!OPTIONS[mode]) die(USAGE)
+  if (!Object.hasOwn(OPTIONS, mode)) die(USAGE)
   const given = {}, rest = []
   let json = false
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json' && mode === 'list') json = true
     else if (args[i] === '--instance' || OPTIONS[mode].includes(args[i])) {
-      if (args[i + 1] === undefined) die(`${args[i]} needs a value\n${USAGE}`)
+      if (args[i + 1] === undefined || args[i + 1].startsWith('--')) die(`${args[i]} needs a value\n${USAGE}`)
+      if (args[i] in given) die(`${args[i]} is given twice\n${USAGE}`)
       given[args[i]] = args[++i]
     } else rest.push(args[i])
   }

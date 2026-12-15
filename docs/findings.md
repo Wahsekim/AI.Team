@@ -49,7 +49,7 @@ Errors exit 2 with a message that names the fix.
 node kit/scripts/finding.mjs add --instance . < finding.json
 #   finding.json: {"title": "Runs closed without token figures", "foundBy": "system",
 #                  "firstSeen": {"kind": "signal", "ref": "not-metered"}, "detection": {"signal": "not-metered"}}
-node kit/scripts/finding.mjs detect F-001 --signal board-stale --instance .
+node kit/scripts/finding.mjs detect F-002 --signal board-stale --instance .   # F-002: an owner finding added without a detection
 #   or: --undetectable "only the owner sees the screen"
 node kit/scripts/finding.mjs adopt F-001 --change "lesson L-12 in agents/lessons.md" --signal board-stale --run rw-0001 --instance .
 node kit/scripts/finding.mjs list --instance .          # one line per finding, then the counts; --json prints the record

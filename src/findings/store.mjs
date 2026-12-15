@@ -9,15 +9,16 @@ export const FINDINGS_FILE = 'findings.json'
 export const FOUND_BY = ['owner', 'system']
 export const FIRST_SEEN = ['owner-report', 'lifecycle', 'settlement', 'signal']
 
-const FINDING_ID = /^F-\d{3,}$/, ADOPTION_ID = /^A-\d{3,}$/
+const FINDING_ID = /^F-\d{3,9}$/, ADOPTION_ID = /^A-\d{3,9}$/
+const isId = (value, pattern) => typeof value === 'string' && pattern.test(value)
 const isTime = value => typeof value === 'string' && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value
 const line = (value, where) => {
-  if (!text(value) || value.includes('\n')) throw new Error(`${where} must be one line of text`)
+  if (!text(value) || /[\n\r]/.test(value)) throw new Error(`${where} must be one line of text`)
   return value.trim()
 }
 // Signal ids are not checked against a list: the list of signals grows.
 const signalId = (value, where) => {
-  if (!text(value) || value !== value.trim()) throw new Error(`${where} must be a signal id, without spaces at either end`)
+  if (!text(value) || /\s/.test(value)) throw new Error(`${where} must be a signal id, without a space or a line break`)
   return value
 }
 
@@ -44,7 +45,7 @@ export function checkFinding(input) {
 
 function checkAdoption(entry, where) {
   only(entry, ['id', 'at', 'change', 'signal', 'run'], where)
-  if (!ADOPTION_ID.test(entry.id)) throw new Error(`${where}.id must be A-<number>, as the script writes it`)
+  if (!isId(entry.id, ADOPTION_ID)) throw new Error(`${where}.id must be A-<number>, as the script writes it`)
   if (!isTime(entry.at)) throw new Error(`${where}.at must be an ISO time, as the script writes it`)
   if (entry.run !== null && !text(entry.run)) throw new Error(`${where}.run must be a run id or null`)
   return { id: entry.id, at: entry.at, change: line(entry.change, `${where}.change`), signal: signalId(entry.signal, `${where}.signal`), run: entry.run }
@@ -53,7 +54,7 @@ function checkAdoption(entry, where) {
 function checkStored(item) {
   only(item, ['id', 'recordedAt', 'title', 'foundBy', 'firstSeen', 'detection', 'adoptions'], 'the finding')
   const { id, recordedAt, adoptions, ...given } = item
-  if (!FINDING_ID.test(id)) throw new Error('id must be F-<number>, as the script writes it')
+  if (!isId(id, FINDING_ID)) throw new Error('id must be F-<number>, as the script writes it')
   if (!isTime(recordedAt)) throw new Error('recordedAt must be an ISO time, as the script writes it')
   if (given.detection === undefined) throw new Error('detection must be given, null while pending')
   if (!Array.isArray(adoptions)) throw new Error('adoptions must be a list')
@@ -87,7 +88,8 @@ export const countsOf = record => ({
 })
 
 const nextId = (prefix, ids) => `${prefix}-${String(Math.max(0, ...ids.map(id => Number(id.slice(2)))) + 1).padStart(3, '0')}`
-const sameTitle = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase()
+const folded = title => title.trim().replace(/\s+/g, ' ').toLowerCase()
+const sameTitle = (a, b) => folded(a) === folded(b)
 
 function find(record, id) {
   const found = record.items.find(item => item.id === id)
@@ -108,6 +110,7 @@ export function addFinding(record, input, now) {
 export function detectFinding(record, id, detection) {
   const found = find(record, id)
   if (found.detection !== null) throw new Error(`${id} is already resolved: ${JSON.stringify(found.detection)}`)
+  if (detection === null) throw new Error('detect takes {"signal": "<signal id>"} or {"undetectable": "<reason>"}')
   return replace(record, found, { ...found, detection: checkDetection(detection) })
 }
 

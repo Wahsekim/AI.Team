@@ -1002,11 +1002,11 @@ FS_SRC="$(cd "$(dirname "$0")/.." && pwd)/src/findings/store.mjs"
 if [ -f "$ROOT/findings.json" ] && [ -f "$FS_SRC" ]; then
   if ! command -v node >/dev/null 2>&1; then
     skip "findings" "node not found — findings.json was not read"
-  elif FS_OUT=$(node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { loadFindings, countsOf } = await import(src);
+  elif FS_OUT=$(node --input-type=module -e 'const [src, root, script] = process.argv.slice(1); const { loadFindings, countsOf } = await import(src);
 let record; try { record = loadFindings(root) } catch (error) { console.log(error.message.replace(/\n/g, " ")); process.exit(1) }
 const c = countsOf(record), pending = record.items.filter(item => item.foundBy === "owner" && item.detection === null).map(item => item.id);
 const counts = `${c.total} finding${c.total === 1 ? "" : "s"}: ${c.system} found by the system first, ${c.owner} by the owner first`;
-console.log(pending.length ? `WARN owner finding(s) without a detection: ${pending.join(", ")}; resolve each with node kit/scripts/finding.mjs detect <id> --signal <id> | --undetectable <reason> --instance . (${counts})` : `PASS ${counts}; every owner finding has a detection`);' "$FS_SRC" "$ROOT" 2>&1); then
+console.log(pending.length ? `WARN owner finding(s) without a detection: ${pending.join(", ")}; resolve each with node ${script} detect <id> --signal <id> | --undetectable <reason> --instance . (${counts})` : `PASS ${counts}; every owner finding has a detection`);' "$FS_SRC" "$ROOT" "$([ "$TWO_ROOT" = 1 ] && echo kit/)scripts/finding.mjs" 2>&1); then
     case "$FS_OUT" in
       WARN*) warn "findings" "${FS_OUT#WARN }" ;;
       *) pass "findings" "${FS_OUT#PASS }" ;;

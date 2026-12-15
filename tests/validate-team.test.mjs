@@ -1217,7 +1217,7 @@ test('findings.json: an owner finding without a detection is a WARN that keeps t
   await withFixture({ ...COMPLETE_DEPLOYMENT, 'findings.json': findings([FINDING, { ...FINDING, id: 'F-002', title: 'Another', foundBy: 'system', detection: { signal: 'not-metered' } }]) }, async root => {
     const { code, out } = await runValidator(root, '--mode', 'deployment')
     assert.equal(code, 0, out)
-    assert.match(out, /WARN - findings: owner finding\(s\) without a detection: F-001;/)
+    assert.match(out, /WARN - findings: owner finding\(s\) without a detection: F-001; resolve each with node scripts\/finding\.mjs detect /, 'a single-root team has no kit/ folder')
     assert.match(out, /DEPLOYMENT-STRUCTURALLY-COMPLETE/)
   })
   await withFixture({ ...COMPLETE_DEPLOYMENT, 'findings.json': findings([{ ...FINDING, foundBy: 'someone' }]) }, async root => {
