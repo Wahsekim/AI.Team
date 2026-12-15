@@ -18,9 +18,18 @@ root. Each file is read from the instance if it exists there, otherwise from
 `kit/`, and is printed with the root it came from; the PM set counts both the
 instance `CLAUDE.md` and `kit/CLAUDE.md`. A required file found in neither root
 ends the run with `CONTEXT-MEASUREMENT-INCOMPLETE` (exit 1). The default budgets
-are the kit's own; an instance with larger role files or profiles passes its
-recorded budgets with `--budget-pm`, `--budget-worker`, `--budget-runbook` and
-`--budget-duty`.
+are the kit's own. An instance that needs larger ones records them in
+`profiles/context-budget.json`, an object with any of the integer keys `pm`,
+`worker`, `runbook` and `duty`, such as `{"worker": 12500}`, and gives the reason
+in a decision record. A key replaces the kit default for that set, and the run
+prints which budgets came from the file. The flags `--budget-pm`,
+`--budget-worker`, `--budget-runbook` and `--budget-duty` win over the file. A
+malformed file fails the run.
+
+`scripts/validate-team.sh` runs this measurement in a deployed two-root
+instance (check `context-budget`), so it runs at every PM wake. A set over its
+budget is a WARN naming the overage and the largest file the instance owns in
+that set, never a FAIL.
 
 ## Measured baseline (2026-07-16, fresh kit)
 
@@ -55,8 +64,9 @@ counts; the duty set counts its files, not the section's few header lines.
 - The budgets above are **ratchets**: `measure-context.sh` exits 1 when a set
   exceeds its budget, so growth becomes a deliberate decision (raise the
   budget here, with a reason) instead of drift.
-- Wire it next to the validator in review flows for doc-heavy changes; it is
-  NOT part of the PM wake step (measurement is a maintenance activity).
+- The kit's CI runs it with the kit budgets (`scripts/fast-checks.sh`); in an
+  instance the validator runs it at the PM wake and warns, so growth is seen
+  without blocking dispatch.
 - When trimming, prefer: move reference material out of always-read files
   into on-demand docs; keep always-read files to rules that change behavior.
 
