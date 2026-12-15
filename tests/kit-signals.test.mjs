@@ -2,11 +2,12 @@
 // Synthetic records only: the ids, paths and figures below are invented.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { FIRST_PASS_DROP, METHOD_STREAK_BOUND, REVIEW_RISE, TOKEN_RISE, WINDOW, historyOf, signalsOf } from '../src/router-worker/signals.mjs';
+import { FIRST_PASS_DROP, METHOD_STREAK_BOUND, REVIEW_RISE, TOKEN_RISE, WINDOW, historyOf, newsOf, signalsOf, signalsTrigger } from '../src/router-worker/signals.mjs';
 import { readArchive } from '../src/router-worker/measures.mjs';
 import { archived, call, instanceWith, passed } from './fixtures/router-worker/archive.mjs';
 
@@ -34,7 +35,7 @@ test('the fold opens a signal once, reports it worse, same, unknown while open, 
   assert.equal(seen[1 + WINDOW], 'unknown', 'a window of runs with no commit record says nothing');
   assert.deepEqual(seen.slice(2 + WINDOW), ['cleared', null, null]);
   const open = timeline(history);
-  assert.deepEqual(open[1].find(signal => signal.id === 'unverified-commit'), { id: 'unverified-commit', state: 'worse', value: 2, bound: 0, since: 'rw-000', detail: 'rw-000, rw-001' });
+  assert.deepEqual(open[1].find(signal => signal.id === 'unverified-commit'), { id: 'unverified-commit', state: 'worse', value: 2, bound: 0, since: 'rw-000', reported: 2, detail: 'rw-000, rw-001' });
   const unknown = open[1 + WINDOW].find(signal => signal.id === 'unverified-commit');
   assert.equal(unknown.since, 'rw-000', 'an open signal stays open while its reading is unknown');
   assert.equal(unknown.value, null);
@@ -58,7 +59,7 @@ test('a comparison signal goes worse past its reported value by the margin that 
 test('a signal that was never open and cannot be read is unknown with a reason, never 0', () => {
   const [signals] = timeline(runs(1, () => ({ settlement: 'none', ...committedNothing })));
   const notMetered = signals.find(signal => signal.id === 'not-metered');
-  assert.deepEqual({ ...notMetered, reason: typeof notMetered.reason }, { id: 'not-metered', state: 'unknown', value: null, bound: null, since: null, detail: null, reason: 'string' });
+  assert.deepEqual({ ...notMetered, reason: typeof notMetered.reason }, { id: 'not-metered', state: 'unknown', value: null, bound: null, since: null, reported: null, detail: null, reason: 'string' });
   for (const id of ['method-not-selected', 'review-rate', 'first-pass-rate', 'unverified-commit']) assert.equal(stateOf(signals, id), 'unknown', id);
 });
 
@@ -95,7 +96,7 @@ test('tokens per committed ticket of a duty are judged in the window against all
   const make = n => ({ calls: [call('T-1', 'exec', n < WINDOW ? 100 : high), call('T-1', 'check', 50), call(null, 'guard', 5)] });
   const history = runs(2 * WINDOW, make);
   const last = timeline(history).at(-1);
-  assert.deepEqual(last.find(signal => signal.id === 'tokens-per-ticket-exec'), { id: 'tokens-per-ticket-exec', state: 'new', value: high, bound: Math.round(100 * (1 + TOKEN_RISE)), since: history.at(-1).runId,
+  assert.deepEqual(last.find(signal => signal.id === 'tokens-per-ticket-exec'), { id: 'tokens-per-ticket-exec', state: 'new', value: high, bound: Math.round(100 * (1 + TOKEN_RISE)), since: history.at(-1).runId, reported: high,
     detail: `${high} in the last ${WINDOW} metered runs that called exec against 100 over ${WINDOW} earlier` });
   assert.equal(stateOf(last, 'tokens-per-ticket-check'), null);
   assert.equal(stateOf(last, 'tokens-per-run-guard'), null);
@@ -131,6 +132,35 @@ test('the review rate is judged in the window against earlier runs, and names th
   const signal = timeline(runs(2 * WINDOW, make)).at(-1).find(entry => entry.id === 'review-rate');
   assert.deepEqual({ state: signal.state, value: signal.value, bound: signal.bound }, { state: 'new', value: 1, bound: REVIEW_RISE });
   assert.match(signal.detail, /kit\.migration 0 -> 1/);
+});
+
+test('the review rate is worse only past its reported share by the rounded margin: 0.7 then 0.9 is the same', () => {
+  // 0.7 + 0.2 is 0.8999999999999999 in floating point: compared unrounded, 0.9 would be worse.
+  const flaggedPerRun = n => n < WINDOW ? 0 : n < 2 * WINDOW ? [3, 3, 3, 3, 2][n - WINDOW] : [4, 4, 4, 3, 3][n - 2 * WINDOW];
+  const tickets = ['T-1', 'T-2', 'T-3', 'T-4'];
+  const make = n => ({ tickets, afterTickets: tickets.map((id, i) => ({ id, status: 'passed', ...(i < flaggedPerRun(n) ? { review: { required: ['security'], because: [{ trigger: 'kit.migration' }] } } : {}) })) });
+  const history = runs(3 * WINDOW, make), seen = states(history, 'review-rate'), last = timeline(history);
+  assert.equal(seen[2 * WINDOW - 1], 'new');
+  assert.equal(last[2 * WINDOW - 1].find(signal => signal.id === 'review-rate').value, 0.7);
+  assert.deepEqual((({ value, reported }) => [value, reported])(last.at(-1).find(signal => signal.id === 'review-rate')), [0.9, 0.7], 'a same keeps the share it last reported');
+  assert.deepEqual(seen.slice(2 * WINDOW), Array(WINDOW).fill('same'));
+});
+
+const signal = (id, state, since = 'rw-001', reported = 1) => ({ id, state, value: reported, bound: 0, since, reported, detail: `${id} detail` });
+
+test('a signal is news when it is new or worse, or open and recorded by no earlier settlement', () => {
+  const signals = [signal('a', 'new', 'rw-009'), signal('b', 'worse'), signal('c', 'same'), signal('d', 'same'), signal('e', 'same', 'rw-005'), signal('h', 'same', 'rw-001', 3),
+    signal('i', 'same'), { ...signal('f', 'unknown'), reason: 'too few runs' }, signal('g', 'cleared')];
+  const earlier = [null, undefined, [signal('c', 'new'), signal('e', 'same', 'rw-001'), signal('f', 'new'), signal('g', 'same'), { ...signal('i', 'unknown'), reason: 'too few runs' }],
+    [signal('a', 'same', 'rw-009'), signal('b', 'new'), signal('h', 'worse', 'rw-001', 2), signal('i', 'cleared')]];
+  assert.deepEqual(newsOf({ signals, earlier }).map(entry => entry.id), ['a', 'b', 'd', 'e', 'h', 'i'],
+    'new and worse always; d recorded nowhere; e recorded only with another since, h only with another reported value, i only as unknown or cleared, which told the Coach nothing; never unknown or cleared');
+  assert.deepEqual(newsOf({ signals, earlier: [] }).map(entry => entry.id), ['a', 'b', 'c', 'd', 'e', 'h', 'i']);
+});
+
+test('the news of a batch is one SIGNALS coaching trigger, and none without news', () => {
+  assert.deepEqual(signalsTrigger([signal('a', 'new'), signal('b', 'same')]), { code: 'SIGNALS', detail: 'a new: a detail; b same: b detail' });
+  assert.equal(signalsTrigger([]), null);
 });
 
 test('the first-pass rate is judged in the window against earlier runs, and names the recorded outcomes', () => {
@@ -170,6 +200,12 @@ test('the command prints the signals at the last run or at --as-of, with --json,
   assert.equal(run('--instance', join(root, 'absent')).status, 2);
   assert.equal(run('--instance', root, '--as-of', 'rw-999').status, 2);
   assert.equal(run('--instance', root, '--as-of', 'rw-smoke').status, 2, 'a smoke run is not in the history');
+  const unlistable = mkdtempSync(join(tmpdir(), 'kit-signals-'));
+  t.after(() => rmSync(unlistable, { recursive: true, force: true }));
+  writeFileSync(join(unlistable, 'batches'), 'not a folder');
+  const refused = run('--instance', unlistable);
+  assert.deepEqual([refused.status, refused.stdout], [2, '']);
+  assert.match(refused.stderr, /^kit-signals: the archive cannot be read: ENOTDIR/);
   assert.equal(run('--instance').status, 1);
   assert.equal(run('--instance', root, '--as-of').status, 1);
   assert.equal(run('--instance', root, '--csv').status, 1);

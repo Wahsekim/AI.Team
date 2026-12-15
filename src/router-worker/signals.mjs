@@ -1,4 +1,4 @@
-import { causeOf, committedOf, committedUnverified, deliveryOf, firstPassOf, hasCommitOutcome, trusted } from './measures.mjs';
+import { causeOf, committedOf, committedUnverified, deliveryOf, firstPassOf, hasCommitOutcome, readArchive, trusted } from './measures.mjs';
 
 // The kit's signals: what is out of bounds in a team's archived batches, each with a stable id and a state (docs/kit-signals.md).
 // Reads only, no model. The thresholds were calibrated on a real team's history (docs/kit-signals.md, "Thresholds").
@@ -117,11 +117,11 @@ const rowsOf = history => [METHOD, ...dutiesOf(history).map(tokensRow), UNVERIFI
 
 // One signal at one run, from its reading there and what was open after the run before. `open` is what the next run starts from.
 function judged(row, found, prior, runId) {
-  const shape = (state, since) => ({ id: row.id, state, value: found.value, bound: found.bound, since, detail: found.detail });
-  if (!found.known) return { signal: { id: row.id, state: 'unknown', value: null, bound: null, since: prior?.since ?? null, detail: null, reason: found.reason }, open: prior };
-  if (!found.breached) return { signal: prior ? shape('cleared', prior.since) : null, open: null };
-  const state = !prior ? 'new' : row.worse(found.value, prior.reported) ? 'worse' : 'same', since = prior?.since ?? runId;
-  return { signal: shape(state, since), open: { since, reported: state === 'same' ? prior.reported : found.value } };
+  const shape = (state, since, reported) => ({ id: row.id, state, value: found.value, bound: found.bound, since, reported, detail: found.detail });
+  if (!found.known) return { signal: { id: row.id, state: 'unknown', value: null, bound: null, since: prior?.since ?? null, reported: prior?.reported ?? null, detail: null, reason: found.reason }, open: prior };
+  if (!found.breached) return { signal: prior ? shape('cleared', prior.since, prior.reported) : null, open: null };
+  const state = !prior ? 'new' : row.worse(found.value, prior.reported) ? 'worse' : 'same', since = prior?.since ?? runId, reported = state === 'same' ? prior.reported : found.value;
+  return { signal: shape(state, since, reported), open: { since, reported } };
 }
 
 // The signals after the last run of a history: open ones, and those that changed state at that run. A fold, so the same archive gives the same answer.
@@ -131,4 +131,23 @@ export function signalsOf(history) {
     const step = rowsOf(past).map(row => ({ id: row.id, ...judged(row, row.read(past), open[row.id], run.runId) }));
     return { open: Object.fromEntries(step.filter(entry => entry.open).map(entry => [entry.id, entry.open])), signals: step.map(entry => entry.signal).filter(Boolean) };
   }, { open: {}, signals: [] }).signals;
+}
+
+// News for the Coach: a signal that changed at this run, or one open that no earlier settlement recorded as open at the value it last
+// reported, as in a team that upgraded with signals already open or a batch settled before its commit. `earlier` holds the `upkeep.signals` of the earlier settlements.
+const OPEN = ['new', 'worse', 'same'];
+const recorded = (earlier, signal) => earlier.some(list => Array.isArray(list) && list.some(seen => OPEN.includes(seen?.state) && seen.id === signal.id && seen.since === signal.since && seen.reported === signal.reported));
+export const newsOf = ({ signals, earlier }) => signals.filter(signal => ['new', 'worse'].includes(signal.state) || (signal.state === 'same' && !recorded(earlier, signal)));
+export const signalsTrigger = news => news.length ? { code: 'SIGNALS', detail: news.map(signal => `${signal.id} ${signal.state}: ${signal.detail}`).join('; ') } : null;
+
+// The signals as of a batch being settled. Its records are those settle read, from the team's root or from its archive, and its
+// settlement the one about to be written; the archive gives the rest of the history. A batch not in the history, a smoke or one
+// not trusted, has no signals of its own. `records` holds the batch, after, result and settlement records, null for one missing.
+export function signalsAtSettle({ instance, runId, records }) {
+  const archive = readArchive(instance), kept = archive.find(run => run.runId === runId)?.records ?? {};
+  const own = Object.fromEntries(Object.entries(records).map(([key, value]) => [key, value ? { state: 'read', value } : { state: 'missing' }]));
+  const history = historyOf([...archive.filter(run => run.runId !== runId), { runId, records: { ...kept, ...own } }]), at = history.findIndex(run => run.runId === runId);
+  if (at < 0) return { signals: [], news: [] };
+  const signals = signalsOf(history.slice(0, at + 1));
+  return { signals, news: newsOf({ signals, earlier: history.slice(0, at).map(run => run.settlement?.upkeep?.signals) }) };
 }

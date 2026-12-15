@@ -1270,7 +1270,7 @@ test('settle records and prints the coaching triggers and the hardening count of
   assert.deepEqual(settled.upkeep.coaching, { due: true, lastCoaching: 'none', entriesSince: 11, triggers: [{ code: 'LIFECYCLE_ENTRIES', detail: '11 lifecycle entries since the last coaching (none)' }], queued: [] });
   assert.match(settled.upkeep.next.join('\n'), /Dispatch the Coach once.*\nSet feature_cycles_since_hardening in memory\/pm\.md to 2$/);
   assert.deepEqual(JSON.parse(readFileSync(join(f.root, 'batches', f.open.runId, 'settlement.json'), 'utf8')).upkeep, settled.upkeep, 'sealed in the settlement');
-  assert.match(f.read('pm-decisions.md'), /SETTLED \(clear\).*; coaching due \(LIFECYCLE_ENTRIES\); hardening 2 of 25 committed ticket\(s\)\.\n/);
+  assert.match(f.read('pm-decisions.md'), /SETTLED \(clear\).*; coaching due \(LIFECYCLE_ENTRIES\); hardening 2 of 25 committed ticket\(s\); signals 0 news of 0 open\.\n/);
 });
 
 test('a batch marked not metered still seals its coaching triggers and the hardening count; only a limit reached is not judged', async t => {
@@ -1281,7 +1281,7 @@ test('a batch marked not metered still seals its coaching triggers and the harde
   assert.ok(marked.upkeep.coaching.triggers.some(item => item.code === 'BATCH_FINDINGS' && /GUARDIAN_NOT_CLEAN/.test(item.detail)), JSON.stringify(marked.upkeep));
   assert.equal(marked.upkeep.coaching.due, true);
   assert.deepEqual(marked.upkeep.coaching.notJudged, ['LIMIT_REACHED: the batch was not metered, so no usage was set against its authorizations']);
-  assert.match(guard.read('pm-decisions.md'), /NOT METERED .*; coaching due \(BATCH_FINDINGS\); hardening 0 of 25 committed ticket\(s\)/);
+  assert.match(guard.read('pm-decisions.md'), /NOT METERED .*; coaching due \(BATCH_FINDINGS, SIGNALS\); hardening 0 of 25 committed ticket\(s\).*; signals 1 news of 1 open\.\n/);
   const clean = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 't\n' } });
   assert.equal(clean.after().errors, undefined); assert.equal(clean.commit().errors, undefined);
   writeFileSync(join(clean.root, 'profiles/project.md'), 'workflow_status:\n  WF-18: "enabled"\n');

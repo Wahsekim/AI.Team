@@ -10,8 +10,8 @@ import { nextLifecycleNumber } from './smoke-plan.mjs';
 // COACH_EVERY is agents/pm.md step 14's "10+ lifecycle entries since last coaching".
 const COACH_EVERY = 10, STALE_AFTER = 2, MEMORY = 'memory/pm.md', PROJECT = 'profiles/project.md', LIFECYCLE = 'agents/lifecycle.md', LIFECYCLE_ARCHIVE = 'agents/archive';
 const SETTLED = ['batch-settled', 'batch-not-metered'];
-// The Coach's wrapper may have no shell, so the PM runs the script and hands over its output (agents/coach.md, Lessons Regime).
-const STATS = 'the output of `bash kit/scripts/lessons-stats.sh .` in its brief';
+// The Coach's wrapper may have no shell, so the PM runs the scripts and hands over their output (agents/coach.md, Lessons Regime).
+const STATS = 'the output of `bash kit/scripts/lessons-stats.sh .` and of `node kit/scripts/kit-signals.mjs --instance .` in its brief';
 const COUNTERS = { last_coaching_lifecycle_entry: "the Coach's last dispatch", last_hardening_reset_entry: 'the last completed hardening recon' };
 const readText = path => { try { return readFileSync(path, 'utf8'); } catch { return null; } };
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };

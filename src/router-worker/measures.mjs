@@ -20,7 +20,7 @@ const load = path => {
 export function readArchive(instance) {
   let folders;
   try { folders = readdirSync(join(instance, ARCHIVE), { withFileTypes: true }).filter(entry => entry.isDirectory() && !entry.name.startsWith('.')).map(entry => entry.name).sort(); }
-  catch { folders = []; }
+  catch (error) { if (error?.code !== 'ENOENT') throw error; folders = []; }
   return folders.map(runId => ({ runId, records: Object.fromEntries(Object.entries(FILES).map(([key, file]) => [key, load(join(instance, ARCHIVE, runId, file))])) }));
 }
 

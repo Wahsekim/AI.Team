@@ -6,6 +6,7 @@ import { settleEngineRun, Refusal as SettlementRefusal } from './launch-settle.m
 import { readBoundary, stateOf } from './write-boundary.mjs';
 import { BATCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, VERDICTS_FILE, ARCHIVE, RUN_ID, oneLine, plain, proposedTokens } from './batch.mjs';
 import { upkeepOf } from './upkeep.mjs';
+import { signalsAtSettle, signalsTrigger } from './signals.mjs';
 import { DELIVER_COMMAND, remotesOf } from './batch-deliver.mjs';
 import { exitNotes } from './command-exit.mjs';
 
@@ -87,16 +88,27 @@ function coachingTriggers({ after, limits, findings, kept }) {
     codes.length ? { code: 'BATCH_FINDINGS', detail: codes.join(', ') } : null,
     reviews.length ? { code: 'REVIEW_NOT_PASSED', detail: reviews.join('; ') } : null].filter(Boolean);
 }
-const upkeepSaid = ({ coaching, hardening, ignored }) => `coaching ${coaching.due ? `due (${[...coaching.triggers.map(item => item.code), ...coaching.queued.map(item => `queued from ${item.runId}`)].join(', ')})` : 'not due'}; hardening ${hardening.committedTicketsSinceReset} of ${hardening.interval} committed ticket(s)${hardening.due ? ', due' : ''}${/^enabled\b/.test(hardening.workflow) ? '' : ` (WF-18 ${plain(hardening.workflow)})`}${ignored ? `; ignored ${ignored.join(', ')} in memory/pm.md` : ''}`;
+const OPEN = ['new', 'worse', 'same'];
+const signalsSaid = ({ signals, signalsProblem }, news) => signals ? `signals ${news} news of ${signals.filter(signal => OPEN.includes(signal.state)).length} open` : `signals not computed: ${plain(signalsProblem)}`;
+const upkeepSaid = ({ upkeep: { coaching, hardening, ignored, ...rest }, news }) => `coaching ${coaching.due ? `due (${[...coaching.triggers.map(item => item.code), ...coaching.queued.map(item => `queued from ${item.runId}`)].join(', ')})` : 'not due'}; hardening ${hardening.committedTicketsSinceReset} of ${hardening.interval} committed ticket(s)${hardening.due ? ', due' : ''}${/^enabled\b/.test(hardening.workflow) ? '' : ` (WF-18 ${plain(hardening.workflow)})`}${ignored ? `; ignored ${ignored.join(', ')} in memory/pm.md` : ''}; ${signalsSaid(rest, news)}`;
+// The upkeep of a settlement, with the signals as of its batch computed from `records` (signalsAtSettle). Signals never cost a team
+// its settlement: when they cannot be computed, the problem is recorded in their place.
+function upkeepAt({ instance, runId, triggers, records }) {
+  let found;
+  try { found = signalsAtSettle({ instance, runId, records }); } catch (error) { found = { signals: null, news: [], problem: String(error?.message ?? error) }; }
+  const upkeep = upkeepOf({ instance, runId, triggers: [...triggers, signalsTrigger(found.news)].filter(Boolean) });
+  return { upkeep: { ...upkeep, signals: found.signals, ...(found.problem ? { signalsProblem: found.problem } : {}) }, news: found.news.length };
+}
 // A batch marked not metered still fires its coaching triggers from its records; only a limit reached needs the meter.
-function unmeteredUpkeep({ instance, folder, names, id }) {
-  const batch = readJSON(join(folder, names.batch)), after = readJSON(join(folder, names.after)), kept = readJSON(join(folder, names.reviews));
+function unmeteredUpkeep({ instance, folder, names, id, draft }) {
+  const batch = readJSON(join(folder, names.batch)), after = readJSON(join(folder, names.after)), kept = readJSON(join(folder, names.reviews)), result = readJSON(join(folder, names.result));
   const readable = intact(batch, 'batch-open') && intact(after, 'batch-closed') && after.batchDigest === batch.digest
     && (!kept || (kept.runId === batch.runId && Array.isArray(kept.entries) && kept.entries.every(entry => intact(entry, 'review-verdict') && entry.runId === batch.runId)));
   const notJudged = ['LIMIT_REACHED: the batch was not metered, so no usage was set against its authorizations',
     ...(readable ? [] : ['BATCH_FINDINGS and REVIEW_NOT_PASSED: the records of after or of the review were missing or changed'])];
-  const upkeep = upkeepOf({ instance, runId: id, triggers: readable ? coachingTriggers({ after, limits: [], findings: [], kept }) : [] });
-  return { ...upkeep, coaching: { ...upkeep.coaching, notJudged } };
+  const { upkeep, news } = upkeepAt({ instance, runId: id, triggers: readable ? coachingTriggers({ after, limits: [], findings: [], kept }) : [],
+    records: { batch, after, result, settlement: { ...draft, digest: digest(draft) } } });
+  return { upkeep: { ...upkeep, coaching: { ...upkeep.coaching, notJudged } }, news };
 }
 const refused = error => ({ errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: error instanceof Refusal || error instanceof SettlementRefusal ? error.message : `Settlement failed: ${error?.code ?? 'the return, the meter or a transcript could not be read'}` }] });
 
@@ -139,17 +151,19 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
     const kept = readJSON(at('reviews')), { reviews, findings: reviewFindings } = reviewCalls({ batch, after, kept, meter }), over = reviews.filter(entry => entry.overrun);
     const reviewCost = reviews.reduce((total, entry) => total + (entry.spentTokens ?? 0), 0), findings = [...settled.findings, ...reviewFindings];
     if (over.length) { const observed = Math.max(...over.map(entry => entry.spentTokens)); limits.push({ limit: 'authorizationPerReviewerCall', observed, current: over[0].authorizedTokens, proposal: { authorizationPerReviewerCall: proposedTokens(observed) }, reviews: over.map(({ reviewer, attempt }) => ({ reviewer, attempt })) }); }
-    const upkeep = upkeepOf({ instance, runId: batch.runId, triggers: coachingTriggers({ after, limits: limits.filter(entry => !unmeasured.includes(entry)), findings, kept }) });
     // Information for the owner, outside the status: a ticket that passed while its checker last saw one of its commands exit other than 0.
     const exits = exitNotes({ batch, after, calls: settled.calls });
-    const body = { schemaVersion: 1, stage: 'batch-settled', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, settledAt: new Date().toISOString(), status: settled.status === 'clear' && !findings.length && !over.length ? 'clear' : 'review',
+    const draft = { schemaVersion: 1, stage: 'batch-settled', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, settledAt: new Date().toISOString(), status: settled.status === 'clear' && !findings.length && !over.length ? 'clear' : 'review',
       tickets, limits, calls: settled.calls, reviews, reviewCost, mainSessionTokens: Number.isSafeInteger(meter?.session?.harnessEq) ? meter.session.harnessEq : null,
-      findings, run: settled.run, ticketRecords: settled.ticketRecords, journalSource: 'reconstructed-after-run', methods: methodsSelected(batch.tickets), ...(exits ? { exitNotes: exits } : {}), upkeep, delivery: deliveryOf(instance) };
+      findings, run: settled.run, ticketRecords: settled.ticketRecords, journalSource: 'reconstructed-after-run', methods: methodsSelected(batch.tickets), ...(exits ? { exitNotes: exits } : {}) };
+    const { upkeep, news } = upkeepAt({ instance, runId: batch.runId, triggers: coachingTriggers({ after, limits: limits.filter(entry => !unmeasured.includes(entry)), findings, kept }),
+      records: { batch, after, result, settlement: { ...draft, digest: digest(draft) } } });
+    const body = { ...draft, upkeep, delivery: deliveryOf(instance) };
     const record = { ...body, digest: digest(body) };
     keep({ instance, folder, target: at('settlement'), record, runId: batch.runId });
     // Tickets that never ran are not in the comparison: the authorization named is that of the tickets settled.
     const authorized = tickets.reduce((total, entry) => total + entry.authorizedTokens, 0);
-    try { appendFileSync(join(instance, LEDGER), `${body.settledAt.slice(0, 10)} BATCH ${batch.runId} SETTLED (${record.status}): ${settled.run.ticketTokens} token(s) on ${tickets.length} ticket(s) of ${authorized} authorized, Guardian ${settled.run.guardianTokens ?? 'not metered'}; ${reviews.length ? `review ${reviewCost} token(s) on ${reviews.length} reviewer call(s) of ${reviews[0].authorizedTokens} authorized each${over.length ? `, over: ${over.map(entry => `${entry.reviewer} attempt ${entry.attempt}`).join(', ')}` : ''}` : 'no review'}; run gate ${settled.run.runGate}; ${body.methods}${findings.length ? `; findings: ${findings.map(finding => finding.code).join(', ')}` : ''}; ${upkeepSaid(upkeep)}.\n`); }
+    try { appendFileSync(join(instance, LEDGER), `${body.settledAt.slice(0, 10)} BATCH ${batch.runId} SETTLED (${record.status}): ${settled.run.ticketTokens} token(s) on ${tickets.length} ticket(s) of ${authorized} authorized, Guardian ${settled.run.guardianTokens ?? 'not metered'}; ${reviews.length ? `review ${reviewCost} token(s) on ${reviews.length} reviewer call(s) of ${reviews[0].authorizedTokens} authorized each${over.length ? `, over: ${over.map(entry => `${entry.reviewer} attempt ${entry.attempt}`).join(', ')}` : ''}` : 'no review'}; run gate ${settled.run.runGate}; ${body.methods}${findings.length ? `; findings: ${findings.map(finding => finding.code).join(', ')}` : ''}; ${upkeepSaid({ upkeep, news })}.\n`); }
     catch { /* the record is written; the line is the PM's to add */ }
     return record;
   } catch (error) { return refused(error); }
@@ -168,10 +182,11 @@ export function markNotMetered({ teamRoot, instanceRoot, reason, runId }) {
       'The records of the closed batch do not agree on its run id; abort it, then mark its archive with --run <run id>');
     need(oneLine(reason), 'A batch is marked as not metered with a reason: one line, at most 200 characters');
     need(!exists(target), 'This batch was already settled');
-    const upkeep = unmeteredUpkeep({ instance, folder, names, id });
-    const body = { schemaVersion: 1, stage: 'batch-not-metered', runId: id, reason, markedAt: new Date().toISOString(), upkeep, delivery: deliveryOf(instance) }, record = { ...body, digest: digest(body) };
+    const draft = { schemaVersion: 1, stage: 'batch-not-metered', runId: id, reason, markedAt: new Date().toISOString() };
+    const { upkeep, news } = unmeteredUpkeep({ instance, folder, names, id, draft });
+    const body = { ...draft, upkeep, delivery: deliveryOf(instance) }, record = { ...body, digest: digest(body) };
     // The ledger line goes first: a batch is never passed over without its line.
-    appendFileSync(join(instance, LEDGER), `${body.markedAt.slice(0, 10)} BATCH ${id} NOT METERED by rw-batch.mjs settle --not-metered: ${plain(reason)}. Its usage was not set against its authorization; ${upkeepSaid(upkeep)}.\n`);
+    appendFileSync(join(instance, LEDGER), `${body.markedAt.slice(0, 10)} BATCH ${id} NOT METERED by rw-batch.mjs settle --not-metered: ${plain(reason)}. Its usage was not set against its authorization; ${upkeepSaid({ upkeep, news })}.\n`);
     keep({ instance, folder, target, record, runId: id });
     return record;
   } catch (error) { return refused(error); }

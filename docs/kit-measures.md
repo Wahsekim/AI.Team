@@ -9,15 +9,17 @@ node kit/scripts/kit-measures.mjs --instance <instance-root>          # short ta
 node kit/scripts/kit-measures.mjs --instance <instance-root> --json   # the whole record
 ```
 
-Exit 0 done, 1 usage, 2 when the instance is not a folder. An archive with no
-batches gives every measure as unknown.
+Exit 0 done, 1 usage, 2 when the instance is not a folder or its `batches`
+cannot be listed. An archive with no batches gives every measure as unknown.
 
 ## What it reads
 
 A record is used only when its own digest holds, it names the run of its
-folder and it is bound to that run's `batch.json`; `settlement.json` and
-`commit.json` must also name the run's `after.json`, and `return.json` is used
-only when `after.json` seals it. A record that does not parse, or that fails
+folder and it is bound to that run's `batch.json`; when `after.json` is
+trusted, `commit.json` and a metered `settlement.json` must also name it, and
+`return.json` is used only when `after.json` seals it. A settlement marked not
+metered and `abandoned.json` carry neither binding: each is used on its digest
+and its run alone. A record that does not parse, or that fails
 those checks, is counted under "damaged records" and left out. A `return.json`
 that parses is not counted as damaged when `after.json` itself is missing or
 damaged: nothing then says whether it is the run's. The formats are in
