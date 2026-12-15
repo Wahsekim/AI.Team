@@ -94,7 +94,9 @@ reads `agents/lifecycle.md` and every `agents/archive/lifecycle-*.md`, and
 keeps each `## [NNN] <Name> (<role id>) - <time>` entry whose role id is
 `coach` or `auditor`, or ends in `-coach` or `-auditor`, whose `- Status:` is
 `completed` and whose `- Tokens:` is a positive integer (either line may
-carry a note after its value), ordered by entry number. A dispatch found whole twice is kept once, from the active log first; the
+carry a note after its value), ordered by entry number. The entry number
+must be a positive integer: `[000]`, or a number too long to be exact, is left
+out. A dispatch found whole twice is kept once, from the active log first; the
 one line a rotation leaves of an entry in the active log does not hide the
 whole entry in its archive.
 An entry still open, or with no usable `Tokens` line, is left out. The
@@ -135,6 +137,54 @@ brief.
 The signals never cost a team its settlement. When they cannot be computed,
 `upkeep.signals` is null, `upkeep.signalsProblem` holds the error, and the
 ledger line ends `signals not computed: <error>`.
+
+## Effect of an adoption
+
+An adoption (`docs/findings.md`) names the signal a change to the team
+targets. The kit then says whether that signal recovered. It reports the
+signal going back in bounds; it never claims the adoption caused it.
+
+**What is frozen.** `before` seals the adoptions as the batch opens, in
+`batch.json` as `readings.adoptions`: `{ items: [{ id, finding, signal }] }`,
+every adoption of every finding in the order of `findings.json`, `{ items: [] }`
+without the file, or `{ problem }` when the register cannot be read. Nothing
+is read from `findings.json` afterwards, so settling a batch again gives the
+same effects. A reading never refuses a batch.
+
+**Statuses.** At each run of the history, the adoption's signal is `unknown`
+when the kit computes no signal of that id at the run or the signal's state
+is `unknown`, `open` when it is open after the run, and `quiet` otherwise.
+
+**One effect** is computed for each adoption the last run's own reading lists:
+`{ adoption, finding, signal, since, observed, before, now, verdict, reason? }`.
+`since` is the first run whose reading lists the adoption; `before` the status
+at the run just before it (null when there is none); `now` the status at the
+last run; `observed` the runs from `since` to the last whose status is not
+`unknown`. The verdict is the first that applies:
+
+| Verdict | When | `reason` |
+|---|---|---|
+| `unknown` | `now` is `unknown` | no signal of that id, or the signal's own reason |
+| `unknown` | `before` is not `open` | not open before the adoption, or no run before it |
+| `pending` | `observed` is below `EFFECT_RUNS` | the signal's window still holds runs from before the adoption |
+| `not-recovered` | `now` is `open` | none |
+| `recovered` | otherwise | none |
+
+`EFFECT_RUNS` (in `src/router-worker/effects.mjs`) is `WINDOW`, 5 runs: by
+then no run from before the adoption is left in a window of the last runs.
+
+A batch opened by a kit that sealed no adoptions has no effects. A reading
+with a problem, or one that is not a list of `id`, `finding` and `signal` texts
+with distinct ids, gives the problem in place of the list.
+
+`settle` records them as `upkeep.effects`, or as null with
+`upkeep.effectsProblem`, for a metered settlement and one marked not metered
+alike. Effects fire no coaching trigger and never cost a team its settlement.
+When there is at least one, the ledger line ends `effects: <verdict> <n>, ...`;
+when they cannot be computed, `effects not computed: <problem>`. This command
+prints them after the signals, one line each (adoption, finding, signal,
+verdict, `since`, and the reason when there is one), and `--json` holds
+`effects` and `effectsProblem`.
 
 ## Thresholds
 

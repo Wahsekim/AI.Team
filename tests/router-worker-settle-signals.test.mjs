@@ -2,7 +2,7 @@
 // Synthetic records only: the ids, paths and figures below are invented.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
@@ -20,8 +20,9 @@ const earlier = (n, options = {}) => archived({ runId: `rw-p${n}`, openedAt: day
 const notMetered = { id: 'not-metered', state: 'new', value: 1, bound: 0, since: 'rw-p0', reported: 1, detail: 'rw-p0' };
 
 // One batch closed by after and left in the team's root, settled again and again over the earlier runs each case writes.
-async function closed(t, id = 'TK-1') {
+async function closed(t, id = 'TK-1', findings) {
   const f = live(t), rules = loadRetryRules(f.common);
+  if (findings !== undefined) writeFileSync(join(f.root, 'findings.json'), findings);
   const { open, guardianBrief } = await runBatch(f, [ticket(id, ['src/a.js'])], edits(['src/a.js']));
   const meter = meterOf({ ...f, open, guardianBrief }, ENGINE);
   const history = runs => { rmSync(join(f.root, 'batches'), { recursive: true, force: true }); rmSync(join(f.root, SETTLE_FILE), { force: true }); writeArchive(f.root, runs); };
@@ -128,4 +129,44 @@ test('a smoke batch records no signals of its own and fires no SIGNALS trigger',
   const { upkeep } = b.settle();
   assert.deepEqual(upkeep.signals, []);
   assert.deepEqual(fired(upkeep), []);
+});
+
+// A register with one adoption against `not-metered`; the ids, title and change are invented.
+const register = signal => JSON.stringify({ schemaVersion: 1, items: [{ id: 'F-001', recordedAt: '2020-01-01T00:00:00.000Z', title: 'Sample batches go unmetered', foundBy: 'owner',
+  firstSeen: { kind: 'owner-report', ref: 'a note' }, detection: { signal }, adoptions: [{ id: 'A-001', at: '2020-01-01T01:00:00.000Z', change: 'a sample change', signal, run: null }] }] });
+
+test('settle records the effect of each adoption its batch sealed, the same when settled again after findings.json changed', async t => {
+  const b = await closed(t, 'TK-1', register('not-metered'));
+  b.history([earlier(0, { settlement: 'not-metered' })]);
+  const { upkeep } = b.settle();
+  assert.deepEqual(upkeep.effects, [{ adoption: 'A-001', finding: 'F-001', signal: 'not-metered', since: b.open.runId, observed: 1, before: 'open', now: 'open', verdict: 'pending',
+    reason: '1 of 5 known runs since the adoption: the signal\'s window still holds runs from before it' }]);
+  assert.equal(upkeep.effectsProblem, undefined);
+  assert.deepEqual(fired(upkeep), [{ code: 'SIGNALS', detail: 'not-metered same: rw-p0' }], 'an effect adds no coaching trigger');
+  assert.match(b.lastLine(), /; signals 1 news of 1 open; effects: pending 1\.$/);
+  writeFileSync(join(b.f.root, 'findings.json'), register('review-rate'));
+  rmSync(join(b.f.root, SETTLE_FILE));
+  assert.deepEqual(b.settle().upkeep.effects, upkeep.effects, 'what the batch sealed as it opened, not findings.json now');
+  rmSync(join(b.f.root, 'findings.json'));
+  rmSync(join(b.f.root, SETTLE_FILE));
+  assert.deepEqual(b.mark().upkeep.effects, upkeep.effects, 'a batch marked not metered records them too');
+});
+
+test('a batch that opened with a broken register is settled with the problem in place of its effects', async t => {
+  const b = await closed(t, 'TK-1', '{ broken');
+  b.history([]);
+  const { upkeep } = b.settle();
+  assert.equal(upkeep.effects, null);
+  assert.match(upkeep.effectsProblem, /^the adoption reading of \S+ has a problem: findings\.json: /);
+  assert.ok(Array.isArray(upkeep.signals), 'the signals are still computed');
+  assert.ok(existsSync(join(b.f.root, SETTLE_FILE)), 'the settlement is written');
+  assert.match(b.lastLine(), /; effects not computed: \S/);
+});
+
+test('a batch with no adoption records an empty list of effects and says nothing of them', async t => {
+  const b = await closed(t);
+  b.history([earlier(0, { settlement: 'not-metered' })]);
+  const { upkeep } = b.settle();
+  assert.deepEqual(upkeep.effects, []);
+  assert.match(b.lastLine(), /; signals 1 news of 1 open\.$/);
 });
