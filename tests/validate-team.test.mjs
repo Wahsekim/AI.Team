@@ -982,7 +982,11 @@ test('kit-clean reads each git status record whole: a name holding a newline, an
     const moved = (await gitIn(kit, 'ls-files', '*.md')).stdout.split('\n')[0]
     await gitIn(kit, 'mv', moved, 'renamed.md')
     ;({ code, out } = await runValidator(root, '--mode', 'deployment'))
-    assert.equal(code, 1, out); assert.match(out, /FAIL - kit-clean: .*: renamed\.md $/m)
+    // With rename detection off in the user's git config the same change shows as a deletion and an addition.
+    assert.equal(code, 1, out); assert.match(out, /FAIL - kit-clean: .*renamed\.md/); assert.doesNotMatch(out, /[: ]UDE\.md/)
+    await gitIn(kit, 'mv', 'renamed.md', '.DS_Store')
+    ;({ code, out } = await runValidator(root, '--mode', 'deployment'))
+    assert.equal(code, 1, out, 'a tracked file moved onto a .DS_Store path is a change, not Finder\'s file')
   })
 })
 
