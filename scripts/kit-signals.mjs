@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Prints the kit's signals from the archived batches of one Router/Worker team (docs/kit-signals.md): what is out of bounds
 // after the last business run, or after the run --as-of names. Reads only; no model, no network.
-// Exit 0 done, 1 usage, 2 when the instance is not a folder or --as-of names no trusted business run of its archive.
+// Exit 0 done, 1 usage, 2 when the instance is not a folder, its batches cannot be listed or --as-of names no trusted business run of its archive.
 // Usage: node scripts/kit-signals.mjs --instance <instance-root> [--as-of <run-id>] [--json]
 import { statSync } from 'node:fs';
 import { resolve } from 'node:path';

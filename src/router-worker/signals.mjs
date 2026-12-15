@@ -7,6 +7,7 @@ export const TOKEN_RISE = 0.5;
 export const REVIEW_RISE = 0.2;
 export const FIRST_PASS_DROP = 0.2;
 export const METHOD_STREAK_BOUND = 2;
+export const CONTEXT_RISE = 0.05;
 
 const sum = (list, of) => list.reduce((total, item) => total + of(item), 0);
 const round = value => Math.round(value * 100) / 100;
@@ -113,7 +114,23 @@ const FIRST_PASS = {
   },
 };
 
-const rowsOf = history => [METHOD, ...dutiesOf(history).map(tokensRow), UNVERIFIED, NOT_METERED, REVIEW, FIRST_PASS];
+// A run's context reading as its batch sealed it when it opened: its sets, or null when it holds none or a problem.
+const contextOf = run => Array.isArray(run.batch.readings?.context?.sets) ? run.batch.readings.context.sets : null;
+const contextKeys = history => [...new Set(history.flatMap(run => contextOf(run) ?? []).map(set => set?.key).filter(key => typeof key === 'string'))].sort();
+const contextRow = key => ({
+  id: `context-budget:${key}`,
+  worse: (now, then) => now > Math.round(then * (1 + CONTEXT_RISE)),
+  // The run's own reading only: an older one says nothing of the sets as this batch opened.
+  read(history) {
+    const run = history.at(-1), sets = contextOf(run), problem = run.batch.readings?.context?.problem;
+    if (!sets) return unknown(typeof problem === 'string' ? `the context reading of ${run.runId} has a problem: ${problem}` : `${run.runId} holds no context reading`);
+    const set = sets.find(entry => entry?.key === key);
+    if (!set) return reading({ value: null, bound: null, breached: false, detail: `${key} is no longer measured` });
+    return reading({ value: set.tokens, bound: set.budget, breached: set.tokens > set.budget, detail: `~${set.tokens} of ${set.budget} estimated tokens as ${run.runId} opened` });
+  },
+});
+
+const rowsOf = history => [METHOD, ...dutiesOf(history).map(tokensRow), UNVERIFIED, NOT_METERED, REVIEW, FIRST_PASS, ...contextKeys(history).map(contextRow)];
 
 // One signal at one run, from its reading there and what was open after the run before. `open` is what the next run starts from.
 function judged(row, found, prior, runId) {

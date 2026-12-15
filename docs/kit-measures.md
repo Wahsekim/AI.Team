@@ -10,7 +10,8 @@ node kit/scripts/kit-measures.mjs --instance <instance-root> --json   # the whol
 ```
 
 Exit 0 done, 1 usage, 2 when the instance is not a folder or its `batches`
-cannot be listed. An archive with no batches gives every measure as unknown.
+cannot be listed. An archive with no batches gives every ratio as unknown, its
+counts as 0 and its tallies empty.
 
 ## What it reads
 
