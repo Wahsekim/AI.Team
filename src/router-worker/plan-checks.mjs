@@ -15,14 +15,14 @@ const wholeWord = word => new RegExp(`(^|[^A-Za-z0-9_])${word.replace(/[.*+?^${}
 const suiteWide = (ticket, { paths = [], words = [] }) => ticket.paths.some(path => paths.some(pattern => globOf(pattern).test(path)))
   || words.some(word => proseOf(ticket).some(text => wholeWord(word).test(text)));
 
-// Directly or through other tickets of the batch; before has refused a dependsOn that points forward, so this ends.
-const dependsOn = (tickets, later, earlier) => (later.dependsOn ?? []).some(id => lower(id) === lower(earlier.id)
-  || dependsOn(tickets, tickets.find(ticket => lower(ticket.id) === lower(id)) ?? {}, earlier));
+// Whether the ticket at `at` depends on `earlier`, directly or through tickets placed before it: only backward links are followed, so a draft that loops ends.
+const dependsOn = (tickets, at, earlier) => (tickets[at].dependsOn ?? []).some(id => lower(id) === lower(earlier.id)
+  || tickets.slice(0, at).some((ticket, i) => lower(ticket.id) === lower(id) && dependsOn(tickets, i, earlier)));
 
 function suiteOrder(tickets, config) {
   const wide = ticket => suiteWide(ticket, config.suiteWide);
   return tickets.flatMap((ticket, i) => {
-    const after = tickets.slice(i + 1).filter(later => !wide(later) && !dependsOn(tickets, later, ticket)).map(later => later.id);
+    const after = tickets.filter((later, at) => at > i && !wide(later) && !dependsOn(tickets, at, ticket)).map(later => later.id);
     return wide(ticket) && after.length ? [{ ticket: ticket.id, text: `changes what the whole test suite loads; place it after ${after.join(', ')}` }] : [];
   });
 }

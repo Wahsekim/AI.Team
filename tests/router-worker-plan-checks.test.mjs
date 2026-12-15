@@ -79,6 +79,8 @@ test('suite-order lets a chain of dependents follow the suite-wide ticket, and a
   const config = { schemaVersion: 1, suiteWide: { words: ['load'] }, rules: { 'suite-order': 'refuse' } };
   assert.equal(runPlanChecks(tickets, config)['suite-order'].applied, false, 'Download and reloads do not hold the word load');
   assert.equal(runPlanChecks([{ ...tickets[0], goal: 'Change what tests load (setup).' }, tickets[1]], config)['suite-order'].findings.length, 1);
+  const looped = [{ ...tickets[0], paths: ['tests/setup.js'] }, { ...tickets[1], dependsOn: ['US-02', 'US-03'] }, { id: 'US-03', goal: 'Tidy.', acceptance: ['Tidy.'], paths: ['src/c.js'], dependsOn: ['US-02'] }];
+  assert.deepEqual(runPlanChecks(looped, { ...config, suiteWide: SUITE })['suite-order'].findings.map(found => found.text), ['changes what the whole test suite loads; place it after US-02, US-03'], 'a draft whose dependsOn loops is still judged');
 });
 
 test('a ticket whose text is not text is left to the check that names the field, and long text costs no more than its length', async t => {
