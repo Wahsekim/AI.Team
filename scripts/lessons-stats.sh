@@ -8,7 +8,8 @@
 # agents/lessons.md (index lines only) and every lifecycle file (active +
 # agents/archive/lifecycle-*.md, so counts survive rotation). A committed batch
 # ticket counts as one citing entry of role "batch", and inside the stale window
-# when its batch committed after the window's oldest active entry. Prints one line per lesson
+# when its batch committed at or after the window's first timed entry; when that
+# cannot be decided the advisory is stale-unknown, not stale. Prints one line per lesson
 # (lifecycle=N batches=M say where its count came from) plus WARN advisories for the Coach
 # thresholds in agents/coach.md -> Lessons Regime. Counts are printed, NEVER
 # written into the index. WARN never fails; exit 1 only on args/missing files.
@@ -80,6 +81,7 @@ FILENAME == batch_file {
   at = substr(cols[3], 1, 19)
   for (ti = 1; ti <= ntok; ti++) {
     cite(toks[ti], cols[1], "batch", "batches")
+    if (at == "") batch_untimed[toks[ti]] = 1
     if (at > batch_at[toks[ti]]) batch_at[toks[ti]] = at
   }
   next
@@ -119,11 +121,22 @@ END {
     if (c >= fold_min && r >= fold_roles)
       printf "WARN - fold: %s cited=%d roles=%d -> Coach: fold proposal (coach.md Lessons Regime)\n", id, c, r
     if (status[id] == "active" && active_n >= stale_window) {
-      # A ticket committed since the window opened is a dispatch inside it.
-      since = active_at[active_n - stale_window + 1]
-      hit = (since != "" && batch_at[id] >= since)
-      for (j = active_n - stale_window + 1; j <= active_n; j++) if ((id SUBSEP active_entries[j]) in cited_in) hit = 1
-      if (!hit) printf "WARN - stale: %s active uncited in last %d dispatches -> obsolete candidate (Coach judges; new lessons may trip this)\n", id, stale_window
+      first = active_n - stale_window + 1
+      hit = 0
+      for (j = first; j <= active_n; j++) if ((id SUBSEP active_entries[j]) in cited_in) hit = 1
+      # A ticket committed at or after the first timed entry of the window is a dispatch inside it.
+      since = ""
+      for (j = first; j <= active_n && since == ""; j++) since = active_at[j]
+      if (since != "" && batch_at[id] >= since) hit = 1
+      why = ""
+      if (since == "") why = "no entry of the window has a time"
+      else if (id in batch_untimed) why = "a batch citation has no time"
+      else if (active_at[first] == "") why = "the oldest entry of the window has no time"
+      if (hit) continue
+      if (count[id, "batches"] > 0 && why != "")
+        printf "WARN - stale-unknown: %s active uncited in the lifecycle of the last %d dispatches; its batch citations (%d) could not be placed against them (%s) -> not grounds to retire it\n", id, stale_window, count[id, "batches"], why
+      else
+        printf "WARN - stale: %s active uncited in last %d dispatches -> obsolete candidate (Coach judges; new lessons may trip this)\n", id, stale_window
     }
   }
   for (id in unknown) printf "WARN - unknown: %s cited in [%s] but not in the index\n", id, unknown[id]

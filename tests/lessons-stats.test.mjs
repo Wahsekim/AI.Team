@@ -31,8 +31,8 @@ function archiveBatch(root, runId, { openedAt, tickets, committed, committedAt =
   }
 }
 
-const entry = (n, role, roleId, lessons) => [
-  `## [${String(n).padStart(3, '0')}] ${role} (${roleId}) - 2026-11-05T00:00:00Z`,
+const entry = (n, role, roleId, lessons, at = '2026-11-05T00:00:00Z') => [
+  `## [${String(n).padStart(3, '0')}] ${role} (${roleId})${at ? ` - ${at}` : ''}`,
   '- Ticket: T1',
   '- Status: completed',
   ...(lessons === undefined ? [] : [`- Lessons: ${lessons}`]),
@@ -165,6 +165,53 @@ test('a ticket committed after the stale window opened keeps its lesson from goi
   const { stdout } = await exec('bash', [SCRIPT, root])
   assert.doesNotMatch(stdout, /WARN - stale: L01/)
   assert.match(stdout, /^WARN - stale: L03 active uncited in last 30 dispatches/m)
+  assert.doesNotMatch(stdout, /stale-unknown/)
+})
+
+// `count` QA entries; `at(n)` is entry n's heading time (null: none), `lessons(n)` its Lessons line.
+const qaEntries = (count, { at = () => '2026-11-05T00:00:00Z', lessons = () => 'none' } = {}) =>
+  Array.from({ length: count }, (_, i) => entry(i + 1, 'QA', 'qa', lessons(i + 1), at(i + 1))).join('\n')
+
+test('a window with no time on any entry cannot place batch citations: stale-unknown, not stale; an uncited lesson is still stale', async () => {
+  const root = makeRoot({ index: INDEX, active: qaEntries(30, { at: () => null }) })
+  archiveBatch(root, 'rw-new', { openedAt: '2026-11-05T00:00:00Z', committedAt: '2026-11-06T00:00:00.000Z', tickets: [{ id: 'T-1', lessons: ['L01'] }], committed: ['T-1'] })
+  const { stdout } = await exec('bash', [SCRIPT, root])
+  assert.match(stdout, /^WARN - stale-unknown: L01 active .*30 dispatches.*not grounds to retire/m)
+  assert.doesNotMatch(stdout, /WARN - stale: L01/)
+  assert.match(stdout, /^WARN - stale: L03 active uncited in last 30 dispatches/m)
+  assert.doesNotMatch(stdout, /stale-unknown: L03/)
+})
+
+test('with no time on the oldest entry of the window, the first later time bounds it: a batch after it is a hit, one before it is unknown', async () => {
+  const root = makeRoot({ index: INDEX, active: qaEntries(30, { at: n => (n < 5 ? null : '2026-11-05T00:00:00Z') }) })
+  archiveBatch(root, 'rw-new', { openedAt: '2026-11-05T00:00:00Z', committedAt: '2026-11-06T00:00:00.000Z', tickets: [{ id: 'T-1', lessons: ['L01'] }], committed: ['T-1'] })
+  archiveBatch(root, 'rw-old', { openedAt: '2026-11-01T00:00:00Z', committedAt: '2026-11-04T00:00:00.000Z', tickets: [{ id: 'T-2', lessons: ['L03'] }], committed: ['T-2'] })
+  const { stdout } = await exec('bash', [SCRIPT, root])
+  assert.doesNotMatch(stdout, /WARN - stale(-unknown)?: L01/)
+  assert.match(stdout, /^WARN - stale-unknown: L03 active /m)
+  assert.doesNotMatch(stdout, /WARN - stale: L03/)
+})
+
+test('a batch citation with no time is unknown, unless another batch citation of the lesson falls inside the window', async () => {
+  const root = makeRoot({ index: INDEX, active: qaEntries(30) })
+  archiveBatch(root, 'rw-untimed', { openedAt: '2026-11-01T00:00:00Z', committedAt: '', tickets: [{ id: 'T-1', lessons: ['L01', 'L03'] }], committed: ['T-1'] })
+  archiveBatch(root, 'rw-new', { openedAt: '2026-11-05T00:00:00Z', committedAt: '2026-11-06T00:00:00.000Z', tickets: [{ id: 'T-2', lessons: ['L03'] }], committed: ['T-2'] })
+  const { stdout } = await exec('bash', [SCRIPT, root])
+  assert.match(stdout, /^L01 active cited=1 roles=1 last=none lifecycle=0 batches=1 lastBatch=rw-untimed\/T-1$/m)
+  assert.match(stdout, /^WARN - stale-unknown: L01 active /m)
+  assert.doesNotMatch(stdout, /WARN - stale: L01/)
+  assert.doesNotMatch(stdout, /WARN - stale(-unknown)?: L03/)
+})
+
+test('the stale window is the last 30 active entries, and nothing is judged before 30 exist', async () => {
+  const run = async active => (await exec('bash', [SCRIPT, makeRoot({ index: INDEX, active })])).stdout
+  assert.doesNotMatch(await run(qaEntries(29)), /WARN - stale/)
+  const thirty = await run(qaEntries(30, { lessons: n => (n === 1 ? 'L01' : 'none') }))
+  assert.doesNotMatch(thirty, /WARN - stale(-unknown)?: L01/)
+  assert.match(thirty, /^WARN - stale: L03 /m)
+  const thirtyOne = await run(qaEntries(31, { lessons: n => ({ 1: 'L01', 2: 'L03' })[n] ?? 'none' }))
+  assert.match(thirtyOne, /^WARN - stale: L01 active uncited in last 30 dispatches/m)
+  assert.doesNotMatch(thirtyOne, /WARN - stale(-unknown)?: L03/)
 })
 
 test('a lesson a committed ticket names that the index no longer holds is reported with its batch', async () => {
