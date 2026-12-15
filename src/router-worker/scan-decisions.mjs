@@ -99,8 +99,8 @@ export function originProblem({ instance, tickets, archived }) {
   }
 }
 
-// Work that ran as a candidate's ticket stays one, under its id or the id that continues it: without its origin it would run
-// again unreviewed by the Architect. `ran`: each ticket's earlier runs (earlier-runs.mjs), which end at the kit's commit of it.
+// A guard against a forgotten field, not a guarantee (the origin is the PM's declaration, as a risk flag is): work that ran as a
+// candidate's ticket keeps its origin where its earlier runs can be followed (earlier-runs.mjs; they end at the kit's commit).
 export function originDropped(tickets, ran) {
   const dropped = tickets.map((ticket, i) => ({ id: ticket.id, now: ticket.origin, was: ran[i].origin })).find(({ now, was }) => wellFormed(was) && (now?.scan !== was.scan || now?.candidate !== was.candidate));
   return dropped ? { code: 'ORIGIN_DROPPED', reason: `Ticket ${dropped.id} continues work that ran as a ticket of ${dropped.was.scan} ${dropped.was.candidate}; keep that origin on it: "origin": ${JSON.stringify(dropped.was)}` } : null;

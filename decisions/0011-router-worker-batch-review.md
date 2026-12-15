@@ -513,4 +513,7 @@ with the periodic review.
    Architect on the paths the ticket changed, whatever the triggers say, with
    decision 6's exception for generated files. The declared reasons of
    decision 6 still go to Security only. Work that ran with an origin keeps
-   it when it runs again, under its id or the id that continues it.
+   it when it runs again, under its id or the id that continues it, where the
+   kit can follow its earlier runs: a guard against a forgotten field. The
+   origin stays the PM's declaration, as a risk flag is; the kit cannot tell
+   a candidate's work that was never declared.

@@ -2082,7 +2082,10 @@ periodic review does, with these differences.
   estimate at `before` counts it the same way. A ticket whose earlier runs
   froze an origin, under its id or the id it continues or resumes, must carry
   the same one (`ORIGIN_DROPPED`); an id filed again after its commit is new
-  work.
+  work. This guards against a forgotten field and is no guarantee: the origin
+  is the PM's declaration, as a risk flag is, and the kit follows it only
+  through the earlier runs it can read (not into another ticket's patch that
+  holds a shared file, nor past a commit of the continuing id).
 
 `reviews/scan.jsonl`: the periodic line's fields with `stage: "scan-review"`,
 `interval: 50`, `intervalSource: "kit"`, empty `findings`, and `result`,
