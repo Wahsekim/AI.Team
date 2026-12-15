@@ -18,16 +18,16 @@ const passed = ticket => ({ ticket, attempts: 1, workerStatus: 'succeeded', veri
 
 // One archived run as the reader returns it. `results` and `afterTickets` default to every ticket passing on its first attempt.
 function archived({ runId, tickets = ['T-1'], results, afterTickets, reviews = {}, settlement = 'metered', calls = [], reviewCalls = [],
-  committed = tickets, committedTree = 'verified', exception, halt = 'count-complete', aborted = false }) {
+  committed = tickets, committedTree = 'verified', exception, halt = 'count-complete', aborted = false, made = [], findings = [], guardian = 3 }) {
   const batch = seal({ schemaVersion: 1, stage: 'batch-open', runId, tickets: tickets.map(id => ({ id })) });
-  const result = { runId, haltReason: halt, guardianTokens: 3, results: results ?? tickets.map(passed) };
+  const result = { runId, haltReason: halt, ...(guardian === null ? {} : { guardianTokens: guardian }), results: results ?? tickets.map(passed) };
   const after = seal({ schemaVersion: 1, stage: 'batch-closed', runId, batchDigest: batch.digest, returnDigest: digest(result), reviews,
     tickets: afterTickets ?? tickets.map(id => ({ id, status: 'passed', changedPaths: [`src/${id}.txt`] })) });
-  const settled = settlement === 'metered' ? seal({ schemaVersion: 1, stage: 'batch-settled', runId, batchDigest: batch.digest, calls, reviews: reviewCalls })
+  const settled = settlement === 'metered' ? seal({ schemaVersion: 1, stage: 'batch-settled', runId, batchDigest: batch.digest, afterDigest: after.digest, calls, reviews: reviewCalls, findings })
     : settlement === 'not-metered' ? seal({ schemaVersion: 1, stage: 'batch-not-metered', runId, reason: 'transcripts gone' }) : null;
   const verification = { committedTree, ...(committedTree === 'verified' ? {} : { reason: 'no command was run', ...(exception ? { exception } : {}) }) };
-  const commit = aborted ? null : seal({ schemaVersion: 1, stage: 'batch-committed', runId, batchDigest: batch.digest, commits: committed.map(ticket => ({ ticket, sha: 'f'.repeat(40) })), verification });
-  const abandoned = aborted ? seal({ schemaVersion: 1, stage: 'batch-archived-without-commit', runId }) : null;
+  const commit = aborted ? null : seal({ schemaVersion: 1, stage: 'batch-committed', runId, batchDigest: batch.digest, afterDigest: after.digest, commits: committed.map(ticket => ({ ticket, sha: 'f'.repeat(40) })), verification });
+  const abandoned = aborted ? seal({ schemaVersion: 1, stage: 'batch-archived-without-commit', runId, commitsMade: made.map(ticket => `${ticket} ${'f'.repeat(8)}`) }) : null;
   const missing = { state: 'missing' };
   return { runId, records: { batch: read(batch), after: read(after), result: read(result), settlement: settled ? read(settled) : missing,
     commit: commit ? read(commit) : missing, abandoned: abandoned ? read(abandoned) : missing } };
@@ -132,8 +132,67 @@ test('the first-pass rate counts tickets whose first worker attempt passed, and 
 test('a run archived without commit is counted as aborted', () => {
   const { measures } = measuresOf([RUN_B, archived({ runId: 'rw-k', aborted: true, calls: [call('T-1', 'exec', 7)] })]);
   assert.equal(measures.abortedRuns.value, 1);
-  assert.equal(measures.deliveryTokensPerCommittedTicket.numerator, 427, 'an aborted run committed nothing: its tokens count against the committed tickets of the others');
+  assert.equal(measures.deliveryTokensPerCommittedTicket.numerator, 427, 'a run aborted before any commit: its tokens count against the committed tickets of the others');
   assert.equal(measures.deliveryTokensPerCommittedTicket.denominator, 1);
+});
+
+test('a run aborted after the kit made some of its commits counts those tickets as committed', () => {
+  const partial = archived({ runId: 'rw-l', tickets: ['T-1', 'T-2', 'T-3'], aborted: true, made: ['T-1'], calls: [call('T-1', 'exec', 7)] });
+  const { measures } = measuresOf([RUN_B, partial]);
+  assert.equal(measures.deliveryTokensPerCommittedTicket.denominator, 2);
+  assert.equal(measures.reviewedTicketShare.denominator, 2);
+  assert.equal(measures.unverifiedCommitRuns.withoutException.denominator, 1, 'no commit record says whether the tree it committed was verified');
+});
+
+test('the tokens of a call a resumed run started again count with the call that replaced it', () => {
+  const resumed = archived({ runId: 'rw-m', calls: ticketCalls('T-1', 100, 50), findings: [{ code: 'CALL_ABANDONED', ticket: 'T-1', duty: 'exec', attempt: 1, agentId: 'a-old', tokens: 40 }, { code: 'OTHER', tokens: 9 }] });
+  const { measures } = measuresOf([resumed]);
+  assert.equal(measures.callTokensPerCommittedTicket.numerator, 190);
+  assert.equal(measures.callsPerCommittedTicket.numerator, 2);
+  assert.deepEqual([measures.tokensPerCall.exec.numerator, measures.tokensPerCall.exec.denominator], [140, 1]);
+});
+
+test('a record sealed for another batch, another run or another close is damaged, however intact its own digest', () => {
+  const resealed = (run, key, change) => { const { digest: _, ...body } = run.records[key].value; return { ...run, records: { ...run.records, [key]: read(seal({ ...body, ...change })) } }; };
+  const base = id => archived({ runId: id, calls: [call('T-1', 'exec', 1)] });
+  const otherReturn = base('rw-q');
+  const cases = [
+    [resealed(base('rw-n'), 'commit', { batchDigest: 'another batch' }), 'commit.json'],
+    [resealed(base('rw-o'), 'settlement', { runId: 'rw-elsewhere' }), 'settlement.json'],
+    [resealed(base('rw-p'), 'commit', { afterDigest: 'an earlier close' }), 'commit.json'],
+    [resealed(base('rw-r'), 'settlement', { afterDigest: 'an earlier close' }), 'settlement.json'],
+    [{ ...otherReturn, records: { ...otherReturn.records, result: read({ ...otherReturn.records.result.value, guardianTokens: 4 }) } }, 'return.json'],
+  ];
+  for (const [run, file] of cases) assert.deepEqual(measuresOf([run]).runs.damaged, { [file]: 1 }, `${run.runId} ${file}`);
+});
+
+test('an engine return is not called damaged when the record that seals it is the damaged one', () => {
+  const run = archived({ runId: 'rw-s' });
+  run.records.after = read({ ...run.records.after.value, tickets: [] });
+  assert.deepEqual(measuresOf([run]).runs.damaged, { 'after.json': 1 });
+});
+
+test('a run with a reviewer call the settlement could not meter is left out of the token figures', () => {
+  const run = reviewCalls => archived({ runId: 'rw-t', calls: [call('T-1', 'exec', 10)], reviewCalls });
+  assert.deepEqual(measuresOf([run([{ reviewer: 'security', attempt: 1, spentTokens: null }])]).measures.deliveryTokensPerCommittedTicket.coverage, { known: 0, total: 1 });
+  const counted = measuresOf([run([{ reviewer: 'security', attempt: 1, spentTokens: 30 }, { reviewer: 'architect', attempt: 1, spentTokens: null, countedWith: 'security' }])]).measures;
+  assert.equal(counted.reviewTokensPerCommittedTicket.numerator, 30);
+});
+
+test('a run whose commit names a ticket after does not hold is left out of the reviewed share', () => {
+  const stray = archived({ runId: 'rw-u', committed: ['T-9'] });
+  assert.deepEqual(measuresOf([RUN_A, stray]).measures.reviewedTicketShare, { value: 0.5, unit: 'share of committed tickets', numerator: 1, denominator: 2, coverage: { known: 1, total: 2 } });
+});
+
+test('a halt the engine names is counted under its kind, and any other reason as unrecognized', () => {
+  const halts = ['invalid-args', 'token-burnout Q5: loop-spent 9', 'some new reason'].map((halt, index) => archived({ runId: `rw-v${index}`, halt }));
+  assert.deepEqual(measuresOf(halts).measures.stopCauses.value, { 'invalid-args': 1, 'token-burnout': 1, unrecognized: 1 });
+});
+
+test('output tokens count every earlier attempt, and are unknown for a run whose return lacks a figure', () => {
+  const retried = archived({ runId: 'rw-w', results: [{ ...passed('T-1'), attempts: 2, priorAttempts: [{ workerTokens: 20, verifierTokens: 2 }] }] });
+  assert.equal(measuresOf([retried]).measures.outputTokensPerCommittedTicket.numerator, 15 + 22 + 3);
+  assert.equal(measuresOf([archived({ runId: 'rw-x', guardian: null })]).measures.outputTokensPerCommittedTicket.coverage.known, 0);
 });
 
 function instanceWith(runs) {

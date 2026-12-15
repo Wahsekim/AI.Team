@@ -9,7 +9,7 @@ import { isSmoke } from './smoke-verify.mjs';
 const FILES = { batch: 'batch.json', after: 'after.json', result: 'return.json', settlement: 'settlement.json', commit: 'commit.json', abandoned: 'abandoned.json' };
 const TOKENS = 'tokens (input+cache_creation)';
 // The engine's halt reasons (.claude/workflows/run-n-rounds.js), by the words each starts with; count-complete is the normal end.
-const HALTS = ['count-complete', 'token-burnout', 'agent() threw', 'terminal-stop', 'broken-checker', 'failure-policy', 'repeated-failure', 'board-exhausted'];
+const HALTS = ['count-complete', 'token-burnout', 'agent() threw', 'terminal-stop', 'broken-checker', 'failure-policy', 'repeated-failure', 'board-exhausted', 'invalid-args'];
 
 const load = path => {
   let text;
@@ -24,8 +24,8 @@ export function readArchive(instance) {
   return folders.map(runId => ({ runId, records: Object.fromEntries(Object.entries(FILES).map(([key, file]) => [key, load(join(instance, ARCHIVE, runId, file))])) }));
 }
 
-// A record is used only when its own digest holds, it names its run and, once the batch record is trusted, it is bound to that batch.
-// return.json carries no digest of its own: after seals it.
+// A record is used only when its own digest holds, it names its run and it is bound to the trusted batch record;
+// the settlement and the commit also name the close they were taken against. return.json carries no digest of its own: after seals it.
 function trusted({ runId, records }) {
   const value = key => records[key]?.state === 'read' ? records[key].value : null;
   const sealed = (key, stages) => { const record = value(key); return record && stages.some(stage => intact(record, stage)) && record.runId === runId ? record : null; };
@@ -33,9 +33,12 @@ function trusted({ runId, records }) {
   const bound = record => record && (!batch || record.batchDigest === batch.digest) ? record : null;
   const settlement = sealed('settlement', ['batch-settled', 'batch-not-metered']);
   const after = bound(sealed('after', ['batch-closed']));
-  const kept = { batch, after, settlement: settlement?.stage === 'batch-settled' ? bound(settlement) : settlement, commit: bound(sealed('commit', ['batch-committed'])),
+  const closed = record => record && (!after || record.afterDigest === after.digest) ? record : null;
+  const kept = { batch, after, settlement: settlement?.stage === 'batch-settled' ? closed(bound(settlement)) : settlement, commit: closed(bound(sealed('commit', ['batch-committed']))),
     abandoned: sealed('abandoned', ['batch-archived-without-commit']), result: after && value('result') && digest(value('result')) === after.returnDigest ? value('result') : null };
-  const damaged = Object.keys(FILES).filter(key => ['read', 'unreadable'].includes(records[key]?.state) && !kept[key]).map(key => FILES[key]);
+  // Without a trusted after nothing says whether a return that parses is the run's: it is unknown, not damaged.
+  const judged = key => records[key]?.state === 'unreadable' || (records[key]?.state === 'read' && (key !== 'result' || after));
+  const damaged = Object.keys(FILES).filter(key => judged(key) && !kept[key]).map(key => FILES[key]);
   return { ...kept, kind: !batch ? 'unclassified' : isSmoke(batch) ? 'smoke' : 'business', damaged };
 }
 
@@ -48,15 +51,18 @@ const ratio = ({ numerator, denominator, reason, ...rest }) => measure({ value: 
 const count = ({ numerator, ...rest }) => measure({ value: numerator, numerator, ...rest });
 const unknown = (unit, reason) => measure({ value: null, unit, numerator: null, denominator: null, known: 0, total: 0, reason });
 
-// The tickets a run committed: [] for a run archived without commit, null when no trusted record says.
-const committedOf = run => Array.isArray(run.commit?.commits) ? run.commit.commits.map(entry => entry.ticket) : run.abandoned ? [] : null;
+// The tickets a run committed; an aborted run names the commits the kit had made ("<ticket> <sha>"). null when no trusted record says.
+const committedOf = run => Array.isArray(run.commit?.commits) ? run.commit.commits.map(entry => entry.ticket)
+  : Array.isArray(run.abandoned?.commitsMade) ? run.abandoned.commitsMade.map(made => String(made).split(' ')[0]) : null;
 const reviewMetered = review => Number.isSafeInteger(review?.spentTokens) || review?.countedWith !== undefined;
 // What a metered run spent and committed; null when any of it is not known.
 function deliveryOf(run) {
   const committed = committedOf(run), calls = run.settlement?.calls, reviews = run.settlement?.reviews ?? [];
   if (run.settlement?.stage !== 'batch-settled' || committed === null || !Array.isArray(calls) || !Array.isArray(reviews)) return null;
-  if (!calls.every(entry => Number.isSafeInteger(entry?.tokens)) || !reviews.every(reviewMetered)) return null;
-  return { committed: committed.length, calls, callTokens: sum(calls, entry => entry.tokens), reviewTokens: sum(reviews, entry => entry.spentTokens ?? 0) };
+  // A call a resumed run started again: its spend is a finding of the settlement, not a call.
+  const restarted = (Array.isArray(run.settlement.findings) ? run.settlement.findings : []).filter(finding => finding?.code === 'CALL_ABANDONED');
+  if (![...calls, ...restarted].every(entry => Number.isSafeInteger(entry?.tokens)) || !reviews.every(reviewMetered)) return null;
+  return { committed: committed.length, calls, restarted, callTokens: sum([...calls, ...restarted], entry => entry.tokens), reviewTokens: sum(reviews, entry => entry.spentTokens ?? 0) };
 }
 const spent = entry => [entry?.workerTokens, entry?.verifierTokens].every(Number.isSafeInteger) ? entry.workerTokens + entry.verifierTokens : null;
 // The engine's own output-token deltas for a run: every attempt of every ticket and the Guardian.
@@ -71,7 +77,7 @@ function tokenMeasures(business) {
   const perTicket = (numerator, unit = `${TOKENS} per committed ticket`) => ratio({ numerator, denominator: committed, unit, known, total, reason: 'no metered business run with a known commit' });
   const callTokens = sum(metered, entry => entry.delivery.callTokens), reviewTokens = sum(metered, entry => entry.delivery.reviewTokens);
   const outputs = metered.map(entry => ({ ...entry, output: outputOf(entry.run.result) })).filter(entry => entry.output !== null);
-  const calls = metered.flatMap(entry => entry.delivery.calls), duties = [...new Set(calls.map(entry => entry.duty))].sort();
+  const calls = metered.flatMap(entry => entry.delivery.calls), restarted = metered.flatMap(entry => entry.delivery.restarted), duties = [...new Set(calls.map(entry => entry.duty))].sort();
   return {
     deliveryTokensPerCommittedTicket: perTicket(callTokens + reviewTokens),
     callTokensPerCommittedTicket: perTicket(callTokens),
@@ -82,7 +88,7 @@ function tokenMeasures(business) {
     cacheReadTokensPerCommittedTicket: unknown('cache-read tokens per committed ticket', 'no archived record holds cache reads: the settlement meters input+cache_creation, the engine return output tokens'),
     tokensPerCall: Object.fromEntries(duties.map(duty => {
       const own = calls.filter(entry => entry.duty === duty);
-      return [duty, ratio({ numerator: sum(own, entry => entry.tokens), denominator: own.length, unit: `${TOKENS} per call`, known, total })];
+      return [duty, ratio({ numerator: sum([...own, ...restarted.filter(entry => entry.duty === duty)], entry => entry.tokens), denominator: own.length, unit: `${TOKENS} per call`, known, total })];
     })),
     firstTurnShare: unknown('share of call tokens spent on the first turn', 'the settlement keeps one meter read per call, and the transcripts that hold each turn are not archived'),
   };
@@ -91,8 +97,8 @@ function tokenMeasures(business) {
 function reviewMeasures(business) {
   const closed = business.filter(run => run.after), total = business.length;
   const flagged = closed.flatMap(run => (run.after.tickets ?? []).filter(ticket => ticket?.review?.required?.length));
-  const withCommits = closed.map(run => ({ run, committed: committedOf(run) })).filter(entry => entry.committed !== null);
-  const committed = withCommits.flatMap(({ run, committed }) => committed.map(id => (run.after.tickets ?? []).find(ticket => ticket?.id === id)));
+  const withCommits = closed.map(run => committedOf(run)?.map(id => (run.after.tickets ?? []).find(ticket => ticket?.id === id))).filter(tickets => tickets?.every(Boolean));
+  const committed = withCommits.flat();
   const causeOf = entry => entry.trigger ?? `declared ${entry.declared}`;
   return {
     reviewRunShare: ratio({ numerator: closed.filter(run => Object.keys(run.after.reviews ?? {}).length).length, denominator: closed.length, unit: 'share of runs',
@@ -105,7 +111,8 @@ function reviewMeasures(business) {
 }
 
 function commitMeasures(business) {
-  const outcomes = business.filter(run => committedOf(run) !== null), total = business.length;
+  // Only commit records whether the tree was verified: a run aborted after some of its commits is left out.
+  const outcomes = business.filter(run => Array.isArray(run.commit?.commits) || committedOf(run)?.length === 0), total = business.length;
   const unverified = outcomes.filter(run => run.commit?.verification?.committedTree === 'not-verified' && run.commit.commits.length);
   const settled = business.filter(run => run.settlement);
   const runs = numerator => count({ numerator, denominator: outcomes.length, unit: 'runs', known: outcomes.length, total });
