@@ -40,7 +40,8 @@ export function resumedFrom(instance, resume) {
 // `archived`: [{ id, record }], the archives' batch records as before read them. Each archive's after record and commits
 // are read once and Git is not called, so the scan stays small however many batches a team archived. For a ticket and the
 // resume it applies: `runs`, the newest EARLIER_KEPT, oldest first; `count`, how many there are; `every`, all of them with
-// the findings of their batch; `replan`, the one its latest run froze; `stranger`, its `continues` when no archive holds that id.
+// the findings of their batch; `replan`, the one its latest run froze; `origin`, the scan candidate its latest run that had one
+// froze; `stranger`, its `continues` when no archive holds that id.
 export function earlierRuns(instance, archived) {
   const filed = archived.flatMap(({ record }) => Array.isArray(record?.tickets) ? record.tickets.filter(entry => typeof entry?.id === 'string') : []);
   const batches = archived.filter(({ id, record }) => RUN_ID.test(id) && typeof record?.openedAt === 'string' && Array.isArray(record.tickets))
@@ -50,7 +51,7 @@ export function earlierRuns(instance, archived) {
       const findings = (Array.isArray(after?.findings) ? after.findings : []).map(finding => finding?.code).filter(code => typeof code === 'string');
       return { committed: [...committed].filter(ticket => typeof ticket === 'string'), filed: record.tickets.filter(entry => typeof entry?.id === 'string'), ran: (Array.isArray(after?.tickets) ? after.tickets : []).filter(entry => RAN.includes(entry?.status) && typeof entry.id === 'string' && TICKET_ID.test(entry.id) && !committed.has(entry.id))
         .map(entry => ({ runId: id, ticket: entry.id, status: entry.status, ...(entry.ticketFiles === 'failed' ? { ticketFiles: 'failed' } : {}),
-          ...(Array.isArray(entry.waitsOn) && entry.waitsOn.length && entry.waitsOn.every(on => typeof on === 'string' && TICKET_ID.test(on)) ? { waitsOn: entry.waitsOn } : {}), findings, replan: record.tickets.find(ticket => ticket?.id === entry.id)?.replan })) };
+          ...(Array.isArray(entry.waitsOn) && entry.waitsOn.length && entry.waitsOn.every(on => typeof on === 'string' && TICKET_ID.test(on)) ? { waitsOn: entry.waitsOn } : {}), findings, replan: record.tickets.find(ticket => ticket?.id === entry.id)?.replan, origin: record.tickets.find(ticket => ticket?.id === entry.id)?.origin })) };
     });
   return (ticket, resume) => {
     const ids = [ticket.id], isMine = other => ids.some(id => same(id, other));
@@ -62,7 +63,7 @@ export function earlierRuns(instance, archived) {
     // The links an id froze since the kit last committed it are its own, this id's too: the ticket filed now need not repeat them.
     for (let i = 0; i < ids.length; i++) for (const entry of batches.slice(committedLast(ids[i]) + 1).flatMap(batch => batch.filed).filter(other => same(other.id, ids[i]))) ids.push(...linked(entry, entry.resume));
     const mine = batches.flatMap((batch, i) => i > since ? batch.ran.filter(run => isMine(run.ticket) && i > committedLast(run.ticket)) : []), plainRun = ({ runId, ticket: id, status }) => ({ runId, ticket: id, status });
-    return { runs: mine.slice(-EARLIER_KEPT).map(plainRun), count: mine.length, every: mine.map(({ replan, ...run }) => run), replan: mine.at(-1)?.replan,
+    return { runs: mine.slice(-EARLIER_KEPT).map(plainRun), count: mine.length, every: mine.map(({ replan, origin, ...run }) => run), replan: mine.at(-1)?.replan, origin: mine.findLast(run => run.origin)?.origin,
       stranger: typeof ticket.continues === 'string' && !filed.some(entry => same(entry.id, ticket.continues)) ? ticket.continues : null };
   };
 }
