@@ -3,7 +3,7 @@
 #
 # Usage: scripts/validate-team.sh [--mode kit|deployment] [DEPLOYMENT_ROOT]   (default: auto-detect, .)
 #
-# Pure bash + grep/awk/sed/stat. No dependencies. Exit 0 = no FAIL, exit 1 = FAIL(s).
+# Bash + grep/awk/sed/stat; checks 8-11 also run node. Exit 0 = no FAIL, exit 1 = FAIL(s).
 # One "PASS|FAIL|WARN|SKIP - <check>: <detail>" line per check. WARN/SKIP never fail.
 #
 # Modes:
@@ -966,6 +966,28 @@ if [ "$DEPLOYED" = 1 ] && [ "$TWO_ROOT" = 1 ] && [ -d "$ROOT/batches" ] && [ -f 
     fi
   else
     warn "rw-upkeep" "the batch archives could not be read for coaching and hardening: $( (printf "%s\n" "$UK_OUT" | grep -m1 Error || printf "%s\n" "$UK_OUT" | head -1) | cut -c1-300)"
+  fi
+fi
+
+# ------------- check 11: context budgets of the instance's read sets (scripts/measure-context.sh, docs/context-budget.md)
+# A WARN, never a FAIL: a FAIL blocks every dispatch at wake step 0, which a few hundred tokens over a ratchet does not justify.
+MC_SCRIPT="$KIT/scripts/measure-context.sh"
+if [ "$DEPLOYED" = 1 ] && [ "$TWO_ROOT" = 1 ] && [ -f "$MC_SCRIPT" ]; then
+  if ! command -v node >/dev/null 2>&1; then
+    skip "context-budget" "node not found — the read sets were not measured against their context budgets"
+  elif MC_OUT=$(bash "$MC_SCRIPT" "$ROOT" 2>&1); then
+    pass "context-budget" "every measured read set is within its budget$(printf '%s\n' "$MC_OUT" | sed -n 's/^Budgets from \([^:]*\): \(.*\)$/ (from \1: \2)/p')"
+  elif MC_FIRST=$(printf '%s\n' "$MC_OUT" | sed -n 's/^ *FAIL - //p' | head -1); printf '%s\n' "$MC_OUT" | grep -q '^RESULT: CONTEXT-MEASUREMENT-INCOMPLETE'; then
+    warn "context-budget" "CONTEXT-MEASUREMENT-INCOMPLETE: $MC_FIRST"
+  elif printf '%s\n' "$MC_OUT" | grep -q '^RESULT: CONTEXT-BUDGET-EXCEEDED'; then
+    while IFS= read -r MC_LINE; do
+      case "$MC_LINE" in
+        *"no instance-owned file"*) warn "context-budget" "$MC_LINE, so record a raised budget in profiles/context-budget.json with the reason in a decision record" ;;
+        *) warn "context-budget" "$MC_LINE; trim that file, or record a raised budget in profiles/context-budget.json with the reason in a decision record" ;;
+      esac
+    done <<< "$(printf '%s\n' "$MC_OUT" | sed -n 's/^  FAIL - \(.* exceeds its context budget: .*\)$/\1/p')"
+  else
+    warn "context-budget" "not measured: ${MC_FIRST:-$(printf '%s\n' "$MC_OUT" | head -1 | cut -c1-300)}"
   fi
 fi
 

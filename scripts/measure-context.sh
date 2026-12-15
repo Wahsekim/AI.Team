@@ -7,7 +7,9 @@
 #
 # Tokens are ESTIMATED as bytes/4 (order-of-magnitude gauge, not billing).
 # Budgets are RATCHETS: exceeding one exits 1 so doc growth is a deliberate
-# decision, not drift. Current budgets: docs/context-budget.md.
+# decision, not drift. Current budgets: docs/context-budget.md. An instance
+# records its own in ROOT/profiles/context-budget.json (keys pm, worker, runbook,
+# duty); a flag wins over the file, the file over the kit default.
 #
 # Two-root instances (decisions/0009-kit-instance-separation.md): a path is
 # read in ROOT if it exists there, otherwise under ROOT/kit, and is printed with
@@ -16,10 +18,10 @@
 
 set -u
 
-BUDGET_PM=25000
-BUDGET_WORKER=10000
-BUDGET_RUNBOOK=6000
-BUDGET_DUTY=5000
+BUDGET_PM=""
+BUDGET_WORKER=""
+BUDGET_RUNBOOK=""
+BUDGET_DUTY=""
 ROOT="."
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -34,6 +36,31 @@ done
 
 TWO_ROOT=0
 { [ -f "$ROOT/kit.lock" ] || [ -f "$ROOT/kit/charter.template.md" ]; } && TWO_ROOT=1
+
+BUDGET_FILE="profiles/context-budget.json"
+if [ -f "$ROOT/$BUDGET_FILE" ]; then
+  FILE_BUDGETS=$(node -e 'const [path, name] = process.argv.slice(1), keys = ["pm", "worker", "runbook", "duty"];
+const fail = reason => { console.log(`FAIL - context-budget: ${name} ${reason}; fix the file, or delete it to use the kit defaults (docs/context-budget.md)`); process.exit(1); };
+let budgets; try { budgets = JSON.parse(require("node:fs").readFileSync(path, "utf8")); } catch (error) { fail(`is not valid JSON (${error.message})`); }
+if (budgets === null || typeof budgets !== "object" || Array.isArray(budgets)) fail("must be a JSON object such as {\"worker\": 12500}");
+for (const [key, value] of Object.entries(budgets)) {
+  if (!keys.includes(key)) fail(`has an unknown key "${key}" (allowed: ${keys.join(", ")})`);
+  if (!Number.isSafeInteger(value) || value <= 0) fail(`key "${key}" must be a positive integer of estimated tokens (got ${JSON.stringify(value)})`);
+}
+for (const [key, value] of Object.entries(budgets)) console.log(`${key}=${value}`);' "$ROOT/$BUDGET_FILE" "$BUDGET_FILE") || { echo "$FILE_BUDGETS"; exit 1; }
+  FROM_FILE=""
+  for kv in $FILE_BUDGETS; do
+    case "$kv" in
+      pm=*) [ -n "$BUDGET_PM" ] && continue; BUDGET_PM="${kv#*=}" ;;
+      worker=*) [ -n "$BUDGET_WORKER" ] && continue; BUDGET_WORKER="${kv#*=}" ;;
+      runbook=*) [ -n "$BUDGET_RUNBOOK" ] && continue; BUDGET_RUNBOOK="${kv#*=}" ;;
+      duty=*) [ -n "$BUDGET_DUTY" ] && continue; BUDGET_DUTY="${kv#*=}" ;;
+    esac
+    FROM_FILE="$FROM_FILE $kv"
+  done
+  [ -n "$FROM_FILE" ] && echo "Budgets from $BUDGET_FILE:$FROM_FILE"
+fi
+: "${BUDGET_PM:=25000}" "${BUDGET_WORKER:=10000}" "${BUDGET_RUNBOOK:=6000}" "${BUDGET_DUTY:=5000}"
 
 # located <path> -> the path under ROOT that holds it (instance first, then kit/); the path itself if nowhere
 located() {
@@ -52,7 +79,7 @@ FAILURES=0
 MISSING=0
 measure_set() { # measure_set <label> <budget> <file...>
   label="$1"; budget="$2"; shift 2
-  total=0
+  total=0; own=""; own_tok=-1
   echo "== $label =="
   for f in "$@"; do
     f=$(located "$f")
@@ -60,11 +87,17 @@ measure_set() { # measure_set <label> <budget> <file...>
     bytes=$(wc -c < "$ROOT/$f" | tr -d ' ')
     tok=$((bytes / 4))
     total=$((total + tok))
+    case "$f" in kit/*) ;; *) [ "$tok" -gt "$own_tok" ] && { own="$f"; own_tok=$tok; } ;; esac
     printf '  %7d bytes ~%6d tok  %s\n' "$bytes" "$tok" "$f"
   done
   printf '  TOTAL ~%d tokens (budget %d)\n' "$total" "$budget"
   if [ "$total" -gt "$budget" ]; then
-    echo "  FAIL - $label exceeds its context budget — trim or consciously raise the ratchet (docs/context-budget.md)"
+    # One line per set over budget: scripts/validate-team.sh quotes it in an instance.
+    if [ "$TWO_ROOT" = 0 ]; then largest="largest file: $own (~$own_tok tok)"
+    elif [ -n "$own" ]; then largest="largest instance-owned file: $own (~$own_tok tok)"
+    else largest="no instance-owned file in this set"; fi
+    echo "  FAIL - $label exceeds its context budget: ~$total of $budget tokens, ~$((total - budget)) over; $largest"
+    echo "  Trim, or consciously raise the ratchet (docs/context-budget.md)."
     FAILURES=$((FAILURES+1))
   else
     echo "  PASS - $label within budget"

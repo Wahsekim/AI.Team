@@ -147,3 +147,50 @@ test('two-root: a live Router/Worker team also measures each batch duty\'s froze
   const over = f.measure('--budget-pm', '60000', '--budget-worker', '60000', '--budget-duty', '100')
   assert.equal(over.status, 1, over.stdout); assert.match(over.stdout, /FAIL - Batch duty read set \(exec\) exceeds its context budget/)
 })
+
+// An instance records its own budgets in profiles/context-budget.json; a flag still wins over the file.
+const budgets = stdout => Object.fromEntries([...stdout.matchAll(/== (.+?) ==[\s\S]*?TOTAL ~\d+ tokens \(budget (\d+)\)/g)].map(m => [m[1], Number(m[2])]))
+test('two-root: profiles/context-budget.json replaces the kit default of each set it names, and a flag overrides the file', t => {
+  const f = instance(t), file = join(f.root, 'profiles/context-budget.json'), worker = 'Worker read set (.claude/agents/meter-fixture-backend.md)'
+  const plain = f.measure()
+  assert.deepEqual(budgets(plain.stdout), { 'PM wake set': 25000, [worker]: 10000, 'Router/Worker runbook': 6000 })
+  assert.doesNotMatch(plain.stdout, /Budgets from/)
+  writeFileSync(file, JSON.stringify({ worker: 12500 }))
+  const raised = f.measure()
+  assert.deepEqual(budgets(raised.stdout), { 'PM wake set': 25000, [worker]: 12500, 'Router/Worker runbook': 6000 })
+  assert.match(raised.stdout, /^Budgets from profiles\/context-budget\.json: worker=12500$/m)
+  writeFileSync(file, JSON.stringify({ pm: 30000, worker: 12500 }))
+  const flagged = f.measure('--budget-worker', '11000')
+  assert.deepEqual(budgets(flagged.stdout), { 'PM wake set': 30000, [worker]: 11000, 'Router/Worker runbook': 6000 })
+  assert.match(flagged.stdout, /^Budgets from profiles\/context-budget\.json: pm=30000$/m)
+})
+
+test('two-root: a malformed profiles/context-budget.json fails the run with a line naming the file and the fix', t => {
+  const f = instance(t), file = join(f.root, 'profiles/context-budget.json')
+  for (const [content, reason] of [
+    ['{"pm": 30000,', /is not valid JSON/],
+    ['[30000]', /must be a JSON object/],
+    ['{"workers": 12500}', /unknown key "workers" \(allowed: pm, worker, runbook, duty\)/],
+    ['{"pm": 12.5}', /"pm" must be a positive integer of estimated tokens \(got 12\.5\)/],
+    ['{"duty": "5000"}', /"duty" must be a positive integer of estimated tokens \(got "5000"\)/],
+    ['{"runbook": 0}', /"runbook" must be a positive integer of estimated tokens \(got 0\)/],
+  ]) {
+    writeFileSync(file, content)
+    const run = f.measure()
+    assert.equal(run.status, 1, `${content}\n${run.stdout}`)
+    assert.match(run.stdout, /^FAIL - context-budget: profiles\/context-budget\.json /m, content)
+    assert.match(run.stdout, reason, content)
+    assert.match(run.stdout, /fix the file, or delete it to use the kit defaults/, content)
+    assert.doesNotMatch(run.stdout, /== PM wake set ==/, `${content}: nothing is measured against a broken budget file`)
+  }
+})
+
+test('two-root: a set over budget names its overage and the largest file the instance owns', t => {
+  const f = instance(t)
+  appendFileSync(join(f.root, 'agents/roster.md'), 'Synthetic staffing note.\n'.repeat(4400))
+  const run = f.measure(), line = run.stdout.match(/FAIL - PM wake set exceeds its context budget: ~(\d+) of 25000 tokens, ~(\d+) over; largest instance-owned file: agents\/roster\.md \(~(\d+) tok\)\n/)
+  assert.equal(run.status, 1, run.stdout); assert.ok(line, run.stdout)
+  assert.equal(Number(line[2]), Number(line[1]) - 25000)
+  const kitOnly = f.measure('--budget-runbook', '10')
+  assert.match(kitOnly.stdout, /FAIL - Router\/Worker runbook exceeds its context budget: ~\d+ of 10 tokens, ~\d+ over; no instance-owned file in this set\n/)
+})

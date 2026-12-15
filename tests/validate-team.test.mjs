@@ -1138,3 +1138,53 @@ test('a Router/Worker deployment warns on a coaching trigger undrained for two b
     assert.match(out, /WARN - rw-upkeep: last_coaching_lifecycle_entry is \[040\] in memory\/pm\.md, at or above the lifecycle counter \(Next NNN to assign: 031\).*set it to the lifecycle entry of the Coach's last dispatch/)
   })
 })
+
+// The kit's measure-context.sh and the few kit files the PM, worker and runbook sets read, so a two-root fixture can be measured.
+const kitSource = path => readFileSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), 'utf8')
+const MEASURED = {
+  ...TWO_ROOT,
+  ...Object.fromEntries(['scripts/measure-context.sh', 'scripts/read-sets.mjs', 'src/router-worker/reading-list.mjs', 'src/router-worker/worker-rules.mjs', 'src/loop/contracts.mjs', 'src/loop/display.mjs']
+    .map(path => [`kit/${path}`, kitSource(path)])),
+  'kit/agents/pm.local.template.md': '# PM rules of this team\n',
+  'kit/agents/_shared/meta-rules.md': '# Meta rules\n',
+  'kit/docs/workflow-catalog.md': '# Workflow catalog\n',
+  'kit/decisions/README.md': '# Decisions\n',
+  'kit/docs/design/router-worker/batch.md': '# Batch runbook\n',
+}
+const OVER_PM = { ...MEASURED, 'agents/roster.md': MEASURED['agents/roster.md'] + 'Synthetic staffing note.\n'.repeat(4400) }
+
+test('a two-root deployment measures its context budgets: PASS within them, one WARN per set over, never a FAIL', async () => {
+  await withFixture(MEASURED, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out); assert.match(out, /PASS - context-budget: every measured read set is within its budget\n/)
+  })
+  await withFixture(OVER_PM, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out); assert.doesNotMatch(out, /^FAIL/m)
+    const warn = out.match(/WARN - context-budget: PM wake set exceeds its context budget: ~(\d+) of 25000 tokens, ~(\d+) over; largest instance-owned file: agents\/roster\.md \(~\d+ tok\); trim that file, or record a raised budget in profiles\/context-budget\.json with the reason in a decision record\n/)
+    assert.ok(warn, out); assert.equal(Number(warn[2]), Number(warn[1]) - 25000)
+    assert.equal(out.match(/^WARN - context-budget/gm).length, 1, 'only the PM set is over')
+  })
+  await withFixture({ ...OVER_PM, 'profiles/context-budget.json': '{"pm": 40000}\n' }, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out); assert.match(out, /PASS - context-budget: every measured read set is within its budget \(from profiles\/context-budget\.json: pm=40000\)\n/)
+  })
+})
+
+test('an incomplete measurement or a malformed budget file is a context-budget WARN quoting the measurement', async () => {
+  await withFixture({ ...MEASURED, 'profiles/context-budget.json': '{"pm": "lots"}\n' }, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out)
+    assert.match(out, /WARN - context-budget: not measured: context-budget: profiles\/context-budget\.json key "pm" must be a positive integer/)
+  })
+  const { 'kit/docs/workflow-catalog.md': _, ...partial } = MEASURED
+  await withFixture(partial, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out)
+    assert.match(out, /WARN - context-budget: CONTEXT-MEASUREMENT-INCOMPLETE: required file not found: docs\/workflow-catalog\.md/)
+  })
+  await withFixture(FRESH_KIT, async root => {
+    const { code, out } = await runValidator(root)
+    assert.equal(code, 0, out); assert.doesNotMatch(out, /context-budget/)
+  })
+})
