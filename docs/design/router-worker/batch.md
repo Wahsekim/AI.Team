@@ -196,7 +196,7 @@ a later batch.
 | Finding | Commits |
 |---|---|
 | `WRITE_OUTSIDE_PATHS` | the paths no ticket covers stay uncommitted; the tickets are committed |
-| `VERIFICATION_NOT_RUN`, `VERIFICATION_CHANGED_TREE`, `VERIFICATION_WROTE_OUTSIDE`, `VERIFICATION_PASSED_ON_RETRY` | not held, but `not-verified`: the commands did not run on the planned commits alone, changed the tree again on a second pass, or may have passed on a write outside the commits or on a retry |
+| `VERIFICATION_NOT_RUN`, `VERIFICATION_CHANGED_TREE`, `VERIFICATION_WROTE_OUTSIDE`, `VERIFICATION_PASSED_ON_RETRY` | not held; `commit` needs `--not-verified`: the commands did not run on the planned commits alone, changed the tree again on a second pass, or may have passed on a write outside the commits or on a retry |
 | `NESTED_REPOSITORY` | the folder stays uncommitted |
 | `PREEXISTING_PATH_CHANGED` | not held; that path is never committed |
 | `TICKET_FILES_FAILED` | a passed ticket's planned file was never written or a relative link in its changed Markdown does not resolve: it and the tickets that build on it are not committed |
