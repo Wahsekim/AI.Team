@@ -2,7 +2,7 @@
 // most three tickets that name it as origin, and such a ticket is reviewed by the Architect. Synthetic data only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, appendFileSync, mkdirSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { writeFileSync, appendFileSync, mkdirSync, chmodSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -270,12 +270,21 @@ test('an archived batch record that cannot be read refuses a ticket with an orig
   assert.equal(abortBatch(f.common).errors, undefined);
   assert.equal(settle(f, open.runId).errors, undefined);
   const path = join(f.root, 'batches', open.runId, 'batch.json'), record = JSON.parse(f.read(`batches/${open.runId}/batch.json`));
-  for (const damaged of ['{', '{}', '[]', '{"tickets":[]}', JSON.stringify({ ...record, tickets: [] })]) {
+  const other = { ...record, runId: 'rw-another-batch', tickets: [] }, elsewhere = JSON.stringify(sealed((({ digest: _, ...body }) => body)(other)));
+  for (const damaged of ['{', '{}', '[]', '{"tickets":[]}', JSON.stringify({ ...record, tickets: [] }), elsewhere]) {
     writeFileSync(path, damaged);
     const refused = refusal(await f.before(batchOf(ticket('US-02', ['src/t1.js'], origin(1)))));
     assert.equal(refused?.code, 'SCAN_TICKETS_UNCOUNTED', `${damaged.slice(0, 40)}: ${JSON.stringify(refused)}`);
     assert.match(refused.reason, new RegExp(`batches/${open.runId}/batch\\.json is not the record the kit sealed`));
   }
+});
+
+test('an archive folder that cannot be listed starts no batch: nothing in it could be checked', async t => {
+  const f = live(t), dir = join(f.root, 'batches');
+  mkdirSync(dir, { recursive: true }); chmodSync(dir, 0o000);
+  t.after(() => chmodSync(dir, 0o700));
+  const refused = refusal(await f.before(batchOf(ticket('US-01', ['src/a.js']))));
+  assert.match(refused?.reason ?? '', /batches\/ cannot be listed \(EACCES\)/, JSON.stringify(refused));
 });
 
 test('a scan line that cannot be sealed does not stop settle either', async t => {
