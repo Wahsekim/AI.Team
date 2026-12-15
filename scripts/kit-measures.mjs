@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Prints the kit's efficiency measures from the archived batches of one Router/Worker team (docs/kit-measures.md):
 // a short table by default, the whole record with --json. Reads only; no model, no network.
-// Exit 0 done, 1 usage, 2 when the instance is not a folder.
+// Exit 0 done, 1 usage, 2 when the instance is not a folder or its batches cannot be listed.
 // Usage: node scripts/kit-measures.mjs --instance <instance-root> [--json]
 import { statSync } from 'node:fs';
 import { resolve } from 'node:path';

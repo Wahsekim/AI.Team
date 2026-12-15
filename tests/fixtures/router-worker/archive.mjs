@@ -11,10 +11,11 @@ export const passed = ticket => ({ ticket, attempts: 1, workerStatus: 'succeeded
 export const ticketCalls = (ticket, exec, check) => [call(ticket, 'exec', exec), call(ticket, 'check', check)];
 
 // One archived run as the reader returns it. `results` and `afterTickets` default to every ticket passing on its first attempt;
-// `methods`, when given, is the method choice recorded for every ticket of the batch; `upkeep`, when given, is sealed in its settlement.
+// `methods`, when given, is the method choice recorded for every ticket of the batch; `readings`, when given, the batch's readings;
+// `upkeep`, when given, is sealed in its settlement.
 export function archived({ runId, openedAt, methods, tickets = ['T-1'], results, afterTickets, reviews = {}, settlement = 'metered', calls = [], reviewCalls = [],
-  committed = tickets, committedTree = 'verified', exception, halt = 'count-complete', aborted = false, made = [], findings = [], guardian = 3, upkeep }) {
-  const batch = seal({ schemaVersion: 1, stage: 'batch-open', runId, ...(openedAt ? { openedAt } : {}), tickets: tickets.map(id => ({ id, ...(methods ? { methods } : {}) })) });
+  committed = tickets, committedTree = 'verified', exception, halt = 'count-complete', aborted = false, made = [], findings = [], guardian = 3, upkeep, readings }) {
+  const batch = seal({ schemaVersion: 1, stage: 'batch-open', runId, ...(openedAt ? { openedAt } : {}), tickets: tickets.map(id => ({ id, ...(methods ? { methods } : {}) })), ...(readings ? { readings } : {}) });
   const result = { runId, haltReason: halt, ...(guardian === null ? {} : { guardianTokens: guardian }), results: results ?? tickets.map(passed) };
   const after = seal({ schemaVersion: 1, stage: 'batch-closed', runId, batchDigest: batch.digest, returnDigest: digest(result), reviews,
     tickets: afterTickets ?? tickets.map(id => ({ id, status: 'passed', changedPaths: [`src/${id}.txt`] })) });

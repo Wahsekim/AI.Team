@@ -61,6 +61,28 @@ are unknown until both hold `WINDOW` runs.
 | `not-metered` | runs of the last `WINDOW` settled as `batch-not-metered` | above 0 | `settlement.json` `stage` |
 | `review-rate` | share of committed tickets under review in the window; `detail` names the causes whose share grew | above the earlier share by more than `REVIEW_RISE` | `after.json` `tickets[].review`; `commit.json` |
 | `first-pass-rate` | share of tickets a worker ran that passed on the first attempt in the window; `detail` names the recorded outcomes of the others | below the earlier share by more than `FIRST_PASS_DROP` | `return.json`, `after.json` |
+| `context-budget:<key>` | for each read set any batch of the history measured, its estimated tokens and budget in the context reading of the batch at hand only (below). A set the reading does not hold is in bounds, with a `detail` that says it is no longer measured | tokens above the budget; worse past the value last reported by more than `CONTEXT_RISE` of it | `batch.json` `readings.context` |
+
+### The context reading
+
+`before` takes one context reading as the batch opens and seals it in
+`batch.json` as `readings.context`: `{ sets: [{ key, tokens, budget }] }`, or
+`{ problem }` when none can be taken. It runs the serving kit's own
+`scripts/measure-context.sh` on the team root, with a time limit, an output
+limit and only `PATH` and `HOME` of the caller's environment, and keeps each
+set's `TOTAL` line. The keys are `pm` (PM wake
+set), `runbook` (Router/Worker runbook), `duty:<duty>` (a batch duty read
+set) and `wrapper:<path>` (a worker read set). `RESULT:
+CONTEXT-BUDGETS-OK` and `CONTEXT-BUDGET-EXCEEDED` are readings;
+`CONTEXT-MEASUREMENT-INCOMPLETE`, a `FAIL - ` line before any set, a set the
+kit has no key for, a set measured twice, no `RESULT` line, a timeout or a
+script that cannot run give a `problem` of one line. A reading never refuses
+a batch. Sealed in the record, the same batch always gives the same reading.
+
+A batch whose reading has a problem, that holds none, or whose sealed sets
+are not each one key with its tokens and budget, gives each `context-budget`
+signal as `unknown`: an older reading is never used in its
+place.
 
 ## At settle
 
@@ -91,8 +113,8 @@ ledger line ends `signals not computed: <error>`.
 
 ## Thresholds
 
-Named constants in `src/router-worker/signals.mjs`, calibrated on a real
-team's history of 63 archived runs: the fold was run at every settle point for
+Named constants in `src/router-worker/signals.mjs`. All but `CONTEXT_RISE`
+were calibrated on a real team's history of 63 archived runs: the fold was run at every settle point for
 a window of 5 and of 10 and a range of each threshold, counting how often each
 signal went `new` or `worse`. These values open each signal a handful of times
 at most over that history, and `method-not-selected` once, then `same`.
@@ -104,3 +126,4 @@ at most over that history, and `method-not-selected` once, then `same`.
 | `REVIEW_RISE` | 0.2 (20 points above the earlier share) |
 | `FIRST_PASS_DROP` | 0.2 (20 points below the earlier share) |
 | `METHOD_STREAK_BOUND` | 2 batches |
+| `CONTEXT_RISE` | 0.05 (5% above the tokens last reported), set by hand: no archived batch held a reading |

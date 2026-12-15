@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { FIRST_PASS_DROP, METHOD_STREAK_BOUND, REVIEW_RISE, TOKEN_RISE, WINDOW, historyOf, newsOf, signalsOf, signalsTrigger } from '../src/router-worker/signals.mjs';
+import { CONTEXT_RISE, FIRST_PASS_DROP, METHOD_STREAK_BOUND, REVIEW_RISE, TOKEN_RISE, WINDOW, historyOf, newsOf, signalsOf, signalsTrigger } from '../src/router-worker/signals.mjs';
 import { readArchive } from '../src/router-worker/measures.mjs';
 import { archived, call, instanceWith, passed } from './fixtures/router-worker/archive.mjs';
 
@@ -169,6 +169,61 @@ test('the first-pass rate is judged in the window against earlier runs, and name
   assert.deepEqual({ state: signal.state, value: signal.value, bound: signal.bound }, { state: 'new', value: 0, bound: Math.round((1 - FIRST_PASS_DROP) * 100) / 100 });
   assert.match(signal.detail, /passed on attempt 2: 5/);
   assert.equal(states(runs(2 * WINDOW - 1, make), 'first-pass-rate').at(-1), 'unknown');
+});
+
+// The context reading each batch sealed when it opened; `[key, tokens, budget]` per set.
+const measured = (...sets) => ({ readings: { context: { sets: sets.map(([key, tokens, budget]) => ({ key, tokens, budget })) } } });
+const notMeasured = { readings: { context: { problem: 'RESULT: CONTEXT-MEASUREMENT-INCOMPLETE (1 required file(s) not found; totals above are partial)' } } };
+const contextIds = signals => signals.map(signal => signal.id).filter(id => id.startsWith('context-budget:'));
+
+test('a read set over its context budget is one signal: new, same, worse past CONTEXT_RISE, unknown without a reading, cleared once', () => {
+  // 5% above the 1110 first reported is 1165.5: 1165 is the same signal, 1166 a worse one.
+  assert.equal(CONTEXT_RISE, 0.05);
+  const plan = [measured(['pm', 900, 1000]), measured(['pm', 1110, 1000]), measured(['pm', 1165, 1000]), measured(['pm', 1166, 1000]),
+    notMeasured, {}, measured(['pm', 1166, 1000]), measured(['pm', 990, 1000]), measured(['pm', 990, 1000])];
+  const history = runs(plan.length, n => plan[n]), seen = states(history, 'context-budget:pm');
+  assert.deepEqual(seen, [null, 'new', 'same', 'worse', 'unknown', 'unknown', 'same', 'cleared', null]);
+  const at = timeline(history).map(signals => signals.find(signal => signal.id === 'context-budget:pm'));
+  assert.deepEqual(at[1], { id: 'context-budget:pm', state: 'new', value: 1110, bound: 1000, since: 'rw-001', reported: 1110, detail: at[1].detail });
+  assert.match(at[1].detail, /1110 of 1000/);
+  assert.equal(at[3].reported, 1166);
+  assert.equal(at[4].since, 'rw-001', 'still open while the reading has a problem');
+  assert.match(at[4].reason, /CONTEXT-MEASUREMENT-INCOMPLETE/);
+  assert.match(at[5].reason, /no context reading/);
+  assert.equal(at[6].reported, 1166, 'an unknown reading never moves the value last reported');
+  assert.deepEqual(timeline(history).map(contextIds).flat().filter(id => id !== 'context-budget:pm'), [], 'one signal per key');
+});
+
+test('a set over budget that is no longer measured clears once, and a set that appears later opens its own signal', () => {
+  const wrapper = 'wrapper:.claude/agents/sample-backend.md';
+  const plan = [measured(['pm', 10, 100], [wrapper, 12000, 10000]), measured(['pm', 10, 100]), measured(['pm', 10, 100]), measured(['pm', 10, 100], ['duty:exec', 6000, 5000])];
+  const history = runs(plan.length, n => plan[n]);
+  assert.deepEqual(states(history, `context-budget:${wrapper}`), ['new', 'cleared', null, null]);
+  assert.match(timeline(history)[1].find(signal => signal.id === `context-budget:${wrapper}`).detail, /no longer measured/);
+  assert.deepEqual(states(history, 'context-budget:duty:exec'), [null, null, null, 'new']);
+  assert.deepEqual(states(history, 'context-budget:pm'), [null, null, null, null], 'a set within budget is never reported');
+});
+
+test('a context reading with a set that is not a key, tokens and a budget is no reading: an open signal stays open', () => {
+  const sealed = sets => ({ readings: { context: { sets } } });
+  const once = { key: 'pm', tokens: 900, budget: 1000 };
+  for (const sets of [[{ key: 'pm', budget: 1000 }], [{ key: 'pm', tokens: 'many', budget: 1000 }], [{ tokens: 1100, budget: 1000 }], [null], 'pm',
+    [once, { ...once, tokens: 1200 }], [{ ...once, tokens: -1 }], [{ ...once, budget: 0 }]]) {
+    const plan = [measured(['pm', 1100, 1000]), sealed(sets), measured(['pm', 1100, 1000])], history = runs(plan.length, n => plan[n]);
+    assert.deepEqual(states(history, 'context-budget:pm'), ['new', 'unknown', 'same'], JSON.stringify(sets));
+    assert.match(timeline(history)[1].find(signal => signal.id === 'context-budget:pm').reason, /rw-001 is malformed/);
+  }
+});
+
+test('a context reading that holds a problem is never read for its sets, and exactly 5% more is the same signal', () => {
+  const both = { readings: { context: { problem: 'the script failed', sets: [] } } };
+  const plan = [measured(['pm', 1100, 1000]), both, measured(['pm', 1155, 1000]), measured(['pm', 1156, 1000])];
+  assert.deepEqual(states(runs(plan.length, n => plan[n]), 'context-budget:pm'), ['new', 'unknown', 'same', 'worse']);
+});
+
+test('a history whose batches hold no context reading has no context-budget signal', () => {
+  assert.deepEqual(timeline(runs(3)).flatMap(contextIds), []);
+  assert.deepEqual(timeline(runs(2, () => notMeasured)).flatMap(contextIds), [], 'a key comes from a reading that measured it');
 });
 
 test('the history is the trusted business runs in the order they opened, without smoke runs', () => {

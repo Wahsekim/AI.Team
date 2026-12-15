@@ -7,6 +7,7 @@ export const TOKEN_RISE = 0.5;
 export const REVIEW_RISE = 0.2;
 export const FIRST_PASS_DROP = 0.2;
 export const METHOD_STREAK_BOUND = 2;
+export const CONTEXT_RISE = 0.05;
 
 const sum = (list, of) => list.reduce((total, item) => total + of(item), 0);
 const round = value => Math.round(value * 100) / 100;
@@ -113,7 +114,27 @@ const FIRST_PASS = {
   },
 };
 
-const rowsOf = history => [METHOD, ...dutiesOf(history).map(tokensRow), UNVERIFIED, NOT_METERED, REVIEW, FIRST_PASS];
+// A run's context reading as its batch sealed it when it opened: its sets, or null when it holds none, a problem, or sets that are not each one key with its tokens and budget.
+const measuredSet = set => typeof set?.key === 'string' && Number.isSafeInteger(set.tokens) && set.tokens >= 0 && Number.isSafeInteger(set.budget) && set.budget > 0;
+const contextOf = run => {
+  const { sets, problem } = run.batch.readings?.context ?? {};
+  return problem === undefined && Array.isArray(sets) && sets.every(measuredSet) && new Set(sets.map(set => set.key)).size === sets.length ? sets : null;
+};
+const contextKeys = history => [...new Set(history.flatMap(run => contextOf(run) ?? []).map(set => set.key))].sort();
+const contextRow = key => ({
+  id: `context-budget:${key}`,
+  worse: (now, then) => now > then * (1 + CONTEXT_RISE),
+  // The run's own reading only: an older one says nothing of the sets as this batch opened.
+  read(history) {
+    const run = history.at(-1), sets = contextOf(run), sealed = run.batch.readings?.context;
+    if (!sets) return unknown(sealed === undefined ? `${run.runId} holds no context reading` : typeof sealed?.problem === 'string' ? `the context reading of ${run.runId} has a problem: ${sealed.problem}` : `the context reading of ${run.runId} is malformed`);
+    const set = sets.find(entry => entry.key === key);
+    if (!set) return reading({ value: null, bound: null, breached: false, detail: `${key} is no longer measured` });
+    return reading({ value: set.tokens, bound: set.budget, breached: set.tokens > set.budget, detail: `~${set.tokens} of ${set.budget} estimated tokens as ${run.runId} opened` });
+  },
+});
+
+const rowsOf = history => [METHOD, ...dutiesOf(history).map(tokensRow), UNVERIFIED, NOT_METERED, REVIEW, FIRST_PASS, ...contextKeys(history).map(contextRow)];
 
 // One signal at one run, from its reading there and what was open after the run before. `open` is what the next run starts from.
 function judged(row, found, prior, runId) {
