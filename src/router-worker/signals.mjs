@@ -137,14 +137,14 @@ const contextRow = key => ({
 const mean = list => sum(list, item => item.tokens) / list.length;
 const dispatchRow = role => ({
   id: `tokens-per-dispatch:${role}`,
-  worse: (now, then) => now > Math.round(then * (1 + TOKEN_RISE)),
+  worse: (now, then) => now > then * (1 + TOKEN_RISE),
   // The run's own reading only, as for the context reading: it holds every dispatch of the role up to the batch.
   read(history) {
     const run = history.at(-1), list = dispatchesOf(run, role), sealed = run.batch.readings?.dispatches;
     if (!list) return unknown(sealed === undefined ? `${run.runId} holds no dispatch reading` : typeof sealed?.problem === 'string' ? `the dispatch reading of ${run.runId} has a problem: ${sealed.problem}` : `the dispatch reading of ${run.runId} is malformed`);
     if (list.length < 2 * WINDOW) return unknown(`${list.length} ${role} dispatches in the reading of ${run.runId}: the last ${WINDOW} and the earlier ones need ${WINDOW} each`);
-    const window = list.slice(-WINDOW), earlier = list.slice(0, -WINDOW), value = Math.round(mean(window)), bound = Math.round(mean(earlier) * (1 + TOKEN_RISE));
-    return reading({ value, bound, breached: value > bound, detail: `${window.map(item => `[${String(item.entry).padStart(3, '0')}] ${item.tokens}`).join(', ')} in the last ${WINDOW} ${role} dispatches against ${Math.round(mean(earlier))} over ${earlier.length} earlier` });
+    const window = list.slice(-WINDOW), earlier = list.slice(0, -WINDOW), now = mean(window), limit = mean(earlier) * (1 + TOKEN_RISE);
+    return reading({ value: Math.round(now), bound: Math.round(limit), breached: now > limit, detail: `${window.map(item => `[${String(item.entry).padStart(3, '0')}] ${item.tokens}`).join(', ')} in the last ${WINDOW} ${role} dispatches against ${Math.round(mean(earlier))} over ${earlier.length} earlier` });
   },
 });
 const DISPATCH_ROWS = UPKEEP_ROLES.map(dispatchRow);

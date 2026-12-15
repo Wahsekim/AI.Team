@@ -94,10 +94,14 @@ reads `agents/lifecycle.md` and every `agents/archive/lifecycle-*.md`, and
 keeps each `## [NNN] <Name> (<role id>) - <time>` entry whose role id is
 `coach` or `auditor`, or ends in `-coach` or `-auditor`, whose `- Status:` is
 `completed` and whose `- Tokens:` is a positive integer (either line may
-carry a note after its value), ordered by entry number. An entry number found twice is kept once, from the active log first.
+carry a note after its value), ordered by entry number. A dispatch found whole twice is kept once, from the active log first; the
+one line a rotation leaves of an entry in the active log does not hide the
+whole entry in its archive.
 An entry still open, or with no usable `Tokens` line, is left out. The
 engine's one-line entries under a `### BATCH` header hold neither line and
-are not read. A missing or unreadable log or archive is a `problem` of one line.
+are not read. A missing or unreadable active log, an archive file that cannot be read or
+an archive folder that cannot be listed is a `problem` of one line; a team
+with no archive folder has not rotated yet.
 A reading never refuses a batch.
 
 A batch whose dispatch reading has a problem, that holds none, or whose list

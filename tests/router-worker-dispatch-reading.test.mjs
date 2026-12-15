@@ -14,7 +14,8 @@ const entry = (n, name, role, { status = 'completed', tokens } = {}) =>
   `## [${String(n).padStart(3, '0')}] ${name} (${role}) - 2030-01-01T00:00:00Z\n- Ticket: none\n- Status: ${status}\n${tokens === undefined ? '' : `- Tokens: ${tokens}\n`}- Outcome: done\n\n`;
 const engineBlock = (from, role) => `### BATCH 2030-01-02 rw-sample-001 — run-n-rounds N=2, dispatched 2, halt: count-complete\n`
   + `## [${String(from).padStart(3, '0')}] ${role} — verifier PASS, ~900 tok worker / ~300 tok verifier\n## [${String(from + 1).padStart(3, '0')}] guardian — clean, ~50 tok\n\n`;
-const LOG = ['# Agent Lifecycle Log\n\n',
+// After a rotation the active log keeps one line per rotated entry; the whole entry is in the archive.
+const LOG = ['# Agent Lifecycle Log\n\n', '## [004] Coach (coach) - 2029-12-30T00:00:00Z, rotated\n\n',
   entry(7, 'Coach', 'coach', { tokens: 1200 }),
   entry(8, 'Backend', 'backend', { tokens: 9000 }),
   entry(9, 'Auditor', 'sample-auditor', { tokens: 2500 }),
@@ -29,6 +30,7 @@ const LOG = ['# Agent Lifecycle Log\n\n',
   entry(19, 'Auditor', 'auditor', { status: 'completed (stopped at its turn limit, then reported)', tokens: '2700 (from the harness)' }),
   entry(20, 'Coach', 'coach', { tokens: '1,300' }),
   entry(21, 'Coach', 'coach', { status: 'completed-late', tokens: 600 }),
+  entry(22, 'Coach', 'coach', { tokens: 500 }).replace('[022]', `[${'9'.repeat(400)}]`),
   '## Counter\n\nNext NNN to assign: **019**\n'].join('');
 const ARCHIVED = ['# Agent Lifecycle Log, rotated\n\n', entry(2, 'Auditor', 'auditor', { tokens: 3100 }), entry(4, 'Coach', 'coach', { tokens: 800 }), entry(7, 'Coach', 'coach', { tokens: 99 })].join('');
 

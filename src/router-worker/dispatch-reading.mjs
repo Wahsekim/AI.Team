@@ -28,7 +28,7 @@ function entriesOf(text) {
   }
   return entries;
 }
-const usable = found => found.role && found.completed && found.tokens > 0;
+const usable = found => found.role && found.completed && found.tokens > 0 && Number.isSafeInteger(found.entry);
 
 const readText = (instance, path) => { try { return { text: readFileSync(join(instance, path), 'utf8') }; } catch (error) { return { error: `${path} cannot be read (${error.code ?? error.message})` }; } };
 function archivesOf(instance) {
@@ -38,10 +38,10 @@ function archivesOf(instance) {
 
 export function dispatchReading(instance) {
   let archives; try { archives = archivesOf(instance); } catch (error) { return problem(`${LIFECYCLE_ARCHIVE} cannot be listed (${error.code ?? error.message})`); }
-  // The active log first: an entry number found twice is its.
+  // The active log first: a dispatch found whole twice is its. A rotation leaves it one line of an entry the archive holds whole.
   const read = [LIFECYCLE, ...archives].map(path => readText(instance, path)), failed = read.find(file => file.error);
   if (failed) return problem(failed.error);
-  const seen = new Set(), kept = read.flatMap(file => entriesOf(file.text)).filter(found => !seen.has(found.entry) && seen.add(found.entry)).filter(usable).sort((a, b) => a.entry - b.entry);
+  const seen = new Set(), kept = read.flatMap(file => entriesOf(file.text)).filter(usable).filter(found => !seen.has(found.entry) && seen.add(found.entry)).sort((a, b) => a.entry - b.entry);
   return Object.fromEntries(ROLES.map(role => [role, kept.filter(found => found.role === role).map(({ entry, tokens }) => ({ entry, tokens }))]));
 }
 
