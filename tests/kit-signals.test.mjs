@@ -1,0 +1,176 @@
+// The kit's signals, read from the archived batches of a Router/Worker team (docs/kit-signals.md).
+// Synthetic records only: the ids, paths and figures below are invented.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { FIRST_PASS_DROP, METHOD_STREAK_BOUND, REVIEW_RISE, TOKEN_RISE, WINDOW, historyOf, signalsOf } from '../src/router-worker/signals.mjs';
+import { readArchive } from '../src/router-worker/measures.mjs';
+import { archived, call, instanceWith, passed } from './fixtures/router-worker/archive.mjs';
+
+const SCRIPT = fileURLToPath(new URL('../scripts/kit-signals.mjs', import.meta.url));
+const day = n => new Date(Date.UTC(2030, 0, 1) + n * 3600e3).toISOString();
+// Runs numbered in the order they opened; `make(n)` gives the options of run n.
+const runs = (count, make = () => ({}), from = 0) => Array.from({ length: count }, (_, index) => {
+  const n = from + index;
+  return archived({ runId: `rw-${String(n).padStart(3, '0')}`, openedAt: day(n), ...make(n) });
+});
+// The signals after each run of the history, oldest first.
+const timeline = archived => { const history = historyOf(archived); return history.map((_, k) => signalsOf(history.slice(0, k + 1))); };
+const stateOf = (signals, id) => signals.find(signal => signal.id === id)?.state ?? null;
+const states = (archived, id) => timeline(archived).map(signals => stateOf(signals, id));
+
+const unverified = { committedTree: 'not-verified' };
+const committedNothing = { aborted: true, made: ['T-1'] };
+
+test('the fold opens a signal once, reports it worse, same, unknown while open, then cleared and gone', () => {
+  const make = n => n === 0 || n === 1 ? unverified : n >= 2 && n < 2 + WINDOW ? committedNothing : {};
+  const history = runs(2 + WINDOW + 3, make);
+  const seen = states(history, 'unverified-commit');
+  assert.deepEqual(seen.slice(0, 2), ['new', 'worse']);
+  assert.deepEqual(seen.slice(2, 1 + WINDOW), Array(WINDOW - 1).fill('same'), 'still breached while an unverified run is in the window');
+  assert.equal(seen[1 + WINDOW], 'unknown', 'a window of runs with no commit record says nothing');
+  assert.deepEqual(seen.slice(2 + WINDOW), ['cleared', null, null]);
+  const open = timeline(history);
+  assert.deepEqual(open[1].find(signal => signal.id === 'unverified-commit'), { id: 'unverified-commit', state: 'worse', value: 2, bound: 0, since: 'rw-000', detail: 'rw-000, rw-001' });
+  const unknown = open[1 + WINDOW].find(signal => signal.id === 'unverified-commit');
+  assert.equal(unknown.since, 'rw-000', 'an open signal stays open while its reading is unknown');
+  assert.equal(unknown.value, null);
+  assert.match(unknown.reason, /\S{3}/);
+});
+
+test('a signal is worse only against the value it last reported as new or worse, not against a same', () => {
+  const seen = states(runs(9, n => [0, 1, 2, 6, 7, 8].includes(n) ? unverified : {}), 'unverified-commit');
+  assert.deepEqual(seen, ['new', 'worse', 'worse', 'same', 'same', 'same', 'same', 'same', 'same'], 'back at 3 after a dip to 2 is not news');
+});
+
+test('a comparison signal goes worse past its reported value by the margin that opened it, then clears', () => {
+  const exec = n => n < WINDOW ? 100 : n < 2 * WINDOW ? 200 : n === 2 * WINDOW ? 1000 : 100;
+  const seen = states(runs(4 * WINDOW, n => ({ calls: [call('T-1', 'exec', exec(n))] })), 'tokens-per-ticket-exec');
+  assert.deepEqual(seen.slice(2 * WINDOW - 1, 2 * WINDOW + 1), ['new', 'worse']);
+  const tail = seen.slice(2 * WINDOW + 1), cleared = tail.indexOf('cleared');
+  assert.ok(cleared > 0 && tail.slice(0, cleared).every(state => state === 'same'), `same until cleared: ${tail}`);
+  assert.ok(tail.slice(cleared + 1).every(state => state === null), 'reported cleared once');
+});
+
+test('a signal that was never open and cannot be read is unknown with a reason, never 0', () => {
+  const [signals] = timeline(runs(1, () => ({ settlement: 'none', ...committedNothing })));
+  const notMetered = signals.find(signal => signal.id === 'not-metered');
+  assert.deepEqual({ ...notMetered, reason: typeof notMetered.reason }, { id: 'not-metered', state: 'unknown', value: null, bound: null, since: null, detail: null, reason: 'string' });
+  for (const id of ['method-not-selected', 'review-rate', 'first-pass-rate', 'unverified-commit']) assert.equal(stateOf(signals, id), 'unknown', id);
+});
+
+test('a quiet history reports no signal it could read', () => {
+  const last = timeline(runs(2 * WINDOW, () => ({ methods: { check: 'method-a' }, calls: [call('T-1', 'exec', 100)] }))).at(-1);
+  assert.deepEqual(last.filter(signal => signal.state !== 'unknown'), []);
+});
+
+test('an unverified commit with the PM exception reason is not a signal', () => {
+  assert.deepEqual(states(runs(1, () => ({ ...unverified, exception: 'ran the suite on the commits: green' })), 'unverified-commit'), [null]);
+});
+
+test('runs settled as not metered in the window open a signal that clears when they leave it', () => {
+  const seen = states(runs(1 + WINDOW, n => n === 0 ? { settlement: 'not-metered' } : {}), 'not-metered');
+  assert.equal(seen[0], 'new');
+  assert.equal(seen[WINDOW], 'cleared');
+});
+
+test('method-not-selected counts the latest batches where no ticket chose a method, skips unrecorded ones, and opens once', () => {
+  const none = { methods: { check: 'none' } }, opens = METHOD_STREAK_BOUND + 1;
+  const make = n => n === 0 ? { methods: { check: 'method-a' } } : n === 2 ? {} : n < opens + 4 ? none : { methods: { check: 'method-a', exec: 'none' } };
+  const history = runs(opens + 5, make);
+  const seen = states(history, 'method-not-selected');
+  const opened = seen.indexOf('new');
+  assert.equal(opened, opens + 1, 'the unrecorded batch is skipped, not counted');
+  assert.deepEqual(seen.slice(opened + 1, opens + 4), Array(opens + 3 - opened).fill('same'), 'a longer streak is the same signal');
+  assert.equal(seen[opens + 4], 'cleared');
+  assert.equal(timeline(history)[opened].find(signal => signal.id === 'method-not-selected').value, opens);
+  assert.equal(states(runs(2), 'method-not-selected')[1], 'unknown', 'no batch records methods');
+});
+
+test('tokens per committed ticket of a duty are judged in the window against all earlier metered runs', () => {
+  const high = Math.ceil(100 * (1 + TOKEN_RISE)) + 10;
+  const make = n => ({ calls: [call('T-1', 'exec', n < WINDOW ? 100 : high), call('T-1', 'check', 50), call(null, 'guard', 5)] });
+  const history = runs(2 * WINDOW, make);
+  const last = timeline(history).at(-1);
+  assert.deepEqual(last.find(signal => signal.id === 'tokens-per-ticket-exec'), { id: 'tokens-per-ticket-exec', state: 'new', value: high, bound: Math.round(100 * (1 + TOKEN_RISE)), since: history.at(-1).runId,
+    detail: `${high} in the last ${WINDOW} metered runs that called exec against 100 over ${WINDOW} earlier` });
+  assert.equal(stateOf(last, 'tokens-per-ticket-check'), null);
+  assert.equal(stateOf(last, 'tokens-per-run-guard'), null);
+  const short = timeline(runs(2 * WINDOW - 1, make)).at(-1).find(signal => signal.id === 'tokens-per-ticket-exec');
+  assert.equal(short.state, 'unknown');
+  assert.match(short.reason, /earlier/);
+});
+
+test('the Guardian runs once per run, so its tokens are judged per run and a smaller batch is not a rise', () => {
+  const batch = (n, guard) => n < WINDOW ? { tickets: ['T-1', 'T-2', 'T-3'], calls: [call(null, 'guard', 30)] } : { calls: [call(null, 'guard', guard)] };
+  assert.equal(stateOf(timeline(runs(2 * WINDOW, n => batch(n, 30))).at(-1), 'tokens-per-run-guard'), null);
+  const risen = timeline(runs(2 * WINDOW, n => batch(n, 60))).at(-1).find(signal => signal.id === 'tokens-per-run-guard');
+  assert.deepEqual([risen.state, risen.value, risen.bound], ['new', 60, Math.round(30 * (1 + TOKEN_RISE))]);
+});
+
+test('a duty is judged only over the runs that called it: one that first appears is unknown, not a rise from 0', () => {
+  const make = n => ({ calls: [call('T-1', 'exec', 100), ...(n >= 2 * WINDOW - 2 ? [call(null, 'guard', 5)] : [])] });
+  const guard = timeline(runs(2 * WINDOW, make)).at(-1).find(signal => signal.id === 'tokens-per-run-guard');
+  assert.equal(guard.state, 'unknown');
+  assert.match(guard.reason, /guard/);
+  const restarted = runs(1, () => ({ calls: [call('T-1', 'exec', 100)], findings: [{ code: 'CALL_ABANDONED', ticket: 'T-1', duty: 'check', attempt: 1, agentId: 'a-old', tokens: 40 }] }));
+  assert.equal(stateOf(timeline(restarted).at(-1), 'tokens-per-ticket-check'), 'unknown', 'a duty seen only in a restarted call has its row');
+});
+
+test('a run settled as not metered is not one of the metered runs the token signals compare', () => {
+  const make = n => n === WINDOW ? { settlement: 'not-metered' } : { calls: [call('T-1', 'exec', 100)] };
+  assert.equal(states(runs(2 * WINDOW, make), 'tokens-per-ticket-exec').at(-1), 'unknown');
+});
+
+test('the review rate is judged in the window against earlier runs, and names the causes that grew', () => {
+  const flagged = id => ({ id, status: 'passed', review: { required: ['security'], because: [{ reviewer: 'security', trigger: 'kit.migration', path: 'db/m1.sql' }] } });
+  const make = n => n < WINDOW ? {} : { afterTickets: [flagged('T-1')] };
+  const signal = timeline(runs(2 * WINDOW, make)).at(-1).find(entry => entry.id === 'review-rate');
+  assert.deepEqual({ state: signal.state, value: signal.value, bound: signal.bound }, { state: 'new', value: 1, bound: REVIEW_RISE });
+  assert.match(signal.detail, /kit\.migration 0 -> 1/);
+});
+
+test('the first-pass rate is judged in the window against earlier runs, and names the recorded outcomes', () => {
+  const make = n => n < WINDOW ? {} : { results: [{ ...passed('T-1'), attempts: 2 }] };
+  const signal = timeline(runs(2 * WINDOW, make)).at(-1).find(entry => entry.id === 'first-pass-rate');
+  assert.deepEqual({ state: signal.state, value: signal.value, bound: signal.bound }, { state: 'new', value: 0, bound: Math.round((1 - FIRST_PASS_DROP) * 100) / 100 });
+  assert.match(signal.detail, /passed on attempt 2: 5/);
+  assert.equal(states(runs(2 * WINDOW - 1, make), 'first-pass-rate').at(-1), 'unknown');
+});
+
+test('the history is the trusted business runs in the order they opened, without smoke runs', () => {
+  const late = archived({ runId: 'rw-a', openedAt: day(9) }), early = archived({ runId: 'rw-b', openedAt: day(1) });
+  const smoke = archived({ runId: 'rw-c', openedAt: day(5), tickets: ['SMOKE-1'] });
+  const untrusted = archived({ runId: 'rw-d', openedAt: day(6) });
+  untrusted.records.batch = { state: 'unreadable' };
+  assert.deepEqual(historyOf([late, early, smoke, untrusted]).map(run => run.runId), ['rw-b', 'rw-a']);
+  const twin = archived({ runId: 'rw-0', openedAt: day(9) }), undated = archived({ runId: 'rw-e' });
+  assert.deepEqual(historyOf([late, twin, early, undated]).map(run => run.runId), ['rw-b', 'rw-0', 'rw-a'], 'run id breaks a tie; a batch with no opening time has no place in the order');
+});
+
+test('the command prints the signals at the last run or at --as-of, with --json, and refuses what it cannot read', t => {
+  const history = runs(3, n => n === 0 ? unverified : {});
+  const root = instanceWith([...history, archived({ runId: 'rw-smoke', openedAt: day(1), tickets: ['SMOKE-1'] })]);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' });
+  const json = run('--instance', root, '--as-of', 'rw-000', '--json');
+  assert.equal(json.status, 0, json.stderr);
+  const record = JSON.parse(json.stdout);
+  assert.equal(record.asOf, 'rw-000');
+  assert.deepEqual(record.signals, signalsOf(historyOf(readArchive(root)).slice(0, 1)), '--as-of is the answer of the shorter history');
+  assert.equal(stateOf(record.signals, 'unverified-commit'), 'new');
+  const table = run('--instance', root);
+  assert.equal(table.status, 0, table.stderr);
+  assert.match(table.stdout, /^Signals as of rw-002 \(3 business runs\)/);
+  assert.match(table.stdout, /unverified-commit\s+same\s+1\s+bound 0\s+since rw-000\s+rw-000/);
+  assert.match(table.stdout, /first-pass-rate\s+unknown: /);
+  assert.equal(run('--instance', join(root, 'absent')).status, 2);
+  assert.equal(run('--instance', root, '--as-of', 'rw-999').status, 2);
+  assert.equal(run('--instance', root, '--as-of', 'rw-smoke').status, 2, 'a smoke run is not in the history');
+  assert.equal(run('--instance').status, 1);
+  assert.equal(run('--instance', root, '--as-of').status, 1);
+  assert.equal(run('--instance', root, '--csv').status, 1);
+});

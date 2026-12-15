@@ -1,0 +1,40 @@
+// Synthetic archived batches of a Router/Worker team, as measures.mjs reads them. The ids, paths and figures are invented.
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { digest } from '../../../src/loop/contracts.mjs';
+
+export const seal = body => ({ ...body, digest: digest(body) });
+export const read = value => ({ state: 'read', value });
+export const call = (ticket, duty, tokens) => ({ ticket, duty, attempt: duty === 'guard' ? null : 1, agentId: `a-${ticket}-${duty}`, tokens, finished: true });
+export const passed = ticket => ({ ticket, attempts: 1, workerStatus: 'succeeded', verificationStatus: 'passed', workerTokens: 10, verifierTokens: 5, priorAttempts: [] });
+export const ticketCalls = (ticket, exec, check) => [call(ticket, 'exec', exec), call(ticket, 'check', check)];
+
+// One archived run as the reader returns it. `results` and `afterTickets` default to every ticket passing on its first attempt;
+// `methods`, when given, is the method choice recorded for every ticket of the batch.
+export function archived({ runId, openedAt, methods, tickets = ['T-1'], results, afterTickets, reviews = {}, settlement = 'metered', calls = [], reviewCalls = [],
+  committed = tickets, committedTree = 'verified', exception, halt = 'count-complete', aborted = false, made = [], findings = [], guardian = 3 }) {
+  const batch = seal({ schemaVersion: 1, stage: 'batch-open', runId, ...(openedAt ? { openedAt } : {}), tickets: tickets.map(id => ({ id, ...(methods ? { methods } : {}) })) });
+  const result = { runId, haltReason: halt, ...(guardian === null ? {} : { guardianTokens: guardian }), results: results ?? tickets.map(passed) };
+  const after = seal({ schemaVersion: 1, stage: 'batch-closed', runId, batchDigest: batch.digest, returnDigest: digest(result), reviews,
+    tickets: afterTickets ?? tickets.map(id => ({ id, status: 'passed', changedPaths: [`src/${id}.txt`] })) });
+  const settled = settlement === 'metered' ? seal({ schemaVersion: 1, stage: 'batch-settled', runId, batchDigest: batch.digest, afterDigest: after.digest, calls, reviews: reviewCalls, findings })
+    : settlement === 'not-metered' ? seal({ schemaVersion: 1, stage: 'batch-not-metered', runId, reason: 'transcripts gone' }) : null;
+  const verification = { committedTree, ...(committedTree === 'verified' ? {} : { reason: 'no command was run', ...(exception ? { exception } : {}) }) };
+  const commit = aborted ? null : seal({ schemaVersion: 1, stage: 'batch-committed', runId, batchDigest: batch.digest, afterDigest: after.digest, commits: committed.map(ticket => ({ ticket, sha: 'f'.repeat(40) })), verification });
+  const abandoned = aborted ? seal({ schemaVersion: 1, stage: 'batch-archived-without-commit', runId, commitsMade: made.map(ticket => `${ticket} ${'f'.repeat(8)}`) }) : null;
+  const missing = { state: 'missing' };
+  return { runId, records: { batch: read(batch), after: read(after), result: read(result), settlement: settled ? read(settled) : missing,
+    commit: commit ? read(commit) : missing, abandoned: abandoned ? read(abandoned) : missing } };
+}
+
+// An instance root whose batches folder holds the given runs; the caller removes it.
+export function instanceWith(runs) {
+  const root = mkdtempSync(join(tmpdir(), 'kit-archive-'));
+  const files = { batch: 'batch.json', after: 'after.json', result: 'return.json', settlement: 'settlement.json', commit: 'commit.json', abandoned: 'abandoned.json' };
+  for (const { runId, records } of runs) {
+    mkdirSync(join(root, 'batches', runId), { recursive: true });
+    for (const [key, record] of Object.entries(records)) if (record.state === 'read') writeFileSync(join(root, 'batches', runId, files[key]), JSON.stringify(record.value));
+  }
+  return root;
+}

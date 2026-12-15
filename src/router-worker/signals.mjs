@@ -1,0 +1,134 @@
+import { causeOf, committedOf, committedUnverified, deliveryOf, firstPassOf, hasCommitOutcome, trusted } from './measures.mjs';
+
+// The kit's signals: what is out of bounds in a team's archived batches, each with a stable id and a state (docs/kit-signals.md).
+// Reads only, no model. The thresholds were calibrated on a real team's history (docs/kit-signals.md, "Thresholds").
+export const WINDOW = 5;
+export const TOKEN_RISE = 0.5;
+export const REVIEW_RISE = 0.2;
+export const FIRST_PASS_DROP = 0.2;
+export const METHOD_STREAK_BOUND = 2;
+
+const sum = (list, of) => list.reduce((total, item) => total + of(item), 0);
+const round = value => Math.round(value * 100) / 100;
+const unknown = reason => ({ known: false, reason });
+const reading = ({ value, bound, breached, detail }) => ({ known: true, value, bound, breached, detail });
+const tally = keys => keys.reduce((counts, key) => ({ ...counts, [key]: (counts[key] ?? 0) + 1 }), {});
+const listed = counts => Object.entries(counts).sort(([, a], [, b]) => b - a).map(([key, n]) => `${key}: ${n}`).join(', ');
+
+// The trusted business runs of an archive in the order they opened; a batch that does not say when it opened has no place in it.
+export function historyOf(archived) {
+  return archived.map(run => ({ runId: run.runId, ...trusted(run) })).filter(run => run.kind === 'business' && typeof run.batch.openedAt === 'string')
+    .sort((a, b) => a.batch.openedAt.localeCompare(b.batch.openedAt) || a.runId.localeCompare(b.runId));
+}
+
+// The last WINDOW runs that hold what a figure needs, against every earlier one. Unknown when either side has fewer than WINDOW
+// runs or a figure has nothing to divide.
+function compared(history, usable, figure, what) {
+  const runs = history.filter(usable), window = runs.slice(-WINDOW), earlier = runs.slice(0, -WINDOW);
+  if (earlier.length < WINDOW) return { reason: `${runs.length} ${what}: the last ${WINDOW} and the earlier history need ${WINDOW} each` };
+  const now = figure(window), before = figure(earlier);
+  return now === null || before === null ? { reason: `no committed ticket in the ${now === null ? 'last' : 'earlier'} ${what}` } : { now, before, window, earlier };
+}
+
+const methodChosen = run => run.batch.tickets.some(ticket => Object.values(ticket?.methods ?? {}).some(choice => choice !== 'none'));
+const METHOD = {
+  id: 'method-not-selected',
+  // A streak grows by one with each batch; its length is not news.
+  worse: () => false,
+  read(history) {
+    const recorded = history.filter(run => Array.isArray(run.batch.tickets) && run.batch.tickets.some(ticket => ticket?.methods));
+    if (!recorded.length) return unknown('no batch records the method choice of its tickets');
+    const streak = recorded.length - 1 - recorded.findLastIndex(methodChosen);
+    return reading({ value: streak, bound: METHOD_STREAK_BOUND, breached: streak > METHOD_STREAK_BOUND, detail: `no ticket chose a method in the last ${streak} batch(es) that record the choice` });
+  },
+};
+
+// The Guardian runs once per run whatever the batch holds, so its tokens are set against runs; the other duties against committed tickets.
+const per = duty => duty === 'guard' ? 'run' : 'ticket';
+const spendOf = run => { const delivery = deliveryOf(run); return delivery ? [...delivery.calls, ...delivery.restarted] : []; };
+const dutyFigure = duty => runs => {
+  const over = per(duty) === 'run' ? runs.length : sum(runs, run => deliveryOf(run).committed);
+  return over ? sum(runs.flatMap(spendOf).filter(entry => entry.duty === duty), entry => entry.tokens) / over : null;
+};
+const dutiesOf = history => [...new Set(history.flatMap(spendOf).map(entry => entry.duty).filter(duty => typeof duty === 'string'))].sort();
+const tokensRow = duty => ({
+  id: `tokens-per-${per(duty)}-${duty}`,
+  worse: (now, then) => now > Math.round(then * (1 + TOKEN_RISE)),
+  read(history) {
+    // Only the runs that called the duty: one that first appears has no earlier figure, which is not a figure of 0.
+    const found = compared(history, run => spendOf(run).some(entry => entry.duty === duty), dutyFigure(duty), `metered business runs that called ${duty}`);
+    if (found.reason) return unknown(found.reason);
+    const value = Math.round(found.now), bound = Math.round(found.before * (1 + TOKEN_RISE));
+    return reading({ value, bound, breached: value > bound, detail: `${value} in the last ${WINDOW} metered runs that called ${duty} against ${Math.round(found.before)} over ${found.earlier.length} earlier` });
+  },
+});
+
+const lastRuns = history => history.slice(-WINDOW);
+const countRow = ({ id, of, hit, none }) => ({
+  id,
+  worse: (now, then) => now > then,
+  read(history) {
+    const runs = lastRuns(history).filter(of), hits = runs.filter(hit);
+    if (!runs.length) return unknown(none);
+    return reading({ value: hits.length, bound: 0, breached: hits.length > 0, detail: hits.length ? hits.map(run => run.runId).join(', ') : null });
+  },
+});
+const UNVERIFIED = countRow({ id: 'unverified-commit', of: hasCommitOutcome, hit: run => committedUnverified(run) && typeof run.commit.verification.exception !== 'string',
+  none: `no run of the last ${WINDOW} has a commit record` });
+const NOT_METERED = countRow({ id: 'not-metered', of: run => run.settlement, hit: run => run.settlement.stage === 'batch-not-metered',
+  none: `no run of the last ${WINDOW} has a settlement` });
+
+const committedTickets = run => committedOf(run)?.map(id => (run.after?.tickets ?? []).find(ticket => ticket?.id === id)) ?? [];
+const flagged = ticket => ticket.review?.required?.length > 0;
+const causeShares = runs => {
+  const tickets = runs.flatMap(committedTickets);
+  return Object.fromEntries(Object.entries(tally(tickets.filter(flagged).flatMap(ticket => [...new Set((ticket.review.because ?? []).map(causeOf))]))).map(([cause, n]) => [cause, n / tickets.length]));
+};
+const REVIEW = {
+  id: 'review-rate',
+  worse: (now, then) => now > round(then + REVIEW_RISE),
+  read(history) {
+    const usable = run => run.after && committedTickets(run).length > 0 && committedTickets(run).every(Boolean);
+    const share = runs => { const tickets = runs.flatMap(committedTickets); return tickets.filter(flagged).length / tickets.length; };
+    const found = compared(history, usable, share, 'business runs with committed tickets and an intact after');
+    if (found.reason) return unknown(found.reason);
+    const value = round(found.now), bound = round(found.before + REVIEW_RISE), now = causeShares(found.window), before = causeShares(found.earlier);
+    const grew = Object.keys(now).filter(cause => now[cause] > (before[cause] ?? 0)).map(cause => `${cause} ${round(before[cause] ?? 0)} -> ${round(now[cause])}`);
+    return reading({ value, bound, breached: value > bound, detail: `share of committed tickets under review; grew: ${grew.join(', ') || 'no cause'}` });
+  },
+};
+
+const judgedTickets = run => run.result.results.map(entry => firstPassOf(entry, (run.after.tickets ?? []).find(ticket => ticket?.id === entry?.ticket)?.status)).filter(entry => !entry.excluded);
+const FIRST_PASS = {
+  id: 'first-pass-rate',
+  worse: (now, then) => now < round(then - FIRST_PASS_DROP),
+  read(history) {
+    const usable = run => run.result && run.after && Array.isArray(run.result.results) && judgedTickets(run).length > 0;
+    const rate = runs => { const judged = runs.flatMap(judgedTickets); return judged.filter(entry => entry.first).length / judged.length; };
+    const found = compared(history, usable, rate, 'business runs with a ticket a worker ran');
+    if (found.reason) return unknown(found.reason);
+    const value = round(found.now), bound = round(found.before - FIRST_PASS_DROP);
+    const reasons = tally(found.window.flatMap(judgedTickets).filter(entry => !entry.first).map(entry => entry.reason));
+    return reading({ value, bound, breached: value < bound, detail: `not first pass in the last ${WINDOW}: ${listed(reasons) || 'none'}` });
+  },
+};
+
+const rowsOf = history => [METHOD, ...dutiesOf(history).map(tokensRow), UNVERIFIED, NOT_METERED, REVIEW, FIRST_PASS];
+
+// One signal at one run, from its reading there and what was open after the run before. `open` is what the next run starts from.
+function judged(row, found, prior, runId) {
+  const shape = (state, since) => ({ id: row.id, state, value: found.value, bound: found.bound, since, detail: found.detail });
+  if (!found.known) return { signal: { id: row.id, state: 'unknown', value: null, bound: null, since: prior?.since ?? null, detail: null, reason: found.reason }, open: prior };
+  if (!found.breached) return { signal: prior ? shape('cleared', prior.since) : null, open: null };
+  const state = !prior ? 'new' : row.worse(found.value, prior.reported) ? 'worse' : 'same', since = prior?.since ?? runId;
+  return { signal: shape(state, since), open: { since, reported: state === 'same' ? prior.reported : found.value } };
+}
+
+// The signals after the last run of a history: open ones, and those that changed state at that run. A fold, so the same archive gives the same answer.
+export function signalsOf(history) {
+  return history.reduce(({ open }, run, index) => {
+    const past = history.slice(0, index + 1);
+    const step = rowsOf(past).map(row => ({ id: row.id, ...judged(row, row.read(past), open[row.id], run.runId) }));
+    return { open: Object.fromEntries(step.filter(entry => entry.open).map(entry => [entry.id, entry.open])), signals: step.map(entry => entry.signal).filter(Boolean) };
+  }, { open: {}, signals: [] }).signals;
+}

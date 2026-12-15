@@ -2,37 +2,15 @@
 // Synthetic records only: the ids, paths and figures below are invented.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { digest } from '../src/loop/contracts.mjs';
 import { measuresOf, readArchive } from '../src/router-worker/measures.mjs';
+import { archived, call, instanceWith, passed, read, seal, ticketCalls } from './fixtures/router-worker/archive.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../scripts/kit-measures.mjs', import.meta.url));
-const seal = body => ({ ...body, digest: digest(body) });
-const read = value => ({ state: 'read', value });
-const call = (ticket, duty, tokens) => ({ ticket, duty, attempt: duty === 'guard' ? null : 1, agentId: `a-${ticket}-${duty}`, tokens, finished: true });
-const passed = ticket => ({ ticket, attempts: 1, workerStatus: 'succeeded', verificationStatus: 'passed', workerTokens: 10, verifierTokens: 5, priorAttempts: [] });
-
-// One archived run as the reader returns it. `results` and `afterTickets` default to every ticket passing on its first attempt.
-function archived({ runId, tickets = ['T-1'], results, afterTickets, reviews = {}, settlement = 'metered', calls = [], reviewCalls = [],
-  committed = tickets, committedTree = 'verified', exception, halt = 'count-complete', aborted = false, made = [], findings = [], guardian = 3 }) {
-  const batch = seal({ schemaVersion: 1, stage: 'batch-open', runId, tickets: tickets.map(id => ({ id })) });
-  const result = { runId, haltReason: halt, ...(guardian === null ? {} : { guardianTokens: guardian }), results: results ?? tickets.map(passed) };
-  const after = seal({ schemaVersion: 1, stage: 'batch-closed', runId, batchDigest: batch.digest, returnDigest: digest(result), reviews,
-    tickets: afterTickets ?? tickets.map(id => ({ id, status: 'passed', changedPaths: [`src/${id}.txt`] })) });
-  const settled = settlement === 'metered' ? seal({ schemaVersion: 1, stage: 'batch-settled', runId, batchDigest: batch.digest, afterDigest: after.digest, calls, reviews: reviewCalls, findings })
-    : settlement === 'not-metered' ? seal({ schemaVersion: 1, stage: 'batch-not-metered', runId, reason: 'transcripts gone' }) : null;
-  const verification = { committedTree, ...(committedTree === 'verified' ? {} : { reason: 'no command was run', ...(exception ? { exception } : {}) }) };
-  const commit = aborted ? null : seal({ schemaVersion: 1, stage: 'batch-committed', runId, batchDigest: batch.digest, afterDigest: after.digest, commits: committed.map(ticket => ({ ticket, sha: 'f'.repeat(40) })), verification });
-  const abandoned = aborted ? seal({ schemaVersion: 1, stage: 'batch-archived-without-commit', runId, commitsMade: made.map(ticket => `${ticket} ${'f'.repeat(8)}`) }) : null;
-  const missing = { state: 'missing' };
-  return { runId, records: { batch: read(batch), after: read(after), result: read(result), settlement: settled ? read(settled) : missing,
-    commit: commit ? read(commit) : missing, abandoned: abandoned ? read(abandoned) : missing } };
-}
-const ticketCalls = (ticket, exec, check) => [call(ticket, 'exec', exec), call(ticket, 'check', check)];
 // Two metered business runs: 3 committed tickets, 8 calls, 730 call tokens and 200 review tokens.
 const RUN_A = archived({ runId: 'rw-a', tickets: ['T-1', 'T-2'], calls: [...ticketCalls('T-1', 100, 50), ...ticketCalls('T-2', 100, 50), call(null, 'guard', 10)],
   reviewCalls: [{ reviewer: 'security', attempt: 1, spentTokens: 200 }],
@@ -194,16 +172,6 @@ test('output tokens count every earlier attempt, and are unknown for a run whose
   assert.equal(measuresOf([retried]).measures.outputTokensPerCommittedTicket.numerator, 15 + 22 + 3);
   assert.equal(measuresOf([archived({ runId: 'rw-x', guardian: null })]).measures.outputTokensPerCommittedTicket.coverage.known, 0);
 });
-
-function instanceWith(runs) {
-  const root = mkdtempSync(join(tmpdir(), 'kit-measures-'));
-  const files = { batch: 'batch.json', after: 'after.json', result: 'return.json', settlement: 'settlement.json', commit: 'commit.json', abandoned: 'abandoned.json' };
-  for (const { runId, records } of runs) {
-    mkdirSync(join(root, 'batches', runId), { recursive: true });
-    for (const [key, record] of Object.entries(records)) if (record.state === 'read') writeFileSync(join(root, 'batches', runId, files[key]), JSON.stringify(record.value));
-  }
-  return root;
-}
 
 test('the reader loads every archived run and marks a file that does not parse as unreadable', t => {
   const root = instanceWith([RUN_A, RUN_B]);
