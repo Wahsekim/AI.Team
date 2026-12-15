@@ -175,7 +175,7 @@ gives both procedures.
   fails on a history folder or a dated file under `docs/`, and on a
   README over 200 lines.
 - **Run the checks before a change lands.** From the repository root:
-  `scripts/validate-team.sh .` and `node --test tests/*.test.mjs`.
+  `scripts/fast-checks.sh --all` (seconds) and `node --test tests/*.test.mjs`.
 - **Decisions.** Architecture decisions are ADRs in [decisions/](decisions/README.md),
   which lists the status of each. An ADR takes effect when the owner ratifies it.
 - **Language.** Documentation is written in English.
