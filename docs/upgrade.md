@@ -84,6 +84,18 @@ from `profiles/stack.md` into `agents/worker-exec.md` and
 ([batch-reference.md](design/router-worker/batch-reference.md), "The workers'
 rules").
 
+A Router/Worker team: `rw-batch.mjs commit` refuses a tree the kit did not
+verify, which it used to commit as `not-verified`, and commits nothing (ADR
+0010, amendment of 2026-12-15). On that refusal the PM runs the tickets'
+verification commands on a tree that holds only the planned commits, then
+commits with `commit --not-verified "<reason>"`, the reason saying what was
+run and what it showed, or archives the batch with `abort`. Every batch
+whose tree held a path no planned commit holds meets this refusal, a batch
+started as is with a changed path among them; `after`'s `next` names
+the cause and its remedy. `--verified-only` is gone: drop it from any note or
+script that passes it. No instance file changes
+([batch-reference.md](design/router-worker/batch-reference.md), "Commit").
+
 ## Legacy single-root deployments
 
 A deployment bootstrapped inside a clone of this repository keeps project state

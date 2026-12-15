@@ -10,7 +10,7 @@ import { resolveBatch } from '../src/router-worker/review-resolve.mjs';
 import { live, ticket, runBatch, engineRun, reportOf, failing, transcriptOf } from './fixtures/router-worker/review.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 
-const DEP = 'src/list/b.js', RESOLUTION = 'rw-batch-resolution.json';
+const DEP = 'src/list/b.js', RESOLUTION = 'rw-batch-resolution.json', REASON = 'ran the commands on the planned commits: all passed';
 const ITEMS = [ticket('US-01', ['src/authz.js']), ticket('US-02', [DEP], { dependsOn: ['US-01'] }), ticket('US-03', ['src/list/c.js'])];
 const EDITS = { 'src/authz.js': '// a\n', [DEP]: '// b\n', 'src/list/c.js': '// c\n' };
 
@@ -45,7 +45,7 @@ test('resolve run again removes the held work the journal names, and the command
   assert.deepEqual(resumed.verification.wrote, []);
   assert.ok(!fs.existsSync(join(f.product, DEP)) && !fs.existsSync(join(f.product, 'src/authz.js')));
   for (const entry of resumed.removed) assert.ok(fs.existsSync(join(f.root, entry.patch)), `${entry.patch} is kept`);
-  const done = commitBatch({ ...f.common, verifiedOnly: true });
+  const done = commitBatch(f.common);
   assert.equal(done.errors, undefined, JSON.stringify(done));
   assert.deepEqual([done.commits.map(commit => commit.ticket), done.verification.committedTree, done.left], [['US-03'], 'verified', []]);
 });
@@ -74,7 +74,7 @@ test('a removal done before a resolve died is not judged again: a command that w
 });
 
 // Review R02-01, through resolve: its run of the commands on what is left is held to the rule after's run is.
-test('resolve\'s run of the commands that changes a tracked file outside the commits: strict commit refuses and names it', async t => {
+test('resolve\'s run of the commands that changes a tracked file outside the commits: commit refuses and names it', async t => {
   const f = live(t, { commands: ['pwd'] });
   fs.writeFileSync(join(f.product, 'schema-version.txt'), '1'); git(f.product, 'add', '.'); git(f.product, 'commit', '-qm', 'schema');
   await runBatch(f, ITEMS, EDITS);
@@ -83,10 +83,10 @@ test('resolve\'s run of the commands that changes a tracked file outside the com
   const resolved = resolveBatch({ ...f.common, run: recording([], root => fs.writeFileSync(join(root, 'schema-version.txt'), '2')) });
   assert.equal(resolved.errors, undefined, JSON.stringify(resolved));
   assert.deepEqual([resolved.verification.ran, resolved.verification.failed, resolved.verification.outside, resolved.verification.outsideTracked], [true, false, ['schema-version.txt'], ['schema-version.txt']]);
-  const start = git(f.product, 'rev-parse', 'HEAD'), strict = commitBatch({ ...f.common, verifiedOnly: true });
-  assert.match(strict.errors?.[0]?.reason ?? '', /changed schema-version\.txt, which no commit carries as they left it/);
+  const start = git(f.product, 'rev-parse', 'HEAD'), refused = commitBatch(f.common);
+  assert.match(refused.errors?.[0]?.reason ?? '', /changed schema-version\.txt, which no commit carries as they left it/);
   assert.equal(git(f.product, 'rev-parse', 'HEAD'), start);
-  const done = commitBatch(f.common);
+  const done = commitBatch({ ...f.common, notVerified: REASON });
   assert.deepEqual([done.errors, done.commits.map(commit => commit.ticket), done.verification.committedTree], [undefined, ['US-03'], 'not-verified']);
 });
 
@@ -105,15 +105,15 @@ async function editedBeforeResolve(t) {
   return f;
 }
 
-test('a hand edit outside the commits that resolve\'s run of the commands started on: strict commit refuses and names it, and the edit stays', async t => {
+test('a hand edit outside the commits that resolve\'s run of the commands started on: commit refuses and names it, and the edit stays', async t => {
   const f = await editedBeforeResolve(t), start = git(f.product, 'rev-parse', 'HEAD');
-  assert.match(commitBatch({ ...f.common, verifiedOnly: true }).errors?.[0]?.reason ?? '', /judged a tree that already held compat\.txt/);
+  assert.match(commitBatch(f.common).errors?.[0]?.reason ?? '', /judged a tree that already held compat\.txt/);
   assert.equal(git(f.product, 'rev-parse', 'HEAD'), start);
   assert.equal(fs.readFileSync(join(f.product, 'compat.txt'), 'utf8'), 'on');
 });
 
-test('the same hand edit under a plain commit: the ticket left is committed as not verified, and the edit stays in the tree and in left', async t => {
-  const f = await editedBeforeResolve(t), done = commitBatch(f.common);
+test('the same hand edit under --not-verified: the ticket left is committed as not verified, and the edit stays in the tree and in left', async t => {
+  const f = await editedBeforeResolve(t), done = commitBatch({ ...f.common, notVerified: REASON });
   assert.deepEqual([done.errors, done.commits.map(commit => commit.ticket), done.verification.committedTree, done.left], [undefined, ['US-02'], 'not-verified', ['compat.txt']]);
   assert.match(done.verification.reason, /judged a tree that already held compat\.txt/);
   assert.equal(fs.readFileSync(join(f.product, 'compat.txt'), 'utf8'), 'on');
@@ -128,7 +128,8 @@ test('an untracked output that after\'s run of the commands left in the tree cou
   const brief = f.brief('security');
   assert.equal(f.judge('security', transcriptOf(f, brief, { report: failing(reportOf(brief), 'US-01', 'kit.sec.secret-in-code') })).outcome, 'accepted');
   assert.equal(f.resolve().errors, undefined);
-  const done = commitBatch(f.common);
+  assert.match(commitBatch(f.common).errors?.[0]?.reason ?? '', /judged a tree that already held report\.txt/);
+  const done = commitBatch({ ...f.common, notVerified: REASON });
   assert.deepEqual([done.errors, done.commits.map(commit => commit.ticket), done.verification.committedTree], [undefined, ['US-02'], 'not-verified']);
   assert.match(done.verification.reason, /judged a tree that already held report\.txt/);
 });

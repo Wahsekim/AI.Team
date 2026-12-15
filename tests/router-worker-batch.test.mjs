@@ -358,13 +358,14 @@ async function ran(t, { tickets, agents = {}, edits = {}, hook = true, extra = {
   const { result } = await runWorkflow({ scriptPath: join(f.root, '.claude/workflows/run-n-rounds.js'), args: open.args, agentImpl, budgetImpl: budget });
   for (const [path, text] of Object.entries(edits)) { mkdirSync(join(f.product, path, '..'), { recursive: true }); writeFileSync(join(f.product, path), text); }
   if (hook) checksRan(f.root, open);
-  const after = () => afterBatch({ teamRoot: f.kit, instanceRoot: f.root, result }), commit = () => commitBatch({ teamRoot: f.kit, instanceRoot: f.root });
+  const after = () => afterBatch({ teamRoot: f.kit, instanceRoot: f.root, result }), commit = notVerified => commitBatch({ teamRoot: f.kit, instanceRoot: f.root, notVerified });
   const log = () => git(f.product, 'log', '--format=%s', `${open.productHead}..HEAD`).trim().split('\n').filter(Boolean).reverse();
   // The next batch opens only after this one is settled; a test that is about something else marks it as not metered.
   const unmetered = () => assert.equal(markNotMetered({ teamRoot: f.kit, instanceRoot: f.root, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
   return { ...f, open, result, guardianBrief, after, commit, log, unmetered, status: () => git(f.product, 'status', '--porcelain').trim() };
 }
 const two = [ticket('US-01', ['src/list/**', 'src/app.js'], { expectedPaths: ['src/app.js'] }), ticket('US-02', ['src/api/tags.js'], { commitMessage: 'feat(api): tags endpoint' })];
+const REASON = 'ran the commands on the planned commits: all passed';
 
 test('after matches the engine return, closes the boundary and frees the lock; commit makes one commit per ticket and archives the batch', async t => {
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'export const x = 2;\n', 'src/list/view.js': 'view\n', 'src/api/tags.js': 'tags\n' } });
@@ -400,7 +401,7 @@ test('a ticket that did not pass is not committed and is set aside as a patch; a
   assert.deepEqual(closed.setAside.map(entry => [entry.ticket, entry.state, entry.patch]), [['US-02', 'patch', `left/${f.open.runId}/US-02.patch`]]);
   assert.deepEqual(closed.findings.find(finding => finding.code === 'VERIFICATION_NOT_RUN')?.paths, ['package-lock.json'], 'the path of no ticket keeps the kit from verifying');
   assert.deepEqual(closed.commits.map(entry => entry.ticket), ['US-01']); assert.deepEqual(closed.left, ['package-lock.json']);
-  const done = f.commit();
+  const done = f.commit(REASON);
   assert.equal(done.errors, undefined, JSON.stringify(done.errors)); assert.deepEqual(f.log(), ['US-01: Ticket US-01']); assert.deepEqual(done.left, ['package-lock.json']);
   assert.match(f.read('pm-decisions.md'), /COMMITTED on work: 1 commit\(s\).*1 changed path\(s\) left uncommitted \(package-lock\.json\)/);
   // What is left makes the next batch refuse until the PM deals with it, or starts as is.
@@ -491,12 +492,12 @@ test('commit refuses when the product changed after the batch was closed, keeps 
   const { result } = await runWorkflow({ scriptPath: join(dirty.root, '.claude/workflows/run-n-rounds.js'), args: open.args, agentImpl: makeAgentImpl({}) });
   writeFileSync(join(dirty.product, 'src/a.js'), 'a\n'); checksRan(dirty.root, open);
   assert.equal(afterBatch({ teamRoot: dirty.kit, instanceRoot: dirty.root, result }).errors, undefined);
-  assert.equal(commitBatch({ teamRoot: dirty.kit, instanceRoot: dirty.root }).errors, undefined);
+  assert.equal(commitBatch({ teamRoot: dirty.kit, instanceRoot: dirty.root, notVerified: REASON }).errors, undefined);
   assert.deepEqual(git(dirty.product, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n'), ['src/a.js'], 'the staged path from before the batch is not in the commit');
   assert.equal(git(dirty.product, 'status', '--porcelain').trim(), 'A  notes.txt', 'and is still staged, as the owner left it');
 });
 
-test('CLI: after exits 2 in review and runs no command on a tree that holds a path outside every ticket; commit exits 0', async t => {
+test('CLI: after exits 2 in review and runs no command on a tree that holds a path outside every ticket; commit refuses it, and exits 0 with --not-verified and a reason', async t => {
   const f = await ran(t, { tickets: two, seed: { 'package.json': '{ "scripts": { "test": "exit 0" } }\n' }, edits: { 'src/app.js': 'export const x = 2;\n', 'stray.txt': 'x\n' } }), file = join(f.base, 'result.json');
   const run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });
   writeFileSync(file, JSON.stringify(f.result));
@@ -505,8 +506,15 @@ test('CLI: after exits 2 in review and runs no command on a tree that holds a pa
   assert.equal(closed.status, 2, 'a batch in review'); assert.equal(JSON.parse(closed.stdout).status, 'review');
   assert.deepEqual(JSON.parse(closed.stdout).findings.find(finding => finding.code === 'VERIFICATION_NOT_RUN')?.paths, ['stray.txt'], 'the path in the way is named');
   assert.equal(JSON.parse(closed.stdout).verification.ran, false);
-  const done = run('commit', '--instance', f.root);
-  assert.equal(done.status, 0, done.stderr); assert.equal(JSON.parse(done.stdout).commits.length, 1); assert.equal(run('commit', '--instance', f.root).status, 2);
+  const head = () => git(f.product, 'rev-parse', 'HEAD').trim(), start = head();
+  for (const extra of [['--not-verified'], ['--verified-only'], ['--not-verified', REASON, '--not-verified', REASON]]) assert.equal(run('commit', '--instance', f.root, ...extra).status, 1, extra.join(' '));
+  for (const reason of ['', '  ']) { const empty = run('commit', '--instance', f.root, '--not-verified', reason); assert.equal(empty.status, 2); assert.match(JSON.parse(empty.stderr).errors[0].reason, /^commit --not-verified takes a reason/); }
+  const refused = run('commit', '--instance', f.root);
+  assert.equal(refused.status, 2); assert.match(JSON.parse(refused.stderr).errors[0].reason, /^The kit did not verify the tree this batch would commit \(the work tree also holds a path no planned commit holds\).*--not-verified/);
+  assert.equal(head(), start, 'nothing was committed');
+  const done = run('commit', '--instance', f.root, '--not-verified', REASON);
+  assert.equal(done.status, 0, done.stderr); assert.equal(JSON.parse(done.stdout).commits.length, 1); assert.equal(JSON.parse(done.stdout).verification.exception, REASON);
+  assert.equal(run('commit', '--instance', f.root).status, 2);
 });
 
 test('CLI: after takes the harness task output file as is, refuses a shape that is only partly that file, and checks the return inside as strictly', async t => {
@@ -600,7 +608,7 @@ test('after reports a repository created inside the product and a path from befo
   const closed = afterBatch({ teamRoot: f.kit, instanceRoot: f.root, result });
   assert.deepEqual(closed.findings.find(finding => finding.code === 'NESTED_REPOSITORY').paths, ['lib/sub/']); assert.deepEqual(closed.findings.find(finding => finding.code === 'PREEXISTING_PATH_CHANGED').paths, ['notes.txt']);
   assert.deepEqual(closed.commits[0].paths, ['lib/a.js'], 'the nested repository is not in the commit'); assert.ok(closed.left.includes('lib/sub/'));
-  assert.equal(commitBatch({ teamRoot: f.kit, instanceRoot: f.root }).errors, undefined);
+  assert.equal(commitBatch({ teamRoot: f.kit, instanceRoot: f.root, notVerified: REASON }).errors, undefined);
   assert.deepEqual(git(f.product, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n'), ['lib/a.js']);
 });
 
@@ -622,6 +630,25 @@ test('commit resumes by the commits it recorded, and refuses a branch that is no
   assert.equal(afterBatch({ teamRoot: rewound.kit, instanceRoot: rewound.root, result }).errors, undefined);
   git(rewound.product, 'reset', '-q', '--hard', 'HEAD~1'); writeFileSync(join(rewound.product, 'src/new.js'), 'n\n');
   assert.match(refusal(commitBatch({ teamRoot: rewound.kit, instanceRoot: rewound.root })).reason, /not the batch's start plus the commits/);
+});
+
+test('a commit that died between its commits converges whatever the flag of the run again: --not-verified is needed exactly when the tree is not verified', async t => {
+  const blocking = g => ({ 'pre-commit': `#!/bin/sh\n[ -e "${join(g.base, 'block')}" ] && git diff --cached --name-only | grep -q tags.js && exit 1\nexit 0\n` });
+  const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 'tags\n', 'stray.txt': 's\n' }, hooks: blocking });
+  assert.equal(f.after().errors, undefined); writeFileSync(join(f.base, 'block'), '');
+  assert.match(refusal(f.commit(REASON)).reason, /git commit failed for ticket US-02 \(1 of 2 made\)/); rmSync(join(f.base, 'block'));
+  assert.match(refusal(f.commit()).reason, /^The kit did not verify the tree this batch would commit/); assert.deepEqual(f.log(), ['US-01: Ticket US-01'], 'a run again without the flag moves nothing');
+  const closedText = readFileSync(join(f.root, AFTER_FILE), 'utf8'), done = f.commit(REASON);
+  assert.equal(done.errors, undefined, JSON.stringify(done.errors)); assert.deepEqual(f.log(), ['US-01: Ticket US-01', 'feat(api): tags endpoint']);
+  assert.deepEqual([done.verification.committedTree, done.verification.exception], ['not-verified', REASON]);
+  writeFileSync(join(f.root, AFTER_FILE), closedText);
+  assert.deepEqual(f.commit(), done, 'one that archived and died is finished without the flag, and returns the record with its reason');
+  const g = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 'tags\n' }, hooks: blocking });
+  assert.equal(g.after().errors, undefined); writeFileSync(join(g.base, 'block'), '');
+  assert.match(refusal(g.commit()).reason, /1 of 2 made/); rmSync(join(g.base, 'block'));
+  assert.match(refusal(g.commit('x')).reason, /^The kit verified the tree this batch would commit/); assert.deepEqual(g.log(), ['US-01: Ticket US-01'], 'a verified batch refuses the flag on a run again too');
+  const finished = g.commit();
+  assert.equal(finished.errors, undefined, JSON.stringify(finished.errors)); assert.deepEqual(finished.verification, { committedTree: 'verified', after: 'passed' });
 });
 
 test('after is taken up again after a death, refuses a second caller, and is not a refusal when only the ledger fails', async t => {

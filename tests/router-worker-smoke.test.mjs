@@ -214,7 +214,7 @@ test('verify refuses a batch that is not one SMOKE ticket, also by --run, and a 
     assert.equal(f.judge(reviewer, byFile(f, made, { report })).outcome, 'accepted');
   }
   assert.deepEqual(f.resolve().removed.map(entry => entry.ticket), ['US-02'], 'the second ticket is held');
-  assert.equal(f.commit().errors, undefined);
+  assert.equal(f.commit('ran the commands on the planned commits: all passed').errors, undefined);
   assert.match(refused(verifySmoke({ instance: f.root, runId: open.runId })), /is not a smoke: a smoke holds exactly one SMOKE-<n> ticket, and it holds 2 \(SMOKE-1, US-02\)/);
   assert.match(refused(verifySmoke({ instance: f.root })), /No archived batch has a SMOKE- ticket/);
   const record = join(f.root, 'batches', open.runId, 'batch.json'), body = JSON.parse(readFileSync(record, 'utf8'));
