@@ -318,3 +318,25 @@ test('the command prints the signals at the last run or at --as-of, with --json,
   assert.equal(run('--instance', root, '--as-of').status, 1);
   assert.equal(run('--instance', root, '--csv').status, 1);
 });
+
+test('the command prints the effect of each adoption the last run sealed after the signals, and puts them in --json', t => {
+  const adopted = { readings: { adoptions: { items: [{ id: 'A-001', finding: 'F-001', signal: 'not-metered' }, { id: 'A-002', finding: 'F-001', signal: 'no-such-signal' }] } } };
+  const root = instanceWith(runs(WINDOW + 1, n => ({ ...(n === 0 ? { settlement: 'not-metered' } : {}), ...(n > 0 ? adopted : {}) })));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' });
+  const table = run('--instance', root);
+  assert.equal(table.status, 0, table.stderr);
+  const lines = table.stdout.trimEnd().split('\n');
+  assert.deepEqual(lines.slice(-3), ['Effects of adoptions as of rw-005', 'A-001  F-001  not-metered  recovered  since rw-001',
+    'A-002  F-001  no-such-signal  unknown  since rw-001: the kit computes no signal no-such-signal']);
+  const record = JSON.parse(run('--instance', root, '--json').stdout);
+  assert.deepEqual(record.effects.map(effect => effect.verdict), ['recovered', 'unknown']);
+  const quiet = instanceWith(runs(2));
+  t.after(() => rmSync(quiet, { recursive: true, force: true }));
+  assert.doesNotMatch(run('--instance', quiet).stdout, /Effects/, 'nothing printed without an adoption');
+  assert.deepEqual(JSON.parse(run('--instance', quiet, '--json').stdout).effects, []);
+  const broken = instanceWith(runs(2, n => n === 1 ? { readings: { adoptions: { problem: 'findings.json: no items list' } } } : {}));
+  t.after(() => rmSync(broken, { recursive: true, force: true }));
+  assert.match(run('--instance', broken).stdout, /\nEffects of adoptions not computed: the adoption reading of rw-001 has a problem: findings\.json: no items list\n$/);
+  assert.equal(JSON.parse(run('--instance', broken, '--json').stdout).effectsProblem, 'the adoption reading of rw-001 has a problem: findings.json: no items list');
+});

@@ -5,7 +5,7 @@
 // Usage: node scripts/kit-measures.mjs --instance <instance-root> [--json]
 import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { measuresOf, readArchive } from '../src/router-worker/measures.mjs';
+import { measuresOf, readArchive, readScanLog } from '../src/router-worker/measures.mjs';
 
 const USAGE = 'usage: node scripts/kit-measures.mjs --instance <instance-root> [--json]';
 const args = process.argv.slice(2), json = args.includes('--json'), rest = args.filter(arg => arg !== '--json');
@@ -29,12 +29,18 @@ const row = (label, m) => m.value === null ? `${label.padEnd(44)} unknown: ${m.r
     : `${label.padEnd(44)} ${number(m.value).padEnd(12)} ${`${number(m.numerator)} / ${number(m.denominator)}`.padEnd(22)} runs ${m.coverage.known} of ${m.coverage.total}`;
 const rows = (label, value) => isMeasure(value) ? [row(label, value)] : Object.entries(value).map(([key, m]) => row(`${label}: ${key}`, m));
 
-let archive; try { archive = readArchive(instance); } catch (error) { console.error(`kit-measures: the archive cannot be read: ${error.message}`); process.exit(2); }
-const record = measuresOf(archive), { runs, smoke, measures } = record;
+let archive, scanLog; try { archive = readArchive(instance); scanLog = readScanLog(instance); } catch (error) { console.error(`kit-measures: the archive cannot be read: ${error.message}`); process.exit(2); }
+const record = measuresOf(archive, scanLog), { runs, smoke, measures, scans } = record;
+const tallied = value => Object.entries(value).map(([key, n]) => `${key} ${n}`).join(', ') || 'none';
+const { recorded, candidatesPerScan: perScan, decisions, ceilings, tokens } = scans;
+const scanRows = [`Deepening scans recorded, by outcome: ${tallied(recorded.value)}`,
+  `  candidates per accepted scan: ${perScan.value === null ? `unknown: ${perScan.reason}` : `${number(perScan.value)} (${perScan.numerator} / ${perScan.denominator})`}`,
+  `  candidates by decision: ${tallied(decisions.value)}`, `  scans at a ceiling: ${ceilings.value.fiveCandidates} with 5 candidates, ${ceilings.value.threeTickets} with 3 tickets`,
+  `  metered scan tokens: ${number(tokens.value)} (${tokens.metered} of ${tokens.attempts} attempts metered)`];
 if (json) process.stdout.write(JSON.stringify(record, null, 2) + '\n');
 else {
   const damaged = Object.entries(runs.damaged).map(([file, n]) => `${file} ${n}`).join(', ') || 'none';
   process.stdout.write([`Archived runs: ${runs.archived} (${runs.business} business, ${runs.smoke} smoke, ${runs.unclassified} unclassified); damaged records: ${damaged}`,
     `Smoke runs, left out: ${smoke.runs} (${smoke.metered} metered: ${smoke.calls} calls, ${number(smoke.callTokens)} call tokens, ${number(smoke.reviewTokens)} review tokens, ${smoke.committedTickets} committed tickets)`,
-    ...Object.entries(measures).flatMap(([key, value]) => rows(LABELS[key] ?? key, value))].join('\n') + '\n');
+    ...Object.entries(measures).flatMap(([key, value]) => rows(LABELS[key] ?? key, value)), ...scanRows].join('\n') + '\n');
 }

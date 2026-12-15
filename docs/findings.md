@@ -10,7 +10,8 @@ The PM writes it with `scripts/finding.mjs` (`kit/scripts/` in a two-root
 instance). The record is `<instance-root>/findings.json`, tracked with the rest
 of the instance. The validator reads it (`scripts/validate-team.sh`, check 12),
 and `src/findings/store.mjs` exports the same reader (`readFindings`) and the
-counts (`countsOf`) for other code.
+counts (`countsOf`) for other code; both live in `src/findings/record.mjs`,
+which imports only node built-ins, as a batch reads the register when it opens.
 
 ## The record
 
@@ -29,7 +30,7 @@ counts (`countsOf`) for other code.
 | Field | Meaning |
 |---|---|
 | `id` | `F-001`, assigned by the script, never reused |
-| `title` | one line; a second finding with the same title (case and spacing ignored) is refused |
+| `title` | one line; a second finding with the same title is refused (titles are compared with case ignored and runs of spaces collapsed to one) |
 | `foundBy` | `owner` or `system`, set at `add` and never changed |
 | `firstSeen` | where the problem was first observed: `kind` is `owner-report`, `lifecycle`, `settlement` or `signal`; `ref` is one line (a date, a lifecycle entry number, a run id or a signal id) |
 | `detection` | `null` while pending, `{ "signal": "<signal id>" }`, or `{ "undetectable": "<reason>" }` |
@@ -41,10 +42,14 @@ are those of `docs/kit-signals.md` or any later one: they are not checked
 against a list. A finding is never closed or deleted. A recurrence of a
 recorded problem is not a new finding: it keeps its first finder.
 
+Adoptions are judged at settle: each batch seals the adoptions as it opens,
+and its settlement records whether each one's signal recovered, without a
+claim of cause (`docs/kit-signals.md`, "Effect of an adoption").
+
 ## Commands
 
 Errors exit 2 with a message that names the fix. The value of a flag may not
-start with `--`, and a flag is given once.
+start with `--`, and a flag is given once, except `--json`.
 
 ```bash
 node kit/scripts/finding.mjs add --instance . < finding.json
@@ -63,3 +68,6 @@ the problem before the owner reported it, and the Coach or the PM confirmed it.
 It is `owner` when the owner reported it first, whatever the team saw later.
 The share the system found is the share of recorded findings only: a problem
 nobody recorded is not counted on either side.
+The dashboard's first screen shows this share for the baseline and the current
+period, with the count of owner findings that have no detection yet
+(`docs/dashboard.md`, "First screen").

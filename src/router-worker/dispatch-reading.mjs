@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { contextReading } from './context-reading.mjs';
+import { FINDINGS_FILE, readFindings } from '../findings/record.mjs';
 
 // The dispatch reading a batch seals when it opens (docs/kit-signals.md, "tokens-per-dispatch"): the completed Coach and Auditor
 // dispatches of the lifecycle log and its rotated archives, `{ coach: [{ entry, tokens }], auditor: [...] }`, or `{ problem }`.
@@ -45,5 +46,12 @@ export function dispatchReading(instance) {
   return Object.fromEntries(ROLES.map(role => [role, kept.filter(found => found.role === role).map(({ entry, tokens }) => ({ entry, tokens }))]));
 }
 
-// The readings a batch seals as it opens; neither ever refuses it.
-export const readingsAtOpen = instance => ({ context: contextReading(instance), dispatches: dispatchReading(instance) });
+// The adoptions a batch seals when it opens (docs/kit-signals.md, "Effect of an adoption"): every adoption of every finding, in the
+// register's order, `{ items: [{ id, finding, signal }] }`, or `{ problem }`. Sealed so that settling again gives the same effects.
+export function adoptionReading(instance) {
+  let record; try { record = readFindings(instance); } catch (error) { return problem(`${FINDINGS_FILE}: ${error.message}`); }
+  return { items: record.items.flatMap(item => item.adoptions.map(entry => ({ id: entry.id, finding: item.id, signal: entry.signal }))) };
+}
+
+// The readings a batch seals as it opens; none ever refuses it.
+export const readingsAtOpen = instance => ({ context: contextReading(instance), dispatches: dispatchReading(instance), adoptions: adoptionReading(instance) });

@@ -170,13 +170,15 @@ budget per ticket. Those come from the team.
    empty and `count` 0 when there are none), and its `replan` when it has one.
    The record lists the tickets that run again as `runsAgain: [{ticket, count,
    replan}]`, for the PM to relay to the owner; it is absent when there are none.
-   It holds `readings: {context, dispatches}`, taken under the lock: the
+   It holds `readings: {context, dispatches, adoptions}`, taken under the lock: the
    context reading (`{sets: [{key, tokens, budget}]}`, or `{problem}` when
-   none could be taken) and the dispatch reading (`{coach: [{entry, tokens}],
+   none could be taken), the dispatch reading (`{coach: [{entry, tokens}],
    auditor: [{entry, tokens}]}` from the lifecycle log and its archives, or
-   `{problem}`). Neither refuses the batch; the kit's signals read both
-   ([kit-signals.md](../../kit-signals.md), "The context reading" and "The
-   dispatch reading").
+   `{problem}`) and the adoption reading (`{items: [{id, finding, signal}]}`
+   from `findings.json`, empty without it, or `{problem}`). None refuses the
+   batch; the kit's signals read the first two and the effects of adoptions
+   the third ([kit-signals.md](../../kit-signals.md), "The context reading",
+   "The dispatch reading" and "Effect of an adoption").
 
    With `--receipt`, `before` prints a receipt in the place of the record, and
    writes the same record. The receipt holds `runId`, the record's `digest`,
@@ -1029,6 +1031,13 @@ above it.
   batch or one not in the history. When they cannot be computed, `signals` is
   null and **`signalsProblem`** holds the error; the settlement is written
   all the same and the ledger line ends `signals not computed: <error>`.
+- **`effects`**: the effect of each adoption this batch sealed as it opened
+  ([Effect of an adoption](../../kit-signals.md#effect-of-an-adoption)): a
+  list of `{adoption, finding, signal, since, fresh, size, before, now,
+  verdict, reason?}`, empty when there is none. When the adoption reading has
+  a problem or is malformed, or the signals cannot be computed, `effects` is
+  null and **`effectsProblem`** holds the problem. Effects fire no trigger and
+  never refuse a settlement.
 - **`ignored`**: a memory counter above names a lifecycle entry at or above the
   counter line, or one in neither `agents/lifecycle.md` nor
   `agents/archive/lifecycle-*.md`. It would hide a due coaching or recon, so it
@@ -1982,6 +1991,112 @@ The brief is kept, sealed per attempt, in `rw-periodic-review-<reviewer>.json`:
 tickets: [{id, runs, shas, changedPaths, flaggedFiles, content, links}], ruleIds,
 adrs, retryReason?}`. The ledger gets one `PERIODIC REVIEW <id> <reviewer>`
 line per judgment.
+
+## Deepening scan
+
+[ADR 0011](../../../decisions/0011-router-worker-batch-review.md), amendment
+of 2026-12-15. Every 50 committed tickets (`SCAN_INTERVAL`, a kit constant)
+the Architect scans what they changed for Strong deepening candidates:
+patterns built up across many tickets, such as the same closure repeated or
+the same normalisation written in several files. A departure from the
+declared architecture stays with the periodic review. It works as the
+periodic review does, with these differences.
+
+- **Count and due.** The commits counted as for the periodic review (kit
+  tickets and commits made outside the kit) that no final line of
+  `reviews/scan.jsonl` counted. A due scan holds no batch: `before` does not
+  refuse for it, and `settle` names it in `upkeep.next` with the commands. No
+  validator warning.
+- **Commands.** `rw-batch.mjs scan-brief --instance <instance-root>`, then
+  `scan --transcript <agent-*.jsonl> [--meter METER.json] [REPORT.json]` or
+  `scan --no-answer "<reason>"`. They name no reviewer: the scan is the
+  Architect's only (`--reviewer architect` is accepted, since the kit's
+  shared messages may give it).
+- **Review state.** The brief arms the review state as a periodic brief does,
+  with the scan id (`scan-<time>`): while it is open no batch opens, until the
+  Architect has an outcome; `abort` ends it and the scan stays due.
+- **Brief.** Heading `# Deepening scan brief: architect, scan <id>, attempt
+  <n>`, kept in `reviews/briefs/<scan id>/architect-<n>.md`. It holds the
+  method, `config/router-worker/scan-method.md`, a kit-written excerpt of the
+  pinned `matt` skills `improve-codebase-architecture` and `codebase-design`
+  ([role skills](../../role-skills.md)); the wrapper's reading list; the
+  modules (top-level product directories, a root file being its own) the
+  counted commits changed, each with the number of tickets that touched it and
+  its files, most touched first (the 30 most touched modules, 20 files of
+  each, and a count of the rest); the ADRs of the review list, named only so
+  that settled decisions are not raised again; and the last 30 candidates of
+  earlier accepted scans, each with the PM's current decision (see
+  Decisions) and marked as data, not instructions. It
+  records the commit the product is on (`productHead`) and pins the changed
+  files' content: `scan` refuses a judgment after they changed.
+- **Judging.** The transcript checks of the periodic review, except that no
+  file has to be read: the brief flags none.
+- **Report.** `{schemaVersion: 1, reviewer: "architect", briefDigest, result:
+  "candidates"|"none"|"insufficient-evidence", candidates: [{id: "C-<n>",
+  title, files: [path], problem, location: "<path>:<line>", change, benefit,
+  cost: "S"|"M"|"L", blastRadius, risk, acceptance}], missing?}`. The kit
+  refuses more than 5 candidates (`SCAN_TOO_MANY_CANDIDATES`, without looking
+  at them), a missing or
+  empty field, an id that is not `C-1` to `C-99`, a title over 120 characters,
+  a location over 300 or more than 30 files (`SCAN_CANDIDATE_INCOMPLETE`), a
+  location that is no line of a regular text file of the product at
+  `productHead`, so not a directory, a link or a path outside it
+  (`SCAN_LOCATION_NOT_FOUND`), candidates
+  beside a result other than `candidates` or none beside `candidates`
+  (`SCAN_RESULT_MISMATCH`), and `insufficient-evidence` without `missing`
+  (`SCAN_MISSING_NOT_SAID`). A refused report counts nothing and the scan
+  stays due; the second failure is `not-obtained`, as in the periodic review.
+  `none` and `insufficient-evidence` are accepted results.
+- **Holds nothing.** The PM decides on each candidate. Cost is metered and an
+  overrun recorded as in the periodic review.
+- **Decisions.** `rw-batch.mjs scan-decide --instance <instance-root> --scan
+  <scan id> --candidate C-<n> --outcome queued|rejected|shelved --reason
+  "<why>"`, for a candidate of an accepted scan. The reason is required,
+  cut to 300 characters, its control characters replaced. One sealed line
+  (`stage: "scan-decision"`, `scan`, `candidate`, `title`, `outcome`,
+  `reason`, `at`) is appended to `reviews/scan-decisions.jsonl`, a file of its
+  own so that `reviews/scan.jsonl` keeps one kind of line; the latest line on
+  a candidate is its decision. The ledger gets `DEEPENING SCAN <id> DECISION
+  C-<n> (<title>) <OUTCOME>: <reason>`. Refused (`SCAN_DECISION_REFUSED`,
+  nothing recorded): a scan id or candidate id of the wrong form, a scan
+  `reviews/scan.jsonl` does not name or did not accept, a candidate it does
+  not list, another outcome, no reason. `queued` also prints `ticket`:
+  `title`, `goal` (the problem and the change), `acceptance` (the candidate's
+  condition, then the kit's fixed clauses) and `origin: {scan, candidate}`;
+  the PM adds the id, paths, estimate, methods and any `riskFlags`. `settle`
+  names the undecided candidates of accepted scans in `upkeep.next`, and the
+  next brief gives each earlier candidate's decision (a rejected one with its
+  reason).
+- **Tickets from a candidate.** A ticket's optional `origin` must be exactly
+  `{scan, candidate}` (`ORIGIN_INVALID`), name an accepted scan
+  (`ORIGIN_SCAN_UNKNOWN`) and one of its candidates
+  (`ORIGIN_CANDIDATE_UNKNOWN`) whose decision is `queued`
+  (`ORIGIN_NOT_QUEUED`). The distinct ticket ids naming one scan, over the
+  archived batch records and the batch being opened, are at most 3
+  (`SCAN_TICKETS_OVER`): a split ticket counts twice, a ticket run again under
+  its id once, a batch aborted before `after` not at all, since it is not
+  archived. A folder under `batches/` whose `batch.json` is not the record
+  the kit sealed for that run refuses every ticket with an origin until it is restored
+  (`SCAN_TICKETS_UNCOUNTED`): the count would be short. The batch record keeps `origin` on the ticket and declares
+  `origin:<scan id>/C-<n>`, which requires the Architect on the paths the
+  ticket changed, as a declared-sensitive reason requires Security (the
+  generated files are left out unless they are all it changed); the review
+  estimate at `before` counts it the same way. A ticket whose earlier runs
+  froze an origin, under its id or the id it continues or resumes, must carry
+  the same one (`ORIGIN_DROPPED`); an id filed again after its commit is new
+  work. This guards against a forgotten field and is no guarantee: the origin
+  is the PM's declaration, as a risk flag is, and the kit follows it only
+  through the earlier runs it can read (not into another ticket's patch that
+  holds a shared file, nor past a commit of the continuing id), and it can
+  ask for an origin wrongly when an old `continues` link leads to an id that
+  was committed and filed again as a candidate's ticket.
+
+`reviews/scan.jsonl`: the periodic line's fields with `stage: "scan-review"`,
+`interval: 50`, `intervalSource: "kit"`, empty `findings`, and `result`,
+`candidates` and, for `insufficient-evidence`, `missing` (an attempt not
+accepted has `result: null` and no candidates). The brief is kept in
+`rw-scan-review-architect.json`. The ledger gets one `DEEPENING SCAN <id>
+architect` line per judgment.
 
 ## Outside review
 

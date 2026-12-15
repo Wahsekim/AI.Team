@@ -2,8 +2,9 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ARCHIVE } from './batch.mjs';
 import { intact } from './batch-close.mjs';
-import { hardeningInterval, archivedCommits, placeholderDefault } from './review-periodic.mjs';
+import { hardeningInterval, archivedCommits, placeholderDefault, scanDue } from './review-periodic.mjs';
 import { nextLifecycleNumber } from './smoke-plan.mjs';
+import { undecidedStep } from './scan-decisions.mjs';
 
 // The coaching and hardening loop of agents/pm.md steps 14 and 15, in a standing Router/Worker team. Lifecycle numbers
 // tie the PM's memory counters to the batches: a batch opened after an entry has a first lifecycle number above it.
@@ -65,6 +66,12 @@ const triggersOf = entry => entry.settled ? entry.settlement.upkeep?.coaching?.t
 // The hardening count of this mode: one per ticket a batch committed, since the last hardening reset.
 const committedSince = (batches, n) => batches.filter(entry => after(entry, n)).reduce((total, entry) => total + entry.commits, 0);
 
+// ADR 0011, amendment of 2026-12-15: a due deepening scan holds no batch, so settle names it as a step.
+function scanStep(instance) {
+  let found; try { found = scanDue(instance); } catch (error) { return `The deepening scan's count could not be derived (${error.message}); the next settle counts again`; }
+  return found.due ? `A deepening scan is due: ${found.pending} committed ticket(s) since the last, every ${found.interval}. Run: rw-batch.mjs scan-brief --instance <instance-root>, dispatch the Architect wrapper with the prompt it prints, unchanged, then: rw-batch.mjs scan --transcript <agent-*.jsonl> --instance <instance-root> (or scan --no-answer "<reason>" --instance <instance-root>)` : null;
+}
+
 // What `settle` records and prints: the coaching triggers this batch fired, those of earlier batches no coaching drained,
 // and the hardening count. `triggers` are the batch's own: [{ code, detail }].
 export function upkeepOf({ instance, runId, triggers }) {
@@ -81,6 +88,7 @@ export function upkeepOf({ instance, runId, triggers }) {
     coaching.due ? `Dispatch the Coach once with every trigger listed${queued.length ? ', the queued ones included,' : ''} and ${STATS}; then set last_coaching_lifecycle_entry in memory/pm.md to the Coach's lifecycle entry${byPm ? ' and coaching_triggers_queued to 0' : ''}` : null,
     enabled(workflow) ? `Set feature_cycles_since_hardening in memory/pm.md to ${sinceReset}` : null,
     hardening.due ? `Dispatch the Auditor's light recon (charter, Hardening Wave); once it completes, set last_hardening_reset_entry in memory/pm.md to its lifecycle entry and feature_cycles_since_hardening to 0` : null,
+    scanStep(instance), undecidedStep(instance),
     !enabled(workflow) && sinceReset ? `WF-18 is "${workflow}" in profiles/project.md while batches committed ${sinceReset} ticket(s), so no hardening counter runs: ask the owner to set it to enabled, or to disabled with a reason` : null].filter(Boolean);
   return { coaching, hardening, ...(ignored.length ? { ignored: ignored.map(counter => counter.ignored) } : {}), next: todo };
 }

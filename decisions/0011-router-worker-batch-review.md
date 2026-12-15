@@ -456,3 +456,64 @@ Kept open for the owner:
   asks only for the paths that matched a trigger; the cheaper reading does the
   same here.
 - A periodic brief still holds no diff.
+
+## Amendment of 2026-12-15: an Architect deepening scan every 50 committed tickets
+
+Status: Accepted. The owner confirmed the design in session on 2026-12-15.
+
+Decision 7's periodic review asks whether committed work departs from the
+declared architecture. Nothing asked whether the work of many tickets built
+up a pattern worth deepening: the same closure repeated, the same
+normalisation written in several files. Each ticket's review sees one ticket.
+
+Every 50 committed tickets, counted as decision 7 counts them, the kit writes
+a brief for the Architect (`rw-batch.mjs scan-brief`), the PM dispatches the
+Architect wrapper with it unchanged, and the kit judges and records the report
+(`rw-batch.mjs scan`) under the evidence rules of a periodic review, except
+that no file has to be read. Departures from the declared architecture stay
+with the periodic review.
+
+1. **Strong candidates only.** The scan reports the candidates the Architect
+   would rate Strong, at most 5 a report, each with its files, the problem
+   and one location the kit checks exists, the change, the benefit, a rough
+   cost (S, M or L), the blast radius, the risk and one observable structural
+   acceptance condition. "none" and "insufficient-evidence" (saying what is
+   missing) are accepted results. Any other report is refused and the scan
+   stays due; the second failure is not obtained, as in a periodic review.
+2. **A pinned excerpt.** The method is `config/router-worker/scan-method.md`,
+   written by the kit from the `matt` source's `improve-codebase-architecture`
+   and `codebase-design` skills, vendored at the pinned commit. It leaves out
+   the HTML report, the questioning step, subagents, glossary edits and the
+   rule to delete old unit tests. It records the digests of the files it was
+   taken from; a test fails when the lock's digest changes and the excerpt's
+   does not.
+3. **It holds no batch.** A due scan stops nothing: `settle` names it as a
+   next step. A briefed scan holds the next batch until it has an outcome or
+   is aborted, as the other reviews between batches do. Its cost is metered
+   against `authorizationPerReviewerCall`; an overrun is recorded.
+4. **The PM decides.** The PM records a decision on each candidate with
+   `rw-batch.mjs scan-decide`: queued, rejected or shelved, always with a
+   reason; a later decision on the same candidate replaces the earlier one.
+   Settle names the candidates still undecided, and the next scan's brief
+   shows each earlier candidate with its decision.
+5. **At most 3 tickets from a scan.** A queued candidate prints the content of
+   its ticket: the candidate's title, its problem and change as the goal, and
+   its acceptance condition followed by fixed clauses (the verification
+   commands pass; no test is deleted, skipped or loosened; a test tied to the
+   old structure may be rewritten if each rewrite states the behaviour it
+   keeps and the assertion that replaces the old one; a characterisation test
+   comes first where the behaviour is not certain; a change that would alter
+   what the product does stops the worker). The ticket names the candidate in
+   `origin`. `before` refuses an origin whose candidate is not queued, and a
+   batch that would bring the ticket ids naming one scan, in the archive and
+   in the batch, above 3: a ticket split in two counts twice, a ticket run
+   again under its id once.
+6. **The Architect reviews them.** A ticket with an origin declares it, as a
+   sensitive ticket declares its flags, and the declared origin requires the
+   Architect on the paths the ticket changed, whatever the triggers say, with
+   decision 6's exception for generated files. The declared reasons of
+   decision 6 still go to Security only. Work that ran with an origin keeps
+   it when it runs again, under its id or the id that continues it, where the
+   kit can follow its earlier runs: a guard against a forgotten field. The
+   origin stays the PM's declaration, as a risk flag is; the kit cannot tell
+   a candidate's work that was never declared.
