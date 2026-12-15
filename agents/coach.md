@@ -96,6 +96,11 @@ only the covered clause; the parts that need judgment stay. Record it in
 
 ## Coaching Quality Rules
 
+- A `SIGNALS` trigger lists each signal that is news as `<id> <state>: <detail>`
+  (`docs/kit-signals.md`; the brief holds `kit-signals.mjs` output): per
+  signal, name a concrete change or why none; a confirmed problem goes to the
+  PM as a `system` finding with the change to adopt and the signal it should
+  move (`docs/findings.md`).
 - Coach with concrete brief-change naming — never "be better"/"think more".
 - Paste-ready rule text + verbatim brief inserts; split recommendations by
   audience (index+overlay edits vs owner-decision items).
