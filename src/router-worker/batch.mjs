@@ -28,7 +28,7 @@ import { reviewHistory, reviewEstimate } from './review-estimate.mjs';
 import { undelivered } from './batch-deliver.mjs';
 import { lessonsWellFormed, unindexedLessons, LESSONS_FILE, MAX_LESSONS } from './lessons.mjs';
 import { readingsAtOpen } from './dispatch-reading.mjs';
-import { originProblem, originReason } from './scan-decisions.mjs';
+import { originProblem, originDropped, originReason } from './scan-decisions.mjs';
 
 // ADR 0010, decisions 8 to 12: the one command a PM runs before a batch in a standing Router/Worker team.
 // It builds the engine's inputs from the PM's tickets, checks the product repository, computes the ceiling,
@@ -609,7 +609,8 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const resumes = batch.tickets.map(ticket => ticket.resume === undefined ? null : resumePlan({ instance, productRoot, ticket }));
     for (const resume of resumes) need(!resume?.problem, resume?.problem);
     const plans = resumes.map(resume => resume?.plan ?? null), resumedPaths = plans.flatMap(plan => plan?.paths ?? []);
-    const runsOf = earlierRuns(instance, archivedRecords), ran = batch.tickets.map((ticket, i) => runsOf(ticket, plans[i]));
+    const runsOf = earlierRuns(instance, archivedRecords), ran = batch.tickets.map((ticket, i) => runsOf(ticket, plans[i])), dropped = originDropped(batch.tickets, ran);
+    need(!dropped, dropped?.reason, dropped?.code);
     checkRunsAgain(instance, batch.tickets, ran);
     const unseen = resumedPaths.length ? hiddenFromGit(productRoot, resumedPaths) : [];
     need(!unseen.length, `A resumed patch changes ${plain(unseen[0])}, which Git is told not to look at (assume-unchanged or skip-worktree): what the work tree holds there is not what Git reports. Clear it with: git update-index --no-assume-unchanged --no-skip-worktree -- <path>`);

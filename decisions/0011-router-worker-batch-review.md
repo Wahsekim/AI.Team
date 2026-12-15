@@ -512,5 +512,5 @@ with the periodic review.
    sensitive ticket declares its flags, and the declared origin requires the
    Architect on the paths the ticket changed, whatever the triggers say, with
    decision 6's exception for generated files. The declared reasons of
-   decision 6 still go to Security only. A ticket that ran with an origin
-   keeps it when it runs again.
+   decision 6 still go to Security only. Work that ran with an origin keeps
+   it when it runs again, under its id or the id that continues it.

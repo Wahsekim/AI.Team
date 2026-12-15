@@ -2079,8 +2079,10 @@ periodic review does, with these differences.
   `origin:<scan id>/C-<n>`, which requires the Architect on the paths the
   ticket changed, as a declared-sensitive reason requires Security (the
   generated files are left out unless they are all it changed); the review
-  estimate at `before` counts it the same way. A ticket whose id ran before
-  with an origin must carry the same one (`ORIGIN_DROPPED`).
+  estimate at `before` counts it the same way. A ticket whose earlier runs
+  froze an origin, under its id or the id it continues or resumes, must carry
+  the same one (`ORIGIN_DROPPED`); an id filed again after its commit is new
+  work.
 
 `reviews/scan.jsonl`: the periodic line's fields with `stage: "scan-review"`,
 `interval: 50`, `intervalSource: "kit"`, empty `findings`, and `result`,

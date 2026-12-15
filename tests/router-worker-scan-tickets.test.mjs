@@ -11,7 +11,7 @@ import { digest } from '../src/loop/contracts.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { abortBatch } from '../src/router-worker/batch.mjs';
 import { scanBrief } from '../src/router-worker/review-periodic.mjs';
-import { decideCandidate, DECISIONS_FILE, ACCEPTANCE } from '../src/router-worker/scan-decisions.mjs';
+import { decideCandidate, originDropped, DECISIONS_FILE, ACCEPTANCE } from '../src/router-worker/scan-decisions.mjs';
 import { measuresOf, readScanLog } from '../src/router-worker/measures.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { refusal, ticket, batchOf, live, runBatch, edits } from './fixtures/router-worker/review.mjs';
@@ -219,11 +219,18 @@ test('a ticket that ran with an origin does not run again without it, or with an
   assert.equal(abortBatch(f.common).errors, undefined);
   assert.equal(settle(f, open.runId).errors, undefined);
   const replan = { cause: 'the worker changed nothing', feasible: 'the change fits one file', change: 'name the file to change' };
-  for (const extra of [{ replan }, { ...origin(2), replan }]) {
-    const again = refusal(await f.before(batchOf(ticket('US-01', ['src/t0.js'], extra))));
+  for (const [id, extra] of [['US-01', { replan }], ['US-01', { ...origin(2), replan }], ['US-02', { continues: 'US-01', replan }]]) {
+    const again = refusal(await f.before(batchOf(ticket(id, ['src/t0.js'], extra))));
     assert.equal(again?.code, 'ORIGIN_DROPPED', JSON.stringify(again));
-    assert.match(again.reason, new RegExp(`US-01 ran before as a ticket of ${SCAN} C-1`));
+    assert.match(again.reason, new RegExp(`Ticket ${id} continues work that ran as a ticket of ${SCAN} C-1; keep that origin on it: "origin": \\{"scan":"${SCAN}","candidate":"C-1"\\}`));
   }
+  const kept = await f.before(batchOf(ticket('US-02', ['src/t0.js'], { ...origin(1), continues: 'US-01', replan })));
+  assert.equal(kept.errors, undefined, JSON.stringify(kept.errors));
+});
+
+test('work with no earlier run that froze an origin is held to none: an id filed again after its commit is new work', () => {
+  assert.equal(originDropped([ticket('US-01', ['src/a.js'])], [{ runs: [], count: 0 }]), null);
+  assert.equal(originDropped([ticket('US-01', ['src/a.js'])], [{ runs: [], count: 0, origin: { scan: 'not a scan' } }]), null, 'a malformed archived origin holds no one');
 });
 
 test('a decisions file whose last line does not end is refused before a line is added to it', t => {

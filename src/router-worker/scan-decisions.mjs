@@ -30,7 +30,8 @@ export function decisionLines(instance) {
   const kept = text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } });
   // A number JSON reads and the seal cannot write (1e999) is a changed line like any other.
   const whole = line => { try { return intact(line, STAGE); } catch { return false; } };
-  need((!text || text.endsWith('\n')) && (kept.at(-1) !== null || kept.slice(0, -1).some(line => !whole(line))), `The last line of ${DECISIONS_FILE} is incomplete, a write that did not finish; remove that line and decide again`);
+  need(kept.at(-1) !== null || kept.slice(0, -1).some(line => !whole(line)), `The last line of ${DECISIONS_FILE} is incomplete, a write that did not finish; remove that line and decide again`);
+  need(!text || text.endsWith('\n'), `The last line of ${DECISIONS_FILE} has no line end; add it, so that the next decision starts a line of its own`);
   need(kept.every(whole), `${DECISIONS_FILE} was changed; restore it`);
   return kept;
 }
@@ -74,14 +75,11 @@ export const originReason = origin => `${ORIGIN}${origin.scan}/${origin.candidat
 // The refusal of a batch whose tickets name a scan candidate as origin, { reason, code }, or null. `archived`: the tickets of the
 // archived batches; a ticket id counts once per scan, however often it ran.
 export function originProblem({ instance, tickets, archived }) {
-  const named = tickets.filter(ticket => ticket.origin !== undefined), ran = new Map(archived.filter(entry => wellFormed(entry.origin)).map(entry => [entry.id.toLowerCase(), entry.origin]));
-  if (!named.length && !tickets.some(ticket => ran.has(ticket.id.toLowerCase()))) return null;
+  const named = tickets.filter(ticket => ticket.origin !== undefined);
+  if (!named.length) return null;
   try {
     const bad = named.find(ticket => !wellFormed(ticket.origin));
     need(!bad, `Ticket ${bad?.id}: origin must carry exactly scan and candidate, as scan-decide printed them ({"scan": "scan-<time>", "candidate": "C-<n>"}), or be left out`, 'ORIGIN_INVALID');
-    // A ticket that ran as a candidate's ticket stays one: without its origin it would run again unreviewed by the Architect.
-    const dropped = tickets.map(ticket => ({ id: ticket.id, now: ticket.origin, was: ran.get(ticket.id.toLowerCase()) })).find(({ now, was }) => was && (now?.scan !== was.scan || now?.candidate !== was.candidate));
-    need(!dropped, dropped && `Ticket ${dropped.id} ran before as a ticket of ${dropped.was.scan} ${dropped.was.candidate}; keep that origin on it: "origin": ${JSON.stringify(dropped.was)}`, 'ORIGIN_DROPPED');
     const scans = scanLines(instance), decided = decisionsOf(instance);
     for (const { id, origin: { scan, candidate } } of named) {
       const line = accepted(scans, scan);
@@ -99,6 +97,13 @@ export function originProblem({ instance, tickets, archived }) {
     if (!(error instanceof Refusal)) throw error;
     return { reason: error.message, code: error.detail.code ?? 'BATCH_REFUSED' };
   }
+}
+
+// Work that ran as a candidate's ticket stays one, under its id or the id that continues it: without its origin it would run
+// again unreviewed by the Architect. `ran`: each ticket's earlier runs (earlier-runs.mjs), which end at the kit's commit of it.
+export function originDropped(tickets, ran) {
+  const dropped = tickets.map((ticket, i) => ({ id: ticket.id, now: ticket.origin, was: ran[i].origin })).find(({ now, was }) => wellFormed(was) && (now?.scan !== was.scan || now?.candidate !== was.candidate));
+  return dropped ? { code: 'ORIGIN_DROPPED', reason: `Ticket ${dropped.id} continues work that ran as a ticket of ${dropped.was.scan} ${dropped.was.candidate}; keep that origin on it: "origin": ${JSON.stringify(dropped.was)}` } : null;
 }
 
 // The step settle names while a candidate of an accepted scan has no decision.
