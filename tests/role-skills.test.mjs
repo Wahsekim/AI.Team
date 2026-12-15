@@ -52,7 +52,7 @@ test('offline integrity failure produces no partial brief', t => {
   const debug = run(['brief','frontend','debug']);
   const helper = join(kit,'agents/skill-packs/matt/skills/engineering/diagnosing-bugs/scripts/hitl-loop.template.sh');
   assert.equal(debug.status,0); assert.ok(debug.stdout.includes(helper)); assert.ok(existsSync(helper));
-  writeFileSync(join(kit,'agents/skill-packs/pstack/skills/architect/references/design-red-flags.md'), 'changed');
+  writeFileSync(join(kit,'agents/skill-packs/pstack-architect/skills/architect/references/design-red-flags.md'), 'changed');
   const failed = run(['brief','architect','interface-design']);
   assert.equal(failed.status, 2); assert.equal(failed.stdout, ''); assert.match(failed.stderr, /Unverified skill file/);
   assert.equal(run(['verify']).status, 2);
@@ -70,6 +70,7 @@ test('upstream changes are detected without adoption; explicit refresh imports o
   for (const [index, source, slug, prefix] of [[0,'matt','mattpocock/skills',''],[1,'pstack','cursor/plugins','pstack']]) {
     const repo = join(dir,source), remote = 'https://github.com/' + slug + '.git';
     mkdirSync(repo); cpSync(join(root,'agents/skill-packs',source), join(repo,prefix), {recursive:true});
+    if (source === 'pstack') cpSync(join(root,'agents/skill-packs/pstack-architect/skills'), join(repo,prefix,'skills'), {recursive:true});
     env['GIT_CONFIG_KEY_' + index] = 'url.' + pathToFileURL(repo).href + '.insteadOf';
     env['GIT_CONFIG_VALUE_' + index] = remote;
   }

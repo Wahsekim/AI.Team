@@ -19,12 +19,11 @@ const sources = {
     'LICENSE', 'skills/blast-radius/SKILL.md',
   ] },
   // Upstream deleted the references this method is built from (cursor/plugins f99500f): kept at its pin, not compared.
-  'pstack-architect': { repo: 'https://github.com/cursor/plugins.git', prefix: 'pstack/', skillDir: 'skills', dir: 'pstack', frozen: true, paths: [
+  'pstack-architect': { repo: 'https://github.com/cursor/plugins.git', prefix: 'pstack/', skillDir: 'skills', frozen: true, paths: [
     'LICENSE', 'skills/architect/SKILL.md', 'skills/architect/references/rationale-template.md',
     'skills/architect/references/design-red-flags.md',
   ] },
 };
-const packDir = source => join(pack, sources[source].dir ?? source);
 const tracked = () => Object.keys(sources).filter(source => !sources[source].frozen);
 // Explicit PM task classification, not keyword inference from worker-controlled text.
 const routes = [
@@ -38,7 +37,7 @@ const locks = () => JSON.parse(readFileSync(lockfile, 'utf8'));
 function verify(source, pin) {
   if (!pin || !hex.test(pin.commit) || Object.keys(pin.files).length !== sources[source].paths.length) throw Error('Invalid pin: ' + source);
   for (const path of sources[source].paths) {
-    if (sha(readFileSync(join(packDir(source), path))) !== pin.files[path]) throw Error('Unverified skill file: ' + source + '/' + path);
+    if (sha(readFileSync(join(pack, source, path))) !== pin.files[path]) throw Error('Unverified skill file: ' + source + '/' + path);
   }
 }
 function section(text, from, until) {
@@ -76,7 +75,7 @@ export function brief(role, task) {
   const [, , source, name] = match, pin = locks()[source];
   verify(source, pin);
   const dir = join(sources[source].skillDir, name);
-  const body = method(name, p => readFileSync(join(packDir(source), dir, p), 'utf8'));
+  const body = method(name, p => readFileSync(join(pack, source, dir, p), 'utf8'));
   return render(role, task, source, name, pin.commit, body);
 }
 function render(role, task, source, name, commit, body) {
@@ -120,7 +119,7 @@ function approvedOrigin(canonical, url) {
 }
 function install(name, files) {
   for (const [path, bytes] of Object.entries(files)) {
-    const dest = join(packDir(name), path);
+    const dest = join(pack, name, path);
     mkdirSync(dirname(dest), { recursive: true }); writeFileSync(dest, bytes);
   }
 }
