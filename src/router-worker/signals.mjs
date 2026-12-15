@@ -1,4 +1,4 @@
-import { causeOf, committedOf, committedUnverified, deliveryOf, firstPassOf, hasCommitOutcome, readArchive, trusted } from './measures.mjs';
+import { UPKEEP_ROLES, causeOf, committedOf, committedUnverified, deliveryOf, dispatchesOf, firstPassOf, hasCommitOutcome, readArchive, trusted } from './measures.mjs';
 
 // The kit's signals: what is out of bounds in a team's archived batches, each with a stable id and a state (docs/kit-signals.md).
 // Reads only, no model. The thresholds were calibrated on a real team's history (docs/kit-signals.md, "Thresholds").
@@ -134,7 +134,22 @@ const contextRow = key => ({
   },
 });
 
-const rowsOf = history => [METHOD, ...dutiesOf(history).map(tokensRow), UNVERIFIED, NOT_METERED, REVIEW, FIRST_PASS, ...contextKeys(history).map(contextRow)];
+const mean = list => sum(list, item => item.tokens) / list.length;
+const dispatchRow = role => ({
+  id: `tokens-per-dispatch:${role}`,
+  worse: (now, then) => now > Math.round(then * (1 + TOKEN_RISE)),
+  // The run's own reading only, as for the context reading: it holds every dispatch of the role up to the batch.
+  read(history) {
+    const run = history.at(-1), list = dispatchesOf(run, role), sealed = run.batch.readings?.dispatches;
+    if (!list) return unknown(sealed === undefined ? `${run.runId} holds no dispatch reading` : typeof sealed?.problem === 'string' ? `the dispatch reading of ${run.runId} has a problem: ${sealed.problem}` : `the dispatch reading of ${run.runId} is malformed`);
+    if (list.length < 2 * WINDOW) return unknown(`${list.length} ${role} dispatches in the reading of ${run.runId}: the last ${WINDOW} and the earlier ones need ${WINDOW} each`);
+    const window = list.slice(-WINDOW), earlier = list.slice(0, -WINDOW), value = Math.round(mean(window)), bound = Math.round(mean(earlier) * (1 + TOKEN_RISE));
+    return reading({ value, bound, breached: value > bound, detail: `${window.map(item => `[${String(item.entry).padStart(3, '0')}] ${item.tokens}`).join(', ')} in the last ${WINDOW} ${role} dispatches against ${Math.round(mean(earlier))} over ${earlier.length} earlier` });
+  },
+});
+const DISPATCH_ROWS = UPKEEP_ROLES.map(dispatchRow);
+
+const rowsOf = history => [METHOD, ...dutiesOf(history).map(tokensRow), UNVERIFIED, NOT_METERED, REVIEW, FIRST_PASS, ...contextKeys(history).map(contextRow), ...DISPATCH_ROWS];
 
 // One signal at one run, from its reading there and what was open after the run before. `open` is what the next run starts from.
 function judged(row, found, prior, runId) {

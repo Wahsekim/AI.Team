@@ -62,6 +62,7 @@ are unknown until both hold `WINDOW` runs.
 | `review-rate` | share of committed tickets under review in the window; `detail` names the causes whose share grew | above the earlier share by more than `REVIEW_RISE` | `after.json` `tickets[].review`; `commit.json` |
 | `first-pass-rate` | share of tickets a worker ran that passed on the first attempt in the window; `detail` names the recorded outcomes of the others | below the earlier share by more than `FIRST_PASS_DROP` | `return.json`, `after.json` |
 | `context-budget:<key>` | for each read set any batch of the history measured, its estimated tokens and budget in the context reading of the batch at hand only (below). A set the reading does not hold is in bounds, with a `detail` that says it is no longer measured | tokens above the budget; worse past the value last reported by more than `CONTEXT_RISE` of it | `batch.json` `readings.context` |
+| `tokens-per-dispatch:coach`, `tokens-per-dispatch:auditor` | for each role, the mean tokens of its last `WINDOW` dispatches against the mean of all its earlier ones, in the dispatch reading of the batch at hand only (below); `detail` names the last `WINDOW` entries and their tokens. Unknown until the reading holds 2 x `WINDOW` dispatches of the role | above the earlier mean by more than `TOKEN_RISE` of it | `batch.json` `readings.dispatches` |
 
 ### The context reading
 
@@ -83,6 +84,26 @@ A batch whose reading has a problem, that holds none, or whose sealed sets
 are not each one key with its tokens and budget, gives each `context-budget`
 signal as `unknown`: an older reading is never used in its
 place.
+
+### The dispatch reading
+
+`before` also takes one dispatch reading as the batch opens and seals it in
+`batch.json` as `readings.dispatches`: `{ coach: [{ entry, tokens }],
+auditor: [{ entry, tokens }] }`, or `{ problem }` when none can be taken. It
+reads `agents/lifecycle.md` and every `agents/archive/lifecycle-*.md`, and
+keeps each `## [NNN] <Name> (<role id>) - <time>` entry whose role id is
+`coach` or `auditor`, or ends in `-coach` or `-auditor`, whose `- Status:` is
+`completed` and whose `- Tokens:` is a positive integer (either line may
+carry a note after its value), ordered by entry number. An entry number found twice is kept once, from the active log first.
+An entry still open, or with no usable `Tokens` line, is left out. The
+engine's one-line entries under a `### BATCH` header hold neither line and
+are not read. A missing or unreadable log or archive is a `problem` of one line.
+A reading never refuses a batch.
+
+A batch whose dispatch reading has a problem, that holds none, or whose list
+for a role is not entries in strictly rising order each with positive
+tokens, gives that role's signal as `unknown`: an older reading is never used
+in its place.
 
 ## At settle
 
@@ -113,7 +134,8 @@ ledger line ends `signals not computed: <error>`.
 
 ## Thresholds
 
-Named constants in `src/router-worker/signals.mjs`. All but `CONTEXT_RISE`
+Named constants in `src/router-worker/signals.mjs`. The `tokens-per-dispatch`
+signals reuse `WINDOW` and `TOKEN_RISE`. All but `CONTEXT_RISE`
 were calibrated on a real team's history of 63 archived runs: the fold was run at every settle point for
 a window of 5 and of 10 and a range of each threshold, counting how often each
 signal went `new` or `worse`. These values open each signal a handful of times

@@ -104,7 +104,7 @@ test('a batch that opens seals its context reading in its record', async t => {
   assert.ok(sealed.sets.length >= 3);
   for (const { key } of sealed.sets) assert.match(key, /^(pm|runbook|duty:(exec|check|guard)|wrapper:\.claude\/agents\/[^/]+\.md)$/);
   assert.ok(['pm', 'runbook', 'duty:exec'].every(key => sealed.sets.some(entry => entry.key === key)));
-  assert.deepEqual(open.readings, { context: sealed });
+  assert.deepEqual(open.readings.context, sealed);
 });
 
 test('a batch opens with a problem reading when the script cannot measure the team', async t => {

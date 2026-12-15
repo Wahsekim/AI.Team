@@ -94,6 +94,33 @@ function tokenMeasures(business) {
   };
 }
 
+// A role's dispatches in a run's dispatch reading, as its batch sealed it when it opened: null when it holds none, a problem, or a
+// list that is not entries in rising order, each with its tokens.
+const rising = list => list.every((item, i) => Number.isSafeInteger(item?.entry) && item.entry > 0 && Number.isSafeInteger(item.tokens) && item.tokens > 0 && (i === 0 || item.entry > list[i - 1].entry));
+export const UPKEEP_ROLES = ['coach', 'auditor'];
+export const dispatchesOf = (run, role) => {
+  const sealed = run.batch.readings?.dispatches;
+  return sealed?.problem === undefined && Array.isArray(sealed?.[role]) && rising(sealed[role]) ? sealed[role] : null;
+};
+
+// The period runs from the first metered run, whose first lifecycle number opens it, to the latest run with a good dispatch reading,
+// whose Coach and Auditor dispatches from that number on are its upkeep. Runs that do not say when they opened have no place in it.
+function upkeepShare(business) {
+  const unit = 'share of tokens spent on Coach and Auditor dispatches', total = business.length;
+  const ordered = business.filter(run => typeof run.batch.openedAt === 'string').sort((a, b) => a.batch.openedAt.localeCompare(b.batch.openedAt) || a.batch.runId.localeCompare(b.batch.runId));
+  const last = ordered.findLastIndex(run => UPKEEP_ROLES.every(role => dispatchesOf(run, role)));
+  const none = reason => ({ ...unknown(unit, reason), coverage: { known: 0, total } });
+  if (last < 0) return none('no business run holds a good dispatch reading');
+  const metered = ordered.slice(0, last + 1).filter(run => deliveryOf(run)), latest = ordered[last];
+  if (!metered.length) return none(`no metered business run up to ${latest.batch.runId}, the latest with a good dispatch reading`);
+  const firstEntry = metered[0].batch.args?.nextLifecycleNumber;
+  if (!Number.isSafeInteger(firstEntry)) return none(`${metered[0].batch.runId}, the first metered business run, records no first lifecycle entry`);
+  const upkeep = sum(UPKEEP_ROLES.flatMap(role => dispatchesOf(latest, role)).filter(item => item.entry >= firstEntry), item => item.tokens);
+  const delivery = sum(metered.map(deliveryOf), entry => entry.callTokens + entry.reviewTokens);
+  return ratio({ numerator: upkeep, denominator: upkeep + delivery, unit, known: metered.length, total, reason: 'no token spent in the period',
+    period: { from: metered[0].batch.runId, to: latest.batch.runId, firstEntry } });
+}
+
 // The cause a review flag names: a trigger id, or what the ticket declared.
 export const causeOf = entry => entry.trigger ?? `declared ${entry.declared}`;
 
@@ -166,6 +193,6 @@ export function measuresOf(archived) {
     schemaVersion: 1,
     runs: { archived: runs.length, business: business.length, smoke: smoke.length, unclassified: runs.filter(run => run.kind === 'unclassified').length, damaged: tally(runs.flatMap(run => run.damaged)) },
     smoke: smokeLine(smoke),
-    measures: { ...tokenMeasures(business), ...reviewMeasures(business), ...commitMeasures(business), ...runMeasures(business) },
+    measures: { ...tokenMeasures(business), upkeepShare: upkeepShare(business), ...reviewMeasures(business), ...commitMeasures(business), ...runMeasures(business) },
   };
 }

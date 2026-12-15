@@ -170,10 +170,13 @@ budget per ticket. Those come from the team.
    empty and `count` 0 when there are none), and its `replan` when it has one.
    The record lists the tickets that run again as `runsAgain: [{ticket, count,
    replan}]`, for the PM to relay to the owner; it is absent when there are none.
-   It holds `readings: {context}`, the context reading taken under the lock
-   (`{sets: [{key, tokens, budget}]}`, or `{problem}` when none could be
-   taken; it never refuses the batch), which the kit's signals read
-   ([kit-signals.md](../../kit-signals.md), "The context reading").
+   It holds `readings: {context, dispatches}`, taken under the lock: the
+   context reading (`{sets: [{key, tokens, budget}]}`, or `{problem}` when
+   none could be taken) and the dispatch reading (`{coach: [{entry, tokens}],
+   auditor: [{entry, tokens}]}` from the lifecycle log and its archives, or
+   `{problem}`). Neither refuses the batch; the kit's signals read both
+   ([kit-signals.md](../../kit-signals.md), "The context reading" and "The
+   dispatch reading").
 
    With `--receipt`, `before` prints a receipt in the place of the record, and
    writes the same record. The receipt holds `runId`, the record's `digest`,
