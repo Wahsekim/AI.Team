@@ -1,0 +1,39 @@
+#!/usr/bin/env node
+// Prints the kit's efficiency measures from the archived batches of one Router/Worker team (docs/kit-measures.md):
+// a short table by default, the whole record with --json. Reads only; no model, no network.
+// Exit 0 done, 1 usage, 2 when the instance is not a folder.
+// Usage: node scripts/kit-measures.mjs --instance <instance-root> [--json]
+import { statSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { measuresOf, readArchive } from '../src/router-worker/measures.mjs';
+
+const USAGE = 'usage: node scripts/kit-measures.mjs --instance <instance-root> [--json]';
+const args = process.argv.slice(2), json = args.includes('--json'), rest = args.filter(arg => arg !== '--json');
+if (rest.length !== 2 || rest[0] !== '--instance' || args.filter(arg => arg === '--json').length > 1) { console.error(USAGE); process.exit(1); }
+const instance = resolve(rest[1]);
+if (!statSync(instance, { throwIfNoEntry: false })?.isDirectory()) { console.error(`kit-measures: not a folder: ${instance}`); process.exit(2); }
+
+const LABELS = {
+  deliveryTokensPerCommittedTicket: 'Delivery tokens per committed ticket', callTokensPerCommittedTicket: '  call tokens per committed ticket',
+  reviewTokensPerCommittedTicket: '  review tokens per committed ticket', callsPerCommittedTicket: 'Calls per committed ticket',
+  outputTokensPerCommittedTicket: 'Output tokens per committed ticket', cacheReadTokensPerCommittedTicket: 'Cache-read tokens per committed ticket',
+  tokensPerCall: 'Tokens per call', firstTurnShare: 'First-turn share', reviewRunShare: 'Runs with a triggered review', reviewedTicketShare: 'Committed tickets under review',
+  reviewCauses: 'Flagged tickets by cause', unverifiedCommitRuns: 'Unverified tree committed', notMeteredRuns: 'Runs settled as not metered',
+  firstPassRate: 'First-pass rate', notFirstPassReasons: 'Tickets not passed first, by outcome', stoppedRuns: 'Runs the engine halted', stopCauses: 'Halts by cause',
+  abortedRuns: 'Runs archived without commit',
+};
+const number = value => value.toLocaleString('en-US', { maximumFractionDigits: 2 });
+const isMeasure = value => value && Object.hasOwn(value, 'coverage');
+const row = (label, m) => m.value === null ? `${label.padEnd(44)} unknown: ${m.reason}`
+  : typeof m.value === 'object' ? [`${label.padEnd(44)} ${m.denominator ?? ''}`.trimEnd(), ...Object.entries(m.value).sort(([, a], [, b]) => b - a).map(([key, value]) => `    ${String(value).padStart(5)}  ${key}`)].join('\n')
+    : `${label.padEnd(44)} ${number(m.value).padEnd(12)} ${`${number(m.numerator)} / ${number(m.denominator)}`.padEnd(22)} runs ${m.coverage.known} of ${m.coverage.total}`;
+const rows = (label, value) => isMeasure(value) ? [row(label, value)] : Object.entries(value).map(([key, m]) => row(`${label}: ${key}`, m));
+
+const record = measuresOf(readArchive(instance)), { runs, smoke, measures } = record;
+if (json) process.stdout.write(JSON.stringify(record, null, 2) + '\n');
+else {
+  const damaged = Object.entries(runs.damaged).map(([file, n]) => `${file} ${n}`).join(', ') || 'none';
+  process.stdout.write([`Archived runs: ${runs.archived} (${runs.business} business, ${runs.smoke} smoke, ${runs.unclassified} unclassified); damaged records: ${damaged}`,
+    `Smoke runs, left out: ${smoke.runs} (${smoke.metered} metered: ${smoke.calls} calls, ${number(smoke.callTokens)} call tokens, ${number(smoke.reviewTokens)} review tokens, ${smoke.committedTickets} committed tickets)`,
+    ...Object.entries(measures).flatMap(([key, value]) => rows(LABELS[key] ?? key, value))].join('\n') + '\n');
+}

@@ -1,0 +1,52 @@
+# Kit Measures
+
+`scripts/kit-measures.mjs` reads the archived batches of a Router/Worker team
+(`<instance-root>/batches/<run id>/`) and prints how efficiently the kit
+delivered. It reads only, calls no model and uses no network.
+
+```bash
+node kit/scripts/kit-measures.mjs --instance <instance-root>          # short table
+node kit/scripts/kit-measures.mjs --instance <instance-root> --json   # the whole record
+```
+
+Exit 0 done, 1 usage, 2 when the instance is not a folder. An archive with no
+batches gives every measure as unknown.
+
+## What it reads
+
+A record is used only when its own digest holds, it names the run of its
+folder and it is bound to that run's `batch.json`; `settlement.json` and
+`commit.json` must also name the run's `after.json`, and `return.json` is used
+only when `after.json` seals it. A record that does not parse, or that fails
+those checks, is counted under "damaged records" and left out. A `return.json`
+that parses is not counted as damaged when `after.json` itself is missing or
+damaged: nothing then says whether it is the run's. The formats are in
+`docs/design/router-worker/batch-reference.md`.
+
+A smoke batch is one whose `batch.json` holds exactly one `SMOKE-<n>` ticket,
+the ticket `rw-smoke.mjs plan` writes and `rw-smoke.mjs verify` looks for. It
+is left out of every measure and counted on its own line. A run whose
+`batch.json` cannot be trusted cannot be classified and is counted as
+unclassified.
+
+## Each measure
+
+Every measure carries its `value` (null when unknown, with a `reason`), its
+`unit`, the `numerator` and `denominator` it came from, and its `coverage`:
+how many business runs it could be read from, of all business runs.
+
+| Measure | Definition |
+|---|---|
+| Delivery tokens per committed ticket | call tokens plus review tokens of the metered business runs, over the tickets those runs committed. Also given apart: call tokens, review tokens, calls per committed ticket. A run counts when its settlement is `batch-settled`, every call has its tokens, every reviewer call was metered, and `commit.json` or `abandoned.json` says what it committed (an aborted run committed the tickets of its `commitsMade`, often none). Calls are every entry of `settlement.json` `calls[]`, the Guardian's included; the tokens of a call a resumed run started again (a `CALL_ABANDONED` finding) are added to the call tokens and to its duty, and are not a call. Unit: `input+cache_creation`, the settlement's unit |
+| Output tokens per committed ticket | the engine's own output-token deltas in `return.json` (`workerTokens`, `verifierTokens`, earlier attempts, `guardianTokens`) over the same runs; another unit, not added to the figure above |
+| Cache-read tokens | unknown: no archived record holds them |
+| Tokens per call, by duty | the call tokens of each duty (`exec`, `check`, `guard`) over its calls |
+| First-turn share | unknown: one meter read is kept per call, and the transcripts are not archived |
+| Runs with a triggered review | business runs whose `after.json` `reviews` names a reviewer |
+| Committed tickets under review | committed tickets whose `after.json` `review.required` names a reviewer. A run whose commit names a ticket `after.json` does not hold is left out |
+| Flagged tickets by cause | each flagged ticket counted once for each cause in its `review.because`: a trigger id, or `declared <reason>` |
+| Unverified tree committed | runs whose `commit.json` committed at least one ticket with `committedTree` `not-verified`, apart by whether it holds the PM's `exception` reason. Over the runs with a `commit.json` and the aborted runs that made no commit: a run aborted after some of its commits has no record of the tree's verification |
+| Runs settled as not metered | business runs whose settlement is `batch-not-metered` |
+| First-pass rate | tickets a worker ran whose first attempt passed: one attempt, the engine's verification `passed` and after's status `passed`. Check-only and not-run tickets are left out and counted under `excluded`. The others are counted by outcome: `<workerStatus>/<verificationStatus>`, `passed on attempt <n>`, or `after: <status>` |
+| Runs the engine halted | runs whose `return.json` `haltReason` is not `count-complete`, counted by the kind of halt its reason starts with |
+| Runs archived without commit | runs with an `abandoned.json` |

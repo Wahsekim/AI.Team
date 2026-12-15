@@ -29,7 +29,7 @@ export function candidateCommits(product, parent, plan) {
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 }
 
-// A commit killed mid-check leaves its work tree registered, which every later "before" counts; only those of the kit are removed.
+// A command killed mid-check leaves its work tree registered, which every later "before" counts; only those of the kit are removed.
 function clearLeftovers(product) {
   const listed = gitRun(product, ['worktree', 'list', '--porcelain']);
   const paths = (listed.stdout ?? '').split('\n').filter(line => line.startsWith('worktree ')).map(line => line.slice('worktree '.length));

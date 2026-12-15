@@ -34,7 +34,7 @@ export function observe(text, { heading, briefFile }) {
 }
 
 // A smoke batch holds exactly one ticket, a SMOKE-<n> one.
-const isSmoke = record => Array.isArray(record?.tickets) && record.tickets.length === 1 && SMOKE_ID.test(record.tickets[0]?.id ?? '');
+export const isSmoke = record => Array.isArray(record?.tickets) && record.tickets.length === 1 && SMOKE_ID.test(record.tickets[0]?.id ?? '');
 function smokeArchive(instance, runId) {
   if (runId !== undefined) return RUN_ID.test(runId) ? { id: runId, record: readJSON(join(instance, ARCHIVE, runId, 'batch.json')) } : null;
   return archivedBatches(instance).filter(({ record }) => isSmoke(record)).at(-1) ?? null;

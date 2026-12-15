@@ -40,7 +40,7 @@ function observeProduct(product, team, add) {
   if (busy.length) add('PRODUCT_OPERATION_IN_PROGRESS', 'blocked', `Git operation or lock in progress: ${busy.join(', ')}`);
   const worktrees = (git(product, 'worktree', 'list', '--porcelain') ?? '').split('\n').filter(line => line.startsWith('worktree ')).map(line => line.slice('worktree '.length));
   const leftover = worktrees.find(isGateTree);
-  if (worktrees.length !== 1) add('PRODUCT_SHARED_METADATA', 'blocked', `${worktrees.length} work trees share this repository's metadata${leftover ? `; ${leftover} is a push-gate work tree a commit left behind; clear it with: git -C ${product} worktree remove --force ${leftover}` : ''}`);
+  if (worktrees.length !== 1) add('PRODUCT_SHARED_METADATA', 'blocked', `${worktrees.length} work trees share this repository's metadata${leftover ? `; ${leftover} is a push-gate work tree a command left behind; clear it with: git -C ${product} worktree remove --force ${leftover}` : ''}`);
   const entries = (git(product, 'ls-files', '-s', '-z') ?? '').split('\0').filter(Boolean).map(entry => ({ mode: entry.slice(0, 6), path: entry.split('\t')[1] }));
   const submodules = entries.filter(entry => entry.mode === '160000').length;
   if (submodules) add('SUBMODULE_PRESENT', 'unknown', `${submodules} submodule(s): their content is outside the candidate diff`);

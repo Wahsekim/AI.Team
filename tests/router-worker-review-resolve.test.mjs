@@ -398,7 +398,7 @@ test('a batch started as is holds more than what would be committed: a failure w
   assert.deepEqual(f.commit(REASON).commits.map(commit => commit.ticket), ['US-01']);
 });
 
-test('a brief that ran no command, or dropped a frozen one, cannot clear an earlier failure', async t => {
+test('a brief that ran no command cannot clear an earlier failure', async t => {
   const f = live(t, { commands: base => [`test ! -f "${base}/gate-fails"`] });
   await runBatch(f, [ticket('US-01', ['src/authz.js'])], { 'src/authz.js': 'export const x = 2;\n' });
   writeFileSync(join(f.base, 'gate-fails'), '');
@@ -406,13 +406,30 @@ test('a brief that ran no command, or dropped a frozen one, cannot clear an earl
   assert.equal(failed.record.verification[0].exit, 1);
   const mode = join(f.root, 'profiles/team-mode.json'), original = readFileSync(mode, 'utf8'), profile = JSON.parse(original);
   writeFileSync(mode, JSON.stringify({ ...profile, limits: { ...profile.limits, note: 'unbound' } }));
-  const empty = f.brief('architect', ['US-01']);
-  assert.deepEqual(empty.record.verification, []); assert.equal(empty.record.dropped.length, 1);
+  // Limits no ledger line binds now refuse the brief, as they refuse commit (the push-gate check runs before each brief).
+  assert.match(refusal(f.brief('architect', ['US-01']))?.reason ?? '', /No line of pm-decisions\.md binds the limits .*; no brief was made\./);
   writeFileSync(mode, original);
+  const empty = reviewBrief({ ...f.common, reviewer: 'architect', tickets: ['US-01'], run: () => [] });
+  assert.deepEqual(empty.record.verification, []);
   assert.equal(f.judge('security', transcriptOf(f, failed)).outcome, 'accepted'); assert.equal(f.judge('architect', transcriptOf(f, empty)).outcome, 'accepted');
   const resolved = f.resolve();
   assert.match(resolved.errors?.[0]?.reason ?? '', /security's brief 1: exit 1/, 'the zero-command brief clears nothing');
   assert.ok(f.commit().errors, 'and nothing commits while the gate fails');
+});
+
+test('a brief that dropped a frozen command cannot clear an earlier failure', async t => {
+  const f = live(t, { commands: base => [`test ! -f "${base}/gate-fails"`, 'pwd'] });
+  await runBatch(f, [ticket('US-01', ['src/authz.js'])], { 'src/authz.js': 'export const x = 2;\n' });
+  writeFileSync(join(f.base, 'gate-fails'), '');
+  const failed = f.brief('security');
+  assert.equal(failed.record.verification[0].exit, 1);
+  const mode = join(f.root, 'profiles/team-mode.json'), profile = JSON.parse(readFileSync(mode, 'utf8')), limits = { ...profile.limits, allowedCommands: ['pwd'] };
+  writeFileSync(mode, JSON.stringify({ ...profile, limits }));
+  appendFileSync(join(f.root, 'pm-decisions.md'), `2026-11-24 LIMITS CHANGED: test; proposal sha256:${'0'.repeat(64)} was confirmed ${AT_TERMINAL}; limits ${digest(limits)}.\n`);
+  const partial = f.brief('architect', ['US-01']);
+  assert.deepEqual(partial.record.dropped, [f.commands[0]]); assert.deepEqual(partial.record.verification.map(run => run.exit), [0]);
+  assert.equal(f.judge('security', transcriptOf(f, failed)).outcome, 'accepted'); assert.equal(f.judge('architect', transcriptOf(f, partial)).outcome, 'accepted');
+  assert.match(f.resolve().errors?.[0]?.reason ?? '', /security's brief 1: exit 1/, 'the partial brief clears nothing');
 });
 
 test('a later partial brief that failed still holds after an earlier complete pass', async t => {

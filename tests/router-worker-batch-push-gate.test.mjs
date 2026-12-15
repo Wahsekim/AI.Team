@@ -1,18 +1,21 @@
-// The product's push-gate check, declared by the team and run by commit on the commits it is about to make.
+// The product's push-gate check, declared by the team and run by commit on the commits it is about to make, and by review-brief before a reviewer is briefed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readFileSync, rmSync, existsSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, dirname, basename } from 'node:path';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { live, ticket, refusal, runBatch, changed, batchOf } from './fixtures/router-worker/review.mjs';
+import { live, ticket, refusal, runBatch, changed, batchOf, transcriptOf } from './fixtures/router-worker/review.mjs';
 import { proposeLimits, changeLimits } from '../src/router-worker/switch.mjs';
 import { runGate } from '../src/router-worker/push-gate.mjs';
+import { acquireLease, releaseLease } from '../src/router-worker/lease.mjs';
 
 const GATE = 'sh ci/scan.sh', GATE_PATHS = ['ci/scan.sh'];
 // A fake scanner of the commit range, as a pipeline runs one: it fails when a commit of BASE..HEAD adds the marker.
 const SCANNER = ['#!/bin/sh', 'echo "range $BASE..$HEAD"', 'git log --format=%s "$BASE..$HEAD"', 'cat src/app.js',
-  'if git log -p "$BASE..$HEAD" | grep -q "LEAK-""MARKER"; then echo "finding: a secret in the range" >&2; exit 3; fi', ''].join('\n');
+  'if git log -p "$BASE..$HEAD" | grep -q "LEAK-""MARKER"; then echo "finding: a secret in the range" >&2; exit 3; fi',
+  // A verdict that changes with no change of the scanner's files, as a rule database updated upstream does.
+  'if [ -f "$(git rev-parse --git-common-dir)/../../scan-fails" ]; then echo "finding: a rule added upstream" >&2; exit 5; fi', ''].join('\n');
 const write = (root, path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
 const setLimits = (f, limits) => {
   const proposal = proposeLimits({ ...f.common, limits });
@@ -118,14 +121,14 @@ test('a check that times out leaves no registered work tree', t => {
   assert.deepEqual(leftovers(f.product), []);
 });
 
-test('a commit that died mid-check leaves a work tree the next check clears and before names', async t => {
+test('a command that died mid-check leaves a work tree the next check clears and before names', async t => {
   const f = seeded(t), head = f.head(), other = join(dirname(f.product), 'kept-tree');
   const script = `import { runGate } from ${JSON.stringify(new URL('../src/router-worker/push-gate.mjs', import.meta.url).href)}; runGate(${JSON.stringify(f.product)}, 'kill -9 $PPID', null, ${JSON.stringify(head)});`;
   spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
   const [left] = leftovers(f.product);
   assert.ok(left, 'the killed process left its work tree registered');
   const held = refusal(await f.before(batchOf(ticket('T-1', ['src/app.js']))));
-  assert.match(held?.reason ?? '', /rw-push-gate-\S+ is a push-gate work tree a commit left behind; clear it with: git -C \S+ worktree remove --force \S+/, JSON.stringify(held));
+  assert.match(held?.reason ?? '', /rw-push-gate-\S+ is a push-gate work tree a command left behind; clear it with: git -C \S+ worktree remove --force \S+/, JSON.stringify(held));
   rmSync(left, { recursive: true, force: true });
   git(f.product, 'worktree', 'add', '--quiet', '--detach', other, head);
   assert.equal(runGate(f.product, 'true', head, head).exit, 0);
@@ -143,4 +146,101 @@ test('a work tree of the same name outside the temporary folder is not the kit\'
   const held = refusal(await f.before(batchOf(ticket('T-1', ['src/app.js']))));
   assert.match(held?.reason ?? '', /2 work trees share this repository's metadata/, JSON.stringify(held));
   assert.doesNotMatch(held.reason, /worktree remove --force/);
+});
+
+// The check runs before each brief, on the commits the batch would make, so a refused candidate reaches no reviewer.
+// src/authz.js is flagged for Security (its path holds "auth").
+async function inReview(t, text, limits = { pushGateCheck: GATE, pushGatePaths: GATE_PATHS }) {
+  const f = seeded(t);
+  if (limits) setLimits(f, limits);
+  const start = f.head(), { after } = await runBatch(f, [ticket('T-1', ['src/authz.js'])], { 'src/authz.js': text });
+  assert.equal(after.commits.length, 1, JSON.stringify(after.findings));
+  assert.equal(f.state(), 'review');
+  const fails = () => writeFileSync(join(dirname(f.product), 'scan-fails'), '');
+  const briefs = () => { const folder = join(f.root, 'reviews/briefs'); return existsSync(folder) ? readdirSync(folder, { recursive: true }).filter(name => name.endsWith('.md')) : []; };
+  const entries = reviewer => { const path = join(f.root, `rw-batch-review-${reviewer}.json`); return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).entries : []; };
+  return { ...f, start, fails, briefs, entries };
+}
+
+test('a finding in the commits the batch would make refuses the brief: no brief, no review entry, one ledger line', async t => {
+  const f = await inReview(t, 'token = "LEAK-MARKER"\n');
+  const held = refusal(f.brief('security'));
+  assert.equal(held?.code, 'PUSH_GATE_FAILED', JSON.stringify(held));
+  assert.deepEqual([held.command, held.exit, held.timedOut], [GATE, 3, false]);
+  assert.match(held.tail, /finding: a secret in the range/);
+  assert.ok(held.tail.length <= 2000);
+  assert.match(held.reason, /sh ci\/scan\.sh exited with 3 on the 1 commit\(s\) the batch would make .*no brief was made/);
+  assert.match(held.reason, /Fix the finding in a ticket of a later batch, or have the owner decide an exception in the product's own scanner configuration.*rw-batch\.mjs abort --instance <instance-root>/);
+  assert.doesNotMatch(held.reason, /nothing was committed/);
+  assert.deepEqual(f.briefs(), [], 'no brief file is written');
+  assert.deepEqual(f.entries('security'), [], 'no review entry is added');
+  assert.equal(f.ledger().match(/PUSH GATE FAILED/g)?.length, 1);
+  assert.match(f.ledger(), /BATCH \S+ PUSH GATE FAILED: sh ci\/scan\.sh exited with 3 on the planned commits before review; no brief was made\./);
+  assert.equal(f.head(), f.start);
+  assert.deepEqual(changed(f), ['src/authz.js'], 'the work stays in the work tree');
+  assert.equal(f.worktrees(), 1, 'the disposable work tree is removed');
+});
+
+test('a passing check is recorded in the brief record, from the batch start, and runs again for every brief', async t => {
+  const f = await inReview(t, 'export const can = () => true;\n');
+  const made = f.brief('security');
+  assert.equal(made.errors, undefined, JSON.stringify(made.errors));
+  const gate = made.record.pushGate;
+  assert.deepEqual(Object.keys(gate ?? {}).sort(), ['base', 'command', 'exit', 'head', 'outputDigest']);
+  assert.deepEqual([gate.command, gate.base, gate.exit], [GATE, f.start, 0]);
+  assert.equal(git(f.product, 'log', '--format=%s', `${f.start}..${gate.head}`).trim(), 'T-1: Ticket T-1', 'the range holds the candidate commit');
+  assert.deepEqual(f.entries('security').at(-1).pushGate, gate, 'the review file keeps it');
+  f.fails();
+  const again = refusal(f.brief('architect', ['T-1']));
+  assert.equal(again?.code, 'PUSH_GATE_FAILED', 'the earlier pass is not reused');
+  assert.equal(again.exit, 5);
+  assert.deepEqual(f.entries('architect'), []);
+});
+
+test('a team that declares no check gets its brief with no push-gate record', async t => {
+  const f = await inReview(t, 'export const can = () => true;\n', null);
+  const made = f.brief('security');
+  assert.equal(made.errors, undefined, JSON.stringify(made.errors));
+  assert.equal(Object.hasOwn(made.record, 'pushGate'), false);
+  assert.doesNotMatch(f.ledger(), /PUSH GATE/);
+  const other = acquireLease({ teamRoot: f.root, productRoot: f.product, command: true });
+  t.after(() => releaseLease({ productRoot: f.product, lease: other.lease.digest }));
+  assert.equal(f.brief('architect', ['T-1']).errors, undefined, 'with no check to run, a brief takes no lock');
+});
+
+test('a brief runs the check under the product lock, as commit does: while another command holds it, no brief is made', async t => {
+  const f = await inReview(t, 'export const can = () => true;\n');
+  const other = acquireLease({ teamRoot: f.root, productRoot: f.product, command: true });
+  assert.equal(other.status, 'held', JSON.stringify(other.errors));
+  const held = refusal(f.brief('security'));
+  assert.match(held?.reason ?? '', /The lock on the product repository could not be taken: .*still running.*No brief was made/, JSON.stringify(held));
+  assert.deepEqual(f.briefs(), []);
+  assert.doesNotMatch(f.ledger(), /PUSH GATE/);
+  assert.equal(releaseLease({ productRoot: f.product, lease: other.lease.digest }).errors, undefined);
+  assert.equal(f.brief('security').record?.pushGate?.exit, 0, 'the lock is free again after a brief');
+  assert.equal(f.brief('architect', ['T-1']).record?.pushGate?.exit, 0, 'and after that brief');
+});
+
+test('limits edited by hand during the review refuse the brief, saying no brief was made', async t => {
+  const f = await inReview(t, 'export const can = () => true;\n');
+  const path = join(f.root, 'profiles/team-mode.json'), profile = JSON.parse(readFileSync(path, 'utf8'));
+  profile.limits.pushGateCheck = null; writeFileSync(path, JSON.stringify(profile, null, 2) + '\n');
+  const held = refusal(f.brief('security'));
+  assert.match(held?.reason ?? '', /No line of pm-decisions\.md binds the limits .*; no brief was made\./, JSON.stringify(held));
+  assert.doesNotMatch(held.reason, /nothing was committed/);
+  assert.deepEqual(f.briefs(), []);
+});
+
+test('commit runs the check again after a passing scan before review, and refuses a verdict that changed since', async t => {
+  const f = await inReview(t, 'export const can = () => true;\n');
+  const made = f.brief('security');
+  assert.equal(made.record.pushGate?.exit, 0, JSON.stringify(made.errors));
+  assert.equal(f.judge('security', transcriptOf(f, made)).outcome, 'accepted');
+  assert.equal(f.resolve().errors, undefined);
+  f.fails();
+  const held = refusal(f.commit());
+  assert.equal(held?.code, 'PUSH_GATE_FAILED', JSON.stringify(held));
+  assert.equal(held.exit, 5);
+  assert.match(held.reason, /on the 1 commit\(s\) commit would make .*nothing was committed and HEAD did not move/);
+  assert.equal(f.head(), f.start);
 });

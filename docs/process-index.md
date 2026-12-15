@@ -76,6 +76,7 @@ Conflicts resolve upward in the order `CLAUDE.md` gives.
 | `scripts/pm-start.mjs` | start state of a team in one call: the slices of the logs the PM's load order names, the last batches and the open owner to-dos (`agents/pm.md`, "Pre-Cycle Load Order") | PM |
 | `scripts/helper.mjs` | starts the helper session of a team: a second session beside the PM that reads and talks, with no dispatch tool and a hook against a commit, a push or a file write outside its scratch folder; the PM starts it when the owner says `start helper` or hands a side conversation over to it (`--handoff`), and the team's `profiles/helper.json` names the plugins that are on in it (`docs/claude-integration.md`, "Helper Session") | owner |
 | `scripts/measure-spawn.mjs` | per-subagent token meter from Claude Code transcripts (M4 fallback, lifecycle Harness Rule 9) | PM |
+| `scripts/kit-measures.mjs` + `docs/kit-measures.md` | the kit's efficiency measures (tokens per committed ticket, review rate, first-pass rate, halts) from a Router/Worker team's archived batches | PM |
 | `scripts/lessons-stats.sh` | lesson citation counts from lifecycle `Lessons:` lines (Coach thresholds in `agents/coach.md`); the PM runs it and puts the output in the Coach's brief | PM |
 | `scripts/measure-context.sh` + `docs/context-budget.md` | cold-start context ratchet | PM + Coach |
 | `tests/` (`node --test tests/*.test.mjs`) | fault-injection suite for engine, validator, compat gate, watchdog | PM + Auditor |
