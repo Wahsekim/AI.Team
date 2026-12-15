@@ -58,21 +58,21 @@ function checkEntry(entry, statuses, root) {
 // Only PATH and HOME of the caller's environment, no shell. The script goes by absolute path, so no name reads as an option.
 // Output goes to a file: a pipe would keep the validator waiting on a process the check left behind.
 function outcomeOf(root, check, sample, timeoutMs) {
-  const [interpreter, script, ...args] = check, dir = mkdtempSync(join(tmpdir(), 'lessons-enforced-')), out = openSync(join(dir, 'out'), 'w+')
+  const [interpreter, script, ...args] = check, dir = mkdtempSync(join(tmpdir(), 'lessons-enforced-')), streams = ['out', 'err'].map(name => openSync(join(dir, name), 'w+'))
   try {
-    const run = spawnSync(INTERPRETERS[interpreter], [resolve(root, script), ...args, sample], { cwd: root, env: { PATH: process.env.PATH, HOME: process.env.HOME }, stdio: ['ignore', out, out], timeout: timeoutMs, killSignal: 'SIGKILL' })
+    const run = spawnSync(INTERPRETERS[interpreter], [resolve(root, script), ...args, sample], { cwd: root, env: { PATH: process.env.PATH, HOME: process.env.HOME }, stdio: ['ignore', ...streams], timeout: timeoutMs, killSignal: 'SIGKILL' })
     if (run.error?.code === 'ETIMEDOUT') throw new Error(`the check timed out after ${timeoutMs} ms on ${sample}`)
     if (run.error) throw new Error(`the check could not run: ${run.error.message}`)
     if (run.status === null) throw new Error(`the check was ended by ${run.signal} on ${sample}`)
-    const said = Buffer.alloc(OUTPUT_READ)
-    return { status: run.status, said: said.toString('utf8', 0, readSync(out, said, 0, OUTPUT_READ, 0)) }
-  } finally { closeSync(out); rmSync(dir, { recursive: true, force: true }) }
+    const read = Buffer.alloc(OUTPUT_READ)
+    return { status: run.status, lines: streams.flatMap(stream => read.toString('utf8', 0, readSync(stream, read, 0, OUTPUT_READ, 0)).split('\n')) }
+  } finally { streams.forEach(closeSync); rmSync(dir, { recursive: true, force: true }) }
 }
 
 function runEntry(root, entry, timeoutMs) {
   const refused = outcomeOf(root, entry.check, entry.refuses, timeoutMs)
   if (refused.status === 0) throw new Error(`the check accepted its counter-example ${entry.refuses}`)
-  if (!refused.said.split('\n').some(line => line.startsWith(entry.says))) throw new Error(`the check refused its counter-example ${entry.refuses} without a line that starts with "${entry.says}", so something else refused it`)
+  if (!refused.lines.some(line => line.startsWith(entry.says) && !/^\w/.test(line.slice(entry.says.length)))) throw new Error(`the check refused its counter-example ${entry.refuses} without a line that starts with "${entry.says}", so something else refused it`)
   const { status } = outcomeOf(root, entry.check, entry.passes, timeoutMs)
   if (status !== 0) throw new Error(`the check refused its control ${entry.passes} (exit ${status})`)
 }

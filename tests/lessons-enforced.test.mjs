@@ -114,6 +114,10 @@ test('a counter-example refused for another reason restores the clause: the refu
   // A crash echoes the source line, with the code in the middle of it: that is not the refusal.
   const narrowed = "import { readFileSync } from 'node:fs'\nconst b = JSON.parse(readFileSync(process.argv[2], 'utf8'))\nif (b.marker && b.tags.includes('code')) { console.error('UNTOUCHABLE_FILE_UNNAMED'); process.exit(1) }\n"
   restores(failsWith(enforcedFailures(team(t, { check: narrowed })), /without a line that starts with "UNTOUCHABLE_FILE_UNNAMED"/))
+  const renamed = CHECK.replace("console.error('UNTOUCHABLE_FILE_UNNAMED')", "console.error('UNTOUCHABLE_FILE_UNNAMED_IN_TITLE: US-01')")
+  restores(failsWith(enforcedFailures(team(t, { check: renamed })), /without a line that starts with "UNTOUCHABLE_FILE_UNNAMED"/))
+  const twoStreams = CHECK.replace("console.error('UNTOUCHABLE_FILE_UNNAMED')", "process.stdout.write('reading'); console.error('UNTOUCHABLE_FILE_UNNAMED: US-01 names no file')")
+  assert.deepEqual(enforcedFailures(team(t, { check: twoStreams })), { count: 1, failures: [] }, 'a refusal on one stream is not joined to progress on the other')
   failsWith(enforcedFailures(team(t, { entries: [{ ...ENTRY, says: ' ' }] })), /says must be the text the check prints when it refuses/)
 })
 

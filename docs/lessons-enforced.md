@@ -34,7 +34,7 @@ line of the lesson does not change.
 | `check` | `[interpreter, script, ...arguments]`; the interpreter is `node` or `bash`; the sample path is appended |
 | `refuses` | a sample that reproduces the original failure: the check must exit non-zero on it and print a line that starts with `says` |
 | `passes` | a normal control: the check must exit 0 on it |
-| `says` | the start of a line the check prints, on either stream, when it refuses for this rule, such as its refusal code: a sample refused for another reason (another rule, or a crash, which may echo the code from the source in the middle of a line) does not count |
+| `says` | the start of a line the check prints, on either stream, when it refuses for this rule, such as its refusal code; the line ends there or goes on with something other than a letter, a digit or `_`. A sample refused for another reason (another rule, a longer code, or a crash, which may echo the code from the source in the middle of a line) does not count |
 
 Every path is relative to the team root, stays inside it (no absolute path,
 no `..`, no link that leads out) and is an existing file. In a two-root team a kit script
