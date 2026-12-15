@@ -81,6 +81,9 @@ test('upstream changes are detected without adoption; explicit refresh imports o
   }
   const cli = (...args) => spawnSync(process.execPath, ['scripts/role-skills.mjs', ...args], {cwd:join(dir,'kit'),env,encoding:'utf8'});
   assert.equal(cli('check-upstream').status, 0, 'unrelated upstream commits must not count as drift');
+  rmSync(join(dir,'pstack','pstack/skills/architect'), { recursive:true }); commit(join(dir,'pstack'),'upstream drops the architect references');
+  assert.equal(cli('check-upstream').status, 0, 'the frozen architect method is not compared with upstream');
+  assert.match(cli('brief','architect','interface-design').stdout, /^Selected method: pstack-architect\/architect@[0-9a-f]{40}/);
   const lock = join(dir,'kit/agents/skill-packs/lock.json'), before = readFileSync(lock);
   const report = join(dir,'proposal.md');
   assert.equal(cli('prepare-update',report).status,0); assert.equal(existsSync(report),false);
