@@ -263,3 +263,24 @@ test('a decisions line holding a number that cannot be sealed is a changed file,
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
   assert.ok(settled.upkeep.next.some(line => /candidates could not be read .*scan-decisions\.jsonl was changed/.test(line)), settled.upkeep.next.join('\n'));
 });
+
+test('an archived batch record that cannot be read refuses a ticket with an origin: the scan\'s tickets cannot be counted', async t => {
+  const f = live(t); scanLine(f); decide(f, 'C-1', 'queued');
+  const { open } = await runBatch(f, [ticket('US-01', ['src/t0.js'], origin(1))], {});
+  assert.equal(abortBatch(f.common).errors, undefined);
+  assert.equal(settle(f, open.runId).errors, undefined);
+  writeFileSync(join(f.root, 'batches', open.runId, 'batch.json'), '{');
+  const refused = refusal(await f.before(batchOf(ticket('US-02', ['src/t1.js'], origin(1)))));
+  assert.equal(refused?.code, 'SCAN_TICKETS_UNCOUNTED', JSON.stringify(refused));
+  assert.match(refused.reason, new RegExp(`batches/${open.runId}/batch\\.json cannot be read`));
+});
+
+test('the measures skip a scan or decision line whose seal cannot be computed', t => {
+  const root = mkdtempSync(join(tmpdir(), 'scan-measures-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  scanLine({ root });
+  appendFileSync(join(root, 'reviews/scan.jsonl'), '{"stage":"scan-review","n":1e999}\n');
+  writeFileSync(join(root, DECISIONS_FILE), '{"stage":"scan-decision","n":1e999}\n');
+  const log = readScanLog(root);
+  assert.deepEqual([log.scans.length, log.decisions.length], [1, 0]);
+});

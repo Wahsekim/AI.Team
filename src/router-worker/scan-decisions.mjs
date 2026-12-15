@@ -74,12 +74,14 @@ export const originReason = origin => `${ORIGIN}${origin.scan}/${origin.candidat
 
 // The refusal of a batch whose tickets name a scan candidate as origin, { reason, code }, or null. `archived`: the tickets of the
 // archived batches; a ticket id counts once per scan, however often it ran.
-export function originProblem({ instance, tickets, archived }) {
+export function originProblem({ instance, tickets, archived, unread }) {
   const named = tickets.filter(ticket => ticket.origin !== undefined);
   if (!named.length) return null;
   try {
     const bad = named.find(ticket => !wellFormed(ticket.origin));
     need(!bad, `Ticket ${bad?.id}: origin must carry exactly scan and candidate, as scan-decide printed them ({"scan": "scan-<time>", "candidate": "C-<n>"}), or be left out`, 'ORIGIN_INVALID');
+    // The count below is over the archive: with a record missing from it, a scan could give more tickets than it may.
+    need(!unread.length, `The batch record ${unread.slice(0, SHOWN).map(id => `batches/${plain(id)}/batch.json`).join(', ')} cannot be read, so the tickets a scan already gave cannot be counted. Restore it; until then no ticket with an origin opens`, 'SCAN_TICKETS_UNCOUNTED');
     const scans = scanLines(instance), decided = decisionsOf(instance);
     for (const { id, origin: { scan, candidate } } of named) {
       const line = accepted(scans, scan);

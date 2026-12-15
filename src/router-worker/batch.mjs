@@ -574,7 +574,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(review.reviewers.includes('security'), 'The kit\'s review list names no security reviewer; a declared-sensitive ticket would go unreviewed. Nothing was started');
     const staffed = review.reviewers.map(reviewer => [reviewer, rosterWrapper(instance, reviewer)]), unstaffed = staffed.find(([, found]) => !found.name);
     need(!unstaffed, `The reviewer ${unstaffed?.[0]} is not staffed (${unstaffed?.[1].gap}); both reviewers (${review.reviewers.join(', ')}) are needed before a batch opens. Staff it in the Router/Worker team's governance, then switch again. Nothing was started`);
-    const reviewWrappers = Object.fromEntries(staffed.map(([reviewer, found]) => [reviewer, found.name])), origin = originProblem({ instance, tickets: batch.tickets, archived });
+    const reviewWrappers = Object.fromEntries(staffed.map(([reviewer, found]) => [reviewer, found.name])), origin = originProblem({ instance, tickets: batch.tickets, archived, unread: archivedAll.filter(entry => !archivedRecords.includes(entry)).map(entry => entry.id) });
     need(!origin, origin?.reason, origin?.code);
     const reviewedBefore = reviewHistory(instance, archivedAll.map(({ id }) => id));
     withinReview(batch, review, early.authorizationPerReviewerCall, reviewedBefore);

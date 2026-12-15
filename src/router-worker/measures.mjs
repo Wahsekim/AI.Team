@@ -194,7 +194,7 @@ function smokeLine(smoke) {
 export function readScanLog(instance) {
   const lines = (file, stage) => {
     let text; try { text = readFileSync(join(instance, file), 'utf8'); } catch (error) { if (error?.code !== 'ENOENT') throw error; return []; }
-    return text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(line => intact(line, stage));
+    return text.split('\n').filter(Boolean).filter(line => { try { return intact(JSON.parse(line), stage); } catch { return false; } }).map(line => JSON.parse(line));
   };
   return { scans: lines(SCAN_FILE, 'scan-review'), decisions: lines(DECISIONS_FILE, 'scan-decision') };
 }

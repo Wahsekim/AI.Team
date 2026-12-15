@@ -2075,7 +2075,9 @@ periodic review does, with these differences.
   archived batch records and the batch being opened, are at most 3
   (`SCAN_TICKETS_OVER`): a split ticket counts twice, a ticket run again under
   its id once, a batch aborted before `after` not at all, since it is not
-  archived. The batch record keeps `origin` on the ticket and declares
+  archived. An archived batch record that cannot be read refuses every ticket
+  with an origin until it is restored (`SCAN_TICKETS_UNCOUNTED`): the count
+  would be short. The batch record keeps `origin` on the ticket and declares
   `origin:<scan id>/C-<n>`, which requires the Architect on the paths the
   ticket changed, as a declared-sensitive reason requires Security (the
   generated files are left out unless they are all it changed); the review
@@ -2085,7 +2087,9 @@ periodic review does, with these differences.
   work. This guards against a forgotten field and is no guarantee: the origin
   is the PM's declaration, as a risk flag is, and the kit follows it only
   through the earlier runs it can read (not into another ticket's patch that
-  holds a shared file, nor past a commit of the continuing id).
+  holds a shared file, nor past a commit of the continuing id), and it can
+  ask for an origin wrongly when an old `continues` link leads to an id that
+  was committed and filed again as a candidate's ticket.
 
 `reviews/scan.jsonl`: the periodic line's fields with `stage: "scan-review"`,
 `interval: 50`, `intervalSource: "kit"`, empty `findings`, and `result`,
