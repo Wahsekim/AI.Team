@@ -1,0 +1,159 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { digest } from '../loop/contracts.mjs';
+import { ARCHIVE } from './batch.mjs';
+import { intact } from './batch-close.mjs';
+import { isSmoke } from './smoke-verify.mjs';
+
+// The kit's efficiency measures, computed from the archived batches of a team (docs/kit-measures.md). Reads only, no model.
+const FILES = { batch: 'batch.json', after: 'after.json', result: 'return.json', settlement: 'settlement.json', commit: 'commit.json', abandoned: 'abandoned.json' };
+const TOKENS = 'tokens (input+cache_creation)';
+// The engine's halt reasons (.claude/workflows/run-n-rounds.js), by the words each starts with; count-complete is the normal end.
+const HALTS = ['count-complete', 'token-burnout', 'agent() threw', 'terminal-stop', 'broken-checker', 'failure-policy', 'repeated-failure', 'board-exhausted'];
+
+const load = path => {
+  let text;
+  try { text = readFileSync(path, 'utf8'); } catch (error) { return { state: error?.code === 'ENOENT' ? 'missing' : 'unreadable' }; }
+  try { return { state: 'read', value: JSON.parse(text) }; } catch { return { state: 'unreadable' }; }
+};
+
+export function readArchive(instance) {
+  let folders;
+  try { folders = readdirSync(join(instance, ARCHIVE), { withFileTypes: true }).filter(entry => entry.isDirectory() && !entry.name.startsWith('.')).map(entry => entry.name).sort(); }
+  catch { folders = []; }
+  return folders.map(runId => ({ runId, records: Object.fromEntries(Object.entries(FILES).map(([key, file]) => [key, load(join(instance, ARCHIVE, runId, file))])) }));
+}
+
+// A record is used only when its own digest holds, it names its run and, once the batch record is trusted, it is bound to that batch.
+// return.json carries no digest of its own: after seals it.
+function trusted({ runId, records }) {
+  const value = key => records[key]?.state === 'read' ? records[key].value : null;
+  const sealed = (key, stages) => { const record = value(key); return record && stages.some(stage => intact(record, stage)) && record.runId === runId ? record : null; };
+  const batch = sealed('batch', ['batch-open']);
+  const bound = record => record && (!batch || record.batchDigest === batch.digest) ? record : null;
+  const settlement = sealed('settlement', ['batch-settled', 'batch-not-metered']);
+  const after = bound(sealed('after', ['batch-closed']));
+  const kept = { batch, after, settlement: settlement?.stage === 'batch-settled' ? bound(settlement) : settlement, commit: bound(sealed('commit', ['batch-committed'])),
+    abandoned: sealed('abandoned', ['batch-archived-without-commit']), result: after && value('result') && digest(value('result')) === after.returnDigest ? value('result') : null };
+  const damaged = Object.keys(FILES).filter(key => ['read', 'unreadable'].includes(records[key]?.state) && !kept[key]).map(key => FILES[key]);
+  return { ...kept, kind: !batch ? 'unclassified' : isSmoke(batch) ? 'smoke' : 'business', damaged };
+}
+
+const sum = (list, of) => list.reduce((total, item) => total + of(item), 0);
+const tally = keys => keys.reduce((counts, key) => ({ ...counts, [key]: (counts[key] ?? 0) + 1 }), {});
+const round = value => Math.round(value * 100) / 100;
+const measure = ({ value, unit, numerator, denominator, known, total, reason, ...rest }) =>
+  ({ value, unit, numerator, denominator, coverage: { known, total }, ...rest, ...(value === null ? { reason } : {}) });
+const ratio = ({ numerator, denominator, reason, ...rest }) => measure({ value: denominator ? round(numerator / denominator) : null, numerator, denominator, reason, ...rest });
+const count = ({ numerator, ...rest }) => measure({ value: numerator, numerator, ...rest });
+const unknown = (unit, reason) => measure({ value: null, unit, numerator: null, denominator: null, known: 0, total: 0, reason });
+
+// The tickets a run committed: [] for a run archived without commit, null when no trusted record says.
+const committedOf = run => Array.isArray(run.commit?.commits) ? run.commit.commits.map(entry => entry.ticket) : run.abandoned ? [] : null;
+const reviewMetered = review => Number.isSafeInteger(review?.spentTokens) || review?.countedWith !== undefined;
+// What a metered run spent and committed; null when any of it is not known.
+function deliveryOf(run) {
+  const committed = committedOf(run), calls = run.settlement?.calls, reviews = run.settlement?.reviews ?? [];
+  if (run.settlement?.stage !== 'batch-settled' || committed === null || !Array.isArray(calls) || !Array.isArray(reviews)) return null;
+  if (!calls.every(entry => Number.isSafeInteger(entry?.tokens)) || !reviews.every(reviewMetered)) return null;
+  return { committed: committed.length, calls, callTokens: sum(calls, entry => entry.tokens), reviewTokens: sum(reviews, entry => entry.spentTokens ?? 0) };
+}
+const spent = entry => [entry?.workerTokens, entry?.verifierTokens].every(Number.isSafeInteger) ? entry.workerTokens + entry.verifierTokens : null;
+// The engine's own output-token deltas for a run: every attempt of every ticket and the Guardian.
+function outputOf(result) {
+  const parts = [result?.guardianTokens, ...(Array.isArray(result?.results) ? result.results.flatMap(entry => [spent(entry), ...(entry?.priorAttempts ?? []).map(spent)]) : [null])];
+  return parts.every(Number.isSafeInteger) ? sum(parts, part => part) : null;
+}
+
+function tokenMeasures(business) {
+  const metered = business.map(run => ({ run, delivery: deliveryOf(run) })).filter(entry => entry.delivery);
+  const known = metered.length, total = business.length, committed = sum(metered, entry => entry.delivery.committed);
+  const perTicket = (numerator, unit = `${TOKENS} per committed ticket`) => ratio({ numerator, denominator: committed, unit, known, total, reason: 'no metered business run with a known commit' });
+  const callTokens = sum(metered, entry => entry.delivery.callTokens), reviewTokens = sum(metered, entry => entry.delivery.reviewTokens);
+  const outputs = metered.map(entry => ({ ...entry, output: outputOf(entry.run.result) })).filter(entry => entry.output !== null);
+  const calls = metered.flatMap(entry => entry.delivery.calls), duties = [...new Set(calls.map(entry => entry.duty))].sort();
+  return {
+    deliveryTokensPerCommittedTicket: perTicket(callTokens + reviewTokens),
+    callTokensPerCommittedTicket: perTicket(callTokens),
+    reviewTokensPerCommittedTicket: perTicket(reviewTokens),
+    callsPerCommittedTicket: perTicket(calls.length, 'calls per committed ticket'),
+    outputTokensPerCommittedTicket: ratio({ numerator: sum(outputs, entry => entry.output), denominator: sum(outputs, entry => entry.delivery.committed), unit: 'output tokens (engine budget deltas, return.json) per committed ticket',
+      known: outputs.length, total, reason: 'no metered business run with a known commit and an intact engine return' }),
+    cacheReadTokensPerCommittedTicket: unknown('cache-read tokens per committed ticket', 'no archived record holds cache reads: the settlement meters input+cache_creation, the engine return output tokens'),
+    tokensPerCall: Object.fromEntries(duties.map(duty => {
+      const own = calls.filter(entry => entry.duty === duty);
+      return [duty, ratio({ numerator: sum(own, entry => entry.tokens), denominator: own.length, unit: `${TOKENS} per call`, known, total })];
+    })),
+    firstTurnShare: unknown('share of call tokens spent on the first turn', 'the settlement keeps one meter read per call, and the transcripts that hold each turn are not archived'),
+  };
+}
+
+function reviewMeasures(business) {
+  const closed = business.filter(run => run.after), total = business.length;
+  const flagged = closed.flatMap(run => (run.after.tickets ?? []).filter(ticket => ticket?.review?.required?.length));
+  const withCommits = closed.map(run => ({ run, committed: committedOf(run) })).filter(entry => entry.committed !== null);
+  const committed = withCommits.flatMap(({ run, committed }) => committed.map(id => (run.after.tickets ?? []).find(ticket => ticket?.id === id)));
+  const causeOf = entry => entry.trigger ?? `declared ${entry.declared}`;
+  return {
+    reviewRunShare: ratio({ numerator: closed.filter(run => Object.keys(run.after.reviews ?? {}).length).length, denominator: closed.length, unit: 'share of runs',
+      known: closed.length, total, reason: 'no business run with an intact record of after' }),
+    reviewedTicketShare: ratio({ numerator: committed.filter(ticket => ticket?.review?.required?.length).length, denominator: committed.length, unit: 'share of committed tickets',
+      known: withCommits.length, total, reason: 'no committed ticket in a business run with intact records of after and of the commit' }),
+    reviewCauses: measure({ value: tally(flagged.flatMap(ticket => [...new Set((ticket.review.because ?? []).map(causeOf))])), unit: 'tickets flagged, by cause',
+      numerator: null, denominator: flagged.length, known: closed.length, total }),
+  };
+}
+
+function commitMeasures(business) {
+  const outcomes = business.filter(run => committedOf(run) !== null), total = business.length;
+  const unverified = outcomes.filter(run => run.commit?.verification?.committedTree === 'not-verified' && run.commit.commits.length);
+  const settled = business.filter(run => run.settlement);
+  const runs = numerator => count({ numerator, denominator: outcomes.length, unit: 'runs', known: outcomes.length, total });
+  return {
+    unverifiedCommitRuns: { withException: runs(unverified.filter(run => typeof run.commit.verification.exception === 'string').length),
+      withoutException: runs(unverified.filter(run => typeof run.commit.verification.exception !== 'string').length) },
+    notMeteredRuns: count({ numerator: settled.filter(run => run.settlement.stage === 'batch-not-metered').length, denominator: settled.length, unit: 'runs', known: settled.length, total }),
+  };
+}
+
+// One ticket of a run, judged by the engine's return and after's status.
+function firstPassOf(entry, status) {
+  if (entry?.workerStatus === 'check_only') return { excluded: 'check-only' };
+  if (!Number.isSafeInteger(entry?.attempts) || entry.attempts < 1) return { excluded: 'not-run' };
+  if (entry.attempts === 1 && entry.verificationStatus === 'passed' && status === 'passed') return { first: true };
+  if (entry.verificationStatus !== 'passed') return { reason: `${entry.workerStatus}/${entry.verificationStatus}` };
+  return { reason: status === 'passed' ? `passed on attempt ${entry.attempts}` : `after: ${status}` };
+}
+
+function runMeasures(business) {
+  const total = business.length, ran = business.filter(run => run.result && run.after && Array.isArray(run.result.results));
+  const judged = ran.flatMap(run => run.result.results.map(entry => firstPassOf(entry, (run.after.tickets ?? []).find(ticket => ticket?.id === entry?.ticket)?.status)));
+  const counted = judged.filter(entry => !entry.excluded), others = counted.filter(entry => !entry.first);
+  const returned = business.filter(run => typeof run.result?.haltReason === 'string');
+  const halted = returned.filter(run => run.result.haltReason !== 'count-complete'), aborted = business.filter(run => run.abandoned);
+  return {
+    firstPassRate: ratio({ numerator: counted.length - others.length, denominator: counted.length, unit: 'share of tickets a worker ran', known: ran.length, total,
+      reason: 'no ticket a worker ran in a business run with an intact engine return', excluded: tally(judged.filter(entry => entry.excluded).map(entry => entry.excluded)) }),
+    notFirstPassReasons: measure({ value: tally(others.map(entry => entry.reason)), unit: 'tickets, by recorded outcome', numerator: null, denominator: others.length, known: ran.length, total }),
+    stoppedRuns: count({ numerator: halted.length, denominator: returned.length, unit: 'runs', known: returned.length, total }),
+    stopCauses: measure({ value: tally(halted.map(run => HALTS.find(kind => run.result.haltReason.startsWith(kind)) ?? 'unrecognized')), unit: 'runs, by engine halt',
+      numerator: null, denominator: halted.length, known: returned.length, total }),
+    abortedRuns: count({ numerator: aborted.length, denominator: total, unit: 'runs', known: total, total }),
+  };
+}
+
+function smokeLine(smoke) {
+  const metered = smoke.map(deliveryOf).filter(Boolean);
+  return { runs: smoke.length, metered: metered.length, calls: sum(metered, entry => entry.calls.length), callTokens: sum(metered, entry => entry.callTokens),
+    reviewTokens: sum(metered, entry => entry.reviewTokens), committedTickets: sum(metered, entry => entry.committed) };
+}
+
+export function measuresOf(archived) {
+  const runs = archived.map(trusted), business = runs.filter(run => run.kind === 'business'), smoke = runs.filter(run => run.kind === 'smoke');
+  return {
+    schemaVersion: 1,
+    runs: { archived: runs.length, business: business.length, smoke: smoke.length, unclassified: runs.filter(run => run.kind === 'unclassified').length, damaged: tally(runs.flatMap(run => run.damaged)) },
+    smoke: smokeLine(smoke),
+    measures: { ...tokenMeasures(business), ...reviewMeasures(business), ...commitMeasures(business), ...runMeasures(business) },
+  };
+}
