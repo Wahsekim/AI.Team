@@ -161,16 +161,24 @@ export function settleEngineRun({ launch, close, result, meter, rules }) {
   need(account.status === 'accounted' && digest(account) === digest(close.account), 'The engine return is not the return this run was closed with');
 
   const plan = launch.args.plan, guardType = launch.args.guardianAgentType;
-  const rows = meteredRun(meter, [...new Set([guardType, ...plan.flatMap(item => [item.agentType, item.verifierAgentType])])].filter(Boolean), guardType, result.runId);
+  const metered = meteredRun(meter, [...new Set([guardType, ...plan.flatMap(item => [item.agentType, item.verifierAgentType])])].filter(Boolean), guardType, result.runId);
   const expected = [];
   for (let i = 0; i < account.calls.tickets; i++) for (let k = 1; k <= account.attempts[i]; k++) {
     if (result.results[i].workerStatus !== 'check_only') expected.push({ index: i, attempt: k, duty: 'exec', agentType: plan[i].agentType });
     if (k < account.attempts[i] || checkerCalled(result.results[i])) expected.push({ index: i, attempt: k, duty: 'check', agentType: plan[i].verifierAgentType });
   }
   expected.push({ index: null, attempt: null, duty: 'guard', agentType: guardType });
-  need(rows.length === expected.length && rows.every((row, i) => row.agentType === expected[i].agentType), 'The metered agents are not the calls of this run, in order');
+  const fits = list => list.length === expected.length && list.every((row, i) => row.agentType === expected[i].agentType);
+  // A resumed run (resumeFromRunId) reruns the call it was stopped in with a new agent, started right after the one that never finished.
+  const abandoned = fits(metered) ? [] : metered.filter((row, i) => row.finished === false && metered[i + 1]?.agentType === row.agentType);
+  const rows = metered.filter(row => !abandoned.includes(row));
+  need(fits(rows), 'The metered agents are not the calls of this run, in order');
 
-  const findings = [], row = (index, attempt, duty) => rows[expected.findIndex(call => call.index === index && call.attempt === attempt && call.duty === duty)] ?? null;
+  const findings = abandoned.map(stopped => {
+    const call = expected[rows.indexOf(metered.slice(metered.indexOf(stopped)).find(next => !abandoned.includes(next)))];
+    return { code: 'CALL_ABANDONED', ticket: call.index === null ? null : plan[call.index].ticket, duty: call.duty, attempt: call.attempt, agentId: stopped.agentId, tokens: stopped.harnessEq };
+  });
+  const row = (index, attempt, duty) => rows[expected.findIndex(call => call.index === index && call.attempt === attempt && call.duty === duty)] ?? null;
   // A skipped ticket made no call: settleRun reports it as skipped, with no settlement.
   const ticketRecords = launch.runRecord.items.slice(0, account.calls.tickets).flatMap((item, index) => account.attempts[index] === 0 ? [] : [settleTicket({ item, planItem: plan[index], outcome: result.results[index],
     attempts: Array.from({ length: account.attempts[index] }, (_, at) => ({ exec: row(index, at + 1, 'exec'), check: row(index, at + 1, 'check') })), launch, close, rules, findings })]);

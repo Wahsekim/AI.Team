@@ -153,8 +153,12 @@ the launch was closed with. It runs once.
    refused. Its workflow agents of the run's wrappers are put in the
    order the workflow journal started them. They must be exactly the calls the
    engine return reports: per dispatched ticket and attempt the exec call, then
-   the check call if the engine dispatched one, and the Guardian last. Anything else is
-   refused and nothing is written.
+   the check call if the engine dispatched one, and the Guardian last. When they
+   are not, an agent that did not finish and is followed by an agent of the same
+   wrapper is a call stopped and run again when the run was resumed: it is set
+   aside as the finding `CALL_ABANDONED`, with the ticket, duty and attempt of the
+   call run again, its agent id and its tokens, which no ticket's usage counts.
+   Anything else is refused and nothing is written.
 2. **Briefs.** The transcript of each exec and check call must carry the frozen
    brief of its plan item (the runtime relays it with every line indented by two
    spaces). A call without it is the finding `BRIEF_NOT_FOUND` with ticket and
