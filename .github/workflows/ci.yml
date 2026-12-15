@@ -39,6 +39,7 @@ jobs:
       - name: Fault-injection test suite (shard ${{ matrix.shard }} of 2)
         run: |
           files=$(node scripts/test-shard.mjs ${{ matrix.shard }} 2)
+          test -n "$files"
           # Unquoted on purpose: one path per word, none with a space.
           node --test $files
 

@@ -35,3 +35,13 @@ test('a shard that does not exist is refused and prints no file', () => {
     assert.equal(result.status, 2, args.join(' ')); assert.equal(result.stdout, ''); assert.match(result.stderr, /Usage: test-shard\.mjs <shard> <shards>/);
   }
 });
+
+test('a shard that would hold no file fails: node --test without a file would go looking for tests itself', () => {
+  const result = run('500', '500');
+  assert.equal(result.status, 1); assert.equal(result.stdout, ''); assert.match(result.stderr, /Shard 500 of 500 holds no test file/);
+});
+
+test('files of one size are ordered by their bytes, not by the machine\'s language', () => {
+  const files = ['b', 'B', 'a', 'ä'].map(path => ({ path, size: 1 }));
+  assert.deepEqual(shardsOf(files, 1)[0].map(file => file.path), ['B', 'a', 'b', 'ä']);
+});
