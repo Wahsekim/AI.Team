@@ -15,10 +15,10 @@ const reading = ({ value, bound, breached, detail }) => ({ known: true, value, b
 const tally = keys => keys.reduce((counts, key) => ({ ...counts, [key]: (counts[key] ?? 0) + 1 }), {});
 const listed = counts => Object.entries(counts).sort(([, a], [, b]) => b - a).map(([key, n]) => `${key}: ${n}`).join(', ');
 
-// The trusted business runs of an archive in the order they opened.
+// The trusted business runs of an archive in the order they opened; a batch that does not say when it opened has no place in it.
 export function historyOf(archived) {
-  return archived.map(run => ({ runId: run.runId, ...trusted(run) })).filter(run => run.kind === 'business')
-    .sort((a, b) => String(a.batch.openedAt ?? '').localeCompare(String(b.batch.openedAt ?? '')) || a.runId.localeCompare(b.runId));
+  return archived.map(run => ({ runId: run.runId, ...trusted(run) })).filter(run => run.kind === 'business' && typeof run.batch.openedAt === 'string')
+    .sort((a, b) => a.batch.openedAt.localeCompare(b.batch.openedAt) || a.runId.localeCompare(b.runId));
 }
 
 // The last WINDOW runs that hold what a figure needs, against every earlier one. Unknown when either side has fewer than WINDOW
@@ -45,19 +45,21 @@ const METHOD = {
 
 // The Guardian runs once per run whatever the batch holds, so its tokens are set against runs; the other duties against committed tickets.
 const per = duty => duty === 'guard' ? 'run' : 'ticket';
+const spendOf = run => { const delivery = deliveryOf(run); return delivery ? [...delivery.calls, ...delivery.restarted] : []; };
 const dutyFigure = duty => runs => {
-  const deliveries = runs.map(deliveryOf), over = per(duty) === 'run' ? runs.length : sum(deliveries, entry => entry.committed);
-  return over ? sum(deliveries.flatMap(entry => [...entry.calls, ...entry.restarted]).filter(entry => entry.duty === duty), entry => entry.tokens) / over : null;
+  const over = per(duty) === 'run' ? runs.length : sum(runs, run => deliveryOf(run).committed);
+  return over ? sum(runs.flatMap(spendOf).filter(entry => entry.duty === duty), entry => entry.tokens) / over : null;
 };
-const dutiesOf = history => [...new Set(history.flatMap(run => deliveryOf(run)?.calls.map(entry => entry.duty) ?? []).filter(duty => typeof duty === 'string'))].sort();
+const dutiesOf = history => [...new Set(history.flatMap(spendOf).map(entry => entry.duty).filter(duty => typeof duty === 'string'))].sort();
 const tokensRow = duty => ({
   id: `tokens-per-${per(duty)}-${duty}`,
-  worse: (now, then) => now > then * (1 + TOKEN_RISE),
+  worse: (now, then) => now > Math.round(then * (1 + TOKEN_RISE)),
   read(history) {
-    const found = compared(history, deliveryOf, dutyFigure(duty), 'metered business runs');
+    // Only the runs that called the duty: one that first appears has no earlier figure, which is not a figure of 0.
+    const found = compared(history, run => spendOf(run).some(entry => entry.duty === duty), dutyFigure(duty), `metered business runs that called ${duty}`);
     if (found.reason) return unknown(found.reason);
     const value = Math.round(found.now), bound = Math.round(found.before * (1 + TOKEN_RISE));
-    return reading({ value, bound, breached: value > bound, detail: `${value} in the last ${WINDOW} metered runs against ${Math.round(found.before)} over ${found.earlier.length} earlier` });
+    return reading({ value, bound, breached: value > bound, detail: `${value} in the last ${WINDOW} metered runs that called ${duty} against ${Math.round(found.before)} over ${found.earlier.length} earlier` });
   },
 });
 
@@ -84,7 +86,7 @@ const causeShares = runs => {
 };
 const REVIEW = {
   id: 'review-rate',
-  worse: (now, then) => now > then + REVIEW_RISE,
+  worse: (now, then) => now > round(then + REVIEW_RISE),
   read(history) {
     const usable = run => run.after && committedTickets(run).length > 0 && committedTickets(run).every(Boolean);
     const share = runs => { const tickets = runs.flatMap(committedTickets); return tickets.filter(flagged).length / tickets.length; };
@@ -99,7 +101,7 @@ const REVIEW = {
 const judgedTickets = run => run.result.results.map(entry => firstPassOf(entry, (run.after.tickets ?? []).find(ticket => ticket?.id === entry?.ticket)?.status)).filter(entry => !entry.excluded);
 const FIRST_PASS = {
   id: 'first-pass-rate',
-  worse: (now, then) => now < then - FIRST_PASS_DROP,
+  worse: (now, then) => now < round(then - FIRST_PASS_DROP),
   read(history) {
     const usable = run => run.result && run.after && Array.isArray(run.result.results) && judgedTickets(run).length > 0;
     const rate = runs => { const judged = runs.flatMap(judgedTickets); return judged.filter(entry => entry.first).length / judged.length; };

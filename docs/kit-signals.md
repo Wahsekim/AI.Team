@@ -18,8 +18,8 @@ no trusted business run of its archive.
 ## The history
 
 The history is the business runs whose `batch.json` is trusted, in the order
-of their `batch.json` `openedAt`. Smoke runs and runs whose `batch.json`
-cannot be trusted are not in it. `--as-of <run-id>` is the history up to and
+of their `batch.json` `openedAt`, then of their run id. Smoke runs, runs whose
+`batch.json` cannot be trusted and a batch with no `openedAt` are not in it. `--as-of <run-id>` is the history up to and
 including that run.
 
 ## A signal and its states
@@ -34,14 +34,15 @@ stored, so the same archive always gives the same answer.
 | Reading | Open before | State | After |
 |---|---|---|---|
 | out of bounds | no | `new` | open |
-| out of bounds | yes, value worse than when last reported | `worse` | open |
+| out of bounds | yes, value worse than when last reported `new` or `worse` | `worse` | open |
 | out of bounds | yes, otherwise | `same` | open |
 | in bounds | yes | `cleared` | closed |
 | in bounds | no | not reported | closed |
 | not known | either | `unknown`, with the reason | unchanged |
 
 What counts as worse is the row's own: a count that grew, or a figure past
-its last reported value by the same margin that opened it. A signal not
+the value it last reported as `new` or `worse` by the same margin that opened
+it. A `same` does not move that value. A signal not
 reported is one the history shows in bounds. Missing evidence is `unknown`,
 never 0.
 
@@ -54,7 +55,7 @@ are unknown until both hold `WINDOW` runs.
 | Signal | Reading | Out of bounds when | Source record |
 |---|---|---|---|
 | `method-not-selected` | consecutive latest batches that record method choices in which no ticket chose a method. A batch that records none is skipped. A longer streak is the same signal, never worse | above `METHOD_STREAK_BOUND` | `batch.json` `tickets[].methods` |
-| `tokens-per-ticket-exec`, `tokens-per-ticket-check`, `tokens-per-run-guard` | for each duty present, its call tokens in the last `WINDOW` metered runs: per committed ticket for `exec` and `check`, per run for `guard`, since the Guardian runs once per run whatever the batch holds | above the earlier figure by more than `TOKEN_RISE` of it | `settlement.json` `calls[]` and `CALL_ABANDONED` findings; `commit.json` or `abandoned.json` |
+| `tokens-per-ticket-exec`, `tokens-per-ticket-check`, `tokens-per-run-guard` | for each duty present, its call tokens in the last `WINDOW` metered runs that called it, against the earlier runs that called it: per committed ticket for `exec` and `check`, per run for `guard`, since the Guardian runs once per run whatever the batch holds | above the earlier figure by more than `TOKEN_RISE` of it | `settlement.json` `calls[]` and `CALL_ABANDONED` findings; `commit.json` or `abandoned.json` |
 | `unverified-commit` | runs of the last `WINDOW` that committed a `not-verified` tree without an `exception` | above 0 | `commit.json` `verification` |
 | `not-metered` | runs of the last `WINDOW` settled as `batch-not-metered` | above 0 | `settlement.json` `stage` |
 | `review-rate` | share of committed tickets under review in the window; `detail` names the causes whose share grew | above the earlier share by more than `REVIEW_RISE` | `after.json` `tickets[].review`; `commit.json` |

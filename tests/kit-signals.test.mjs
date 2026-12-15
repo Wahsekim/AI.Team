@@ -30,7 +30,7 @@ test('the fold opens a signal once, reports it worse, same, unknown while open, 
   const history = runs(2 + WINDOW + 3, make);
   const seen = states(history, 'unverified-commit');
   assert.deepEqual(seen.slice(0, 2), ['new', 'worse']);
-  assert.ok(seen.slice(2, 2 + WINDOW).includes('same'), 'still breached while an unverified run is in the window');
+  assert.deepEqual(seen.slice(2, 1 + WINDOW), Array(WINDOW - 1).fill('same'), 'still breached while an unverified run is in the window');
   assert.equal(seen[1 + WINDOW], 'unknown', 'a window of runs with no commit record says nothing');
   assert.deepEqual(seen.slice(2 + WINDOW), ['cleared', null, null]);
   const open = timeline(history);
@@ -39,6 +39,20 @@ test('the fold opens a signal once, reports it worse, same, unknown while open, 
   assert.equal(unknown.since, 'rw-000', 'an open signal stays open while its reading is unknown');
   assert.equal(unknown.value, null);
   assert.match(unknown.reason, /\S{3}/);
+});
+
+test('a signal is worse only against the value it last reported as new or worse, not against a same', () => {
+  const seen = states(runs(9, n => [0, 1, 2, 6, 7, 8].includes(n) ? unverified : {}), 'unverified-commit');
+  assert.deepEqual(seen, ['new', 'worse', 'worse', 'same', 'same', 'same', 'same', 'same', 'same'], 'back at 3 after a dip to 2 is not news');
+});
+
+test('a comparison signal goes worse past its reported value by the margin that opened it, then clears', () => {
+  const exec = n => n < WINDOW ? 100 : n < 2 * WINDOW ? 200 : n === 2 * WINDOW ? 1000 : 100;
+  const seen = states(runs(4 * WINDOW, n => ({ calls: [call('T-1', 'exec', exec(n))] })), 'tokens-per-ticket-exec');
+  assert.deepEqual(seen.slice(2 * WINDOW - 1, 2 * WINDOW + 1), ['new', 'worse']);
+  const tail = seen.slice(2 * WINDOW + 1), cleared = tail.indexOf('cleared');
+  assert.ok(cleared > 0 && tail.slice(0, cleared).every(state => state === 'same'), `same until cleared: ${tail}`);
+  assert.ok(tail.slice(cleared + 1).every(state => state === null), 'reported cleared once');
 });
 
 test('a signal that was never open and cannot be read is unknown with a reason, never 0', () => {
@@ -82,7 +96,7 @@ test('tokens per committed ticket of a duty are judged in the window against all
   const history = runs(2 * WINDOW, make);
   const last = timeline(history).at(-1);
   assert.deepEqual(last.find(signal => signal.id === 'tokens-per-ticket-exec'), { id: 'tokens-per-ticket-exec', state: 'new', value: high, bound: Math.round(100 * (1 + TOKEN_RISE)), since: history.at(-1).runId,
-    detail: `${high} in the last ${WINDOW} metered runs against 100 over ${WINDOW} earlier` });
+    detail: `${high} in the last ${WINDOW} metered runs that called exec against 100 over ${WINDOW} earlier` });
   assert.equal(stateOf(last, 'tokens-per-ticket-check'), null);
   assert.equal(stateOf(last, 'tokens-per-run-guard'), null);
   const short = timeline(runs(2 * WINDOW - 1, make)).at(-1).find(signal => signal.id === 'tokens-per-ticket-exec');
@@ -95,6 +109,15 @@ test('the Guardian runs once per run, so its tokens are judged per run and a sma
   assert.equal(stateOf(timeline(runs(2 * WINDOW, n => batch(n, 30))).at(-1), 'tokens-per-run-guard'), null);
   const risen = timeline(runs(2 * WINDOW, n => batch(n, 60))).at(-1).find(signal => signal.id === 'tokens-per-run-guard');
   assert.deepEqual([risen.state, risen.value, risen.bound], ['new', 60, Math.round(30 * (1 + TOKEN_RISE))]);
+});
+
+test('a duty is judged only over the runs that called it: one that first appears is unknown, not a rise from 0', () => {
+  const make = n => ({ calls: [call('T-1', 'exec', 100), ...(n >= 2 * WINDOW - 2 ? [call(null, 'guard', 5)] : [])] });
+  const guard = timeline(runs(2 * WINDOW, make)).at(-1).find(signal => signal.id === 'tokens-per-run-guard');
+  assert.equal(guard.state, 'unknown');
+  assert.match(guard.reason, /guard/);
+  const restarted = runs(1, () => ({ calls: [call('T-1', 'exec', 100)], findings: [{ code: 'CALL_ABANDONED', ticket: 'T-1', duty: 'check', attempt: 1, agentId: 'a-old', tokens: 40 }] }));
+  assert.equal(stateOf(timeline(restarted).at(-1), 'tokens-per-ticket-check'), 'unknown', 'a duty seen only in a restarted call has its row');
 });
 
 test('a run settled as not metered is not one of the metered runs the token signals compare', () => {
@@ -124,11 +147,13 @@ test('the history is the trusted business runs in the order they opened, without
   const untrusted = archived({ runId: 'rw-d', openedAt: day(6) });
   untrusted.records.batch = { state: 'unreadable' };
   assert.deepEqual(historyOf([late, early, smoke, untrusted]).map(run => run.runId), ['rw-b', 'rw-a']);
+  const twin = archived({ runId: 'rw-0', openedAt: day(9) }), undated = archived({ runId: 'rw-e' });
+  assert.deepEqual(historyOf([late, twin, early, undated]).map(run => run.runId), ['rw-b', 'rw-0', 'rw-a'], 'run id breaks a tie; a batch with no opening time has no place in the order');
 });
 
 test('the command prints the signals at the last run or at --as-of, with --json, and refuses what it cannot read', t => {
   const history = runs(3, n => n === 0 ? unverified : {});
-  const root = instanceWith(history);
+  const root = instanceWith([...history, archived({ runId: 'rw-smoke', openedAt: day(1), tickets: ['SMOKE-1'] })]);
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' });
   const json = run('--instance', root, '--as-of', 'rw-000', '--json');
@@ -144,6 +169,7 @@ test('the command prints the signals at the last run or at --as-of, with --json,
   assert.match(table.stdout, /first-pass-rate\s+unknown: /);
   assert.equal(run('--instance', join(root, 'absent')).status, 2);
   assert.equal(run('--instance', root, '--as-of', 'rw-999').status, 2);
+  assert.equal(run('--instance', root, '--as-of', 'rw-smoke').status, 2, 'a smoke run is not in the history');
   assert.equal(run('--instance').status, 1);
   assert.equal(run('--instance', root, '--as-of').status, 1);
   assert.equal(run('--instance', root, '--csv').status, 1);
