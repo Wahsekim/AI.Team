@@ -269,10 +269,23 @@ test('an archived batch record that cannot be read refuses a ticket with an orig
   const { open } = await runBatch(f, [ticket('US-01', ['src/t0.js'], origin(1))], {});
   assert.equal(abortBatch(f.common).errors, undefined);
   assert.equal(settle(f, open.runId).errors, undefined);
-  writeFileSync(join(f.root, 'batches', open.runId, 'batch.json'), '{');
-  const refused = refusal(await f.before(batchOf(ticket('US-02', ['src/t1.js'], origin(1)))));
-  assert.equal(refused?.code, 'SCAN_TICKETS_UNCOUNTED', JSON.stringify(refused));
-  assert.match(refused.reason, new RegExp(`batches/${open.runId}/batch\\.json cannot be read`));
+  const path = join(f.root, 'batches', open.runId, 'batch.json'), record = JSON.parse(f.read(`batches/${open.runId}/batch.json`));
+  for (const damaged of ['{', '{}', '[]', '{"tickets":[]}', JSON.stringify({ ...record, tickets: [] })]) {
+    writeFileSync(path, damaged);
+    const refused = refusal(await f.before(batchOf(ticket('US-02', ['src/t1.js'], origin(1)))));
+    assert.equal(refused?.code, 'SCAN_TICKETS_UNCOUNTED', `${damaged.slice(0, 40)}: ${JSON.stringify(refused)}`);
+    assert.match(refused.reason, new RegExp(`batches/${open.runId}/batch\\.json is not the record the kit sealed`));
+  }
+});
+
+test('a scan line that cannot be sealed does not stop settle either', async t => {
+  const f = live(t); scanLine(f);
+  appendFileSync(join(f.root, 'reviews/scan.jsonl'), '{"stage":"scan-review","n":1e999}\n');
+  const { open } = await runBatch(f, [ticket('US-01', ['src/one.js'])], edits(['src/one.js']));
+  assert.equal(f.commit().errors, undefined);
+  const settled = settle(f, open.runId);
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  assert.ok(settled.upkeep.next.some(line => /candidates could not be read/.test(line)), settled.upkeep.next.join('\n'));
 });
 
 test('the measures skip a scan or decision line whose seal cannot be computed', t => {

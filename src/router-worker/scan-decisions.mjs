@@ -72,16 +72,17 @@ const wellFormed = origin => Boolean(origin) && typeof origin === 'object' && !A
   && typeof origin.scan === 'string' && SCAN_ID.test(origin.scan) && typeof origin.candidate === 'string' && CANDIDATE_ID.test(origin.candidate);
 export const originReason = origin => `${ORIGIN}${origin.scan}/${origin.candidate}`;
 
-// The refusal of a batch whose tickets name a scan candidate as origin, { reason, code }, or null. `archived`: the tickets of the
-// archived batches; a ticket id counts once per scan, however often it ran.
-export function originProblem({ instance, tickets, archived, unread }) {
+// The refusal of a batch whose tickets name a scan candidate as origin, { reason, code }, or null. `archives`: [{ id, record }],
+// the archives' batch records as before read them; a ticket id counts once per scan, however often it ran.
+export function originProblem({ instance, tickets, archives }) {
   const named = tickets.filter(ticket => ticket.origin !== undefined);
   if (!named.length) return null;
   try {
     const bad = named.find(ticket => !wellFormed(ticket.origin));
     need(!bad, `Ticket ${bad?.id}: origin must carry exactly scan and candidate, as scan-decide printed them ({"scan": "scan-<time>", "candidate": "C-<n>"}), or be left out`, 'ORIGIN_INVALID');
     // The count below is over the archive: with a record missing from it, a scan could give more tickets than it may.
-    need(!unread.length, `The batch record ${unread.slice(0, SHOWN).map(id => `batches/${plain(id)}/batch.json`).join(', ')} cannot be read, so the tickets a scan already gave cannot be counted. Restore it; until then no ticket with an origin opens`, 'SCAN_TICKETS_UNCOUNTED');
+    const sound = archives.filter(({ record }) => { try { return intact(record, 'batch-open'); } catch { return false; } }), archived = sound.flatMap(({ record }) => record.tickets), unsound = archives.filter(entry => !sound.includes(entry));
+    need(!unsound.length, `${unsound.slice(0, SHOWN).map(({ id }) => `batches/${plain(id)}/batch.json`).join(', ')} is not the record the kit sealed, so the tickets a scan already gave cannot be counted. Restore it (a folder under batches/ that is no batch does not belong there); until then no ticket with an origin opens`, 'SCAN_TICKETS_UNCOUNTED');
     const scans = scanLines(instance), decided = decisionsOf(instance);
     for (const { id, origin: { scan, candidate } } of named) {
       const line = accepted(scans, scan);
@@ -112,6 +113,7 @@ export function originDropped(tickets, ran) {
 export function undecidedStep(instance) {
   let open;
   try { const decided = decisionsOf(instance); open = scanLines(instance).filter(line => line.outcome === 'accepted').flatMap(line => line.candidates.filter(item => !decisionOf(decided, line.id, item.id)).map(item => `${line.id} ${item.id} (${item.title})`)); }
-  catch (error) { if (!(error instanceof Refusal)) throw error; return `The deepening scan's candidates could not be read (${error.message}); the next settle reads them again`; }
+  // Whatever the files hold, settle goes on.
+  catch (error) { return `The deepening scan's candidates could not be read (${error.message}); the next settle reads them again`; }
   return open.length ? `${open.length} candidate(s) of accepted deepening scans are undecided: ${open.slice(0, SHOWN).join(', ')}${open.length > SHOWN ? ', ...' : ''}. Decide each with: ${DECIDE}` : null;
 }

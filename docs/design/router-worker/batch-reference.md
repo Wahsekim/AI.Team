@@ -2075,9 +2075,9 @@ periodic review does, with these differences.
   archived batch records and the batch being opened, are at most 3
   (`SCAN_TICKETS_OVER`): a split ticket counts twice, a ticket run again under
   its id once, a batch aborted before `after` not at all, since it is not
-  archived. An archived batch record that cannot be read refuses every ticket
-  with an origin until it is restored (`SCAN_TICKETS_UNCOUNTED`): the count
-  would be short. The batch record keeps `origin` on the ticket and declares
+  archived. A folder under `batches/` whose `batch.json` is not the record
+  the kit sealed refuses every ticket with an origin until it is restored
+  (`SCAN_TICKETS_UNCOUNTED`): the count would be short. The batch record keeps `origin` on the ticket and declares
   `origin:<scan id>/C-<n>`, which requires the Architect on the paths the
   ticket changed, as a declared-sensitive reason requires Security (the
   generated files are left out unless they are all it changed); the review
