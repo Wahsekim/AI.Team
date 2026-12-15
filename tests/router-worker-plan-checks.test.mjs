@@ -79,6 +79,11 @@ test('suite-order lets a chain of dependents follow the suite-wide ticket, and a
   const config = { schemaVersion: 1, suiteWide: { words: ['load'] }, rules: { 'suite-order': 'refuse' } };
   assert.equal(runPlanChecks(tickets, config)['suite-order'].applied, false, 'Download and reloads do not hold the word load');
   assert.equal(runPlanChecks([{ ...tickets[0], goal: 'Change what tests load (setup).' }, tickets[1]], config)['suite-order'].findings.length, 1);
+  assert.equal(runPlanChecks([{ ...tickets[0], goal: 'Vider la d\u00e9charge.' }, tickets[1]], { ...config, suiteWide: { words: ['charge'] } })['suite-order'].applied, false, 'a letter with an accent is a letter');
+  const dense = [{ ...tickets[0], paths: ['tests/setup.js'] }, ...Array.from({ length: 40 }, (_, n) => ({ id: `US-${n + 10}`, goal: 'Tidy.', acceptance: ['Tidy.'], paths: [`src/${n}.js`], dependsOn: Array.from({ length: n }, (_, m) => `US-${m + 10}`) }))];
+  const started = Date.now();
+  assert.deepEqual(runPlanChecks(dense, { ...config, suiteWide: SUITE })['suite-order'].findings.map(found => found.ticket), ['US-01']);
+  assert.ok(Date.now() - started < 2000, `40 tickets that each depend on all before them took ${Date.now() - started} ms`);
   const looped = [{ ...tickets[0], paths: ['tests/setup.js'] }, { ...tickets[1], dependsOn: ['US-02', 'US-03'] }, { id: 'US-03', goal: 'Tidy.', acceptance: ['Tidy.'], paths: ['src/c.js'], dependsOn: ['US-02'] }];
   assert.deepEqual(runPlanChecks(looped, { ...config, suiteWide: SUITE })['suite-order'].findings.map(found => found.text), ['changes what the whole test suite loads; place it after US-02, US-03'], 'a draft whose dependsOn loops is still judged');
 });
@@ -87,7 +92,8 @@ test('a ticket whose text is not text is left to the check that names the field,
   const f = live(t), wrong = batchOf(ticket('US-01', ['src/a.js']));
   wrong.tickets[0].goal = 42;
   const refused = refusal(await f.before(wrong));
-  assert.doesNotMatch(refused?.reason ?? '', /is not a function|split/, JSON.stringify(refused));
+  assert.match(refused?.reason ?? '', /goal/, JSON.stringify(refused));
+  assert.doesNotMatch(refused.reason, /is not a function|split/);
   const started = Date.now(), long = [{ id: 'US-01', goal: `here ${'a'.repeat(200000)}`, acceptance: ['Done.'], paths: ['src/a.js'] }];
   assert.equal(runPlanChecks(long, { schemaVersion: 1 })['unnamed-reference'].findings.length, 1);
   assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);

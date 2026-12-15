@@ -11,19 +11,19 @@ const MODES = ['off', 'hint', 'refuse'];
 // Text that is not text is another check's to refuse, by its field.
 const proseOf = ticket => [ticket.goal, ...(Array.isArray(ticket.acceptance) ? ticket.acceptance : [])].filter(text => typeof text === 'string');
 const lower = text => text.toLowerCase();
-const wholeWord = word => new RegExp(`(^|[^A-Za-z0-9_])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^A-Za-z0-9_])`, 'i');
+const wholeWord = word => new RegExp(`(^|[^\\p{L}\\p{N}_])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}_])`, 'iu');
 const suiteWide = (ticket, { paths = [], words = [] }) => ticket.paths.some(path => paths.some(pattern => globOf(pattern).test(path)))
   || words.some(word => proseOf(ticket).some(text => wholeWord(word).test(text)));
 
-// Whether the ticket at `at` depends on `earlier`, directly or through tickets placed before it: only backward links are followed, so a draft that loops ends.
-const dependsOn = (tickets, at, earlier) => (tickets[at].dependsOn ?? []).some(id => lower(id) === lower(earlier.id)
-  || tickets.slice(0, at).some((ticket, i) => lower(ticket.id) === lower(id) && dependsOn(tickets, i, earlier)));
+// The ids after position i that depend on its ticket, directly or through tickets between them: one pass in order, so only backward links count.
+const dependentsOf = (tickets, i) => tickets.slice(i + 1).reduce((held, later) => ((later.dependsOn ?? []).some(id => held.has(lower(id))) ? new Set([...held, lower(later.id)]) : held), new Set([lower(tickets[i].id)]));
 
 function suiteOrder(tickets, config) {
   const wide = ticket => suiteWide(ticket, config.suiteWide);
   return tickets.flatMap((ticket, i) => {
-    const after = tickets.filter((later, at) => at > i && !wide(later) && !dependsOn(tickets, at, ticket)).map(later => later.id);
-    return wide(ticket) && after.length ? [{ ticket: ticket.id, text: `changes what the whole test suite loads; place it after ${after.join(', ')}` }] : [];
+    if (!wide(ticket)) return [];
+    const dependents = dependentsOf(tickets, i), after = tickets.slice(i + 1).filter(later => !wide(later) && !dependents.has(lower(later.id))).map(later => later.id);
+    return after.length ? [{ ticket: ticket.id, text: `changes what the whole test suite loads; place it after ${after.join(', ')}` }] : [];
   });
 }
 
