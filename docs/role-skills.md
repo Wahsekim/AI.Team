@@ -99,7 +99,7 @@ is offline and verifies the selected source before emitting any text.
    `refresh pstack FULL_UPSTREAM_COMMIT_SHA`. Optionally append a trusted
    local upstream checkout path to read Git objects without the network.
    This rewrites only that source's allowlisted bytes and lock entry.
-   A new `pstack` pin also needs `config/router-worker/catalog.json`
+   A new `pstack` pin, from `refresh` or an adopted `prepare-update`, also needs `config/router-worker/catalog.json`
    repinned (`sourceCommit`, the lock digest, the blast-radius hash), or
    every Router/Worker batch refuses to start;
    `tests/router-worker-methods.test.mjs` fails until it is.
