@@ -171,10 +171,12 @@ on, and `fresh` how many of them come from after the adoption:
 | `tokens-per-<per>-<duty>`, `review-rate`, `first-pass-rate` | `WINDOW`: the last side of the comparison, counting only runs that hold the figure | the run opened at or after `since` |
 | `unverified-commit`, `not-metered` | the runs of the last `WINDOW` that hold the record counted | the run opened at or after `since` |
 | `context-budget:<key>` | 1: the last run's own reading | always: the last run opened at or after `since` |
-| `tokens-per-dispatch:<role>` | `WINDOW`: the last dispatches of the role | its entry number is above every entry of the latest good dispatch reading before `since`; with none, no dispatch is fresh |
+| `tokens-per-dispatch:<role>` | `WINDOW`: the last dispatches of the role | its entry number is above every entry of every good dispatch reading before `since`; with none, no dispatch is fresh |
 
 So batches that bring no new measurement, such as runs with no new Coach
-dispatch, leave a verdict `pending`.
+dispatch, leave a verdict `pending`. Where a row gives a fixed `size`, it is
+what the reading needs: with fewer measurements the reading is `unknown`, and
+so is the verdict.
 
 **One effect** is computed for each adoption the last run's own reading lists:
 `{ adoption, finding, signal, since, fresh, size, before, now, verdict, reason? }`.

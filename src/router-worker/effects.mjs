@@ -18,11 +18,11 @@ function adoptionsOf(run) {
 // The status of one signal after one step of the series, with the reason when it is unknown. As a baseline, a signal the fold
 // holds open is open even when its reading there is unknown.
 function statusAt(step, signal, { heldOpen = false } = {}) {
-  if (heldOpen && step.open[signal]) return { status: 'open' };
+  if (heldOpen && Object.hasOwn(step.open, signal)) return { status: 'open' };
   if (!step.rows.includes(signal)) return { status: 'unknown', reason: `the kit computes no signal ${signal}` };
   const found = step.signals.find(entry => entry.id === signal);
   if (found?.state === 'unknown') return { status: 'unknown', reason: found.reason };
-  return { status: step.open[signal] ? 'open' : 'quiet' };
+  return { status: Object.hasOwn(step.open, signal) ? 'open' : 'quiet' };
 }
 
 function verdictOf({ before, now, basis }) {

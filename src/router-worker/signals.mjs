@@ -153,10 +153,10 @@ const mean = list => sum(list, item => item.tokens) / list.length;
 const dispatchRow = role => ({
   id: `tokens-per-dispatch:${role}`,
   worse: (now, then) => now > then * (1 + TOKEN_RISE),
-  // A dispatch is fresh above every entry of the latest good reading before the adoption; with none, nothing is known to be fresh.
+  // A dispatch is fresh above every entry of every good reading before the adoption; with none, nothing is known to be fresh.
   basis(history, from) {
-    const window = (dispatchesOf(history.at(-1), role) ?? []).slice(-WINDOW), prior = history.slice(0, from).findLast(run => dispatchesOf(run, role));
-    const seen = prior ? Math.max(0, ...UPKEEP_ROLES.flatMap(each => dispatchesOf(prior, each) ?? []).map(item => item.entry)) : Infinity;
+    const window = (dispatchesOf(history.at(-1), role) ?? []).slice(-WINDOW), prior = history.slice(0, from).filter(run => dispatchesOf(run, role));
+    const seen = prior.length ? Math.max(0, ...prior.flatMap(run => UPKEEP_ROLES.flatMap(each => dispatchesOf(run, each) ?? [])).map(item => item.entry)) : Infinity;
     return { size: WINDOW, fresh: window.filter(item => item.entry > seen).length };
   },
   // The run's own reading only, as for the context reading: it holds every dispatch of the role up to the batch.

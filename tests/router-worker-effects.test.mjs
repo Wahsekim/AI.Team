@@ -81,6 +81,17 @@ test('runs with no new Coach dispatch since the adoption mature nothing: pending
   assert.deepEqual([matured.fresh, matured.size, matured.now, matured.verdict], [WINDOW, WINDOW, 'quiet', 'recovered']);
 });
 
+test('a dispatch reading that lost its entries before the adoption does not make old dispatches fresh', () => {
+  const regressed = runs(3, n => ({ readings: { ...(n === 1 ? { dispatches: { coach: [], auditor: [] } } : coachUpTo(10)), ...(n >= 2 ? listed(adoption('tokens-per-dispatch:coach')) : {}) } }));
+  const [effect] = effects(regressed).effects;
+  assert.deepEqual([effect.before, effect.now, effect.fresh, effect.verdict], ['open', 'open', 0, 'pending']);
+});
+
+test('a signal id that names a property of every object is still a signal the kit does not compute', () => {
+  const [effect] = effects(adoptedAfterBreach(3, { signal: 'constructor' })).effects;
+  assert.deepEqual([effect.before, effect.now, effect.verdict], ['unknown', 'unknown', 'unknown']);
+});
+
 test('a duty row counts only the runs that called the duty', () => {
   // Runs 0-9 call exec (100, then 1000 tokens), which opens the signal at run 9; from run 10, only every other run calls it.
   const make = n => ({ calls: n < 2 * WINDOW ? [call('T-1', 'exec', n < WINDOW ? 100 : 1000)] : n % 2 === 0 ? [call('T-1', 'exec', 100)] : [],
