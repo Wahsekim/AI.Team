@@ -39,7 +39,7 @@ jobs:
       - name: Fault-injection test suite (shard ${{ matrix.shard }} of 2)
         run: |
           files=$(node scripts/test-shard.mjs ${{ matrix.shard }} 2)
-          # shellcheck disable=SC2086 # one path per word, none with a space
+          # Unquoted on purpose: one path per word, none with a space.
           node --test $files
 
   shellcheck:
