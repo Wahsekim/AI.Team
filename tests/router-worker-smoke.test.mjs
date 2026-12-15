@@ -297,6 +297,9 @@ test('the pinned kit is the kit.lock pin, else the HEAD of a repository rooted a
   assert.equal(pinnedKit(root), 'unknown', 'a plain kit/ folder inside a Git-managed instance');
   git(join(root, 'kit'), 'init', '-q'); const head = commitAll(join(root, 'kit'), 'kit');
   assert.equal(pinnedKit(root), head, 'a real kit checkout');
+  const exported = process.env.GIT_DIR; process.env.GIT_DIR = join(root, '.git');
+  try { assert.equal(pinnedKit(root), head, 'an exported GIT_DIR naming the instance repository does not stand in for kit/'); }
+  finally { if (exported === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = exported; }
   lock(SHA); assert.equal(pinnedKit(root), SHA, 'an explicit pin wins');
 });
 

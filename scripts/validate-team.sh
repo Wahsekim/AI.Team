@@ -203,10 +203,20 @@ else
       else
         fail "kit-pin" "kit/ HEAD $KIT_HEAD differs from kit.lock ($LOCK_COMMIT) — after a reviewed kit upgrade, update kit.lock and the engine copy"
       fi
-      # A file the kit ignores (a ledger, notes) is a write too. Only .DS_Store is exempt, by name: Finder writes it into any folder.
-      if ! KIT_STATUS=$(set -o pipefail; git -C "$KIT" status --porcelain -z --ignored --untracked-files=all 2>/dev/null | tr '\0' '\n'); then
+      # A file the kit ignores (a ledger, notes) is a write too. Only an untracked or ignored .DS_Store is exempt: Finder writes it into any folder.
+      # Records are NUL-separated, so a name holding a newline stays one path; a rename's source path is a record of its own.
+      if ! KIT_DIRTY=$(set -o pipefail; git -C "$KIT" status --porcelain -z --ignored --untracked-files=all 2>/dev/null | {
+          shown=0 source=0 list=""
+          while IFS= read -r -d '' rec || [ -n "$rec" ]; do
+            if [ "$source" = 1 ]; then source=0; continue; fi
+            case "${rec:0:2}" in (*R*|*C*) source=1 ;; esac
+            case "${rec:0:3}/${rec:3}" in ('?? '*/.DS_Store|'!! '*/.DS_Store) continue ;; esac
+            shown=$((shown + 1)); [ "$shown" -le 5 ] && list="$list$(printf '%q' "${rec:3}") "
+          done
+          [ "$shown" -gt 5 ] && list="$list(+$((shown - 5)) more) "
+          printf '%s' "$list"; }); then
         fail "kit-clean" "git status failed in kit/ — writes under it cannot be ruled out"
-      elif KIT_DIRTY=$(printf '%s\n' "$KIT_STATUS" | cut -c4- | grep -vE '^$|(^|/)\.DS_Store$' | head -5 | tr '\n' ' '); [ -n "$KIT_DIRTY" ]; then
+      elif [ -n "$KIT_DIRTY" ]; then
         fail "kit-clean" "kit/ has local changes or files its repository ignores — the kit is read-only for deployments; move project content to the instance root: $KIT_DIRTY"
       else
         pass "kit-clean" "kit/ work tree is clean"
