@@ -9,8 +9,8 @@ node kit/scripts/kit-measures.mjs --instance <instance-root>          # short ta
 node kit/scripts/kit-measures.mjs --instance <instance-root> --json   # the whole record
 ```
 
-Exit 0 done, 1 usage, 2 when the instance is not a folder. An archive with no
-batches gives every measure as unknown.
+Exit 0 done, 1 usage, 2 when the instance is not a folder or its `batches`
+cannot be listed. An archive with no batches gives every measure as unknown.
 
 ## What it reads
 

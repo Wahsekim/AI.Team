@@ -12,8 +12,8 @@ node kit/scripts/kit-signals.mjs --instance <instance-root> --as-of <run-id>   #
 node kit/scripts/kit-signals.mjs --instance <instance-root> --json              # the whole record
 ```
 
-Exit 0 done, 1 usage, 2 when the instance is not a folder or `--as-of` names
-no trusted business run of its archive.
+Exit 0 done, 1 usage, 2 when the instance is not a folder, its `batches`
+cannot be listed or `--as-of` names no trusted business run of its archive.
 
 ## The history
 

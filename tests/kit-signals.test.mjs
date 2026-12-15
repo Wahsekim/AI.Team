@@ -2,8 +2,9 @@
 // Synthetic records only: the ids, paths and figures below are invented.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { FIRST_PASS_DROP, METHOD_STREAK_BOUND, REVIEW_RISE, TOKEN_RISE, WINDOW, historyOf, newsOf, signalsOf, signalsTrigger } from '../src/router-worker/signals.mjs';
@@ -199,6 +200,12 @@ test('the command prints the signals at the last run or at --as-of, with --json,
   assert.equal(run('--instance', join(root, 'absent')).status, 2);
   assert.equal(run('--instance', root, '--as-of', 'rw-999').status, 2);
   assert.equal(run('--instance', root, '--as-of', 'rw-smoke').status, 2, 'a smoke run is not in the history');
+  const unlistable = mkdtempSync(join(tmpdir(), 'kit-signals-'));
+  t.after(() => rmSync(unlistable, { recursive: true, force: true }));
+  writeFileSync(join(unlistable, 'batches'), 'not a folder');
+  const refused = run('--instance', unlistable);
+  assert.deepEqual([refused.status, refused.stdout], [2, '']);
+  assert.match(refused.stderr, /^kit-signals: the archive cannot be read: ENOTDIR/);
   assert.equal(run('--instance').status, 1);
   assert.equal(run('--instance', root, '--as-of').status, 1);
   assert.equal(run('--instance', root, '--csv').status, 1);

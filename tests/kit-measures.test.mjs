@@ -210,6 +210,12 @@ test('the command prints a table by default, the measures with --json, and refus
   assert.match(table.stdout, /Delivery tokens per committed ticket\s+310\s+930 \/ 3\s+runs 2 of 2/);
   assert.match(table.stdout, /First-turn share\s+unknown: /);
   assert.equal(run('--instance', join(root, 'absent')).status, 2);
+  const unlistable = mkdtempSync(join(tmpdir(), 'kit-measures-'));
+  t.after(() => rmSync(unlistable, { recursive: true, force: true }));
+  writeFileSync(join(unlistable, 'batches'), 'not a folder');
+  const refused = run('--instance', unlistable);
+  assert.deepEqual([refused.status, refused.stdout], [2, '']);
+  assert.match(refused.stderr, /^kit-measures: the archive cannot be read: ENOTDIR/);
   assert.equal(run('--instance').status, 1);
   assert.equal(run('--instance', root, '--csv').status, 1);
 });

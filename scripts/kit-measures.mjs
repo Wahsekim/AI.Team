@@ -29,7 +29,8 @@ const row = (label, m) => m.value === null ? `${label.padEnd(44)} unknown: ${m.r
     : `${label.padEnd(44)} ${number(m.value).padEnd(12)} ${`${number(m.numerator)} / ${number(m.denominator)}`.padEnd(22)} runs ${m.coverage.known} of ${m.coverage.total}`;
 const rows = (label, value) => isMeasure(value) ? [row(label, value)] : Object.entries(value).map(([key, m]) => row(`${label}: ${key}`, m));
 
-const record = measuresOf(readArchive(instance)), { runs, smoke, measures } = record;
+let archive; try { archive = readArchive(instance); } catch (error) { console.error(`kit-measures: the archive cannot be read: ${error.message}`); process.exit(2); }
+const record = measuresOf(archive), { runs, smoke, measures } = record;
 if (json) process.stdout.write(JSON.stringify(record, null, 2) + '\n');
 else {
   const damaged = Object.entries(runs.damaged).map(([file, n]) => `${file} ${n}`).join(', ') || 'none';

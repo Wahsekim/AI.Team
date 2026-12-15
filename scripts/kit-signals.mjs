@@ -16,7 +16,8 @@ if (!known || !pairs['--instance'] || args.filter(arg => arg === '--json').lengt
 const instance = resolve(pairs['--instance']);
 if (!statSync(instance, { throwIfNoEntry: false })?.isDirectory()) { console.error(`kit-signals: not a folder: ${instance}`); process.exit(2); }
 
-const history = historyOf(readArchive(instance)), asOf = pairs['--as-of'];
+let archive; try { archive = readArchive(instance); } catch (error) { console.error(`kit-signals: the archive cannot be read: ${error.message}`); process.exit(2); }
+const history = historyOf(archive), asOf = pairs['--as-of'];
 const end = asOf === undefined ? history.length : history.findIndex(run => run.runId === asOf) + 1;
 if (!end && asOf !== undefined) { console.error(`kit-signals: ${asOf} is not a trusted business run of this archive`); process.exit(2); }
 const past = history.slice(0, end), signals = signalsOf(past), record = { schemaVersion: 1, asOf: past.at(-1)?.runId ?? null, businessRuns: past.length, signals };
