@@ -1,12 +1,13 @@
 #!/bin/bash
 # fast-checks.sh — the kit's checks that take seconds, run before the test suite that takes minutes.
 #
-# Usage: scripts/fast-checks.sh [--all]   (from the repository root)
+# Usage: scripts/fast-checks.sh [--all]
 #
 # Without --all: shell syntax, the kit validator and the context budget, as CI's first shard runs
 # them before its tests. --all adds ShellCheck and the public-data check, which CI runs in jobs of
 # their own; run it before a push. Exit 0 = every check passed.
 
+cd "$(dirname "$0")/.." || exit 1
 ALL=0
 [ "${1:-}" = "--all" ] && ALL=1
 FAILED=""
