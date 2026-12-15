@@ -13,7 +13,7 @@ const METHOD = 'config/router-worker/scan-method.md', MAX_CANDIDATES = 5, FILES_
 // A title is quoted in later briefs and in the ledger; a candidate names the files it is about, not a tree.
 const TITLE = 120, MAX_FILES = 30, FILE_MODES = ['100644', '100755'];
 const RESULTS = ['candidates', 'none', 'insufficient-evidence'], COSTS = ['S', 'M', 'L'], TEXTS = ['title', 'problem', 'change', 'benefit', 'blastRadius', 'risk', 'acceptance'];
-const LONG = 1000, LOCATION = /^(.+):([1-9][0-9]*)$/;
+const LONG = 1000, LOCATION_MAX = 300, LOCATION = /^(.+):([1-9][0-9]*)$/;
 
 // A module is a top-level directory of the product; a file at its root is its own.
 const moduleOf = path => path.includes('/') ? path.slice(0, path.indexOf('/')) : path;
@@ -63,16 +63,17 @@ function located(product, head, location) {
   const [, path, line] = LOCATION.exec(typeof location === 'string' ? location.trim() : '') ?? [];
   const relative = path?.startsWith(`${product}/`) ? path.slice(product.length + 1) : path;
   if (!relative || relative.startsWith('/') || relative.split('/').includes('..')) return false;
-  // A regular file only: of a directory git prints a listing, of a link its target.
-  const [mode, type] = (git(product, 'ls-tree', head, '--', relative) ?? '').split(/\s+/);
-  const content = type === 'blob' && FILE_MODES.includes(mode) ? git(product, 'show', `${head}:${relative}`) : null;
+  // The one entry of that exact path, a regular file: a directory lists its children, a link holds its target.
+  const entries = (git(product, '--literal-pathspecs', 'ls-tree', '-z', head, '--', relative) ?? '').split('\0').filter(Boolean);
+  const [, mode, type, blob, name] = entries.length === 1 ? /^(\d+) (\w+) ([0-9a-f]+)\t(.*)$/s.exec(entries[0]) ?? [] : [];
+  const content = name === relative && type === 'blob' && FILE_MODES.includes(mode) ? git(product, 'cat-file', 'blob', blob) : null;
   return content !== null && !content.includes('\0') && Number(line) <= lineCount(content);
 }
 function candidateOf(item) {
   const texts = Object.fromEntries(TEXTS.map(key => [key, text(item?.[key])])), files = Array.isArray(item?.files) ? item.files.map(text) : [];
-  const id = typeof item?.id === 'string' && /^C-[1-9][0-9]?$/.test(item.id) ? item.id : null, location = typeof item?.location === 'string' ? said(item.location) : '';
+  const id = typeof item?.id === 'string' && /^C-[1-9][0-9]?$/.test(item.id) ? item.id : null, location = typeof item?.location === 'string' && item.location.trim().length <= LOCATION_MAX ? plain(item.location.trim()) : '';
   const missing = [...TEXTS.filter(key => !texts[key]), ...(texts.title && item.title.trim().length > TITLE ? [`title (at most ${TITLE} characters)`] : []),
-    ...(!files.length || files.includes(null) ? ['files'] : files.length > MAX_FILES ? [`files (at most ${MAX_FILES})`] : []), ...(location ? [] : ['location']),
+    ...(!files.length || files.includes(null) ? ['files'] : files.length > MAX_FILES ? [`files (at most ${MAX_FILES})`] : []), ...(location ? [] : [`location (at most ${LOCATION_MAX} characters)`]),
     ...(COSTS.includes(item?.cost) ? [] : ['cost']), ...(id ? [] : ['id'])];
   return { missing, candidate: { id, ...texts, files, location, cost: item?.cost } };
 }
@@ -86,11 +87,12 @@ export function deriveScan(report, brief, reviewer, product) {
   if (given.length > MAX_CANDIDATES) gap('SCAN_TOO_MANY_CANDIDATES', `${given.length} candidates are listed; a scan reports at most ${MAX_CANDIDATES}, the Strong ones`);
   const missing = result === 'insufficient-evidence' ? text(report.missing) : null;
   if (result === 'insufficient-evidence' && !missing) gap('SCAN_MISSING_NOT_SAID', 'An insufficient-evidence report says what evidence is missing, in missing');
-  const checked = given.map(candidateOf);
+  // Past the limit the candidates are not looked at: one refusal, whatever their number.
+  const checked = given.slice(0, given.length > MAX_CANDIDATES ? 0 : MAX_CANDIDATES).map(candidateOf);
   checked.filter(item => item.missing.length).forEach(item => gap('SCAN_CANDIDATE_INCOMPLETE', `Candidate ${plain(String(item.candidate.id ?? '(no id)'))}: ${item.missing.join(', ')}: missing, empty or over its limit`));
   const ids = checked.map(item => item.candidate.id);
   if (new Set(ids).size !== ids.length) gap('SCAN_CANDIDATE_INCOMPLETE', 'Two candidates share an id');
-  checked.filter(item => !item.missing.includes('location') && !located(product, brief.productHead, item.candidate.location))
+  checked.filter(item => item.candidate.location && !located(product, brief.productHead, item.candidate.location))
     .forEach(item => gap('SCAN_LOCATION_NOT_FOUND', `Candidate ${plain(String(item.candidate.id))}: ${item.candidate.location} is no line of a file of the product at ${brief.productHead}`));
   return { refusals, tickets: [], scan: { result, candidates: checked.map(item => item.candidate), ...(missing ? { missing } : {}) } };
 }

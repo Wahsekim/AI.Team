@@ -2035,11 +2035,13 @@ periodic review does, with these differences.
   "candidates"|"none"|"insufficient-evidence", candidates: [{id: "C-<n>",
   title, files: [path], problem, location: "<path>:<line>", change, benefit,
   cost: "S"|"M"|"L", blastRadius, risk, acceptance}], missing?}`. The kit
-  refuses more than 5 candidates (`SCAN_TOO_MANY_CANDIDATES`), a missing or
-  empty field, an id that is not `C-1` to `C-99`, a title over 120 characters
-  or more than 30 files (`SCAN_CANDIDATE_INCOMPLETE`), a location that is no
-  line of a regular text file of the product at `productHead`, so not a
-  directory, a link or a path outside it (`SCAN_LOCATION_NOT_FOUND`), candidates
+  refuses more than 5 candidates (`SCAN_TOO_MANY_CANDIDATES`, without looking
+  at them), a missing or
+  empty field, an id that is not `C-1` to `C-99`, a title over 120 characters,
+  a location over 300 or more than 30 files (`SCAN_CANDIDATE_INCOMPLETE`), a
+  location that is no line of a regular text file of the product at
+  `productHead`, so not a directory, a link or a path outside it
+  (`SCAN_LOCATION_NOT_FOUND`), candidates
   beside a result other than `candidates` or none beside `candidates`
   (`SCAN_RESULT_MISMATCH`), and `insufficient-evidence` without `missing`
   (`SCAN_MISSING_NOT_SAID`). A refused report counts nothing and the scan
