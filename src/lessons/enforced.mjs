@@ -15,8 +15,11 @@ const KEYS = ['lesson', 'clause', 'owningFile', 'check', 'refuses', 'passes', 's
 const INTERPRETERS = { node: process.execPath, bash: 'bash' }
 const RETIRED = /^(obsolete|archived|superseded-.*)$/
 
+const isFile = path => statSync(path, { throwIfNoEntry: false })?.isFile() === true
+
 function readRecord(root) {
   let record
+  if (!isFile(join(root, ENFORCED_FILE))) throw new Error(`${ENFORCED_FILE} is not a file`)
   try { record = JSON.parse(readFileSync(join(root, ENFORCED_FILE), 'utf8')) } catch { throw new Error(`${ENFORCED_FILE} is not JSON`) }
   if (record?.schemaVersion !== 1) throw new Error(`${ENFORCED_FILE}: schemaVersion must be 1`)
   only(record, ['schemaVersion', 'enforced'], ENFORCED_FILE)
@@ -26,7 +29,7 @@ function readRecord(root) {
 
 function indexStatuses(root) {
   let index = ''
-  try { index = readFileSync(join(root, INDEX_FILE), 'utf8') } catch { /* no readable index holds no lesson */ }
+  try { if (isFile(join(root, INDEX_FILE))) index = readFileSync(join(root, INDEX_FILE), 'utf8') } catch { /* no readable index holds no lesson */ }
   return new Map([...index.matchAll(/^- (L\d+) - (\S+) - /gm)].map(match => [match[1], match[2]]))
 }
 

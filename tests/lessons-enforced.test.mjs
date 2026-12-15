@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, renameSync } from 'node:fs'
 import { join, dirname } from 'node:path'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { enforcedFailures } from '../src/lessons/enforced.mjs'
 
@@ -113,11 +114,11 @@ test('a counter-example refused for another reason restores the clause: the refu
   failsWith(enforcedFailures(team(t, { entries: [{ ...ENTRY, says: ' ' }] })), /says must be the text the check prints when it refuses/)
 })
 
-test('a register that is a dangling link or a folder is a failure, never an empty register', t => {
-  for (const put of [path => symlinkSync(join(dirname(path), 'gone.json'), path), path => mkdirSync(path)]) {
+test('a register that is a dangling link, a folder or a pipe is a failure, never an empty register and never a wait', t => {
+  for (const put of [path => symlinkSync(join(dirname(path), 'gone.json'), path), path => mkdirSync(path), path => execFileSync('mkfifo', [path])]) {
     const root = team(t), path = join(root, 'agents/lessons-enforced.json')
     rmSync(path); put(path)
-    failsWith(enforcedFailures(root), /agents\/lessons-enforced\.json is not JSON.*every clause it lists is in force as text again/)
+    failsWith(enforcedFailures(root), /agents\/lessons-enforced\.json is not a file.*every clause it lists is in force as text again/)
   }
 })
 

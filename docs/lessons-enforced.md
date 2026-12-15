@@ -34,7 +34,7 @@ line of the lesson does not change.
 | `check` | `[interpreter, script, ...arguments]`; the interpreter is `node` or `bash`; the sample path is appended |
 | `refuses` | a sample that reproduces the original failure: the check must exit non-zero on it and print `says` |
 | `passes` | a normal control: the check must exit 0 on it |
-| `says` | text the check prints when it refuses for this rule, such as its refusal code: a sample refused for another reason (a crash, another rule) does not count |
+| `says` | text the check prints when it refuses for this rule, such as its refusal code: a sample refused for another reason (a crash, another rule) does not count. Choose text that nothing but this refusal prints: the validator looks for it anywhere in the output |
 
 Every path is relative to the team root, stays inside it (no absolute path,
 no `..`, no link that leads out) and is an existing file. In a two-root team a kit script
