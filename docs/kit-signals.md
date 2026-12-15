@@ -73,8 +73,9 @@ not have yet, such as `commit.json` before `commit`, counts as missing. A
 smoke batch, or one not in the history, records an empty list.
 
 A signal is news for the Coach when its state is `new` or `worse`, or when it
-is `same` and no earlier settlement of the history recorded it (the same `id`,
-`since` and `reported` in its `upkeep.signals`). A team that upgrades with a
+is `same` and no earlier settlement of the history recorded it as open (the
+same `id`, `since` and `reported` in its `upkeep.signals`, in the state `new`,
+`worse` or `same`). A team that upgrades with a
 signal already open is told once, and so is one whose signal grew worse
 through a commit made after its batch settled. `unknown` and `cleared` are never news. When one
 signal is news, the batch fires one coaching trigger, `SIGNALS`, whose

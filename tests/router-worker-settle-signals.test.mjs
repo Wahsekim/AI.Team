@@ -65,6 +65,17 @@ test('settle records the signals as of its batch, and fires one SIGNALS trigger 
     assert.match(b.lastLine(), /; signals 0 news of 1 open\.$/);
   });
 
+  await t.test('what one settlement records, a later one reads as recorded: the team is told once', () => {
+    b.history([earlier(0, { settlement: 'not-metered' })]);
+    const first = b.settle().upkeep;
+    assert.equal(fired(first).length, 1);
+    b.history([earlier(0, { settlement: 'not-metered', upkeep: first })]);
+    assert.deepEqual(fired(b.settle().upkeep), []);
+    const unknownOnly = first.signals.map(signal => signal.id === 'not-metered' ? { ...signal, state: 'unknown' } : signal);
+    b.history([earlier(0, { settlement: 'not-metered', upkeep: { signals: unknownOnly } })]);
+    assert.equal(fired(b.settle().upkeep).length, 1, 'a settlement that could not read the signal told the Coach nothing');
+  });
+
   await t.test('a cleared signal is not news', () => {
     b.history([earlier(0, { settlement: 'not-metered', upkeep: { signals: [notMetered] } }), ...Array.from({ length: WINDOW - 1 }, (_, i) => earlier(i + 1))]);
     const { upkeep } = b.settle();

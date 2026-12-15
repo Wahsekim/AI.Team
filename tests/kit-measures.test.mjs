@@ -191,6 +191,13 @@ test('the reader gives an empty archive for an instance with no batches folder',
   assert.deepEqual(readArchive(root), []);
 });
 
+test('the reader fails when the batches folder is there and cannot be listed: that is not an empty archive', t => {
+  const root = mkdtempSync(join(tmpdir(), 'kit-measures-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, 'batches'), 'not a folder');
+  assert.throws(() => readArchive(root), { code: 'ENOTDIR' });
+});
+
 test('the command prints a table by default, the measures with --json, and refuses a missing instance or a bad argument', t => {
   const root = instanceWith([RUN_A, RUN_B]);
   t.after(() => rmSync(root, { recursive: true, force: true }));

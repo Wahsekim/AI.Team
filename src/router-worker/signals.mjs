@@ -133,9 +133,10 @@ export function signalsOf(history) {
   }, { open: {}, signals: [] }).signals;
 }
 
-// News for the Coach: a signal that changed at this run, or one open that no earlier settlement recorded at the value it last
+// News for the Coach: a signal that changed at this run, or one open that no earlier settlement recorded as open at the value it last
 // reported, as in a team that upgraded with signals already open or a batch settled before its commit. `earlier` holds the `upkeep.signals` of the earlier settlements.
-const recorded = (earlier, signal) => earlier.some(list => Array.isArray(list) && list.some(seen => seen?.id === signal.id && seen?.since === signal.since && seen?.reported === signal.reported));
+const OPEN = ['new', 'worse', 'same'];
+const recorded = (earlier, signal) => earlier.some(list => Array.isArray(list) && list.some(seen => OPEN.includes(seen?.state) && seen.id === signal.id && seen.since === signal.since && seen.reported === signal.reported));
 export const newsOf = ({ signals, earlier }) => signals.filter(signal => ['new', 'worse'].includes(signal.state) || (signal.state === 'same' && !recorded(earlier, signal)));
 export const signalsTrigger = news => news.length ? { code: 'SIGNALS', detail: news.map(signal => `${signal.id} ${signal.state}: ${signal.detail}`).join('; ') } : null;
 

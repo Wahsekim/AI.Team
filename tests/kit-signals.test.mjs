@@ -149,11 +149,12 @@ const signal = (id, state, since = 'rw-001', reported = 1) => ({ id, state, valu
 
 test('a signal is news when it is new or worse, or open and recorded by no earlier settlement', () => {
   const signals = [signal('a', 'new', 'rw-009'), signal('b', 'worse'), signal('c', 'same'), signal('d', 'same'), signal('e', 'same', 'rw-005'), signal('h', 'same', 'rw-001', 3),
-    { ...signal('f', 'unknown'), reason: 'too few runs' }, signal('g', 'cleared')];
-  const earlier = [null, undefined, [signal('c', 'new'), signal('e', 'same', 'rw-001'), signal('f', 'new'), signal('g', 'same')], [signal('a', 'same', 'rw-009'), signal('b', 'new'), signal('h', 'worse', 'rw-001', 2)]];
-  assert.deepEqual(newsOf({ signals, earlier }).map(entry => entry.id), ['a', 'b', 'd', 'e', 'h'],
-    'new and worse always; d recorded nowhere; e recorded only with another since, h only with another reported value; never unknown or cleared');
-  assert.deepEqual(newsOf({ signals, earlier: [] }).map(entry => entry.id), ['a', 'b', 'c', 'd', 'e', 'h']);
+    signal('i', 'same'), { ...signal('f', 'unknown'), reason: 'too few runs' }, signal('g', 'cleared')];
+  const earlier = [null, undefined, [signal('c', 'new'), signal('e', 'same', 'rw-001'), signal('f', 'new'), signal('g', 'same'), { ...signal('i', 'unknown'), reason: 'too few runs' }],
+    [signal('a', 'same', 'rw-009'), signal('b', 'new'), signal('h', 'worse', 'rw-001', 2), signal('i', 'cleared')]];
+  assert.deepEqual(newsOf({ signals, earlier }).map(entry => entry.id), ['a', 'b', 'd', 'e', 'h', 'i'],
+    'new and worse always; d recorded nowhere; e recorded only with another since, h only with another reported value, i only as unknown or cleared, which told the Coach nothing; never unknown or cleared');
+  assert.deepEqual(newsOf({ signals, earlier: [] }).map(entry => entry.id), ['a', 'b', 'c', 'd', 'e', 'h', 'i']);
 });
 
 test('the news of a batch is one SIGNALS coaching trigger, and none without news', () => {
