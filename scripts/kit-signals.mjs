@@ -1,0 +1,27 @@
+#!/usr/bin/env node
+// Prints the kit's signals from the archived batches of one Router/Worker team (docs/kit-signals.md): what is out of bounds
+// after the last business run, or after the run --as-of names. Reads only; no model, no network.
+// Exit 0 done, 1 usage, 2 when the instance is not a folder or --as-of names no business run of its archive.
+// Usage: node scripts/kit-signals.mjs --instance <instance-root> [--as-of <run-id>] [--json]
+import { statSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { readArchive } from '../src/router-worker/measures.mjs';
+import { historyOf, signalsOf } from '../src/router-worker/signals.mjs';
+
+const USAGE = 'usage: node scripts/kit-signals.mjs --instance <instance-root> [--as-of <run-id>] [--json]';
+const args = process.argv.slice(2), json = args.includes('--json'), rest = args.filter(arg => arg !== '--json');
+const pairs = Object.fromEntries(rest.flatMap((arg, index) => index % 2 ? [] : [[arg, rest[index + 1]]]));
+const known = rest.length % 2 === 0 && Object.keys(pairs).length === rest.length / 2 && Object.keys(pairs).every(flag => ['--instance', '--as-of'].includes(flag));
+if (!known || !pairs['--instance'] || args.filter(arg => arg === '--json').length > 1) { console.error(USAGE); process.exit(1); }
+const instance = resolve(pairs['--instance']);
+if (!statSync(instance, { throwIfNoEntry: false })?.isDirectory()) { console.error(`kit-signals: not a folder: ${instance}`); process.exit(2); }
+
+const history = historyOf(readArchive(instance)), asOf = pairs['--as-of'];
+const end = asOf === undefined ? history.length : history.findIndex(run => run.runId === asOf) + 1;
+if (!end && asOf !== undefined) { console.error(`kit-signals: ${asOf} is not a trusted business run of this archive`); process.exit(2); }
+const past = history.slice(0, end), signals = signalsOf(past), record = { schemaVersion: 1, asOf: past.at(-1)?.runId ?? null, businessRuns: past.length, signals };
+
+const row = s => s.state === 'unknown' ? `${s.id.padEnd(28)} unknown${s.since ? ` (open since ${s.since})` : ''}: ${s.reason}`
+  : `${s.id.padEnd(28)} ${s.state.padEnd(8)} ${String(s.value).padEnd(8)} bound ${String(s.bound).padEnd(8)} since ${s.since}  ${s.detail ?? ''}`.trimEnd();
+if (json) process.stdout.write(JSON.stringify(record, null, 2) + '\n');
+else process.stdout.write([record.asOf ? `Signals as of ${record.asOf} (${past.length} business runs)` : 'Signals: no business run archived', ...signals.map(row)].join('\n') + '\n');

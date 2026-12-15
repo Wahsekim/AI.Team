@@ -26,7 +26,7 @@ export function readArchive(instance) {
 
 // A record is used only when its own digest holds, it names its run and it is bound to the trusted batch record;
 // the settlement and the commit also name the close they were taken against. return.json carries no digest of its own: after seals it.
-function trusted({ runId, records }) {
+export function trusted({ runId, records }) {
   const value = key => records[key]?.state === 'read' ? records[key].value : null;
   const sealed = (key, stages) => { const record = value(key); return record && stages.some(stage => intact(record, stage)) && record.runId === runId ? record : null; };
   const batch = sealed('batch', ['batch-open']);
@@ -52,11 +52,11 @@ const count = ({ numerator, ...rest }) => measure({ value: numerator, numerator,
 const unknown = (unit, reason) => measure({ value: null, unit, numerator: null, denominator: null, known: 0, total: 0, reason });
 
 // The tickets a run committed; an aborted run names the commits the kit had made ("<ticket> <sha>"). null when no trusted record says.
-const committedOf = run => Array.isArray(run.commit?.commits) ? run.commit.commits.map(entry => entry.ticket)
+export const committedOf = run => Array.isArray(run.commit?.commits) ? run.commit.commits.map(entry => entry.ticket)
   : Array.isArray(run.abandoned?.commitsMade) ? run.abandoned.commitsMade.map(made => String(made).split(' ')[0]) : null;
 const reviewMetered = review => Number.isSafeInteger(review?.spentTokens) || review?.countedWith !== undefined;
 // What a metered run spent and committed; null when any of it is not known.
-function deliveryOf(run) {
+export function deliveryOf(run) {
   const committed = committedOf(run), calls = run.settlement?.calls, reviews = run.settlement?.reviews ?? [];
   if (run.settlement?.stage !== 'batch-settled' || committed === null || !Array.isArray(calls) || !Array.isArray(reviews)) return null;
   // A call a resumed run started again: its spend is a finding of the settlement, not a call.
@@ -94,12 +94,14 @@ function tokenMeasures(business) {
   };
 }
 
+// The cause a review flag names: a trigger id, or what the ticket declared.
+export const causeOf = entry => entry.trigger ?? `declared ${entry.declared}`;
+
 function reviewMeasures(business) {
   const closed = business.filter(run => run.after), total = business.length;
   const flagged = closed.flatMap(run => (run.after.tickets ?? []).filter(ticket => ticket?.review?.required?.length));
   const withCommits = closed.map(run => committedOf(run)?.map(id => (run.after.tickets ?? []).find(ticket => ticket?.id === id))).filter(tickets => tickets?.every(Boolean));
   const committed = withCommits.flat();
-  const causeOf = entry => entry.trigger ?? `declared ${entry.declared}`;
   return {
     reviewRunShare: ratio({ numerator: closed.filter(run => Object.keys(run.after.reviews ?? {}).length).length, denominator: closed.length, unit: 'share of runs',
       known: closed.length, total, reason: 'no business run with an intact record of after' }),
@@ -110,10 +112,13 @@ function reviewMeasures(business) {
   };
 }
 
+// Only commit records whether the tree was verified: a run aborted after some of its commits says nothing of it.
+export const hasCommitOutcome = run => Array.isArray(run.commit?.commits) || committedOf(run)?.length === 0;
+export const committedUnverified = run => run.commit?.verification?.committedTree === 'not-verified' && run.commit.commits.length > 0;
+
 function commitMeasures(business) {
-  // Only commit records whether the tree was verified: a run aborted after some of its commits is left out.
-  const outcomes = business.filter(run => Array.isArray(run.commit?.commits) || committedOf(run)?.length === 0), total = business.length;
-  const unverified = outcomes.filter(run => run.commit?.verification?.committedTree === 'not-verified' && run.commit.commits.length);
+  const outcomes = business.filter(hasCommitOutcome), total = business.length;
+  const unverified = outcomes.filter(committedUnverified);
   const settled = business.filter(run => run.settlement);
   const runs = numerator => count({ numerator, denominator: outcomes.length, unit: 'runs', known: outcomes.length, total });
   return {
@@ -124,7 +129,7 @@ function commitMeasures(business) {
 }
 
 // One ticket of a run, judged by the engine's return and after's status.
-function firstPassOf(entry, status) {
+export function firstPassOf(entry, status) {
   if (entry?.workerStatus === 'check_only') return { excluded: 'check-only' };
   if (!Number.isSafeInteger(entry?.attempts) || entry.attempts < 1) return { excluded: 'not-run' };
   if (entry.attempts === 1 && entry.verificationStatus === 'passed' && status === 'passed') return { first: true };

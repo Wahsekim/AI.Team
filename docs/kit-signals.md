@@ -1,0 +1,77 @@
+# Kit Signals
+
+`scripts/kit-signals.mjs` reads the archived batches of a Router/Worker team
+(`<instance-root>/batches/<run id>/`) and reports what is out of bounds: each
+thing that got worse, with a stable id and a state. It reads only, calls no
+model and uses no network. The records it reads, and when a record is
+trusted, are those of `docs/kit-measures.md`.
+
+```bash
+node kit/scripts/kit-signals.mjs --instance <instance-root>                    # after the last business run
+node kit/scripts/kit-signals.mjs --instance <instance-root> --as-of <run-id>   # after that run
+node kit/scripts/kit-signals.mjs --instance <instance-root> --json              # the whole record
+```
+
+Exit 0 done, 1 usage, 2 when the instance is not a folder or `--as-of` names
+no trusted business run of its archive.
+
+## The history
+
+The history is the business runs whose `batch.json` is trusted, in the order
+of their `batch.json` `openedAt`. Smoke runs and runs whose `batch.json`
+cannot be trusted are not in it. `--as-of <run-id>` is the history up to and
+including that run.
+
+## A signal and its states
+
+A signal is `{ id, state, value, bound, since, detail }`, plus `reason` when
+its state is `unknown`. `since` is the run at which it opened.
+
+The state comes from a fold over the history: at each run, the reading of each
+signal and the signals open after the run before give its state. Nothing is
+stored, so the same archive always gives the same answer.
+
+| Reading | Open before | State | After |
+|---|---|---|---|
+| out of bounds | no | `new` | open |
+| out of bounds | yes, value worse than when last reported | `worse` | open |
+| out of bounds | yes, otherwise | `same` | open |
+| in bounds | yes | `cleared` | closed |
+| in bounds | no | not reported | closed |
+| not known | either | `unknown`, with the reason | unchanged |
+
+What counts as worse is the row's own: a count that grew, or a figure past
+its last reported value by the same margin that opened it. A signal not
+reported is one the history shows in bounds. Missing evidence is `unknown`,
+never 0.
+
+## Each signal
+
+The window is the last `WINDOW` runs that hold the records a signal needs.
+The comparison signals judge the window against all earlier such runs, and
+are unknown until both hold `WINDOW` runs.
+
+| Signal | Reading | Out of bounds when | Source record |
+|---|---|---|---|
+| `method-not-selected` | consecutive latest batches that record method choices in which no ticket chose a method. A batch that records none is skipped. A longer streak is the same signal, never worse | above `METHOD_STREAK_BOUND` | `batch.json` `tickets[].methods` |
+| `tokens-per-ticket-exec`, `tokens-per-ticket-check`, `tokens-per-run-guard` | for each duty present, its call tokens in the last `WINDOW` metered runs: per committed ticket for `exec` and `check`, per run for `guard`, since the Guardian runs once per run whatever the batch holds | above the earlier figure by more than `TOKEN_RISE` of it | `settlement.json` `calls[]` and `CALL_ABANDONED` findings; `commit.json` or `abandoned.json` |
+| `unverified-commit` | runs of the last `WINDOW` that committed a `not-verified` tree without an `exception` | above 0 | `commit.json` `verification` |
+| `not-metered` | runs of the last `WINDOW` settled as `batch-not-metered` | above 0 | `settlement.json` `stage` |
+| `review-rate` | share of committed tickets under review in the window; `detail` names the causes whose share grew | above the earlier share by more than `REVIEW_RISE` | `after.json` `tickets[].review`; `commit.json` |
+| `first-pass-rate` | share of tickets a worker ran that passed on the first attempt in the window; `detail` names the recorded outcomes of the others | below the earlier share by more than `FIRST_PASS_DROP` | `return.json`, `after.json` |
+
+## Thresholds
+
+Named constants in `src/router-worker/signals.mjs`, calibrated on a real
+team's history of 63 archived runs: the fold was run at every settle point for
+a window of 5 and of 10 and a range of each threshold, counting how often each
+signal went `new` or `worse`. These values open each signal a handful of times
+at most over that history, and `method-not-selected` once, then `same`.
+
+| Constant | Value |
+|---|---|
+| `WINDOW` | 5 runs |
+| `TOKEN_RISE` | 0.5 (50% above the earlier figure) |
+| `REVIEW_RISE` | 0.2 (20 points above the earlier share) |
+| `FIRST_PASS_DROP` | 0.2 (20 points below the earlier share) |
+| `METHOD_STREAK_BOUND` | 2 batches |
