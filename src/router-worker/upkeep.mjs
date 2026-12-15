@@ -4,6 +4,7 @@ import { ARCHIVE } from './batch.mjs';
 import { intact } from './batch-close.mjs';
 import { hardeningInterval, archivedCommits, placeholderDefault, scanDue } from './review-periodic.mjs';
 import { nextLifecycleNumber } from './smoke-plan.mjs';
+import { undecidedStep } from './scan-decisions.mjs';
 
 // The coaching and hardening loop of agents/pm.md steps 14 and 15, in a standing Router/Worker team. Lifecycle numbers
 // tie the PM's memory counters to the batches: a batch opened after an entry has a first lifecycle number above it.
@@ -87,7 +88,7 @@ export function upkeepOf({ instance, runId, triggers }) {
     coaching.due ? `Dispatch the Coach once with every trigger listed${queued.length ? ', the queued ones included,' : ''} and ${STATS}; then set last_coaching_lifecycle_entry in memory/pm.md to the Coach's lifecycle entry${byPm ? ' and coaching_triggers_queued to 0' : ''}` : null,
     enabled(workflow) ? `Set feature_cycles_since_hardening in memory/pm.md to ${sinceReset}` : null,
     hardening.due ? `Dispatch the Auditor's light recon (charter, Hardening Wave); once it completes, set last_hardening_reset_entry in memory/pm.md to its lifecycle entry and feature_cycles_since_hardening to 0` : null,
-    scanStep(instance),
+    scanStep(instance), undecidedStep(instance),
     !enabled(workflow) && sinceReset ? `WF-18 is "${workflow}" in profiles/project.md while batches committed ${sinceReset} ticket(s), so no hardening counter runs: ask the owner to set it to enabled, or to disabled with a reason` : null].filter(Boolean);
   return { coaching, hardening, ...(ignored.length ? { ignored: ignored.map(counter => counter.ignored) } : {}), next: todo };
 }

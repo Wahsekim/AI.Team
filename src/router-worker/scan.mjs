@@ -5,11 +5,13 @@ import { git } from './lease.mjs';
 import { plain } from './batch.mjs';
 import { said } from './review-judge.mjs';
 import { fenced, lines, bounded } from './review-brief.mjs';
+import { decisionOf } from './scan-decisions.mjs';
 
 // ADR 0011, amendment of 2026-12-15: what the Architect's deepening scan adds to the reviews between batches: its brief's
 // scope and text, and the check of its report. The engine that briefs, judges and records it is review-periodic.mjs.
 const KIT = fileURLToPath(new URL('../../', import.meta.url));
-const METHOD = 'config/router-worker/scan-method.md', MAX_CANDIDATES = 5, FILES_SHOWN = 20, MODULES_SHOWN = 30, EARLIER_SHOWN = 30;
+export const MAX_CANDIDATES = 5;
+const METHOD = 'config/router-worker/scan-method.md', FILES_SHOWN = 20, MODULES_SHOWN = 30, EARLIER_SHOWN = 30;
 // A title is quoted in later briefs and in the ledger; a candidate names the files it is about, not a tree.
 const TITLE = 120, MAX_FILES = 30, FILE_MODES = ['100644', '100755'];
 const RESULTS = ['candidates', 'none', 'insufficient-evidence'], COSTS = ['S', 'M', 'L'], TEXTS = ['title', 'problem', 'change', 'benefit', 'blastRadius', 'risk', 'acceptance'];
@@ -33,8 +35,10 @@ function hotSpots(tickets) {
   return rest.length ? `${listed}\n\nand ${rest.length} more module(s), each touched by ${counted(rest[0][1])} or fewer` : listed;
 }
 
-// The candidates of earlier accepted scans. Each is undecided until a decision on it is recorded.
-const earlierOf = kept => kept.filter(line => line.outcome === 'accepted').flatMap(line => (line.candidates ?? []).map(item => `${line.id} ${item.id}: ${item.title} (${item.location}): undecided`)).slice(-EARLIER_SHOWN);
+// The candidates of earlier accepted scans, each with the PM's current decision: undecided until one is recorded.
+const decisionSaid = decision => !decision ? 'undecided' : decision.outcome === 'rejected' ? `rejected: ${decision.reason}` : decision.outcome;
+const earlierOf = (kept, decided) => kept.filter(line => line.outcome === 'accepted')
+  .flatMap(line => (line.candidates ?? []).map(item => `${line.id} ${item.id}: ${item.title} (${item.location}): ${decisionSaid(decisionOf(decided, line.id, item.id))}`)).slice(-EARLIER_SHOWN);
 
 export const SCAN_REPORT = (reviewer, briefDigest) => ({ schemaVersion: 1, reviewer, briefDigest, result: 'candidates|none|insufficient-evidence',
   candidates: [{ id: 'C-1', title: '<short name>', files: ['<path>'], problem: '<the friction, seen across the tickets>', location: '<path>:<line> where it shows, at the commit this brief names',
@@ -42,8 +46,8 @@ export const SCAN_REPORT = (reviewer, briefDigest) => ({ schemaVersion: 1, revie
     acceptance: '<one observable structural condition that shows it is done>' }],
   missing: '<with insufficient-evidence only: what evidence is missing>' });
 
-export function renderScan({ heading, reviewer, interval, tickets, productHead, adrs, reading, retryReason, kept }) {
-  const earlier = earlierOf(kept);
+export function renderScan({ heading, reviewer, interval, tickets, productHead, adrs, reading, retryReason, kept, decided = new Map() }) {
+  const earlier = earlierOf(kept, decided);
   return bounded([heading,
     `You scan as ${reviewer} the code the team changed over its last ${tickets.length} committed ticket(s) (a scan every ${interval} committed tickets) for Strong deepening candidates. This brief holds no diff: open the files you need with your Read tool, as they stand at commit ${productHead}. You write nothing in the product and run no shell command. Follow the method.`,
     ...(retryReason ? ['## Why you are dispatched again', `Your earlier attempt was refused by the kit: ${retryReason}. This attempt is the last one.`] : []),

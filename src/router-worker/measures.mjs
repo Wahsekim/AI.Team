@@ -4,6 +4,9 @@ import { digest } from '../loop/contracts.mjs';
 import { ARCHIVE } from './batch.mjs';
 import { intact } from './batch-close.mjs';
 import { isSmoke } from './smoke-verify.mjs';
+import { SCAN_FILE } from './review-periodic.mjs';
+import { MAX_CANDIDATES } from './scan.mjs';
+import { DECISIONS_FILE, TICKETS_PER_SCAN } from './scan-decisions.mjs';
 
 // The kit's efficiency measures, computed from the archived batches of a team (docs/kit-measures.md). Reads only, no model.
 const FILES = { batch: 'batch.json', after: 'after.json', result: 'return.json', settlement: 'settlement.json', commit: 'commit.json', abandoned: 'abandoned.json' };
@@ -187,12 +190,39 @@ function smokeLine(smoke) {
     reviewTokens: sum(metered, entry => entry.reviewTokens), committedTickets: sum(metered, entry => entry.committed) };
 }
 
-export function measuresOf(archived) {
+// The deepening scans' lines and the PM's decisions on their candidates, each line kept when its seal holds (ADR 0011, amendment of 2026-12-15).
+export function readScanLog(instance) {
+  const lines = (file, stage) => {
+    let text; try { text = readFileSync(join(instance, file), 'utf8'); } catch (error) { if (error?.code !== 'ENOENT') throw error; return []; }
+    return text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(line => intact(line, stage));
+  };
+  return { scans: lines(SCAN_FILE, 'scan-review'), decisions: lines(DECISIONS_FILE, 'scan-decision') };
+}
+const SCAN_FINAL = ['accepted', 'not-obtained', 'nothing-to-review'];
+// `runs`: the trusted runs, whose batch records name the tickets that came from a scan's candidates.
+function scanMeasures({ scans, decisions }, runs) {
+  const final = scans.filter(line => SCAN_FINAL.includes(line.outcome)), accepted = final.filter(line => line.outcome === 'accepted');
+  const candidates = accepted.flatMap(line => line.candidates.map(item => `${line.id} ${item.id}`)), current = new Map(decisions.map(line => [`${line.scan} ${line.candidate}`, line.outcome]));
+  const tickets = runs.flatMap(run => Array.isArray(run.batch?.tickets) ? run.batch.tickets : []).filter(ticket => typeof ticket?.origin?.scan === 'string' && typeof ticket.id === 'string');
+  const fromScan = id => new Set(tickets.filter(ticket => ticket.origin.scan === id).map(ticket => ticket.id.toLowerCase())).size, metered = scans.filter(line => Number.isSafeInteger(line.tokens));
+  return {
+    recorded: { value: tally(final.map(line => line.outcome)), unit: 'scans, by final outcome' },
+    candidatesPerScan: { value: accepted.length ? round(candidates.length / accepted.length) : null, unit: 'candidates per accepted scan', numerator: candidates.length, denominator: accepted.length,
+      ...(accepted.length ? {} : { reason: 'no accepted scan' }) },
+    decisions: { value: tally(candidates.map(key => current.get(key) ?? 'undecided')), unit: 'candidates of accepted scans, by current decision' },
+    ceilings: { value: { fiveCandidates: accepted.filter(line => line.candidates.length >= MAX_CANDIDATES).length, threeTickets: [...new Set(final.map(line => line.id))].filter(id => fromScan(id) >= TICKETS_PER_SCAN).length },
+      unit: 'scans that reached a ceiling' },
+    tokens: { value: sum(metered, line => line.tokens), unit: 'metered tokens of every scan attempt', metered: metered.length, attempts: scans.length },
+  };
+}
+
+export function measuresOf(archived, scanLog = { scans: [], decisions: [] }) {
   const runs = archived.map(trusted), business = runs.filter(run => run.kind === 'business'), smoke = runs.filter(run => run.kind === 'smoke');
   return {
     schemaVersion: 1,
     runs: { archived: runs.length, business: business.length, smoke: smoke.length, unclassified: runs.filter(run => run.kind === 'unclassified').length, damaged: tally(runs.flatMap(run => run.damaged)) },
     smoke: smokeLine(smoke),
     measures: { ...tokenMeasures(business), upkeepShare: upkeepShare(business), ...reviewMeasures(business), ...commitMeasures(business), ...runMeasures(business) },
+    scans: scanMeasures(scanLog, runs),
   };
 }

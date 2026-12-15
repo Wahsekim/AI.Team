@@ -96,11 +96,14 @@ const hits = (match, path) => (match.glob ?? []).some(pattern => globOf(pattern)
 
 // The reviewers a ticket's changed paths require, in the kit's order, and why. A ticket that declared itself
 // sensitive (ADR 0011, decision 6) needs Security on every path it changed, whatever the triggers say, except
-// the files the team names as generated; a trigger still flags those.
+// the files the team names as generated; a trigger still flags those. A ticket from a deepening scan's candidate
+// declares its origin and needs the Architect the same way (amendment of 2026-12-15).
+export const ORIGIN = 'origin:';
+const reviewerOf = reason => reason.startsWith(ORIGIN) ? 'architect' : 'security';
 export function flagPaths(review, paths, declared = []) {
   const authored = paths.filter(path => !(review.generated ?? []).some(glob => globOf(glob).test(path)));
   const because = [...paths.flatMap(path => review.triggers.filter(trigger => hits(trigger.match, path)).flatMap(trigger => trigger.reviewers.map(reviewer => ({ reviewer, trigger: trigger.id, path })))),
     // A declared-sensitive ticket that changed generated files only is reviewed on all of them.
-    ...declared.flatMap(reason => (authored.length ? authored : paths).map(path => ({ reviewer: 'security', declared: reason, path })))];
+    ...declared.flatMap(reason => (authored.length ? authored : paths).map(path => ({ reviewer: reviewerOf(reason), declared: reason, path })))];
   return { required: review.reviewers.filter(name => because.some(entry => entry.reviewer === name)), because, flaggedFiles: [...new Set(because.map(entry => entry.path))] };
 }

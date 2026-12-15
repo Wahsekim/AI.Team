@@ -54,3 +54,16 @@ how many business runs it could be read from, of all business runs.
 | First-pass rate | tickets a worker ran whose first attempt passed: one attempt, the engine's verification `passed` and after's status `passed`. Check-only and not-run tickets are left out and counted under `excluded`. The others are counted by outcome: `<workerStatus>/<verificationStatus>`, `passed on attempt <n>`, or `after: <status>` |
 | Runs the engine halted | runs whose `return.json` `haltReason` is not `count-complete`, counted by the kind of halt its reason starts with |
 | Runs archived without commit | runs with an `abandoned.json` |
+
+## Deepening scans
+
+`scans` in the record, a block of its own, read from `reviews/scan.jsonl` and
+`reviews/scan-decisions.jsonl`; a line whose seal does not hold is left out.
+
+| Measure | Definition |
+|---|---|
+| Scans recorded | scan lines with a final outcome (`accepted`, `not-obtained`, `nothing-to-review`), by outcome |
+| Candidates per accepted scan | the candidates of the accepted scans over those scans |
+| Candidates by decision | each candidate of an accepted scan by its latest decision, `undecided` when none |
+| Scans at a ceiling | accepted scans with 5 candidates, and scans that 3 distinct ticket ids of trusted batch records name as `origin` |
+| Metered scan tokens | the `tokens` of every scan line, attempts not accepted included, with how many lines were metered |

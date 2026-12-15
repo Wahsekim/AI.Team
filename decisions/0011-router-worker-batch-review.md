@@ -491,6 +491,24 @@ with the periodic review.
    next step. A briefed scan holds the next batch until it has an outcome or
    is aborted, as the other reviews between batches do. Its cost is metered
    against `authorizationPerReviewerCall`; an overrun is recorded.
-4. **The PM decides.** The candidates go to the PM. Turning a chosen one into a
-   ticket, and recording each candidate's outcome, are not part of this
-   amendment.
+4. **The PM decides.** The PM records a decision on each candidate with
+   `rw-batch.mjs scan-decide`: queued, rejected or shelved, always with a
+   reason; a later decision on the same candidate replaces the earlier one.
+   Settle names the candidates still undecided, and the next scan's brief
+   shows each earlier candidate with its decision.
+5. **At most 3 tickets from a scan.** A queued candidate prints the content of
+   its ticket: the candidate's title, its problem and change as the goal, and
+   its acceptance condition followed by fixed clauses (the verification
+   commands pass; no test is deleted, skipped or loosened; a test tied to the
+   old structure may be rewritten if each rewrite states the behaviour it
+   keeps and the assertion that replaces the old one; a characterisation test
+   comes first where the behaviour is not certain; a change that would alter
+   what the product does stops the worker). The ticket names the candidate in
+   `origin`. `before` refuses an origin whose candidate is not queued, and a
+   batch that would bring the ticket ids naming one scan, in the archive and
+   in the batch, above 3: a ticket split in two counts twice, a ticket run
+   again under its id once.
+6. **The Architect reviews them.** A ticket with an origin declares it, as a
+   sensitive ticket declares its flags, and the declared origin requires the
+   Architect on every path the ticket changed, whatever the triggers say. The
+   declared reasons of decision 6 still go to Security only.

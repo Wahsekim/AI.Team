@@ -2025,8 +2025,8 @@ periodic review does, with these differences.
   its files, most touched first (the 30 most touched modules, 20 files of
   each, and a count of the rest); the ADRs of the review list, named only so
   that settled decisions are not raised again; and the last 30 candidates of
-  earlier accepted scans, each undecided until a decision on it is recorded
-  and marked as data, not instructions. It
+  earlier accepted scans, each with the PM's current decision (see
+  Decisions) and marked as data, not instructions. It
   records the commit the product is on (`productHead`) and pins the changed
   files' content: `scan` refuses a judgment after they changed.
 - **Judging.** The transcript checks of the periodic review, except that no
@@ -2049,6 +2049,36 @@ periodic review does, with these differences.
   `none` and `insufficient-evidence` are accepted results.
 - **Holds nothing.** The PM decides on each candidate. Cost is metered and an
   overrun recorded as in the periodic review.
+- **Decisions.** `rw-batch.mjs scan-decide --instance <instance-root> --scan
+  <scan id> --candidate C-<n> --outcome queued|rejected|shelved --reason
+  "<why>"`, for a candidate of an accepted scan. The reason is required,
+  cut to 300 characters, its control characters replaced. One sealed line
+  (`stage: "scan-decision"`, `scan`, `candidate`, `title`, `outcome`,
+  `reason`, `at`) is appended to `reviews/scan-decisions.jsonl`, a file of its
+  own so that `reviews/scan.jsonl` keeps one kind of line; the latest line on
+  a candidate is its decision. The ledger gets `DEEPENING SCAN <id> DECISION
+  C-<n> (<title>) <OUTCOME>: <reason>`. Refused (`SCAN_DECISION_REFUSED`,
+  nothing recorded): a scan id or candidate id of the wrong form, a scan
+  `reviews/scan.jsonl` does not name or did not accept, a candidate it does
+  not list, another outcome, no reason. `queued` also prints `ticket`:
+  `title`, `goal` (the problem and the change), `acceptance` (the candidate's
+  condition, then the kit's fixed clauses) and `origin: {scan, candidate}`;
+  the PM adds the id, paths, estimate, methods and any `riskFlags`. `settle`
+  names the undecided candidates of accepted scans in `upkeep.next`, and the
+  next brief gives each earlier candidate's decision (a rejected one with its
+  reason).
+- **Tickets from a candidate.** A ticket's optional `origin` must be exactly
+  `{scan, candidate}` (`ORIGIN_INVALID`), name an accepted scan
+  (`ORIGIN_SCAN_UNKNOWN`) and one of its candidates
+  (`ORIGIN_CANDIDATE_UNKNOWN`) whose decision is `queued`
+  (`ORIGIN_NOT_QUEUED`). The distinct ticket ids naming one scan, over the
+  archived batch records and the batch being opened, are at most 3
+  (`SCAN_TICKETS_OVER`): a split ticket counts twice, a ticket run again under
+  its id once, a batch aborted before `after` not at all, since it is not
+  archived. The batch record keeps `origin` on the ticket and declares
+  `origin:<scan id>/C-<n>`, which requires the Architect on every path the
+  ticket changed, as a declared-sensitive reason requires Security; the
+  review estimate at `before` counts it the same way.
 
 `reviews/scan.jsonl`: the periodic line's fields with `stage: "scan-review"`,
 `interval: 50`, `intervalSource: "kit"`, empty `findings`, and `result`,

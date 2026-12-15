@@ -13,6 +13,7 @@ import { finalOf, evidenceOf, derive, said, projectsOf, judgeFirst, changedSince
 import { fenced, lines, REPORT, protocolOf, OPEN_RULE, toOpen, bounded, keepBrief, wrapperReading, cutContext, overCap, DIFF_CAP } from './review-brief.mjs';
 import { linksOf } from './read-coverage.mjs';
 import { renderScan, deriveScan, scanSaid } from './scan.mjs';
+import { decisionsOf } from './scan-decisions.mjs';
 
 // ADR 0011, decision 7: every HARDENING_INTERVAL committed tickets, Security once and Architect once read what was
 // committed since their last periodic review and that no triggered review of theirs passed, under the evidence rules
@@ -40,7 +41,7 @@ const KINDS = {
     label: 'outside review', opener: 'An outside review', waits: 'each reviewer', still: 'to review', readCoverage: true, intervalOf: hardeningInterval, scopeOf: outsideScopeOf, render },
   scan: { name: 'scan', file: SCAN_FILE, line: 'scan-review', briefStage: 'scan-brief', title: 'Deepening scan brief', unit: 'scan', word: 'DEEPENING SCAN', noun: 'committed ticket(s)',
     label: 'deepening scan', opener: 'A deepening scan', waits: 'the architect', still: 'to review', reviewers: [SCANNER], readCoverage: false, recordsHead: true,
-    intervalOf: () => ({ value: SCAN_INTERVAL, source: 'kit', note: "the kit's constant" }), scopeOf: scanScope, render: renderScan, derive: deriveScan, said: scanSaid },
+    intervalOf: () => ({ value: SCAN_INTERVAL, source: 'kit', note: "the kit's constant" }), scopeOf: scanScope, render: options => renderScan({ ...options, decided: decisionsOf(options.instance) }), derive: deriveScan, said: scanSaid },
 };
 const kindOf = id => Object.values(KINDS).find(kind => String(id).startsWith(`${kind.name}-`)) ?? KINDS.periodic;
 // The reviewer flag of a command of this kind: none when the kind takes one reviewer only.
@@ -113,6 +114,7 @@ function passedOf(instance, runId, reviewer) {
   const entries = (readJSON(join(instance, ARCHIVE, runId, 'reviews.json'))?.entries ?? []).filter(entry => intact(entry, 'review-verdict') && entry.runId === runId);
   return new Set((finalOf(entries, reviewer)?.tickets ?? []).filter(item => item.verdict === 'passed').map(item => item.id));
 }
+export const scanLines = instance => linesOf(instance, KINDS.scan);
 function linesOf(instance, kind) {
   let text; try { text = readFileSync(join(instance, kind.file), 'utf8'); } catch { return []; }
   const kept = text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } });
@@ -320,7 +322,7 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = []) {
     // A scan's report names lines of the product as it stood at its brief, which may lie outside the files the brief pins.
     const productHead = kind.recordsHead ? git(product, 'rev-parse', 'HEAD')?.trim() : null;
     need(!kind.recordsHead || SHA.test(productHead ?? ''), 'The commit the product is on cannot be read; no brief was made');
-    const body = kind.render({ kind, heading: heading(kind, reviewer, id, attempt), reviewer, id, attempt, interval, tickets, diff, product, productHead, rules, adrs: review.adrs.map(path => join(instance, path)),
+    const body = kind.render({ kind, instance, heading: heading(kind, reviewer, id, attempt), reviewer, id, attempt, interval, tickets, diff, product, productHead, rules, adrs: review.adrs.map(path => join(instance, path)),
       protocol: protocolOf(instance), reading: wrapperReading(instance, period.wrappers[reviewer]), retryReason, kept }), briefDigest = digest(body);
     const record = sealed({ schemaVersion: 1, stage: kind.briefStage, id, reviewer, wrapper: period.wrappers[reviewer], attempt, briefDigest, madeAt: at, interval, intervalSource, counted, ...(productHead ? { productHead } : {}),
       tickets: tickets.map(({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links }) => ({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links })),
