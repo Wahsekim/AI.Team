@@ -30,6 +30,7 @@ if [ "$1" = "--mode" ]; then
   esac
 fi
 ROOT="${1:-.}"
+ROOT="${ROOT%/}"; ROOT="${ROOT:-/}"   # with a trailing slash grep prints root//path, which the drift exclusions do not match
 FAILURES=0
 STALE_DAYS=14
 # Exported GIT_* settings (GIT_DIR, GIT_INDEX_FILE, GIT_LITERAL_PATHSPECS) would redirect or reshape the git checks below;
