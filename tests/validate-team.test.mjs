@@ -972,6 +972,20 @@ test('ADR 0009: in a kit checkout only the files the kit tracks can be shadowed'
   })
 })
 
+test('kit-clean reads each git status record whole: a name holding a newline, and both paths of a rename', async () => {
+  await withFixture(TWO_ROOT, async root => {
+    const kit = await commitKit(root)
+    await writeFile(join(kit, '\nab'), 'a name git would split on a newline\n')
+    let { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 1, out); assert.match(out, /FAIL - kit-clean: .*\$'\\nab'/)
+    await rm(join(kit, '\nab'))
+    const moved = (await gitIn(kit, 'ls-files', '*.md')).stdout.split('\n')[0]
+    await gitIn(kit, 'mv', moved, 'renamed.md')
+    ;({ code, out } = await runValidator(root, '--mode', 'deployment'))
+    assert.equal(code, 1, out); assert.match(out, /FAIL - kit-clean: .*: renamed\.md $/m)
+  })
+})
+
 test('ADR 0009: a file the kit ignores, written under kit/, fails kit-clean; Finder\'s .DS_Store does not', async () => {
   await withFixture({ ...TWO_ROOT, 'kit/.gitignore': '.DS_Store\n*.local.md\n/archive/\n' }, async root => {
     const kit = await commitKit(root)
