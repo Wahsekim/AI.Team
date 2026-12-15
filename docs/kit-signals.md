@@ -24,8 +24,9 @@ including that run.
 
 ## A signal and its states
 
-A signal is `{ id, state, value, bound, since, detail }`, plus `reason` when
-its state is `unknown`. `since` is the run at which it opened.
+A signal is `{ id, state, value, bound, since, reported, detail }`, plus
+`reason` when its state is `unknown`. `since` is the run at which it opened,
+`reported` the value it last had as `new` or `worse`.
 
 The state comes from a fold over the history: at each run, the reading of each
 signal and the signals open after the run before give its state. Nothing is
@@ -60,6 +61,32 @@ are unknown until both hold `WINDOW` runs.
 | `not-metered` | runs of the last `WINDOW` settled as `batch-not-metered` | above 0 | `settlement.json` `stage` |
 | `review-rate` | share of committed tickets under review in the window; `detail` names the causes whose share grew | above the earlier share by more than `REVIEW_RISE` | `after.json` `tickets[].review`; `commit.json` |
 | `first-pass-rate` | share of tickets a worker ran that passed on the first attempt in the window; `detail` names the recorded outcomes of the others | below the earlier share by more than `FIRST_PASS_DROP` | `return.json`, `after.json` |
+
+## At settle
+
+`settle` records the signals as of the batch it settles in its settlement,
+as `upkeep.signals`, for a metered settlement and for one marked not metered
+alike. The history is the archive's, with the batch's own records taken from
+where `settle` reads them (the team's root before `commit`, the archive
+after) and its settlement the one about to be written. A record the batch does
+not have yet, such as `commit.json` before `commit`, counts as missing. A
+smoke batch, or one not in the history, records an empty list.
+
+A signal is news for the Coach when its state is `new` or `worse`, or when it
+is `same` and no earlier settlement of the history recorded it (the same `id`,
+`since` and `reported` in its `upkeep.signals`). A team that upgrades with a
+signal already open is told once, and so is one whose signal grew worse
+through a commit made after its batch settled. `unknown` and `cleared` are never news. When one
+signal is news, the batch fires one coaching trigger, `SIGNALS`, whose
+`detail` lists each as `<id> <state>: <detail>`; it is queued like any other
+trigger until a coaching is recorded. `settle` ends its ledger line with
+`signals <n> news of <m> open` (open: `new`, `worse` or `same`), and when
+coaching is due, `upkeep.next` asks for this command's output in the Coach's
+brief.
+
+The signals never cost a team its settlement. When they cannot be computed,
+`upkeep.signals` is null, `upkeep.signalsProblem` holds the error, and the
+ledger line ends `signals not computed: <error>`.
 
 ## Thresholds
 

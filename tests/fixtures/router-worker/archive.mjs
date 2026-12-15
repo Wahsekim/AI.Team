@@ -11,15 +11,15 @@ export const passed = ticket => ({ ticket, attempts: 1, workerStatus: 'succeeded
 export const ticketCalls = (ticket, exec, check) => [call(ticket, 'exec', exec), call(ticket, 'check', check)];
 
 // One archived run as the reader returns it. `results` and `afterTickets` default to every ticket passing on its first attempt;
-// `methods`, when given, is the method choice recorded for every ticket of the batch.
+// `methods`, when given, is the method choice recorded for every ticket of the batch; `upkeep`, when given, is sealed in its settlement.
 export function archived({ runId, openedAt, methods, tickets = ['T-1'], results, afterTickets, reviews = {}, settlement = 'metered', calls = [], reviewCalls = [],
-  committed = tickets, committedTree = 'verified', exception, halt = 'count-complete', aborted = false, made = [], findings = [], guardian = 3 }) {
+  committed = tickets, committedTree = 'verified', exception, halt = 'count-complete', aborted = false, made = [], findings = [], guardian = 3, upkeep }) {
   const batch = seal({ schemaVersion: 1, stage: 'batch-open', runId, ...(openedAt ? { openedAt } : {}), tickets: tickets.map(id => ({ id, ...(methods ? { methods } : {}) })) });
   const result = { runId, haltReason: halt, ...(guardian === null ? {} : { guardianTokens: guardian }), results: results ?? tickets.map(passed) };
   const after = seal({ schemaVersion: 1, stage: 'batch-closed', runId, batchDigest: batch.digest, returnDigest: digest(result), reviews,
     tickets: afterTickets ?? tickets.map(id => ({ id, status: 'passed', changedPaths: [`src/${id}.txt`] })) });
-  const settled = settlement === 'metered' ? seal({ schemaVersion: 1, stage: 'batch-settled', runId, batchDigest: batch.digest, afterDigest: after.digest, calls, reviews: reviewCalls, findings })
-    : settlement === 'not-metered' ? seal({ schemaVersion: 1, stage: 'batch-not-metered', runId, reason: 'transcripts gone' }) : null;
+  const settled = settlement === 'metered' ? seal({ schemaVersion: 1, stage: 'batch-settled', runId, batchDigest: batch.digest, afterDigest: after.digest, calls, reviews: reviewCalls, findings, ...(upkeep ? { upkeep } : {}) })
+    : settlement === 'not-metered' ? seal({ schemaVersion: 1, stage: 'batch-not-metered', runId, reason: 'transcripts gone', ...(upkeep ? { upkeep } : {}) }) : null;
   const verification = { committedTree, ...(committedTree === 'verified' ? {} : { reason: 'no command was run', ...(exception ? { exception } : {}) }) };
   const commit = aborted ? null : seal({ schemaVersion: 1, stage: 'batch-committed', runId, batchDigest: batch.digest, afterDigest: after.digest, commits: committed.map(ticket => ({ ticket, sha: 'f'.repeat(40) })), verification });
   const abandoned = aborted ? seal({ schemaVersion: 1, stage: 'batch-archived-without-commit', runId, commitsMade: made.map(ticket => `${ticket} ${'f'.repeat(8)}`) }) : null;
@@ -31,10 +31,14 @@ export function archived({ runId, openedAt, methods, tickets = ['T-1'], results,
 // An instance root whose batches folder holds the given runs; the caller removes it.
 export function instanceWith(runs) {
   const root = mkdtempSync(join(tmpdir(), 'kit-archive-'));
+  writeArchive(root, runs);
+  return root;
+}
+// The given runs written to the batches folder of an instance root.
+export function writeArchive(root, runs) {
   const files = { batch: 'batch.json', after: 'after.json', result: 'return.json', settlement: 'settlement.json', commit: 'commit.json', abandoned: 'abandoned.json' };
   for (const { runId, records } of runs) {
     mkdirSync(join(root, 'batches', runId), { recursive: true });
     for (const [key, record] of Object.entries(records)) if (record.state === 'read') writeFileSync(join(root, 'batches', runId, files[key]), JSON.stringify(record.value));
   }
-  return root;
 }

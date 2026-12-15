@@ -15,8 +15,9 @@ batches gives every measure as unknown.
 ## What it reads
 
 A record is used only when its own digest holds, it names the run of its
-folder and it is bound to that run's `batch.json`; `settlement.json` and
-`commit.json` must also name the run's `after.json`, and `return.json` is used
+folder and it is bound to that run's `batch.json`; when `after.json` is
+trusted, `commit.json` and a metered `settlement.json` must also name it (a
+settlement marked not metered carries no `afterDigest`), and `return.json` is used
 only when `after.json` seals it. A record that does not parse, or that fails
 those checks, is counted under "damaged records" and left out. A `return.json`
 that parses is not counted as damaged when `after.json` itself is missing or

@@ -991,12 +991,13 @@ and what each status means. Nothing is refused on it.
 ### Coaching and hardening after settle
 
 `agents/pm.md` steps 14 and 15 run in this mode from the settlement: `settle`
-seals `upkeep: {coaching, hardening, next}` in the record, prints it, and ends
-its ledger line with `coaching due (<codes>)` or `coaching not due`, and
-`hardening <n> of <interval> committed ticket(s)`. The PM does what `next`
-says, after `settle` and before the next `before`. Lifecycle numbers tie the
-memory counters to the batches: a batch counts as after an entry when its
-`nextLifecycleNumber` is above it.
+seals `upkeep: {coaching, hardening, next, signals}` in the record, prints it,
+and ends its ledger line with `coaching due (<codes>)` or `coaching not due`,
+`hardening <n> of <interval> committed ticket(s)`, and
+`signals <n> news of <m> open`. The PM does what `next` says, after `settle`
+and before the next `before`. Lifecycle numbers tie the memory counters to the
+batches: a batch counts as after an entry when its `nextLifecycleNumber` is
+above it.
 
 - **`coaching.triggers`**, this batch's own: `LIMIT_REACHED` (the settlement's
   `limits` list holds an entry other than the one for a ticket whose call
@@ -1006,14 +1007,21 @@ memory counters to the batches: a batch counts as after an entry when its
   rejected or not obtained), `LIFECYCLE_ENTRIES` (the step 14 count of entries
   between `last_coaching_lifecycle_entry` in `memory/pm.md` and the counter
   line of `agents/lifecycle.md`), and `PM_QUEUED` (`coaching_triggers_queued`
-  in `memory/pm.md` is not 0). **`coaching.queued`**: the triggers of the
+  in `memory/pm.md` is not 0), and `SIGNALS` (a signal of `upkeep.signals`
+  is news, `docs/kit-signals.md`). **`coaching.queued`**: the triggers of the
   archived batches opened after the last coaching, which no Coach has drained.
   `due` is true when either list holds one: the PM dispatches the Coach once
-  with all of them and the output of `bash kit/scripts/lessons-stats.sh .` in
-  its brief (the Coach's wrapper may have no shell), then sets
+  with all of them and the output of `bash kit/scripts/lessons-stats.sh .` and
+  of `node kit/scripts/kit-signals.mjs --instance .` in its brief (the Coach's
+  wrapper may have no shell), then sets
   `last_coaching_lifecycle_entry` to the Coach's entry and
   `coaching_triggers_queued` to 0. That drains the queue: the next
   settle lists no batch opened before it.
+- **`signals`**: the kit's signals as of this batch
+  ([At settle](../../kit-signals.md#at-settle)); an empty list for a smoke
+  batch or one not in the history. When they cannot be computed, `signals` is
+  null and **`signalsProblem`** holds the error; the settlement is written
+  all the same and the ledger line ends `signals not computed: <error>`.
 - **`ignored`**: a memory counter above names a lifecycle entry at or above the
   counter line, or one in neither `agents/lifecycle.md` nor
   `agents/archive/lifecycle-*.md`. It would hide a due coaching or recon, so it
