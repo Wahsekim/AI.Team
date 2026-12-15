@@ -1176,7 +1176,9 @@ repository's Git identity ([ADR 0007](../../../decisions/0007-pm-only-commits.md
 A team may declare the check its product's pipeline runs on every pushed
 commit, a secret scan of the commit range for instance, so that a finding
 holds the batch at `commit` and not after the push, when any fix is a commit
-outside the batch that needs its own outside review.
+outside the batch that needs its own outside review. `review-brief` runs it
+too, before each brief, so that a review is not paid for on commits the check
+refuses.
 
 - **Declared as a limit.** `pushGateCheck` in `profiles/team-mode.json` holds one
   command (printable ASCII on one line, at most 300 characters, single spaces),
@@ -1238,6 +1240,21 @@ outside the batch that needs its own outside review.
   other ids (their time) but the same trees and, unless a `commit-msg` hook
   of the product rewrites them, the same messages: the check does not see
   what such a hook changes.
+- **Before each review brief.** `review-brief` runs the same check, with the
+  same refusals, before it writes anything: on the commits of `after`'s plan
+  built over the batch's starting commit, which it checks hold what `after`
+  recorded. A pass is recorded as `pushGate` in the brief record (the fields
+  of `commit.json`'s). A failure refuses with `PUSH_GATE_FAILED` and the same
+  fields, writes no brief and no review entry, and adds a `PUSH GATE FAILED`
+  line to `pm-decisions.md` saying no brief was made; the PM acts as on a
+  failure at `commit`. A refused precondition (no ledger line binds the
+  limits, a frozen check the owner no longer confirms, planned commits that
+  change a scanner file) also makes no brief. The run holds the lock on the
+  product, as `commit`'s does: while another command of the team holds it, no
+  brief is made, so the PM briefs one reviewer at a time. Every brief runs the
+  check again; no earlier result stands in for it. `commit` still runs it, on what
+  `resolve` kept, which can be another range than the one checked before the
+  review.
 - **Not skipped.** `commit` takes no option for it and passes no argument the
   PM gives. When no ledger line binds the limits, `commit` refuses, whether
   or not the batch froze a check. The check frozen in the batch's limits at
@@ -1317,7 +1334,7 @@ happens to export.
 - **Where it applies.** The kit adds the variables, on top of the PM's
   environment, to every command it runs itself: the base tree at `before`,
   the verification at `after`, `review-brief` and `resolve`, and the
-  push-gate check at `commit`. The workers' own runs through the hook do not
+  push-gate check at `review-brief` and `commit`. The workers' own runs through the hook do not
   get them: a checker's run that needs them fails until the product's own
   configuration or the session's environment provides them.
 - **Frozen and recorded.** `before` freezes it in the batch's `limits`. The
@@ -1424,7 +1441,10 @@ a narrower pattern would miss `oauth/` or `authz.js`.
   `madeAt`, the tickets with
   their goal, acceptance, changed and flagged paths, content digests and the
   flagged paths that are symbolic links with their targets (`links`), the
-  rule ids, the ADRs, each verification command's exit and output digest).
+  rule ids, the ADRs, each verification command's exit and output digest,
+  and `pushGate` when the team declares a push-gate check). Before any of
+  this it runs that check on the commits the batch would make, and a failure
+  makes no brief ("The push-gate check").
   When a command failed or timed out, it also says so on standard error (the
   result's `notice`) and tells the PM to brief again before dispatching the
   reviewer if the failure is flaky or its cause is gone. `review-brief` takes
@@ -2609,8 +2629,8 @@ Limits:
 The limits not being the ones the ledger binds is refused with its own code,
 `LIMITS_NOT_BOUND`, and a ticket whose runs without a commit reached the cap with
 `TICKET_ATTEMPTS_EXHAUSTED`, and a previous batch not yet merged or abandoned
-with `PREVIOUS_BATCH_UNDELIVERED` ("Delivery after settle"). `commit` refuses a failed push-gate check with
-`PUSH_GATE_FAILED` ("The push-gate check"), and `after` and `commit` refuse a
+with `PREVIOUS_BATCH_UNDELIVERED` ("Delivery after settle"). `commit` and `review-brief` refuse a failed
+push-gate check with `PUSH_GATE_FAILED` ("The push-gate check"), and `after` and `commit` refuse a
 verification environment changed since `before` with `VERIFICATION_ENV_CHANGED`
 ("The verification environment").
 

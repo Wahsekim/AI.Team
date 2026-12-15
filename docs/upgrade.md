@@ -96,6 +96,15 @@ the cause and its remedy. `--verified-only` is gone: drop it from any note or
 script that passes it. No instance file changes
 ([batch-reference.md](design/router-worker/batch-reference.md), "Commit").
 
+A Router/Worker team that declares a push-gate check: `rw-batch.mjs
+review-brief` now runs it too, on the commits the batch would make, before it
+writes a brief. A failure refuses `PUSH_GATE_FAILED` and makes no brief, so
+no review is paid for on commits the check refuses; `commit` still runs it.
+A team that added its own scan before `review-brief`, in a hook or a note,
+can remove it. No instance file changes
+([batch-reference.md](design/router-worker/batch-reference.md), "The push-gate
+check").
+
 ## Legacy single-root deployments
 
 A deployment bootstrapped inside a clone of this repository keeps project state

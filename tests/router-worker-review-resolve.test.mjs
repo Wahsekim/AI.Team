@@ -406,9 +406,11 @@ test('a brief that ran no command, or dropped a frozen one, cannot clear an earl
   assert.equal(failed.record.verification[0].exit, 1);
   const mode = join(f.root, 'profiles/team-mode.json'), original = readFileSync(mode, 'utf8'), profile = JSON.parse(original);
   writeFileSync(mode, JSON.stringify({ ...profile, limits: { ...profile.limits, note: 'unbound' } }));
-  const empty = f.brief('architect', ['US-01']);
-  assert.deepEqual(empty.record.verification, []); assert.equal(empty.record.dropped.length, 1);
+  // Limits no ledger line binds now refuse the brief, as they refuse commit (the push-gate check runs before each brief).
+  assert.match(refusal(f.brief('architect', ['US-01']))?.reason ?? '', /No line of pm-decisions\.md binds the limits .*; no brief was made\./);
   writeFileSync(mode, original);
+  const empty = reviewBrief({ ...f.common, reviewer: 'architect', tickets: ['US-01'], run: () => [] });
+  assert.deepEqual(empty.record.verification, []);
   assert.equal(f.judge('security', transcriptOf(f, failed)).outcome, 'accepted'); assert.equal(f.judge('architect', transcriptOf(f, empty)).outcome, 'accepted');
   const resolved = f.resolve();
   assert.match(resolved.errors?.[0]?.reason ?? '', /security's brief 1: exit 1/, 'the zero-command brief clears nothing');
