@@ -51,6 +51,8 @@ Under it two panes scroll on their own, the page and the to-do panel.
 
 The page holds:
 
+- **First screen**: five figures on how the team is doing over its archived
+  business runs ("First screen" below).
 - **Awaiting PM**, only when a halt waits for the PM or the batch was archived
   without commit: the halt, the blockers and the next step.
 - **Execution path**: one lane per ticket with its two steps, Implement and
@@ -75,6 +77,39 @@ is kept for its own batch: when another batch is shown, the page opens on the
 step at work again. `--refresh` reloads through the page script, because a
 reload tag goes back to the address the page was opened with and drops the
 fragment.
+
+## First screen
+
+The top of the page shows five figures, each with its baseline, its current
+value and one word for the trend. `src/dashboard/first-screen.mjs` computes
+them from the archive, `findings.json` and `owner-todo.json`;
+`render-first-screen.mjs` draws them.
+
+**Periods.** The business runs are the trusted business batches of the
+archive in the order they opened (`historyOf` in
+`src/router-worker/signals.mjs`). The current period is the last 5 of them
+(`WINDOW`), the baseline every earlier one. Each period's measures are
+`measuresOf` (`docs/kit-measures.md`) over that period's runs alone. With no
+earlier run there is no baseline and no trend. With no business run at all the
+section says so in one line.
+
+| Figure | Value | Shown with | Better |
+|---|---|---|---|
+| Delivery tokens per committed ticket | `deliveryTokensPerCommittedTicket` | calls and output tokens per committed ticket; cache reads, which no archived record holds | lower |
+| First-pass rate | `firstPassRate` | the three most frequent reasons a ticket did not pass first time | higher |
+| Findings the system found first | system findings over all findings, split by `recordedAt` at the time the first run of the current period opened | the two counts, and the owner findings with no detection yet (all of them) | higher |
+| Exceptions | runs whose commit was not verified (with or without a recorded exception) and runs not metered, two counts | each count against its baseline count | fewer per business run |
+| Owner to-dos per business run | to-dos raised in the period (`askedAt`) over its business runs | the count raised | lower |
+
+A to-do names no run, so the to-dos are split by time, as the findings are.
+Escalations are not counted. The exceptions trend compares both counts
+together per business run, as the periods hold different numbers of runs.
+
+**Unknown.** A figure that cannot be computed shows "Unknown" with its reason,
+never a zero: a period with no metered run, no finding recorded in a period, a
+to-do without the time it was raised, or a `findings.json` or
+`owner-todo.json` that cannot be read. A broken record makes only its own
+figure unknown. The trend is left out when either side is unknown.
 
 ## Owner to-do
 
@@ -559,6 +594,6 @@ specialist lifecycle view and the merge check. Main-session dispatch
 
 ## Tests
 
-`node --test tests/dashboard.test.mjs`. The fixture
+`node --test tests/dashboard.test.mjs` and `tests/dashboard-first-screen.test.mjs`. The fixture
 `tests/fixtures/dashboard/rw-instance/` is a synthetic batch shaped like a real one, with
 host paths written as `<instance>`, `<product-root>` and `<home>`.

@@ -18,6 +18,7 @@
 //   milestone: Field<never>
 //   history: [{ runId, phase, openedAt, halt, tickets, passed, commits, tokens: Field<number> }]   every batch, oldest first
 //   instanceTokens: Field<number>        settled input+cache_creation over every batch, one per runId
+//   firstScreen: FirstScreen          five figures over the archived business runs (first-screen.mjs)
 //   attended: Field<{ afterBatch: boolean, entries: [{ number, title, ticket, status }] }>   lifecycle entries after the last BATCH block
 //   todos:    Field<Todo[]>             open owner to-dos, oldest first (todo.mjs)
 //   escalations: Field<Todo[]>          open escalations as owner to-dos, oldest first (escalated.mjs)
