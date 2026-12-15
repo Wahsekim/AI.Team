@@ -5,8 +5,9 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 // The session's transcripts as the runtime leaves them, read by the kit's meter: one agent per call, in the engine's order.
+// `killed`: agents that started and never returned, each [its place in the journal, the index of the call whose wrapper and brief it has, tokens].
 const METER = fileURLToPath(new URL('../../../scripts/measure-spawn.mjs', import.meta.url));
-export function meterOf(f, tokens, { briefOf = brief => brief, guardBrief = f.guardianBrief, request = 'run the batch', session = 'sess', wf = 'wf_1', ticketsRun = f.open.args.plan.length } = {}) {
+export function meterOf(f, tokens, { briefOf = brief => brief, guardBrief = f.guardianBrief, request = 'run the batch', session = 'sess', wf = 'wf_1', ticketsRun = f.open.args.plan.length, killed = [] } = {}) {
   const jsonl = rows => rows.map(row => JSON.stringify(row)).join('\n') + '\n', dir = join(f.base, 'projects'), folder = join(dir, `${session}/subagents/workflows/${wf}`);
   const usage = (id, agentId, create) => ({ type: 'assistant', isSidechain: Boolean(agentId), agentId, requestId: `req_${id}`, message: { id: `msg_${id}`, model: 'm', role: 'assistant', content: [],
     usage: { input_tokens: 10, cache_creation_input_tokens: create, cache_read_input_tokens: 0, output_tokens: 100 } } });
@@ -16,11 +17,14 @@ export function meterOf(f, tokens, { briefOf = brief => brief, guardBrief = f.gu
   const sent = (brief, duty) => `${briefOf(brief)}\n\n${f.open.args.workerRules[duty]}`;
   const agents = [...f.open.args.plan.slice(0, ticketsRun).flatMap((item, i) => [...(item.checkOnly ? [] : [[`${wf}-exec${i}`, item.agentType, sent(item.brief, 'exec')]]), [`${wf}-check${i}`, item.verifierAgentType, sent(item.verifierBrief, 'check')]]), [`${wf}-guard`, f.open.args.guardianAgentType, guardBrief]];
   mkdirSync(folder, { recursive: true }); writeFileSync(join(dir, `${session}.jsonl`), jsonl([usage('main', undefined, 7000)]));
-  agents.forEach(([id, agentType, brief], i) => {
-    writeFileSync(join(folder, `agent-${id}.jsonl`), jsonl([asked, relayed(brief), usage(id, id, tokens[i])]));
+  const put = (id, agentType, brief, spent) => {
+    writeFileSync(join(folder, `agent-${id}.jsonl`), jsonl([asked, relayed(brief), usage(id, id, spent)]));
     writeFileSync(join(folder, `agent-${id}.meta.json`), JSON.stringify({ agentType, description: id }));
-  });
-  writeFileSync(join(folder, 'journal.jsonl'), jsonl([{ type: 'launched' }, ...agents.flatMap(([agentId]) => [{ type: 'started', agentId }, { type: 'result', agentId, result: {} }])]));
+  };
+  agents.forEach(([id, agentType, brief], i) => put(id, agentType, brief, tokens[i]));
+  const lost = killed.map(([at, of, spent], n) => { put(`${wf}-killed${n}`, agents[of][1], agents[of][2], spent); return [at, `${wf}-killed${n}`]; });
+  writeFileSync(join(folder, 'journal.jsonl'), jsonl([{ type: 'launched' }, ...agents.flatMap(([agentId], i) => [...lost.filter(([at]) => at === i).map(([, id]) => ({ type: 'started', agentId: id })),
+    { type: 'started', agentId }, { type: 'result', agentId, result: {} }])]));
   const run = spawnSync(process.execPath, [METER, join(dir, session), '--json'], { encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
   return JSON.parse(run.stdout);

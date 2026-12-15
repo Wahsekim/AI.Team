@@ -885,7 +885,14 @@ settlement: in the batch's archive folder once the batch is archived.
    the same tickets have the same briefs; the id is what tells them apart.
 3. The metered agents of that run must be the calls of the batch, in the
    engine's order: execute and check for each ticket that ran, then the
-   Guardian.
+   Guardian. A run stopped during a call and resumed (`resumeFromRunId`)
+   runs that call again with a new agent, started right after the one that
+   never finished. When the agents are not the calls as they stand, each
+   agent that did not finish (`finished: false`) and is followed by an agent
+   of the same wrapper is set aside as the finding `CALL_ABANDONED`: the
+   ticket (`null` for the Guardian), duty and attempt of the call run again,
+   the stopped agent's `agentId` and its `tokens`. Those tokens are in no
+   ticket's usage and no total of the run. Any other difference is refused.
 4. A call whose transcript does not carry the brief frozen for it is a
    finding (`BRIEF_NOT_FOUND`).
 5. Per ticket: tokens spent, tokens authorized, and a gate that is `blocked`

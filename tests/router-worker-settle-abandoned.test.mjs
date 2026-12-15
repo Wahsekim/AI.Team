@@ -1,0 +1,61 @@
+// A batch stopped during a call and resumed with the engine's resumeFromRunId: the engine replays the calls that finished
+// and runs the stopped call again with a new agent, so the meter holds two agents for that call, the first never finished.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { settleBatch } from '../src/router-worker/batch-settle.mjs';
+import { loadRetryRules, inspectRetryJournal } from '../src/router-worker/retries.mjs';
+import { meterOf } from './fixtures/router-worker/meter.mjs';
+import { refusal, ticket, live, runBatch, edits } from './fixtures/router-worker/review.mjs';
+
+// Exec and check of three tickets, then the Guardian: a figure of its own per call, so a row charged to another call shows.
+const ENGINE = [11000, 6000, 12000, 7000, 13000, 8000, 5000];
+const SETTLED = { tickets: [['TK-1', 17020], ['TK-2', 19020], ['TK-3', 21020]], ticketTokens: 57060, guardianTokens: 5010, totalTokens: 62070 };
+const CALLS = [['TK-1', 'exec', 1, 'wf_1-exec0'], ['TK-1', 'check', 1, 'wf_1-check0'], ['TK-2', 'exec', 1, 'wf_1-exec1'], ['TK-2', 'check', 1, 'wf_1-check1'],
+  ['TK-3', 'exec', 1, 'wf_1-exec2'], ['TK-3', 'check', 1, 'wf_1-check2'], [null, 'guard', null, 'wf_1-guard']];
+const NOT_THE_CALLS = /^The metered agents are not the calls of this run, in order$/;
+
+async function closed(t) {
+  const f = live(t), paths = ['src/a.js', 'src/b.js', 'src/c.js'], rules = loadRetryRules(f.common);
+  const { open, guardianBrief } = await runBatch(f, paths.map((path, i) => ticket(`TK-${i + 1}`, [path])), edits(paths));
+  return { rules, ledger: f.ledger, meter: options => meterOf({ ...f, open, guardianBrief }, ENGINE, options), settle: meter => settleBatch({ ...f.common, meter, rules }) };
+}
+const figures = settled => ({ tickets: settled.tickets.map(entry => [entry.ticket, entry.spentTokens]), ticketTokens: settled.run.ticketTokens, guardianTokens: settled.run.guardianTokens, totalTokens: settled.run.totalTokens });
+const callsOf = settled => settled.calls.map(call => [call.ticket, call.duty, call.attempt, call.agentId]);
+
+test('a run stopped in the third ticket\'s exec call and resumed settles on its real figures; the stopped call is a finding with its tokens', async t => {
+  const b = await closed(t), meter = b.meter({ killed: [[4, 4, 4000]] });
+  assert.equal(meter.subagents.find(row => row.agentId === 'wf_1-killed0').finished, false, 'the meter reads the stopped agent as not finished');
+  const settled = b.settle(meter);
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  assert.deepEqual(figures(settled), SETTLED, 'each ticket, the Guardian and the run settle as the same run without the stopped agent');
+  assert.deepEqual(callsOf(settled), CALLS);
+  assert.deepEqual(settled.findings, [{ code: 'CALL_ABANDONED', ticket: 'TK-3', duty: 'exec', attempt: 1, agentId: 'wf_1-killed0', tokens: 4010 }]);
+  assert.equal(settled.status, 'review', 'tokens spent outside any ticket\'s ledger are for the PM to see');
+  const third = inspectRetryJournal({ journal: settled.ticketRecords[2].journal, rules: b.rules });
+  assert.deepEqual(third.assignments.map(a => [a.assignmentId, a.outcome]), [['TK-3.exec.1', 'candidate'], ['TK-3.check.1', 'pass']], 'no attempt is invented for the stopped call');
+  assert.deepEqual(settled.limits, []);
+  assert.deepEqual(settled.upkeep.coaching.triggers, [{ code: 'BATCH_FINDINGS', detail: 'CALL_ABANDONED' }]);
+  assert.match(b.ledger(), /SETTLED \(review\): 57060 token\(s\) on 3 ticket\(s\) of \d+ authorized, Guardian 5010; .*findings: CALL_ABANDONED;/);
+});
+
+test('a stopped check call and a stopped Guardian call, each run again, settle the same way', async t => {
+  const b = await closed(t), settled = b.settle(b.meter({ killed: [[5, 5, 3000], [6, 6, 2000]] }));
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  assert.deepEqual(figures(settled), SETTLED); assert.deepEqual(callsOf(settled), CALLS);
+  assert.equal(settled.run.runGate, 'clear', 'the Guardian settled is the one that finished');
+  assert.deepEqual(settled.findings, [{ code: 'CALL_ABANDONED', ticket: 'TK-3', duty: 'check', attempt: 1, agentId: 'wf_1-killed0', tokens: 3010 },
+    { code: 'CALL_ABANDONED', ticket: null, duty: 'guard', attempt: null, agentId: 'wf_1-killed1', tokens: 2010 }]);
+  assert.equal(settled.status, 'review');
+});
+
+test('any other agent beyond the calls of the run is still refused, and the refusals leave the batch to settle', async t => {
+  const b = await closed(t), edited = (options, change) => { const meter = b.meter(options); change(meter.subagents.find(row => row.agentId === 'wf_1-killed0')); return meter; };
+  assert.match(refusal(b.settle(b.meter({ killed: [[6, 4, 4000]] }))).reason, NOT_THE_CALLS, 'an unfinished exec agent followed by the Guardian');
+  assert.match(refusal(b.settle(edited({ killed: [[4, 4, 4000]] }, row => { row.finished = true; }))).reason, NOT_THE_CALLS, 'an extra agent that finished');
+  assert.match(refusal(b.settle(edited({ killed: [[4, 4, 4000]] }, row => { row.finished = null; }))).reason, NOT_THE_CALLS, 'an extra agent not known to have finished');
+  const short = b.meter({ killed: [[4, 4, 4000]] }); short.subagents = short.subagents.filter(row => !['wf_1-check1', 'wf_1-check2'].includes(row.agentId));
+  assert.match(refusal(b.settle(short)).reason, NOT_THE_CALLS, 'two calls missing');
+  const settled = b.settle(b.meter({ session: 'clean' }));
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  assert.deepEqual([figures(settled), callsOf(settled), settled.findings], [SETTLED, CALLS, []], 'a run with no stopped call settles as before');
+});

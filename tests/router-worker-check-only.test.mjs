@@ -97,6 +97,20 @@ test('a check-only ticket runs its checker alone, and is closed, settled as one 
   assert.equal(committed.errors, undefined, JSON.stringify(committed.errors)); assert.deepEqual(committed.commits.map(commit => commit.ticket), ['US-01', 'US-04']);
 });
 
+// Only a run whose agents are not its calls as they stand has a stopped agent set aside (router-worker-settle-abandoned.test.mjs).
+test('a check call the meter reads as not finished, followed by the next ticket\'s check-only call, is a call of the run and settles as before', async t => {
+  const { f, again } = await archived(t), [first] = Object.keys(TICKETS);
+  const run = await engineRun(f, [ticket('TK-9', ['src/extra.js']), again(first)], { 'src/extra.js': '// extra\n' });
+  assert.equal(afterBatch({ ...f.common, result: run.result }).errors, undefined);
+  const meter = meterOf({ ...f, open: run.open, guardianBrief: run.guardianBrief }, [12000, 6000, 6000, 5000]);
+  meter.subagents.find(row => row.agentId === 'wf_1-check0').finished = false;
+  const settled = settleBatch({ ...f.common, meter, rules: loadRetryRules(f.common) });
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  assert.deepEqual(settled.calls.map(call => [call.ticket, call.duty, call.agentId, call.finished]),
+    [['TK-9', 'exec', 'wf_1-exec0', true], ['TK-9', 'check', 'wf_1-check0', false], [first, 'check', 'wf_1-check1', true], [null, 'guard', 'wf_1-guard', true]]);
+  assert.deepEqual(settled.findings, []);
+});
+
 test('settlement journals the check the engine rejected as a fail, though the checker said pass', async t => {
   const { f, again } = await archived(t), ungrounded = { pass: true, staticPass: true, e2ePass: true, summary: 'ok', commandsRun: [], failures: [] };
   const run = await engineRun(f, [again('US-01')], {}, {}, { verifier: () => ungrounded });
