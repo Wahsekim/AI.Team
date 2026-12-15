@@ -10,8 +10,11 @@ import { available, derived, counting, notApplicable, unavailable, UNSETTLED } f
 import { deriveTicket } from './ticket.mjs'
 import { roundsFromLog, liveProgress, runningTokens } from './live.mjs'
 import { readQuota, QUOTA_FILE } from './quota.mjs'
-import { readTodos, TODO_FILE } from './todo.mjs'
+import { readTodos, readRecord, TODO_FILE } from './todo.mjs'
 import { escalationTodos } from './escalated.mjs'
+import { readArchive } from '../router-worker/measures.mjs'
+import { FINDINGS_FILE, readFindings } from '../findings/record.mjs'
+import { firstScreen } from './first-screen.mjs'
 
 const MODE_FILE = 'profiles/team-mode.json'
 const PROJECT_FILE = 'profiles/project.md'
@@ -46,6 +49,11 @@ function batchLocations(inst) {
     ? [{ kind: 'open', dir: '.', file: name => (name === 'abandoned.json' ? null : RECORDS[name]) }]
     : []
   return { open, archived }
+}
+
+// A record that cannot be read is a problem of its one figure, never of the page.
+function readOr(read, file) {
+  try { return read() } catch (error) { return { problem: `${file} is not readable: ${error.message}` } }
 }
 
 function readBatch(inst, loc) {
@@ -285,6 +293,7 @@ export function collect(inst, opts = {}) {
     milestone: notApplicable('the instance declares no milestone scope'),
     history: historyOf([...archived, ...(openRec?.['batch.json'].data ? [openRec] : [])]),
     instanceTokens: mode === 'router-worker' ? instanceTokens(settlements) : unavailable('specialist mode keeps no settled batch'),
+    firstScreen: readOr(() => firstScreen({ archive: readArchive(inst), findings: readOr(() => readFindings(inst), FINDINGS_FILE), todos: readOr(() => readRecord(inst), TODO_FILE) }), 'the archive'),
     attended: attendedWork(inst),
     todos: readTodos(inst),
     escalations: escalationTodos(inst),
