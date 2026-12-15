@@ -1222,7 +1222,7 @@ refuses.
   trusted from the PM's environment, as for the verification commands.
 - **A work tree left behind.** The work trees are named `rw-push-gate-*`,
   directly in the system's temporary folder; a work tree of that name anywhere
-  else is not the kit's. A `commit` killed mid-check leaves one registered,
+  else is not the kit's. A `commit` or `review-brief` killed mid-check leaves one registered,
   and `before` then refuses `PRODUCT_SHARED_METADATA` naming it and the
   `git worktree remove --force` command that clears it. The next check
   removes such work trees first, and no other; each check removes only the

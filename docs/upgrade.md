@@ -103,8 +103,10 @@ no review is paid for on commits the check refuses; `commit` still runs it.
 A team that added its own scan before `review-brief`, in a hook or a note,
 can remove it. For every Router/Worker team, `review-brief` now refuses, as
 `commit` already did, while no ledger line binds the limits in
-`profiles/team-mode.json`: the owner re-confirms them with `team-mode.mjs
-limits`. No instance file changes
+`profiles/team-mode.json`: the owner re-confirms them at an interactive
+terminal with `node kit/scripts/team-mode.mjs limits <LIMITS.json> --instance
+<instance-root>`, where a `LIMITS.json` of `{}` keeps them as they stand. No
+instance file changes
 ([batch-reference.md](design/router-worker/batch-reference.md), "The push-gate
 check").
 

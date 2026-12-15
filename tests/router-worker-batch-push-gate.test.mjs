@@ -121,7 +121,7 @@ test('a check that times out leaves no registered work tree', t => {
   assert.deepEqual(leftovers(f.product), []);
 });
 
-test('a commit that died mid-check leaves a work tree the next check clears and before names', async t => {
+test('a command that died mid-check leaves a work tree the next check clears and before names', async t => {
   const f = seeded(t), head = f.head(), other = join(dirname(f.product), 'kept-tree');
   const script = `import { runGate } from ${JSON.stringify(new URL('../src/router-worker/push-gate.mjs', import.meta.url).href)}; runGate(${JSON.stringify(f.product)}, 'kill -9 $PPID', null, ${JSON.stringify(head)});`;
   spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
