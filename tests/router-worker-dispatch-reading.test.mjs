@@ -30,6 +30,7 @@ const LOG = ['# Agent Lifecycle Log\n\n', '## [004] Coach (coach) - 2029-12-30T0
   entry(19, 'Auditor', 'auditor', { status: 'completed (stopped at its turn limit, then reported)', tokens: '2700 (from the harness)' }),
   entry(20, 'Coach', 'coach', { tokens: '1,300' }),
   entry(21, 'Coach', 'coach', { status: 'completed-late', tokens: 600 }),
+  entry(0, 'Coach', 'coach', { tokens: 450 }),
   entry(22, 'Coach', 'coach', { tokens: 500 }).replace('[022]', `[${'9'.repeat(400)}]`),
   '## Counter\n\nNext NNN to assign: **019**\n'].join('');
 const ARCHIVED = ['# Agent Lifecycle Log, rotated\n\n', entry(2, 'Auditor', 'auditor', { tokens: 3100 }), entry(4, 'Coach', 'coach', { tokens: 800 }), entry(7, 'Coach', 'coach', { tokens: 99 })].join('');

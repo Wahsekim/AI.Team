@@ -264,6 +264,8 @@ test('exactly TOKEN_RISE above is in bounds, and worse is past the value last re
   assert.deepEqual(states(runs(1, () => dispatched({ auditor: [1001, 1001, 1001, 1001, 1001, 1502, 1502, 1502, 1502, 1502] })), AUDITOR), ['new']);
   const close = [dispatched({ auditor: last(1601) }), dispatched({ auditor: last(2402) })];
   assert.deepEqual(states(runs(close.length, n => close[n]), AUDITOR), ['new', 'worse']);
+  // The mean is judged as shown, rounded to a token: 1501.2 after 1000.8 reads 1501 against a limit of 1501.2.
+  assert.deepEqual(states(runs(1, () => dispatched({ auditor: [1000, 1001, 1001, 1001, 1001, 1501, 1501, 1501, 1501, 1502] })), AUDITOR), [null]);
 });
 
 test('a dispatch reading whose list is not rising entries with positive tokens is malformed: unknown, an open signal stays open', () => {

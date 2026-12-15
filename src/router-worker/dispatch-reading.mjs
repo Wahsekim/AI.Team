@@ -28,7 +28,7 @@ function entriesOf(text) {
   }
   return entries;
 }
-const usable = found => found.role && found.completed && found.tokens > 0 && Number.isSafeInteger(found.entry);
+const usable = found => found.role && found.completed && found.tokens > 0 && Number.isSafeInteger(found.entry) && found.entry > 0;
 
 const readText = (instance, path) => { try { return { text: readFileSync(join(instance, path), 'utf8') }; } catch (error) { return { error: `${path} cannot be read (${error.code ?? error.message})` }; } };
 function archivesOf(instance) {
