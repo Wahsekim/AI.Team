@@ -215,11 +215,12 @@ not delete a portable workflow just because a project does not use it yet.
   entries, harness violation, repeated failure, owner request) — never one
   spawn per trigger, never calendared.
 - Owner: Coach.
-- Steps: analyze evidence; append one index line per lesson to
-  `agents/lessons.md` AND land the rule in the owning overlay or `_shared/`
-  file; consolidate recurring lesson families into meta-rules or band rows
-  (Coach owns index curation); edit overlays/templates only within authority;
-  never add/remove members unilaterally.
+- Steps: analyze evidence and the PM-run `lessons-stats.sh` output in the
+  brief; append one index line per lesson to `agents/lessons.md` AND land the
+  rule in the owning overlay or `_shared/` file; consolidate recurring lesson
+  families into meta-rules or band rows (Coach owns index curation); edit
+  overlays/templates only within authority; never add/remove members
+  unilaterally.
 - Evidence: index line, rule landed in owning file, lifecycle citation.
 
 ### WF-20 Auditor / Process Reviewer Loop (Mode 2 — periodic only)

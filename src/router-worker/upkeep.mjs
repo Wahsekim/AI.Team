@@ -10,6 +10,8 @@ import { nextLifecycleNumber } from './smoke-plan.mjs';
 // COACH_EVERY is agents/pm.md step 14's "10+ lifecycle entries since last coaching".
 const COACH_EVERY = 10, STALE_AFTER = 2, MEMORY = 'memory/pm.md', PROJECT = 'profiles/project.md', LIFECYCLE = 'agents/lifecycle.md', LIFECYCLE_ARCHIVE = 'agents/archive';
 const SETTLED = ['batch-settled', 'batch-not-metered'];
+// The Coach's wrapper may have no shell, so the PM runs the script and hands over its output (agents/coach.md, Lessons Regime).
+const STATS = 'the output of `bash kit/scripts/lessons-stats.sh .` in its brief';
 const COUNTERS = { last_coaching_lifecycle_entry: "the Coach's last dispatch", last_hardening_reset_entry: 'the last completed hardening recon' };
 const readText = path => { try { return readFileSync(path, 'utf8'); } catch { return null; } };
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
@@ -76,7 +78,7 @@ export function upkeepOf({ instance, runId, triggers }) {
   const hardening = { workflow, lastReset: entryOf(reset.n), committedTicketsSinceReset: sinceReset, interval, due: enabled(workflow) && sinceReset >= interval };
   const ignored = [coach, reset].filter(counter => counter.problem);
   const todo = [...ignored.map(counter => counter.problem),
-    coaching.due ? `Dispatch the Coach once with every trigger listed${queued.length ? ', the queued ones included' : ''}; then set last_coaching_lifecycle_entry in memory/pm.md to the Coach's lifecycle entry${byPm ? ' and coaching_triggers_queued to 0' : ''}` : null,
+    coaching.due ? `Dispatch the Coach once with every trigger listed${queued.length ? ', the queued ones included,' : ''} and ${STATS}; then set last_coaching_lifecycle_entry in memory/pm.md to the Coach's lifecycle entry${byPm ? ' and coaching_triggers_queued to 0' : ''}` : null,
     enabled(workflow) ? `Set feature_cycles_since_hardening in memory/pm.md to ${sinceReset}` : null,
     hardening.due ? `Dispatch the Auditor's light recon (charter, Hardening Wave); once it completes, set last_hardening_reset_entry in memory/pm.md to its lifecycle entry and feature_cycles_since_hardening to 0` : null,
     !enabled(workflow) && sinceReset ? `WF-18 is "${workflow}" in profiles/project.md while batches committed ${sinceReset} ticket(s), so no hardening counter runs: ask the owner to set it to enabled, or to disabled with a reason` : null].filter(Boolean);
@@ -90,7 +92,7 @@ export function upkeepWarnings(instance) {
   const coach = checkedCounter(instance, 'last_coaching_lifecycle_entry', next), reset = checkedCounter(instance, 'last_hardening_reset_entry', next);
   const warnings = [coach, reset].filter(counter => counter.problem).map(counter => counter.problem);
   const first = settled.findIndex(entry => after(entry, coach.n) && triggersOf(entry).length), later = settled.length - 1 - first;
-  if (first >= 0 && later >= STALE_AFTER) warnings.push(`batch ${settled[first].id} settled with coaching due (${triggersOf(settled[first]).map(item => item.code).join(', ')}) and ${later} batch(es) settled after it with no coaching recorded since (last_coaching_lifecycle_entry: ${entryOf(coach.n)}): dispatch the Coach once with the triggers the next settle lists, then set last_coaching_lifecycle_entry in memory/pm.md to the Coach's lifecycle entry`);
+  if (first >= 0 && later >= STALE_AFTER) warnings.push(`batch ${settled[first].id} settled with coaching due (${triggersOf(settled[first]).map(item => item.code).join(', ')}) and ${later} batch(es) settled after it with no coaching recorded since (last_coaching_lifecycle_entry: ${entryOf(coach.n)}): dispatch the Coach once with the triggers the next settle lists and ${STATS}, then set last_coaching_lifecycle_entry in memory/pm.md to the Coach's lifecycle entry`);
   const workflow = hardeningWorkflow(instance), committed = committedSince(batches, 0);
   if (/^deferred\b/.test(workflow) && committed) warnings.push(`WF-18 is "${workflow}" in profiles/project.md while batches committed ${committed} ticket(s), so the hardening counter does not run: have the owner set it to enabled, or to disabled with a reason`);
   return warnings;
