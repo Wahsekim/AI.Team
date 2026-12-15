@@ -1033,10 +1033,11 @@ above it.
   all the same and the ledger line ends `signals not computed: <error>`.
 - **`effects`**: the effect of each adoption this batch sealed as it opened
   ([Effect of an adoption](../../kit-signals.md#effect-of-an-adoption)): a
-  list of `{adoption, finding, signal, since, observed, before, now, verdict,
-  reason?}`, empty when there is none. When the adoption reading has a
-  problem or is malformed, `effects` is null and **`effectsProblem`** holds
-  the problem. Effects fire no trigger and never refuse a settlement.
+  list of `{adoption, finding, signal, since, fresh, size, before, now,
+  verdict, reason?}`, empty when there is none. When the adoption reading has
+  a problem or is malformed, or the signals cannot be computed, `effects` is
+  null and **`effectsProblem`** holds the problem. Effects fire no trigger and
+  never refuse a settlement.
 - **`ignored`**: a memory counter above names a lifecycle entry at or above the
   counter line, or one in neither `agents/lifecycle.md` nor
   `agents/archive/lifecycle-*.md`. It would hide a due coaching or recon, so it

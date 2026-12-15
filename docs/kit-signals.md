@@ -148,30 +148,48 @@ signal going back in bounds; it never claims the adoption caused it.
 `batch.json` as `readings.adoptions`: `{ items: [{ id, finding, signal }] }`,
 every adoption of every finding in the order of `findings.json`, `{ items: [] }`
 without the file, or `{ problem }` when the register cannot be read. Nothing
-is read from `findings.json` afterwards, so settling a batch again gives the
-same effects. A reading never refuses a batch.
+is read from `findings.json` afterwards, so the list of adoptions a batch
+judges is fixed when it opens. The verdicts are not: they are as of the
+records at that settle, like the signals. A batch settled before its `commit`
+and again after it (`settle --run`) reads its own records anew, and a verdict
+can change. A reading never refuses a batch.
 
-**Statuses.** At each run of the history, the adoption's signal is `unknown`
-when the kit computes no signal of that id at the run or the signal's state
-is `unknown`, `open` when it is open after the run, and `quiet` otherwise.
+**Statuses.** At a run, the adoption's signal is `open` when the fold holds it
+open after the run, `unknown` when the kit computes no signal of that id there
+or its state is `unknown`, and `quiet` otherwise. `now` takes the status at the
+last run, where an `unknown` reading is `unknown` even while the signal is held
+open. `before` takes it at the run just before the adoption, where a signal
+held open is `open` even when its reading there is `unknown`.
+
+**Measurements.** A verdict matures in the signal's own measurements, never in
+runs. `size` is how many measurements the reading at the last run is judged
+on, and `fresh` how many of them come from after the adoption:
+
+| Signal | `size` | Fresh when |
+|---|---|---|
+| `method-not-selected` | `METHOD_STREAK_BOUND` + 1: the last batches that record the method choice, as many as a streak needs to open | the batch opened at or after `since` |
+| `tokens-per-<per>-<duty>`, `review-rate`, `first-pass-rate` | `WINDOW`: the last side of the comparison, counting only runs that hold the figure | the run opened at or after `since` |
+| `unverified-commit`, `not-metered` | the runs of the last `WINDOW` that hold the record counted | the run opened at or after `since` |
+| `context-budget:<key>` | 1: the last run's own reading | always: the last run opened at or after `since` |
+| `tokens-per-dispatch:<role>` | `WINDOW`: the last dispatches of the role | its entry number is above every entry of the latest good dispatch reading before `since`; with none, no dispatch is fresh |
+
+So batches that bring no new measurement, such as runs with no new Coach
+dispatch, leave a verdict `pending`.
 
 **One effect** is computed for each adoption the last run's own reading lists:
-`{ adoption, finding, signal, since, observed, before, now, verdict, reason? }`.
+`{ adoption, finding, signal, since, fresh, size, before, now, verdict, reason? }`.
 `since` is the first run whose reading lists the adoption; `before` the status
 at the run just before it (null when there is none); `now` the status at the
-last run; `observed` the runs from `since` to the last whose status is not
-`unknown`. The verdict is the first that applies:
+last run. `fresh` and `size` are null when the kit computes no signal of that
+id. The verdict is the first that applies:
 
 | Verdict | When | `reason` |
 |---|---|---|
 | `unknown` | `now` is `unknown` | no signal of that id, or the signal's own reason |
-| `unknown` | `before` is not `open` | not open before the adoption, or no run before it |
-| `pending` | `observed` is below `EFFECT_RUNS` | the signal's window still holds runs from before the adoption |
+| `unknown` | `before` is not `open` | no run before the adoption; the signal could not be read at the run before the adoption, with its reason; or it was not open before the adoption |
+| `pending` | `fresh` is below `size` | `<fresh> of <size> measurements of the signal are from after the adoption` |
 | `not-recovered` | `now` is `open` | none |
 | `recovered` | otherwise | none |
-
-`EFFECT_RUNS` (in `src/router-worker/effects.mjs`) is `WINDOW`, 5 runs: by
-then no run from before the adoption is left in a window of the last runs.
 
 A batch opened by a kit that sealed no adoptions has no effects. A reading
 with a problem, or one that is not a list of `id`, `finding` and `signal` texts
@@ -181,7 +199,10 @@ with distinct ids, gives the problem in place of the list.
 `upkeep.effectsProblem`, for a metered settlement and one marked not metered
 alike. Effects fire no coaching trigger and never cost a team its settlement.
 When there is at least one, the ledger line ends `effects: <verdict> <n>, ...`;
-when they cannot be computed, `effects not computed: <problem>`. This command
+when the adoption reading has a problem, `effects not computed: <problem>`.
+When the signals themselves cannot be computed, the effects are null with the
+same error as `effectsProblem`, and the line names it once, as
+`signals not computed: <error>`. This command
 prints them after the signals, one line each (adoption, finding, signal,
 verdict, `since`, and the reason when there is one), and `--json` holds
 `effects` and `effectsProblem`.

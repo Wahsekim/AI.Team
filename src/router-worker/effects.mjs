@@ -1,8 +1,7 @@
-import { WINDOW, seriesOf } from './signals.mjs';
+import { basisOf, seriesOf } from './signals.mjs';
 
 // The effect of an adoption (docs/kit-signals.md, "Effect of an adoption"): whether the signal it targeted recovered, judged on
 // the adoptions each batch sealed as it opened, never on findings.json now. Recovery is reported; no cause is claimed.
-export const EFFECT_RUNS = WINDOW;
 
 const isText = value => typeof value === 'string' && value !== '';
 const wellFormed = adoptions => adoptions !== null && typeof adoptions === 'object' && Object.keys(adoptions).join() === 'items' && Array.isArray(adoptions.items)
@@ -16,27 +15,31 @@ function adoptionsOf(run) {
   return wellFormed(sealed) ? { items: sealed.items } : { problem: `the adoption reading of ${run.runId} is malformed` };
 }
 
-// The status of one signal after one step of the series, with the reason when it is unknown.
-function statusAt(step, signal) {
+// The status of one signal after one step of the series, with the reason when it is unknown. As a baseline, a signal the fold
+// holds open is open even when its reading there is unknown.
+function statusAt(step, signal, { heldOpen = false } = {}) {
+  if (heldOpen && step.open[signal]) return { status: 'open' };
   if (!step.rows.includes(signal)) return { status: 'unknown', reason: `the kit computes no signal ${signal}` };
   const found = step.signals.find(entry => entry.id === signal);
   if (found?.state === 'unknown') return { status: 'unknown', reason: found.reason };
   return { status: step.open[signal] ? 'open' : 'quiet' };
 }
 
-function verdictOf({ before, now, observed }) {
+function verdictOf({ before, now, basis }) {
   if (now.status === 'unknown') return { verdict: 'unknown', reason: now.reason };
-  if (before?.status !== 'open') return { verdict: 'unknown', reason: before ? 'the signal was not open before the adoption' : 'no run before the adoption' };
-  if (observed < EFFECT_RUNS) return { verdict: 'pending', reason: `${observed} of ${EFFECT_RUNS} known runs since the adoption: the signal's window still holds runs from before it` };
+  if (!before) return { verdict: 'unknown', reason: 'no run before the adoption' };
+  if (before.status === 'unknown') return { verdict: 'unknown', reason: `the signal could not be read at the run before the adoption: ${before.reason}` };
+  if (before.status !== 'open') return { verdict: 'unknown', reason: 'the signal was not open before the adoption' };
+  if (basis.fresh < basis.size) return { verdict: 'pending', reason: `${basis.fresh} of ${basis.size} measurements of the signal are from after the adoption` };
   return { verdict: now.status === 'open' ? 'not-recovered' : 'recovered' };
 }
 
 function effectOf(item, history, series) {
   const from = history.findIndex(run => (adoptionsOf(run).items ?? []).some(entry => entry.id === item.id));
-  const statuses = series.slice(from).map(step => statusAt(step, item.signal)), now = statuses.at(-1);
-  const before = from > 0 ? statusAt(series[from - 1], item.signal) : null, observed = statuses.filter(entry => entry.status !== 'unknown').length;
-  const { verdict, reason } = verdictOf({ before, now, observed });
-  return { adoption: item.id, finding: item.finding, signal: item.signal, since: history[from].runId, observed, before: before?.status ?? null, now: now.status, verdict, ...(reason ? { reason } : {}) };
+  const now = statusAt(series.at(-1), item.signal), before = from > 0 ? statusAt(series[from - 1], item.signal, { heldOpen: true }) : null;
+  const basis = basisOf(history, item.signal, from), { verdict, reason } = verdictOf({ before, now, basis });
+  return { adoption: item.id, finding: item.finding, signal: item.signal, since: history[from].runId, fresh: basis?.fresh ?? null, size: basis?.size ?? null,
+    before: before?.status ?? null, now: now.status, verdict, ...(reason ? { reason } : {}) };
 }
 
 // The effects at the last run of a history, for each adoption its own reading lists: `{ effects }`, or `{ effects: null, problem }`.
