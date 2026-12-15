@@ -97,19 +97,26 @@ section says so in one line.
 |---|---|---|---|
 | Delivery tokens per committed ticket | `deliveryTokensPerCommittedTicket` | calls and output tokens per committed ticket; cache reads, which no archived record holds | lower |
 | First-pass rate | `firstPassRate` | the three most frequent reasons a ticket did not pass first time | higher |
-| Findings the system found first | system findings over all findings, split by `recordedAt` at the time the first run of the current period opened | the two counts, and the owner findings with no detection yet (all of them) | higher |
-| Exceptions | runs whose commit was not verified (with or without a recorded exception) and runs not metered, two counts | each count against its baseline count | fewer per business run |
+| Findings the system found first | system findings over all findings, split by `recordedAt` at the time the first run of the current period opened | the two counts, and the owner findings with no detection yet (all of them, when there is one) | higher |
+| Exceptions | runs whose commit was not verified (with or without a recorded exception) and runs not metered, two counts | each count against its baseline count, and how many runs of the period hold the record when some do not | a lower share of the runs whose record is known |
 | Owner to-dos per business run | to-dos raised in the period (`askedAt`) over its business runs | the count raised | lower |
 
 A to-do names no run, so the to-dos are split by time, as the findings are.
-Escalations are not counted. The exceptions trend compares both counts
-together per business run, as the periods hold different numbers of runs.
+Escalations are not counted. The baseline starts when the first business run
+opened: a to-do raised or a finding recorded before it is in neither period.
+The exceptions trend compares the two shares added together, each count over
+the runs whose record is known, as the periods hold different numbers of
+runs. A trend compares the values at the precision shown (two decimals, whole
+percent), so a smaller change reads as the same.
 
 **Unknown.** A figure that cannot be computed shows "Unknown" with its reason,
 never a zero: a period with no metered run, no finding recorded in a period, a
 to-do without the time it was raised, or a `findings.json` or
 `owner-todo.json` that cannot be read. A broken record makes only its own
-figure unknown. The trend is left out when either side is unknown.
+figure unknown. The trend is left out when either side is unknown. An archive
+the measures cannot read at all (a record that is not valid for its digest
+check) leaves the section with one line that says so; the rest of the page
+is drawn.
 
 ## Owner to-do
 

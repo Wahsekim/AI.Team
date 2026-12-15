@@ -9,12 +9,12 @@ const known = value => ({ value })
 const unknown = reason => ({ value: null, reason })
 const fromMeasure = measure => (measure.value === null ? unknown(measure.reason) : known(measure.value))
 
-// One period: its business runs, their measures, and the times that bound it (`until` null for the current one).
+// One period: its business runs, their measures, and the times that bound it, from when its first run opened (`until` null for the current one).
 function period(archive, history, since, until) {
   const ids = new Set(history.map(run => run.runId))
   return { runs: history.length, since, until, measures: measuresOf(archive.filter(run => ids.has(run.runId))).measures }
 }
-const within = ({ since, until }, time) => (since === null || time >= since) && (until === null || time < until)
+const within = ({ since, until }, time) => time >= since && (until === null || time < until)
 
 const tokens = ({ measures }) => {
   const delivery = fromMeasure(measures.deliveryTokensPerCommittedTicket)
@@ -37,10 +37,12 @@ const systemShare = (side, { findings }) => {
 
 const exceptions = ({ measures, runs }) => {
   const { withException, withoutException } = measures.unverifiedCommitRuns
-  const unverified = withException.denominator ? known(withException.value + withoutException.value) : unknown('no business run of the period has a commit record')
-  const notMetered = measures.notMeteredRuns.denominator ? known(measures.notMeteredRuns.value) : unknown('no business run of the period has a settlement')
-  const value = unverified.value === null || notMetered.value === null ? null : round((unverified.value + notMetered.value) / runs)
-  return { value, unverified, notMetered }
+  const counted = (value, of, reason) => (of ? { value, of } : unknown(reason))
+  const unverified = counted(withException.value + withoutException.value, withException.denominator, 'no business run of the period has a commit record')
+  const notMetered = counted(measures.notMeteredRuns.value, measures.notMeteredRuns.denominator, 'no business run of the period has a settlement')
+  // Each count over the runs whose record is known: a run with a damaged record is not a run without an exception.
+  const value = unverified.value === null || notMetered.value === null ? null : round(unverified.value / unverified.of + notMetered.value / notMetered.of)
+  return { value, runs, unverified, notMetered }
 }
 
 const todos = (side, { todos: record }) => {
@@ -71,7 +73,7 @@ export function firstScreen({ archive, findings, todos: todoRecord }) {
   const history = historyOf(archive)
   if (!history.length) return { periods: null, figures: [] }
   const window = history.slice(-WINDOW), earlier = history.slice(0, -WINDOW), boundary = window[0].batch.openedAt
-  const current = period(archive, window, boundary, null), baseline = earlier.length ? period(archive, earlier, null, boundary) : null
+  const current = period(archive, window, boundary, null), baseline = earlier.length ? period(archive, earlier, earlier[0].batch.openedAt, boundary) : null
   const inputs = { findings, todos: todoRecord }
   const figures = FIGURES.map(({ id, better, side }) => {
     const now = side(current, inputs), before = baseline && side(baseline, inputs)

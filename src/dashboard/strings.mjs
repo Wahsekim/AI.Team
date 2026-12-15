@@ -78,6 +78,7 @@ export const STRINGS = {
   first: {
     title: 'How the team is doing',
     none: 'No business run archived yet.',
+    failed: problem => `The figures could not be computed: ${problem}`,
     period: (current, from, baseline) => `Last ${current} business run${current === 1 ? '' : 's'}, from ${from}, against ${baseline ? `the ${baseline} before` : 'no baseline yet'}`,
     figure: {
       tokens: 'Delivery tokens per committed ticket',
@@ -99,6 +100,7 @@ export const STRINGS = {
     pending: n => `${n} owner finding${n === 1 ? '' : 's'} without a detection yet`,
     unverified: 'runs committed unverified',
     notMetered: 'runs not metered',
+    ofKnown: (known, runs) => `of ${known} known, ${runs} in the period`,
     raised: (raised, runs) => `${raised} raised over ${runs} run${runs === 1 ? '' : 's'}`,
   },
   todo: {

@@ -293,7 +293,7 @@ export function collect(inst, opts = {}) {
     milestone: notApplicable('the instance declares no milestone scope'),
     history: historyOf([...archived, ...(openRec?.['batch.json'].data ? [openRec] : [])]),
     instanceTokens: mode === 'router-worker' ? instanceTokens(settlements) : unavailable('specialist mode keeps no settled batch'),
-    firstScreen: firstScreen({ archive: readArchive(inst), findings: readOr(() => readFindings(inst), FINDINGS_FILE), todos: readOr(() => readRecord(inst), TODO_FILE) }),
+    firstScreen: readOr(() => firstScreen({ archive: readArchive(inst), findings: readOr(() => readFindings(inst), FINDINGS_FILE), todos: readOr(() => readRecord(inst), TODO_FILE) }), 'the archive'),
     attended: attendedWork(inst),
     todos: readTodos(inst),
     escalations: escalationTodos(inst),

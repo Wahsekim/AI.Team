@@ -94,8 +94,8 @@ test('a broken findings record makes only the system share unknown, with the pro
 
 test('exceptions count unverified commits and runs not metered apart, and fewer per run is better', () => {
   const exceptions = figure(screen(runs(SEVEN, i => (i === 3 ? { committedTree: 'not-verified' } : i === 4 ? { settlement: 'not-metered' } : {}))), 'exceptions')
-  assert.deepEqual(exceptions.baseline, { value: 0, unverified: { value: 0 }, notMetered: { value: 0 } })
-  assert.deepEqual(exceptions.current, { value: 0.4, unverified: { value: 1 }, notMetered: { value: 1 } })
+  assert.deepEqual(exceptions.baseline, { value: 0, runs: 2, unverified: { value: 0, of: 2 }, notMetered: { value: 0, of: 2 } })
+  assert.deepEqual(exceptions.current, { value: 0.4, runs: 5, unverified: { value: 1, of: 5 }, notMetered: { value: 1, of: 5 } })
   assert.equal(exceptions.trend, 'worse')
 })
 
@@ -106,6 +106,21 @@ test('an exception count no record can give is unknown with its reason', () => {
   assert.equal(exceptions.current.unverified.value, 0)
   assert.equal(exceptions.current.value, null)
   assert.equal(exceptions.trend, null)
+})
+
+test('an exception count is a share of the runs whose record is known, not of every run of the period', () => {
+  const exceptions = figure(screen(runs(SEVEN, i => (i === 2 ? { committedTree: 'not-verified' } : i > 2 ? { settlement: null } : {}))), 'exceptions')
+  assert.deepEqual(exceptions.current.notMetered, { value: 0, of: 1 })
+  assert.deepEqual(exceptions.current.unverified, { value: 1, of: 5 })
+  assert.equal(exceptions.current.value, 0.2, 'one of five known commit outcomes, none of one known settlement')
+})
+
+const BEFORE_ANY_RUN = '2026-09-01T09:00:00.000Z'
+
+test('what was raised or recorded before the first business run is in neither period', () => {
+  const result = screen(runs(SEVEN), { todos: { items: [todo(1, BEFORE_ANY_RUN), todo(2, opened(0))] }, findings: { items: [finding('F-001', 'owner', BEFORE_ANY_RUN), finding('F-002', 'system', opened(1))] } })
+  assert.deepEqual(figure(result, 'todos').baseline, { value: 0.5, raised: 1, runs: 2 })
+  assert.deepEqual(figure(result, 'systemShare').baseline, { value: 1, system: 1, total: 1 })
 })
 
 const todo = (id, askedAt) => ({ id, askedAt, doneAt: null })

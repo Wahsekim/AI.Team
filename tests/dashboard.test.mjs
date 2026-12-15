@@ -1576,7 +1576,7 @@ test('the first screen shows the five figures with their baseline, current value
   const html = page(inst)
   const section = firstScreenOf(html)
   assert.ok(section, 'the section is drawn')
-  assert.ok(html.indexOf('class="first-screen"') < html.indexOf('class="more"'), 'it comes before the batch')
+  assert.ok(html.includes('<main class="main"><section class="first-screen"'), 'it is the first thing of the page body, before the batch')
   assert.deepEqual([...section.matchAll(/data-figure="([a-zA-Z]+)"/g)].map(match => match[1]), ['tokens', 'firstPass', 'systemShare', 'exceptions', 'todos'])
   assert.match(section, /Last 5 business runs/)
   const tokens = tileOf(html, 'tokens')
@@ -1594,6 +1594,27 @@ test('a broken findings.json makes only the system share unknown, with its reaso
   const html = page(inst)
   assert.match(tileOf(html, 'systemShare'), /Unknown[^]*findings\.json is not readable/)
   assert.match(tileOf(html, 'tokens'), />75</)
+})
+
+test('an archive the measures cannot read makes the first screen say so, and the page still draws', () => {
+  const inst = instance()
+  writeArchive(inst, businessRuns())
+  const damaged = join(inst, 'batches', 'rw-fs-3', 'batch.json')
+  writeFileSync(damaged, readFileSync(damaged, 'utf8').replace(/\}$/, ',"n":1e400}'))
+  const html = page(inst)
+  assert.match(firstScreenOf(html), /could not be computed/)
+  assert.doesNotMatch(firstScreenOf(html), /data-figure=/)
+  assert.match(html, /class="more"/, 'the rest of the page is drawn')
+})
+
+test('an unknown exception count still shows what it was, and an unknown baseline carries its reason', () => {
+  const inst = instance()
+  writeArchive(inst, businessRuns().map((run, i) => (i >= 2 ? { ...run, records: { ...run.records, settlement: { state: 'missing' } } } : run)))
+  const exceptions = tileOf(page(inst), 'exceptions')
+  assert.match(exceptions, /Unknown[^]*no business run of the period has a settlement[^]*runs not metered[^]*was 0/)
+  const flipped = instance()
+  writeArchive(flipped, businessRuns().map((run, i) => (i < 2 ? { ...run, records: { ...run.records, settlement: { state: 'missing' } } } : run)))
+  assert.match(tileOf(page(flipped), 'tokens'), /title="[^"]+">was unknown/)
 })
 
 test('an instance with no archived business run shows the first screen with one plain line', () => {
