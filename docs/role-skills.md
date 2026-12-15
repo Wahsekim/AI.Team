@@ -90,7 +90,9 @@ is offline and verifies the selected source before emitting any text.
 2. `node scripts/role-skills.mjs check-upstream` fetches each official Git
    HEAD into temporary storage and compares **only the selected files**.
    Exit 0 = unchanged; 1 = drift; 2 = error/incompatible input. It never
-   adopts upstream changes. For the weekly report see below.
+   adopts upstream changes. For the weekly report see below. The
+   `pstack-architect` source is not compared: upstream deleted the
+   references its method is built from, so it stays at its pin.
 3. Review upstream changes including licenses, subordinate references,
    side effects, and renderer boundaries. In a clean worktree run
    `node scripts/role-skills.mjs refresh matt FULL_UPSTREAM_COMMIT_SHA` or
