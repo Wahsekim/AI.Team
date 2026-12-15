@@ -986,7 +986,7 @@ test('kit-clean reads each git status record whole: a name holding a newline, an
     assert.equal(code, 1, out); assert.match(out, /FAIL - kit-clean: .*renamed\.md/); assert.doesNotMatch(out, /[: ]UDE\.md/)
     await gitIn(kit, 'mv', 'renamed.md', '.DS_Store')
     ;({ code, out } = await runValidator(root, '--mode', 'deployment'))
-    assert.equal(code, 1, out, 'a tracked file moved onto a .DS_Store path is a change, not Finder\'s file')
+    assert.equal(code, 1, out, 'a tracked file moved onto a .DS_Store path is a change, not Finder\'s file'); assert.match(out, /FAIL - kit-clean: .*\.DS_Store/)
   })
 })
 
