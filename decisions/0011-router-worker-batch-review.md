@@ -456,3 +456,41 @@ Kept open for the owner:
   asks only for the paths that matched a trigger; the cheaper reading does the
   same here.
 - A periodic brief still holds no diff.
+
+## Amendment of 2026-12-15: an Architect deepening scan every 50 committed tickets
+
+Status: Accepted. The owner confirmed the design in session on 2026-12-15.
+
+Decision 7's periodic review asks whether committed work departs from the
+declared architecture. Nothing asked whether the work of many tickets built
+up a pattern worth deepening: the same closure repeated, the same
+normalisation written in several files. Each ticket's review sees one ticket.
+
+Every 50 committed tickets, counted as decision 7 counts them, the kit writes
+a brief for the Architect (`rw-batch.mjs scan-brief`), the PM dispatches the
+Architect wrapper with it unchanged, and the kit judges and records the report
+(`rw-batch.mjs scan`) under the evidence rules of a periodic review, except
+that no file has to be read. Departures from the declared architecture stay
+with the periodic review.
+
+1. **Strong candidates only.** The scan reports the candidates the Architect
+   would rate Strong, at most 5 a report, each with its files, the problem
+   and one location the kit checks exists, the change, the benefit, a rough
+   cost (S, M or L), the blast radius, the risk and one observable structural
+   acceptance condition. "none" and "insufficient-evidence" (saying what is
+   missing) are accepted results. Any other report is refused and the scan
+   stays due; the second failure is not obtained, as in a periodic review.
+2. **A pinned excerpt.** The method is `config/router-worker/scan-method.md`,
+   written by the kit from the `matt` source's `improve-codebase-architecture`
+   and `codebase-design` skills, vendored at the pinned commit. It leaves out
+   the HTML report, the questioning step, subagents, glossary edits and the
+   rule to delete old unit tests. It records the digests of the files it was
+   taken from; a test fails when the lock's digest changes and the excerpt's
+   does not.
+3. **It holds no batch.** A due scan stops nothing: `settle` names it as a
+   next step. A briefed scan holds the next batch until it has an outcome or
+   is aborted, as the other reviews between batches do. Its cost is metered
+   against `authorizationPerReviewerCall`; an overrun is recorded.
+4. **The PM decides.** The candidates go to the PM. Turning a chosen one into a
+   ticket, and recording each candidate's outcome, are not part of this
+   amendment.

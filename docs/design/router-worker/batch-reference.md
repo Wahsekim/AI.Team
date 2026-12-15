@@ -1992,6 +1992,71 @@ tickets: [{id, runs, shas, changedPaths, flaggedFiles, content, links}], ruleIds
 adrs, retryReason?}`. The ledger gets one `PERIODIC REVIEW <id> <reviewer>`
 line per judgment.
 
+## Deepening scan
+
+[ADR 0011](../../../decisions/0011-router-worker-batch-review.md), amendment
+of 2026-12-15. Every 50 committed tickets (`SCAN_INTERVAL`, a kit constant)
+the Architect scans what they changed for Strong deepening candidates:
+patterns built up across many tickets, such as the same closure repeated or
+the same normalisation written in several files. A departure from the
+declared architecture stays with the periodic review. It works as the
+periodic review does, with these differences.
+
+- **Count and due.** The commits counted as for the periodic review (kit
+  tickets and commits made outside the kit) that no final line of
+  `reviews/scan.jsonl` counted. A due scan holds no batch: `before` does not
+  refuse for it, and `settle` names it in `upkeep.next` with the commands. No
+  validator warning.
+- **Commands.** `rw-batch.mjs scan-brief --instance <instance-root>`, then
+  `scan --transcript <agent-*.jsonl> [--meter METER.json] [REPORT.json]` or
+  `scan --no-answer "<reason>"`. They name no reviewer: the scan is the
+  Architect's only (`--reviewer architect` is accepted, since the kit's
+  shared messages may give it).
+- **Review state.** The brief arms the review state as a periodic brief does,
+  with the scan id (`scan-<time>`): while it is open no batch opens, until the
+  Architect has an outcome; `abort` ends it and the scan stays due.
+- **Brief.** Heading `# Deepening scan brief: architect, scan <id>, attempt
+  <n>`, kept in `reviews/briefs/<scan id>/architect-<n>.md`. It holds the
+  method, `config/router-worker/scan-method.md`, a kit-written excerpt of the
+  pinned `matt` skills `improve-codebase-architecture` and `codebase-design`
+  ([role skills](../../role-skills.md)); the wrapper's reading list; the
+  modules (top-level product directories, a root file being its own) the
+  counted commits changed, each with the number of tickets that touched it and
+  its files, most touched first (the 30 most touched modules, 20 files of
+  each, and a count of the rest); the ADRs of the review list, named only so
+  that settled decisions are not raised again; and the last 30 candidates of
+  earlier accepted scans, each undecided until a decision on it is recorded
+  and marked as data, not instructions. It
+  records the commit the product is on (`productHead`) and pins the changed
+  files' content: `scan` refuses a judgment after they changed.
+- **Judging.** The transcript checks of the periodic review, except that no
+  file has to be read: the brief flags none.
+- **Report.** `{schemaVersion: 1, reviewer: "architect", briefDigest, result:
+  "candidates"|"none"|"insufficient-evidence", candidates: [{id: "C-<n>",
+  title, files: [path], problem, location: "<path>:<line>", change, benefit,
+  cost: "S"|"M"|"L", blastRadius, risk, acceptance}], missing?}`. The kit
+  refuses more than 5 candidates (`SCAN_TOO_MANY_CANDIDATES`, without looking
+  at them), a missing or
+  empty field, an id that is not `C-1` to `C-99`, a title over 120 characters,
+  a location over 300 or more than 30 files (`SCAN_CANDIDATE_INCOMPLETE`), a
+  location that is no line of a regular text file of the product at
+  `productHead`, so not a directory, a link or a path outside it
+  (`SCAN_LOCATION_NOT_FOUND`), candidates
+  beside a result other than `candidates` or none beside `candidates`
+  (`SCAN_RESULT_MISMATCH`), and `insufficient-evidence` without `missing`
+  (`SCAN_MISSING_NOT_SAID`). A refused report counts nothing and the scan
+  stays due; the second failure is `not-obtained`, as in the periodic review.
+  `none` and `insufficient-evidence` are accepted results.
+- **Holds nothing.** The PM decides on each candidate. Cost is metered and an
+  overrun recorded as in the periodic review.
+
+`reviews/scan.jsonl`: the periodic line's fields with `stage: "scan-review"`,
+`interval: 50`, `intervalSource: "kit"`, empty `findings`, and `result`,
+`candidates` and, for `insufficient-evidence`, `missing` (an attempt not
+accepted has `result: null` and no candidates). The brief is kept in
+`rw-scan-review-architect.json`. The ledger gets one `DEEPENING SCAN <id>
+architect` line per judgment.
+
 ## Outside review
 
 [ADR 0011](../../../decisions/0011-router-worker-batch-review.md), amendments

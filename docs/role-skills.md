@@ -70,6 +70,21 @@ instruction in `agents/templates.md` applies, and the lifecycle entry records
 followed the method; record observable outcomes instead. There is no runtime
 access-control claim. The upstream snapshots are regular repository files.
 
+### The Architect's deepening scan
+
+The `matt` source also pins `improve-codebase-architecture/SKILL.md`,
+`codebase-design/SKILL.md` and `codebase-design/DEEPENING.md`. No route
+renders them: the kit wrote its own excerpt of their deepening method,
+`config/router-worker/scan-method.md`, which every deepening scan brief
+carries (ADR 0011, amendment of 2026-12-15;
+[batch reference](design/router-worker/batch-reference.md#deepening-scan)).
+It leaves out the HTML report, the questioning step, subagents, glossary
+edits and DEEPENING's rule to delete old unit tests. The excerpt lists the
+SHA-256 of each file it was taken from; `tests/router-worker-scan.test.mjs`
+fails when the lock's digest of one of them changes and the excerpt's does
+not, so an update of those files is reviewed against the excerpt before its
+digests are written in.
+
 ## Why excerpts?
 
 The PM drafting methods omit tracker publication. Pstack architect ordinarily
