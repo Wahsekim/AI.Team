@@ -109,10 +109,10 @@ test('an exception count no record can give is unknown with its reason', () => {
 })
 
 test('an exception count is a share of the runs whose record is known, not of every run of the period', () => {
-  const exceptions = figure(screen(runs(SEVEN, i => (i === 2 ? { committedTree: 'not-verified' } : i > 2 ? { settlement: null } : {}))), 'exceptions')
-  assert.deepEqual(exceptions.current.notMetered, { value: 0, of: 1 })
+  const exceptions = figure(screen(runs(SEVEN, i => (i === 2 ? { committedTree: 'not-verified', settlement: 'not-metered' } : i > 2 ? { settlement: null } : {}))), 'exceptions')
+  assert.deepEqual(exceptions.current.notMetered, { value: 1, of: 1 })
   assert.deepEqual(exceptions.current.unverified, { value: 1, of: 5 })
-  assert.equal(exceptions.current.value, 0.2, 'one of five known commit outcomes, none of one known settlement')
+  assert.equal(exceptions.current.value, 1.2, 'one of five known commit outcomes, plus one of one known settlement')
 })
 
 const BEFORE_ANY_RUN = '2026-09-01T09:00:00.000Z'

@@ -1614,7 +1614,12 @@ test('an unknown exception count still shows what it was, and an unknown baselin
   assert.match(exceptions, /Unknown[^]*no business run of the period has a settlement[^]*runs not metered[^]*was 0/)
   const flipped = instance()
   writeArchive(flipped, businessRuns().map((run, i) => (i < 2 ? { ...run, records: { ...run.records, settlement: { state: 'missing' } } } : run)))
-  assert.match(tileOf(page(flipped), 'tokens'), /title="[^"]+">was unknown/)
+  const html = page(flipped)
+  assert.match(tileOf(html, 'tokens'), /title="[^"]+">was unknown/)
+  assert.match(tileOf(html, 'exceptions'), /runs not metered[^]*title="no business run of the period has a settlement">was unknown/)
+  const partial = instance()
+  writeArchive(partial, businessRuns().map((run, i) => (i === 0 ? { ...run, records: { ...run.records, settlement: { state: 'missing' } } } : run)))
+  assert.match(tileOf(page(partial), 'exceptions'), /runs not metered[^]*was 0[^<]*of 1 known, 2 in the period/, 'a baseline count over fewer runs says so')
 })
 
 test('an instance with no archived business run shows the first screen with one plain line', () => {

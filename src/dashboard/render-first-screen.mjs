@@ -39,8 +39,9 @@ function plainTile(fig) {
 // Two counts, each against its own baseline; the trend weighs both per business run.
 function exceptionsTile(fig) {
   const count = (key, label) => {
-    const side = fig.current[key], before = fig.baseline ? ` <span class="muted">(${wasSide(fig.baseline[key], int)})</span>` : ''
-    const partial = side.value !== null && side.of < fig.current.runs ? ` <span class="muted">${S.ofKnown(int(side.of), int(fig.current.runs))}</span>` : ''
+    const covered = period => (period[key].value !== null && period[key].of < period.runs ? ` ${S.ofKnown(int(period[key].of), int(period.runs))}` : '')
+    const side = fig.current[key], before = fig.baseline ? ` <span class="muted">(${wasSide(fig.baseline[key], int)}${covered(fig.baseline)})</span>` : ''
+    const partial = covered(fig.current) && `<span class="muted">${covered(fig.current)}</span>`
     return side.value === null ? `<span class="figure-count">${unknownValue(side.reason)}<span class="muted">${label}</span>${before}</span>`
       : `<span class="figure-count">${value(int(side.value))}<span class="muted">${label}</span>${partial}${before}</span>`
   }
