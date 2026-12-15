@@ -1,0 +1,169 @@
+// The plan checks of a batch draft (docs/design/router-worker/batch-reference.md, "Plan checks"): suite-order and
+// unnamed-reference, run by before and by rw-batch.mjs plan-check. Synthetic teams only: ids, paths and texts are invented.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { BATCH_FILE } from '../src/router-worker/batch.mjs';
+import { measuresOf } from '../src/router-worker/measures.mjs';
+import { live, ticket, batchOf, refusal } from './fixtures/router-worker/review.mjs';
+import { archived, instanceWith } from './fixtures/router-worker/archive.mjs';
+import { stayAwake, AS_SESSION } from './support/awake.mjs';
+
+stayAwake();
+const SUITE = { paths: ['tests/setup.js', 'package.json'], words: ['autoload'] };
+const configure = (f, config) => writeFileSync(join(f.root, 'profiles/plan-checks.json'), typeof config === 'string' ? config : JSON.stringify({ schemaVersion: 1, ...config }));
+const sealed = f => JSON.parse(readFileSync(join(f.root, BATCH_FILE), 'utf8'));
+const opened = async (f, batch) => { const record = await f.before(batch); assert.equal(record.errors, undefined, JSON.stringify(record.errors)); return record; };
+// US-02 changes what the whole suite loads and comes before US-03, which does not depend on it; US-04 does.
+const misordered = () => batchOf(ticket('US-01', ['src/a.js']), ticket('US-02', ['tests/setup.js']), ticket('US-03', ['src/b.js']), ticket('US-04', ['src/c.js'], { dependsOn: ['US-02'] }));
+const ORDER_FINDING = { ticket: 'US-02', text: 'changes what the whole test suite loads; place it after US-03' };
+const quiet = { mode: 'hint', applied: true, findings: [] };
+
+test('suite-order in refuse mode refuses a suite-wide ticket placed before a ticket that does not depend on it, and names only that one', async t => {
+  const f = live(t);
+  configure(f, { suiteWide: SUITE, rules: { 'suite-order': 'refuse' } });
+  const refused = refusal(await f.before(misordered()));
+  assert.equal(refused.code, 'PLAN_CHECK_REFUSED');
+  assert.match(refused.reason, /suite-order US-02: changes what the whole test suite loads; place it after US-03(?!,)/);
+  assert.doesNotMatch(refused.reason, /US-04/, 'a ticket that depends on it may come after it');
+  const fixed = batchOf(ticket('US-01', ['src/a.js']), ticket('US-03', ['src/b.js']), ticket('US-02', ['tests/setup.js']), ticket('US-04', ['src/c.js'], { dependsOn: ['us-02'] }));
+  await opened(f, fixed);
+  assert.deepEqual(sealed(f).planChecks['suite-order'], { mode: 'refuse', applied: true, findings: [] });
+});
+
+test('suite-order in hint mode opens the batch and seals the finding apart from the arguments and every brief', async t => {
+  const f = live(t);
+  configure(f, { suiteWide: SUITE, rules: { 'suite-order': 'hint' } });
+  const record = await opened(f, misordered());
+  assert.deepEqual(sealed(f).planChecks, { 'suite-order': { mode: 'hint', applied: true, findings: [ORDER_FINDING] }, 'unnamed-reference': quiet });
+  assert.deepEqual(record.planChecks, sealed(f).planChecks);
+  const args = JSON.stringify(record.args);
+  for (const word of ['planChecks', 'suite-order', 'unnamed-reference', 'place it after']) assert.ok(!args.includes(word), `${word} is not in the engine's arguments or a brief`);
+});
+
+test('a configured word in the goal or the acceptance makes a ticket suite-wide; with the default mode it is a hint', async t => {
+  const f = live(t);
+  configure(f, { suiteWide: { words: ['autoload'] } });
+  await opened(f, batchOf(ticket('US-01', ['src/loader.js'], { acceptance: ['The Autoload map lists src/loader.js'] }), ticket('US-02', ['src/b.js'])));
+  assert.deepEqual(sealed(f).planChecks['suite-order'], { mode: 'hint', applied: true, findings: [{ ticket: 'US-01', text: 'changes what the whole test suite loads; place it after US-02' }] });
+});
+
+test('suite-order off, or a batch with no suite-wide ticket, does not apply', async t => {
+  const f = live(t);
+  configure(f, { suiteWide: SUITE, rules: { 'suite-order': 'off' } });
+  await opened(f, misordered());
+  assert.deepEqual(sealed(f).planChecks['suite-order'], { mode: 'off', applied: false, findings: [] });
+  const g = live(t);
+  configure(g, { suiteWide: SUITE, rules: { 'suite-order': 'refuse' } });
+  await opened(g, batchOf(ticket('US-01', ['src/a.js'])));
+  assert.deepEqual(sealed(g).planChecks['suite-order'], { mode: 'refuse', applied: false, findings: [] });
+});
+
+test('with no configuration suite-order does not apply and unnamed-reference hints', async t => {
+  const f = live(t);
+  await opened(f, misordered());
+  assert.deepEqual(sealed(f).planChecks, { 'suite-order': { mode: 'off', applied: false, findings: [] }, 'unnamed-reference': quiet });
+});
+
+test('a malformed configuration refuses the batch with a message that names the file and the fix', async t => {
+  const f = live(t);
+  const cases = [
+    ['{ not json', /profiles\/plan-checks\.json is not valid JSON/],
+    [{ rules: { 'unnamed-reference': 'refuse' } }, /unnamed-reference.*off or hint/],
+    [{ rules: { 'suite-order': 'refuse' } }, /suite-order.*needs suiteWide/],
+    [{ suiteWide: { paths: [] } }, /suiteWide/],
+    [{ suiteWide: { paths: ['/etc/passwd'] } }, /suiteWide/],
+    [{ rules: { 'other-rule': 'hint' } }, /other-rule/],
+    [{ suiteWide: SUITE, extra: true }, /schemaVersion 1/],
+  ];
+  for (const [config, message] of cases) {
+    configure(f, config);
+    const refused = refusal(await f.before(batchOf(ticket('US-01', ['src/a.js']))));
+    assert.equal(refused?.code, 'BATCH_REFUSED', JSON.stringify(config));
+    assert.match(refused.reason, message);
+    assert.match(refused.reason, /profiles\/plan-checks\.json/);
+  }
+});
+
+test('unnamed-reference hints at a sentence that points without a path or a ticket id, and at quoted text to write that points', async t => {
+  const f = live(t);
+  const batch = batchOf(
+    ticket('US-01', ['src/tags.js'], { goal: 'Add the tag list. The import is left to a later ticket.' }),
+    ticket('US-02', ['docs/tags.md'], { acceptance: ["docs/tags.md opens with 'The tags are listed in this file.'"] }),
+    ticket('US-03', ['src/list.js'], { goal: 'Sort the list. The import is left to US-09, a later ticket.', acceptance: ['Put the helper here: src/list/sort.js.', 'A follow-up of TRK#12 renames it.'] }));
+  await opened(f, batch);
+  assert.deepEqual(sealed(f).planChecks['unnamed-reference'], { mode: 'hint', applied: true, findings: [
+    { ticket: 'US-01', text: 'points without a name: The import is left to a later ticket.' },
+    { ticket: 'US-02', text: "text to write points without a name: 'The tags are listed in this file.'" }] });
+});
+
+test('unnamed-reference set to off seals no finding', async t => {
+  const f = live(t);
+  configure(f, { rules: { 'unnamed-reference': 'off' } });
+  await opened(f, batchOf(ticket('US-01', ['src/tags.js'], { goal: 'Add the tag list here.' })));
+  assert.deepEqual(sealed(f).planChecks['unnamed-reference'], { mode: 'off', applied: false, findings: [] });
+});
+
+test('CLI: before --receipt prints the hints', async t => {
+  const f = live(t), file = join(f.base, 'batch.json');
+  configure(f, { suiteWide: SUITE });
+  writeFileSync(file, JSON.stringify(misordered()));
+  const done = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'before', file, '--instance', f.root, '--receipt'], { ...AS_SESSION, encoding: 'utf8' });
+  assert.equal(done.status, 0, done.stdout + done.stderr);
+  assert.deepEqual(JSON.parse(done.stdout).planHints, ['suite-order US-02: changes what the whole test suite loads; place it after US-03']);
+});
+
+test('CLI: plan-check exits 0 with no finding or hints only, 1 when a refuse rule finds something, 2 on wrong arguments or an unreadable draft', t => {
+  const f = live(t), draft = join(f.base, 'draft.json');
+  const run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'plan-check', ...argv], { encoding: 'utf8' });
+  const check = batch => { writeFileSync(draft, JSON.stringify(batch)); return run(draft, '--instance', f.root); };
+  const clean = check(batchOf(ticket('US-01', ['src/a.js'])));
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.deepEqual(JSON.parse(clean.stdout).planChecks['unnamed-reference'], quiet);
+  configure(f, { suiteWide: SUITE });
+  const hinted = check(misordered());
+  assert.equal(hinted.status, 0, hinted.stderr);
+  assert.deepEqual(JSON.parse(hinted.stdout).planChecks['suite-order'].findings, [ORDER_FINDING]);
+  configure(f, { suiteWide: SUITE, rules: { 'suite-order': 'refuse' } });
+  const refused = check(misordered());
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.deepEqual(JSON.parse(refused.stdout).planChecks['suite-order'].findings, [ORDER_FINDING]);
+  assert.match(refused.stderr, /^PLAN_CHECK_REFUSED suite-order /m, 'a refusal names its rule, which no hint and no clean run prints');
+  assert.doesNotMatch(hinted.stderr + hinted.stdout + clean.stderr + clean.stdout, /PLAN_CHECK_REFUSED/);
+  assert.equal(run('--instance', f.root, draft).status, 1, 'the draft may follow the flag: a caller that appends the sample last');
+  assert.equal(check(batchOf(ticket('US-03', ['src/b.js']), ticket('US-02', ['tests/setup.js']))).status, 0);
+  assert.equal(existsSync(join(f.root, BATCH_FILE)), false, 'the command opens no batch');
+  assert.equal(run().status, 2);
+  assert.equal(run(draft).status, 2);
+  assert.equal(run(draft, '--instance', f.root, '--bogus').status, 2);
+  assert.equal(run(join(f.base, 'absent.json'), '--instance', f.root).status, 2);
+  writeFileSync(draft, '{ not json'); assert.equal(run(draft, '--instance', f.root).status, 2);
+  writeFileSync(draft, JSON.stringify({ tickets: [{ id: 'US-01' }] })); assert.equal(run(draft, '--instance', f.root).status, 2);
+  configure(f, '{ not json'); assert.equal(check(misordered()).status, 2);
+});
+
+test('the measure counts, per rule, the batches where it applied, those with a finding, and the findings', t => {
+  const checks = (order, unnamed) => ({ 'suite-order': order, 'unnamed-reference': unnamed });
+  const finding = ticket => ({ ticket, text: 'changes what the whole test suite loads; place it after T-9' });
+  const runs = [
+    archived({ runId: 'rw-a', planChecks: checks({ mode: 'refuse', applied: true, findings: [] }, { mode: 'hint', applied: true, findings: [finding('T-1'), finding('T-1')] }) }),
+    archived({ runId: 'rw-b', planChecks: checks({ mode: 'hint', applied: true, findings: [finding('T-1')] }, { mode: 'hint', applied: true, findings: [] }) }),
+    archived({ runId: 'rw-c', planChecks: checks({ mode: 'off', applied: false, findings: [] }, { mode: 'off', applied: false, findings: [] }) }),
+    archived({ runId: 'rw-d' }),
+  ];
+  assert.deepEqual(measuresOf(runs).planChecks, {
+    recorded: { value: 3, unit: 'business batches whose record holds the plan checks', total: 4 },
+    rules: {
+      'suite-order': { applied: 2, withFindings: 1, findings: 1, unit: 'batches where the rule applied, batches with a finding, findings' },
+      'unnamed-reference': { applied: 2, withFindings: 1, findings: 2, unit: 'batches where the rule applied, batches with a finding, findings' },
+    },
+  });
+  const root = instanceWith(runs);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const table = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/kit-measures.mjs', import.meta.url)), '--instance', root], { encoding: 'utf8' });
+  assert.equal(table.status, 0, table.stderr);
+  assert.match(table.stdout, /Plan checks recorded: 3 of 4 business batches\n  suite-order: applied in 2, a finding in 1, 1 findings\n  unnamed-reference: applied in 2, a finding in 1, 2 findings\n$/);
+});

@@ -67,3 +67,19 @@ how many business runs it could be read from, of all business runs.
 | Candidates by decision | each candidate of an accepted scan by its latest decision, `undecided` when none |
 | Scans at a ceiling | accepted scans with 5 candidates, and scans that 3 distinct ticket ids of trusted batch records name as `origin` |
 | Metered scan tokens | the `tokens` of every scan line, attempts not accepted included, with how many lines were metered |
+
+## Plan checks
+
+`planChecks` in the record, a block of its own, read from the `planChecks` each
+trusted business batch record sealed when it opened (batch-reference.md,
+"Plan checks"). `recorded` counts the batches whose record holds them, over
+the business batches; older records hold none.
+
+| Measure | Definition |
+|---|---|
+| Applied | per rule, the batches where it applied: its mode was not `off` and a ticket was one it judges |
+| With a finding | per rule, the batches where it applied and found something |
+| Findings | per rule, its findings over those batches |
+
+A rule moves from `hint` to `refuse` on this evidence: batches where it
+applied, and no finding that was wrong.
