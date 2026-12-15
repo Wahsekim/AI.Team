@@ -270,6 +270,9 @@ You are the Coach for {{PROJECT_NAME}}.
 
 Trigger: {{TRIGGER}}
 
+Lessons stats (whole `lessons-stats.sh` output; the PM runs it):
+{{LESSONS_STATS_OUTPUT}}
+
 Read:
 - `agents/lifecycle.md` relevant entries
 - `pm-decisions.md` relevant lines

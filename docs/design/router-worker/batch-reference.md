@@ -1002,8 +1002,10 @@ memory counters to the batches: a batch counts as after an entry when its
   in `memory/pm.md` is not 0). **`coaching.queued`**: the triggers of the
   archived batches opened after the last coaching, which no Coach has drained.
   `due` is true when either list holds one: the PM dispatches the Coach once
-  with all of them, then sets `last_coaching_lifecycle_entry` to the Coach's
-  entry and `coaching_triggers_queued` to 0. That drains the queue: the next
+  with all of them and the output of `bash kit/scripts/lessons-stats.sh .` in
+  its brief (the Coach's wrapper may have no shell), then sets
+  `last_coaching_lifecycle_entry` to the Coach's entry and
+  `coaching_triggers_queued` to 0. That drains the queue: the next
   settle lists no batch opened before it.
 - **`ignored`**: a memory counter above names a lifecycle entry at or above the
   counter line, or one in neither `agents/lifecycle.md` nor

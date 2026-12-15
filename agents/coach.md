@@ -54,8 +54,12 @@ the Coach codifies a lesson she does all three:
    `agents/pm.local.md`);
 3. if long rationale is needed, writes a dated file under `agents/archive/`.
 
-**Citation counts (mechanical):** every coaching read starts with
-`bash scripts/lessons-stats.sh .` — it counts `- Lessons:` lines across the
+**Citation counts (mechanical):** the PM runs `bash scripts/lessons-stats.sh .`
+(`bash kit/scripts/lessons-stats.sh .` from the instance root in a two-root
+team) and pastes its whole output into the Coach's brief; the Coach reads the
+counts there and needs no shell for them. With no such output in the brief,
+the Coach says so in its report and proposes no promote, fold or obsolete from
+counts. The script counts `- Lessons:` lines across the
 active lifecycle file and its archives, and in Router/Worker mode the `lessons`
 of each ticket the kit committed (intact `batches/<run id>/batch.json` and
 `commit.json`; one citing entry of role `batch` per ticket), and prints `LNN
@@ -68,6 +72,9 @@ Thresholds (single source — not restated in `lessons.md`):
 - `active` -> `obsolete` candidate: 0 citations across the last 30
   dispatches in the active file (advisory — a lesson younger than the window
   is not stale; silent until 30 entries exist after a rotation);
+  `WARN - stale-unknown: <id> ...` means its batch citations could not be
+  placed against that window (a lifecycle heading or a batch record without a
+  timestamp): not grounds to mark it obsolete;
 - fold proposal: >=5 citations across >=2 roles, OR a family of 3+ lessons
   with one root cause.
 

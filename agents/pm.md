@@ -180,7 +180,8 @@ points at a nonexistent artifact.
     10+ lifecycle entries since last coaching, any harness-rule violation,
     variance above the charter threshold, two consecutive failures on one role,
     owner request, or post-empty-loop unblock. Drain the queue in ONE Coach
-    dispatch at session/loop end or after several accumulate.
+    dispatch at session/loop end or after several accumulate, with the whole
+    output of `lessons-stats.sh` in its brief (`agents/coach.md`).
 15. **Hardening counter** (only while WF-18 is enabled in the project's
     workflow status — a deferred/disabled status suspends this step).
     Feature-dispatch close → increment `feature_cycles_since_hardening` in

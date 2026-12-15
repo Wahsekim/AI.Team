@@ -41,9 +41,9 @@ dispatch at session/loop end or after several accumulate (per charter):
 - owner request;
 - empty-loop hook fired and owner unblocked it.
 
-Coach reads: `agents/lifecycle.md` recent entries, `pm-decisions.md`,
-`agents/lessons.md` index, affected role overlays/templates, recent
-`memory/pm.md` blocks.
+Coach reads: the `lessons-stats.sh` output the PM put in its brief,
+`agents/lifecycle.md` recent entries, `pm-decisions.md`, `agents/lessons.md`
+index, affected role overlays/templates, recent `memory/pm.md` blocks.
 
 Coach outputs:
 
