@@ -2076,9 +2076,11 @@ periodic review does, with these differences.
   (`SCAN_TICKETS_OVER`): a split ticket counts twice, a ticket run again under
   its id once, a batch aborted before `after` not at all, since it is not
   archived. The batch record keeps `origin` on the ticket and declares
-  `origin:<scan id>/C-<n>`, which requires the Architect on every path the
-  ticket changed, as a declared-sensitive reason requires Security; the
-  review estimate at `before` counts it the same way.
+  `origin:<scan id>/C-<n>`, which requires the Architect on the paths the
+  ticket changed, as a declared-sensitive reason requires Security (the
+  generated files are left out unless they are all it changed); the review
+  estimate at `before` counts it the same way. A ticket whose id ran before
+  with an origin must carry the same one (`ORIGIN_DROPPED`).
 
 `reviews/scan.jsonl`: the periodic line's fields with `stage: "scan-review"`,
 `interval: 50`, `intervalSource: "kit"`, empty `findings`, and `result`,

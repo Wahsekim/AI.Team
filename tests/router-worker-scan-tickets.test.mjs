@@ -212,3 +212,47 @@ test('the measures count scans, candidates, decisions by outcome, the ceilings r
   assert.equal(table.status, 0, table.stderr);
   assert.match(table.stdout, /Deepening scans recorded, by outcome: accepted 2\n  candidates per accepted scan: 2\.5 \(5 \/ 2\)\n  candidates by decision: queued 2, rejected 1, undecided 2\n  scans at a ceiling: 1 with 5 candidates, 0 with 3 tickets\n  metered scan tokens: 420,000 \(3 of 3 attempts metered\)/);
 });
+
+test('a ticket that ran with an origin does not run again without it, or with another', async t => {
+  const f = live(t); scanLine(f); decide(f, 'C-1', 'queued'); decide(f, 'C-2', 'queued');
+  const { open } = await runBatch(f, [ticket('US-01', ['src/t0.js'], origin(1))], {});
+  assert.equal(abortBatch(f.common).errors, undefined);
+  assert.equal(settle(f, open.runId).errors, undefined);
+  const replan = { cause: 'the worker changed nothing', feasible: 'the change fits one file', change: 'name the file to change' };
+  for (const extra of [{ replan }, { ...origin(2), replan }]) {
+    const again = refusal(await f.before(batchOf(ticket('US-01', ['src/t0.js'], extra))));
+    assert.equal(again?.code, 'ORIGIN_DROPPED', JSON.stringify(again));
+    assert.match(again.reason, new RegExp(`US-01 ran before as a ticket of ${SCAN} C-1`));
+  }
+});
+
+test('a decisions file whose last line does not end is refused before a line is added to it', t => {
+  const f = live(t); scanLine(f); decide(f, 'C-1', 'queued');
+  const path = join(f.root, DECISIONS_FILE), cut = f.read(DECISIONS_FILE).trimEnd();
+  writeFileSync(path, cut);
+  const refused = decide(f, 'C-2', 'rejected');
+  assert.match(refused.errors?.[0]?.reason ?? '', /last line of reviews\/scan-decisions\.jsonl/);
+  assert.equal(f.read(DECISIONS_FILE), cut, 'nothing was added');
+});
+
+test('a damaged decisions file refuses the scan brief before the review boundary opens, so batches still open', async t => {
+  const f = live(t);
+  writeFileSync(join(f.root, 'charter.md'), f.read('charter.md').replace(/At counter = `[^`]*`/, 'At counter = `100`'));
+  scanLine(f); decide(f, 'C-1', 'queued');
+  await scanDueTeam(f);
+  appendFileSync(join(f.root, DECISIONS_FILE), '{"schemaVersion":1,"stage":"scan-decision","scan":"x"}\n');
+  const made = scanBrief(f.common);
+  assert.match(made.errors?.[0]?.reason ?? '', /reviews\/scan-decisions\.jsonl was changed/);
+  const open = await f.before(batchOf(ticket('US-90', ['src/next.js'])));
+  assert.equal(open.errors, undefined, JSON.stringify(open.errors));
+});
+
+test('a decisions line holding a number that cannot be sealed is a changed file, not a crash: settle still settles', async t => {
+  const f = live(t); scanLine(f); decide(f, 'C-1', 'queued');
+  appendFileSync(join(f.root, DECISIONS_FILE), '{"schemaVersion":1,"stage":"scan-decision","n":1e999}\n');
+  const { open } = await runBatch(f, [ticket('US-01', ['src/one.js'])], edits(['src/one.js']));
+  assert.equal(f.commit().errors, undefined);
+  const settled = settle(f, open.runId);
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  assert.ok(settled.upkeep.next.some(line => /candidates could not be read .*scan-decisions\.jsonl was changed/.test(line)), settled.upkeep.next.join('\n'));
+});

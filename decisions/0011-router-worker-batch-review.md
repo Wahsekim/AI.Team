@@ -510,5 +510,7 @@ with the periodic review.
    again under its id once.
 6. **The Architect reviews them.** A ticket with an origin declares it, as a
    sensitive ticket declares its flags, and the declared origin requires the
-   Architect on every path the ticket changed, whatever the triggers say. The
-   declared reasons of decision 6 still go to Security only.
+   Architect on the paths the ticket changed, whatever the triggers say, with
+   decision 6's exception for generated files. The declared reasons of
+   decision 6 still go to Security only. A ticket that ran with an origin
+   keeps it when it runs again.
