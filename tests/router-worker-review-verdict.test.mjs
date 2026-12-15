@@ -378,7 +378,8 @@ test('an elective review binds: the commit waits for it and its failed rule reje
   const verdict = f.judge('architect', transcriptOf(f, arch, { report: failing(reportOf(arch), 'US-02', 'kit.arch.boundaries') }));
   assert.deepEqual(verdict.tickets.map(item => [item.id, item.verdict]), [['US-02', 'rejected']]);
   assert.equal(f.resolve().errors, undefined);
-  const committed = f.commit();
+  // The held ticket was the last one: the commands did not run again on what is left.
+  const committed = f.commit('ran the commands on the planned commits: all passed');
   assert.deepEqual(committed.commits.map(commit => commit.ticket), ['US-01']); assert.deepEqual(committed.held.map(entry => [entry.ticket, entry.reason]), [['US-02', 'rejected']]);
 });
 

@@ -167,7 +167,7 @@ test('a command that rewrites a valid link to a missing target holds every commi
   assert.deepEqual([closed.holdAll, closed.commits], [true, []]);
   assert.ok(closed.next.some(line => /After the verification commands ran, the kit's check of the files of T-2 \(link missing\.md in guide\.md .*\) failed.*Replan these tickets/.test(line)), JSON.stringify(closed.next));
   const start = headOf(f);
-  assert.match(commitBatch({ ...f.common, verifiedOnly: true }).errors?.[0]?.reason ?? '', /Every commit of this batch is held \(.*TICKET_FILES_CHANGED_BY_COMMANDS/);
+  assert.match(commitBatch(f.common).errors?.[0]?.reason ?? '', /Every commit of this batch is held \(.*TICKET_FILES_CHANGED_BY_COMMANDS/);
   assert.equal(headOf(f), start);
 });
 
@@ -178,7 +178,7 @@ test('a command that rewrites a valid link to another valid target commits as ve
   const closed = afterBatch({ ...f.common, result });
   assert.equal(closed.errors, undefined, JSON.stringify(closed.errors));
   assert.ok(!closed.findings.some(finding => ['TICKET_FILES_FAILED', 'TICKET_FILES_CHANGED_BY_COMMANDS'].includes(finding.code)), JSON.stringify(closed.findings));
-  const done = commitBatch({ ...f.common, verifiedOnly: true });
+  const done = commitBatch(f.common);
   assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   assert.equal(done.verification.committedTree, 'verified');
 });
@@ -208,7 +208,7 @@ test('resolve holds a ticket whose link names a file of a ticket a review held, 
   const resolved = f.resolve();
   assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
   assert.deepEqual(resolved.removed.map(({ ticket: id, reason, brokenLinks }) => [id, reason, brokenLinks ?? null]), [['US-01', 'rejected', null], ['US-03', 'ticket-files-failed', [{ file: 'docs/guide.md', link: '../src/authz.js' }]]]);
-  const done = commitBatch({ ...f.common, verifiedOnly: true });
+  const done = commitBatch(f.common);
   assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   assert.deepEqual([done.commits.map(commit => commit.ticket), done.verification.committedTree], [['US-05'], 'verified']);
 });

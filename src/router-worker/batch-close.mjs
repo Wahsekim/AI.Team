@@ -174,7 +174,7 @@ export function strictReason(verification, run) {
   if (outsideTracked.length) return `the verification commands (${listOf((verification.commands ?? []).map(entry => entry.command))}) changed ${listOf(outsideTracked)}, which no commit carries as they left it, so their pass may rest on it: put such a file in a ticket's paths so that it is committed, or make the commands leave it as they found it`;
   if (secondPassOutside(verification)) return `the second complete pass of the verification commands ran on a tree that still held ${listOf(outside)}, which the first wrote outside the commits, so its pass may rest on it: ignore such a generated output in the product's .gitignore, or make the commands leave the tree as they found it`;
   const retried = retriedOf(verification);
-  if (retried.length) return `${listOf(retried)} passed only when run again: a pass on a retry does not show that the commit passes. Fix the command or its inputs, or commit without --verified-only once the PM has decided to`;
+  if (retried.length) return `${listOf(retried)} passed only when run again: a pass on a retry does not show that the commit passes. Fix the command or its inputs, or commit with --not-verified once the PM has run the commands on the commits`;
   return null;
 }
 const startedOutside = rerun => !Array.isArray(rerun.outsideAtStart) ? 'resolve\'s run of the commands was recorded by an earlier kit that did not record what the tree held outside the commits when it ran'
@@ -410,15 +410,15 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     const rewrittenFiles = findings.find(finding => finding.code === 'TICKET_FILES_CHANGED_BY_COMMANDS')?.tickets ?? [];
     if (rewrittenFiles.length) next.push(`After the verification commands ran, the kit's check of the files of ${filesSaid(rewrittenFiles)} failed: a command changed files the check had passed, and the commands judged a tree that held them, so no ticket is committed. Replan these tickets for a later batch, with commands that leave their files as written`);
     const wroteOutside = findings.some(finding => ['VERIFICATION_WROTE_OUTSIDE', 'VERIFICATION_PASSED_ON_RETRY'].includes(finding.code)) ? strictReason(verification, 'after') : null;
-    if (wroteOutside) next.push(`The verification commands passed, but ${wroteOutside}. commit --verified-only commits nothing, and a plain commit says not-verified; what the commands wrote is left in the work tree`);
+    if (wroteOutside) next.push(`The verification commands passed, but ${wroteOutside}. commit refuses this tree as not verified unless given --not-verified with a reason; what the commands wrote is left in the work tree`);
     if (unread.length) next.push(`The kit could not read what Git would record for the changed paths of ${unread.join(', ')} (git add refuses one of them: a repository with no commit, a path beyond a symbolic link, a line-ending rule), so it cannot say what a commit would hold`);
     const aside = setAsideList.filter(entry => entry.state === 'patch'), stuck = setAsideList.filter(entry => entry.state === 'in-tree'), advice = patchAdvice(setAsideList);
     if (aside.length) next.push(`The work of ${aside.map(entry => `${entry.ticket} (${entry.patch})`).join(', ')}, which did not pass, was set aside as a patch, out of the work tree, so that the kit verifies only what it commits`);
     next.push(...[advice.ready, advice.refused, advice.stuck].filter(Boolean));
     const rewritten = findings.find(finding => finding.code === 'VERIFICATION_CHANGED_TREE');
-    if (rewritten) next.push(`The verification commands passed but changed ${rewritten.paths.slice(0, 10).map(plain).join(', ')}${rewritten.paths.length > 10 ? ', ...' : ''} again on a second complete pass: no pass judged the bytes that would be committed, so commit --verified-only commits nothing. Make the commands leave the tree as they found it (check, do not rewrite), or run them yourself on the commits before you build on them`);
+    if (rewritten) next.push(`The verification commands passed but changed ${rewritten.paths.slice(0, 10).map(plain).join(', ')}${rewritten.paths.length > 10 ? ', ...' : ''} again on a second complete pass: no pass judged the bytes that would be committed, so commit refuses them unless you run the commands yourself on the commits and give --not-verified with a reason. Make the commands leave the tree as they found it (check, do not rewrite)`);
     const notRun = findings.find(finding => finding.code === 'VERIFICATION_NOT_RUN');
-    if (notRun) next.push(`The kit did not verify the tree it will commit: ${notRun.reason} (${notRun.paths.slice(0, 10).map(plain).join(', ')}${notRun.paths.length > 10 ? ', ...' : ''}), and a run would have judged that with the planned commits. Run the passed tickets' verification commands yourself on a tree that holds only the planned commits before you build on them. If a command writes outside every ticket a path Git does not ignore (a cache), this repeats in every batch, since no command of the kit clears that path: ignore such paths in the product's .gitignore to get the verification`);
+    if (notRun) next.push(`The kit did not verify the tree it will commit: ${notRun.reason} (${notRun.paths.slice(0, 10).map(plain).join(', ')}${notRun.paths.length > 10 ? ', ...' : ''}), and a run would have judged that with the planned commits. commit refuses this tree unless given --not-verified with a reason: run the passed tickets' verification commands yourself on a tree that holds only the planned commits first. If a command writes outside every ticket a path Git does not ignore (a cache), this repeats in every batch, since no command of the kit clears that path: ignore such paths in the product's .gitignore to get the verification`);
     if (findings.some(finding => finding.code === 'HOOK_SAW_NO_WORKER')) next.push('The hook logged no call of this batch\'s workers: either the session that ran the batch did not load the write-boundary hook of the team root (.claude/settings.json), so the write limits were not enforced, or the hook ran and could not append to its log (.claude/rw-write-boundary.log.jsonl), so what it decided is not known. Inspect every changed path before any commit by hand, and run the next batch from a session that loads the hook, with that log writable');
     const missing = findings.find(finding => finding.code === 'CHECK_RUNS_MISSING')?.commands ?? [];
     if (missing.length) next.push(`The checker ran ${missing.map(entry => `${plain(entry.command)} (${entry.seen} of ${entry.needed})`).join(', ')} fewer times than the tickets that passed verify with it: a ticket passed without its checker running its verification commands, and the log cannot say which. Run the verification commands yourself before any commit by hand`);
@@ -516,9 +516,10 @@ function checkPushGate(instance, batch, todo, tip, unlike, declared) {
     { code: 'PUSH_GATE_FAILED', field: 'pushGate', command, exit: gate.exit, timedOut: gate.timedOut, tail: gate.tail.slice(-2000) });
 }
 
-export function commitBatch({ teamRoot, instanceRoot, verifiedOnly = false }) {
+export function commitBatch({ teamRoot, instanceRoot, notVerified }) {
   let lease = null, product;
   try {
+    need(notVerified === undefined || oneLine(notVerified), 'commit --not-verified takes a reason: one line, at most 200 characters, no space at either end, that says what was run on the planned commits and what it showed');
     // A commit that archived the batch and died before it cleared the team's root is finished here. The archive
     // must be this batch's own: its record there, and a result that names the after record still in the root.
     try {
@@ -553,9 +554,14 @@ export function commitBatch({ teamRoot, instanceRoot, verifiedOnly = false }) {
     const verification = { committedTree: verified ? 'verified' : 'not-verified',
       ...(verified ? {} : { reason: !ranAfter ? after.verification?.reason ?? 'no command was run'
         : !settled ? (Array.isArray(after.verification?.changed) ? 'the verification commands changed the tree they judged, again on a second complete pass' : 'the batch was closed by an earlier kit that did not check whether the verification commands changed the tree')
-          : outsideAfter ?? (!reran ? 'tickets were held after the kit last ran the commands, which did not run again, or did not pass, on what is left' : outsideRerun) }),
+          : outsideAfter ?? (!reran ? 'tickets were held after the kit last ran the commands, which did not run again, or did not pass, on what is left' : outsideRerun),
+        ...(notVerified === undefined ? {} : { exception: notVerified }) }),
       after: ranAfter ? 'passed' : 'not-run', ...(reviewed ? { resolve: rerun.ran ? (rerun.failed ? 'failed' : 'passed') : 'not-run' } : {}) };
-    need(!verifiedOnly || !plan.length || verified, `The kit did not verify the tree this batch would commit (${plain(verification.reason ?? '')}), and commit --verified-only commits nothing the kit did not verify. Run the tickets' verification commands yourself on a tree that holds only the planned commits, then commit without the flag; or archive the batch with: rw-batch.mjs abort --instance <instance-root>`);
+    // ADR 0010, amendment of 2026-12-15: a tree the kit did not verify is committed only with the PM's reason, and no other tree takes one.
+    const unverified = plan.length > 0 && !verified;
+    need(unverified === (notVerified !== undefined), unverified
+      ? `The kit did not verify the tree this batch would commit (${plain(verification.reason)}); nothing was committed. Run the tickets' verification commands yourself on a tree that holds only the planned commits, then commit with what you ran and what it showed as the reason: rw-batch.mjs commit --instance <instance-root> --not-verified "<reason>"; or archive the batch with: rw-batch.mjs abort --instance <instance-root>`
+      : `${plan.length ? 'The kit verified the tree this batch would commit' : 'This batch plans no commit'}, so --not-verified has nothing to except; nothing was committed. Run commit without it: rw-batch.mjs commit --instance <instance-root>`);
     product = batch.productRoot;
     const taken = acquireLease({ teamRoot: instance, productRoot: product, command: true });
     need(!taken.errors, `The lock on the product repository could not be taken: ${taken.errors?.[0]?.reason}`);
@@ -625,7 +631,7 @@ export function commitBatch({ teamRoot, instanceRoot, verifiedOnly = false }) {
     const left = changedPaths(product).filter(path => !batch.preexisting.includes(path)), at = new Date().toISOString(), escalations = escalationsOf(instance, batch.runId);
     const record = sealed({ schemaVersion: 1, stage: 'batch-committed', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, committedAt: at, branch: batch.branch, commits: done, held, verification, ...(pushGate ? { pushGate } : {}), escalations, left, pushed: false });
     let ledgerWritten = true;
-    try { appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${batch.runId} COMMITTED on ${plain(batch.branch)}: ${done.length} commit(s)${done.length ? ` (${done.map(commit => `${commit.ticket} ${commit.sha.slice(0, 8)}`).join(', ')})` : ''}; ${left.length} changed path(s) left uncommitted${left.length ? ` (${left.slice(0, 10).map(plain).join(', ')}${left.length > 10 ? ', ...' : ''})` : ''}${held.length ? `; held: ${held.map(entry => `${entry.ticket} (${entry.reason})`).join(', ')}` : ''}${escalations.length ? `; escalated to the owner: ${escalations.map(entry => entry.id).join(', ')}` : ''}${done.length && !verified ? '; the kit did not verify the committed tree' : ''}${pushGate ? '; the push-gate check passed on the planned commits' : ''}. Nothing was pushed.\n`); }
+    try { appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${batch.runId} COMMITTED on ${plain(batch.branch)}: ${done.length} commit(s)${done.length ? ` (${done.map(commit => `${commit.ticket} ${commit.sha.slice(0, 8)}`).join(', ')})` : ''}; ${left.length} changed path(s) left uncommitted${left.length ? ` (${left.slice(0, 10).map(plain).join(', ')}${left.length > 10 ? ', ...' : ''})` : ''}${held.length ? `; held: ${held.map(entry => `${entry.ticket} (${entry.reason})`).join(', ')}` : ''}${escalations.length ? `; escalated to the owner: ${escalations.map(entry => entry.id).join(', ')}` : ''}${done.length && !verified ? `; the kit did not verify the committed tree (--not-verified: ${plain(notVerified)})` : ''}${pushGate ? '; the push-gate check passed on the planned commits' : ''}. Nothing was pushed.\n`); }
     catch { ledgerWritten = false; }
     archiveBatch(instance, batch.runId, { 'commit.json': record }, RECORDS);
     return ledgerWritten ? record : { ...record, warning: `${LEDGER} could not be written; add the COMMITTED line by hand` };

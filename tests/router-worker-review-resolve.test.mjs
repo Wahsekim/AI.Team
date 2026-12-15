@@ -14,17 +14,17 @@ import { runWorkflow, makeAgentImpl } from '../scripts/lib/workflow-harness.mjs'
 import { reviewBrief } from '../src/router-worker/review-brief.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
 import { git, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
-import { commitBatch } from '../src/router-worker/batch-close.mjs';
 import { refusal, ticket, live, changed, runBatch, reportOf, failing, transcriptOf, batchOf, agentsOf, briefReads, flaggedReads } from './fixtures/router-worker/review.mjs';
 
 // The engine refuses a no-op verification command such as true, so pwd stands for a command that passes.
 // US-02 is flagged for Security (its path holds "auth") and edits a tracked file too; US-01 and US-03 are not flagged.
 const TICKETS = [ticket('US-01', ['src/list/a.js']), ticket('US-02', ['src/authz.js', 'src/app.js']), ticket('US-03', ['src/list/b.js'])];
 const EDITS = { 'src/list/a.js': '// a\n', 'src/authz.js': 'export const token = "x";\n', 'src/app.js': 'export const x = 2;\n', 'src/list/b.js': '// b\n' };
-const RESOLUTION = 'rw-batch-resolution.json';
+const RESOLUTION = 'rw-batch-resolution.json', REASON = 'ran the commands on the planned commits: all passed';
+const headOf = f => git(f.product, 'rev-parse', 'HEAD').trim();
 
-async function rejected(t, options) {
-  const f = live(t, options), ran = await runBatch(f, TICKETS, EDITS);
+async function rejected(t, options, tickets = TICKETS) {
+  const f = live(t, options), ran = await runBatch(f, tickets, Object.fromEntries(Object.entries(EDITS).filter(([path]) => tickets.some(entry => entry.paths.includes(path)))));
   const made = f.brief('security');
   assert.equal(made.errors, undefined, JSON.stringify(made.errors));
   assert.equal(f.judge('security', transcriptOf(f, made, { report: failing(reportOf(made), 'US-02', 'kit.sec.secret-in-code') })).outcome, 'accepted');
@@ -73,11 +73,30 @@ test('when a command fails after the removal, every ticket after the first remov
   assert.deepEqual(changed(f), ['src/list/a.js']);
   git(f.product, 'apply', '--check', join(f.root, `reviews/held/${open.runId}/US-03.patch`));
   // What is left was never run alone: after ran the commands with the held tickets in the tree, and resolve's run failed.
-  assert.match(refusal(commitBatch({ ...f.common, verifiedOnly: true }))?.reason, /The kit did not verify the tree this batch would commit \(tickets were held after the kit last ran the commands/);
-  const last = f.commit();
+  const start = headOf(f);
+  assert.match(refusal(f.commit())?.reason, /^The kit did not verify the tree this batch would commit \(tickets were held after the kit last ran the commands/);
+  assert.equal(headOf(f), start, 'the refused commit committed nothing');
+  const last = f.commit(REASON);
   assert.deepEqual(last.commits.map(commit => commit.ticket), ['US-01']);
-  assert.deepEqual([last.verification.committedTree, last.verification.after, last.verification.resolve], ['not-verified', 'passed', 'failed']);
-  assert.match(f.ledger(), /COMMITTED on \S+: 1 commit\(s\).*; the kit did not verify the committed tree\. Nothing was pushed\./);
+  assert.deepEqual([last.verification.committedTree, last.verification.after, last.verification.resolve, last.verification.exception], ['not-verified', 'passed', 'failed', REASON]);
+  assert.match(f.ledger(), /COMMITTED on \S+: 1 commit\(s\).*; the kit did not verify the committed tree \(--not-verified: ran the commands on the planned commits: all passed\)\. Nothing was pushed\./);
+});
+
+test('a review held the last ticket, so the commands did not run again on what is left: commit refuses it, and commits it with --not-verified and the reason', async t => {
+  const { f, open } = await rejected(t, { commands: ['pwd'] }, TICKETS.slice(0, 2));
+  const resolved = f.resolve();
+  assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
+  assert.deepEqual([removedOf(resolved), resolved.verification.ran, resolved.commits.map(commit => commit.ticket)], [[['US-02', 'rejected']], false, ['US-01']]);
+  const start = headOf(f), refused = refusal(f.commit())?.reason;
+  assert.match(refused, /^The kit did not verify the tree this batch would commit \(tickets were held after the kit last ran the commands, which did not run again, or did not pass, on what is left\)/);
+  assert.match(refused, /yourself on a tree that holds only the planned commits.*rw-batch\.mjs commit --instance <instance-root> --not-verified ".*rw-batch\.mjs abort --instance <instance-root>/, 'it names both ways out');
+  assert.equal(headOf(f), start, 'the refused commit committed nothing');
+  assert.ok(existsSync(join(f.root, 'rw-batch.json')) && !existsSync(join(f.root, 'batches', open.runId)), 'and archived nothing');
+  const done = f.commit(REASON);
+  assert.equal(done.errors, undefined, JSON.stringify(done.errors));
+  assert.deepEqual(done.commits.map(commit => commit.ticket), ['US-01']);
+  assert.deepEqual(done.verification, { committedTree: 'not-verified', reason: 'tickets were held after the kit last ran the commands, which did not run again, or did not pass, on what is left', exception: REASON, after: 'passed', resolve: 'not-run' });
+  assert.deepEqual(JSON.parse(f.read(`batches/${open.runId}/commit.json`)).verification, done.verification, 'the archived record keeps the reason');
 });
 
 test('a command that changes a file still to be committed holds the rest; what else it wrote is recorded and left uncommitted', async t => {
@@ -90,7 +109,7 @@ test('a command that changes a file still to be committed holds the rest; what e
   assert.deepEqual(resolved.verification.commands.map(run => run.exit), [0, 0]);
   assert.deepEqual(resolved.verification.changed, ['src/list/b.js']); assert.deepEqual(resolved.verification.wrote, ['build.txt']);
   assert.deepEqual(changed(f), ['build.txt', 'src/list/a.js']);
-  const committed = f.commit();
+  const committed = f.commit(REASON);
   assert.equal(committed.errors, undefined, JSON.stringify(committed.errors));
   assert.deepEqual(committed.commits.map(commit => commit.ticket), ['US-01']); assert.deepEqual(committed.left, ['build.txt']);
 });
@@ -271,7 +290,7 @@ test('a command that failed when the review was briefed on a tree holding more t
   assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
   assert.deepEqual(resolved.failedAtBrief, [{ reviewer: 'security', attempt: 1, command: f.commands[0], exit: 1, timedOut: false }]); assert.deepEqual(resolved.removed, []);
   assert.match(f.ledger(), new RegExp(`BATCH ${open.runId} RESOLVED: nothing held; 1 to commit; verification failed when the review was briefed: .*gate-fails.* \\(security's brief 1: exit 1\\)`));
-  assert.deepEqual(f.commit().commits.map(commit => commit.ticket), ['US-01']);
+  assert.deepEqual(f.commit(REASON).commits.map(commit => commit.ticket), ['US-01']);
 });
 
 test('a path that appeared after after closed the batch, outside every ticket to commit, is recorded by resolve and left uncommitted by commit', async t => {
@@ -376,7 +395,7 @@ test('a batch started as is holds more than what would be committed: a failure w
   const resolved = f.resolve();
   assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
   assert.deepEqual(resolved.failedAtBrief, [{ reviewer: 'security', attempt: 1, command: f.commands[0], exit: 1, timedOut: false }]);
-  assert.deepEqual(f.commit().commits.map(commit => commit.ticket), ['US-01']);
+  assert.deepEqual(f.commit(REASON).commits.map(commit => commit.ticket), ['US-01']);
 });
 
 test('a brief that ran no command, or dropped a frozen one, cannot clear an earlier failure', async t => {

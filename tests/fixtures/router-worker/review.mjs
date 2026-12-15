@@ -34,7 +34,7 @@ export function live(t, { commands = COMMANDS, blank = false } = {}) {
     judge: (reviewer, transcript, report) => judgeReview({ ...common, reviewer, transcript, projectsRoot, ...(report ? { report } : {}) }),
     noAnswer: (reviewer, reason) => recordNoAnswer({ ...common, reviewer, reason, projectsRoot }),
     resolve: () => resolveBatch(common),
-    commit: () => commitBatch(common), state: () => readBoundary(f.root)?.state, ledger: () => f.read('pm-decisions.md'),
+    commit: notVerified => commitBatch({ ...common, notVerified }), state: () => readBoundary(f.root)?.state, ledger: () => f.read('pm-decisions.md'),
     lines: file => existsSync(join(f.root, file)) ? f.read(file).split('\n').filter(Boolean).map(line => JSON.parse(line)) : [] };
 }
 export const changed = f => git(f.product, 'status', '--porcelain', '--untracked-files=all').split('\n').filter(Boolean).map(line => line.slice(3)).sort();

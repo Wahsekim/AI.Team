@@ -504,10 +504,10 @@ change.
    | `VERIFICATION_FAILED` | the kit's own run of the passed tickets' verification commands on the tree of the planned commits (step 4) had a command that failed or timed out, and again when run a second time (`commands`: each with the second run's `exit`, `timedOut`, and `overflowed` when its output passed the buffer limit), or no confirmed command left to run (`commands` empty, `dropped` the ones the passed tickets need). `next` names the commands, then `abort` and `left` | all held |
    | `VERIFICATION_CHANGED_TREE` | the kit's run of the commands passed, but changed what a commit would record of the planned commits (a formatter, a generator; a write outside every ticket, such as a report or a cache, decides nothing and is named by `WRITE_OUTSIDE_PATHS`), so the kit ran every command once more on the tree the first pass left, and that pass passed and changed `paths` again: no pass judged the bytes to be committed. The first pass is kept in `verification.rewrittenByFirstPass`. A pass after a rewrite runs once, never more. When the second pass leaves the tree as it was, it alone judges the tree and nothing is found; when it fails, `VERIFICATION_FAILED` holds every commit | not held; the committed tree is `not-verified` |
    | `VERIFICATION_WROTE_OUTSIDE` | the kit's run of the commands passed, but it changed a tracked path outside the planned commits (`tracked`, from `verification.outsideTracked`), or a second complete pass ran on a tree that held files the first created outside them (`created`). The pass may rest on what no commit carries, so it says nothing of the commits. `next` names the paths: put such a file in a ticket's paths, ignore a generated output in `.gitignore`, or make the commands leave the tree as they found it. What the commands wrote stays in the work tree | not held; the committed tree is `not-verified` |
-   | `VERIFICATION_PASSED_ON_RETRY` | the kit's run of the commands passed, but `commands` passed only on their second run, in either complete pass. A retry can pass on a write Git does not show at the end (an ignored file, a file a command restored), so it does not show that the commit passes. `next` says to fix the command or its inputs, or to commit without `--verified-only` once the PM has decided to | not held; the committed tree is `not-verified` |
+   | `VERIFICATION_PASSED_ON_RETRY` | the kit's run of the commands passed, but `commands` passed only on their second run, in either complete pass. A retry can pass on a write Git does not show at the end (an ignored file, a file a command restored), so it does not show that the commit passes. `next` says to fix the command or its inputs, or to commit with `--not-verified` once the PM has run the commands on the commits | not held; the committed tree is `not-verified` |
    | `TICKET_FILES_CHANGED_BY_COMMANDS` | the second file check (step 2), on the tree the commands left, failed for a ticket still passed: `tickets` as in `TICKET_FILES_FAILED`. `next` says to replan them | all held |
    | `ENTRIES_NOT_READ` | Git refused to stage a changed path of a passed ticket (a repository with no commit where a file was, a path beyond a symbolic link, a line-ending rule), so the kit cannot pin what a commit would hold; `tickets` names them | all held |
-   | `VERIFICATION_NOT_RUN` | the kit did not run the commands, since the tree held more than the planned commits after step 3 (`reason`, and `paths`: each path in the way, changed before the batch, outside every planned commit, or of a ticket that could not be set aside). `next` says the kit did not verify the tree it will commit, and why | not held |
+   | `VERIFICATION_NOT_RUN` | the kit did not run the commands, since the tree held more than the planned commits after step 3 (`reason`, and `paths`: each path in the way, changed before the batch, outside every planned commit, or of a ticket that could not be set aside). `next` says the kit did not verify the tree it will commit, and why | not held; the committed tree is `not-verified` |
    | `WRITTEN_BESIDE_FAILED` | the kit did not run the commands, and a passed ticket ran after a ticket whose check failed, so it was written and checked beside that work (`tickets`: each with the failed tickets it ran `after`). `next` says to abort, save the work with `left`, and file the passed tickets again | all held |
    | `CHECK_RUNS_MISSING` | for a verification command of the batch, the hook logged fewer approved runs of it by the checker since the batch opened than there are passed tickets that verify with it (a ticket without its own `verificationCommands` verifies with the batch's whole list). Lists each such command with `needed` and `seen`. A run by the exec worker does not count. The log does not say which ticket's checker skipped its run, so no ticket is told apart. Not checked for a batch an earlier kit opened, whose hook did not log approved commands | all held |
    | `NESTED_REPOSITORY` | a worker created a Git repository inside the product; Git would commit a link to it, not its files | the folder is left uncommitted |
@@ -1071,20 +1071,33 @@ a command"). It pushes nothing.
   tracked path outside the commits, or a second pass judged what the first
   created outside them (`VERIFICATION_WROTE_OUTSIDE`), a command passed only
   on its retry (`VERIFICATION_PASSED_ON_RETRY`; fix the command or its inputs,
-  or commit without the flag once the PM has decided to; each reason names the
-  paths or commands), `resolve`'s run judged a tree that already held a path
+  or commit with `--not-verified` once the PM has run the commands on the
+  commits; each reason names the paths or commands), `resolve`'s run judged a
+  tree that already held a path
   outside the commits, the batch was closed, or resolved, by an earlier kit that did
   not record one of those, or tickets were held after
   the last run and what is left was not run alone. The facts are beside it:
   `verification.after` (`passed` or `not-run`) and, for a reviewed batch,
-  `verification.resolve` (`passed`, `failed` or `not-run`). A batch committed
-  `not-verified` says so in its ledger line ("the kit did not verify the
-  committed tree"). `commit --verified-only` refuses such a batch and commits
-  nothing: for a caller, an unattended one above all, that wants the stricter
-  assurance. Without the flag the owner's rule stands: the tickets are
-  committed and the gap is named. A commit that archived the batch and died
-  is finished by the next `commit` whatever its flag; the archived record
-  says what was verified.
+  `verification.resolve` (`passed`, `failed` or `not-run`).
+- **A tree the kit did not verify** is refused: `commit` commits nothing and
+  archives nothing (ADR 0010, amendment of 2026-12-15). The PM runs the
+  tickets' verification commands on a tree that holds only the planned
+  commits, then commits with `commit --not-verified "<reason>"`, the reason
+  saying what was run and what it showed; or archives the batch with
+  `abort`. The reason follows the rule of `settle --not-metered`: one line,
+  at most 200 characters, no space at either end. The record keeps it as
+  `verification.exception`, beside `committedTree: "not-verified"` and the
+  kit's `reason`, and the ledger line names it ("the kit did not verify the
+  committed tree (--not-verified: <reason>)"). `--not-verified` is refused
+  for a tree the kit verified and for a batch that plans no commit, so no
+  record holds an exception its batch did not need. A batch that plans no
+  commit is archived as before. The kit judges the tree from the records
+  alone, so every run of `commit` on a batch judges it the same: one that
+  died between its commits refuses again, moving nothing, until it is run
+  with `--not-verified`, and then makes the commits still missing; the record
+  keeps the reason of the run that finished. A commit that archived the batch
+  and died is finished by the next `commit` whatever its flag; the archived
+  record says what was verified and holds the reason it was given.
 - When the team declares a push-gate check, it runs it on the commits it is
   about to make before the first of them, and refuses on a failure (see "The
   push-gate check").
@@ -2748,7 +2761,8 @@ verification environment changed since `before` with `VERIFICATION_ENV_CHANGED`
   `left` leaves that ticket in the tree and says so.
 - **The kit runs no command on a tree that holds more than the planned
   commits.** A path outside every ticket, or a batch started as is, is enough:
-  `VERIFICATION_NOT_RUN` says so, and the commits rest on the checkers' word.
+  `VERIFICATION_NOT_RUN` says so, and `commit` refuses the tree until the PM
+  runs the commands itself and commits with `--not-verified` and the reason.
 - **A verification command that writes a file Git does not ignore outside
   every ticket** (a cache) gets `VERIFICATION_NOT_RUN` in every batch: the
   path is in the tree at the first batch and, once that batch is started as

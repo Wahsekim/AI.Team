@@ -424,7 +424,7 @@ Detail: "What "before" does, in order"; "After"; "Commit".
 
 ### 2026-11-27: what a batch reports about itself
 
-Status: Accepted (reports and opt-in switches; no rule of this record changes).
+Status: Accepted (reports and opt-in switches; no rule of this record changes). Superseded in part by the amendment of 2026-12-15 below: `commit` refuses a tree the kit did not verify, and `--verified-only` is removed.
 
 The owner declined to shorten the output a reviewer is given for a command
 that passed: a tool can exit 0 and still warn, and no check or reviewer input
@@ -585,3 +585,34 @@ step, taken only once live batches show the two readings agree. A batch
 opened before this amendment (no `runFaultJudged` in its record) is closed by
 the earlier rule. Specialist mode does not change. Detail: "After";
 [run-args.md](../docs/design/router-worker/run-args.md), "Call accounting".
+
+### 2026-12-15: commit refuses a tree the kit did not verify
+
+Status: Accepted (owner decision given in session on 2026-12-15).
+
+This supersedes the amendment of 2026-11-27, "what a batch reports about
+itself", where it says that without `--verified-only` the rule of 2026-11-26
+stands. The kit already told a tree it verified from one it did not
+(`verification.committedTree` in `commit.json`, with its `reason`), but a
+plain `commit` committed both: the refusal needed `--verified-only`, which the
+deployed instance never passed. There 2 of 56 committing batches were
+committed `not-verified` without anyone deciding it: one after a review held
+a ticket and the commands did not run again on what was left, one because the
+work tree held a path no planned commit held.
+
+`commit` now refuses a tree the kit did not verify and commits nothing. The
+PM runs the tickets' verification commands on a tree that holds only the
+planned commits and commits with `commit --not-verified "<reason>"`, the
+reason saying what was run and what it showed, or archives the batch with
+`abort`. An exception is a decision, so it is never the default and its reason
+is kept: `commit.json` holds it as `verification.exception`, beside
+`committedTree: "not-verified"` and the kit's own `reason`, and the ledger
+line names it. The reason follows the rule of `settle --not-metered`.
+`--not-verified` is refused for a tree the kit verified and for a batch that
+plans no commit, so it cannot become a habit and no record holds both a
+verified tree and an exception. `--verified-only` is removed; passing it is a
+usage error. A batch that plans no commit is archived as before.
+
+An instance changes no file. Its PM meets the refusal where a plain `commit`
+used to go on, and drops `--verified-only` from any note or script that
+passes it. Detail: "Commit"; docs/upgrade.md.

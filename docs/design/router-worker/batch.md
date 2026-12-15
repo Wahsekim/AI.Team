@@ -19,7 +19,7 @@ node kit/scripts/rw-batch.mjs review-brief --reviewer <security|architect> --ins
 node kit/scripts/rw-batch.mjs review --reviewer <security|architect> --transcript <agent-*.jsonl> --instance . [REPORT.json]
 node kit/scripts/rw-batch.mjs review --no-answer "<reason>" --reviewer <security|architect> --instance .
 node kit/scripts/rw-batch.mjs resolve --instance .
-node kit/scripts/rw-batch.mjs commit --instance .
+node kit/scripts/rw-batch.mjs commit --instance . [--not-verified "<reason>"]
 node kit/scripts/rw-batch.mjs abort --instance .
 node kit/scripts/rw-batch.mjs left --instance . [--run <run id>]
 node kit/scripts/rw-batch.mjs monitoring --instance .
@@ -44,7 +44,7 @@ Exit 0 done, 2 refused or (for `after` and `settle`) a batch in review, or (for
 | 3 | PM | `after RESULT.json`, the Workflow's output file: the run is checked, the work of each ticket that did not pass is set aside as a patch, the kit runs the passed tickets' verification commands on a tree that holds only the planned commits, the write limits close, the lock is released. See "How long after takes". The completion notice cuts the return short: it is whole under `result` in the harness's task output file, which `after` takes as is; `after` keeps the bare return in `rw-batch-return.json`, the file for step 4 |
 | 4 | PM | `node kit/scripts/reconcile-run.mjs RESULT.json . --monitoring ATTESTATION.json`: lifecycle and message ledgers, as in specialist mode, and the PM's attestation of the run (`docs/engine.md`): who watched, over which interval, and each owner stop or hardware halt it saw. A headless PM attests `"coverage": "partial"` and says in `notes` that no owner channel existed. `settle` and `monitoring` show the run as `complete`, `partial` or `missing`; `missing` means no one attested it, not that no stop occurred |
 | 5 | PM | a flagged batch only: the review steps below, then `resolve` |
-| 6 | PM | `commit`: one commit per ticket that passed, or per ticket the resolution kept; the batch is archived. `commit` refuses a batch whose commits are all held: archive it with `abort`. A batch in which no ticket passed and nothing is held is archived by `commit` with `commits: []`, exit 0. A failed [push-gate check](batch-reference.md#the-push-gate-check) refuses `PUSH_GATE_FAILED` |
+| 6 | PM | `commit`: one commit per ticket that passed, or per ticket the resolution kept; the batch is archived. `commit` refuses a batch whose commits are all held: archive it with `abort`. A batch in which no ticket passed and nothing is held is archived by `commit` with `commits: []`, exit 0. A failed [push-gate check](batch-reference.md#the-push-gate-check) refuses `PUSH_GATE_FAILED`. A tree the kit did not verify is refused without `--not-verified "<reason>"`: [Commit](batch-reference.md#commit) |
 | 7 | PM | `node kit/scripts/measure-spawn.mjs <session-dir> --json > METER.json`, then `settle METER.json --run <run id>`: usage per ticket. The next `before` is refused until this is done |
 | 8 | PM | when the batch left work in the product work tree: `left` (below); the next batch names each patch it prints as a ticket's `resume` |
 | 9 | PM | what `settle`'s `upkeep.next` says: one Coach dispatch for every coaching trigger it lists, the Auditor's light recon at the hardening interval, the counters to write in `memory/pm.md`. [Coaching and hardening](batch-reference.md#coaching-and-hardening-after-settle) |
@@ -196,9 +196,7 @@ a later batch.
 | Finding | Commits |
 |---|---|
 | `WRITE_OUTSIDE_PATHS` | the paths no ticket covers stay uncommitted; the tickets are committed |
-| `VERIFICATION_NOT_RUN` | not held: the tree held more than the planned commits, so the kit did not run the commands and the commits rest on the checkers |
-| `VERIFICATION_CHANGED_TREE` | not held: the commands passed but changed the tree again on a second complete pass, so the committed tree is `not-verified` and `commit --verified-only` refuses |
-| `VERIFICATION_WROTE_OUTSIDE`, `VERIFICATION_PASSED_ON_RETRY` | not held: the pass may rest on a write outside the commits, or passed only on a retry, so as above |
+| `VERIFICATION_NOT_RUN`, `VERIFICATION_CHANGED_TREE`, `VERIFICATION_WROTE_OUTSIDE`, `VERIFICATION_PASSED_ON_RETRY` | not held, but `not-verified`: the commands did not run on the planned commits alone, changed the tree again on a second pass, or may have passed on a write outside the commits or on a retry |
 | `NESTED_REPOSITORY` | the folder stays uncommitted |
 | `PREEXISTING_PATH_CHANGED` | not held; that path is never committed |
 | `TICKET_FILES_FAILED` | a passed ticket's planned file was never written or a relative link in its changed Markdown does not resolve: it and the tickets that build on it are not committed |
