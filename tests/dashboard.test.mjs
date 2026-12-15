@@ -11,6 +11,7 @@ import { runInNewContext } from 'node:vm'
 import { collect } from '../src/dashboard/collect.mjs'
 import { render } from '../src/dashboard/render.mjs'
 import { digest } from '../src/loop/contracts.mjs'
+import { archived as archivedRun, ticketCalls as archiveCalls, writeArchive } from './fixtures/router-worker/archive.mjs'
 
 const FIXTURES = fileURLToPath(new URL('./fixtures/dashboard/', import.meta.url))
 const SCRIPT = fileURLToPath(new URL('../scripts/dashboard.mjs', import.meta.url))
@@ -1561,4 +1562,68 @@ test('the copy button says Copied only when the command reached the clipboard, a
   const inst = instance()
   addTodo(inst)
   assert.match(page(inst), /<button class="copy" data-copy[^>]*>(?:(?!<\/button>)[^])*Copy failed/)
+})
+
+// Seven synthetic business runs: two baseline runs at 150 tokens per ticket, then five at 75.
+const businessRuns = () => Array.from({ length: 7 }, (_, i) => archivedRun({ runId: `rw-fs-${i}`, openedAt: `2026-10-0${i + 1}T09:00:00.000Z`, tickets: [`T-${i}`],
+  calls: i < 2 ? archiveCalls(`T-${i}`, 100, 50) : archiveCalls(`T-${i}`, 50, 25) }))
+const firstScreenOf = html => /<section class="first-screen"[^]*?<\/section>/.exec(html)?.[0] ?? ''
+const tileOf = (html, id) => new RegExp(`<div class="figure" data-figure="${id}">[^]*?(?=<div class="figure"|</section>)`).exec(firstScreenOf(html))?.[0] ?? ''
+
+test('the first screen shows the five figures with their baseline, current value and trend, before the batch', () => {
+  const inst = instance()
+  writeArchive(inst, businessRuns())
+  const html = page(inst)
+  const section = firstScreenOf(html)
+  assert.ok(section, 'the section is drawn')
+  assert.ok(html.includes('<main class="main"><section class="first-screen"'), 'it is the first thing of the page body, before the batch')
+  assert.deepEqual([...section.matchAll(/data-figure="([a-zA-Z]+)"/g)].map(match => match[1]), ['tokens', 'firstPass', 'systemShare', 'exceptions', 'todos'])
+  assert.match(section, /Last 5 business runs/)
+  const tokens = tileOf(html, 'tokens')
+  assert.match(tokens, /<strong class="figure-value num">75<\/strong>/)
+  assert.match(tokens, /was 150/)
+  assert.match(tokens, /data-trend="better">better</)
+  assert.match(tileOf(html, 'systemShare'), /Unknown/, 'no finding recorded: unknown, never 0%')
+  assert.doesNotMatch(tileOf(html, 'systemShare'), /0%/)
+})
+
+test('a broken findings.json makes only the system share unknown, with its reason, and the page still draws', () => {
+  const inst = instance()
+  writeArchive(inst, businessRuns())
+  writeFileSync(join(inst, 'findings.json'), '{ not json')
+  const html = page(inst)
+  assert.match(tileOf(html, 'systemShare'), /Unknown[^]*findings\.json is not readable/)
+  assert.match(tileOf(html, 'tokens'), />75</)
+})
+
+test('an archive the measures cannot read makes the first screen say so, and the page still draws', () => {
+  const inst = instance()
+  writeArchive(inst, businessRuns())
+  const damaged = join(inst, 'batches', 'rw-fs-3', 'batch.json')
+  writeFileSync(damaged, readFileSync(damaged, 'utf8').replace(/\}$/, ',"n":1e400}'))
+  const html = page(inst)
+  assert.match(firstScreenOf(html), /could not be computed/)
+  assert.doesNotMatch(firstScreenOf(html), /data-figure=/)
+  assert.match(html, /class="more"/, 'the rest of the page is drawn')
+})
+
+test('an unknown exception count still shows what it was, and an unknown baseline carries its reason', () => {
+  const inst = instance()
+  writeArchive(inst, businessRuns().map((run, i) => (i >= 2 ? { ...run, records: { ...run.records, settlement: { state: 'missing' } } } : run)))
+  const exceptions = tileOf(page(inst), 'exceptions')
+  assert.match(exceptions, /Unknown[^]*no business run of the period has a settlement[^]*runs not metered[^]*was 0/)
+  const flipped = instance()
+  writeArchive(flipped, businessRuns().map((run, i) => (i < 2 ? { ...run, records: { ...run.records, settlement: { state: 'missing' } } } : run)))
+  const html = page(flipped)
+  assert.match(tileOf(html, 'tokens'), /title="[^"]+">was unknown/)
+  assert.match(tileOf(html, 'exceptions'), /runs not metered[^]*title="no business run of the period has a settlement">was unknown/)
+  const partial = instance()
+  writeArchive(partial, businessRuns().map((run, i) => (i === 0 ? { ...run, records: { ...run.records, settlement: { state: 'missing' } } } : run)))
+  assert.match(tileOf(page(partial), 'exceptions'), /runs not metered[^]*was 0[^<]*of 1 known, 2 in the period/, 'a baseline count over fewer runs says so')
+})
+
+test('an instance with no archived business run shows the first screen with one plain line', () => {
+  const section = firstScreenOf(page(instance()))
+  assert.match(section, /No business run archived yet\./)
+  assert.doesNotMatch(section, /data-figure/)
 })

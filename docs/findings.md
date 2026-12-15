@@ -68,3 +68,6 @@ the problem before the owner reported it, and the Coach or the PM confirmed it.
 It is `owner` when the owner reported it first, whatever the team saw later.
 The share the system found is the share of recorded findings only: a problem
 nobody recorded is not counted on either side.
+The dashboard's first screen shows this share for the baseline and the current
+period, with the count of owner findings that have no detection yet
+(`docs/dashboard.md`, "First screen").
