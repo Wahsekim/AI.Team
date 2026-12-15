@@ -1234,11 +1234,11 @@ test('findings.json: an owner finding without a detection is a WARN that keeps t
 
 test('a lesson clause a check enforces: the clause comes back as a FAIL when its check is gone or stops refusing', async () => {
   const clause = 'Every brief names the file the worker may not touch.'
-  const entry = { lesson: 'L26', clause, owningFile: 'agents/builder.md', check: ['node', 'checks/no-marker.mjs'], refuses: 'agents/enforced/L26-refused.json', passes: 'agents/enforced/L26-passes.json' }
+  const entry = { lesson: 'L26', clause, owningFile: 'agents/builder.md', check: ['node', 'checks/no-marker.mjs'], refuses: 'agents/enforced/L26-refused.json', passes: 'agents/enforced/L26-passes.json', says: 'MARKER_FOUND' }
   const team = {
     ...COMPLETE_DEPLOYMENT,
     'agents/lessons.md': '# Lessons index\n\n- L26 - active - briefs name the untouchable file (owning file: agents/builder.md)\n',
-    'checks/no-marker.mjs': "import { readFileSync } from 'node:fs'\nprocess.exit(JSON.parse(readFileSync(process.argv[2], 'utf8')).marker ? 1 : 0)\n",
+    'checks/no-marker.mjs': "import { readFileSync } from 'node:fs'\nif (JSON.parse(readFileSync(process.argv[2], 'utf8')).marker) { console.log('MARKER_FOUND'); process.exit(1) }\n",
     'agents/enforced/L26-refused.json': '{"marker": true}\n',
     'agents/enforced/L26-passes.json': '{"marker": false}\n',
   }

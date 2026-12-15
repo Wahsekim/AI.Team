@@ -21,7 +21,8 @@ line of the lesson does not change.
   "owningFile": "agents/pm.local.md",
   "check": ["node", "kit/scripts/some-check.mjs"],
   "refuses": "agents/enforced/L26-refused.json",
-  "passes": "agents/enforced/L26-passes.json"
+  "passes": "agents/enforced/L26-passes.json",
+  "says": "UNTOUCHABLE_FILE_UNNAMED"
 } ] }
 ```
 
@@ -31,11 +32,12 @@ line of the lesson does not change.
 | `clause` | the retired rule text, verbatim; the validator prints it with its line breaks as spaces |
 | `owningFile` | the file the clause was retired from |
 | `check` | `[interpreter, script, ...arguments]`; the interpreter is `node` or `bash`; the sample path is appended |
-| `refuses` | a sample that reproduces the original failure: the check must exit non-zero on it |
+| `refuses` | a sample that reproduces the original failure: the check must exit non-zero on it and print `says` |
 | `passes` | a normal control: the check must exit 0 on it |
+| `says` | text the check prints when it refuses for this rule, such as its refusal code: a sample refused for another reason (a crash, another rule) does not count |
 
 Every path is relative to the team root, stays inside it (no absolute path,
-no `..`, no link that leads out) and exists. In a two-root team a kit script
+no `..`, no link that leads out) and is an existing file. In a two-root team a kit script
 is under `kit/`. A lesson may have several entries, one per clause.
 
 ## The validator check
@@ -44,7 +46,7 @@ is under `kit/`. A lesson may have several entries, one per clause.
 nothing printed when the file is absent) reads the file with
 `src/lessons/enforced.mjs`. For each entry it checks the fields above, then
 runs the check from the team root on `refuses` and on `passes`, each within
-10 seconds. Each entry that does not hold is one FAIL that names the lesson,
+10 seconds, after which the check is killed. Each entry that does not hold is one FAIL that names the lesson,
 what went wrong and the clause with its owning file. A file that cannot be
 read is one FAIL that names the fix.
 
@@ -52,7 +54,7 @@ The validator runs the commands this file declares. It is trusted like any
 script of the team: it is tracked and reviewed with the rest of the instance.
 The run is bounded: `node` or `bash` only, no shell, an argv array, paths
 inside the team root, only `PATH` and `HOME` of the caller's environment, a
-time limit, and no output kept.
+time limit, and output read only to look for `says`.
 
 ## Retiring a clause
 

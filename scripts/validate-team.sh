@@ -1021,8 +1021,10 @@ fi
 LE_SRC="$(cd "$(dirname "$0")/.." && pwd)/src/lessons/enforced.mjs"
 if [ "$DEPLOYED" = 0 ]; then
   skip "lessons-enforced" "kit mode — agents/lessons-enforced.json is an instance file"
-elif [ -f "$ROOT/agents/lessons-enforced.json" ] && [ -f "$LE_SRC" ]; then
-  if ! command -v node >/dev/null 2>&1; then
+elif [ -e "$ROOT/agents/lessons-enforced.json" ] || [ -L "$ROOT/agents/lessons-enforced.json" ]; then
+  if [ ! -f "$LE_SRC" ]; then
+    fail "lessons-enforced" "the kit has no src/lessons/enforced.mjs — no check ran, so every clause in agents/lessons-enforced.json is in force as text again"
+  elif ! command -v node >/dev/null 2>&1; then
     fail "lessons-enforced" "node not found — no check ran, so every clause in agents/lessons-enforced.json is in force as text again"
   elif LE_OUT=$(node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { enforcedFailures } = await import(src);
 const { count, failures } = enforcedFailures(root);

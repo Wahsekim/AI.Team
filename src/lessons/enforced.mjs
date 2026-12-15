@@ -1,15 +1,17 @@
 // The lesson clauses a check enforces in place of standing rule text, and whether each check still does.
 // The validator runs it (scripts/validate-team.sh); contract: docs/lessons-enforced.md.
-import { readFileSync, existsSync, realpathSync } from 'node:fs'
+import { readFileSync, existsSync, realpathSync, lstatSync, statSync, mkdtempSync, openSync, readSync, closeSync, rmSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { join, isAbsolute, sep } from 'node:path'
+import { join, resolve, isAbsolute, sep } from 'node:path'
+import { tmpdir } from 'node:os'
 import { text, only } from '../dashboard/decision.mjs'
 
 export const ENFORCED_FILE = 'agents/lessons-enforced.json'
 export const RUN_LIMIT_MS = 10_000
+const OUTPUT_READ = 1 << 20
 const INDEX_FILE = 'agents/lessons.md'
 const DOC = 'docs/lessons-enforced.md'
-const KEYS = ['lesson', 'clause', 'owningFile', 'check', 'refuses', 'passes']
+const KEYS = ['lesson', 'clause', 'owningFile', 'check', 'refuses', 'passes', 'says']
 const INTERPRETERS = { node: process.execPath, bash: 'bash' }
 const RETIRED = /^(obsolete|archived|superseded-.*)$/
 
@@ -23,22 +25,24 @@ function readRecord(root) {
 }
 
 function indexStatuses(root) {
-  const path = join(root, INDEX_FILE)
-  if (!existsSync(path)) return new Map()
-  return new Map([...readFileSync(path, 'utf8').matchAll(/^- (L\d+) - (\S+) - /gm)].map(match => [match[1], match[2]]))
+  let index = ''
+  try { index = readFileSync(join(root, INDEX_FILE), 'utf8') } catch { /* no readable index holds no lesson */ }
+  return new Map([...index.matchAll(/^- (L\d+) - (\S+) - /gm)].map(match => [match[1], match[2]]))
 }
 
-// A relative path whose real location stays inside the team root.
+// A relative path to a file whose real location stays inside the team root.
 function insideRoot(root, rel, field) {
   if (!text(rel) || isAbsolute(rel) || rel.split(/[\\/]/).includes('..')) throw new Error(`${field} must be a relative path inside the team root, without ..`)
   if (!existsSync(join(root, rel))) throw new Error(`${rel} does not exist`)
   const real = realpathSync(join(root, rel)), base = realpathSync(root)
   if (!real.startsWith(base + sep)) throw new Error(`${rel} leads outside the team root`)
+  if (!statSync(real).isFile()) throw new Error(`${rel} is not a file`)
 }
 
 function checkEntry(entry, statuses, root) {
   only(entry, KEYS, 'the entry')
   if (!text(entry.clause)) throw new Error('clause must be the retired rule text')
+  if (!text(entry.says)) throw new Error('says must be the text the check prints when it refuses')
   const status = statuses.get(entry.lesson)
   if (!status) throw new Error(`the lesson is not on the index ${INDEX_FILE}`)
   if (RETIRED.test(status)) throw new Error(`the lesson is ${status} on the index, so its clause has no rule to stand for`)
@@ -48,19 +52,25 @@ function checkEntry(entry, statuses, root) {
   insideRoot(root, entry.check[1], 'check[1]')
 }
 
-// Only PATH and HOME of the caller's environment, no shell, no output kept.
-function exitOf(root, check, sample, timeoutMs) {
-  const [interpreter, ...args] = check
-  const run = spawnSync(INTERPRETERS[interpreter], [...args, sample], { cwd: root, env: { PATH: process.env.PATH, HOME: process.env.HOME }, stdio: 'ignore', timeout: timeoutMs })
-  if (run.error?.code === 'ETIMEDOUT') throw new Error(`the check timed out after ${timeoutMs} ms on ${sample}`)
-  if (run.error) throw new Error(`the check could not run: ${run.error.message}`)
-  if (run.status === null) throw new Error(`the check was ended by ${run.signal} on ${sample}`)
-  return run.status
+// Only PATH and HOME of the caller's environment, no shell. The script goes by absolute path, so no name reads as an option.
+// Output goes to a file: a pipe would keep the validator waiting on a process the check left behind.
+function outcomeOf(root, check, sample, timeoutMs) {
+  const [interpreter, script, ...args] = check, dir = mkdtempSync(join(tmpdir(), 'lessons-enforced-')), out = openSync(join(dir, 'out'), 'w+')
+  try {
+    const run = spawnSync(INTERPRETERS[interpreter], [resolve(root, script), ...args, sample], { cwd: root, env: { PATH: process.env.PATH, HOME: process.env.HOME }, stdio: ['ignore', out, out], timeout: timeoutMs, killSignal: 'SIGKILL' })
+    if (run.error?.code === 'ETIMEDOUT') throw new Error(`the check timed out after ${timeoutMs} ms on ${sample}`)
+    if (run.error) throw new Error(`the check could not run: ${run.error.message}`)
+    if (run.status === null) throw new Error(`the check was ended by ${run.signal} on ${sample}`)
+    const said = Buffer.alloc(OUTPUT_READ)
+    return { status: run.status, said: said.toString('utf8', 0, readSync(out, said, 0, OUTPUT_READ, 0)) }
+  } finally { closeSync(out); rmSync(dir, { recursive: true, force: true }) }
 }
 
 function runEntry(root, entry, timeoutMs) {
-  if (exitOf(root, entry.check, entry.refuses, timeoutMs) === 0) throw new Error(`the check accepted its counter-example ${entry.refuses}`)
-  const status = exitOf(root, entry.check, entry.passes, timeoutMs)
+  const refused = outcomeOf(root, entry.check, entry.refuses, timeoutMs)
+  if (refused.status === 0) throw new Error(`the check accepted its counter-example ${entry.refuses}`)
+  if (!refused.said.includes(entry.says)) throw new Error(`the check refused its counter-example ${entry.refuses} without saying "${entry.says}", so something else refused it`)
+  const { status } = outcomeOf(root, entry.check, entry.passes, timeoutMs)
   if (status !== 0) throw new Error(`the check refused its control ${entry.passes} (exit ${status})`)
 }
 
@@ -72,7 +82,7 @@ function restoreMessage(entry, i, problem) {
 
 // { count, failures }: one message per entry whose check does not hold, each with the clause it restores.
 export function enforcedFailures(root, { timeoutMs = RUN_LIMIT_MS } = {}) {
-  if (!existsSync(join(root, ENFORCED_FILE))) return { count: 0, failures: [] }
+  if (!lstatSync(join(root, ENFORCED_FILE), { throwIfNoEntry: false })) return { count: 0, failures: [] }
   let entries
   try { entries = readRecord(root) } catch (error) {
     return { count: 0, failures: [`${error.message}; fix it to the shape of ${DOC}: until it reads, every clause it lists is in force as text again`] }

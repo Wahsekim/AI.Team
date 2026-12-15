@@ -1,14 +1,14 @@
 // A rule clause retired because a check enforces it: the check must refuse its counter-example and pass its control.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, renameSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { enforcedFailures } from '../src/lessons/enforced.mjs'
 
 const CLAUSE = 'Every brief names the file the worker may not touch.'
-const ENTRY = { lesson: 'L26', clause: CLAUSE, owningFile: 'agents/pm.local.md', check: ['node', 'checks/no-marker.mjs'], refuses: 'agents/enforced/L26-refused.json', passes: 'agents/enforced/L26-passes.json' }
-const CHECK = "import { readFileSync } from 'node:fs'\nprocess.exit(JSON.parse(readFileSync(process.argv[2], 'utf8')).marker ? 1 : 0)\n"
+const ENTRY = { lesson: 'L26', clause: CLAUSE, owningFile: 'agents/pm.local.md', check: ['node', 'checks/no-marker.mjs'], refuses: 'agents/enforced/L26-refused.json', passes: 'agents/enforced/L26-passes.json', says: 'UNTOUCHABLE_FILE_UNNAMED' }
+const CHECK = "import { readFileSync } from 'node:fs'\nif (JSON.parse(readFileSync(process.argv[2], 'utf8')).marker) { console.error('UNTOUCHABLE_FILE_UNNAMED'); process.exit(1) }\n"
 
 const write = (root, rel, content) => {
   mkdirSync(dirname(join(root, rel)), { recursive: true })
@@ -55,7 +55,7 @@ test('a deleted check restores its clause', t => {
 
 test('a check that accepts its counter-example, or refuses its control, restores its clause', t => {
   restores(failsWith(enforcedFailures(team(t, { check: 'process.exit(0)\n' })), /accepted its counter-example agents\/enforced\/L26-refused\.json/))
-  restores(failsWith(enforcedFailures(team(t, { check: 'process.exit(1)\n' })), /refused its control agents\/enforced\/L26-passes\.json \(exit 1\)/))
+  restores(failsWith(enforcedFailures(team(t, { check: "console.log('UNTOUCHABLE_FILE_UNNAMED'); process.exit(1)\n" })), /refused its control agents\/enforced\/L26-passes\.json \(exit 1\)/))
 })
 
 test('a check over its time limit restores its clause', t => {
@@ -104,4 +104,39 @@ test('a malformed file fails naming the fix; a malformed entry also prints what 
   restores(failsWith(enforcedFailures(team(t, { entries: [{ ...ENTRY, refuses: undefined }] })), /refuses must be a relative path/))
   restores(failsWith(enforcedFailures(team(t, { entries: [{ ...ENTRY, check: ['node'] }] })), /check must be \[interpreter, script, \.\.\.arguments\]/))
   failsWith(enforcedFailures(team(t, { entries: [{ ...ENTRY, lesson: 'L-26' }] })), /^enforced\[0\]: lesson must be an index id such as L26/)
+})
+
+test('a counter-example refused for another reason restores the clause: the refusal must say what the entry names', t => {
+  const root = team(t)
+  writeFileSync(join(root, ENTRY.refuses), '{"marker": tr')
+  restores(failsWith(enforcedFailures(root), /refused its counter-example agents\/enforced\/L26-refused\.json without saying "UNTOUCHABLE_FILE_UNNAMED"/))
+  failsWith(enforcedFailures(team(t, { entries: [{ ...ENTRY, says: ' ' }] })), /says must be the text the check prints when it refuses/)
+})
+
+test('a register that is a dangling link or a folder is a failure, never an empty register', t => {
+  for (const put of [path => symlinkSync(join(dirname(path), 'gone.json'), path), path => mkdirSync(path)]) {
+    const root = team(t), path = join(root, 'agents/lessons-enforced.json')
+    rmSync(path); put(path)
+    failsWith(enforcedFailures(root), /agents\/lessons-enforced\.json is not JSON.*every clause it lists is in force as text again/)
+  }
+})
+
+test('the script and the samples are files, and a script whose name starts with a dash is still run as a script', t => {
+  const folder = team(t, { entries: [{ ...ENTRY, check: ['node', 'checks'] }] })
+  restores(failsWith(enforcedFailures(folder), /checks is not a file/))
+  const dashed = team(t, { entries: [{ ...ENTRY, check: ['node', '-c'] }] })
+  renameSync(join(dashed, 'checks/no-marker.mjs'), join(dashed, '-c'))
+  assert.deepEqual(enforcedFailures(dashed), { count: 1, failures: [] })
+})
+
+test('a check that ignores the request to stop is still ended at its time limit', t => {
+  const started = Date.now(), root = team(t, { check: "process.on('SIGTERM', () => {})\nsetInterval(() => {}, 1000)\n" })
+  restores(failsWith(enforcedFailures(root, { timeoutMs: 400 }), /timed out after 400 ms/))
+  assert.ok(Date.now() - started < 8000, `took ${Date.now() - started} ms`)
+})
+
+test('an index that cannot be read restores every clause, each printed', t => {
+  const root = team(t)
+  rmSync(join(root, 'agents/lessons.md')); mkdirSync(join(root, 'agents/lessons.md'))
+  restores(failsWith(enforcedFailures(root), /not on the index/))
 })
