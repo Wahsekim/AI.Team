@@ -72,7 +72,7 @@ function outcomeOf(root, check, sample, timeoutMs) {
 function runEntry(root, entry, timeoutMs) {
   const refused = outcomeOf(root, entry.check, entry.refuses, timeoutMs)
   if (refused.status === 0) throw new Error(`the check accepted its counter-example ${entry.refuses}`)
-  if (!refused.said.includes(entry.says)) throw new Error(`the check refused its counter-example ${entry.refuses} without saying "${entry.says}", so something else refused it`)
+  if (!refused.said.split('\n').some(line => line.startsWith(entry.says))) throw new Error(`the check refused its counter-example ${entry.refuses} without a line that starts with "${entry.says}", so something else refused it`)
   const { status } = outcomeOf(root, entry.check, entry.passes, timeoutMs)
   if (status !== 0) throw new Error(`the check refused its control ${entry.passes} (exit ${status})`)
 }

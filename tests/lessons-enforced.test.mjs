@@ -110,7 +110,10 @@ test('a malformed file fails naming the fix; a malformed entry also prints what 
 test('a counter-example refused for another reason restores the clause: the refusal must say what the entry names', t => {
   const root = team(t)
   writeFileSync(join(root, ENTRY.refuses), '{"marker": tr')
-  restores(failsWith(enforcedFailures(root), /refused its counter-example agents\/enforced\/L26-refused\.json without saying "UNTOUCHABLE_FILE_UNNAMED"/))
+  restores(failsWith(enforcedFailures(root), /refused its counter-example agents\/enforced\/L26-refused\.json without a line that starts with "UNTOUCHABLE_FILE_UNNAMED"/))
+  // A crash echoes the source line, with the code in the middle of it: that is not the refusal.
+  const narrowed = "import { readFileSync } from 'node:fs'\nconst b = JSON.parse(readFileSync(process.argv[2], 'utf8'))\nif (b.marker && b.tags.includes('code')) { console.error('UNTOUCHABLE_FILE_UNNAMED'); process.exit(1) }\n"
+  restores(failsWith(enforcedFailures(team(t, { check: narrowed })), /without a line that starts with "UNTOUCHABLE_FILE_UNNAMED"/))
   failsWith(enforcedFailures(team(t, { entries: [{ ...ENTRY, says: ' ' }] })), /says must be the text the check prints when it refuses/)
 })
 
