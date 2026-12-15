@@ -185,6 +185,15 @@ test('two-root: a malformed profiles/context-budget.json fails the run with a li
   }
 })
 
+test('two-root: a budget file that node cannot parse for any other reason still fails with a FAIL line', t => {
+  const f = instance(t), stub = join(f.root, 'stub-bin')
+  writeFileSync(join(f.root, 'profiles/context-budget.json'), '{"pm": 30000}\n')
+  mkdirSync(stub); writeFileSync(join(stub, 'node'), '#!/bin/sh\nexit 3\n', { mode: 0o755 })
+  const run = spawnSync('bash', [join(f.kit, 'scripts/measure-context.sh'), f.root], { encoding: 'utf8', env: { ...process.env, PATH: `${stub}:${process.env.PATH}` } })
+  assert.equal(run.status, 1, run.stdout)
+  assert.match(run.stdout, /^FAIL - context-budget: profiles\/context-budget\.json could not be read \(node failed or is missing\)$/m)
+})
+
 test('two-root: a set over budget names its overage and the largest file the instance owns', t => {
   const f = instance(t)
   appendFileSync(join(f.root, 'agents/roster.md'), 'Synthetic staffing note.\n'.repeat(4400))

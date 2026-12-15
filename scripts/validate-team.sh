@@ -977,17 +977,22 @@ if [ "$DEPLOYED" = 1 ] && [ "$TWO_ROOT" = 1 ] && [ -f "$MC_SCRIPT" ]; then
     skip "context-budget" "node not found — the read sets were not measured against their context budgets"
   elif MC_OUT=$(bash "$MC_SCRIPT" "$ROOT" 2>&1); then
     pass "context-budget" "every measured read set is within its budget$(printf '%s\n' "$MC_OUT" | sed -n 's/^Budgets from \([^:]*\): \(.*\)$/ (from \1: \2)/p')"
-  elif MC_FIRST=$(printf '%s\n' "$MC_OUT" | sed -n 's/^ *FAIL - //p' | head -1); printf '%s\n' "$MC_OUT" | grep -q '^RESULT: CONTEXT-MEASUREMENT-INCOMPLETE'; then
-    warn "context-budget" "CONTEXT-MEASUREMENT-INCOMPLETE: $MC_FIRST"
-  elif printf '%s\n' "$MC_OUT" | grep -q '^RESULT: CONTEXT-BUDGET-EXCEEDED'; then
-    while IFS= read -r MC_LINE; do
-      case "$MC_LINE" in
-        *"no instance-owned file"*) warn "context-budget" "$MC_LINE, so record a raised budget in profiles/context-budget.json with the reason in a decision record" ;;
-        *) warn "context-budget" "$MC_LINE; trim that file, or record a raised budget in profiles/context-budget.json with the reason in a decision record" ;;
-      esac
-    done <<< "$(printf '%s\n' "$MC_OUT" | sed -n 's/^  FAIL - \(.* exceeds its context budget: .*\)$/\1/p')"
   else
-    warn "context-budget" "not measured: ${MC_FIRST:-$(printf '%s\n' "$MC_OUT" | head -1 | cut -c1-300)}"
+    MC_OVER=$(printf '%s\n' "$MC_OUT" | sed -n 's/^ *FAIL - \(.* exceeds its context budget: .*\)$/\1/p')
+    MC_OTHER=$(printf '%s\n' "$MC_OUT" | sed -n 's/^ *FAIL - //p' | grep -v ' exceeds its context budget: ' | head -1)
+    if [ -n "$MC_OVER" ]; then
+      while IFS= read -r MC_LINE; do
+        case "$MC_LINE" in
+          *"no instance-owned file"*) warn "context-budget" "$MC_LINE, so record a raised budget in profiles/context-budget.json with the reason in a decision record" ;;
+          *) warn "context-budget" "$MC_LINE; trim that file, or record a raised budget in profiles/context-budget.json with the reason in a decision record" ;;
+        esac
+      done <<< "$MC_OVER"
+    fi
+    if [ -n "$MC_OTHER" ] && printf '%s\n' "$MC_OUT" | grep -q '^RESULT: CONTEXT-MEASUREMENT-INCOMPLETE'; then
+      warn "context-budget" "CONTEXT-MEASUREMENT-INCOMPLETE: $MC_OTHER"
+    elif [ -n "$MC_OTHER" ] || [ -z "$MC_OVER" ]; then
+      warn "context-budget" "not measured: ${MC_OTHER:-$(printf '%s\n' "$MC_OUT" | head -1 | cut -c1-300)}"
+    fi
   fi
 fi
 

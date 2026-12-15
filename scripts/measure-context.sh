@@ -47,7 +47,7 @@ for (const [key, value] of Object.entries(budgets)) {
   if (!keys.includes(key)) fail(`has an unknown key "${key}" (allowed: ${keys.join(", ")})`);
   if (!Number.isSafeInteger(value) || value <= 0) fail(`key "${key}" must be a positive integer of estimated tokens (got ${JSON.stringify(value)})`);
 }
-for (const [key, value] of Object.entries(budgets)) console.log(`${key}=${value}`);' "$ROOT/$BUDGET_FILE" "$BUDGET_FILE") || { echo "$FILE_BUDGETS"; exit 1; }
+for (const [key, value] of Object.entries(budgets)) console.log(`${key}=${value}`);' "$ROOT/$BUDGET_FILE" "$BUDGET_FILE") || { echo "${FILE_BUDGETS:-FAIL - context-budget: $BUDGET_FILE could not be read (node failed or is missing)}"; exit 1; }
   FROM_FILE=""
   for kv in $FILE_BUDGETS; do
     case "$kv" in

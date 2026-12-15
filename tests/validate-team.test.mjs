@@ -1188,3 +1188,20 @@ test('an incomplete measurement or a malformed budget file is a context-budget W
     assert.equal(code, 0, out); assert.doesNotMatch(out, /context-budget/)
   })
 })
+
+test('a set over budget beside a missing file gets both context-budget WARNs, and a kit script with another wording is reported as not measured', async () => {
+  const { 'kit/docs/design/router-worker/batch.md': _, ...overAndPartial } = OVER_PM
+  await withFixture(overAndPartial, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out)
+    assert.match(out, /WARN - context-budget: PM wake set exceeds its context budget: ~\d+ of 25000 tokens/)
+    assert.match(out, /WARN - context-budget: CONTEXT-MEASUREMENT-INCOMPLETE: required file not found: docs\/design\/router-worker\/batch\.md/)
+  })
+  const older = '#!/usr/bin/env bash\necho "  FAIL - PM wake set exceeds its context budget — trim before adding"\necho "RESULT: CONTEXT-BUDGET-EXCEEDED"\nexit 1\n'
+  await withFixture({ ...MEASURED, 'kit/scripts/measure-context.sh': older }, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out)
+    assert.match(out, /WARN - context-budget: not measured: PM wake set exceeds its context budget — trim before adding\n/)
+    assert.equal(out.match(/^WARN - context-budget/gm).length, 1, out)
+  })
+})
