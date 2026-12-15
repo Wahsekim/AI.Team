@@ -90,13 +90,19 @@ is offline and verifies the selected source before emitting any text.
 2. `node scripts/role-skills.mjs check-upstream` fetches each official Git
    HEAD into temporary storage and compares **only the selected files**.
    Exit 0 = unchanged; 1 = drift; 2 = error/incompatible input. It never
-   adopts upstream changes. For the weekly report see below.
+   adopts upstream changes. For the weekly report see below. The
+   `pstack-architect` source is not compared: upstream deleted the
+   references its method is built from, so it stays at its pin.
 3. Review upstream changes including licenses, subordinate references,
    side effects, and renderer boundaries. In a clean worktree run
    `node scripts/role-skills.mjs refresh matt FULL_UPSTREAM_COMMIT_SHA` or
    `refresh pstack FULL_UPSTREAM_COMMIT_SHA`. Optionally append a trusted
    local upstream checkout path to read Git objects without the network.
    This rewrites only that source's allowlisted bytes and lock entry.
+   A new `pstack` pin, from `refresh` or an adopted `prepare-update`, also needs `config/router-worker/catalog.json`
+   repinned (`sourceCommit`, the lock digest, the blast-radius hash), or
+   every Router/Worker batch refuses to start;
+   `tests/router-worker-methods.test.mjs` fails until it is.
 4. Inspect the source diff **and the rendered briefs**, then run
    `node --test tests/role-skills.test.mjs` and the normal kit checks before
    committing. Missing/renamed files, incompatible headings or capability

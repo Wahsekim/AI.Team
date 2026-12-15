@@ -16,16 +16,21 @@ const sources = {
     'skills/engineering/diagnosing-bugs/SKILL.md', 'skills/engineering/diagnosing-bugs/scripts/hitl-loop.template.sh',
   ] },
   pstack: { repo: 'https://github.com/cursor/plugins.git', prefix: 'pstack/', skillDir: 'skills', paths: [
+    'LICENSE', 'skills/blast-radius/SKILL.md',
+  ] },
+  // Upstream deleted the references this method is built from (cursor/plugins f99500f): kept at its pin, not compared.
+  'pstack-architect': { repo: 'https://github.com/cursor/plugins.git', prefix: 'pstack/', skillDir: 'skills', frozen: true, paths: [
     'LICENSE', 'skills/architect/SKILL.md', 'skills/architect/references/rationale-template.md',
-    'skills/architect/references/design-red-flags.md', 'skills/blast-radius/SKILL.md',
+    'skills/architect/references/design-red-flags.md',
   ] },
 };
+const tracked = () => Object.keys(sources).filter(source => !sources[source].frozen);
 // Explicit PM task classification, not keyword inference from worker-controlled text.
 const routes = [
   [['pm'], 'spec', 'matt', 'to-spec'],
   [['pm'], 'tickets', 'matt', 'to-tickets'],
   [['backend', 'frontend'], 'debug', 'matt', 'diagnosing-bugs'],
-  [['architect'], 'interface-design', 'pstack', 'architect'],
+  [['architect'], 'interface-design', 'pstack-architect', 'architect'],
   [['qa', 'verifier', 'reviewer'], 'impact-review', 'pstack', 'blast-radius'],
 ];
 const locks = () => JSON.parse(readFileSync(lockfile, 'utf8'));
@@ -139,8 +144,8 @@ function prepare(report) {
   if (existsSync(report)) throw Error('Proposal report path already exists');
   const state = locks(), changes = [];
   const bodyOf = rendered => rendered.slice(rendered.indexOf('\n') + 1);
-  for (const source of Object.keys(sources)) {
-    verify(source, state[source]);
+  for (const source of Object.keys(sources)) verify(source, state[source]);
+  for (const source of tracked()) {
     const result = fetchFiles(source, 'HEAD');
     const paths = sources[source].paths.filter(p => state[source].files[p] !== result.pin.files[p]);
     if (paths.length) changes.push({source, result, paths});
@@ -175,8 +180,8 @@ function main([cmd, ...args]) {
   }
   if (cmd === 'check-upstream' && !args.length) {
     const state = locks();
-    for (const source of Object.keys(sources)) {
-      verify(source, state[source]);
+    for (const source of Object.keys(sources)) verify(source, state[source]);
+    for (const source of tracked()) {
       const { pin } = fetchFiles(source, 'HEAD');
       const changed = sources[source].paths.filter(path => pin.files[path] !== state[source].files[path]);
       console.log(source, pin.commit, changed.length ? 'review changes: ' + changed.join(', ') : 'selected files unchanged');
@@ -193,7 +198,7 @@ function main([cmd, ...args]) {
     save({...state, [name]:pin});
     console.log('Review the vendor and rendered-method diff before committing:', name, ref); return;
   }
-  throw Error('Usage: role-skills.mjs brief ROLE TASK | verify | check-upstream | prepare-update NEW_REPORT_PATH | refresh {matt|pstack} FULL_SHA [LOCAL_UPSTREAM_CHECKOUT]');
+  throw Error('Usage: role-skills.mjs brief ROLE TASK | verify | check-upstream | prepare-update NEW_REPORT_PATH | refresh {matt|pstack|pstack-architect} FULL_SHA [LOCAL_UPSTREAM_CHECKOUT]');
 }
 if (process.argv[1] && resolve(process.argv[1]) === script) {
   try { main(process.argv.slice(2)); } catch (error) { console.error(error.message); process.exitCode = 2; }
