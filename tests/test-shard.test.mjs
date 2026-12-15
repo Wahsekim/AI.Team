@@ -37,8 +37,8 @@ test('a shard that does not exist is refused and prints no file', () => {
 });
 
 test('a shard that would hold no file fails: node --test without a file would go looking for tests itself', () => {
-  const result = run('500', '500');
-  assert.equal(result.status, 1); assert.equal(result.stdout, ''); assert.match(result.stderr, /Shard 500 of 500 holds no test file/);
+  const beyond = String(suite().length + 1), result = run(beyond, beyond);
+  assert.equal(result.status, 1); assert.equal(result.stdout, ''); assert.match(result.stderr, new RegExp(`Shard ${beyond} of ${beyond} holds no test file`));
 });
 
 test('files of one size are ordered by their bytes, not by the machine\'s language', () => {

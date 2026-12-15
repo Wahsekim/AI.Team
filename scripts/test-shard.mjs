@@ -7,7 +7,7 @@
 // every later file to another shard and the shards drift apart in length. Here the largest file goes
 // first, each to the shard that is smallest so far: file size follows running time closely enough, and
 // an added file moves only files smaller than itself. Exit 2 = wrong arguments, 1 = the shard is empty.
-import { readdirSync, statSync, realpathSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -21,7 +21,7 @@ export function shardsOf(files, count) {
   }, Array.from({ length: count }, () => []));
 }
 
-if (import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2), [shard, count] = args.map(Number);
   if (args.length !== 2 || !Number.isInteger(count) || count < 1 || !Number.isInteger(shard) || shard < 1 || shard > count) {
     console.error('Usage: test-shard.mjs <shard> <shards>');
