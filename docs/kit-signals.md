@@ -174,9 +174,9 @@ on, and `fresh` how many of them come from after the adoption:
 | `tokens-per-dispatch:<role>` | `WINDOW`: the last dispatches of the role | its entry number is above every entry of every good dispatch reading before `since`; with none, no dispatch is fresh |
 
 So batches that bring no new measurement, such as runs with no new Coach
-dispatch, leave a verdict `pending`. Where a row gives a fixed `size`, it is
-what the reading needs: with fewer measurements the reading is `unknown`, and
-so is the verdict.
+dispatch, leave a verdict `pending`. A fixed `size` is what the verdict waits
+for: with fewer measurements from after the adoption it stays `pending`, and
+a compared row's reading is `unknown` until its history is long enough.
 
 **One effect** is computed for each adoption the last run's own reading lists:
 `{ adoption, finding, signal, since, fresh, size, before, now, verdict, reason? }`.

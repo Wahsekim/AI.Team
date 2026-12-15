@@ -156,7 +156,8 @@ const dispatchRow = role => ({
   // A dispatch is fresh above every entry of every good reading before the adoption; with none, nothing is known to be fresh.
   basis(history, from) {
     const window = (dispatchesOf(history.at(-1), role) ?? []).slice(-WINDOW), prior = history.slice(0, from).filter(run => dispatchesOf(run, role));
-    const seen = prior.length ? Math.max(0, ...prior.flatMap(run => UPKEEP_ROLES.flatMap(each => dispatchesOf(run, each) ?? [])).map(item => item.entry)) : Infinity;
+    // A reduce, not Math.max over a spread: a long log would pass the engine's argument limit.
+    const seen = prior.length ? prior.flatMap(run => UPKEEP_ROLES.flatMap(each => dispatchesOf(run, each) ?? [])).reduce((top, item) => Math.max(top, item.entry), 0) : Infinity;
     return { size: WINDOW, fresh: window.filter(item => item.entry > seen).length };
   },
   // The run's own reading only, as for the context reading: it holds every dispatch of the role up to the batch.

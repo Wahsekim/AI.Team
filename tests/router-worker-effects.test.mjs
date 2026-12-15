@@ -87,6 +87,12 @@ test('a dispatch reading that lost its entries before the adoption does not make
   assert.deepEqual([effect.before, effect.now, effect.fresh, effect.verdict], ['open', 'open', 0, 'pending']);
 });
 
+test('a long dispatch log before the adoption is judged, not refused for its length', () => {
+  const long = { dispatches: { coach: Array.from({ length: 100_000 }, (_, i) => ({ entry: i + 1, tokens: 100 })), auditor: [] } };
+  const [effect] = effects(runs(3, n => ({ readings: { ...long, ...(n >= 2 ? listed(adoption('tokens-per-dispatch:coach')) : {}) } }))).effects;
+  assert.equal(effect.fresh, 0);
+});
+
 test('a signal id that names a property of every object is still a signal the kit does not compute', () => {
   const [effect] = effects(adoptedAfterBreach(3, { signal: 'constructor' })).effects;
   assert.deepEqual([effect.before, effect.now, effect.verdict], ['unknown', 'unknown', 'unknown']);
