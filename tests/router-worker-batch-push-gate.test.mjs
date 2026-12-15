@@ -128,7 +128,7 @@ test('a commit that died mid-check leaves a work tree the next check clears and 
   const [left] = leftovers(f.product);
   assert.ok(left, 'the killed process left its work tree registered');
   const held = refusal(await f.before(batchOf(ticket('T-1', ['src/app.js']))));
-  assert.match(held?.reason ?? '', /rw-push-gate-\S+ is a push-gate work tree a commit left behind; clear it with: git -C \S+ worktree remove --force \S+/, JSON.stringify(held));
+  assert.match(held?.reason ?? '', /rw-push-gate-\S+ is a push-gate work tree a command left behind; clear it with: git -C \S+ worktree remove --force \S+/, JSON.stringify(held));
   rmSync(left, { recursive: true, force: true });
   git(f.product, 'worktree', 'add', '--quiet', '--detach', other, head);
   assert.equal(runGate(f.product, 'true', head, head).exit, 0);

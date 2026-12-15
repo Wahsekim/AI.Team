@@ -398,7 +398,7 @@ test('a batch started as is holds more than what would be committed: a failure w
   assert.deepEqual(f.commit(REASON).commits.map(commit => commit.ticket), ['US-01']);
 });
 
-test('a brief that ran no command, or dropped a frozen one, cannot clear an earlier failure', async t => {
+test('a brief that ran no command cannot clear an earlier failure', async t => {
   const f = live(t, { commands: base => [`test ! -f "${base}/gate-fails"`] });
   await runBatch(f, [ticket('US-01', ['src/authz.js'])], { 'src/authz.js': 'export const x = 2;\n' });
   writeFileSync(join(f.base, 'gate-fails'), '');
@@ -415,6 +415,23 @@ test('a brief that ran no command, or dropped a frozen one, cannot clear an earl
   const resolved = f.resolve();
   assert.match(resolved.errors?.[0]?.reason ?? '', /security's brief 1: exit 1/, 'the zero-command brief clears nothing');
   assert.ok(f.commit().errors, 'and nothing commits while the gate fails');
+});
+
+test('a brief of an earlier kit that dropped a frozen command cannot clear an earlier failure', async t => {
+  const f = live(t, { commands: base => [`test ! -f "${base}/gate-fails"`] });
+  await runBatch(f, [ticket('US-01', ['src/authz.js'])], { 'src/authz.js': 'export const x = 2;\n' });
+  writeFileSync(join(f.base, 'gate-fails'), '');
+  const failed = f.brief('security');
+  assert.equal(failed.record.verification[0].exit, 1);
+  rmSync(join(f.base, 'gate-fails'));
+  const passed = f.brief('architect', ['US-01']);
+  assert.equal(passed.record.verification[0].exit, 0);
+  // This kit makes no brief on limits no ledger line binds; an earlier one did, and recorded the commands it could not run.
+  const path = join(f.root, 'rw-batch-review-architect.json'), file = JSON.parse(readFileSync(path, 'utf8')), { digest: was, ...body } = file.entries.at(-1);
+  const partial = { ...body, dropped: ['npm test'] };
+  writeFileSync(path, JSON.stringify({ ...file, entries: [...file.entries.slice(0, -1), { ...partial, digest: digest(partial) }] }, null, 2) + '\n');
+  assert.equal(f.judge('security', transcriptOf(f, failed)).outcome, 'accepted'); assert.equal(f.judge('architect', transcriptOf(f, passed)).outcome, 'accepted');
+  assert.match(f.resolve().errors?.[0]?.reason ?? '', /security's brief 1: exit 1/, 'the partial brief clears nothing');
 });
 
 test('a later partial brief that failed still holds after an earlier complete pass', async t => {

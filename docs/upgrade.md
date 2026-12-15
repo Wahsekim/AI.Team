@@ -101,7 +101,10 @@ review-brief` now runs it too, on the commits the batch would make, before it
 writes a brief. A failure refuses `PUSH_GATE_FAILED` and makes no brief, so
 no review is paid for on commits the check refuses; `commit` still runs it.
 A team that added its own scan before `review-brief`, in a hook or a note,
-can remove it. No instance file changes
+can remove it. For every Router/Worker team, `review-brief` now refuses, as
+`commit` already did, while no ledger line binds the limits in
+`profiles/team-mode.json`: the owner re-confirms them with `team-mode.mjs
+limits`. No instance file changes
 ([batch-reference.md](design/router-worker/batch-reference.md), "The push-gate
 check").
 

@@ -1254,7 +1254,11 @@ refuses.
   brief is made, so the PM briefs one reviewer at a time. Every brief runs the
   check again; no earlier result stands in for it. `commit` still runs it, on what
   `resolve` kept, which can be another range than the one checked before the
-  review.
+  review. The check before a brief judges every planned commit, so a finding
+  in one ticket stops the batch before any review: the kit no longer reaches
+  the case where a review holds that ticket and the others are committed.
+  The limits must be bound by a ledger line for any brief, of a team that
+  declares no check too, as for `commit`.
 - **Not skipped.** `commit` takes no option for it and passes no argument the
   PM gives. When no ledger line binds the limits, `commit` refuses, whether
   or not the batch froze a check. The check frozen in the batch's limits at
