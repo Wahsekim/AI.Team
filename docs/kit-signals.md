@@ -78,8 +78,9 @@ kit has no key for, a set measured twice, no `RESULT` line, a timeout or a
 script that cannot run give a `problem` of one line. A reading never refuses
 a batch. Sealed in the record, the same batch always gives the same reading.
 
-A batch whose reading has a problem, or that holds none, gives each
-`context-budget` signal as `unknown`: an older reading is never used in its
+A batch whose reading has a problem, that holds none, or whose sealed sets
+are not each a key, tokens and a budget, gives each `context-budget` signal as
+`unknown`: an older reading is never used in its
 place.
 
 ## At settle

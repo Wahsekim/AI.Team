@@ -114,17 +114,18 @@ const FIRST_PASS = {
   },
 };
 
-// A run's context reading as its batch sealed it when it opened: its sets, or null when it holds none or a problem.
-const contextOf = run => Array.isArray(run.batch.readings?.context?.sets) ? run.batch.readings.context.sets : null;
-const contextKeys = history => [...new Set(history.flatMap(run => contextOf(run) ?? []).map(set => set?.key).filter(key => typeof key === 'string'))].sort();
+// A run's context reading as its batch sealed it when it opened: its sets, or null when it holds none, a problem, or a set that is not a key, tokens and a budget.
+const measuredSet = set => typeof set?.key === 'string' && Number.isSafeInteger(set.tokens) && Number.isSafeInteger(set.budget);
+const contextOf = run => { const sets = run.batch.readings?.context?.sets; return Array.isArray(sets) && sets.every(measuredSet) ? sets : null; };
+const contextKeys = history => [...new Set(history.flatMap(run => contextOf(run) ?? []).map(set => set.key))].sort();
 const contextRow = key => ({
   id: `context-budget:${key}`,
-  worse: (now, then) => now > Math.round(then * (1 + CONTEXT_RISE)),
+  worse: (now, then) => now > then * (1 + CONTEXT_RISE),
   // The run's own reading only: an older one says nothing of the sets as this batch opened.
   read(history) {
-    const run = history.at(-1), sets = contextOf(run), problem = run.batch.readings?.context?.problem;
-    if (!sets) return unknown(typeof problem === 'string' ? `the context reading of ${run.runId} has a problem: ${problem}` : `${run.runId} holds no context reading`);
-    const set = sets.find(entry => entry?.key === key);
+    const run = history.at(-1), sets = contextOf(run), sealed = run.batch.readings?.context;
+    if (!sets) return unknown(typeof sealed?.problem === 'string' ? `the context reading of ${run.runId} has a problem: ${sealed.problem}` : sealed?.sets !== undefined ? `the context reading of ${run.runId} is malformed` : `${run.runId} holds no context reading`);
+    const set = sets.find(entry => entry.key === key);
     if (!set) return reading({ value: null, bound: null, breached: false, detail: `${key} is no longer measured` });
     return reading({ value: set.tokens, bound: set.budget, breached: set.tokens > set.budget, detail: `~${set.tokens} of ${set.budget} estimated tokens as ${run.runId} opened` });
   },
