@@ -30,18 +30,13 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 24
+      # Seconds of checks before minutes of tests: a shell syntax error, a validator FAIL or a
+      # context budget overrun fails the run before the suite starts.
+      - name: Fast checks (shell syntax, kit validator, context budget)
+        if: matrix.shard == 1
+        run: bash scripts/fast-checks.sh
       - name: Fault-injection test suite (shard ${{ matrix.shard }} of 2)
         run: node --test --test-shard=${{ matrix.shard }}/2 tests/*.test.mjs
-      - name: Shell syntax
-        if: matrix.shard == 1
-        run: |
-          for f in scripts/*.sh scripts/watchdog/*.sh; do bash -n "$f"; done
-      - name: Kit validator (self-check)
-        if: matrix.shard == 1
-        run: bash scripts/validate-team.sh .
-      - name: Context budget ratchet
-        if: matrix.shard == 1
-        run: bash scripts/measure-context.sh .
 
   shellcheck:
     runs-on: ubuntu-latest
