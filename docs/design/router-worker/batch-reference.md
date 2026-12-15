@@ -170,13 +170,15 @@ budget per ticket. Those come from the team.
    empty and `count` 0 when there are none), and its `replan` when it has one.
    The record lists the tickets that run again as `runsAgain: [{ticket, count,
    replan}]`, for the PM to relay to the owner; it is absent when there are none.
-   It holds `readings: {context, dispatches}`, taken under the lock: the
+   It holds `readings: {context, dispatches, adoptions}`, taken under the lock: the
    context reading (`{sets: [{key, tokens, budget}]}`, or `{problem}` when
-   none could be taken) and the dispatch reading (`{coach: [{entry, tokens}],
+   none could be taken), the dispatch reading (`{coach: [{entry, tokens}],
    auditor: [{entry, tokens}]}` from the lifecycle log and its archives, or
-   `{problem}`). Neither refuses the batch; the kit's signals read both
-   ([kit-signals.md](../../kit-signals.md), "The context reading" and "The
-   dispatch reading").
+   `{problem}`) and the adoption reading (`{items: [{id, finding, signal}]}`
+   from `findings.json`, empty without it, or `{problem}`). None refuses the
+   batch; the kit's signals read the first two and the effects of adoptions
+   the third ([kit-signals.md](../../kit-signals.md), "The context reading",
+   "The dispatch reading" and "Effect of an adoption").
 
    With `--receipt`, `before` prints a receipt in the place of the record, and
    writes the same record. The receipt holds `runId`, the record's `digest`,
@@ -1029,6 +1031,13 @@ above it.
   batch or one not in the history. When they cannot be computed, `signals` is
   null and **`signalsProblem`** holds the error; the settlement is written
   all the same and the ledger line ends `signals not computed: <error>`.
+- **`effects`**: the effect of each adoption this batch sealed as it opened
+  ([Effect of an adoption](../../kit-signals.md#effect-of-an-adoption)): a
+  list of `{adoption, finding, signal, since, fresh, size, before, now,
+  verdict, reason?}`, empty when there is none. When the adoption reading has
+  a problem or is malformed, or the signals cannot be computed, `effects` is
+  null and **`effectsProblem`** holds the problem. Effects fire no trigger and
+  never refuse a settlement.
 - **`ignored`**: a memory counter above names a lifecycle entry at or above the
   counter line, or one in neither `agents/lifecycle.md` nor
   `agents/archive/lifecycle-*.md`. It would hide a due coaching or recon, so it

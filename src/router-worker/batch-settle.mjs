@@ -6,7 +6,8 @@ import { settleEngineRun, Refusal as SettlementRefusal } from './launch-settle.m
 import { readBoundary, stateOf } from './write-boundary.mjs';
 import { BATCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, VERDICTS_FILE, ARCHIVE, RUN_ID, oneLine, plain, proposedTokens } from './batch.mjs';
 import { upkeepOf } from './upkeep.mjs';
-import { signalsAtSettle, signalsTrigger } from './signals.mjs';
+import { signalsTrigger } from './signals.mjs';
+import { signalsAtSettle } from './settle-signals.mjs';
 import { DELIVER_COMMAND, remotesOf } from './batch-deliver.mjs';
 import { exitNotes } from './command-exit.mjs';
 
@@ -90,14 +91,17 @@ function coachingTriggers({ after, limits, findings, kept }) {
 }
 const OPEN = ['new', 'worse', 'same'];
 const signalsSaid = ({ signals, signalsProblem }, news) => signals ? `signals ${news} news of ${signals.filter(signal => OPEN.includes(signal.state)).length} open` : `signals not computed: ${plain(signalsProblem)}`;
-const upkeepSaid = ({ upkeep: { coaching, hardening, ignored, ...rest }, news }) => `coaching ${coaching.due ? `due (${[...coaching.triggers.map(item => item.code), ...coaching.queued.map(item => `queued from ${item.runId}`)].join(', ')})` : 'not due'}; hardening ${hardening.committedTicketsSinceReset} of ${hardening.interval} committed ticket(s)${hardening.due ? ', due' : ''}${/^enabled\b/.test(hardening.workflow) ? '' : ` (WF-18 ${plain(hardening.workflow)})`}${ignored ? `; ignored ${ignored.join(', ')} in memory/pm.md` : ''}; ${signalsSaid(rest, news)}`;
-// The upkeep of a settlement, with the signals as of its batch computed from `records` (signalsAtSettle). Signals never cost a team
-// its settlement: when they cannot be computed, the problem is recorded in their place.
+const verdicts = effects => Object.entries(effects.reduce((counts, effect) => ({ ...counts, [effect.verdict]: (counts[effect.verdict] ?? 0) + 1 }), {})).map(([verdict, n]) => `${verdict} ${n}`).join(', ');
+// When the signals failed, the effects carry the same problem: the line names it once.
+const effectsSaid = ({ signals, effects, effectsProblem }) => effects ? (effects.length ? `; effects: ${verdicts(effects)}` : '') : signals ? `; effects not computed: ${plain(effectsProblem)}` : '';
+const upkeepSaid = ({ upkeep: { coaching, hardening, ignored, ...rest }, news }) => `coaching ${coaching.due ? `due (${[...coaching.triggers.map(item => item.code), ...coaching.queued.map(item => `queued from ${item.runId}`)].join(', ')})` : 'not due'}; hardening ${hardening.committedTicketsSinceReset} of ${hardening.interval} committed ticket(s)${hardening.due ? ', due' : ''}${/^enabled\b/.test(hardening.workflow) ? '' : ` (WF-18 ${plain(hardening.workflow)})`}${ignored ? `; ignored ${ignored.join(', ')} in memory/pm.md` : ''}; ${signalsSaid(rest, news)}${effectsSaid(rest)}`;
+// The upkeep of a settlement, with the signals and the effects as of its batch computed from `records` (signalsAtSettle). Neither ever
+// costs a team its settlement: what cannot be computed has its problem recorded in its place.
 function upkeepAt({ instance, runId, triggers, records }) {
   let found;
-  try { found = signalsAtSettle({ instance, runId, records }); } catch (error) { found = { signals: null, news: [], problem: String(error?.message ?? error) }; }
-  const upkeep = upkeepOf({ instance, runId, triggers: [...triggers, signalsTrigger(found.news)].filter(Boolean) });
-  return { upkeep: { ...upkeep, signals: found.signals, ...(found.problem ? { signalsProblem: found.problem } : {}) }, news: found.news.length };
+  try { found = signalsAtSettle({ instance, runId, records }); } catch (error) { const problem = String(error?.message ?? error); found = { signals: null, news: [], problem, effects: { effects: null, problem } }; }
+  const upkeep = upkeepOf({ instance, runId, triggers: [...triggers, signalsTrigger(found.news)].filter(Boolean) }), { effects } = found;
+  return { upkeep: { ...upkeep, signals: found.signals, ...(found.problem ? { signalsProblem: found.problem } : {}), effects: effects.effects, ...(effects.problem ? { effectsProblem: effects.problem } : {}) }, news: found.news.length };
 }
 // A batch marked not metered still fires its coaching triggers from its records; only a limit reached needs the meter.
 function unmeteredUpkeep({ instance, folder, names, id, draft }) {
