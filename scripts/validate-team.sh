@@ -30,7 +30,7 @@ if [ "$1" = "--mode" ]; then
   esac
 fi
 ROOT="${1:-.}"
-ROOT="${ROOT%/}"; ROOT="${ROOT:-/}"   # with a trailing slash grep prints root//path, which the drift exclusions do not match
+ROOT="${ROOT%"${ROOT##*[!/]}"}"; ROOT="${ROOT:-/}"   # the drift checks strip "$ROOT/" from grep's paths, which a trailing slash defeats
 FAILURES=0
 STALE_DAYS=14
 # Exported GIT_* settings (GIT_DIR, GIT_INDEX_FILE, GIT_LITERAL_PATHSPECS) would redirect or reshape the git checks below;

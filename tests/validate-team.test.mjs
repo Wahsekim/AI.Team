@@ -556,8 +556,8 @@ test('a charter cap restated in a review brief the kit wrote is not drift; one r
 })
 
 test('a root given with a trailing slash is judged as the same root without it', async () => {
-  const { code, out } = await withFixture(COMPLETE_DEPLOYMENT, root => runValidator(root + '/', '--mode', 'deployment'))
-  assert.equal(code, 0, out); assert.match(out, /PASS - drift-bands/)
+  const { code, out } = await withFixture(COMPLETE_DEPLOYMENT, root => runValidator(root + '//', '--mode', 'deployment'))
+  assert.equal(code, 0, out); assert.match(out, /PASS - drift-models/)
 })
 
 test('the Git work trees of other branches under .claude/worktrees/ are not drift; any other folder there is', async () => {
