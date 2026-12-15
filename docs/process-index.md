@@ -61,6 +61,7 @@ Conflicts resolve upward in the order `CLAUDE.md` gives.
 | `pm-decisions.md` | terse PM dispatch ledger | PM |
 | `memory/pm.md` | PM state, atomic counters, next-wake notes | PM |
 | `agents/lessons.md` | one-line lessons index (Coach curates) | Coach |
+| `agents/lessons-enforced.json` + `docs/lessons-enforced.md` | lesson clauses retired from role files because a check enforces them; the validator runs each check and prints the clause again when it no longer refuses (optional, created by the Coach) | Coach |
 | `agents/self-improvement.md` | coaching/audit loops (catalog: `docs/failure-classes.md`) | Coach + Auditor |
 | `docs/failure-classes.md` | canonical failure-class catalog + mechanical controls | Coach + Auditor |
 | `scripts/validate-team.sh` | mechanical integrity checker (PM wake step 0, bootstrap gate; `--mode deployment` on deployed instances) | PM |

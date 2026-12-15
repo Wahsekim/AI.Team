@@ -1231,3 +1231,42 @@ test('findings.json: an owner finding without a detection is a WARN that keeps t
     assert.match(out, /PASS - findings: 1 finding: 0 found by the system first, 1 by the owner first; every owner finding has a detection/)
   })
 })
+
+test('a lesson clause a check enforces: the clause comes back as a FAIL when its check is gone or stops refusing', async () => {
+  const clause = 'Every brief names the file the worker may not touch.'
+  const entry = { lesson: 'L26', clause, owningFile: 'agents/builder.md', check: ['node', 'checks/no-marker.mjs'], refuses: 'agents/enforced/L26-refused.json', passes: 'agents/enforced/L26-passes.json' }
+  const team = {
+    ...COMPLETE_DEPLOYMENT,
+    'agents/lessons.md': '# Lessons index\n\n- L26 - active - briefs name the untouchable file (owning file: agents/builder.md)\n',
+    'checks/no-marker.mjs': "import { readFileSync } from 'node:fs'\nprocess.exit(JSON.parse(readFileSync(process.argv[2], 'utf8')).marker ? 1 : 0)\n",
+    'agents/enforced/L26-refused.json': '{"marker": true}\n',
+    'agents/enforced/L26-passes.json': '{"marker": false}\n',
+  }
+  const restored = out => {
+    assert.match(out, /FAIL - lessons-enforced: L26: /)
+    assert.ok(out.includes(`until the check is repaired this rule is in force as text again, in agents/builder.md: ${clause}`), out)
+  }
+  await withFixture(team, async root => {
+    let { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out); assert.doesNotMatch(out, /lessons-enforced/, 'no file: nothing to say')
+
+    await writeFile(join(root, 'agents/lessons-enforced.json'), JSON.stringify({ schemaVersion: 1, enforced: [entry] }))
+    ;({ code, out } = await runValidator(root, '--mode', 'deployment'))
+    assert.equal(code, 0, out); assert.match(out, /PASS - lessons-enforced: 1 clause\(s\) enforced/)
+
+    await writeFile(join(root, 'checks/no-marker.mjs'), 'process.exit(0)\n')
+    ;({ code, out } = await runValidator(root, '--mode', 'deployment'))
+    assert.equal(code, 1, out); restored(out); assert.match(out, /accepted its counter-example/)
+
+    await rm(join(root, 'checks/no-marker.mjs'))
+    ;({ code, out } = await runValidator(root, '--mode', 'deployment'))
+    assert.equal(code, 1, out); restored(out); assert.match(out, /checks\/no-marker\.mjs does not exist/)
+  })
+})
+
+test('a fresh kit skips the enforced lesson clauses', async () => {
+  await withFixture(FRESH_KIT, async root => {
+    const { code, out } = await runValidator(root)
+    assert.equal(code, 0, out); assert.match(out, /SKIP - lessons-enforced: kit mode/)
+  })
+})

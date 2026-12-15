@@ -3,7 +3,7 @@
 #
 # Usage: scripts/validate-team.sh [--mode kit|deployment] [DEPLOYMENT_ROOT]   (default: auto-detect, .)
 #
-# Bash + grep/awk/sed/stat; checks 8-12 also run node. Exit 0 = no FAIL, exit 1 = FAIL(s).
+# Bash + grep/awk/sed/stat; checks 8-13 also run node. Exit 0 = no FAIL, exit 1 = FAIL(s).
 # One "PASS|FAIL|WARN|SKIP - <check>: <detail>" line per check. WARN/SKIP never fail.
 #
 # Modes:
@@ -1013,6 +1013,29 @@ console.log(pending.length ? `WARN owner finding(s) without a detection: ${pendi
     esac
   else
     fail "findings" "$(printf '%s' "$FS_OUT" | head -1 | cut -c1-400)"
+  fi
+fi
+
+# ------------- check 13: lesson clauses a check enforces (docs/lessons-enforced.md)
+# Each FAIL prints the clause it restores: the PM reads every FAIL at wake step 0, so the rule is back in context.
+LE_SRC="$(cd "$(dirname "$0")/.." && pwd)/src/lessons/enforced.mjs"
+if [ "$DEPLOYED" = 0 ]; then
+  skip "lessons-enforced" "kit mode — agents/lessons-enforced.json is an instance file"
+elif [ -f "$ROOT/agents/lessons-enforced.json" ] && [ -f "$LE_SRC" ]; then
+  if ! command -v node >/dev/null 2>&1; then
+    fail "lessons-enforced" "node not found — no check ran, so every clause in agents/lessons-enforced.json is in force as text again"
+  elif LE_OUT=$(node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { enforcedFailures } = await import(src);
+const { count, failures } = enforcedFailures(root);
+if (!failures.length) console.log(`PASS ${count} clause(s) enforced: each check refused its counter-example and passed its control`);
+for (const message of failures) console.log(`FAIL ${message.replace(/\n/g, " ")}`);' "$LE_SRC" "$ROOT" 2>&1); then
+    while IFS= read -r LE_LINE; do
+      case "$LE_LINE" in
+        PASS*) pass "lessons-enforced" "${LE_LINE#PASS }" ;;
+        FAIL*) fail "lessons-enforced" "${LE_LINE#FAIL }" ;;
+      esac
+    done <<< "$LE_OUT"
+  else
+    fail "lessons-enforced" "the checks could not be run, so every clause in agents/lessons-enforced.json is in force as text again: $(printf '%s' "$LE_OUT" | head -1 | cut -c1-300)"
   fi
 fi
 

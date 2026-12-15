@@ -1,0 +1,107 @@
+// A rule clause retired because a check enforces it: the check must refuse its counter-example and pass its control.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { tmpdir } from 'node:os'
+import { enforcedFailures } from '../src/lessons/enforced.mjs'
+
+const CLAUSE = 'Every brief names the file the worker may not touch.'
+const ENTRY = { lesson: 'L26', clause: CLAUSE, owningFile: 'agents/pm.local.md', check: ['node', 'checks/no-marker.mjs'], refuses: 'agents/enforced/L26-refused.json', passes: 'agents/enforced/L26-passes.json' }
+const CHECK = "import { readFileSync } from 'node:fs'\nprocess.exit(JSON.parse(readFileSync(process.argv[2], 'utf8')).marker ? 1 : 0)\n"
+
+const write = (root, rel, content) => {
+  mkdirSync(dirname(join(root, rel)), { recursive: true })
+  writeFileSync(join(root, rel), content)
+}
+const team = (t, { entries = [ENTRY], index = '- L26 - active - briefs name the untouchable file (owning file: agents/pm.local.md)\n', check = CHECK } = {}) => {
+  const root = mkdtempSync(join(tmpdir(), 'lessons-enforced-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  write(root, 'agents/lessons.md', `# Lessons Index\n\n${index}`)
+  write(root, 'agents/pm.local.md', '# PM rules of this team\n')
+  write(root, 'checks/no-marker.mjs', check)
+  write(root, ENTRY.refuses, '{"marker": true}\n')
+  write(root, ENTRY.passes, '{"marker": false}\n')
+  write(root, 'agents/lessons-enforced.json', JSON.stringify({ schemaVersion: 1, enforced: entries }))
+  return root
+}
+const failsWith = (result, pattern) => {
+  assert.equal(result.failures.length, 1, JSON.stringify(result.failures))
+  assert.match(result.failures[0], pattern)
+  return result.failures[0]
+}
+const restores = message => {
+  assert.match(message, /^L26: /)
+  assert.match(message, /until the check is repaired this rule is in force as text again/)
+  assert.ok(message.includes(`agents/pm.local.md: ${CLAUSE}`), message)
+}
+
+test('a check that refuses its counter-example and passes its control is enforced', t => {
+  assert.deepEqual(enforcedFailures(team(t)), { count: 1, failures: [] })
+})
+
+test('no file and an empty list enforce nothing and fail nothing', t => {
+  const root = team(t, { entries: [] })
+  assert.deepEqual(enforcedFailures(root), { count: 0, failures: [] })
+  rmSync(join(root, 'agents/lessons-enforced.json'))
+  assert.deepEqual(enforcedFailures(root), { count: 0, failures: [] })
+})
+
+test('a deleted check restores its clause', t => {
+  const root = team(t)
+  rmSync(join(root, 'checks/no-marker.mjs'))
+  restores(failsWith(enforcedFailures(root), /checks\/no-marker\.mjs does not exist/))
+})
+
+test('a check that accepts its counter-example, or refuses its control, restores its clause', t => {
+  restores(failsWith(enforcedFailures(team(t, { check: 'process.exit(0)\n' })), /accepted its counter-example agents\/enforced\/L26-refused\.json/))
+  restores(failsWith(enforcedFailures(team(t, { check: 'process.exit(1)\n' })), /refused its control agents\/enforced\/L26-passes\.json \(exit 1\)/))
+})
+
+test('a check over its time limit restores its clause', t => {
+  const root = team(t, { check: 'setTimeout(() => {}, 5000)\n' })
+  restores(failsWith(enforcedFailures(root, { timeoutMs: 200 }), /timed out after 200 ms on agents\/enforced\/L26-refused\.json/))
+})
+
+test('a lesson missing from the index, or retired there, restores its clause', t => {
+  restores(failsWith(enforcedFailures(team(t, { index: '- L27 - active - another rule (owning file: agents/pm.md)\n' })), /the lesson is not on the index agents\/lessons\.md/))
+  for (const status of ['obsolete', 'archived', 'superseded-by-L30']) {
+    const index = `- L26 - ${status} - briefs name the untouchable file (owning file: agents/pm.local.md)\n`
+    restores(failsWith(enforcedFailures(team(t, { index })), new RegExp(`the lesson is ${status} on the index`)))
+  }
+})
+
+test('an interpreter other than node or bash is refused', t => {
+  restores(failsWith(enforcedFailures(team(t, { entries: [{ ...ENTRY, check: ['python3', 'checks/no-marker.mjs'] }] })), /check\[0\] must be node or bash/))
+})
+
+test('a path outside the team root is refused, by absolute path, by .. or through a link', t => {
+  for (const passes of ['/etc/hosts', '../outside.json', 'agents/../../outside.json']) {
+    restores(failsWith(enforcedFailures(team(t, { entries: [{ ...ENTRY, passes }] })), /must be a relative path inside the team root/))
+  }
+  const root = team(t)
+  const outside = mkdtempSync(join(tmpdir(), 'lessons-enforced-outside-'))
+  t.after(() => rmSync(outside, { recursive: true, force: true }))
+  writeFileSync(join(outside, 'sample.json'), '{}')
+  symlinkSync(join(outside, 'sample.json'), join(root, 'agents/enforced/linked.json'))
+  write(root, 'agents/lessons-enforced.json', JSON.stringify({ schemaVersion: 1, enforced: [{ ...ENTRY, passes: 'agents/enforced/linked.json' }] }))
+  restores(failsWith(enforcedFailures(root), /agents\/enforced\/linked\.json leads outside the team root/))
+})
+
+test('a malformed file fails naming the fix; a malformed entry also prints what it can of its clause', t => {
+  const root = team(t)
+  for (const [content, pattern] of [
+    ['not json', /agents\/lessons-enforced\.json is not JSON/],
+    ['{"schemaVersion": 2, "enforced": []}', /schemaVersion must be 1/],
+    ['{"schemaVersion": 1}', /enforced must be a list/],
+    ['{"schemaVersion": 1, "enforced": [], "extra": 1}', /unknown key: extra/],
+  ]) {
+    write(root, 'agents/lessons-enforced.json', content)
+    const message = failsWith(enforcedFailures(root), pattern)
+    assert.match(message, /docs\/lessons-enforced\.md/)
+    assert.match(message, /every clause it lists is in force as text again/)
+  }
+  restores(failsWith(enforcedFailures(team(t, { entries: [{ ...ENTRY, refuses: undefined }] })), /refuses must be a relative path/))
+  restores(failsWith(enforcedFailures(team(t, { entries: [{ ...ENTRY, check: ['node'] }] })), /check must be \[interpreter, script, \.\.\.arguments\]/))
+  failsWith(enforcedFailures(team(t, { entries: [{ ...ENTRY, lesson: 'L-26' }] })), /^enforced\[0\]: lesson must be an index id such as L26/)
+})

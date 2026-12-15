@@ -22,6 +22,8 @@ Every line must be concrete enough to change the next brief, template, or
 rule. Lessons are evidence, not vibes — cite lifecycle entries when codifying.
 Citations are counted mechanically from lifecycle `- Lessons:` lines, and the
 `lessons` of committed Router/Worker batch tickets, by `scripts/lessons-stats.sh` (thresholds: `agents/coach.md` Lessons Regime).
+A clause a check enforces leaves its role file and is listed, with the check
+and its two samples, in `agents/lessons-enforced.json` (`docs/lessons-enforced.md`).
 
 ## Index
 
