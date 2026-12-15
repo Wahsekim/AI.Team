@@ -226,6 +226,59 @@ test('a history whose batches hold no context reading has no context-budget sign
   assert.deepEqual(timeline(runs(2, () => notMeasured)).flatMap(contextIds), [], 'a key comes from a reading that measured it');
 });
 
+// The dispatch reading each batch sealed when it opened: the tokens of each completed Coach and Auditor dispatch, numbered from `from`.
+const numbered = (tokens, from) => tokens.map((n, i) => ({ entry: from + i, tokens: n }));
+const dispatched = ({ coach = [], auditor = [] }) => ({ readings: { dispatches: { coach: numbered(coach, 10), auditor: numbered(auditor, 100) } } });
+const COACH = 'tokens-per-dispatch:coach', AUDITOR = 'tokens-per-dispatch:auditor';
+const signalAt = (history, k, id) => timeline(history)[k].find(signal => signal.id === id);
+
+test('a role whose last dispatches cost more than TOKEN_RISE above its earlier ones is one signal per role, read from the batch\'s own reading', () => {
+  assert.deepEqual([WINDOW, TOKEN_RISE], [5, 0.5]);
+  const earlier = [1000, 1000, 1000, 1000, 1000], dearer = [...earlier, 1600, 1600, 1600, 1600, 1600];
+  const plan = [dispatched({ coach: [...earlier, 1000, 1000, 1000, 1000] }), dispatched({ coach: dearer }), dispatched({ coach: dearer }),
+    dispatched({ coach: dearer.slice(0, 9) }), { readings: { dispatches: { problem: 'agents/lifecycle.md cannot be read (EACCES)' } } }, {},
+    dispatched({ coach: dearer }), dispatched({ coach: [...dearer, 1000, 1000, 1000, 1000, 1000] }), dispatched({ coach: [...dearer, 1000, 1000, 1000, 1000, 1000] })];
+  const history = runs(plan.length, n => plan[n]);
+  assert.deepEqual(states(history, COACH), ['unknown', 'new', 'same', 'unknown', 'unknown', 'unknown', 'same', 'cleared', null]);
+  const opened = signalAt(history, 1, COACH);
+  assert.deepEqual({ ...opened, detail: null }, { id: COACH, state: 'new', value: 1600, bound: 1500, since: 'rw-001', reported: 1600, detail: null });
+  assert.match(opened.detail, /\[015\] 1600, \[016\] 1600, \[017\] 1600, \[018\] 1600, \[019\] 1600/);
+  assert.match(opened.detail, /1000 over 5 earlier/);
+  assert.match(signalAt(history, 0, COACH).reason, /9 coach dispatches/);
+  assert.match(signalAt(history, 3, COACH).reason, /9 coach dispatches/);
+  assert.match(signalAt(history, 4, COACH).reason, /problem: agents\/lifecycle\.md cannot be read/);
+  assert.match(signalAt(history, 5, COACH).reason, /rw-005 holds no dispatch reading/);
+  assert.equal(signalAt(history, 5, COACH).since, 'rw-001', 'an open signal stays open while unknown');
+  assert.deepEqual(states(history, AUDITOR), Array(plan.length).fill('unknown'), 'the Auditor row is its own');
+});
+
+test('exactly TOKEN_RISE above is in bounds, and worse is past the value last reported by the same margin', () => {
+  const earlier = [1000, 1000, 1000, 1000, 1000], last = n => [...earlier, n, n, n, n, n];
+  assert.deepEqual(states(runs(1, () => dispatched({ auditor: last(1500) })), AUDITOR), [null]);
+  const plan = [dispatched({ auditor: last(1600) }), dispatched({ auditor: last(2400) }), dispatched({ auditor: last(2401) })];
+  const history = runs(plan.length, n => plan[n]);
+  assert.deepEqual(states(history, AUDITOR), ['new', 'same', 'worse']);
+  assert.deepEqual(states(history, COACH), ['unknown', 'unknown', 'unknown']);
+  assert.match(signalAt(history, 2, AUDITOR).detail, /\[105\] 2401/);
+  // Half a token decides: 1502 is past half again 1001 (1501.5), and 2402 past half again 1601 (2401.5).
+  assert.deepEqual(states(runs(1, () => dispatched({ auditor: [1001, 1001, 1001, 1001, 1001, 1502, 1502, 1502, 1502, 1502] })), AUDITOR), ['new']);
+  const close = [dispatched({ auditor: last(1601) }), dispatched({ auditor: last(2402) })];
+  assert.deepEqual(states(runs(close.length, n => close[n]), AUDITOR), ['new', 'worse']);
+  // The mean is judged as shown, rounded to a token: 1501.2 after 1000.8 reads 1501 against a limit of 1501.2.
+  assert.deepEqual(states(runs(1, () => dispatched({ auditor: [1000, 1001, 1001, 1001, 1001, 1501, 1501, 1501, 1501, 1502] })), AUDITOR), [null]);
+});
+
+test('a dispatch reading whose list is not rising entries with positive tokens is malformed: unknown, an open signal stays open', () => {
+  const good = dispatched({ coach: [1000, 1000, 1000, 1000, 1000, 1600, 1600, 1600, 1600, 1600] }).readings.dispatches.coach;
+  const sealed = coach => ({ readings: { dispatches: { coach, auditor: [] } } });
+  for (const coach of [[...good.slice(0, 9), { ...good[9], tokens: 0 }], [...good.slice(0, 9), { ...good[9], entry: 18 }], [...good.slice(0, 9), { ...good[9], entry: '19' }],
+    [...good.slice(0, 9), { ...good[9], tokens: 1600.5 }], [{ ...good[0], entry: 0 }, ...good.slice(1)], [...good.slice(0, 9), null], 'coach', null]) {
+    const history = runs(3, n => n === 1 ? sealed(coach) : sealed(good));
+    assert.deepEqual(states(history, COACH), ['new', 'unknown', 'same'], JSON.stringify(coach));
+    assert.match(signalAt(history, 1, COACH).reason, /rw-001 is malformed/);
+  }
+});
+
 test('the history is the trusted business runs in the order they opened, without smoke runs', () => {
   const late = archived({ runId: 'rw-a', openedAt: day(9) }), early = archived({ runId: 'rw-b', openedAt: day(1) });
   const smoke = archived({ runId: 'rw-c', openedAt: day(5), tickets: ['SMOKE-1'] });

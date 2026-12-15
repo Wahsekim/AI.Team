@@ -198,6 +198,32 @@ test('the reader fails when the batches folder is there and cannot be listed: th
   assert.throws(() => readArchive(root), { code: 'ENOTDIR' });
 });
 
+// Four business runs in the order they opened: one not metered before any metered run, then three metered runs of 400, 600 and 1000
+// call tokens. The second holds the latest good dispatch reading; the third's reading has a problem.
+const day = n => new Date(Date.UTC(2030, 0, 1) + n * 3600e3).toISOString();
+const dispatches = (coach, auditor) => ({ dispatches: { coach, auditor } });
+const UPKEEP = [
+  archived({ runId: 'rw-u0', openedAt: day(0), settlement: 'not-metered', args: { nextLifecycleNumber: 5 }, readings: dispatches([{ entry: 4, tokens: 9000 }], []) }),
+  archived({ runId: 'rw-u1', openedAt: day(1), args: { nextLifecycleNumber: 10 }, calls: ticketCalls('T-1', 300, 100) }),
+  archived({ runId: 'rw-u2', openedAt: day(2), args: { nextLifecycleNumber: 12 }, calls: ticketCalls('T-1', 400, 200),
+    readings: dispatches([{ entry: 4, tokens: 9000 }, { entry: 8, tokens: 700 }, { entry: 10, tokens: 300 }], [{ entry: 11, tokens: 200 }]) }),
+  archived({ runId: 'rw-u3', openedAt: day(3), args: { nextLifecycleNumber: 14 }, calls: ticketCalls('T-1', 700, 300), readings: { dispatches: { problem: 'agents/lifecycle.md cannot be read (EACCES)' } } }),
+];
+
+test('the upkeep share is the Coach and Auditor tokens of the period over those and the delivery tokens of its metered runs', () => {
+  assert.deepEqual(measuresOf(UPKEEP).measures.upkeepShare, { value: 0.33, unit: 'share of tokens spent on Coach and Auditor dispatches', numerator: 500, denominator: 1500,
+    coverage: { known: 2, total: 4 }, period: { from: 'rw-u1', to: 'rw-u2', firstEntry: 10 } });
+  assert.deepEqual(measuresOf([...UPKEEP].reverse()).measures.upkeepShare.period, { from: 'rw-u1', to: 'rw-u2', firstEntry: 10 }, 'the order the runs opened in, not the archive\'s');
+});
+
+test('the upkeep share is unknown without a good dispatch reading, a metered run, or the first lifecycle entry of the period', () => {
+  const reason = runs => { const share = measuresOf(runs).measures.upkeepShare; assert.equal(share.value, null); return share.reason; };
+  assert.match(reason([RUN_A, RUN_B]), /no business run holds a good dispatch reading/);
+  assert.match(reason([UPKEEP[3]]), /no business run holds a good dispatch reading/, 'a reading with a problem is not one');
+  assert.match(reason([UPKEEP[0], UPKEEP[3]]), /no metered business run up to rw-u0/, 'a metered run after the latest reading is not in the period');
+  assert.match(reason([archived({ runId: 'rw-v1', openedAt: day(1), calls: ticketCalls('T-1', 300, 100) }), UPKEEP[2]]), /rw-v1, the first metered business run, records no first lifecycle entry/);
+});
+
 test('the command prints a table by default, the measures with --json, and refuses a missing instance or a bad argument', t => {
   const root = instanceWith([RUN_A, RUN_B]);
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -209,6 +235,7 @@ test('the command prints a table by default, the measures with --json, and refus
   assert.equal(table.status, 0, table.stderr);
   assert.match(table.stdout, /Delivery tokens per committed ticket\s+310\s+930 \/ 3\s+runs 2 of 2/);
   assert.match(table.stdout, /First-turn share\s+unknown: /);
+  assert.match(table.stdout, /Upkeep share of tokens\s+unknown: no business run holds a good dispatch reading/);
   assert.equal(run('--instance', join(root, 'absent')).status, 2);
   const unlistable = mkdtempSync(join(tmpdir(), 'kit-measures-'));
   t.after(() => rmSync(unlistable, { recursive: true, force: true }));
