@@ -103,7 +103,9 @@ export function addFinding(record, input, now) {
   const finding = checkFinding(input)
   const same = record.items.find(item => sameTitle(item.title, finding.title))
   if (same) throw new Error(`${same.id} already has this title; a recurrence keeps its first finder (${same.foundBy}): use detect or adopt on ${same.id}`)
-  const item = { id: nextId('F', record.items.map(entry => entry.id)), recordedAt: now, ...finding, adoptions: [] }
+  const id = nextId('F', record.items.map(entry => entry.id))
+  if (!isId(id, FINDING_ID)) throw new Error(`no finding id is left after ${record.items.map(entry => entry.id).sort().at(-1)}`)
+  const item = { id, recordedAt: now, ...finding, adoptions: [] }
   return { record: { ...record, items: [...record.items, item] }, item }
 }
 

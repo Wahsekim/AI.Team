@@ -130,6 +130,10 @@ test('the reader refuses a record the script did not write, and gives an empty r
   assert.throws(broken(r => { r.items[0].id = 'F-9007199254740992'; return r }), /id must be F-<number>/)
   assert.throws(broken(r => { r.items[0].extra = 1; return r }), /unknown key: extra/)
   assert.throws(broken(r => { r.items[0].adoptions = [{ id: 'A-001', at: 'yesterday', change: 'c', signal: 's', run: null }]; return r }), /at/)
+  const last = edit => { writeFileSync(join(inst, 'findings.json'), JSON.stringify(edit(structuredClone(good)))); return readFileSync(join(inst, 'findings.json'), 'utf8') }
+  const full = last(r => { r.items[0].id = 'F-999999999'; return r })
+  refused(add(inst, SYSTEM), /no finding id is left after F-999999999/)
+  assert.equal(readFileSync(join(inst, 'findings.json'), 'utf8'), full, 'a refused add writes nothing')
   writeFileSync(join(inst, 'findings.json'), '{')
   refused(run(inst, ['list']), /findings\.json is not readable/)
   refused(add(inst, SYSTEM), /findings\.json is not readable/)

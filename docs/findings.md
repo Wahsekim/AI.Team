@@ -29,7 +29,7 @@ counts (`countsOf`) for other code.
 | Field | Meaning |
 |---|---|
 | `id` | `F-001`, assigned by the script, never reused |
-| `title` | one line; a second finding with the same title (case and surrounding space ignored) is refused |
+| `title` | one line; a second finding with the same title (case and spacing ignored) is refused |
 | `foundBy` | `owner` or `system`, set at `add` and never changed |
 | `firstSeen` | where the problem was first observed: `kind` is `owner-report`, `lifecycle`, `settlement` or `signal`; `ref` is one line (a date, a lifecycle entry number, a run id or a signal id) |
 | `detection` | `null` while pending, `{ "signal": "<signal id>" }`, or `{ "undetectable": "<reason>" }` |
@@ -43,7 +43,8 @@ recorded problem is not a new finding: it keeps its first finder.
 
 ## Commands
 
-Errors exit 2 with a message that names the fix.
+Errors exit 2 with a message that names the fix. The value of a flag may not
+start with `--`, and a flag is given once.
 
 ```bash
 node kit/scripts/finding.mjs add --instance . < finding.json
