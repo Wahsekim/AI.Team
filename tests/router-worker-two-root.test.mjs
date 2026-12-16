@@ -24,7 +24,7 @@ function instance(t) {
   const tracked = execFileSync('git', ['-C', ROOT, 'ls-files', '-co', '--exclude-standard'], { encoding: 'utf8' }).split('\n')
     .filter(path => path && !/^(tests|src|docs\/design|\.github)\//.test(path));
   for (const path of tracked) { mkdirSync(dirname(join(kit, path)), { recursive: true }); cpSync(join(ROOT, path), join(kit, path)); }
-  const run = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--project-name', 'Tag List Fixture', '--product-repo', '/fixture-product-not-created', root], { encoding: 'utf8' });
+  const run = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--mode', 'specialist', '--allow-deprecated-specialist', '--project-name', 'Tag List Fixture', '--product-repo', '/fixture-product-not-created', root], { encoding: 'utf8' });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   return { root, kit, roots: { teamRoot: kit, instanceRoot: root } };
 }

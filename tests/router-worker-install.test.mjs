@@ -140,7 +140,9 @@ test('CLI: the documented path, request then install from the instance root, lea
   const installed = atTerminal([process.execPath, 'kit/scripts/team-mode.mjs', 'install', 'REQUEST.json'], f.root);
   assert.equal(installed.status, 0, installed.stdout);
   assert.match(installed.stdout, /"from": "none"/); assert.match(installed.stdout, /"stage": "mode-switched"/);
-  assert.equal(validate(f).status, 0, 'the deployment is complete after the install');
+  const validated = validate(f);
+  assert.equal(validated.status, 0, 'the deployment is complete after the install');
+  assert.doesNotMatch(validated.stdout, /team-mode: specialist mode is deprecated/, 'a Router/Worker team is not warned');
   assert.equal(bootstrap(f, '--mode', 'router-worker').status, 0);
   assert.equal(kitTree(f), kit, 'neither bootstrap nor install writes under kit/');
 });
@@ -175,12 +177,15 @@ test('an empty holiday folder, or one holding only .DS_Store, does not make a te
   assert.match(refusal(propose(packed)).reason, /already has a team \(holiday\/specialist\/manifest\.json\)/);
 });
 
-test('bootstrap records the mode; a run without --mode is refused while a Router/Worker instance has no team', t => {
+test('a run without --mode on an instance with no team is a Router/Worker run, and an installed team hires no specialist role', t => {
   const f = fresh(t);
-  assert.equal(f.read('profiles/bootstrap-mode'), 'router-worker\n');
+  assert.equal(existsSync(join(f.root, 'profiles/bootstrap-mode')), false, 'no record of the mode beside the mode profile');
   const bare = bootstrap(f);
-  assert.equal(bare.status, 1); assert.match(bare.stdout, /profiles\/bootstrap-mode records router-worker and no team is installed yet; re-run with --mode router-worker/);
+  assert.equal(bare.status, 0, bare.stdout); assert.match(bare.stdout, /RESULT: INSTANTIATED-PENDING-INTERVIEW .*no delivery role is hired/);
   assert.equal(existsSync(join(f.root, 'agents/roster.md')), false, 'no specialist roster is seeded silently');
   assert.equal(install(f).errors, undefined);
   assert.equal(bootstrap(f).status, 0, 'once the team is installed, a bare re-run is allowed');
+  const hired = bootstrap(f, '--roles', 'backend');
+  assert.equal(hired.status, 1); assert.match(hired.stdout, /--roles hires specialist delivery roles, and this team is in Router\/Worker mode/);
+  assert.equal(existsSync(join(f.root, 'agents/backend.md')), false);
 });

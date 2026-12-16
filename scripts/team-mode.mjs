@@ -130,6 +130,7 @@ if (process.argv[2] === 'switch' || process.argv[2] === 'install') {
   const result = request === null ? { errors: [{ code: 'SWITCH_REFUSED', field: 'switch', reason: 'REQUEST.json is not readable JSON' }] }
     : proposeSwitch(common);
   if (result.errors) finish(result, false);
+  if (to === 'specialist') writeSync(2, 'NOTE: specialist mode is deprecated (ADR 0010, amended 2026-12-16). This switch stays as the way back and as a recovery step; a team is meant to work in Router/Worker mode.\n');
   typedAtTerminal(result, install ? 'install this Router/Worker team' : `switch this team from ${result.from} to ${result.to}`);
   finish(switchMode({ ...common, confirm: result.digest, atTerminal: true }), true);
 }

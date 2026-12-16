@@ -105,6 +105,9 @@ test('complete deployment passes --mode deployment with DEPLOYMENT-STRUCTURALLY-
     const { code, out } = await runValidator(root, '--mode', 'deployment')
     assert.equal(code, 0, out)
     assert.match(out, /DEPLOYMENT-STRUCTURALLY-COMPLETE/)
+    assert.match(out, /WARN - team-mode: specialist mode is deprecated and gets no new feature .*migrate-to-instance\.sh first .*team-mode\.mjs switch rw REQUEST\.json/, 'a specialist team is warned, never failed; a single-root one is sent to the migration first')
+    await mkdir(join(root, 'holiday'), { recursive: true }); await writeFile(join(root, 'holiday/.switch-in-progress.json'), '{}')
+    assert.doesNotMatch((await runValidator(root, '--mode', 'deployment')).out, /team-mode: specialist mode is deprecated/, 'a team in the middle of a switch is not told to switch')
   })
 })
 

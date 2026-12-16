@@ -73,8 +73,9 @@ When the owner says `start {{PROJECT_NAME | localized at bootstrap}}` or
    `memory/pm.md` or a lessons archive whole.
 5. If this is a blank project, follow `docs/bootstrap-empty-project.md`.
 6. If this is an existing project, follow `docs/bootstrap-existing-project.md`.
-   Both bootstrap paths include the HIRING STEP (`docs/staffing.md`) before
-   wrapper instantiation, and end with `scripts/validate-team.sh` exiting 0.
+   Both bootstrap paths end with the owner installing the Router/Worker team
+   (`docs/staffing.md`, "Router/Worker mode") and `scripts/validate-team.sh`
+   exiting 0. The HIRING STEP is for a specialist team, a deprecated mode.
    The owner's side of the contract (decision SLA, spot review, SAFE-MODE):
    `docs/owner-contract.md`.
 7. Run one cycle only, report, and sleep — unless the owner delegated a

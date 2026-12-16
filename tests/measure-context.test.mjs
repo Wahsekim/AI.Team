@@ -62,7 +62,7 @@ function instance(t) {
     .filter(path => path && (path === 'docs/design/router-worker/batch.md' || !/^(tests|docs\/design|\.github)\//.test(path)))) {
     mkdirSync(dirname(join(kit, path)), { recursive: true }); cpSync(join(ROOT, path), join(kit, path))
   }
-  const boot = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--project-name', 'Meter Fixture', root], { encoding: 'utf8' })
+  const boot = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--mode', 'specialist', '--allow-deprecated-specialist', '--project-name', 'Meter Fixture', root], { encoding: 'utf8' })
   assert.equal(boot.status, 0, boot.stdout + boot.stderr)
   mkdirSync(join(root, '.claude/agents'), { recursive: true })
   writeFileSync(join(root, '.claude/agents/meter-fixture-backend.md'), '---\nname: "meter-fixture-backend"\n---\n\nRead agents/backend.md, profiles/project.md and profiles/stack.md.\n')

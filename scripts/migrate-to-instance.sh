@@ -203,10 +203,12 @@ if [ "$DRY" = 1 ]; then
   exit 0
 fi
 
+# A single-root deployment is a specialist team: it is moved as one, and its owner switches it afterwards.
+SPECIALIST=(--mode specialist --allow-deprecated-specialist)
 if [ -n "$PROJECT_NAME" ]; then
-  BOUT=$(bash "$SCRIPT_DIR/bootstrap-team.sh" --project-name "$PROJECT_NAME" "$NEW" 2>&1) || { printf '%s\n' "$BOUT" | tail -3; failmig "bootstrap: two-root bootstrap failed"; }
+  BOUT=$(bash "$SCRIPT_DIR/bootstrap-team.sh" "${SPECIALIST[@]}" --project-name "$PROJECT_NAME" "$NEW" 2>&1) || { printf '%s\n' "$BOUT" | tail -3; failmig "bootstrap: two-root bootstrap failed"; }
 else
-  BOUT=$(bash "$SCRIPT_DIR/bootstrap-team.sh" "$NEW" 2>&1) || { printf '%s\n' "$BOUT" | tail -3; failmig "bootstrap: two-root bootstrap failed"; }
+  BOUT=$(bash "$SCRIPT_DIR/bootstrap-team.sh" "${SPECIALIST[@]}" "$NEW" 2>&1) || { printf '%s\n' "$BOUT" | tail -3; failmig "bootstrap: two-root bootstrap failed"; }
 fi
 printf '%s\n' "$BOUT" | grep -E '^(DONE|WARN|TODO) ' || true
 printf '%s\n' "$BOUT" | tail -1

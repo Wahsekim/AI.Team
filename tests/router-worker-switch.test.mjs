@@ -110,6 +110,11 @@ test('CLI: a switch is confirmed only by a code typed at an interactive terminal
   const proposed = run(...args);
   assert.equal(proposed.status, 2, 'a proposal is not a switch'); const proposal = JSON.parse(proposed.stdout);
   assert.equal(proposal.stage, 'switch-proposed'); assert.match(proposed.stderr, /interactive terminal/); assert.equal(existsSync(join(f.root, 'holiday')), false);
+  assert.doesNotMatch(proposed.stderr, /deprecated/);
+  assert.ok(Array.isArray(JSON.parse(run('switch', 'specialist', '--instance', f.root, '--product-root', f.product).stderr).errors), 'a refusal stays one JSON document');
+  const live = fixture(t, { switched: [] }), back = run('switch', 'specialist', '--instance', live.root, '--product-root', live.product);
+  assert.equal(back.status, 2); assert.equal(JSON.parse(back.stdout).to, 'specialist');
+  assert.match(back.stderr, /^NOTE: specialist mode is deprecated \(ADR 0010, amended 2026-12-16\)/, 'the way back stays, and says what it leads to');
   assert.equal(run(...args, '--confirm', proposal.digest).status, 1, 'the digest on the command line is no longer a confirmation');
   assert.equal(spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', input: proposal.digest.slice(-8) + '\n' }).status, 2, 'nor is the code on a pipe');
   assert.equal(existsSync(join(f.root, 'holiday')), false);

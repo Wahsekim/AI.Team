@@ -17,10 +17,11 @@ kit for attended, low-sensitivity pilots that you can roll back. [SECURITY.md](S
 - **A persistent PM and ephemeral workers.** The PM is the main session. It
   dispatches every worker and is the only session that commits. A worker does
   one task and ends. See [agents/pm.md](agents/pm.md).
-- **Two team modes.** The specialist team, one role per profession, is the
-  default. Router/Worker mode gives each ticket to common workers by duty
+- **Router/Worker mode.** A team gives each ticket to common workers by duty
   (`exec`, `check`, `guard`) and runs a cycle as one batch
-  ([ADR 0010](decisions/0010-router-worker-second-mode.md)).
+  ([ADR 0010](decisions/0010-router-worker-second-mode.md)). The earlier
+  specialist mode, one role per profession, is deprecated: a team that has one
+  keeps working, and no new feature is built for it.
 - **Kit and instance in two roots.** A project keeps this repository
   read-only as `kit/` inside its instance root, which holds all project state.
   A kit upgrade never conflicts with that state
@@ -36,8 +37,8 @@ kit for attended, low-sensitivity pilots that you can roll back. [SECURITY.md](S
 
 ### Features
 
-- Bootstrap on a blank project or an existing codebase, with a hiring step
-  that starts from PM, one builder and one verifier.
+- Bootstrap on a blank project or an existing codebase; the owner installs
+  the Router/Worker team after the interview.
 - A loop engine (`run-n-rounds`) with a hard round count, a token gate, a
   verification gate and a guardian audit.
 - Router/Worker batches (`scripts/rw-batch.mjs`) with a lock, write limits
@@ -85,9 +86,8 @@ kit for attended, low-sensitivity pilots that you can roll back. [SECURITY.md](S
 
    Bootstrap copies the seeds into the instance root, copies the loop engine
    and records the kit commit in `kit.lock`. It never writes under `kit/`.
-   For a Router/Worker team add `--mode router-worker`: no specialist roster
-   is seeded, and after the interview you install the team with
-   `node kit/scripts/team-mode.mjs install REQUEST.json`
+   No roster is seeded: after the interview you install the Router/Worker
+   team with `node kit/scripts/team-mode.mjs install REQUEST.json`
    ([docs/staffing.md](docs/staffing.md)).
 2. Open Claude Code in the instance root with access to the product, and say
    `start team`:
@@ -97,8 +97,9 @@ kit for attended, low-sensitivity pilots that you can roll back. [SECURITY.md](S
    ```
 
    The PM runs the bootstrap interview: the first-start placeholders
-   ([docs/lazy-placeholders.md](docs/lazy-placeholders.md)), the hiring step
-   and the team mode ([docs/staffing.md](docs/staffing.md)), then
+   ([docs/lazy-placeholders.md](docs/lazy-placeholders.md)) and the request
+   for the team install ([docs/staffing.md](docs/staffing.md), "Router/Worker
+   mode"), then
    [docs/bootstrap-empty-project.md](docs/bootstrap-empty-project.md) or
    [docs/bootstrap-existing-project.md](docs/bootstrap-existing-project.md).
 3. For unattended runs, add the hooks from

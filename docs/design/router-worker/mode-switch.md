@@ -175,12 +175,16 @@ command (above).
 
 ## A first install
 
-An instance bootstrapped with `bootstrap-team.sh --mode router-worker` has no
+An instance bootstrapped with `bootstrap-team.sh` (with `--mode router-worker`
+or, since the amendment of 2026-12-16 to ADR 0010, with no `--mode`) has no
 team: no roster, no mode profile, no wrapper, no delivery role file under
 `agents/`, nothing in `holiday/` but a `.DS_Store`, and no `MODE SWITCH` line
 in `pm-decisions.md`. Any one of these classes it as having a team, and the
-refusal names it. Bootstrap records the mode in `profiles/bootstrap-mode`, and
-a later run without `--mode` is refused until the team is installed. `install
+refusal names it. A later bootstrap run without `--mode` is a Router/Worker
+run again, and seeds no roster. A team installed this way has no packed
+specialist team: `switch specialist` refuses it, so the rebuild of the
+write-boundary file by two switches, which `before` names when that file is
+missing, is not open to it. `install
 REQUEST.json` is the first switch into Router/Worker mode for it, with the
 same proposal, staging, validator, journal, lock, write-limit hook and
 confirmation at a terminal. The proposal says `"from": "none"` and packs

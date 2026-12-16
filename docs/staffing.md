@@ -12,7 +12,11 @@ not-hired` (`agents/roster.template.md`). Wrappers exist ONLY for `active`
 rows; `scripts/validate-team.sh` enforces exactly that (non-active rows are
 skipped by the wrapper check).
 
-## Minimum Viable Team (default)
+## Minimum Viable Team (specialist team)
+
+This section and the ones down to "Anti-patterns" staff a specialist team, a
+mode that is deprecated (ADR 0010, amendment of 2026-12-16). A new team is a
+Router/Worker team: go to "Router/Worker mode" below.
 
 PM + 1 builder + 1 verifier. Concretely: `pm` (main session), one shipping
 role matched to the dominant surface (usually `backend` or `frontend`), and
@@ -92,11 +96,11 @@ Every staffing change, both directions:
 
 ## Router/Worker mode
 
-When the owner chose `router-worker` at the mode step
-([ADR 0010](../decisions/0010-router-worker-second-mode.md)), no role is hired
-by hand. The instance is bootstrapped with `kit/scripts/bootstrap-team.sh
---mode router-worker`, which seeds no roster; its verdict is
-`INSTANTIATED-PENDING-INSTALL` once the interview is done. Then:
+A new team is a Router/Worker team
+([ADR 0010](../decisions/0010-router-worker-second-mode.md)): no role is hired
+by hand. The instance is
+bootstrapped with `kit/scripts/bootstrap-team.sh`, which seeds no roster; its
+verdict is `INSTANTIATED-PENDING-INSTALL` once the interview is done. Then:
 
 1. The PM drafts the request from the project profile:
    `node kit/scripts/team-mode.mjs request --instance . > REQUEST.json`
