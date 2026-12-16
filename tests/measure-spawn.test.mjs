@@ -276,3 +276,51 @@ test('workflow agents take finished from the run journal: result recorded = true
   assert.match(stderr, /WARN - partial: agent open1 finished=false/)
   assert.match(stderr, /WARN - partial\?: 2 subagent\(s\)/)
 })
+
+test('the first turn is the first message id, its four classes the max over its streamed entries; turns stay uniqueMessages', async () => {
+  const s = baseSession()
+  const { stdout } = await exec('node', [SCRIPT, s.sessionDir, '--json'])
+  const out = JSON.parse(stdout)
+  const a1 = out.subagents.find(a => a.agentId === 'a1')
+  assert.deepEqual(a1.firstTurn, { input: 2, cacheCreate: 20000, cacheRead: 0, output: 120 })
+  assert.equal(a1.uniqueMessages, 2)
+  assert.equal(a1.harnessEq, 20005, 'the lifecycle figure is unchanged')
+  const empty = makeSession({ mainRows: [], agents: [{ id: 'e', meta: { finished: true }, rows: [] }] })
+  const r = JSON.parse((await exec('node', [SCRIPT, empty.sessionDir, '--json'])).stdout)
+  assert.equal(r.subagents[0].firstTurn, null, 'no assistant entry: no first turn, not a turn of 0')
+})
+
+const toolTurn = (id, u, agentId, blocks) => {
+  const row = assistant(id, u, agentId)
+  row.message.content = blocks.map(([blockId, name]) => ({ type: 'tool_use', id: blockId, name, input: {} }))
+  return row
+}
+
+test('--by-type tables calls, turns, first-turn tokens and tool calls per agent type, MCP tools by server only', async () => {
+  const s = makeSession({
+    mainRows: [],
+    agents: [
+      { id: 'x1', meta: { agentType: 'sample-exec', finished: true }, rows: [
+        toolTurn('x1a', usage(1, 100, 0, 5), 'x1', [['tu1', 'Read']]),
+        toolTurn('x1a', usage(1, 100, 0, 9), 'x1', [['tu1', 'Read'], ['tu2', 'Grep']]), // streamed again: tu1 counted once
+        toolTurn('x1b', usage(1, 10, 500, 7), 'x1', [['tu3', 'mcp__sample-server__do_thing'], ['tu4', 'Read']]),
+        assistant('x1c', usage(1, 5, 600, 3), 'x1'),
+      ] },
+      { id: 'x2', meta: { agentType: 'sample-exec', finished: true }, rows: [
+        toolTurn('x2a', usage(3, 300, 0, 2), 'x2', [['tu5', 'Bash']]),
+      ] },
+      { id: 'c1', meta: { agentType: 'sample-check', finished: true }, rows: [assistant('c1a', usage(2, 50, 0, 1), 'c1')] },
+    ],
+  })
+  const { stdout } = await exec('node', [SCRIPT, s.sessionDir, '--by-type', '--json'])
+  const out = JSON.parse(stdout)
+  assert.deepEqual(out.byType, [
+    { agentType: 'sample-check', calls: 1, turns: 1, firstTurnTokens: 52, toolCalls: {}, perCall: { turns: 1, firstTurnTokens: 52, toolCalls: {} } },
+    { agentType: 'sample-exec', calls: 2, turns: 4, firstTurnTokens: 404, toolCalls: { Bash: 1, Grep: 1, Read: 2, 'mcp__sample-server': 1 },
+      perCall: { turns: 2, firstTurnTokens: 202, toolCalls: { Bash: 0.5, Grep: 0.5, Read: 1, 'mcp__sample-server': 0.5 } } },
+  ])
+  assert.doesNotMatch(stdout, /do_thing/, 'an MCP tool is named by its server only')
+  const text = (await exec('node', [SCRIPT, s.sessionDir, '--by-type'])).stdout
+  assert.match(text, /sample-exec\s+2\s+2\s+202\b.*Read 1, Bash 0\.5/)
+  assert.doesNotMatch(text, /do_thing/)
+})

@@ -5,7 +5,7 @@
 // budget delta.
 //
 // Usage: node scripts/measure-spawn.mjs <session-dir|transcript.jsonl>
-//                                        [--agent <id>] [--pricing <file>] [--json]
+//                                        [--agent <id>] [--pricing <file>] [--by-type] [--json]
 //
 // Layout read (verified 2026-10-14 on this machine):
 //   <sessionId>.jsonl                               main session; Agent-tool
@@ -31,6 +31,12 @@
 // a missing flag (older runtime, or still running) gets one summary WARN.
 // Workflow agents have no flag in meta.json: theirs is read from the run's
 // journal.jsonl (a `result` entry = finished, `started` only = not finished).
+//
+// A turn is one unique message id (uniqueMessages); firstTurn is the first id's
+// four classes, null when there is none. toolCalls counts tool_use blocks by
+// name, deduplicated by block id; an MCP tool counts under `mcp__<server>`.
+// --by-type prints, per agent type: calls, turns, first-turn harness_eq and
+// tool calls, in total and per call.
 
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -41,17 +47,18 @@ const CLASSES = ['input', 'cacheCreate', 'cacheRead', 'output']
 const die = (msg, code = 1) => { console.error(`FAIL - ${msg}`); process.exit(code) }
 
 function parseArgs(argv) {
-  const opts = { path: null, agent: null, pricing: null, json: false }
+  const opts = { path: null, agent: null, pricing: null, json: false, byType: false }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--json') opts.json = true
+    else if (a === '--by-type') opts.byType = true
     else if (a === '--agent') opts.agent = argv[++i] ?? die('args: --agent needs an id')
     else if (a === '--pricing') opts.pricing = argv[++i] ?? die('args: --pricing needs a file')
     else if (a.startsWith('-')) die(`args: unknown flag '${a}'`)
     else if (opts.path) die('args: only one path accepted')
     else opts.path = a
   }
-  if (!opts.path) die('args: usage: measure-spawn.mjs <session-dir|transcript.jsonl> [--agent <id>] [--pricing <file>] [--json]')
+  if (!opts.path) die('args: usage: measure-spawn.mjs <session-dir|transcript.jsonl> [--agent <id>] [--pricing <file>] [--by-type] [--json]')
   return opts
 }
 
@@ -80,6 +87,20 @@ function readEntries(file) {
   return entries
 }
 
+const toolName = name => (name.startsWith('mcp__') ? `mcp__${name.split('__')[1]}` : name)
+
+function countTools(content, key, seen, counts) {
+  if (!Array.isArray(content)) return
+  content.forEach((block, i) => {
+    if (block?.type !== 'tool_use' || typeof block.name !== 'string') return
+    const id = block.id ?? `${key}#${i}`
+    if (seen.has(id)) return
+    seen.add(id)
+    const name = toolName(block.name)
+    counts[name] = (counts[name] ?? 0) + 1
+  })
+}
+
 function sumAssistant(file, entries) {
   // Per message id keep the MAX of each field: streamed entries repeat the id
   // and the first chunk sometimes under-reports output_tokens (corpus check
@@ -88,6 +109,8 @@ function sumAssistant(file, entries) {
   const models = new Set()
   let entryCount = 0
   let duplicates = 0
+  const seenTools = new Set()
+  const toolCalls = {}
   for (const { e, line } of entries) {
     if (e.type !== 'assistant') continue
     entryCount++
@@ -102,7 +125,9 @@ function sumAssistant(file, entries) {
     const prev = byKey.get(key)
     if (prev) duplicates++
     byKey.set(key, TOKEN_FIELDS.map((f, i) => Math.max(prev?.[i] ?? 0, usage[f])))
+    countTools(e.message?.content, key, seenTools, toolCalls)
   }
+  const first = byKey.values().next().value
   const t = { input: 0, cacheCreate: 0, cacheRead: 0, output: 0 }
   for (const v of byKey.values()) CLASSES.forEach((c, i) => { t[c] += v[i] })
   return {
@@ -112,6 +137,8 @@ function sumAssistant(file, entries) {
     uniqueMessages: byKey.size,
     harnessEq: t.input + t.cacheCreate,
     total: t.input + t.cacheCreate + t.cacheRead + t.output,
+    firstTurn: first ? Object.fromEntries(CLASSES.map((c, i) => [c, first[i]])) : null,
+    toolCalls,
     models: [...models],
   }
 }
@@ -266,7 +293,39 @@ function printText(out) {
   console.log(`subagents: ${out.subagents.length} file(s), harness_eq=${subEq} (-> lifecycle Tokens:), total=${sub}${out.pricingTableVersion ? ` (pricing ${out.pricingTableVersion})` : ' (unpriced: no --pricing table)'}`)
 }
 
+const perCall = (value, calls) => Math.round((value / calls) * 100) / 100
+const mapValues = (obj, f) => Object.fromEntries(Object.entries(obj).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, f(v)]))
+
+function byType(subagents) {
+  const groups = new Map()
+  for (const r of subagents) {
+    const g = groups.get(r.agentType) ?? { agentType: r.agentType, calls: 0, turns: 0, firstTurnTokens: 0, toolCalls: {} }
+    g.calls++
+    g.turns += r.uniqueMessages
+    g.firstTurnTokens += r.firstTurn ? r.firstTurn.input + r.firstTurn.cacheCreate : 0
+    for (const [name, n] of Object.entries(r.toolCalls)) g.toolCalls[name] = (g.toolCalls[name] ?? 0) + n
+    groups.set(r.agentType, g)
+  }
+  return [...groups.values()].sort((a, b) => String(a.agentType).localeCompare(String(b.agentType))).map(g => ({
+    ...g,
+    toolCalls: mapValues(g.toolCalls, n => n),
+    perCall: { turns: perCall(g.turns, g.calls), firstTurnTokens: perCall(g.firstTurnTokens, g.calls), toolCalls: mapValues(g.toolCalls, n => perCall(n, g.calls)) },
+  }))
+}
+
+function printByType(rows) {
+  console.log(`${'type'.padEnd(24)} ${'calls'.padEnd(6)} ${'turns'.padEnd(7)} ${'first_turn'.padEnd(10)} tool calls (per call)`)
+  for (const r of rows) {
+    const tools = Object.entries(r.perCall.toolCalls).sort(([a, x], [b, y]) => y - x || a.localeCompare(b)).map(([name, n]) => `${name} ${n}`).join(', ')
+    console.log(`${String(r.agentType ?? '-').padEnd(24)} ${String(r.calls).padEnd(6)} ${String(r.perCall.turns).padEnd(7)} ${String(r.perCall.firstTurnTokens).padEnd(10)} ${tools || '-'}`)
+  }
+}
+
 const opts = parseArgs(process.argv.slice(2))
 const out = measure(opts)
-if (opts.json) console.log(JSON.stringify(out, null, 2))
+if (opts.byType) {
+  const rows = byType(out.subagents)
+  if (opts.json) console.log(JSON.stringify({ byType: rows }, null, 2))
+  else printByType(rows)
+} else if (opts.json) console.log(JSON.stringify(out, null, 2))
 else printText(out)
