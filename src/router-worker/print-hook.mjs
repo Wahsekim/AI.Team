@@ -12,14 +12,15 @@ const FIXES = {
 
 // The note for the PM after a large result; null for a subagent's call, another tool or a result within the limit.
 export function printNote(input) {
-  const fix = typeof input?.agent_type === 'string' ? null : FIXES[input?.tool_name];
-  const size = input?.tool_response === undefined ? 0 : JSON.stringify(input.tool_response).length;
-  if (!fix || size <= fix.limit) return null;
+  if (typeof input?.agent_type === 'string' || !Object.hasOwn(FIXES, input?.tool_name ?? '')) return null;
+  const fix = FIXES[input.tool_name], size = input.tool_response === undefined ? 0 : JSON.stringify(input.tool_response).length;
+  if (size <= fix.limit) return null;
   return `This ${input.tool_name} result is ${size} characters and stays in the PM session's context: next time ${fix.bound}, or give long reading to a worker and keep its conclusion. `
     + 'Long text for the owner goes to a file, and the reply gives its path and a summary.';
 }
 
-const ours = hook => /[\\/]pm-large-output\.mjs"$/.test(hook?.command ?? '');
+// Ours is the exact form the registration writes, whatever the kit's root: a team's hook that only names the file is the team's.
+const ours = hook => hook?.type === 'command' && typeof hook.command === 'string' && /^node "[^"]*[\\/]scripts[\\/]hooks[\\/]pm-large-output\.mjs"$/.test(hook.command);
 const holdsOurs = entry => Array.isArray(entry?.hooks) && entry.hooks.some(ours);
 const entryFor = hookPath => ({ matcher: MATCHER, hooks: [{ type: 'command', command: `node "${hookPath}"` }] });
 
@@ -27,8 +28,11 @@ const entryFor = hookPath => ({ matcher: MATCHER, hooks: [{ type: 'command', com
 const withoutOurs = entries => entries.map(entry => (holdsOurs(entry) ? { ...entry, hooks: entry.hooks.filter(hook => !ours(hook)) } : entry))
   .filter((entry, i) => !holdsOurs(entries[i]) || entry.hooks.length > 0);
 
-export const hasPrintHook = (settings, hookPath) => (settings.hooks?.[EVENT] ?? [])
-  .some(entry => entry?.matcher === MATCHER && entry.hooks?.some(hook => hook?.command === `node "${hookPath}"`));
+// Registered means one registration of ours, at this path, under our matcher: a second one at an old path is a gap.
+export function hasPrintHook(settings, hookPath) {
+  const owned = (settings.hooks?.[EVENT] ?? []).filter(holdsOurs).flatMap(entry => entry.hooks.filter(ours).map(hook => ({ matcher: entry.matcher, command: hook.command })));
+  return owned.length === 1 && owned[0].matcher === MATCHER && owned[0].command === `node "${hookPath}"`;
+}
 
 export const withPrintHook = (settings, hookPath) => ({ ...settings, hooks: { ...settings.hooks, [EVENT]: [...withoutOurs(settings.hooks?.[EVENT] ?? []), entryFor(hookPath)] } });
 

@@ -47,3 +47,29 @@ test('the large-output hook is registered under PostToolUse for Bash and Read, r
   assert.deepEqual(withoutPrintHook(withPrintHook({ model: 'x' }, path)), { model: 'x' });
   const plain = { model: 'x' }; assert.equal(withoutPrintHook(plain), plain, 'nothing to remove: the settings are returned as they are');
 });
+
+test('a team hook that only names the file is the team\'s: neither the registration nor the removal takes it', () => {
+  const path = '/kit/scripts/hooks/pm-large-output.mjs';
+  const theirs = [{ type: 'command', command: 'sh audit.sh "/project/pm-large-output.mjs"' }, { type: 'command', command: 'node "/project/pm-large-output.mjs"' }, { type: 'prompt', command: `node "${path}"` }];
+  const settings = { hooks: { PostToolUse: [{ matcher: 'Bash', hooks: theirs }] } };
+  assert.deepEqual(withPrintHook(settings, path).hooks.PostToolUse[0], settings.hooks.PostToolUse[0]);
+  assert.equal(withoutPrintHook(settings), settings);
+  assert.deepEqual(withoutPrintHook(withPrintHook(settings, path)), settings);
+});
+
+test('two registrations, an old kit path beside the current one, are not a registered hook until the registration makes them one', () => {
+  const path = '/kit/scripts/hooks/pm-large-output.mjs', entry = at => ({ matcher: 'Bash|Read', hooks: [{ type: 'command', command: `node "${at}"` }] });
+  const doubled = { hooks: { PostToolUse: [entry('/old/kit/scripts/hooks/pm-large-output.mjs'), entry(path)] } };
+  assert.equal(hasPrintHook(doubled, path), false);
+  assert.deepEqual(withPrintHook(doubled, path), { hooks: { PostToolUse: [entry(path)] } });
+  assert.equal(hasPrintHook(withPrintHook(doubled, path), path), true);
+});
+
+test('a tool name that is a property of every object gets no note', () => {
+  for (const tool of ['constructor', 'toString', '__proto__']) assert.equal(printNote(call(tool, 20000)), null, tool);
+});
+
+test('the hook exits 0 when nothing reads its note', () => {
+  const run = spawnSync('sh', ['-c', `{ sleep 0.3; node "${HOOK}"; echo $? >&2; } | true`], { input: JSON.stringify(call('Bash', 20000)), encoding: 'utf8', env: { PATH: process.env.PATH } });
+  assert.equal(run.stderr.trim(), '0');
+});
