@@ -29,6 +29,7 @@ import { undelivered } from './batch-deliver.mjs';
 import { lessonsWellFormed, unindexedLessons, LESSONS_FILE, MAX_LESSONS } from './lessons.mjs';
 import { readingsAtOpen } from './dispatch-reading.mjs';
 import { originProblem, originDropped, originReason } from './scan-decisions.mjs';
+import { planChecksOf } from './plan-checks.mjs';
 
 // ADR 0010, decisions 8 to 12: the one command a PM runs before a batch in a standing Router/Worker team.
 // It builds the engine's inputs from the PM's tickets, checks the product repository, computes the ceiling,
@@ -556,6 +557,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     try { bundle = loadMethods(); } catch (error) { if (error instanceof MethodError) need(false, `The kit's method catalog cannot be verified (${error.message}); nothing was started. Restore the kit's pinned config/router-worker/catalog.json and agents/skill-packs/ files`); throw error; }
     const choices = methodChoices(bundle);
     checkBatch(batch, new Set(archived.map(entry => entry.id.toLowerCase())), choices);
+    const plan = planChecksOf({ instance, tickets: batch.tickets }); need(!plan.refusal, plan.refusal?.reason, plan.refusal?.code);
     const unindexed = unindexedLessons(instance, batch.tickets);
     need(!unindexed.length, `These lessons are not in the index ${LESSONS_FILE}: ${unindexed.join('; ')}. A ticket names only lessons the index holds: drop the id, or have the Coach add the lesson first. Nothing was started`);
     // Read again under the lock below; checked now as well, since it needs nothing from the product.
@@ -690,7 +692,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
       ...(runsAgain.length ? { runsAgain } : {}), ...(team ? { packages: { file: PACKAGES, digest: team.digest, packages: team.packages.map(({ name, dir, interfaces }) => ({ name, dir, interfaces })) } } : {}), sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands, review, reviewWrappers, reviewEstimate: estimated, triggerChanges: triggerChanges(lastFrozen, review), outsideCommits: outside, ...(setup ? { setup } : {}),
       // The files the sections of the arguments were rendered from; smoke-verify walks each section by these sizes and digests.
       workerRules: Object.fromEntries(Object.entries(rules).map(([name, { path, digest: sealed, text }]) => [name, { path, digest: sealed, bytes: Buffer.byteLength(text) }])),
-      readings, launchManifest: manifest ? 'chained' : 'absent', kit: { commit: pinnedKit(instance) }, runRecord: frozen.record, args: frozen.args, launch: { script: LAUNCH_FILE, digest: bytesDigest(script) } };
+      readings, planChecks: plan.checks, launchManifest: manifest ? 'chained' : 'absent', kit: { commit: pinnedKit(instance) }, runRecord: frozen.record, args: frozen.args, launch: { script: LAUNCH_FILE, digest: bytesDigest(script) } };
     const record = { ...body, digest: digest(body) };
     // The ledger lines come before the record: a before that dies between leaves lines of a batch that never opened, which
     // the next before writes again, and never an open batch the ledger does not name.

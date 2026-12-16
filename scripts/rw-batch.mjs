@@ -78,10 +78,14 @@
 //   Records the PM's decision on a candidate of an accepted scan in reviews/scan-decisions.jsonl; a later one on the same candidate
 //   replaces it. queued also prints the ticket content to complete: title, goal, acceptance and `origin`. A ticket with an origin
 //   is reviewed by the Architect on every path it changes; before refuses one whose candidate is not queued, and a fourth ticket of a scan.
+// plan-check DRAFT.json --instance <instance-root>   (the draft may also come last)
+//   Runs only the plan checks of profiles/plan-checks.json on a draft batch (batch-reference.md, "Plan checks") and prints each
+//   rule's mode, whether it applied and its findings. Writes nothing. Its own exit codes, a contract: 0 no finding or hints
+//   only, 1 a rule in refuse mode found something (each on stderr as "PLAN_CHECK_REFUSED <rule> <ticket>: ..."), 2 wrong arguments, a draft that cannot be read or a malformed configuration.
 // monitoring --instance <instance-root>
 //   Read only: the newest 10 archived batches, each with the status of the PM's attestation of its run (reconcile-run.mjs
 //   --monitoring): complete, partial, or missing when no one attested it. Missing never means that no stop occurred.
-// No model or network. Exit 0 done and clean, 2 refused or in review, 1 usage.
+// No model or network. Exit 0 done and clean, 2 refused or in review, 1 usage; plan-check has its own codes, above.
 import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -98,6 +102,7 @@ import { judgeReview, recordNoAnswer } from '../src/router-worker/review-judge.m
 import { resolveBatch } from '../src/router-worker/review-resolve.mjs';
 import { saveLeftWork } from '../src/router-worker/batch-left.mjs';
 import { decideCandidate } from '../src/router-worker/scan-decisions.mjs';
+import { loadPlanChecks, runPlanChecks, refusedLines, hintLines, draftReadable, REFUSED } from '../src/router-worker/plan-checks.mjs';
 import { periodicBrief, judgePeriodic, recordPeriodicNoAnswer, outsideBrief, judgeOutside, recordOutsideNoAnswer, scanBrief, judgeScan, recordScanNoAnswer } from '../src/router-worker/review-periodic.mjs';
 import { monitoringOf, archivedMonitoring, MEANING } from '../src/router-worker/monitoring.mjs';
 import { smokeFor, smokeLine } from '../src/router-worker/smoke-evidence.mjs';
@@ -111,7 +116,7 @@ const print = result => { if (result.errors) { console.error(JSON.stringify(resu
 const receiptAsked = argv => argv.at(-1) === '--receipt' ? [argv.slice(0, -1), true] : [argv, false];
 // A settlement is kept with its batch: in the archive once the batch is there.
 const settledAs = (record, root, short) => { if (!short || record.errors) return record; const archived = join(resolve(root), ARCHIVE, record.runId, 'settlement.json'); return settleReceipt(record, existsSync(archived) ? archived : join(resolve(root), SETTLE_FILE)); };
-const USAGE = 'usage:node scripts/rw-batch.mjs before BATCH.json --instance <instance-root> [--start-as-is] [--receipt]\n       node scripts/rw-batch.mjs after RESULT.json --instance <instance-root> [--receipt]\n       node scripts/rw-batch.mjs settle METER.json --instance <instance-root> [--run <run id>] [--receipt]\n       node scripts/rw-batch.mjs settle --not-metered "<reason>" --instance <instance-root> [--run <run id>] [--receipt]\n       node scripts/rw-batch.mjs deliver --instance <instance-root> --run <run id> --state <pushed|pipeline-passed|pipeline-failed|merged|abandoned> [--ref <branch or merge request>] [--note "<text>"]\n       node scripts/rw-batch.mjs review-brief --reviewer <security|architect> --instance <instance-root> [--ticket <id> ...]\n       node scripts/rw-batch.mjs review --reviewer <security|architect> --transcript <agent-*.jsonl> --instance <instance-root> [REPORT.json]\n       node scripts/rw-batch.mjs review --no-answer "<reason>" --reviewer <security|architect> --instance <instance-root>\n       node scripts/rw-batch.mjs resolve --instance <instance-root>\n       node scripts/rw-batch.mjs commit --instance <instance-root> [--not-verified "<reason>"]\n       node scripts/rw-batch.mjs periodic-brief --reviewer <security|architect> --instance <instance-root>\n       node scripts/rw-batch.mjs periodic --reviewer <security|architect> --transcript <agent-*.jsonl> --instance <instance-root> [--meter METER.json] [REPORT.json]\n       node scripts/rw-batch.mjs periodic --no-answer "<reason>" --reviewer <security|architect> --instance <instance-root>\n       node scripts/rw-batch.mjs outside-brief --reviewer <security|architect> --instance <instance-root> [--commit <sha> ...]\n       node scripts/rw-batch.mjs outside --reviewer <security|architect> --transcript <agent-*.jsonl> --instance <instance-root> [--meter METER.json] [REPORT.json]\n       node scripts/rw-batch.mjs outside --no-answer "<reason>" --reviewer <security|architect> --instance <instance-root>\n       node scripts/rw-batch.mjs scan-brief --instance <instance-root>\n       node scripts/rw-batch.mjs scan --transcript <agent-*.jsonl> --instance <instance-root> [--meter METER.json] [REPORT.json]\n       node scripts/rw-batch.mjs scan --no-answer "<reason>" --instance <instance-root>\n       node scripts/rw-batch.mjs scan-decide --instance <instance-root> --scan <scan id> --candidate C-<n> --outcome queued|rejected|shelved --reason "<why>"\n       node scripts/rw-batch.mjs abort --instance <instance-root>\n       node scripts/rw-batch.mjs left --instance <instance-root> [--run <run id>]\n       node scripts/rw-batch.mjs monitoring --instance <instance-root>';
+const USAGE = 'usage:node scripts/rw-batch.mjs before BATCH.json --instance <instance-root> [--start-as-is] [--receipt]\n       node scripts/rw-batch.mjs after RESULT.json --instance <instance-root> [--receipt]\n       node scripts/rw-batch.mjs settle METER.json --instance <instance-root> [--run <run id>] [--receipt]\n       node scripts/rw-batch.mjs settle --not-metered "<reason>" --instance <instance-root> [--run <run id>] [--receipt]\n       node scripts/rw-batch.mjs deliver --instance <instance-root> --run <run id> --state <pushed|pipeline-passed|pipeline-failed|merged|abandoned> [--ref <branch or merge request>] [--note "<text>"]\n       node scripts/rw-batch.mjs review-brief --reviewer <security|architect> --instance <instance-root> [--ticket <id> ...]\n       node scripts/rw-batch.mjs review --reviewer <security|architect> --transcript <agent-*.jsonl> --instance <instance-root> [REPORT.json]\n       node scripts/rw-batch.mjs review --no-answer "<reason>" --reviewer <security|architect> --instance <instance-root>\n       node scripts/rw-batch.mjs resolve --instance <instance-root>\n       node scripts/rw-batch.mjs commit --instance <instance-root> [--not-verified "<reason>"]\n       node scripts/rw-batch.mjs periodic-brief --reviewer <security|architect> --instance <instance-root>\n       node scripts/rw-batch.mjs periodic --reviewer <security|architect> --transcript <agent-*.jsonl> --instance <instance-root> [--meter METER.json] [REPORT.json]\n       node scripts/rw-batch.mjs periodic --no-answer "<reason>" --reviewer <security|architect> --instance <instance-root>\n       node scripts/rw-batch.mjs outside-brief --reviewer <security|architect> --instance <instance-root> [--commit <sha> ...]\n       node scripts/rw-batch.mjs outside --reviewer <security|architect> --transcript <agent-*.jsonl> --instance <instance-root> [--meter METER.json] [REPORT.json]\n       node scripts/rw-batch.mjs outside --no-answer "<reason>" --reviewer <security|architect> --instance <instance-root>\n       node scripts/rw-batch.mjs scan-brief --instance <instance-root>\n       node scripts/rw-batch.mjs scan --transcript <agent-*.jsonl> --instance <instance-root> [--meter METER.json] [REPORT.json]\n       node scripts/rw-batch.mjs scan --no-answer "<reason>" --instance <instance-root>\n       node scripts/rw-batch.mjs scan-decide --instance <instance-root> --scan <scan id> --candidate C-<n> --outcome queued|rejected|shelved --reason "<why>"\n       node scripts/rw-batch.mjs abort --instance <instance-root>\n       node scripts/rw-batch.mjs left --instance <instance-root> [--run <run id>]\n       node scripts/rw-batch.mjs monitoring --instance <instance-root>\n       node scripts/rw-batch.mjs plan-check DRAFT.json --instance <instance-root>';
 if (['abort', 'commit', 'resolve'].includes(process.argv[2])) {
   const [flag, root, ...extra] = process.argv.slice(3), notVerified = process.argv[2] === 'commit' && extra.length === 2 && extra[0] === '--not-verified' ? extra[1] : undefined;
   if (flag !== '--instance' || !root || (extra.length && notVerified === undefined)) { console.error(USAGE); process.exit(1); }
@@ -119,6 +124,19 @@ if (['abort', 'commit', 'resolve'].includes(process.argv[2])) {
   print(done);
   if (!done.errors && done.removed?.length) process.exitCode = 2;
   process.exit();
+}
+if (process.argv[2] === 'plan-check') {
+  const given = process.argv.slice(3), at = given.indexOf('--instance'), root = at < 0 ? undefined : given[at + 1], [file, ...extra] = given.filter((_, i) => i !== at && i !== at + 1);
+  const fail = reason => { console.error(reason); process.exit(2); };
+  if (!file || !root || root.startsWith('--') || extra.length) fail(USAGE);
+  let draft; try { draft = JSON.parse(readFileSync(file, 'utf8')); } catch { fail(`${file} is not readable JSON`); }
+  if (!draftReadable(draft)) fail(`${file} is not a batch draft: tickets, each with an id, a goal, acceptance, paths and optionally dependsOn`);
+  const loaded = loadPlanChecks(resolve(root));
+  if (loaded.problem) fail(loaded.problem);
+  const checks = runPlanChecks(draft.tickets, loaded.config);
+  print({ planChecks: checks });
+  for (const line of refusedLines(checks)) console.error(`${REFUSED} ${line}`);
+  process.exit(refusedLines(checks).length ? 1 : 0);
 }
 if (process.argv[2] === 'monitoring') {
   const [flag, root, ...extra] = process.argv.slice(3);
@@ -262,6 +280,6 @@ const SHOWN = 5, shortChanges = ({ previous, added, removed }) => {
 const receiptOf = record => ({ runId: record.runId, digest: record.digest, record: join(instanceRoot, BATCH_FILE), ceiling: record.ceiling, scriptPath: join(instanceRoot, LAUNCH_FILE),
   ...(record.startedAsIs ? { startedAsIs: true, preexisting: record.preexisting } : {}), ...(record.runsAgain ? { runsAgain: record.runsAgain } : {}),
   ...(record.tickets.some(ticket => ticket.resume) ? { resumes: record.tickets.filter(ticket => ticket.resume).map(ticket => ({ ticket: ticket.id, patch: ticket.resume.patch })) } : {}),
-  reviewEstimate: record.reviewEstimate, triggerChanges: shortChanges(record.triggerChanges), outsideCommits: record.outsideCommits, smoke: smokeLine(smokeFor({ instance: instanceRoot })),
+  ...(hintLines(record.planChecks).length ? { planHints: hintLines(record.planChecks) } : {}), reviewEstimate: record.reviewEstimate, triggerChanges: shortChanges(record.triggerChanges), outsideCommits: record.outsideCommits, smoke: smokeLine(smokeFor({ instance: instanceRoot })),
   next: `Call the Workflow tool with ${JSON.stringify({ scriptPath: join(instanceRoot, LAUNCH_FILE) })} and no args, then: rw-batch.mjs after RESULT.json --instance <instance-root> --receipt` });
 print(result.errors || !others.includes('--receipt') ? result : receiptOf(result));
