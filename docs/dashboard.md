@@ -486,7 +486,7 @@ The Panel column names where the field shows: the top (app bar, project line), t
 | Batch step | Delivery | available | The last state in `delivery.jsonl`, in deliver's own word (`pushed`, `pipeline-passed`, `pipeline-failed`, `merged`, `abandoned`) | Not started while nothing is recorded; the detail says whether there is a commit to deliver. |
 | Step | Wrapper | available | `batch.json` `args.plan[]` | No plan entry. Commit step: not-applicable. |
 | Step | Model | available / derived | `team-mode.json` `staffing.<duty>` as `<model> · <effort>`, the same label open or settled; the model the transcripts observed is in the token split. Without a staffing entry, the observed model | Neither. |
-| Step | Activity, notes, failures, commands | available | `return.json` `worker.outcome/notes`, `verifier.summary/failures/commandsRun`; commit: `abandoned.json` / `after.json` `next` | No result yet. |
+| Step | Activity, notes, failures, commands | available | `return.json` `worker.outcome/notes`, `verifier.summary/failures/commandsRun`, the `unproven` entries of `verifier.clauses`; commit: `abandoned.json` / `after.json` `next` | No result yet. |
 | Step | Last journal event | derived | `settlement.json` `ticketRecords[].journal.events` | "No journal event" before settlement. |
 | Step | First tool call | derived (approx.) | `.claude/rw-write-boundary.log.jsonl`, lines of the step's wrapper inside the batch window | No tool call by that wrapper. |
 | Step | Step time | derived (approx.) | Span between the first and last tool call of the wrapper | Fewer than two tool calls: journal events carry no timestamps. |
@@ -512,7 +512,10 @@ record holds (`waitsOn`, or the kit's check of its files) is Held at batch
 close · not committed, with that reason, and its steps keep the checker's
 verdict; worker `blocked` or `terminal_stop` is Blocked · awaiting PM;
 verification failed, or a worker error whose check did not pass, is
-Verification not passed · awaiting PM; any other result of a closed batch is Held at batch close; any other
+Verification not passed · awaiting PM; a check that could not prove an
+acceptance clause either way (`verificationStatus` `unproven`) is Acceptance
+not proven · awaiting PM, and its check step lists each such clause with the
+checker's evidence line; any other result of a closed batch is Held at batch close; any other
 engine result is in progress; no result is Not dispatched, or, in an open
 batch, "progress not recorded in the instance".
 
