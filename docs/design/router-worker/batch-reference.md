@@ -837,6 +837,15 @@ prompt.
   section's own marker lines do (a worker could take what follows for the end
   of its rules). The message names the line.
 
+An exec or check worker of a batch holds Bash, and the runtime gives such a
+worker no Grep and no Glob. For a team live in Router/Worker mode,
+`scripts/validate-team.sh --mode deployment` gives one warning
+(`worker-rules-tools`) per rules file of the team's own that those two duties
+read and that sends a worker to one of them, with the line numbers; a mention
+that says the tool is missing is left alone. The files only the guard reads
+are not looked at: the guard holds Grep and Glob. The brief names the search
+line whatever the rules say.
+
 The compiler also refuses a standing input without the seven files and an
 offline one with them. The batch record holds `workerRules`: for each file its
 path as read, its digest and its size in bytes; `rw-smoke.mjs verify` walks
@@ -2125,7 +2134,11 @@ periodic review does, with these differences.
   at them), a missing or
   empty field, an id that is not `C-1` to `C-99`, a title over 120 characters,
   a location over 300 or more than 30 files (`SCAN_CANDIDATE_INCOMPLETE`), a
-  location that is no line of a regular text file of the product at
+  location that is not one path and one line number (`SCAN_LOCATION_FORMAT`;
+  a real path and line followed by white space and words, a range of lines,
+  a column, or a comma or semicolon and a second place is kept as that
+  place),
+  one that is no line of a regular text file of the product at
   `productHead`, so not a directory, a link or a path outside it
   (`SCAN_LOCATION_NOT_FOUND`), candidates
   beside a result other than `candidates` or none beside `candidates`

@@ -980,6 +980,21 @@ if [ "$DEPLOYED" = 1 ] && [ "$TWO_ROOT" = 1 ] && [ -d "$ROOT/batches" ] && [ -f 
   fi
 fi
 
+# ------------- check 10b: the team's own rules files send no worker to a tool it lacks (src/router-worker/worker-rules.mjs)
+# A WARN, never a FAIL: the brief names the search line whatever the rules say.
+WT_SRC="src/router-worker/worker-rules.mjs"
+if [ "$RW_LIVE" = 1 ] && [ -f "$KIT/$WT_SRC" ] && grep -q toolWarnings "$KIT/$WT_SRC"; then
+  if WT_OUT=$(node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { toolWarnings } = await import(src); for (const line of toolWarnings(root)) console.log(line);' "$KIT/$WT_SRC" "$ROOT" 2>&1); then
+    if [ -z "$WT_OUT" ]; then
+      pass "worker-rules-tools" "no rules file of the team sends a worker to Grep or Glob"
+    else
+      while IFS= read -r WT_LINE; do warn "worker-rules-tools" "$WT_LINE"; done <<< "$WT_OUT"
+    fi
+  else
+    warn "worker-rules-tools" "the team's rules files could not be read: $(printf '%s' "$WT_OUT" | head -1 | cut -c1-300)"
+  fi
+fi
+
 # ------------- check 11: context budgets of the instance's read sets (scripts/measure-context.sh, docs/context-budget.md)
 # A WARN, never a FAIL: a FAIL blocks every dispatch at wake step 0, which a few hundred tokens over a ratchet does not justify.
 MC_SCRIPT="$KIT/scripts/measure-context.sh"
