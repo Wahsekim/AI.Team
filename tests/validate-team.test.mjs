@@ -540,6 +540,10 @@ test('lifecycle entries from the method cutoff on FAIL without a Method line; ol
   assert.equal(code, 1, out)
   ;({ code, out } = await withFixture(COMPLETE_DEPLOYMENT, root => runValidator(root, '--mode', 'deployment')))
   assert.equal(code, 0, out); assert.match(out, /WARN - lifecycle-method: no 'Method required from: \[NNN\]' line/)
+  for (const marker of ['"[002]"', "'[002]'", '`[002]`']) {
+    ;({ code, out } = await run(ledger(`## [002] builder - 2026-01-02T00:00:00Z\n- Brief: new\n\n${engine}`).replace('from: [002]', `from: ${marker}`)))
+    assert.equal(code, 1, out); assert.match(out, /FAIL - lifecycle-method: entries from \[002\] on without/, `a quoted marker reads as the bare one: ${marker}`)
+  }
   ;({ code, out } = await run(ledger(`## [002] builder - 2026-01-02T00:00:00Z\n- Brief: new\n- Method: none (a one-line fix)\n\n${engine}`)))
   assert.equal(code, 0, out)
   ;({ code, out } = await run(ledger(`## [002] builder - 2026-01-02T00:00:00Z\n- Brief: new\n- Method: (a one-line fix)\n\n${engine}`)))
@@ -1268,5 +1272,26 @@ test('a fresh kit skips the enforced lesson clauses', async () => {
   await withFixture(FRESH_KIT, async root => {
     const { code, out } = await runValidator(root)
     assert.equal(code, 0, out); assert.match(out, /SKIP - lessons-enforced: kit mode/)
+  })
+})
+
+test('a reviewer call the kit recorded with no lifecycle entry is a WARN that keeps the verdict; a team with none prints nothing', async () => {
+  const { digest } = await import('../src/loop/contracts.mjs')
+  const call = { schemaVersion: 1, stage: 'review-verdict', runId: 'rw-a', reviewer: 'security', attempt: 1, briefAttempt: 1, outcome: 'accepted', judgedAt: '2026-12-16T10:00:00.000Z' }
+  const reviews = JSON.stringify({ schemaVersion: 1, runId: 'rw-a', entries: [{ ...call, digest: digest(call) }] })
+  const ledger = link => `# Lifecycle\n\nReview entries required from: 2026-12-16\n\n## [001] Security (proj-security) - 2026-12-16T10:00:00Z\n${link}- Tokens: 31000\n\nNext NNN to assign: 002\n`
+  await withFixture(COMPLETE_DEPLOYMENT, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out); assert.doesNotMatch(out, /review-entries/)
+  })
+  await withFixture({ ...COMPLETE_DEPLOYMENT, 'agents/lifecycle.md': ledger(''), 'batches/rw-a/reviews.json': reviews }, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out)
+    assert.match(out, /WARN - review-entries: 1 of 1 reviewer call\(s\) from 2026-12-16 on have no lifecycle entry: rw-a security attempt 1 \(2026-12-16\); add one entry/)
+    assert.match(out, /DEPLOYMENT-STRUCTURALLY-COMPLETE/)
+  })
+  await withFixture({ ...COMPLETE_DEPLOYMENT, 'agents/lifecycle.md': ledger('- Review: rw-a security attempt 1\n'), 'batches/rw-a/reviews.json': reviews }, async root => {
+    const { code, out } = await runValidator(root, '--mode', 'deployment')
+    assert.equal(code, 0, out); assert.match(out, /PASS - review-entries: each of the 1 reviewer call\(s\) from 2026-12-16 on has its lifecycle entry/)
   })
 })

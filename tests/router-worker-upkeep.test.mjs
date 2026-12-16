@@ -109,6 +109,27 @@ test('a memory counter at or above the lifecycle counter, or naming no entry, is
   assert.equal(upkeepOf({ instance: gap.root, runId: 'rw-x', triggers: [] }).ignored, undefined);
 });
 
+test('a memory counter written in quotes reads as the entry it names, never as none', t => {
+  for (const value of ['"[005]"', "'[005]'", '`[005]`', '"[005]"  # the Coach']) {
+    const f = team(t, { next: 16, coaching: value });
+    const { coaching, ignored } = upkeepOf({ instance: f.root, runId: 'rw-x', triggers: [] });
+    assert.equal(coaching.lastCoaching, '[005]', value); assert.equal(coaching.entriesSince, 10, value); assert.equal(ignored, undefined, value);
+    assert.deepEqual(upkeepWarnings(f.root), [], value);
+  }
+  const none = team(t, { next: 3, coaching: '"none"' });
+  assert.equal(upkeepOf({ instance: none.root, runId: 'rw-x', triggers: [] }).ignored, undefined);
+});
+
+test('a memory counter that names no entry in any form is ignored and named with its file and line', t => {
+  for (const value of ['sixty-four', '"[005]', '', "[005]'", '[005oops', '"[005]"junk']) {
+    const f = team(t, { next: 16, coaching: value });
+    const up = upkeepOf({ instance: f.root, runId: 'rw-x', triggers: [] });
+    assert.deepEqual(up.ignored, [`last_coaching_lifecycle_entry ${JSON.stringify(value)}`], value);
+    assert.match(up.next[0], /^last_coaching_lifecycle_entry in memory\/pm\.md line 6 reads .*, which names no lifecycle entry, so the kit ignored it and counted from the start of the log: write the entry as \[064\] \(bare or in quotes\), or none$/, value);
+    assert.match(upkeepWarnings(f.root)[0], /^last_coaching_lifecycle_entry in memory\/pm\.md line 6 reads /, value);
+  }
+});
+
 test('coaching_triggers_queued in memory/pm.md is a pending trigger until the Coach runs', t => {
   const f = team(t, { next: 3, queue: '1 # variance on the security role' });
   const { coaching, next } = upkeepOf({ instance: f.root, runId: 'rw-x', triggers: [] });

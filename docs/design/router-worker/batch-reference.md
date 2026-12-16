@@ -1043,8 +1043,10 @@ above it.
   never refuse a settlement.
 - **`ignored`**: a memory counter above names a lifecycle entry at or above the
   counter line, or one in neither `agents/lifecycle.md` nor
-  `agents/archive/lifecycle-*.md`. It would hide a due coaching or recon, so it
-  counts as `none`, and `next` says which value to write.
+  `agents/archive/lifecycle-*.md`, or whose value names no entry at all (a
+  quoted `"[064]"` reads as `[064]`). It would hide a due coaching or recon, so
+  it counts as `none`, and `next` says which value to write and, for a value
+  that names no entry, its line in `memory/pm.md`.
 - **`hardening`**: `workflow` is WF-18's line in `profiles/project.md` (an
   unfilled `{{WF18_STATUS | default:X}}` reads as X);
   `committedTicketsSinceReset` counts the tickets the kit committed in the

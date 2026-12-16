@@ -12,6 +12,7 @@ Rotation: slim-active + archive — the standing rule in
 - Spawned by: {{PM_NAME}}
 - Brief: {{ONE_LINE_SCOPE}}
 - Method: {{METHOD_ID | none}}           # the kit method the brief carries (agents/templates.md); none is a normal answer, and a reason may follow in parentheses
+- Review: {{RUN_OR_PERIOD_ID}} {{REVIEWER}} attempt {{N}}   # only on a reviewer call, as its pm-decisions.md line names it (Review entries below)
 - Model: {{MODEL | per agents/roster.md}}
 - Reasoning: {{REASONING | per agents/roster.md}}
 - Estimated tokens: {{INTEGER}}
@@ -43,6 +44,19 @@ that has no `- Method:` line. A ledger started before the field existed adds
 the line once, with the next NNN to assign, so its older entries stay valid.
 Engine entries directly under a `### BATCH` header are exempt: the batch
 record holds their method.
+
+Review entries required from: 2026-12-16
+
+Each reviewer call the kit records gets its own entry; a `REVIEW`,
+`PERIODIC REVIEW`, `OUTSIDE REVIEW` or `DEEPENING SCAN` line in
+`pm-decisions.md` does not replace it. The entry names the call with
+`- Review: <run or period id> <reviewer> attempt <n>`, the three values that
+line prints. `scripts/validate-team.sh` (check 14) matches the archived batch
+verdicts (`batches/<runId>/reviews.json`) and the lines of `reviews/*.jsonl`
+that had a brief, judged on or after this date (UTC), against those lines here and
+in `agents/archive/lifecycle-*.md`, and WARNs on each call with no entry. It
+never writes one. A ledger started before the check adds the line once, with
+today's date. Grilling passes are not recorded by the kit and are not checked.
 
 ## Counter and header rules
 

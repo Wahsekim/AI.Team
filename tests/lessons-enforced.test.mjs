@@ -1,7 +1,8 @@
 // A rule clause retired because a check enforces it: the check must refuse its counter-example and pass its control.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, renameSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, renameSync, cpSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { join, dirname } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -147,4 +148,18 @@ test('an index that cannot be read restores every clause, each printed', t => {
   const root = team(t)
   rmSync(join(root, 'agents/lessons.md')); mkdirSync(join(root, 'agents/lessons.md'))
   restores(failsWith(enforcedFailures(root), /not on the index/))
+})
+
+test('the kit\'s plan-check serves as the check of a clause: its refusal line is the entry\'s says, and it takes the sample last', t => {
+  const kit = fileURLToPath(new URL('..', import.meta.url))
+  const entry = { ...ENTRY, check: ['node', 'kit/scripts/rw-batch.mjs', 'plan-check', '--instance', '.'], says: 'PLAN_CHECK_REFUSED suite-order' }
+  const root = team(t, { entries: [entry] })
+  for (const part of ['scripts', 'src', 'config']) cpSync(join(kit, part), join(root, 'kit', part), { recursive: true })
+  const ordinary = { id: 'US-02', title: 'Sort', goal: 'Sort the list.', acceptance: ['Sorted.'], paths: ['src/a.js'] }, suite = { id: 'US-01', title: 'Setup', goal: 'Change the setup.', acceptance: ['Loaded.'], paths: ['tests/setup.js'] }
+  write(root, entry.refuses, JSON.stringify({ tickets: [suite, ordinary] }))
+  write(root, entry.passes, JSON.stringify({ tickets: [ordinary, suite] }))
+  write(root, 'profiles/plan-checks.json', JSON.stringify({ schemaVersion: 1, suiteWide: { paths: ['tests/setup.js'] }, rules: { 'suite-order': 'refuse' } }))
+  assert.deepEqual(enforcedFailures(root), { count: 1, failures: [] })
+  write(root, 'profiles/plan-checks.json', JSON.stringify({ schemaVersion: 1, suiteWide: { paths: ['tests/setup.js'] }, rules: { 'suite-order': 'hint' } }))
+  restores(failsWith(enforcedFailures(root), /accepted its counter-example/))
 })
