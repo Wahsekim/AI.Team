@@ -1,7 +1,7 @@
 # ADR 0012: One objection round in a batch review, and an external reviewer
 
 Date: 2026-12-16
-Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; nothing of it is built)
+Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; decisions 19 to 21 amended by the owner on 2026-12-16 (reviewer boundary); nothing of it is built)
 
 ## Context
 
@@ -158,7 +158,7 @@ with report schema version 1 and no objection.
     is not a kit reviewer and numbers outside the kit's bounds refuse it. A
     missing file means these defaults, so existing and new instances are on.
     Install, the mode switch and the pin of a kit with Part B write the file
-    and print one line: flagged files are sent to the external reviewer's
+    and print one line: the product snapshot may go to the external reviewer's
     service, and how to turn that off. The batch freezes the effective setting
     at `before` with its digest. The kit asks nothing at review time.
 16. **Release gate.** The effective setting is on only when the profile says on
@@ -205,24 +205,32 @@ with report schema version 1 and no objection.
     The event stream and final message are written to files opened before the
     call; a restart judges what they hold and never makes a second first call
     for the same brief.
-19. **Isolation.** Both calls run with `--skip-git-repo-check` in an empty
-    working directory the kit makes per review, with a kit-owned Codex
-    configuration home per review that has no MCP server, no hook, no trusted
-    project and no user instructions, and `--sandbox read-only`. The product
-    tree is never the working directory. The payload frames source, diffs and
-    objection text as quoted data. The read-only sandbox, the empty directory
-    and the separate configuration home do not confine filesystem reads, and
-    this record does not claim they do. Only the sentinel test shows
-    confinement: files planted outside the per-review directory (product tree,
-    user's home) are unreadable by the reviewer process, and an MCP server in
-    the user's own configuration is unreachable. It stays the release gate:
-    until it shows this, external review is unreleased and every review is
-    internal. A build may reach it with a separate OS user, a container that
-    mounts only the per-review directory, or another means the test proves;
-    this record does not choose. The executable is resolved once, and its
-    resolved path, version and sha256 are recorded in the evidence manifest: a
-    path proves location, not trust. An executable whose trust cannot be
-    established before launch is refused, and the review is routed internal
+19. **Isolation and the product snapshot.** The only project content the
+    reviewer can read is a read-only snapshot of the product under review:
+    what Git shows in the product root (`git ls-files -co
+    --exclude-standard`, so uncommitted batch work is in it), minus
+    secret-looking names (`.env` and `.env.*` except `.env.example`, `*.pem`,
+    `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `.netrc`, `.npmrc`)
+    and links whose target is not in the set; no `.git` directory, and
+    nothing under the team root when that lies inside the product. It shares
+    this rule with the workers' search (`src/router-worker/search.mjs`).
+    Inside it the reviewer reads and searches freely and decides its own
+    coverage. Both calls run with `--skip-git-repo-check` and `--sandbox
+    read-only` in a per-review directory holding only the snapshot, with a
+    kit-owned Codex configuration home per review that has no MCP server, no
+    hook, no trusted project and no user instructions. The payload frames
+    source, diffs and objection text as quoted data. None of these confines
+    filesystem reads, and this record does not claim it. Only the sentinel
+    test shows confinement: a file planted outside the snapshot and the
+    per-review configuration home (live product tree, other projects, user's
+    home) is unreadable by the reviewer process, and an MCP server in the
+    user's own configuration is unreachable. It stays the release gate: until
+    it passes, every review is internal. A build may reach it with a separate
+    OS user, a container that mounts only the snapshot, or another means the
+    test proves; this record does not choose. The executable is resolved
+    once; its path, version and sha256 go in the evidence manifest (a path
+    proves location, not trust). An executable whose trust cannot be
+    established before launch is refused and the review routed internal
     (decision 18); the build chooses how trust is verified.
 20. **Disclosure check.** The kit checks the exact bytes of each outgoing
     message, the first payload and the objection message, before sending. A
@@ -236,10 +244,14 @@ with report schema version 1 and no objection.
     check on that buffer, pipes the same buffer to the reviewer's standard
     input and appends nothing after the scan. A finding or an error routes the
     first call internal and leaves a contested HIGH `escalated` at the second
-    call. When the eligibility of any outgoing byte is uncertain, the review
-    is internal. No file is redacted and credited as read.
+    call. Before launch the snapshot is checked too, by its name filter and
+    the team's scanner when configured; a flagged snapshot routes the review
+    internal. When the eligibility of any outgoing byte, snapshot included,
+    is uncertain, the review is internal. No file is redacted and credited as
+    read. What may leave the machine is now bounded by the whole snapshot,
+    not by the flagged files; team files are never in it (decision 19).
 
-    What the payload may hold:
+    What the prompt may hold (the snapshot is bounded by decision 19 alone):
 
     | Sent | Never sent |
     |---|---|
@@ -264,10 +276,15 @@ with report schema version 1 and no objection.
      `maxPromptBytes`; otherwise the evidence is inadequate and the review is
      internal. A binary file or a link is named. A required image, PDF or
      notebook, or a required file that cannot be delivered whole, routes the
-     review internal. A file counts as read when the sealed payload holds it,
-     the report lists it as read and its content is unchanged at judgment.
-     This replaces, for this provider only, the transcript row of ADR 0011
-     decision 13; the other rows apply unchanged.
+     review internal. A required file counts as read when the sealed
+     payload holds it, the report lists it as read and its content is
+     unchanged at judgment. This replaces, for this provider only, the
+     transcript row of ADR 0011 decision 13; the other rows apply unchanged.
+     Beyond them the reviewer may read anything in the snapshot. The
+     manifest records the snapshot digest (over its sorted paths and file
+     digests). The first answer names the paths it read beyond the prompt in
+     `readBeyondPrompt` (optional for the internal reviewer, who has Read,
+     Grep and Glob); the kit records it and does not judge coverage.
 22. **Invocation and continuity.** The first call is `codex exec
     --skip-git-repo-check --sandbox read-only -C <dir> --json --output-schema
     <schema> -o <last> -`, the payload on standard input. The session id is
@@ -292,10 +309,13 @@ with report schema version 1 and no objection.
     dashboard name the provider of each review. An internal continuation is
     measured in its transcript and counted against the same reviewer call's
     frozen authorization (`authorizationPerReviewerCall` of the batch's
-    limits, 300,000 by default).
+    limits, 300,000 by default). The external reviewer's own exploration of
+    the snapshot is bounded by `timeoutSeconds` (decision 15), not by tokens:
+    its usage is in the provider's unit and is recorded, not capped.
 24. **Release criteria for Part B.** All of these are met and shown in a live
     smoke before the flag of decision 16 is set:
-    - the sentinel test of decision 19 on the confinement the build chose;
+    - the sentinel test of decision 19 on the confinement the build chose, a
+      secret-looking product file absent from the snapshot, a reviewer search in it;
     - the disclosure check of decision 20 on synthetic payloads, including a
       credential present only in a deleted diff line, one printed by a
       verification command that exits 0, and synthetic personal data;
@@ -325,8 +345,8 @@ with report schema version 1 and no objection.
 3. **The PM dispatches Codex through a plugin agent.** The kit would hold no
    stream, could not seal the payload and could not enforce isolation or the
    timeout. Rejected for the kit.
-4. **Let the external reviewer open files itself.** Reads would be inferred
-   from shell command text. Rejected for decision 21.
+4. **A packet-only external reviewer.** Rejected by the owner: when the brief
+   underestimates the blast radius, it cannot widen its scan to a correct conclusion.
 5. **The external reviewer as a third opinion.** About twice the review cost.
    Not chosen; the `roles` list leaves room.
 6. **Off by default.** Proposed by the reviewer because flagged files leave the
@@ -340,15 +360,15 @@ with report schema version 1 and no objection.
 
 - A wrong finding can be cleared in one message. A right finding the PM
   contests costs one reviewer turn and an owner to-do.
-- With Part B released, required files of a batch are sent to a second
-  provider. The allowlist, the disclosure check and isolation are the
-  controls; none of them judges what a file means.
+- With Part B released, any snapshot file may go to a second provider. The
+  snapshot of decision 19 is the bound, the per-team setting (decision 15)
+  turns it off, and none of the controls judges what a file means.
 - The external path depends on a command line the kit does not ship. What the
   kit reads from it is pinned by fixtures, and anything it cannot read is a
   failure under decision 18.
 - Evidence of reading differs by provider: Read calls for the internal
-  reviewer, the sealed manifest for the external one. Neither shows a file was
-  understood.
+  reviewer, the sealed manifest and the paths the first answer names for the
+  external one. Neither shows a file was understood or coverage was enough.
 - Continuing a reviewer reopens, in one bounded case, the weakness the
   2026-11-26 rule closed. Decisions 7 and 22 bound it.
 
@@ -377,3 +397,5 @@ Reviewed by Codex (external reviewer) on 2026-12-16: 9 HIGH findings accepted,
 5 LOW findings accepted. Its two fix confirmations added 1 HIGH and 3 LOW
 findings, all accepted; the last open gap (decision 19, executable trust) is
 closed by the condition the reviewer stated and was not confirmed again.
+Decisions 19 to 21 were amended after ratification by the owner's decision;
+confirmation by the reviewer is pending.
