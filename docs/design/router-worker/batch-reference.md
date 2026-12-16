@@ -2838,13 +2838,19 @@ only these on a draft and writes nothing.
   absolute path: `before` reads it from the mode profile, and `plan-check`
   too; when the profile cannot be read the rule stays in the output with
   `applied` false. It only ever hints.
+- `no-other-file`: an acceptance item that says only that no other file
+  changes ("No other file is changed", "no other files are modified",
+  "nothing else changes"), named by ticket and item number. The kit proves
+  that itself (a write outside the ticket's paths is not committed) and the
+  checker cannot, so the item would hold the ticket as unproven: drop it. It
+  is in the record only when a ticket has such an item. It only ever hints.
 
 The team's `profiles/plan-checks.json`, optional:
 `{"schemaVersion": 1, "suiteWide": {"paths": [...], "words": [...]}, "rules":
 {"suite-order": "refuse", "unnamed-reference": "hint"}}`. A mode is `off`,
-`hint` or `refuse`; `unnamed-reference` and `read-first-missing` take `off` or
+`hint` or `refuse`; `unnamed-reference`, `read-first-missing` and `no-other-file` take `off` or
 `hint`. Without the file or the key, `suite-order` is `hint` when `suiteWide`
-is given and `off` otherwise, and the other two are `hint`. A file that is not valid JSON or
+is given and `off` otherwise, and the others are `hint`. A file that is not valid JSON or
 not this shape refuses the batch (`BATCH_REFUSED`), naming the file and the fix.
 
 A finding of a rule in `refuse` mode refuses the batch with

@@ -56,12 +56,20 @@ const readFirstMissing = (tickets, config, productRoot) => tickets.flatMap((tick
   .filter(path => !productFile(productRoot, path) && !tickets.slice(0, i).some(earlier => writes(earlier, path)))
   .map(path => ({ ticket: ticket.id, text: `reads first ${path}, which is not a file of the product, and no earlier ticket of the batch writes it` })));
 
+// An acceptance item that says only that no other file changes: the kit commits no write outside the ticket's paths, and a
+// checker cannot prove a negative over the whole product, so the item would hold the ticket as unproven.
+const NOTHING_ELSE = /^(?:no other (?:files?|paths?) (?:is |are |gets? )?(?:changes?|changed|modified|touched|edited|written)|nothing else (?:is |gets )?(?:changes?|changed|modified|touched))\.?$/i;
+const nothingElseItems = ticket => (Array.isArray(ticket.acceptance) ? ticket.acceptance : []).flatMap((item, i) => typeof item === 'string' && NOTHING_ELSE.test(item.trim()) ? [i + 1] : []);
+const noOtherFile = tickets => tickets.flatMap(ticket => nothingElseItems(ticket).map(number => ({ ticket: ticket.id,
+  text: `acceptance item ${number} says only that no other file changes: the kit proves that itself (a write outside the ticket's paths is not committed) and the checker cannot, so the item would hold the ticket as unproven: drop it` })));
+
 // `fallback`: the mode when the file names none. `applies`: whether the batch holds a ticket the rule judges. `when`: whether the
 // rule is in the record at all, so that a batch without the field it reads seals the record it sealed before the rule existed.
 const RULES = {
   'suite-order': { modes: MODES, fallback: config => (config.suiteWide ? 'hint' : 'off'), applies: (tickets, config) => tickets.some(ticket => suiteWide(ticket, config.suiteWide)), find: suiteOrder },
   'unnamed-reference': { modes: ['off', 'hint'], fallback: () => 'hint', applies: tickets => tickets.length > 0, find: unnamedReference },
   'read-first-missing': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => reads(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: readFirstMissing },
+  'no-other-file': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => nothingElseItems(ticket).length), applies: () => true, find: noOtherFile },
 };
 export const RULE_NAMES = Object.keys(RULES);
 
