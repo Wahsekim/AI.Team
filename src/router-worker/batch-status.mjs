@@ -90,7 +90,8 @@ function logOf(instance, runId) {
 // its cleanup do not make an archived batch open.
 export function runOf(instance, runId) {
   const archived = readArchive(instance), left = readOpenBatch(instance), open = left && archived.some(run => run.runId === left.runId) ? null : left;
-  const openedAt = run => { const at = trusted(run).batch?.openedAt; return isText(at) ? at : ''; };
+  // A batch whose records cannot be read sorts first, so it stops only itself.
+  const openedAt = run => { try { const at = trusted(run).batch?.openedAt; return isText(at) ? at : ''; } catch { return ''; } };
   const latest = () => open ?? [...archived].sort((a, b) => openedAt(a).localeCompare(openedAt(b)) || a.runId.localeCompare(b.runId)).at(-1);
   const run = runId === undefined ? latest() : [...archived, ...(open ? [open] : [])].find(entry => entry.runId === runId);
   return run ? { run, log: run.open ? { last: null } : logOf(instance, run.runId) } : { problem: `No batch${runId === undefined ? '' : ` ${plain(runId)}`} is archived in ${ARCHIVE}/ or open in the instance root` };

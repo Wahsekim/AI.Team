@@ -164,11 +164,10 @@ test('a sealed record no kit could have written stops only its own batch: status
   const root = instanceWith([CLEAN, withRecord(broken, 'batch', read(seal({ ...body, runId: 'rw-alien', tickets: [{ id: { toString: 0 } }] })))]); t.after(() => rmSync(root, { recursive: true, force: true }));
   const healthy = status('--instance', root, '--run', 'rw-clean');
   assert.equal(healthy.status, 0, healthy.stderr); assert.equal(healthy.stdout.split('\n')[0], 'run rw-clean');
-  for (const args of [['--instance', root, '--run', 'rw-alien'], ['--instance', root]]) {
-    const run = status(...args);
-    assert.equal(run.status, 1, args.join(' ')); assert.equal(run.stdout, '');
-    assert.match(run.stderr, /^A sealed record of .* does not have the shape the kit writes, so its status cannot be read\n$/, run.stderr);
-  }
+  assert.equal(status('--instance', root).stdout.split('\n')[0], 'run rw-clean', 'a batch whose opening cannot be read is never the latest, so it does not stop the default');
+  const run = status('--instance', root, '--run', 'rw-alien');
+  assert.equal(run.status, 1); assert.equal(run.stdout, '');
+  assert.match(run.stderr, /^A sealed record of batch rw-alien does not have the shape the kit writes, so its status cannot be read\n$/, run.stderr);
 });
 
 test('a delivery line whose state is none the kit records is unknown, never read as that state', t => {
@@ -184,6 +183,8 @@ test('--json reaches a slow reader whole, and a root that cannot be read is said
   const slow = spawnSync('sh', ['-c', '"$0" "$1" status --instance "$2" --json | (sleep 1; cat)', process.execPath, SCRIPT, root], { encoding: 'utf8', maxBuffer: 1 << 26 });
   assert.equal(slow.status, 0, slow.stderr);
   assert.deepEqual(JSON.parse(slow.stdout), batchStatus(big));
+  const cut = spawnSync('sh', ['-c', '"$0" "$1" status --instance "$2" --json 2>"$2/err" | head -1; cat "$2/err"', process.execPath, SCRIPT, root], { encoding: 'utf8' });
+  assert.equal(cut.stdout, '{\n', 'a reader that leaves early gets no stack trace');
   const far = status('--instance', join(root, 'x'.repeat(5000)));
   assert.equal(far.status, 1); assert.match(far.stderr, /^The batches of this instance cannot be read: ENAMETOOLONG\n$/, far.stderr);
 });
