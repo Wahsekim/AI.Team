@@ -155,7 +155,7 @@ if (process.argv[2] === 'status') {
   const found = readStatus(resolve(root), runId);
   if (found.problem) { console.error(found.problem); process.exit(1); }
   // A pipe may take the text later than the write returns: exit once it has it all, or when the reader has left.
-  process.stdout.on('error', () => process.exit());
+  process.stdout.on('error', error => { if (error.code !== 'EPIPE') console.error(`status could not write its output: ${error.code}`); process.exit(error.code === 'EPIPE' ? 0 : 1); });
   await new Promise(written => process.stdout.write(`${json ? JSON.stringify(found.status, null, 2) : found.lines.join('\n')}\n`, written));
   process.exit();
 }
