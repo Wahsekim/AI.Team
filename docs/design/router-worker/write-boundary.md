@@ -180,7 +180,8 @@ a path are that path's alone: a file that replaces a folder shows nothing of
 what lay under the folder. A tracked path with the assume-unchanged or
 skip-worktree flag of the index is in no comparison Git makes with the work
 tree, so one line counts such paths and names the first of them: the diff is
-incomplete for them. Output is capped at 500 paths and 400 hunk lines, and a
+incomplete for them, and where Git lists such a path as changed (it compares
+the staged content) the path is named with that mark and no hunks. Output is capped at 500 paths and 400 hunk lines, and a
 line says how many were not shown; a line over 300 characters ends in
 `[cut]`, and a last line counts those. "No path changed" is said only when
 no path changed, in the scope when one is given. Git runs with the scrubbed environment of the other

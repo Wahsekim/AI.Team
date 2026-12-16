@@ -86,6 +86,18 @@ test('a file that replaces a folder shows its own hunks and nothing of what lay 
   }
 });
 
+test('a staged copy of a left-out file that an index flag keeps Git from comparing with its file shows no hunks', t => {
+  const r = repo(t, { 'conf/id_rsa': 'gamma-secret\n', 'src/a.js': 'a\n' });
+  put(r.root, { 'conf/plain.txt': 'gamma-secret\n', 'conf/other.txt': 'gamma-secret\n' });
+  r.git('add', '-A');
+  r.git('update-index', '--assume-unchanged', 'conf/plain.txt');
+  r.git('update-index', '--skip-worktree', 'conf/other.txt');
+  rmSync(join(r.root, 'conf/plain.txt'));
+  put(r.root, { 'conf/other.txt': 'harmless\n' });
+  for (const lines of [diffOf(r), diffOf(r, ['conf/plain.txt']), diffOf(r, ['conf/other.txt'])]) assert.ok(!lines.join('\n').includes('gamma-secret'), lines.join('\n'));
+  assert.deepEqual(diffOf(r).slice(1, 3), ['added conf/other.txt (index flag: its file is not compared, no hunks)', 'added conf/plain.txt (index flag: its file is not compared, no hunks)']);
+});
+
 test('an edit an index flag hides from Git is said to be missing: the diff is incomplete for that path', t => {
   const r = repo(t, { 'tests/a.test.js': 'assert.equal(x, 1);\n', 'tests/b.test.js': 'assert.equal(y, 1);\n', 'src/a.js': 'a\n' });
   r.git('update-index', '--assume-unchanged', 'tests/a.test.js');

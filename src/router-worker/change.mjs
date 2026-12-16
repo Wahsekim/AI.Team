@@ -12,7 +12,7 @@ const MAX_PATHS = 500, MAX_LINES = 400, MAX_CHARS = 300, MAX_BYTES = 1024 * 1024
 export const DIFF_USAGE = 'usage: rw-search.mjs diff [\'<path or glob>\' ...]; it takes no revision and no option';
 const DIFF = ['-c', 'core.quotePath=false', '--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames'];
 const MARKS = { untracked: 'untracked: read it with Read', link: 'link: no hunks', submodule: 'submodule: no hunks', oversized: 'over 1 MiB: no hunks', binary: 'binary: no hunks', unreadable: 'unreadable: no hunks',
-  preexisting: 'changed before the batch opened: no hunks', copy: 'same content as a path left out: no hunks' };
+  preexisting: 'changed before the batch opened: no hunks', copy: 'same content as a path left out: no hunks', flagged: 'index flag: its file is not compared, no hunks' };
 
 // `{ words, scopes }` or `{ usage }`: a word that could be a Git option or a revision is refused.
 export function parseDiffArgs(words) {
@@ -115,16 +115,17 @@ export function changeLines({ root, base, preexisting = [], words = [], scopes =
   const inScope = changesOf(root, base).filter(({ path }) => within(path));
   const kept = inScope.filter(({ path }) => nameOk(path) && baseOk(root, path, tree) && currentOk(root, path, eligible));
   const copies = copiesOf(root, tree, kept.slice(0, MAX_PATHS).map(({ path }) => path)), inventory = [], patch = [];
+  const unseen = flagged(root), flags = new Set(unseen);
   let more = 0, wide = 0;
   const fit = (line, room = MAX_CHARS) => { if (line.length <= room) return line; wide += 1; return `${line.slice(0, room - CUT.length)}${CUT}`; };
   for (const change of kept.slice(0, MAX_PATHS)) {
-    const found = preexisting.includes(change.path) ? 'preexisting' : copies.has(change.path) ? 'copy' : kindOf(root, change, tree);
+    const found = preexisting.includes(change.path) ? 'preexisting' : flags.has(change.path) ? 'flagged' : copies.has(change.path) ? 'copy' : kindOf(root, change, tree);
     const hunks = found === 'text' ? hunksOf(root, base, change.path) : [], kind = hunks === null ? 'binary' : hunks === undefined ? 'unreadable' : found;
     const name = `${change.status} ${change.path}`, mark = MARKS[kind] ? ` (${MARKS[kind]})` : '';
     inventory.push(`${fit(name, MAX_CHARS - mark.length)}${mark}`);
     for (const line of hunks?.length ? [`diff ${change.path}`, ...hunks] : []) if (patch.length < MAX_LINES) patch.push(fit(line)); else more += 1;
   }
-  const hidden = flagged(root).filter(path => within(path) && eligible.has(path)), listed = words.map(word => `'${word}'`).join(' ');
+  const hidden = unseen.filter(path => within(path) && eligible.has(path)), listed = words.map(word => `'${word}'`).join(' ');
   const scope = !words.length ? 'every eligible path' : listed.length > MAX_SCOPE ? `${words.length} paths or globs` : listed;
   return [`The change of the whole batch so far (all its tickets: a change is not attributed to a ticket), from ${base.slice(0, 12)}, the commit the batch opened at, to the work tree, staged and unstaged; scope: ${scope}.`,
     ...(inScope.length ? inventory : [scopes.length ? 'No path changed in this scope.' : 'No path changed.']),
