@@ -14,7 +14,7 @@ import { runWorkflow, makeAgentImpl } from '../scripts/lib/workflow-harness.mjs'
 import { withDispatchLock, DISPATCH_LOCK } from '../src/router-worker/dispatch-lock.mjs';
 
 const HOOK = fileURLToPath(new URL('../scripts/hooks/rw-dispatch-gate.mjs', import.meta.url));
-const item = ticket => ({ ticket, agentType: 'sample-worker-exec', brief: `EXEC BRIEF ${ticket}`, verifierAgentType: 'sample-worker-check', verifierBrief: `CHECK BRIEF ${ticket}` });
+const item = ticket => ({ ticket, agentType: 'sample-worker-exec', brief: `EXEC BRIEF ${ticket}`, verifierAgentType: 'sample-worker-check', verifierBrief: `CHECK BRIEF ${ticket}`, acceptanceCount: 1 });
 function launchRecord(overrides = {}) {
   const body = { schemaVersion: 1, stage: 'launch-prepared', dispatch: 'main-session', runId: 'dispatch-run',
     args: { runId: 'dispatch-run', maxAttemptsPerTicket: 2, plan: [item('T-1'), item('T-2')] }, ...overrides };
@@ -22,7 +22,7 @@ function launchRecord(overrides = {}) {
 }
 const execReport = (over = {}) => JSON.stringify({ outcome: 'done', blocked: false, progress: true, filesTouched: ['src/a.js'], ...over });
 const checkReport = (pass, over = {}) => JSON.stringify({ pass, summary: pass ? 'all green' : 'tag list test fails', failures: pass ? [] : ['expected 2 got 1'],
-  commandsRun: [{ command: 'npm test', exitCode: pass ? 0 : 1 }], ...over });
+  commandsRun: [{ command: 'npm test', exitCode: pass ? 0 : 1 }], clauses: [{ clause: 1, verdict: pass ? 'pass' : 'fail', evidence: 'npm test' }], ...over });
 // A run driven through the gate: main() makes the call `next` rendered, back() is the agent's hand-back.
 function rig(launch = launchRecord()) {
   const events = [];
@@ -80,6 +80,31 @@ test('only a real failed verdict on a clean execution is retried; anything else 
   assert.deepEqual(stop(execReport(), checkReport(true, { commandsRun: [] })), ['done', 'check-report-invalid'], 'a pass with no command that ran');
   assert.deepEqual(stop(execReport(), checkReport(true, { commandsRun: [{ command: 'npm test', exitCode: 1 }] })), ['done', 'check-report-invalid'], 'a pass with a failing command');
   const fenced = rig(); fenced.step('exec-a', '```json\n' + execReport() + '\n```'); assert.equal(fenced.next().duty, 'check', 'a fenced JSON report is read');
+});
+
+test('a check with an unproven clause and no failed one stops its ticket unretried, and the run halts as on any stop', () => {
+  const r = rig(), first = r.next(); r.step('exec-a', execReport());
+  const check = r.next();
+  assert.match(check.prompt, /"clauses": \[\{"clause": <1-based position of the item in ticket\.acceptance>/); assert.match(check.prompt, /The ticket has 1 acceptance item\(s\)/);
+  assert.ok(first.prompt.startsWith('EXEC BRIEF T-1'));
+  r.step('check-a', checkReport(false, { commandsRun: [{ command: 'npm test', exitCode: 0 }], clauses: [{ clause: 1, verdict: 'unproven', evidence: 'no test reaches it' }] }));
+  const end = r.next();
+  assert.equal(end.action, 'done', 'no retry: a repair cannot prove what the checker could not');
+  assert.deepEqual(end.tickets.map(t => [t.ticket, t.status, t.attempts]), [['T-1', 'check-unproven', 1], ['T-2', 'not-dispatched', 0]]);
+  const malformed = rig(); malformed.step('exec-a', execReport()); malformed.step('check-a', checkReport(false, { clauses: [] }));
+  assert.deepEqual(malformed.next().tickets.map(t => t.status), ['check-report-invalid', 'not-dispatched'], 'a failing report with no clause verdicts is no verdict, and is not retried');
+});
+
+test('a launch an older kit prepared, with no acceptance count, is dispatched no further; its log reads as before', () => {
+  const older = launchRecord({ args: { runId: 'dispatch-run', maxAttemptsPerTicket: 2, plan: [item('T-1'), item('T-2')].map(({ acceptanceCount, ...rest }) => rest) } });
+  const refused = nextCall({ launch: older, events: [] });
+  assert.equal(refused.action, 'refused'); assert.match(refused.reason, /prepared by an older kit.*Finish it with that kit, or abandon it and open it again/);
+  const denied = decideDispatch({ input: { tool_name: 'Agent', tool_input: { subagent_type: 'x', prompt: PLACEHOLDER } }, launch: older, events: [] });
+  assert.equal(denied.decision, 'deny'); assert.match(denied.reason, /older kit/);
+  const { clauses, ...oldShape } = JSON.parse(checkReport(true));
+  const events = [{ type: 'dispatched', ticket: 'T-1', duty: 'exec', attempt: 1, mode: 'start' }, { type: 'returned', agentId: 'a', agentType: 'sample-worker-exec', message: execReport() },
+    { type: 'dispatched', ticket: 'T-1', duty: 'check', attempt: 1, mode: 'start' }, { type: 'returned', agentId: 'b', agentType: 'sample-worker-check', message: JSON.stringify(oldShape) }];
+  assert.deepEqual(runSummary({ launch: older, events }).tickets.map(t => t.status), ['passed', 'not-dispatched'], 'a report with no clauses, from before them, keeps its verdict');
 });
 
 test('the gate refuses every dispatch that is not exactly the next call', () => {
@@ -255,7 +280,7 @@ test('the gate and the count engine judge the same command evidence the same way
     const r = rig(); r.step('exec-a', execReport()); r.step('check-a', checkReport(true, { commandsRun }));
     const end = r.next(), gate = end.action === 'done' ? end.tickets[0].status === 'passed' : true;
     const { result } = await runWorkflow({ scriptPath: ENGINE, enforceSchema: false, args: { rounds: 1, date: '2026-11-16', nextLifecycleNumber: 1, executionMode: 'wrappers', budgetCeilingTokens: 100000,
-      guardianAgentType: 'g', allowedAgentTypes: ['b', 'q', 'g'], plan: [{ ticket: 'T-1', agentType: 'b', brief: 'x', isCodeShipping: true, verifierAgentType: 'q' }] },
+      guardianAgentType: 'g', allowedAgentTypes: ['b', 'q', 'g'], plan: [{ ticket: 'T-1', agentType: 'b', brief: 'x', isCodeShipping: true, acceptanceCount: 1, verifierAgentType: 'q' }] },
       agentImpl: makeAgentImpl({ verifier: () => ({ pass: true, staticPass: true, e2ePass: true, summary: 's', commandsRun, failures: [] }) }) });
     assert.equal(gate, result.results[0].verificationStatus === 'passed', JSON.stringify(commands));
   }

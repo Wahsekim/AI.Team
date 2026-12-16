@@ -622,6 +622,43 @@ run settlement reports a skipped ticket in `skippedTickets`, not as
 dispatched. Arguments frozen without a standing batch keep
 `halt-on-failure` and carry no `dependsOn`.
 
+### One verdict per acceptance clause
+
+`ticket.acceptance` stays a list of strings. Each plan item carries
+`acceptanceCount`, the number of its items, and the checker's report, in both
+dispatch modes, adds `clauses`: one entry per item, `{ "clause": <1-based
+position in ticket.acceptance>, "verdict": "pass" | "fail" | "unproven",
+"evidence": "<one line: a command run, or file:line>" }`, with `unproven` when
+the checker could not prove the item either way. The rule is one function,
+`clauseVerdict` in `src/router-worker/clauses.mjs`, mirrored in the engine:
+the list must hold exactly one entry per item, each index once, each verdict
+one of the three and each evidence a non-empty single line of at most 300
+characters. Evidence is checked for presence only, never against
+`commandsRun`. A list that is not well formed rejects the report, a failing
+one too: the engine reads it as a grounding failure (a broken checker under
+`skip-dependents`), the main-session gate as `check-report-invalid`, and
+neither retries it. `pass: true` with any clause not `pass` is rejected the
+same way.
+
+A `fail` clause fails the check, retried as before. No `fail` and at least one
+`unproven` gives `verificationStatus: "unproven"` in the engine and the status
+`check-unproven` in a main-session run. It is not retried, not passed and not
+committed: the engine keeps it out of the fix-retest queue and in the recovery
+queue, skips its dependents and runs the independent tickets as after a failed
+check, and does not count it toward a repeated failure. Settlement journals it
+as `blocked` with the outcome key `check-<k>-unproven`, which authorizes no
+repair. `after` sets its work aside as for any ticket that did not pass and
+adds a next step per unproven clause, naming the ticket, the clause number and
+text and the checker's evidence: replan the clause so that it can be proved.
+There is no override.
+
+A plan item that ships code and has no `acceptanceCount` was frozen by an
+older kit: the engine's validator refuses it, and the main-session gate
+refuses to dispatch it, with a message to finish the launch with that kit or
+to abandon it and open it again. The gate still reads such a launch's
+dispatch log as before, and an archived batch whose reports have no `clauses`
+reads as before in `after`, the measures, the signals and `status`.
+
 ## Setup tickets
 
 [ADR 0010](../../../decisions/0010-router-worker-second-mode.md), amendment
@@ -2860,6 +2897,10 @@ verification environment changed since `before` with `VERIFICATION_ENV_CHANGED`
 
 ## Not covered
 
+- **Resuming an open batch across kit versions is not supported.** A batch or
+  launch opened by an earlier kit is finished with that kit, or aborted and
+  opened again; a plan without `acceptanceCount` is refused, not run without
+  clause verdicts.
 - **No command refuses a run the PM did not attest** at the reconciliation
   step. The Guardian of a batch is told the attestation follows; a PM that
   leaves `--monitoring` out leaves no line. `settle` and `rw-batch.mjs

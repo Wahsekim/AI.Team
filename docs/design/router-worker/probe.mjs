@@ -8,7 +8,7 @@ const [writer, verifier, guardian] = allowedAgentTypes;
 const args = {
   rounds: 1, date: '2026-11-05', nextLifecycleNumber: 1, executionMode: 'wrappers',
   budgetCeilingTokens: 10000, allowedAgentTypes, guardianAgentType: guardian,
-  plan: [{ ticket: 'US-08', title: 'Tag list retry', isCodeShipping: true,
+  plan: [{ ticket: 'US-08', title: 'Tag list retry', isCodeShipping: true, acceptanceCount: 1,
     agentType: writer, brief: 'Design fixture only', verifierAgentType: verifier }],
 };
 for (const [name, target, expected] of [

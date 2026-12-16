@@ -101,9 +101,9 @@ function settleTicket({ item, planItem, outcome, attempts, launch, close, rules,
       meter(exec);
     }
     if (check) {
-      // The engine's verdict: it rejects a pass with no evidence of the commands run.
-      const pass = final && outcome.verificationStatus === 'passed';
-      run('check', k, check, candidate(k), { outcome: pass ? 'pass' : 'fail', progress: true, outcomeKey: `check-${k}-${pass ? 'pass' : 'fail'}`, candidateRef: candidate(k) });
+      // The engine's verdict: it rejects a pass with no evidence of the commands run. An unproven clause is no failure a repair could follow.
+      const verdict = !final ? 'fail' : outcome.verificationStatus === 'passed' ? 'pass' : outcome.verificationStatus === 'unproven' ? 'unproven' : 'fail';
+      run('check', k, check, candidate(k), { outcome: verdict === 'unproven' ? 'blocked' : verdict, progress: true, outcomeKey: `check-${k}-${verdict}`, candidateRef: candidate(k) });
       meter(check);
     }
     for (const [duty, row, brief] of [['exec', exec, planItem.brief], ['check', check, planItem.verifierBrief]])
@@ -141,9 +141,10 @@ function settleDispatched({ launch, close, meter, rules, events }) {
         candidateRef: duty === 'check' ? candidate(k) : k === 1 ? ref('launch-product-head', launch.productHead) : candidate(k - 1),
         divergence: k === 1 ? null : { previousPlanDigest: plan(duty, k - 1).digest, reason: 'The check rejected the previous attempt; the same agent was resumed', evidenceRef: receiptRef } });
       send({ type: 'start', assignmentId, sessionRef, callRef, admission });
-      const final = call === lastOf(duty), stoppedAtExec = final && duty === 'exec' && entry.status.startsWith('exec-'), pass = final && duty === 'check' && entry.status === 'passed';
-      send({ type: 'close', assignmentId, receiptRef, progress: !stoppedAtExec || entry.status === 'exec-blocked', outcomeKey: `${duty}-${k}-${stoppedAtExec ? 'blocked' : duty === 'exec' ? 'candidate' : pass ? 'pass' : 'fail'}`,
-        outcome: stoppedAtExec ? 'blocked' : duty === 'exec' ? 'candidate' : pass ? 'pass' : 'fail', candidateRef: stoppedAtExec ? null : candidate(k) });
+      const final = call === lastOf(duty), stoppedAtExec = final && duty === 'exec' && entry.status.startsWith('exec-');
+      const checked = !final ? 'fail' : entry.status === 'passed' ? 'pass' : entry.status === 'check-unproven' ? 'unproven' : 'fail';
+      send({ type: 'close', assignmentId, receiptRef, progress: !stoppedAtExec || entry.status === 'exec-blocked', outcomeKey: `${duty}-${k}-${stoppedAtExec ? 'blocked' : duty === 'exec' ? 'candidate' : checked}`,
+        outcome: stoppedAtExec ? 'blocked' : duty === 'exec' ? 'candidate' : checked === 'unproven' ? 'blocked' : checked, candidateRef: stoppedAtExec ? null : candidate(k) });
       ledger = advanceSettlementLedger({ ledger, expectedDigest: ledger.digest, event: usageEventFromMeterRow({ row, callRef, eventId: `usage-${++usage}` }) }).ledger;
     }
     for (const [duty, agentId, brief] of [['exec', entry.execAgentId, planItem.brief], ['check', entry.checkAgentId, planItem.verifierBrief]]) {

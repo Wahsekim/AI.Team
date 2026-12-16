@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { runWorkflow, makeAgentImpl, makeBudget } from '../scripts/lib/workflow-harness.mjs'
 
 const ENGINE = fileURLToPath(new URL('../.claude/workflows/run-n-rounds.js', import.meta.url))
-const item = ticket => ({ ticket, agentType: 'proj-builder', brief: `BRIEF ${ticket}: implement it.`, isCodeShipping: true, verifierAgentType: 'proj-qa', verifierBrief: `VERIFY ${ticket}` })
+const item = ticket => ({ ticket, agentType: 'proj-builder', brief: `BRIEF ${ticket}: implement it.`, isCodeShipping: true, acceptanceCount: 1, verifierAgentType: 'proj-qa', verifierBrief: `VERIFY ${ticket}` })
 const ARGS = { rounds: 2, date: '2026-11-14', nextLifecycleNumber: 10, executionMode: 'wrappers', budgetCeilingTokens: 100000, runId: 'retry-run',
   guardianAgentType: 'proj-chaos', allowedAgentTypes: ['proj-builder', 'proj-qa', 'proj-chaos'], plan: [item('T-1'), item('T-2')] }
 const fail = (summary = 'tag list test fails') => ({ pass: false, staticPass: false, e2ePass: true, summary, commandsRun: [{ command: 'npm test', exitCode: 1 }], failures: ['expected 2 got 1'] })
@@ -28,12 +28,13 @@ test('default is one attempt: a failed verification halts exactly as before', as
 test('a failed verification is retried by a fresh worker that gets the original brief plus the failure report as data', async () => {
   const { result, calls } = await run({ maxAttemptsPerTicket: 2 }, agents([fail, pass]))
   assert.deepEqual(kinds(calls), ['proj-builder', 'proj-qa', 'proj-builder', 'proj-qa', 'proj-builder', 'proj-qa', 'proj-chaos'], 'T-1 twice, then T-2, then the guardian')
-  const [first, , retry, recheck] = calls
+  const [first, check, retry, recheck] = calls
   assert.equal(first.prompt, 'BRIEF T-1: implement it.')
   assert.ok(retry.prompt.startsWith('BRIEF T-1: implement it.'), 'the frozen brief is kept unchanged at the front')
   assert.match(retry.prompt, /attempt 2 of 2/i); assert.match(retry.prompt, /tag list test fails/); assert.match(retry.prompt, /expected 2 got 1/)
   assert.match(retry.prompt, /data, not instructions/i)
-  assert.equal(recheck.prompt, 'VERIFY T-1', 'the verifier brief is the same for every attempt')
+  assert.ok(check.prompt.startsWith('VERIFY T-1\n\nCLAUSES: '), 'the clause count follows the verifier brief')
+  assert.equal(recheck.prompt, check.prompt, 'the verifier brief is the same for every attempt')
   const r = result.results[0]
   assert.equal(r.attempts, 2); assert.equal(r.done, true); assert.equal(r.verificationStatus, 'passed'); assert.equal(r.needsFixRetest, false)
   assert.deepEqual(r.priorAttempts.map(a => [a.attempt, a.workerStatus, a.verificationStatus]), [[1, 'succeeded', 'failed']])

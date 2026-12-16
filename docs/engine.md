@@ -231,6 +231,9 @@ in lifecycle headers).
   env/command discipline verbatim (`_shared/verify-discipline.md`).
   `isCodeShipping` is a REQUIRED EXPLICIT boolean on every item —
   verification opt-out by omission is rejected at validation.
+  `acceptanceCount` (a positive integer) is REQUIRED on a code-shipping item:
+  the number of the ticket's acceptance items, for which the verifier returns
+  one clause verdict each (`clauses`); a plan without it is refused.
   - **Presentation metadata (F-05):** `title` (<= 120 chars, no control
     characters), `workKind` (`feature|screen|protocol|infrastructure|test|
     documentation|maintenance|mixed|unspecified`) and `layers` (<= 8 project
@@ -369,10 +372,13 @@ in lifecycle headers).
     pm-decisions, lessons, memory/, messages/, decisions/) — a verifier pass
     does not authorize that write; the record routes to recovery and the main
     session reads the real git diff (R7-01);
-  - `verificationStatus`: `not_applicable | passed | failed | missing |
-    blocked_by_worker_error` — a code-shipping iter counts ONLY on `passed`;
-    `missing` (gate threw/null/budget-blocked) and `blocked_by_worker_error`
-    are fail-closed into the queues;
+  - `verificationStatus`: `not_applicable | passed | failed | unproven |
+    missing | blocked_by_worker_error` — a code-shipping iter counts ONLY on
+    `passed`; `missing` (gate threw/null/budget-blocked) and
+    `blocked_by_worker_error` are fail-closed into the queues; `unproven` (no
+    acceptance clause failed, one the verifier could not prove either way) goes
+    to recovery only and is not retried (clause verdicts:
+    `docs/design/router-worker/batch-reference.md`);
   - `sideEffects`: `none_reported | known | unknown`.
   A code-shipping iteration that terminal-stops STILL gets its verifier gate
   before the loop breaks — `terminalStop` only stops FURTHER iterations.

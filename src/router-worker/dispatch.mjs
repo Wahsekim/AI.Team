@@ -1,4 +1,5 @@
 import { digest } from '../loop/contracts.mjs';
+import { clauseVerdict } from './clauses.mjs';
 
 // Main-session dispatch of one Router/Worker run. Exec and check agents are started with the Agent
 // tool and resumed with SendMessage, so a retry is made by the agents that did the work. The run is
@@ -8,13 +9,18 @@ export const DISPATCH_LOG = '.claude/rw-dispatch.jsonl';
 // The main session sends this instead of a prompt or message; the gate replaces it with the exact text.
 export const PLACEHOLDER = 'rw:next';
 const GATED = ['Agent', 'Task', 'SendMessage', 'Workflow'];
-const STOPPED = ['exec-report-invalid', 'exec-blocked', 'exec-no-progress', 'check-report-invalid', 'check-failed', 'authorization-exhausted', 'usage-unknown'];
+const STOPPED = ['exec-report-invalid', 'exec-blocked', 'exec-no-progress', 'check-report-invalid', 'check-failed', 'check-unproven', 'authorization-exhausted', 'usage-unknown'];
 const NEXT = 'Run `node kit/scripts/launch-router-worker.mjs next --team-root <copy>` and make the call it names, with the placeholder as its text.';
 const EXEC_CONTRACT = '\n\n---\nFINAL REPORT (required). End your work with a final report that is one JSON object and nothing else:\n'
   + '{"outcome": "<what you did>", "blocked": <true if you could not complete the ticket>, "progress": <true if you changed or decided something>, "filesTouched": ["<repo-relative path>"]}\n';
-const CHECK_CONTRACT = '\n\n---\nFINAL REPORT (required). End your work with a final report that is one JSON object and nothing else:\n'
-  + '{"pass": <true only if every acceptance item holds>, "summary": "<one paragraph>", "failures": ["<what failed>"], "commandsRun": [{"command": "<exact command you ran>", "exitCode": <its real exit code>}]}\n'
+const checkContract = n => '\n\n---\nFINAL REPORT (required). End your work with a final report that is one JSON object and nothing else:\n'
+  + '{"pass": <true only if every clause is pass>, "summary": "<one paragraph>", "failures": ["<what failed>"], "commandsRun": [{"command": "<exact command you ran>", "exitCode": <its real exit code>}], '
+  + '"clauses": [{"clause": <1-based position of the item in ticket.acceptance>, "verdict": "pass" | "fail" | "unproven", "evidence": "<one line: a command you ran, or file:line>"}]}\n'
+  + `The ticket has ${n} acceptance item(s): give one clauses entry for each, numbered 1 to ${n}, with "unproven" when you could not prove the item either way. `
   + 'A pass needs at least one command that you ran yourself, all with exit code 0.\n';
+const OLDER = 'This launch was prepared by an older kit: its plan gives no acceptance count, so no clause verdict could be judged. Finish it with that kit, or abandon it and open it again';
+// Positive on every item of a plan this kit froze; an older kit's plan is read as before and dispatched no further.
+const counted = launch => launch.args.plan.every(item => Number.isSafeInteger(item.acceptanceCount) && item.acceptanceCount >= 1);
 
 const intact = launch => {
   if (!launch || typeof launch !== 'object') return false;
@@ -30,13 +36,16 @@ function parseReport(message) {
 }
 const execOutcome = report => !report || typeof report.blocked !== 'boolean' || typeof report.progress !== 'boolean' || typeof report.outcome !== 'string' ? 'exec-report-invalid'
   : report.blocked ? 'exec-blocked' : !report.progress ? 'exec-no-progress' : 'ok';
-function checkOutcome(report) {
+// `count`: the item's acceptanceCount, undefined in an older kit's plan.
+function checkOutcome(report, count) {
   const commands = Array.isArray(report?.commandsRun) ? report.commandsRun : null;
   if (!report || typeof report.pass !== 'boolean' || typeof report.summary !== 'string' || !commands
     || !commands.every(c => c && typeof c.command === 'string' && c.command.trim() && Number.isInteger(c.exitCode))) return 'check-report-invalid';
+  const clauses = count === undefined ? null : clauseVerdict(report, count);
+  if (clauses?.invalid) return 'check-report-invalid';
   // A pass must be grounded in commands the checker ran; a claimed pass over a failing or missing command is no verdict.
   if (report.pass) return commands.length && commands.every(c => c.exitCode === 0 && evidence(c.command)) && !commands.every(c => NOOP.test(canonicalCommand(c.command))) ? 'pass' : 'check-report-invalid';
-  return 'fail';
+  return clauses?.verdict === 'unproven' ? 'unproven' : 'fail';
 }
 // The count engine's grounding rules (run-n-rounds.js, verifier gate), kept identical here: a command is one line,
 // is judged without its trailing or whole-line comment, and a list of nothing but no-ops verifies nothing.
@@ -77,10 +86,10 @@ function replay(launch, events) {
       };
       if (pending.duty === 'exec') { const outcome = execOutcome(slot.report); if (outcome === 'ok') entry.due = 'check'; else entry.status = outcome; }
       else {
-        const outcome = checkOutcome(slot.report);
+        const outcome = checkOutcome(slot.report, item.acceptanceCount);
         if (outcome === 'pass') entry.status = 'passed';
         else if (outcome === 'fail' && entry.attempts < max) entry.due = 'exec';
-        else entry.status = outcome === 'fail' ? 'check-failed' : outcome;
+        else entry.status = outcome === 'fail' ? 'check-failed' : outcome === 'unproven' ? 'check-unproven' : outcome;
       }
       limit();
       pending = null;
@@ -91,6 +100,7 @@ function replay(launch, events) {
 
 export function nextCall({ launch, events }) {
   if (!intact(launch)) return { action: 'refused', reason: 'This copy has no intact main-session launch record' };
+  if (!counted(launch)) return { action: 'refused', reason: OLDER };
   const state = replay(launch, events);
   if (state.closed) return { action: 'closed', tickets: state.tickets.map(({ ticket, status, attempts }) => ({ ticket, status, attempts })) };
   return advance(state);
@@ -112,7 +122,7 @@ function advance({ tickets, pending, max, plan }) {
         + `${oneLine({ summary: entry.check.report.summary, failures: entry.check.report.failures, commandsRun: entry.check.report.commandsRun }, 4000)}\n`
         + 'Fix your work in place, inside the same boundaries as before, then end with the same final report JSON object as before and nothing else.\n' };
   if (!entry.check.agentId)
-    return { action: 'agent', ...base, attempt: entry.attempts, wrapper: item.verifierAgentType, subagent_type: item.verifierAgentType, prompt: item.verifierBrief + CHECK_CONTRACT };
+    return { action: 'agent', ...base, attempt: entry.attempts, wrapper: item.verifierAgentType, subagent_type: item.verifierAgentType, prompt: item.verifierBrief + checkContract(item.acceptanceCount) };
   return { action: 'message', ...base, attempt: entry.attempts, wrapper: item.verifierAgentType, to: entry.check.agentId,
     message: `RECHECK: attempt ${entry.attempts} of ${max} for ticket ${entry.ticket}. The author changed the candidate after your report. Run every verification command again on the current state; `
       + 'do not rely on your earlier results. End with the same final report JSON object as before and nothing else.\n' };
@@ -141,6 +151,7 @@ export function decideDispatch({ input, launch, events, meter, leaseHeld }) {
   }
   if (!GATED.includes(tool)) return allow();
   if (!intact(launch)) return deny('This copy has no intact main-session launch record; no agent may be dispatched');
+  if (!counted(launch)) return deny(OLDER);
   const given = input.tool_input ?? {};
   // One invocation may reach the hook twice: it is admitted once and answered the same way.
   const earlier = typeof input.tool_use_id === 'string' ? events.findIndex(event => event.type === 'dispatched' && event.toolUseId === input.tool_use_id) : -1;
