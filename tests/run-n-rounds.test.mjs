@@ -1542,6 +1542,7 @@ test('a malformed clause list rejects the report, a failing one too, and is not 
   const { result, calls } = await run(mkArgs({ ...STANDING, maxAttemptsPerTicket: 2, plan: mkPlan(1, { isCodeShipping: true }) }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: () => short })
   assert.equal(workerCalls(calls).length, 1)
   assert.match(result.results[0].verifierGroundingFailure, /^clauses: /); assert.equal(result.results[0].verificationStatus, 'failed')
+  assert.ok(result.mainSessionTodo.lifecycleEntries.some(entry => /verifier FAIL \(report rejected: ungrounded or inconsistent\)/.test(entry)), 'the log does not call a failing report a rejected pass')
   const skip = await run(mkArgs({ ...SKIP, rounds: 2, plan: mkPlan(2, { isCodeShipping: true }) }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: () => short })
   assert.match(skip.result.haltReason, /^broken-checker halt at iter 1: .*clauses/)
 })
@@ -1557,11 +1558,29 @@ test('skip-dependents: an unproven ticket skips its dependents, independent tick
   assert.equal(runFaultOf(next.result, true), null)
 })
 
-test('a code-shipping plan item without its acceptance count is refused as prepared by an older kit', async () => {
-  const { result, calls } = await run(mkArgs({ plan: [{ ticket: 'T-1', agentType: 'proj-builder', brief: 'x', isCodeShipping: true }] }))
+test('a standing batch refuses a code-shipping item with no acceptance count, as prepared by an older kit', async () => {
+  const { result, calls } = await run(mkArgs({ ...STANDING, plan: [{ ticket: 'T-1', agentType: 'proj-builder', brief: 'x', isCodeShipping: true }] }))
   assert.equal(result.errorCode, 'invalid-args'); assert.equal(calls.length, 0)
   assert.ok(result.validationErrors.some(e => /plan\[0\]\.acceptanceCount .*older kit.*finish that launch with that kit, or abandon it/.test(e)), result.validationErrors.join('\n'))
   assert.equal((await run(mkArgs({ plan: mkPlan(1) }))).result.errorCode, undefined, 'an item with no verifier gate needs no count')
+})
+
+test('a plan the PM wrote by hand may leave the count out: its verifier is asked for no clauses and judged as before', async () => {
+  const item = { ticket: 'T-1', agentType: 'proj-builder', brief: 'x', isCodeShipping: true, verifierAgentType: 'proj-qa' }
+  const pass = { pass: true, staticPass: true, e2ePass: true, summary: 'ok', commandsRun: [{ command: 'npm test', exitCode: 0 }] }
+  const plain = await run(mkArgs({ plan: [item] }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: () => pass })
+  assert.equal(plain.result.errorCode, undefined, JSON.stringify(plain.result.validationErrors))
+  assert.equal(plain.result.results[0].verificationStatus, 'passed')
+  assert.ok(!plain.calls.some(call => /CLAUSES:/.test(call.prompt)), 'no clause is asked of a plan that counts none')
+  assert.match(plain.calls.find(call => call.opts.schema?.required?.includes('pass')).opts.schema.properties.clauses.description, /^Give it only when the prompt has a CLAUSES line/)
+  const slow = await run(mkArgs({ plan: [{ ...item, acceptanceCount: 2 }] }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: async () => pass })
+  assert.equal(slow.result.results[0].verificationStatus, 'passed', 'the harness fills the clauses of a verifier mock that answers later')
+  const counted = await run(mkArgs({ plan: [{ ...item, acceptanceCount: 2 }] }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: () => ({ ...pass, clauses: [{ clause: 1, verdict: 'pass', evidence: 'npm test' }] }) })
+  assert.equal(counted.result.results[0].verificationStatus, 'failed', 'a hand-written plan that gives the count is held to the clause rule')
+  for (const acceptanceCount of [0, '2', 1.5, 101]) {
+    const bad = await run(mkArgs({ plan: [{ ...item, acceptanceCount }] }))
+    assert.ok(bad.result.validationErrors.some(e => /plan\[0\]\.acceptanceCount, when given, must be an integer from 1 to 100/.test(e)), JSON.stringify(acceptanceCount))
+  }
 })
 
 // ---------------------------------------------------------------- check-only tickets (standing batch)

@@ -407,8 +407,11 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     const skipped = tickets.filter(ticket => ticket.skippedBecauseOf);
     if (skipped.length) next.push(`${skipped.map(ticket => `${ticket.id} (depends on ${ticket.skippedBecauseOf.join(', ')})`).join(', ')} did not run, because a ticket it depends on failed its check, and is not committed. File it again in a later batch; it ran in none, so it needs no replan`);
     // The engine does not retry a clause its checker could not prove either way: the PM replans it (structured acceptance).
-    for (const [i, ticket] of batch.tickets.entries()) for (const entry of judged[i].verificationStatus === 'unproven' ? (result.results[i].verifier?.clauses ?? []).filter(c => c?.verdict === 'unproven') : [])
-      next.push(`${ticket.id} is not committed: its checker could not prove acceptance clause ${plain(entry.clause)} ("${plain(ticket.acceptance?.[entry.clause - 1] ?? '')}") either way (${plain(entry.evidence)}). Replan the clause so that it can be proved, and file the ticket again in a later batch`);
+    for (const [i, ticket] of batch.tickets.entries()) if (judged[i].verificationStatus === 'unproven') {
+      const listed = result.results[i].verifier?.clauses, unproven = Array.isArray(listed) ? listed.filter(c => c?.verdict === 'unproven') : [];
+      for (const entry of unproven) next.push(`${ticket.id} is not committed: its checker could not prove acceptance clause ${plain(entry.clause)} ("${plain(ticket.acceptance?.[entry.clause - 1] ?? '')}") either way (${plain(entry.evidence)}). Replan the clause so that it can be proved, and file the ticket again in a later batch`);
+      if (!unproven.length) next.push(`${ticket.id} is not committed: its checker could not prove an acceptance clause either way, and the return does not say which. Read the checker's report, replan the clause so that it can be proved, and file the ticket again in a later batch`);
+    }
     if (filesFailed.length) next.push(`The kit's check of the files of ${filesSaid(filesFailed)} failed: ${dependents.length ? `they, and ${dependents.join(', ')}, which build on them,` : 'they'} did not pass and are not committed. Replan them for a later batch`);
     const rewrittenFiles = findings.find(finding => finding.code === 'TICKET_FILES_CHANGED_BY_COMMANDS')?.tickets ?? [];
     if (rewrittenFiles.length) next.push(`After the verification commands ran, the kit's check of the files of ${filesSaid(rewrittenFiles)} failed: a command changed files the check had passed, and the commands judged a tree that held them, so no ticket is committed. Replan these tickets for a later batch, with commands that leave their files as written`);

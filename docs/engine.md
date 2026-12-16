@@ -231,9 +231,11 @@ in lifecycle headers).
   env/command discipline verbatim (`_shared/verify-discipline.md`).
   `isCodeShipping` is a REQUIRED EXPLICIT boolean on every item —
   verification opt-out by omission is rejected at validation.
-  `acceptanceCount` (a positive integer) is REQUIRED on a code-shipping item:
-  the number of the ticket's acceptance items, for which the verifier returns
-  one clause verdict each (`clauses`); a plan without it is refused.
+  `acceptanceCount` (a positive integer) is the number of the ticket's
+  acceptance items: the verifier then returns one clause verdict for each
+  (`clauses`). It is REQUIRED on a code-shipping item of a standing
+  Router/Worker batch, where the kit writes it. A plan the PM writes by hand
+  may leave it out: its verifier is asked for no clauses and judged as before.
   - **Presentation metadata (F-05):** `title` (<= 120 chars, no control
     characters), `workKind` (`feature|screen|protocol|infrastructure|test|
     documentation|maintenance|mixed|unspecified`) and `layers` (<= 8 project

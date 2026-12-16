@@ -62,8 +62,9 @@ export const meta = {
 //     model?: string,                     // per agents/roster.md (single source)
 //     brief: string,                      // the full worker brief (built from agents/templates.md by the PM before the run); <= 200k chars
 //     isCodeShipping: boolean,            // REQUIRED EXPLICITLY — true: verifier gate fires; false: verification not applicable.
-//     acceptanceCount?: number,           // REQUIRED on a code-shipping item: the number of the ticket's acceptance items; the verifier
-//                                         // returns one clause verdict per item (src/router-worker/clauses.mjs).
+//     acceptanceCount?: number,           // the number of the ticket's acceptance items; the verifier then returns one clause verdict per item
+//                                         // (src/router-worker/clauses.mjs). REQUIRED on a code-shipping item of a standingBatch; a plan the PM
+//                                         // wrote by hand may leave it out, and its verifier is then asked for no clauses.
 //     deliveryRequired?: boolean,         // default false. true: the ticket is NOT done until the worker reports delivery.status='landed'
 //                                         // with a ref (F-01) — a denied commit leaves an accepted candidate awaiting delivery, never a green tick.
 //     estimatedTokens?: number,           // PM's pre-dispatch worker estimate (engine units) -> mechanical variance observation (F-07)
@@ -200,7 +201,8 @@ if (!Array.isArray(A.plan) || A.plan.length === 0) {
     else if (p.brief.length > MAX_BRIEF_CHARS) validationErrors.push(`${at}.brief exceeds ${MAX_BRIEF_CHARS} chars`)
     if (typeof p.isCodeShipping !== 'boolean') validationErrors.push(`${at}.isCodeShipping must be an EXPLICIT boolean — verification opt-out by omission is not allowed`)
     if (p.deliveryRequired !== undefined && typeof p.deliveryRequired !== 'boolean') validationErrors.push(`${at}.deliveryRequired, when given, must be a boolean`)
-    if (p.isCodeShipping === true && !isPosInt(p.acceptanceCount)) validationErrors.push(`${at}.acceptanceCount must be a positive safe integer on a code-shipping item, the number of its acceptance items: a plan without it was prepared by an older kit; finish that launch with that kit, or abandon it and open it again`)
+    if (p.acceptanceCount !== undefined && !(isPosInt(p.acceptanceCount) && p.acceptanceCount <= 100)) validationErrors.push(`${at}.acceptanceCount, when given, must be an integer from 1 to 100: the number of the ticket's acceptance items`)
+    else if (A.standingBatch === true && p.isCodeShipping === true && p.acceptanceCount === undefined) validationErrors.push(`${at}.acceptanceCount is required on a code-shipping item of a standing batch, the number of its acceptance items: a plan without it was prepared by an older kit; finish that launch with that kit, or abandon it and open it again`)
     // checkOnly: the kit resumed work that passed its check in an earlier batch (ADR 0010); the checker alone is dispatched.
     if (p.checkOnly !== undefined && typeof p.checkOnly !== 'boolean') validationErrors.push(`${at}.checkOnly, when given, must be a boolean`)
     else if (p.checkOnly === true && !(A.standingBatch === true && p.isCodeShipping === true && p.deliveryRequired !== true)) validationErrors.push(`${at}.checkOnly is legal only on a code-shipping item of a standing batch with no landing step (deliveryRequired)`)
@@ -362,7 +364,7 @@ const VERIFIER_SCHEMA = {
           evidence: { type: 'string', minLength: 1, maxLength: 300, description: 'one line: a command you ran, or file:line' },
         },
       },
-      description: 'one entry per acceptance item, each item exactly once. ENFORCED: a list that is not exactly that rejects the report (fail-closed, not retried); pass=true requires every clause pass. A report with no failed clause and an unproven one is not retried: the PM replans the clause.',
+      description: 'Give it only when the prompt has a CLAUSES line; leave it out otherwise. One entry per acceptance item, each item exactly once. ENFORCED: a list that is not exactly that rejects the report (fail-closed, not retried); pass=true requires every clause pass. A report with no failed clause and an unproven one is not retried: the PM replans the clause.',
     },
   },
 }
@@ -373,7 +375,7 @@ const clauseVerdict = (report, count) => {
   const clauses = report && report.clauses
   if (!Array.isArray(clauses) || !Number.isSafeInteger(count) || count < 1 || clauses.length !== count) return { invalid: `clauses must list one entry per acceptance item (${count})` }
   if (clauses.some(c => !c || typeof c !== 'object' || !Number.isInteger(c.clause) || c.clause < 1 || c.clause > count || !CLAUSE_VERDICTS.includes(c.verdict)
-    || typeof c.evidence !== 'string' || !c.evidence.trim() || /[\r\n]/.test(c.evidence) || c.evidence.length > MAX_EVIDENCE))
+    || typeof c.evidence !== 'string' || !c.evidence.trim() || /[\r\n\u2028\u2029]/.test(c.evidence) || c.evidence.length > MAX_EVIDENCE))
     return { invalid: `each clause entry needs an index from 1 to ${count}, a verdict of ${CLAUSE_VERDICTS.join(', ')} and one line of evidence of at most ${MAX_EVIDENCE} characters` }
   if (new Set(clauses.map(c => c.clause)).size !== count) return { invalid: 'each acceptance item must be judged exactly once' }
   const verdicts = clauses.map(c => c.verdict)
@@ -683,7 +685,7 @@ for (let i = 0; i < iters; i++) {
       try {
         verifierDispatched = true
         verifier = await agent(
-          withRules(`${p.verifierBrief || `Verify ticket ${safeTicket} against its acceptance criteria. Run the code-shipping verification commands from profiles/stack.md (static suite + e2e gate where configured; gates whose surfaces do not exist on this ticket are N/A — say so with a note), following _shared/verify-discipline.md (clean state, env prefix verbatim if the stack defines one, real exit codes). You MUST actually EXECUTE the verification commands — do not infer results from reading code. Report EVERY command you ran with its REAL exit code in the commandsRun field; set staticPass and e2ePass honestly (true-with-note when n/a); the engine rejects any pass verdict with an empty commandsRun, a nonzero exitCode, or staticPass/e2ePass=false.`}\n\n${clauseAsk(p.acceptanceCount)}`, 'check'),
+          withRules(`${p.verifierBrief || `Verify ticket ${safeTicket} against its acceptance criteria. Run the code-shipping verification commands from profiles/stack.md (static suite + e2e gate where configured; gates whose surfaces do not exist on this ticket are N/A — say so with a note), following _shared/verify-discipline.md (clean state, env prefix verbatim if the stack defines one, real exit codes). You MUST actually EXECUTE the verification commands — do not infer results from reading code. Report EVERY command you ran with its REAL exit code in the commandsRun field; set staticPass and e2ePass honestly (true-with-note when n/a); the engine rejects any pass verdict with an empty commandsRun, a nonzero exitCode, or staticPass/e2ePass=false.`}${p.acceptanceCount === undefined ? '' : `\n\n${clauseAsk(p.acceptanceCount)}`}`, 'check'),
           { agentType: p.verifierAgentType || 'general-purpose', model: p.verifierModel, label: formatTaskLabel(labelTask, 'Verify'), phase: 'Loop', schema: VERIFIER_SCHEMA },
         )
       } catch (e) {
@@ -691,13 +693,13 @@ for (let i = 0; i < iters; i++) {
         log(`iter ${i + 1} ${safeTicket}: verifier gate agent() FAILED (${cleanLine(String(e), 160)}) — fail-closed, routing to fixRetestQueue`)
       }
       // Judged on the raw report, as the worker's is (R7-08): redaction may change the length of an evidence line.
-      const clauses = verifier ? clauseVerdict(verifier, p.acceptanceCount) : null
+      const clauses = verifier && p.acceptanceCount !== undefined ? clauseVerdict(verifier, p.acceptanceCount) : null
       verifier = redactDeep(verifier)   // full verifier object leaves the engine in results[] — redact at capture (R-03)
       if (!verifier) {
         verificationStatus = 'missing'
       } else {
         // A clause list that is not one verdict per acceptance item rejects the report, a failing one too: it is never retried.
-        if (clauses.invalid) verifierGroundingFailure = `clauses: ${clauses.invalid}`
+        if (clauses?.invalid) verifierGroundingFailure = `clauses: ${clauses.invalid}`
         // Executable-oracle grounding (fail-closed): a pass=true verdict must be backed by commands
         // that really ran, ALL with exit code 0, AND consistent sub-gates (staticPass/e2ePass true —
         // true-with-note when n/a). Missing/empty commandsRun, any nonzero exitCode, or a false
@@ -741,7 +743,7 @@ for (let i = 0; i < iters; i++) {
           }
         }
         if (verifierGroundingFailure) log(`iter ${i + 1} ${safeTicket}: verifier GROUNDING FAIL — ${verifierGroundingFailure}`)
-        verificationStatus = verifierGroundingFailure ? 'failed' : verifier.pass === true ? 'passed' : clauses.verdict === 'unproven' ? 'unproven' : 'failed'
+        verificationStatus = verifierGroundingFailure ? 'failed' : verifier.pass === true ? 'passed' : clauses?.verdict === 'unproven' ? 'unproven' : 'failed'
       }
     }
     const verifierTokens = spentInLoop() - preVerifier
@@ -848,7 +850,7 @@ for (let i = 0; i < iters; i++) {
     : verificationStatus === 'not_applicable' ? (workerStatus === 'terminal_stop' ? 'TERMINAL-STOP (non-code, no verifier gate)' : 'no verifier gate (non-code-shipping)') + deliveryTag
     : verificationStatus === 'missing' ? 'verifier gate MISSING -> fail-closed fix-retest'
     : unproven ? 'verifier UNPROVEN (no clause failed, one could not be proved either way; not retried) -> recovery'
-    : verificationStatus === 'failed' ? (verifierGroundingFailure ? 'verifier FAIL (ungrounded/inconsistent pass rejected) -> fix-retest' : 'verifier FAIL -> fix-retest')
+    : verificationStatus === 'failed' ? (verifierGroundingFailure ? 'verifier FAIL (report rejected: ungrounded or inconsistent) -> fix-retest' : 'verifier FAIL -> fix-retest')
     : (workerStatus === 'terminal_stop' ? 'TERMINAL-STOP, verifier PASS' : 'verifier PASS') + deliveryTag
   emitLogs(r, verdict)
   // Halt precedence: worker error > terminal-stop REQUEST (any outcome) > budget > failure policy.
@@ -874,7 +876,7 @@ for (let i = 0; i < iters; i++) {
   // for plans the CALLER asserted are per-ticket isolated and dependency-free.
   // A pass rejected for its grounding is a broken checker, not a failed ticket: no later verdict of this run could be trusted.
   if (failurePolicy === 'skip-dependents' && verifierGroundingFailure) {
-    haltReason = `broken-checker halt at iter ${i + 1}: the verifier returned pass=true without valid grounding (${cleanLine(verifierGroundingFailure, 200)}); fix the checker before anything else runs (failurePolicy=skip-dependents)`
+    haltReason = `broken-checker halt at iter ${i + 1}: the verifier's report was rejected (${cleanLine(verifierGroundingFailure, 200)}); fix the checker before anything else runs (failurePolicy=skip-dependents)`
     log(`HALT — ${haltReason}`)
     break
   }

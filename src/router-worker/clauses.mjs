@@ -9,7 +9,7 @@ export function clauseVerdict(report, count) {
   const clauses = report?.clauses;
   if (!Array.isArray(clauses) || !Number.isSafeInteger(count) || count < 1 || clauses.length !== count) return { invalid: `clauses must list one entry per acceptance item (${count})` };
   if (clauses.some(c => !c || typeof c !== 'object' || !Number.isInteger(c.clause) || c.clause < 1 || c.clause > count || !CLAUSE_VERDICTS.includes(c.verdict)
-    || typeof c.evidence !== 'string' || !c.evidence.trim() || /[\r\n]/.test(c.evidence) || c.evidence.length > MAX_EVIDENCE))
+    || typeof c.evidence !== 'string' || !c.evidence.trim() || /[\r\n\u2028\u2029]/.test(c.evidence) || c.evidence.length > MAX_EVIDENCE))
     return { invalid: `each clause entry needs an index from 1 to ${count}, a verdict of ${CLAUSE_VERDICTS.join(', ')} and one line of evidence of at most ${MAX_EVIDENCE} characters` };
   if (new Set(clauses.map(c => c.clause)).size !== count) return { invalid: 'each acceptance item must be judged exactly once' };
   const verdicts = clauses.map(c => c.verdict);
