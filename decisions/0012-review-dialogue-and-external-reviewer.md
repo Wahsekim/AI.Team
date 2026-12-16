@@ -1,211 +1,329 @@
 # ADR 0012: One objection round in a batch review, and an external reviewer
 
 Date: 2026-12-16
-Status: Proposed (owner decisions given in session on 2026-12-16; the design below is a draft, not yet reviewed by the external reviewer it describes, and nothing of it is built)
+Status: Proposed (owner decisions given in session on 2026-12-16; reviewed by the external reviewer on 2026-12-16; nothing of it is built)
 
 ## Context
 
 ADR 0011 gives a Router/Worker batch a Security and an Architect review before
-its commits. Two limits of that design showed in use.
-
-1. **A finding cannot be answered.** A "fail" rejects the ticket (decision 14
-   of ADR 0011). The PM may know the finding is wrong, for example because the
-   reviewer missed a guard in a file it was not asked to read. Its only move
-   is to file the ticket again, which costs a whole new batch and a new
-   review. Nothing records that the finding was contested.
-2. **Both reviewers are the model that wrote the code.** They share its blind
-   spots. In the kit's own development, a reviewer of another model family
-   (Codex) found defects the internal reviewers and the authors had passed,
-   over several rounds on several pull requests.
+its commits. A "fail" rejects the ticket (its decision 14), and the PM cannot
+answer a finding it knows to be wrong except by filing the ticket again. Both
+reviewers are the model that wrote the code. In the kit's own development a
+reviewer of another model family (Codex) found defects the internal reviewers
+had passed.
 
 The owner decided on 2026-12-16:
 
-- A review is a short dialogue, in five steps: the author dispatches; the
-  reviewer reviews; the author may object, and only to findings of the high
-  level, deciding the low ones alone; the reviewer answers a second time; a
-  high finding still not agreed is reported to the owner, and the reviewer is
-  not asked again. With no objection at the third step the review is over.
-- The second answer comes from the same reviewer session. A new agent would
-  read the whole brief again.
-- The record keeps results, not the exchange.
-- "High" is weighed by risk, cost, blast radius and gain. The owner gives no
+- A review has five steps. (1) The author dispatches. (2) The reviewer
+  reviews. (3) The author may object, only to HIGH findings, and decides LOW
+  findings alone; with no objection to a HIGH finding the round ends here.
+  (4) The same reviewer gives a second answer in the same conversation.
+  (5) A HIGH finding still not agreed goes to the owner, and the reviewer is
+  not asked again. Levels may change during the exchange.
+- Levels are measured by risk, blast radius, cost and gain. The owner gives no
   further definition.
-- The kit can use Codex as the reviewer and prefers it. It is a setting, on by
-  default. The kit does not ask at each review.
-- When the external reviewer gives no answer, the review still happens.
+- Only results are recorded, not the exchange.
+- The kit has an external reviewer (Codex), preferred, as a setting that is on
+  by default and not asked each time. When Codex cannot answer, the kit falls
+  back to the internal reviewer. It never waits and never skips the review.
 
 ## Decision
 
-### The objection round
+The record has two parts, built and released separately. Part A is the
+objection round with the internal reviewer. Part B is the external reviewer.
+Both apply to the batch review only. The periodic review, the review of
+commits made outside a batch and the architecture scan keep ADR 0011 as it is,
+with report schema version 1 and no objection.
 
-1. **The levels are the report's own.** A rule reported "fail" is a high
-   finding: it rejects the ticket, as today. Everything else a reviewer notes
-   (an amber item, a remark) is low: the PM decides alone what to do with it,
-   and the record keeps only how many there were.
-2. **A high finding says why it is high and how it closes.** Beside the file
-   and line it carries one line each for risk (can it be reached in supported
-   use), blast radius, the cost of the fix and the gain, and then a closure
-   condition that can be shown false (a test, a command, an observation) and
-   one nearby variation the fix must cover too. A "fail" without them is a
-   refused report (decision 13 of ADR 0011), not a rejection.
-3. **The PM may object once, to high findings only.** `rw-batch.mjs review
-   --object` takes, per contested finding, the finding's id and the PM's
-   reason with its evidence (a file and line, a command and its output). The
-   kit writes the objection message itself from them; the PM does not word
-   what the reviewer reads. With no objection the verdict stands and the
-   review is over: decisions 14 to 16 of ADR 0011 apply as before.
-4. **The second answer comes from the same reviewer, on the same brief.**
-   Before it sends the objection the kit seals the first answer: the report,
-   the reviewer's session, and the length and digest of the transcript up to
-   that report. The continuation is accepted only when the session is that
-   one, its transcript begins with the sealed prefix and carries the sealed
-   brief, and the next message after the kit's objection is the answer. This
-   amends ADR 0011's amendment of 2026-11-26 ("a reviewer is dispatched again
-   as a new agent, never resumed"): that rule stays for a new brief; a second
-   answer has no new brief.
-5. **Only the reviewer changes a level.** In its second answer it withdraws a
-   finding, lowers it to low, or keeps it. The PM's objection changes nothing
-   by itself, and a finding the PM calls fixed is not thereby passed.
-6. **The kit derives the outcome from the second answer.**
+### Part A: the objection round
 
-   | Second answer | Effect |
-   |---|---|
-   | Every contested finding withdrawn or lowered, no "fail" left | The ticket passes the review |
-   | A contested finding kept | The ticket is held as a patch and an owner to-do is written with the finding and the objection, each in one paragraph |
-   | A new "fail" that the first answer did not have | It counts: the ticket is rejected under decision 14 |
-   | No valid second answer | The first answer stands |
+1. **Level.** A finding the reviewer reports with a failed rule is HIGH. Any
+   other finding (an AMBER item, a remark) is LOW. The reviewer weighs risk,
+   blast radius, cost and gain before it chooses "fail"; there is no score.
+2. **Finding shape.** A batch report has schema version 2. Each HIGH finding
+   carries an id unique in the report (`<reviewer initial>-<ticket>-<n>`, for
+   example `S-T7-2`), its rule, ticket, file and line, one line each for risk,
+   blast radius, cost and gain, a closure condition that can be shown false,
+   one nearby variation, and the fix and control of ADR 0011 decision 19. A
+   rule may carry several findings. A failed rule row names at least one HIGH
+   finding, and each HIGH finding names a failed rule. A missing field, a
+   duplicate id or an id naming another ticket refuses the report (ADR 0011
+   decisions 13 and 17). Schema version 1 archives are read as before.
+3. **LOW findings are the PM's.** The PM decides alone what to do with them;
+   the record keeps their count per reviewer and ticket. The batch review
+   protocol (`config/router-worker/review-protocol.md` and its deployed copy)
+   drops its rule that the PM files every AMBER concern as a backlog ticket.
+4. **Review states.** A batch review, keyed by run, reviewer and brief, is
+   `briefed`, then `provisional`, then optionally `objected`, then `final`. An
+   accepted first report is sealed as `provisional`: its report digest, its
+   transcript (or event stream) length and digest up to the report, and its
+   HIGH finding ids. A provisional review writes no adverse outcome, no
+   escalation and no held patch.
+5. **Finalization.** A review becomes `final` when `resolve` runs on a
+   provisional review (no objection), or when the second answer is judged, or
+   when it is declared not obtained under decision 10, or when `abort` runs.
+   Adverse outcomes and escalations are written once, at finalization. `abort`
+   finalizes a provisional review as unobjected and an objected review under
+   decision 10. Each state change names the state it leaves and is refused
+   when the stored state differs, so two concurrent commands cannot both
+   apply. State is written as verdicts are today (temporary file, then
+   rename); a restart resumes from the stored state and never asks for a new
+   first answer once one is sealed. An objection is refused once the review
+   is final.
+6. **Objection.** `rw-batch.mjs review --object OBJECTION.json --reviewer
+   <security|architect> --instance <root>`, once per review. The file lists
+   contested HIGH ids, each a HIGH id of the sealed first answer, each once.
+   Per id it gives a reason of at most 1,000 characters and at least one piece
+   of evidence: a product path with a line range, which the kit reads at the
+   batch's frozen content and quotes, or the id of a verification run already
+   recorded in the batch, whose recorded output the kit quotes. The PM gives
+   no command to run and no output text. The kit writes the message, with the
+   PM's reason and every quote fenced as data, and seals its digest.
+7. **Continuation, internal reviewer.** The objection goes to the same agent
+   in the same conversation. The second answer is accepted only when the
+   transcript is the sealed one, its bytes up to the sealed cut are
+   unchanged, the first user turn after the cut is the kit's objection message
+   with the sealed digest, and the only other entries after the cut are the
+   reviewer's tool calls, their results and one final answer. Reads after the
+   cut do not count toward the first answer's evidence. This is the one
+   exception to ADR 0011's amendment of 2026-11-26 ("a reviewer is dispatched
+   again as a new agent, never resumed"), which holds for every new brief.
+8. **Second-answer schema.** The second answer gives, for each contested id
+   and only those, `withdrawn`, `lowered` or `kept` with one line of reason. It
+   may carry new findings in the shape of decision 2 (see decision 9,
+   owner choice). A missing, duplicate or foreign contested id makes the
+   second answer invalid.
+9. **Outcome per finding.**
 
-   The reviewer is not asked a third time. A ticket held this way is the
-   owner's: the PM does not file it again before the owner answers.
-7. **The round applies to review findings only.** A checker's verdict on a
-   ticket is not contested this way: its remedy is the fix-retest path and, for
-   an unproven clause, a new plan.
-8. **A patch after a rejection still needs a fresh review.** The objection
-   round does not let an author pass its own fix. This is why the five steps,
-   used as a plain working rule between two people, allow "no objection, fix,
-   done", and the kit does not.
-9. **The record keeps results.** Per high finding: a stable id, the rule, the
-   file, and one final outcome among fixed in a later batch, withdrawn,
-   lowered, escalated. Low findings are counted. The exchange stays in the
-   reviewer's transcript, whose digest the review record already holds.
+   | First answer | PM | Second answer | Finding result |
+   |---|---|---|---|
+   | Invalid or absent | None | None | No finding; ADR 0011 decision 17, or decision 18 for Codex |
+   | No HIGH | Decides LOWs | None | Nothing to resolve |
+   | HIGH | No objection | None | `accepted-by-author`: rejects the ticket (ADR 0011 decision 14) |
+   | HIGH | Objects | Withdrawn | `withdrawn`: cleared |
+   | HIGH | Objects | Lowered | `lowered`: a LOW the PM decides |
+   | HIGH | Objects | Kept | `escalated` |
+   | HIGH | Objects | Invalid, absent or unavailable | `escalated` as unresolved |
+   | HIGH, several | Objects to some | Any | Each uncontested HIGH is `accepted-by-author` |
+   | HIGH | Objects | Carries a new HIGH | Owner choice below |
 
-### The external reviewer
+   Owner choice at ratification for the last row:
 
-10. **A kit command runs it, not the PM's dispatch.** `rw-batch.mjs review
-    --external --reviewer <security|architect>` starts the Codex command line
-    in the product's work tree, non-interactive, in its read-only sandbox,
-    with the frozen brief on standard input and the report's JSON schema as
-    the required shape of the final message. The kit holds the event stream
-    the command prints: that stream is the transcript it judges.
-11. **The same brief, the same rules.** The external reviewer gets what
-    decision 11 of ADR 0011 gives and nothing else, and its report is judged
-    by decision 13 unchanged. Its role is the reviewer named: one external
-    call replaces one internal call, it does not add a third opinion.
-12. **Evidence that a flagged file was read.** The internal rule counts the
-    Read calls in the agent's transcript. The external reviewer has no such
-    tool. For it the kit puts every flagged text file whole into the prompt,
-    under the size rules of the 2026-11-26 amendment (a file over 256 KB is
-    judged from its diff; a binary file or a link is named, not read), and
-    seals the prompt's digest. A flagged file counts as read when the sealed
-    prompt holds it. A prompt that would pass the size the setting allows is
-    not sent: that review goes to the internal reviewer.
-13. **The second answer resumes the same Codex session** by its id, which the
-    first call's event stream gives. Decision 4 applies with the event stream
-    in the place of the transcript.
-14. **A setting, on by default.** `profiles/review.json` gains
-    `"externalReviewer": {"enabled": true, "command": "codex", "reviewers":
-    ["security", "architect"], "timeoutSeconds": 900, "maxPromptBytes": ...}`.
-    A team turns it off there. Install and the mode switch print one line
-    saying that flagged files are sent to the external reviewer's service and
-    how to turn that off; the dashboard shows which reviewer judged each
-    review. The kit asks nothing at review time.
-15. **What is never sent.** The brief is what an internal reviewer would get,
-    so the worker's report and the team's records stay out, as today. Before
-    an external call the kit runs the team's secret scanner over the prompt,
-    when the team has configured one as a verification command (decision 5 of
-    ADR 0011); a hit sends that review to the internal reviewer and records
-    why. A team with no scanner configured has no such check, and the line
-    printed at install says so.
-16. **When the external reviewer does not answer, the internal one does.**
+   | Option | Rule | Cost |
+   |---|---|---|
+   | Author's proposal | The new HIGH is admitted. The author accepts it (`accepted-by-author`) or sends it to the owner (`escalated`). There is never a third answer. | A defect first seen in the second answer is kept, and the author cannot have it re-examined by the reviewer. |
+   | Reviewer's proposal | The second answer refers to the contested ids only; a new finding makes it invalid. | The round stays bounded to what the author contested; a defect first seen in the second answer waits for a later review. |
 
-    | What happens | What the kit does |
+10. **No second answer.** A missing, invalid or unavailable second answer
+    leaves each contested HIGH `escalated` as unresolved. No other reviewer
+    answers in its place: an internal reviewer never continues an external
+    reviewer's conversation, and no new agent is dispatched for it.
+11. **Outcome per ticket.** For one reviewer: any `escalated` finding holds the
+    ticket as a patch and writes an owner to-do; otherwise any
+    `accepted-by-author` finding rejects it; otherwise the reviewer passes it.
+    Across reviewers: held for the owner comes before rejected, and a ticket
+    is committed only when every required reviewer passes it. Example: Security
+    keeps a contested HIGH while Architect has an uncontested HIGH on the same
+    ticket; the ticket is held for the owner and both results are recorded.
+    The PM does not file a held ticket again before the owner answers.
+12. **Record.** Per HIGH finding: id, rule, ticket, file, line, and its result
+    from decision 9. A later resolution (the run and ticket whose review passed
+    the resumed work, or the owner's answer) is a separate entry linked by the
+    id. LOW findings are counted. An escalation and its owner to-do carry the
+    finding's one-line summary, the objection reason, the reviewer's
+    second-answer reason and the transcript's path and digest. The exchange
+    itself stays in the transcript.
+13. **Checker verdicts are not contested.** Their remedy stays the fix-retest
+    path and, for an unproven clause, a new plan.
+14. **A rejected patch is reviewed again by the role that rejected it.** A
+    ticket that resumes held work, as ADR 0011's amendment "a rejection counts
+    with the work it resumes" recognizes it, is reviewed by every role whose
+    `accepted-by-author` or `escalated` result held that work, whatever the
+    current triggers and declarations say. Its brief carries that role's
+    earlier findings (ADR 0011 decision 11). Work that amendment does not
+    recognize (a copy edited outside `reviews/held/`, work done again from
+    nothing) is new work and gets the reviews its triggers give.
+
+### Part B: the external reviewer
+
+15. **Setting.** `profiles/external-reviewer.json` holds exactly
+    `{"schemaVersion": 1, "enabled": true, "roles": ["security", "architect"],
+    "timeoutSeconds": <n>, "maxPromptBytes": <n>}`; unknown keys, a role that
+    is not a kit reviewer and numbers outside the kit's bounds refuse it. A
+    missing file means these defaults, so existing and new instances are on.
+    Install, the mode switch and the pin of a kit with Part B write the file
+    and print one line: flagged files are sent to the external reviewer's
+    service, and how to turn that off. The batch freezes the effective setting
+    at `before` with its digest. The kit asks nothing at review time.
+16. **Release gate.** The effective setting is on only when the profile says on
+    and the kit's own release flag is set. The flag is set by the last Part B
+    pull request, after the release criteria of decision 24 are met and a live
+    smoke has passed on them. Until then every review is internal, and the
+    install line and the dashboard say "external reviewer on, not released in
+    this kit: all reviews internal".
+17. **One routing path.** `rw-batch.mjs review-brief` routes. For a role routed
+    external it runs the external call itself and records the judged first
+    answer, or records the fallback reason and prints the internal brief.
+    `review` refuses a transcript for a brief routed external unless its
+    fallback is recorded. One brief has one first answer, so the PM cannot
+    choose between two reports. `review --no-answer` is refused for a brief
+    routed external; a provider failure is a recorded fallback (decision 18),
+    and the internal reviewer's own no-answer rule applies after it.
+18. **Fallback before a valid first answer.**
+
+    | Condition | Kit behavior | Later external calls in the batch |
+    |---|---|---|
+    | Setting off or role not listed | Internal, no external attempt | Unchanged |
+    | Executable missing or unusable | Internal at once | Internal |
+    | Authentication missing, expired or refused | Internal, no interactive login | Internal |
+    | Usage limit or provider error | Internal at once, no wait for a reset | Internal |
+    | Timeout reached or process stalls | Process stopped, late output ignored, internal | Internal |
+    | Final message missing, malformed, incomplete or refused under ADR 0011 decision 13 | Internal | Internal |
+    | Payload over `maxPromptBytes`, context refused, evidence not deliverable (decision 21) | Internal | Unchanged |
+    | Disclosure check finds something or cannot run (decision 20) | Internal, before anything is sent | Unchanged |
+    | Valid report with HIGH findings | Accepted, no fallback | Unchanged |
+    | Valid first answer, failed continuation | Decision 10 | Unchanged |
+
+    "Internal" switches only that review to the internal reviewer, with both
+    attempts of ADR 0011 decision 17. The batch's external-failure state is
+    stored with the batch and survives a restart; the next batch tries again.
+    The event stream and final message are written to files opened before the
+    call; a restart judges what they hold and never makes a second first call
+    for the same brief.
+19. **Isolation.** Both calls run in an empty working directory the kit makes
+    per review, with a kit-owned Codex configuration home that has no MCP
+    server, no hook, no trusted project and no user instructions, the
+    executable resolved once to an absolute path with its version recorded,
+    and `--sandbox read-only`. The product tree is never the working
+    directory. The payload frames source, diffs and objection text as quoted
+    data. A sentinel file in the product tree and in the user's home, and an
+    MCP server in the user's own configuration, are shown unreachable before
+    release.
+20. **Disclosure check.** The kit checks the exact bytes of each outgoing
+    message, the first payload and the objection message, before sending. A
+    built-in check looks for private keys, access tokens, authorization and
+    cookie headers, and credential assignments. A team may add a scanner with
+    this contract: it reads one file path argument, exits 0 when clean and 1 on
+    a finding, and any other exit or a timeout is an error. A finding or an
+    error routes the first call internal and leaves a contested HIGH
+    `escalated` at the second call. No file is redacted and credited as read.
+
+    What the payload may hold:
+
+    | Sent | Never sent |
     |---|---|
-    | The command is not installed, or the setting is off | Internal reviewer; no attempt is counted |
-    | A usage limit, an error, an exit without a final message | Internal reviewer at once; the reason is recorded |
-    | No answer within `timeoutSeconds` | The call is stopped, then internal reviewer; the reason is recorded |
-    | A report that decision 13 refuses | Internal reviewer; the refusal is recorded |
-    | One external failure in a batch | The rest of that batch's reviews go internal; the next batch tries again |
+    | Ticket goal and acceptance | Worker report, checker verdict, other reviewer's opinion |
+    | Kit and project rules, the ADRs the review list names | Charter, profiles, lessons, role files, ledgers, logs, memory |
+    | The kit's batch review protocol for this provider | The wrapper's reading list |
+    | Diff of the ticket's paths, paths relative to the product root | Absolute paths, environment values |
+    | Required files of decision 21, whole | Any file the disclosure check flags |
+    | Verification commands with exit status and recorded output tail | Secrets the verification environment resolves |
+    | The kit's objection message (decision 6) | Text the PM wrote outside that message |
 
-    A failed external call is not an attempt in the sense of decision 17 of
-    ADR 0011: those counts start with the internal reviewer. A batch is never
-    held because the external reviewer is unavailable, and a review is never
-    skipped for it.
-17. **Cost is kept in its own unit.** The external call's usage, as the event
-    stream reports it, is recorded beside the review and shown apart. It is
-    not added to the kit's tokens and not checked against the 300,000 of
-    decision 23, which stays the internal reviewer's limit. The brake on an
-    external call is its timeout.
-18. **First version: the batch review only.** The periodic review, the review
-    of commits made outside a batch and the architecture scan stay internal.
+21. **Evidence manifest.** For an external review the kit seals a manifest of
+    every required path: the flagged files, every file whose added lines the
+    diff omits, and the held patch when the diff of resumed work is over its
+    cap. Per path it records the kind (as `read-coverage.mjs` decides it), the
+    frozen content digest and the evidence supplied. A required text file is
+    included whole and byte-exact; a file over 256 KB is judged from its diff
+    as for the internal reviewer; a binary file or a link is named. A required
+    image, PDF or notebook, or a required file that cannot be delivered whole,
+    routes the review internal. A file counts as read when the sealed payload
+    holds it, the report lists it as read and its content is unchanged at
+    judgment. This replaces, for this provider only, the transcript row of ADR
+    0011 decision 13; the other rows apply unchanged.
+22. **Invocation and continuity.** The first call is
+    `codex exec --sandbox read-only -C <dir> --json --output-schema <schema>
+    -o <last> -`, the payload on standard input. The session id is
+    `thread.started.thread_id` of its stream. The second call is
+    `codex exec --sandbox read-only -C <dir> resume --json --output-schema
+    <second-schema> -o <second-last> <session id> -`. Sandbox and directory
+    flags come before `resume`, which refuses them after it on CLI 0.175.0. A
+    session is continued by its id only, never by `--last`, and a review is
+    never run as an ephemeral session. The kit records a digest of the session
+    store after the first call; the second answer is accepted only when that
+    store is unchanged before the call, the second stream names the same
+    thread and holds one turn, and its final message passes decision 8.
+    Otherwise decision 10 applies.
+23. **Cost.** External usage is recorded per call from the stream, in its own
+    unit, as a number or as "unavailable", never as zero for unavailable. It
+    is not added to the kit's tokens and not checked against ADR 0011 decision
+    23. Settlement, estimates, lifecycle matching, smoke verification and the
+    dashboard name the provider of each review. An internal continuation is
+    measured in its transcript and counted in the same reviewer call's
+    300,000.
+24. **Release criteria for Part B.** All of these are met and shown in a live
+    smoke before the flag of decision 16 is set:
+    - the sentinel test of decision 19;
+    - the disclosure check of decision 20 on synthetic payloads, including a
+      credential present only in a deleted diff line and one printed by a
+      verification command that exits 0;
+    - recorded, sanitized fixtures of the Codex event stream for a first call,
+      a resumed call, and the failures of decision 18;
+    - on the pinned CLI version: exact event shapes and order, the resumed
+      thread's identity, whether the stream shows an intervening turn, schema
+      enforcement on resume, usage totals, authentication and quota failure
+      signatures, exit codes, retries, behavior on forced stop, and running
+      with a kit-owned configuration home;
+    - `timeoutSeconds` and `maxPromptBytes` set from the fixtures: bytes
+      counted as the UTF-8 bytes of standard input, headroom left in the
+      context for the answer, and the process stopped at the first failure
+      event instead of at the timeout.
 
 ## Considered Alternatives
 
-1. **A new agent for the second answer.** Keeps the 2026-11-26 rule whole. It
-   reads the brief and every flagged file a second time; the owner ruled it
-   out for that cost.
-2. **Let the PM pass a ticket when it has fixed the finding.** This is the five
-   steps as two people use them. In the kit the author would approve its own
-   patch, against decision 13 of ADR 0011. Rejected (decision 8).
-3. **The PM dispatches Codex through a plugin agent.** No kit code, and it is
-   how the kit's own development used Codex. The kit would not hold the
-   transcript, could not seal the prompt and could not enforce the read-only
-   sandbox or the timeout. Rejected for the kit; it stays the way of working
-   on the kit itself.
-4. **Let the external reviewer open the files itself and judge its reads from
-   its shell commands.** Cheaper in prompt size. A read would be inferred from
-   command text (`cat`, `sed -n`), which is weaker evidence than a Read call
-   and easy to get wrong. Rejected in favour of decision 12.
-5. **The external reviewer as a third opinion beside the two internal ones.**
-   The most coverage and about twice the review cost per batch. Not chosen
-   for the first version; the setting's `reviewers` list leaves room for it.
-6. **Off by default, or ask at the first review.** What the external reviewer
-   itself proposed, because flagged files leave the machine. The owner chose
-   on by default with a visible setting.
+1. **A new agent for the second answer.** Keeps the 2026-11-26 rule whole and
+   reads the brief and every flagged file twice. The owner ruled it out for
+   that cost.
+2. **Let the PM pass a ticket it has fixed.** The author would approve its own
+   patch, against ADR 0011 decision 13. Rejected (decision 14).
+3. **The PM dispatches Codex through a plugin agent.** The kit would hold no
+   stream, could not seal the payload and could not enforce isolation or the
+   timeout. Rejected for the kit.
+4. **Let the external reviewer open files itself.** Reads would be inferred
+   from shell command text. Rejected for decision 21.
+5. **The external reviewer as a third opinion.** About twice the review cost.
+   Not chosen; the `roles` list leaves room.
+6. **Off by default.** Proposed by the reviewer because flagged files leave the
+   machine. The owner chose on by default; decision 16 delays its effect until
+   the release criteria are met.
 
 ## Consequences
 
-- A wrong finding can be cleared in one message instead of one batch. A right
-  finding the PM contests costs one more reviewer turn and an owner to-do.
-- With the setting on, the flagged files of a batch, which are the sensitive
-  ones by construction, are sent to a second provider. The line at install,
-  the setting and the scanner check are the controls; none of them inspects
-  what a file means.
-- The external path depends on a command line the kit does not ship: its
-  flags, its event stream and its session ids can change between versions.
-  The kit pins what it reads from the stream with a recorded sample and
-  treats anything it cannot read as an external failure (decision 16).
-- The evidence that a file was read differs by reviewer: Read calls for the
-  internal one, the sealed prompt for the external one. Both show the file
-  was in the reviewer's context; neither shows it was understood.
-- Resuming a reviewer for the second answer reopens the weakness the
-  2026-11-26 rule closed, in one bounded case. Decision 4 is what bounds it.
-- A team whose external reviewer is often at its limit pays for the failed
-  attempt in time (up to the timeout once per batch), not in reviews.
+- A wrong finding can be cleared in one message. A right finding the PM
+  contests costs one reviewer turn and an owner to-do.
+- With Part B released, required files of a batch are sent to a second
+  provider. The allowlist, the disclosure check and isolation are the
+  controls; none of them judges what a file means.
+- The external path depends on a command line the kit does not ship. What the
+  kit reads from it is pinned by fixtures, and anything it cannot read is a
+  failure under decision 18.
+- Evidence of reading differs by provider: Read calls for the internal
+  reviewer, the sealed manifest for the external one. Neither shows a file was
+  understood.
+- Continuing a reviewer reopens, in one bounded case, the weakness the
+  2026-11-26 rule closed. Decisions 7 and 22 bound it.
 
 ## Not decided here
 
-- The numbers: `timeoutSeconds` (900 is a guess) and `maxPromptBytes`.
-- Whether the usage the event stream reports is complete enough to show. It
-  has not been read yet.
-- An external reviewer other than Codex. The setting names a command; the
-  first version supports one.
+- The values of `timeoutSeconds` and `maxPromptBytes` (decision 24 says how
+  they are set).
+- An external reviewer other than Codex.
 - The objection round for the periodic, outside and scan reviews.
-- A measure of how often an objection clears a finding, to tell whether the
-  round earns its cost.
+- A measure of how often an objection clears a finding.
 
-## Follow-ups
+## Build plan
 
-- [ ] Review of this record by the external reviewer, then the owner's ratification.
-- [ ] A recorded sample of the Codex event stream (session id, final message, usage) as a test fixture.
-- [ ] Build, as a stack: report shape and levels; objection round for the internal reviewer; external command and fallback; setting, install line and dashboard.
-- [ ] A live smoke with the setting on before any instance is pinned to it.
+| PR | Part | Scope |
+|---|---|---|
+| 1 | A, B | This record, ratified with the owner choice of decision 9 |
+| 2 | A | Report schema 2 and result records; schema 1 kept for archives and the other review modes |
+| 3 | A | Provisional judgment, objection, continuation, finalization, escalation, re-review by the rejecting role, protocol change; tests for recovery and mixed outcomes. Part A is released here |
+| 4 | B | External payload renderer, disclosure check, isolation, evidence manifest; synthetic fixtures only |
+| 5 | B | Versioned Codex adapter, session continuity, timeout, failure classes, fallback |
+| 6 | B | Setting and its migration, routing, install line, accounting, dashboard, smoke; the release flag is set after the live smoke passes |
+
+## Review
+
+Reviewed by Codex (external reviewer) on 2026-12-16: 9 HIGH findings accepted,
+5 LOW findings accepted.
