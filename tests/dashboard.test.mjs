@@ -464,6 +464,26 @@ test('a ticket the close record does not pass for a reason of its own keeps that
     /data-ticket="T-1"[^]*?data-status="held"[^]*?data-close-note>The close record gives it as not passed\.</)
 })
 
+test('a ticket whose checker could not prove a clause is shown as not proven, with the clause, and never as held or failed', () => {
+  const unproven = { workerStatus: 'succeeded', verificationStatus: 'unproven', needsFixRetest: false, needsRecovery: true,
+    verifier: { summary: 'One clause cannot be proved here.', failures: [], commandsRun: [{ command: 'npm test', exitCode: 0 }],
+      clauses: [{ clause: 1, verdict: 'pass', evidence: 'npm test' }, { clause: 2, verdict: 'unproven', evidence: 'no <device> in this sandbox' }] } }
+  const inst = pairRun(instance(), [unproven, {}], [{ status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'unproven' }, { status: 'passed' }])
+  editJSON(join(inst, 'batches', RUN2, 'batch.json'), b => ({ ...b, tickets: b.tickets.map(t => ({ ...t, acceptance: ['The suite passes.', 'The label prints on the device.'] })) }))
+  editJSON(join(inst, 'batches', RUN2, 'return.json'), r => ({ ...r, haltRequiresAcknowledgement: true }))
+  const snap = collect(inst, OPTS), [tk] = snap.batch.value.tickets, html = render(snap)
+  assert.deepEqual([tk.status, tk.closeNote, tk.pmPending, tk.rework], ['unproven', null, true, 'none'])
+  assert.deepEqual([tk.nodes.map(n => n.state), tk.focusNode], [['done', 'unproven', 'pending'], 1])
+  assert.deepEqual(tk.nodes[1].unproven, ['Clause 2 (The label prints on the device.): no <device> in this sandbox'])
+  assert.match(html, /data-ticket="T-1"[^]*?data-node-state="unproven"[^]*?data-status="unproven">Acceptance not proven · awaiting PM</)
+  assert.match(html, /Acceptance clauses not proven<\/div><ul class="failures" data-unproven><li>Clause 2 \(The label prints on the device\.\): no &lt;device&gt; in this sandbox<\/li>/)
+  const odd = { ...unproven, verificationStatus: 'failed', verifier: { ...unproven.verifier, clauses: [null, { verdict: 'unproven' }, { clause: 'length', verdict: 'unproven', evidence: { a: 1 } }, { clause: 9, verdict: 'unproven', evidence: 'e' }] } }
+  const listed = collect(pairRun(instance(), [odd, {}], [{ status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'failed' }, { status: 'passed' }]), OPTS).batch.value.tickets[0]
+  assert.deepEqual([listed.status, listed.nodes[1].unproven], ['failed', ['Clause not numbered: no evidence given', 'Clause not numbered: no evidence given', 'Clause 9: e']], 'a failed check lists its unproven clauses too, and a malformed entry prints no undefined')
+  const open = collect(pairRun(instance(), [unproven, {}], [{ status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'unproven' }, { status: 'passed' }]), OPTS)
+  assert.equal(open.batch.value.tickets[0].pmPending, false, 'no halt to acknowledge, no PM flag')
+})
+
 test('a check-only ticket shows its implementation as not run and its check as run', () => {
   const alone = { workerStatus: 'check_only', executionStatus: 'check_only', worker: null, workerTokens: 0 }
   const of = (result, entry) => { const snap = collect(pairRun(instance(), [result, {}], [entry, { status: 'passed' }]), OPTS); return { ticket: snap.batch.value.tickets[0], html: render(snap) } }

@@ -56,7 +56,7 @@
 // Node {
 //   key: 'exec'|'check'|'commit', state: NodeState
 //   wrapper, model: Field<string>, attempt: Field<number>
-//   activity, detail: Field<string>, failures: string[], files: Field<string[]>
+//   activity, detail: Field<string>, failures: string[], unproven: string[], files: Field<string[]>
 //   event: { text, at: Field<ISO>, atKind: 'first-tool-call'|'record' }, elapsedMs: Field<number>
 //   tokens, outputTokens: Field<number>, split: Field<{ input, output, cacheCreate, cacheRead, model }>
 //   artifacts: Artifact[]
@@ -74,13 +74,14 @@ export const FIELD_STATES = ['available', 'derived', 'counting', 'stale', 'not-a
 
 export const BATCH_PHASES = ['open', 'returned', 'closed', 'committed', 'archived']
 
-export const TICKET_STATUSES = ['committed', 'accepted', 'checking', 'running', 'ran', 'failed', 'blocked', 'held', 'skipped', 'queued', 'unrecorded']
+export const TICKET_STATUSES = ['committed', 'accepted', 'checking', 'running', 'ran', 'failed', 'unproven', 'blocked', 'held', 'skipped', 'queued', 'unrecorded']
 
 // tone drives colour; the label always carries the state in text as well.
 export const NODE_STATES = {
   done: { tone: 'green', symbol: '✓' },
   running: { tone: 'blue', symbol: null },
   failed: { tone: 'red', symbol: '×' },
+  unproven: { tone: 'red', symbol: '?' },
   blocked: { tone: 'red', symbol: '×' },
   stopped: { tone: 'grey', symbol: null },
   archived: { tone: 'grey', symbol: null },
