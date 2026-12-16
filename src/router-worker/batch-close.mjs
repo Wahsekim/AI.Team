@@ -391,7 +391,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
       .map(ticket => ({ ticket: ticket.id, message: batch.tickets.find(entry => entry.id === ticket.id).commitMessage, paths: ticket.changedPaths }));
     const committed = new Set(commits.flatMap(commit => commit.paths)), at = new Date().toISOString(), passed = tickets.filter(ticket => ticket.status === 'passed').length;
     const left = changed.filter(path => !committed.has(path)), next = [];
-    if (!boundaryClosed) next.push('The write-boundary file is missing or was changed: every subagent write and shell command is refused until a mode switch to specialist and back rebuilds it');
+    if (!boundaryClosed) next.push('The write-boundary file is missing or was changed: every subagent write and shell command is refused until the owner rebuilds it, once this batch is committed or aborted, with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>');
     const hooksTouched = findings.some(finding => ['HOOKS_CHANGED', 'HOOKS_WRITTEN'].includes(finding.code));
     if (holdAll) next.push(`No ticket of this batch is committed by the kit. ${hooksTouched ? `${HOOKS_FIRST}. ` : ''}${ABANDON}`);
     if (runCheck?.fault) next.push(`The engine's return breaks the engine's own rule ${runCheck.fault}: read the results, haltReason and queues of the engine's return kept with the batch (${RETURN_FILE}) before anything of it is committed by hand`);
