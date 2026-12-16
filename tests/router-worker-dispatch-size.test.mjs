@@ -21,11 +21,13 @@ import { live, ticket, batchOf, runBatch } from './fixtures/router-worker/review
 // dispatch spend, and the adoptions reading adds 44). No worker receives them: exec, check and args are as they were.
 // 2026-12-16: the record holds the plan checks sealed at open (+216 bytes with no finding); only the reviewed record passed its
 // ceiling, raised by 240. No worker receives them: exec, check and args are as they were.
+// 2026-12-16: the rules name grep among the refused commands and say what to do when Grep or Glob is missing (+128 bytes in the exec
+// brief and in the check brief, measured). exec passed its ceiling by 12, raised by 20; args by 130 and record by 180; check is as it was.
 const CEILINGS = {
-  bare: { exec: 16210, check: 15940, args: 47060, record: 58200 },
-  package: { exec: 16860, check: 16640, args: 48460, record: 60200 },
-  resumed: { exec: 16460, check: 15940, args: 47360, record: 59000 },
-  reviewed: { exec: 16210, check: 15940, args: 47060, record: 58440, reviewer: 42600 },
+  bare: { exec: 16230, check: 15940, args: 47190, record: 58380 },
+  package: { exec: 16880, check: 16640, args: 48590, record: 60380 },
+  resumed: { exec: 16480, check: 15940, args: 47490, record: 59180 },
+  reviewed: { exec: 16230, check: 15940, args: 47190, record: 58620, reviewer: 42600 },
 };
 const ROLES = ['exec', 'check', 'args', 'record', 'reviewer'];
 const write = (root, path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
