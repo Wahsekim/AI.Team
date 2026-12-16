@@ -65,13 +65,12 @@ gives one entry per kit commit, unrecorded runs as one entry with `commit`
 null, in the order the first run of each opened: `{ commit, runs, firstRun,
 lastRun, measures }`. Runs that do not say when they opened come last, by
 run id. `measures` holds every measure above, computed over that entry's
-runs alone. The upkeep share is the exception when runs of another kit
-commit lie between the first and the last run of an entry: the Coach and
-Auditor dispatches of that period cannot be told apart by kit, so the
-entry's share is unknown.
+runs alone, but the upkeep share. That share is a measure of a period: the
+Coach and Auditor dispatches inside it are tied to no run, so they cannot be
+told apart by kit. It is given for the whole archive only.
 The table prints one line per entry after the measures: the commit's first
-12 characters, its runs, and its delivery tokens per committed ticket, upkeep
-share, share of committed tickets under review and first-pass rate. Compare
+12 characters, its runs, and its delivery tokens per committed ticket,
+share of committed tickets under review and first-pass rate. Compare
 a kit change on these lines, never on the whole-archive figures, which mix
 every kit the team ran.
 

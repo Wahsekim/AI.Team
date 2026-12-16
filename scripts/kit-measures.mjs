@@ -41,7 +41,7 @@ const planRows = [`Plan checks recorded: ${planChecks.recorded.value} of ${planC
   ...Object.entries(planChecks.rules).map(([name, rule]) => `  ${name}: applied in ${rule.applied}, a finding in ${rule.withFindings}, ${rule.findings} findings`)];
 const figure = m => m.value === null ? 'unknown' : number(m.value);
 const kitRow = ({ commit, runs: n, firstRun, lastRun, measures: m }) => `  ${shortKit(commit).padEnd(12)}  runs ${n} (${firstRun} to ${lastRun})  delivery tokens per ticket ${figure(m.deliveryTokensPerCommittedTicket)}`
-  + `  upkeep share ${figure(m.upkeepShare)}  reviewed tickets ${figure(m.reviewedTicketShare)}  first pass ${figure(m.firstPassRate)}`;
+  + `  reviewed tickets ${figure(m.reviewedTicketShare)}  first pass ${figure(m.firstPassRate)}`;
 const kitRows = record.byKit.length ? ['By kit commit', ...record.byKit.map(kitRow)] : ['By kit commit: no business run'];
 if (json) process.stdout.write(JSON.stringify(record, null, 2) + '\n');
 else {

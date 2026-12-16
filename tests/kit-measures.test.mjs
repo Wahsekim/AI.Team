@@ -295,28 +295,23 @@ test('the measures are given apart by kit commit, in the order each commit first
   assert.deepEqual(byKit.map(({ commit, runs: n, firstRun, lastRun }) => ({ commit, runs: n, firstRun, lastRun })),
     [{ commit: KIT_A, runs: 2, firstRun: 'rw-k0', lastRun: 'rw-k3' }, { commit: null, runs: 1, firstRun: 'rw-k1', lastRun: 'rw-k1' }, { commit: KIT_B, runs: 1, firstRun: 'rw-k2', lastRun: 'rw-k2' }]);
   const apart = ({ upkeepShare, ...rest }) => rest;
-  assert.deepEqual(apart(byKit[0].measures), apart(measuresOf([KITS[1], KITS[3]]).measures));
-  assert.deepEqual(byKit[1].measures, measuresOf([KITS[2]]).measures);
-  assert.deepEqual(byKit[2].measures, measuresOf([KITS[0]]).measures);
+  assert.deepEqual(byKit[0].measures, apart(measuresOf([KITS[1], KITS[3]]).measures));
+  assert.deepEqual(byKit[1].measures, apart(measuresOf([KITS[2]]).measures));
+  assert.deepEqual(byKit[2].measures, apart(measuresOf([KITS[0]]).measures));
   assert.equal(byKit[0].measures.deliveryTokensPerCommittedTicket.value, 175);
   assert.equal(byKit.reduce((total, entry) => total + entry.runs, 0), runs.business);
   assert.deepEqual(measuresOf([]).byKit, []);
 });
 
-test('the upkeep share of a kit commit is unknown when runs of another kit lie inside its period', () => {
+test('a kit commit has no upkeep share of its own: the share is a measure of a period, given for the whole archive only', () => {
   const first = archived({ runId: 'rw-i0', openedAt: day(0), kit: { commit: KIT_A }, args: { nextLifecycleNumber: 10 }, calls: ticketCalls('T-1', 300, 100) });
-  const other = archived({ runId: 'rw-i1', openedAt: day(1), kit: { commit: KIT_B }, args: { nextLifecycleNumber: 12 }, calls: ticketCalls('T-1', 400, 200), readings: dispatches([{ entry: 10, tokens: 300 }], [{ entry: 11, tokens: 200 }]) });
+  const other = archived({ runId: 'rw-i1', kit: { commit: KIT_B }, args: { nextLifecycleNumber: 12 }, calls: ticketCalls('T-1', 400, 200) });
   const again = archived({ runId: 'rw-i2', openedAt: day(2), kit: { commit: KIT_A }, args: { nextLifecycleNumber: 14 }, calls: ticketCalls('T-1', 100, 100),
     readings: dispatches([{ entry: 10, tokens: 300 }, { entry: 13, tokens: 5000 }], [{ entry: 11, tokens: 200 }]) });
-  const mixed = measuresOf([first, other, again]), [a, b] = mixed.byKit;
-  assert.equal(a.measures.upkeepShare.value, null, 'the Coach dispatch of entry 13 ran under the other kit');
-  assert.match(a.measures.upkeepShare.reason, /another kit commit/);
-  assert.deepEqual(a.measures.upkeepShare.coverage, { known: 0, total: 2 });
-  assert.deepEqual(b.measures.upkeepShare, measuresOf([other]).measures.upkeepShare);
-  assert.equal(typeof mixed.measures.upkeepShare.value, 'number', 'the whole-archive share is computed as before');
-  const apartRuns = measuresOf([first, again, archived({ runId: 'rw-i3', openedAt: day(3), kit: { commit: KIT_B }, args: { nextLifecycleNumber: 16 }, calls: ticketCalls('T-1', 400, 200) })]);
-  assert.deepEqual(apartRuns.byKit[0].measures.upkeepShare, measuresOf([first, again]).measures.upkeepShare, 'runs of one kit in a row keep their share');
-  assert.equal(typeof apartRuns.byKit[0].measures.upkeepShare.value, 'number');
+  const mixed = measuresOf([first, other, again]);
+  assert.equal(typeof mixed.measures.upkeepShare.value, 'number');
+  for (const entry of mixed.byKit) assert.equal(Object.hasOwn(entry.measures, 'upkeepShare'), false, 'the Coach dispatch of entry 13 ran under the other kit, which says no opening time');
+  assert.deepEqual(Object.keys(mixed.byKit[0].measures), Object.keys(mixed.measures).filter(key => key !== 'upkeepShare'));
 });
 
 test('a kit commit that is not a string of hex characters is unrecorded', () => {
@@ -335,9 +330,9 @@ test('the command prints one line per kit commit after the measures and before t
   assert.ok(at > 0, 'the section is printed');
   assert.match(lines[at + 4], /^Deepening scans recorded/);
   assert.deepEqual(lines.slice(at + 1, at + 4), [
-    '  aaaaaaaaaaaa  runs 2 (rw-k0 to rw-k3)  delivery tokens per ticket 175  upkeep share unknown  reviewed tickets 0  first pass 1',
-    '  unrecorded    runs 2 (rw-k1 to rw-k4)  delivery tokens per ticket 125  upkeep share unknown  reviewed tickets 0  first pass 1',
-    '  bbbbbbbbbbbb  runs 1 (rw-k2 to rw-k2)  delivery tokens per ticket 400  upkeep share unknown  reviewed tickets 0  first pass 1']);
+    '  aaaaaaaaaaaa  runs 2 (rw-k0 to rw-k3)  delivery tokens per ticket 175  reviewed tickets 0  first pass 1',
+    '  unrecorded    runs 2 (rw-k1 to rw-k4)  delivery tokens per ticket 125  reviewed tickets 0  first pass 1',
+    '  bbbbbbbbbbbb  runs 1 (rw-k2 to rw-k2)  delivery tokens per ticket 400  reviewed tickets 0  first pass 1']);
   const record = JSON.parse(run('--instance', root, '--json').stdout);
   assert.deepEqual(record.byKit.map(entry => entry.commit), [KIT_A, null, KIT_B]);
   assert.equal(record.byKit[0].measures.firstPassRate.value, 1);

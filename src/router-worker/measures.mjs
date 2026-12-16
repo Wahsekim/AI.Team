@@ -257,15 +257,12 @@ export const groupedByKit = runs => [...new Set(runs.map(kitOf))].map(commit => 
 // Runs that do not say when they opened come after those that do.
 const opened = run => typeof run.batch.openedAt === 'string';
 const inOpeningOrder = (a, b) => Number(opened(b)) - Number(opened(a)) || (opened(a) && opened(b) ? a.batch.openedAt.localeCompare(b.batch.openedAt) : 0) || a.batch.runId.localeCompare(b.batch.runId);
-// The upkeep of a period is every Coach and Auditor dispatch inside it: with a run of another kit inside, it is not this kit's alone.
-const sharedUpkeep = (share, total) => ({ ...unknown(share.unit, 'runs of another kit commit lie inside the period of this one: their upkeep cannot be told apart'), coverage: { known: 0, total } });
+// A kit commit gets the measures counted run by run. The upkeep share is a measure of a period: the dispatches inside it are
+// not tied to a run, so they cannot be told apart by kit.
+const ownRuns = ({ upkeepShare, ...measures }) => measures;
 function byKit(business) {
   const ordered = [...business].sort(inOpeningOrder);
-  return groupedByKit(ordered).map(({ commit, runs }) => {
-    const inARow = ordered.indexOf(runs.at(-1)) - ordered.indexOf(runs[0]) + 1 === runs.length, measures = measuresFor(runs);
-    return { commit, runs: runs.length, firstRun: runs[0].batch.runId, lastRun: runs.at(-1).batch.runId,
-      measures: inARow ? measures : { ...measures, upkeepShare: sharedUpkeep(measures.upkeepShare, runs.length) } };
-  });
+  return groupedByKit(ordered).map(({ commit, runs }) => ({ commit, runs: runs.length, firstRun: runs[0].batch.runId, lastRun: runs.at(-1).batch.runId, measures: ownRuns(measuresFor(runs)) }));
 }
 
 export function measuresOf(archived, scanLog = { scans: [], decisions: [] }) {
