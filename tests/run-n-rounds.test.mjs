@@ -1542,6 +1542,7 @@ test('a malformed clause list rejects the report, a failing one too, and is not 
   const { result, calls } = await run(mkArgs({ ...STANDING, maxAttemptsPerTicket: 2, plan: mkPlan(1, { isCodeShipping: true }) }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: () => short })
   assert.equal(workerCalls(calls).length, 1)
   assert.match(result.results[0].verifierGroundingFailure, /^clauses: /); assert.equal(result.results[0].verificationStatus, 'failed')
+  assert.ok(result.mainSessionTodo.lifecycleEntries.some(entry => /verifier FAIL \(report rejected: ungrounded or inconsistent\)/.test(entry)), 'the log does not call a failing report a rejected pass')
   const skip = await run(mkArgs({ ...SKIP, rounds: 2, plan: mkPlan(2, { isCodeShipping: true }) }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: () => short })
   assert.match(skip.result.haltReason, /^broken-checker halt at iter 1: .*clauses/)
 })
@@ -1571,6 +1572,9 @@ test('a plan the PM wrote by hand may leave the count out: its verifier is asked
   assert.equal(plain.result.errorCode, undefined, JSON.stringify(plain.result.validationErrors))
   assert.equal(plain.result.results[0].verificationStatus, 'passed')
   assert.ok(!plain.calls.some(call => /CLAUSES:/.test(call.prompt)), 'no clause is asked of a plan that counts none')
+  assert.match(plain.calls.find(call => call.opts.schema?.required?.includes('pass')).opts.schema.properties.clauses.description, /^Give it only when the prompt has a CLAUSES line/)
+  const slow = await run(mkArgs({ plan: [{ ...item, acceptanceCount: 2 }] }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: async () => pass })
+  assert.equal(slow.result.results[0].verificationStatus, 'passed', 'the harness fills the clauses of a verifier mock that answers later')
   const counted = await run(mkArgs({ plan: [{ ...item, acceptanceCount: 2 }] }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: () => ({ ...pass, clauses: [{ clause: 1, verdict: 'pass', evidence: 'npm test' }] }) })
   assert.equal(counted.result.results[0].verificationStatus, 'failed', 'a hand-written plan that gives the count is held to the clause rule')
   for (const acceptanceCount of [0, '2', 1.5, 101]) {

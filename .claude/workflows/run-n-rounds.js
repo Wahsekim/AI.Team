@@ -364,7 +364,7 @@ const VERIFIER_SCHEMA = {
           evidence: { type: 'string', minLength: 1, maxLength: 300, description: 'one line: a command you ran, or file:line' },
         },
       },
-      description: 'one entry per acceptance item, each item exactly once. ENFORCED: a list that is not exactly that rejects the report (fail-closed, not retried); pass=true requires every clause pass. A report with no failed clause and an unproven one is not retried: the PM replans the clause.',
+      description: 'Give it only when the prompt has a CLAUSES line; leave it out otherwise. One entry per acceptance item, each item exactly once. ENFORCED: a list that is not exactly that rejects the report (fail-closed, not retried); pass=true requires every clause pass. A report with no failed clause and an unproven one is not retried: the PM replans the clause.',
     },
   },
 }
@@ -850,7 +850,7 @@ for (let i = 0; i < iters; i++) {
     : verificationStatus === 'not_applicable' ? (workerStatus === 'terminal_stop' ? 'TERMINAL-STOP (non-code, no verifier gate)' : 'no verifier gate (non-code-shipping)') + deliveryTag
     : verificationStatus === 'missing' ? 'verifier gate MISSING -> fail-closed fix-retest'
     : unproven ? 'verifier UNPROVEN (no clause failed, one could not be proved either way; not retried) -> recovery'
-    : verificationStatus === 'failed' ? (verifierGroundingFailure ? 'verifier FAIL (ungrounded/inconsistent pass rejected) -> fix-retest' : 'verifier FAIL -> fix-retest')
+    : verificationStatus === 'failed' ? (verifierGroundingFailure ? 'verifier FAIL (report rejected: ungrounded or inconsistent) -> fix-retest' : 'verifier FAIL -> fix-retest')
     : (workerStatus === 'terminal_stop' ? 'TERMINAL-STOP, verifier PASS' : 'verifier PASS') + deliveryTag
   emitLogs(r, verdict)
   // Halt precedence: worker error > terminal-stop REQUEST (any outcome) > budget > failure policy.

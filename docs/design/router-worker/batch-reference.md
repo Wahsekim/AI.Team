@@ -652,8 +652,8 @@ adds a next step per unproven clause, naming the ticket, the clause number and
 text and the checker's evidence: replan the clause so that it can be proved.
 There is no override.
 
-A plan item that ships code and has no `acceptanceCount` was frozen by an
-older kit: the engine's validator refuses it, and the main-session gate
+A plan item of a batch that ships code and has no `acceptanceCount` was frozen by an
+older kit (only a plan the PM writes by hand may leave it out, `docs/engine.md`): the engine's validator refuses it, and the main-session gate
 refuses to dispatch it, with a message to finish the launch with that kit or
 to abandon it and open it again. The gate still reads such a launch's
 dispatch log as before, and an archived batch whose reports have no `clauses`

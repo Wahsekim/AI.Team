@@ -110,6 +110,7 @@ export async function runWorkflow({ scriptPath, args, agentImpl, budgetImpl, enf
 // A mock verifier report that names no clauses gets one per acceptance item the engine's prompt counts, each with the
 // report's verdict; a report that sets `clauses`, even to undefined, is returned as it is.
 const withClauses = (out, prompt) => {
+  if (typeof out?.then === 'function') return out.then(settled => withClauses(settled, prompt))
   const count = Number(/this ticket has (\d+) acceptance item/.exec(prompt)?.[1])
   if (!out || typeof out !== 'object' || 'clauses' in out || !count) return out
   return { ...out, clauses: Array.from({ length: count }, (_, i) => ({ clause: i + 1, verdict: out.pass === true ? 'pass' : 'fail', evidence: 'npm test' })) }
