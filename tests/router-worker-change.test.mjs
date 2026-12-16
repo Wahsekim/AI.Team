@@ -1,0 +1,146 @@
+// The diff form of the search (write-boundary.md, "The search"): what the open batch changed since the commit it opened at,
+// with the search's exclusions on both sides of a path, capped, and in one form the write-boundary hook approves.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync, renameSync, symlinkSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { spawnSync, execFileSync } from 'node:child_process';
+import { changeLines, parseDiffArgs } from '../src/router-worker/change.mjs';
+import { decideCall } from '../src/router-worker/write-boundary.mjs';
+import { isSearch } from '../src/router-worker/search.mjs';
+
+const SEARCH = fileURLToPath(new URL('../scripts/rw-search.mjs', import.meta.url));
+// Secret-looking names are built from parts, so that no command line carries one.
+const ENV = ['.e', 'nv'].join(''), PEM = ['keys/site', 'pem'].join('.');
+
+function repo(t, files, { ignore = '' } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'rw-change-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8' });
+  git('init', '-q');
+  if (ignore) writeFileSync(join(root, '.gitignore'), ignore);
+  put(root, files);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  return { root, git, base: git('rev-parse', 'HEAD').trim() };
+}
+function put(root, files) { for (const [path, body] of Object.entries(files)) { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), body); } }
+const diffOf = (r, words = []) => changeLines({ root: r.root, base: r.base, ...parseDiffArgs(words) });
+const run = (cwd, ...args) => { const ran = spawnSync(process.execPath, [SEARCH, 'diff', ...args], { cwd, encoding: 'utf8' }); return { exit: ran.status, out: ran.stdout, lines: ran.stdout.split('\n').filter(Boolean) }; };
+
+test('a deleted test, a weakened assertion and a staged deletion show; an untracked file is listed as added without hunks; an ignored one is not', t => {
+  const r = repo(t, { 'tests/sum.test.js': 'import { sum } from "../src/sum.js";\n\nassert.equal(sum(1, 2), 3);\nassert.equal(sum(2, 2), 4);\n',
+    'tests/old.test.js': 'test("old", () => {});\n', 'tests/staged.test.js': 'test("staged", () => {});\n', 'src/sum.js': 'export const sum = (a, b) => a + b;\n' }, { ignore: 'local-notes.txt\n' });
+  put(r.root, { 'tests/sum.test.js': 'import { sum } from "../src/sum.js";\n\nassert.ok(sum(1, 2));\nassert.equal(sum(2, 2), 4);\n', 'src/new.js': 'export const fresh = 1;\n', 'local-notes.txt': 'private\n' });
+  rmSync(join(r.root, 'tests/old.test.js'));
+  r.git('rm', '-q', 'tests/staged.test.js');
+  const lines = diffOf(r);
+  assert.match(lines[0], new RegExp(`whole batch so far.*${r.base.slice(0, 12)}.*staged and unstaged.*every eligible path`));
+  assert.deepEqual(lines.slice(1, 5), ['added src/new.js (untracked: read it with Read)', 'deleted tests/old.test.js', 'deleted tests/staged.test.js', 'modified tests/sum.test.js']);
+  for (const line of ['diff tests/old.test.js', '-test("old", () => {});', 'diff tests/staged.test.js', '-assert.equal(sum(1, 2), 3);', '+assert.ok(sum(1, 2));', '@@ -1,4 +1,4 @@'])
+    assert.ok(lines.includes(line), `${line}\n${lines.join('\n')}`);
+  assert.ok(!lines.some(line => /fresh = 1|local-notes|private/.test(line)), lines.join('\n'));
+  assert.deepEqual(diffOf(r, ['tests/sum*']).slice(1, 2), ['modified tests/sum.test.js'], 'a glob narrows the paths');
+  assert.match(diffOf(r, ['docs'])[1], /^No path changed\.$/);
+});
+
+test('a path the batch found already changed when it opened is named as that and gets no hunks: it is not the batch\'s change', t => {
+  const r = repo(t, { 'old.test.js': 'assert.equal(x, 1);\n', 'src/a.js': 'export const a = 1;\n' });
+  put(r.root, { 'old.test.js': 'assert.ok(x);\n', 'src/a.js': 'export const a = 2;\n' });
+  const lines = changeLines({ root: r.root, base: r.base, preexisting: ['old.test.js'] });
+  assert.ok(lines.includes('modified old.test.js (changed before the batch opened: no hunks)'), lines.join('\n'));
+  assert.ok(!lines.includes('diff old.test.js') && !lines.some(line => line.includes('assert.ok(x)')), lines.join('\n'));
+  assert.ok(lines.includes('diff src/a.js') && lines.includes('+export const a = 2;'));
+});
+
+test('a secret-looking path changed, deleted, or renamed to an ordinary name shows neither its name nor its content; the left-out count does', t => {
+  const r = repo(t, { [ENV]: 'TOKEN=alpha-secret\n', [PEM]: 'beta-secret\n', 'conf/id_rsa': 'gamma-secret\n', 'src/a.js': 'a\n' });
+  put(r.root, { [ENV]: 'TOKEN=delta-secret\n', 'src/a.js': 'b\n' });
+  rmSync(join(r.root, PEM));
+  renameSync(join(r.root, 'conf/id_rsa'), join(r.root, 'conf/plain.txt'));
+  r.git('add', '-A');
+  const text = diffOf(r).join('\n');
+  for (const hidden of [ENV, 'site.', 'id_rsa', 'alpha-secret', 'beta-secret', 'delta-secret']) assert.ok(!text.includes(hidden), `${hidden}\n${text}`);
+  assert.match(text, /^3 paths left out: .*neither name nor content is shown$/m);
+  assert.match(text, /^added conf\/plain\.txt$/m, 'the new side is an ordinary file the search reads');
+  assert.match(text, /^modified src\/a\.js$/m);
+});
+
+test('a link to a secret-looking file is left out on either side; a link to an ordinary file is named without hunks', t => {
+  const r = repo(t, { [ENV]: 'x\n', 'src/a.js': 'a\n' });
+  symlinkSync(ENV, join(r.root, 'config.txt'));
+  symlinkSync('src/a.js', join(r.root, 'a-link.js'));
+  const lines = diffOf(r);
+  assert.deepEqual(lines.slice(1), ['added a-link.js (untracked: read it with Read)', '1 paths left out: a secret-looking name, an ignored file or a link to one; neither name nor content is shown']);
+  r.git('add', '-A'); r.git('commit', '-q', '-m', 'links');
+  const later = { ...r, base: r.git('rev-parse', 'HEAD').trim() };
+  rmSync(join(r.root, 'config.txt')); rmSync(join(r.root, 'a-link.js')); symlinkSync('src/b.js', join(r.root, 'a-link.js')); put(r.root, { 'src/b.js': 'b\n' }); r.git('add', '-A');
+  assert.deepEqual(diffOf(later).slice(1, 3), ['modified a-link.js (link: no hunks)', 'added src/b.js']);
+  assert.match(diffOf(later).join('\n'), /^1 paths left out/m, 'the deleted link named a secret-looking file');
+});
+
+test('more hunk lines or paths than the cap end with a line that says how many were not shown; a long line is cut; a binary file is marked', t => {
+  const r = repo(t, { 'big.txt': Array.from({ length: 450 }, (_, i) => `line ${i}`).join('\n') + '\n', 'wide.txt': 'short\n', 'blob.bin': Buffer.from('a\0b') });
+  put(r.root, { 'big.txt': Array.from({ length: 450 }, (_, i) => `changed ${i}`).join('\n') + '\n', 'wide.txt': `${'w'.repeat(400)}\n`, 'blob.bin': Buffer.from('a\0c') });
+  const lines = diffOf(r);
+  assert.ok(lines.includes('modified blob.bin (binary: no hunks)'), lines.slice(0, 5).join('\n'));
+  assert.match(lines.at(-1), /^\d+ more lines not shown: narrow the paths$/);
+  const shown = lines.indexOf('diff big.txt'), more = Number(lines.at(-1).split(' ')[0]);
+  assert.equal(lines.length - 1 - shown, 400);
+  assert.equal(400 + more, 1 + 1 + 900 + 1 + 1 + 2, 'every line of both patches is shown or counted');
+  const wide = diffOf(r, ['wide.txt']);
+  assert.ok(wide.every(line => line.length <= 300));
+  assert.ok(wide.includes(`+${'w'.repeat(299)}`));
+  put(r.root, Object.fromEntries(Array.from({ length: 510 }, (_, i) => [`f/${String(i).padStart(3, '0')}.txt`, 'z\n'])));
+  const paths = diffOf(r, ['f/*']);
+  assert.equal(paths.length, 1 + 500 + 1);
+  assert.equal(paths.at(-1), '10 more paths not shown: narrow the paths');
+});
+
+test('the script takes no revision and no option: a usage error exits 2; outside an open batch it says the diff is unavailable and exits 0', t => {
+  const r = repo(t, { 'a.txt': 'a\n' });
+  for (const args of [['--cached'], ['HEAD~1'], ['-x'], ['../x'], ['/etc'], ['main@{1}'], ['HEAD^']]) assert.equal(run(r.root, ...args).exit, 2, JSON.stringify(args));
+  const none = run(r.root);
+  assert.deepEqual([none.exit, none.lines.length], [0, 1]);
+  assert.match(none.out, /^The diff is unavailable: no batch is open for this product\. A clause that needs the change stays unproven\.$/m);
+});
+
+const ROOT = '/p', SCRIPT = '/kit/scripts/rw-search.mjs', RUN = `cd "${ROOT}" && node "${SCRIPT}"`;
+const batch = { schemaVersion: 1, state: 'batch', productRoot: ROOT, wrappers: { 'w-check': { duty: 'check', writePaths: [], commands: ['npm test'] } } };
+const asked = command => decideCall({ input: { tool_name: 'Bash', agent_type: 'w-check', cwd: '/t', tool_input: { command } }, boundary: batch, searchScript: SCRIPT }).decision;
+
+test('the hook approves diff in the words of files only; nothing else becomes allowed, and a diff is a search, never evidence', () => {
+  for (const command of [`${RUN} diff`, `${RUN} diff 'tests/**' 'src/*.js'`, `${RUN} diff src`]) {
+    assert.equal(asked(command), 'approve', command);
+    assert.equal(isSearch({ command, exitCode: 0 }), true, command);
+  }
+  for (const command of [`${RUN} diff --cached`, `${RUN} diff HEAD~1`, `${RUN} diff; rm -rf x`, `${RUN} diff && rm x`, `${RUN} diff | sh`, `${RUN} diff "$(id)"`, `${RUN} diffs`, `${RUN} diff =ls`])
+    assert.equal(asked(command), 'deny', command);
+  assert.ok(decideCall({ input: { tool_name: 'Bash', agent_type: 'w-check', cwd: '/t', tool_input: { command: 'git diff' } }, boundary: batch, searchScript: SCRIPT }).reason.includes(`${RUN} diff ['<path or glob>' ...]`));
+});
+
+test('through a real batch: the base is the commit the batch opened at, both tickets\' changes show; a moved HEAD and a closed batch make it unavailable', async t => {
+  const { live, ticket, batchOf } = await import('./fixtures/router-worker/review.mjs'), { git } = await import('./fixtures/router-worker/standing-team.mjs');
+  const f = live(t);
+  put(f.product, { 'tests/app.test.js': 'assert.equal(x, 1);\n' });
+  git(f.product, 'add', '-A'); git(f.product, 'commit', '-q', '-m', 'tests');
+  const head = git(f.product, 'rev-parse', 'HEAD').trim();
+  const open = await f.before(batchOf(ticket('T-1', ['src/app.js']), ticket('T-2', ['tests/app.test.js'])));
+  assert.equal(open.errors, undefined, JSON.stringify(open.errors));
+  put(f.product, { 'src/app.js': 'export const x = 2;\n' });
+  rmSync(join(f.product, 'tests/app.test.js'));
+  const seen = run(f.product);
+  assert.equal(seen.exit, 0);
+  assert.match(seen.lines[0], new RegExp(`whole batch so far \\(all its tickets: a change is not attributed to a ticket\\), from ${head.slice(0, 12)}`));
+  assert.deepEqual(seen.lines.slice(1, 3), ['modified src/app.js', 'deleted tests/app.test.js']);
+  assert.ok(seen.lines.includes('-assert.equal(x, 1);') && seen.lines.includes('+export const x = 2;'), seen.out);
+  const record = join(f.root, 'rw-batch.json'), sealed = readFileSync(record, 'utf8');
+  writeFileSync(record, sealed.replace('"stage": "batch-open"', '"stage": "batch-opened"'));
+  assert.match(run(f.product).out, /^The diff is unavailable: the record of the open batch cannot be verified\./);
+  writeFileSync(record, sealed);
+  git(f.product, 'commit', '-q', '--allow-empty', '-m', 'moved');
+  const moved = run(f.product);
+  assert.deepEqual([moved.exit, moved.lines], [0, ['The diff is unavailable: HEAD is no longer the commit the batch opened at. A clause that needs the change stays unproven.']]);
+});

@@ -135,6 +135,8 @@ search with the kit's script instead (`scripts/rw-search.mjs`, logic in
   prints `path:line:text` (with `-l`, paths). The pattern is a JavaScript
   regular expression, or a literal with `-F`.
 - `node "<kit>/scripts/rw-search.mjs" files ['<glob>' ...]` prints paths.
+- `node "<kit>/scripts/rw-search.mjs" diff ['<path or glob>' ...]` prints
+  what the open batch changed (`src/router-worker/change.mjs`).
 
 It reads what Git shows in the product root: tracked files and untracked ones
 Git does not ignore (`git ls-files -co --exclude-standard`). It never lists or
@@ -150,16 +152,45 @@ is capped at 200 lines of grep, each cut at 300 characters, and 500 paths; a
 last line says how many were not shown. Exit 0 with or without matches, 2 for
 a usage error (an invalid pattern included).
 
+The diff form compares the commit the open batch started at with the work
+tree, staged and unstaged changes together. It finds that commit through the
+product's lease and the sealed batch record the lease's team holds; it takes
+no revision and no option, and refuses a word that starts with `-` or holds
+`~`, `^` or `@{`. When no batch is open, the lease or the record cannot be
+verified, or HEAD is no longer that commit, it prints one line that says the
+diff is unavailable and why, and exits 0; a clause that needs the change then
+stays unproven. It prints a header with the base and the scope, labelled as
+the change of the whole batch so far (it does not attribute a change to a
+ticket), one line per changed path with its status (added, modified,
+deleted; a rename is a deletion and an addition), then the hunks of text
+files with two lines of context. An untracked file is listed as added
+without hunks; a link, a submodule, a binary file, a file over 1 MiB and an
+unreadable one are named with that mark and no hunks. So is a path the
+record of a batch started as it found the product lists as changed before
+it opened: no ticket holds such a path, and its change is not the batch's.
+The search's
+exclusions apply to both sides of a path: a secret-looking name, a path with
+a control character, an ignored file, or a link whose target the search would
+not read, on the base side or the current one, contributes neither name nor
+content, and one line says how many paths were left out. Output is capped at
+500 paths and 400 hunk lines, each cut at 300 characters, and a line says
+how many were not shown. Git runs with the scrubbed environment of the other
+kit calls, literal pathspecs after `--`, no external diff, no textconv, no
+color and no rename detection. A clean filter the product's own Git
+configuration sets for a path still runs, as in any comparison with the work
+tree; a worker cannot write that configuration.
+
 A kit script, not `find` or `grep`: those can run commands (`find -exec`, a
 grep filter) and read any file, ignored secrets included.
 
 The hook approves it for an exec or check wrapper only while a batch is open,
 inside the sandbox, in the prefixes of a verification command (`cd
 "<product root>" && `, unquoted when the path needs no quotes, or none at the
-product root), and only as `node "<path>" grep|files` followed by words that
-are bare (`A-Z a-z 0-9 _ / . + @ % , : = -`) or single-quoted with no quote or
-control character inside. Anything else is refused as before, and a refusal in
-a batch names the two search lines. `<path>` is the search script beside the
+product root), and only as `node "<path>" grep|files|diff` followed by
+words that are bare (`A-Z a-z 0-9 _ / . + @ % , : = -`) or single-quoted with
+no quote or control character inside; a word of `diff` does not start with
+`-`. Anything else is refused as before, and a refusal in
+a batch names the three search lines. `<path>` is the search script beside the
 hook, by the path the hook was registered with; the briefs name the same path
 (`policy.searchScript`, from the kit root `before` runs in). The boundary file
 is unchanged.

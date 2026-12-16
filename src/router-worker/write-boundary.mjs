@@ -305,7 +305,7 @@ function decideCommand({ input, boundary, allow, deny, searchScript }) {
   if (searches && sandboxed && prefixes.some(prefix => text.startsWith(prefix) && searchForm(searchScript).test(text.slice(prefix.length)))) return { decision: 'approve', search: true };
   const matched = sandboxed ? entry.commands.find(command => prefixes.some(prefix => prefix + command === text)) : undefined;
   if (matched !== undefined) return { decision: 'approve', command: matched };
-  const search = searches ? `; to search the product: cd "${root}" && node "${searchScript}" grep '<pattern>' ['<path or glob>' ...], or: cd "${root}" && node "${searchScript}" files ['<glob>' ...]` : '';
+  const search = searches ? `; to search the product: cd "${root}" && node "${searchScript}" grep '<pattern>' ['<path or glob>' ...], or: cd "${root}" && node "${searchScript}" files ['<glob>' ...], or what the batch changed: cd "${root}" && node "${searchScript}" diff ['<path or glob>' ...]` : '';
   return deny(entry.commands.length
     ? `${input.agent_type}: in a batch the shell runs only the verification commands confirmed for this team, from the product root, each exactly as written and inside the sandbox if there is one: ${entry.commands.map(command => `cd "${root}" && ${command}`).join('  |  ')}; append nothing to a command: the Bash tool reports the exit code${search}`
     : `${input.agent_type}: no batch is open, or this worker runs no command in it; the shell is closed`);
