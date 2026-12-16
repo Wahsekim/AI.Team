@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ARCHIVE, BATCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, plain } from './batch.mjs';
 import { readArchive, trusted, committedOf, committedUnverified } from './measures.mjs';
-import { deliveryOf, DELIVERY_FILE } from './batch-deliver.mjs';
+import { deliveryOf, DELIVERY_FILE, STATES } from './batch-deliver.mjs';
 
 // The status of one batch in four parts, read from its sealed records (batch-reference.md, "The status of a batch"). Reads only.
 // { runId, open, tickets: { state: known, outcomes: [{ ticket, outcome, reason? }] }, tree: { state: verified | not-verified (reason, exception?) | nothing-committed | open },
@@ -53,7 +53,7 @@ function meteringOf(run, kept) {
   return run.records.settlement.state === 'missing' ? { state: 'not-settled' } : unknown(absent(run, 'settlement'));
 }
 
-const stepOf = ({ last, broken, unreadable }) => unreadable ? { problem: `${DELIVERY_FILE} cannot be read` } : broken ? { problem: `${DELIVERY_FILE} was changed: a line is not intact or not of this batch` }
+const stepOf = ({ last, broken, unreadable }) => unreadable ? { problem: `${DELIVERY_FILE} cannot be read` } : broken || (last && !STATES.includes(last.state)) ? { problem: `${DELIVERY_FILE} was changed: a line is not intact or not of this batch` }
   : last ? { state: last.state, ...(last.ref ? { ref: last.ref } : {}), recordedAt: last.recordedAt } : null;
 function deliveredOf(run, kept, log) {
   if (run.open) return { state: 'open' };
@@ -91,8 +91,8 @@ function logOf(instance, runId) {
 export function runOf(instance, runId) {
   const archived = readArchive(instance), left = readOpenBatch(instance), open = left && archived.some(run => run.runId === left.runId) ? null : left;
   const openedAt = run => { const at = trusted(run).batch?.openedAt; return isText(at) ? at : ''; };
-  const latest = open ?? [...archived].sort((a, b) => openedAt(a).localeCompare(openedAt(b)) || a.runId.localeCompare(b.runId)).at(-1);
-  const run = runId === undefined ? latest : [...archived, ...(open ? [open] : [])].find(entry => entry.runId === runId);
+  const latest = () => open ?? [...archived].sort((a, b) => openedAt(a).localeCompare(openedAt(b)) || a.runId.localeCompare(b.runId)).at(-1);
+  const run = runId === undefined ? latest() : [...archived, ...(open ? [open] : [])].find(entry => entry.runId === runId);
   return run ? { run, log: run.open ? { last: null } : logOf(instance, run.runId) } : { problem: `No batch${runId === undefined ? '' : ` ${plain(runId)}`} is archived in ${ARCHIVE}/ or open in the instance root` };
 }
 
@@ -116,3 +116,13 @@ function ticketLine(part) {
 // The status as the lines a person reads.
 export const statusLines = status => [`run ${plain(status.runId)}${status.open ? ' (open)' : ''}`, `tickets: ${ticketLine(status.tickets)}`,
   ...['tree', 'metering', 'delivery'].map(part => `${part}: ${LINES[part][status[part].state](status[part])}`)];
+
+// What the command prints. The kit's readers take a sealed record to have the shape the kit writes; one that does not is said so here, in one line.
+export function readStatus(instance, runId) {
+  try {
+    const found = runOf(instance, runId);
+    if (found.problem) return found;
+    const status = batchStatus(found.run, found.log);
+    return { status, lines: statusLines(status) };
+  } catch { return { problem: `A sealed record of ${runId === undefined ? 'the latest batch' : `batch ${plain(runId)}`} does not have the shape the kit writes, so its status cannot be read` }; }
+}

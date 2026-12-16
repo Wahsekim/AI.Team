@@ -109,7 +109,7 @@ import { decideCandidate } from '../src/router-worker/scan-decisions.mjs';
 import { loadPlanChecks, runPlanChecks, refusedLines, hintLines, draftReadable, REFUSED } from '../src/router-worker/plan-checks.mjs';
 import { periodicBrief, judgePeriodic, recordPeriodicNoAnswer, outsideBrief, judgeOutside, recordOutsideNoAnswer, scanBrief, judgeScan, recordScanNoAnswer } from '../src/router-worker/review-periodic.mjs';
 import { monitoringOf, archivedMonitoring, MEANING } from '../src/router-worker/monitoring.mjs';
-import { batchStatus, runOf, statusLines } from '../src/router-worker/batch-status.mjs';
+import { readStatus } from '../src/router-worker/batch-status.mjs';
 import { smokeFor, smokeLine } from '../src/router-worker/smoke-evidence.mjs';
 import { canSleep } from '../src/router-worker/host-awake.mjs';
 import { engineReturn } from '../src/loop/task-output.mjs';
@@ -152,10 +152,9 @@ if (process.argv[2] === 'monitoring') {
 if (process.argv[2] === 'status') {
   const argv = process.argv.slice(3), json = argv.at(-1) === '--json', [flag, root, runFlag, runId, ...extra] = json ? argv.slice(0, -1) : argv;
   if (flag !== '--instance' || !root || root.startsWith('--') || (runFlag !== undefined && (runFlag !== '--run' || !runId || runId.startsWith('--'))) || extra.length) { console.error(USAGE); process.exit(1); }
-  const found = runOf(resolve(root), runId);
+  const found = readStatus(resolve(root), runId);
   if (found.problem) { console.error(found.problem); process.exit(1); }
-  const status = batchStatus(found.run, found.log);
-  if (json) print(status); else process.stdout.write(`${statusLines(status).join('\n')}\n`);
+  if (json) print(found.status); else process.stdout.write(`${found.lines.join('\n')}\n`);
   process.exit();
 }
 if (process.argv[2] === 'left') {

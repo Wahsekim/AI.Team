@@ -156,3 +156,24 @@ test('a delivery record that cannot be read, or holds a line no digest can be ta
   rmSync(log, { recursive: true }); writeFileSync(log, '{"n":1e999}\n');
   assert.match(last(), /^delivery: committed 2 of 2 tickets; unknown \(delivery\.jsonl/);
 });
+
+test('a sealed record no kit could have written stops only its own batch: status says so in one line, and another batch still reads', t => {
+  const { digest: _, ...body } = CLEAN.records.batch.value, alien = { ...archived({ runId: 'rw-alien', openedAt: '2026-07-08T09:00:00Z' }) };
+  const { digest: __, ...after } = alien.records.after.value;
+  const broken = withRecord(alien, 'after', read(seal({ ...after, tickets: [{ id: 'T-1', status: 'not-passed', workerStatus: { toString: 0 } }] })));
+  const root = instanceWith([CLEAN, withRecord(broken, 'batch', read(seal({ ...body, runId: 'rw-alien', tickets: [{ id: { toString: 0 } }] })))]); t.after(() => rmSync(root, { recursive: true, force: true }));
+  const healthy = status('--instance', root, '--run', 'rw-clean');
+  assert.equal(healthy.status, 0, healthy.stderr); assert.equal(healthy.stdout.split('\n')[0], 'run rw-clean');
+  for (const args of [['--instance', root, '--run', 'rw-alien'], ['--instance', root]]) {
+    const run = status(...args);
+    assert.equal(run.status, 1, args.join(' ')); assert.equal(run.stdout, '');
+    assert.match(run.stderr, /^A sealed record of .* does not have the shape the kit writes, so its status cannot be read\n$/, run.stderr);
+  }
+});
+
+test('a delivery line whose state is none the kit records is unknown, never read as that state', t => {
+  const root = instanceWith([CLEAN]); t.after(() => rmSync(root, { recursive: true, force: true }));
+  const body = { schemaVersion: 1, stage: 'batch-delivery', runId: 'rw-clean', state: ['merged'], commits: 2, evidence: {}, recordedAt: '2026-07-02T11:00:00Z' };
+  writeFileSync(join(root, 'batches/rw-clean/delivery.jsonl'), `${JSON.stringify({ ...body, digest: digest(body) })}\n`);
+  assert.match(status('--instance', root).stdout.trim().split('\n').at(-1), /^delivery: committed 2 of 2 tickets; unknown \(delivery\.jsonl/);
+});

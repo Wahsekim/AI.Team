@@ -1373,8 +1373,9 @@ A part whose record is missing, cannot be read or is not intact reads
 `unknown` with that reason; the other parts still read. A `delivery.jsonl`
 that cannot be read, or with a line that is not intact or not of this batch,
 gives its step as unknown, never the last line that still reads. A sealed
-record that does not have the shape the kit writes gives the parts read from
-the batch's records as unknown. The records a close leaves in the instance
+record whose lists are not what the kit writes gives the parts read from the
+batch's records as unknown; any other sealed record no kit could have written
+ends the command with exit 1 and one line that says so, for that batch only. The records a close leaves in the instance
 root do not make an archived batch open. `--json` prints the
 data. A run id that is neither archived nor open, and an instance with no
 batch at all, exit 1 with that said.
