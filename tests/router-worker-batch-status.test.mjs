@@ -123,6 +123,11 @@ test('a sealed record that does not have the shape the kit writes gives its part
   assert.match(noCommits.tree.reason, shape); assert.match(noCommits.delivery.reason, shape); assert.equal(noCommits.metering.state, 'metered');
   const aborted = archived({ runId: 'rw-ab', tickets: ['T-1'], aborted: true, made: ['T-1'] }), { digest: _, ...body } = aborted.records.abandoned.value;
   assert.match(batchStatus(withRecord(aborted, 'abandoned', read(seal({ ...body, commitsMade: null })))).delivery.reason, shape);
+  for (const [key, change] of [['after', { tickets: [null] }], ['after', { tickets: [7] }], ['commit', { held: [null] }], ['commit', { commits: [null] }], ['commit', { commits: [7] }]]) {
+    const got = batchStatus(reshaped(key, change));
+    assert.match(got.tickets.reason, shape, JSON.stringify(change)); assert.match(got.delivery.reason, shape, JSON.stringify(change));
+    assert.equal(got.metering.state, key === 'commit' ? 'metered' : 'unknown', 'a settlement bound to the after record it was sealed with is not kept once that record is another');
+  }
   const odd = batchStatus(reshaped('batch', { tickets: { length: '\u001b[31mred' } }));
   assert.ok(!statusLines(odd).join('\n').includes('\u001b'), statusLines(odd).join(' | '));
 });
@@ -133,6 +138,11 @@ test('a batch already archived is not read as open from the records its close le
   assert.equal(status('--instance', root).stdout.split('\n')[0], 'run rw-a', 'opened last, though its name sorts first');
   writeFileSync(join(root, 'rw-batch.json'), JSON.stringify(late.records.batch.value));
   assert.equal(status('--instance', root).stdout.split('\n')[0], 'run rw-a', 'archived: the root copy does not make it open');
+  const { digest: _, ...body } = late.records.batch.value, timeless = withRecord(late, 'batch', read(seal({ ...body, openedAt: 7 })));
+  const mixed = instanceWith([CLEAN, timeless]); t.after(() => rmSync(mixed, { recursive: true, force: true }));
+  const healthy = status('--instance', mixed, '--run', 'rw-clean');
+  assert.equal(healthy.status, 0, healthy.stderr); assert.equal(healthy.stdout.split('\n')[0], 'run rw-clean', 'another batch with an opening time that is no text does not stop the command');
+  assert.equal(status('--instance', mixed).status, 0);
   for (const args of [['--instance', '--run'], ['--instance', root, '--run', '--run'], ['--instance', root, '--run', '--json']]) {
     const run = status(...args); assert.equal(run.status, 1, args.join(' ')); assert.match(run.stderr, /^usage:/, args.join(' '));
   }

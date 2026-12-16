@@ -14,8 +14,9 @@ const OPEN = { batch: BATCH_FILE, after: AFTER_FILE, result: RETURN_FILE, settle
 
 const unknown = reason => ({ state: 'unknown', reason });
 // A record can be sealed and still not be what the kit writes: its part then reads unknown, and status never stops on it.
-const SHAPES = { batch: record => Array.isArray(record.tickets), after: record => Array.isArray(record.tickets), commit: record => Array.isArray(record.commits) && (record.held === undefined || Array.isArray(record.held)),
-  abandoned: record => Array.isArray(record.commitsMade) && (record.held === undefined || Array.isArray(record.held)) };
+const isText = value => typeof value === 'string', listOf = (list, fits) => Array.isArray(list) && list.every(fits), heldFits = record => record.held === undefined || listOf(record.held, entry => isText(entry?.ticket));
+const SHAPES = { batch: record => listOf(record.tickets, ticket => isText(ticket?.id)), after: record => listOf(record.tickets, ticket => isText(ticket?.id) && isText(ticket?.status)),
+  commit: record => listOf(record.commits, entry => isText(entry?.ticket)) && heldFits(record), abandoned: record => listOf(record.commitsMade, isText) && heldFits(record) };
 const misshapen = kept => Object.keys(SHAPES).find(key => kept[key] && !SHAPES[key](kept[key]));
 function absent(run, key) {
   const file = (run.open ? OPEN : ARCHIVED)[key], state = run.records[key]?.state;
@@ -89,7 +90,7 @@ function logOf(instance, runId) {
 // its cleanup do not make an archived batch open.
 export function runOf(instance, runId) {
   const archived = readArchive(instance), left = readOpenBatch(instance), open = left && archived.some(run => run.runId === left.runId) ? null : left;
-  const openedAt = run => trusted(run).batch?.openedAt ?? '';
+  const openedAt = run => { const at = trusted(run).batch?.openedAt; return isText(at) ? at : ''; };
   const latest = open ?? [...archived].sort((a, b) => openedAt(a).localeCompare(openedAt(b)) || a.runId.localeCompare(b.runId)).at(-1);
   const run = runId === undefined ? latest : [...archived, ...(open ? [open] : [])].find(entry => entry.runId === runId);
   return run ? { run, log: run.open ? { last: null } : logOf(instance, run.runId) } : { problem: `No batch${runId === undefined ? '' : ` ${plain(runId)}`} is archived in ${ARCHIVE}/ or open in the instance root` };
