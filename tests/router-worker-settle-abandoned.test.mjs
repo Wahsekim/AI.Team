@@ -12,6 +12,8 @@ const ENGINE = [11000, 6000, 12000, 7000, 13000, 8000, 5000];
 const SETTLED = { tickets: [['TK-1', 17020], ['TK-2', 19020], ['TK-3', 21020]], ticketTokens: 57060, guardianTokens: 5010, totalTokens: 62070 };
 const CALLS = [['TK-1', 'exec', 1, 'wf_1-exec0'], ['TK-1', 'check', 1, 'wf_1-check0'], ['TK-2', 'exec', 1, 'wf_1-exec1'], ['TK-2', 'check', 1, 'wf_1-check1'],
   ['TK-3', 'exec', 1, 'wf_1-exec2'], ['TK-3', 'check', 1, 'wf_1-check2'], [null, 'guard', null, 'wf_1-guard']];
+// What the meter read of a stopped agent beside its tokens: the fixture's agents make one turn each.
+const read = create => ({ cacheReadTokens: 0, turns: 1, firstTurn: { input: 10, cacheCreate: create, cacheRead: 0, output: 100 } });
 const NOT_THE_CALLS = /^The metered agents are not the calls of this run, in order$/;
 
 async function closed(t) {
@@ -29,7 +31,7 @@ test('a run stopped in the third ticket\'s exec call and resumed settles on its 
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
   assert.deepEqual(figures(settled), SETTLED, 'each ticket, the Guardian and the run settle as the same run without the stopped agent');
   assert.deepEqual(callsOf(settled), CALLS);
-  assert.deepEqual(settled.findings, [{ code: 'CALL_ABANDONED', ticket: 'TK-3', duty: 'exec', attempt: 1, agentId: 'wf_1-killed0', tokens: 4010 }]);
+  assert.deepEqual(settled.findings, [{ code: 'CALL_ABANDONED', ticket: 'TK-3', duty: 'exec', attempt: 1, agentId: 'wf_1-killed0', tokens: 4010, ...read(4000) }]);
   assert.equal(settled.status, 'review', 'tokens spent outside any ticket\'s ledger are for the PM to see');
   const third = inspectRetryJournal({ journal: settled.ticketRecords[2].journal, rules: b.rules });
   assert.deepEqual(third.assignments.map(a => [a.assignmentId, a.outcome]), [['TK-3.exec.1', 'candidate'], ['TK-3.check.1', 'pass']], 'no attempt is invented for the stopped call');
@@ -43,8 +45,8 @@ test('a stopped check call and a stopped Guardian call, each run again, settle t
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
   assert.deepEqual(figures(settled), SETTLED); assert.deepEqual(callsOf(settled), CALLS);
   assert.equal(settled.run.runGate, 'clear', 'the Guardian settled is the one that finished');
-  assert.deepEqual(settled.findings, [{ code: 'CALL_ABANDONED', ticket: 'TK-3', duty: 'check', attempt: 1, agentId: 'wf_1-killed0', tokens: 3010 },
-    { code: 'CALL_ABANDONED', ticket: null, duty: 'guard', attempt: null, agentId: 'wf_1-killed1', tokens: 2010 }]);
+  assert.deepEqual(settled.findings, [{ code: 'CALL_ABANDONED', ticket: 'TK-3', duty: 'check', attempt: 1, agentId: 'wf_1-killed0', tokens: 3010, ...read(3000) },
+    { code: 'CALL_ABANDONED', ticket: null, duty: 'guard', attempt: null, agentId: 'wf_1-killed1', tokens: 2010, ...read(2000) }]);
   assert.equal(settled.status, 'review');
 });
 
