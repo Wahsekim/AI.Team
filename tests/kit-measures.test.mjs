@@ -39,6 +39,29 @@ test('what the archive does not hold is unknown with a reason, never 0', () => {
   }
 });
 
+// A run settled from a meter that read cache reads, turns and first turns: 2 committed tickets, 5 calls.
+const read_ = (entry, cacheReadTokens, turns, firstInput, firstCreate) => ({ ...entry, cacheReadTokens, turns, firstTurn: { input: firstInput, cacheCreate: firstCreate, cacheRead: 7, output: 9 } });
+const RUN_R = archived({ runId: 'rw-r', tickets: ['T-5', 'T-6'], calls: [read_(call('T-5', 'exec', 200), 4000, 10, 10, 40), read_(call('T-5', 'check', 100), 1000, 4, 10, 20),
+  read_(call('T-6', 'exec', 300), 6000, 20, 10, 50), read_(call('T-6', 'check', 100), 1000, 6, 10, 20), read_(call(null, 'guard', 100), 3000, 3, 10, 20)],
+  findings: [{ code: 'CALL_ABANDONED', ticket: 'T-6', duty: 'exec', attempt: 1, agentId: 'a-stopped', tokens: 100, cacheReadTokens: 2000, turns: 5, firstTurn: { input: 10, cacheCreate: 40, cacheRead: 0, output: 1 } }] });
+
+test('cache reads, the first-turn share and turns per call are known for runs whose settlement holds them, and counted over those runs only', () => {
+  const { measures } = measuresOf([RUN_A, RUN_R]);
+  assert.deepEqual(measures.cacheReadTokensPerCommittedTicket, { value: 8500, unit: 'cache-read tokens of the calls per committed ticket', numerator: 17000, denominator: 2, coverage: { known: 1, total: 2 } });
+  assert.deepEqual(measures.firstTurnShare, { value: 0.28, unit: 'share of call tokens (input+cache_creation) spent on the first turn', numerator: 250, denominator: 900, coverage: { known: 1, total: 2 } });
+  assert.deepEqual(measures.turnsPerCall.exec, { value: 17.5, unit: 'turns per call', numerator: 35, denominator: 2, coverage: { known: 1, total: 2 } });
+  assert.deepEqual([measures.turnsPerCall.check.value, measures.turnsPerCall.guard.value], [5, 3]);
+  assert.equal(measures.callTokensPerCommittedTicket.numerator, 310 + 900, 'the kit unit is the calls\' tokens alone, as before');
+});
+
+test('a settlement made before the kit kept cache reads and first turns leaves them unknown, with that reason', () => {
+  const { measures } = measuresOf([RUN_A, RUN_B]);
+  assert.match(measures.cacheReadTokensPerCommittedTicket.reason, /settlement.*cache reads/);
+  assert.match(measures.firstTurnShare.reason, /settlement.*first turn/);
+  assert.deepEqual(measures.cacheReadTokensPerCommittedTicket.coverage, { known: 0, total: 2 });
+  assert.deepEqual(measures.turnsPerCall, {}, 'no duty has a turn count to show');
+});
+
 test('a run settled as not metered is left out of the token figures and counted on its own', () => {
   const unmetered = archived({ runId: 'rw-c', tickets: ['T-4'], settlement: 'not-metered' });
   const { measures } = measuresOf([RUN_A, RUN_B, unmetered]);

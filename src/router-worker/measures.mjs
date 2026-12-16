@@ -89,12 +89,28 @@ function tokenMeasures(business) {
     callsPerCommittedTicket: perTicket(calls.length, 'calls per committed ticket'),
     outputTokensPerCommittedTicket: ratio({ numerator: sum(outputs, entry => entry.output), denominator: sum(outputs, entry => entry.delivery.committed), unit: 'output tokens (engine budget deltas, return.json) per committed ticket',
       known: outputs.length, total, reason: 'no metered business run with a known commit and an intact engine return' }),
-    cacheReadTokensPerCommittedTicket: unknown('cache-read tokens per committed ticket', 'no archived record holds cache reads: the settlement meters input+cache_creation, the engine return output tokens'),
     tokensPerCall: Object.fromEntries(duties.map(duty => {
       const own = calls.filter(entry => entry.duty === duty);
       return [duty, ratio({ numerator: sum([...own, ...restarted.filter(entry => entry.duty === duty)], entry => entry.tokens), denominator: own.length, unit: `${TOKENS} per call`, known, total })];
     })),
-    firstTurnShare: unknown('share of call tokens spent on the first turn', 'the settlement keeps one meter read per call, and the transcripts that hold each turn are not archived'),
+    ...meterReadMeasures(metered, total),
+  };
+}
+
+// What the meter read beside each call's tokens, from the runs whose settlement holds it for every call; older settlements hold none.
+const firstTurnTokens = entry => entry.firstTurn.input + entry.firstTurn.cacheCreate;
+function meterReadMeasures(metered, total) {
+  const spent = entry => [...entry.delivery.calls, ...entry.delivery.restarted];
+  const holding = field => metered.filter(entry => spent(entry).every(call => call?.[field] !== null && call?.[field] !== undefined));
+  const reads = holding('cacheReadTokens'), firsts = holding('firstTurn'), turns = holding('turns'), turnCalls = turns.flatMap(spent);
+  const duties = [...new Set(turns.flatMap(entry => entry.delivery.calls).map(entry => entry.duty))].sort();
+  return {
+    cacheReadTokensPerCommittedTicket: ratio({ numerator: sum(reads.flatMap(spent), entry => entry.cacheReadTokens), denominator: sum(reads, entry => entry.delivery.committed),
+      unit: 'cache-read tokens of the calls per committed ticket', known: reads.length, total, reason: 'no metered business run with a known commit whose settlement holds the cache reads of every call (settlements made before the kit kept them hold none)' }),
+    firstTurnShare: ratio({ numerator: sum(firsts.flatMap(spent), firstTurnTokens), denominator: sum(firsts.flatMap(spent), entry => entry.tokens),
+      unit: 'share of call tokens (input+cache_creation) spent on the first turn', known: firsts.length, total, reason: 'no metered business run whose settlement holds the first turn of every call (settlements made before the kit kept it hold none)' }),
+    turnsPerCall: Object.fromEntries(duties.map(duty => [duty, ratio({ numerator: sum(turnCalls.filter(entry => entry.duty === duty), entry => entry.turns),
+      denominator: turns.flatMap(entry => entry.delivery.calls).filter(entry => entry.duty === duty).length, unit: 'turns per call', known: turns.length, total })])),
   };
 }
 

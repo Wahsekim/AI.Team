@@ -21,6 +21,11 @@ const selfDigested = (value, stage) => {
   const { digest: recorded, ...body } = value;
   return recorded === digest(body) && value.stage === stage;
 };
+// Kept beside a call's tokens and never added to them: null where the meter row does not say (a meter older than the field).
+const known = value => Number.isSafeInteger(value) && value >= 0;
+const TURN_CLASSES = ['input', 'cacheCreate', 'cacheRead', 'output'];
+const meterRead = row => ({ cacheReadTokens: known(row.cacheRead) ? row.cacheRead : null, turns: known(row.uniqueMessages) ? row.uniqueMessages : null,
+  firstTurn: TURN_CLASSES.every(key => known(row.firstTurn?.[key])) ? Object.fromEntries(TURN_CLASSES.map(key => [key, row.firstTurn[key]])) : null });
 const readRecord = (teamRoot, file) => { try { return JSON.parse(readFileSync(join(teamRoot, file), 'utf8')); } catch { return null; } };
 
 const userTexts = transcript => transcript.split('\n').map(line => {
@@ -176,7 +181,7 @@ export function settleEngineRun({ launch, close, result, meter, rules }) {
 
   const findings = abandoned.map(stopped => {
     const call = expected[rows.indexOf(metered.slice(metered.indexOf(stopped)).find(next => !abandoned.includes(next)))];
-    return { code: 'CALL_ABANDONED', ticket: call.index === null ? null : plan[call.index].ticket, duty: call.duty, attempt: call.attempt, agentId: stopped.agentId, tokens: stopped.harnessEq };
+    return { code: 'CALL_ABANDONED', ticket: call.index === null ? null : plan[call.index].ticket, duty: call.duty, attempt: call.attempt, agentId: stopped.agentId, tokens: stopped.harnessEq, ...meterRead(stopped) };
   });
   const row = (index, attempt, duty) => rows[expected.findIndex(call => call.index === index && call.attempt === attempt && call.duty === duty)] ?? null;
   // A skipped ticket made no call: settleRun reports it as skipped, with no settlement.
@@ -184,7 +189,7 @@ export function settleEngineRun({ launch, close, result, meter, rules }) {
     attempts: Array.from({ length: account.attempts[index] }, (_, at) => ({ exec: row(index, at + 1, 'exec'), check: row(index, at + 1, 'check') })), launch, close, rules, findings })]);
   const guard = rows.at(-1), run = settleRun({ record: launch.runRecord, account, tickets: ticketRecords.map(entry => entry.settlement), guardian: guard });
   return { status: run.runGate === 'clear' && !findings.length ? 'clear' : 'review',
-    calls: expected.map((call, i) => ({ ticket: call.index === null ? null : plan[call.index].ticket, duty: call.duty, attempt: call.attempt, agentId: rows[i].agentId, tokens: rows[i].harnessEq, finished: rows[i].finished })),
+    calls: expected.map((call, i) => ({ ticket: call.index === null ? null : plan[call.index].ticket, duty: call.duty, attempt: call.attempt, agentId: rows[i].agentId, tokens: rows[i].harnessEq, finished: rows[i].finished, ...meterRead(rows[i]) })),
     findings, run, ticketRecords };
 }
 
