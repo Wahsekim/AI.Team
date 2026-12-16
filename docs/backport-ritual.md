@@ -21,6 +21,14 @@ its own template source; see `docs/owner-contract.md` duty 6).
    meta-rule — the kit does not accumulate advisory text
    (`docs/failure-classes.md` design rule).
 
+## Where an instance stops
+
+A deployed team's own improvement ends at a kit-feedback message to the owner:
+the evidence, and the check it proposes. It does not edit the kit. A
+maintainer session turns the message into a pull request by the ritual below;
+a rule the instance already enforces with its own check moves by
+`docs/lessons-enforced.md`.
+
 ## The 5-step ritual
 
 1. **Abstract it** — strip project specifics into drivers; the concrete
