@@ -134,7 +134,8 @@ with report schema version 1 and no objection.
     and its owner to-do carry one rationale: the finding's one-line summary,
     the reviewer's one-line reason for `kept` or, with no second answer, why
     it is unavailable (absent, invalid, not obtained, continuation refused),
-    and the transcript's or stream's path and digest.
+    and the transcript's or stream's path and digest. For a HIGH finding
+    first raised in the second answer the summary alone is the rationale.
 13. **Checker verdicts are not contested.** Their remedy stays the fix-retest
     path and, for an unproven clause, a new plan.
 14. **A rejected patch is reviewed again by the role that rejected it.** A
@@ -220,7 +221,9 @@ with report schema version 1 and no objection.
     mounts only the per-review directory, or another means the test proves;
     this record does not choose. The executable is resolved once, and its
     resolved path, version and sha256 are recorded in the evidence manifest: a
-    path proves location, not trust.
+    path proves location, not trust. An executable whose trust cannot be
+    established before launch is refused, and the review is routed internal
+    (decision 18); the build chooses how trust is verified.
 20. **Disclosure check.** The kit checks the exact bytes of each outgoing
     message, the first payload and the objection message, before sending. A
     built-in check looks for private keys, access tokens, authorization and
