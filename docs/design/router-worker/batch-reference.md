@@ -2126,8 +2126,9 @@ periodic review does, with these differences.
   empty field, an id that is not `C-1` to `C-99`, a title over 120 characters,
   a location over 300 or more than 30 files (`SCAN_CANDIDATE_INCOMPLETE`), a
   location that is not one path and one line number (`SCAN_LOCATION_FORMAT`;
-  a real path and line with words, a range or a second place after it is
-  kept as that place),
+  a real path and line followed by white space and words, a range of lines,
+  a column, or a comma or semicolon and a second place is kept as that
+  place),
   one that is no line of a regular text file of the product at
   `productHead`, so not a directory, a link or a path outside it
   (`SCAN_LOCATION_NOT_FOUND`), candidates

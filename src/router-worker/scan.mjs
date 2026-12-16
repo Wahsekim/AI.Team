@@ -15,7 +15,7 @@ const METHOD = 'config/router-worker/scan-method.md', FILES_SHOWN = 20, MODULES_
 // A title is quoted in later briefs and in the ledger; a candidate names the files it is about, not a tree.
 const TITLE = 120, MAX_FILES = 30, FILE_MODES = ['100644', '100755'];
 const RESULTS = ['candidates', 'none', 'insufficient-evidence'], COSTS = ['S', 'M', 'L'], TEXTS = ['title', 'problem', 'change', 'benefit', 'blastRadius', 'risk', 'acceptance'];
-const LONG = 1000, LOCATION_MAX = 300, LOCATION = /^(.+):([1-9][0-9]*)$/, LEADING = /^(.+?:[1-9][0-9]*)(?=[\s,;-])/;
+const LONG = 1000, LOCATION_MAX = 300, LOCATION = /^(.+):([1-9][0-9]*)$/, LEADING = /^(.+?:[1-9][0-9]*)(?=\s|[,;](?!\d)|[-\u2013:]\d+(?:\s|[,;]|$))/;
 
 // A module is a top-level directory of the product; a file at its root is its own.
 const moduleOf = path => path.includes('/') ? path.slice(0, path.indexOf('/')) : path;

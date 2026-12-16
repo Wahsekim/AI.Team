@@ -98,6 +98,8 @@ for (const [name, body, code] of [
   ['"none" with candidates', { result: 'none', candidates: [candidate(1)] }, 'SCAN_RESULT_MISMATCH'],
   ['a location that is a directory', { result: 'candidates', candidates: [candidate(1, { location: 'src:1' })] }, 'SCAN_LOCATION_NOT_FOUND'],
   ['a location with no line number', { result: 'candidates', candidates: [candidate(1, { location: 'src/shared.js' })] }, 'SCAN_LOCATION_FORMAT'],
+  ['a location whose line number runs on after a comma', { result: 'candidates', candidates: [candidate(1, { location: 'src/shared.js:1,234' })] }, 'SCAN_LOCATION_FORMAT'],
+  ['a location whose hyphen starts another name', { result: 'candidates', candidates: [candidate(1, { location: 'src/shared.js:1-old.js:99' })] }, 'SCAN_LOCATION_NOT_FOUND'],
   ['a location in words', { result: 'candidates', candidates: [candidate(1, { location: 'the first line of the shared module' })] }, 'SCAN_LOCATION_FORMAT'],
   ['a location whose leading place does not exist', { result: 'candidates', candidates: [candidate(1, { location: 'src/shared.js:99 where it shows' })] }, 'SCAN_LOCATION_NOT_FOUND'],
   ['a location that is a directory with a trailing slash', { result: 'candidates', candidates: [candidate(1, { location: 'src/:1' })] }, 'SCAN_LOCATION_NOT_FOUND'],
@@ -154,9 +156,9 @@ test('a location that says more after a real path:line is kept as that place, an
   const f = await counted(t), made = f.scanBrief();
   assert.match(made.brief, /"location": "<path>:<line>"/);
   assert.match(made.brief, /one path and one line number, as src\/a\.js:42, and nothing else/);
-  const result = judged(f, made, { result: 'candidates', candidates: [candidate(1, { location: 'src/shared.js:1 where it shows' }), candidate(2, { location: 'src/shared.js:1-3' }), candidate(3, { location: 'src/shared.js:1, src/one.js:1' })] });
+  const result = judged(f, made, { result: 'candidates', candidates: [candidate(1, { location: 'src/shared.js:1 where it shows' }), candidate(2, { location: 'src/shared.js:1-3' }), candidate(3, { location: 'src/shared.js:1, src/one.js:1' }), candidate(4, { location: 'src/shared.js:1:20' }), candidate(5, { location: 'src/shared.js:1\u20133' })] });
   assert.equal(result.outcome, 'accepted', JSON.stringify(result));
-  assert.deepEqual(f.scanLines().at(-1).candidates.map(item => item.location), ['src/shared.js:1', 'src/shared.js:1', 'src/shared.js:1']);
+  assert.deepEqual(f.scanLines().at(-1).candidates.map(item => item.location), Array(5).fill('src/shared.js:1'));
 });
 
 test('a location that is not a path and a line number is refused under its own code, which names the form', async t => {
