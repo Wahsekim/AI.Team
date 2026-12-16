@@ -713,7 +713,8 @@ their shell:
 | the same with the product root unquoted, when its path needs no quotes | approved |
 | the same command alone, when the shell is at the product root | approved |
 | any other text: an argument added, two commands joined, a pipe, another folder, a command of the team's list that is not this batch's | refused, and the refusal names the commands that run |
-| a confirmed command asked to run outside the sandbox | refused |
+| exec worker or checker, the kit's search in one of the forms above (`node "<kit>/scripts/rw-search.mjs" grep ...` or `files ...`, see [write-boundary.md](write-boundary.md), "The search") | approved; never counted as a run of a verification command |
+| a confirmed command or the search asked to run outside the sandbox | refused |
 | the Guardian, any command | refused |
 | any worker when no batch is open | refused |
 | any subagent when the boundary file is missing or was changed | refused |
@@ -721,8 +722,9 @@ their shell:
 
 The text must be the confirmed command exactly; only spaces and line breaks
 around it are ignored. A worker reads files with its file tools; it has no
-`ls`, `cat` or `git` in a batch, apart from the exact Git commands of the
-batch's declared moves and deletions. Each brief of a standing batch says so,
+`ls`, `cat`, `grep`, `find` or `git` in a batch, apart from the exact Git commands of the
+batch's declared moves and deletions, and searches with the kit's search, whose
+two lines its brief gives (`search`). Each brief of a standing batch says so,
 and gives the path rule: a team-relative path (`agents/...`, `docs/...`) is
 read in the team root when it exists there, otherwise under `kit/`, and the
 ticket's paths are relative to the product root. A command a ticket needs and the list lacks is
@@ -2838,13 +2840,19 @@ only these on a draft and writes nothing.
   absolute path: `before` reads it from the mode profile, and `plan-check`
   too; when the profile cannot be read the rule stays in the output with
   `applied` false. It only ever hints.
+- `no-other-file`: an acceptance item that says only that no other file
+  changes ("No other file is changed", "no other files are modified",
+  "nothing else changes"), named by ticket and item number. The kit proves
+  that itself (a write outside the ticket's paths is not committed) and the
+  checker cannot, so the item would hold the ticket as unproven: drop it. It
+  is in the record only when a ticket has such an item. It only ever hints.
 
 The team's `profiles/plan-checks.json`, optional:
 `{"schemaVersion": 1, "suiteWide": {"paths": [...], "words": [...]}, "rules":
 {"suite-order": "refuse", "unnamed-reference": "hint"}}`. A mode is `off`,
-`hint` or `refuse`; `unnamed-reference` and `read-first-missing` take `off` or
+`hint` or `refuse`; `unnamed-reference`, `read-first-missing` and `no-other-file` take `off` or
 `hint`. Without the file or the key, `suite-order` is `hint` when `suiteWide`
-is given and `off` otherwise, and the other two are `hint`. A file that is not valid JSON or
+is given and `off` otherwise, and the others are `hint`. A file that is not valid JSON or
 not this shape refuses the batch (`BATCH_REFUSED`), naming the file and the fix.
 
 A finding of a rule in `refuse` mode refuses the batch with

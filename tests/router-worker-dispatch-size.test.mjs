@@ -23,11 +23,14 @@ import { live, ticket, batchOf, runBatch } from './fixtures/router-worker/review
 // ceiling, raised by 240. No worker receives them: exec, check and args are as they were.
 // 2026-12-16: the rules name grep among the refused commands and say what to do when Grep or Glob is missing (+128 bytes in the exec
 // brief and in the check brief, measured). exec passed its ceiling by 12, raised by 20; args by 130 and record by 180; check is as it was.
+// 2026-12-16: the briefs name the kit's search, two lines with the product root and the kit's path (+192 bytes in the exec brief and
+// in the check brief, measured with the shorter refusal line), and the policy names the search script (args and record +428 in all).
+// Each exec, check, args and record ceiling raised by that measured amount; reviewer is as it was.
 const CEILINGS = {
-  bare: { exec: 16230, check: 15940, args: 47190, record: 58380 },
-  package: { exec: 16880, check: 16640, args: 48590, record: 60380 },
-  resumed: { exec: 16480, check: 15940, args: 47490, record: 59180 },
-  reviewed: { exec: 16230, check: 15940, args: 47190, record: 58620, reviewer: 42600 },
+  bare: { exec: 16422, check: 16132, args: 47618, record: 58808 },
+  package: { exec: 17072, check: 16832, args: 49018, record: 60808 },
+  resumed: { exec: 16672, check: 16132, args: 47918, record: 59608 },
+  reviewed: { exec: 16422, check: 16132, args: 47618, record: 59048, reviewer: 42600 },
 };
 const ROLES = ['exec', 'check', 'args', 'record', 'reviewer'];
 const write = (root, path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };

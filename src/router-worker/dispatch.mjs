@@ -1,5 +1,6 @@
 import { digest } from '../loop/contracts.mjs';
 import { clauseVerdict } from './clauses.mjs';
+import { isSearch } from './search.mjs';
 
 // Main-session dispatch of one Router/Worker run. Exec and check agents are started with the Agent
 // tool and resumed with SendMessage, so a retry is made by the agents that did the work. The run is
@@ -38,9 +39,10 @@ const execOutcome = report => !report || typeof report.blocked !== 'boolean' || 
   : report.blocked ? 'exec-blocked' : !report.progress ? 'exec-no-progress' : 'ok';
 // `count`: the item's acceptanceCount, undefined in an older kit's plan.
 function checkOutcome(report, count) {
-  const commands = Array.isArray(report?.commandsRun) ? report.commandsRun : null;
-  if (!report || typeof report.pass !== 'boolean' || typeof report.summary !== 'string' || !commands
-    || !commands.every(c => c && typeof c.command === 'string' && c.command.trim() && Number.isInteger(c.exitCode))) return 'check-report-invalid';
+  const reported = Array.isArray(report?.commandsRun) ? report.commandsRun : null;
+  if (!report || typeof report.pass !== 'boolean' || typeof report.summary !== 'string' || !reported
+    || !reported.every(c => c && typeof c.command === 'string' && c.command.trim() && Number.isInteger(c.exitCode))) return 'check-report-invalid';
+  const commands = reported.filter(c => !isSearch(c));
   const clauses = count === undefined ? null : clauseVerdict(report, count);
   if (clauses?.invalid) return 'check-report-invalid';
   // A pass must be grounded in commands the checker ran; a claimed pass over a failing or missing command is no verdict.

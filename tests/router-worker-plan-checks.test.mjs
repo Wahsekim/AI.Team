@@ -197,13 +197,14 @@ test('the measure counts, per rule, over the batches whose record holds it, the 
       'suite-order': { applied: 2, withFindings: 1, findings: 1, unit: 'batches where the rule applied, batches with a finding, findings' },
       'unnamed-reference': { applied: 2, withFindings: 1, findings: 2, unit: 'batches where the rule applied, batches with a finding, findings' },
       'read-first-missing': { applied: 1, withFindings: 1, findings: 1, unit: 'batches where the rule applied, batches with a finding, findings' },
+      'no-other-file': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
     },
   });
   const root = instanceWith(runs);
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const table = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/kit-measures.mjs', import.meta.url)), '--instance', root], { encoding: 'utf8' });
   assert.equal(table.status, 0, table.stderr);
-  assert.match(table.stdout, /Plan checks recorded: 3 of 4 business batches\n  suite-order: applied in 2, a finding in 1, 1 findings\n  unnamed-reference: applied in 2, a finding in 1, 2 findings\n  read-first-missing: applied in 1, a finding in 1, 1 findings\n$/);
+  assert.match(table.stdout, /Plan checks recorded: 3 of 4 business batches\n  suite-order: applied in 2, a finding in 1, 1 findings\n  unnamed-reference: applied in 2, a finding in 1, 2 findings\n  read-first-missing: applied in 1, a finding in 1, 1 findings\n  no-other-file: applied in 0, a finding in 0, 0 findings\n$/);
 });
 
 // A product work tree with src/old.js, and tickets that read first a file there, one an earlier ticket writes and one neither.
@@ -283,4 +284,17 @@ test('CLI: plan-check finds the product root in the mode profile; when it cannot
   writeFileSync(profile, kept);
   assert.equal(unknown.status, 0, unknown.stderr);
   assert.deepEqual(JSON.parse(unknown.stdout).planChecks['read-first-missing'], unread);
+});
+
+const ONLY_NOTHING_ELSE = number => `acceptance item ${number} says only that no other file changes: the kit proves that itself (a write outside the ticket's paths is not committed) and the checker cannot, so the item would hold the ticket as unproven: drop it`;
+
+test('no-other-file hints at an acceptance item that says only that no other file changes, by ticket and item number', () => {
+  const tickets = [
+    { id: 'US-01', goal: 'g', acceptance: ['src/a.js sorts.', 'No other file is changed.'], paths: ['src/a.js'] },
+    { id: 'US-02', goal: 'g', acceptance: ['no other files are modified', 'Nothing else changes', 'No other file is changed and src/b.js exports sort.'], paths: ['src/b.js'] },
+    { id: 'US-03', goal: 'g', acceptance: ['src/c.js exists.'], paths: ['src/c.js'] }];
+  assert.deepEqual(runPlanChecks(tickets, { schemaVersion: 1 })['no-other-file'], { mode: 'hint', applied: true, findings: [
+    { ticket: 'US-01', text: ONLY_NOTHING_ELSE(2) }, { ticket: 'US-02', text: ONLY_NOTHING_ELSE(1) }, { ticket: 'US-02', text: ONLY_NOTHING_ELSE(2) }] });
+  assert.equal(Object.hasOwn(runPlanChecks(tickets.slice(2), { schemaVersion: 1 }), 'no-other-file'), false, 'a batch without such an item seals the record it sealed before the rule existed');
+  assert.deepEqual(runPlanChecks(tickets, { schemaVersion: 1, rules: { 'no-other-file': 'off' } })['no-other-file'], { mode: 'off', applied: false, findings: [] });
 });
