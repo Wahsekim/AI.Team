@@ -4,7 +4,7 @@ import { canonical, digest, parseJSON } from '../loop/contracts.mjs';
 import { compile } from './compile.mjs';
 import { withTodoHook, withoutTodoHook } from './todo-hook.mjs';
 import { withExitHook, withoutExitHook } from './exit-hook.mjs';
-import { SEARCH_SCRIPT } from './search.mjs';
+import { SEARCH_SCRIPT, BARE, SEARCH_WORDS } from './search.mjs';
 
 // Runtime write boundary of one Router/Worker run. Arming freezes, per wrapper,
 // the product paths its file tools may write; the PreToolUse hook judges each
@@ -285,16 +285,9 @@ export function decideCall({ input, boundary, projectDir, searchScript }) {
 // A product root that can be written inside double quotes in a shell command, and one that needs no quotes at all.
 export const quotable = root => typeof root === 'string' && !/["$`\\!\x00-\x1f\x7f]/.test(root);
 export const UNQUOTABLE = 'The path of the product repository holds a character that cannot be written inside a quoted shell command (" $ ` \\ !); the workers could run no command there';
-const BARE = '[A-Za-z0-9_\\/.+@%,:=-]+';
 const bare = root => new RegExp(`^${BARE}$`).test(root);
-// The search's own text: the kit's script, then grep or files, then words that are bare or single-quoted with no quote or
-// control character inside, so that the shell reads nothing in them.
-const searchForm = script => new RegExp(`^node "${script.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}" (?:grep|files)(?: +(?:${BARE}|'[^'\\x00-\\x1f\\x7f]*'))*$`);
-
-// The shell of a standing team's worker. In a batch it runs the verification commands the owner confirmed and the
-// batch froze, from the product root, and nothing else: a command with anything added is another command. A wrapper
-// whose boundary carries no command list (a disposable launch, a boundary written before the list existed) is not
-// judged. With no readable boundary nobody knows who the workers are: no subagent's shell runs, as for its writes.
+// The search's own text: the kit's script, then the words of search.mjs, so that the shell reads nothing in them.
+const searchForm = script => new RegExp(`^node "${script.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}" ${SEARCH_WORDS}$`);
 function decideCommand({ input, boundary, allow, deny, searchScript }) {
   if (typeof input.agent_type !== 'string') return allow;
   if (!boundary) return deny('The write boundary of this run is missing or was changed; no subagent runs a shell command');
@@ -305,11 +298,12 @@ function decideCommand({ input, boundary, allow, deny, searchScript }) {
   const root = boundary.productRoot, text = typeof input.tool_input?.command === 'string' ? input.tool_input.command.replace(/^[ \t\n]+|[ \t\n]+$/g, '') : '';
   const prefixes = [...(input.cwd === root ? [''] : []), ...(quotable(root) ? [`cd "${root}" && `] : []), ...(bare(root) ? [`cd ${root} && `] : [])];
   const unsandboxed = input.tool_input?.dangerouslyDisableSandbox, sandboxed = unsandboxed === undefined || unsandboxed === false;
-  const matched = sandboxed ? entry.commands.find(command => prefixes.some(prefix => prefix + command === text)) : undefined;
-  if (matched !== undefined) return { decision: 'approve', command: matched };
   // The search runs where the verification commands run: an exec or check worker's shell while a batch is open for it.
+  // It is judged first: a search is never a verification command, also when a team froze the same text as one.
   const searches = stateOf(boundary) === 'batch' && ['exec', 'check'].includes(entry.duty) && quotable(searchScript) && isAbsolute(searchScript);
   if (searches && sandboxed && prefixes.some(prefix => text.startsWith(prefix) && searchForm(searchScript).test(text.slice(prefix.length)))) return { decision: 'approve', search: true };
+  const matched = sandboxed ? entry.commands.find(command => prefixes.some(prefix => prefix + command === text)) : undefined;
+  if (matched !== undefined) return { decision: 'approve', command: matched };
   const search = searches ? `; to search the product: cd "${root}" && node "${searchScript}" grep '<pattern>' ['<path or glob>' ...], or: cd "${root}" && node "${searchScript}" files ['<glob>' ...]` : '';
   return deny(entry.commands.length
     ? `${input.agent_type}: in a batch the shell runs only the verification commands confirmed for this team, from the product root, each exactly as written and inside the sandbox if there is one: ${entry.commands.map(command => `cd "${root}" && ${command}`).join('  |  ')}; append nothing to a command: the Bash tool reports the exit code${search}`

@@ -3,12 +3,13 @@
 // which never counts as verification evidence.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { decideCall, logEntry } from '../src/router-worker/write-boundary.mjs';
+import { isSearch, IS_SEARCH } from '../src/router-worker/search.mjs';
 import { checkExitsOf } from '../src/router-worker/command-exit.mjs';
 import { runWorkflow, makeAgentImpl } from '../scripts/lib/workflow-harness.mjs';
 
@@ -55,6 +56,16 @@ test('an ignored file, a secret-looking file Git tracks, a link to one, a link o
   assert.deepEqual(search(root, 'files').lines, ['.env.example', '.gitignore', 'big.txt', 'blob.bin', 'config.txt', 'link.txt', 'src/a.js'], 'a name is listed; only grep reads');
 });
 
+test('a link is read only when its target is itself a file the search may read', t => {
+  const { root, git } = repo(t, { 'src/a.js': 'needle\n', 'local-settings.txt': 'needle ignored\n' }, { ignore: 'local-settings.txt\n' });
+  symlinkSync(join(root, 'local-settings.txt'), join(root, 'settings-link.txt'));
+  symlinkSync(join(root, '.git', 'config'), join(root, 'git-link.txt'));
+  symlinkSync(join(root, 'src', 'a.js'), join(root, 'a-link.js'));
+  git('add', '-A');
+  assert.deepEqual(search(root, 'grep', '-l', 'needle').lines, ['a-link.js', 'src/a.js']);
+  assert.deepEqual(search(root, 'grep', '-l', 'repositoryformatversion').lines, ['No match.']);
+});
+
 test('more results than the cap are cut, with one last line that says how many were not shown', t => {
   const { root } = repo(t, { 'many.txt': Array.from({ length: 250 }, (_, i) => `hit ${i} ${'y'.repeat(400)}`).join('\n'), ...Object.fromEntries(Array.from({ length: 510 }, (_, i) => [`f/${String(i).padStart(3, '0')}.txt`, 'z\n'])) });
   const grep = search(root, 'grep', 'hit');
@@ -84,12 +95,13 @@ test('the hook approves the search for an exec or check worker in a batch, in th
   assert.equal(asked(`${RUN} grep 'x'`, { cwd: ROOT }), 'approve', 'from the product root, with no cd');
   assert.equal(asked(`cd "${ROOT}" && ${RUN} files`, { agent: 'w-exec' }), 'approve');
   assert.equal(asked(`cd "${ROOT}" && ${RUN} files`, { sandbox: false }), 'approve');
+  assert.equal(asked(`cd "${ROOT}" && ${RUN} grep 'a=b' k=v`), 'approve', 'an = inside a word is plain text');
 });
 
 test('the hook refuses any other text, another script, a reviewer or the Guardian, no open batch, or a call outside the sandbox', () => {
   const run = rest => `cd "${ROOT}" && ${RUN} ${rest}`;
   for (const command of [run(`grep 'a'; rm -rf src`), run(`grep 'a' && rm x`), run(`grep "$(id)"`), run('grep $(id)'), run('grep `id`'), run(`grep "a"`), run(`grep 'a' > out.txt`),
-    run(`grep 'a'\nrm x`), run(`grep 'a' | sh`), run(`grep 'it'\\''s'`), run(`grep 'a\tb'`), run(`grep a\\ b`), run(`grep 'a' &`), run('files ~'), run('grep * '), run(`look 'a'`), run(''),
+    run(`grep 'a'\nrm x`), run(`grep 'a' | sh`), run(`grep 'it'\\''s'`), run(`grep 'a\tb'`), run(`grep a\\ b`), run(`grep 'a' &`), run('files ~'), run('grep * '), run('grep =node'), run('files =ls'), run(`look 'a'`), run(''),
     `cd "${ROOT}" && node "/elsewhere/scripts/rw-search.mjs" files`, `cd "${ROOT}" && node ${SCRIPT} files`, `cd "/other" && ${RUN} files`, `${RUN} files`, `cd "${ROOT}"; ${RUN} files`, `grep -r a .`, 'find . -name x'])
     assert.equal(asked(command), 'deny', JSON.stringify(command));
   assert.equal(asked(run('files'), { sandbox: true }), 'deny', 'outside the sandbox');
@@ -113,6 +125,8 @@ test('a search is never verification evidence: not logged as a checker run, its 
   const line = logEntry({ input, boundary: batch, decision: verdict.decision, command: verdict.command, at: 'now' });
   assert.equal(line.decision, 'approve');
   assert.equal(line.command, undefined, 'after counts only lines that carry a verification command');
+  const frozen = { ...batch, wrappers: { ...batch.wrappers, 'w-check': { ...batch.wrappers['w-check'], commands: [`${RUN} grep 'a'`] } } };
+  assert.equal(decideCall({ input, boundary: frozen, searchScript: SCRIPT }).command, undefined, 'a search a team froze as a command is still a search');
   assert.deepEqual(checkExitsOf({ commands: ['npm test'], runs: [], exits: [{ toolUseId: 'toolu_9', exit: 2 }], recorded: true }), [{ command: 'npm test', runs: [] }]);
   const verified = async commandsRun => (await runWorkflow({ scriptPath: ENGINE, agentImpl: makeAgentImpl({ verifier: () => ({ pass: true, staticPass: true, e2ePass: true, summary: 'ok', failures: [], commandsRun }) }),
     args: { rounds: 1, date: '2026-07-16', nextLifecycleNumber: 1, executionMode: 'inline', budgetCeilingTokens: 1_000_000, plan: [{ ticket: 'T-1', agentType: 'proj-builder', brief: 'x', isCodeShipping: true, acceptanceCount: 1 }] } })).result.results[0];
@@ -120,6 +134,13 @@ test('a search is never verification evidence: not logged as a checker run, its 
   assert.equal(only.verificationStatus, 'failed', 'a search alone grounds no pass');
   assert.match(only.verifierGroundingFailure, /search/);
   assert.equal((await verified([{ command: 'npm test', exitCode: 0 }, { command, exitCode: 2 }])).verificationStatus, 'passed', 'a search\'s exit fails no check');
+  for (const other of ['node --check scripts/rw-search.mjs', 'npm test # rw-search.mjs', `node "${SCRIPT}" grep 'a'; false`, `node "${SCRIPT}"`]) {
+    assert.equal(isSearch({ command: other, exitCode: 1 }), false, `${other} is a command of its own`);
+    assert.equal((await verified([{ command: 'npm test', exitCode: 0 }, { command: other, exitCode: 1 }])).verificationStatus, 'failed', `${other} failing still fails the check`);
+  }
+  assert.equal(isSearch({ command, exitCode: 0 }), true);
+  assert.equal(isSearch({ command: `node "${SCRIPT}" files`, exitCode: 0 }), true);
+  assert.ok(readFileSync(ENGINE, 'utf8').includes(`/${IS_SEARCH.source}/.test(`), 'the engine keeps the same expression');
 });
 
 test('the briefs of a standing batch name the search in the form the team\'s hook approves, and the search runs there', async t => {

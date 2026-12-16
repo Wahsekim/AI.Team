@@ -125,9 +125,11 @@ It reads what Git shows in the product root: tracked files and untracked ones
 Git does not ignore (`git ls-files -co --exclude-standard`). It never lists or
 reads an ignored file or a secret-looking name, whatever Git says (`.env` and
 `.env.*` except `.env.example`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`,
-`id_ed25519*`, `.netrc`, `.npmrc`). `grep` also skips a file that is not a
-regular file inside the product once links are followed, a binary file (a NUL
-in its first 8000 bytes) and one over 1 MB. A path or glob is relative to the
+`id_ed25519*`, `.netrc`, `.npmrc`), nor a path with a control character.
+`grep` reads a link only when its target is itself one of those files, so a
+link reaches no ignored file, no secret-looking name and nothing under `.git`.
+It also skips a binary file (a NUL in its first 8000 bytes) and one over
+1 MB. A path or glob is relative to the
 product root, without `..`; a glob uses the review triggers' matcher. Output
 is capped at 200 lines of grep, each cut at 300 characters, and 500 paths; a
 last line says how many were not shown. Exit 0 with or without matches, 2 for
