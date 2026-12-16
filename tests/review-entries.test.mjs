@@ -76,8 +76,9 @@ test('one entry stands for one call: two Review lines under one entry, or one en
   assert.match(reviewEntryReport(g.root)[0], /^WARN 1 of 2 reviewer call\(s\).*rw-b security attempt 1 \(2026-12-17\)/);
 });
 
-test('a Review line reads with any spacing, and an attempt is a whole number', t => {
-  const f = team(t, { entries: entry(1, 'rw-a  security   attempt  1') + entry(2, 'rw-a architect attempt 1.5') });
+test('a Review line reads with any spacing and a trailing comment, an attempt is a whole number, and a file among the batch folders is passed over', t => {
+  const f = team(t, { entries: entry(1, 'rw-a  security   attempt  1   # as the template writes it') + entry(2, 'rw-a architect attempt 1.5') });
+  f.put('batches/README.md', '# batches\n');
   f.batch('rw-a', [verdict('rw-a', 'security', 1, 16), verdict('rw-a', 'architect', 1, 16)]);
   assert.match(reviewEntryReport(f.root)[0], /^WARN 1 of 2 reviewer call\(s\).*rw-a architect attempt 1 /);
 });
