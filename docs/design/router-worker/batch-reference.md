@@ -2390,8 +2390,8 @@ batch that is being run takes its lock and its write paths away mid-run.
 
 When the write-boundary file is missing or was changed, abort still releases
 the lock and removes the record, and says the boundary was not restored: every
-subagent write and shell command is then refused until a mode switch to specialist and back rebuilds
-it.
+subagent write and shell command is then refused until the owner rebuilds it
+with `team-mode.mjs boundary` (mode-switch.md, "Rebuilding the write boundary").
 
 A "before" that finds this team's lock with no batch record, or a boundary
 that is not closed, refuses and names `abort`.

@@ -182,9 +182,7 @@ team: no roster, no mode profile, no wrapper, no delivery role file under
 in `pm-decisions.md`. Any one of these classes it as having a team, and the
 refusal names it. A later bootstrap run without `--mode` is a Router/Worker
 run again, and seeds no roster. A team installed this way has no packed
-specialist team: `switch specialist` refuses it, so the rebuild of the
-write-boundary file by two switches, which `before` names when that file is
-missing, is not open to it. `install
+specialist team: `switch specialist` refuses it. `install
 REQUEST.json` is the first switch into Router/Worker mode for it, with the
 same proposal, staging, validator, journal, lock, write-limit hook and
 confirmation at a terminal. The proposal says `"from": "none"` and packs
@@ -238,6 +236,22 @@ Router/Worker mode, whatever its hooks).
 
 A worker's wrapper file and the name in its frontmatter must be the same; the
 runtime knows the agent by that name.
+
+### Rebuilding the write boundary
+
+`node kit/scripts/team-mode.mjs boundary --instance <instance-root>` writes the
+"no batch open" boundary file again and registers the mode's hooks, for a live
+Router/Worker team whose boundary does not hold: the file is missing or was
+changed, it names another product root or other wrappers than the roster, or
+the hook is no longer registered. `before` and `abort` name the command when
+they find such a team. It prints a proposal that says what it found, and is
+confirmed like a switch, by its code typed at an interactive terminal: it arms
+a control, so a session without a terminal cannot run it. It is refused while a
+batch is open (abort the batch first), while an interrupted switch waits for
+`switch recover`, and when the boundary holds. It takes the product's lock while
+it writes, and writes a `WRITE BOUNDARY
+REBUILT` line in `pm-decisions.md` with what it found. It does not say why the
+file was gone or changed: that is the owner's to find out before confirming.
 
 The runtime reads hooks and agents when a session starts: **start a new PM
 session after a switch.**

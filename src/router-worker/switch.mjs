@@ -18,7 +18,8 @@ import { EXIT_HOOK } from './exit-hook.mjs';
 // other mode's are put in place. Shared history is never moved. The owner confirms the proposal's digest.
 // Every move is announced in a journal first, so a switch that dies half-way can be rolled back.
 const MODES = ['specialist', 'router-worker'];
-const HOLIDAY = 'holiday', JOURNAL = `${HOLIDAY}/.switch-in-progress.json`, MANIFEST = 'manifest.json';
+const HOLIDAY = 'holiday', MANIFEST = 'manifest.json';
+export const JOURNAL = `${HOLIDAY}/.switch-in-progress.json`;
 const GUARDED = ['.claude/settings.json', BOUNDARY_FILE], HOOK = 'scripts/hooks/rw-write-boundary.mjs';
 const MODE_FILE = 'profiles/team-mode.json', ROSTER = 'agents/roster.md', REGISTRY = '.claude/agents', LEDGER = 'pm-decisions.md';
 // Roles of the team in either mode, the team's ledgers and its PM supplement: their files under agents/ are shared, never packed.
@@ -304,8 +305,10 @@ function setWriteLimits(instance, kit, to, productRoot, backupName) {
   // Written last: it says the copies are whole, and which of the two files existed.
   writeFileSync(join(backup, 'complete'), JSON.stringify(present));
   if (to === 'specialist') return dropBoundary({ teamRoot: instance });
-  standBoundary({ teamRoot: instance, productRoot, hookPath: join(kit, HOOK), todoHookPath: join(kit, TODO_HOOK), exitHookPath: join(kit, EXIT_HOOK), wrappers: workerWrappers(instance) });
+  standTeam(instance, kit, productRoot);
 }
+// The closed boundary of a standing team, with the mode's hooks registered.
+export const standTeam = (instance, kit, productRoot) => standBoundary({ teamRoot: instance, productRoot, hookPath: join(kit, HOOK), todoHookPath: join(kit, TODO_HOOK), exitHookPath: join(kit, EXIT_HOOK), wrappers: workerWrappers(instance) });
 // The wrapper the live roster names for a role, by the name its file declares: {name}, or {gap} saying why there is none.
 export function rosterWrapper(instance, role) {
   let roster; try { roster = readFileSync(join(instance, ROSTER), 'utf8'); } catch { return { gap: `${ROSTER} cannot be read` }; }
@@ -317,7 +320,7 @@ export function rosterWrapper(instance, role) {
   return declared === name ? { name } : { gap: `${REGISTRY}/${name}.md declares the name ${declared ?? '(none)'}; a wrapper file and its name must be the same` };
 }
 // The three workers as the live roster names them, whatever their wrappers are called.
-function workerWrappers(instance) {
+export function workerWrappers(instance) {
   return Object.fromEntries(['exec', 'check', 'guard'].map(duty => {
     const found = rosterWrapper(instance, `worker-${duty}`);
     need(found.name, `${found.gap}; the write limits could not name that worker`);

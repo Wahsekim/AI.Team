@@ -8,6 +8,7 @@ import { proposeSwitch, switchMode, recoverSwitch, proposeLimits, changeLimits, 
 import { draftRequest } from '../src/router-worker/request.mjs';
 import { proposeAcknowledge, acknowledgeEscalation } from '../src/router-worker/escalations.mjs';
 import { proposeSetup, confirmSetup } from '../src/router-worker/setup.mjs';
+import { proposeRearm, rearmBoundary } from '../src/router-worker/rearm.mjs';
 
 // Written synchronously: process.exit would cut a pending pipe write short.
 const finish = (result, done) => {
@@ -42,6 +43,7 @@ const USAGE = {
   limits: 'limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: only the limits to change, e.g. {"outputAllowancePerTicket": 55000} or {"allowedCommands": [...the whole list]})',
   acknowledge: 'acknowledge <escalation id> --instance <instance-root>   (the open escalations are in reviews/escalations.jsonl)',
   setup: 'setup <SETUP.json> --instance <instance-root>   (SETUP.json: {"commands": [...every setup command of the next batch]}; confirmed for that batch only)',
+  boundary: 'boundary --instance <instance-root>   (rebuilds the write boundary of a live Router/Worker team when it is missing or was changed; confirmed like a switch)',
   switch: 'switch <specialist|router-worker|rw> [REQUEST.json] [--instance <instance-root>] [--product-root <product-root>]   (run from the instance root; REQUEST.json defaults to {}: {"spec"?: {...}, "limits"?: {...}}; confirmed by typing a code at an interactive terminal)',
   recover: 'switch recover [--instance <instance-root>]   (rolls back an interrupted switch)',
   install: 'install REQUEST.json [--instance <instance-root>] [--product-root <product-root>]   (installs the Router/Worker team of an instance bootstrapped with --mode router-worker; REQUEST.json from: team-mode.mjs request; confirmed like a switch)',
@@ -100,6 +102,18 @@ if (process.argv[2] === 'setup') {
   if (proposal.errors) finish(proposal, false);
   typedAtTerminal(proposal, 'let the next batch run these setup commands, once');
   finish(confirmSetup({ ...common, confirm: proposal.digest, atTerminal: true }), true);
+}
+
+// boundary --instance <root>
+//   Rebuilds the closed write boundary of a live Router/Worker team whose boundary does not hold; confirmed like a switch.
+if (process.argv[2] === 'boundary') {
+  const options = flags(process.argv.slice(3), ['--instance']);
+  if (!options?.['--instance']) { console.error(usage('boundary')); process.exit(1); }
+  const instanceRoot = resolve(options['--instance']), common = { teamRoot: join(instanceRoot, 'kit'), instanceRoot };
+  const proposal = proposeRearm(common);
+  if (proposal.errors) finish(proposal, false);
+  typedAtTerminal(proposal, 'rebuild the write boundary of this team');
+  finish(rearmBoundary({ ...common, confirm: proposal.digest, atTerminal: true }), true);
 }
 
 // switch <specialist|router-worker|rw> [REQUEST.json] [--instance <root>] [--product-root <product>]

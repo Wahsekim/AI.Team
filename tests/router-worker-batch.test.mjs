@@ -667,9 +667,9 @@ test('after is taken up again after a death, refuses a second caller, and is not
   assert.equal(quiet.errors, undefined, JSON.stringify(quiet.errors)); assert.ok(quiet.findings.some(finding => finding.code === 'LEDGER_NOT_WRITTEN')); assert.equal(readLease({ productRoot: mute.product }).status, 'free');
   // A boundary that cannot be read: the record says how it is rebuilt, and so does the next before.
   const broken = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); writeFileSync(join(broken.root, '.claude/rw-write-boundary.json'), '{}');
-  const record = broken.after(); assert.ok(record.findings.some(finding => finding.code === 'BOUNDARY_NOT_RESTORED')); assert.match(record.next.join(' '), /mode switch/);
+  const record = broken.after(); assert.ok(record.findings.some(finding => finding.code === 'BOUNDARY_NOT_RESTORED')); assert.match(record.next.join(' '), /team-mode\.mjs boundary --instance/);
   assert.equal(abortBatch({ teamRoot: broken.kit, instanceRoot: broken.root }).stage, 'batch-archived-without-commit');
-  broken.unmetered(); assert.match(refusal(await broken.before(batchOf(ticket('US-08', ['src/z.js'])), { startAsIs: true })).reason, /rebuilt by a mode switch/);
+  broken.unmetered(); assert.match(refusal(await broken.before(batchOf(ticket('US-08', ['src/z.js'])), { startAsIs: true })).reason, /Rebuild it with: node kit\/scripts\/team-mode\.mjs boundary/);
 });
 
 test('a commit that died after archiving is finished by the next call; nothing in a record the PM can write reaches a path, the ledger or a commit unchecked', async t => {
