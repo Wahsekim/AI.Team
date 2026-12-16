@@ -60,7 +60,7 @@ export function lackingRules(section, duty, recorded) {
 
 // A worker of a standing batch holds Bash, and the runtime gives a subagent that holds Bash no Grep and no Glob: a rules line
 // that sends it to them sends it nowhere. A mention that says they are missing is the team's own way of saying so.
-const TOOLS = '(?:Grep|Glob)(?:\\s*(?:,|and|or|nor)\\s*(?:no\\s+|the\\s+)?(?:Grep|Glob))*';
+const TOOLS = '(?:Grep|Glob)(?:\\s+(?:and|or|nor)\\s+(?:no\\s+|the\\s+)?(?:Grep|Glob))*';
 const TOOL = /\b(?:Grep|Glob)\b/, DENIED = new RegExp(`\\b(?:no|not|never|neither|without)\\s+(?:(?:the|use|using|call|run|reach for)\\s+){0,2}${TOOLS}\\b|\\b${TOOLS}\\s+(?:is|are)\\s+(?:unavailable|missing|absent|not available)\\b`, 'gi');
 export const toolLines = text => text.split(/\r\n|\r|\n/).flatMap((line, i) => TOOL.test(line.replace(DENIED, '')) ? [i + 1] : []);
 // The files a Bash-holding duty reads: the guard holds Grep and Glob and no Bash, so what only it reads is left alone.

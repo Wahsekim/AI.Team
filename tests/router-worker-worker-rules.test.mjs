@@ -61,7 +61,7 @@ test('a rules line that sends a worker to Grep or Glob is found; one that says t
   assert.deepEqual(toolLines('Read the ticket.\nFind callers with Grep, list files with Glob.\nUse Glob for the tests.\n'), [2, 3]);
   assert.deepEqual(toolLines('You hold no Grep and no Glob: run a search line.\nDo not reach for Grep.\nglobal state and grepping are other words.\n'), []);
   assert.deepEqual(toolLines(''), []);
-  assert.deepEqual(toolLines('Use Grep, not Bash.\nUse Grep to find missing imports.\nUse Glob if no path is specified.\nNot every file: Glob the tests.\n'), [1, 2, 3, 4], 'a denial of something else hides nothing');
+  assert.deepEqual(toolLines('Use Grep, not Bash.\nUse Grep to find missing imports.\nUse Glob if no path is specified.\nNot every file: Glob the tests.\nWithout Grep, Glob the tests.\n'), [1, 2, 3, 4, 5], 'a denial of something else hides nothing');
   assert.deepEqual(toolLines('Grep and Glob are unavailable.\nYou have neither Grep nor Glob.\nSearch with the brief\'s line, not Grep or Glob.\nNever use Glob.\n'), []);
 });
 
