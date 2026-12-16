@@ -370,6 +370,6 @@ test('turns are compared before rounding, and every duty with turns has its own 
   assert.deepEqual(states(close, 'turns-per-call-exec').slice(-2), ['new', 'same'], '22/9 is above 1.5 x 13/8 though both print as 2.44');
   const check = turns => ({ calls: [{ ...call('T-1', 'exec', 100), turns: 10 }, { ...call('T-1', 'check', 50), turns }] });
   const risen = [...runs(2 * WINDOW, () => check(4)), ...runs(WINDOW, () => check(9), 2 * WINDOW)];
-  assert.deepEqual([...new Set(states(risen, 'turns-per-call-check'))], [null, 'new', 'same'], 'the check row opens on its own turns');
-  assert.deepEqual([...new Set(states(risen, 'turns-per-call-exec'))], [null]);
+  assert.deepEqual([...new Set(states(risen, 'turns-per-call-check'))], ['unknown', null, 'new', 'same'], 'the check row opens on its own turns');
+  assert.deepEqual([...new Set(states(risen, 'turns-per-call-exec'))], ['unknown', null]);
 });
