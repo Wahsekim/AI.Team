@@ -3,7 +3,7 @@
 #
 # Usage: scripts/validate-team.sh [--mode kit|deployment] [DEPLOYMENT_ROOT]   (default: auto-detect, .)
 #
-# Bash + grep/awk/sed/stat; checks 8-13 also run node. Exit 0 = no FAIL, exit 1 = FAIL(s).
+# Bash + grep/awk/sed/stat; checks 8-14 also run node. Exit 0 = no FAIL, exit 1 = FAIL(s).
 # One "PASS|FAIL|WARN|SKIP - <check>: <detail>" line per check. WARN/SKIP never fail.
 #
 # Modes:
@@ -363,7 +363,7 @@ else
 
   # 1e method decision of each brief the PM writes itself, from the cutoff marker on, so older ledgers stay valid.
   # The engine's one-line entries directly under a '### BATCH' header are exempt: the batch record holds their method.
-  FROM=$(grep -E '^Method required from: \*{0,2}\[?[0-9]+' "$LC" | grep -oE '[0-9]+' | head -1)
+  FROM=$(grep -E "^Method required from: [*\"'\`]{0,2}\\[?[0-9]+" "$LC" | grep -oE '[0-9]+' | head -1)
   if [ -z "$FROM" ]; then
     if [ "$DEPLOYED" = 1 ]; then
       warn "lifecycle-method" "no 'Method required from: [NNN]' line: entries are not checked for a Method field. Add the line with the next NNN to assign (agents/lifecycle.template.md)"
@@ -1038,6 +1038,24 @@ for (const message of failures) console.log(`FAIL ${message.replace(/\n/g, " ")}
     done <<< "$LE_OUT"
   else
     fail "lessons-enforced" "the checks could not be run, so every clause in agents/lessons-enforced.json is in force as text again: $(printf '%s' "$LE_OUT" | head -1 | cut -c1-300)"
+  fi
+fi
+
+# ------------- check 14: a lifecycle entry for each reviewer call the kit recorded (agents/lifecycle.template.md, Review entries)
+# A missing entry is a WARN, never a FAIL: as with an owner finding (check 12), the PM still writes the record; the kit never does.
+RE_SRC="$(cd "$(dirname "$0")/.." && pwd)/src/router-worker/review-entries.mjs"
+if [ "$DEPLOYED" = 1 ] && [ -f "$LC" ] && [ -f "$RE_SRC" ]; then
+  if ! command -v node >/dev/null 2>&1; then
+    skip "review-entries" "node not found — reviewer calls were not matched to lifecycle entries"
+  elif RE_OUT=$(node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { reviewEntryReport } = await import(src); for (const line of reviewEntryReport(root)) console.log(line.replace(/\n/g, " "));' "$RE_SRC" "$ROOT" 2>&1); then
+    while IFS= read -r RE_LINE; do
+      case "$RE_LINE" in
+        PASS*) pass "review-entries" "${RE_LINE#PASS }" ;;
+        WARN*) warn "review-entries" "${RE_LINE#WARN }" ;;
+      esac
+    done <<< "$RE_OUT"
+  else
+    warn "review-entries" "the review records could not be read: $(printf '%s' "$RE_OUT" | grep -m1 Error | cut -c1-300)"
   fi
 fi
 

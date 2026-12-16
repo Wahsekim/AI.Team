@@ -115,6 +115,8 @@ function passedOf(instance, runId, reviewer) {
   return new Set((finalOf(entries, reviewer)?.tickets ?? []).filter(item => item.verdict === 'passed').map(item => item.id));
 }
 export const scanLines = instance => linesOf(instance, KINDS.scan);
+// The lines of each kind of review between batches, or why its file cannot be read.
+export const linesByKind = instance => Object.values(KINDS).map(kind => { try { return { file: kind.file, lines: linesOf(instance, kind) }; } catch (error) { return { file: kind.file, problem: error.message }; } });
 function linesOf(instance, kind) {
   let text; try { text = readFileSync(join(instance, kind.file), 'utf8'); } catch { return []; }
   const kept = text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } });
