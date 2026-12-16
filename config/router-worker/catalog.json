@@ -21,9 +21,9 @@
         {"path": "agents/skill-packs/pstack/LICENSE", "sha256": "sha256:bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e"},
         {"path": "agents/skill-packs/pstack/skills/blast-radius/SKILL.md", "sha256": "sha256:4248d03e22365207d2e5f90c9542720f80a88a6b42fd542ef88dde3cf9f9223f"}
       ],
-      "adapterVersion": "blast-radius-check-v1",
+      "adapterVersion": "blast-radius-check-v2",
       "adapterPath": "src/router-worker/adapters/blast-radius.mjs",
-      "adapterDigest": "sha256:9794ad4f73691ecbdf543eeed8ee570a94145b2df8d930f9e87d4e1f2aede5d7",
+      "adapterDigest": "sha256:5f022f58de1a365a22aab92db97d2aaa7577f2ca91b927b82304f335d68d740b",
       "dependencyRefs": [],
       "licenseRefs": ["agents/skill-packs/pstack/LICENSE"]
     }
