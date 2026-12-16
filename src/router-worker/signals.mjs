@@ -90,7 +90,8 @@ const countRow = ({ id, of, hit, none }) => ({
 const ownCalls = (run, duty) => (deliveryOf(run)?.calls ?? []).filter(entry => entry.duty === duty);
 const ownSpend = (run, duty) => spendOf(run).filter(entry => entry.duty === duty);
 const holdsTurns = duty => run => ownCalls(run, duty).length > 0 && ownSpend(run, duty).every(entry => Number.isSafeInteger(entry.turns));
-const turnsFigure = duty => runs => sum(runs.flatMap(run => ownSpend(run, duty)), entry => entry.turns) / sum(runs, run => ownCalls(run, duty).length);
+const turnsIn = (runs, duty) => sum(runs.flatMap(run => ownSpend(run, duty)), entry => entry.turns), callsIn = (runs, duty) => sum(runs, run => ownCalls(run, duty).length);
+const turnsFigure = duty => runs => turnsIn(runs, duty) / callsIn(runs, duty);
 const turnsRow = duty => ({
   id: `turns-per-call-${duty}`,
   worse: (now, then) => now > round(then * (1 + TOKEN_RISE)),
@@ -99,7 +100,9 @@ const turnsRow = duty => ({
     const what = `runs that hold the turns of their ${duty} calls`, found = compared(history, holdsTurns(duty), turnsFigure(duty), `metered business ${what}`);
     if (found.reason) return unknown(found.reason);
     const value = round(found.now), bound = round(found.before * (1 + TOKEN_RISE));
-    return reading({ value, bound, breached: found.now > found.before * (1 + TOKEN_RISE), detail: `${value} turns a call in the last ${WINDOW} ${what} against ${round(found.before)} over ${found.earlier.length} earlier` });
+    // In whole numbers, so that a rise of exactly TOKEN_RISE is not above it whatever the divisions round to.
+    const breached = turnsIn(found.window, duty) * callsIn(found.earlier, duty) > turnsIn(found.earlier, duty) * callsIn(found.window, duty) * (1 + TOKEN_RISE);
+    return reading({ value, bound, breached, detail: `${value} turns a call in the last ${WINDOW} ${what} against ${round(found.before)} over ${found.earlier.length} earlier` });
   },
 });
 const turnDuties = history => dutiesOf(history).filter(duty => history.some(holdsTurns(duty)));

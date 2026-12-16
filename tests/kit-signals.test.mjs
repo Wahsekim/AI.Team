@@ -368,6 +368,9 @@ test('turns are compared before rounding, and every duty with turns has its own 
   const perRun = [[2, 2], [2, 1], [2], [1], [1], [2], [3, 3], [3, 3], [2, 2], [2, 2], [2]];
   const close = runs(perRun.length, n => ({ calls: perRun[n].map((turns, i) => ({ ...call(`T-${i + 1}`, 'exec', 100), turns })), tickets: perRun[n].map((_, i) => `T-${i + 1}`) }));
   assert.deepEqual(states(close, 'turns-per-call-exec').slice(-2), ['new', 'same'], '22/9 is above 1.5 x 13/8 though both print as 2.44');
+  const exact = [1, 1, 1, 1, 2, 1, 2, 2, 2, 2].map(turns => [turns]);
+  const level = runs(exact.length, n => ({ calls: [{ ...call('T-1', 'exec', 100), turns: exact[n][0] }] }));
+  assert.equal(states(level, 'turns-per-call-exec').at(-1), null, '9/5 is 1.5 x 6/5 exactly, which is not above it');
   const check = turns => ({ calls: [{ ...call('T-1', 'exec', 100), turns: 10 }, { ...call('T-1', 'check', 50), turns }] });
   const risen = [...runs(2 * WINDOW, () => check(4)), ...runs(WINDOW, () => check(9), 2 * WINDOW)];
   assert.deepEqual([...new Set(states(risen, 'turns-per-call-check'))], ['unknown', null, 'new', 'same'], 'the check row opens on its own turns');
