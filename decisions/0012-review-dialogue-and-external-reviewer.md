@@ -96,8 +96,7 @@ with report schema version 1 and no objection.
    again as a new agent, never resumed"), which holds for every new brief.
 8. **Second-answer schema.** The second answer gives, for each contested id
    and only those, `withdrawn`, `lowered` or `kept` with one line of reason. It
-   may carry new findings in the shape of decision 2 (see decision 9,
-   owner choice). A missing, duplicate or foreign contested id makes the
+   may carry new findings in the shape of decision 2 (see decision 9). A missing, duplicate or foreign contested id makes the
    second answer invalid.
 9. **Outcome per finding.**
 
@@ -111,14 +110,7 @@ with report schema version 1 and no objection.
    | HIGH | Objects | Kept | `escalated` |
    | HIGH | Objects | Invalid, absent or unavailable | `escalated` as unresolved |
    | HIGH, several | Objects to some | Any | Each uncontested HIGH is `accepted-by-author` |
-   | HIGH | Objects | Carries a new HIGH | Owner choice below |
-
-   Owner choice at ratification for the last row:
-
-   | Option | Rule | Cost |
-   |---|---|---|
-   | Author's proposal | The new HIGH is admitted. The author accepts it (`accepted-by-author`) or sends it to the owner (`escalated`). There is never a third answer. | A defect first seen in the second answer is kept, and the author cannot have it re-examined by the reviewer. |
-   | Reviewer's proposal | The second answer refers to the contested ids only; a new finding makes it invalid. | The round stays bounded to what the author contested; a defect first seen in the second answer waits for a later review. |
+   | HIGH | Objects | Carries a new HIGH | The new HIGH is admitted: the author accepts it (`accepted-by-author`) or sends it to the owner (`escalated`). There is never a third answer |
 
 10. **No second answer.** A missing, invalid or unavailable second answer
     leaves each contested HIGH `escalated` as unresolved. No other reviewer
@@ -337,6 +329,9 @@ with report schema version 1 and no objection.
 6. **Off by default.** Proposed by the reviewer because flagged files leave the
    machine. The owner chose on by default; decision 16 delays its effect until
    the release criteria are met.
+7. **A second answer bound to the contested ids.** Proposed by the reviewer:
+   a new finding makes the second answer invalid. Not chosen: a defect first
+   seen in the second answer would wait for a later review (decision 9).
 
 ## Consequences
 
@@ -366,7 +361,7 @@ with report schema version 1 and no objection.
 
 | PR | Part | Scope |
 |---|---|---|
-| 1 | A, B | This record, ratified with the owner choice of decision 9 |
+| 1 | A, B | This record, ratified |
 | 2 | A | Report schema 2 and result records; schema 1 kept for archives and the other review modes |
 | 3 | A | Provisional judgment, objection, continuation, finalization, escalation, re-review by the rejecting role, protocol change; tests for recovery and mixed outcomes. Part A is released here |
 | 4 | B | External payload renderer, disclosure check, isolation, evidence manifest; synthetic fixtures only |
