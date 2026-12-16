@@ -19,8 +19,8 @@ const put = (f, path, text) => { mkdirSync(dirname(join(f.root, path)), { recurs
 const TICKETS = { 'US-01': ['src/list/a.js'], 'US-03': ['src/authz.js'], 'US-02': ['src/app.js'] };
 const WORK = { 'src/list/a.js': '// a\n', 'src/authz.js': 'export const token = "x";\n', 'src/app.js': 'export const x = 2;\n' };
 // One batch: US-01 passes, US-03 passes and is flagged for Security, US-02 does not pass. It is aborted and its work saved.
-async function archived(t) {
-  const f = live(t), { open, after } = await runBatch(f, Object.entries(TICKETS).map(([id, paths]) => ticket(id, paths)), WORK, {}, checker(3));
+async function archived(t, extra = {}) {
+  const f = live(t), { open, after } = await runBatch(f, Object.entries(TICKETS).map(([id, paths]) => ticket(id, paths, extra)), WORK, {}, checker(3));
   assert.deepEqual(after.tickets.map(entry => [entry.id, entry.status]), [['US-01', 'passed'], ['US-03', 'passed'], ['US-02', 'not-passed']]);
   assert.equal(abortBatch(f.common).errors, undefined); const saved = left(f);
   assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
@@ -40,6 +40,13 @@ test('before opens a check-only ticket from a patch left saved and from one abor
   assert.deepEqual(next.args.plan.map(item => item.checkOnly), [true, true]);
   assert.deepEqual(changed(f), ['src/authz.js', 'src/list/a.js'], 'the passed work is back in the tree');
   for (const id of ['US-01', 'US-03']) assert.match(f.ledger(), new RegExp(`BATCH ${next.runId} CHECKS ${id} ONLY: its work passed its check in batch ${open.runId} on this HEAD, with this text; no exec call\\.`));
+});
+
+test('readFirst added or changed since the batch that passed the work does not refuse a check-only ticket: no exec call reads it', async t => {
+  const added = await archived(t), opened = await added.before(added.again('US-01', { readFirst: ['src/app.js'] }));
+  assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));
+  const had = await archived(t, { readFirst: ['src/app.js'] }), next = await had.before(had.again('US-01', { readFirst: ['src/list/a.js'] }));
+  assert.equal(next.errors, undefined, JSON.stringify(next.errors));
 });
 
 test('before refuses a check-only ticket whose conditions do not hold, names the one that fails, and leaves the tree as it was', async t => {

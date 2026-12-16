@@ -3,6 +3,7 @@ import { isAbsolute } from 'node:path';
 import { MethodError, methodCatalog, selectMethods } from './methods.mjs';
 import { TICKET_ID, ASSIGNMENT_ID } from './ticket-id.mjs';
 import { RULE_FILES, MAX_RULE_BYTES, RULES_NOTE } from './worker-rules.mjs';
+import { MAX_READ_FIRST } from './read-first.mjs';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const HASH = /^sha256:[a-f0-9]{64}$/;
@@ -71,13 +72,14 @@ function validateInput(input, bundle, standingBatch) {
   requireValue([1, 2].includes(input.schemaVersion), 'schemaVersion', 'Unsupported schema version');
   const withMethods = input.schemaVersion === 2;
   const { ticket: t, mandate: m, proposal: p, catalog: c, policy: policy, baseline: b } = input;
-  fields(t, ['id', 'title', 'goal', 'acceptance', 'acceptanceRef', 'isCodeShipping', 'deliveryRequired', 'riskFlags'], 'ticket');
+  fields(t, ['id', 'title', 'goal', 'acceptance', 'acceptanceRef', 'isCodeShipping', 'deliveryRequired', 'riskFlags', ...(Object.hasOwn(t ?? {}, 'readFirst') ? ['readFirst'] : [])], 'ticket');
   id(t.id, 'ticket.id', TICKET_ID); text(t.title, 'ticket.title', 120); text(t.goal, 'ticket.goal');
   list(t.acceptance, 'ticket.acceptance', text); ref(t.acceptanceRef, 'ticket.acceptanceRef');
   requireValue(t.acceptanceRef.digest === digest(t.acceptance), 'ticket.acceptanceRef', 'Acceptance digest mismatch', 'DIGEST_MISMATCH');
   requireValue(t.isCodeShipping === true && t.deliveryRequired === false, 'ticket',
     'This slice supports code candidates only; PM delivery is not implemented', 'UNSUPPORTED_CAPABILITY');
   list(t.riskFlags, 'ticket.riskFlags', id, 0);
+  if (Object.hasOwn(t, 'readFirst')) { list(t.readFirst, 'ticket.readFirst', path); requireValue(t.readFirst.length <= MAX_READ_FIRST, 'ticket.readFirst', `Expected at most ${MAX_READ_FIRST} files`); }
 
   fields(b, ['repoId', 'commit', 'candidateRef'], 'baseline');
   id(b.repoId, 'baseline.repoId'); ref(b.candidateRef, 'baseline.candidateRef');
@@ -245,6 +247,7 @@ const EXIT = 'Run each command in the foreground with a timeout long enough for 
 const RESUMED = 'resumedPaths hold an earlier attempt at this ticket, which the host applied before you started: read them first, keep what is right, finish the rest and verify. Do not start over.';
 const RAN_BEFORE = 'ranBefore names the earlier runs of this ticket that were not committed, and the PM\'s replan: why the latest was not committed, why the ticket can be done as written, and what is different this time. What failed before must not fail again.';
 const PACKAGE = 'package names the folder of the product this ticket belongs to: work inside package.dir; outside it read only the files package.interfaces name; the package conventions below, when there are any, are this package\'s own and replace the per-stack parts of profiles/stack.md; do not read another package\'s conventions or code.';
+const READ_FIRST = 'readFirst names the files of the product to read before anything else; it grants no write.';
 const SHELL = `Run only the verificationCommands and this ticket's own gitCommands and setupCommands listed here, each exactly as written, from the product root; run no other command, Git included. ${REFUSED} setupCommands are one-off commands the owner confirmed for this batch only: run each once. The host also accepts the moves and deletions the other tickets of this batch declare: they are not yours to run. Move or delete a tracked file only with these gitCommands. ${EXIT}`;
 
 function render(input, duty, methods, standingBatch) {
@@ -257,6 +260,7 @@ function render(input, duty, methods, standingBatch) {
     ...(duty === 'exec' && standingBatch ? { gitCommands: m.gitCommands ?? [], setupCommands: m.setupCommands ?? [], shell: SHELL } : {}),
     ...(duty === 'exec' && m.resumedPaths ? { resumedPaths: m.resumedPaths, resumed: RESUMED } : {}),
     ...(m.ranBefore ? { ranBefore: m.ranBefore, ranBeforeNote: RAN_BEFORE } : {}),
+    ...(duty === 'exec' && t.readFirst ? { readFirst: t.readFirst, readFirstNote: READ_FIRST } : {}),
     ...(m.package ? { package: { name: m.package.name, dir: m.package.dir, interfaces: m.package.interfaces }, packageNote: PACKAGE } : {}),
     // The exact text the hook accepts, from any folder: the worker's shell does not start at the product root.
     ...(policy.productRoot ? { runAs: [...(m.verificationCommands ?? policy.verificationCommands), ...(duty === 'exec' ? [...m.gitCommands ?? [], ...m.setupCommands ?? []] : [])].map(command => `cd "${policy.productRoot}" && ${command}`) } : {}),

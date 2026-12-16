@@ -1,7 +1,8 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, join, sep } from 'node:path';
 import { globOf, relativePath } from './review-triggers.mjs';
 import { TICKET_ID } from './ticket-id.mjs';
+import { literal } from './read-first.mjs';
 
 // The plan checks of a batch draft (batch-reference.md, "Plan checks"): rules a team proved by hand, run by before and by
 // rw-batch.mjs plan-check. Each rule's mode comes from the team's profiles/plan-checks.json.
@@ -43,10 +44,24 @@ function unnamedReference(tickets) {
   ]);
 }
 
-// `fallback`: the mode when the file names none. `applies`: whether the batch holds a ticket the rule judges.
+// A readFirst path that is no file of the product, unless an earlier ticket writes it: that ticket may create it.
+// A draft is not validated yet: a path that is not a literal one of the product is before's to refuse, and is not looked up.
+const reads = ticket => (Array.isArray(ticket.readFirst) ? ticket.readFirst.filter(literal) : []);
+const writes = (ticket, path) => [...(ticket.paths ?? []), ...(Array.isArray(ticket.expectedPaths) ? ticket.expectedPaths : [])].some(grant => typeof grant === 'string' && (grant === path || grant.endsWith('/**') && path.startsWith(grant.slice(0, -2))));
+// A path the kit cannot stat (a link loop, a closed folder), or one a link takes out of the product, is no file of the product.
+function productFile(productRoot, path) {
+  try { const real = realpathSync(join(productRoot, path)); return real.startsWith(realpathSync(productRoot) + sep) && statSync(real).isFile(); } catch { return false; }
+}
+const readFirstMissing = (tickets, config, productRoot) => tickets.flatMap((ticket, i) => reads(ticket)
+  .filter(path => !productFile(productRoot, path) && !tickets.slice(0, i).some(earlier => writes(earlier, path)))
+  .map(path => ({ ticket: ticket.id, text: `reads first ${path}, which is not a file of the product, and no earlier ticket of the batch writes it` })));
+
+// `fallback`: the mode when the file names none. `applies`: whether the batch holds a ticket the rule judges. `when`: whether the
+// rule is in the record at all, so that a batch without the field it reads seals the record it sealed before the rule existed.
 const RULES = {
   'suite-order': { modes: MODES, fallback: config => (config.suiteWide ? 'hint' : 'off'), applies: (tickets, config) => tickets.some(ticket => suiteWide(ticket, config.suiteWide)), find: suiteOrder },
   'unnamed-reference': { modes: ['off', 'hint'], fallback: () => 'hint', applies: tickets => tickets.length > 0, find: unnamedReference },
+  'read-first-missing': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => reads(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: readFirstMissing },
 };
 export const RULE_NAMES = Object.keys(RULES);
 
@@ -80,10 +95,11 @@ export function loadPlanChecks(instance) {
 }
 
 // Each rule's mode, whether it applied to these tickets and what it found: `{ <rule>: { mode, applied, findings: [{ ticket, text }] } }`.
-export function runPlanChecks(tickets, config) {
-  return Object.fromEntries(Object.entries(RULES).map(([name, rule]) => {
-    const mode = config.rules?.[name] ?? rule.fallback(config), applied = mode !== 'off' && rule.applies(tickets, config);
-    return [name, { mode, applied, findings: applied ? rule.find(tickets, config) : [] }];
+// `productRoot`: the product's work tree, when known; a rule that reads it does not apply without it.
+export function runPlanChecks(tickets, config, productRoot) {
+  return Object.fromEntries(Object.entries(RULES).filter(([, rule]) => !rule.when || rule.when(tickets)).map(([name, rule]) => {
+    const mode = config.rules?.[name] ?? rule.fallback(config), applied = mode !== 'off' && rule.applies(tickets, config, productRoot);
+    return [name, { mode, applied, findings: applied ? rule.find(tickets, config, productRoot) : [] }];
   }));
 }
 
@@ -92,10 +108,10 @@ export const hintLines = checks => lines(checks, 'hint');
 export const refusedLines = checks => lines(checks, 'refuse');
 
 // For before: `{ checks }` to seal, and `refusal` when the configuration is malformed or a refuse rule found something.
-export function planChecksOf({ instance, tickets }) {
+export function planChecksOf({ instance, tickets, productRoot }) {
   const loaded = loadPlanChecks(instance);
   if (loaded.problem) return { refusal: { reason: `${loaded.problem}. Nothing was started` } };
-  const checks = runPlanChecks(tickets, loaded.config), refused = refusedLines(checks);
+  const checks = runPlanChecks(tickets, loaded.config, productRoot), refused = refusedLines(checks);
   return { checks, ...(refused.length ? { refusal: { reason: `The plan checks refuse this batch: ${refused.join('; ')}. Reorder or rewrite the tickets; nothing was started`, code: REFUSED } } : {}) };
 }
 

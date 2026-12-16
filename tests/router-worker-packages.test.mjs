@@ -76,6 +76,21 @@ test('before refuses a package the team does not have, a path outside the packag
   assert.equal(abortBatch(f.common).errors, undefined);
 });
 
+test('a ticket of a package reads first only inside its folder or a file its interfaces name; any other path refuses the batch, named', async t => {
+  const f = live(t);
+  packaged(f, THREE, CONVENTIONS);
+  const reads = readFirst => f.before(batchOf(ticket('T-01', ['lantern/a.js'], { package: 'lantern', readFirst })));
+  const outside = refusal(await reads(['lantern/b.js', 'tundra/schema.sql']));
+  assert.match(outside?.reason, /^Ticket T-01 reads first tundra\/schema\.sql, outside the folder of its package lantern \(lantern\/\) and in none of its interfaces/);
+  assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
+  const open = await reads(['lantern/b.js', 'quarry/api/list.ts']);
+  assert.equal(open.errors, undefined, JSON.stringify(open.errors));
+  assert.equal(abortBatch(f.common).errors, undefined);
+  const free = await f.before(batchOf(ticket('T-02', ['src/a.js'], { readFirst: ['tundra/schema.sql'] })));
+  assert.equal(free.errors, undefined, 'a ticket of no package reads first anywhere in the product');
+  assert.equal(abortBatch(f.common).errors, undefined);
+});
+
 test('before refuses a packages file that is malformed, and conventions that are missing, too large, under kit/ or a link', async t => {
   const f = live(t);
   packaged(f, THREE, CONVENTIONS);

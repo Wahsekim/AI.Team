@@ -236,10 +236,11 @@ function scanMeasures({ scans, decisions }, runs) {
 }
 
 // The plan checks each business batch sealed when it opened: per rule, the evidence a team reads before it moves a rule from hint to refuse.
+// A record lacks a rule sealed after it, or one with no field to read in that batch; a rule counts over the records that hold it.
 const ruleRecord = check => typeof check?.applied === 'boolean' && Array.isArray(check.findings);
 function planCheckMeasures(business) {
-  const recorded = business.filter(run => RULE_NAMES.every(name => ruleRecord(run.batch.planChecks?.[name])));
-  const ofRule = name => { const applied = recorded.map(run => run.batch.planChecks[name]).filter(check => check.applied);
+  const recorded = business.filter(run => RULE_NAMES.some(name => ruleRecord(run.batch.planChecks?.[name])));
+  const ofRule = name => { const applied = recorded.map(run => run.batch.planChecks[name]).filter(check => ruleRecord(check) && check.applied);
     return { applied: applied.length, withFindings: applied.filter(check => check.findings.length).length, findings: sum(applied, check => check.findings.length), unit: 'batches where the rule applied, batches with a finding, findings' }; };
   return { recorded: { value: recorded.length, unit: 'business batches whose record holds the plan checks', total: business.length }, rules: Object.fromEntries(RULE_NAMES.map(name => [name, ofRule(name)])) };
 }

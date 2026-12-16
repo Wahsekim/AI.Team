@@ -2,8 +2,9 @@
 // unnamed-reference, run by before and by rw-batch.mjs plan-check. Synthetic teams only: ids, paths and texts are invented.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, rmSync, mkdtempSync, mkdirSync, symlinkSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { BATCH_FILE } from '../src/router-worker/batch.mjs';
@@ -11,6 +12,7 @@ import { measuresOf } from '../src/router-worker/measures.mjs';
 import { runPlanChecks } from '../src/router-worker/plan-checks.mjs';
 import { live, ticket, batchOf, refusal } from './fixtures/router-worker/review.mjs';
 import { archived, instanceWith } from './fixtures/router-worker/archive.mjs';
+import { git } from './fixtures/router-worker/standing-team.mjs';
 import { stayAwake, AS_SESSION } from './support/awake.mjs';
 
 stayAwake();
@@ -21,7 +23,7 @@ const opened = async (f, batch) => { const record = await f.before(batch); asser
 // US-02 changes what the whole suite loads and comes before US-03, which does not depend on it; US-04 does.
 const misordered = () => batchOf(ticket('US-01', ['src/a.js']), ticket('US-02', ['tests/setup.js']), ticket('US-03', ['src/b.js']), ticket('US-04', ['src/c.js'], { dependsOn: ['US-02'] }));
 const ORDER_FINDING = { ticket: 'US-02', text: 'changes what the whole test suite loads; place it after US-03' };
-const quiet = { mode: 'hint', applied: true, findings: [] };
+const quiet = { mode: 'hint', applied: true, findings: [] }, unread = { mode: 'hint', applied: false, findings: [] };
 
 test('suite-order in refuse mode refuses a suite-wide ticket placed before a ticket that does not depend on it, and names only that one', async t => {
   const f = live(t);
@@ -42,7 +44,7 @@ test('suite-order in hint mode opens the batch and seals the finding apart from 
   assert.deepEqual(sealed(f).planChecks, { 'suite-order': { mode: 'hint', applied: true, findings: [ORDER_FINDING] }, 'unnamed-reference': quiet });
   assert.deepEqual(record.planChecks, sealed(f).planChecks);
   const args = JSON.stringify(record.args);
-  for (const word of ['planChecks', 'suite-order', 'unnamed-reference', 'place it after']) assert.ok(!args.includes(word), `${word} is not in the engine's arguments or a brief`);
+  for (const word of ['planChecks', 'suite-order', 'unnamed-reference', 'read-first-missing', 'place it after']) assert.ok(!args.includes(word), `${word} is not in the engine's arguments or a brief`);
 });
 
 test('a configured word in the goal or the acceptance makes a ticket suite-wide; with the default mode it is a hint', async t => {
@@ -109,6 +111,7 @@ test('a malformed configuration refuses the batch with a message that names the 
     [{ suiteWide: { paths: ['/etc/passwd'] } }, /suiteWide/],
     [{ rules: { 'other-rule': 'hint' } }, /other-rule/],
     [{ rules: { constructor: 'hint' } }, /constructor is not a plan check/],
+    [{ rules: { 'read-first-missing': 'refuse' } }, /read-first-missing.*off or hint/],
     [{ suiteWide: SUITE, extra: true }, /schemaVersion 1/],
   ];
   for (const [config, message] of cases) {
@@ -179,13 +182,13 @@ test('CLI: plan-check exits 0 with no finding or hints only, 1 when a refuse rul
   configure(f, '{ not json'); assert.equal(check(misordered()).status, 2);
 });
 
-test('the measure counts, per rule, the batches where it applied, those with a finding, and the findings', t => {
+test('the measure counts, per rule, over the batches whose record holds it, the batches where it applied, those with a finding, and the findings', t => {
   const checks = (order, unnamed) => ({ 'suite-order': order, 'unnamed-reference': unnamed });
   const finding = ticket => ({ ticket, text: 'changes what the whole test suite loads; place it after T-9' });
   const runs = [
     archived({ runId: 'rw-a', planChecks: checks({ mode: 'refuse', applied: true, findings: [] }, { mode: 'hint', applied: true, findings: [finding('T-1'), finding('T-1')] }) }),
     archived({ runId: 'rw-b', planChecks: checks({ mode: 'hint', applied: true, findings: [finding('T-1')] }, { mode: 'hint', applied: true, findings: [] }) }),
-    archived({ runId: 'rw-c', planChecks: checks({ mode: 'off', applied: false, findings: [] }, { mode: 'off', applied: false, findings: [] }) }),
+    archived({ runId: 'rw-c', planChecks: { ...checks({ mode: 'off', applied: false, findings: [] }, { mode: 'off', applied: false, findings: [] }), 'read-first-missing': { mode: 'hint', applied: true, findings: [finding('T-2')] } } }),
     archived({ runId: 'rw-d' }),
   ];
   assert.deepEqual(measuresOf(runs).planChecks, {
@@ -193,11 +196,91 @@ test('the measure counts, per rule, the batches where it applied, those with a f
     rules: {
       'suite-order': { applied: 2, withFindings: 1, findings: 1, unit: 'batches where the rule applied, batches with a finding, findings' },
       'unnamed-reference': { applied: 2, withFindings: 1, findings: 2, unit: 'batches where the rule applied, batches with a finding, findings' },
+      'read-first-missing': { applied: 1, withFindings: 1, findings: 1, unit: 'batches where the rule applied, batches with a finding, findings' },
     },
   });
   const root = instanceWith(runs);
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const table = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/kit-measures.mjs', import.meta.url)), '--instance', root], { encoding: 'utf8' });
   assert.equal(table.status, 0, table.stderr);
-  assert.match(table.stdout, /Plan checks recorded: 3 of 4 business batches\n  suite-order: applied in 2, a finding in 1, 1 findings\n  unnamed-reference: applied in 2, a finding in 1, 2 findings\n$/);
+  assert.match(table.stdout, /Plan checks recorded: 3 of 4 business batches\n  suite-order: applied in 2, a finding in 1, 1 findings\n  unnamed-reference: applied in 2, a finding in 1, 2 findings\n  read-first-missing: applied in 1, a finding in 1, 1 findings\n$/);
+});
+
+// A product work tree with src/old.js, and tickets that read first a file there, one an earlier ticket writes and one neither.
+function readingProduct(t) {
+  const root = mkdtempSync(join(tmpdir(), 'rw-read-first-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'src'), { recursive: true }); writeFileSync(join(root, 'src/old.js'), '// old\n'); mkdirSync(join(root, 'src/folder'));
+  return root;
+}
+const reading = () => [
+  { id: 'US-01', goal: 'Add the sorter.', acceptance: ['src/new.js sorts.'], paths: ['src/new.js'], readFirst: ['src/own.js'] },
+  { id: 'US-02', goal: 'Add the helpers.', acceptance: ['lib/a.js exists.'], paths: ['lib/**'], expectedPaths: ['lib/a.js'] },
+  { id: 'US-03', goal: 'Use the sorter.', acceptance: ['src/list.js sorts.'], paths: ['src/list.js'], readFirst: ['src/old.js', 'src/new.js', 'lib/b.js', 'src/gone.js', 'src/folder', 'src/later.js'] },
+  { id: 'US-04', goal: 'Add a later file.', acceptance: ['src/later.js exists.'], paths: ['src/later.js'] },
+];
+
+test('read-first-missing hints at a readFirst path that is no file of the product and that no earlier ticket writes, and refuses nothing', t => {
+  const root = readingProduct(t), config = { schemaVersion: 1 };
+  assert.deepEqual(runPlanChecks(reading(), config, root)['read-first-missing'], { mode: 'hint', applied: true, findings: [
+    { ticket: 'US-01', text: 'reads first src/own.js, which is not a file of the product, and no earlier ticket of the batch writes it' },
+    { ticket: 'US-03', text: 'reads first src/gone.js, which is not a file of the product, and no earlier ticket of the batch writes it' },
+    { ticket: 'US-03', text: 'reads first src/folder, which is not a file of the product, and no earlier ticket of the batch writes it' },
+    { ticket: 'US-03', text: 'reads first src/later.js, which is not a file of the product, and no earlier ticket of the batch writes it' }] });
+  assert.equal(runPlanChecks(reading(), config)['read-first-missing'].applied, false, 'with no product root the rule does not apply');
+  const unchecked = [{ id: 'US-09', goal: 'g', acceptance: ['a'], paths: ['src/a.js'], readFirst: ['../outside.js', 'a\0b', 7, 'src/none.js'] }];
+  assert.deepEqual(runPlanChecks(unchecked, config, root)['read-first-missing'].findings.map(finding => finding.text), ['reads first src/none.js, which is not a file of the product, and no earlier ticket of the batch writes it'], 'a draft is not validated yet: a path that is no literal path of the product is not looked up');
+  assert.equal(Object.hasOwn(runPlanChecks(reading().map(({ readFirst, ...rest }) => rest), config, root), 'read-first-missing'), false, 'a batch without readFirst seals the record it sealed before the rule existed');
+  assert.deepEqual(runPlanChecks(reading(), { schemaVersion: 1, rules: { 'read-first-missing': 'off' } }, root)['read-first-missing'], { mode: 'off', applied: false, findings: [] });
+});
+
+const NO_FILE = path => `reads first ${path}, which is not a file of the product, and no earlier ticket of the batch writes it`;
+
+test('read-first-missing never throws: a path the kit cannot stat, or one a link takes out of the product, is a hint', t => {
+  const root = readingProduct(t), outside = mkdtempSync(join(tmpdir(), 'rw-read-first-out-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  symlinkSync('loop', join(root, 'src/loop')); mkdirSync(join(root, 'closed')); writeFileSync(join(root, 'closed/x.js'), '// x\n'); chmodSync(join(root, 'closed'), 0o000);
+  writeFileSync(join(outside, 'secret.js'), '// outside\n'); symlinkSync(join(outside, 'secret.js'), join(root, 'src/out.js')); symlinkSync('old.js', join(root, 'src/alias.js'));
+  const reads = [{ id: 'US-01', goal: 'g', acceptance: ['a'], paths: ['src/a.js'], readFirst: ['src/loop', 'src/loop/x', 'closed/x.js', 'src/out.js', 'src/alias.js'] }];
+  const found = runPlanChecks(reads, { schemaVersion: 1 }, root)['read-first-missing'].findings.map(finding => finding.text);
+  chmodSync(join(root, 'closed'), 0o755);
+  assert.deepEqual(found, ['src/loop', 'src/loop/x', 'closed/x.js', 'src/out.js'].map(NO_FILE), 'a link to a file of the product is a file of the product');
+  assert.equal(runPlanChecks(reads, { schemaVersion: 1 }, 'relative/root')['read-first-missing'].applied, false, 'a product root that is not absolute is not looked up against the working folder');
+});
+
+test('before opens a batch whose readFirst path runs through a link loop, with the hint', async t => {
+  const f = live(t);
+  symlinkSync('loop', join(f.product, 'loop')); git(f.product, 'add', 'loop'); git(f.product, 'commit', '-qm', 'a link loop');
+  await opened(f, batchOf(ticket('US-01', ['src/a.js'], { readFirst: ['loop/x'] })));
+  assert.deepEqual(sealed(f).planChecks['read-first-missing'].findings, [{ ticket: 'US-01', text: NO_FILE('loop/x') }]);
+});
+
+test('CLI: plan-check exits 0 with the hint when a readFirst path lies under a folder the kit cannot read', t => {
+  const f = live(t), draft = join(f.base, 'draft.json'), closed = join(f.product, 'closed');
+  mkdirSync(closed); chmodSync(closed, 0o000);
+  writeFileSync(draft, JSON.stringify(batchOf(ticket('US-01', ['src/a.js'], { readFirst: ['closed/x.js'] }))));
+  const run = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'plan-check', draft, '--instance', f.root], { encoding: 'utf8' });
+  chmodSync(closed, 0o755);
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout).planChecks['read-first-missing'].findings, [{ ticket: 'US-01', text: NO_FILE('closed/x.js') }]);
+});
+
+test('before seals the read-first-missing hint and opens the batch', async t => {
+  const f = live(t);
+  await opened(f, batchOf(ticket('US-01', ['src/a.js'], { readFirst: ['src/none.js'] })));
+  assert.deepEqual(sealed(f).planChecks['read-first-missing'], { mode: 'hint', applied: true, findings: [{ ticket: 'US-01', text: 'reads first src/none.js, which is not a file of the product, and no earlier ticket of the batch writes it' }] });
+});
+
+test('CLI: plan-check finds the product root in the mode profile; when it cannot be read the rule does not apply and the command still runs', t => {
+  const f = live(t), draft = join(f.base, 'draft.json'), profile = join(f.root, 'profiles/team-mode.json'), kept = readFileSync(profile, 'utf8');
+  writeFileSync(draft, JSON.stringify(batchOf(ticket('US-01', ['src/a.js'], { readFirst: ['src/none.js'] }))));
+  const run = () => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'plan-check', draft, '--instance', f.root], { encoding: 'utf8' });
+  const hinted = run();
+  assert.equal(hinted.status, 0, hinted.stderr);
+  assert.deepEqual(JSON.parse(hinted.stdout).planChecks['read-first-missing'].findings.map(found => found.ticket), ['US-01']);
+  writeFileSync(profile, '{ not json');
+  const unknown = run();
+  writeFileSync(profile, kept);
+  assert.equal(unknown.status, 0, unknown.stderr);
+  assert.deepEqual(JSON.parse(unknown.stdout).planChecks['read-first-missing'], unread);
 });
