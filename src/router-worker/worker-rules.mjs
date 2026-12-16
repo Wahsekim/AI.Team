@@ -1,3 +1,5 @@
+import { lstatSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { bytesDigest } from '../loop/contracts.mjs';
 
 // The rules a standing batch's workers follow, frozen once per batch in the engine's arguments (workerRules, guardRules)
@@ -55,3 +57,13 @@ export function lackingRules(section, duty, recorded) {
   }
   return take(end(duty)) && at === all.length ? [] : ['end line'];
 }
+
+// A worker of a standing batch holds Bash, and the runtime gives a subagent that holds Bash no Grep and no Glob: a rules line
+// that sends it to them sends it nowhere. A line that says they are missing is the team's own way of saying so.
+const TOOL = /\b(?:Grep|Glob)\b/, DENIED = /\b(?:no|not|never|neither|nor|without|missing)\b/i;
+export const toolLines = text => text.split(/\r\n|\r|\n/).flatMap((line, i) => TOOL.test(line) && !DENIED.test(line) ? [i + 1] : []);
+// One line for the validator per rules file of the team's own that holds such lines; the kit's copies are the kit's to keep clean.
+export const toolWarnings = root => Object.values(RULE_FILES).flatMap(file => {
+  const at = join(root, file), lines = lstatSync(at, { throwIfNoEntry: false })?.isFile() ? toolLines(readFileSync(at, 'utf8')) : [];
+  return lines.length ? [`${file} line${lines.length > 1 ? 's' : ''} ${lines.join(', ')} send${lines.length > 1 ? '' : 's'} a worker to Grep or Glob; a worker of a batch holds Bash and so has neither: point it at the search line of its brief`] : [];
+});

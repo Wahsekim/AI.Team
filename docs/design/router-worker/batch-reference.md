@@ -837,6 +837,12 @@ prompt.
   section's own marker lines do (a worker could take what follows for the end
   of its rules). The message names the line.
 
+A worker of a batch holds Bash, and the runtime gives such a worker no Grep
+and no Glob. `scripts/validate-team.sh --mode deployment` warns
+(`worker-rules-tools`) on each line of the team's own copy of a rules file
+that sends a worker to one of them; a line that says they are missing is
+left alone. The brief names the search line whatever the rules say.
+
 The compiler also refuses a standing input without the seven files and an
 offline one with them. The batch record holds `workerRules`: for each file its
 path as read, its digest and its size in bytes; `rw-smoke.mjs verify` walks

@@ -2,7 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bytesDigest } from '../src/loop/contracts.mjs';
-import { rulesSection, lackingRules, markerLine, DUTY_RULES, RULE_FILES, MAX_RULE_BYTES, WORKER_RULES_MAX, GUARD_RULES_MAX } from '../src/router-worker/worker-rules.mjs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { rulesSection, lackingRules, markerLine, toolLines, toolWarnings, DUTY_RULES, RULE_FILES, MAX_RULE_BYTES, WORKER_RULES_MAX, GUARD_RULES_MAX } from '../src/router-worker/worker-rules.mjs';
 import { workerRulesFixture } from './fixtures/router-worker/input.mjs';
 
 const recordOf = rules => Object.fromEntries(Object.entries(rules).map(([name, { path, digest, text }]) => [name, { path, digest, bytes: Buffer.byteLength(text) }]));
@@ -50,4 +53,22 @@ test('a line that begins as a marker line of the section does is found by its nu
   assert.deepEqual(markerLine(`a\r\nb\r  ${section.find(line => line.startsWith('Rules file: '))}`), { line: 3, mark: 'Rules file: ' });
   assert.equal(markerLine('The header "Rules file: <path>" is the kit\'s.\n- Rules file: listed\n'), null);
   for (const { text } of Object.values(workerRulesFixture())) assert.equal(markerLine(text), null);
+});
+
+test('a rules line that sends a worker to Grep or Glob is found; one that says they are missing, or names neither, is not', () => {
+  assert.deepEqual(toolLines('Read the ticket.\nFind callers with Grep, list files with Glob.\nUse Glob for the tests.\n'), [2, 3]);
+  assert.deepEqual(toolLines('You hold no Grep and no Glob: run a search line.\nDo not reach for Grep.\nglobal state and grepping are other words.\n'), []);
+  assert.deepEqual(toolLines(''), []);
+});
+
+test('the team\'s own rules files are read for such lines, the kit\'s are not, and each finding names the file, the lines and the fix', t => {
+  const root = mkdtempSync(join(tmpdir(), 'rules-tools-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const put = (path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
+  put(RULE_FILES.exec, 'Role.\nSearch with Grep first.\n\nThen Glob the tests.\n');
+  put(RULE_FILES.verify, 'No tool is named here.\n');
+  put(`kit/${RULE_FILES.check}`, 'Search with Grep.\n');
+  assert.deepEqual(toolWarnings(root), [`${RULE_FILES.exec} lines 2, 4 send a worker to Grep or Glob; a worker of a batch holds Bash and so has neither: point it at the search line of its brief`]);
+  put(RULE_FILES.exec, 'Role.\n');
+  assert.deepEqual(toolWarnings(root), []);
 });
