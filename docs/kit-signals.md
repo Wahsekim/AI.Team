@@ -57,6 +57,7 @@ are unknown until both hold `WINDOW` runs.
 |---|---|---|---|
 | `method-not-selected` | consecutive latest batches that record method choices in which no ticket chose a method. A batch that records none is skipped. A longer streak is the same signal, never worse | above `METHOD_STREAK_BOUND` | `batch.json` `tickets[].methods` |
 | `tokens-per-ticket-exec`, `tokens-per-ticket-check`, `tokens-per-run-guard` | for each duty present, its call tokens in the last `WINDOW` metered runs that called it, against the earlier runs that called it: per committed ticket for `exec` and `check`, per run for `guard`, since the Guardian runs once per run whatever the batch holds | above the earlier figure by more than `TOKEN_RISE` of it | `settlement.json` `calls[]` and `CALL_ABANDONED` findings; `commit.json` or `abandoned.json` |
+| `turns-per-call-<duty>` | for each duty with turns on record, the turns of its calls (a restarted call's turns are added, as its tokens are) over its calls, in the last `WINDOW` metered runs whose settlement holds the turns of every call of the duty, against the earlier such runs. Cache reads grow with turns and are outside the kit unit, so this is where they show. No row for a duty no settlement holds turns of | above the earlier figure by more than `TOKEN_RISE` of it | `settlement.json` `calls[]` and `CALL_ABANDONED` findings, `turns` |
 | `unverified-commit` | runs of the last `WINDOW` that committed a `not-verified` tree without an `exception` | above 0 | `commit.json` `verification` |
 | `not-metered` | runs of the last `WINDOW` settled as `batch-not-metered` | above 0 | `settlement.json` `stage` |
 | `review-rate` | share of committed tickets under review in the window; `detail` names the causes whose share grew | above the earlier share by more than `REVIEW_RISE` | `after.json` `tickets[].review`; `commit.json` |
@@ -168,7 +169,7 @@ on, and `fresh` how many of them come from after the adoption:
 | Signal | `size` | Fresh when |
 |---|---|---|
 | `method-not-selected` | `METHOD_STREAK_BOUND` + 1: the last batches that record the method choice, as many as a streak needs to open | the batch opened at or after `since` |
-| `tokens-per-<per>-<duty>`, `review-rate`, `first-pass-rate` | `WINDOW`: the last side of the comparison, counting only runs that hold the figure | the run opened at or after `since` |
+| `tokens-per-<per>-<duty>`, `turns-per-call-<duty>`, `review-rate`, `first-pass-rate` | `WINDOW`: the last side of the comparison, counting only runs that hold the figure | the run opened at or after `since` |
 | `unverified-commit`, `not-metered` | the runs of the last `WINDOW` that hold the record counted | the run opened at or after `since` |
 | `context-budget:<key>` | 1: the last run's own reading | always: the last run opened at or after `since` |
 | `tokens-per-dispatch:<role>` | `WINDOW`: the last dispatches of the role | its entry number is above every entry of every good dispatch reading before `since`; with none, no dispatch is fresh |
@@ -212,7 +213,8 @@ verdict, `since`, and the reason when there is one), and `--json` holds
 ## Thresholds
 
 Named constants in `src/router-worker/signals.mjs`. The `tokens-per-dispatch`
-signals reuse `WINDOW` and `TOKEN_RISE`. All but `CONTEXT_RISE`
+and `turns-per-call` signals reuse `WINDOW` and `TOKEN_RISE`; `turns-per-call`
+is not calibrated, since no settlement held turns when it was added. All but `CONTEXT_RISE`
 were calibrated on a real team's history of 63 archived runs: the fold was run at every settle point for
 a window of 5 and of 10 and a range of each threshold, counting how often each
 signal went `new` or `worse`. These values open each signal a handful of times

@@ -463,7 +463,8 @@ test('settle of a main-session run binds each agent by the id the gate recorded 
   const settled = settleLaunch({ teamRoot: f.team, meter: meter(), rules });
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
   assert.equal(settled.status, 'clear', JSON.stringify([settled.findings, settled.run.reasons]));
-  assert.deepEqual(settled.calls, [{ ticket: 'US-08', duty: 'exec', attempts: 2, agentId: 'exec-a', tokens: 9010, finished: true }, { ticket: 'US-08', duty: 'check', attempts: 2, agentId: 'check-a', tokens: 6010, finished: true }]);
+  const read = create => ({ cacheReadTokens: 0, turns: 1, firstTurn: { input: 10, cacheCreate: create, cacheRead: 0, output: 100 } });
+  assert.deepEqual(settled.calls, [{ ticket: 'US-08', duty: 'exec', attempts: 2, agentId: 'exec-a', tokens: 9010, finished: true, ...read(9000) }, { ticket: 'US-08', duty: 'check', attempts: 2, agentId: 'check-a', tokens: 6010, finished: true, ...read(6000) }]);
   assert.equal(settled.run.ticketTokens, 15020); assert.equal(settled.run.guardianTokens, null); assert.equal(settled.run.runGate, 'clear');
   const state = inspectRetryJournal({ journal: settled.ticketRecords[0].journal, rules });
   assert.deepEqual(state.assignments.map(a => [a.assignmentId, a.outcome]), [['US-08.exec.1', 'candidate'], ['US-08.check.1', 'fail'], ['US-08.exec.2', 'candidate'], ['US-08.check.2', 'pass']]);

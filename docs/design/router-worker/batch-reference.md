@@ -882,6 +882,16 @@ that shell.
 authorization. `METER.json` is what `scripts/measure-spawn.mjs` reads from the
 session's transcripts: one row per agent, with its tokens.
 
+Each entry of the record's `calls`, and each `CALL_ABANDONED` finding, keeps
+beside its `tokens` what the meter read of the call, in fields of their own
+that no authorization is compared with: `cacheReadTokens` (the meter's
+`cacheRead`), `turns` (its `uniqueMessages`) and `firstTurn` (the `input`, `cacheCreate`,
+`cacheRead` and `output` of the first message of the call's transcript, in
+file order). A reading the meter row does not hold, as in a meter from an
+older `measure-spawn.mjs`, is `null`. These fields add no refusal: `settle`
+refuses the rows it refused before.
+`scripts/kit-measures.mjs` reads them (docs/kit-measures.md).
+
 With `--receipt`, as its last word, either form of `settle` keeps the same
 record and prints it without `ticketRecords` (each ticket's retry journal,
 usage ledger and settlement), with `record`, the absolute path of the

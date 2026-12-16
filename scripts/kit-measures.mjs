@@ -17,7 +17,7 @@ const LABELS = {
   deliveryTokensPerCommittedTicket: 'Delivery tokens per committed ticket', callTokensPerCommittedTicket: '  call tokens per committed ticket',
   reviewTokensPerCommittedTicket: '  review tokens per committed ticket', callsPerCommittedTicket: 'Calls per committed ticket',
   outputTokensPerCommittedTicket: 'Output tokens per committed ticket', cacheReadTokensPerCommittedTicket: 'Cache-read tokens per committed ticket',
-  tokensPerCall: 'Tokens per call', upkeepShare: 'Upkeep share of tokens', firstTurnShare: 'First-turn share', reviewRunShare: 'Runs with a triggered review', reviewedTicketShare: 'Committed tickets under review',
+  tokensPerCall: 'Tokens per call', turnsPerCall: 'Turns per call', upkeepShare: 'Upkeep share of tokens', firstTurnShare: 'First-turn share', reviewRunShare: 'Runs with a triggered review', reviewedTicketShare: 'Committed tickets under review',
   reviewCauses: 'Flagged tickets by cause', unverifiedCommitRuns: 'Unverified tree committed', notMeteredRuns: 'Runs settled as not metered',
   firstPassRate: 'First-pass rate', notFirstPassReasons: 'Tickets not passed first, by outcome', stoppedRuns: 'Runs the engine halted', stopCauses: 'Halts by cause',
   abortedRuns: 'Runs archived without commit',
