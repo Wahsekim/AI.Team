@@ -120,6 +120,7 @@ const print = result => { if (result.errors) { console.error(JSON.stringify(resu
 // A pipe may take the text later than the write returns: leave once it has it all. A reader that left is no failure.
 process.stdout.on('error', error => { if (error.code !== 'EPIPE') console.error(`${process.argv[2]} could not write its output: ${error.code}`); process.exit(error.code === 'EPIPE' ? process.exitCode ?? 0 : 1); });
 async function leave(code = process.exitCode) {
+  process.exitCode = code;
   await Promise.all([process.stdout, process.stderr].map(stream => new Promise(written => stream.write('', written))));
   process.exit(code);
 }
