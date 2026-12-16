@@ -2,7 +2,7 @@
 // unnamed-reference, run by before and by rw-batch.mjs plan-check. Synthetic teams only: ids, paths and texts are invented.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, existsSync, rmSync, mkdtempSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, rmSync, mkdtempSync, mkdirSync, symlinkSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -12,6 +12,7 @@ import { measuresOf } from '../src/router-worker/measures.mjs';
 import { runPlanChecks } from '../src/router-worker/plan-checks.mjs';
 import { live, ticket, batchOf, refusal } from './fixtures/router-worker/review.mjs';
 import { archived, instanceWith } from './fixtures/router-worker/archive.mjs';
+import { git } from './fixtures/router-worker/standing-team.mjs';
 import { stayAwake, AS_SESSION } from './support/awake.mjs';
 
 stayAwake();
@@ -231,6 +232,37 @@ test('read-first-missing hints at a readFirst path that is no file of the produc
   assert.deepEqual(runPlanChecks(unchecked, config, root)['read-first-missing'].findings.map(finding => finding.text), ['reads first src/none.js, which is not a file of the product, and no earlier ticket of the batch writes it'], 'a draft is not validated yet: a path that is no literal path of the product is not looked up');
   assert.equal(Object.hasOwn(runPlanChecks(reading().map(({ readFirst, ...rest }) => rest), config, root), 'read-first-missing'), false, 'a batch without readFirst seals the record it sealed before the rule existed');
   assert.deepEqual(runPlanChecks(reading(), { schemaVersion: 1, rules: { 'read-first-missing': 'off' } }, root)['read-first-missing'], { mode: 'off', applied: false, findings: [] });
+});
+
+const NO_FILE = path => `reads first ${path}, which is not a file of the product, and no earlier ticket of the batch writes it`;
+
+test('read-first-missing never throws: a path the kit cannot stat, or one a link takes out of the product, is a hint', t => {
+  const root = readingProduct(t), outside = mkdtempSync(join(tmpdir(), 'rw-read-first-out-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  symlinkSync('loop', join(root, 'src/loop')); mkdirSync(join(root, 'closed')); writeFileSync(join(root, 'closed/x.js'), '// x\n'); chmodSync(join(root, 'closed'), 0o000);
+  writeFileSync(join(outside, 'secret.js'), '// outside\n'); symlinkSync(join(outside, 'secret.js'), join(root, 'src/out.js')); symlinkSync('old.js', join(root, 'src/alias.js'));
+  const reads = [{ id: 'US-01', goal: 'g', acceptance: ['a'], paths: ['src/a.js'], readFirst: ['src/loop', 'src/loop/x', 'closed/x.js', 'src/out.js', 'src/alias.js'] }];
+  const found = runPlanChecks(reads, { schemaVersion: 1 }, root)['read-first-missing'].findings.map(finding => finding.text);
+  chmodSync(join(root, 'closed'), 0o755);
+  assert.deepEqual(found, ['src/loop', 'src/loop/x', 'closed/x.js', 'src/out.js'].map(NO_FILE), 'a link to a file of the product is a file of the product');
+  assert.equal(runPlanChecks(reads, { schemaVersion: 1 }, 'relative/root')['read-first-missing'].applied, false, 'a product root that is not absolute is not looked up against the working folder');
+});
+
+test('before opens a batch whose readFirst path runs through a link loop, with the hint', async t => {
+  const f = live(t);
+  symlinkSync('loop', join(f.product, 'loop')); git(f.product, 'add', 'loop'); git(f.product, 'commit', '-qm', 'a link loop');
+  await opened(f, batchOf(ticket('US-01', ['src/a.js'], { readFirst: ['loop/x'] })));
+  assert.deepEqual(sealed(f).planChecks['read-first-missing'].findings, [{ ticket: 'US-01', text: NO_FILE('loop/x') }]);
+});
+
+test('CLI: plan-check exits 0 with the hint when a readFirst path lies under a folder the kit cannot read', t => {
+  const f = live(t), draft = join(f.base, 'draft.json'), closed = join(f.product, 'closed');
+  mkdirSync(closed); chmodSync(closed, 0o000);
+  writeFileSync(draft, JSON.stringify(batchOf(ticket('US-01', ['src/a.js'], { readFirst: ['closed/x.js'] }))));
+  const run = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'plan-check', draft, '--instance', f.root], { encoding: 'utf8' });
+  chmodSync(closed, 0o755);
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout).planChecks['read-first-missing'].findings, [{ ticket: 'US-01', text: NO_FILE('closed/x.js') }]);
 });
 
 test('before seals the read-first-missing hint and opens the batch', async t => {

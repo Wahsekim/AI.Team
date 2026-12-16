@@ -1,5 +1,5 @@
-import { readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, join, sep } from 'node:path';
 import { globOf, relativePath } from './review-triggers.mjs';
 import { TICKET_ID } from './ticket-id.mjs';
 import { literal } from './read-first.mjs';
@@ -48,8 +48,12 @@ function unnamedReference(tickets) {
 // A draft is not validated yet: a path that is not a literal one of the product is before's to refuse, and is not looked up.
 const reads = ticket => (Array.isArray(ticket.readFirst) ? ticket.readFirst.filter(literal) : []);
 const writes = (ticket, path) => [...(ticket.paths ?? []), ...(Array.isArray(ticket.expectedPaths) ? ticket.expectedPaths : [])].some(grant => typeof grant === 'string' && (grant === path || grant.endsWith('/**') && path.startsWith(grant.slice(0, -2))));
+// A path the kit cannot stat (a link loop, a closed folder), or one a link takes out of the product, is no file of the product.
+function productFile(productRoot, path) {
+  try { const real = realpathSync(join(productRoot, path)); return real.startsWith(realpathSync(productRoot) + sep) && statSync(real).isFile(); } catch { return false; }
+}
 const readFirstMissing = (tickets, config, productRoot) => tickets.flatMap((ticket, i) => reads(ticket)
-  .filter(path => !statSync(join(productRoot, path), { throwIfNoEntry: false })?.isFile() && !tickets.slice(0, i).some(earlier => writes(earlier, path)))
+  .filter(path => !productFile(productRoot, path) && !tickets.slice(0, i).some(earlier => writes(earlier, path)))
   .map(path => ({ ticket: ticket.id, text: `reads first ${path}, which is not a file of the product, and no earlier ticket of the batch writes it` })));
 
 // `fallback`: the mode when the file names none. `applies`: whether the batch holds a ticket the rule judges. `when`: whether the
@@ -57,7 +61,7 @@ const readFirstMissing = (tickets, config, productRoot) => tickets.flatMap((tick
 const RULES = {
   'suite-order': { modes: MODES, fallback: config => (config.suiteWide ? 'hint' : 'off'), applies: (tickets, config) => tickets.some(ticket => suiteWide(ticket, config.suiteWide)), find: suiteOrder },
   'unnamed-reference': { modes: ['off', 'hint'], fallback: () => 'hint', applies: tickets => tickets.length > 0, find: unnamedReference },
-  'read-first-missing': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => reads(ticket).length), applies: (tickets, config, productRoot) => Boolean(productRoot), find: readFirstMissing },
+  'read-first-missing': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => reads(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: readFirstMissing },
 };
 export const RULE_NAMES = Object.keys(RULES);
 

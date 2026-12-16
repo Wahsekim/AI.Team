@@ -2831,10 +2831,13 @@ only these on a draft and writes nothing.
 - `read-first-missing`: a `readFirst` path that is not a file of the
   product's work tree, and that no earlier ticket of the batch names in its
   `paths` (a folder grant covering it counts) or `expectedPaths`, since an
-  earlier ticket may create it. It applies only when a ticket has `readFirst`
-  and the product root is known: `before` reads it from the mode profile, and
-  `plan-check` too, which skips the rule when the profile cannot be read. It
-  only ever hints, and is in the record only when a ticket has `readFirst`.
+  earlier ticket may create it. A path the kit cannot look up (a link loop, a
+  folder it may not read) and one a link takes out of the work tree count as
+  no file of the product. It is in the record only when a ticket has
+  `readFirst`, and it applies only when the product root is known as an
+  absolute path: `before` reads it from the mode profile, and `plan-check`
+  too; when the profile cannot be read the rule stays in the output with
+  `applied` false. It only ever hints.
 
 The team's `profiles/plan-checks.json`, optional:
 `{"schemaVersion": 1, "suiteWide": {"paths": [...], "words": [...]}, "rules":
@@ -2847,7 +2850,7 @@ not this shape refuses the batch (`BATCH_REFUSED`), naming the file and the fix.
 A finding of a rule in `refuse` mode refuses the batch with
 `PLAN_CHECK_REFUSED`; a hint never refuses. The record keeps `planChecks:
 {<rule>: {mode, applied, findings: [{ticket, text}]}}`; `applied` is false
-when the mode is `off` or the rule found no ticket to judge. `kit-measures.mjs` counts,
+when the mode is `off`, the rule found no ticket to judge, or `read-first-missing` has no product root. `kit-measures.mjs` counts,
 per rule, over the batches whose record holds it, the batches where it applied, those with a finding and the findings:
 the evidence for moving a rule from `hint` to `refuse`.
 
