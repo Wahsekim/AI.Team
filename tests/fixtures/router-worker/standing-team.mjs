@@ -45,7 +45,7 @@ function bootstrap(base, { roles, blank, mode }) {
   git(product, 'init', '-q');
   // The kit commits with the repository's own identity; a CI runner has none of its own.
   git(product, 'config', 'user.name', 'Fixture PM'); git(product, 'config', 'user.email', 'pm@example.invalid'); git(product, 'add', '-A'); git(product, 'commit', '-q', '-m', 'product');
-  const boot = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--project-name', 'Tag List Fixture', '--product-repo', product, ...(roles ? ['--roles', roles] : []), '--mode', mode, root], { encoding: 'utf8' });
+  const boot = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--project-name', 'Tag List Fixture', '--product-repo', product, ...(roles ? ['--roles', roles] : []), '--mode', mode, '--allow-deprecated-specialist', root], { encoding: 'utf8' });
   assert.equal(boot.status, 0, boot.stdout + boot.stderr);
   for (const path of ['charter.md', 'profiles/project.md', 'profiles/stack.md', 'agents/_shared/verify-discipline.md', 'CLAUDE.md'])
     writeFileSync(join(root, path), readFileSync(join(root, path), 'utf8').replace(/\{\{[^}]*\}\}/g, 'fixture-answer'));

@@ -15,13 +15,13 @@ deployed instance").
 
 ## Local Inventory
 
-Mechanical instantiation shortcut first: `scripts/bootstrap-team.sh
---project-name <name> --product-repo <path> [--ui] .` copies every seed to
-its operational name (idempotent, never overwrites); the interview below then
-only fills the remaining `ask:first_start` placeholders. In a two-root
-instance (README "How to Deploy") run it as `kit/scripts/bootstrap-team.sh`
-from the instance root; it then also seeds the ledgers and never writes under
-`kit/`.
+Mechanical instantiation shortcut first, from the instance root (README "How
+to Deploy"): `kit/scripts/bootstrap-team.sh --project-name <name>
+--product-repo <path> [--ui] .` copies every seed to its operational name
+(idempotent, never overwrites), seeds the ledgers and never writes under
+`kit/`; the interview below then only fills the remaining `ask:first_start`
+placeholders. A new team needs this two-root layout: in a single-root checkout
+with no team the script refuses.
 
 The PM or Architect scans:
 
@@ -46,19 +46,18 @@ Create or update:
   charter rules that depend on a workflow, e.g. the hardening counter runs
   only while WF-18 is enabled)
 - `profiles/stack.md`
-- **MODE STEP (before hiring):** ask the owner once which mode the team works
-  in: `specialist` (the default) or `router-worker` (three workers execute,
-  check and guard every ticket; no delivery role is hired —
-  [ADR 0010](../decisions/0010-router-worker-second-mode.md)). Record the
-  answer in the attach ADR. For `router-worker` there is no hiring step, no
-  roster and no wrapper written by hand: bootstrap with `--mode
-  router-worker`, and after the interview the owner installs the team as
-  described in `docs/staffing.md` ("Router/Worker mode"). If bootstrap ran
-  without that flag and without `--roles`, delete the `agents/roster.md` it
-  seeded and re-run it with the flag first. If it ran with `--roles`, or a
-  wrapper was written, the instance has a specialist team: install refuses
-  it, and the owner uses `team-mode.mjs switch rw` instead, which packs that
-  team under `holiday/specialist/`
+- **MODE STEP (before hiring):** a new team works in `router-worker` mode
+  (three workers execute, check and guard every ticket; no delivery role is
+  hired — [ADR 0010](../decisions/0010-router-worker-second-mode.md)). There
+  is no hiring step, no roster and no wrapper written by hand: after the
+  interview the owner installs the team as described in `docs/staffing.md`
+  ("Router/Worker mode"). Specialist mode is deprecated (ADR 0010, amendment
+  of 2026-12-16): do not offer it. Only when the owner asks for a specialist
+  team by name, re-run bootstrap with `--mode specialist
+  --allow-deprecated-specialist`, record the choice in the attach ADR and
+  continue with the hiring step. An instance that already has a specialist
+  team is put into Router/Worker mode by the owner with `team-mode.mjs switch
+  rw`, which packs that team under `holiday/specialist/`
 - **MERGE STEP:** ask the owner once who merges the team's requests and on
   what condition ("the owner merges", "the team merges its own request once
   the pipeline passes"). Check the product's own convention first: it is the
@@ -78,7 +77,9 @@ Create or update:
   instance folder and keeps the owner's own line; the owner then starts a new
   session there and accepts the trust dialog. Without an answer the quota
   band stays "not set up" (`docs/dashboard.md`, "Quota")
-- **HIRING STEP (before wrapper instantiation):** run the staffing
+- **HIRING STEP (specialist team only, deprecated; before wrapper
+  instantiation). A Router/Worker team skips it, and the roster, role file and
+  wrapper items below with it: its install writes them.** Run the staffing
   questionnaire in `docs/staffing.md` with the owner (the codebase inventory
   answers most questions — UI? DB? auth/payments? toolchains?). Default =
   Minimum Viable Team; set each roster row's Status
@@ -167,8 +168,9 @@ The attach phase is done when:
 - commands are known or marked unknown with reason;
 - doc gaps are explicit;
 - backlog has small tickets ordered by risk and dependency;
-- the hiring step ran: roster Status column set per `docs/staffing.md`,
-  outcome recorded in the attach ADR;
+- the owner installed the Router/Worker team (for a specialist team: the
+  hiring step ran, roster Status column set per `docs/staffing.md`, outcome
+  recorded in the attach ADR);
 - `scripts/validate-team.sh <deployment root>` exits 0 (SKIPs allowed; any
   FAIL means the attach phase is not done);
 - the PM can tell which agent should own a change without re-scanning the whole repo.

@@ -83,7 +83,7 @@ test('mechanical output equals an independently invoked original bootstrap befor
     'agents/roster.template.md', 'agents/_shared/verify-discipline.template.md', 'agents/_shared/browser-access.template.md'];
   for (const path of paths) cpSync(join(ROOT, path), join(kit, path), { recursive: true });
   mkdirSync(dirname(tool), { recursive: true }); cpSync(join(ROOT, 'scripts/bootstrap-team.sh'), tool);
-  const run = spawnSync('bash', [tool, '--project-name', spec.project.name, '--product-repo', spec.project.productRoot, '--ui', kit],
+  const run = spawnSync('bash', [tool, '--mode', 'specialist', '--allow-deprecated-specialist', '--project-name', spec.project.name, '--product-repo', spec.project.productRoot, '--ui', kit],
     { encoding: 'utf8', env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: root, LC_ALL: 'C' }, timeout: 15000 });
   assert.equal(run.status, 0, run.stderr);
   for (const path of ['CLAUDE.md', 'charter.md', 'profiles/project.md', 'profiles/stack.md',

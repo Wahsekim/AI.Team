@@ -16,15 +16,14 @@ deployed instance").
 
 ## PM First Cycle
 
-0. Mechanical instantiation shortcut: `scripts/bootstrap-team.sh
-   --project-name <name> --product-repo <path> [--mode router-worker] [--ui] .`
-   (`--mode router-worker` when the owner already chose that mode, step 8) copies every seed to
-   its operational name (idempotent, never overwrites) and fills the
-   name/path placeholders — steps 1 and 3 then reduce to filling the
-   remaining `ask:first_start` placeholders in the interview. In a two-root
-   instance (README "How to Deploy") run it as `kit/scripts/bootstrap-team.sh`
-   from the instance root; it then also seeds the ledgers and never writes
-   under `kit/`.
+0. Mechanical instantiation shortcut, from the instance root (README "How to
+   Deploy"): `kit/scripts/bootstrap-team.sh --project-name <name>
+   --product-repo <path> [--ui] .` copies every seed to its operational name
+   (idempotent, never overwrites), fills the name/path placeholders, seeds
+   the ledgers and never writes under `kit/` — steps 1 and 3 then reduce to
+   filling the remaining `ask:first_start` placeholders in the interview. A
+   new team needs this two-root layout: in a single-root checkout with no
+   team the script refuses.
 1. Create `profiles/project.md` from `profiles/project.template.md`.
 2. Ask first-start placeholders from `docs/lazy-placeholders.md` (includes
    project slug, per-role model tiers, and base-agent library location).
@@ -52,6 +51,8 @@ deployed instance").
    - `docs/USAGE.md`
    - `docs/technical.md`
    - `docs/functional.md`
+   Commit them: the team install (step 8) refuses a product repository with
+   uncommitted changes.
 7. Write the first ADRs in `decisions/` and index them in
    `decisions/README.md`:
    - project operating model;
@@ -62,23 +63,20 @@ deployed instance").
    Profiles hold the VALUES; ADRs hold the WHY. Recording a choice only in a
    profile does not discharge this step. Never cite an ADR number that does
    not exist in `decisions/`.
-8. **MODE STEP (before hiring).** Ask the owner once which mode the team
-   works in: `specialist` (the default: delivery roles are hired in the next
-   step) or `router-worker` (three workers execute, check and guard every
-   ticket; no delivery role is hired —
-   [ADR 0010](../decisions/0010-router-worker-second-mode.md)). Record the
-   answer in the bootstrap ADR. For `specialist`, continue with the hiring
-   step. For `router-worker`, skip steps 9 to 11: no roster, role file or
-   wrapper is written by hand. The PM drafts the request and the owner
-   installs the team as described in `docs/staffing.md` ("Router/Worker
-   mode"); the validator exits 0 only after that install. If step 0 ran
-   without `--mode router-worker` and without `--roles`, delete the
-   `agents/roster.md` it seeded, then re-run step 0 with `--mode
-   router-worker` before the install. If it ran with `--roles`, or a wrapper
-   was written, the instance has a specialist team: install refuses it, and
-   the owner puts it into Router/Worker mode with `team-mode.mjs switch rw`,
-   which packs that team under `holiday/specialist/`.
-   Router/Worker mode needs the two-root layout.
+8. **MODE STEP (before hiring).** A new team works in `router-worker` mode
+   (three workers execute, check and guard every ticket; no delivery role is
+   hired — [ADR 0010](../decisions/0010-router-worker-second-mode.md)). Skip
+   steps 9 to 11: no roster, role file or wrapper is written by hand. The PM
+   drafts the request and the owner installs the team as described in
+   `docs/staffing.md` ("Router/Worker mode"); the validator exits 0 only
+   after that install. Router/Worker mode needs the two-root layout.
+   Specialist mode is deprecated (ADR 0010, amendment of 2026-12-16): do not
+   offer it. Only when the owner asks for a specialist team by name, re-run
+   step 0 with `--mode specialist --allow-deprecated-specialist`, record the
+   choice in the bootstrap ADR and continue with the hiring step. An instance
+   that already has a specialist team is put into Router/Worker mode by the
+   owner with `team-mode.mjs switch rw`, which packs that team under
+   `holiday/specialist/`.
 9. **HIRING STEP (before any wrapper is instantiated).** Run the staffing
    questionnaire in `docs/staffing.md` with the owner. Default = Minimum
    Viable Team (PM + 1 builder + 1 verifier); questionnaire answers promote

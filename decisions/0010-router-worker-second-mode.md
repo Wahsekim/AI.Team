@@ -616,3 +616,26 @@ usage error. A batch that plans no commit is archived as before.
 An instance changes no file. Its PM meets the refusal where a plain `commit`
 used to go on, and drops `--verified-only` from any note or script that
 passes it. Detail: "Commit"; docs/upgrade.md.
+
+### 2026-12-16: specialist mode is deprecated
+
+Owner decision of 2026-12-16. Router/Worker is the mode of a team; specialist
+mode is deprecated, closed for new teams, and none of its code is removed.
+
+- `bootstrap-team.sh` gives a root with no team a Router/Worker team when
+  `--mode` is not given. It staffs a new specialist team only with `--mode
+  specialist --allow-deprecated-specialist`. A root that has a team is run
+  again as before.
+- A specialist team keeps working. The validator warns (`team-mode`) and never
+  fails it for its mode; the owner switches it with `team-mode.mjs switch rw
+  REQUEST.json` (`docs/design/router-worker/mode-switch.md`).
+- `--roles` is refused in a live Router/Worker team, and bootstrap no longer
+  writes `profiles/bootstrap-mode`.
+- `team-mode.mjs switch specialist` stays, as the way back and as a step of
+  the write-boundary recovery.
+- No new feature is built for specialist mode, and a change to the shared
+  engine owes it only that a plan written by hand still runs.
+
+This amends decision 4: the mode of a new team is no longer a choice made at
+bootstrap.
+

@@ -87,7 +87,7 @@ function instantiate(spec, source) {
     }
     mkdirSync(dirname(tool), { recursive: true }); writeFileSync(tool, source['scripts/bootstrap-team.sh']);
     // The unmodified bootstrap does its real seed instantiation. Its live gates are deliberately absent in this scratch-only copy.
-    const result = spawnSync('bash', [tool, '--project-name', spec.project.name, '--product-repo', spec.project.productRoot,
+    const result = spawnSync('bash', [tool, '--mode', 'specialist', '--allow-deprecated-specialist', '--project-name', spec.project.name, '--product-repo', spec.project.productRoot,
       ...(spec.project.ui ? ['--ui'] : []), root], { encoding: 'utf8', timeout: 15000, maxBuffer: 2 * 1024 * 1024, env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: temp, LC_ALL: 'C' } });
     requireValue(result.status === 0 && !result.error && !result.stdout.includes('RESULT: BOOTSTRAPPED'), 'Draft bootstrap failed or unexpectedly claimed deployment success');
     const verdict = result.stdout.match(/RESULT: (INSTANTIATED-PENDING-INTERVIEW|PENDING-STAFFING|PENDING-RUNTIME-COMPAT)/)?.[1];

@@ -93,8 +93,9 @@ AGAINST THE FILESYSTEM (never against a claim in another file):
 
 1. `charter.md` exists (instantiated from `charter.template.md`, first-start
    placeholders resolved) and `CLAUDE.md` is localized.
-2. `agents/roster.md` exists, or create it from `agents/roster.template.md` —
-   Status column set per the bootstrap hiring step (`docs/staffing.md`).
+2. `agents/roster.md` exists: a Router/Worker team's comes with its install
+   (`docs/staffing.md`); a specialist team (deprecated) creates it from
+   `agents/roster.template.md` per the hiring step.
 3. Every ACTIVE roster role has one file at `agents/<role_id>.md`
    (`dormant`/`not-hired` roles need none until hired).
 4. Every role file has a `Base Agent` section.

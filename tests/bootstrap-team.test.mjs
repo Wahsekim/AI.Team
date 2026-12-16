@@ -36,8 +36,10 @@ async function withKit(fn) {
   }
 }
 
+// The file covers the deprecated specialist path, which a root with no team takes only when asked.
+const SPECIALIST = ['--mode', 'specialist', '--allow-deprecated-specialist']
 const run = async (root, ...flags) => {
-  const { stdout } = await exec('bash', [SCRIPT, ...flags, root])
+  const { stdout } = await exec('bash', [SCRIPT, ...SPECIALIST, ...flags, root])
   return stdout
 }
 const exists = p => access(p).then(() => true, () => false)
@@ -118,7 +120,7 @@ test('reports remaining ask:first_start placeholders as TODO', async () => {
 test('unknown flag fails fast', async () => {
   await withKit(async root => {
     try {
-      await exec('bash', [SCRIPT, '--bogus', root])
+      await exec('bash', [SCRIPT, ...SPECIALIST, '--bogus', root])
       assert.fail('expected nonzero exit for unknown flag')
     } catch (e) {
       assert.equal(e.code, 1)
@@ -132,7 +134,7 @@ test('N-07: flag without a value fails fast instead of hanging the arg loop', as
   await withKit(async root => {
     try {
       // timeout guards against the old infinite-shift bug regressing
-      await exec('bash', [SCRIPT, root, '--project-name'], { timeout: 5000 })
+      await exec('bash', [SCRIPT, ...SPECIALIST, root, '--project-name'], { timeout: 5000 })
       assert.fail('expected nonzero exit for missing flag value')
     } catch (e) {
       assert.equal(e.code, 1, `expected clean failure, got: ${e.killed ? 'TIMEOUT (arg loop hang regressed)' : e.code}`)
@@ -146,7 +148,7 @@ test('N-07: missing mandatory seed -> BOOTSTRAP-FAILED exit 1, not a silent SKIP
   await withKit(async root => {
     await rm(join(root, 'charter.template.md'))
     try {
-      await exec('bash', [SCRIPT, root])
+      await exec('bash', [SCRIPT, ...SPECIALIST, root])
       assert.fail('expected nonzero exit for missing mandatory seed')
     } catch (e) {
       assert.equal(e.code, 1)
@@ -183,7 +185,7 @@ test('F-07/R5-12a: a lock held by a LIVE owner pid blocks a concurrent run', asy
     await mkdir(join(root, '.bootstrap-lock'))
     await writeFile(join(root, '.bootstrap-lock', 'pid'), `${process.pid}\n`)
     try {
-      await exec('bash', [SCRIPT, root])
+      await exec('bash', [SCRIPT, ...SPECIALIST, root])
       assert.fail('expected nonzero exit while the lock is held')
     } catch (e) {
       assert.equal(e.code, 1)
@@ -212,7 +214,7 @@ test('R6-09: a FRESH ownerless lock (no pid file, current mtime) is treated as h
     // exactly like this — reclaiming it would let two bootstraps run at once.
     await mkdir(join(root, '.bootstrap-lock'))
     try {
-      await exec('bash', [SCRIPT, root])
+      await exec('bash', [SCRIPT, ...SPECIALIST, root])
       assert.fail('expected nonzero exit for a fresh ownerless lock')
     } catch (e) {
       assert.equal(e.code, 1)
@@ -271,7 +273,7 @@ test('R5-08: non-executable FAILING compat checker still runs and blocks BOOTSTR
       compatBody: '#!/bin/bash\necho "compat: FAIL (fake)"\nexit 1\n',
       compatMode: 0o644, // exec bit dropped (copy/unzip shape) — gate must run anyway
     })
-    const { stdout } = await exec('bash', [script, '--project-name', 'X', root])
+    const { stdout } = await exec('bash', [script, ...SPECIALIST, '--project-name', 'X', root])
     assert.match(stdout, /RESULT: PENDING-RUNTIME-COMPAT/, `failing checker must gate the verdict:\n${stdout}`)
     assert.ok(!/RESULT: BOOTSTRAPPED/.test(stdout))
   })
@@ -281,7 +283,7 @@ test('R5-08: MISSING compat checker fails closed — never BOOTSTRAPPED', async 
   await withKit(async root => {
     await stripInterviewPlaceholders(root)
     const script = await withGateFakes(root) // no check-claude-compat.sh at all
-    const { stdout } = await exec('bash', [script, '--project-name', 'X', root])
+    const { stdout } = await exec('bash', [script, ...SPECIALIST, '--project-name', 'X', root])
     assert.match(stdout, /WARN - compat: .*missing.*fail-closed/, 'the unrun gate must be announced')
     assert.match(stdout, /RESULT: PENDING-RUNTIME-COMPAT/)
     assert.ok(!/RESULT: BOOTSTRAPPED/.test(stdout))
@@ -294,7 +296,7 @@ test('R5-08 control: passing compat checker + clean validator -> BOOTSTRAPPED', 
     const script = await withGateFakes(root, {
       compatBody: '#!/bin/bash\necho "compat: PASS (fake)"\nexit 0\n',
     })
-    const { stdout } = await exec('bash', [script, '--project-name', 'X', root])
+    const { stdout } = await exec('bash', [script, ...SPECIALIST, '--project-name', 'X', root])
     assert.match(stdout, /RESULT: BOOTSTRAPPED/, `fail-closed gate must still be satisfiable:\n${stdout}`)
   })
 })
@@ -405,11 +407,11 @@ test('ADR 0009: --kit must be <instance>/kit; any other location fails before wr
   await withInstance(async root => {
     const elsewhere = await mkdtemp(join(tmpdir(), 'ai-team-elsewhere-'))
     try {
-      await assert.rejects(exec('bash', [SCRIPT, '--kit', join(root, 'kit'), elsewhere]), e => {
+      await assert.rejects(exec('bash', [SCRIPT, ...SPECIALIST, '--kit', join(root, 'kit'), elsewhere]), e => {
         assert.equal(e.code, 1); assert.match(e.stdout, /RESULT: BOOTSTRAP-FAILED/); return true
       })
       assert.ok(!(await exists(join(elsewhere, 'charter.md'))))
-      await assert.rejects(exec('bash', [SCRIPT, '--kit', join(root, 'missing'), root]), e => {
+      await assert.rejects(exec('bash', [SCRIPT, ...SPECIALIST, '--kit', join(root, 'missing'), root]), e => {
         assert.match(e.stdout, /RESULT: BOOTSTRAP-FAILED/); return true
       })
     } finally { await rm(elsewhere, { recursive: true, force: true }) }
@@ -457,7 +459,7 @@ test('two-root bootstrap creates .ignore and the settings file when absent, and 
   await withInstance(async root => {
     await mkdir(join(root, '.claude'), { recursive: true })
     await writeFile(join(root, '.claude/settings.json'), '{"permissions": {"deny": "Read(./x)"}}')
-    await assert.rejects(exec('bash', [SCRIPT, root]), e => {
+    await assert.rejects(exec('bash', [SCRIPT, ...SPECIALIST, root]), e => {
       assert.equal(e.code, 1); assert.match(e.stdout, /settings\.json is not a JSON object whose permissions\.deny is a list/)
       assert.match(e.stdout, /RESULT: BOOTSTRAP-FAILED/); return true
     })
@@ -488,7 +490,7 @@ test('ADR 0009: two-root bootstrap seeds the ledgers verbatim', async () => {
 test('ADR 0009: a missing ledger seed is a broken kit, not a silent skip', async () => {
   await withInstance(async root => {
     await rm(join(root, 'kit/pm-decisions.template.md'))
-    await assert.rejects(exec('bash', [SCRIPT, root]), e => {
+    await assert.rejects(exec('bash', [SCRIPT, ...SPECIALIST, root]), e => {
       assert.equal(e.code, 1); assert.match(e.stdout, /FAIL - seed: kit\/pm-decisions\.template\.md missing/); return true
     })
   })
@@ -511,14 +513,14 @@ test('ADR 0009: --roles instantiates role files into the instance, verbatim and 
 test('ADR 0009: --roles rejects non-role files, unknown roles, unsafe names and legacy roots', async () => {
   await withInstance(async root => {
     for (const roles of ['templates', 'nobody', '../charter', 'backend,,qa', 'Backend']) {
-      await assert.rejects(exec('bash', [SCRIPT, '--roles', roles, root]), e => {
+      await assert.rejects(exec('bash', [SCRIPT, ...SPECIALIST, '--roles', roles, root]), e => {
         assert.equal(e.code, 1, roles); assert.match(e.stdout, /RESULT: BOOTSTRAP-FAILED/, roles); return true
       })
     }
     assert.ok(!(await exists(join(root, 'agents/templates.md'))))
   })
   await withKit(async root => {
-    await assert.rejects(exec('bash', [SCRIPT, '--roles', 'backend', root]), e => {
+    await assert.rejects(exec('bash', [SCRIPT, ...SPECIALIST, '--roles', 'backend', root]), e => {
       assert.match(e.stdout, /FAIL - args: --roles needs a two-root instance/); return true
     })
   })
@@ -538,5 +540,27 @@ test('ADR 0009: a single-root bootstrap seeds missing ledgers from their templat
     assert.ok(!(await exists(join(root, 'agents/lessons.md'))), 'no seed, no ledger, no failure')
     assert.ok(!(await exists(join(root, '.claude/workflows/run-n-rounds.js'))), 'the engine copy is two-root only')
     assert.match(out, /RESULT: INSTANTIATED-PENDING-INTERVIEW/)
+  })
+})
+
+test('specialist mode is deprecated: a root with no team gets a Router/Worker team, and a specialist one only when asked twice', async () => {
+  await withInstance(async root => {
+    const bare = await exec('bash', [SCRIPT, '--project-name', 'X', root])
+    assert.match(bare.stdout, /RESULT: INSTANTIATED-PENDING-INTERVIEW .*no delivery role is hired/)
+    assert.equal(await exists(join(root, 'agents/roster.md')), false, 'no specialist roster is seeded')
+    for (const flags of [['--mode', 'specialist'], ['--roles', 'backend']]) await assert.rejects(exec('bash', [SCRIPT, ...flags, root]), e => {
+      assert.equal(e.code, 1); assert.match(e.stdout, /specialist mode is deprecated \(ADR 0010, amended 2026-12-16\); --mode specialist --allow-deprecated-specialist still staffs/); return true
+    })
+    assert.equal(await exists(join(root, 'agents/roster.md')), false)
+    assert.match(await run(root), /WARN - mode: specialist mode is deprecated .*staffed because --allow-deprecated-specialist was given/)
+    const again = await exec('bash', [SCRIPT, root])
+    assert.doesNotMatch(again.stdout, /BOOTSTRAP-FAILED|deprecated/, 'a root that has a team is run again as before, with no flag')
+    assert.match((await exec('bash', [SCRIPT, '--roles', 'backend', root])).stdout, /agents\/backend\.md/, 'and still hires a role')
+  })
+  await withKit(async root => {
+    await assert.rejects(exec('bash', [SCRIPT, root]), e => {
+      assert.equal(e.code, 1); assert.match(e.stdout, /FAIL - mode: a new team is a Router\/Worker team, which needs a two-root instance .*--allow-deprecated-specialist still staffs/); return true
+    })
+    assert.equal(await exists(join(root, 'agents/roster.md')), false)
   })
 })

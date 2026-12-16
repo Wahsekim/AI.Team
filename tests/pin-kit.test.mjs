@@ -47,7 +47,7 @@ async function withUpgradeableInstance(fn) {
     await mkdir(upstream); await write(upstream, KIT)
     await git(upstream, 'init', '-q'); await git(upstream, 'add', '-A'); await git(upstream, 'commit', '-q', '-m', 'v1')
     await mkdir(root); await exec('git', ['clone', '-q', upstream, kit])
-    await exec('bash', [BOOTSTRAP, '--project-name', 'Demo', '--roles', 'backend', root])
+    await exec('bash', [BOOTSTRAP, '--mode', 'specialist', '--allow-deprecated-specialist', '--project-name', 'Demo', '--roles', 'backend', root])
     return await fn({ upstream, root, kit })
   } finally { await rm(dir, { recursive: true, force: true }) }
 }
@@ -158,7 +158,7 @@ test('pin-kit refuses a root that is not a two-root instance, an unversioned kit
   const dir = await mkdtemp(join(tmpdir(), 'ai-team-pin-'))
   try {
     let r = await pin(dir); assert.equal(r.code, 1, r.out); assert.match(r.out, /RESULT: PIN-FAILED/)
-    await write(join(dir, 'kit'), KIT); await exec('bash', [BOOTSTRAP, dir])
+    await write(join(dir, 'kit'), KIT); await exec('bash', [BOOTSTRAP, '--mode', 'specialist', '--allow-deprecated-specialist', dir])
     r = await pin(dir); assert.equal(r.code, 1, r.out); assert.match(r.out, /not a Git checkout/)
   } finally { await rm(dir, { recursive: true, force: true }) }
   await withUpgradeableInstance(async ({ upstream, root, kit }) => {

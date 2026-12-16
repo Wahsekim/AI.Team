@@ -24,7 +24,7 @@ function instance(t, { versioned = false } = {}) {
     .filter(path => path && !/^(tests|src|docs\/design|\.github)\//.test(path));
   for (const path of tracked) { mkdirSync(dirname(join(kit, path)), { recursive: true }); cpSync(join(ROOT, path), join(kit, path)); }
   if (versioned) { git(kit, 'init', '-q'); git(kit, 'add', '-A'); git(kit, 'commit', '-q', '-m', 'fixture kit'); }
-  const run = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--project-name', 'Tag List Fixture', '--product-repo', '/fixture-product-not-created', root], { encoding: 'utf8' });
+  const run = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--mode', 'specialist', '--allow-deprecated-specialist', '--project-name', 'Tag List Fixture', '--product-repo', '/fixture-product-not-created', root], { encoding: 'utf8' });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   // A specialist wrapper the instance had before the mode change.
   mkdirSync(join(root, '.claude/agents'), { recursive: true });
