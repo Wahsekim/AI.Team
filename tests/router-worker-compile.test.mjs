@@ -108,7 +108,7 @@ test('a standing batch brief states the ticket\'s grant and the exact git comman
   // Owner chat queued in the PM session can reach a running worker; it is not the frozen assignment.
   for (const brief of [exec, check]) assert.match(brief, /The assignment is this brief alone: a message from the owner or the PM session that arrives during the run is not part of it; mention it in your notes and do not act on it\./);
   // A worker has no shell to look for a file a role file names; it is told where the file lives and how to read it.
-  for (const brief of [exec, check]) assert.match(brief, /team-relative path .* resolves in the team root when it exists there, otherwise under kit\/.*Read files with Read, Grep and Glob, never with the shell\./);
+  for (const brief of [exec, check]) assert.match(brief, /team-relative path .* resolves in the team root when it exists there, otherwise under kit\/.*Read files with Read, never with the shell\./);
   assert.deepEqual(taskData(exec).writePaths, ['src/tag-list/**', 'src/api/tags.ts', 'tests/tag-list/**'], 'the grant, not only the planned paths');
   assert.deepEqual(taskData(exec).plannedPaths, standing.proposal.expectedPaths);
   assert.deepEqual(taskData(exec).gitCommands, commands);
@@ -137,7 +137,7 @@ test('a standing batch brief states the ticket\'s grant and the exact git comman
 test('a standing batch\'s briefs say every unlisted command is refused and how to count a file\'s lines; an offline preview\'s do not', () => {
   const { exec, check } = compile(inputFixture({ standing: true }), { standingBatch: true }).renderedBriefs;
   for (const brief of [exec, check]) {
-    assert.match(brief, /The host refuses any other command \(ls, cat, wc, find, git status, a bare cd\): use Glob, Grep and Read instead\./);
+    assert.match(brief, /The host refuses any other command \(ls, cat, wc, find, grep, git status, a bare cd\): use Read instead\. Grep and Glob may be missing: once a call says the tool is not available, do not call it again/);
     assert.match(brief, /Count a file's lines as the last line number Read shows for the whole file \(past 2000 lines, read on with an offset\)\./);
   }
   assert.match(check, /run only the listed verification commands, each exactly as written, from the product root\. The host refuses any other command/);
