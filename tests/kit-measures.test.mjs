@@ -59,7 +59,18 @@ test('a settlement made before the kit kept cache reads and first turns leaves t
   assert.match(measures.cacheReadTokensPerCommittedTicket.reason, /settlement.*cache reads/);
   assert.match(measures.firstTurnShare.reason, /settlement.*first turn/);
   assert.deepEqual(measures.cacheReadTokensPerCommittedTicket.coverage, { known: 0, total: 2 });
-  assert.deepEqual(measures.turnsPerCall, {}, 'no duty has a turn count to show');
+  assert.deepEqual(Object.keys(measures.turnsPerCall), ['check', 'exec', 'guard']);
+  assert.deepEqual([measures.turnsPerCall.exec.value, measures.turnsPerCall.exec.coverage], [null, { known: 0, total: 2 }]);
+  assert.match(measures.turnsPerCall.exec.reason, /settlement.*turns/);
+});
+
+test('a run with no call holds no reading, and runs that committed nothing say so', () => {
+  const idle = archived({ runId: 'rw-i', tickets: ['T-7'], calls: [] });
+  assert.deepEqual(measuresOf([idle]).measures.cacheReadTokensPerCommittedTicket.coverage, { known: 0, total: 1 });
+  const held = archived({ runId: 'rw-j', tickets: [], calls: [read_(call(null, 'guard', 50), 900, 2, 10, 20)] });
+  const { cacheReadTokensPerCommittedTicket: reads } = measuresOf([held]).measures;
+  assert.deepEqual([reads.value, reads.coverage], [null, { known: 1, total: 1 }]);
+  assert.match(reads.reason, /committed no ticket/);
 });
 
 test('a run settled as not metered is left out of the token figures and counted on its own', () => {

@@ -43,6 +43,9 @@ test('a meter from before the first turn was read still settles: the first turn 
   assert.deepEqual(older.calls.map(call => call.firstTurn), ENGINE.map(() => null));
   assert.deepEqual(older.calls.map(call => [call.cacheReadTokens, call.turns]), ENGINE.map(() => [0, 1]), 'cache reads and turns were in every meter row');
   assert.equal(figures(older), figures(newer), 'tickets, run and ledgers settle alike whatever the meter adds');
+  const heavy = await settled(t, meter => ({ ...meter, subagents: meter.subagents.map(row => ({ ...row, cacheRead: 1_000_000, firstTurn: { ...row.firstTurn, cacheRead: 400_000 } })) }));
+  assert.deepEqual(heavy.calls.map(call => [call.cacheReadTokens, call.firstTurn.cacheRead]), ENGINE.map(() => [1_000_000, 400_000]));
+  assert.equal(figures(heavy), figures(newer), 'a million cache reads a call change no ticket, run or ledger figure');
   const noReads = await settled(t, meter => ({ ...meter, subagents: meter.subagents.map(({ cacheRead, firstTurn, ...row }) => row) }));
   assert.deepEqual(noReads.calls.map(call => call.cacheReadTokens), ENGINE.map(() => null), 'a row without cache reads leaves them unknown');
 });

@@ -324,3 +324,18 @@ test('--by-type tables calls, turns, first-turn tokens and tool calls per agent 
   assert.match(text, /sample-exec\s+2\s+2\s+202\b.*Read 1, Bash 0\.5/)
   assert.doesNotMatch(text, /do_thing/)
 })
+
+test('a tool name that is also a property of every object, and an MCP name with no server, are counted like any other', async () => {
+  const s = makeSession({
+    mainRows: [],
+    agents: [{ id: 'y1', meta: { agentType: 'sample-exec', finished: true }, rows: [
+      toolTurn('y1a', usage(1, 10, 0, 1), 'y1', [['tv1', '__proto__'], ['tv2', 'constructor'], ['tv3', 'constructor'], ['tv4', 'mcp__'], ['tv5', 'mcp____x']]),
+    ] }],
+  })
+  const { stdout } = await exec('node', [SCRIPT, s.sessionDir, '--by-type', '--json'])
+  const [row] = JSON.parse(stdout).byType
+  assert.deepEqual(Object.entries(row.toolCalls), [['__proto__', 1], ['constructor', 2], ['mcp__', 2]])
+  assert.deepEqual(Object.entries(row.perCall.toolCalls), [['__proto__', 1], ['constructor', 2], ['mcp__', 2]])
+  const meter = JSON.parse((await exec('node', [SCRIPT, s.sessionDir, '--json'])).stdout)
+  assert.deepEqual(Object.entries(meter.subagents[0].toolCalls).sort(), [['__proto__', 1], ['constructor', 2], ['mcp__', 2]])
+})

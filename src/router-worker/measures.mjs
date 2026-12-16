@@ -101,16 +101,18 @@ function tokenMeasures(business) {
 const firstTurnTokens = entry => entry.firstTurn.input + entry.firstTurn.cacheCreate;
 function meterReadMeasures(metered, total) {
   const spent = entry => [...entry.delivery.calls, ...entry.delivery.restarted];
-  const holding = field => metered.filter(entry => spent(entry).every(call => call?.[field] !== null && call?.[field] !== undefined));
+  const holding = field => metered.filter(entry => spent(entry).length && spent(entry).every(call => call?.[field] !== null && call?.[field] !== undefined));
+  const why = (held, what, empty) => held.length ? empty : `no metered business run with a known commit whose settlement holds ${what} of every call (settlements made before the kit kept them hold none)`;
   const reads = holding('cacheReadTokens'), firsts = holding('firstTurn'), turns = holding('turns'), turnCalls = turns.flatMap(spent);
-  const duties = [...new Set(turns.flatMap(entry => entry.delivery.calls).map(entry => entry.duty))].sort();
+  const duties = [...new Set(metered.flatMap(entry => entry.delivery.calls).map(entry => entry.duty))].sort();
   return {
     cacheReadTokensPerCommittedTicket: ratio({ numerator: sum(reads.flatMap(spent), entry => entry.cacheReadTokens), denominator: sum(reads, entry => entry.delivery.committed),
-      unit: 'cache-read tokens of the calls per committed ticket', known: reads.length, total, reason: 'no metered business run with a known commit whose settlement holds the cache reads of every call (settlements made before the kit kept them hold none)' }),
+      unit: 'cache-read tokens of the calls per committed ticket', known: reads.length, total, reason: why(reads, 'the cache reads', 'the runs that hold the cache reads committed no ticket') }),
     firstTurnShare: ratio({ numerator: sum(firsts.flatMap(spent), firstTurnTokens), denominator: sum(firsts.flatMap(spent), entry => entry.tokens),
-      unit: 'share of call tokens (input+cache_creation) spent on the first turn', known: firsts.length, total, reason: 'no metered business run whose settlement holds the first turn of every call (settlements made before the kit kept it hold none)' }),
+      unit: 'share of call tokens (input+cache_creation) spent on the first turn', known: firsts.length, total, reason: why(firsts, 'the first turn', 'the calls that hold a first turn spent no token') }),
     turnsPerCall: Object.fromEntries(duties.map(duty => [duty, ratio({ numerator: sum(turnCalls.filter(entry => entry.duty === duty), entry => entry.turns),
-      denominator: turns.flatMap(entry => entry.delivery.calls).filter(entry => entry.duty === duty).length, unit: 'turns per call', known: turns.length, total })])),
+      denominator: turns.flatMap(entry => entry.delivery.calls).filter(entry => entry.duty === duty).length, unit: 'turns per call', known: turns.length, total,
+      reason: why(turns, 'the turns', `the runs that hold turns made no ${duty} call`) })])),
   };
 }
 

@@ -149,7 +149,7 @@ function settleDispatched({ launch, close, meter, rules, events }) {
     for (const [duty, agentId, brief] of [['exec', entry.execAgentId, planItem.brief], ['check', entry.checkAgentId, planItem.verifierBrief]]) {
       if (!agentId) continue;
       const row = rowOf(agentId);
-      calls.push({ ticket, duty, attempts: own.filter(call => call.duty === duty && call.returned).length, agentId, tokens: row.harnessEq, finished: row.finished });
+      calls.push({ ticket, duty, attempts: own.filter(call => call.duty === duty && call.returned).length, agentId, tokens: row.harnessEq, finished: row.finished, ...meterRead(row) });
       if (typeof brief === 'string' && !carriesBrief(readFileSync(row.file, 'utf8'), brief)) findings.push({ code: 'BRIEF_NOT_FOUND', ticket, duty });
     }
     return { ticketId: ticket, journal, ledger, settlement: settleAgainstJournal({ ledger, retryJournal: journal, rules }) };

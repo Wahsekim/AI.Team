@@ -110,7 +110,7 @@ function sumAssistant(file, entries) {
   let entryCount = 0
   let duplicates = 0
   const seenTools = new Set()
-  const toolCalls = {}
+  const toolCalls = Object.create(null)
   for (const { e, line } of entries) {
     if (e.type !== 'assistant') continue
     entryCount++
@@ -299,7 +299,7 @@ const mapValues = (obj, f) => Object.fromEntries(Object.entries(obj).sort(([a], 
 function byType(subagents) {
   const groups = new Map()
   for (const r of subagents) {
-    const g = groups.get(r.agentType) ?? { agentType: r.agentType, calls: 0, turns: 0, firstTurnTokens: 0, toolCalls: {} }
+    const g = groups.get(r.agentType) ?? { agentType: r.agentType, calls: 0, turns: 0, firstTurnTokens: 0, toolCalls: Object.create(null) }
     g.calls++
     g.turns += r.uniqueMessages
     g.firstTurnTokens += r.firstTurn ? r.firstTurn.input + r.firstTurn.cacheCreate : 0
