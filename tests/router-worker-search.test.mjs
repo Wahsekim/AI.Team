@@ -157,7 +157,7 @@ test('the briefs of a standing batch name the search in the form the team\'s hoo
     assert.deepEqual(runUnderHook(f.root, wrapper, typed), ['approve', 'approve', 'approve'], typed.join('\n'));
     assert.equal(spawnSync('sh', ['-c', typed[1]], { encoding: 'utf8' }).status, 0, 'the kit beside the hook holds the search');
     const changed = spawnSync('sh', ['-c', typed[2]], { encoding: 'utf8' });
-    assert.deepEqual([changed.status, changed.stdout.split('\n')[1]], [0, 'No path changed.'], changed.stdout);
+    assert.deepEqual([changed.status, changed.stdout.split('\n')[1]], [0, 'No path changed in this scope.'], changed.stdout);
   }
 });
 

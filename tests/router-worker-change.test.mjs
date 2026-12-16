@@ -43,7 +43,7 @@ test('a deleted test, a weakened assertion and a staged deletion show; an untrac
     assert.ok(lines.includes(line), `${line}\n${lines.join('\n')}`);
   assert.ok(!lines.some(line => /fresh = 1|local-notes|private/.test(line)), lines.join('\n'));
   assert.deepEqual(diffOf(r, ['tests/sum*']).slice(1, 2), ['modified tests/sum.test.js'], 'a glob narrows the paths');
-  assert.match(diffOf(r, ['docs'])[1], /^No path changed\.$/);
+  assert.deepEqual(diffOf(r, ['docs']).slice(1), ['No path changed in this scope.']);
 });
 
 test('a path the batch found already changed when it opened is named as that and gets no hunks: it is not the batch\'s change', t => {
@@ -62,10 +62,38 @@ test('a secret-looking path changed, deleted, or renamed to an ordinary name sho
   renameSync(join(r.root, 'conf/id_rsa'), join(r.root, 'conf/plain.txt'));
   r.git('add', '-A');
   const text = diffOf(r).join('\n');
-  for (const hidden of [ENV, 'site.', 'id_rsa', 'alpha-secret', 'beta-secret', 'delta-secret']) assert.ok(!text.includes(hidden), `${hidden}\n${text}`);
+  for (const hidden of [ENV, 'site.', 'id_rsa', 'alpha-secret', 'beta-secret', 'gamma-secret', 'delta-secret']) assert.ok(!text.includes(hidden), `${hidden}\n${text}`);
   assert.match(text, /^3 paths left out: .*neither name nor content is shown$/m);
-  assert.match(text, /^added conf\/plain\.txt$/m, 'the new side is an ordinary file the search reads');
+  assert.match(text, /^added conf\/plain\.txt \(same content as a path left out: no hunks\)$/m);
   assert.match(text, /^modified src\/a\.js$/m);
+  assert.deepEqual(diffOf(r, ['conf/plain.txt']).slice(1), ['added conf/plain.txt (same content as a path left out: no hunks)'], 'asked for alone, it shows no more');
+  assert.deepEqual(diffOf(r, [PEM]).slice(1), ['1 paths left out: a secret-looking name, an ignored file or a link to one; neither name nor content is shown'], 'only left-out paths changed: nothing says no path changed');
+});
+
+test('a file that replaces a folder shows its own hunks and nothing of what lay under the folder', t => {
+  const r = repo(t, { [`config/${ENV}`]: 'TOKEN=alpha-secret\n', 'config/a.txt': 'beta-kept\n', 'src/a.js': 'a\n' });
+  rmSync(join(r.root, 'config'), { recursive: true });
+  put(r.root, { config: 'now a file\n' });
+  r.git('add', '-A');
+  for (const lines of [diffOf(r), diffOf(r, ['config'])]) {
+    const text = lines.join('\n');
+    assert.ok(lines.includes('added config') && lines.includes('+now a file'), text);
+    assert.ok(!text.includes(ENV) && !text.includes('alpha-secret'), text);
+    const own = lines.indexOf('diff config');
+    assert.deepEqual(lines.slice(own + 1, own + 3), ['@@ -0,0 +1 @@', '+now a file'], 'the hunks under the name of the file are its own');
+    assert.deepEqual(lines.filter(line => line.includes('beta-kept')), ['-beta-kept'], 'an ordinary file that lay under the folder shows once, under its own name');
+    assert.equal(lines[lines.indexOf('-beta-kept') - 2], 'diff config/a.txt', text);
+  }
+});
+
+test('an edit an index flag hides from Git is said to be missing: the diff is incomplete for that path', t => {
+  const r = repo(t, { 'tests/a.test.js': 'assert.equal(x, 1);\n', 'tests/b.test.js': 'assert.equal(y, 1);\n', 'src/a.js': 'a\n' });
+  r.git('update-index', '--assume-unchanged', 'tests/a.test.js');
+  r.git('update-index', '--skip-worktree', 'tests/b.test.js');
+  put(r.root, { 'tests/a.test.js': 'assert.ok(x);\n', 'tests/b.test.js': 'assert.ok(y);\n' });
+  const said = '2 tracked paths carry an index flag (assume-unchanged or skip-worktree) that hides an edit from this comparison; the diff is incomplete for them: tests/a.test.js, tests/b.test.js';
+  assert.deepEqual(diffOf(r).slice(1), ['No path changed.', said]);
+  assert.deepEqual(diffOf(r, ['src']).slice(1), ['No path changed in this scope.'], 'a flagged path outside the scope is not counted');
 });
 
 test('a link to a secret-looking file is left out on either side; a link to an ordinary file is named without hunks', t => {
@@ -92,7 +120,15 @@ test('more hunk lines or paths than the cap end with a line that says how many w
   assert.equal(400 + more, 1 + 1 + 900 + 1 + 1 + 2, 'every line of both patches is shown or counted');
   const wide = diffOf(r, ['wide.txt']);
   assert.ok(wide.every(line => line.length <= 300));
-  assert.ok(wide.includes(`+${'w'.repeat(299)}`));
+  assert.ok(wide.includes(`+${'w'.repeat(293)} [cut]`), 'a cut line ends in the mark of the cut');
+  assert.equal(wide.at(-1), '1 lines cut at 300 characters, each ending in [cut]: read the file for the whole line');
+  const long = `${'d'.repeat(180)}/${'n'.repeat(180)}.txt`, scopes = [`${'s'.repeat(197)}/**`, `${'t'.repeat(197)}/**`, `${'d'.repeat(180)}/**`];
+  put(r.root, { [long]: 'z\n' }); r.git('add', '-A');
+  const named = changeLines({ root: r.root, base: r.base, preexisting: [long], ...parseDiffArgs(scopes) });
+  assert.ok(named.every(line => line.length <= 300), 'the header and the inventory keep to the width too');
+  assert.match(named[0], /scope: 3 paths or globs\.$/);
+  assert.match(named[1], /^added d+\/n+ \[cut\] \(changed before the batch opened: no hunks\)$/, 'a cut path keeps its mark');
+  rmSync(join(r.root, 'd'.repeat(180)), { recursive: true }); r.git('add', '-A');
   put(r.root, Object.fromEntries(Array.from({ length: 510 }, (_, i) => [`f/${String(i).padStart(3, '0')}.txt`, 'z\n'])));
   const paths = diffOf(r, ['f/*']);
   assert.equal(paths.length, 1 + 500 + 1);
@@ -121,7 +157,7 @@ test('the hook approves diff in the words of files only; nothing else becomes al
   assert.ok(decideCall({ input: { tool_name: 'Bash', agent_type: 'w-check', cwd: '/t', tool_input: { command: 'git diff' } }, boundary: batch, searchScript: SCRIPT }).reason.includes(`${RUN} diff ['<path or glob>' ...]`));
 });
 
-test('through a real batch: the base is the commit the batch opened at, both tickets\' changes show; a moved HEAD and a closed batch make it unavailable', async t => {
+test('through a real batch: the base is the commit the batch opened at, both tickets\' changes show; a changed record and a moved HEAD make it unavailable', async t => {
   const { live, ticket, batchOf } = await import('./fixtures/router-worker/review.mjs'), { git } = await import('./fixtures/router-worker/standing-team.mjs');
   const f = live(t);
   put(f.product, { 'tests/app.test.js': 'assert.equal(x, 1);\n' });

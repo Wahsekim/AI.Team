@@ -172,9 +172,18 @@ The search's
 exclusions apply to both sides of a path: a secret-looking name, a path with
 a control character, an ignored file, or a link whose target the search would
 not read, on the base side or the current one, contributes neither name nor
-content, and one line says how many paths were left out. Output is capped at
-500 paths and 400 hunk lines, each cut at 300 characters, and a line says
-how many were not shown. Git runs with the scrubbed environment of the other
+content, and one line says how many paths were left out. A file whose
+content is that of a base file the search leaves out (a move or a copy of
+one) is named with that mark and no hunks; once such a file is edited it is
+an ordinary file, to the diff as to the search and to Read. The hunks under
+a path are that path's alone: a file that replaces a folder shows nothing of
+what lay under the folder. A tracked path with the assume-unchanged or
+skip-worktree flag of the index is in no comparison Git makes with the work
+tree, so one line counts such paths and names the first of them: the diff is
+incomplete for them. Output is capped at 500 paths and 400 hunk lines, and a
+line says how many were not shown; a line over 300 characters ends in
+`[cut]`, and a last line counts those. "No path changed" is said only when
+no path changed, in the scope when one is given. Git runs with the scrubbed environment of the other
 kit calls, literal pathspecs after `--`, no external diff, no textconv, no
 color and no rename detection. A clean filter the product's own Git
 configuration sets for a path still runs, as in any comparison with the work
