@@ -117,10 +117,10 @@ import { engineReturn } from '../src/loop/task-output.mjs';
 // Printed beside a settlement, not sealed in it: the PM may attest the run after settling it.
 const attested = (record, root) => record.errors ? record : { ...record, monitoring: (m => ({ ...m, meaning: MEANING[m.status] }))(monitoringOf(resolve(root), record.runId)) };
 const print = result => { if (result.errors) { console.error(JSON.stringify(result)); process.exitCode = 2; } else process.stdout.write(JSON.stringify(result, null, 2) + '\n'); };
-// A pipe may take the text later than the write returns: leave once it has it all, or when the reader has left.
-async function leave(code) {
-  process.stdout.on('error', error => { if (error.code !== 'EPIPE') console.error(`${process.argv[2]} could not write its output: ${error.code}`); process.exit(error.code === 'EPIPE' ? code : 1); });
-  await new Promise(written => process.stdout.write('', written));
+// A pipe may take the text later than the write returns: leave once it has it all. A reader that left is no failure.
+process.stdout.on('error', error => { if (error.code !== 'EPIPE') console.error(`${process.argv[2]} could not write its output: ${error.code}`); process.exit(error.code === 'EPIPE' ? process.exitCode ?? 0 : 1); });
+async function leave(code = process.exitCode) {
+  await Promise.all([process.stdout, process.stderr].map(stream => new Promise(written => stream.write('', written))));
   process.exit(code);
 }
 // --receipt is the last word of a command that takes it.
