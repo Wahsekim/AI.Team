@@ -212,8 +212,11 @@ with report schema version 1 and no objection.
     secret-looking names (`.env` and `.env.*` except `.env.example`, `*.pem`,
     `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `.netrc`, `.npmrc`)
     and links whose target is not in the set; no `.git` directory, and
-    nothing under the team root when that lies inside the product. It shares
-    this rule with the workers' search (`src/router-worker/search.mjs`).
+    nothing under the team root when that lies inside the product. The file
+    set is the one of the workers' search (`searchable` in
+    `src/router-worker/search.mjs`: secret names matched without case, no
+    control character in a path); the link rule, `.git` and the team root are
+    the snapshot's own, and the search's size and binary limits do not apply.
     Inside it the reviewer reads and searches freely and decides its own
     coverage. Both calls run with `--skip-git-repo-check` and `--sandbox
     read-only` in a per-review directory holding only the snapshot, with a
@@ -244,12 +247,15 @@ with report schema version 1 and no objection.
     check on that buffer, pipes the same buffer to the reviewer's standard
     input and appends nothing after the scan. A finding or an error routes the
     first call internal and leaves a contested HIGH `escalated` at the second
-    call. Before launch the snapshot is checked too, by its name filter and
-    the team's scanner when configured; a flagged snapshot routes the review
-    internal. When the eligibility of any outgoing byte, snapshot included,
-    is uncertain, the review is internal. No file is redacted and credited as
-    read. What may leave the machine is now bounded by the whole snapshot,
-    not by the flagged files; team files are never in it (decision 19).
+    call. Before launch every snapshot file is checked too, by the same
+    built-in check and by the team's scanner when configured; a flagged
+    snapshot has the same two outcomes. When the eligibility of any outgoing
+    byte, snapshot included, is uncertain, the review is internal. No file is
+    redacted and credited as read. What may leave the machine is the checked
+    prompt and the snapshot, nothing else; team files are in neither. A
+    product path the snapshot excludes gives the prompt no evidence either:
+    not its content, not its diff lines, not a quote in an objection. A
+    required file among them routes the review internal.
 
     What the prompt may hold (the snapshot is bounded by decision 19 alone):
 
@@ -315,7 +321,9 @@ with report schema version 1 and no objection.
 24. **Release criteria for Part B.** All of these are met and shown in a live
     smoke before the flag of decision 16 is set:
     - the sentinel test of decision 19 on the confinement the build chose, a
-      secret-looking product file absent from the snapshot, a reviewer search in it;
+      secret-looking product file with a harmless marker whose marker reaches
+      neither the snapshot nor the prompt (also when the file is required, and
+      when an objection quotes it), a reviewer search in the snapshot;
     - the disclosure check of decision 20 on synthetic payloads, including a
       credential present only in a deleted diff line, one printed by a
       verification command that exits 0, and synthetic personal data;
@@ -397,5 +405,7 @@ Reviewed by Codex (external reviewer) on 2026-12-16: 9 HIGH findings accepted,
 5 LOW findings accepted. Its two fix confirmations added 1 HIGH and 3 LOW
 findings, all accepted; the last open gap (decision 19, executable trust) is
 closed by the condition the reviewer stated and was not confirmed again.
-Decisions 19 to 21 were amended after ratification by the owner's decision;
-confirmation by the reviewer is pending.
+Decisions 19 to 21 were amended after ratification by the owner's decision.
+The reviewer checked the amendment: 1 HIGH finding (the prompt could carry
+content of a path the snapshot excludes) and 2 LOW findings, all accepted and
+fixed by the condition it stated; not confirmed again.
