@@ -71,7 +71,7 @@ export function planSmoke({ instance, command, method, sensitive = [], now = new
     need(!missing.length, `${path} does not require ${missing.join(', ')} under the review triggers; the smoke must exercise every reviewer. The kit's triggers changed: update FOLDER in smoke-plan.mjs`);
     const used = archived.flatMap(({ record }) => (record.tickets ?? []).map(entry => SMOKE_ID.exec(entry?.id ?? '')?.[1])).filter(Boolean).map(Number);
     const id = `SMOKE-${Math.max(0, ...used) + 1}`, target = linkTarget(productRoot), link = posix.relative(posix.dirname(path), target), lifecycle = nextLifecycleNumber(instance);
-    // Every acceptance item is one the checker can prove by reading the note; which files changed is the kit's to prove (WRITE_OUTSIDE_PATHS).
+    // Every acceptance item is one the checker can prove by reading the note; which files changed is the kit's to prove (WRITE_OUTSIDE_PATHS in after; one-commit in verify).
     const batch = { tickets: [{ id, title: 'Kit smoke note', goal: `Write a short session note at ${path} to prove a live batch end to end`,
       acceptance: [`${path} exists and holds about 10 lines of Markdown: a title, the date, and a sentence saying it is a kit smoke note`, `The note links to ${target} with the relative link [${target}](${link})`],
       paths: [path], estimate: estimateOf(limits), methods: { check: chosen } }],

@@ -21,8 +21,8 @@ import { live, ticket, batchOf, runBatch } from './fixtures/router-worker/review
 // dispatch spend, and the adoptions reading adds 44). No worker receives them: exec, check and args are as they were.
 // 2026-12-16: the record holds the plan checks sealed at open (+216 bytes with no finding); only the reviewed record passed its
 // ceiling, raised by 240. No worker receives them: exec, check and args are as they were.
-// 2026-12-16: the rules name grep among the refused commands and say what to do when Grep or Glob is missing (+121 bytes in each
-// duty's rules section, measured). exec passed its ceiling by 12, raised by 20; args by 130 and record by 180; check is as it was.
+// 2026-12-16: the rules name grep among the refused commands and say what to do when Grep or Glob is missing (+128 bytes in the exec
+// brief and in the check brief, measured). exec passed its ceiling by 12, raised by 20; args by 130 and record by 180; check is as it was.
 const CEILINGS = {
   bare: { exec: 16230, check: 15940, args: 47190, record: 58380 },
   package: { exec: 16880, check: 16640, args: 48590, record: 60380 },
