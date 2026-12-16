@@ -179,7 +179,7 @@ function rework(tk) {
 }
 
 function statusTone(status) {
-  if (['failed', 'blocked', 'held'].includes(status)) return 'red'
+  if (['failed', 'unproven', 'blocked', 'held'].includes(status)) return 'red'
   if (status === 'skipped') return 'grey'
   return ['accepted', 'committed'].includes(status) ? 'green' : ''
 }
@@ -224,6 +224,7 @@ const artifacts = list => `<div class="artifacts">${list.map(artifactChip).join(
 function detailBlock(n) {
   const parts = []
   if (n.failures.length) parts.push(`<div class="section-label">Failure reasons</div><ul class="failures">${n.failures.map(f => `<li>${esc(f)}</li>`).join('')}</ul>`)
+  if (n.unproven.length) parts.push(`<div class="section-label">${S.unprovenClauses}</div><ul class="failures" data-unproven>${n.unproven.map(u => `<li>${esc(u)}</li>`).join('')}</ul>`)
   if (n.detail.value) parts.push(`<details class="detail"><summary>${n.key === 'check' ? 'Commands run' : 'Worker notes'}</summary><pre>${esc(n.detail.value)}</pre></details>`)
   if (n.files.value) parts.push(`<div class="event-row">Files touched: ${n.files.value.length ? esc(n.files.value.join(', ')) : 'none'}</div>`)
   return parts.join('')

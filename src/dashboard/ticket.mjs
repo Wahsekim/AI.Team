@@ -7,7 +7,7 @@ const WORKER = {
   blocked: 'blocked', terminal_stop: 'blocked',
   error: 'failed', invalid_worker_result: 'failed', no_progress: 'failed', null_result: 'failed',
 }
-const VERIFIER = { passed: 'done', failed: 'failed', running: 'running' }
+const VERIFIER = { passed: 'done', failed: 'failed', unproven: 'unproven', running: 'running' }
 
 const LIVE_TEXT = {
   running: 'Worker at work. Its report is recorded when the engine returns.',
@@ -39,6 +39,7 @@ function statusOf({ result, afterTicket, committed, phase, live }) {
   if (heldFor(afterTicket)) return 'held'
   if (WORKER[result?.workerStatus] === 'blocked') return 'blocked'
   if (result?.verificationStatus === 'failed' || (WORKER[result?.workerStatus] === 'failed' && result.verificationStatus !== 'passed')) return 'failed'
+  if (result?.verificationStatus === 'unproven') return 'unproven'
   if (afterTicket && result) return 'held'
   if (result) return result.verificationStatus === 'running' ? 'checking' : 'running'
   if (live) return live.active ? (live.step === 'check' ? 'checking' : 'running') : live.ran ? 'ran' : 'queued'
@@ -130,13 +131,13 @@ function commitState(status, committed, planned, run) {
 }
 
 function focusOf(nodes) {
-  const live = nodes.findIndex(n => ['running', 'failed', 'blocked'].includes(n.state))
+  const live = nodes.findIndex(n => ['running', 'failed', 'unproven', 'blocked'].includes(n.state))
   if (live >= 0) return live
   return Math.max(0, nodes.findLastIndex(n => !['pending', 'notRun'].includes(n.state)))
 }
 
 function node(key, fields) {
-  return { key, failures: [], files: notApplicable('no file list for this step'), split: notApplicable('kit step'), ...fields }
+  return { key, failures: [], unproven: [], files: notApplicable('no file list for this step'), split: notApplicable('kit step'), ...fields }
 }
 
 // A step of a live ticket that has not started has no calls of its own, though its wrapper served earlier tickets.
@@ -173,6 +174,11 @@ function execNode(c) {
   })
 }
 
+// The clauses the checker could prove neither way, each with the acceptance item it numbers and the checker's evidence line.
+const unprovenOf = (verifier, acceptance) => (Array.isArray(verifier?.clauses) ? verifier.clauses : []).filter(entry => entry?.verdict === 'unproven')
+  .map(entry => { const at = Number.isInteger(entry.clause) ? entry.clause : null, item = at && Array.isArray(acceptance) ? acceptance[at - 1] : null
+    return `Clause ${at ?? 'not numbered'}${typeof item === 'string' ? ` (${item})` : ''}: ${typeof entry.evidence === 'string' && entry.evidence ? entry.evidence : 'no evidence given'}` })
+
 function checkNode(c) {
   const verifier = c.result?.verifier
   const commands = (verifier?.commandsRun ?? []).map(cmd => `${cmd.command} -> exit ${cmd.exitCode}`).join('\n')
@@ -185,6 +191,7 @@ function checkNode(c) {
       : c.check === 'notRun' ? notApplicable(NOT_RUN) : unavailable('no verifier result yet'),
     detail: verifier ? available(commands || 'No verification command was run.', 'return.json results[].verifier.commandsRun') : unavailable('no verifier result yet'),
     failures: verifier?.failures ?? [],
+    unproven: unprovenOf(verifier, c.spec.acceptance ?? []),
     artifacts: [c.run.artifacts.return].filter(Boolean),
   })
 }
@@ -302,7 +309,7 @@ export function deriveTicket(spec, run) {
     acceptance: spec.acceptance ?? [],
     status: c.status,
     closeNote,
-    pmPending: Boolean(run.ret?.haltRequiresAcknowledgement) && (['blocked', 'failed'].includes(c.status) || closeNote?.kind === 'held'),
+    pmPending: Boolean(run.ret?.haltRequiresAcknowledgement) && (['blocked', 'failed', 'unproven'].includes(c.status) || closeNote?.kind === 'held'),
     archivedWithoutCommit: Boolean(run.abandoned) && !c.commit,
     attempt: c.attempt,
     attemptCeiling: limit ? available(limit, 'batch.json limits.attemptsPerTicket') : unavailable('no attempt limit recorded'),
