@@ -1340,6 +1340,31 @@ kit recorded delivery has no `delivery` and blocks nothing.
 There is no owner waiver; `abandoned` with a note is the way past a batch that
 will not be merged, and its ledger line is the owner's to see.
 
+## The status of a batch
+
+```text
+rw-batch.mjs status --instance <instance-root> [--run <run id>] [--json]
+```
+
+Read only. Prints, for the batch named or the latest (the batch still open
+in the instance root, else the archived batch opened last), four lines read
+from its sealed records (`src/router-worker/batch-status.mjs`), the records'
+seals and bindings checked as the kit's measures check them:
+
+| Part | States | From |
+|---|---|---|
+| `tickets` | each ticket's outcome: `committed`, `held` (with the reason the commit or abort record gives), or the status `after` gave it (`passed`, `not-passed` with the worker's and verifier's status, `not-run`) | after, commit or abandoned |
+| `tree` | `verified`, `not-verified` (with the reason, and the PM's exception or none), `nothing-committed`, `open` | commit; an abort after commits says nothing of the tree, so it reads `unknown` |
+| `metering` | `metered`, `not-metered` (with its reason), `not-settled` | settlement |
+| `delivery` | `committed` n `of` m tickets, `aborted` (with the commits made), `open`; then the last step of the batch's delivery (`pushed`, `pipeline-passed`, `pipeline-failed`, `merged`, `abandoned`, with its ref and time), or that none is recorded | commit or abandoned; `delivery.jsonl` |
+
+A part whose record is missing, cannot be read or is not intact reads
+`unknown` with that reason; the other parts still read. A `delivery.jsonl`
+with a line that is not intact or not of this batch gives its step as
+unknown, never the last line that still reads. `--json` prints the
+data. A run id that is neither archived nor open, and an instance with no
+batch at all, exit 1 with that said.
+
 ## The verification environment
 
 A verification command can fail on the product's environment and not on its
