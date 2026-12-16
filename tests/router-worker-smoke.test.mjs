@@ -86,6 +86,7 @@ test('plan writes one ticket whose new note every reviewer must review by the ki
   assert.ok(first.because.includes('architect by kit.migration') && first.because.includes('security by kit.migration') && first.because.includes('security by kit.sensitive-word'), first.because.join(', '));
   assert.equal(first.warning, undefined, 'a branch with no remote is taken as the scratch branch');
   assert.equal(first.link, 'src/app.js'); assert.ok(only.acceptance.some(line => line.includes('(../../../src/app.js)')));
+  assert.ok(only.acceptance.every(line => line.includes(only.paths[0]) || line.includes('src/app.js')), 'every item can be proved by reading the note: the checker has no command that lists the changed files');
   assert.equal(batch.nextLifecycleNumber, 1, 'read from the lifecycle counter line');
   assert.ok(only.estimate.outputTokens < 15000 && 5 * (only.estimate.outputTokens + 6000) < 4 * 21000, 'within the allowance and the stop line');
   const second = planSmoke({ instance: f.root, sensitive: ['src/auth/**'], command: COMMANDS[1], method: 'none', now: new Date('2026-12-02T10:05:00Z') });
