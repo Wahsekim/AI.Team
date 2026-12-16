@@ -59,11 +59,16 @@ how many business runs it could be read from, of all business runs.
 ## By kit commit
 
 Each business batch record names the kit commit it ran on (`kit.commit` in
-`batch.json`). A record with no `kit`, or whose `commit` is not a string of
-hex characters, is unrecorded. `byKit` in the record gives one entry per kit
-commit, unrecorded runs as one entry with `commit` null, in the order the
-first run of each opened: `{ commit, runs, firstRun, lastRun, measures }`.
-`measures` holds every measure above, computed over that entry's runs alone.
+`batch.json`). A commit is 7 to 64 lowercase hex characters. A record with
+no `kit`, or with any other `commit`, is unrecorded. `byKit` in the record
+gives one entry per kit commit, unrecorded runs as one entry with `commit`
+null, in the order the first run of each opened: `{ commit, runs, firstRun,
+lastRun, measures }`. Runs that do not say when they opened come last, by
+run id. `measures` holds every measure above, computed over that entry's
+runs alone. The upkeep share is the exception when runs of another kit
+commit lie between the first and the last run of an entry: the Coach and
+Auditor dispatches of that period cannot be told apart by kit, so the
+entry's share is unknown.
 The table prints one line per entry after the measures: the commit's first
 12 characters, its runs, and its delivery tokens per committed ticket, upkeep
 share, share of committed tickets under review and first-pass rate. Compare

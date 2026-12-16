@@ -27,12 +27,13 @@ const record = { schemaVersion: 1, asOf: past.at(-1)?.runId ?? null, businessRun
 
 const row = s => s.state === 'unknown' ? `${s.id.padEnd(28)} unknown${s.since ? ` (open since ${s.since})` : ''}: ${s.reason}`
   : `${s.id.padEnd(28)} ${s.state.padEnd(8)} ${String(s.value).padEnd(8)} bound ${String(s.bound).padEnd(8)} since ${s.since}  ${s.detail ?? ''}`.trimEnd();
-const shorts = commits => commits.map(shortKit).join(', ');
-const effect = e => `${e.adoption}  ${e.finding}  ${e.signal}  ${e.verdict}  since ${e.since}${e.reason ? `: ${e.reason}` : ''}${e.kitChanged ? `  kit changed: ${shorts(e.kits.before)} -> ${shorts(e.kits.since)}` : ''}`;
+const shorts = commits => commits.length > 3 ? `${commits.filter(commit => commit !== null).length} kit commits${commits.includes(null) ? ' and unrecorded runs' : ''}` : commits.map(shortKit).join(', ');
+// An archive that names no kit at all says so once, on the kit line.
+const recordedIn = sides => [...sides.before, ...sides.since].some(commit => commit !== null);
+const effect = e => `${e.adoption}  ${e.finding}  ${e.signal}  ${e.verdict}  since ${e.since}${e.reason ? `: ${e.reason}` : ''}${e.kitChanged ? `  kit changed: ${shorts(e.kits.before)} -> ${shorts(e.kits.since)}` : e.kitUnrecorded && recordedIn(e.kits) ? '  kit unrecorded for some runs' : ''}`;
 const counted = groups => groups.map(group => `${shortKit(group.commit)} x${group.runs}`).join(', ');
-const runsOf = groups => groups.reduce((total, group) => total + group.runs, 0), recorded = groups => groups.filter(group => group.commit !== null);
-const unrecorded = runsOf(kits.earlier) - runsOf(recorded(kits.earlier));
-const kitLine = `Kit commits: last ${runsOf(kits.window)} run(s) ${counted(kits.window)}; earlier ${runsOf(kits.earlier)} run(s) on ${recorded(kits.earlier).length} kit commit(s)${unrecorded ? `, ${unrecorded} unrecorded` : ''}`;
+const runsOf = groups => groups.reduce((total, group) => total + group.runs, 0);
+const kitLine = `Kit commits by archive order: last ${runsOf(kits.window)} run(s) ${counted(kits.window)}; ${kits.earlier.length ? `earlier ${runsOf(kits.earlier)} run(s) ${counted(kits.earlier)}` : 'no earlier run'}`;
 const effectLines = problem ? [`Effects of adoptions not computed: ${problem}`] : effects.length ? [`Effects of adoptions as of ${record.asOf}`, ...effects.map(effect)] : [];
 if (json) process.stdout.write(JSON.stringify(record, null, 2) + '\n');
 else process.stdout.write([...(record.asOf ? [`Signals as of ${record.asOf} (${past.length} business runs)`, kitLine] : ['Signals: no business run archived']), ...signals.map(row), ...effectLines].join('\n') + '\n');

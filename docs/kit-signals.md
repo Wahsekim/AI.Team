@@ -29,13 +29,22 @@ them: no signal, threshold or verdict depends on the kit commit. `kits` in
 the record groups the last `WINDOW` runs (`window`) and every earlier run
 (`earlier`) by the `kit.commit` of their `batch.json`, in the order each
 commit first appears; a run that records none is `commit` null, printed
-`unrecorded`. The line after the header lists the window in full, and the
-earlier runs as a count of runs and of distinct commits. Each effect also
-holds `kits: { before, since }`, the commits of the `WINDOW` runs before its
-`since` and of the runs from `since` on, and `kitChanged`, true when they are
-not all one commit. Its line then ends with `kit changed: <before> -> <since>`.
-A verdict across a kit change does not separate the adoption from the kit
-change.
+`unrecorded`. A commit is 7 to 64 lowercase hex characters; anything else
+is unrecorded. The line after the header lists both sides with the runs of
+each commit. The two sides follow the order of the archive. A signal reads
+the runs that hold what it measures, which can reach further back: a duty
+no recent run called is judged on older runs, of an older kit.
+
+Each effect the command prints also holds `kits: { before, since }`: the
+commits of every run before its `since`, any of which may hold what its
+signal was judged against, and of the runs from `since` on. `kitChanged` is
+true when the two sides name more than one commit, and the effect's line
+then ends with `kit changed: <before> -> <since>`, a side of more than three
+commits as a count. `kitUnrecorded` is true when a run on either side names
+no commit: that is not known to be another kit, and the line says `kit
+unrecorded for some runs` when the other runs name one commit. A verdict across a kit
+change does not separate the adoption from the kit change. These fields are
+the command's: the effects a settlement seals do not hold them.
 
 ## A signal and its states
 

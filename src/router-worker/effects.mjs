@@ -1,4 +1,4 @@
-import { WINDOW, basisOf, seriesOf } from './signals.mjs';
+import { basisOf, seriesOf } from './signals.mjs';
 import { kitOf } from './measures.mjs';
 
 // The effect of an adoption (docs/kit-signals.md, "Effect of an adoption"): whether the signal it targeted recovered, judged on
@@ -50,9 +50,10 @@ export function effectsOf(history, series = seriesOf(history)) {
   return problem ? { effects: null, problem } : { effects: items.map(item => effectOf(item, history, series)) };
 }
 
-// The kit commits of the WINDOW runs before an effect's adoption and of the runs since it; the verdict does not read them.
+// The kit commits of every run before an effect's adoption, any of which may hold what its signal was judged against, and of the
+// runs since it; the verdict does not read them. A run that names no kit is not known to be another kit.
 export function kitChangeOf(effect, history) {
   const from = history.findIndex(run => run.runId === effect.since), commits = runs => [...new Set(runs.map(kitOf))];
-  const kits = { before: commits(history.slice(Math.max(0, from - WINDOW), from)), since: commits(history.slice(from)) };
-  return { kitChanged: new Set([...kits.before, ...kits.since]).size > 1, kits };
+  const kits = { before: commits(history.slice(0, from)), since: commits(history.slice(from)) }, all = [...kits.before, ...kits.since];
+  return { kitChanged: new Set(all.filter(commit => commit !== null)).size > 1, kitUnrecorded: all.includes(null), kits };
 }

@@ -294,12 +294,29 @@ test('the measures are given apart by kit commit, in the order each commit first
   const { byKit, runs } = measuresOf(KITS);
   assert.deepEqual(byKit.map(({ commit, runs: n, firstRun, lastRun }) => ({ commit, runs: n, firstRun, lastRun })),
     [{ commit: KIT_A, runs: 2, firstRun: 'rw-k0', lastRun: 'rw-k3' }, { commit: null, runs: 1, firstRun: 'rw-k1', lastRun: 'rw-k1' }, { commit: KIT_B, runs: 1, firstRun: 'rw-k2', lastRun: 'rw-k2' }]);
-  assert.deepEqual(byKit[0].measures, measuresOf([KITS[1], KITS[3]]).measures);
+  const apart = ({ upkeepShare, ...rest }) => rest;
+  assert.deepEqual(apart(byKit[0].measures), apart(measuresOf([KITS[1], KITS[3]]).measures));
   assert.deepEqual(byKit[1].measures, measuresOf([KITS[2]]).measures);
   assert.deepEqual(byKit[2].measures, measuresOf([KITS[0]]).measures);
   assert.equal(byKit[0].measures.deliveryTokensPerCommittedTicket.value, 175);
   assert.equal(byKit.reduce((total, entry) => total + entry.runs, 0), runs.business);
   assert.deepEqual(measuresOf([]).byKit, []);
+});
+
+test('the upkeep share of a kit commit is unknown when runs of another kit lie inside its period', () => {
+  const first = archived({ runId: 'rw-i0', openedAt: day(0), kit: { commit: KIT_A }, args: { nextLifecycleNumber: 10 }, calls: ticketCalls('T-1', 300, 100) });
+  const other = archived({ runId: 'rw-i1', openedAt: day(1), kit: { commit: KIT_B }, args: { nextLifecycleNumber: 12 }, calls: ticketCalls('T-1', 400, 200), readings: dispatches([{ entry: 10, tokens: 300 }], [{ entry: 11, tokens: 200 }]) });
+  const again = archived({ runId: 'rw-i2', openedAt: day(2), kit: { commit: KIT_A }, args: { nextLifecycleNumber: 14 }, calls: ticketCalls('T-1', 100, 100),
+    readings: dispatches([{ entry: 10, tokens: 300 }, { entry: 13, tokens: 5000 }], [{ entry: 11, tokens: 200 }]) });
+  const mixed = measuresOf([first, other, again]), [a, b] = mixed.byKit;
+  assert.equal(a.measures.upkeepShare.value, null, 'the Coach dispatch of entry 13 ran under the other kit');
+  assert.match(a.measures.upkeepShare.reason, /another kit commit/);
+  assert.deepEqual(a.measures.upkeepShare.coverage, { known: 0, total: 2 });
+  assert.deepEqual(b.measures.upkeepShare, measuresOf([other]).measures.upkeepShare);
+  assert.equal(typeof mixed.measures.upkeepShare.value, 'number', 'the whole-archive share is computed as before');
+  const apartRuns = measuresOf([first, again, archived({ runId: 'rw-i3', openedAt: day(3), kit: { commit: KIT_B }, args: { nextLifecycleNumber: 16 }, calls: ticketCalls('T-1', 400, 200) })]);
+  assert.deepEqual(apartRuns.byKit[0].measures.upkeepShare, measuresOf([first, again]).measures.upkeepShare, 'runs of one kit in a row keep their share');
+  assert.equal(typeof apartRuns.byKit[0].measures.upkeepShare.value, 'number');
 });
 
 test('a kit commit that is not a string of hex characters is unrecorded', () => {
