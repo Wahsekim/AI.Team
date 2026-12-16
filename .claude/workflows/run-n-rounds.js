@@ -201,7 +201,7 @@ if (!Array.isArray(A.plan) || A.plan.length === 0) {
     else if (p.brief.length > MAX_BRIEF_CHARS) validationErrors.push(`${at}.brief exceeds ${MAX_BRIEF_CHARS} chars`)
     if (typeof p.isCodeShipping !== 'boolean') validationErrors.push(`${at}.isCodeShipping must be an EXPLICIT boolean — verification opt-out by omission is not allowed`)
     if (p.deliveryRequired !== undefined && typeof p.deliveryRequired !== 'boolean') validationErrors.push(`${at}.deliveryRequired, when given, must be a boolean`)
-    if (p.acceptanceCount !== undefined && !isPosInt(p.acceptanceCount)) validationErrors.push(`${at}.acceptanceCount, when given, must be a positive safe integer: the number of the ticket's acceptance items`)
+    if (p.acceptanceCount !== undefined && !(isPosInt(p.acceptanceCount) && p.acceptanceCount <= 100)) validationErrors.push(`${at}.acceptanceCount, when given, must be an integer from 1 to 100: the number of the ticket's acceptance items`)
     else if (A.standingBatch === true && p.isCodeShipping === true && p.acceptanceCount === undefined) validationErrors.push(`${at}.acceptanceCount is required on a code-shipping item of a standing batch, the number of its acceptance items: a plan without it was prepared by an older kit; finish that launch with that kit, or abandon it and open it again`)
     // checkOnly: the kit resumed work that passed its check in an earlier batch (ADR 0010); the checker alone is dispatched.
     if (p.checkOnly !== undefined && typeof p.checkOnly !== 'boolean') validationErrors.push(`${at}.checkOnly, when given, must be a boolean`)
@@ -375,7 +375,7 @@ const clauseVerdict = (report, count) => {
   const clauses = report && report.clauses
   if (!Array.isArray(clauses) || !Number.isSafeInteger(count) || count < 1 || clauses.length !== count) return { invalid: `clauses must list one entry per acceptance item (${count})` }
   if (clauses.some(c => !c || typeof c !== 'object' || !Number.isInteger(c.clause) || c.clause < 1 || c.clause > count || !CLAUSE_VERDICTS.includes(c.verdict)
-    || typeof c.evidence !== 'string' || !c.evidence.trim() || /[\r\n]/.test(c.evidence) || c.evidence.length > MAX_EVIDENCE))
+    || typeof c.evidence !== 'string' || !c.evidence.trim() || /[\r\n\u2028\u2029]/.test(c.evidence) || c.evidence.length > MAX_EVIDENCE))
     return { invalid: `each clause entry needs an index from 1 to ${count}, a verdict of ${CLAUSE_VERDICTS.join(', ')} and one line of evidence of at most ${MAX_EVIDENCE} characters` }
   if (new Set(clauses.map(c => c.clause)).size !== count) return { invalid: 'each acceptance item must be judged exactly once' }
   const verdicts = clauses.map(c => c.verdict)
@@ -876,7 +876,7 @@ for (let i = 0; i < iters; i++) {
   // for plans the CALLER asserted are per-ticket isolated and dependency-free.
   // A pass rejected for its grounding is a broken checker, not a failed ticket: no later verdict of this run could be trusted.
   if (failurePolicy === 'skip-dependents' && verifierGroundingFailure) {
-    haltReason = `broken-checker halt at iter ${i + 1}: the verifier returned pass=true without valid grounding (${cleanLine(verifierGroundingFailure, 200)}); fix the checker before anything else runs (failurePolicy=skip-dependents)`
+    haltReason = `broken-checker halt at iter ${i + 1}: the verifier's report was rejected (${cleanLine(verifierGroundingFailure, 200)}); fix the checker before anything else runs (failurePolicy=skip-dependents)`
     log(`HALT — ${haltReason}`)
     break
   }

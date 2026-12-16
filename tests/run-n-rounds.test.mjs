@@ -1573,9 +1573,9 @@ test('a plan the PM wrote by hand may leave the count out: its verifier is asked
   assert.ok(!plain.calls.some(call => /CLAUSES:/.test(call.prompt)), 'no clause is asked of a plan that counts none')
   const counted = await run(mkArgs({ plan: [{ ...item, acceptanceCount: 2 }] }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: () => ({ ...pass, clauses: [{ clause: 1, verdict: 'pass', evidence: 'npm test' }] }) })
   assert.equal(counted.result.results[0].verificationStatus, 'failed', 'a hand-written plan that gives the count is held to the clause rule')
-  for (const acceptanceCount of [0, '2', 1.5]) {
+  for (const acceptanceCount of [0, '2', 1.5, 101]) {
     const bad = await run(mkArgs({ plan: [{ ...item, acceptanceCount }] }))
-    assert.ok(bad.result.validationErrors.some(e => /plan\[0\]\.acceptanceCount, when given, must be a positive safe integer/.test(e)), JSON.stringify(acceptanceCount))
+    assert.ok(bad.result.validationErrors.some(e => /plan\[0\]\.acceptanceCount, when given, must be an integer from 1 to 100/.test(e)), JSON.stringify(acceptanceCount))
   }
 })
 

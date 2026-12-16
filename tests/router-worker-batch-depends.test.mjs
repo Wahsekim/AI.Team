@@ -28,10 +28,10 @@ test('a ticket whose check failed skips the tickets that depend on it, transitiv
 });
 
 // A checker that could not prove a clause either way: the ticket is held alone and is not retried.
+const unprovenFirst = (f, n = 0) => ({ verifier: () => ++n === 1 ? { pass: false, staticPass: true, e2ePass: true, summary: 'no test reaches the retry path', failures: [], commandsRun: f.commands.map(command => ({ command, exitCode: 0 })),
+    clauses: [{ clause: 1, verdict: 'unproven', evidence: 'src/list/a.js:1 \u001b[31mno test\u001b[0m reaches it' }] } : checker().verifier() });
 test('an unproven clause holds its ticket alone: its dependents are skipped, the independent ticket is committed, and the next step names the clause to replan', async t => {
-  const f = live(t); let n = 0;
-  const unproven = { verifier: () => ++n === 1 ? { pass: false, staticPass: true, e2ePass: true, summary: 'no test reaches the retry path', failures: [], commandsRun: f.commands.map(command => ({ command, exitCode: 0 })),
-    clauses: [{ clause: 1, verdict: 'unproven', evidence: 'src/list/a.js:1 \u001b[31mno test\u001b[0m reaches it' }] } : checker().verifier() };
+  const f = live(t), unproven = unprovenFirst(f);
   const { open, after } = await runBatch(f, chain('src/list/a.js'), { 'src/list/a.js': '// a\n', 'src/list/d.js': '// d\n' }, {}, unproven);
   assert.deepEqual(after.tickets.map(entry => [entry.id, entry.status, entry.verificationStatus]), [['US-01', 'not-passed', 'unproven'], ['US-02', 'not-run', undefined], ['US-03', 'not-run', undefined], ['US-04', 'passed', undefined]]);
   assert.equal(after.holdAll, false, JSON.stringify(after.findings)); assert.equal(after.runCheck?.fault ?? null, null);
@@ -112,4 +112,11 @@ test('resolve holds the dependents of a rejected ticket, transitively, before th
   assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   assert.deepEqual(log(f, open), ['US-04: Ticket US-04']);
   assert.deepEqual(f.lines('reviews/tickets.jsonl').map(line => [line.ticket, line.outcome]), [['US-01', 'rejected']], 'only the review\'s own outcome counts toward a second rejection');
+});
+
+test('a return whose unproven result holds no list of clauses still closes: after does not stop, and the next step says the clause is not named', async t => {
+  const f = live(t), { result } = await engineRun(f, chain('src/list/a.js'), { 'src/list/a.js': '// a\n', 'src/list/d.js': '// d\n' }, {}, unprovenFirst(f));
+  const after = afterBatch({ ...f.common, result: { ...result, results: result.results.map((entry, i) => i ? entry : { ...entry, verifier: { ...entry.verifier, clauses: {} } }) } });
+  assert.equal(after.errors, undefined, JSON.stringify(after.errors));
+  assert.ok(after.next.some(line => /^US-01 is not committed: its checker could not prove an acceptance clause either way, and the return does not say which/.test(line)), after.next.join('\n'));
 });

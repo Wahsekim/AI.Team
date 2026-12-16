@@ -38,6 +38,7 @@ const FIXTURES = [
   ['empty evidence', report(false, [entry(1, 'fail'), entry(2, 'fail', '')]), 2, 'invalid'],
   ['blank evidence', report(false, [entry(1, 'fail'), entry(2, 'fail', '   ')]), 2, 'invalid'],
   ['evidence on two lines', report(false, [entry(1, 'fail'), entry(2, 'fail', 'npm test\nnpm run lint')]), 2, 'invalid'],
+  ['evidence split by a Unicode line separator', report(false, [entry(1, 'fail'), entry(2, 'fail', 'npm test\u2028npm run lint')]), 2, 'invalid'],
   ['evidence over 300 characters', report(false, [entry(1, 'fail', 'x'.repeat(301))]), 1, 'invalid'],
   ['evidence that is not text', report(false, [entry(1, 'fail'), entry(2, 'fail', 7)]), 2, 'invalid'],
   ['an entry that is not an object', report(false, [entry(1, 'fail'), null]), 2, 'invalid'],
