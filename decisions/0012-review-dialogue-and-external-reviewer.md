@@ -248,8 +248,10 @@ with report schema version 1 and no objection.
     input and appends nothing after the scan. A finding or an error routes the
     first call internal and leaves a contested HIGH `escalated` at the second
     call. Before launch every snapshot file is checked too, by the same
-    built-in check and by the team's scanner when configured; a flagged
-    snapshot has the same two outcomes. When the eligibility of any outgoing
+    built-in check: local pattern matching, no tokens. The team's scanner is
+    not run on the snapshot, since the team's CI scans what is committed; the
+    built-in check is what covers uncommitted work before it leaves. A
+    flagged snapshot has the same two outcomes. When the eligibility of any outgoing
     byte, snapshot included, is uncertain, the review is internal. No file is
     redacted and credited as read. What may leave the machine is the checked
     prompt and the snapshot, nothing else; team files are in neither. A
