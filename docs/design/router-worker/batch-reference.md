@@ -179,12 +179,15 @@ budget per ticket. Those come from the team.
    batch; the kit's signals read the first two and the effects of adoptions
    the third ([kit-signals.md](../../kit-signals.md), "The context reading",
    "The dispatch reading" and "Effect of an adoption").
+   It holds `planChecks`, each plan check's mode, whether it applied and its
+   findings (see "Plan checks"), kept apart from the arguments and the briefs.
 
    With `--receipt`, `before` prints a receipt in the place of the record, and
    writes the same record. The receipt holds `runId`, the record's `digest`,
    `record` (the absolute path of `rw-batch.json`), `ceiling`, `startedAsIs`
    and `preexisting` when the batch started as is, `runsAgain` when present,
    `resumes: [{ticket, patch}]` when a ticket resumes a patch,
+   `planHints` (each finding of a plan check in `hint` mode, one line each) when there is one,
    `reviewEstimate` (below), `triggerChanges` (the counts and the first 5 added and removed entries, with
    `more` naming how many more the record holds), `outsideCommits`, `smoke`
    (whether a passing live smoke is on record for the pinned kit and the
@@ -2723,6 +2726,50 @@ Limits:
 - No seed file is shipped: a team writes `profiles/packages.json` by hand from
   the shape above.
 
+## Plan checks
+
+`before` runs two checks of the tickets, right after their fields are
+checked; `rw-batch.mjs plan-check DRAFT.json --instance <instance-root>` runs
+only these on a draft and writes nothing.
+
+- `suite-order`: a suite-wide ticket comes after every ticket of the batch
+  that is neither suite-wide nor depends on it (`dependsOn`, directly or
+  through other tickets of the batch). A ticket is
+  suite-wide when one of its `paths` matches a pattern of `suiteWide.paths`
+  (the glob form of the review triggers) or its goal or acceptance contains a
+  word of `suiteWide.words` as a whole word (case ignored).
+- `unnamed-reference`: a sentence of the goal or the acceptance that points
+  ("here", "this folder", "a later ticket", "later batch", "a follow-up") and
+  names no path (a word with a `/`) and no ticket id (the kit's id form with
+  a digit and a `#` or `-`); and quoted text in the acceptance that points
+  ("this file", "that section", "here", "above", "below"). It has false
+  positives: it only ever hints.
+
+The team's `profiles/plan-checks.json`, optional:
+`{"schemaVersion": 1, "suiteWide": {"paths": [...], "words": [...]}, "rules":
+{"suite-order": "refuse", "unnamed-reference": "hint"}}`. A mode is `off`,
+`hint` or `refuse`; `unnamed-reference` takes `off` or `hint`. Without the file
+or the key, `suite-order` is `hint` when `suiteWide` is given and `off`
+otherwise, and `unnamed-reference` is `hint`. A file that is not valid JSON or
+not this shape refuses the batch (`BATCH_REFUSED`), naming the file and the fix.
+
+A finding of a rule in `refuse` mode refuses the batch with
+`PLAN_CHECK_REFUSED`; a hint never refuses. The record keeps `planChecks:
+{<rule>: {mode, applied, findings: [{ticket, text}]}}`; `applied` is false
+when the mode is `off` or no ticket is suite-wide. `kit-measures.mjs` counts,
+per rule, the batches where it applied, those with a finding and the findings:
+the evidence for moving a rule from `hint` to `refuse`.
+
+`plan-check` prints `{planChecks}` in the same shape. Its exit codes are a
+contract: 0 no finding or hints only, 1 a rule in `refuse` mode found
+something, 2 wrong arguments, a draft that cannot be read (not JSON, or a
+ticket without an id, a goal, acceptance or paths) or a malformed
+configuration. With exit 1 it prints one line per finding on stderr,
+`PLAN_CHECK_REFUSED <rule> <ticket>: <text>`, which no other outcome prints.
+The draft may come before or after `--instance <instance-root>`, so the
+command serves as the check of a lesson clause (`docs/lessons-enforced.md`),
+which appends its sample last.
+
 ## Refusals (`BATCH_REFUSED`)
 
 - The team is not live in Router/Worker mode, a mode switch was interrupted, or
@@ -2759,11 +2806,12 @@ Limits:
   (`REVIEW_OVER_AUTHORIZATION`): move flagged tickets to a later batch (see
   "Reviewer call estimate").
 - The launch preflight or the isolation check does not pass.
+- `profiles/plan-checks.json` is not valid (see "Plan checks").
 
 The limits not being the ones the ledger binds is refused with its own code,
 `LIMITS_NOT_BOUND`, and a ticket whose runs without a commit reached the cap with
 `TICKET_ATTEMPTS_EXHAUSTED`, and a previous batch not yet merged or abandoned
-with `PREVIOUS_BATCH_UNDELIVERED` ("Delivery after settle"). `commit` and `review-brief` refuse a failed
+with `PREVIOUS_BATCH_UNDELIVERED` ("Delivery after settle"). A plan check in `refuse` mode that finds something refuses with `PLAN_CHECK_REFUSED` ("Plan checks"). `commit` and `review-brief` refuse a failed
 push-gate check with `PUSH_GATE_FAILED` ("The push-gate check"), and `after` and `commit` refuse a
 verification environment changed since `before` with `VERIFICATION_ENV_CHANGED`
 ("The verification environment").

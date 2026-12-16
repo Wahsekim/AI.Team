@@ -1,0 +1,105 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { globOf, relativePath } from './review-triggers.mjs';
+import { TICKET_ID } from './ticket-id.mjs';
+
+// The plan checks of a batch draft (batch-reference.md, "Plan checks"): rules a team proved by hand, run by before and by
+// rw-batch.mjs plan-check. Each rule's mode comes from the team's profiles/plan-checks.json.
+export const PLAN_CHECKS = 'profiles/plan-checks.json', REFUSED = 'PLAN_CHECK_REFUSED';
+const MODES = ['off', 'hint', 'refuse'];
+
+// Text that is not text is another check's to refuse, by its field.
+const proseOf = ticket => [ticket.goal, ...(Array.isArray(ticket.acceptance) ? ticket.acceptance : [])].filter(text => typeof text === 'string');
+const lower = text => text.toLowerCase();
+const wholeWord = word => new RegExp(`(^|[^\\p{L}\\p{N}_])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}_])`, 'iu');
+const suiteWide = (ticket, { paths = [], words = [] }) => ticket.paths.some(path => paths.some(pattern => globOf(pattern).test(path)))
+  || words.some(word => proseOf(ticket).some(text => wholeWord(word).test(text)));
+
+// The ids after position i that depend on its ticket, directly or through tickets between them: one pass in order, so only backward links count.
+const dependentsOf = (tickets, i) => tickets.slice(i + 1).reduce((held, later) => ((later.dependsOn ?? []).some(id => held.has(lower(id))) ? new Set([...held, lower(later.id)]) : held), new Set([lower(tickets[i].id)]));
+
+function suiteOrder(tickets, config) {
+  const wide = ticket => suiteWide(ticket, config.suiteWide);
+  return tickets.flatMap((ticket, i) => {
+    if (!wide(ticket)) return [];
+    const dependents = dependentsOf(tickets, i), after = tickets.slice(i + 1).filter(later => !wide(later) && !dependents.has(lower(later.id))).map(later => later.id);
+    return after.length ? [{ ticket: ticket.id, text: `changes what the whole test suite loads; place it after ${after.join(', ')}` }] : [];
+  });
+}
+
+const VAGUE = /\b(here|this folder|a later ticket|later batch|a follow-up)\b/i;
+const DEICTIC = /\b(this|that) (folder|directory|file|document|page|section|table)\b|\b(here|above|below)\b/i;
+const PATH = /[\w.-]\/[\w.-]/;
+// A ticket id in prose: the kit's id form, with a digit, and a '#' or '-' that sets it apart from a plain word or a number.
+const namesTicket = sentence => sentence.split(/[\s,;:()'"]+/).map(word => word.replace(/[.!?]+$/, ''))
+  .some(word => TICKET_ID.test(word) && /\d/.test(word) && /[A-Za-z#]/.test(word) && /[#-]/.test(word));
+const quotedIn = text => [...text.matchAll(/'([^']+)'|"([^"]+)"/g)].map(match => match[1] ?? match[2]);
+
+function unnamedReference(tickets) {
+  return tickets.flatMap(ticket => [
+    ...proseOf(ticket).flatMap(text => text.split(/(?<=\.)\s+/)).filter(sentence => VAGUE.test(sentence) && !PATH.test(sentence) && !namesTicket(sentence))
+      .map(sentence => ({ ticket: ticket.id, text: `points without a name: ${sentence}` })),
+    ...proseOf({ acceptance: ticket.acceptance }).flatMap(quotedIn).filter(quoted => DEICTIC.test(quoted)).map(quoted => ({ ticket: ticket.id, text: `text to write points without a name: '${quoted}'` })),
+  ]);
+}
+
+// `fallback`: the mode when the file names none. `applies`: whether the batch holds a ticket the rule judges.
+const RULES = {
+  'suite-order': { modes: MODES, fallback: config => (config.suiteWide ? 'hint' : 'off'), applies: (tickets, config) => tickets.some(ticket => suiteWide(ticket, config.suiteWide)), find: suiteOrder },
+  'unnamed-reference': { modes: ['off', 'hint'], fallback: () => 'hint', applies: tickets => tickets.length > 0, find: unnamedReference },
+};
+export const RULE_NAMES = Object.keys(RULES);
+
+const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const keysWithin = (value, keys) => isObject(value) && Object.keys(value).every(key => keys.includes(key));
+const listOf = (value, check) => Array.isArray(value) && value.length > 0 && value.every(check) && new Set(value).size === value.length;
+const word = value => typeof value === 'string' && value.length > 0 && value.length <= 100 && value === value.trim();
+
+// The configuration's problem in one sentence, or null.
+function configProblem(config) {
+  if (!keysWithin(config, ['schemaVersion', 'suiteWide', 'rules']) || config.schemaVersion !== 1) return 'it holds schemaVersion 1 and optionally suiteWide and rules, nothing else';
+  const { suiteWide: wide, rules = {} } = config;
+  if (wide !== undefined && (!keysWithin(wide, ['paths', 'words']) || !Object.keys(wide).length || (wide.paths !== undefined && !listOf(wide.paths, relativePath)) || (wide.words !== undefined && !listOf(wide.words, word))))
+    return 'suiteWide holds paths (relative glob patterns, each once) and words (each once), each a non-empty list';
+  if (!isObject(rules)) return `rules maps a rule (${RULE_NAMES.join(', ')}) to its mode`;
+  for (const [name, mode] of Object.entries(rules)) {
+    if (!Object.hasOwn(RULES, name)) return `${name} is not a plan check; the checks are ${RULE_NAMES.join(', ')}`;
+    if (!RULES[name].modes.includes(mode)) return `${name} takes ${RULES[name].modes.slice(0, -1).join(', ')} or ${RULES[name].modes.at(-1)}`;
+  }
+  if (rules['suite-order'] && rules['suite-order'] !== 'off' && !wide) return 'suite-order needs suiteWide, the paths and words of a ticket that changes what the whole test suite loads';
+  return null;
+}
+
+// The team's configuration, `{ config }`, or `{ problem }`; an absent file is the empty configuration.
+export function loadPlanChecks(instance) {
+  let text;
+  try { text = readFileSync(join(instance, PLAN_CHECKS), 'utf8'); } catch (error) { if (error?.code === 'ENOENT') return { config: { schemaVersion: 1 } }; return { problem: `${PLAN_CHECKS} cannot be read (${error?.code ?? error?.message})` }; }
+  let config; try { config = JSON.parse(text); } catch { return { problem: `${PLAN_CHECKS} is not valid JSON. Correct it, or remove it to run the checks with their default modes` }; }
+  const problem = configProblem(config);
+  return problem ? { problem: `${PLAN_CHECKS} is not valid: ${problem}. Correct it, or remove it to run the checks with their default modes` } : { config };
+}
+
+// Each rule's mode, whether it applied to these tickets and what it found: `{ <rule>: { mode, applied, findings: [{ ticket, text }] } }`.
+export function runPlanChecks(tickets, config) {
+  return Object.fromEntries(Object.entries(RULES).map(([name, rule]) => {
+    const mode = config.rules?.[name] ?? rule.fallback(config), applied = mode !== 'off' && rule.applies(tickets, config);
+    return [name, { mode, applied, findings: applied ? rule.find(tickets, config) : [] }];
+  }));
+}
+
+const lines = (checks, mode) => Object.entries(checks).filter(([, check]) => check.mode === mode).flatMap(([name, check]) => check.findings.map(found => `${name} ${found.ticket}: ${found.text}`));
+export const hintLines = checks => lines(checks, 'hint');
+export const refusedLines = checks => lines(checks, 'refuse');
+
+// For before: `{ checks }` to seal, and `refusal` when the configuration is malformed or a refuse rule found something.
+export function planChecksOf({ instance, tickets }) {
+  const loaded = loadPlanChecks(instance);
+  if (loaded.problem) return { refusal: { reason: `${loaded.problem}. Nothing was started` } };
+  const checks = runPlanChecks(tickets, loaded.config), refused = refusedLines(checks);
+  return { checks, ...(refused.length ? { refusal: { reason: `The plan checks refuse this batch: ${refused.join('; ')}. Reorder or rewrite the tickets; nothing was started`, code: REFUSED } } : {}) };
+}
+
+// A draft the rules can read: tickets, each with an id, a goal, acceptance, paths and, optionally, dependsOn.
+const strings = value => Array.isArray(value) && value.every(item => typeof item === 'string');
+export const draftReadable = draft => isObject(draft) && Array.isArray(draft.tickets) && draft.tickets.length > 0 && draft.tickets.every(ticket => isObject(ticket)
+  && typeof ticket.id === 'string' && typeof ticket.goal === 'string' && strings(ticket.acceptance) && strings(ticket.paths) && (ticket.dependsOn === undefined || strings(ticket.dependsOn)));

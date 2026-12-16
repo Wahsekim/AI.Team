@@ -30,17 +30,19 @@ const row = (label, m) => m.value === null ? `${label.padEnd(44)} unknown: ${m.r
 const rows = (label, value) => isMeasure(value) ? [row(label, value)] : Object.entries(value).map(([key, m]) => row(`${label}: ${key}`, m));
 
 let archive, scanLog; try { archive = readArchive(instance); scanLog = readScanLog(instance); } catch (error) { console.error(`kit-measures: the archive cannot be read: ${error.message}`); process.exit(2); }
-const record = measuresOf(archive, scanLog), { runs, smoke, measures, scans } = record;
+const record = measuresOf(archive, scanLog), { runs, smoke, measures, scans, planChecks } = record;
 const tallied = value => Object.entries(value).map(([key, n]) => `${key} ${n}`).join(', ') || 'none';
 const { recorded, candidatesPerScan: perScan, decisions, ceilings, tokens } = scans;
 const scanRows = [`Deepening scans recorded, by outcome: ${tallied(recorded.value)}`,
   `  candidates per accepted scan: ${perScan.value === null ? `unknown: ${perScan.reason}` : `${number(perScan.value)} (${perScan.numerator} / ${perScan.denominator})`}`,
   `  candidates by decision: ${tallied(decisions.value)}`, `  scans at a ceiling: ${ceilings.value.fiveCandidates} with 5 candidates, ${ceilings.value.threeTickets} with 3 tickets`,
   `  metered scan tokens: ${number(tokens.value)} (${tokens.metered} of ${tokens.attempts} attempts metered)`];
+const planRows = [`Plan checks recorded: ${planChecks.recorded.value} of ${planChecks.recorded.total} business batches`,
+  ...Object.entries(planChecks.rules).map(([name, rule]) => `  ${name}: applied in ${rule.applied}, a finding in ${rule.withFindings}, ${rule.findings} findings`)];
 if (json) process.stdout.write(JSON.stringify(record, null, 2) + '\n');
 else {
   const damaged = Object.entries(runs.damaged).map(([file, n]) => `${file} ${n}`).join(', ') || 'none';
   process.stdout.write([`Archived runs: ${runs.archived} (${runs.business} business, ${runs.smoke} smoke, ${runs.unclassified} unclassified); damaged records: ${damaged}`,
     `Smoke runs, left out: ${smoke.runs} (${smoke.metered} metered: ${smoke.calls} calls, ${number(smoke.callTokens)} call tokens, ${number(smoke.reviewTokens)} review tokens, ${smoke.committedTickets} committed tickets)`,
-    ...Object.entries(measures).flatMap(([key, value]) => rows(LABELS[key] ?? key, value)), ...scanRows].join('\n') + '\n');
+    ...Object.entries(measures).flatMap(([key, value]) => rows(LABELS[key] ?? key, value)), ...scanRows, ...planRows].join('\n') + '\n');
 }

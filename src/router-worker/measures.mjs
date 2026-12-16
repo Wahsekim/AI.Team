@@ -7,6 +7,7 @@ import { isSmoke } from './smoke-verify.mjs';
 import { SCAN_FILE } from './review-periodic.mjs';
 import { MAX_CANDIDATES } from './scan.mjs';
 import { DECISIONS_FILE, TICKETS_PER_SCAN } from './scan-decisions.mjs';
+import { RULE_NAMES } from './plan-checks.mjs';
 
 // The kit's efficiency measures, computed from the archived batches of a team (docs/kit-measures.md). Reads only, no model.
 const FILES = { batch: 'batch.json', after: 'after.json', result: 'return.json', settlement: 'settlement.json', commit: 'commit.json', abandoned: 'abandoned.json' };
@@ -216,6 +217,15 @@ function scanMeasures({ scans, decisions }, runs) {
   };
 }
 
+// The plan checks each business batch sealed when it opened: per rule, the evidence a team reads before it moves a rule from hint to refuse.
+const ruleRecord = check => typeof check?.applied === 'boolean' && Array.isArray(check.findings);
+function planCheckMeasures(business) {
+  const recorded = business.filter(run => RULE_NAMES.every(name => ruleRecord(run.batch.planChecks?.[name])));
+  const ofRule = name => { const applied = recorded.map(run => run.batch.planChecks[name]).filter(check => check.applied);
+    return { applied: applied.length, withFindings: applied.filter(check => check.findings.length).length, findings: sum(applied, check => check.findings.length), unit: 'batches where the rule applied, batches with a finding, findings' }; };
+  return { recorded: { value: recorded.length, unit: 'business batches whose record holds the plan checks', total: business.length }, rules: Object.fromEntries(RULE_NAMES.map(name => [name, ofRule(name)])) };
+}
+
 export function measuresOf(archived, scanLog = { scans: [], decisions: [] }) {
   const runs = archived.map(trusted), business = runs.filter(run => run.kind === 'business'), smoke = runs.filter(run => run.kind === 'smoke');
   return {
@@ -224,5 +234,6 @@ export function measuresOf(archived, scanLog = { scans: [], decisions: [] }) {
     smoke: smokeLine(smoke),
     measures: { ...tokenMeasures(business), upkeepShare: upkeepShare(business), ...reviewMeasures(business), ...commitMeasures(business), ...runMeasures(business) },
     scans: scanMeasures(scanLog, runs),
+    planChecks: planCheckMeasures(business),
   };
 }
