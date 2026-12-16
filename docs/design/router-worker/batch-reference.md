@@ -34,6 +34,7 @@ the kit does not cover. The runbook sends you to a section here by its title.
 | `sensitivePaths` | Paths whose tickets Security always reviews ([ADR 0011](../../../decisions/0011-router-worker-batch-review.md), decision 6). They are judged against `paths`, which is what bounds the worker, not against the plan: a ticket whose grant covers a sensitive path, or lies under one, is declared sensitive (`sensitivePath:<entry>`). An entry written as a bare folder (`src/auth`) guards everything under it. At least one entry |
 | `riskFlags` (optional) | 1 to 10 plain names (`auth`, `payments`), each named once. Each declares the ticket sensitive (`riskFlag:<name>`). What a ticket declares is frozen in the record as its `declared` list. A declared-sensitive ticket that passed and changed something is flagged for Security on every changed path, even when no trigger matches, and is not committed without a passed Security verdict; one that changed nothing is not committed, so it is not flagged |
 | `lessons` (optional) | 1 to 10 lesson ids of `agents/lessons.md` (`L07`), each named once: the lessons the PM applied when planning the ticket. "before" refuses an id the instance's index does not hold, naming it, and freezes the list in the ticket's entry of the record. Planning data only: it grants nothing and is not put in the briefs. `scripts/lessons-stats.sh` counts it as a citation once the kit committed the ticket (see `agents/coach.md`, Lessons Regime) |
+| `readFirst` (optional) | 1 to 20 files of the product the exec worker reads before anything else, each once, as literal repository-relative paths (no pattern, no folder grant, no `..`). Reading is not writing: a file need not be in the ticket's `paths`, and the field grants no write. Only the exec brief carries it, with a note saying so; the check brief does not. Frozen in the ticket's entry of the record when given; absent, the record, the compiler's input and the briefs are what they are without it. A ticket of a package may name outside the package's folder only a file its interfaces match (see "Packages of one repository"). The plan check `read-first-missing` hints at a file that does not exist (see "Plan checks") |
 | `commitMessage` (optional) | The message of the ticket's commit, one line; by default `<id>: <title>` |
 | `dependsOn` (optional) | Ids of tickets this one builds on: an earlier ticket of the batch, or a ticket of an archived batch. Frozen in the record (`[]` when absent); an escalated ticket blocks every ticket that depends on it, directly or through others (see "Review verdict, commit gate and escalation"). Inside the batch it is a delivery dependency: the kit commits a ticket only when every ticket of the batch it depends on, directly or through others, is committed, or passed and changed nothing (see "After", step 8, and "Resolve"). A dependency on a ticket of an archived batch is not checked at commit (see "Not covered") |
 | `sharedPaths` (optional) | Exact files of the ticket's own `paths` (no folder grant) that one earlier ticket of the batch also claims: the owner, which this ticket lists in `dependsOn`. A ticket that drops a database column can then fix the seeder another ticket owns. Each file has one owner and this one follower: "before" refuses a file no other ticket claims, a third ticket on it (split the batch), an owner that runs later or is not in `dependsOn`, an owner that writes the file in another case, and a shared file either ticket moves or deletes; every other path stays disjoint. The kit sees only the final tree, so the file goes whole into the follower's commit, with the owner's edit in it; the owner's commit holds its other files. While the follower did not run, the file is the owner's. The file counts for both tickets' review triggers: an owner whose only change is the shared file is still reviewed, and its brief holds the file's diff, which carries the follower's edit too; the follower is flagged on the file for the owner's declared reasons (`riskFlags`, `setupCommands`, sensitive paths) as well as its own. When the follower does not pass, or a review or the file check holds it, its owner is held with it (`waitsOn` names the follower; the owner's edit cannot be split out of the file), and both are set aside; the file check judges the tree without an owner its follower holds. `after` records each shared file that changed as `shared: [{path, owner, follower}]`. Limit: the follower's patch holds the shared file with both edits and the owner's patch does not, so a held pair is replanned together; a replan of the owner alone loses its edit of the file. Frozen in the record when given |
@@ -2683,8 +2684,8 @@ names, and refuses the batch, naming the condition, when one does not hold:
   (title, goal, acceptance, commit message, paths, expected paths,
   `dependsOn`, `sharedPaths`, declared risk, methods, lessons, package, its
   own verification commands), and the batch's verification commands are the
-  same. `resume`, `replan`, `earlierRuns` and `continues` are not compared;
-  the estimate is not sealed;
+  same. `resume`, `replan`, `earlierRuns` and `continues` are not compared,
+  nor `readFirst`, which only an exec call reads; the estimate is not sealed;
 - the patch changes exactly the paths that batch recorded as the ticket's
   changes; and once every resumed patch is applied, those paths hold, as Git
   would record them, the entries that close sealed. A patch edited since it
@@ -2743,6 +2744,9 @@ key, or breaks a rule above. With the file read, it refuses:
 - a ticket whose `paths`, `moves` or `deletes` reach outside its package's
   folder, naming the path: one ticket per package; what two packages share goes
   through an interface file with a ticket of its own and `dependsOn`;
+- a ticket whose `readFirst` names a file outside its package's folder that
+  no interface of the package matches, naming the path: its brief lets it read
+  only the interfaces outside the folder;
 - a ticket that would verify with a package command the batch's
   `verificationCommands` do not list, naming it. A ticket with
   `verificationCommands` of its own keeps them, and the package's are not used.
@@ -2807,7 +2811,7 @@ Limits:
 
 ## Plan checks
 
-`before` runs two checks of the tickets, right after their fields are
+`before` runs three checks of the tickets, right after their fields are
 checked; `rw-batch.mjs plan-check DRAFT.json --instance <instance-root>` runs
 only these on a draft and writes nothing.
 
@@ -2823,20 +2827,27 @@ only these on a draft and writes nothing.
   a digit and a `#` or `-`); and quoted text in the acceptance that points
   ("this file", "that section", "here", "above", "below"). It has false
   positives: it only ever hints.
+- `read-first-missing`: a `readFirst` path that is not a file of the
+  product's work tree, and that no earlier ticket of the batch names in its
+  `paths` (a folder grant covering it counts) or `expectedPaths`, since an
+  earlier ticket may create it. It applies only when a ticket has `readFirst`
+  and the product root is known: `before` reads it from the mode profile, and
+  `plan-check` too, which skips the rule when the profile cannot be read. It
+  only ever hints, and is in the record only when a ticket has `readFirst`.
 
 The team's `profiles/plan-checks.json`, optional:
 `{"schemaVersion": 1, "suiteWide": {"paths": [...], "words": [...]}, "rules":
 {"suite-order": "refuse", "unnamed-reference": "hint"}}`. A mode is `off`,
-`hint` or `refuse`; `unnamed-reference` takes `off` or `hint`. Without the file
-or the key, `suite-order` is `hint` when `suiteWide` is given and `off`
-otherwise, and `unnamed-reference` is `hint`. A file that is not valid JSON or
+`hint` or `refuse`; `unnamed-reference` and `read-first-missing` take `off` or
+`hint`. Without the file or the key, `suite-order` is `hint` when `suiteWide`
+is given and `off` otherwise, and the other two are `hint`. A file that is not valid JSON or
 not this shape refuses the batch (`BATCH_REFUSED`), naming the file and the fix.
 
 A finding of a rule in `refuse` mode refuses the batch with
 `PLAN_CHECK_REFUSED`; a hint never refuses. The record keeps `planChecks:
 {<rule>: {mode, applied, findings: [{ticket, text}]}}`; `applied` is false
-when the mode is `off` or no ticket is suite-wide. `kit-measures.mjs` counts,
-per rule, the batches where it applied, those with a finding and the findings:
+when the mode is `off` or the rule found no ticket to judge. `kit-measures.mjs` counts,
+per rule, over the batches whose record holds it, the batches where it applied, those with a finding and the findings:
 the evidence for moving a rule from `hint` to `refuse`.
 
 `plan-check` prints `{planChecks}` in the same shape. Its exit codes are a

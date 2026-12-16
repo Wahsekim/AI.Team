@@ -138,7 +138,9 @@ if (process.argv[2] === 'plan-check') {
   if (!draftReadable(draft)) fail(`${file} is not a batch draft: tickets, each with an id, a goal, acceptance, paths and optionally dependsOn`);
   const loaded = loadPlanChecks(resolve(root));
   if (loaded.problem) fail(loaded.problem);
-  const checks = runPlanChecks(draft.tickets, loaded.config);
+  // The product root, as before finds it; a profile that cannot be read leaves only the rules that need it out.
+  let productRoot; try { productRoot = JSON.parse(readFileSync(join(resolve(root), 'profiles/team-mode.json'), 'utf8')).spec?.project?.productRoot; } catch { productRoot = undefined; }
+  const checks = runPlanChecks(draft.tickets, loaded.config, typeof productRoot === 'string' ? productRoot : undefined);
   print({ planChecks: checks });
   for (const line of refusedLines(checks)) console.error(`${REFUSED} ${line}`);
   process.exit(refusedLines(checks).length ? 1 : 0);

@@ -78,6 +78,9 @@ export function packagedTickets(batch, team) {
     need(own, `Ticket ${ticket.id} names package ${ticket.package}, which ${PACKAGES} does not list (known: ${team.packages.map(entry => entry.name).join(', ') || 'none'})`);
     const outside = written(ticket).find(path => !path.startsWith(`${own.dir}/`));
     need(outside === undefined, `Ticket ${ticket.id} writes ${outside}, outside the folder of its package ${own.name} (${own.dir}/): ${SHARED}`);
+    // The brief tells its workers to read outside the folder only the interface files.
+    const unread = (ticket.readFirst ?? []).find(path => !path.startsWith(`${own.dir}/`) && !own.interfaces.some(pattern => globOf(pattern).test(path)));
+    need(unread === undefined, `Ticket ${ticket.id} reads first ${unread}, outside the folder of its package ${own.name} (${own.dir}/) and in none of its interfaces (${own.interfaces.join(', ') || 'none'}); its brief lets it read only those outside the folder. Drop the path from readFirst, or add it to the package's interfaces`);
     if (ticket.verificationCommands || !own.verificationCommands) return ticket;
     const unlisted = own.verificationCommands.find(command => !batch.verificationCommands.includes(command));
     need(unlisted === undefined, `Ticket ${ticket.id}: package ${own.name} verifies with ${unlisted}, which is not one of the batch's verificationCommands; add it to the batch's verificationCommands, or give the ticket its own verificationCommands, chosen from the batch's list`);
