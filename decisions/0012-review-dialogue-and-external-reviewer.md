@@ -64,12 +64,18 @@ with report schema version 1 and no objection.
    when it is declared not obtained under decision 10, or when `abort` runs.
    Adverse outcomes and escalations are written once, at finalization. `abort`
    finalizes a provisional review as unobjected and an objected review under
-   decision 10. Each state change names the state it leaves and is refused
-   when the stored state differs, so two concurrent commands cannot both
-   apply. State is written as verdicts are today (temporary file, then
-   rename); a restart resumes from the stored state and never asks for a new
-   first answer once one is sealed. An objection is refused once the review
-   is final.
+   decision 10. Finalization is one recoverable step: the kit writes a
+   finalization intent (review key, finding results, outcome and escalation
+   lines), then the history (skipping lines already there, as `recordOutcomes`
+   does today), then the verdicts, then `final`. A command that finds an
+   intent without `final` completes it first. An objection is refused once the
+   review has an intent. Each state change names the state it leaves and is
+   refused when the stored state differs. Objection, `review`, `resolve` and
+   `abort` hold the product's command lease (`acquireLease` with `command:
+   true` in `lease.mjs`, as `resolve` and `commit` do today) from check to
+   last write. State and intent are written as verdicts are today (temporary
+   file, then rename); a restart never asks for a new first answer once one is
+   sealed.
 6. **Objection.** `rw-batch.mjs review --object OBJECTION.json --reviewer
    <security|architect> --instance <root>`, once per review. The file lists
    contested HIGH ids, each a HIGH id of the sealed first answer, each once.
@@ -126,23 +132,30 @@ with report schema version 1 and no objection.
     keeps a contested HIGH while Architect has an uncontested HIGH on the same
     ticket; the ticket is held for the owner and both results are recorded.
     The PM does not file a held ticket again before the owner answers.
-12. **Record.** Per HIGH finding: id, rule, ticket, file, line, and its result
-    from decision 9. A later resolution (the run and ticket whose review passed
-    the resumed work, or the owner's answer) is a separate entry linked by the
-    id. LOW findings are counted. An escalation and its owner to-do carry the
-    finding's one-line summary, the objection reason, the reviewer's
-    second-answer reason and the transcript's path and digest. The exchange
-    itself stays in the transcript.
+12. **Record.** Results only. A HIGH finding's identity is its originating
+    review key (run id, reviewer and brief attempt from the verdict record,
+    and the ticket) plus its report-local id, which alone can recur across
+    runs. Per finding the record keeps that identity, rule, file, line and its
+    result from decision 9. A later resolution (the run and ticket whose
+    review passed the resumed work, or the owner's answer) is a separate entry
+    linked by that identity. LOW findings are counted. An escalated finding
+    and its owner to-do carry one rationale: the finding's one-line summary,
+    the reviewer's one-line reason for `kept` or, with no second answer, why
+    it is unavailable (absent, invalid, not obtained, continuation refused),
+    and the transcript's or stream's path and digest.
 13. **Checker verdicts are not contested.** Their remedy stays the fix-retest
     path and, for an unproven clause, a new plan.
 14. **A rejected patch is reviewed again by the role that rejected it.** A
     ticket that resumes held work, as ADR 0011's amendment "a rejection counts
     with the work it resumes" recognizes it, is reviewed by every role whose
-    `accepted-by-author` or `escalated` result held that work, whatever the
-    current triggers and declarations say. Its brief carries that role's
-    earlier findings (ADR 0011 decision 11). Work that amendment does not
-    recognize (a copy edited outside `reviews/held/`, work done again from
-    nothing) is new work and gets the reviews its triggers give.
+    `accepted-by-author` or `escalated` result held that work, or whose
+    archived `rejected` outcome (the legacy value in `escalations.mjs`) did,
+    whatever the current triggers and declarations say. Its brief carries that
+    role's earlier findings (ADR 0011 decision 11); for an external review
+    they must pass decision 20, else that review is internal. Work that
+    amendment does not recognize (a copy edited outside `reviews/held/`, work
+    done again from nothing) is new work and gets the reviews its triggers
+    give.
 
 ### Part B: the external reviewer
 
@@ -161,19 +174,28 @@ with report schema version 1 and no objection.
     smoke has passed on them. Until then every review is internal, and the
     install line and the dashboard say "external reviewer on, not released in
     this kit: all reviews internal".
-17. **One routing path.** `rw-batch.mjs review-brief` routes. For a role routed
-    external it runs the external call itself and records the judged first
-    answer, or records the fallback reason and prints the internal brief.
-    `review` refuses a transcript for a brief routed external unless its
-    fallback is recorded. One brief has one first answer, so the PM cannot
-    choose between two reports. `review --no-answer` is refused for a brief
-    routed external; a provider failure is a recorded fallback (decision 18),
-    and the internal reviewer's own no-answer rule applies after it.
+17. **One routing path.** `rw-batch.mjs review-brief` routes. Before launching
+    either provider it persists, under the command lease of decision 5, a
+    dispatch claim for the review key (route, provider, brief digest). A
+    second `review-brief` for the same key finds the claim and exits without
+    launching. A fallback to internal is a new claim that supersedes the first
+    and names its reason. For a role routed external it runs the external call
+    itself and records the judged first answer, or records the fallback claim
+    and prints the internal brief. `review` refuses a transcript for a brief
+    routed external unless its fallback is recorded. A brief whose
+    verification command failed or timed out is kept unclaimed and nothing is
+    launched; the PM briefs again, as today, or launches that brief as it
+    stands with `review-brief --dispatch`. One brief has one first answer, so
+    the PM cannot choose between two reports. `review --no-answer` is refused
+    for a brief routed external; a provider failure is a recorded fallback
+    (decision 18), and the internal reviewer's own no-answer rule applies
+    after it.
 18. **Fallback before a valid first answer.**
 
     | Condition | Kit behavior | Later external calls in the batch |
     |---|---|---|
     | Setting off or role not listed | Internal, no external attempt | Unchanged |
+    | Dispatch claim for the key already held (decision 17) | Exits, nothing launched | Unchanged |
     | Executable missing or unusable | Internal at once | Internal |
     | Authentication missing, expired or refused | Internal, no interactive login | Internal |
     | Usage limit or provider error | Internal at once, no wait for a reset | Internal |
@@ -190,23 +212,37 @@ with report schema version 1 and no objection.
     The event stream and final message are written to files opened before the
     call; a restart judges what they hold and never makes a second first call
     for the same brief.
-19. **Isolation.** Both calls run in an empty working directory the kit makes
-    per review, with a kit-owned Codex configuration home that has no MCP
-    server, no hook, no trusted project and no user instructions, the
-    executable resolved once to an absolute path with its version recorded,
-    and `--sandbox read-only`. The product tree is never the working
-    directory. The payload frames source, diffs and objection text as quoted
-    data. A sentinel file in the product tree and in the user's home, and an
-    MCP server in the user's own configuration, are shown unreachable before
-    release.
+19. **Isolation.** Both calls run with `--skip-git-repo-check` in an empty
+    working directory the kit makes per review, with a kit-owned Codex
+    configuration home per review that has no MCP server, no hook, no trusted
+    project and no user instructions, and `--sandbox read-only`. The product
+    tree is never the working directory. The payload frames source, diffs and
+    objection text as quoted data. The read-only sandbox, the empty directory
+    and the separate configuration home do not confine filesystem reads, and
+    this record does not claim they do. Only the sentinel test shows
+    confinement: files planted outside the per-review directory (product tree,
+    user's home) are unreadable by the reviewer process, and an MCP server in
+    the user's own configuration is unreachable. It stays the release gate:
+    until it shows this, external review is unreleased and every review is
+    internal. A build may reach it with a separate OS user, a container that
+    mounts only the per-review directory, or another means the test proves;
+    this record does not choose. The executable is resolved once, and its
+    resolved path, version and sha256 are recorded in the evidence manifest: a
+    path proves location, not trust.
 20. **Disclosure check.** The kit checks the exact bytes of each outgoing
     message, the first payload and the objection message, before sending. A
     built-in check looks for private keys, access tokens, authorization and
-    cookie headers, and credential assignments. A team may add a scanner with
-    this contract: it reads one file path argument, exits 0 when clean and 1 on
-    a finding, and any other exit or a timeout is an error. A finding or an
-    error routes the first call internal and leaves a contested HIGH
-    `escalated` at the second call. No file is redacted and credited as read.
+    cookie headers, credential assignments, and personal data (email
+    addresses, phone numbers, postal addresses, identity and payment card
+    numbers). A team may add a scanner with this contract: it reads one file
+    path argument, exits 0 when clean and 1 on a finding, and any other exit
+    or a timeout is an error. The bytes scanned are the bytes sent: the kit
+    builds the final buffer, records its sha256 before launch, runs every
+    check on that buffer, pipes the same buffer to the reviewer's standard
+    input and appends nothing after the scan. A finding or an error routes the
+    first call internal and leaves a contested HIGH `escalated` at the second
+    call. When the eligibility of any outgoing byte is uncertain, the review
+    is internal. No file is redacted and credited as read.
 
     What the payload may hold:
 
@@ -219,52 +255,66 @@ with report schema version 1 and no objection.
     | Required files of decision 21, whole | Any file the disclosure check flags |
     | Verification commands with exit status and recorded output tail | Secrets the verification environment resolves |
     | The kit's objection message (decision 6) | Text the PM wrote outside that message |
-
-21. **Evidence manifest.** For an external review the kit seals a manifest of
-    every required path: the flagged files, every file whose added lines the
-    diff omits, and the held patch when the diff of resumed work is over its
-    cap. Per path it records the kind (as `read-coverage.mjs` decides it), the
-    frozen content digest and the evidence supplied. A required text file is
-    included whole and byte-exact; a file over 256 KB is judged from its diff
-    as for the internal reviewer; a binary file or a link is named. A required
-    image, PDF or notebook, or a required file that cannot be delivered whole,
-    routes the review internal. A file counts as read when the sealed payload
-    holds it, the report lists it as read and its content is unchanged at
-    judgment. This replaces, for this provider only, the transcript row of ADR
-    0011 decision 13; the other rows apply unchanged.
-22. **Invocation and continuity.** The first call is
-    `codex exec --sandbox read-only -C <dir> --json --output-schema <schema>
-    -o <last> -`, the payload on standard input. The session id is
-    `thread.started.thread_id` of its stream. The second call is
-    `codex exec --sandbox read-only -C <dir> resume --json --output-schema
-    <second-schema> -o <second-last> <session id> -`. Sandbox and directory
-    flags come before `resume`, which refuses them after it on CLI 0.175.0. A
-    session is continued by its id only, never by `--last`, and a review is
-    never run as an ephemeral session. The kit records a digest of the session
-    store after the first call; the second answer is accepted only when that
-    store is unchanged before the call, the second stream names the same
-    thread and holds one turn, and its final message passes decision 8.
-    Otherwise decision 10 applies.
+    | The role's own earlier findings on resumed work (decision 14) | Another role's findings |
+ 21. **Evidence manifest.** For an external review the kit seals a manifest of
+     every required path: the flagged files, every file whose added lines the
+     diff omits, the held patch when the diff of resumed work is over its cap,
+     and the ADR text the review list names for the role. Per path it records
+     the kind (as `read-coverage.mjs` decides it), the frozen content digest
+     and the evidence supplied. A required text file is included whole and
+     byte-exact; a file over 256 KB is judged from its diff only when the diff
+     sent holds all its added lines. A file whose added lines the capped diff
+     omits (`overCap` in `review-brief.mjs` shows its removed lines or its
+     name) is included whole if it passes decision 20 and fits
+     `maxPromptBytes`; otherwise the evidence is inadequate and the review is
+     internal. A binary file or a link is named. A required image, PDF or
+     notebook, or a required file that cannot be delivered whole, routes the
+     review internal. A file counts as read when the sealed payload holds it,
+     the report lists it as read and its content is unchanged at judgment.
+     This replaces, for this provider only, the transcript row of ADR 0011
+     decision 13; the other rows apply unchanged.
+22. **Invocation and continuity.** The first call is `codex exec
+    --skip-git-repo-check --sandbox read-only -C <dir> --json --output-schema
+    <schema> -o <last> -`, the payload on standard input. The session id is
+    `thread.started.thread_id` of its stream. The second call is `codex exec
+    --skip-git-repo-check --sandbox read-only -C <dir> resume --json
+    --output-schema <second-schema> -o <second-last> <session id> -`. Sandbox
+    and directory flags come before `resume`, which refuses them after it on
+    CLI 0.175.0. A session is continued by its id only, never by `--last`, and
+    a review is never run as an ephemeral session. The kit records a digest of
+    the session store after the first call. A continuation holds the session
+    exclusively from its check through completion: under the command lease of
+    decision 5, a claim file owned by the batch (run, reviewer, process) is
+    created exclusively in the per-review configuration home before the store
+    check and removed after the second stream ends. The second answer is
+    accepted only when the claim was taken, the store is unchanged before the
+    call, the second stream names the same thread and holds one turn, and its
+    final message passes decision 8; otherwise decision 10 applies.
 23. **Cost.** External usage is recorded per call from the stream, in its own
     unit, as a number or as "unavailable", never as zero for unavailable. It
     is not added to the kit's tokens and not checked against ADR 0011 decision
     23. Settlement, estimates, lifecycle matching, smoke verification and the
     dashboard name the provider of each review. An internal continuation is
-    measured in its transcript and counted in the same reviewer call's
-    300,000.
+    measured in its transcript and counted against the same reviewer call's
+    frozen authorization (`authorizationPerReviewerCall` of the batch's
+    limits, 300,000 by default).
 24. **Release criteria for Part B.** All of these are met and shown in a live
     smoke before the flag of decision 16 is set:
-    - the sentinel test of decision 19;
+    - the sentinel test of decision 19 on the confinement the build chose;
     - the disclosure check of decision 20 on synthetic payloads, including a
-      credential present only in a deleted diff line and one printed by a
-      verification command that exits 0;
+      credential present only in a deleted diff line, one printed by a
+      verification command that exits 0, and synthetic personal data;
+    - both invocations of decision 22 run outside a Git repository, and a
+      resume from the per-review directory after a restart;
+    - the claim of decision 22 held through completion, and an intervening
+      turn shown to be detected and refused;
     - recorded, sanitized fixtures of the Codex event stream for a first call,
       a resumed call, and the failures of decision 18;
     - on the pinned CLI version: exact event shapes and order, the resumed
-      thread's identity, whether the stream shows an intervening turn, schema
-      enforcement on resume, usage totals, authentication and quota failure
-      signatures, exit codes, retries, behavior on forced stop, and running
-      with a kit-owned configuration home;
+      thread's identity, schema enforcement on resume, usage totals,
+      authentication and quota failure signatures, exit codes, retries,
+      behavior on forced stop, and running with a kit-owned configuration
+      home;
     - `timeoutSeconds` and `maxPromptBytes` set from the fixtures: bytes
       counted as the UTF-8 bytes of standard input, headroom left in the
       context for the answer, and the process stopped at the first failure
