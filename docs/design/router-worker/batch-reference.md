@@ -713,7 +713,8 @@ their shell:
 | the same with the product root unquoted, when its path needs no quotes | approved |
 | the same command alone, when the shell is at the product root | approved |
 | any other text: an argument added, two commands joined, a pipe, another folder, a command of the team's list that is not this batch's | refused, and the refusal names the commands that run |
-| a confirmed command asked to run outside the sandbox | refused |
+| exec worker or checker, the kit's search in one of the forms above (`node "<kit>/scripts/rw-search.mjs" grep ...` or `files ...`, see [write-boundary.md](write-boundary.md), "The search") | approved; never counted as a run of a verification command |
+| a confirmed command or the search asked to run outside the sandbox | refused |
 | the Guardian, any command | refused |
 | any worker when no batch is open | refused |
 | any subagent when the boundary file is missing or was changed | refused |
@@ -721,8 +722,9 @@ their shell:
 
 The text must be the confirmed command exactly; only spaces and line breaks
 around it are ignored. A worker reads files with its file tools; it has no
-`ls`, `cat` or `git` in a batch, apart from the exact Git commands of the
-batch's declared moves and deletions. Each brief of a standing batch says so,
+`ls`, `cat`, `grep`, `find` or `git` in a batch, apart from the exact Git commands of the
+batch's declared moves and deletions, and searches with the kit's search, whose
+two lines its brief gives (`search`). Each brief of a standing batch says so,
 and gives the path rule: a team-relative path (`agents/...`, `docs/...`) is
 read in the team root when it exists there, otherwise under `kit/`, and the
 ticket's paths are relative to the product root. A command a ticket needs and the list lacks is

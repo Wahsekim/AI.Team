@@ -486,8 +486,10 @@ const emitLogs = (r, verdict) => {
 let haltReason = null
 const failedRoots = new Map()    // plan ticket -> the failed tickets it is not done because of (itself, or those it was skipped for)
 // The failing commands a verifier names, or its summary when it names none: what makes two failed checks the same failure.
+// A command that runs the kit's read-only search (scripts/rw-search.mjs); src/router-worker/search.mjs keeps the same rule.
+const isSearch = c => Boolean(c) && typeof c.command === 'string' && /(?:^|[\s/"'])rw-search\.mjs(?:["'\s]|$)/.test(c.command)
 const failureOf = v => {
-  const failing = (Array.isArray(v && v.commandsRun) ? v.commandsRun : []).filter(c => c && c.exitCode !== 0).map(c => cleanLine(c.command, 300)).sort()
+  const failing = (Array.isArray(v && v.commandsRun) ? v.commandsRun : []).filter(c => c && c.exitCode !== 0 && !isSearch(c)).map(c => cleanLine(c.command, 300)).sort()
   return failing.length ? `failing command(s): ${failing.join(' | ')}` : `failure summary: ${cleanLine(v && v.summary, 300)}`
 }
 let lastFailure = null           // skip-dependents: the failure of the last dispatched ticket, null after a pass
@@ -705,7 +707,9 @@ for (let i = 0; i < iters; i++) {
         // true-with-note when n/a). Missing/empty commandsRun, any nonzero exitCode, or a false
         // sub-gate -> FAIL -> fixRetestQueue.
         else if (verifier.pass === true) {
-          const cmds = Array.isArray(verifier.commandsRun) ? verifier.commandsRun : []
+          const reported = Array.isArray(verifier.commandsRun) ? verifier.commandsRun : []
+          // The kit's read-only search (scripts/rw-search.mjs) verifies nothing: it is no evidence, and its exit fails nothing.
+          const cmds = reported.filter(c => !isSearch(c))
           // Obvious no-op "evidence" (F-02): `true`, `:`, `exit 0`, bare `echo ...`
           // exit 0 by construction and verify nothing. WHOLE-command match only
           // (R5-10): 'echo starting tests && npm test' is real evidence — a
@@ -719,7 +723,7 @@ for (let i = 0; i < iters; i++) {
           // 'true # note' nor '# comment only' counts as executed evidence.
           const canonical = s => String(s).replace(/\s#.*$/, '').replace(/^\s*#.*$/, '').trim()
           if (cmds.length === 0) {
-            verifierGroundingFailure = 'pass=true with missing/empty commandsRun — ungrounded verdict rejected'
+            verifierGroundingFailure = reported.length ? 'pass=true with no command run but the kit\'s search — ungrounded verdict rejected' : 'pass=true with missing/empty commandsRun — ungrounded verdict rejected'
           } else {
             // A blank/whitespace/comment-only command is no evidence at all — a
             // schema-legal {command:'   ', exitCode:0} or {command:'# note'}

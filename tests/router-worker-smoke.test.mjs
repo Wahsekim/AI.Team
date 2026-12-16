@@ -320,7 +320,7 @@ test('a change to any file the launch runs is a runtime-boundary change; docs an
 
 test('every file a live batch imports or spawns, from rw-batch, the hooks and the engine, is inside the runtime boundary', () => {
   const kit = fileURLToPath(new URL('..', import.meta.url)), inBoundary = path => RUNTIME_BOUNDARY.some(entry => entry.endsWith('/') ? path.startsWith(entry) : path === entry);
-  const seen = new Set(), queue = ['scripts/rw-batch.mjs', 'scripts/hooks/rw-dispatch-gate.mjs', 'scripts/hooks/rw-write-boundary.mjs', '.claude/workflows/run-n-rounds.js'];
+  const seen = new Set(), queue = ['scripts/rw-batch.mjs', 'scripts/hooks/rw-dispatch-gate.mjs', 'scripts/hooks/rw-write-boundary.mjs', 'scripts/rw-search.mjs', '.claude/workflows/run-n-rounds.js'];
   while (queue.length) {
     const file = queue.shift(); if (seen.has(file)) continue; seen.add(file);
     const text = readFileSync(join(kit, file), 'utf8');

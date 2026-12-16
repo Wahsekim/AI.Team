@@ -28,7 +28,7 @@ export function pinnedKit(instance) {
   return COMMIT.test(head ?? '') ? head : 'unknown';
 }
 // What a live batch runs: a change to any of these between the smoke's commit and the pin can change what the smoke proved.
-export const RUNTIME_BOUNDARY = ['.claude/workflows/run-n-rounds.js', 'src/router-worker/', 'src/loop/', 'src/findings/record.mjs', 'scripts/rw-batch.mjs', 'scripts/preflight-run.mjs', 'scripts/lib/', 'scripts/reconcile-run.mjs', 'scripts/measure-spawn.mjs', 'scripts/hooks/', 'config/router-worker/', `:(exclude)${KIT_EVIDENCE}`];
+export const RUNTIME_BOUNDARY = ['.claude/workflows/run-n-rounds.js', 'src/router-worker/', 'src/loop/', 'src/findings/record.mjs', 'scripts/rw-batch.mjs', 'scripts/preflight-run.mjs', 'scripts/lib/', 'scripts/reconcile-run.mjs', 'scripts/measure-spawn.mjs', 'scripts/rw-search.mjs', 'scripts/hooks/', 'config/router-worker/', `:(exclude)${KIT_EVIDENCE}`];
 // Evidence run on kit commit `ran` covers the pin when it is the pin, or an ancestor of it with no runtime-boundary change
 // since. What git cannot answer (a commit the clone lacks, an error) covers nothing.
 export function covers(kit, ran, pin) {

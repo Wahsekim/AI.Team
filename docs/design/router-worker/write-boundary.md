@@ -109,6 +109,49 @@ hook and removes it on the switch back; a team that went live earlier gets it
 from `pin-kit.sh` ([upgrade.md](../../upgrade.md)). A disposable copy
 (`armBoundary`) does not register it.
 
+## The search
+
+Claude Code gives a subagent that holds Bash no Grep and no Glob, and the hook
+refuses `ls`, `find` and `grep` in a batch. The exec worker and the checker
+search with the kit's script instead (`scripts/rw-search.mjs`, logic in
+`src/router-worker/search.mjs`), run from the product root:
+
+- `node "<kit>/scripts/rw-search.mjs" grep [-i] [-l] [-F] '<pattern>' ['<path or glob>' ...]`
+  prints `path:line:text` (with `-l`, paths). The pattern is a JavaScript
+  regular expression, or a literal with `-F`.
+- `node "<kit>/scripts/rw-search.mjs" files ['<glob>' ...]` prints paths.
+
+It reads what Git shows in the product root: tracked files and untracked ones
+Git does not ignore (`git ls-files -co --exclude-standard`). It never lists or
+reads an ignored file or a secret-looking name, whatever Git says (`.env` and
+`.env.*` except `.env.example`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`,
+`id_ed25519*`, `.netrc`, `.npmrc`). `grep` also skips a file that is not a
+regular file inside the product once links are followed, a binary file (a NUL
+in its first 8000 bytes) and one over 1 MB. A path or glob is relative to the
+product root, without `..`; a glob uses the review triggers' matcher. Output
+is capped at 200 lines of grep, each cut at 300 characters, and 500 paths; a
+last line says how many were not shown. Exit 0 with or without matches, 2 for
+a usage error (an invalid pattern included).
+
+A kit script, not `find` or `grep`: those can run commands (`find -exec`, a
+grep filter) and read any file, ignored secrets included.
+
+The hook approves it for an exec or check wrapper only while a batch is open,
+inside the sandbox, in the prefixes of a verification command (`cd
+"<product root>" && `, unquoted when the path needs no quotes, or none at the
+product root), and only as `node "<path>" grep|files` followed by words that
+are bare (`A-Z a-z 0-9 _ / . + @ % , : = -`) or single-quoted with no quote or
+control character inside. Anything else is refused as before, and a refusal in
+a batch names the two search lines. `<path>` is the search script beside the
+hook, by the path the hook was registered with; the briefs name the same path
+(`policy.searchScript`, from the kit root `before` runs in). The boundary file
+is unchanged.
+
+A search is never verification evidence. Its approved call carries no
+`command` in the log, so `after` neither counts it nor pairs its exit; the
+count engine and the main-session gate leave a reported search out of
+`commandsRun`, so it grounds no pass and its exit fails none.
+
 ## Limits
 
 - **Bash is not covered in a disposable copy.** A wrapper with Bash can still write anywhere through
@@ -142,7 +185,7 @@ switch, not by a run, and a boundary file exists at all times:
 | State (`state`) | Boundary file | Workers | Reviewers | Other agents |
 |---|---|---|---|---|
 | no batch open (`closed`) | the three workers, no write path | every write and command refused | not judged | not judged |
-| batch open (`batch`) | the three workers, exec with the batch's write paths | exec inside its paths only; exec and the checker the confirmed commands, exec also the Git moves and deletions the batch's tickets declare, all tickets together | not judged | not judged |
+| batch open (`batch`) | the three workers, exec with the batch's write paths | exec inside its paths only; exec and the checker the confirmed commands, exec also the Git moves and deletions the batch's tickets declare, all tickets together; exec and the checker the kit's search ("The search") | not judged | not judged |
 | batch in review (`review`, ADR 0011) | the three workers with nothing, each reviewer's wrapper with `duty: "review"`, the run id and the team root | every write and command refused | no product write, no shell; the Architect writes `decisions/drafts/**` of the team folder only | not judged |
 | file missing or edited | none readable | every write refused | every write refused | every write refused |
 
