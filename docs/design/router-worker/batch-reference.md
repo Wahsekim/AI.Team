@@ -887,9 +887,9 @@ beside its `tokens` what the meter read of the call, in fields of their own
 that no authorization is compared with: `cacheReadTokens` (the meter's
 `cacheRead`), `turns` (its `uniqueMessages`) and `firstTurn` (the `input`, `cacheCreate`,
 `cacheRead` and `output` of the first message of the call's transcript, in
-file order). Cache reads or a first turn the meter row does not hold, as in a
-meter from an older `measure-spawn.mjs`, are `null`; `settle` refuses a
-worker's row without its `uniqueMessages`, as before.
+file order). A reading the meter row does not hold, as in a meter from an
+older `measure-spawn.mjs`, is `null`. These fields add no refusal: `settle`
+refuses the rows it refused before.
 `scripts/kit-measures.mjs` reads them (docs/kit-measures.md).
 
 With `--receipt`, as its last word, either form of `settle` keeps the same
