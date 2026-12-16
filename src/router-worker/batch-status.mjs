@@ -124,5 +124,8 @@ export function readStatus(instance, runId) {
     if (found.problem) return found;
     const status = batchStatus(found.run, found.log);
     return { status, lines: statusLines(status) };
-  } catch { return { problem: `A sealed record of ${runId === undefined ? 'the latest batch' : `batch ${plain(runId)}`} does not have the shape the kit writes, so its status cannot be read` }; }
+  } catch (error) {
+    if (typeof error?.syscall === 'string') return { problem: `The batches of this instance cannot be read: ${error.code}` };
+    return { problem: `A sealed record of ${runId === undefined ? 'the latest batch' : `batch ${plain(runId)}`} does not have the shape the kit writes, so its status cannot be read` };
+  }
 }

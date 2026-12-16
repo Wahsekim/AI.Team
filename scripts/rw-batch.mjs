@@ -154,7 +154,8 @@ if (process.argv[2] === 'status') {
   if (flag !== '--instance' || !root || root.startsWith('--') || (runFlag !== undefined && (runFlag !== '--run' || !runId || runId.startsWith('--'))) || extra.length) { console.error(USAGE); process.exit(1); }
   const found = readStatus(resolve(root), runId);
   if (found.problem) { console.error(found.problem); process.exit(1); }
-  if (json) print(found.status); else process.stdout.write(`${found.lines.join('\n')}\n`);
+  // A pipe may take the text later than the write returns: exit once it has it all.
+  await new Promise(written => process.stdout.write(`${json ? JSON.stringify(found.status, null, 2) : found.lines.join('\n')}\n`, written));
   process.exit();
 }
 if (process.argv[2] === 'left') {

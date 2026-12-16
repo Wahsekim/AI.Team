@@ -177,3 +177,13 @@ test('a delivery line whose state is none the kit records is unknown, never read
   writeFileSync(join(root, 'batches/rw-clean/delivery.jsonl'), `${JSON.stringify({ ...body, digest: digest(body) })}\n`);
   assert.match(status('--instance', root).stdout.trim().split('\n').at(-1), /^delivery: committed 2 of 2 tickets; unknown \(delivery\.jsonl/);
 });
+
+test('--json reaches a slow reader whole, and a root that cannot be read is said to be that', t => {
+  const big = archived({ runId: 'rw-big', openedAt: '2026-07-05T09:00:00Z', tickets: Array.from({ length: 2000 }, (_, i) => `T-${String(i).padStart(38, '0')}`) });
+  const root = instanceWith([big]); t.after(() => rmSync(root, { recursive: true, force: true }));
+  const slow = spawnSync('sh', ['-c', '"$0" "$1" status --instance "$2" --json | (sleep 1; cat)', process.execPath, SCRIPT, root], { encoding: 'utf8', maxBuffer: 1 << 26 });
+  assert.equal(slow.status, 0, slow.stderr);
+  assert.deepEqual(JSON.parse(slow.stdout), batchStatus(big));
+  const far = status('--instance', join(root, 'x'.repeat(5000)));
+  assert.equal(far.status, 1); assert.match(far.stderr, /^The batches of this instance cannot be read: ENAMETOOLONG\n$/, far.stderr);
+});
