@@ -87,8 +87,20 @@ accumulated 86 prose lessons (~30 of them one tier-sizing family) before an
 owner-approved sweep had to collapse them into six meta-rules. Consolidate
 continuously so that sweep is never needed.
 
+**Retiring a clause a check enforces:** only when the check refuses a sample
+that reproduces the original failure and passes a control, and has run
+report-only for one coaching period in which an applicable ticket appeared
+with no wrong finding (a period with no such ticket does not count). Retire
+only the covered clause; the parts that need judgment stay. Record it in
+`agents/lessons-enforced.json` (`docs/lessons-enforced.md`).
+
 ## Coaching Quality Rules
 
+- A `SIGNALS` trigger lists each signal that is news as `<id> <state>: <detail>`
+  (`docs/kit-signals.md`; the brief holds `kit-signals.mjs` output): per
+  signal, name a concrete change or why none; a confirmed problem the register
+  does not hold yet goes to the PM as a `system` finding with the change to
+  adopt and the signal it should move (`docs/findings.md`).
 - Coach with concrete brief-change naming — never "be better"/"think more".
 - Paste-ready rule text + verbatim brief inserts; split recommendations by
   audience (index+overlay edits vs owner-decision items).
