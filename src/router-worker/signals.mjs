@@ -99,7 +99,7 @@ const turnsRow = duty => ({
     const what = `runs that hold the turns of their ${duty} calls`, found = compared(history, holdsTurns(duty), turnsFigure(duty), `metered business ${what}`);
     if (found.reason) return unknown(found.reason);
     const value = round(found.now), bound = round(found.before * (1 + TOKEN_RISE));
-    return reading({ value, bound, breached: value > bound, detail: `${value} turns a call in the last ${WINDOW} ${what} against ${round(found.before)} over ${found.earlier.length} earlier` });
+    return reading({ value, bound, breached: found.now > found.before * (1 + TOKEN_RISE), detail: `${value} turns a call in the last ${WINDOW} ${what} against ${round(found.before)} over ${found.earlier.length} earlier` });
   },
 });
 const turnDuties = history => dutiesOf(history).filter(duty => history.some(holdsTurns(duty)));

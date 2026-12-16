@@ -363,3 +363,13 @@ test('a restarted call adds its turns to its duty, and a run that holds the turn
   const partial = runs(WINDOW, () => ({ calls: [{ ...call('T-1', 'exec', 100), turns: 99 }], findings: stopped(null) }), 2 * WINDOW);
   assert.equal(stateOf(timeline([...base, ...partial]).at(-1), 'turns-per-call-exec'), null, 'runs with a call of unknown turns are not in the figure: at 99 turns it would have opened');
 });
+
+test('turns are compared before rounding, and every duty with turns has its own row', () => {
+  const perRun = [[2, 2], [2, 1], [2], [1], [1], [2], [3, 3], [3, 3], [2, 2], [2, 2], [2]];
+  const close = runs(perRun.length, n => ({ calls: perRun[n].map((turns, i) => ({ ...call(`T-${i + 1}`, 'exec', 100), turns })), tickets: perRun[n].map((_, i) => `T-${i + 1}`) }));
+  assert.deepEqual(states(close, 'turns-per-call-exec').slice(-2), ['new', 'same'], '22/9 is above 1.5 x 13/8 though both print as 2.44');
+  const check = turns => ({ calls: [{ ...call('T-1', 'exec', 100), turns: 10 }, { ...call('T-1', 'check', 50), turns }] });
+  const risen = [...runs(2 * WINDOW, () => check(4)), ...runs(WINDOW, () => check(9), 2 * WINDOW)];
+  assert.deepEqual([...new Set(states(risen, 'turns-per-call-check'))], [null, 'new', 'same'], 'the check row opens on its own turns');
+  assert.deepEqual([...new Set(states(risen, 'turns-per-call-exec'))], [null]);
+});
