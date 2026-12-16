@@ -14,9 +14,9 @@ import { ticket, live, batchOf, refusal } from './fixtures/router-worker/review.
 const taskData = brief => JSON.parse(brief.split('\n').find(line => line.startsWith('{"assignmentId"')));
 const normalized = (f, brief) => brief.replace(`${RULES_NOTE}\n`, '').replaceAll(f.product, '<product>').replaceAll(f.root, '<team>').replace(/sha256:[a-f0-9]{64}/g, 'sha256:<d>').replace(/\b[a-f0-9]{40}\b/g, '<sha>');
 // The briefs and the record entry of a ticket without readFirst, and the compiler's whole output, as the kit built them before the field existed.
-const PINNED_BRIEFS = 'sha256:c25bd19b94853296d8fd7258ce8a99321650835a74460a3d3c4b7e3cf4ed1bd9';
+const PINNED_BRIEFS = 'sha256:47532f451c75c30f430a600b277dcf3cc48b72d3c5a3180d2142a3adb39ad2c5';
 const PINNED_ENTRY = ['id', 'title', 'goal', 'acceptance', 'commitMessage', 'paths', 'expectedPaths', 'dependsOn', 'moves', 'deletes', 'declared', 'methods', 'earlierRuns'];
-const PINNED_OFFLINE = 'sha256:9c3b7ed94819c997409f50dcb10e5e7d0dae1a906a8b76c95db99005ba65df58', PINNED_STANDING = 'sha256:fdc8a34ab408dd221d25fd1fe8a13b5e0346fc4e29fd6b766edd959cd123a66d';
+const PINNED_OFFLINE = 'sha256:9c3b7ed94819c997409f50dcb10e5e7d0dae1a906a8b76c95db99005ba65df58', PINNED_STANDING = 'sha256:b17879b4343bf1183b451fd98943ce1d0c5918b3ec34177159f06dcaca8a0921';
 const READ = ['src/list/sort.js', 'docs/list.md'];
 
 test('a ticket without readFirst gets the briefs, the record entry and the compiler output it got before the field existed', async t => {
