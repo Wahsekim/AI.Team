@@ -12,9 +12,9 @@ export const ticketCalls = (ticket, exec, check) => [call(ticket, 'exec', exec),
 
 // One archived run as the reader returns it. `results` and `afterTickets` default to every ticket passing on its first attempt;
 // `methods`, when given, is the method choice recorded for every ticket of the batch; `readings`, `planChecks` and `args`, when given, the batch's readings, plan checks and arguments;
-// `upkeep`, when given, is sealed in its settlement.
+// `upkeep`, when given, is sealed in its settlement; `held`, when given, the tickets its commit or abandoned record holds ({ ticket, reason, patch }).
 export function archived({ runId, openedAt, methods, tickets = ['T-1'], results, afterTickets, reviews = {}, settlement = 'metered', calls = [], reviewCalls = [],
-  committed = tickets, committedTree = 'verified', exception, halt = 'count-complete', aborted = false, made = [], findings = [], guardian = 3, upkeep, readings, planChecks, args }) {
+  committed = tickets, held = [], committedTree = 'verified', exception, halt = 'count-complete', aborted = false, made = [], findings = [], guardian = 3, upkeep, readings, planChecks, args }) {
   const batch = seal({ schemaVersion: 1, stage: 'batch-open', runId, ...(openedAt ? { openedAt } : {}), tickets: tickets.map(id => ({ id, ...(methods ? { methods } : {}) })), ...(readings ? { readings } : {}), ...(planChecks ? { planChecks } : {}), ...(args ? { args } : {}) });
   const result = { runId, haltReason: halt, ...(guardian === null ? {} : { guardianTokens: guardian }), results: results ?? tickets.map(passed) };
   const after = seal({ schemaVersion: 1, stage: 'batch-closed', runId, batchDigest: batch.digest, returnDigest: digest(result), reviews,
@@ -22,8 +22,8 @@ export function archived({ runId, openedAt, methods, tickets = ['T-1'], results,
   const settled = settlement === 'metered' ? seal({ schemaVersion: 1, stage: 'batch-settled', runId, batchDigest: batch.digest, afterDigest: after.digest, calls, reviews: reviewCalls, findings, ...(upkeep ? { upkeep } : {}) })
     : settlement === 'not-metered' ? seal({ schemaVersion: 1, stage: 'batch-not-metered', runId, reason: 'transcripts gone', ...(upkeep ? { upkeep } : {}) }) : null;
   const verification = { committedTree, ...(committedTree === 'verified' ? {} : { reason: 'no command was run', ...(exception ? { exception } : {}) }) };
-  const commit = aborted ? null : seal({ schemaVersion: 1, stage: 'batch-committed', runId, batchDigest: batch.digest, afterDigest: after.digest, commits: committed.map(ticket => ({ ticket, sha: 'f'.repeat(40) })), verification });
-  const abandoned = aborted ? seal({ schemaVersion: 1, stage: 'batch-archived-without-commit', runId, commitsMade: made.map(ticket => `${ticket} ${'f'.repeat(8)}`) }) : null;
+  const commit = aborted ? null : seal({ schemaVersion: 1, stage: 'batch-committed', runId, batchDigest: batch.digest, afterDigest: after.digest, commits: committed.map(ticket => ({ ticket, sha: 'f'.repeat(40) })), ...(held.length ? { held } : {}), verification });
+  const abandoned = aborted ? seal({ schemaVersion: 1, stage: 'batch-archived-without-commit', runId, commitsMade: made.map(ticket => `${ticket} ${'f'.repeat(8)}`), ...(held.length ? { held } : {}) }) : null;
   const missing = { state: 'missing' };
   return { runId, records: { batch: read(batch), after: read(after), result: read(result), settlement: settled ? read(settled) : missing,
     commit: commit ? read(commit) : missing, abandoned: abandoned ? read(abandoned) : missing } };
