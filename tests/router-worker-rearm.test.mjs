@@ -1,12 +1,13 @@
 // The write boundary of a live Router/Worker team is rebuilt by team-mode.mjs boundary (mode-switch.md, "Rebuilding the write boundary").
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { writeFileSync, readFileSync, rmSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { proposeSwitch, switchMode } from '../src/router-worker/switch.mjs';
 import { proposeRearm, rearmBoundary } from '../src/router-worker/rearm.mjs';
-import { readBoundary, boundaryGap, BOUNDARY_FILE } from '../src/router-worker/write-boundary.mjs';
+import { readBoundary, boundaryGap, reviewBoundary, openBoundary, decideCall, BOUNDARY_FILE } from '../src/router-worker/write-boundary.mjs';
+import { acquireLease, releaseLease } from '../src/router-worker/lease.mjs';
 import { fixture } from './fixtures/router-worker/standing-team.mjs';
 import { live, ticket, batchOf, refusal } from './fixtures/router-worker/review.mjs';
 
@@ -48,6 +49,34 @@ test('a changed boundary file and an unregistered hook are each found, named in 
   writeFileSync(join(f.root, '.claude/settings.local.json'), JSON.stringify({ disableAllHooks: true }));
   rmSync(boundary(f));
   assert.match(refusal(rearm(f)).reason, /could not be rebuilt: \.claude\/settings\.local\.json disables all hooks/, 'a gap the rebuild cannot close is reported');
+  assert.equal(readBoundary(f.root), null);
+});
+
+test('an intact boundary that is not closed is never rebuilt: a review in progress keeps its reviewers under the boundary', t => {
+  const f = live(t), reviewers = { security: 'rw-security', architect: 'rw-architect' };
+  const write = { tool_name: 'Write', agent_type: 'rw-security', cwd: f.product, tool_input: { file_path: join(f.product, 'src/x.js') } };
+  const judged = () => decideCall({ input: write, boundary: readBoundary(f.root), projectDir: f.root }).decision;
+  for (const periodic of [true, false]) {
+    if (!periodic) openBoundary({ teamRoot: f.root, productRoot: f.product, writePaths: ['src/a.js'] });
+    reviewBoundary({ teamRoot: f.root, runId: periodic ? 'periodic-1' : 'rw-1', reviewers, periodic });
+    const kept = readFileSync(boundary(f), 'utf8'), lines = ledger(f);
+    assert.equal(judged(), 'deny');
+    assert.match(refusal(proposeRearm(common(f))).reason, /a review is in progress under it; finish the review first.*An intact boundary is not rebuilt/);
+    assert.match(refusal(rearmBoundary({ ...common(f), atTerminal: true, confirm: 'sha256:' + '0'.repeat(64) })).reason, /An intact boundary is not rebuilt/);
+    assert.deepEqual([readFileSync(boundary(f), 'utf8'), ledger(f), judged()], [kept, lines, 'deny'], 'the boundary, the ledger and the verdict on a reviewer write are as they were');
+    rmSync(boundary(f)); assert.equal(rearm(f).stage, 'boundary-rebuilt');
+  }
+  openBoundary({ teamRoot: f.root, productRoot: f.product, writePaths: ['src/a.js'] });
+  assert.match(refusal(proposeRearm(common(f))).reason, /open; clear it with: rw-batch\.mjs abort.*An intact boundary is not rebuilt/);
+});
+
+test('the rebuild is refused while the product lock is held or a switch is interrupted', t => {
+  const f = live(t); rmSync(boundary(f));
+  const lock = acquireLease({ teamRoot: f.root, productRoot: f.product, command: true });
+  assert.match(refusal(proposeRearm(common(f))).reason, /holds the lock on the product repository/);
+  releaseLease({ productRoot: f.product, lease: lock.lease.digest });
+  mkdirSync(join(f.root, 'holiday'), { recursive: true }); writeFileSync(join(f.root, 'holiday/.switch-in-progress.json'), '{}');
+  assert.match(refusal(proposeRearm(common(f))).reason, /switch recover/);
   assert.equal(readBoundary(f.root), null);
 });
 

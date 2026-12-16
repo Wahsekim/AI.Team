@@ -243,12 +243,20 @@ runtime knows the agent by that name.
 "no batch open" boundary file again and registers the mode's hooks, for a live
 Router/Worker team whose boundary does not hold: the file is missing or was
 changed, it names another product root or other wrappers than the roster, or
-the hook is no longer registered. `before` and `abort` name the command when
-they find such a team. It prints a proposal that says what it found, and is
+the hook is no longer registered. `before`, `after` and `abort` name the command
+when they find such a team. It prints a proposal that says what it found, and is
 confirmed like a switch, by its code typed at an interactive terminal: it arms
 a control, so a session without a terminal cannot run it. It is refused while a
-batch is open (abort the batch first), while an interrupted switch waits for
-`switch recover`, and when the boundary holds. It takes the product's lock while
+batch is open (abort the batch first) or holds the product's lock, while an
+interrupted switch waits for `switch recover`, and when the boundary holds. A
+boundary that reads whole and is not in its "no batch open" form is never
+rebuilt: it holds a batch's write paths or the reviewers of a review in
+progress, a periodic one included, and closing it would leave them unjudged.
+When the file is gone while a periodic review was open, the rebuilt boundary
+is closed and the review's next brief opens it again; run the command while no
+agent of the team is at work, since a reviewer still running is not named in a
+closed boundary. As after a switch, a new session is needed for a hook that was
+registered again to load. It takes the product's lock while
 it writes, and writes a `WRITE BOUNDARY
 REBUILT` line in `pm-decisions.md` with what it found. It does not say why the
 file was gone or changed: that is the owner's to find out before confirming.

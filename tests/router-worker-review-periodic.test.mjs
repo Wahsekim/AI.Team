@@ -2,12 +2,14 @@
 // over what no triggered review of that reviewer passed. "before" waits for it; it holds no commit.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, realpathSync, appendFileSync, chmodSync } from 'node:fs';
+import { writeFileSync, realpathSync, appendFileSync, chmodSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { abortBatch } from '../src/router-worker/batch.mjs';
 import { periodicBrief, judgePeriodic, recordPeriodicNoAnswer, hardeningInterval, periodicDue, periodicDueReason } from '../src/router-worker/review-periodic.mjs';
+import { proposeRearm, rearmBoundary } from '../src/router-worker/rearm.mjs';
+import { readBoundary, decideCall } from '../src/router-worker/write-boundary.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, reportOf, failing, changed, briefReads, flaggedReads } from './fixtures/router-worker/review.mjs';
 
@@ -80,6 +82,20 @@ test('tickets the kit committed before a failed commit and abort are counted, on
   const sha = git(f.product, 'rev-parse', 'HEAD').trim();
   assert.deepEqual(periodicDue({ instance: f.root, reviewers: ['security', 'architect'], kit: f.kit }).due, [{ reviewer: 'security', pending: 1 }, { reviewer: 'architect', pending: 1 }]);
   assert.deepEqual(f.periodicBrief('security').record.counted, [sha]);
+});
+
+test('a boundary file lost during a periodic review is rebuilt closed, and the next brief puts the reviewers under the boundary again', async t => {
+  const { f } = await due(t), common = { teamRoot: f.kit, instanceRoot: f.root };
+  const made = f.periodicBrief('security'), file = join(f.root, '.claude/rw-write-boundary.json');
+  assert.match(refusal(proposeRearm(common)).reason, /a review is in progress under it/);
+  rmSync(file);
+  assert.match(refusal(f.periodicBrief('security')).reason, /write boundary is missing/);
+  assert.equal(rearmBoundary({ ...common, atTerminal: true, confirm: proposeRearm(common).digest }).stage, 'boundary-rebuilt');
+  assert.equal(f.state(), 'closed');
+  const again = f.periodicBrief('security'), boundary = readBoundary(f.root);
+  assert.equal(again.errors, undefined); assert.notEqual(again.record.id, made.record.id); assert.equal(f.state(), 'review');
+  const reviewer = Object.entries(boundary.wrappers).find(([, entry]) => entry.duty === 'security')?.[0] ?? Object.keys(boundary.wrappers).find(name => /security/.test(name));
+  assert.equal(decideCall({ input: { tool_name: 'Write', agent_type: reviewer, cwd: f.product, tool_input: { file_path: join(f.product, 'src/x.js') } }, boundary, projectDir: f.root }).decision, 'deny');
 });
 
 test('abort during a periodic review keeps the attempt count of the same pending tickets: the second failure is not obtained', async t => {

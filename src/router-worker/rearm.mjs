@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { readLease, acquireLease, releaseLease } from './lease.mjs';
-import { boundaryGap } from './write-boundary.mjs';
+import { boundaryGap, readBoundary, stateOf } from './write-boundary.mjs';
 import { byPerson, AT_TERMINAL, JOURNAL, standTeam, workerWrappers } from './switch.mjs';
 import { BATCH_FILE, AFTER_FILE } from './batch.mjs';
 
@@ -27,11 +27,14 @@ function proposal({ teamRoot, instanceRoot }) {
   need(profile?.mode === 'router-worker' && profile.status === 'live' && typeof productRoot === 'string', 'The team is not live in Router/Worker mode');
   need(!existsSync(join(instance, BATCH_FILE)) && !existsSync(join(instance, AFTER_FILE)), 'A batch is open; abort it first with: rw-batch.mjs abort --instance <instance-root>');
   need(readLease({ productRoot }).status === 'free', 'A batch holds the lock on the product repository, or its state cannot be read; close the batch first');
+  // A boundary that reads whole and is open holds a batch's write paths or a review's reviewers: closing it would let them go unjudged.
+  const intact = readBoundary(instance), state = intact ? stateOf(intact) : null;
+  need(!intact || state === 'closed', `The write boundary is intact and ${state === 'review' ? 'a review is in progress under it; finish the review first' : 'open; clear it with: rw-batch.mjs abort --instance <instance-root>'}. An intact boundary is not rebuilt`);
   let wrappers; try { wrappers = workerWrappers(instance); } catch (error) { need(false, error.message); }
   const found = boundaryGap({ teamRoot: instance, productRoot, wrappers });
   need(found, 'The write boundary of this team holds; there is nothing to rebuild');
-  const body = { schemaVersion: 1, stage: 'boundary-proposed', productRoot, wrappers, found,
-    effect: 'the closed write boundary of a standing team is written again and its hooks are registered; the three workers may write nothing until a batch opens' };
+  const body = { schemaVersion: 1, stage: 'boundary-proposed', productRoot, ...(intact && intact.productRoot !== productRoot ? { boundaryProductRoot: intact.productRoot } : {}), wrappers, found,
+    effect: 'the closed write boundary of a standing team is written again and its hooks are registered; the three workers may write nothing until a batch opens. Run it while no agent of the team is at work, and start a new session afterwards so that a hook registered again is loaded' };
   return { instance, kit: resolve(teamRoot), productRoot, body: { ...body, digest: digest(body) } };
 }
 export function proposeRearm(options) { try { return proposal(options).body; } catch (error) { return refuse(error); } }
@@ -47,7 +50,8 @@ export function rearmBoundary({ confirm, atTerminal, ...options }) {
     if (lock.errors) { lock = null; need(false, 'The lock on the product repository could not be taken; a batch may have started'); }
     standTeam(instance, kit, productRoot);
     const at = new Date().toISOString();
-    appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} WRITE BOUNDARY REBUILT: ${body.found}; proposal ${body.digest} was confirmed ${AT_TERMINAL}.\n`);
+    try { appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} WRITE BOUNDARY REBUILT: ${body.found}; proposal ${body.digest} was confirmed ${AT_TERMINAL}.\n`); }
+    catch (error) { need(false, `The write boundary was rebuilt, but its line could not be written in ${LEDGER} (${error?.code ?? error?.message}); add the line by hand`); }
     const record = { schemaVersion: 1, stage: 'boundary-rebuilt', found: body.found, rebuiltAt: at };
     return { ...record, digest: digest(record) };
   } catch (error) { return refuse(error); } finally { if (lock) releaseLease({ productRoot, lease: lock.lease.digest }); }
