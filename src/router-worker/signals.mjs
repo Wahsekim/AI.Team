@@ -86,6 +86,27 @@ const countRow = ({ id, of, hit, none }) => ({
     return reading({ value: hits.length, bound: 0, breached: hits.length > 0, detail: hits.length ? hits.map(run => run.runId).join(', ') : null });
   },
 });
+// Cache reads grow with the turns of a call and are outside the kit unit, so a rise in turns is how they show.
+const ownCalls = (run, duty) => (deliveryOf(run)?.calls ?? []).filter(entry => entry.duty === duty);
+const ownSpend = (run, duty) => spendOf(run).filter(entry => entry.duty === duty);
+const holdsTurns = duty => run => ownCalls(run, duty).length > 0 && ownSpend(run, duty).every(entry => Number.isSafeInteger(entry.turns));
+const turnsIn = (runs, duty) => sum(runs.flatMap(run => ownSpend(run, duty)), entry => entry.turns), callsIn = (runs, duty) => sum(runs, run => ownCalls(run, duty).length);
+const turnsFigure = duty => runs => turnsIn(runs, duty) / callsIn(runs, duty);
+const turnsRow = duty => ({
+  id: `turns-per-call-${duty}`,
+  worse: (now, then) => now > round(then * (1 + TOKEN_RISE)),
+  basis: windowBasis(holdsTurns(duty)),
+  read(history) {
+    const what = `runs that hold the turns of their ${duty} calls`, found = compared(history, holdsTurns(duty), turnsFigure(duty), `metered business ${what}`);
+    if (found.reason) return unknown(found.reason);
+    const value = round(found.now), bound = round(found.before * (1 + TOKEN_RISE));
+    // In whole numbers, so that a rise of exactly TOKEN_RISE is not above it whatever the divisions round to.
+    const breached = turnsIn(found.window, duty) * callsIn(found.earlier, duty) > turnsIn(found.earlier, duty) * callsIn(found.window, duty) * (1 + TOKEN_RISE);
+    return reading({ value, bound, breached, detail: `${value} turns a call in the last ${WINDOW} ${what} against ${round(found.before)} over ${found.earlier.length} earlier` });
+  },
+});
+const turnDuties = history => dutiesOf(history).filter(duty => history.some(holdsTurns(duty)));
+
 const UNVERIFIED = countRow({ id: 'unverified-commit', of: hasCommitOutcome, hit: run => committedUnverified(run) && typeof run.commit.verification.exception !== 'string',
   none: `no run of the last ${WINDOW} has a commit record` });
 const NOT_METERED = countRow({ id: 'not-metered', of: run => run.settlement, hit: run => run.settlement.stage === 'batch-not-metered',
@@ -171,7 +192,7 @@ const dispatchRow = role => ({
 });
 const DISPATCH_ROWS = UPKEEP_ROLES.map(dispatchRow);
 
-const rowsOf = history => [METHOD, ...dutiesOf(history).map(tokensRow), UNVERIFIED, NOT_METERED, REVIEW, FIRST_PASS, ...contextKeys(history).map(contextRow), ...DISPATCH_ROWS];
+const rowsOf = history => [METHOD, ...dutiesOf(history).map(tokensRow), ...turnDuties(history).map(turnsRow), UNVERIFIED, NOT_METERED, REVIEW, FIRST_PASS, ...contextKeys(history).map(contextRow), ...DISPATCH_ROWS];
 
 // One signal at one run, from its reading there and what was open after the run before. `open` is what the next run starts from.
 function judged(row, found, prior, runId) {

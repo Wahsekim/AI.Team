@@ -340,3 +340,39 @@ test('the command prints the effect of each adoption the last run sealed after t
   assert.match(run('--instance', broken).stdout, /\nEffects of adoptions not computed: the adoption reading of rw-001 has a problem: findings\.json: no items list\n$/);
   assert.equal(JSON.parse(run('--instance', broken, '--json').stdout).effectsProblem, 'the adoption reading of rw-001 has a problem: findings.json: no items list');
 });
+
+test('turns per call of a duty open a signal when they rise past the earlier runs, and only runs that hold turns count', () => {
+  const turned = (n, turns) => ({ calls: [{ ...call('T-1', 'exec', 100), turns }, { ...call('T-1', 'check', 50), turns: 4 }] });
+  const steady = runs(2 * WINDOW, n => turned(n, 10)), risen = runs(WINDOW, n => turned(n, 16), 2 * WINDOW);
+  const last = timeline([...steady, ...risen]).at(-1), exec = last.find(signal => signal.id === 'turns-per-call-exec');
+  assert.deepEqual([exec.state, exec.value, exec.bound], ['new', 16, 15]);
+  assert.match(exec.detail, /^16 turns a call in the last 5 runs that hold the turns of their exec calls against 10 over 10 earlier$/);
+  assert.equal(stateOf(last, 'turns-per-call-check'), null, 'a duty whose turns did not rise is no news');
+  assert.equal(stateOf(timeline(steady).at(-1), 'turns-per-call-exec'), null);
+  const old = runs(2 * WINDOW, () => ({ calls: [call('T-1', 'exec', 100)] }));
+  assert.ok(!timeline(old).at(-1).some(signal => signal.id.startsWith('turns-per-call')), 'a history with no turns has no such row');
+  const mixed = timeline([...old, ...runs(WINDOW, n => turned(n, 40), 2 * WINDOW)]).at(-1).find(signal => signal.id === 'turns-per-call-exec');
+  assert.equal(mixed.state, 'unknown'); assert.match(mixed.reason, /^5 metered business runs that hold the turns of their exec calls/);
+});
+
+test('a restarted call adds its turns to its duty, and a run that holds the turns of only some of a duty\'s calls is left out', () => {
+  const stopped = turns => [{ code: 'CALL_ABANDONED', ticket: 'T-1', duty: 'exec', attempt: 1, agentId: 'a-old', tokens: 40, turns }];
+  const base = runs(2 * WINDOW, () => ({ calls: [{ ...call('T-1', 'exec', 100), turns: 10 }] }));
+  const restarted = runs(WINDOW, () => ({ calls: [{ ...call('T-1', 'exec', 100), turns: 10 }], findings: stopped(8) }), 2 * WINDOW);
+  assert.equal(timeline([...base, ...restarted]).at(-1).find(signal => signal.id === 'turns-per-call-exec').value, 18);
+  const partial = runs(WINDOW, () => ({ calls: [{ ...call('T-1', 'exec', 100), turns: 99 }], findings: stopped(null) }), 2 * WINDOW);
+  assert.equal(stateOf(timeline([...base, ...partial]).at(-1), 'turns-per-call-exec'), null, 'runs with a call of unknown turns are not in the figure: at 99 turns it would have opened');
+});
+
+test('turns are compared before rounding, and every duty with turns has its own row', () => {
+  const perRun = [[2, 2], [2, 1], [2], [1], [1], [2], [3, 3], [3, 3], [2, 2], [2, 2], [2]];
+  const close = runs(perRun.length, n => ({ calls: perRun[n].map((turns, i) => ({ ...call(`T-${i + 1}`, 'exec', 100), turns })), tickets: perRun[n].map((_, i) => `T-${i + 1}`) }));
+  assert.deepEqual(states(close, 'turns-per-call-exec').slice(-2), ['new', 'same'], '22/9 is above 1.5 x 13/8 though both print as 2.44');
+  const exact = [1, 1, 1, 1, 2, 1, 2, 2, 2, 2].map(turns => [turns]);
+  const level = runs(exact.length, n => ({ calls: [{ ...call('T-1', 'exec', 100), turns: exact[n][0] }] }));
+  assert.equal(states(level, 'turns-per-call-exec').at(-1), null, '9/5 is 1.5 x 6/5 exactly, which is not above it');
+  const check = turns => ({ calls: [{ ...call('T-1', 'exec', 100), turns: 10 }, { ...call('T-1', 'check', 50), turns }] });
+  const risen = [...runs(2 * WINDOW, () => check(4)), ...runs(WINDOW, () => check(9), 2 * WINDOW)];
+  assert.deepEqual([...new Set(states(risen, 'turns-per-call-check'))], ['unknown', null, 'new', 'same'], 'the check row opens on its own turns');
+  assert.deepEqual([...new Set(states(risen, 'turns-per-call-exec'))], ['unknown', null]);
+});
