@@ -514,7 +514,8 @@ verdict; worker `blocked` or `terminal_stop` is Blocked · awaiting PM;
 verification failed, or a worker error whose check did not pass, is
 Verification not passed · awaiting PM; a check that could not prove an
 acceptance clause either way (`verificationStatus` `unproven`) is Acceptance
-not proven · awaiting PM, and its check step lists each such clause with the
+not proven · awaiting PM, and its check step reads Not proven; the check step
+of any ticket lists each clause its checker gave as unproven, with the
 checker's evidence line; any other result of a closed batch is Held at batch close; any other
 engine result is in progress; no result is Not dispatched, or, in an open
 batch, "progress not recorded in the instance".

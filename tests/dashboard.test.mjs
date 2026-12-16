@@ -477,6 +477,9 @@ test('a ticket whose checker could not prove a clause is shown as not proven, wi
   assert.deepEqual(tk.nodes[1].unproven, ['Clause 2 (The label prints on the device.): no <device> in this sandbox'])
   assert.match(html, /data-ticket="T-1"[^]*?data-node-state="unproven"[^]*?data-status="unproven">Acceptance not proven · awaiting PM</)
   assert.match(html, /Acceptance clauses not proven<\/div><ul class="failures" data-unproven><li>Clause 2 \(The label prints on the device\.\): no &lt;device&gt; in this sandbox<\/li>/)
+  const odd = { ...unproven, verificationStatus: 'failed', verifier: { ...unproven.verifier, clauses: [null, { verdict: 'unproven' }, { clause: 'length', verdict: 'unproven', evidence: { a: 1 } }, { clause: 9, verdict: 'unproven', evidence: 'e' }] } }
+  const listed = collect(pairRun(instance(), [odd, {}], [{ status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'failed' }, { status: 'passed' }]), OPTS).batch.value.tickets[0]
+  assert.deepEqual([listed.status, listed.nodes[1].unproven], ['failed', ['Clause not numbered: no evidence given', 'Clause not numbered: no evidence given', 'Clause 9: e']], 'a failed check lists its unproven clauses too, and a malformed entry prints no undefined')
   const open = collect(pairRun(instance(), [unproven, {}], [{ status: 'not-passed', workerStatus: 'succeeded', verificationStatus: 'unproven' }, { status: 'passed' }]), OPTS)
   assert.equal(open.batch.value.tickets[0].pmPending, false, 'no halt to acknowledge, no PM flag')
 })

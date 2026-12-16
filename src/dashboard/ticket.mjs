@@ -176,7 +176,8 @@ function execNode(c) {
 
 // The clauses the checker could prove neither way, each with the acceptance item it numbers and the checker's evidence line.
 const unprovenOf = (verifier, acceptance) => (Array.isArray(verifier?.clauses) ? verifier.clauses : []).filter(entry => entry?.verdict === 'unproven')
-  .map(entry => `Clause ${entry.clause}${typeof acceptance[entry.clause - 1] === 'string' ? ` (${acceptance[entry.clause - 1]})` : ''}: ${entry.evidence ?? 'no evidence given'}`)
+  .map(entry => { const at = Number.isInteger(entry.clause) ? entry.clause : null, item = at && Array.isArray(acceptance) ? acceptance[at - 1] : null
+    return `Clause ${at ?? 'not numbered'}${typeof item === 'string' ? ` (${item})` : ''}: ${typeof entry.evidence === 'string' && entry.evidence ? entry.evidence : 'no evidence given'}` })
 
 function checkNode(c) {
   const verifier = c.result?.verifier
