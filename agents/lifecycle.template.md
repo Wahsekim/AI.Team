@@ -53,7 +53,7 @@ Each reviewer call the kit records gets its own entry; a `REVIEW`,
 `- Review: <run or period id> <reviewer> attempt <n>`, the three values that
 line prints. `scripts/validate-team.sh` (check 14) matches the archived batch
 verdicts (`batches/<runId>/reviews.json`) and the lines of `reviews/*.jsonl`
-that had a brief, judged on or after this date, against those lines here and
+that had a brief, judged on or after this date (UTC), against those lines here and
 in `agents/archive/lifecycle-*.md`, and WARNs on each call with no entry. It
 never writes one. A ledger started before the check adds the line once, with
 today's date. Grilling passes are not recorded by the kit and are not checked.

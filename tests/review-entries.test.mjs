@@ -63,3 +63,34 @@ test('a review record that was changed, or a line left incomplete, is a WARN nam
   assert.ok(report.some(line => /^WARN batches\/rw-a\/reviews\.json was changed: its reviewer calls were not matched$/.test(line)), report.join('\n'));
   assert.ok(report.some(line => /^WARN The last line of reviews\/outside\.jsonl is incomplete/.test(line)), report.join('\n'));
 });
+
+test('one entry stands for one call: two Review lines under one entry, or one entry for two calls of the same name, leave a call without its entry', t => {
+  const both = entry(1, 'rw-a security attempt 1').replace('- Outcome', '- Review: rw-a security attempt 2\n- Outcome');
+  const f = team(t, { entries: `Example, not an entry:\n- Review: rw-a architect attempt 1\n\n${both}` });
+  f.batch('rw-a', [verdict('rw-a', 'security', 1, 16, 'refused'), verdict('rw-a', 'security', 2, 16), verdict('rw-a', 'architect', 1, 16)]);
+  const [line] = reviewEntryReport(f.root);
+  assert.match(line, /^WARN 2 of 3 reviewer call\(s\)/);
+  assert.match(line, /rw-a security attempt 2 /); assert.match(line, /rw-a architect attempt 1 /);
+  const g = team(t, { entries: entry(1, 'rw-b security attempt 1') });
+  g.batch('rw-b', [verdict('rw-b', 'security', 1, 16), verdict('rw-b', 'security', 1, 17)]);
+  assert.match(reviewEntryReport(g.root)[0], /^WARN 1 of 2 reviewer call\(s\).*rw-b security attempt 1 \(2026-12-17\)/);
+});
+
+test('a Review line reads with any spacing, and an attempt is a whole number', t => {
+  const f = team(t, { entries: entry(1, 'rw-a  security   attempt  1') + entry(2, 'rw-a architect attempt 1.5') });
+  f.batch('rw-a', [verdict('rw-a', 'security', 1, 16), verdict('rw-a', 'architect', 1, 16)]);
+  assert.match(reviewEntryReport(f.root)[0], /^WARN 1 of 2 reviewer call\(s\).*rw-a architect attempt 1 /);
+});
+
+test('a review record that is empty or cannot be read, and a marker that is no date, are each a WARN', t => {
+  const f = team(t, { entries: entry(1, 'rw-a security attempt 1') });
+  f.batch('rw-a', [verdict('rw-a', 'security', 1, 16)]);
+  f.put('batches/rw-b/reviews.json', '');
+  mkdirSync(join(f.root, 'reviews/outside.jsonl'), { recursive: true });
+  const lines = reviewEntryReport(f.root);
+  assert.ok(lines.some(line => /^WARN batches\/rw-b\/reviews\.json/.test(line)), lines.join('\n'));
+  assert.ok(lines.some(line => /^WARN reviews\/outside\.jsonl cannot be read/.test(line)), lines.join('\n'));
+  const g = team(t, { from: '2026-99-99', entries: entry(1, 'rw-a security attempt 1') });
+  g.batch('rw-a', [verdict('rw-a', 'security', 1, 16)]);
+  assert.match(reviewEntryReport(g.root)[0], /^WARN agents\/lifecycle\.md: 'Review entries required from: 2026-99-99' is not a date/);
+});

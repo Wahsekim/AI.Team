@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { ARCHIVE, RUN_ID } from './batch.mjs';
 import { intact } from './batch-close.mjs';
@@ -8,7 +8,8 @@ import { linesByKind } from './review-periodic.mjs';
 // entries): a call is an archived batch verdict, or a line of a review between batches that had a brief. An entry names its
 // call with `- Review: <run or period id> <reviewer> attempt <n>`, as the pm-decisions.md line prints it. Nothing is written.
 const LIFECYCLE = 'agents/lifecycle.md', LIFECYCLE_ARCHIVE = 'agents/archive', SHOWN = 10;
-const MARKER = /^Review entries required from: [*"'`]{0,2}(\d{4}-\d{2}-\d{2})/m, LINK = /^- Review: (\S+) (\S+) attempt (\d+)\b/gm;
+const MARKER = /^Review entries required from:[ \t]*[*"'`]{0,2}([^*"'`\s]*)/m, LINK = /^- Review:[ \t]+(\S+)[ \t]+(\S+)[ \t]+attempt[ \t]+(\d+)[ \t]*$/m, ENTRY = /^## \[/m;
+const isDate = text => { const time = Date.parse(`${text}T00:00:00Z`); return /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === text; };
 const readText = path => { try { return readFileSync(path, 'utf8'); } catch { return ''; } };
 const keyOf = call => `${call.id} ${call.reviewer} ${call.attempt}`;
 const saidOf = call => `${call.id} ${call.reviewer} attempt ${call.attempt} (${call.date})`;
@@ -17,7 +18,7 @@ function batchCalls(instance) {
   let ids; try { ids = readdirSync(join(instance, ARCHIVE)).filter(id => RUN_ID.test(id)).sort(); } catch { ids = []; }
   return ids.map(id => {
     const file = `${ARCHIVE}/${id}/reviews.json`, text = readText(join(instance, file));
-    if (!text) return { calls: [] };
+    if (!text) return lstatSync(join(instance, file), { throwIfNoEntry: false }) ? { problem: `${file} is empty or cannot be read: its reviewer calls were not matched` } : { calls: [] };
     let kept; try { kept = JSON.parse(text); } catch { kept = null; }
     if (!(kept?.runId === id && Array.isArray(kept.entries) && kept.entries.every(entry => intact(entry, 'review-verdict') && entry.runId === id)))
       return { problem: `${file} was changed: its reviewer calls were not matched` };
@@ -25,12 +26,20 @@ function batchCalls(instance) {
   });
 }
 // A line with no brief (nothing to review, not triggered) dispatched no reviewer.
+const unread = (instance, file) => { try { readFileSync(join(instance, file)); return false; } catch (error) { return error.code !== 'ENOENT'; } };
 const betweenCalls = instance => linesByKind(instance).map(found => found.problem ? { problem: found.problem }
+  : unread(instance, found.file) ? { problem: `${found.file} cannot be read: its reviewer calls were not matched` }
   : { calls: found.lines.filter(line => line.briefAttempt !== null).map(line => ({ id: line.id, reviewer: line.reviewer, attempt: line.attempt, date: line.at.slice(0, 10) })) });
 
-function linkedKeys(instance) {
+// How many entries name each call: an entry is the text under one `## [NNN]` header, and its first Review line is its call.
+function linkedCounts(instance) {
   let archives; try { archives = readdirSync(join(instance, LIFECYCLE_ARCHIVE)).filter(name => /^lifecycle-.*\.md$/.test(name)).map(name => join(LIFECYCLE_ARCHIVE, name)); } catch { archives = []; }
-  return new Set([LIFECYCLE, ...archives].flatMap(path => [...readText(join(instance, path)).matchAll(LINK)].map(found => `${found[1]} ${found[2]} ${Number(found[3])}`)));
+  const counts = new Map();
+  for (const path of [LIFECYCLE, ...archives]) for (const entry of readText(join(instance, path)).split(ENTRY).slice(1)) {
+    const found = LINK.exec(entry);
+    if (found) counts.set(`${found[1]} ${found[2]} ${Number(found[3])}`, (counts.get(`${found[1]} ${found[2]} ${Number(found[3])}`) ?? 0) + 1);
+  }
+  return counts;
 }
 
 // The validator's lines, each starting PASS or WARN; none when the kit recorded no reviewer call.
@@ -39,9 +48,10 @@ export function reviewEntryReport(instance) {
   const calls = found.flatMap(item => item.calls ?? []);
   if (!calls.length) return problems;
   const from = MARKER.exec(readText(join(instance, LIFECYCLE)))?.[1];
+  if (from !== undefined && !isDate(from)) return [...problems, `WARN ${LIFECYCLE}: 'Review entries required from: ${from}' is not a date, so no reviewer call is matched: write it as YYYY-MM-DD (UTC)`];
   if (!from) return [...problems, `WARN ${LIFECYCLE} has no 'Review entries required from: <YYYY-MM-DD>' line, so the ${calls.length} reviewer call(s) the kit recorded are not matched to lifecycle entries: add the line with today's date (agents/lifecycle.template.md)`];
-  const due = calls.filter(call => call.date >= from), before = calls.length - due.length, linked = linkedKeys(instance);
-  const missing = due.filter(call => !linked.has(keyOf(call)));
+  const due = calls.filter(call => call.date >= from), before = calls.length - due.length, linked = linkedCounts(instance);
+  const missing = due.filter(call => { const left = linked.get(keyOf(call)) ?? 0; linked.set(keyOf(call), left - 1); return left < 1; });
   if (!missing.length) return [...problems, `PASS each of the ${due.length} reviewer call(s) from ${from} on has its lifecycle entry${before ? ` (${before} recorded before)` : ''}`];
   return [...problems, `WARN ${missing.length} of ${due.length} reviewer call(s) from ${from} on have no lifecycle entry: ${missing.slice(0, SHOWN).map(saidOf).join(', ')}${missing.length > SHOWN ? `, ... (${missing.length} in all)` : ''}; add one entry for each, with the line "- Review: <run or period id> <reviewer> attempt <n>", its estimate, the Agent-tool tokens (or measure-spawn.mjs harness_eq) and its outcome`];
 }

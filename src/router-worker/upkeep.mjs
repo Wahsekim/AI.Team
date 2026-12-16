@@ -24,7 +24,7 @@ const entryOf = n => n ? `[${NNN(n)}]` : 'none';
 export function counterOf(instance, name) {
   const lines = (readText(join(instance, MEMORY)) ?? '').split('\n'), at = lines.findIndex(line => line.startsWith(`${name}:`));
   if (at < 0) return null;
-  const raw = lines[at].slice(name.length + 1).trim(), value = /^(["'`]?)\[?([0-9]+|none)\]?\1/.exec(raw)?.[2];
+  const raw = lines[at].slice(name.length + 1).trim(), value = /^(["'`]?)\[?([0-9]+|none)\]?\1(?=\s|$)/.exec(raw)?.[2];
   return value === undefined ? { unreadable: raw.replace(/[ \t]#.*$/, '').slice(0, 60), line: at + 1 } : { n: value === 'none' ? 0 : Number(value) };
 }
 // The numbers of the `## [NNN]` entries in the lifecycle log and its rotated archives.

@@ -121,7 +121,7 @@ test('a memory counter written in quotes reads as the entry it names, never as n
 });
 
 test('a memory counter that names no entry in any form is ignored and named with its file and line', t => {
-  for (const value of ['sixty-four', '"[005]', '']) {
+  for (const value of ['sixty-four', '"[005]', '', "[005]'", '[005oops', '"[005]"junk']) {
     const f = team(t, { next: 16, coaching: value });
     const up = upkeepOf({ instance: f.root, runId: 'rw-x', triggers: [] });
     assert.deepEqual(up.ignored, [`last_coaching_lifecycle_entry ${JSON.stringify(value)}`], value);
