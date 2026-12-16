@@ -1,7 +1,7 @@
 # ADR 0012: One objection round in a batch review, and an external reviewer
 
 Date: 2026-12-16
-Status: Proposed (owner decisions given in session on 2026-12-16; reviewed by the external reviewer on 2026-12-16; nothing of it is built)
+Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; nothing of it is built)
 
 ## Context
 
