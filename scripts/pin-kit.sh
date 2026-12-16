@@ -13,7 +13,7 @@
 # ported or declined with a note), so a missed port cannot stay silent.
 #
 # Write order: review items, then the engine copy, then the read scope
-# (scope-kit-reads.mjs) and the owner-todo and command-exit hooks of a Router/Worker
+# (scope-kit-reads.mjs) and the owner-todo, command-exit and large-output hooks of a Router/Worker
 # team (install-team-hooks.mjs), then kit.lock. kit.lock is
 # the commit point, so a run that fails part-way leaves the old pin and a retry
 # repeats the remaining steps; items already recorded (open or ticked) are not
@@ -56,7 +56,7 @@ DIRTY=$(git -C "$KIT" status --porcelain | cut -c4- | head -5 | tr '\n' ' ')
 # deployed before that gets them here, also when its pin is unchanged.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 scope_reads() {
-  # A Router/Worker team that went live before the switch registered the owner-todo or command-exit hook gets it here too.
+  # A Router/Worker team that went live before the switch registered the owner-todo, command-exit or large-output hook gets it here too.
   if [ "$DRY" = 1 ]; then
     node "$SCRIPT_DIR/scope-kit-reads.mjs" --check "$ROOT" >/dev/null 2>&1 \
       || echo "PLAN - .ignore, .claude/settings.json: would keep kit tests and CI out of searches and reads"
