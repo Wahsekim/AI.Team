@@ -1,12 +1,13 @@
 // What happens to a batch's commits after settle (push, pipeline, merge) is recorded by deliver, and before waits for it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { digest } from '../src/loop/contracts.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
-import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
+import { recordDelivery, deliveryOf } from '../src/router-worker/batch-deliver.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { live, ticket, refusal, runBatch, batchOf, edits, checker } from './fixtures/router-worker/review.mjs';
 
@@ -313,4 +314,13 @@ test('a newer commit with the same patch that lacks the rest of the batch does n
   const merged = f.deliver(runId, 'merged', { ref: '!7' });
   assert.equal(merged.errors, undefined, JSON.stringify(merged.errors));
   assert.equal(merged.evidence.method, 'cherry');
+});
+
+test('a delivery log that cannot be read, or holds a line no digest can be taken of, is a changed log and not an empty one', t => {
+  const root = mkdtempSync(join(tmpdir(), 'rw-delivery-')); t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.deepEqual(deliveryOf(root, 'run-a'), { lines: [], last: null }, 'no log: nothing was recorded');
+  mkdirSync(join(root, 'batches/run-a/delivery.jsonl'), { recursive: true });
+  assert.equal(deliveryOf(root, 'run-a').broken, true, 'a folder where the log belongs');
+  mkdirSync(join(root, 'batches/run-b')); writeFileSync(join(root, 'batches/run-b/delivery.jsonl'), '{"stage":"batch-delivery","runId":"run-b","state":"merged","digest":"sha256:0","commits":1e999}\n');
+  assert.equal(deliveryOf(root, 'run-b').broken, true, 'a number no JSON holds');
 });
