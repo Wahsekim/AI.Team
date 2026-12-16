@@ -2,12 +2,12 @@
 // Synthetic records only: the ids, paths and figures below are invented.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, appendFileSync, rmSync } from 'node:fs';
+import { writeFileSync, appendFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { batchStatus, statusLines } from '../src/router-worker/batch-status.mjs';
-import { archived, instanceWith, read } from './fixtures/router-worker/archive.mjs';
+import { archived, instanceWith, read, seal } from './fixtures/router-worker/archive.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../scripts/rw-batch.mjs', import.meta.url));
@@ -113,4 +113,36 @@ test('the delivery part ends with the last step of the delivery record, and says
   assert.deepEqual(JSON.parse(status('--instance', root, '--json').stdout).delivery, { state: 'committed', committed: 4, of: 4, step: { state: 'pipeline-passed', ref: 'origin/work', recordedAt: '2026-07-02T11:00:00Z' } });
   appendFileSync(log, `${JSON.stringify({ stage: 'batch-delivery', runId: 'rw-unverified', state: 'merged', digest: 'x' })}\n`);
   assert.equal(last(), 'delivery: committed 4 of 4 tickets; unknown (delivery.jsonl was changed: a line is not intact or not of this batch)');
+});
+
+test('a sealed record that does not have the shape the kit writes gives its parts as unknown, and no text of it reaches the terminal raw', () => {
+  const reshaped = (key, change) => { const { digest: _, ...body } = CLEAN.records[key].value; return withRecord(CLEAN, key, read(seal({ ...body, ...change }))); };
+  const shape = /does not have the shape the kit writes/;
+  for (const run of [reshaped('after', { tickets: {} }), reshaped('commit', { held: {} })]) assert.match(batchStatus(run).tickets.reason, shape);
+  const noCommits = batchStatus(reshaped('commit', { commits: null }));
+  assert.match(noCommits.tree.reason, shape); assert.match(noCommits.delivery.reason, shape); assert.equal(noCommits.metering.state, 'metered');
+  const aborted = archived({ runId: 'rw-ab', tickets: ['T-1'], aborted: true, made: ['T-1'] }), { digest: _, ...body } = aborted.records.abandoned.value;
+  assert.match(batchStatus(withRecord(aborted, 'abandoned', read(seal({ ...body, commitsMade: null })))).delivery.reason, shape);
+  const odd = batchStatus(reshaped('batch', { tickets: { length: '\u001b[31mred' } }));
+  assert.ok(!statusLines(odd).join('\n').includes('\u001b'), statusLines(odd).join(' | '));
+});
+
+test('a batch already archived is not read as open from the records its close left in the root, and the latest run is the one opened last', t => {
+  const late = archived({ runId: 'rw-a', openedAt: '2026-07-09T09:00:00Z', tickets: ['T-9'] });
+  const root = instanceWith([CLEAN, late]); t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(status('--instance', root).stdout.split('\n')[0], 'run rw-a', 'opened last, though its name sorts first');
+  writeFileSync(join(root, 'rw-batch.json'), JSON.stringify(late.records.batch.value));
+  assert.equal(status('--instance', root).stdout.split('\n')[0], 'run rw-a', 'archived: the root copy does not make it open');
+  for (const args of [['--instance', '--run'], ['--instance', root, '--run', '--run'], ['--instance', root, '--run', '--json']]) {
+    const run = status(...args); assert.equal(run.status, 1, args.join(' ')); assert.match(run.stderr, /^usage:/, args.join(' '));
+  }
+});
+
+test('a delivery record that cannot be read, or holds a line no digest can be taken of, is unknown and never "none recorded"', t => {
+  const root = instanceWith([CLEAN]); t.after(() => rmSync(root, { recursive: true, force: true }));
+  const log = join(root, 'batches/rw-clean/delivery.jsonl'), last = () => { const run = status('--instance', root); assert.equal(run.status, 0, run.stderr); return run.stdout.trim().split('\n').at(-1); };
+  mkdirSync(log);
+  assert.match(last(), /^delivery: committed 2 of 2 tickets; unknown \(delivery\.jsonl cannot be read/);
+  rmSync(log, { recursive: true }); writeFileSync(log, '{"n":1e999}\n');
+  assert.match(last(), /^delivery: committed 2 of 2 tickets; unknown \(delivery\.jsonl/);
 });

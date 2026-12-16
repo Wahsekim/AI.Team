@@ -1357,7 +1357,8 @@ rw-batch.mjs status --instance <instance-root> [--run <run id>] [--json]
 ```
 
 Read only. Prints, for the batch named or the latest (the batch still open
-in the instance root, else the archived batch opened last), four lines read
+in the instance root, else the archived batch opened last), its run id and
+four lines read
 from its sealed records (`src/router-worker/batch-status.mjs`), the records'
 seals and bindings checked as the kit's measures check them:
 
@@ -1370,8 +1371,11 @@ seals and bindings checked as the kit's measures check them:
 
 A part whose record is missing, cannot be read or is not intact reads
 `unknown` with that reason; the other parts still read. A `delivery.jsonl`
-with a line that is not intact or not of this batch gives its step as
-unknown, never the last line that still reads. `--json` prints the
+that cannot be read, or with a line that is not intact or not of this batch,
+gives its step as unknown, never the last line that still reads. A sealed
+record that does not have the shape the kit writes gives the parts read from
+the batch's records as unknown. The records a close leaves in the instance
+root do not make an archived batch open. `--json` prints the
 data. A run id that is neither archived nor open, and an instance with no
 batch at all, exit 1 with that said.
 

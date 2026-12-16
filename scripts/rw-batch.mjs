@@ -86,7 +86,7 @@
 //   Read only: the newest 10 archived batches, each with the status of the PM's attestation of its run (reconcile-run.mjs
 //   --monitoring): complete, partial, or missing when no one attested it. Missing never means that no stop occurred.
 // status --instance <instance-root> [--run <run id>] [--json]
-//   Read only: a batch's status in four lines, from its sealed records: each ticket's outcome, whether the committed tree was
+//   Read only: a batch's run id and its status in four lines, from its sealed records: each ticket's outcome, whether the committed tree was
 //   verified, whether the batch is settled and metered, and what it committed with the last step of its delivery. The batch named, or the latest: the one still open,
 //   else the archived batch opened last. A part whose record is missing or damaged reads unknown, with the reason. --json prints the data.
 // No model or network. Exit 0 done and clean, 2 refused or in review, 1 usage; plan-check has its own codes, above.
@@ -151,7 +151,7 @@ if (process.argv[2] === 'monitoring') {
 }
 if (process.argv[2] === 'status') {
   const argv = process.argv.slice(3), json = argv.at(-1) === '--json', [flag, root, runFlag, runId, ...extra] = json ? argv.slice(0, -1) : argv;
-  if (flag !== '--instance' || !root || (runFlag !== undefined && (runFlag !== '--run' || !runId)) || extra.length) { console.error(USAGE); process.exit(1); }
+  if (flag !== '--instance' || !root || root.startsWith('--') || (runFlag !== undefined && (runFlag !== '--run' || !runId || runId.startsWith('--'))) || extra.length) { console.error(USAGE); process.exit(1); }
   const found = runOf(resolve(root), runId);
   if (found.problem) { console.error(found.problem); process.exit(1); }
   const status = batchStatus(found.run, found.log);

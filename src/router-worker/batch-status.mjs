@@ -13,6 +13,10 @@ const ARCHIVED = { batch: 'batch.json', after: 'after.json', result: 'return.jso
 const OPEN = { batch: BATCH_FILE, after: AFTER_FILE, result: RETURN_FILE, settlement: SETTLE_FILE };
 
 const unknown = reason => ({ state: 'unknown', reason });
+// A record can be sealed and still not be what the kit writes: its part then reads unknown, and status never stops on it.
+const SHAPES = { batch: record => Array.isArray(record.tickets), after: record => Array.isArray(record.tickets), commit: record => Array.isArray(record.commits) && (record.held === undefined || Array.isArray(record.held)),
+  abandoned: record => Array.isArray(record.commitsMade) && (record.held === undefined || Array.isArray(record.held)) };
+const misshapen = kept => Object.keys(SHAPES).find(key => kept[key] && !SHAPES[key](kept[key]));
 function absent(run, key) {
   const file = (run.open ? OPEN : ARCHIVED)[key], state = run.records[key]?.state;
   return state === 'missing' ? `${file} is missing` : state === 'unreadable' ? `${file} cannot be read` : `${file} is damaged: not intact or not bound to this batch`;
@@ -48,7 +52,7 @@ function meteringOf(run, kept) {
   return run.records.settlement.state === 'missing' ? { state: 'not-settled' } : unknown(absent(run, 'settlement'));
 }
 
-const stepOf = ({ last, broken }) => broken ? { problem: `${DELIVERY_FILE} was changed: a line is not intact or not of this batch` }
+const stepOf = ({ last, broken, unreadable }) => unreadable ? { problem: `${DELIVERY_FILE} cannot be read` } : broken ? { problem: `${DELIVERY_FILE} was changed: a line is not intact or not of this batch` }
   : last ? { state: last.state, ...(last.ref ? { ref: last.ref } : {}), recordedAt: last.recordedAt } : null;
 function deliveredOf(run, kept, log) {
   if (run.open) return { state: 'open' };
@@ -59,7 +63,8 @@ function deliveredOf(run, kept, log) {
 
 // `run`: one run as readArchive yields it, or as readOpenBatch reads the batch still open. `log`: its delivery record, as deliveryOf reads it.
 export function batchStatus(run, log = { last: null }) {
-  const kept = trusted(run);
+  const kept = trusted(run), odd = misshapen(kept);
+  if (odd) { const part = unknown(`${(run.open ? OPEN : ARCHIVED)[odd]} does not have the shape the kit writes`); return { runId: run.runId, open: run.open === true, tickets: part, tree: part, metering: meteringOf(run, kept), delivery: part }; }
   return { runId: run.runId, open: run.open === true, tickets: ticketsOf(run, kept), tree: treeOf(run, kept), metering: meteringOf(run, kept), delivery: deliveredOf(run, kept, log) };
 }
 
@@ -74,13 +79,20 @@ export function readOpenBatch(instance) {
   return records.batch.state === 'missing' ? null : { runId: records.batch.value?.runId ?? null, open: true, records };
 }
 
-// The run named, or the latest: the batch still open, else the archived batch opened last.
+// deliveryOf reads a record it cannot open as empty, and stops on a line no digest can be taken of.
+function logOf(instance, runId) {
+  try { readFileSync(join(instance, ARCHIVE, runId, DELIVERY_FILE)); } catch (error) { return error?.code === 'ENOENT' ? { last: null } : { unreadable: true }; }
+  try { return deliveryOf(instance, runId); } catch { return { broken: true }; }
+}
+
+// The run named, or the latest: the batch still open, else the archived batch opened last. The records a close leaves in the root until
+// its cleanup do not make an archived batch open.
 export function runOf(instance, runId) {
-  const open = readOpenBatch(instance), archived = readArchive(instance);
+  const archived = readArchive(instance), left = readOpenBatch(instance), open = left && archived.some(run => run.runId === left.runId) ? null : left;
   const openedAt = run => trusted(run).batch?.openedAt ?? '';
   const latest = open ?? [...archived].sort((a, b) => openedAt(a).localeCompare(openedAt(b)) || a.runId.localeCompare(b.runId)).at(-1);
   const run = runId === undefined ? latest : [...archived, ...(open ? [open] : [])].find(entry => entry.runId === runId);
-  return run ? { run, log: run.open ? { last: null } : deliveryOf(instance, run.runId) } : { problem: `No batch${runId === undefined ? '' : ` ${plain(runId)}`} is archived in ${ARCHIVE}/ or open in the instance root` };
+  return run ? { run, log: run.open ? { last: null } : logOf(instance, run.runId) } : { problem: `No batch${runId === undefined ? '' : ` ${plain(runId)}`} is archived in ${ARCHIVE}/ or open in the instance root` };
 }
 
 const unknownLine = part => `unknown (${plain(part.reason)})`;
