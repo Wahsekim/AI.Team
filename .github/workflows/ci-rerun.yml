@@ -1,0 +1,35 @@
+name: CI rerun
+
+# A test shard that gets no macOS runner ends cancelled with no step run, and the
+# run reads as failed though no test ran. This reruns the failed jobs of such a
+# run, at most twice, and only while the run is still the one for the head of
+# its branch: a run a newer push replaced is left alone.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    if: ${{ github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 3 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Rerun shards that never started
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          unstarted=$(gh run view "$RUN" --repo "$REPO" --json jobs \
+            --jq '[.jobs[] | select((.name | startswith("test")) and .conclusion == "cancelled" and (.steps | length) == 0)] | length')
+          if [ "$unstarted" = 0 ]; then echo "every test shard started: nothing to rerun"; exit 0; fi
+          head=$(gh api "repos/$REPO/branches/$BRANCH" --jq .commit.sha 2>/dev/null || true)
+          if [ "$head" != "$SHA" ]; then echo "run $RUN is not for the head of $BRANCH: left alone"; exit 0; fi
+          echo "$unstarted test shard(s) of run $RUN got no runner: rerunning the failed jobs"
+          gh run rerun "$RUN" --repo "$REPO" --failed
