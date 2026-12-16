@@ -19,10 +19,13 @@ const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); 
 const NNN = n => String(n).padStart(3, '0');
 const entryOf = n => n ? `[${NNN(n)}]` : 'none';
 
-// A counter of memory/pm.md that names a lifecycle entry: its number, 0 for none, null when the line is missing.
+// A counter of memory/pm.md that names a lifecycle entry, bare or in quotes: `{ n }` (0 for none), `{ unreadable, line }` for a
+// value that names neither, null when the line is missing.
 export function counterOf(instance, name) {
-  const value = new RegExp(`^${name}:[ \\t]*\\[?([0-9]+|none)\\]?`, 'm').exec(readText(join(instance, MEMORY)) ?? '')?.[1];
-  return value === undefined ? null : value === 'none' ? 0 : Number(value);
+  const lines = (readText(join(instance, MEMORY)) ?? '').split('\n'), at = lines.findIndex(line => line.startsWith(`${name}:`));
+  if (at < 0) return null;
+  const raw = lines[at].slice(name.length + 1).trim(), value = /^(["'`]?)\[?([0-9]+|none)\]?\1/.exec(raw)?.[2];
+  return value === undefined ? { unreadable: raw.replace(/[ \t]#.*$/, '').slice(0, 60), line: at + 1 } : { n: value === 'none' ? 0 : Number(value) };
 }
 // The numbers of the `## [NNN]` entries in the lifecycle log and its rotated archives.
 function entryNumbers(instance) {
@@ -32,7 +35,10 @@ function entryNumbers(instance) {
 // A memory counter is the PM's to write. One at or above the log's counter, or naming no entry, would hide a due coaching or
 // recon forever, so the kit ignores it and counts from the start of the log; `problem` says so and how to fix it.
 function checkedCounter(instance, name, next) {
-  const n = counterOf(instance, name);
+  const found = counterOf(instance, name);
+  if (found?.unreadable !== undefined) return { n: 0, ignored: `${name} ${JSON.stringify(found.unreadable)}`,
+    problem: `${name} in ${MEMORY} line ${found.line} reads ${JSON.stringify(found.unreadable)}, which names no lifecycle entry, so the kit ignored it and counted from the start of the log: write the entry as [064] (bare or in quotes), or none` };
+  const n = found?.n;
   if (!n) return { n: 0, problem: null };
   const why = next !== null && n >= next ? `at or above the lifecycle counter (Next NNN to assign: ${NNN(next)})` : entryNumbers(instance).has(n) ? null : `naming no entry in ${LIFECYCLE} or ${LIFECYCLE_ARCHIVE}/lifecycle-*.md`;
   return why ? { n: 0, ignored: `${name} ${entryOf(n)}`, problem: `${name} is ${entryOf(n)} in ${MEMORY}, ${why}, so the kit ignored it and counted from the start of the log: set it to the lifecycle entry of ${COUNTERS[name]}, or to none` } : { n, problem: null };
