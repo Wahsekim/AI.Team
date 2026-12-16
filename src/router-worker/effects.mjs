@@ -1,4 +1,5 @@
-import { basisOf, seriesOf } from './signals.mjs';
+import { WINDOW, basisOf, seriesOf } from './signals.mjs';
+import { kitOf } from './measures.mjs';
 
 // The effect of an adoption (docs/kit-signals.md, "Effect of an adoption"): whether the signal it targeted recovered, judged on
 // the adoptions each batch sealed as it opened, never on findings.json now. Recovery is reported; no cause is claimed.
@@ -47,4 +48,11 @@ export function effectsOf(history, series = seriesOf(history)) {
   if (!history.length) return { effects: [] };
   const { items, problem } = adoptionsOf(history.at(-1));
   return problem ? { effects: null, problem } : { effects: items.map(item => effectOf(item, history, series)) };
+}
+
+// The kit commits of the WINDOW runs before an effect's adoption and of the runs since it; the verdict does not read them.
+export function kitChangeOf(effect, history) {
+  const from = history.findIndex(run => run.runId === effect.since), commits = runs => [...new Set(runs.map(kitOf))];
+  const kits = { before: commits(history.slice(Math.max(0, from - WINDOW), from)), since: commits(history.slice(from)) };
+  return { kitChanged: new Set([...kits.before, ...kits.since]).size > 1, kits };
 }

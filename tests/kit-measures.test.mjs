@@ -280,3 +280,48 @@ test('the command prints a table by default, the measures with --json, and refus
   assert.equal(run('--instance').status, 1);
   assert.equal(run('--instance', root, '--csv').status, 1);
 });
+
+// Two kit commits and a run whose batch records none, archived out of the order they opened.
+const KIT_A = 'a'.repeat(40), KIT_B = 'b'.repeat(40);
+const KITS = [
+  archived({ runId: 'rw-k2', openedAt: day(2), kit: { commit: KIT_B }, calls: ticketCalls('T-1', 300, 100) }),
+  archived({ runId: 'rw-k0', openedAt: day(0), kit: { commit: KIT_A }, calls: ticketCalls('T-1', 100, 50) }),
+  archived({ runId: 'rw-k1', openedAt: day(1), calls: ticketCalls('T-1', 200, 50) }),
+  archived({ runId: 'rw-k3', openedAt: day(3), kit: { commit: KIT_A }, calls: ticketCalls('T-1', 100, 100) }),
+];
+
+test('the measures are given apart by kit commit, in the order each commit first opened, each over its own runs alone', () => {
+  const { byKit, runs } = measuresOf(KITS);
+  assert.deepEqual(byKit.map(({ commit, runs: n, firstRun, lastRun }) => ({ commit, runs: n, firstRun, lastRun })),
+    [{ commit: KIT_A, runs: 2, firstRun: 'rw-k0', lastRun: 'rw-k3' }, { commit: null, runs: 1, firstRun: 'rw-k1', lastRun: 'rw-k1' }, { commit: KIT_B, runs: 1, firstRun: 'rw-k2', lastRun: 'rw-k2' }]);
+  assert.deepEqual(byKit[0].measures, measuresOf([KITS[1], KITS[3]]).measures);
+  assert.deepEqual(byKit[1].measures, measuresOf([KITS[2]]).measures);
+  assert.deepEqual(byKit[2].measures, measuresOf([KITS[0]]).measures);
+  assert.equal(byKit[0].measures.deliveryTokensPerCommittedTicket.value, 175);
+  assert.equal(byKit.reduce((total, entry) => total + entry.runs, 0), runs.business);
+  assert.deepEqual(measuresOf([]).byKit, []);
+});
+
+test('a kit commit that is not a string of hex characters is unrecorded', () => {
+  const odd = [null, 42, { sha: KIT_A }, 'unknown', 'g'.repeat(40)].map((commit, n) => archived({ runId: `rw-o${n}`, openedAt: day(n), kit: { commit } }));
+  const { byKit } = measuresOf([...odd, archived({ runId: 'rw-o9', openedAt: day(9), kit: 'abc' })]);
+  assert.deepEqual(byKit.map(entry => [entry.commit, entry.runs]), [[null, 6]]);
+});
+
+test('the command prints one line per kit commit after the measures and before the scans, and --json carries them in full', t => {
+  const root = instanceWith([...KITS, archived({ runId: 'rw-k4', openedAt: day(4), kit: { commit: 42 } })]);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' });
+  const table = run('--instance', root);
+  assert.equal(table.status, 0, table.stderr);
+  const lines = table.stdout.trimEnd().split('\n'), at = lines.indexOf('By kit commit');
+  assert.ok(at > 0, 'the section is printed');
+  assert.match(lines[at + 4], /^Deepening scans recorded/);
+  assert.deepEqual(lines.slice(at + 1, at + 4), [
+    '  aaaaaaaaaaaa  runs 2 (rw-k0 to rw-k3)  delivery tokens per ticket 175  upkeep share unknown  reviewed tickets 0  first pass 1',
+    '  unrecorded    runs 2 (rw-k1 to rw-k4)  delivery tokens per ticket 125  upkeep share unknown  reviewed tickets 0  first pass 1',
+    '  bbbbbbbbbbbb  runs 1 (rw-k2 to rw-k2)  delivery tokens per ticket 400  upkeep share unknown  reviewed tickets 0  first pass 1']);
+  const record = JSON.parse(run('--instance', root, '--json').stdout);
+  assert.deepEqual(record.byKit.map(entry => entry.commit), [KIT_A, null, KIT_B]);
+  assert.equal(record.byKit[0].measures.firstPassRate.value, 1);
+});

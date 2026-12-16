@@ -22,6 +22,21 @@ of their `batch.json` `openedAt`, then of their run id. Smoke runs, runs whose
 `batch.json` cannot be trusted and a batch with no `openedAt` are not in it. `--as-of <run-id>` is the history up to and
 including that run.
 
+## Kit commits
+
+The kits a history ran on are reported beside the signals, never read by
+them: no signal, threshold or verdict depends on the kit commit. `kits` in
+the record groups the last `WINDOW` runs (`window`) and every earlier run
+(`earlier`) by the `kit.commit` of their `batch.json`, in the order each
+commit first appears; a run that records none is `commit` null, printed
+`unrecorded`. The line after the header lists the window in full, and the
+earlier runs as a count of runs and of distinct commits. Each effect also
+holds `kits: { before, since }`, the commits of the `WINDOW` runs before its
+`since` and of the runs from `since` on, and `kitChanged`, true when they are
+not all one commit. Its line then ends with `kit changed: <before> -> <since>`.
+A verdict across a kit change does not separate the adoption from the kit
+change.
+
 ## A signal and its states
 
 A signal is `{ id, state, value, bound, since, reported, detail }`, plus

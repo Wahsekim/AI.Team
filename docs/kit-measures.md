@@ -56,6 +56,20 @@ how many business runs it could be read from, of all business runs.
 | Runs the engine halted | runs whose `return.json` `haltReason` is not `count-complete`, counted by the kind of halt its reason starts with |
 | Runs archived without commit | runs with an `abandoned.json` |
 
+## By kit commit
+
+Each business batch record names the kit commit it ran on (`kit.commit` in
+`batch.json`). A record with no `kit`, or whose `commit` is not a string of
+hex characters, is unrecorded. `byKit` in the record gives one entry per kit
+commit, unrecorded runs as one entry with `commit` null, in the order the
+first run of each opened: `{ commit, runs, firstRun, lastRun, measures }`.
+`measures` holds every measure above, computed over that entry's runs alone.
+The table prints one line per entry after the measures: the commit's first
+12 characters, its runs, and its delivery tokens per committed ticket, upkeep
+share, share of committed tickets under review and first-pass rate. Compare
+a kit change on these lines, never on the whole-archive figures, which mix
+every kit the team ran.
+
 ## Deepening scans
 
 `scans` in the record, a block of its own, read from `reviews/scan.jsonl` and

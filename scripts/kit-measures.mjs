@@ -5,7 +5,7 @@
 // Usage: node scripts/kit-measures.mjs --instance <instance-root> [--json]
 import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { measuresOf, readArchive, readScanLog } from '../src/router-worker/measures.mjs';
+import { measuresOf, readArchive, readScanLog, shortKit } from '../src/router-worker/measures.mjs';
 
 const USAGE = 'usage: node scripts/kit-measures.mjs --instance <instance-root> [--json]';
 const args = process.argv.slice(2), json = args.includes('--json'), rest = args.filter(arg => arg !== '--json');
@@ -39,10 +39,14 @@ const scanRows = [`Deepening scans recorded, by outcome: ${tallied(recorded.valu
   `  metered scan tokens: ${number(tokens.value)} (${tokens.metered} of ${tokens.attempts} attempts metered)`];
 const planRows = [`Plan checks recorded: ${planChecks.recorded.value} of ${planChecks.recorded.total} business batches`,
   ...Object.entries(planChecks.rules).map(([name, rule]) => `  ${name}: applied in ${rule.applied}, a finding in ${rule.withFindings}, ${rule.findings} findings`)];
+const figure = m => m.value === null ? 'unknown' : number(m.value);
+const kitRow = ({ commit, runs: n, firstRun, lastRun, measures: m }) => `  ${shortKit(commit).padEnd(12)}  runs ${n} (${firstRun} to ${lastRun})  delivery tokens per ticket ${figure(m.deliveryTokensPerCommittedTicket)}`
+  + `  upkeep share ${figure(m.upkeepShare)}  reviewed tickets ${figure(m.reviewedTicketShare)}  first pass ${figure(m.firstPassRate)}`;
+const kitRows = record.byKit.length ? ['By kit commit', ...record.byKit.map(kitRow)] : ['By kit commit: no business run'];
 if (json) process.stdout.write(JSON.stringify(record, null, 2) + '\n');
 else {
   const damaged = Object.entries(runs.damaged).map(([file, n]) => `${file} ${n}`).join(', ') || 'none';
   process.stdout.write([`Archived runs: ${runs.archived} (${runs.business} business, ${runs.smoke} smoke, ${runs.unclassified} unclassified); damaged records: ${damaged}`,
     `Smoke runs, left out: ${smoke.runs} (${smoke.metered} metered: ${smoke.calls} calls, ${number(smoke.callTokens)} call tokens, ${number(smoke.reviewTokens)} review tokens, ${smoke.committedTickets} committed tickets)`,
-    ...Object.entries(measures).flatMap(([key, value]) => rows(LABELS[key] ?? key, value)), ...scanRows, ...planRows].join('\n') + '\n');
+    ...Object.entries(measures).flatMap(([key, value]) => rows(LABELS[key] ?? key, value)), ...kitRows, ...scanRows, ...planRows].join('\n') + '\n');
 }
