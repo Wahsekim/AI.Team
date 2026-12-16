@@ -28,7 +28,7 @@ const BASE_FILES = {
 const ARGS = {
   rounds: 1, date: '2026-09-25', nextLifecycleNumber: 22, executionMode: 'wrappers', budgetCeilingTokens: 100000,
   guardianAgentType: 'proj-chaos', allowedAgentTypes: ['proj-builder', 'proj-qa', 'proj-chaos'],
-  plan: [{ ticket: 'US-08', title: 'Dart ASCII layer', agentType: 'proj-builder', brief: 'x', isCodeShipping: true, verifierAgentType: 'proj-qa' }],
+  plan: [{ ticket: 'US-08', title: 'Dart ASCII layer', agentType: 'proj-builder', brief: 'x', isCodeShipping: true, acceptanceCount: 1, verifierAgentType: 'proj-qa' }],
 }
 
 async function withTeam(files, fn, args = ARGS) {

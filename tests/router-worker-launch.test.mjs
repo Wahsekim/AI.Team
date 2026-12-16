@@ -377,7 +377,8 @@ test('CLI settles from RESULT.json and METER.json; exit 0 clear, 2 review or ref
 
 // A main-session run: the dispatch log is written here the way the gate hook writes it.
 const execJSON = (over = {}) => JSON.stringify({ outcome: 'done', blocked: false, progress: true, filesTouched: ['src/tag-list/view.ts'], ...over });
-const checkJSON = pass => JSON.stringify({ pass, summary: pass ? 'all green' : 'one test fails', failures: pass ? [] : ['tag list test'], commandsRun: [{ command: 'npm test', exitCode: pass ? 0 : 1 }] });
+const clausesOf = verdict => inputFixture().ticket.acceptance.map((_, i) => ({ clause: i + 1, verdict, evidence: 'npm test' }));
+const checkJSON = pass => JSON.stringify({ pass, summary: pass ? 'all green' : 'one test fails', failures: pass ? [] : ['tag list test'], commandsRun: [{ command: 'npm test', exitCode: pass ? 0 : 1 }], clauses: clausesOf(pass ? 'pass' : 'fail') });
 async function dispatchedRun(t, steps, { leavePending = false, instance = false } = {}) {
   const f = fixture(t, { instance }), launch = await f.prepare({ run: { ...RUN, dispatch: 'main-session' } }), events = [];
   const admit = () => { const call = nextCall({ launch, events }), tool = call.action === 'agent' ? 'Agent' : 'SendMessage';
@@ -389,6 +390,7 @@ async function dispatchedRun(t, steps, { leavePending = false, instance = false 
   return { ...f, launch, close: () => closeLaunch({ teamRoot: f.team }), closeFile: join(f.team, CLOSE_FILE) };
 }
 const retried = [['exec-a', execJSON()], ['check-a', checkJSON(false)], ['exec-a', execJSON()], ['check-a', checkJSON(true)]];
+const unprovenJSON = JSON.stringify({ ...JSON.parse(checkJSON(false)), commandsRun: [{ command: 'npm test', exitCode: 0 }], clauses: clausesOf('unproven') });
 // Agent-tool agents: one transcript per agent, whatever the attempts; the first message is the prompt verbatim.
 function meteredAgents(f, agents) {
   const dir = join(f.base, 'projects'), sub = join(dir, 'sess/subagents');
@@ -474,6 +476,17 @@ test('settle of a main-session run binds each agent by the id the gate recorded 
   assert.deepEqual(other.findings, [{ code: 'BRIEF_NOT_FOUND', ticket: 'US-08', duty: 'exec' }]); assert.equal(other.status, 'review');
   const missing = await dispatchedRun(t, retried); missing.close();
   assert.match(refusal(settleLaunch({ teamRoot: missing.team, rules, meter: meteredAgents(missing, { 'exec-a': ['sample-worker-exec', prompts.exec, 9000] }) })).reason, /check-a/);
+});
+
+test('a main-session check with an unproven clause stops its ticket unretried, and settle journals it as blocked with its own outcome key', async t => {
+  const f = await dispatchedRun(t, [['exec-a', execJSON()], ['check-a', unprovenJSON]]);
+  assert.equal(nextCall({ launch: f.launch, events: [] }).action, 'agent');
+  const closed = f.close();
+  assert.deepEqual(closed.account.tickets, [{ ticket: 'US-08', status: 'check-unproven', attempts: 1 }]); assert.deepEqual(closed.account.blockers, ['ticket-stopped:US-08:check-unproven']);
+  const prompts = firstPrompts(f.launch), settled = settleLaunch({ teamRoot: f.team, meter: meteredAgents(f, { 'exec-a': ['sample-worker-exec', prompts.exec, 9000], 'check-a': ['sample-worker-check', prompts.check, 6000] }), rules });
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  assert.deepEqual(settled.ticketRecords[0].journal.events.filter(event => event.type === 'close').map(event => [event.assignmentId, event.outcome, event.outcomeKey]),
+    [['US-08.exec.1', 'candidate', 'exec-1-candidate'], ['US-08.check.1', 'blocked', 'check-1-unproven']]);
 });
 
 test('CLI settle takes its rules from the charter of the copy, through the kit that serves the command', async t => {

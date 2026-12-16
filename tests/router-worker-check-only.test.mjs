@@ -122,6 +122,18 @@ test('settlement journals the check the engine rejected as a fail, though the ch
   assert.deepEqual(closes, [['US-01.check.1', 'fail', 'check-1-fail']]);
 });
 
+test('settlement journals an unproven check as blocked with its own outcome key, so no repair is authorized by it', async t => {
+  const { f, again } = await archived(t), unproven = { pass: false, staticPass: true, e2ePass: true, summary: 'could not prove it', failures: [],
+    commandsRun: [{ command: 'pwd', exitCode: 0 }], clauses: [{ clause: 1, verdict: 'unproven', evidence: 'no test reaches it' }] };
+  const run = await engineRun(f, [again('US-01')], {}, {}, { verifier: () => unproven });
+  assert.deepEqual(run.result.results.map(r => [r.ticket, r.verificationStatus]), [['US-01', 'unproven']]);
+  assert.equal(afterBatch({ ...f.common, result: run.result }).errors, undefined);
+  const settled = settleBatch({ ...f.common, meter: meterOf({ ...f, open: run.open, guardianBrief: run.guardianBrief }, [6000, 5000]), rules: loadRetryRules(f.common) });
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  const closes = settled.ticketRecords[0].journal.events.filter(event => event.type === 'close').map(event => [event.assignmentId, event.outcome, event.outcomeKey]);
+  assert.deepEqual(closes, [['US-01.check.1', 'blocked', 'check-1-unproven']]);
+});
+
 test('left offers check-only only on the product HEAD the earlier check judged, and leaves the patch content to before', async t => {
   const { f, open, saved } = await archived(t), offered = () => left(f, '--run', open.runId).tickets.map(entry => [entry.ticket, entry.checkOnly]);
   // left does not apply a patch to give a hint: a changed patch is still offered, and before refuses it (the test above).

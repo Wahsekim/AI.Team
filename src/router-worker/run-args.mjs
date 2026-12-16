@@ -150,9 +150,10 @@ function gateFaultOf(result, standing) {
 
 // The engine's own rules, as .claude/workflows/run-n-rounds.js applies them to a result (ADR 0010, amendment of 2026-12-10).
 const UNKNOWN_EFFECTS = ['error', 'null_result', 'invalid_worker_result'];
-const fixRetestOf = r => r.workerStatus !== 'skipped' && r.verificationRequired === true && r.verificationStatus !== 'passed';
+// 'unproven': no clause failed and one could not be proved; the engine keeps it out of fix-retest and in recovery, and does not retry it.
+const fixRetestOf = r => r.workerStatus !== 'skipped' && r.verificationRequired === true && !['passed', 'unproven'].includes(r.verificationStatus);
 const deliveryPending = r => r.deliveryStatus === 'pending' || r.deliveryStatus === 'failed';
-const recoveryOf = r => r.workerStatus !== 'skipped' && (fixRetestOf(r) || [...UNKNOWN_EFFECTS, 'blocked', 'no_progress'].includes(r.workerStatus)
+const recoveryOf = r => r.workerStatus !== 'skipped' && (fixRetestOf(r) || r.verificationStatus === 'unproven' || [...UNKNOWN_EFFECTS, 'blocked', 'no_progress'].includes(r.workerStatus)
   || r.scopeDrift === true || r.ownershipViolation === true || deliveryPending(r));
 // What the engine compares two failed checks by, uncleaned. Equal keys are the same failure to the engine; unequal keys may still
 // be, since it cleans the text first (redaction, whitespace, a cut at 300 characters), which the return cannot settle.
@@ -160,14 +161,14 @@ function failureKey(verifier) {
   const failing = (Array.isArray(verifier?.commandsRun) ? verifier.commandsRun : []).filter(c => c && c.exitCode !== 0).map(c => JSON.stringify(c.command) ?? '').sort();
   return JSON.stringify(failing.length ? { failing } : { summary: verifier?.summary });
 }
-const failureAfter = (r, policy) => policy === 'skip-dependents' && r.done !== true ? failureKey(r.verifier) : null;
+const failureAfter = (r, policy) => policy === 'skip-dependents' && r.done !== true && r.verificationStatus !== 'unproven' ? failureKey(r.verifier) : null;
 // The halt the engine's rules require after a dispatched result, in the engine's order; the budget gate is judged by gateFaultOf.
 // 'repeated-failure-undecided': the engine may have read this failure as the one before it.
 function haltOf(r, policy, lastFailure) {
   if (r.workerStatus === 'error') return 'worker-error';
   if (r.terminalStopRequested === true) return 'terminal-stop';
   if (policy === 'skip-dependents' && r.verifierGroundingFailure) return 'broken-checker';
-  const checkFailed = r.verificationStatus === 'failed' && r.ownershipViolation !== true && r.scopeDrift !== true && !deliveryPending(r);
+  const checkFailed = ['failed', 'unproven'].includes(r.verificationStatus) && r.ownershipViolation !== true && r.scopeDrift !== true && !deliveryPending(r);
   if (recoveryOf(r) && (policy === 'halt-on-failure' || (policy === 'skip-dependents' && !checkFailed))) return 'failure-policy-halt';
   const failure = failureAfter(r, policy);
   return failure === null || lastFailure === null ? null : failure === lastFailure ? 'repeated-failure' : 'repeated-failure-undecided';
@@ -246,7 +247,7 @@ function skipExplained(args, results, i) {
   walk(args.plan[i].ticket);
   return args.failurePolicy === 'skip-dependents' && r.done === false && Array.isArray(r.skippedBecauseOf) && r.skippedBecauseOf.length > 0
     && r.skippedBecauseOf.every(ticket => { const j = results.findIndex(other => other.ticket === ticket);
-      return reach.has(ticket) && j >= 0 && j < i && results[j].done === false && results[j].verificationStatus === 'failed'; });
+      return reach.has(ticket) && j >= 0 && j < i && results[j].done === false && ['failed', 'unproven'].includes(results[j].verificationStatus); });
 }
 
 export function accountRun({ args, record, result }) {

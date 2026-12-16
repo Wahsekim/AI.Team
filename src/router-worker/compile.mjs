@@ -311,7 +311,7 @@ export function compile(input, { methodBundle, standingBatch } = {}) {
     const enginePlanItem = {
       ticket: t.id, title: t.title, agentType: policy.profiles.exec.wrapper,
       verifierAgentType: policy.profiles.check.wrapper, brief: renderedBriefs.exec,
-      verifierBrief: renderedBriefs.check, isCodeShipping: true, deliveryRequired: false,
+      verifierBrief: renderedBriefs.check, isCodeShipping: true, deliveryRequired: false, acceptanceCount: t.acceptance.length,
     };
     const manifestBody = {
       schemaVersion: 1, stage: 'offline-preview', launchable: false, compilerVersion: 'rw-preview-2',

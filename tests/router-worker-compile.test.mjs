@@ -18,7 +18,8 @@ test('F1: deterministic detached preview, bounded cross-layer task, existing eng
   assert.equal(output.manifest.launchable, false);
   assert.equal(output.manifest.stage, 'offline-preview');
   assert.deepEqual(Object.keys(output.enginePlanItem).sort(), ['ticket', 'title', 'agentType', 'verifierAgentType',
-    'brief', 'verifierBrief', 'isCodeShipping', 'deliveryRequired'].sort(), 'ticket estimates are in the ticket unit, which the engine does not meter');
+    'brief', 'verifierBrief', 'isCodeShipping', 'deliveryRequired', 'acceptanceCount'].sort(), 'ticket estimates are in the ticket unit, which the engine does not meter');
+  assert.equal(output.enginePlanItem.acceptanceCount, input.ticket.acceptance.length, 'the checker gives one clause verdict per acceptance item');
   assert.equal(output.enginePlanItem.agentType, 'sample-worker-exec');
   assert.equal(output.enginePlanItem.verifierAgentType, 'sample-worker-check');
   assert.equal(output.enginePlanItem.title, 'Retry failed tag-list loading');

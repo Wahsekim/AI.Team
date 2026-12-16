@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { runWorkflow, makeAgentImpl, makeBudget } from '../scripts/lib/workflow-harness.mjs'
-import { guardianHold } from '../src/router-worker/run-args.mjs'
+import { guardianHold, runFaultOf } from '../src/router-worker/run-args.mjs'
 import { rulesSection, WORKER_RULES_MAX, GUARD_RULES_MAX } from '../src/router-worker/worker-rules.mjs'
 import { workerRulesFixture } from './fixtures/router-worker/input.mjs'
 
@@ -14,7 +14,7 @@ const SCRIPT = fileURLToPath(new URL('../.claude/workflows/run-n-rounds.js', imp
 
 const mkPlan = (n, { isCodeShipping = false, verifierAgentType } = {}) =>
   Array.from({ length: n }, (_, i) => ({
-    ticket: `T-${i + 1}`, agentType: 'proj-builder', brief: `do work on T-${i + 1}`, isCodeShipping,
+    ticket: `T-${i + 1}`, agentType: 'proj-builder', brief: `do work on T-${i + 1}`, isCodeShipping, ...(isCodeShipping ? { acceptanceCount: 1 } : {}),
     ...(verifierAgentType ? { verifierAgentType } : {}),
   }))
 
@@ -432,10 +432,11 @@ test('a standing batch\'s worker and verifier prompts, a retry\'s too, end with 
   assert.equal(workers.length, 2); assert.equal(verifiers.length, 2)
   assert.equal(workers[0], `do work on T-1\n\n${WORKER_RULES.exec}`)
   assert.ok(workers[1].startsWith('do work on T-1\n\n---\nRETRY: attempt 2') && workers[1].endsWith(`\n\n${WORKER_RULES.exec}`), 'a retry keeps the rules last')
-  for (const prompt of verifiers) assert.equal(prompt, `check T-1\n\n${WORKER_RULES.check}`)
+  const clauses = 'CLAUSES: this ticket has 1 acceptance item(s), numbered 1 to 1 in the order of ticket.acceptance.'
+  for (const prompt of verifiers) assert.ok(prompt.startsWith(`check T-1\n\n${clauses}`) && prompt.endsWith(`\n\n${WORKER_RULES.check}`), 'the clause count follows the brief, the rules stay last')
   assert.match(WORKER_RULES.exec, /Where one differs from the brief above, the brief and its limits take precedence\./)
   const plain = await run(mkArgs({ plan }))
-  assert.deepEqual([workerCalls(plain.calls)[0].prompt, verifierCalls(plain.calls)[0].prompt], ['do work on T-1', 'check T-1'])
+  assert.equal(workerCalls(plain.calls)[0].prompt, 'do work on T-1'); assert.ok(verifierCalls(plain.calls)[0].prompt.startsWith(`check T-1\n\n${clauses}`))
 })
 
 test('workerRules is required with standingBatch and refused without it: exactly exec and check, each at most WORKER_RULES_MAX characters', async () => {
@@ -1280,7 +1281,7 @@ test('F-01: a schema-illegal delivery object beneath schema enforcement is inval
 test('F-05: labels carry ticket + title + phase; iteration number and runtime slug leave the title space', async () => {
   const { calls } = await run(mkArgs({
     plan: [{ ticket: 'US-08', title: 'Dart ASCII layer', workKind: 'protocol', layers: ['data', 'infrastructure'],
-      agentType: 'proj-builder', brief: 'x', isCodeShipping: true, verifierAgentType: 'proj-qa' }],
+      agentType: 'proj-builder', brief: 'x', isCodeShipping: true, acceptanceCount: 1, verifierAgentType: 'proj-qa' }],
   }))
   assert.equal(workerCalls(calls)[0].opts.label, 'US-08 · Dart ASCII layer · Build')
   assert.equal(verifierCalls(calls)[0].opts.label, 'US-08 · Dart ASCII layer · Verify')
@@ -1516,6 +1517,70 @@ test('skip-dependents: a pass rejected for its grounding halts the run as a brok
   assert.equal(workerCalls(calls).length, 1)
   assert.match(result.haltReason, /^broken-checker halt at iter 1: .*commandsRun.*\(failurePolicy=skip-dependents\)$/)
   assert.equal(result.runIncomplete, true)
+})
+
+// ---------------------------------------------------------------- clause verdicts
+
+const clause = (n, verdict) => ({ clause: n, verdict, evidence: verdict === 'unproven' ? 'no test reaches the retry path' : 'npm test' })
+const UNPROVEN = { pass: false, staticPass: true, e2ePass: true, summary: 'could not prove it', commandsRun: [{ command: 'npm test', exitCode: 0 }], failures: [], clauses: [clause(1, 'unproven')] }
+const unprovenOn = (...tickets) => prompt => (tickets.some(ticket => prompt.includes(`Verify ticket ${ticket} `)) ? UNPROVEN : failsOn('none')(prompt))
+
+test('an unproven clause is not retried: the ticket is not done, in recovery and not in fix-retest', async () => {
+  const { result, calls } = await run(mkArgs({ ...STANDING, maxAttemptsPerTicket: 2, plan: mkPlan(1, { isCodeShipping: true }) }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: unprovenOn('T-1') })
+  assert.equal(workerCalls(calls).length, 1, 'no retry')
+  const [r] = result.results
+  assert.deepEqual([r.verificationStatus, r.done, r.acceptanceStatus, r.needsFixRetest, r.needsRecovery, r.attempts, r.verifierGroundingFailure], ['unproven', false, 'pending', false, true, 1, null])
+  assert.deepEqual([result.fixRetestQueue.length, result.recoveryQueue.length], [0, 1])
+  assert.match(result.mainSessionTodo.lifecycleEntries[1], /verifier UNPROVEN .*-> recovery/); assert.doesNotMatch(result.mainSessionTodo.lifecycleEntries[1], /PASS/)
+  assert.match(guardianAsked(calls).brief, /verificationStatus=unproven .* not retried and not in the fix-retest queue/)
+  const failing = await run(mkArgs({ ...STANDING, maxAttemptsPerTicket: 2, plan: mkPlan(1, { isCodeShipping: true }) }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: failsOn('T-1') })
+  assert.equal(workerCalls(failing.calls).length, 2, 'a failed clause is retried as before')
+})
+
+test('a malformed clause list rejects the report, a failing one too, and is not retried', async () => {
+  const short = { ...FAIL, clauses: [] }
+  const { result, calls } = await run(mkArgs({ ...STANDING, maxAttemptsPerTicket: 2, plan: mkPlan(1, { isCodeShipping: true }) }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: () => short })
+  assert.equal(workerCalls(calls).length, 1)
+  assert.match(result.results[0].verifierGroundingFailure, /^clauses: /); assert.equal(result.results[0].verificationStatus, 'failed')
+  assert.ok(result.mainSessionTodo.lifecycleEntries.some(entry => /verifier FAIL \(report rejected: ungrounded or inconsistent\)/.test(entry)), 'the log does not call a failing report a rejected pass')
+  const skip = await run(mkArgs({ ...SKIP, rounds: 2, plan: mkPlan(2, { isCodeShipping: true }) }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: () => short })
+  assert.match(skip.result.haltReason, /^broken-checker halt at iter 1: .*clauses/)
+})
+
+test('skip-dependents: an unproven ticket skips its dependents, independent tickets run, and unproven tickets in a row are no repeated failure', async () => {
+  const { result, calls } = await run(mkArgs({ ...SKIP, rounds: 4, plan: chain() }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: unprovenOn('T-1', 'T-3') })
+  assert.deepEqual(workerCalls(calls).map(c => c.opts.label), ['T-1 · Build', 'T-3 · Build'])
+  assert.deepEqual(result.results.map(r => [r.ticket, r.verificationStatus]), [['T-1', 'unproven'], ['T-2', 'skipped'], ['T-3', 'unproven'], ['T-4', 'skipped']])
+  assert.equal(result.haltReason, 'count-complete')
+  assert.equal(runFaultOf(result, true), null, 'the kit reads the run by the engine\'s own rules')
+  const next = await run(mkArgs({ ...SKIP, rounds: 2, plan: mkPlan(2, { isCodeShipping: true }) }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: unprovenOn('T-1') })
+  assert.deepEqual(next.result.results.map(r => [r.ticket, r.done]), [['T-1', false], ['T-2', true]], 'an independent ticket passes after an unproven one')
+  assert.equal(runFaultOf(next.result, true), null)
+})
+
+test('a standing batch refuses a code-shipping item with no acceptance count, as prepared by an older kit', async () => {
+  const { result, calls } = await run(mkArgs({ ...STANDING, plan: [{ ticket: 'T-1', agentType: 'proj-builder', brief: 'x', isCodeShipping: true }] }))
+  assert.equal(result.errorCode, 'invalid-args'); assert.equal(calls.length, 0)
+  assert.ok(result.validationErrors.some(e => /plan\[0\]\.acceptanceCount .*older kit.*finish that launch with that kit, or abandon it/.test(e)), result.validationErrors.join('\n'))
+  assert.equal((await run(mkArgs({ plan: mkPlan(1) }))).result.errorCode, undefined, 'an item with no verifier gate needs no count')
+})
+
+test('a plan the PM wrote by hand may leave the count out: its verifier is asked for no clauses and judged as before', async () => {
+  const item = { ticket: 'T-1', agentType: 'proj-builder', brief: 'x', isCodeShipping: true, verifierAgentType: 'proj-qa' }
+  const pass = { pass: true, staticPass: true, e2ePass: true, summary: 'ok', commandsRun: [{ command: 'npm test', exitCode: 0 }] }
+  const plain = await run(mkArgs({ plan: [item] }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: () => pass })
+  assert.equal(plain.result.errorCode, undefined, JSON.stringify(plain.result.validationErrors))
+  assert.equal(plain.result.results[0].verificationStatus, 'passed')
+  assert.ok(!plain.calls.some(call => /CLAUSES:/.test(call.prompt)), 'no clause is asked of a plan that counts none')
+  assert.match(plain.calls.find(call => call.opts.schema?.required?.includes('pass')).opts.schema.properties.clauses.description, /^Give it only when the prompt has a CLAUSES line/)
+  const slow = await run(mkArgs({ plan: [{ ...item, acceptanceCount: 2 }] }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: async () => pass })
+  assert.equal(slow.result.results[0].verificationStatus, 'passed', 'the harness fills the clauses of a verifier mock that answers later')
+  const counted = await run(mkArgs({ plan: [{ ...item, acceptanceCount: 2 }] }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: () => ({ ...pass, clauses: [{ clause: 1, verdict: 'pass', evidence: 'npm test' }] }) })
+  assert.equal(counted.result.results[0].verificationStatus, 'failed', 'a hand-written plan that gives the count is held to the clause rule')
+  for (const acceptanceCount of [0, '2', 1.5, 101]) {
+    const bad = await run(mkArgs({ plan: [{ ...item, acceptanceCount }] }))
+    assert.ok(bad.result.validationErrors.some(e => /plan\[0\]\.acceptanceCount, when given, must be an integer from 1 to 100/.test(e)), JSON.stringify(acceptanceCount))
+  }
 })
 
 // ---------------------------------------------------------------- check-only tickets (standing batch)
