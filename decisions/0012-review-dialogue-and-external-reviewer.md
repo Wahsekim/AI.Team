@@ -374,4 +374,6 @@ with report schema version 1 and no objection.
 ## Review
 
 Reviewed by Codex (external reviewer) on 2026-12-16: 9 HIGH findings accepted,
-5 LOW findings accepted.
+5 LOW findings accepted. Its two fix confirmations added 1 HIGH and 3 LOW
+findings, all accepted; the last open gap (decision 19, executable trust) is
+closed by the condition the reviewer stated and was not confirmed again.
