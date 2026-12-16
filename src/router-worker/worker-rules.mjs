@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { bytesDigest } from '../loop/contracts.mjs';
 
@@ -59,11 +59,19 @@ export function lackingRules(section, duty, recorded) {
 }
 
 // A worker of a standing batch holds Bash, and the runtime gives a subagent that holds Bash no Grep and no Glob: a rules line
-// that sends it to them sends it nowhere. A line that says they are missing is the team's own way of saying so.
-const TOOL = /\b(?:Grep|Glob)\b/, DENIED = /\b(?:no|not|never|neither|nor|without|missing)\b/i;
-export const toolLines = text => text.split(/\r\n|\r|\n/).flatMap((line, i) => TOOL.test(line) && !DENIED.test(line) ? [i + 1] : []);
-// One line for the validator per rules file of the team's own that holds such lines; the kit's copies are the kit's to keep clean.
-export const toolWarnings = root => Object.values(RULE_FILES).flatMap(file => {
-  const at = join(root, file), lines = lstatSync(at, { throwIfNoEntry: false })?.isFile() ? toolLines(readFileSync(at, 'utf8')) : [];
-  return lines.length ? [`${file} line${lines.length > 1 ? 's' : ''} ${lines.join(', ')} send${lines.length > 1 ? '' : 's'} a worker to Grep or Glob; a worker of a batch holds Bash and so has neither: point it at the search line of its brief`] : [];
+// that sends it to them sends it nowhere. A mention that says they are missing is the team's own way of saying so.
+const TOOLS = '(?:Grep|Glob)(?:\\s*(?:,|and|or|nor)\\s*(?:no\\s+|the\\s+)?(?:Grep|Glob))*';
+const TOOL = /\b(?:Grep|Glob)\b/, DENIED = new RegExp(`\\b(?:no|not|never|neither|without)\\s+(?:(?:the|use|using|call|run|reach for)\\s+){0,2}${TOOLS}\\b|\\b${TOOLS}\\s+(?:is|are)\\s+(?:unavailable|missing|absent|not available)\\b`, 'gi');
+export const toolLines = text => text.split(/\r\n|\r|\n/).flatMap((line, i) => TOOL.test(line.replace(DENIED, '')) ? [i + 1] : []);
+// The files a Bash-holding duty reads: the guard holds Grep and Glob and no Bash, so what only it reads is left alone.
+const BASH_RULES = [...new Set([...DUTY_RULES.exec, ...DUTY_RULES.check])].map(name => RULE_FILES[name]);
+// One line for the validator per rules file of the team's own that holds such lines, read as a batch reads it: the file itself,
+// under no linked folder. The kit's copies are the kit's to keep clean.
+export const toolWarnings = root => BASH_RULES.flatMap(file => {
+  const at = join(root, file);
+  try {
+    if (!lstatSync(at, { throwIfNoEntry: false })?.isFile() || realpathSync(at) !== join(realpathSync(root), file)) return [];
+    const lines = toolLines(readFileSync(at, 'utf8')), many = lines.length > 1;
+    return lines.length ? [`${file} line${many ? 's' : ''} ${lines.join(', ')} send${many ? '' : 's'} a worker to Grep or Glob; a worker of a batch holds Bash and so has neither: point it at the search line of its brief`] : [];
+  } catch (error) { return [`${file} could not be read for lines that name Grep or Glob (${error.code ?? error.message})`]; }
 });
