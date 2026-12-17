@@ -942,6 +942,20 @@ if [ "$DEPLOYED" = 1 ] && [ -f "$ROOT/agents/roster.md" ] && [ ! -f "$ROOT/holid
   warn "team-mode" "specialist mode is deprecated and gets no new feature (ADR 0010, amended 2026-12-16); $TM_HOW"
 fi
 
+# ------------- check 8c: the external-reviewer setting (ADR 0012, decision 15); a missing file means the defaults
+ES_SRC="src/router-worker/external-setting.mjs"
+if [ "$DEPLOYED" = 1 ] && [ "$TWO_ROOT" = 1 ] && [ -f "$KIT/$ES_SRC" ]; then
+  if [ ! -e "$ROOT/profiles/external-reviewer.json" ] && [ ! -L "$ROOT/profiles/external-reviewer.json" ]; then
+    pass "external-reviewer" "profiles/external-reviewer.json is missing: the defaults apply"
+  elif ! command -v node >/dev/null 2>&1; then
+    skip "external-reviewer" "node not found — profiles/external-reviewer.json was not checked"
+  elif ES_OUT=$(node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { readSetting } = await import(src); const read = readSetting(root); if (read.refusal) { console.log(read.refusal); process.exit(1); }' "$KIT/$ES_SRC" "$ROOT" 2>&1); then
+    pass "external-reviewer" "profiles/external-reviewer.json is valid"
+  else
+    fail "external-reviewer" "$(printf '%s' "$ES_OUT" | head -1 | cut -c1-400)"
+  fi
+fi
+
 # ------------- check 9: live smoke evidence (Router/Worker, docs/design/router-worker/smoke.md)
 # A WARN, never a FAIL: Claude Code updates often; making it blocking is the owner's choice.
 RW_LIVE=0

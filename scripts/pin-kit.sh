@@ -14,7 +14,7 @@
 #
 # Write order: review items, then the engine copy, then the read scope
 # (scope-kit-reads.mjs) and the owner-todo, command-exit and large-output hooks of a Router/Worker
-# team (install-team-hooks.mjs), then kit.lock. kit.lock is
+# team (install-team-hooks.mjs) and its external-reviewer setting (install-external-setting.mjs), then kit.lock. kit.lock is
 # the commit point, so a run that fails part-way leaves the old pin and a retry
 # repeats the remaining steps; items already recorded (open or ticked) are not
 # appended again.
@@ -64,6 +64,7 @@ scope_reads() {
       MISSING*) echo "PLAN - .claude/settings.json: would register ${SOUT#MISSING - .claude/settings.json: }" ;;
       *) printf '%s\n' "$SOUT" ;;
     esac
+    node "$SCRIPT_DIR/install-external-setting.mjs" --check "$ROOT"
     return 0
   fi
   SOUT=$(node "$SCRIPT_DIR/scope-kit-reads.mjs" "$ROOT" 2>&1) \
@@ -71,6 +72,9 @@ scope_reads() {
   printf '%s\n' "$SOUT"
   SOUT=$(node "$SCRIPT_DIR/install-team-hooks.mjs" "$ROOT" 2>&1) \
     || { printf '%s\n' "$SOUT"; failpin "hook: the team's hooks could not be registered; the pin is unchanged"; }
+  printf '%s\n' "$SOUT"
+  SOUT=$(node "$SCRIPT_DIR/install-external-setting.mjs" "$ROOT" 2>&1) \
+    || { printf '%s\n' "$SOUT"; failpin "write: profiles/external-reviewer.json failed; the pin is unchanged"; }
   printf '%s\n' "$SOUT"
 }
 

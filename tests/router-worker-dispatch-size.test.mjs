@@ -28,11 +28,13 @@ import { live, ticket, batchOf, runBatch } from './fixtures/router-worker/review
 // Each exec, check, args and record ceiling raised by that measured amount; reviewer is as it was.
 // 2026-12-16: the briefs name the search's diff form, a third line and a few words in the refusal (+155 bytes in the exec brief
 // and in the check brief, measured; args and record +330). Each exec, check, args and record ceiling raised by that amount.
+// 2026-12-17: the record holds the external-reviewer setting frozen at open and its digest (+341 bytes, measured). Each record
+// ceiling raised by that amount. No worker receives it: exec, check and args are as they were.
 const CEILINGS = {
-  bare: { exec: 16577, check: 16287, args: 47948, record: 59138 },
-  package: { exec: 17227, check: 16987, args: 49348, record: 61138 },
-  resumed: { exec: 16827, check: 16287, args: 48248, record: 59938 },
-  reviewed: { exec: 16577, check: 16287, args: 47948, record: 59378, reviewer: 42600 },
+  bare: { exec: 16577, check: 16287, args: 47948, record: 59479 },
+  package: { exec: 17227, check: 16987, args: 49348, record: 61479 },
+  resumed: { exec: 16827, check: 16287, args: 48248, record: 60279 },
+  reviewed: { exec: 16577, check: 16287, args: 47948, record: 59719, reviewer: 42600 },
 };
 const ROLES = ['exec', 'check', 'args', 'record', 'reviewer'];
 const write = (root, path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };

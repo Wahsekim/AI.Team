@@ -2497,6 +2497,27 @@ The brief is kept in
 review <id>, attempt <n>`. The ledger gets one `OUTSIDE REVIEW <id>
 <reviewer>` line per judgment.
 
+## The external-reviewer setting
+
+[ADR 0012](../../../decisions/0012-review-dialogue-and-external-reviewer.md),
+decisions 15 and 16. `profiles/external-reviewer.json` holds exactly
+`schemaVersion` 1, `enabled`, `roles` (reviewers of the kit, each once),
+`timeoutSeconds` (60 to 3600, default 900) and `maxPromptBytes` (100,000 to
+1,200,000, default 400,000); the numbers are provisional until the fixtures
+of decision 24 set them. A missing file means these defaults, with `enabled`
+true. Install, the mode switch into Router/Worker mode and `pin-kit.sh` write
+the defaults when the file is missing, never overwrite one, and print a line
+saying whether the external reviewer is on; `validate-team.sh` fails a file
+that is present and not valid. `before` reads the file with the lock held,
+refuses the batch with `EXTERNAL_SETTING_REFUSED` when it is not valid, and
+freezes the setting and its digest in the batch record as
+`externalReviewer`: `{setting, digest}`, where `setting` holds the profile's
+five values unchanged plus the kit's `released`. The external reviewer is on
+only when `setting.enabled` and `setting.released` are both true. This kit is
+not released, so every review is internal. A link, a folder or a special file
+in place of the setting file is refused like an invalid one. An older batch record has no
+`externalReviewer` and reads as before.
+
 ## The lock of a command
 
 The lock on the product repository has two kinds of holder. A batch holds it
