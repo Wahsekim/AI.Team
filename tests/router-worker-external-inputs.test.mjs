@@ -136,8 +136,6 @@ test('a snapshot link whose raw target is not the one makeSnapshot writes, or a 
   assert.throws(read, /special file/);
 });
 
-// The fixture's pwd prints the product root itself (no trailing slash), which the payload refuses as an exposure.
-const withoutPwd = input => ({ ...input, verification: input.verification.filter(run => run.command !== 'pwd') });
 const heldEntries = result => result.manifest.required.filter(entry => entry.source === 'held-patch').map(entry => entry.path);
 
 test('under the diff cap, payloadInput\'s result is accepted by externalPayload and holds no held patch, which the brief does not name', async t => {
@@ -145,8 +143,8 @@ test('under the diff cap, payloadInput\'s result is accepted by externalPayload 
   assert.ok(readFileSync(join(f.root, held), 'utf8').includes(HELD_MARK), 'the held patch holds the marker the resumed work removed');
   const { brief, made } = briefOf(f), input = inputOf(t, f, made);
   assert.ok(!brief.includes(held), 'the internal brief does not name the held patch under the cap');
-  assert.deepEqual(externalPayload(input).reasons?.map(reason => reason.code), ['EXPOSURE']);
-  const result = externalPayload(withoutPwd(input));
+  // The fixture's pwd prints the product root itself, which the payload shows as `.`.
+  const result = externalPayload(input);
   assert.equal(result.route, 'external', JSON.stringify(result.reasons));
   const text = result.buffer.toString('utf8');
   for (const part of ['### US-02: Ticket US-02', '### US-03: Ticket US-03', 'S-US-01-1', `+++ b/${PLAIN}`, 'verified-by-kit', '"readBeyondPrompt"', made.briefDigest])
@@ -161,7 +159,7 @@ test('over the diff cap, the held patch the brief names is in the payload and it
   const { f, held } = await resumedBatch(t, { heldBody: `// ${HELD_MARK}\n`, resumedBody: '// again\n', plainBody: BIG });
   const { brief, made } = briefOf(f);
   assert.ok(brief.includes(held), 'the internal brief names the held patch over the cap');
-  const result = externalPayload(withoutPwd(inputOf(t, f, made)));
+  const result = externalPayload(inputOf(t, f, made));
   assert.equal(result.route, 'external', JSON.stringify(result.reasons));
   assert.ok(result.buffer.toString('utf8').includes(HELD_MARK), 'the held patch is in the prompt');
   assert.deepEqual(heldEntries(result), ['held/US-02.patch']);
@@ -179,7 +177,7 @@ test('two resumed tickets whose diffs cross the cap only together each send thei
   await runBatch(f, [ticket('US-02', [PATH], resume('US-01')), ticket('US-05', [second], resume('US-04'))], { [PATH]: half('a'), [second]: half('b') });
   const { made } = briefOf(f), whole = made.diffs.map(item => item.diff);
   assert.ok(whole.every(diff => fenced(cutContext(diff), 'diff').length <= DIFF_CAP) && fenced(cutContext(whole.join('')), 'diff').length > DIFF_CAP, 'each diff fits the cap alone, not together');
-  const result = externalPayload(withoutPwd(inputOf(t, f, made)));
+  const result = externalPayload(inputOf(t, f, made));
   assert.equal(result.route, 'external', JSON.stringify(result.reasons));
   const text = result.buffer.toString('utf8');
   assert.ok(text.includes('HELD-MARK-A') && text.includes('HELD-MARK-B'), 'both held patches are in the prompt');

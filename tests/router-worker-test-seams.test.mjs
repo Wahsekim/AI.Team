@@ -1,0 +1,53 @@
+// The external reviewer's test seams (ADR 0012 decisions 17 to 19): tests may replace the setting, the setup base, the
+// native-executable check and the process supervision. No production caller passes one: the lines of src/ that name a
+// seam are the definitions and pass-throughs below, and no line of scripts/ names one.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('../', import.meta.url));
+const ALLOWED = [
+  ['src/router-worker/review-route.mjs', '// so that two commands never route at once. `testOnly` is for tests alone: `setting` replaces the frozen one, `base` is the setup base, and'],
+  ['src/router-worker/review-route.mjs', 'const settingOf = (batch, testOnly) => {'],
+  ['src/router-worker/review-route.mjs', 'if (!testOnly.setting) return routedSetting(batch.externalReviewer);'],
+  ['src/router-worker/review-route.mjs', 'return testOnly.setting.enabled === true && testOnly.setting.released === true ? testOnly.setting : null;'],
+  ['src/router-worker/review-route.mjs', 'const { instance, reviewer, setting, batch, testOnly } = route;'],
+  ['src/router-worker/review-route.mjs', 'const pin = readPin(instance, testOnly.base);'],
+  ['src/router-worker/review-route.mjs', 'try { login = loginPresent(setupPaths(instance, testOnly.base).home); } catch { /* an unreadable home holds no usable login */ }'],
+  ['src/router-worker/review-route.mjs', 'const { instance, batch, reviewer, setting, testOnly } = route;'],
+  ['src/router-worker/review-route.mjs', 'return { instance, runId: batch.runId, reviewer, attempt: brief.attempt, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin,'],
+  ['src/router-worker/review-route.mjs', 'testOnlyIdentify: testOnly.identify, testOnlyProcess: testOnly.process };'],
+  ['src/router-worker/review-route.mjs', 'export async function routeBrief({ teamRoot, instanceRoot, reviewer, tickets = [], dispatch = false, testOnly = {} }) {'],
+  ['src/router-worker/review-route.mjs', 'const setting = instance && batch ? settingOf(batch, testOnly) : null;'],
+  ['src/router-worker/review-route.mjs', 'const context = { teamRoot, instanceRoot, instance, batch, reviewer, setting, testOnly, product: batch.productRoot };'],
+  ['src/router-worker/codex-calls.mjs', 'const trust = trusted(input.pin, input.testOnlyIdentify);'],
+  ['src/router-worker/codex-calls.mjs', 'const run = await runProcess({ path: executable.path, argv, input: input.payload.buffer, fds: openFiles(files), env: launchEnv({ home: input.home, paths }), cwd: paths.snapshot, adapter, deadline, stallSeconds: limits(input).stallSeconds, testOnly: input.testOnlyProcess });'],
+  ['src/router-worker/codex-calls.mjs', 'const executable = resolveExecutable({ pin: input.pin, env: launchEnv({ home, paths }), testOnlyIdentify: input.testOnlyIdentify });'],
+  ['src/router-worker/codex-calls.mjs', 'const trust = trusted(input.pin, input.testOnlyIdentify);'],
+  ['src/router-worker/codex-executable.mjs', '// `testOnlyIdentify` lets tests run a script fake; production callers leave it undefined.'],
+  ['src/router-worker/codex-executable.mjs', 'export function trusted(pin, testOnlyIdentify = nativeExecutable) {'],
+  ['src/router-worker/codex-executable.mjs', 'if (!testOnlyIdentify(bytes)) return { problem: `${path} is not a native executable for this machine` };'],
+  ['src/router-worker/codex-executable.mjs', 'export function resolveExecutable({ pin, env, testOnlyIdentify }) {'],
+  ['src/router-worker/codex-executable.mjs', 'const trust = trusted(pin, testOnlyIdentify);'],
+  ['src/router-worker/codex-process.mjs', '// lifeline and waits for the group to be shown empty; `unproved` says it was not. `testOnly` is for tests alone: `attached`'],
+  ['src/router-worker/codex-process.mjs', 'export function runProcess({ path, argv, input, fds, env, cwd, adapter, deadline, stallSeconds, testOnly = {} }) {'],
+  ['src/router-worker/codex-process.mjs', 'const child = spawn(\'/bin/sh\', [\'-c\', SUPERVISOR, \'codex-call\', seconds, path, ...argv], { cwd, env, stdio: [\'pipe\', fds.stream, fds.stderr, \'pipe\', \'pipe\'], detached: !testOnly.attached });'],
+  ['src/router-worker/codex-process.mjs', 'const proved = outcome.spawnError || await emptied(child.pid, testOnly.probe ?? groupGone);'],
+  ['src/router-worker/external-setup.mjs', 'export function recordExecutable({ instance, candidate, base = userBase(), testOnlyIdentify }) {'],
+  ['src/router-worker/external-setup.mjs', 'const executable = resolveExecutable({ pin: { path: given, sha256 }, env: launchEnv({ home: paths.home, paths: { userHome: realpathSync(base), tmp: tmpdir() } }), testOnlyIdentify });'],
+  ['src/router-worker/external-setup.mjs', 'export function setupStatus(instance, base, testOnlyIdentify) {'],
+  ['src/router-worker/external-setup.mjs', 'const executableProblem = read.pin ? trusted(read.pin, testOnlyIdentify).problem ?? null : null;'],
+];
+
+const named = () => execFileSync('git', ['-C', ROOT, 'ls-files', '-co', '--exclude-standard', '--', 'src', 'scripts'], { encoding: 'utf8' }).split('\n').filter(Boolean)
+  .flatMap(file => readFileSync(join(ROOT, file), 'utf8').split('\n').filter(line => /\btestOnly\w*/.test(line)).map(line => [file, line.trim()]));
+
+test('no production caller passes a test-only seam', () => {
+  const found = named();
+  assert.deepEqual(found.filter(([file]) => file.startsWith('scripts/')), [], 'no line of scripts/ names a seam');
+  const key = ([file, line]) => `${file}\t${line}`;
+  assert.deepEqual(found.map(key).sort(), ALLOWED.map(key).sort());
+});

@@ -51,13 +51,16 @@ export const bounded = sections => {
 // The brief kept in the team folder, and the short prompt the PM dispatches the reviewer with: the reviewer Reads the
 // file, and the judging rebuilds the brief from those Reads in the transcript.
 export function keepBrief(file, body, briefDigest) {
-  const brief = `${body}\nbriefDigest: ${briefDigest}\n`, count = linesOf(Buffer.from(brief)), limit = limitOf(count, Buffer.byteLength(brief));
+  const brief = `${body}\nbriefDigest: ${briefDigest}\n`;
   mkdirSync(dirname(file), { recursive: true }); writeFileSync(`${file}.tmp`, brief); renameSync(`${file}.tmp`, file);
+  return { brief, file, prompt: briefPrompt(file, brief, briefDigest) };
+}
+export function briefPrompt(file, brief, briefDigest) {
+  const count = linesOf(Buffer.from(brief)), limit = limitOf(count, Buffer.byteLength(brief));
   const how = limit ? `in ranges, each Read with limit ${limit}, at offsets ${offsetsOf(count, limit)}` : 'in one Read with no offset and no limit';
-  const prompt = [body.slice(0, body.indexOf('\n')),
+  return [brief.slice(0, brief.indexOf('\n')),
     `Your brief is the file ${file} (${count} lines, about ${Math.ceil(Buffer.byteLength(brief) / 4)} tokens). Before anything else, open it with your Read tool by that path and read all of it, ${how}. The kit accepts your report only when your Reads of that file together return each of its lines, through its briefDigest line, as the kit wrote them. Then follow the brief.`,
     `briefDigest: ${briefDigest}`].join('\n\n') + '\n';
-  return { brief, file, prompt };
 }
 
 // The files on the reviewer's wrapper's reading list, found as stage.mjs finds a wrapper's reads (the team folder first, then kit/),
@@ -196,13 +199,15 @@ export function protocolOf(instance) {
   try { return readFileSync(join(instance, PROTOCOL), 'utf8'); } catch { return readFileSync(join(KIT, KIT_PROTOCOL), 'utf8'); }
 }
 
-export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named = [], run = runCommands, pathDiffs = false }) {
+// `routed`: the caller (review-route.mjs) has shown the latest brief was never dispatched: it holds no dispatch claim.
+// `leaseHeld`: the caller holds the command lease, which the push-gate check then uses; `opened`: openBatch's result, read by the caller.
+export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named = [], run = runCommands, routed = false, pathDiffs = false, leaseHeld = false, opened = null }) {
   try {
     let instance;
     try { instance = instanceOf(resolve(teamRoot), instanceRoot); } catch (error) { need(false, `The two-root layout is required (${error.message})`); }
     const boundary = instance ? readBoundary(instance) : null;
     need(boundary && stateOf(boundary) === 'review', 'No batch is in review in this team');
-    const { batch } = openBatch(teamRoot, instanceRoot), after = readJSON(join(instance, AFTER_FILE));
+    const { batch } = opened ?? openBatch(teamRoot, instanceRoot), after = readJSON(join(instance, AFTER_FILE));
     need(boundary.runId === batch.runId && intact(after, 'batch-closed') && after.batchDigest === batch.digest, `The review state, ${AFTER_FILE} and the open batch do not name the same run`);
     need(batch.review.reviewers.includes(reviewer), `${plain(reviewer)} is not a reviewer of the kit (${batch.review.reviewers.join(', ')})`);
     const wrapper = batch.reviewWrappers[reviewer];
@@ -214,7 +219,7 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
     // ADR 0011, decision 4: a brief may have been dispatched until a verdict judges it. One whose commands failed, or whose pinned
     // files changed, or one the earlier kit made, may be made again first: its dispatch could not be judged.
     const mine = verdicts.filter(entry => entry.reviewer === reviewer), latest = entries.at(-1);
-    need(!latest || mine.some(entry => entry.briefAttempt === latest.attempt) || latest.verification.some(run => run.exit !== 0 || run.timedOut) || changedSince(product, latest).length || madeBefore(latest),
+    need(routed || !latest || mine.some(entry => entry.briefAttempt === latest.attempt) || latest.verification.some(run => run.exit !== 0 || run.timedOut) || changedSince(product, latest).length || madeBefore(latest),
       `${reviewer}'s brief ${latest?.attempt} has no judged transcript and no recorded no-answer; judge it first with: rw-batch.mjs review --reviewer ${reviewer} --transcript <agent-*.jsonl> --instance <instance-root>, or review --no-answer "<reason>" --reviewer ${reviewer} --instance <instance-root> if the dispatch left no transcript`);
     // ADR 0011, decision 17: a reviewer dispatched again after a refused report is told why.
     const refused = mine.at(-1), retryReason = refused ? refused.refusals.map(item => `${item.code}: ${item.detail}`).join('; ') : null;
@@ -250,7 +255,7 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
     const { env, reason: envChanged } = declaredEnv(instance, batch);
     need(!envChanged, `${envChanged}. No brief was made`);
     // The check clears and adds a work tree of the product, so it runs under the lock commit holds for it.
-    const locked = check => {
+    const locked = leaseHeld ? check => check() : check => {
       const taken = acquireLease({ teamRoot: instance, productRoot: product, command: true });
       need(!taken.errors, `The lock on the product repository could not be taken: ${taken.errors?.[0]?.reason}. No brief was made`);
       try { return check(); } finally { releaseLease({ productRoot: product, lease: taken.lease.digest }); }

@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync, symlinkSync, chmodSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { tmpdir } from 'node:os';
+import { tmpdir, homedir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { externalPayload, objectionPayload } from '../src/router-worker/external-payload.mjs';
@@ -301,4 +301,16 @@ test('a changed path holding a line break keeps the review internal', t => {
   const made = input(t, fx, { changed: ['src/a.js'] });
   const result = externalPayload({ ...made, tickets: [{ ...made.tickets[0], changedPaths: ['src/a.js', 'src/b.js\n## Protocol'] }] });
   assert.deepEqual([result.route, codes(result)], ['internal', ['UNCERTAIN']]);
+});
+
+test('the product root printed alone, as pwd prints it, is sent as .; a longer name or another path of the home folder still keeps the review internal', t => {
+  const fx = fixture(t, { 'src/a.js': 'a\n' }, { 'src/a.js': 'b\n' });
+  const made = input(t, fx, { changed: ['src/a.js'] }), run = tail => ({ command: 'pwd', exit: 0, timedOut: false, tail });
+  const sent = externalPayload({ ...made, verification: [run(`${fx.root}\n`), run(`cd '${fx.root}': done\n${fx.root}`)] });
+  assert.equal(sent.route, 'external', JSON.stringify(sent.reasons));
+  const text = sent.buffer.toString('utf8');
+  assert.ok(!text.includes(fx.root), 'no product root is sent');
+  assert.ok(text.includes('### `pwd`: exit 0\n````\n.\n````') && text.includes("cd '.': done\n."), 'the root is shown as .');
+  for (const tail of [`${fx.root}-old/notes.txt\n`, `${fx.root}x\n`, `${homedir()}/elsewhere/notes.txt\n`])
+    assert.deepEqual(codes(externalPayload({ ...made, verification: [run(tail)] })), ['EXPOSURE'], tail);
 });

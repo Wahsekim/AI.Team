@@ -48,6 +48,8 @@ export function readSetting(instance) {
 // The frozen record keeps the profile's values and the kit's release; effectiveSetting reads such a record.
 export const frozenSetting = setting => { const frozen = { ...setting, released: RELEASED }; return { setting: frozen, digest: digest(frozen) }; };
 export const effectiveSetting = frozen => ({ ...frozen, enabled: frozen.enabled && frozen.released });
+// Decision 17 routes only on a frozen record read strictly: both flags exactly true and the digest the setting's own.
+export const routedSetting = record => { const setting = record?.setting; return setting?.enabled === true && setting.released === true && record.digest === digest(setting) ? setting : null; };
 
 export function settingLine(setting, released = RELEASED) {
   if (!setting.enabled) return `external reviewer off (enabled is false in ${SETTING_FILE}): all reviews internal`;
