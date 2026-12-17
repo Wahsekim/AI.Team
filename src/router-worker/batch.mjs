@@ -28,7 +28,7 @@ import { reviewHistory, reviewEstimate } from './review-estimate.mjs';
 import { undelivered } from './batch-deliver.mjs';
 import { unindexedLessons, LESSONS_FILE } from './lessons.mjs';
 import { readingsAtOpen } from './dispatch-reading.mjs';
-import { nextLifecycleNumber, LIFECYCLE } from './lifecycle-counter.mjs';
+import { lifecycleCounters, LIFECYCLE } from './lifecycle-counter.mjs';
 import { originProblem, originDropped, originReason } from './scan-decisions.mjs';
 import { planChecksOf, REFUSED as PLAN_REFUSED } from './plan-checks.mjs';
 import { Refusal, need, gather, needNone, each } from './refusals.mjs';
@@ -507,7 +507,8 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const outside = outsideCommits(instance, archivedAll, productRoot, product.branch);
 
     // The default id is new at every "before": the same tickets prepared again are another run, and a run is told by its id.
-    const counter = nextLifecycleNumber(instance), first = batch.nextLifecycleNumber ?? counter;
+    const counters = lifecycleCounters(instance), counter = counters[0] ?? null, first = batch.nextLifecycleNumber ?? counter;
+    need(counters.length < 2, `${LIFECYCLE} has ${counters.length} "Next NNN to assign" lines: leave one, with the number of the next entry`);
     need(first !== null && (counter === null || first === counter), counter === null ? `${LIFECYCLE} has no "Next NNN to assign" line: give "nextLifecycleNumber" in the batch`
       : `The batch gives nextLifecycleNumber ${plain(first)} and ${LIFECYCLE} says the next entry is ${counter}: leave the field out and "before" takes the number the ledger holds`);
     const runId = batch.runId ?? `rw-${product.head.slice(0, 8)}-L${first}-${Date.now().toString(36)}`;

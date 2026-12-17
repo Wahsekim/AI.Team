@@ -46,7 +46,7 @@ the kit does not cover. The runbook sends you to a section here by its title.
 | `checkOnly` (optional) | `true`, beside `resume`, on a ticket whose resumed work passed its check in the archived batch the patch comes from: the engine runs its checker alone, with no exec call. `left` prints it for the tickets that qualify; "before" refuses it when a condition does not hold. Not for a ticket with `moves`, `deletes` or `setupCommands`. See "Check-only resume" |
 | `continues` (optional) | The id of the earlier ticket whose work this one takes up under a new id, when it resumes no saved patch of it: a new attempt from nothing, or one part of a split. That ticket's earlier runs count as this one's (see "Earlier runs of a ticket"). Refused when it names the ticket itself or an id no archived batch holds. Frozen in the batch record and named in the ledger line. |
 | `replan` (optional) | Required on a ticket that ran before and was not committed (see "Earlier runs of a ticket"), refused on any other: `{ "cause": "<why the earlier run was not committed>", "feasible": "<why the ticket can be done as it is now written>", "change": "<what is different this time>" }`, exactly these three, each one line of at most 200 characters with no space at either end. Frozen in the ticket's entry of the record, logged for the owner, and put in the ticket's exec and check briefs |
-| `nextLifecycleNumber` (optional) | Default: the number on the "Next NNN to assign" line of `agents/lifecycle.md` when `before` runs, so a plan drafted earlier needs no edit after other entries were written. "before" refuses a batch that gives another number than that line holds, and one that gives none when the ledger has no such line |
+| `nextLifecycleNumber` (optional) | Default: the number on the "Next NNN to assign" line of `agents/lifecycle.md` when `before` runs, so a plan drafted earlier needs no edit after other entries were written. `before` refuses a batch that gives another number than that line holds, one that gives none when the ledger has no such line, and any batch when it has two. A number given without the line opens the batch; `reconcile-run.mjs` still needs the line back before it writes the entries |
 | `runId`, `date` (optional) | Default: `rw-<commit>-L<nextLifecycleNumber>-<time>`, new at every `before`, and today |
 
 The PM does not write a ceiling, a number of rounds, a wrapper name or a
@@ -725,7 +725,7 @@ their shell:
 | the same with the product root unquoted, when its path needs no quotes | approved |
 | the same command alone, when the shell is at the product root | approved |
 | any other text: an argument added, two commands joined, a pipe, another folder, a command of the team's list that is not this batch's | refused, and the refusal names the commands that run |
-| exec worker or checker, the kit's search in one of the forms above (`node "<kit>/scripts/rw-search.mjs" grep ...` or `files ...`, see [write-boundary.md](write-boundary.md), "The search") | approved; never counted as a run of a verification command |
+| exec worker or checker, the kit's search in one of the forms above (`node "<kit>/scripts/rw-search.mjs" grep ...`, `files ...` or `diff ...`, see [write-boundary.md](write-boundary.md), "The search") | approved; never counted as a run of a verification command |
 | a confirmed command or the search asked to run outside the sandbox | refused |
 | the Guardian, any command | refused |
 | any worker when no batch is open | refused |
@@ -736,7 +736,7 @@ The text must be the confirmed command exactly; only spaces and line breaks
 around it are ignored. A worker reads files with its file tools; it has no
 `ls`, `cat`, `grep`, `find` or `git` in a batch, apart from the exact Git commands of the
 batch's declared moves and deletions, and searches with the kit's search, whose
-two lines its brief gives (`search`). Each brief of a standing batch says so,
+three lines its brief gives (`search`). Each brief of a standing batch says so,
 and gives the path rule: a team-relative path (`agents/...`, `docs/...`) is
 read in the team root when it exists there, otherwise under `kit/`, and the
 ticket's paths are relative to the product root. A command a ticket needs and the list lacks is

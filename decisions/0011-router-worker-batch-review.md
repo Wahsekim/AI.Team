@@ -499,9 +499,11 @@ with the periodic review.
 5. **At most 3 tickets from a scan.** A queued candidate prints the content of
    its ticket: the candidate's title, its problem and change as the goal, and
    its acceptance condition followed by fixed clauses (the verification
-   commands pass; no test is deleted, skipped or loosened; a test tied to the
-   old structure may be rewritten if each rewrite states the behaviour it
-   keeps and the assertion that replaces the old one; a characterisation test
+   commands pass; the diff of the batch shows no test deleted, newly
+   skipped or loosened, and none left with fewer cases, and the clause is
+   unproven where the diff is unavailable or does not show the tests; a test
+   tied to the old structure may be rewritten if the diff shows, for each
+   rewrite, the behaviour it keeps and the assertion that replaces the old one; a characterisation test
    comes first where the behaviour is not certain; a change that would alter
    what the product does stops the worker). The ticket names the candidate in
    `origin`. `before` refuses an origin whose candidate is not queued, and a

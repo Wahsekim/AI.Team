@@ -16,8 +16,8 @@ const STAGE = 'scan-decision', LEDGER = 'pm-decisions.md', OUTCOMES = ['queued',
 const SCAN_ID = /^scan-[0-9A-Za-z-]{1,64}$/, CANDIDATE_ID = /^C-[1-9][0-9]?$/;
 const DECIDE = 'rw-batch.mjs scan-decide --instance <instance-root> --scan <scan id> --candidate C-<n> --outcome queued|rejected|shelved --reason "<why>"';
 // What every ticket from a candidate is held to, after the candidate's own structural condition.
-export const ACCEPTANCE = ['The verification commands pass.', 'No test is deleted, skipped or loosened.',
-  'A test tied to the old structure may be rewritten; each rewrite states the observable behaviour it keeps and the assertion that replaces the old one.',
+export const ACCEPTANCE = ['The verification commands pass.', 'The diff of the batch shows no test deleted, newly skipped or loosened, and none left with fewer cases; where the diff is unavailable or does not show the tests, this clause is unproven.',
+  'A test tied to the old structure may be rewritten; the diff shows, for each rewrite, the observable behaviour it keeps and the assertion that replaces the old one.',
   'Where the behaviour is not certain, a characterisation test comes first.', 'If the change would alter what the product does, the worker stops and reports.'];
 
 const need = (condition, reason, code) => { if (!condition) throw new Refusal(reason, { code }); };
