@@ -13,6 +13,7 @@ import { readQuota, QUOTA_FILE } from './quota.mjs'
 import { readTodos, readRecord, TODO_FILE } from './todo.mjs'
 import { escalationTodos } from './escalated.mjs'
 import { readArchive } from '../router-worker/measures.mjs'
+import { batchStatus, readOpenBatch } from '../router-worker/batch-status.mjs'
 import { FINDINGS_FILE, readFindings } from '../findings/record.mjs'
 import { firstScreen } from './first-screen.mjs'
 
@@ -77,8 +78,15 @@ const phaseOf = rec => (rec['abandoned.json'].data ? 'archived' : rec['commit.js
 // A batch settled with settle --not-metered has a settlement but no figure in it.
 const settledFigure = (value, source) => (Number.isFinite(value) ? available(value, source) : unavailable('not metered', source))
 
+// What rw-batch.mjs status reads of each batch from its sealed records, by runId. The archived run wins over the records a close leaves in the root.
+function statusesOf(inst) {
+  const runs = [readOpenBatch(inst), ...readArchive(inst)].filter(Boolean)
+  return new Map(runs.map(run => [run.runId, readOr(() => batchStatus(run), `the sealed records of ${run.runId}`)]))
+}
+const statusOf = (statuses, runId) => statuses.problem ? statuses : statuses.get(runId) ?? { problem: 'rw-batch.mjs status finds no sealed batch of this run' }
+
 // Every batch of the instance, oldest first, one per runId, so a halted one stays visible after the next opens.
-function historyOf(recs) {
+function historyOf(recs, statuses) {
   const byRun = new Map(recs.map(rec => [rec['batch.json'].data.runId, rec]))
   return [...byRun.values()].map(rec => {
     const batch = rec['batch.json'].data, ret = rec['return.json'].data, after = rec['after.json'].data, s = rec['settlement.json'].data
@@ -90,6 +98,7 @@ function historyOf(recs) {
       passed: after ? after.tickets.filter(t => t.status === 'passed').length : null,
       commits: commits.filter(c => /^[a-f0-9]{40}$/.test(c.sha ?? '')).length,
       tokens: s ? settledFigure(s.run?.totalTokens, `${rec['settlement.json'].rel} run.totalTokens`) : counting('settlement.json', 'not settled yet'),
+      status: statusOf(statuses, batch.runId),
     }
   }).sort((a, b) => a.openedAt.localeCompare(b.openedAt))
 }
@@ -291,7 +300,7 @@ export function collect(inst, opts = {}) {
     },
     quota: readQuota(inst, opts.quota, now),
     milestone: notApplicable('the instance declares no milestone scope'),
-    history: historyOf([...archived, ...(openRec?.['batch.json'].data ? [openRec] : [])]),
+    history: historyOf([...archived, ...(openRec?.['batch.json'].data ? [openRec] : [])], readOr(() => statusesOf(inst), 'the archive')),
     instanceTokens: mode === 'router-worker' ? instanceTokens(settlements) : unavailable('specialist mode keeps no settled batch'),
     firstScreen: readOr(() => firstScreen({ archive: readArchive(inst), findings: readOr(() => readFindings(inst), FINDINGS_FILE), todos: readOr(() => readRecord(inst), TODO_FILE) }), 'the archive'),
     attended: attendedWork(inst),

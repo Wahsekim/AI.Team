@@ -88,8 +88,7 @@ the team's hook and its wrappers:
       "methods": { "check": "none" } }
   ],
   "verificationCommands": ["npm run test:tag-list"],
-  "sensitivePaths": ["src/auth/**"],
-  "nextLifecycleNumber": 41
+  "sensitivePaths": ["src/auth/**"]
 }
 ```
 
@@ -111,8 +110,7 @@ the team's hook and its wrappers:
 | `setupCommands` | Optional one-off commands (a generator, a dependency addition). The owner confirms them for one batch at a terminal: `team-mode.mjs setup SETUP.json`; Security reviews the ticket. [Setup tickets](batch-reference.md#setup-tickets) |
 | `package` | Optional name of a package in `profiles/packages.json`. Its `paths`, `moves` and `deletes` stay in the package's folder (below) |
 | `commitMessage` | Optional, one line. Default `<id>: <title>` |
-| `nextLifecycleNumber` | The next lifecycle entry number |
-| `runId`, `date` | Optional. Default: a new run id, and today |
+| `nextLifecycleNumber`, `runId`, `date` | Optional. Default: the ledger's next entry number, a new run id, and today |
 
 The PM does not write a ceiling, a number of rounds, a wrapper name or a
 budget per ticket: those come from the team. The rules of each field:

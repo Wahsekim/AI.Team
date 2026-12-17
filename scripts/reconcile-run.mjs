@@ -301,7 +301,8 @@ if (existingMsg && !sameLines(stripTrailingBlank(existingMsg), stripTrailingBlan
 
 // ---- target 1: agents/lifecycle.md (block + counter, one atomic write) ----
 const firstEntryNo = entryNos[0]   // parsed from the actual '## [NNN]' lines (F-06)
-const counterRe = /(Next NNN to assign[^\d]*)(\d+)/
+// Same line only: an emptied counter must not take a number from the line below it.
+const counterRe = /(Next NNN to assign[^\d\n]*)(\d+)/
 const counterMatch = counterRe.exec(lifecycle)
 // Counter PRECONDITION (R-06/F-06, hoisted for R5-07): a MISSING counter is
 // fail-closed on EVERY path — including a batch that was already applied
@@ -313,7 +314,7 @@ if (!counterMatch) {
 // Counter UNIQUENESS (R7-06): with two counter lines the non-global replace
 // below would advance one and leave the other stale at exit 0 — a silently
 // forked source of truth. Anything other than exactly one is fail-closed.
-const counterCount = (lifecycle.match(/Next NNN to assign[^\d]*\d+/g) || []).length
+const counterCount = (lifecycle.match(/Next NNN to assign[^\d\n]*\d+/g) || []).length
 if (counterCount !== 1) {
   die(`agents/lifecycle.md has ${counterCount} 'Next NNN to assign' counter lines — duplicate counter lines make the ledger ambiguous; fix the ledger first. Nothing was written.`)
 }

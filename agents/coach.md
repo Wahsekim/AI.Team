@@ -70,8 +70,9 @@ counted twice for one piece of work. Counts live on stdout only, never in the in
 Thresholds (single source — not restated in `lessons.md`):
 - `candidate` -> `active`: >=2 citations in distinct citing entries;
 - `active` -> `obsolete` candidate: 0 citations across the last 30
-  dispatches in the active file (advisory — a lesson younger than the window
-  is not stale; silent until 30 entries exist after a rotation);
+  dispatches, archived ones included, so a rotation does not silence it
+  (advisory — a lesson younger than the window is not stale; silent until 30
+  entries exist);
   `WARN - stale-unknown: <id> ...` means its batch citations could not be
   placed against that window (a lifecycle heading or a batch record without a
   timestamp): not grounds to mark it obsolete;

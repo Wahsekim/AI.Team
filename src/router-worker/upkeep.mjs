@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { ARCHIVE } from './batch.mjs';
 import { intact } from './batch-close.mjs';
 import { hardeningInterval, archivedCommits, placeholderDefault, scanDue } from './review-periodic.mjs';
-import { nextLifecycleNumber } from './smoke-plan.mjs';
+import { nextLifecycleNumber } from './lifecycle-counter.mjs';
 import { undecidedStep } from './scan-decisions.mjs';
 
 // The coaching and hardening loop of agents/pm.md steps 14 and 15, in a standing Router/Worker team. Lifecycle numbers
