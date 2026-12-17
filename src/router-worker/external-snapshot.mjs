@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, lstatSync, realpathSync, symlinkSync, chmodSync, rmSync, existsSync, openSync, fstatSync, statSync, closeSync, constants } from 'node:fs';
-import { join, relative, dirname, isAbsolute, sep } from 'node:path';
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, lstatSync, realpathSync, symlinkSync, readlinkSync, chmodSync, rmSync, existsSync, openSync, fstatSync, statSync, closeSync, constants } from 'node:fs';
+import { join, relative, dirname, resolve, isAbsolute, sep } from 'node:path';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { searchable, secretName } from './search.mjs';
 import { builtInOfFile, runScanner } from './external-disclosure.mjs';
@@ -59,9 +59,28 @@ export function makeSnapshot({ productRoot, teamRoot, dir }) {
     }
   }
   chmodTree(dir, 0o555);
+  return sealed(dir, product, prefix, entries);
+}
+
+function sealed(dir, product, prefix, entries) {
   const sorted = entries.sort((a, b) => (a.path < b.path ? -1 : 1));
   return Object.freeze({ dir, productRoot: product, teamPrefix: prefix, files: Object.freeze(sorted.map(entry => Object.freeze(entry))),
     digest: digest({ files: sorted.map(entry => [entry.path, entry.digest ?? `link:${entry.link}`]) }) });
+}
+
+// The snapshot as its folder holds it now: each file's digest and each link's target, read from `dir` alone.
+export function readSnapshot({ dir, productRoot, teamRoot }) {
+  const product = realpathSync.native(productRoot), entries = [];
+  const walk = folder => {
+    for (const name of readdirSync(folder)) {
+      const at = join(folder, name), kind = lstatSync(at), path = relative(dir, at).split(sep).join('/');
+      if (kind.isDirectory()) walk(at);
+      else if (kind.isSymbolicLink()) entries.push({ path, link: relative(dir, resolve(dirname(at), readlinkSync(at))).split(sep).join('/') });
+      else if (kind.isFile()) entries.push({ path, digest: bytesDigest(readFileSync(at)) });
+    }
+  };
+  walk(dir);
+  return sealed(dir, product, teamPrefixOf(product, realpathSync.native(teamRoot)), entries);
 }
 
 export function removeSnapshot(dir) {

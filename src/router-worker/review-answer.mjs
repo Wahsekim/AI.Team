@@ -36,7 +36,7 @@ export function continuedFrom(bytes, { seal, objection, heading }) {
 }
 
 // Decision 8: an answer for each contested id and only those, and new HIGH findings in the shape of decision 2.
-function invalidities(answer, { reviewer, objection, seal, brief }) {
+export function invalidities(answer, { reviewer, objection, seal, brief }) {
   if (!(answer.schemaVersion === 1 && answer.reviewer === reviewer && answer.objectionDigest === objection.objectionDigest && Array.isArray(answer.answers) && Array.isArray(answer.findings)))
     return [`ANSWER_SHAPE: the answer is schemaVersion 1, reviewer ${reviewer}, objectionDigest ${objection.objectionDigest}, with the lists answers and findings`];
   const gaps = [], gap = (code, detail) => gaps.push(`${code}: ${detail}`), ids = answer.answers.map(entry => String(entry?.id));
