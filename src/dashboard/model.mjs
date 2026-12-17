@@ -16,7 +16,8 @@
 //   project:  { name: Field<string>, slug: Field<string>, mode: Field<'router-worker'|'specialist'> }
 //   quota:    Field<{ accountId, sampledAt, windows: [{ key: '5h'|'7d', usedPercentage, resetsAt }] }>
 //   milestone: Field<never>
-//   history: [{ runId, phase, openedAt, halt, tickets, passed, commits, tokens: Field<number> }]   every batch, oldest first
+//   history: [{ runId, phase, openedAt, halt, tickets, passed, commits, tokens: Field<number>, status }]   every batch, oldest first;
+//     status is batchStatus (router-worker/batch-status.mjs) of the run, or { problem }
 //   instanceTokens: Field<number>        settled input+cache_creation over every batch, one per runId
 //   firstScreen: FirstScreen          five figures over the archived business runs (first-screen.mjs)
 //   attended: Field<{ afterBatch: boolean, entries: [{ number, title, ticket, status }] }>   lifecycle entries after the last BATCH block

@@ -121,12 +121,15 @@ const guardianText = batch => (batch.guardian.value ? `${esc(batch.guardian.valu
 
 function batchDetails(snap, batch, t) {
   const at = f => field(f, v => t.date.format(new Date(v)))
+  const status = snap.history.find(h => h.runId === batch.runId)?.status, made = status && abortedCommitted(status)
   const facts = rows([
     ['Run', esc(batch.runId)],
     ['Branch', field(batch.branch)],
     ['Opened', at(batch.openedAt)],
     ['Closed', at(batch.closedAt)],
     ['Delivery', field(batch.delivery, String, { reason: true }), batch.delivery],
+    ...(status ? recordNotes(status) : []),
+    ...(made ? [[S.record.committed, S.record.ofTickets(made.n, made.of)]] : []),
     ...(batch.phase === 'archived' ? [['Archived', at(batch.archivedAt)]] : []),
     ['Run time', field(batch.runElapsedMs, duration)],
     ['Waiting for PM', field(batch.waitingMs, duration), batch.waitingMs],
@@ -143,10 +146,28 @@ function batchDetails(snap, batch, t) {
   return `<dl class="batch-facts num">${facts}</dl><p class="muted">Guardian and reviews tokens are not attributed to a ticket (${S.tokensUnit}); output is a separate meter.</p>`
 }
 
+// An aborted batch keeps no commit record, so its commits come from the tickets its status gives as committed.
+function abortedCommitted(status) {
+  if (status.delivery?.state !== 'aborted' || status.tickets.state !== 'known') return null
+  const n = status.tickets.outcomes.filter(o => o.outcome === 'committed').length
+  return n ? { n, of: status.tickets.outcomes.length } : null
+}
+const NOTES = {
+  tree: { 'not-verified': p => S.record.notVerified(esc(p.reason), p.exception === undefined ? undefined : esc(p.exception)), unknown: p => S.record.unknown(esc(p.reason)) },
+  metering: { 'not-metered': p => S.record.notMetered(esc(p.reason)), unknown: p => S.record.unknown(esc(p.reason)) },
+}
+// The parts of a batch's status a reader must know, as [label, html]; a verified, metered batch has none.
+function recordNotes(status) {
+  if (status.problem) return [[S.record.records, S.record.unknown(esc(status.problem))]]
+  return Object.entries(NOTES).flatMap(([part, said]) => (said[status[part].state] ? [[S.record[part], said[status[part].state](status[part])]] : []))
+}
+
 function historyList(history, currentId, t) {
   const item = h => {
     const outcome = h.phase === 'open' ? 'open' : h.halt ? `halted · ${esc(h.halt)}` : `${h.passed ?? '?'} of ${h.tickets} passed`
-    return `<li class="${h.runId === currentId ? 'current' : ''}" data-history="${esc(h.runId)}" data-phase="${h.phase}"><span class="history-run">${esc(h.runId)}</span><span class="muted">${esc(t.date.format(new Date(h.openedAt)))} · ${esc(S.batchPhase[h.phase])}</span><span>${outcome} · ${h.commits} commit${h.commits === 1 ? '' : 's'}</span><span class="num">${field(h.tokens, int, { reason: true })}</span></li>`
+    const made = abortedCommitted(h.status), commits = made ? `committed ${S.record.ofTickets(made.n, made.of)}` : `${h.commits} commit${h.commits === 1 ? '' : 's'}`
+    const notes = recordNotes(h.status).map(([label, text]) => `<span>${label}: ${text}</span>`).join('')
+    return `<li class="${h.runId === currentId ? 'current' : ''}" data-history="${esc(h.runId)}" data-phase="${h.phase}"><span class="history-run">${esc(h.runId)}</span><span class="muted">${esc(t.date.format(new Date(h.openedAt)))} · ${esc(S.batchPhase[h.phase])}</span><span>${outcome} · ${commits}</span>${notes}<span class="num">${field(h.tokens, int, { reason: true })}</span></li>`
   }
   return `<ol class="history">${[...history].reverse().map(item).join('')}</ol>`
 }
