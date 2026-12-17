@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { adapterOf, resolveExecutable, trusted, manifestOf, UUID } from './codex-executable.mjs';
 import { openFiles, runProcess, judge } from './codex-process.mjs';
 import { launchEnv, prepareHome } from './codex-home.mjs';
-import { reviewPaths, stateProblem, callOf, recordCall, settleCall, discard, sealOf, sealHolds, sealGrew } from './external-call-state.mjs';
+import { reviewPaths, stateProblem, callOf, recordCall, settleCall, earlierResult, sealOf, sealHolds, sealGrew } from './external-call-state.mjs';
 import { answered, internal, unaccepted, NO_USAGE } from './external-call-shapes.mjs';
 
 // ADR 0012 decisions 18 and 22: the first call of an external review and its one continuation. Each call is launched at
@@ -25,14 +25,6 @@ async function launch({ input, paths, files, argv, adapter, executable, kind, en
   writeFileSync(files.schema, JSON.stringify(input.schema, null, 2) + '\n');
   const run = await runProcess({ path: executable.path, argv, input: input.payload.buffer, fds: openFiles(files), env: launchEnv({ home: input.home, paths }), cwd: paths.snapshot, adapter, deadline, stallSeconds: limits(input).stallSeconds, testOnly: input.testOnlyProcess });
   return judge({ adapter, files, run, ...limits(input), baseline });
-}
-
-// A recorded call: its result, or, when the kit stopped before settling it, the stopped disposition made durable first.
-// Its files are then deleted unread; a crash before the deletion is finished by the next entry.
-function earlierResult({ instance, ids, kind, files, earlier, stoppedResult, failure }) {
-  if (!earlier.result) settleCall(instance, ids, kind, { result: stoppedResult, stopped: true }, failure);
-  if (earlier.stopped || !earlier.result) discard(files);
-  return earlier.result ?? stoppedResult;
 }
 
 // The thread's claim in the home, or why it cannot be taken. Removed only after a call the kit watched to its end and
@@ -67,7 +59,7 @@ export async function firstCall(input) {
   const unreadable = stateProblem(instance, ids.runId);
   if (unreadable) return internal('executable', `${unreadable}; nothing is launched`);
   const earlier = callOf(instance, ids, 'first');
-  if (earlier) return earlierResult({ instance, ids, kind: 'first', files, earlier, failure: 'timeout', stoppedResult: internal('timeout', 'the kit stopped before the call was settled; its output is not judged') });
+  if (earlier) return earlierResult({ instance, ids, kind: 'first', earlier });
   const settle = (result, sealed = {}) => { settleCall(instance, ids, 'first', { result, ...sealed }, result.later === 'internal' ? result.failure : null); return result; };
   const refused = prepareHome({ home, paths });
   if (refused) return settle(internal(refused.failure, refused.detail));
@@ -97,7 +89,7 @@ export async function continueCall(input) {
   const unreadable = stateProblem(instance, ids.runId);
   if (unreadable) return unaccepted('call', `${unreadable}; nothing is launched`, { failure: 'executable' });
   const earlier = callOf(instance, ids, 'second');
-  if (earlier) return earlierResult({ instance, ids, kind: 'second', files, earlier, stoppedResult: unaccepted('call', 'the kit stopped before the call was settled; its answer is not obtained', { failure: 'timeout' }) });
+  if (earlier) return earlierResult({ instance, ids, kind: 'second', earlier });
   const first = callOf(instance, ids, 'first');
   if (first?.result?.outcome !== 'answered') throw new Error('A continuation follows an answered first call of the same review');
   const settle = result => { settleCall(instance, ids, 'second', { result }); return result; };

@@ -1034,7 +1034,9 @@ ledger line states both. A call over its authorization puts the batch in
 proposal; nothing is held or undone, as the reviewer's turn limit was the brake
 during the call. A judged call the meter does not hold is a finding,
 `REVIEW_NOT_METERED`, with null usage. A reviewed batch whose verdicts are
-missing is refused.
+missing is refused. A call the external reviewer answered is no kit call: its
+row has `provider`, and its usage is in `external` (see "Routing of a batch
+review", Accounting).
 
 `settle` takes no lock. With `--run` it settles an archived batch, committed
 or abandoned; without it, a batch whose archive already exists is settled in
@@ -1776,7 +1778,29 @@ below is written.
   its thread's claim stays; an objection whose call was never launched is
   judged as not obtained. Nothing launches a second continuation, a failed
   one leaves the batch's later calls external, and `review --transcript` and
-  `--no-answer` refuse such a review.
+  `--no-answer` refuse such a review. An escalated contested finding's
+  rationale and owner to-do name the second stream and its digest beside
+  the first. While such an objection waits, `resolve` names the judging
+  command.
+- **Accounting** (decision 23). Settle reads the archived `external.json`.
+  A verdict the external reviewer gave is a `reviews[]` row with `provider:
+  codex`, no meter lookup and no authorization; `external.calls` lists each
+  call's own usage in `codex-tokens`, each count a number or `unavailable`.
+  `reviewCost` and the ledger's review tokens stay kit tokens; the ledger
+  line adds the external calls apart. An internal row whose brief fell back
+  names `fallback: {code, row}`. An `external.json` that cannot be read
+  makes the settlement `review` and names the problem. The lifecycle
+  warning names such a call `(codex)`, and the review estimate at `before`
+  names a routed role.
+- **Archival and disposal.** Commit and abort archive
+  `rw-batch-external.json` as `external.json`; abort first settles a call
+  the kit stopped as stopped and deletes its files unread. Once archived,
+  each review folder loses `snapshot/`, `user-home/`, `tmp/` and the
+  schemas, and keeps the streams, last messages and stderr the records
+  name. In the kit-owned Codex home, a final review's sealed rollout is
+  deleted when its thread holds no claim and its bytes still begin with the
+  sealed ones; nothing else there is touched. Each `before` finishes a
+  disposal that died.
 
 ## Review verdict, commit gate and escalation
 

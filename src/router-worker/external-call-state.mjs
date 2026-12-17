@@ -1,25 +1,32 @@
-import { readFileSync, renameSync, openSync, writeSync, fsyncSync, closeSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { bytesDigest } from '../loop/contracts.mjs';
-import { RUN_ID } from './batch.mjs';
+import { readFileSync, renameSync, openSync, writeSync, fsyncSync, closeSync, rmSync, lstatSync, readdirSync } from 'node:fs';
+import { join, basename, relative, isAbsolute } from 'node:path';
+import { bytesDigest, digest } from '../loop/contracts.mjs';
+import { RUN_ID, EXTERNAL_FILE, ARCHIVE } from './batch.mjs';
+import { STOPPED } from './external-call-shapes.mjs';
+import { UUID } from './codex-executable.mjs';
+import { setupPaths } from './external-setup.mjs';
+import { removeSnapshot } from './external-snapshot.mjs';
 
-// ADR 0012 decisions 18 and 22: the external calls of a batch, kept beside its review records. The file names its run: a
-// later batch reads none of an earlier one's state, so the next batch tries the external reviewer again.
-export const EXTERNAL_FILE = 'rw-batch-external.json';
+// ADR 0012 decisions 18 and 22: the external calls of a batch, kept beside its review records and archived with them as
+// external.json. The file names its run: a later batch reads none of an earlier one's state, so the next batch tries the
+// external reviewer again.
+export { EXTERNAL_FILE };
 const fresh = runId => ({ schemaVersion: 1, runId, failure: null, calls: {} });
 // Only a missing file is a fresh state: one that cannot be read or parsed refuses the call.
-function stored(instance, runId) {
+export function storedAt(path, runId) {
   let text, state;
-  try { text = readFileSync(join(instance, EXTERNAL_FILE), 'utf8'); }
-  catch (error) { return error.code === 'ENOENT' ? { state: fresh(runId) } : { problem: `${EXTERNAL_FILE} cannot be read (${error.code ?? 'unknown'})` }; }
-  try { state = JSON.parse(text); } catch { return { problem: `${EXTERNAL_FILE} is not JSON` }; }
+  const name = basename(path);
+  try { text = readFileSync(path, 'utf8'); }
+  catch (error) { return error.code === 'ENOENT' ? { state: fresh(runId) } : { problem: `${name} cannot be read (${error.code ?? 'unknown'})` }; }
+  try { state = JSON.parse(text); } catch { return { problem: `${name} is not JSON` }; }
   const record = value => typeof value === 'object' && value !== null && !Array.isArray(value);
   if (state?.schemaVersion !== 1 || typeof state.runId !== 'string' || !RUN_ID.test(state.runId) || (state.failure !== null && !record(state.failure))
     || !record(state.calls) || !Object.values(state.calls).every(record)
     || (state.claims !== undefined && !(record(state.claims) && Object.values(state.claims).every(list => Array.isArray(list) && list.every((entry, i) => record(entry) && entry.seq === i + 1)))))
-    return { problem: `${EXTERNAL_FILE} is not a state of external calls` };
+    return { problem: `${name} is not a state of external calls` };
   return { state: state.runId === runId ? state : fresh(runId) };
 }
+const stored = (instance, runId) => storedAt(join(instance, EXTERNAL_FILE), runId);
 const stateOf = (instance, runId) => { const read = stored(instance, runId); if (read.problem) throw new Error(read.problem); return read.state; };
 export const stateProblem = (instance, runId) => stored(instance, runId).problem ?? null;
 const synced = (path, flags, write = () => {}) => { const fd = openSync(path, flags); try { write(fd); fsyncSync(fd); } finally { closeSync(fd); } };
@@ -81,6 +88,65 @@ export function sealManifest(instance, ids, manifest) {
 
 // A call's files, deleted unread, best effort.
 export const discard = files => { for (const path of Object.values(files)) try { rmSync(path, { force: true }); } catch { /* left for the next entry */ } };
+
+// A recorded call: its result, or, when the kit stopped before settling it, the stopped disposition made durable first.
+// Its files are then deleted unread; a crash before the deletion is finished by the next entry.
+export function earlierResult({ instance, ids, kind, earlier }) {
+  const stopped = STOPPED[kind];
+  if (!earlier.result) settleCall(instance, ids, kind, { result: stopped.result, stopped: true }, stopped.failure);
+  if (earlier.stopped || !earlier.result) discard(reviewPaths({ instance, ...ids })[kind]);
+  return earlier.result ?? stopped.result;
+}
+const CALL_KEY = /^([a-z]+)-([1-9]\d*)-(first|second)$/;
+const callsIn = state => Object.entries(state?.calls ?? {}).flatMap(([key, call]) => {
+  const [, reviewer, attempt, kind] = CALL_KEY.exec(key) ?? [];
+  return kind ? [{ reviewer, attempt: Number(attempt), kind, call }] : [];
+});
+// Each recorded call of the run, read from `path`: { reviewer, attempt (the brief attempt), kind, call }; or { problem }.
+export const recordedCalls = (path, runId) => { const read = storedAt(path, runId); return read.problem ? read : { state: read.state, calls: callsIn(read.state) }; };
+
+// Abort, after a kill: a call the kit stopped before settling it is settled as stopped, before the state is archived.
+export function settleStopped(instance, runId) {
+  for (const { reviewer, attempt, kind, call } of callsIn(stored(instance, runId).state))
+    if (!call.result || call.stopped) earlierResult({ instance, ids: { runId, reviewer, attempt }, kind, earlier: call });
+}
+
+const isDir = path => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+const finalIn = (kept, runId, reviewer) => {
+  const record = kept?.runId === runId ? kept.reviews?.[reviewer] : null, { digest: recorded, ...body } = record ?? {};
+  return record?.stage === 'review-state' && record.state === 'final' && recorded === digest(body);
+};
+// The sealed rollout of decision 22, in `home`'s session store, under no claim, still beginning with the sealed bytes.
+function ownRollout(home, seal) {
+  const { thread, rollout, size, sha256 } = seal ?? {}, where = typeof rollout === 'string' ? relative(join(home, 'sessions'), rollout) : '..';
+  if (!UUID.test(thread ?? '') || where.startsWith('..') || isAbsolute(where) || !basename(rollout).startsWith('rollout-') || !rollout.endsWith(`-${thread}.jsonl`)) return false;
+  if (lstatSync(join(home, `${thread}.claim`), { throwIfNoEntry: false }) || !lstatSync(rollout, { throwIfNoEntry: false })?.isFile()) return false;
+  const bytes = readFileSync(rollout);
+  return Number.isSafeInteger(size) && bytes.length >= size && bytesDigest(bytes.subarray(0, size)) === sha256;
+}
+// Once the run is archived, none of its reviews continues. Each review folder loses its snapshot, HOME, TMPDIR and schemas,
+// and keeps the streams, last messages and stderr the records name by path and digest. In the kit-owned Codex home, a final
+// review's own sealed rollout goes; nothing else there. Best effort: what is left is finished by the next before.
+// `base`: the setup base, as setupPaths takes it.
+export function disposeRun(instance, runId, base) {
+  const dir = join(instance, 'reviews', 'external', runId);
+  if (!RUN_ID.test(runId) || !isDir(join(instance, ARCHIVE, runId)) || !isDir(dir)) return;
+  let names = []; try { names = readdirSync(dir); } catch { /* left for the next before */ }
+  for (const name of names) {
+    const [, reviewer, attempt] = /^([a-z]+)-([1-9]\d*)$/.exec(name) ?? [];
+    if (!reviewer) continue;
+    const paths = reviewPaths({ instance, runId, reviewer, attempt: Number(attempt) });
+    // A link is removed, never followed.
+    for (const path of [paths.snapshot, paths.userHome, paths.tmp]) try { if (isDir(path)) removeSnapshot(path); else rmSync(path, { force: true }); } catch { /* left for the next before */ }
+    discard({ first: paths.first.schema, second: paths.second.schema });
+  }
+  const read = recordedCalls(join(instance, ARCHIVE, runId, 'external.json'), runId);
+  let kept = null; try { kept = JSON.parse(readFileSync(join(instance, ARCHIVE, runId, 'reviews.json'), 'utf8')); } catch { /* no review is final */ }
+  const sealed = (read.calls ?? []).filter(({ kind, reviewer, call }) => kind === 'first' && call.seal && finalIn(kept, runId, reviewer));
+  if (!sealed.length) return;
+  let home; try { home = setupPaths(instance, base).home; } catch { return; }
+  for (const { call } of sealed) try { if (ownRollout(home, call.seal)) rmSync(call.seal.rollout); } catch { /* left for the next before */ }
+}
 
 // Decision 22 per thread: the one rollout of the thread, its size and digest, taken after a first call the kit watched to
 // its end. Nothing of the conversation's content is checked.

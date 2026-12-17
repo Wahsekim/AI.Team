@@ -77,6 +77,10 @@ The window is the last `WINDOW` runs that hold the records a signal needs.
 The comparison signals judge the window against all earlier such runs, and
 are unknown until both hold `WINDOW` runs.
 
+Review tokens are kit tokens. A run whose review the external reviewer
+answered stays metered: that review counts 0 of them, and its usage, in the
+provider's unit, is in no signal.
+
 | Signal | Reading | Out of bounds when | Source record |
 |---|---|---|---|
 | `method-not-selected` | consecutive latest batches that record method choices in which no ticket chose a method. A batch that records none is skipped. A longer streak is the same signal, never worse | above `METHOD_STREAK_BOUND` | `batch.json` `tickets[].methods` |

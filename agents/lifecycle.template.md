@@ -56,7 +56,9 @@ line prints. `scripts/validate-team.sh` (check 14) matches the archived batch
 verdicts (`batches/<runId>/reviews.json`) and the lines of `reviews/*.jsonl`
 that had a brief, judged on or after this date (UTC), against those lines here and
 in `agents/archive/lifecycle-*.md`, and WARNs on each call with no entry. It
-never writes one. A ledger started before the check adds the line once, with
+never writes one. A call the external reviewer answered, named `(codex)`, has
+no Agent-tool tokens: its entry gives the settlement's `external.calls` usage
+in `codex-tokens`, never added to `Tokens:`. A ledger started before the check adds the line once, with
 today's date. Grilling passes are not recorded by the kit and are not checked.
 
 ## Counter and header rules

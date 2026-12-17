@@ -37,8 +37,14 @@ export function usageOf(raw, baseline = null) {
   return Object.freeze({ unit: 'codex-tokens', ...own, cumulative: Object.freeze(cumulative) });
 }
 export const NO_USAGE = usageOf(null);
+export const USAGE_COUNTS = Object.freeze(Object.keys(FIELDS));
 
 export const answered = ({ session, usage, message, files }) => Object.freeze({ outcome: 'answered', session, usage, message, files });
 export const internal = (failure, detail, usage = NO_USAGE) => Object.freeze({ outcome: 'internal', failure, later: FAILURES[failure].later, detail, usage });
 export const unaccepted = (condition, detail, { failure, usage = NO_USAGE } = {}) =>
   Object.freeze({ outcome: 'unaccepted', condition, ...(failure ? { failure } : {}), detail: `${CONDITIONS[condition]}: ${detail}`, usage });
+// What a recorded call the kit stopped before settling it gives, by kind; only a stopped first call is the batch's failure.
+export const STOPPED = Object.freeze({
+  first: Object.freeze({ result: internal('timeout', 'the kit stopped before the call was settled; its output is not judged'), failure: 'timeout' }),
+  second: Object.freeze({ result: unaccepted('call', 'the kit stopped before the call was settled; its answer is not obtained', { failure: 'timeout' }), failure: null }),
+});

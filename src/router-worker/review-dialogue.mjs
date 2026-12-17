@@ -55,14 +55,15 @@ export function entered(kept, reviewer, event, fields = {}) {
 
 // Decisions 9 and 11: each HIGH finding's result, and the ticket's verdict for this reviewer. `contested`: the ids objected to;
 // `answers`: the second answer's, or null when there is none and `unavailable` says why; `added`: the HIGH findings first raised
-// in the second answer; `accept`: those of them the PM accepts, the others go to the owner.
-export function finalTickets(first, { contested = [], answers = null, added = [], accept = [], unavailable = null, transcript }) {
+// in the second answer; `accept`: those of them the PM accepts, the others go to the owner. `answerTranscript`: the external
+// reviewer's second stream, which a contested finding's rationale names beside the first (decision 12).
+export function finalTickets(first, { contested = [], answers = null, added = [], accept = [], unavailable = null, transcript, answerTranscript }) {
   const key = { runId: first.runId, reviewer: first.reviewer, briefAttempt: first.briefAttempt };
   return first.tickets.map(item => {
     const own = (item.findings ?? []).map(finding => {
       if (!contested.some(id => same(id, finding.id))) return { ...finding, result: 'accepted-by-author' };
       const answer = answers?.find(entry => same(entry.id, finding.id)), result = answer ? ANSWERED[answer.answer] : 'escalated';
-      return { ...finding, result, ...(result === 'escalated' ? { rationale: { summary: finding.summary, reason: answer ? answer.reason : unavailable, transcript } } : {}) };
+      return { ...finding, result, ...(result === 'escalated' ? { rationale: { summary: finding.summary, reason: answer ? answer.reason : unavailable, transcript, ...(answerTranscript ? { answerTranscript } : {}) } } : {}) };
     });
     const fresh = added.filter(finding => same(finding.ticket, item.id)).map(finding => {
       const result = accept.some(id => same(id, finding.id)) ? 'accepted-by-author' : 'escalated';
@@ -77,7 +78,7 @@ export function finalTickets(first, { contested = [], answers = null, added = []
 const todoOf = (finding, runId) => ({ kind: 'other', title: `Review finding ${finding.id} of batch ${runId} (${finding.reviewer}) waits for your answer`,
   why: [finding.rationale.summary, finding.rationale.reason ? `The reviewer's last word: ${finding.rationale.reason}` : 'It was first raised in the reviewer\'s second answer.'].join(' '),
   blocks: [{ note: `Ticket ${finding.ticket} is held as a patch; the PM does not file it again before you answer` }],
-  steps: [{ text: `Read ${finding.rule} at ${finding.file}:${finding.line}${finding.rationale.transcript ? ` and the review in ${finding.rationale.transcript.file} (${finding.rationale.transcript.digest})` : ''}, then tell the PM whether the finding stands` },
+  steps: [{ text: `Read ${finding.rule} at ${finding.file}:${finding.line}${finding.rationale.transcript ? ` and the review in ${finding.rationale.transcript.file} (${finding.rationale.transcript.digest})` : ''}${finding.rationale.answerTranscript ? ` and its second answer in ${finding.rationale.answerTranscript.file} (${finding.rationale.answerTranscript.digest})` : ''}, then tell the PM whether the finding stands` },
     { text: `Then lift the block on ${finding.ticket} and the tickets related to it, at an interactive terminal: node kit/scripts/team-mode.mjs acknowledge ${escalationId(finding.ticket, runId)} --instance <instance-root>` }] });
 const ledgerOf = (runId, reviewer, { event, at, tickets }) => {
   const ids = result => tickets.flatMap(item => item.findings.filter(finding => finding.result === result).map(finding => finding.id)).join(', ') || 'none';
@@ -118,7 +119,8 @@ export function finalize({ instance, batch, after, kept, reviewer, event, answer
   const record = kept.reviews[reviewer], first = firstOf(kept, reviewer);
   need(record && first, `${reviewer}'s review of this batch has no sealed first answer`);
   const transcript = { file: record.seal.transcript.file, digest: record.seal.transcript.digest };
-  const tickets = finalTickets(first, { contested: record.objection?.contested ?? [], transcript, ...how });
+  const second = first.provider === 'codex' && answerTranscript ? { answerTranscript: { file: answerTranscript.file, digest: answerTranscript.digest } } : {};
+  const tickets = finalTickets(first, { contested: record.objection?.contested ?? [], transcript, ...second, ...how });
   entered(kept, reviewer, event);
   const { digest: _, ...was } = record, next = { ...kept, reviews: { ...kept.reviews, [reviewer]: sealed({ ...was, intent: { event, at: new Date().toISOString(), tickets, ...(answerTranscript ? { answerTranscript } : {}) } }) } };
   writeKept(instance, next, keptAt);
@@ -138,7 +140,9 @@ export function settleOpen({ instance, batch, after, cause, ready = () => {}, ke
   return lockedIn(instance, () => underLease(instance, batch.productRoot, () => {
     const reviewers = batch.review.reviewers, done = reviewers.map(reviewer => completeOpen({ instance, batch, after, reviewer, keptAt })).filter(Boolean);
     const kept = keptOf(instance, batch.runId, keptAt), waiting = reviewers.find(reviewer => reviewStateOf(kept, reviewer) === 'objected');
-    need(cause === 'abort' || !waiting, `${waiting}'s review has an objection waiting for its second answer. Judge it with: rw-batch.mjs review --reviewer ${waiting} --transcript ${plain(kept.reviews[waiting]?.seal.transcript.file)} --instance <instance-root>, or record that none came with: rw-batch.mjs review --no-answer "<reason>" --reviewer ${waiting} --instance <instance-root>`);
+    const judging = waiting && firstOf(kept, waiting)?.provider === 'codex' ? `rw-batch.mjs review --reviewer ${waiting} --instance <instance-root> [--accept <id> ...], where --accept takes a HIGH finding first raised in that answer`
+      : `rw-batch.mjs review --reviewer ${waiting} --transcript ${plain(kept.reviews[waiting]?.seal.transcript.file)} --instance <instance-root>, or record that none came with: rw-batch.mjs review --no-answer "<reason>" --reviewer ${waiting} --instance <instance-root>`;
+    need(cause === 'abort' || !waiting, `${waiting}'s review has an objection waiting for its second answer. Judge it with: ${judging}`);
     const open = reviewers.filter(reviewer => ['provisional', 'objected'].includes(reviewStateOf(kept, reviewer)));
     if (open.length) ready();
     for (const reviewer of open)
