@@ -15,7 +15,7 @@ import { removeSnapshot } from '../src/router-worker/external-snapshot.mjs';
 import { acquireLease, releaseLease } from '../src/router-worker/lease.mjs';
 import { briefsOf, verdictsOf } from '../src/router-worker/review-judge.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
-import { VERDICTS_FILE } from '../src/router-worker/batch.mjs';
+import { VERDICTS_FILE, BATCH_FILE, AFTER_FILE, REVIEW_FILE } from '../src/router-worker/batch.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { live, ticket, runBatch, transcriptOf, reportOf, failing, refusal } from './fixtures/router-worker/review.mjs';
 import { SECRET } from './fixtures/router-worker/dialogue.mjs';
@@ -51,6 +51,15 @@ const internalBrief = (result, attempt = 1) => {
   assert.match(result.prompt, new RegExp(`^# Batch review brief: \\w+, run [^,]+, attempt ${attempt}\\n`));
   assert.ok(result.prompt.includes(result.file) && existsSync(result.file), 'the prompt names the kept brief');
 };
+
+// The open batch frozen with the setting on and released, as a released kit freezes it; `after` names the resealed batch.
+function released(f) {
+  const reseal = (file, change) => { const { digest: _old, ...body } = change(JSON.parse(f.read(file))); writeFileSync(join(f.root, file), JSON.stringify({ ...body, digest: digest(body) }, null, 2) + '\n'); };
+  const setting = { ...DEFAULT_SETTING, released: true };
+  reseal(BATCH_FILE, batch => ({ ...batch, externalReviewer: { setting, digest: digest(setting) } }));
+  const batchDigest = JSON.parse(f.read(BATCH_FILE)).digest;
+  reseal(AFTER_FILE, after => ({ ...after, batchDigest }));
+}
 
 test('with the setting frozen off, review-brief writes no rw-batch-external.json and no reviews/external, and prints what reviewBrief prints', async t => {
   const f = live(t);
@@ -176,7 +185,9 @@ test('a brief whose verification failed is unclaimed and launches nothing; --dis
 });
 
 test('review --transcript and --no-answer are refused for an external claim and accepted after its fallback', async t => {
-  const f = live(t), { open } = await twoTickets(f), made = f.brief('security'), ids = { runId: open.runId, reviewer: 'security', attempt: 1 };
+  const f = live(t), { open } = await twoTickets(f);
+  released(f);
+  const made = f.brief('security'), ids = { runId: open.runId, reviewer: 'security', attempt: 1 };
   claimBrief(f.root, ids, { seq: 1, route: 'external', provider: 'codex', briefDigest: made.record.briefDigest, claimedAt: new Date().toISOString() });
   const transcript = transcriptOf(f, made);
   assert.match(refusal(f.judge('security', transcript)).reason, /routed to the external reviewer/);
@@ -258,7 +269,8 @@ test('a held patch that is a link is not sent and the review stays internal', as
 
 // A kit process of its own running review-brief's routing of the Security review. With `file`, it is killed at the `nth` rename
 // onto that file of the team folder, `before` or `after` it.
-function killed(t, r, { file, when, nth = 1 } = {}) {
+// `over` adds to its routeBrief options; with `out`, it writes there what routeBrief returned.
+function killed(t, r, { file, when, nth = 1, over = {}, out } = {}) {
   const runner = `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; import { routeBrief } from ${JSON.stringify(ROUTE)};
     const input = JSON.parse(process.argv[1]), bytes = fs.readFileSync(input.codex), rename = fs.renameSync; let n = 0;
     if (input.file) {
@@ -266,8 +278,9 @@ function killed(t, r, { file, when, nth = 1 } = {}) {
         if (hit && input.when === 'before') process.kill(process.pid, 'SIGKILL'); rename(from, to); if (hit && input.when === 'after') process.kill(process.pid, 'SIGKILL'); };
       syncBuiltinESMExports();
     }
-    await routeBrief({ ...input.options, testOnly: { setting: input.setting, base: input.base, identify: candidate => candidate.equals(bytes) } });`;
-  const child = spawn(process.execPath, ['--input-type=module', '-e', runner, JSON.stringify({ codex: r.s.pin.path, file, when, nth, setting: r.setting, base: r.base, options: { ...r.f.common, reviewer: 'security' } })], { stdio: 'ignore' });
+    const result = await routeBrief({ ...input.options, testOnly: { setting: input.setting, base: input.base, identify: candidate => candidate.equals(bytes) } });
+    if (input.out) fs.writeFileSync(input.out, JSON.stringify(result));`;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', runner, JSON.stringify({ codex: r.s.pin.path, file, when, nth, out, setting: r.setting, base: r.base, options: { ...r.f.common, reviewer: 'security', ...over } })], { stdio: 'ignore' });
   t.after(() => child.kill('SIGKILL'));
   return { child, ended: new Promise(done => child.on('exit', (code, signal) => done(signal ?? code))) };
 }
@@ -310,4 +323,146 @@ test('after a kill between the call and the verdict, review-brief records the se
   const done = await r.route('security');
   assert.equal(done.verdict?.outcome, 'accepted', JSON.stringify(done.errors ?? done.fallback)); assert.equal(done.verdict.provider, 'codex');
   assert.equal(r.s.callsOf().length, 1);
+});
+
+// The first command to run pause.sh after the test wrote `pause` waits in its verification until the test writes `go`; the
+// others pass through it.
+const PAUSE = base => [`sh "${base}/pause.sh"`];
+const PAUSE_SH = 'd=$(dirname "$0"); if [ -f "$d/pause" ]; then rm "$d/pause"; touch "$d/paused"; while [ ! -f "$d/go" ]; do sleep 0.1; done; fi\n';
+const pausable = f => { writeFileSync(join(f.base, 'pause.sh'), PAUSE_SH); return twoTickets(f); };
+const pausedKit = async (t, r, options = {}) => {
+  writeFileSync(join(r.f.base, 'pause'), '');
+  const kit = killed(t, r, { over: { tickets: ['US-02'] }, ...options });
+  await until(assert, () => existsSync(join(r.f.base, 'paused')), 'the kit process is in its verification', 30000);
+  return kit;
+};
+
+test('a review-brief in its verification holds the lease: a second one makes no brief and no call, and the one call is judged against its own brief', async t => {
+  const r = await routed(t, { commands: PAUSE, batch: pausable }), first = await pausedKit(t, r);
+  assert.match(refusal(await r.route('security')).reason, /could not be taken/);
+  writeFileSync(join(r.f.base, 'go'), '');
+  assert.equal(await first.ended, 0);
+  const briefs = briefsOf(r.f.root, 'security', r.open.runId), verdicts = verdictsOf(r.f.root, r.open.runId);
+  assert.equal(briefs.length, 1); assert.equal(r.s.callsOf().length, 1);
+  assert.deepEqual(verdicts.map(entry => [entry.outcome, entry.briefDigest]), [['accepted', briefs[0].briefDigest]]);
+  assert.deepEqual(r.claims('security').map(claim => [claim.route, claim.briefDigest]), [['external', briefs[0].briefDigest]]);
+});
+
+test('a review-brief whose verification fails while it holds the lease leaves the brief unclaimed, and the other command claimed nothing', async t => {
+  const r = await routed(t, { commands: base => [...PAUSE(base), ...GATE(base)], batch: pausable }), first = await pausedKit(t, r);
+  const out = join(r.f.base, 'second.json'), second = killed(t, r, { out });
+  assert.equal(await second.ended, 0);
+  assert.match(refusal(JSON.parse(readFileSync(out, 'utf8'))).reason, /could not be taken/);
+  writeFileSync(join(r.f.base, 'gate-fails'), ''); writeFileSync(join(r.f.base, 'go'), '');
+  assert.equal(await first.ended, 0);
+  assert.equal(briefsOf(r.f.root, 'security', r.open.runId).length, 1); assert.deepEqual(r.claims('security'), []);
+  assert.equal(r.s.callsOf().length, 0);
+});
+
+test('an answer whose recorded call names another brief digest is not judged: the command refuses and records nothing', async t => {
+  const r = await routed(t);
+  assert.equal(await killed(t, r, { file: EXTERNAL_FILE, when: 'after', nth: 4 }).ended, 'SIGKILL');
+  const state = r.state(), key = 'security-1-first';
+  writeFileSync(join(r.f.root, EXTERNAL_FILE), JSON.stringify({ ...state, calls: { ...state.calls, [key]: { ...state.calls[key], briefDigest: `sha256:${'0'.repeat(64)}` } } }, null, 2) + '\n');
+  assert.match(refusal(await r.route('security')).reason, /brief digest/);
+  assert.equal(verdictsOf(r.f.root, r.open.runId).length, 0); assert.equal(r.claims('security').length, 1);
+});
+
+test('a kill during Security\'s call, then Architect routed first: the stopped call is settled, Architect is internal and nothing more is launched', async t => {
+  const r = await routed(t, { calls: [{ session: true, events: [], sleepMs: 20000 }, answered()] }), kit = killed(t, r);
+  await until(assert, () => r.s.callsOf().length === 1, 'the call starts', 30000);
+  kit.child.kill('SIGKILL'); await kit.ended;
+  const next = await r.route('architect', { tickets: ['US-01'] });
+  internalBrief(next); assert.equal(r.claims('architect').at(-1).reason.code, 'batch-failure');
+  assert.equal(r.state().failure.failure, 'timeout'); assert.equal(r.state().calls['security-1-first'].stopped, true);
+  assert.equal(r.s.callsOf().length, 1);
+});
+
+test('a kill after the launch is recorded and before the process starts is settled as a timeout before Architect is routed', async t => {
+  const r = await routed(t);
+  // The third write of the state: the claim, the manifest, then the launch.
+  assert.equal(await killed(t, r, { file: EXTERNAL_FILE, when: 'after', nth: 3 }).ended, 'SIGKILL');
+  assert.equal(r.s.callsOf().length, 0);
+  const next = await r.route('architect', { tickets: ['US-01'] });
+  internalBrief(next); assert.equal(r.claims('architect').at(-1).reason.code, 'batch-failure');
+  assert.equal(r.state().failure.failure, 'timeout'); assert.equal(r.s.callsOf().length, 0);
+});
+
+// One flagged ticket whose two diffs together are over the cap: the second file's added lines are omitted, and it is required whole.
+const AUTH = 'src/list/token.js';
+const capped = f => runBatch(f, [ticket('US-01', [AUTH, OTHER])], { [AUTH]: '// a\n', [OTHER]: BIG });
+const requiredOf = (r, path) => r.state().claims['security-1'][0].manifest.required.find(entry => entry.path === path);
+
+test('a report that does not list as read a required file the capped diff omitted is an invalid final message: no verdict, internal fallback', async t => {
+  const r = await routed(t, { batch: capped, calls: [answered('flagged-only')] }), done = await r.route('security');
+  assert.deepEqual([requiredOf(r, OTHER)?.reason, requiredOf(r, OTHER)?.evidence], ['diff-omits-added-lines', 'whole']);
+  internalBrief(done);
+  assert.equal(verdictsOf(r.f.root, r.open.runId).length, 0);
+  assert.deepEqual(r.claims('security').map(({ route, supersedes, reason }) => [route, supersedes, reason?.code]), [['external', undefined, undefined], ['internal', 1, 'final-message']]);
+  assert.ok(r.claims('security').at(-1).reason.detail.includes(OTHER), r.claims('security').at(-1).reason.detail);
+  assert.equal(r.state().failure.failure, 'final-message');
+});
+
+test('a complete report on unchanged evidence passes; a required file changed after the call settled is not judged', async t => {
+  const r = await routed(t, { batch: capped, calls: [answered(), answered()] });
+  assert.equal(await killed(t, r, { file: EXTERNAL_FILE, when: 'after', nth: 4 }).ended, 'SIGKILL');
+  const kept = readFileSync(join(r.f.product, OTHER));
+  appendFileSync(join(r.f.product, OTHER), '// changed after the call\n');
+  assert.match(refusal(await r.route('security')).reason, new RegExp(`${OTHER}.*changed`));
+  assert.equal(verdictsOf(r.f.root, r.open.runId).length, 0);
+  writeFileSync(join(r.f.product, OTHER), kept);
+  const done = await r.route('security');
+  assert.equal(done.verdict?.outcome, 'accepted', JSON.stringify(done.errors ?? done.fallback)); assert.equal(r.s.callsOf().length, 1);
+});
+
+test('the verdict\'s transcript is the stream the adapter validated: bytes appended later are not in it, and a changed prefix is not judged', async t => {
+  const r = await routed(t);
+  assert.equal(await killed(t, r, { file: EXTERNAL_FILE, when: 'after', nth: 4 }).ended, 'SIGKILL');
+  const stream = reviewPaths({ instance: r.f.root, runId: r.open.runId, reviewer: 'security', attempt: 1 }).first.stream, validated = readFileSync(stream);
+  writeFileSync(stream, Buffer.concat([Buffer.from('X'), validated.subarray(1)]));
+  assert.match(refusal(await r.route('security')).reason, /stream/);
+  writeFileSync(stream, Buffer.concat([validated, Buffer.from('{"type":"late"}\n')]));
+  const done = await r.route('security');
+  assert.equal(done.verdict?.outcome, 'accepted', JSON.stringify(done.errors ?? done.fallback));
+  assert.deepEqual(done.verdict.transcript, { file: stream, bytes: validated.length, digest: bytesDigest(validated) });
+});
+
+test('a kit-owned home or login file that is a link gives an internal claim for authentication and no call', async t => {
+  for (const link of ['home', 'login']) {
+    const r = await routed(t), elsewhere = join(r.base, `elsewhere-${link}`);
+    mkdirSync(elsewhere, { mode: 0o700 }); writeFileSync(join(elsewhere, 'auth.json'), '{"synthetic":"another login"}\n', { mode: 0o600 });
+    if (link === 'home') { rmSync(r.home, { recursive: true }); symlinkSync(elsewhere, r.home); }
+    else { rmSync(join(r.home, 'auth.json')); symlinkSync(join(elsewhere, 'auth.json'), join(r.home, 'auth.json')); }
+    internalBrief(await r.route('security'));
+    assert.equal(r.claims('security').at(-1).reason.code, 'authentication', link); assert.equal(r.s.callsOf().length, 0, link);
+  }
+});
+
+test('with the setting frozen off, a malformed rw-batch-external.json changes nothing for review-brief, review and review --no-answer', async t => {
+  const f = live(t), { open } = await twoTickets(f);
+  writeFileSync(join(f.root, EXTERNAL_FILE), 'not json\n');
+  const first = await routeBrief({ ...f.common, reviewer: 'security' });
+  assert.equal(first.errors, undefined, JSON.stringify(first.errors));
+  assert.equal(f.noAnswer('security', 'the dispatch left no transcript').outcome, 'refused');
+  const second = await routeBrief({ ...f.common, reviewer: 'security' });
+  assert.equal(second.errors, undefined, JSON.stringify(second.errors));
+  assert.equal(f.judge('security', transcriptOf(f, second)).outcome, 'accepted');
+  assert.equal(verdictsOf(f.root, open.runId).length, 2); assert.equal(f.read(EXTERNAL_FILE), 'not json\n');
+});
+
+test('a claim history that is not valid is refused by review-brief and by review, naming the file', async t => {
+  const histories = digestOf => ({
+    'a wrong digest': [{ seq: 1, route: 'internal', provider: 'internal', briefDigest: `sha256:${'0'.repeat(64)}`, claimedAt: 'x', reason: { row: 'r', code: 'role', detail: 'd' } }],
+    'an unknown route': [{ seq: 1, route: 'elsewhere', provider: 'internal', briefDigest: digestOf, claimedAt: 'x' }],
+    'a bad supersedes': [{ seq: 1, route: 'external', provider: 'codex', briefDigest: digestOf, claimedAt: 'x' }, { seq: 2, route: 'internal', provider: 'internal', briefDigest: digestOf, claimedAt: 'x', supersedes: 2, reason: { row: 'r', code: 'timeout', detail: 'd' } }],
+  });
+  const r = await routed(t);
+  released(r.f);
+  const made = r.f.brief('security'), transcript = transcriptOf(r.f, made);
+  for (const [name, list] of Object.entries(histories(made.record.briefDigest))) {
+    writeFileSync(join(r.f.root, EXTERNAL_FILE), JSON.stringify({ schemaVersion: 1, runId: r.open.runId, failure: null, calls: {}, claims: { 'security-1': list } }) + '\n');
+    assert.match(refusal(await r.route('security')).reason, new RegExp(EXTERNAL_FILE), name);
+    assert.match(refusal(r.f.judge('security', transcript)).reason, new RegExp(EXTERNAL_FILE), name);
+  }
+  assert.equal(verdictsOf(r.f.root, r.open.runId).length, 0); assert.equal(r.s.callsOf().length, 0);
 });

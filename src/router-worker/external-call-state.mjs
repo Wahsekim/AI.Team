@@ -2,6 +2,7 @@ import { readFileSync, renameSync, openSync, writeSync, fsyncSync, closeSync, rm
 import { join } from 'node:path';
 import { bytesDigest } from '../loop/contracts.mjs';
 import { RUN_ID } from './batch.mjs';
+import { STOPPED } from './external-call-shapes.mjs';
 
 // ADR 0012 decisions 18 and 22: the external calls of a batch, kept beside its review records. The file names its run: a
 // later batch reads none of an earlier one's state, so the next batch tries the external reviewer again.
@@ -65,6 +66,15 @@ export const batchFailure = (instance, runId) => stateOf(instance, runId).failur
 // fallback supersedes the one before it and names its reason.
 const claimKey = ({ reviewer, attempt }) => `${reviewer}-${attempt}`;
 export const claimsOf = (instance, ids) => stateOf(instance, ids.runId).claims?.[claimKey(ids)] ?? [];
+const PROVIDERS = { external: 'codex', internal: 'internal' };
+// The current claim of the brief whose digest is `briefDigest`, or null; a list that is not a valid history refuses.
+export function currentClaim(instance, ids, briefDigest) {
+  const list = claimsOf(instance, ids);
+  const valid = list.every((entry, i) => entry.seq === i + 1 && entry.supersedes === (i ? i : undefined) && Object.hasOwn(PROVIDERS, entry.route)
+    && PROVIDERS[entry.route] === entry.provider && entry.briefDigest === briefDigest);
+  if (!valid) throw new Error(`${EXTERNAL_FILE} holds claims of ${claimKey(ids)} that are not a valid history for its brief ${briefDigest}; nothing was done`);
+  return list.at(-1) ?? null;
+}
 // Appends `entry`, which must be the next claim; `failure`, as settleCall takes it, sets the batch's first failure in the same replacement.
 export function claimBrief(instance, ids, entry, failure = null) {
   const state = stateOf(instance, ids.runId), key = claimKey(ids), list = state.claims?.[key] ?? [];
@@ -81,6 +91,26 @@ export function sealManifest(instance, ids, manifest) {
 
 // A call's files, deleted unread, best effort.
 export const discard = files => { for (const path of Object.values(files)) try { rmSync(path, { force: true }); } catch { /* left for the next entry */ } };
+
+// A recorded call: its result, or, when the kit stopped before settling it, the stopped disposition made durable first.
+// Its files are then deleted unread; a crash before the deletion is finished by the next entry.
+export function earlierResult({ instance, ids, kind, earlier }) {
+  const stopped = STOPPED[kind];
+  if (!earlier.result) settleCall(instance, ids, kind, { result: stopped.result, stopped: true }, stopped.failure);
+  if (earlier.stopped || !earlier.result) discard(reviewPaths({ instance, ...ids })[kind]);
+  return earlier.result ?? stopped.result;
+}
+const CALL_KEY = /^([a-z]+)-([1-9]\d*)-(first|second)$/;
+const callsIn = state => Object.entries(state?.calls ?? {}).flatMap(([key, call]) => {
+  const [, reviewer, attempt, kind] = CALL_KEY.exec(key) ?? [];
+  return kind ? [{ reviewer, attempt: Number(attempt), kind, call }] : [];
+});
+
+// Abort, after a kill: a call the kit stopped before settling it is settled as stopped, before the state is archived.
+export function settleStopped(instance, runId) {
+  for (const { reviewer, attempt, kind, call } of callsIn(stored(instance, runId).state))
+    if (!call.result || call.stopped) earlierResult({ instance, ids: { runId, reviewer, attempt }, kind, earlier: call });
+}
 
 // Decision 22 per thread: the one rollout of the thread, its size and digest, taken after a first call the kit watched to
 // its end. Nothing of the conversation's content is checked.

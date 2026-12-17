@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync, lstatSync, statSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
 // ADR 0012, decision 19: the Codex home the caller names, its kit-owned config.toml and its own login, and the
@@ -23,8 +23,8 @@ LC_ALL = "${LOCALE}"
 export const launchEnv = ({ home, paths }) => ({ PATH: LAUNCH_PATH, HOME: paths.userHome, TMPDIR: paths.tmp, LANG: LOCALE, LC_ALL: LOCALE, CODEX_HOME: home });
 
 const refused = (failure, detail) => Object.freeze({ failure, detail });
-// The file Codex 0.175.0 writes at login, checked by name only: its content is never read.
-export const loginPresent = home => statSync(join(home, 'auth.json'), { throwIfNoEntry: false })?.isFile() === true;
+// The file Codex 0.175.0 writes at login, checked by name only: its content is never read. A home or login that is a link is none.
+export const loginPresent = home => lstatSync(home, { throwIfNoEntry: false })?.isDirectory() === true && lstatSync(join(home, 'auth.json'), { throwIfNoEntry: false })?.isFile() === true;
 
 // The home ready for a call, or the decision 18 class that refuses it. The login is checked by its presence only.
 export function prepareHome({ home, paths }) {

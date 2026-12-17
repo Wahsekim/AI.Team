@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const ALLOWED = [
-  ['src/router-worker/review-route.mjs', '// which takes it itself. `testOnly` is for tests alone: `setting` replaces the frozen one, `base` is the setup base, and'],
+  ['src/router-worker/review-route.mjs', '// so that two commands never route at once. `testOnly` is for tests alone: `setting` replaces the frozen one, `base` is the setup base, and'],
   ['src/router-worker/review-route.mjs', 'const settingOf = (batch, testOnly) => {'],
   ['src/router-worker/review-route.mjs', 'if (!testOnly.setting) return routedSetting(batch.externalReviewer);'],
   ['src/router-worker/review-route.mjs', 'return testOnly.setting.enabled === true && testOnly.setting.released === true ? testOnly.setting : null;'],
