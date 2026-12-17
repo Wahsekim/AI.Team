@@ -1,16 +1,18 @@
-import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { gitRun } from './lease.mjs';
 import { ARCHIVE, RUN_ID } from './batch.mjs';
 import { intact } from './batch-close.mjs';
 import { launchedAs, checkerCalled } from './run-args.mjs';
-import { headingOf, briefFileOf, finalOf } from './review-judge.mjs';
+import { headingOf, briefFileOf, finalOf, projectsOf } from './review-judge.mjs';
 import { linksOf } from './ticket-files.mjs';
 import { archivedBatches, SMOKE_ID } from './smoke-plan.mjs';
 import { SMOKE_DIR, VERSION, COMMIT } from './smoke-evidence.mjs';
 import { monitoringOf, MEANING } from './monitoring.mjs';
 import { RULE_FILES, lackingRules } from './worker-rules.mjs';
+import { routedSetting } from './external-setting.mjs';
+import { NO_USAGE, USAGE_COUNTS, UNAVAILABLE } from './external-call-shapes.mjs';
 
 // Judges an archived smoke batch from its records and the reviewers' transcripts, and writes smoke/<run id>.json. The
 // evidence it returns is built only from values whose shape is checked here, so it can go into the public kit.
@@ -20,6 +22,7 @@ const entriesOf = text => text.split('\n').filter(Boolean).flatMap(line => { try
 const textOf = content => typeof content === 'string' ? content : Array.isArray(content) ? content.filter(block => block?.type === 'text').map(block => block.text).join('\n') : '';
 const REVIEWER = /^[a-z]{1,20}$/, CARRIAGE = ['file-read', 'inline', 'unknown'], SOURCE = ['SubagentHandback', 'text', 'none'];
 const count = value => Number.isSafeInteger(value) ? value : null;
+const versionsOf = text => [...new Set(entriesOf(text).map(entry => entry.version).filter(version => typeof version === 'string' && VERSION.test(version)))];
 
 // How a reviewer's transcript carried its brief and returned its report, and the runtime version it records.
 export function observe(text, { heading, briefFile }) {
@@ -28,9 +31,40 @@ export function observe(text, { heading, briefFile }) {
   const assistant = entries.filter(entry => entry.type === 'assistant' && Array.isArray(entry.message?.content)), blocks = assistant.flatMap(entry => entry.message.content);
   const readBrief = blocks.some(block => block?.type === 'tool_use' && block.name === 'Read' && block.input?.file_path === briefFile && ok.has(block.id));
   const lastId = assistant.at(-1)?.message.id, final = assistant.filter(entry => lastId !== undefined && entry.message.id === lastId).flatMap(entry => entry.message.content);
-  const versions = [...new Set(entries.map(entry => entry.version).filter(version => typeof version === 'string' && VERSION.test(version)))];
+  const versions = versionsOf(text);
   return { briefCarriage: readBrief ? 'file-read' : prompt.split('\n').includes(heading) ? 'inline' : 'unknown',
     reportSource: final.some(block => block?.type === 'tool_use' && block.name === 'SubagentHandback') ? 'SubagentHandback' : final.some(block => block?.type === 'text' && block.text?.trim()) ? 'text' : 'none', versions };
+}
+
+// ADR 0012 decisions 17 to 23 for a review the external reviewer answered: the current claim of its brief, external with a
+// sealed manifest; its first call answered; the stream its verdict was judged from intact; that call's usage recorded.
+function externalProblem(external, reviewer, final, streamIntact) {
+  const claim = external?.claims?.[`${reviewer}-${final.briefAttempt}`]?.at(-1), result = external?.calls?.[`${reviewer}-${final.briefAttempt}-first`]?.result;
+  if (claim?.route !== 'external') return 'the current claim of its brief is not external';
+  if (!claim.manifest) return 'its external claim has no sealed manifest';
+  if (result?.outcome !== 'answered') return `its first call was not answered (${result?.outcome ?? 'no result'})`;
+  if (!streamIntact) return 'the stream its verdict was judged from changed or cannot be read';
+  const usage = result.usage, counts = USAGE_COUNTS.map(name => usage?.[name]);
+  if (usage?.unit !== NO_USAGE.unit || !counts.every(value => count(value) !== null || value === UNAVAILABLE) || counts.every(value => value === UNAVAILABLE)) return 'its first call recorded no usage';
+  return null;
+}
+// Each brief of `reviewer` whose current claim is not external, as a reason.
+const fallbacksOf = (external, reviewer) => Object.entries(external?.claims ?? {}).filter(([key]) => key.startsWith(`${reviewer}-`)).map(([, list]) => list.at(-1))
+  .filter(claim => claim?.route !== 'external').map(claim => `${claim?.reason?.code ?? 'no reason'} (${claim?.reason?.row ?? 'no row'})`);
+// A reviewer's external usage over its calls, in the provider's unit; a sum is unavailable when any part is.
+function externalTokens(external, reviewer) {
+  const usages = Object.entries(external?.calls ?? {}).filter(([key]) => key.startsWith(`${reviewer}-`)).map(([, call]) => call?.result?.usage);
+  const sum = name => usages.every(usage => count(usage?.[name]) !== null) ? usages.reduce((total, usage) => total + usage[name], 0) : UNAVAILABLE;
+  return { unit: NO_USAGE.unit, input: sum('input'), output: sum('output') };
+}
+// The runtime versions the engine's settled worker and checker transcripts record, where Claude Code keeps an engine run's
+// agents: <projects>/<project>/<session>/subagents/workflows/<run>/agent-<id>.jsonl.
+const dirsIn = dir => { try { return readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => join(dir, entry.name)); } catch { return []; } };
+function workerVersions(settlement, projectsRoot) {
+  const ids = (settlement?.calls ?? []).filter(call => ['exec', 'check'].includes(call.duty) && /^[A-Za-z0-9_-]+$/.test(call.agentId ?? '')).map(call => call.agentId);
+  if (!ids.length) return [];
+  const runs = dirsIn(projectsRoot).flatMap(dirsIn).flatMap(session => dirsIn(join(session, 'subagents', 'workflows')));
+  return ids.flatMap(id => runs.map(run => readText(join(run, `agent-${id}.jsonl`))).filter(text => text !== null).flatMap(versionsOf));
 }
 
 // A smoke batch holds exactly one ticket, a SMOKE-<n> one.
@@ -41,7 +75,7 @@ function smokeArchive(instance, runId) {
 }
 const refuse = reason => ({ errors: [{ code: 'SMOKE_REFUSED', reason }] });
 
-export function verifySmoke({ instance, runId }) {
+export function verifySmoke({ instance, runId, projectsRoot = projectsOf() }) {
   const found = smokeArchive(instance, runId);
   if (!found?.record) return refuse(runId === undefined ? 'No archived batch has a SMOKE- ticket; plan and run one with rw-smoke.mjs plan --instance <instance-root>' : 'No archived batch of that run id');
   if (!intact(found.record, 'batch-open') || found.record.runId !== found.id || !RUN_ID.test(found.record.runId)) return refuse(`The batch record of ${found.id} is not intact or names another run; nothing was written. Run a new smoke with rw-smoke.mjs plan --instance <instance-root>`);
@@ -82,13 +116,25 @@ export function verifySmoke({ instance, runId }) {
   const reviewers = Array.isArray(batch.review?.reviewers) ? batch.review.reviewers : [], required = closed.review?.required ?? [];
   check('reviewers-required', reviewers.length > 0 && reviewers.every(name => required.includes(name)), `required: ${required.join(', ') || 'none'} of ${reviewers.join(', ')}`);
   const verdicts = Array.isArray(kept?.entries) && kept.runId === batch.runId ? kept.entries.filter(entry => intact(entry, 'review-verdict') && entry.runId === batch.runId) : [];
-  const observations = {};
+  const observations = {}, external = at('external.json'), routed = routedSetting(batch.externalReviewer)?.roles ?? [], answeredOutside = new Set();
   for (const reviewer of reviewers) {
     const final = finalOf(verdicts, reviewer)?.outcome === 'accepted' ? finalOf(verdicts, reviewer) : null;
     check(`review-${reviewer}`, final?.tickets?.find(entry => entry.id === ticket.id)?.verdict === 'passed', final ? `accepted, ticket ${final.tickets.find(entry => entry.id === ticket.id)?.verdict ?? 'not judged'}` : `no accepted verdict (${verdicts.filter(entry => entry.reviewer === reviewer).map(entry => entry.outcome).join(', ') || 'none'})`);
     const text = final?.transcript?.file ? readText(final.transcript.file) : null, intactText = text !== null && bytesDigest(final.transcript.bytes ? Buffer.from(text).subarray(0, final.transcript.bytes) : text) === final.transcript.digest;
     check(`transcript-${reviewer}`, intactText, !final ? 'no accepted verdict names a transcript' : text === null ? `${final.transcript.file} cannot be read` : intactText ? 'the transcript the verdict was judged from is intact' : 'the transcript changed since it was judged');
-    if (intactText) observations[reviewer] = { transcript: final.transcript.file, ...observe(text, { heading: headingOf(reviewer, batch.runId, final.briefAttempt), briefFile: briefFileOf(instance, batch.runId, reviewer, final.briefAttempt) }) };
+    // The provider is named on the verdict a finalization finalizes.
+    const provider = final ? verdicts.find(entry => entry.reviewer === reviewer && entry.attempt === final.attempt && !entry.finalizes)?.provider : undefined;
+    if (provider) {
+      answeredOutside.add(reviewer);
+      const problem = externalProblem(external, reviewer, final, intactText);
+      check(`external-${reviewer}`, !problem, problem ?? `answered by ${provider} under an external claim with a sealed manifest; stream intact; usage recorded`);
+    }
+    if (routed.includes(reviewer)) {
+      const back = fallbacksOf(external, reviewer), claimed = Object.keys(external?.claims ?? {}).some(key => key.startsWith(`${reviewer}-`));
+      check(`routed-${reviewer}`, claimed && !back.length, !claimed ? 'no brief of it was claimed' : back.length ? `fell back to the internal reviewer: ${back.join(', ')}` : 'every brief went to the external reviewer');
+    }
+    if (intactText && provider) observations[reviewer] = { transcript: final.transcript.file, provider, cliVersion: external?.calls?.[`${reviewer}-${final.briefAttempt}-first`]?.executable?.version };
+    else if (intactText) observations[reviewer] = { transcript: final.transcript.file, ...observe(text, { heading: headingOf(reviewer, batch.runId, final.briefAttempt), briefFile: briefFileOf(instance, batch.runId, reviewer, final.briefAttempt) }) };
   }
   const none = list => Array.isArray(list) && !list.length, chained = commit?.runId === batch.runId && commit.batchDigest === batch.digest && after && commit.afterDigest === after.digest;
   check('one-commit', intact(commit, 'batch-committed') && chained && commit.commits?.length === 1 && commit.commits[0].ticket === ticket.id && none(commit.held) && none(commit.left) && none(commit.escalations)
@@ -98,14 +144,18 @@ export function verifySmoke({ instance, runId }) {
     settlement?.stage === 'batch-not-metered' ? 'marked not metered' : settlement ? `settled ${settlement.status}, findings: ${(settlement.findings ?? []).map(finding => finding.code).join(', ') || 'none'}` : 'not settled');
 
   const perDuty = Object.fromEntries(['exec', 'check', 'guard'].map(duty => [duty, (settlement?.calls ?? []).filter(call => call.duty === duty).reduce((total, call) => total + (count(call.tokens) ?? 0), 0)]));
-  const reviewerTokens = Object.fromEntries(reviewers.filter(name => REVIEWER.test(name)).map(name => [name, (settlement?.reviews ?? []).filter(entry => entry.reviewer === name).reduce((total, entry) => total + (count(entry.spentTokens) ?? 0), 0)]));
-  const versions = [...new Set(Object.values(observations).flatMap(entry => entry.versions))].sort();
+  const reviewerTokens = Object.fromEntries(reviewers.filter(name => REVIEWER.test(name) && !answeredOutside.has(name)).map(name => [name, (settlement?.reviews ?? []).filter(entry => entry.reviewer === name).reduce((total, entry) => total + (count(entry.spentTokens) ?? 0), 0)]));
+  // With every reviewer external, no reviewer transcript names the Claude Code the batch ran on.
+  const allOutside = reviewers.length > 0 && reviewers.every(name => answeredOutside.has(name));
+  const versions = [...new Set([...Object.values(observations).flatMap(entry => entry.versions ?? []), ...(allOutside ? workerVersions(settlement, projectsRoot) : [])])].sort();
   const seconds = Math.round((Date.parse(settlement?.settledAt) - Date.parse(batch.openedAt)) / 1000), passed = checks.every(entry => entry.pass);
   const evidence = { schemaVersion: 1, kitCommit: COMMIT.test(kitCommit ?? '') ? kitCommit : 'unknown', engineDigest: /^sha256:[a-f0-9]{64}$/.test(batch.runRecord?.engineDigest ?? '') ? batch.runRecord.engineDigest : 'unknown',
     runtimeVersion: versions.length === 1 ? versions[0] : 'unknown', date: /^\d{4}-\d{2}-\d{2}/.test(settlement?.settledAt ?? '') ? settlement.settledAt.slice(0, 10) : new Date().toISOString().slice(0, 10), passed,
     checks: checks.map(({ name, pass }) => ({ name: name.replace(/[^a-z-]/g, '?'), pass })),
-    observations: Object.fromEntries(Object.entries(observations).filter(([name]) => REVIEWER.test(name)).map(([name, entry]) => [name, { briefCarriage: CARRIAGE.includes(entry.briefCarriage) ? entry.briefCarriage : 'unknown', reportSource: SOURCE.includes(entry.reportSource) ? entry.reportSource : 'none' }])),
-    tokens: { perDuty, reviewers: reviewerTokens, mainSession: count(settlement?.mainSessionTokens) }, wallClockSeconds: Number.isSafeInteger(seconds) && seconds >= 0 ? seconds : null };
+    observations: Object.fromEntries(Object.entries(observations).filter(([name]) => REVIEWER.test(name)).map(([name, entry]) => [name, entry.provider
+      ? { provider: REVIEWER.test(entry.provider) ? entry.provider : 'unknown', cliVersion: VERSION.test(entry.cliVersion ?? '') ? entry.cliVersion : 'unknown' }
+      : { briefCarriage: CARRIAGE.includes(entry.briefCarriage) ? entry.briefCarriage : 'unknown', reportSource: SOURCE.includes(entry.reportSource) ? entry.reportSource : 'none' }])),
+    tokens: { perDuty, reviewers: reviewerTokens, ...(answeredOutside.size ? { external: Object.fromEntries([...answeredOutside].filter(name => REVIEWER.test(name)).map(name => [name, externalTokens(external, name)])) } : {}), mainSession: count(settlement?.mainSessionTokens) }, wallClockSeconds: Number.isSafeInteger(seconds) && seconds >= 0 ? seconds : null };
   const sizes = { files: Object.fromEntries(Object.keys(RULE_FILES).map(name => [name, count(rules[name]?.bytes)])),
     sections: Object.fromEntries(Object.entries(carried).map(([duty, section]) => [duty, typeof section === 'string' ? Buffer.byteLength(section) : null])) };
   const record = { schemaVersion: 1, runId: batch.runId, verifiedAt: new Date().toISOString(), passed, checks, observations, runtimeVersions: versions, workerRules: sizes, evidence };

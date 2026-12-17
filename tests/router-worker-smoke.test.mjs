@@ -2,7 +2,7 @@
 // runs through the normal commands, verify judges the archive, and the validator and the receipt say whether one is on record.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync, rmSync, mkdirSync, mkdtempSync, renameSync, existsSync, readdirSync, chmodSync, accessSync, constants } from 'node:fs';
+import { writeFileSync, readFileSync, rmSync, mkdirSync, mkdtempSync, renameSync, existsSync, readdirSync, chmodSync, accessSync, realpathSync, constants } from 'node:fs';
 import { join, delimiter, dirname, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -15,9 +15,15 @@ import { planSmoke, SMOKE_FILE } from '../src/router-worker/smoke-plan.mjs';
 import { verifySmoke } from '../src/router-worker/smoke-verify.mjs';
 import { covers, smokeFor, pinnedKit, runtimeVersion, RUNTIME_BOUNDARY, KIT_EVIDENCE } from '../src/router-worker/smoke-evidence.mjs';
 import { digest } from '../src/loop/contracts.mjs';
-import { git } from './fixtures/router-worker/standing-team.mjs';
+import { routeBrief } from '../src/router-worker/review-route.mjs';
+import { DEFAULT_SETTING } from '../src/router-worker/external-setting.mjs';
+import { setupPaths, recordExecutable } from '../src/router-worker/external-setup.mjs';
+import { removeSnapshot } from '../src/router-worker/external-snapshot.mjs';
+import { reviewPaths } from '../src/router-worker/external-call-state.mjs';
+import { git, afterBatch } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
-import { live, runBatch, transcriptOf, reportOf, failing, briefReads, flaggedReads, COMMANDS } from './fixtures/router-worker/review.mjs';
+import { live, runBatch, engineRun, transcriptOf, reportOf, failing, briefReads, flaggedReads, COMMANDS } from './fixtures/router-worker/review.mjs';
+import { setup, turn, OTHER } from './support/codex-harness.mjs';
 import { stayAwake, AS_SESSION } from './support/awake.mjs';
 
 stayAwake();
@@ -76,6 +82,15 @@ const reseal = (path, change) => {
   writeFileSync(path, JSON.stringify({ ...body, digest: digest(body) }));
 };
 const failed = verified => verified.record.checks.filter(entry => !entry.pass).map(entry => entry.name);
+// The smoke record less verifiedAt, and the evidence, with what differs between two runs of the same fixture named instead:
+// folders, times, dates, commits and the wall clock.
+function normalized(f, { record: { verifiedAt, ...record }, evidence }) {
+  const text = JSON.stringify({ record, evidence });
+  return [[realpathSync(f.base), '<base>'], [f.base, '<base>']].reduce((out, [from, to]) => out.replaceAll(from, to), text)
+    .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, '<time>').replace(/\d{4}-\d{2}-\d{2}/g, '<date>').replace(/\b[0-9a-f]{40}\b/g, '<sha>').replace(/(on kit |commit\(s\), )[0-9a-f]{7,8}\b/g, '$1<sha>').replace(/"wallClockSeconds":\d+/g, '"wallClockSeconds":"<n>"');
+}
+// The normalized record and evidence of the whole smoke below, as the kit made them before external reviews were verified (captured twice).
+const WHOLE_SMOKE = 'sha256:98e8020b05ac72035e31bc9d380495995fc7e288860627ed30e0d8ad99051cb7';
 
 test('plan writes one ticket whose new note every reviewer must review by the kit\'s own triggers, with the confirmed command and the catalog\'s check method', t => {
   const f = live(t), first = planSmoke({ instance: f.root, sensitive: ['src/auth/**'], now: new Date('2026-12-02T10:00:00Z') });
@@ -122,6 +137,7 @@ test('a whole smoke verifies: every check passes, the runtime observations are r
   assert.deepEqual(failed(verified), [], JSON.stringify(verified.record.checks, null, 1));
   assert.deepEqual(verified.record.checks.map(entry => entry.name), ['kit-commit', 'launch-script', 'after-accepted', 'worker-rules', 'monitoring-attested', 'ticket-passed', 'checker-dispatched', 'guardian-verdict', 'verification-settled', 'document-check', 'reviewers-required',
     'review-security', 'transcript-security', 'review-architect', 'transcript-architect', 'one-commit', 'settled-metered']);
+  assert.equal(digest(normalized(f, verified)), WHOLE_SMOKE, 'the record and the evidence are what they were, less verifiedAt');
   const { evidence } = verified;
   assert.deepEqual(evidence.observations, { security: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' }, architect: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' } });
   assert.deepEqual([evidence.passed, evidence.runtimeVersion, evidence.tokens.reviewers, evidence.tokens.perDuty], [true, '9.9.9', { security: 40000, architect: 40001 }, { exec: 12010, check: 6010, guard: 5010 }]);
@@ -230,6 +246,90 @@ test('verify fails review-architect when Architect\'s review was not obtained', 
   assert.ok(failed(verified).includes('review-architect'), failed(verified).join(', '));
   assert.ok(!failed(verified).includes('launch-script') && !failed(verified).includes('review-security'));
   assert.match(verified.record.checks.find(entry => entry.name === 'review-architect').reason, /no accepted verdict \(refused, not-obtained\)/);
+});
+
+const ROUTE_ANSWER = fileURLToPath(new URL('./support/route-answer.mjs', import.meta.url));
+const answered = (events = turn()) => ({ session: true, events, answer: { module: ROUTE_ANSWER, variant: 'pass' } });
+// The engine's worker and checker transcripts, rewritten with the runtime version on each entry, before settle reads them.
+function versioned(meter, version) {
+  for (const row of meter.subagents.filter(entry => entry.workflowRunId && !/guard/.test(entry.agentId)))
+    writeFileSync(row.file, readFileSync(row.file, 'utf8').trim().split('\n').map(line => JSON.stringify({ ...JSON.parse(line), version })).join('\n') + '\n');
+  return meter;
+}
+// The whole smoke with the frozen setting routing `roles` to the stand-in for codex, whose calls are `calls`, in order. A review
+// the stand-in did not answer goes to an internal reviewer by file.
+async function externalSmoke(t, { calls = [answered(), answered(turn(OTHER))], roles = ['security', 'architect'] } = {}) {
+  const f = live(t), kitCommit = pinKit(f), planned = planSmoke({ instance: f.root, sensitive: ['src/auth/**'] });
+  t.after(() => removeSnapshot(join(f.root, 'reviews/external')));
+  const { tickets: [smokeTicket], ...fields } = JSON.parse(f.read(SMOKE_FILE)), note = `# Kit smoke note\n\nSee [${planned.link}](../../../${planned.link}).\n`;
+  const { open, result, guardianBrief } = await engineRun(f, [smokeTicket], { [planned.path]: note }, fields);
+  // The setting as before freezes it on a kit whose release flag is on.
+  const setting = { ...DEFAULT_SETTING, roles, timeoutSeconds: 60, released: true };
+  reseal(join(f.root, BATCH_FILE), { externalReviewer: { setting, digest: digest(setting) } });
+  assert.equal(afterBatch({ ...f.common, result }).errors, undefined);
+  const s = setup(t, calls), base = join(s.base, 'user'), bytes = readFileSync(s.pin.path);
+  mkdirSync(base);
+  assert.equal(recordExecutable({ instance: f.root, candidate: s.pin.path, base, testOnlyIdentify: candidate => candidate.equals(bytes) }).refusal, undefined);
+  const { home } = setupPaths(f.root, base);
+  mkdirSync(home, { recursive: true, mode: 0o700 }); writeFileSync(join(home, 'auth.json'), '{"synthetic":"login made by the owner"}\n', { mode: 0o600 });
+  const rows = [];
+  for (const reviewer of ['security', 'architect']) {
+    const made = await routeBrief({ ...f.common, reviewer, testOnly: { base, identify: candidate => candidate.equals(bytes) } });
+    assert.equal(made.errors, undefined, JSON.stringify(made.errors));
+    if (made.verdict) continue;
+    const file = byFile(f, made); assert.equal(f.judge(reviewer, file).outcome, 'accepted'); rows.push([file, made.record.wrapper]);
+  }
+  assert.equal(f.resolve().errors, undefined); assert.equal(f.commit().errors, undefined);
+  const meter = versioned(withReviewers(meterOf({ ...f, open, guardianBrief }, [12000, 6000, 5000]), rows), '9.9.9');
+  assert.equal(settle(f, meter, open.runId).errors, undefined);
+  attest(f, open.runId);
+  const paths = reviewer => reviewPaths({ instance: f.root, runId: open.runId, reviewer, attempt: 1 });
+  return { f, open, kitCommit, paths, verify: () => verifySmoke({ instance: f.root, projectsRoot: f.base }) };
+}
+const reasonOf = (verified, name) => verified.record.checks.find(entry => entry.name === name)?.reason;
+
+test('A smoke whose reviews were external verifies with a codex observation, external usage in its own unit and no reviewer token row of 0', async t => {
+  const { f, open, paths, verify } = await externalSmoke(t), verified = verify();
+  assert.equal(verified.errors, undefined, JSON.stringify(verified.errors));
+  assert.deepEqual(failed(verified), [], JSON.stringify(verified.record.checks, null, 1));
+  assert.deepEqual(verified.record.checks.map(entry => entry.name).filter(name => /security$/.test(name)), ['review-security', 'transcript-security', 'external-security', 'routed-security']);
+  assert.ok(!existsSync(paths('security').snapshot) && existsSync(paths('security').first.stream), 'transcript-security passed after disposal, on the kept stream');
+  const { evidence } = verified;
+  assert.deepEqual(evidence.observations, { security: { provider: 'codex', cliVersion: '0.175.0' }, architect: { provider: 'codex', cliVersion: '0.175.0' } });
+  assert.deepEqual(evidence.tokens.reviewers, {}, 'an external reviewer has no kit token row');
+  assert.deepEqual(evidence.tokens.external, { security: { unit: 'codex-tokens', input: 1200, output: 450 }, architect: { unit: 'codex-tokens', input: 1200, output: 450 } });
+  assert.equal(evidence.runtimeVersion, '9.9.9', 'read from the settled worker and checker transcripts');
+  const shown = JSON.stringify(evidence);
+  for (const secret of [open.runId, 'SMOKE-1', f.base, f.root, f.product, 'kit-smoke', paths('security').first.stream]) assert.ok(!shown.includes(secret), `${secret} leaked into ${shown}`);
+});
+
+test('A smoke whose routed review fell back fails routed-<r> and names the reason', async t => {
+  const { verify } = await externalSmoke(t, { calls: [{ session: true, events: [], exit: 1 }] }), verified = verify();
+  assert.deepEqual(failed(verified), ['routed-security', 'routed-architect'], JSON.stringify(verified.record.checks, null, 1));
+  assert.match(reasonOf(verified, 'routed-security'), /^fell back to the internal reviewer: [\w-]+ \(.+\)$/);
+  assert.ok(!verified.record.checks.some(entry => entry.name.startsWith('external-')), 'no verdict names the provider');
+  assert.deepEqual(verified.evidence.observations.security, { briefCarriage: 'file-read', reportSource: 'SubagentHandback' });
+  assert.ok(!('external' in verified.evidence.tokens) || Object.keys(verified.evidence.tokens.external).length === 0);
+});
+
+test('A smoke whose stream was changed fails external-<r>, as does a missing manifest, a first call not answered and an absent usage', async t => {
+  const { f, open, paths, verify } = await externalSmoke(t, { roles: ['security'] }), file = join(f.root, 'batches', open.runId, 'external.json'), kept = readFileSync(file, 'utf8');
+  assert.deepEqual(failed(verify()), []);
+  const stream = readFileSync(paths('security').first.stream);
+  writeFileSync(paths('security').first.stream, Buffer.concat([stream, Buffer.from('{"type":"item.completed"}\n')]).subarray(1));
+  assert.match(reasonOf(verify(), 'external-security'), /stream .*changed/);
+  writeFileSync(paths('security').first.stream, stream);
+  const state = JSON.parse(kept), call = state.calls['security-1-first'], claim = state.claims['security-1'].at(-1);
+  const broken = (change, why) => {
+    writeFileSync(file, JSON.stringify(change(structuredClone(state))));
+    const verified = verify();
+    assert.deepEqual(failed(verified), ['external-security'], why.source); assert.match(reasonOf(verified, 'external-security'), why);
+  };
+  broken(next => { delete next.claims['security-1'].at(-1).manifest; return next; }, /manifest/);
+  broken(next => { next.calls['security-1-first'] = { ...call, result: { ...call.result, outcome: 'internal' } }; return next; }, /first call .*not answered/);
+  broken(next => { const { usage, ...rest } = call.result; next.calls['security-1-first'] = { ...call, result: rest }; return next; }, /usage/);
+  assert.equal(claim.route, 'external');
+  writeFileSync(file, kept); assert.deepEqual(failed(verify()), []);
 });
 
 // A `claude` that prints `version`, first on PATH; or no `claude` at all.

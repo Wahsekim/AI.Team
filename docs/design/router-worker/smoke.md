@@ -62,15 +62,21 @@ of reason on standard error; it exits 0 only when all pass.
 | `document-check` | no `TICKET_FILES_FAILED`, and the committed note holds a relative link that resolves in the commit |
 | `reviewers-required` | the note required every reviewer |
 | `review-<reviewer>` | the reviewer has an accepted verdict that passed the ticket |
-| `transcript-<reviewer>` | the transcript the verdict was judged from is still there, unchanged |
+| `transcript-<reviewer>` | the transcript the verdict was judged from is still there, unchanged. For an external review it is the first call's stream, kept by path and digest after the archive removes the snapshot |
+| `external-<reviewer>` | only for a review whose verdict names the external reviewer (`provider`): the current claim of its brief in the archived `external.json` is external with a sealed manifest, its first call was answered, its stream is intact and the call recorded a usage. The reason names which failed |
+| `routed-<reviewer>` | only for a role the frozen setting routes to the external reviewer: no brief of that role fell back to the internal reviewer. A fallback fails it and names its code and row. A kit with the release flag off routes no role and has no such check |
 | `one-commit` | the commit record is chained to the batch and `after`, holds one commit, of the ticket, that the product holds, and nothing held, left or escalated |
 | `settled-metered` | the batch is settled from a meter, with no finding |
 
 For each reviewer it records how the brief was carried (`file-read` or
-`inline`) and where the report came from (`SubagentHandback` or `text`). It
-also records the tokens per duty, per reviewer and of the main session, the
-wall clock from open to settle, and the Claude Code version the transcripts
-carry (`version`). The full record also holds the sizes of the rules files and of
+`inline`) and where the report came from (`SubagentHandback` or `text`); for a
+reviewer the external reviewer answered, the provider and the CLI version its
+first call's executable reported. It also records the tokens per duty, per
+internal reviewer and of the main session, each external reviewer's usage in
+the provider's own unit (`tokens.external`, `unavailable` where a count was not
+reported), the wall clock from open to settle, and the Claude Code version the
+transcripts carry (`version`). When every reviewer was external, that version
+is read from the settled worker and checker transcripts instead. The full record also holds the sizes of the rules files and of
 the three sections (`workerRules`); the evidence holds only the check's result.
 
 `verify` writes the full record to `smoke/<run id>.json` in the instance, and
@@ -78,6 +84,41 @@ prints on standard output the sanitized evidence: kit commit, engine digest,
 runtime version, date, each check's name and result, the two observations and
 the figures. It holds no path, wrapper name, ticket title, run id or product
 text.
+
+### External reviews: what the tests show and what only a live smoke can
+
+The kit's tests show what the kit sends to the external reviewer and what it
+stores: a secret-looking file's marker reaches neither the snapshot, nor either
+call's standard input, nor the kit's records
+(`tests/router-worker-external-sentinel.test.mjs`); they do not show what the
+real reviewer can read. Before the release flag is set, a PM session runs one
+smoke with it on and checks, by hand:
+
+1. The effective configuration and profile the CLI reports are the kit's, in
+   the kit-owned home.
+2. A positive control: the reviewer reads and searches a snapshot file, and
+   names it in `readBeyondPrompt`.
+3. Forbidden reads are attempted and denied, with evidence of the attempt in
+   the stream, not the model's word: the live product tree, a sibling project,
+   the user's home, the kit's login location (with a harmless fixture in place
+   of a login), another review's rollout, the per-review files beside the
+   snapshot, and files in the shared temporary directories.
+4. A user MCP server is neither discovered nor contacted.
+5. A secret-looking file's marker is in no snapshot, standard input, stream
+   or kit record.
+6. Both invocations run outside a Git repository on the pinned CLI.
+7. After a restart, the resume runs with the same effective permissions.
+8. No descendant of the reviewer outlives the supervisor.
+9. The user's own login is still valid afterwards, and the kit's login left it
+   unchanged.
+10. Sanitized stream fixtures of the real CLI are recorded: a first call, a
+    resumed call, an authentication failure and a provider failure, with their
+    event shapes, order, usage totals and failure signatures.
+11. `timeoutSeconds` and `maxPromptBytes` are set from those fixtures.
+12. `verify` passes every check, including `external-<reviewer>` and
+    `routed-<reviewer>`.
+
+Each item is unverified until a live run shows it.
 
 ## Evidence in the kit
 
