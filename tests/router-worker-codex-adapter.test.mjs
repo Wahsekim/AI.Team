@@ -1,8 +1,11 @@
 // ADR 0012 decisions 18, 22 and 23: the versioned Codex adapter's calls, fallback and restarts, against a fake codex.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync, existsSync, appendFileSync, readdirSync, copyFileSync, rmSync, renameSync, chmodSync, symlinkSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync, appendFileSync, readdirSync, copyFileSync, rmSync, renameSync, chmodSync, symlinkSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { bytesDigest } from '../src/loop/contracts.mjs';
+import { judge } from '../src/router-worker/codex-process.mjs';
 import { batchFailure } from '../src/router-worker/external-call-state.mjs';
 import { setup, fellBack, until, forgetSettlement, diskFullAfterShortWrite, THREAD, OTHER, SCHEMA, USAGE, ANSWER, SECOND, ok, turn, started, FIRST_TEXT } from './support/codex-harness.mjs';
 
@@ -437,4 +440,16 @@ test('only the supervisor killed during a continuation: not accepted, the group 
   assert.equal(result.outcome, 'unaccepted');
   assert.ok(gone(call.pid), 'the reviewer is gone');
   assert.equal(existsSync(join(s.home, `${THREAD}.claim`)), false);
+});
+
+test('the stream length and digest recorded for the transcript are those of the bytes the adapter parsed, even when the file changes after that read', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'rw-judge-')), files = { stream: join(dir, 'first.jsonl'), stderr: join(dir, 'first.stderr'), last: join(dir, 'first-last.json') };
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const judgedBytes = Buffer.from('{"type":"turn.completed"}\n');
+  writeFileSync(files.stream, Buffer.concat([judgedBytes, Buffer.from('{"type":"after the cut"}\n')])); writeFileSync(files.stderr, ''); writeFileSync(files.last, '{"verdict":"pass"}');
+  let parsed = null;
+  const adapter = { read: text => { parsed = Buffer.from(text, 'utf8'); writeFileSync(files.stream, 'replaced after the parse, a stream the adapter never read\n'); return { usage: null, errors: [], failed: false, events: 1 }; } };
+  const result = judge({ adapter, files, run: { code: 0, cut: judgedBytes.length }, timeoutSeconds: 60, stallSeconds: 60 });
+  assert.deepEqual(parsed, judgedBytes);
+  assert.deepEqual(result.streamed, { bytes: parsed.length, digest: bytesDigest(parsed) });
 });

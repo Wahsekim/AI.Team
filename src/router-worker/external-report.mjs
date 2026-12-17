@@ -1,6 +1,7 @@
 import { BATCH_REPORT } from './review-brief.mjs';
 import { derive } from './review-judge.mjs';
 import { invalidities } from './review-answer.mjs';
+import { plain } from './batch.mjs';
 
 // ADR 0012 decisions 2, 8 and 18: the report an external reviewer returns, the JSON Schemas its two answers are held to,
 // and the validators the call passes each final message through before the kit accepts it.
@@ -22,12 +23,21 @@ export const reportSchema = object({ schemaVersion: { type: 'integer', enum: [2]
 export const secondSchema = object({ schemaVersion: { type: 'integer', enum: [1] }, reviewer: text, objectionDigest: text,
   answers: list(object({ id: text, answer: oneOf(['withdrawn', 'lowered', 'kept']), reason: text })), findings: list(finding) });
 
-// The final message is the provider's: any value, and a check that throws on it refuses it.
-const holds = check => value => { try { return value !== null && typeof value === 'object' && !Array.isArray(value) && check(value); } catch { return false; } };
+// The final message is the provider's: any value, and a check that throws on it refuses it. JSON's 1e400 parses to
+// Infinity, which the internal sealing throws on.
+const finite = value => typeof value === 'number' ? Number.isFinite(value) : value === null || typeof value !== 'object' || Object.values(value).every(finite);
+const holds = check => value => { try { return value !== null && typeof value === 'object' && !Array.isArray(value) && finite(value) && check(value); } catch { return false; } };
 
-// `brief`: the sealed brief record; `product`: the product root the flagged files are read from.
-export const firstValidator = (brief, product) => holds(report => Array.isArray(report.readBeyondPrompt) && report.readBeyondPrompt.every(path => typeof path === 'string')
-  && derive(report, brief, brief.reviewer, product, 2).refusals.length === 0);
+// `brief`: the sealed brief record; `product`: the product root the flagged files are read from; `whole`: the paths the
+// payload holds whole, each of which the report must list as read (decision 21). A report that leaves one out gets the
+// kit's own words naming them.
+export const firstValidator = (brief, product, whole = []) => report => {
+  if (!holds(value => Array.isArray(value.readBeyondPrompt) && value.readBeyondPrompt.every(path => typeof path === 'string')
+    && derive(value, brief, brief.reviewer, product, 2).refusals.length === 0)(report)) return false;
+  const read = new Set(Array.isArray(report.filesRead) ? report.filesRead.filter(entry => entry?.read === true && typeof entry.path === 'string').map(entry => entry.path) : []);
+  const unread = whole.filter(path => !read.has(path));
+  return unread.length ? `the report does not list as read ${unread.slice(0, 5).map(plain).join(', ')}, which the payload holds whole` : true;
+};
 
 // `context`: { reviewer, objection, seal, brief }, as the internal second answer is judged.
 export const secondValidator = context => holds(answer => invalidities(answer, context).length === 0);

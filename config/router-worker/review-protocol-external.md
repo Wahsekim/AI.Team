@@ -10,7 +10,8 @@ The protocol an external Security or Architect reviewer follows when the kit sen
    review needs: you decide your own coverage. Name each path you read beyond the prompt in `readBeyondPrompt`.
 3. Each required file is in the prompt, whole, or named with the reason it is not shown (binary, a symbolic
    link, deleted, or too large and judged from its diff). Report each in `filesRead` with `read: true`, or
-   `read: false` and the reason.
+   `read: false` and the reason, and each held patch and ADR the prompt holds the same way, by the path its
+   heading gives. A file the prompt holds whole and the report does not list as read refuses the report.
 4. Check every rule the prompt lists against every ticket. Report each as `pass`, `fail` or `not-checked`,
    with the file and line it rests on. A rule left out of the report, or every rule `not-checked`, means the
    review was not done.

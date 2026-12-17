@@ -4,7 +4,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { appendFileSync, cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, lstatSync, symlinkSync, chmodSync, rmSync, existsSync } from 'node:fs'
+import { appendFileSync, cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, lstatSync, symlinkSync, chmodSync, rmSync, existsSync, realpathSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { join, relative } from 'node:path'
 import { tmpdir } from 'node:os'
 import { runInNewContext } from 'node:vm'
@@ -1649,4 +1650,107 @@ test('an instance with no archived business run shows the first screen with one 
   const section = firstScreenOf(page(instance()))
   assert.match(section, /No business run archived yet\./)
   assert.doesNotMatch(section, /data-figure/)
+})
+
+// The page of a batch with no externalReviewer record and no external file, as the CLI wrote it before the external reviewer reached the dashboard.
+const NO_EXTERNAL_PAGE = 'sha256:8f462153a5322b9b656ce80ee351faebdecf99e103b38364a8a4b19005545134'
+const cliPage = inst => [inst, realpathSync(inst)].reduce((html, dir) => html.split(dir).join('<instance>'),
+  execFileSync(process.execPath, [SCRIPT, '--instance', inst, '--now', NOW.toISOString()], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }))
+const pageDigest = html => `sha256:${createHash('sha256').update(html).digest('hex')}`
+
+test('The page for a batch with no externalReviewer record and no external file is byte for byte the page before the change', () => {
+  assert.equal(pageDigest(cliPage(secondRun(instance()))), NO_EXTERNAL_PAGE)
+})
+
+// A synthetic batch routed to the external reviewer: security answered by codex, provisional; architect fell back on a timeout and is final.
+const SETTING = (enabled, released) => ({ setting: { schemaVersion: 1, enabled, roles: ['security', 'architect'], timeoutSeconds: 900, maxPromptBytes: 400000, released }, digest: `sha256:${'0'.repeat(64)}` })
+const usage = (input, output) => ({ unit: 'codex-tokens', input, cachedInput: 'unavailable', cacheWriteInput: 'unavailable', output, reasoningOutput: 'unavailable' })
+const TIMEOUT = { failure: 'timeout', reviewer: 'architect', attempt: 1 }
+const firstAnswer = (reviewer, verdict, extra = {}) => ({ reviewer, attempt: 1, briefAttempt: 1, outcome: 'accepted', provisional: true, ...extra, tickets: [{ id: 'T-1', verdict }] })
+const finalization = (reviewer, verdict) => ({ reviewer, attempt: 1, briefAttempt: 1, outcome: 'accepted', finalizes: 'resolve', tickets: [{ id: 'T-1', verdict }] })
+function externalRun(inst) {
+  const dir = join(secondRun(inst), 'batches', RUN2)
+  editJSON(join(dir, 'batch.json'), b => ({ ...b, externalReviewer: SETTING(true, true) }))
+  writeFileSync(join(dir, 'reviews.json'), JSON.stringify({ schemaVersion: 1, runId: RUN2, entries: [
+    firstAnswer('security', 'rejected', { provider: 'codex' }), firstAnswer('architect', 'passed'), finalization('architect', 'passed'),
+  ] }))
+  writeFileSync(join(dir, 'external.json'), JSON.stringify({ schemaVersion: 1, runId: RUN2, failure: TIMEOUT,
+    calls: { 'security-1-first': { result: { outcome: 'answered', usage: usage(1200, 'unavailable') } }, 'architect-1-first': { result: { outcome: 'internal', usage: usage(800, 40) } } },
+    claims: { 'security-1': [{ seq: 1, route: 'external', provider: 'codex' }],
+      'architect-1': [{ seq: 1, route: 'external', provider: 'codex' }, { seq: 2, route: 'internal', provider: 'internal', supersedes: 1, reason: { row: 'Timeout reached or process stalls', code: 'timeout', detail: 'no answer in 900 s' } }] } }))
+  editJSON(join(dir, 'settlement.json'), s => ({ ...s, reviewCost: 5000, external: { failure: TIMEOUT, calls: [
+    { reviewer: 'security', attempt: 1, call: 'first', outcome: 'answered', usage: usage(1200, 'unavailable') },
+    { reviewer: 'architect', attempt: 1, call: 'first', outcome: 'internal', usage: usage(800, 40) },
+  ] } }))
+  return inst
+}
+const batchFact = (html, label) => new RegExp(`<dt>${label}</dt><dd>(.*?)</dd>`).exec(html)?.[1].replace(/<[^>]+>/g, '') ?? null
+
+test('A provisional verdict shows as provisional and keeps the review step waiting until it is final', () => {
+  const inst = externalRun(instance()), reviews = join(inst, 'batches', RUN2, 'reviews.json')
+  const reviewState = html => /data-node-state="([a-z]+)"/.exec(html.slice(html.indexOf('data-select-node="review"')))[1]
+  let html = page(inst)
+  assert.deepEqual(ticket(collect(inst, OPTS)).review.reviewers.value.map(v => [v.name, v.verdict, v.provisional ?? false]), [['security', 'rejected', true], ['architect', 'passed', false]])
+  assert.match(stepPanel(html, 'review'), /security \(codex\): rejected \(provisional\)/)
+  assert.equal(reviewState(html), 'waiting', 'a provisional rejected is no failure while the objection window is open')
+  rmSync(join(inst, 'batches', RUN2, 'external.json'))
+  writeFileSync(reviews, JSON.stringify({ schemaVersion: 1, runId: RUN2, entries: [firstAnswer('security', 'passed'), firstAnswer('architect', 'passed')] }))
+  html = page(inst)
+  assert.match(stepPanel(html, 'review'), /security: passed \(provisional\) · architect: passed \(provisional\)/, 'an internal first answer is provisional too')
+  assert.equal(reviewState(html), 'waiting')
+  editJSON(reviews, r => ({ ...r, entries: [...r.entries, finalization('security', 'rejected'), finalization('architect', 'passed')] }))
+  html = page(inst)
+  assert.match(stepPanel(html, 'review'), /security: rejected · architect: passed/)
+  assert.doesNotMatch(stepPanel(html, 'review'), /provisional/)
+  assert.equal(reviewState(html), 'failed')
+})
+
+test('A review answered externally names codex, and a fallback names its reason', () => {
+  const inst = externalRun(instance())
+  editJSON(join(inst, 'batches', RUN2, 'reviews.json'), r => ({ ...r, entries: [...r.entries, finalization('security', 'passed')] }))
+  const snap = collect(inst, OPTS)
+  assert.deepEqual(ticket(snap).review.reviewers.value, [
+    { name: 'security', verdict: 'passed', provider: 'codex' },
+    { name: 'architect', verdict: 'passed', fallback: { code: 'timeout', row: 'Timeout reached or process stalls' } },
+  ])
+  const html = render(snap), panel = stepPanel(html, 'review'), evidence = html.slice(html.indexOf('class="review"'))
+  for (const part of [panel, evidence]) {
+    assert.match(part, /security \(codex\): passed · <span title="Timeout reached or process stalls">architect \(internal after fallback: timeout\): passed<\/span>/)
+  }
+})
+
+test('External usage shows in its own unit, unavailable where the stream gave none, and is not added to Reviews tokens', () => {
+  const html = page(externalRun(instance()))
+  assert.equal(batchFact(html, 'External reviewer usage · codex-tokens'), 'in 2,000 · out unavailable')
+  assert.equal(batchFact(html, 'Reviews tokens'), '5,000')
+  assert.match(stepPanel(html, 'review'), /Reviews tokens · input \+ cache write<\/dt><dd><span class="field" data-state="available">5,000</)
+  for (const summed of ['7,000', '6,200', '5,800', '5,040']) assert.ok(!html.includes(summed), `no figure ${summed} mixes the two units`)
+  assert.doesNotMatch(firstScreenOf(html), /codex/, 'nothing new on the first screen')
+})
+
+test('an external file that cannot be read says so in the usage row', () => {
+  const inst = openBatch(instance()), root = join(inst, 'rw-batch-external.json'), runId = readJSON(join(inst, 'rw-batch.json')).runId
+  assert.equal(batchFact(page(inst), 'External reviewer usage · codex-tokens'), null, 'no row without an external call')
+  writeFileSync(root, 'not json')
+  const row = batchFact(page(inst), 'External reviewer usage · codex-tokens')
+  assert.match(row, /external reviewer records not read: rw-batch-external\.json is not JSON/)
+  assert.doesNotMatch(row, /\b0\b/)
+  writeFileSync(root, JSON.stringify({ schemaVersion: 1, runId, failure: null, calls: { 'security-1-first': { result: { outcome: 'answered', usage: usage(900, 'unavailable') } } } }))
+  assert.equal(batchFact(page(inst), 'External reviewer usage · codex-tokens'), 'in 900 · out unavailable', 'an open batch reads the root file')
+})
+
+test("A batch frozen with the reviewer on but not released shows 'external reviewer on, not released in this kit: all reviews internal'", () => {
+  const inst = secondRun(instance())
+  assert.equal(batchFact(page(inst), 'External reviewer'), null, 'no row without the record')
+  editJSON(join(inst, 'batches', RUN2, 'batch.json'), b => ({ ...b, externalReviewer: SETTING(true, false) }))
+  assert.equal(batchFact(page(inst), 'External reviewer'), 'external reviewer on, not released in this kit: all reviews internal')
+  assert.match(batchFact(page(externalRun(instance())), 'External reviewer'), /^external reviewer on: the product snapshot may go to the external reviewer&#39;s service for the security and architect reviews of a batch/)
+})
+
+test('For a batch frozen off, the page differs from that one only by the External reviewer row', () => {
+  const inst = secondRun(instance())
+  editJSON(join(inst, 'batches', RUN2, 'batch.json'), b => ({ ...b, externalReviewer: SETTING(false, false) }))
+  const html = cliPage(inst), row = '<div><dt>External reviewer</dt><dd><span class="field" data-state="available">external reviewer off (enabled is false in profiles/external-reviewer.json): all reviews internal</span></dd></div>'
+  assert.equal(html.split(row).length, 2, 'the row is there once')
+  assert.equal(pageDigest(html.replace(row, '')), NO_EXTERNAL_PAGE)
 })

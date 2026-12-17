@@ -16,6 +16,7 @@ import { readArchive } from '../router-worker/measures.mjs'
 import { batchStatus, readOpenBatch } from '../router-worker/batch-status.mjs'
 import { FINDINGS_FILE, readFindings } from '../findings/record.mjs'
 import { firstScreen } from './first-screen.mjs'
+import { externalOfBatch } from './external.mjs'
 
 const MODE_FILE = 'profiles/team-mode.json'
 const PROJECT_FILE = 'profiles/project.md'
@@ -63,6 +64,7 @@ function readBatch(inst, loc) {
     const rel = loc.file(name)
     rec[name] = rel ? { rel, data: readJSON(join(inst, rel)) } : { rel: null, data: null }
   }
+  rec.externalPath = loc.file('external.json')
   return rec
 }
 
@@ -155,6 +157,7 @@ function collectBatch(inst, rec, ctx) {
   const batch = rec['batch.json'].data, ret = rec['return.json'].data, after = rec['after.json'].data
   const settlement = rec['settlement.json'].data, abandoned = rec['abandoned.json'].data
   const phase = phaseOf(rec)
+  const external = externalOfBatch(inst, { batch, settlement, path: rec.externalPath })
   const artifacts = artifactsOf(inst, rec)
   const plan = batch.args?.plan ?? [], maxAttempts = batch.args?.maxAttemptsPerTicket ?? 1
   const rounds = ret ? null : roundsFromLog(ctx.log, plan, { from: batch.openedAt, to: ctx.now.toISOString() })
@@ -163,7 +166,7 @@ function collectBatch(inst, rec, ctx) {
   const running = measured && { ...measured, label: phase === 'open' ? '(running, approx.)' : UNSETTLED }
   const run = {
     batch, ret, after, settlement, abandoned, commits: rec['commits.json'].data ?? rec['commit.json'].data, phase, progress, running,
-    verdicts: rec['reviews.json'].data?.entries ?? [], totals: ctx.totals,
+    verdicts: rec['reviews.json'].data?.entries ?? [], claims: external.claims, totals: ctx.totals,
     teamMode: ctx.teamMode, log: ctx.log, split: ctx.split, now: ctx.now.toISOString(), artifacts,
   }
   const tickets = (batch.tickets ?? []).map(spec => deriveTicket(spec, run))
@@ -202,6 +205,7 @@ function collectBatch(inst, rec, ctx) {
       guardian: settledOr(guardCalls.size ? [...guardCalls.values()].reduce((sum, c) => sum + c.tokens, 0) : null, 'settlement.json calls[] with ticket null'),
       reviews: settledOr(settlement?.reviewCost, 'settlement.json reviewCost'),
     },
+    external: { setting: external.setting, usage: external.usage },
     runElapsedMs: end ? derived(Date.parse(end) - Date.parse(batch.openedAt), 'after.json closedAt - batch.json openedAt')
       : derived(ctx.now - Date.parse(batch.openedAt), 'now - batch.json openedAt (still open)'),
     waitingMs: !ret?.haltRequiresAcknowledgement ? notApplicable('no halt waits for the PM')
