@@ -2,7 +2,7 @@
 // Synthetic records only: the ids, times and reasons below are invented.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, rmSync } from 'node:fs'
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -19,6 +19,7 @@ function abandonedAt(run, archivedAt) {
   return { ...run, records: { ...run.records, abandoned: read(seal({ ...body, archivedAt })) } }
 }
 const without = (run, key) => ({ ...run, records: { ...run.records, [key]: { state: 'missing' } } })
+const damaged = (run, key) => ({ ...run, records: { ...run.records, [key]: read({ ...run.records[key].value, tickets: [] }) } })
 const resealed = (record, change) => { const { digest, ...body } = record.value; return read(seal({ ...body, ...change })) }
 // The shared fixture records no kit command run: this adds one and binds the later records to the new after.json.
 function withKitRun(run) {
@@ -35,11 +36,12 @@ const RUNS = [
   abandonedAt(archived({ runId: 'rw-aborted-none', openedAt: opened(16), aborted: true }), opened(16)),
 ]
 
-function pageOf(t, runs = RUNS) {
+function pageOf(t, runs = RUNS, prepare = () => {}) {
   const inst = mkdtempSync(join(tmpdir(), 'dashboard-status-'))
   t.after(() => rmSync(inst, { recursive: true, force: true }))
   cpSync(PROFILES, join(inst, 'profiles'), { recursive: true })
   writeArchive(inst, runs)
+  prepare(inst)
   return render(collect(inst, OPTS))
 }
 const card = (html, runId) => new RegExp(`<li[^>]*data-history="${runId}"[^>]*>[^]*?</li>`).exec(html)?.[0] ?? ''
@@ -91,6 +93,22 @@ test('the batch shown says an abort after commits as that, in its banner, its cl
   const none = pageOf(t, [RUNS[6]])
   assert.match(none, /<strong>Batch archived without commit<\/strong>/)
   assert.match(none, /aria-label="Closing commit: Archived without commit"/)
+})
+
+test('an abort after commits is said as that when after.json is missing or damaged: the abandoned record still counts the commits', t => {
+  for (const run of [without(RUNS[5], 'after'), damaged(RUNS[5], 'after')]) {
+    const shown = pageOf(t, [run]), listed = card(pageOf(t, [RUNS[0], run]), 'rw-aborted')
+    assert.match(shown, /<strong>Batch archived after 1 ticket was committed<\/strong>/)
+    assert.match(shown, /aria-label="Closing commit: Archived after commits"/)
+    assert.match(listed, /archived after commits<[^]*committed 1 ticket</)
+    for (const part of [shown, listed]) assert.doesNotMatch(part, /without commit|\b0 commits/i)
+  }
+})
+
+test('the closing step of an abort after commits says so when the batch kept its list of the commits it made', t => {
+  const html = pageOf(t, [RUNS[5]], inst => writeFileSync(join(inst, 'batches', 'rw-aborted', 'commits.json'), JSON.stringify({ commits: [{ ticket: 'T-1', sha: 'f'.repeat(40) }] })))
+  const step = /<button class="node[^>]*data-select-node="commit"[^]*?<\/button>/.exec(html)?.[0] ?? ''
+  assert.match(step, /aria-label="Closing commit: Archived after commits"[^]*1 of 3 tickets/)
 })
 
 test('the batch shown gives the same facts in its details, and only when they say something', t => {

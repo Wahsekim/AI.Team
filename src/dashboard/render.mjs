@@ -146,11 +146,10 @@ function batchDetails(snap, batch, t) {
   return `<dl class="batch-facts num">${facts}</dl><p class="muted">Guardian and reviews tokens are not attributed to a ticket (${S.tokensUnit}); output is a separate meter.</p>`
 }
 
-// An aborted batch has no commit.json, the record of its closing commit: what it committed is read from the tickets its status gives as committed.
+// An aborted batch has no commit.json: what it committed is the abandoned record's own list, which holds when after.json cannot be read.
 function abortedCommitted(status) {
-  if (status.delivery?.state !== 'aborted' || status.tickets.state !== 'known') return null
-  const n = status.tickets.outcomes.filter(o => o.outcome === 'committed').length
-  return n ? { n, of: status.tickets.outcomes.length } : null
+  const n = status.delivery?.state === 'aborted' ? status.delivery.commitsMade.length : 0
+  return n ? { n, of: status.tickets.state === 'known' ? status.tickets.outcomes.length : null } : null
 }
 const madeOf = (snap, batch) => { const status = snap.history.find(h => h.runId === batch.runId)?.status; return status ? abortedCommitted(status) : null }
 // "Without commit" is false of a batch aborted after commits: it says what was committed instead.
@@ -380,7 +379,7 @@ function more(snap, t) {
 }
 
 function batchView(snap, batch, steps, waits, t) {
-  const selected = focusStep(batch), made = madeOf(snap, batch), shown = made ? steps.map(s => (s.key === 'commit' && s.state === 'archived' ? { ...s, label: S.record.archivedStep, count: S.record.ofTickets(made.n, made.of) } : s)) : steps
+  const selected = focusStep(batch), made = madeOf(snap, batch), shown = made ? steps.map(s => (s.key === 'commit' ? { ...s, state: 'archived', label: S.record.archivedStep, count: S.record.ofTickets(made.n, made.of) } : s)) : steps
   const panels = batch.tickets.flatMap((tk, at) => tk.nodes.slice(0, 2).map(n => stepPanel(tk, n, `${at}.${n.key}`, selected !== `${at}.${n.key}`, t))).join('')
   return `${pmBanner(batch, made)}${canvas(batch, shown, selected, waits)}${panels}${batchPanels(batch, shown, selected, t, made)}`
 }
