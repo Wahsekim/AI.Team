@@ -8,7 +8,8 @@ reference it, never restate values here.
 Rotation: slim-active + archive (`docs/process-index.md` -> Rotation Regime).
 When the ledger grows past ~200 lines, rotate to
 `pm-decisions-archive-<from>_<to>.md` (byte-identical, immutable) and keep the
-tail verbatim for continuity.
+tail verbatim for continuity. A Router/Worker team also keeps the lines that
+regime names (the bound limits, an unused setup confirmation).
 
 ## Format
 

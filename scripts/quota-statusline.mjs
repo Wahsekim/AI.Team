@@ -149,10 +149,11 @@ function decline(root) {
 // The command gets its own process group, so the timeout and a cancelled run kill everything it started.
 function runChained(command, input) {
   return new Promise(done => {
-    const child = spawn(command, { shell: true, detached: true, stdio: ['pipe', 'pipe', 'ignore'] })
+    let child, out = ''
     const killGroup = () => { try { process.kill(-child.pid, 'SIGKILL') } catch { /* nothing left to kill */ } }
-    let out = ''
+    // Before the spawn: a signal that lands between the two would end this script and leave the group running.
     for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, () => { killGroup(); process.kill(process.pid, signal) })
+    child = spawn(command, { shell: true, detached: true, stdio: ['pipe', 'pipe', 'ignore'] })
     setTimeout(() => { killGroup(); done(null) }, THEN_TIMEOUT_MS)
     child.on('error', () => done(null))
     child.stdin.on('error', () => {}) // a command that never reads stdin closes the pipe before the write

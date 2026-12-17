@@ -169,6 +169,8 @@ test('CLI: plan-check exits 0 with no finding or hints only, 1 when a refuse rul
   assert.match(refused.stderr, /^PLAN_CHECK_REFUSED suite-order /m, 'a refusal names its rule, which no hint and no clean run prints');
   assert.doesNotMatch(hinted.stderr + hinted.stdout + clean.stderr + clean.stdout, /PLAN_CHECK_REFUSED/);
   assert.equal(run('--instance', f.root, draft).status, 1, 'the draft may follow the flag: a caller that appends the sample last');
+  const left = spawnSync('bash', ['-c', '"$0" "$@" 2>/dev/null | true; exit "${PIPESTATUS[0]}"', process.execPath, join(f.kit, 'scripts/rw-batch.mjs'), 'plan-check', draft, '--instance', f.root]);
+  assert.equal(left.status, 1, 'a refusal keeps its exit code when the reader of its output has left');
   assert.equal(check(batchOf(ticket('US-03', ['src/b.js']), ticket('US-02', ['tests/setup.js']))).status, 0);
   assert.equal(existsSync(join(f.root, BATCH_FILE)), false, 'the command opens no batch');
   assert.equal(run().status, 2);
