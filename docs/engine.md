@@ -487,6 +487,10 @@ node scripts/reconcile-run.mjs <result.json> . --monitoring <attestation.json>
 #  "q3Events": [], "q4Events": ["owner asked X at 14:30 — deferred"], "notes": "..."}
 ```
 
+A Router/Worker team writes the file with `rw-batch.mjs attest`, which takes the
+run id and the interval from the batch's records
+(`docs/design/router-worker/batch-reference.md`).
+
 It lands as ONE idempotent line in `agents/lifecycle.md` (`- Monitoring
 attestation <runId>: …`); a differing attestation for the same run fails closed
 (append a dated correction instead). Without `--monitoring` the reconciler
