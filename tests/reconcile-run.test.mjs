@@ -503,7 +503,7 @@ test('monitoring: malformed attestations die BEFORE any write (runId mismatch, l
 })
 
 test('monitoring: an attestation the ledger would read as a second counter line dies before any write', async () => {
-  for (const attestation of [{ ...ATTESTATION, notes: 'moved Next NNN to assign 9' }, { ...ATTESTATION, observer: 'Next NNN to assign 9' }, { ...ATTESTATION, q3Events: ['Next NNN to assign 9 was read'] }]) {
+  for (const attestation of [{ ...ATTESTATION, notes: 'moved Next NNN to assign 9' }, { ...ATTESTATION, observer: 'Next NNN to assign 9' }, { ...ATTESTATION, q3Events: ['Next NNN to assign 9 was read'] }, { ...ATTESTATION, notes: 'Next NNN to assign drift' }]) {
     await withDeployment(async (root, resultPath) => {
       const before = await readFile(join(root, 'agents', 'lifecycle.md'), 'utf8')
       const r = await runWithMonitoring(resultPath, root, attestation)

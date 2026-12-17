@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import { LIFECYCLE, readLifecycle, lifecycleCounters, withCounter } from './lifecycle-counter.mjs';
+import { LIFECYCLE, readLifecycle, lifecycleCounters, namesCounter, withCounter } from './lifecycle-counter.mjs';
 import { BATCH_FILE, oneLine, plain } from './batch.mjs';
 
 // An entry of agents/lifecycle.md as agents/lifecycle.template.md lays it out: its header, then its fields in this order,
@@ -48,7 +48,7 @@ export function openEntry({ instanceRoot, role, name, brief, method, estimate, s
   const entry = [`## [${NNN(n)}] ${name} (${role}) - ${stamp(now)}`, `- Ticket: ${ticket}`, `- Spawned by: ${spawnedBy}`, `- Brief: ${brief}`, `- Method: ${method}`,
     ...(review === undefined ? [] : [`- Review: ${review}`]), `- Model: ${model}`, `- Reasoning: ${reasoning}`, `- Estimated tokens: ${count(estimate)}`,
     `- Sub-decision count: ${count(subDecisions)}`, '- Status: spawned'];
-  if (lifecycleCounters(instanceRoot, entry.join('\n')).length) return refused(COUNTER_TEXT);
+  if (namesCounter(entry.join('\n'))) return refused(COUNTER_TEXT);
   write(instanceRoot, withCounter(`${text.replace(/\n*$/, '\n\n')}${entry.join('\n')}\n`, n + 1));
   return { entry: NNN(n), header: entry[0], next: NNN(n + 1) };
 }
@@ -72,7 +72,7 @@ export function closeEntry({ instanceRoot, entry, status, tokens, outcome, progr
   const change = Math.round((count(tokens) - estimate) * 100 / estimate), variance = `${change < 0 ? '' : '+'}${change}%`;
   const close = [`- Completed: ${stamp(now)}`, `- Tokens: ${count(tokens)}`, `- Variance: ${variance}`, ...(pmOverhead === undefined ? [] : [`- PM overhead: ~${count(pmOverhead)} tok (est)`]),
     `- Outcome: ${outcome}`, `- Progress: ${progress}`, ...(handoffs.length ? ['- Handoffs:', ...handoffs.map(handoff => `    - ${handoff}`)] : ['- Handoffs: none']), ...(notes === undefined ? [] : [`- Notes: ${notes}`])];
-  if (lifecycleCounters(instanceRoot, close.join('\n')).length) return refused(COUNTER_TEXT);
+  if (namesCounter(close.join('\n'))) return refused(COUNTER_TEXT);
   const body = lines.slice(block.start, block.end + 1).map(line => line.startsWith('- Status:') ? `- Status: ${status}` : line);
   write(instanceRoot, [...lines.slice(0, block.start), ...body, ...close, ...lines.slice(block.end + 1)].join('\n'));
   return { entry: NNN(n), status, tokens: count(tokens), estimate, variance };

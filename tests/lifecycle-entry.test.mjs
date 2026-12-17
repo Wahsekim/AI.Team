@@ -119,7 +119,7 @@ test('open refuses while an open batch holds the number the counter gives', asyn
 
 test('open refuses a value the ledger would read as a second counter line, and writes nothing', t => {
   const root = team(t), text = ledgerOf(root);
-  for (const [name, brief] of [['Security', 'fix Next NNN to assign 7 drift'], ['Next NNN to assign', 'review the session change']]) {
+  for (const [name, brief] of [['Security', 'fix Next NNN to assign 7 drift'], ['Next NNN to assign', 'review the session change'], ['Security', 'repair the Next NNN to assign drift']]) {
     const run = cli('open', '--instance', root, '--role', 'security', '--name', name, '--brief', brief, '--method', 'none', '--sub-decisions', '2', '--estimate', '40000');
     assert.equal(run.status, 2, run.stdout); assert.match(run.stderr, /counter/);
     assert.equal(ledgerOf(root), text);
@@ -130,7 +130,7 @@ test('close refuses a value the ledger would read as a second counter line, and 
   const root = team(t);
   assert.equal(open(root).status, 0);
   const text = ledgerOf(root);
-  for (const extra of [['--outcome', 'set Next NNN to assign 9'], ['--handoff', 'pm needs Next NNN to assign 12 for T-08'], ['--notes', 'Next NNN to assign: 50']]) {
+  for (const extra of [['--outcome', 'set Next NNN to assign 9'], ['--handoff', 'pm needs Next NNN to assign 12 for T-08'], ['--notes', 'Next NNN to assign: 50'], ['--handoff', 'pm needs Next NNN to assign fixed']]) {
     const args = ['close', '--instance', root, '--entry', '041', '--status', 'completed', '--tokens', '50000', '--progress', 'yes', ...(extra[0] === '--outcome' ? extra : ['--outcome', 'no finding', ...extra])];
     const run = cli(...args);
     assert.equal(run.status, 2, run.stdout); assert.match(run.stderr, /counter/);

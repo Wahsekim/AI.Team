@@ -67,7 +67,7 @@ test('a batch that after has not closed has no interval to attest: refused, noth
 
 test('a value the ledger would read as a second counter line is refused, and nothing is written', async t => {
   const { f } = await closed(t), file = join(f.base, 'ATTESTATION.json');
-  for (const judged of [[...judgment, '--notes', 'moved Next NNN to assign 9'], ['--observer', 'Next NNN to assign 9', '--coverage', 'attended'], [...judgment, '--q3', 'Next NNN to assign 9 was read']]) {
+  for (const judged of [[...judgment, '--notes', 'moved Next NNN to assign 9'], ['--observer', 'Next NNN to assign 9', '--coverage', 'attended'], [...judgment, '--q3', 'Next NNN to assign 9 was read'], [...judgment, '--notes', 'Next NNN to assign drift']]) {
     const run = attest(f, file, '--instance', f.root, ...judged);
     assert.equal(run.status, 2, run.stdout); assert.match(run.stderr, /counter/);
     assert.equal(existsSync(file), false);
