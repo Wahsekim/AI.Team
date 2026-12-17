@@ -1,6 +1,7 @@
 // One batch ticket, derived from the batch records (spec §2.3 and default 5).
 // Pure: every input is already parsed; `run` is built by collect.mjs.
 import { available, derived, counting, notApplicable, unavailable, hasValue } from './model.mjs'
+import { answeredBy } from './external.mjs'
 
 const WORKER = {
   succeeded: 'done', running: 'running',
@@ -278,6 +279,12 @@ function methodsOf(spec) {
   return available(Object.entries(spec.methods).map(([duty, choice]) => ({ duty, id: choice === 'none' ? 'none' : choice.id })), 'batch.json tickets[].methods')
 }
 
+// A first answer is provisional until its finalization entry follows it (ADR 0012, decision 4).
+function reviewerItem(name, entry, id, run) {
+  if (!entry) return { name, verdict: 'awaiting verdict' }
+  return { name, verdict: entry.tickets?.find(t => t.id === id)?.verdict ?? entry.outcome, ...answeredBy(run.verdicts, run.claims, entry), ...(entry.provisional === true ? { provisional: true } : {}) }
+}
+
 function reviewOf(c) {
   const { run, id } = c
   const required = c.afterTicket?.review?.required ?? null
@@ -289,7 +296,7 @@ function reviewOf(c) {
     methods: methodsOf(c.spec),
     checkerCommands: commands ? available(commands.map(cmd => ({ command: cmd.command, exit: cmd.exitCode })), 'return.json results[].verifier.commandsRun') : unavailable('no verifier result yet'),
     reviewers: !run.after ? unavailable('batch not closed yet') : !required ? notApplicable('no reviewer trigger recorded for this ticket')
-      : available(required.map(name => ({ name, verdict: last.get(name)?.tickets?.find(t => t.id === id)?.verdict ?? last.get(name)?.outcome ?? 'awaiting verdict' })), 'after.json tickets[].review.required, reviews.json entries[]'),
+      : available(required.map(name => reviewerItem(name, last.get(name), id, run)), 'after.json tickets[].review.required, reviews.json entries[]'),
     commits: (run.commits?.commits ?? []).filter(cm => cm.ticket === id && /^[a-f0-9]{40}$/.test(cm.sha ?? '')).map(cm => cm.sha),
     allRuns: total ? derived(total, 'settlement.json tickets[].spentTokens over every settled batch, one per runId') : unavailable('no settled run of this ticket yet'),
   }

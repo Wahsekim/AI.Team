@@ -7,6 +7,7 @@ import { icon } from './icons.mjs'
 import { batchSteps, focusStep } from './steps.mjs'
 import { firstScreenSection } from './render-first-screen.mjs'
 import { esc } from './escape.mjs'
+import { USAGE_UNIT } from './external.mjs'
 
 const CSS = readFileSync(new URL('./style.css', import.meta.url), 'utf8')
 const CLIENT = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
@@ -14,6 +15,7 @@ const CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-i
 
 
 const int = n => new Intl.NumberFormat('en-US').format(n)
+const count = n => (Number.isFinite(n) ? int(n) : n)
 
 function duration(ms) {
   const total = Math.round(ms / 1000), h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60
@@ -140,6 +142,8 @@ function batchDetails(snap, batch, t) {
     ['Guardian verdict', guardianText(batch)],
     ['Guardian tokens', field(batch.unattributed.guardian, int)],
     ['Reviews tokens', field(batch.unattributed.reviews, int)],
+    ['External reviewer', field(batch.external.setting), batch.external.setting],
+    [`External reviewer usage · ${USAGE_UNIT}`, field(batch.external.usage, u => `in ${count(u.input)} · out ${count(u.output)}`, { reason: true }), batch.external.usage],
     [S.outputMeter, outputFact(batch)],
     [S.instanceTokens, field(snap.instanceTokens, int)],
   ], html => `<div>${html}</div>`)
@@ -293,7 +297,12 @@ ${eventRow(n.event, t)}${goalBlock(tk)}${artifacts(n.artifacts)}`
   return panel({ id, hidden, key: n.key, context: `${esc(tk.id)} · ${esc(tk.title)}`, state: n.state, body, facts })
 }
 
-const verdicts = tk => (tk.review.reviewers.value?.length ? tk.review.reviewers.value.map(v => `${esc(v.name)}: ${esc(v.verdict)}`).join(' · ')
+const answeredBy = v => (v.provider ? ` (${esc(v.provider)})` : v.fallback ? ` (internal after fallback: ${esc(v.fallback.code)})` : '')
+const verdictItem = v => {
+  const text = `${esc(v.name)}${answeredBy(v)}: ${esc(v.verdict)}${v.provisional ? ' (provisional)' : ''}`
+  return v.fallback ? `<span title="${esc(v.fallback.row)}">${text}</span>` : text
+}
+const verdicts = tk => (tk.review.reviewers.value?.length ? tk.review.reviewers.value.map(verdictItem).join(' · ')
   : tk.review.reviewers.state === 'unavailable' ? field(tk.review.reviewers, String, { reason: true }) : 'none required')
 
 function batchPanels(batch, steps, selected, t, made) {

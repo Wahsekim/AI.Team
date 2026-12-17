@@ -3,7 +3,8 @@
 
 const DELIVERY = { merged: 'done', pushed: 'running', 'pipeline-passed': 'running', 'pipeline-failed': 'failed', abandoned: 'stopped' }
 
-// A reviewer's ticket verdict is passed, rejected or not-obtained; before it, "awaiting verdict" or a refused attempt that can be retried.
+// A reviewer's ticket verdict is passed, rejected or not-obtained; before it, "awaiting verdict", a refused attempt that can be retried
+// or a provisional first answer.
 const AWAITED = ['awaiting verdict', 'refused']
 
 function review(batch) {
@@ -12,7 +13,7 @@ function review(batch) {
   const names = [...new Set(verdicts.map(v => v.name))]
   const state = fields.every(f => f.state === 'unavailable') ? 'pending'
     : !verdicts.length ? 'skipped'
-    : verdicts.some(v => AWAITED.includes(v.verdict)) ? 'waiting'
+    : verdicts.some(v => v.provisional || AWAITED.includes(v.verdict)) ? 'waiting'
     : verdicts.every(v => v.verdict === 'passed') ? 'done' : 'failed'
   return { key: 'review', state, label: null, who: names.join(', ') || null, count: null }
 }

@@ -88,7 +88,7 @@ function reviewCalls({ batch, after, kept, meter, claims = {} }) {
 }
 // ADR 0012, decision 23: each external call of the batch with its own usage in the provider's unit, a count or unavailable;
 // a call the kit stopped is listed as stopped. Absent when the batch recorded no claim; `problem` when its file cannot be read.
-function externalOf(path, runId) {
+export function externalOf(path, runId) {
   const read = recordedCalls(path, runId);
   if (read.problem) return { external: { problem: read.problem }, claims: {} };
   if (!read.calls.length && !Object.keys(read.state.claims ?? {}).length) return { external: null, claims: {} };
