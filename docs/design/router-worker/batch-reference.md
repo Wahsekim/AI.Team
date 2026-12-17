@@ -2029,7 +2029,8 @@ is not yet shown by a live run.
   whatever restart finishes the finalization again. `before` refuses (`TICKET_ESCALATED`) a batch with the
   held ticket, a ticket whose paths overlap its paths, a ticket that depends
   on a blocked one, or a ticket that resumes the held ticket's saved patch
-  (by place or by bytes), directly or through others. The owner to-do names
+  (by place, or by bytes, which any saved patch with those bytes counts
+  for), directly or through others. The owner to-do names
   the command that lifts it: `team-mode.mjs acknowledge <id> --instance
   <instance-root>`, typed by the owner at an interactive terminal, as for
   every escalation. Every open escalation, whatever its kind, blocks a ticket
@@ -2037,21 +2038,30 @@ is not yet shown by a live run.
   is read only when it is a regular file inside the instance, not a link.
 - **A resumed patch is reviewed again by the role that held it (decision
   14).** When `after` flags a ticket whose frozen `resume` is held work (a
-  patch under `reviews/held/` or `left/`, by place or by bytes), it reads the
-  lines of `reviews/tickets.jsonl` under the resumed ticket's id and every id
-  that ticket's lines name in `resumedFrom`, down the chain. Each line with
-  outcome `rejected` (an `accepted-by-author` finding, or the legacy value)
-  or `held-for-owner` (an `escalated` finding) adds its reviewer to the
-  ticket's `review.required`, with a cause `{reviewer, heldBy: {runId,
-  ticket}, path}` on each path the ticket changed. Triggers and declarations
-  still add theirs; nothing is removed. A withdrawn or lowered finding passed
-  its reviewer and left no line, so it requires nothing. That reviewer's
-  brief adds the section "Your earlier findings on the work these tickets
-  resume": one JSON line per finding in `reviews/findings.jsonl` of that
-  run, reviewer and ticket with result `accepted-by-author` or `escalated`
-  (`{ticket, batch, id, rule, file, line, summary, result, lastWord}`,
-  `lastWord` from the rationale when there is one), in a fenced block quoted
-  as data. A line with no finding results gives `{ticket, batch, summary,
+  patch under `reviews/held/` or `left/`, by place, or every one with its
+  bytes), it walks from each such patch to the ticket and batch that saved
+  it, then to the work that ticket resumed, as its archived `batch.json`
+  froze it or its lines in `reviews/tickets.jsonl` name it in `resumedFrom`,
+  and to each ticket of that batch it lists in `dependsOn` (the owner of a
+  shared file among them), and so on. Each line of a ticket and batch on the
+  way with outcome `rejected` (an `accepted-by-author` finding, or the legacy
+  value) or `held-for-owner` (an `escalated` finding) adds its reviewer to
+  the ticket's `review.required`, with a cause `{reviewer, heldBy: {runId,
+  ticket}, path}` on each path the ticket changed, until a final verdict of
+  that reviewer in the archived `reviews.json` passed a ticket the walk
+  reached by its resume. A batch aborted before a reviewer answered, or a
+  worker check that failed, leaves no line and does not end the walk.
+  Triggers and declarations still add theirs; nothing is removed. A
+  withdrawn or lowered finding passed its reviewer and left no line, so it
+  requires nothing. That reviewer's brief adds the section "Your earlier
+  findings on the work these tickets resume": in a fenced block quoted as
+  data, one JSON line per finding in `reviews/findings.jsonl` of that run,
+  reviewer and ticket with result `accepted-by-author` or `escalated`
+  (`{ticket, batch, id, rule, file, line, summary, result}`, with the
+  rationale's reason as `lastWord` when the reviewer's second answer gave
+  it, or as `noAnswer` when no second answer came and the reason says why).
+  A line longer than 1000 characters is folded, as every line of a brief
+  is. A line with no finding results gives `{ticket, batch, summary,
   result}` from its `finding`. A ticket that resumes nothing, or a copy
   edited outside the held folders, gets neither.
 

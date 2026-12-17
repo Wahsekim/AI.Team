@@ -18,24 +18,23 @@ export const committedIn = (instance, id) => new Set([readJSON(join(instance, AR
   .flatMap(list => Array.isArray(list) ? list.map(commit => commit?.ticket) : []));
 
 const origin = (runId, file) => RUN_ID.test(runId) && file.endsWith('.patch') && TICKET_ID.test(file.slice(0, -'.patch'.length)) ? { runId, ticket: file.slice(0, -'.patch'.length) } : null;
-// The ticket whose saved patch a `resume` ({ patch, digest }) names: told by the patch's place, reviews/held/<run id>/<ticket>.patch
-// or left/<run id>/<ticket>.patch, or by its bytes when a copy of it was resumed from elsewhere in the team folder.
-export function resumedFrom(instance, resume) {
-  if (typeof resume?.patch !== 'string') return null;
+// Every saved patch a `resume` ({ patch, digest }) names: the one at its place, reviews/held/<run id>/<ticket>.patch or
+// left/<run id>/<ticket>.patch, or, for a copy resumed from elsewhere in the team folder, each one with its bytes.
+export function savedOrigins(instance, resume) {
+  if (typeof resume?.patch !== 'string') return [];
   // Read here, not at load: these modules import each other.
   const saved = [HELD, LEFT];
   for (const folder of saved) {
     const rest = resume.patch.startsWith(`${folder}/`) ? resume.patch.slice(folder.length + 1).split('/') : [], found = rest.length === 2 && origin(...rest);
-    if (found) return found;
+    if (found) return [found];
   }
   const listed = dir => { try { return readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
-  for (const folder of saved) for (const run of listed(join(instance, folder)).filter(entry => entry.isDirectory()).map(entry => entry.name).sort())
-    for (const name of listed(join(instance, folder, run)).filter(entry => entry.isFile()).map(entry => entry.name).sort()) {
-      const found = origin(run, name);
-      if (found && bytesDigest(readFileSync(join(instance, folder, run, name))) === resume.digest) return found;
-    }
-  return null;
+  return saved.flatMap(folder => listed(join(instance, folder)).filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
+    .flatMap(run => listed(join(instance, folder, run)).filter(entry => entry.isFile()).map(entry => entry.name).sort()
+      .map(name => origin(run, name)).filter(found => found && bytesDigest(readFileSync(join(instance, folder, found.runId, `${found.ticket}.patch`))) === resume.digest)));
 }
+// The first of them.
+export const resumedFrom = (instance, resume) => savedOrigins(instance, resume)[0] ?? null;
 
 // `archived`: [{ id, record }], the archives' batch records as before read them. Each archive's after record and commits
 // are read once and Git is not called, so the scan stays small however many batches a team archived. For a ticket and the
