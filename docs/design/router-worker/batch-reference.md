@@ -2038,8 +2038,8 @@ is not yet shown by a live run.
   is read only when it is a regular file inside the instance, not a link.
 - **A resumed patch is reviewed again by the role that held it (decision
   14).** When `after` flags a ticket whose frozen `resume` is held work (a
-  patch under `reviews/held/` or `left/`, by place, or every one with its
-  bytes), it walks from each such patch to the ticket and batch that saved
+  patch under `reviews/held/` or `left/`: every one with its bytes, the
+  one a resume names by place among them), it walks from each such patch to the ticket and batch that saved
   it, then to the work that ticket resumed, as its archived `batch.json`
   froze it or its lines in `reviews/tickets.jsonl` name it in `resumedFrom`,
   and to each ticket of that batch it lists in `dependsOn` (the owner of a

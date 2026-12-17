@@ -261,3 +261,39 @@ test('a hold whose reviewer gave no second answer quotes the PM\'s reason as suc
   quoted(brief, { id: 'S-US-01-1', result: 'escalated', noAnswer: 'absent: the reviewer agent was gone' });
   assert.ok(!brief.includes('"lastWord"'), 'the PM\'s reason is not the reviewer\'s last word');
 });
+
+// A saved patch named by its place counts with every other saved patch of the same bytes.
+const sameBytes = (f, a, b) => assert.ok(readFileSync(join(f.root, a)).equals(readFileSync(join(f.root, b))), 'both patches hold the same bytes');
+
+test('a resume that names an unrejected saved patch by its place is reviewed by Security when Security rejected a saved patch of the same bytes', async t => {
+  const f = live(t), first = await savedBy(f, 'US-01', null), second = await savedBy(f, 'US-02', rejects(f, 'security', SECRET));
+  sameBytes(f, first, second);
+  await resumeIn(f, 'US-03', first);
+  assert.deepEqual(required(f), { 'US-03': ['security'] });
+  quoted(f.brief('security').brief, { ticket: 'US-02', id: 'S-US-02-1' });
+});
+
+test('a resume that names an unrejected saved patch by its place is reviewed by Security when the same bytes sit under left/ after work Security rejected', async t => {
+  const f = live(t), one = await heldOnce(f, () => sealFailing(f, 'security', 'US-01', SECRET));
+  const again = { [PATH]: '// first\n// again\n' };
+  const { open: two } = await runBatch(f, [ticket('US-02', [PATH], { resume: one.held, replan }), ticket('US-09', ['src/list/z.js'])], { ...again, 'src/list/z.js': '// z\n' }, {}, checker(1));
+  const left = `left/${two.runId}/US-02.patch`;
+  assert.deepEqual(f.commit().commits.map(commit => commit.ticket), ['US-09']);
+  settle(f, two.runId);
+  const { open: three } = await runBatch(f, [ticket('US-05', [PATH], SENSITIVE)], again);
+  abortOf(f, three.runId);
+  const unrejected = `reviews/held/${three.runId}/US-05.patch`;
+  sameBytes(f, left, unrejected);
+  const { open: four } = await resumeIn(f, 'US-03', unrejected, third);
+  securityAgain(f, four.runId, one.runId);
+});
+
+test('a resume reached partway through the walk that names an unrejected saved patch by its place carries the rejection of a saved patch of the same bytes', async t => {
+  const f = live(t), first = await savedBy(f, 'US-01', null), second = await savedBy(f, 'US-02', rejects(f, 'security', SECRET));
+  sameBytes(f, first, second);
+  const { open: three } = await runBatch(f, [ticket('US-04', [PATH], { resume: first, replan, ...SENSITIVE })], { [PATH]: '// first\n// again\n' });
+  abortOf(f, three.runId);
+  await resumeIn(f, 'US-03', `reviews/held/${three.runId}/US-04.patch`, third);
+  assert.deepEqual(required(f), { 'US-03': ['security'] });
+  quoted(f.brief('security').brief, { ticket: 'US-02', id: 'S-US-02-1' });
+});
