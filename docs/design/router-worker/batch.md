@@ -244,7 +244,7 @@ that `after` names:
    review as not obtained.
 
 A failed rule rejects the ticket. `AMBER` does not: the ticket is committed
-and the PM files the concern as a backlog ticket. `--ticket <id>` (quote
+and the PM decides what to do with the concern. `--ticket <id>` (quote
 an id with `#` for the shell: `--ticket '#12'`) adds an elective review of
 a ticket that passed with changes; it binds like a required one.
 

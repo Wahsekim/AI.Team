@@ -58,18 +58,28 @@ export async function runBatch(f, ...args) {
 }
 export const edits = paths => Object.fromEntries(paths.map(path => [path, `// ${path}\n`]));
 
-// The report a reviewer returns when every flagged file was read and every rule passes.
+// The report a reviewer returns when every flagged file was read and every rule passes: schema 2 for a batch brief, 1 for the others.
 export function reportOf(made) {
-  const r = made.record;
-  return { schemaVersion: 1, reviewer: r.reviewer, briefDigest: r.briefDigest,
+  const r = made.record, batch = r.stage === 'review-brief';
+  return { schemaVersion: batch ? 2 : 1, reviewer: r.reviewer, briefDigest: r.briefDigest,
     filesRead: r.tickets.flatMap(item => item.flaggedFiles.map(path => ({ path, read: true }))),
     rules: r.tickets.flatMap(item => r.ruleIds.map(rule => ({ rule, ticket: item.id, result: 'pass', file: item.flaggedFiles[0], line: 1, note: 'checked' }))),
-    items: r.tickets.map(item => ({ ticket: item.id, verdict: 'GREEN', finding: 'nothing found', fix: '', control: null })), residualRisk: 'none' };
+    items: r.tickets.map(item => ({ ticket: item.id, verdict: 'GREEN', finding: 'nothing found', ...(batch ? { low: [] } : { fix: '', control: null }) })),
+    ...(batch ? { findings: [] } : {}), residualRisk: 'none' };
 }
 export const CONTROL = { detects: 'a string literal assigned to a token variable', variation: 'the same literal in a test fixture', toolCanDetect: true };
-export const failing = (report, id, rule, item = {}) => ({ ...report,
+// A HIGH finding of a schema 2 report on `rule` of ticket `id`, numbered `n`.
+export const findingOf = (report, id, rule, n = 1) => ({ id: `${report.reviewer[0].toUpperCase()}-${id}-${n}`, rule, ticket: id,
+  file: report.rules.find(row => row.ticket === id && row.rule === rule).file, line: 3, risk: 'the token leaks with the source', blastRadius: 'every deployment of the service',
+  cost: 'one line to read the environment', gain: 'no secret in the repository', closure: 'no string literal is assigned to the token in the file', fix: 'read it from the environment', control: CONTROL });
+// `item` overrides fields of the RED item in schema 1, of the HIGH finding in schema 2.
+export const failing = (report, id, rule, item = {}) => report.schemaVersion !== 2 ? { ...report,
   rules: report.rules.map(row => row.ticket === id && row.rule === rule ? { ...row, result: 'fail', note: 'a token is written in code' } : row),
-  items: report.items.map(entry => entry.ticket === id ? { ...entry, verdict: 'RED', finding: 'a token is written in code', fix: 'read it from the environment', control: CONTROL, ...item } : entry) });
+  items: report.items.map(entry => entry.ticket === id ? { ...entry, verdict: 'RED', finding: 'a token is written in code', fix: 'read it from the environment', control: CONTROL, ...item } : entry) }
+  : (finding => ({ ...report,
+    rules: report.rules.map(row => row.ticket === id && row.rule === rule ? { ...row, result: 'fail', note: 'a token is written in code', findings: [...(row.findings ?? []), finding.id] } : row),
+    items: report.items.map(entry => entry.ticket === id ? { ...entry, verdict: 'RED', finding: 'a token is written in code' } : entry),
+    findings: [...report.findings, finding] }))({ ...findingOf(report, id, rule, report.findings.filter(entry => entry.ticket === id).length + 1), ...item });
 
 // What Claude Code's Read tool returns for `text` from line `offset`, `limit` lines: each line after its number and a tab,
 // the empty line after a final newline included. As observed in 2.1.333, a byte order mark that starts the file and the
