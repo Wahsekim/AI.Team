@@ -293,3 +293,15 @@ test('the agent-file seed maps to instance role files the kit does not ship', as
     assert.match(out, /^REVIEW - agents\/frontend\.md: kit\/agents\/agent-file\.template\.md changed/m)
   })
 })
+
+test('a change of the kit\'s batch review protocol lists the team\'s own copy of it', async () => {
+  await withUpgradeableInstance(async ({ upstream, root, kit }) => {
+    const seed = 'config/router-worker/review-protocol.md'
+    await write(root, { 'agents/router-worker-review.md': '# Router/Worker batch review\n\nsynthetic\n' })
+    await release(upstream, { [seed]: '# Router/Worker batch review\n\nv2\n' }, 'v2'); await git(kit, 'pull', '-q', '--ff-only')
+    const { code, out } = await pin(root)
+    assert.equal(code, 0, out)
+    assert.match(out, /^REVIEW - agents\/router-worker-review\.md: kit\/config\/router-worker\/review-protocol\.md changed/m)
+    assert.deepEqual(itemsFor(await reviewOf(root), seed), ['agents/router-worker-review.md'])
+  })
+})

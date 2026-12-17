@@ -10,8 +10,8 @@ import { resumedFrom } from './earlier-runs.mjs';
 // obtained, in a second batch goes to the owner; one of each counts too. It is blocked, and so is every ticket related to it;
 // the rest of the plan goes on. The owner lifts a block at an interactive terminal.
 export const TICKETS = 'reviews/tickets.jsonl', ESCALATIONS = 'reviews/escalations.jsonl', ACKNOWLEDGED = 'reviews/acknowledged.jsonl';
-const LEDGER = 'pm-decisions.md', KIND = { rejected: 'second-rejection', 'not-obtained': 'review-not-obtained-again' }, MIXED = 'repeated-adverse';
-const SAID = { [KIND.rejected]: 'was rejected', [KIND['not-obtained']]: 'could not be reviewed', [MIXED]: 'was rejected or could not be reviewed' };
+const LEDGER = 'pm-decisions.md', KIND = { rejected: 'second-rejection', 'not-obtained': 'review-not-obtained-again', 'held-for-owner': 'held-for-owner-again' }, MIXED = 'repeated-adverse';
+const SAID = { [KIND.rejected]: 'was rejected', [KIND['not-obtained']]: 'could not be reviewed', [KIND['held-for-owner']]: 'was held for the owner', [MIXED]: 'was rejected or could not be reviewed' };
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 // A line that is not JSON is skipped: these files only grow, and one broken line must not hide the others.
 const linesOf = path => { let text; try { text = readFileSync(path, 'utf8'); } catch { return []; } return text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean); };
@@ -19,7 +19,7 @@ const append = (path, rows) => { if (rows.length) appendFileSync(path, rows.map(
 
 // Appends a reviewer's final outcome for each ticket of a run, with the saved work it resumed, and returns the escalations it
 // raised. A line already there is not written again, so a judgment that died half-way is judged again without counting twice.
-// `outcomes`: [{ ticket, outcome: 'rejected'|'not-obtained', finding }]; `tickets`: [{ id, paths, resume }], the paths each
+// `outcomes`: [{ ticket, outcome: 'rejected'|'held-for-owner'|'not-obtained', finding }]; `tickets`: [{ id, paths, resume }], the paths each
 // changed and the resume its batch record froze.
 export function recordOutcomes({ instance, runId, reviewer, outcomes, tickets, at }) {
   mkdirSync(join(instance, 'reviews'), { recursive: true });

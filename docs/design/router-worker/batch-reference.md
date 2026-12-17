@@ -1789,10 +1789,12 @@ offline on transcript fixtures.
   reportDigest, tickets: [{id, verdict: "passed"|"rejected"|"not-obtained",
   item, fails, notChecked, finding, fix?, control?}], judgedAt}`; from a
   schema 2 report a ticket carries `low` (its LOW count) and `findings`, one
-  result per HIGH finding: `{runId, reviewer, briefAttempt, ticket, id, rule,
-  file, line, result: "accepted-by-author"}` (no objection round yet, so each
-  rejects its ticket), in place of `fix` and `control`. Each judgment
-  writes a `REVIEW <run> <reviewer> ACCEPTED|REFUSED|NOT OBTAINED` ledger line.
+  record per HIGH finding: `{runId, reviewer, briefAttempt, ticket, id, rule,
+  file, line, summary}` (`summary` is its `risk` line), in place of `fix` and
+  `control`. An accepted batch report is `provisional: true` (ADR 0012,
+  decision 4, below); its finalization appends a second entry with
+  `finalizes`, each finding's `result` and the final verdicts. Each judgment
+  writes a `REVIEW <run> <reviewer> ACCEPTED, PROVISIONAL|REFUSED|NOT OBTAINED` ledger line.
   Refusal codes: `REVIEW_TRANSCRIPT_PLACE`, `REVIEW_NOT_REVIEWER`,
   `REVIEW_WORKFLOW_AGENT`, `REVIEW_BRIEF_NOT_FOUND`,
   `REVIEW_TRANSCRIPT_NO_OPEN`, `REVIEW_NO_REPORT`, `REVIEW_REPORT_MISMATCH`,
@@ -1890,6 +1892,75 @@ offline on transcript fixtures.
   It writes a text rule only for a class the reviewer reports no tool can
   detect; the Auditor measures the
   controls built from proposed ones (decisions 21 and 22).
+
+## Review dialogue
+
+[ADR 0012](../../../decisions/0012-review-dialogue-and-external-reviewer.md),
+Part A, decisions 4 to 13. Built and tested offline on transcript fixtures;
+how Claude Code writes a subagent's conversation continued with SendMessage
+is not yet shown by a live run.
+
+- **States.** A batch review, per reviewer, is `briefed` (no sealed answer),
+  `provisional`, `objected` or `final`. The state record sits in
+  `rw-batch-reviews.json` under `reviews.<reviewer>`, sealed, beside the
+  verdict entries and written with them in one rename: `{stage:
+  "review-state", runId, reviewer, briefAttempt, state, seal: {attempt,
+  reportDigest, transcript: {file, bytes, digest, agentType}, high: [ids]},
+  objection?: {contested, objectionDigest, file, at}, intent?}`. Allowed
+  changes, each refused when the stored state is another: seal (briefed to
+  provisional, an accepted report), object (provisional to objected), resolve
+  (provisional to final), second-answer and no-second-answer (objected to
+  final), abort (provisional or objected to final). A provisional review
+  writes no line in `reviews/tickets.jsonl`, no escalation and no held patch;
+  `review-brief` and `review` on its first answer are refused.
+- **Finalization.** One step a restart finishes: the intent (the final
+  tickets, each finding's result) is written into the state record; then
+  the history, each part skipping what is already there:
+  `reviews/tickets.jsonl` (outcome `rejected` or `held-for-owner`),
+  `reviews/findings.jsonl` (one line per HIGH finding: its identity, rule,
+  file, line and result, with `rationale: {summary, reason?, transcript?}`
+  when `escalated`), an owner to-do per escalated finding in
+  `owner-todo.json`, and the ledger line `REVIEW <run> <reviewer> FINAL
+  (<event>)`; then the final verdict entry and the state `final`, together.
+  `review`, `review --object`, `review --no-answer`, `resolve` and `abort`
+  finish an intent they find first. Each of them holds the judging claim and
+  the product's command lease from its checks to its last write. `resolve`
+  finalizes each provisional review and is refused while an objection waits
+  for its second answer; `abort` finalizes provisional as unobjected and
+  objected as not obtained.
+- **Objection.** `review --object OBJECTION.json --reviewer R`, once, on a
+  provisional review with no intent: `{"contested": [{"id", "reason",
+  "evidence": [{"path", "lines": [first, last]} | {"run":
+  "<reviewer>-<brief attempt>-<n>"}]}]}`. Each id is a HIGH id of the sealed
+  first answer, once (a ticket id, as a checker verdict names it, is
+  refused); the reason is at most 1,000 characters; a path is quoted from the
+  product at the bytes the batch pinned, or from the batch's start when the
+  batch did not change it; a run is quoted from the kept brief that recorded
+  it. The kit writes the message (heading `# Objection to your review: R,
+  run <run>, brief <n>`, the PM's reason and each quote fenced as data, the
+  answer schema, and `objectionDigest: <digest of the body>`) to
+  `reviews/briefs/<run>/<R>-<n>-objection.md` and prints it; the PM sends it,
+  unchanged and alone, to the same reviewer agent with SendMessage.
+- **Second answer.** `review --reviewer R --transcript <the sealed file>`
+  judges it once. The transcript's bytes up to the seal are unchanged; the
+  first turn after them is the objection message, alone, with its digest; the
+  only other user entries are tool results. The last fenced json block of the
+  reviewer's final message is `{schemaVersion: 1, reviewer, objectionDigest,
+  answers: [{id, answer: "withdrawn"|"lowered"|"kept", reason}], findings}`,
+  each contested id answered once and no other; `findings` holds new HIGH
+  findings in the shape of schema 2, with ids not in the first answer, on a
+  ticket and rule of the brief. A transcript not answered yet, or another
+  file, records nothing. A continuation that breaks these rules, an invalid
+  answer or `review --no-answer` finalizes the review with each contested
+  finding `escalated` and the reason (`continuation refused: ...`,
+  `invalid: ...`, `absent: ...`). `--accept <id>` accepts a new HIGH finding;
+  any other new one is `escalated`.
+- **Results.** Uncontested HIGH: `accepted-by-author`; withdrawn:
+  `withdrawn`; lowered: `lowered` (counted in the ticket's `low`); kept or
+  unanswered: `escalated`. Per reviewer a ticket is `held-for-owner` with any
+  escalated finding, else `rejected` with any accepted one, else `passed`;
+  across reviewers held for the owner comes before rejected. `resolve` holds
+  a `held-for-owner` ticket as a patch, as it holds a rejected one.
 
 ## Resolve
 

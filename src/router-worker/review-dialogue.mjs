@@ -1,0 +1,151 @@
+import { readFileSync, writeFileSync, renameSync, appendFileSync, mkdirSync, lstatSync } from 'node:fs';
+import { join } from 'node:path';
+import { digest } from '../loop/contracts.mjs';
+import { VERDICTS_FILE, plain } from './batch.mjs';
+import { intact, Refusal } from './batch-close.mjs';
+import { recordOutcomes } from './escalations.mjs';
+import { acquireLease, releaseLease } from './lease.mjs';
+import { lockedIn } from './review-judge.mjs';
+import { updateRecord } from '../dashboard/todo-store.mjs';
+import { checkItem } from '../dashboard/todo.mjs';
+
+// ADR 0012, decisions 4, 5 and 9 to 12: a batch review is briefed, then provisional once its first answer is sealed, then
+// objected if the PM contests a HIGH finding, then final. Each reviewer's state is kept beside the verdicts in
+// rw-batch-reviews.json and written with them, in one rename.
+export const FINDINGS = 'reviews/findings.jsonl';
+const LEDGER = 'pm-decisions.md';
+// Each event: the states it leaves, and the state it enters. A state not listed for an event refuses it.
+export const EVENTS = {
+  seal: [['briefed'], 'provisional'],
+  object: [['provisional'], 'objected'],
+  resolve: [['provisional'], 'final'],
+  'second-answer': [['objected'], 'final'],
+  'no-second-answer': [['objected'], 'final'],
+  abort: [['provisional', 'objected'], 'final'],
+};
+const ANSWERED = { withdrawn: 'withdrawn', lowered: 'lowered', kept: 'escalated' };
+const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
+const exists = path => Boolean(lstatSync(path, { throwIfNoEntry: false }));
+const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
+const sealed = body => ({ ...body, digest: digest(body) });
+const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+const linesOf = path => { try { return readFileSync(path, 'utf8').split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean); } catch { return []; } };
+
+// The verdicts of the run and the state of each reviewer's review, each still as it was sealed.
+export function keptOf(instance, runId) {
+  const path = join(instance, VERDICTS_FILE);
+  if (!exists(path)) return { schemaVersion: 1, runId, entries: [], reviews: {} };
+  const kept = readJSON(path), reviews = kept?.reviews ?? {};
+  need(kept?.runId === runId && Array.isArray(kept.entries) && kept.entries.every(entry => intact(entry, 'review-verdict') && entry.runId === runId)
+    && typeof reviews === 'object' && Object.entries(reviews).every(([reviewer, record]) => intact(record, 'review-state') && record.runId === runId && record.reviewer === reviewer),
+  `${VERDICTS_FILE} was changed, or belongs to another batch`);
+  return { schemaVersion: 1, runId, entries: kept.entries, reviews };
+}
+export const writeKept = (instance, kept) => { const path = join(instance, VERDICTS_FILE); writeFileSync(`${path}.tmp`, JSON.stringify(kept, null, 2) + '\n'); renameSync(`${path}.tmp`, path); };
+export const reviewStateOf = (kept, reviewer) => kept.reviews[reviewer]?.state ?? 'briefed';
+export const firstOf = (kept, reviewer) => kept.entries.find(entry => entry.reviewer === reviewer && entry.provisional === true) ?? null;
+
+// The verdicts after `event`: refused when the stored state is not one the event leaves, or a finalization is under way.
+export function entered(kept, reviewer, event, fields = {}) {
+  const [from, to] = EVENTS[event], now = reviewStateOf(kept, reviewer), { digest: _, intent, ...was } = kept.reviews[reviewer] ?? {};
+  need(from.includes(now), `${reviewer}'s review of this batch is ${now}; ${event} needs it ${from.join(' or ')}`);
+  need(!intent || intent.event === event, `${reviewer}'s review is being finalized (${intent?.event}); nothing else is done until that ends`);
+  return { ...kept, reviews: { ...kept.reviews, [reviewer]: sealed({ ...was, ...fields, stage: 'review-state', runId: kept.runId, reviewer, state: to }) } };
+}
+
+// Decisions 9 and 11: each HIGH finding's result, and the ticket's verdict for this reviewer. `contested`: the ids objected to;
+// `answers`: the second answer's, or null when there is none and `unavailable` says why; `added`: the HIGH findings first raised
+// in the second answer; `accept`: those of them the PM accepts, the others go to the owner.
+export function finalTickets(first, { contested = [], answers = null, added = [], accept = [], unavailable = null, transcript }) {
+  const key = { runId: first.runId, reviewer: first.reviewer, briefAttempt: first.briefAttempt };
+  return first.tickets.map(item => {
+    const own = (item.findings ?? []).map(finding => {
+      if (!contested.some(id => same(id, finding.id))) return { ...finding, result: 'accepted-by-author' };
+      const answer = answers?.find(entry => same(entry.id, finding.id)), result = answer ? ANSWERED[answer.answer] : 'escalated';
+      return { ...finding, result, ...(result === 'escalated' ? { rationale: { summary: finding.summary, reason: answer ? answer.reason : unavailable, transcript } } : {}) };
+    });
+    const fresh = added.filter(finding => same(finding.ticket, item.id)).map(finding => {
+      const result = accept.some(id => same(id, finding.id)) ? 'accepted-by-author' : 'escalated';
+      return { ...key, ticket: item.id, id: finding.id, rule: finding.rule, file: finding.file, line: finding.line, summary: finding.summary, raisedIn: 'second-answer', result,
+        ...(result === 'escalated' ? { rationale: { summary: finding.summary } } : {}) };
+    });
+    const findings = [...own, ...fresh], has = result => findings.some(finding => finding.result === result);
+    return { ...item, verdict: has('escalated') ? 'held-for-owner' : has('accepted-by-author') ? 'rejected' : 'passed', low: item.low + findings.filter(finding => finding.result === 'lowered').length, findings };
+  });
+}
+
+const todoOf = (finding, runId) => ({ kind: 'other', title: `Review finding ${finding.id} of batch ${runId} (${finding.reviewer}) waits for your answer`,
+  why: [finding.rationale.summary, finding.rationale.reason ? `The reviewer's last word: ${finding.rationale.reason}` : 'It was first raised in the reviewer\'s second answer.'].join(' '),
+  blocks: [{ note: `Ticket ${finding.ticket} is held as a patch; the PM does not file it again before you answer` }],
+  steps: [{ text: `Read ${finding.rule} at ${finding.file}:${finding.line}${finding.rationale.transcript ? ` and the review in ${finding.rationale.transcript.file} (${finding.rationale.transcript.digest})` : ''}, then tell the PM whether the finding stands` }] });
+const ledgerOf = (runId, reviewer, { event, at, tickets }) => {
+  const ids = result => tickets.flatMap(item => item.findings.filter(finding => finding.result === result).map(finding => finding.id)).join(', ') || 'none';
+  const with_ = verdict => tickets.filter(item => item.verdict === verdict).map(item => item.id).join(', ') || 'none';
+  return `${at.slice(0, 10)} REVIEW ${runId} ${reviewer} FINAL (${event}): passed ${with_('passed')}; rejected ${with_('rejected')}; held for the owner ${with_('held-for-owner')}; findings accepted by the author ${ids('accepted-by-author')}, withdrawn ${ids('withdrawn')}, lowered ${ids('lowered')}, escalated ${ids('escalated')}.\n`;
+};
+
+// Decision 5, from the history on: each write skips what is already there, so a finalization that died is finished by the next command.
+function complete({ instance, batch, after, kept, reviewer }) {
+  const record = kept.reviews[reviewer], { event, at, tickets } = record.intent, first = firstOf(kept, reviewer), runId = kept.runId;
+  const outcomes = tickets.filter(item => item.verdict !== 'passed').map(item => ({ ticket: item.id, outcome: item.verdict, finding: item.finding }));
+  const changed = batch.tickets.map(ticket => ({ id: ticket.id, paths: after.tickets.find(entry => entry.id === ticket.id)?.changedPaths ?? ticket.paths, resume: ticket.resume }));
+  const escalated = outcomes.length ? recordOutcomes({ instance, runId, reviewer, outcomes, tickets: changed, at }) : [];
+  const findings = tickets.flatMap(item => item.findings), seen = linesOf(join(instance, FINDINGS));
+  const fresh = findings.filter(finding => !seen.some(line => line.runId === runId && line.reviewer === reviewer && line.briefAttempt === finding.briefAttempt && same(line.id, finding.id)));
+  mkdirSync(join(instance, 'reviews'), { recursive: true });
+  if (fresh.length) appendFileSync(join(instance, FINDINGS), fresh.map(finding => JSON.stringify({ ...finding, at }) + '\n').join(''));
+  const todos = findings.filter(finding => finding.result === 'escalated').map(finding => checkItem(todoOf(finding, runId)));
+  if (todos.length) updateRecord(instance, todo => {
+    const missing = todos.filter(item => !todo.items.some(entry => entry.title === item.title));
+    let id = Math.max(0, ...todo.items.map(entry => entry.id));
+    return { record: missing.length ? { ...todo, items: [...todo.items, ...missing.map(item => ({ id: ++id, ...item, askedAt: at, doneAt: null }))] } : todo, said: '' };
+  });
+  const line = ledgerOf(runId, reviewer, record.intent), ledger = exists(join(instance, LEDGER)) ? readFileSync(join(instance, LEDGER), 'utf8') : '';
+  if (!ledger.includes(line)) appendFileSync(join(instance, LEDGER), line);
+  const entry = sealed({ schemaVersion: 1, stage: 'review-verdict', runId, reviewer, attempt: first.attempt, briefAttempt: first.briefAttempt, briefDigest: first.briefDigest,
+    outcome: 'accepted', finalizes: event, refusals: [], transcript: first.transcript, reportDigest: first.reportDigest, tickets, judgedAt: at });
+  writeKept(instance, entered({ ...kept, entries: [...kept.entries, entry] }, reviewer, event));
+  return { ...entry, escalated };
+}
+
+// Decision 5: the intent (finding results, outcomes and escalations) first, then the history, then the verdicts and the state.
+// `how`: what finalTickets takes besides the first answer and the objection.
+export function finalize({ instance, batch, after, kept, reviewer, event, ...how }) {
+  const record = kept.reviews[reviewer], first = firstOf(kept, reviewer);
+  need(record && first, `${reviewer}'s review of this batch has no sealed first answer`);
+  const transcript = { file: record.seal.transcript.file, digest: record.seal.transcript.digest };
+  const tickets = finalTickets(first, { contested: record.objection?.contested ?? [], transcript, ...how });
+  entered(kept, reviewer, event);
+  const { digest: _, ...was } = record, next = { ...kept, reviews: { ...kept.reviews, [reviewer]: sealed({ ...was, intent: { event, at: new Date().toISOString(), tickets } }) } };
+  writeKept(instance, next);
+  return complete({ instance, batch, after, kept: next, reviewer });
+}
+
+export function underLease(instance, productRoot, run) {
+  const taken = acquireLease({ teamRoot: instance, productRoot, command: true });
+  need(!taken.errors, `The lock on the product repository could not be taken: ${taken.errors?.[0]?.reason}`);
+  try { return run(); } finally { releaseLease({ productRoot, lease: taken.lease.digest }); }
+}
+
+// Finishes every finalization under way, then finalizes each provisional review as unobjected. `cause`: resolve refuses an
+// objection still waiting for its second answer; abort finalizes it as not obtained (decision 10).
+export function settleOpen({ instance, batch, after, cause }) {
+  return lockedIn(instance, () => underLease(instance, batch.productRoot, () => {
+    const done = [];
+    for (const reviewer of batch.review.reviewers) {
+      let kept = keptOf(instance, batch.runId);
+      if (kept.reviews[reviewer]?.intent) { done.push(complete({ instance, batch, after, kept, reviewer })); kept = keptOf(instance, batch.runId); }
+      const state = reviewStateOf(kept, reviewer);
+      need(cause === 'abort' || state !== 'objected', `${reviewer}'s review has an objection waiting for its second answer. Judge it with: rw-batch.mjs review --reviewer ${reviewer} --transcript ${plain(kept.reviews[reviewer]?.seal.transcript.file)} --instance <instance-root>, or record that none came with: rw-batch.mjs review --no-answer "<reason>" --reviewer ${reviewer} --instance <instance-root>`);
+      if (state === 'provisional' || state === 'objected')
+        done.push(finalize({ instance, batch, after, kept, reviewer, event: cause === 'abort' ? 'abort' : 'resolve', unavailable: 'not obtained: the batch was aborted before the second answer was judged' }));
+    }
+    return done;
+  }));
+}
+
+// Finishes a finalization under way for one reviewer; any command on that review runs it first.
+export function completeOpen({ instance, batch, after, reviewer }) {
+  const kept = keptOf(instance, batch.runId);
+  return kept.reviews[reviewer]?.intent ? complete({ instance, batch, after, kept, reviewer }) : null;
+}

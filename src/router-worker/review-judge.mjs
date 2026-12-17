@@ -1,12 +1,14 @@
-import { readFileSync, writeFileSync, renameSync, lstatSync, realpathSync, appendFileSync, rmSync, readdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { readFileSync, writeFileSync, lstatSync, realpathSync, appendFileSync, rmSync, readdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { join, resolve, relative, dirname, basename, isAbsolute, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { readBoundary, stateOf } from './write-boundary.mjs';
 import { AFTER_FILE, REVIEW_FILE, VERDICTS_FILE, contentOf, plain } from './batch.mjs';
-import { openBatch, intact, Refusal } from './batch-close.mjs';
+import { openBatch, intact, Refusal, HELD_FOR_OWNER } from './batch-close.mjs';
 import { recordOutcomes, outcomesOf, TICKETS } from './escalations.mjs';
+import { keptOf, writeKept, entered, reviewStateOf, completeOpen, underLease } from './review-dialogue.mjs';
+import { judgeSecondAnswer, noSecondAnswer } from './review-answer.mjs';
 import { READ_RULE, rangeOf, uncovered, readingOf, linksOf } from './read-coverage.mjs';
 
 // ADR 0011, decisions 13, 17 and 19: the kit judges a reviewer's report from the reviewer's own session transcript
@@ -33,7 +35,9 @@ const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0,
 function judging({ teamRoot, instanceRoot }, judge) {
   let instance = null;
   try { instance = instanceOf(resolve(teamRoot), instanceRoot); } catch { /* inReview refuses */ }
-  if (!instance) return judge();
+  return instance ? lockedIn(instance, judge) : judge();
+}
+export function lockedIn(instance, judge) {
   const path = join(instance, `${VERDICTS_FILE}.lock`), token = `${process.pid} ${Date.now()} ${Math.random()}`;
   for (;;) {
     try { writeFileSync(path, token, { flag: 'wx' }); break; } catch (error) { if (error?.code !== 'EEXIST') throw error; }
@@ -52,15 +56,9 @@ export function briefsOf(instance, reviewer, runId) {
     `${REVIEW_FILE(reviewer)} was changed, or belongs to another batch; nothing was appended`);
   return kept.entries;
 }
-export function verdictsOf(instance, runId) {
-  const path = join(instance, VERDICTS_FILE);
-  if (!exists(path)) return [];
-  const kept = readJSON(path);
-  need(kept?.runId === runId && Array.isArray(kept.entries) && kept.entries.every(entry => intact(entry, 'review-verdict') && entry.runId === runId),
-    `${VERDICTS_FILE} was changed, or belongs to another batch`);
-  return kept.entries;
-}
-export const finalOf = (verdicts, reviewer) => verdicts.find(entry => entry.reviewer === reviewer && FINAL.includes(entry.outcome)) ?? null;
+export const verdictsOf = (instance, runId) => keptOf(instance, runId).entries;
+// A first answer sealed as provisional (ADR 0012, decision 4) is not final: its finalization is.
+export const finalOf = (verdicts, reviewer) => verdicts.find(entry => entry.reviewer === reviewer && FINAL.includes(entry.outcome) && entry.provisional !== true) ?? null;
 export const headingOf = (reviewer, runId, attempt) => `# Batch review brief: ${reviewer}, run ${runId}, attempt ${attempt}`;
 // Where the kit keeps a brief for the reviewer to Read: `id` is the run, or the period of a periodic review.
 export const briefFileOf = (instance, id, reviewer, attempt) => join(instance, 'reviews', 'briefs', id, `${reviewer}-${attempt}.md`);
@@ -84,16 +82,17 @@ function inReview({ teamRoot, instanceRoot, reviewer }) {
   const { batch } = openBatch(teamRoot, instanceRoot), after = readJSON(join(instance, AFTER_FILE));
   need(boundary.runId === batch.runId && intact(after, 'batch-closed') && after.batchDigest === batch.digest, `The review state, ${AFTER_FILE} and the open batch do not name the same run`);
   need(batch.review.reviewers.includes(reviewer), `${plain(reviewer)} is not a reviewer of the kit (${batch.review.reviewers.join(', ')})`);
-  const verdicts = verdictsOf(instance, batch.runId), final = finalOf(verdicts, reviewer);
-  need(!final, `${reviewer}'s review of this batch is already ${final?.outcome}; it is judged once`);
+  const kept = keptOf(instance, batch.runId), verdicts = kept.entries, final = finalOf(verdicts, reviewer), state = reviewStateOf(kept, reviewer);
+  need(!final, `${reviewer}'s review of this batch is already ${final?.outcome === 'accepted' ? 'final' : final?.outcome}; it is judged once`);
   const brief = briefsOf(instance, reviewer, batch.runId).at(-1), mine = verdicts.filter(entry => entry.reviewer === reviewer);
+  if (state !== 'briefed') return { instance, batch, after, brief, verdicts, mine, kept, state };
   need(brief, `${reviewer} has no brief for this batch; make one with: rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root>`);
   need(brief.attempt > (mine.at(-1)?.briefAttempt ?? 0), `${reviewer}'s last brief was already judged; brief again with: rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root>, which carries the reason, and dispatch the reviewer once more`);
-  return { instance, batch, after, brief, verdicts, mine };
+  return { instance, batch, after, brief, verdicts, mine, kept, state };
 }
 
 // The text of a transcript entry's content, whether a string or a list of blocks.
-const textOf = content => typeof content === 'string' ? content : Array.isArray(content) ? content.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n') : '';
+export const textOf = content => typeof content === 'string' ? content : Array.isArray(content) ? content.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n') : '';
 // Claude Code (observed in 2.1.333) returns a subagent's final report as the `message` input of a SubagentHandback call, not as
 // text. When the final message holds that call, its input is the report and any text beside it is not: the caller receives the hand-back.
 const HANDBACK = 'SubagentHandback';
@@ -108,7 +107,7 @@ const flaggedOf = (brief, product) => brief.tickets.flatMap(item => item.flagged
 const SUBAGENT = /^agent-[A-Za-z0-9_-]+\.jsonl$/;
 const agentTypeOf = file => { const meta = readJSON(join(dirname(file), basename(file).replace(/\.jsonl$/, '.meta.json'))); return typeof meta?.agentType === 'string' ? meta.agentType : null; };
 const entryOf = line => { try { const entry = JSON.parse(line); return entry && typeof entry === 'object' ? entry : null; } catch { return null; } };
-const entriesOf = text => text.split('\n').filter(Boolean).map(entryOf).filter(Boolean);
+export const entriesOf = text => text.split('\n').filter(Boolean).map(entryOf).filter(Boolean);
 // A transcript's first user entry, read no further than its line: a reviewer's transcript runs to megabytes.
 function firstUserOf(file) {
   const fd = openSync(file, 'r'), chunk = Buffer.allocUnsafe(1 << 20);
@@ -191,16 +190,20 @@ export function evidenceOf({ transcript, text, projectsRoot, wrapper, reviewer, 
   const short = flaggedOf(brief, product).map(file => { const mine = reads.filter(read => read.path === file.absolute); return { ...file, from: file.kind === 'media' ? (mine.length ? null : 1) : uncovered(mine.map(read => read.range).filter(Boolean), file.lines) }; })
     .filter(file => file.from !== null);
   if (short.length) gap('REVIEW_TRANSCRIPT_NO_OPEN', `The Reads in the transcript do not cover ${short.map(file => file.kind === 'media' ? `${plain(file.absolute)}, which no Read opened` : `${plain(file.absolute)} from line ${file.from} of ${file.lines}`).join(', ')}. ${READ_RULE}`);
-  // A message streamed in several entries shares one id; the report is the last fenced json block of the last one.
+  const { report, said: none } = lastReportOf(assistant);
+  if (!report) gap('REVIEW_NO_REPORT', none);
+  return { refusals, agentType, report, file: real ?? resolve(transcript) };
+}
+// A message streamed in several entries shares one id; the report is the last fenced json block of the last one.
+export function lastReportOf(assistant) {
   const lastId = assistant.at(-1)?.message.id, final = assistant.filter(entry => lastId !== undefined && entry.message.id === lastId).flatMap(entry => entry.message.content), last = reportTextOf(final);
   const blocks = [...last.matchAll(/(`{3,})json[ \t]*\n([\s\S]*?)\n\1[ \t]*(?=\n|$)/g)];
-  let report = null; try { report = blocks.length ? JSON.parse(blocks.at(-1)[2]) : null; } catch { /* judged below */ }
-  if (!report || typeof report !== 'object' || Array.isArray(report)) gap('REVIEW_NO_REPORT', `The last message of the transcript holds no fenced json block that is a report. Its blocks: ${blocksOf(final)}. The kit reads the message input of a ${HANDBACK} call, or the text blocks when there is no such call; a runtime that returns the report another way needs a kit change in review-judge.mjs`);
-  return { refusals, agentType, report, file: real ?? resolve(transcript) };
+  let report = null; try { report = blocks.length ? JSON.parse(blocks.at(-1)[2]) : null; } catch { /* named below */ }
+  return report && typeof report === 'object' && !Array.isArray(report) ? { report } : { report: null, said: `The last message of the transcript holds no fenced json block that is a report. Its blocks: ${blocksOf(final)}. The kit reads the message input of a ${HANDBACK} call, or the text blocks when there is no such call; a runtime that returns the report another way needs a kit change in review-judge.mjs` };
 }
 
 // ADR 0012, decision 2: each HIGH finding of a schema 2 report is whole, with an id unique in the report that names its ticket.
-function checkFindings(report, reviewer, gap) {
+export function checkFindings(report, reviewer, gap) {
   const initial = reviewer[0].toUpperCase(), seen = new Set();
   for (const [i, finding] of report.findings.entries()) {
     const name = typeof finding?.id === 'string' ? plain(finding.id) : `Finding ${i + 1}`;
@@ -228,6 +231,8 @@ function linkFindings(id, brief, rows, mine, gap) {
   if (loose.length) gap('REVIEW_FINDING_UNLINKED', `Ticket ${id}: ${loose.map(entry => plain(String(entry?.id))).join(', ')} named by no failed rule; a HIGH finding goes with a failed rule`);
 }
 
+// A HIGH finding's identity (ADR 0012, decision 12), where it points and its one-line summary.
+export const findingKey = (brief, reviewer, ticket, entry) => ({ runId: brief.runId, reviewer, briefAttempt: brief.attempt, ticket, id: entry?.id, rule: entry?.rule, file: said(entry?.file, Infinity), line: entry?.line, summary: said(entry?.risk) });
 // ADR 0011, decision 13, with the owner's answer of 2026-11-20: only a failed rule rejects a ticket, a RED verdict
 // must coincide with one, and decision 19: each failed rule comes with a fix and a proposed control. A batch review reports
 // in schema 2 (ADR 0012, decisions 2 and 3): the fix and control go with each HIGH finding, and each item lists its LOW findings.
@@ -268,9 +273,9 @@ export function derive(report, brief, reviewer, product, schema = 1) {
       if (item && !low) gap('REVIEW_ITEM_MISSING', `Ticket ${id}: the item lists its LOW findings in low, one line each (an empty list when there is none)`);
       else if (item?.verdict === 'AMBER' && !low.length) gap('REVIEW_VERDICT_MISMATCH', `Ticket ${id}: AMBER with no LOW finding in low`);
       linkFindings(id, brief, rows, mine, gap);
-      // ADR 0012, decision 9: with no objection round yet, each HIGH finding is accepted by the author.
+      // ADR 0012, decision 4: the verdict is provisional; each HIGH finding gets its result when the review is finalized.
       return { id, verdict: fails.length ? 'rejected' : 'passed', item: item?.verdict ?? null, fails, notChecked, finding: said(item?.finding), low: low?.length ?? 0,
-        findings: mine.map(entry => ({ runId: brief.runId, reviewer, briefAttempt: brief.attempt, ticket: id, id: entry?.id, rule: entry?.rule, file: said(entry?.file, Infinity), line: entry?.line, result: 'accepted-by-author' })) };
+        findings: mine.map(entry => findingKey(brief, reviewer, id, entry)) };
     }
     const control = item?.control;
     if (fails.length && !(said(item?.fix) && said(control?.detects) && said(control?.variation) && typeof control?.toolCanDetect === 'boolean'))
@@ -282,35 +287,49 @@ export function derive(report, brief, reviewer, product, schema = 1) {
 }
 
 // Records one judgment. The second failed attempt is final: the review was not obtained.
-function record({ instance, batch, after, brief, verdicts, mine }, reviewer, judged) {
+function record({ instance, batch, after, brief, kept, mine }, reviewer, judged) {
   const outcome = !judged.refusals.length ? 'accepted' : mine.length + 1 >= ATTEMPTS ? 'not-obtained' : 'refused', at = new Date().toISOString();
   const reason = judged.refusals.map(item => `${item.code}: ${item.detail}`).join('; ');
   const tickets = outcome === 'accepted' ? judged.tickets : outcome === 'not-obtained' ? brief.tickets.map(item => ({ id: item.id, verdict: 'not-obtained' })) : [];
   const entry = sealed({ schemaVersion: 1, stage: 'review-verdict', runId: batch.runId, reviewer, attempt: mine.length + 1, briefAttempt: brief.attempt, briefDigest: brief.briefDigest,
-    outcome, refusals: judged.refusals, transcript: judged.transcript ?? null, reportDigest: judged.reportDigest ?? null, tickets, judgedAt: at });
+    outcome, ...(outcome === 'accepted' ? { provisional: true } : {}), refusals: judged.refusals, transcript: judged.transcript ?? null, reportDigest: judged.reportDigest ?? null, tickets, judgedAt: at });
   // The lines across batches go first: they are written once, so a judgment that died before its verdict is judged again.
-  const outcomes = tickets.filter(item => item.verdict !== 'passed').map(item => ({ ticket: item.id, outcome: item.verdict, finding: item.verdict === 'rejected' ? item.finding : said(reason) }));
+  // ADR 0012, decision 4: an accepted report is sealed as provisional and writes none; its finalization does.
+  const outcomes = outcome === 'accepted' ? [] : tickets.filter(item => item.verdict !== 'passed').map(item => ({ ticket: item.id, outcome: item.verdict, finding: item.verdict === 'rejected' ? item.finding : said(reason) }));
   // An escalation carries the paths the ticket changed, which are the paths of its held patch, not its grants.
   const changed = batch.tickets.map(ticket => ({ id: ticket.id, paths: after.tickets.find(entry => entry.id === ticket.id)?.changedPaths ?? ticket.paths, resume: ticket.resume }));
   const escalated = outcomes.length ? recordOutcomes({ instance, runId: batch.runId, reviewer, outcomes, tickets: changed, at }) : [];
-  const path = join(instance, VERDICTS_FILE);
-  writeFileSync(`${path}.tmp`, JSON.stringify({ schemaVersion: 1, runId: batch.runId, entries: [...verdicts, entry] }, null, 2) + '\n'); renameSync(`${path}.tmp`, path);
+  const withEntry = { ...kept, entries: [...kept.entries, entry] }, high = tickets.flatMap(item => (item.findings ?? []).map(finding => finding.id));
+  writeKept(instance, outcome === 'accepted' ? entered(withEntry, reviewer, 'seal', { briefAttempt: brief.attempt, seal: { attempt: entry.attempt, reportDigest: entry.reportDigest, transcript: judged.transcript, high } }) : withEntry);
   const passed = tickets.filter(item => item.verdict === 'passed').map(item => item.id), rejected = tickets.filter(item => item.verdict === 'rejected');
   const unchecked = tickets.flatMap(item => (item.notChecked ?? []).map(rule => `${rule} on ${item.id}`));
-  const words = { accepted: 'ACCEPTED', refused: 'REFUSED', 'not-obtained': 'NOT OBTAINED' }[outcome];
+  const words = { accepted: 'ACCEPTED', refused: 'REFUSED', 'not-obtained': 'NOT OBTAINED' }[outcome] + (outcome === 'accepted' ? ', PROVISIONAL' : '');
   appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} REVIEW ${batch.runId} ${reviewer} ${words} (attempt ${entry.attempt})${outcome === 'accepted'
     ? `: passed ${passed.join(', ') || 'none'}; rejected ${rejected.map(item => `${item.id} (${item.fails.join(', ')})`).join(', ') || 'none'}${unchecked.length ? `; not checked: ${unchecked.join(', ')}` : ''}`
     : `: ${judged.refusals.map(item => item.code).join(', ')}${outcome === 'not-obtained' ? `; held: ${tickets.map(item => item.id).join(', ')}` : ''}`}.\n`);
   const next = outcome === 'refused' ? `The report was refused (${reason}). Brief ${reviewer} again with: rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root>, and dispatch it once more with that brief ${AS_NEW}`
     : outcome === 'not-obtained' ? `The review by ${reviewer} was not obtained; its tickets are not committed. Once every reviewer is judged, run: rw-batch.mjs resolve --instance <instance-root>, then rw-batch.mjs commit --instance <instance-root>`
-    : 'The verdict is recorded; once every reviewer is judged, run: rw-batch.mjs resolve --instance <instance-root>, then rw-batch.mjs commit --instance <instance-root>';
+    : `The verdict is provisional${high.length ? ` with the HIGH findings ${high.join(', ')}. To contest any of them, object once with: rw-batch.mjs review --object OBJECTION.json --reviewer ${reviewer} --instance <instance-root>. Otherwise` : '.'} once every reviewer is judged, run: rw-batch.mjs resolve --instance <instance-root>, which finalizes it, then rw-batch.mjs commit --instance <instance-root>`;
   return { ...entry, escalated, next };
 }
 
-export function judgeReview({ teamRoot, instanceRoot, reviewer, transcript, report: given, projectsRoot = projectsOf() }) {
+// ADR 0012, decisions 4 and 5: a sealed first answer is not judged again; a finalization under way is finished first.
+const sealedSaid = reviewer => `${reviewer}'s first answer is sealed as provisional and is not judged again. To contest a HIGH finding, object once with: rw-batch.mjs review --object OBJECTION.json --reviewer ${reviewer} --instance <instance-root>; otherwise run resolve, which finalizes it`;
+// One command on a reviewer's review, under the judging claim and the product's command lease, from check to last write.
+export function underReview(options, run) {
+  return judging(options, () => {
+    const context = inReview(options);
+    return underLease(context.instance, context.batch.productRoot, () => run(context, completeOpen({ ...context, reviewer: options.reviewer })));
+  });
+}
+const dialogue = (options, objected, first) => underReview(options, (context, finished) => finished
+  ?? (context.state === 'objected' ? objected(context) : (need(context.state === 'briefed', sealedSaid(options.reviewer)), first(context))));
+
+export function judgeReview({ teamRoot, instanceRoot, reviewer, transcript, report: given, accept = [], projectsRoot = projectsOf() }) {
   try {
-    return judging({ teamRoot, instanceRoot }, () => {
-      const context = inReview({ teamRoot, instanceRoot, reviewer }), { batch, brief, verdicts } = context, product = batch.productRoot;
+    return dialogue({ teamRoot, instanceRoot, reviewer }, context => judgeSecondAnswer({ ...context, reviewer, transcript, accept }), context => {
+      const { batch, brief, verdicts } = context, product = batch.productRoot;
+      need(!accept.length, '--accept names HIGH findings of a second answer; this review has no objection');
       let text, file; try { text = readFileSync(transcript, 'utf8'); file = realpathSync(transcript); } catch { need(false, `${plain(transcript)} cannot be read; nothing was recorded`); }
       const fileDigest = bytesDigest(text), heading = headingOf(reviewer, batch.runId, brief.attempt), briefFile = briefFileOf(context.instance, batch.runId, reviewer, brief.attempt);
       need(!verdicts.some(entry => entry.transcript?.digest === fileDigest), 'This transcript was already judged; nothing was recorded');
@@ -323,7 +342,7 @@ export function judgeReview({ teamRoot, instanceRoot, reviewer, transcript, repo
       if (evidence.report && given !== undefined && digest(given) !== digest(evidence.report)) refusals.push({ code: 'REVIEW_REPORT_MISMATCH', detail: 'The report file given is not the report the transcript ends with' });
       const derived = evidence.report ? derive(evidence.report, brief, reviewer, product, 2) : { refusals: [], tickets: [] };
       return record(context, reviewer, { refusals: [...refusals, ...derived.refusals], tickets: derived.tickets,
-        transcript: { file: evidence.file, digest: fileDigest, agentType: evidence.agentType }, reportDigest: evidence.report ? digest(evidence.report) : null });
+        transcript: { file: evidence.file, bytes: Buffer.byteLength(text), digest: fileDigest, agentType: evidence.agentType }, reportDigest: evidence.report ? digest(evidence.report) : null });
     });
   } catch (error) { return refuse(error); }
 }
@@ -332,15 +351,16 @@ export function judgeReview({ teamRoot, instanceRoot, reviewer, transcript, repo
 export function recordNoAnswer({ teamRoot, instanceRoot, reviewer, reason, projectsRoot = projectsOf() }) {
   try {
     need(said(reason), 'Give the reason there is no answer');
-    return judging({ teamRoot, instanceRoot }, () => {
-      const context = inReview({ teamRoot, instanceRoot, reviewer }), { batch, brief } = context;
+    return dialogue({ teamRoot, instanceRoot, reviewer }, context => noSecondAnswer({ ...context, reviewer, reason: said(reason) }), context => {
+      const { batch, brief } = context;
       judgeFirst({ projectsRoot, wrapper: brief.wrapper, heading: headingOf(reviewer, batch.runId, brief.attempt), briefFile: briefFileOf(context.instance, batch.runId, reviewer, brief.attempt), since: brief.madeAt, reviewer, command: 'review' });
       return record(context, reviewer, { refusals: [{ code: 'REVIEW_NO_ANSWER', detail: said(reason) }], tickets: [] });
     });
   } catch (error) { return refuse(error); }
 }
 
-// Why a review holds each planned commit once the reviews are over: null, "rejected" or "review-not-obtained". A
+// Why a review holds each planned commit once the reviews are over: null, "held-for-owner", "rejected" or "review-not-obtained";
+// held for the owner comes before rejected (ADR 0012, decision 11). A
 // flagged ticket, by a trigger or an elective brief, needs a passed verdict from each of its reviewers. `heldWithoutCommit`: the
 // flagged tickets with no commit that a review holds, an owner whose only change is the shared file its follower commits.
 export function reviewGate(instance, batch, after) {
@@ -357,11 +377,13 @@ export function reviewGate(instance, batch, after) {
       const final = finalOf(verdicts, reviewer);
       if (!final) { open.add(reviewer); return null; }
       const verdict = final.tickets.find(item => item.id === id)?.verdict;
-      return verdict === 'passed' ? null : verdict === 'rejected' ? 'rejected' : 'review-not-obtained';
+      return verdict === 'passed' ? null : ['rejected', HELD_FOR_OWNER].includes(verdict) ? verdict : 'review-not-obtained';
     });
-    return outcomes.find(reason => reason === 'rejected') ?? outcomes.find(Boolean) ?? null;
+    return outcomes.find(reason => reason === HELD_FOR_OWNER) ?? outcomes.find(reason => reason === 'rejected') ?? outcomes.find(Boolean) ?? null;
   };
   const reasons = after.commits.map(commit => reasonOf(commit.ticket)), heldWithoutCommit = [...needs.keys()].filter(id => !after.commits.some(commit => commit.ticket === id) && reasonOf(id));
-  need(!open.size, `The review of this batch is not over: ${[...open].join(', ')} ${open.size > 1 ? 'have' : 'has'} no verdict. Brief, dispatch and judge with: rw-batch.mjs review-brief --reviewer <reviewer> --instance <instance-root>, then rw-batch.mjs review --reviewer <reviewer> --transcript <agent-*.jsonl> --instance <instance-root> (or review --no-answer "<reason>"), or abort the batch`);
+  const provisional = [...open].filter(reviewer => verdicts.some(entry => entry.reviewer === reviewer && entry.provisional === true)), unjudged = [...open].filter(reviewer => !provisional.includes(reviewer));
+  need(!unjudged.length, `The review of this batch is not over: ${unjudged.join(', ')} ${unjudged.length > 1 ? 'have' : 'has'} no verdict. Brief, dispatch and judge with: rw-batch.mjs review-brief --reviewer <reviewer> --instance <instance-root>, then rw-batch.mjs review --reviewer <reviewer> --transcript <agent-*.jsonl> --instance <instance-root> (or review --no-answer "<reason>"), or abort the batch`);
+  need(!provisional.length, `${provisional.join(' and ')}'s verdict is provisional: resolve it first with: rw-batch.mjs resolve --instance <instance-root>, which finalizes it`);
   return { reasons, flagged: needs.size > 0, heldWithoutCommit };
 }

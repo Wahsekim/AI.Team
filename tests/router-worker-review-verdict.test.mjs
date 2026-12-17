@@ -35,7 +35,7 @@ test('a passed review lets the flagged ticket commit and resolve ends the review
   assert.equal(verdict.outcome, 'accepted'); assert.deepEqual(verdict.tickets.map(item => [item.id, item.verdict]), [['US-01', 'passed']]);
   assert.deepEqual(verdict.transcript.agentType, made.record.wrapper);
   assert.match(f.ledger(), /REVIEW \S+ security ACCEPTED/);
-  assert.match(refusal(f.judge('security', path)).reason, /already accepted/, 'a reviewer is judged once');
+  assert.match(refusal(f.judge('security', path)).reason, /sealed as provisional and is not judged again/, 'a reviewer is judged once');
   assert.match(refusal(f.commit()).reason, /rw-batch\.mjs resolve/, 'a flagged batch commits only after its resolution');
   const resolved = f.resolve();
   assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors)); assert.deepEqual(resolved.removed, []); assert.equal(resolved.verification.ran, false);
@@ -55,13 +55,9 @@ test('a failed rule rejects its ticket: it is held as a patch, the other tickets
   assert.equal(verdict.outcome, 'accepted', JSON.stringify(verdict));
   assert.deepEqual(verdict.tickets.map(item => [item.id, item.verdict, item.fails]), [['US-01', 'passed', []], ['US-03', 'rejected', ['kit.sec.secret-in-code']]]);
   assert.equal(verdict.tickets[0].finding, 'the session lifetime is long', 'the AMBER concern is kept for the PM to decide');
-  assert.deepEqual(f.lines('reviews/tickets.jsonl').map(line => [line.ticket, line.runId, line.reviewer, line.outcome, line.finding]), [['US-03', open.runId, 'security', 'rejected', 'a token is written in code']]);
-  // Deleting the verdicts and the judged transcript lets the reviewer be judged again; the lines across batches still hold the rejection.
-  const kept = f.read(VERDICTS_FILE);
-  rmSync(join(f.root, VERDICTS_FILE)); rmSync(rejecting); assert.equal(f.judge('security', transcriptOf(f, made)).outcome, 'accepted');
-  assert.match(refusal(f.commit()).reason, /US-03.*rejected.*reviews\/tickets\.jsonl/);
-  writeFileSync(join(f.root, VERDICTS_FILE), kept);
+  assert.deepEqual(f.lines('reviews/tickets.jsonl'), [], 'the verdict is provisional until resolve finalizes it (ADR 0012, decision 4)');
   assert.equal(f.resolve().errors, undefined);
+  assert.deepEqual(f.lines('reviews/tickets.jsonl').map(line => [line.ticket, line.runId, line.reviewer, line.outcome, line.finding]), [['US-03', open.runId, 'security', 'rejected', 'a token is written in code']]);
   const committed = f.commit();
   assert.equal(committed.errors, undefined, JSON.stringify(committed.errors));
   assert.deepEqual(committed.commits.map(commit => commit.ticket), ['US-01', 'US-02', 'US-04']);
@@ -428,7 +424,10 @@ test('a rejection whose verdict was lost is recovered by judging the same transc
   writeFileSync(lock, 'died'); utimesSync(lock, past, past);
   assert.equal(f.judge('security', path).outcome, 'accepted');
   assert.equal(existsSync(lock), false, 'the judgment releases its claim');
-  rmSync(join(f.root, VERDICTS_FILE));
+  // Its finalization writes the line across batches, then stops before the verdicts; the verdicts are then lost.
+  mkdirSync(join(f.root, 'reviews/findings.jsonl'), { recursive: true });
+  assert.ok(refusal(f.resolve()));
+  rmSync(join(f.root, 'reviews/findings.jsonl'), { recursive: true }); rmSync(join(f.root, VERDICTS_FILE));
   assert.match(refusal(f.resolve()).reason, /US-01 \(rejected by security\).*Judge that reviewer's transcript again with: rw-batch\.mjs review --reviewer/);
   assert.equal(f.judge('security', path).outcome, 'accepted');
   const resolved = f.resolve();
@@ -446,9 +445,10 @@ test('a ticket rejected in a second batch is escalated: only a batch with it or 
     discard(); assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
     return { open, verdict, committed };
   };
+  // The verdict is provisional; resolve finalizes it and raises the escalation (ADR 0012, decision 5).
   const one = await rejectOnce();
-  assert.deepEqual(one.verdict.escalated, [], 'a first rejection goes back to the backlog');
-  const two = await rejectOnce({ replan: replanOf(1) }), [escalation] = two.verdict.escalated;
+  assert.deepEqual(f.lines('reviews/escalations.jsonl'), [], 'a first rejection goes back to the backlog');
+  const two = await rejectOnce({ replan: replanOf(1) }), [escalation] = f.lines('reviews/escalations.jsonl');
   assert.equal(escalation.kind, 'second-rejection'); assert.equal(escalation.ticket, 'US-02');
   assert.deepEqual(escalation.runIds, [one.open.runId, two.open.runId]); assert.deepEqual(escalation.paths, ['src/authz.js']);
   assert.deepEqual(f.lines('reviews/escalations.jsonl').map(line => line.id), [escalation.id]);
@@ -491,8 +491,8 @@ test('a rejected ticket filed again under another id with its held patch as resu
     return { open, verdict };
   };
   const one = await reject(ticket('US-02', ['src/authz.js']), '// first\n'), held = `reviews/held/${one.open.runId}/US-02.patch`;
-  assert.deepEqual(one.verdict.escalated, []); assert.ok(existsSync(join(f.root, held)), 'resolve held the rejected ticket as a patch');
-  const two = await reject(ticket('US-12', ['src/authz.js'], { resume: held, replan: replanOf(1) }), '// first\n// again\n'), [escalation] = two.verdict.escalated;
+  assert.deepEqual(f.lines('reviews/escalations.jsonl'), []); assert.ok(existsSync(join(f.root, held)), 'resolve held the rejected ticket as a patch');
+  const two = await reject(ticket('US-12', ['src/authz.js'], { resume: held, replan: replanOf(1) }), '// first\n// again\n'), [escalation] = f.lines('reviews/escalations.jsonl');
   assert.equal(escalation?.ticket, 'US-12'); assert.deepEqual(escalation.runIds, [one.open.runId, two.open.runId]);
   assert.deepEqual(escalation.findings.map(item => item.ticket), ['US-02', 'US-12']);
   assert.deepEqual(f.lines('reviews/tickets.jsonl').map(line => [line.ticket, line.resumedFrom]), [['US-02', undefined], ['US-12', { runId: one.open.runId, ticket: 'US-02' }]]);

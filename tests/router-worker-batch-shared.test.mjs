@@ -131,6 +131,8 @@ test('a review that rejects the follower holds it with the shared file; the owne
 test('commit refuses a resolution that keeps the follower of an owner no review passed, as resolve made it before the owner held its follower', async t => {
   const f = live(t), { open, after } = await runBatch(f, sharedOnly(), sharedWork);
   rejectedBy(f, f.brief('security'), 'US-01');
+  // The verdict is final only once resolve has run (ADR 0012, decision 5); its resolution is then replaced.
+  assert.equal(f.resolve().errors, undefined);
   const body = { schemaVersion: 1, stage: 'batch-resolved', runId: open.runId, batchDigest: after.batchDigest, afterDigest: after.digest, reviewsDigest: digest(verdictsOf(f.root, open.runId)), resolvedAt: new Date().toISOString(),
     removed: [], verification: { ran: false, failed: false, commands: [], dropped: [], changed: [], wrote: [] }, failedAtBrief: [], commits: after.commits, left: after.left };
   writeFileSync(join(f.root, RESOLUTION_FILE), JSON.stringify({ ...body, digest: digest(body) }));

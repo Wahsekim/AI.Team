@@ -5,10 +5,11 @@ import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { git, gitRun, acquireLease, releaseLease } from './lease.mjs';
 import { readBoundary, closeBoundary, stateOf } from './write-boundary.mjs';
 import { runCommands, confirmedOf, declaredEnv, envField } from './run-commands.mjs';
-import { AFTER_FILE, RESOLUTION_FILE, RUN_ID, TICKET_ID, changedPaths, contentOf, entriesOf, hooksOf, plain, HOOKS_MOVED } from './batch.mjs';
-import { openBatch, intact, Refusal, IN_PROGRESS, ABANDON, HELD_REASONS, DEPENDENCY_HELD, FILES_FAILED, waitingOn, alive, treeOf, writesOutside } from './batch-close.mjs';
+import { BATCH_FILE, AFTER_FILE, RESOLUTION_FILE, RUN_ID, TICKET_ID, changedPaths, contentOf, entriesOf, hooksOf, plain, HOOKS_MOVED } from './batch.mjs';
+import { openBatch, intact, Refusal, IN_PROGRESS, ABANDON, HELD_REASONS, HELD_FOR_OWNER, DEPENDENCY_HELD, FILES_FAILED, waitingOn, alive, treeOf, writesOutside } from './batch-close.mjs';
 import { ticketFiles } from './ticket-files.mjs';
 import { reviewGate, verdictsOf, briefsOf, finalOf } from './review-judge.mjs';
+import { settleOpen } from './review-dialogue.mjs';
 
 // ADR 0011, decisions 14 and 15, with the owner's answer of 2026-11-20: once the reviews are over, each ticket a review
 // rejected or could not obtain is saved as a patch and taken out of the work tree; when a later ticket is still to be
@@ -101,15 +102,19 @@ export function holdUnpassed({ instance, productRoot, runId }) {
   // A record changed since after wrote it cannot say which ticket a review needed: nothing is taken out on its word.
   if (!intact(after, 'batch-closed')) return tickets.filter(ticket => ticket.changedPaths.length)
     .map(ticket => ({ ticket: ticket.id, reason: 'not-reviewed', state: 'in-tree', paths: ticket.changedPaths, problem: `${AFTER_FILE} is not the record after wrote: it was changed since after wrote it, so nothing is taken out` }));
+  // ADR 0012, decision 5: abort finalizes a provisional review as unobjected and an objected one as not obtained. One that cannot
+  // be finalized here passes no ticket.
+  const batch = readJSON(join(instance, BATCH_FILE));
+  try { if (intact(batch, 'batch-open') && batch.runId === after.runId) settleOpen({ instance, batch, after, cause: 'abort' }); } catch { /* weighed below as not reviewed */ }
   let verdicts = [];
   try { verdicts = verdictsOf(instance, after.runId); } catch { /* verdicts that cannot be read pass no ticket */ }
   const resolution = readJSON(join(instance, RESOLUTION_FILE)), byResolve = new Map((Array.isArray(resolution?.removed) ? resolution.removed : []).map(entry => [entry?.ticket, entry]));
   // Why no review passed it, weighed as reviewGate weighs it; a reviewer with no final verdict never reviewed it.
   const outcome = (id, reviewer) => { const final = finalOf(verdicts, reviewer), verdict = final?.tickets?.find?.(item => item?.id === id)?.verdict;
-    return !final ? 'not-reviewed' : verdict === 'passed' ? null : verdict === 'rejected' ? 'rejected' : 'review-not-obtained'; };
+    return !final ? 'not-reviewed' : verdict === 'passed' ? null : ['rejected', HELD_FOR_OWNER].includes(verdict) ? verdict : 'review-not-obtained'; };
   const reasonOf = ticket => { const resolved = byResolve.get(ticket.id)?.reason; if (HELD_REASONS.includes(resolved)) return resolved;
     const outcomes = (Array.isArray(ticket.review?.required) ? ticket.review.required : []).map(reviewer => outcome(ticket.id, reviewer));
-    return outcomes.find(reason => reason === 'rejected') ?? outcomes.find(Boolean) ?? null; };
+    return outcomes.find(reason => reason === HELD_FOR_OWNER) ?? outcomes.find(reason => reason === 'rejected') ?? outcomes.find(Boolean) ?? null; };
   // An owner's edit of a shared file is in its follower's file: the follower is held with an owner held here. Owners come first.
   const reasons = new Map(), carried = id => (Array.isArray(after.shared) ? after.shared : []).some(entry => entry?.follower === id && reasons.get(entry.owner));
   for (const ticket of tickets) reasons.set(ticket.id, reasonOf(ticket) ?? (carried(ticket.id) ? DEPENDENCY_HELD : null));
@@ -146,6 +151,8 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
     need(!kept || (kept.stage === 'batch-resolving' && kept.runId === batch.runId && kept.afterDigest === after.digest && Array.isArray(kept.removed)), `${RESOLUTION_FILE} cannot be read, or belongs to another batch. ${ABANDON}`);
     const boundary = readBoundary(instance);
     need(boundary && ((stateOf(boundary) === 'review' && boundary.runId === batch.runId) || (kept && stateOf(boundary) === 'closed')), 'No batch is in review in this team: resolve follows the reviews of a flagged batch');
+    // ADR 0012, decision 5: resolve finalizes each provisional review, before the verdicts are read.
+    if (!kept) settleOpen({ instance, batch, after, cause: 'resolve' });
     const reviewsDigest = digest(verdictsOf(instance, batch.runId));
     need(!kept || kept.reviewsDigest === reviewsDigest, `${RESOLUTION_FILE} was started on other verdicts than those in the team now. ${ABANDON}`);
     const { env, reason: envChanged } = declaredEnv(instance, batch);

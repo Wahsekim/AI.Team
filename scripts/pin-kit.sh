@@ -115,6 +115,8 @@ if [ "$OLD" != "unversioned" ] && git -C "$KIT" cat-file -e "$OLD^{commit}" 2>/d
           review_item "agents/${f##*/}" "$seed"
         done ;;
       CLAUDE.instance.template.md) review_item "CLAUDE.md" "$seed" ;;
+      # A Router/Worker team holds its own copy of the batch review protocol.
+      config/router-worker/review-protocol.md) review_item "agents/router-worker-review.md" "$seed" ;;
       *.template.md) review_item "${seed%.template.md}.md" "$seed" ;;
       *.template.json) review_item "${seed%.template.json}.json" "$seed" ;;
       agents/*.md) review_item "$seed" "$seed" ;;
