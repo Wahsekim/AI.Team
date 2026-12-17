@@ -38,9 +38,10 @@ repository pinned by `kit.lock`. Run everything from the instance root.
    other setting. It does this even when the pin is unchanged. In a live
    Router/Worker team it also registers, in `.claude/settings.json`, each of
    the team's hooks that is missing (`scripts/install-team-hooks.mjs`): the
-   owner-todo hook ([dashboard.md](dashboard.md), "The owner-todo hook") and
+   owner-todo hook ([dashboard.md](dashboard.md), "The owner-todo hook"),
    the command-exit hook, which records the exit code of each shell command a
-   worker runs ([write-boundary.md](design/router-worker/write-boundary.md));
+   worker runs, and the large-output hook, which tells the PM when a Bash or
+   Read result was large ([write-boundary.md](design/router-worker/write-boundary.md));
    a registration of an older kit path is replaced. `--dry-run` names what it
    would register.
    It writes the review entries first, then the engine copy, then the read

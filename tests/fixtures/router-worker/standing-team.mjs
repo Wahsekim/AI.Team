@@ -100,7 +100,9 @@ export function runWithExits(root, agentType, runs, { pre = true, agentId = `age
     const call = { tool_name: 'Bash', agent_type: agentType, agent_id: agentId, tool_use_id: `toolu_${++callNumber}`, cwd, tool_input: { command } };
     const ran = pre ? spawnSync('sh', ['-c', hooks.PreToolUse.at(-1).hooks[0].command], { encoding: 'utf8', env, input: JSON.stringify({ hook_event_name: 'PreToolUse', ...call }) }) : null;
     const event = exit === 0 ? 'PostToolUse' : 'PostToolUseFailure';
-    if (exit !== null) assert.equal(spawnSync('sh', ['-c', hooks[event].at(-1).hooks[0].command], { encoding: 'utf8', env, input: JSON.stringify({ hook_event_name: event, ...call, ...(exit === 0 ? { tool_response: { stdout: 'ok', stderr: '', interrupted: false } } : { error: `Exit code ${exit}\nfailed` }) }) }).status, 0);
+    // Every hook the event has for Bash fires, as in a session: the exit hook is one of them.
+    const fired = exit === null ? [] : hooks[event].filter(entry => !entry.matcher || new RegExp(`^(?:${entry.matcher})$`).test('Bash')).flatMap(entry => entry.hooks);
+    for (const hook of fired) assert.equal(spawnSync('sh', ['-c', hook.command], { encoding: 'utf8', env, input: JSON.stringify({ hook_event_name: event, ...call, ...(exit === 0 ? { tool_response: { stdout: 'ok', stderr: '', interrupted: false } } : { error: `Exit code ${exit}\nfailed` }) }) }).status, 0, hook.command);
     return !ran ? null : ran.status === 2 ? 'deny' : ran.stdout ? 'approve' : 'allow';
   });
 }

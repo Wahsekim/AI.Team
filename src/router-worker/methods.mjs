@@ -67,7 +67,7 @@ function validateEntry(entry, lock) {
   check(entry.sourceLockRef.path === LOCK_PATH && entry.sourceLockRef.key === 'pstack', 'Unsupported lock reference');
   check(lock && typeof lock.commit === 'string' && /^[a-f0-9]{40}$/.test(lock.commit)
     && entry.sourceCommit === lock.commit && entry.sourceLockRef.digest === digest(lock), 'Source lock changed; review and repin catalog');
-  check(entry.adapterVersion === 'blast-radius-check-v1' && entry.adapterPath === ADAPTER_PATH
+  check(entry.adapterVersion === 'blast-radius-check-v2' && entry.adapterPath === ADAPTER_PATH
     && typeof entry.adapterDigest === 'string' && HASH.test(entry.adapterDigest), 'Unsupported adapter');
   check(Array.isArray(entry.files) && entry.files.length === 2, 'Unexpected method read closure');
   for (const [index, expected] of [LICENSE_PATH, SOURCE_PATH].entries()) {

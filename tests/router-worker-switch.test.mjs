@@ -399,7 +399,8 @@ test('the switch installs the write-limit hook: between batches no worker may wr
   assert.deepEqual(live.env, { KEEP: '1' }); assert.deepEqual(live.hooks.Stop, [other]); assert.deepEqual(live.hooks.PreToolUse[0], other); assert.equal(live.hooks.PreToolUse.length, 2);
   assert.deepEqual(live.hooks.UserPromptSubmit, [other, { hooks: [{ type: 'command', command: `node "${join(f.kit, 'scripts/hooks/owner-todo-answer.mjs')}"` }] }], 'the owner-todo hook comes with the mode');
   const exitEntry = { matcher: 'Bash', hooks: [{ type: 'command', command: `node "${join(f.kit, 'scripts/hooks/rw-command-exit.mjs')}"` }] };
-  assert.deepEqual([live.hooks.PostToolUse, live.hooks.PostToolUseFailure], [[other, exitEntry], [exitEntry]], 'the command-exit hook comes with the mode, under both events');
+  assert.deepEqual([live.hooks.PostToolUse, live.hooks.PostToolUseFailure], [[other, exitEntry, { matcher: 'Bash|Read', hooks: [{ type: 'command', command: `node "${join(f.kit, 'scripts/hooks/pm-large-output.mjs')}"` }] }], [exitEntry]],
+    'the command-exit hook comes with the mode, under both events, and the large-output hook under PostToolUse');
   const exitRun = spawnSync('sh', ['-c', live.hooks.PostToolUseFailure[0].hooks[0].command], { encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: f.root },
     input: JSON.stringify({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', agent_type: 'tag-list-fixture-worker-check', tool_use_id: 'toolu_01', cwd: f.product, tool_input: { command: 'npm test' }, error: 'Exit code 1' }) });
   assert.deepEqual([exitRun.status, exitRun.stdout], [0, ''], 'the registered command-exit hook loads, records only and never blocks');
@@ -429,7 +430,7 @@ test('the switch installs the write-limit hook: between batches no worker may wr
   const kept = JSON.parse(shared.read('.claude/settings.json')).hooks.PreToolUse;
   assert.deepEqual(kept[0].hooks, [audit]); assert.equal(kept.length, 2, 'the old registration is replaced, not doubled');
   const keptAfter = JSON.parse(shared.read('.claude/settings.json')).hooks.PostToolUse;
-  assert.deepEqual(keptAfter.map(entry => entry.hooks), [[audit], [{ type: 'command', command: `node "${join(shared.kit, 'scripts/hooks/rw-command-exit.mjs')}"` }]], 'an old command-exit registration is replaced too');
+  assert.deepEqual(keptAfter.map(entry => entry.hooks), [[audit], [{ type: 'command', command: `node "${join(shared.kit, 'scripts/hooks/rw-command-exit.mjs')}"` }], [{ type: 'command', command: `node "${join(shared.kit, 'scripts/hooks/pm-large-output.mjs')}"` }]], 'an old command-exit registration is replaced too');
   writeFileSync(join(shared.root, '.claude/settings.json'), JSON.stringify({ permissions: { deny: ['Read(./kit/tests/**)'] }, hooks: { PreToolUse: [{ matcher: 'X', hooks: [] }, ...kept] } }));
   assert.equal(shared.apply('specialist', {}).errors, undefined); assert.deepEqual(JSON.parse(shared.read('.claude/settings.json')).hooks.PreToolUse, [{ matcher: 'X', hooks: [] }, { ...kept[0] }], 'an entry of the team\'s that was already empty is kept');
   // A worker is named as the roster names it, not by a convention.
