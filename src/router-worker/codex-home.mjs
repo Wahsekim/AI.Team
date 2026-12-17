@@ -23,6 +23,8 @@ LC_ALL = "${LOCALE}"
 export const launchEnv = ({ home, paths }) => ({ PATH: LAUNCH_PATH, HOME: paths.userHome, TMPDIR: paths.tmp, LANG: LOCALE, LC_ALL: LOCALE, CODEX_HOME: home });
 
 const refused = (failure, detail) => Object.freeze({ failure, detail });
+// The file Codex 0.175.0 writes at login, checked by name only: its content is never read.
+export const loginPresent = home => statSync(join(home, 'auth.json'), { throwIfNoEntry: false })?.isFile() === true;
 
 // The home ready for a call, or the decision 18 class that refuses it. The login is checked by its presence only.
 export function prepareHome({ home, paths }) {
@@ -32,7 +34,7 @@ export function prepareHome({ home, paths }) {
     const present = lstatSync(config, { throwIfNoEntry: false });
     if (!present) writeFileSync(config, CONFIG_TOML, { flag: 'wx', mode: 0o600 });
     else if (!present.isFile() || readFileSync(config, 'utf8') !== CONFIG_TOML) return refused('executable', `${config} is not the configuration the kit writes`);
-    if (!statSync(join(home, 'auth.json'), { throwIfNoEntry: false })?.isFile()) return refused('authentication', `${home} holds no login; no login is attempted`);
+    if (!loginPresent(home)) return refused('authentication', `${home} holds no login; no login is attempted`);
   } catch (error) { return refused('executable', `the Codex home ${home} cannot be prepared (${error.code ?? 'unknown'})`); }
   return null;
 }
