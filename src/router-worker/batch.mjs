@@ -21,7 +21,7 @@ import { leftAt, LEFT } from './batch-left.mjs';
 import { loadPackages, isPackagesError, packagedTicket, packageOf, PACKAGES } from './packages.mjs';
 import { checkBase } from './baseline.mjs';
 import { readSetting, frozenSetting, routedSetting } from './external-setting.mjs';
-import { disposeRun, settleStopped } from './external-call-state.mjs';
+import { disposeRun, recordsFor } from './external-call-state.mjs';
 import { loadMethods, methodCatalog, selectMethods, MethodError } from './methods.mjs';
 import { unusedSetup, setupDigest, usedLine, OWNER_COMMAND as SETUP_COMMAND } from './setup.mjs';
 import { pinnedKit } from './smoke-evidence.mjs';
@@ -668,8 +668,7 @@ export function abortBatch({ teamRoot, instanceRoot }) {
       const stamp = new Date().toISOString(), note = { schemaVersion: 1, stage: 'batch-archived-without-commit', runId: id, archivedAt: stamp, commitsMade: made, held: holds, ...(unsettled ? { unsettled } : {}), boundary: boundary ? 'closed' : 'not-restored', lockReleased,
         next: `${hooksMoved}${work}: ${traced ? `save the work each ticket left as a patch, out of the work tree, with: ${LEFT_COMMAND}, then commit by hand on the working branch, or discard, only what belongs to no ticket${stuck.length ? '; a ticket left in the work tree that no review passed is never committed by hand: once the cause named below is gone, left saves it, unless abort already saved its patch' : ''}` : unknown}.${named}${out.length || stuck.length || aside.length ? ' A held patch comes back as the resume of a ticket of a later batch, where it is checked and reviewed as that ticket\'s work.' : ''}${boundary ? '' : ' The write-boundary file is missing or was changed: the owner rebuilds it with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>'}` };
       appendFileSync(join(instance, LEDGER), `${stamp.slice(0, 10)} BATCH ${id} ARCHIVED WITHOUT COMMIT by rw-batch.mjs abort: the batch was not finished by the kit. ${work}${traced ? '' : `: ${unknown}`}.${named}\n`);
-      settleStopped(instance, id);
-      archiveBatch(instance, id, { 'abandoned.json': { ...note, digest: digest(note) } }, RECORDS);
+      archiveBatch(instance, id, { 'abandoned.json': { ...note, digest: digest(note) } }, recordsFor(record));
       return { ...note, digest: digest(note) };
     }
     need(exists(join(instance, BATCH_FILE)) || ours || open, 'There is no batch to abort');

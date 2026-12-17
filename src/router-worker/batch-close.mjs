@@ -16,7 +16,8 @@ import { leftAt, resumeOf, patchAdvice } from './batch-left.mjs';
 import { interfaceChanges } from './packages.mjs';
 import { ticketFiles, READ_LIMIT } from './ticket-files.mjs';
 import { checkExitsOf } from './command-exit.mjs';
-import { BATCH_FILE, LAUNCH_FILE, AFTER_FILE, PROGRESS_FILE, RETURN_FILE, RESOLUTION_FILE, RECORDS, ARCHIVE, RUN_ID, TICKET_ID, oneLine, changedPaths, contentOf, entriesOf, treeEntriesOf, hooksOf, archiveBatch, plain, proposedTokens, HOOKS_FIRST, HOOKS_MOVED } from './batch.mjs';
+import { recordsFor } from './external-call-state.mjs';
+import { BATCH_FILE, LAUNCH_FILE, AFTER_FILE, PROGRESS_FILE, RETURN_FILE, RESOLUTION_FILE, ARCHIVE, RUN_ID, TICKET_ID, oneLine, changedPaths, contentOf, entriesOf, treeEntriesOf, hooksOf, archiveBatch, plain, proposedTokens, HOOKS_FIRST, HOOKS_MOVED } from './batch.mjs';
 
 // ADR 0010, decisions 12 and 13: what a PM runs when a batch ends in a standing Router/Worker team.
 // after: the engine's return is matched against what was frozen, the product is compared with the tickets'
@@ -549,7 +550,7 @@ export function commitBatch({ teamRoot, instanceRoot, notVerified }) {
       const folder = typeof id === 'string' && RUN_ID.test(id) ? join(root, ARCHIVE, id) : null, archived = folder ? readJSON(join(folder, 'commit.json')) : null;
       const still = exists(join(root, BATCH_FILE)) ? readJSON(join(root, BATCH_FILE)) : null;
       if ((!exists(join(root, BATCH_FILE)) || (intact(still, 'batch-open') && still.digest === archived?.batchDigest && closed)) && intact(archived, 'batch-committed') && intact(readJSON(join(folder, 'batch.json')), 'batch-open') && archived.batchDigest === readJSON(join(folder, 'batch.json')).digest
-        && (!closed || closed.digest === archived.afterDigest)) { for (const file of Object.values(RECORDS)) rmSync(join(root, file), { force: true }); return archived; }
+        && (!closed || closed.digest === archived.afterDigest)) { for (const file of Object.values(recordsFor(readJSON(join(folder, 'batch.json'))))) rmSync(join(root, file), { force: true }); return archived; }
     } catch { /* judged below */ }
     const { instance, batch } = openBatch(teamRoot, instanceRoot), after = readJSON(join(instance, AFTER_FILE));
     need(exists(join(instance, AFTER_FILE)) && after?.stage !== 'batch-closing', 'This batch has not been closed; run: rw-batch.mjs after RESULT.json --instance <instance-root>');
@@ -653,7 +654,7 @@ export function commitBatch({ teamRoot, instanceRoot, notVerified }) {
     let ledgerWritten = true;
     try { appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${batch.runId} COMMITTED on ${plain(batch.branch)}: ${done.length} commit(s)${done.length ? ` (${done.map(commit => `${commit.ticket} ${commit.sha.slice(0, 8)}`).join(', ')})` : ''}; ${left.length} changed path(s) left uncommitted${left.length ? ` (${left.slice(0, 10).map(plain).join(', ')}${left.length > 10 ? ', ...' : ''})` : ''}${held.length ? `; held: ${held.map(entry => `${entry.ticket} (${entry.reason})`).join(', ')}` : ''}${escalations.length ? `; escalated to the owner: ${escalations.map(entry => entry.id).join(', ')}` : ''}${done.length && !verified ? `; the kit did not verify the committed tree (--not-verified: ${plain(notVerified)})` : ''}${pushGate ? '; the push-gate check passed on the planned commits' : ''}. Nothing was pushed.\n`); }
     catch { ledgerWritten = false; }
-    archiveBatch(instance, batch.runId, { 'commit.json': record }, RECORDS);
+    archiveBatch(instance, batch.runId, { 'commit.json': record }, recordsFor(batch));
     return ledgerWritten ? record : { ...record, warning: `${LEDGER} could not be written; add the COMMITTED line by hand` };
   } catch (error) { return refuse(error); } finally { if (lease) releaseLease({ productRoot: product, lease }); }
 }
