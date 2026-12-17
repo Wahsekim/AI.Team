@@ -945,7 +945,7 @@ fi
 # ------------- check 8c: the external-reviewer setting (ADR 0012, decision 15); a missing file means the defaults
 ES_SRC="src/router-worker/external-setting.mjs"
 if [ "$DEPLOYED" = 1 ] && [ "$TWO_ROOT" = 1 ] && [ -f "$KIT/$ES_SRC" ]; then
-  if [ ! -e "$ROOT/profiles/external-reviewer.json" ]; then
+  if [ ! -e "$ROOT/profiles/external-reviewer.json" ] && [ ! -L "$ROOT/profiles/external-reviewer.json" ]; then
     pass "external-reviewer" "profiles/external-reviewer.json is missing: the defaults apply"
   elif ! command -v node >/dev/null 2>&1; then
     skip "external-reviewer" "node not found — profiles/external-reviewer.json was not checked"

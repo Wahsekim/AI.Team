@@ -1,5 +1,5 @@
 // The external-reviewer setting of a Router/Worker team (ADR 0012, decisions 15 and 16).
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, lstatSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { digest } from '../loop/contracts.mjs';
@@ -32,7 +32,10 @@ function problemOf(value) {
 
 // { setting } or { refusal }: a missing file is the defaults.
 export function readSetting(instance) {
-  let text;
+  let entry, text;
+  try { entry = lstatSync(join(instance, SETTING_FILE), { throwIfNoEntry: false }); } catch (error) { return { refusal: `${SETTING_FILE} cannot be read (${error?.code ?? error?.message}); make it a readable file or delete it to use the defaults` }; }
+  if (!entry) return { setting: DEFAULT_SETTING };
+  if (!entry.isFile()) return { refusal: `${SETTING_FILE} is not a regular file (a link, a folder or a special file); make it a plain file or delete it to use the defaults` };
   try { text = readFileSync(join(instance, SETTING_FILE), 'utf8'); } catch (error) {
     return error?.code === 'ENOENT' ? { setting: DEFAULT_SETTING } : { refusal: `${SETTING_FILE} cannot be read (${error?.code ?? error?.message}); make it a readable file or delete it to use the defaults` };
   }
@@ -42,8 +45,9 @@ export function readSetting(instance) {
   return problem ? { refusal: `${SETTING_FILE} ${problem}; it holds exactly ${KEYS.join(', ')}` } : { setting: value };
 }
 
-export const effectiveSetting = setting => ({ ...setting, enabled: setting.enabled && RELEASED, released: RELEASED });
-export const frozenSetting = setting => { const effective = effectiveSetting(setting); return { setting: effective, digest: digest(effective) }; };
+// The frozen record keeps the profile's values and the kit's release; effectiveSetting reads such a record.
+export const frozenSetting = setting => { const frozen = { ...setting, released: RELEASED }; return { setting: frozen, digest: digest(frozen) }; };
+export const effectiveSetting = frozen => ({ ...frozen, enabled: frozen.enabled && frozen.released });
 
 export function settingLine(setting, released = RELEASED) {
   if (!setting.enabled) return `external reviewer off (enabled is false in ${SETTING_FILE}): all reviews internal`;
@@ -56,7 +60,7 @@ const liveRouterWorker = instance => { try { const mode = JSON.parse(readFileSyn
 // What install, the mode switch and the pin of a kit print: the defaults are written when the file is missing, never over one.
 export function installSetting(instance, check = false) {
   if (existsSync(join(instance, 'agents/roster.md')) && !liveRouterWorker(instance)) return `SKIP - ${SETTING_FILE}: the team is in specialist mode`;
-  if (existsSync(join(instance, SETTING_FILE))) {
+  if (lstatSync(join(instance, SETTING_FILE), { throwIfNoEntry: false })) {
     const read = readSetting(instance);
     return read.refusal ? `WARN - ${read.refusal}; every batch is refused until it is fixed` : `SKIP - ${SETTING_FILE}: already present (never overwritten); ${settingLine(read.setting)}`;
   }

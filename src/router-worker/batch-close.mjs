@@ -8,6 +8,7 @@ import { readBoundary, closeBoundary, reviewBoundary, stateOf, within, LOG_FILE 
 import { flagPaths } from './review-triggers.mjs';
 import { reviewGate, verdictsOf } from './review-judge.mjs';
 import { escalationsOf } from './escalations.mjs';
+import { heldCauses } from './held-work.mjs';
 import { runCommands, confirmedOf, confirmedGate, declaredEnv, envField, ENV_CHANGED } from './run-commands.mjs';
 import { candidateCommits, runGate, scannerFile } from './push-gate.mjs';
 import { setAside, productState } from './review-resolve.mjs';
@@ -360,7 +361,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
       // The follower's commit holds the owner's edit of a shared file: the owner's declared reasons count on that file for the follower too.
       const inherited = ticket.changedPaths.filter(path => takenBy.get(path) === ticket.id)
         .flatMap(path => flagsOf(tickets.find(entry => entry.id === ownerOf(ticket.id, path))).because.filter(entry => entry.declared && entry.path === path));
-      const own = flagsOf(ticket).because, because = [...own, ...inherited.filter(entry => !own.some(mine => JSON.stringify(mine) === JSON.stringify(entry)))], reviewed = reviewedOf(ticket);
+      const own = [...flagsOf(ticket).because, ...heldCauses(instance, frozenOf(ticket.id).resume, reviewedOf(ticket))], because = [...own, ...inherited.filter(entry => !own.some(mine => JSON.stringify(mine) === JSON.stringify(entry)))], reviewed = reviewedOf(ticket);
       ticket.review = { required: batch.review.reviewers.filter(name => because.some(entry => entry.reviewer === name)), because, flaggedFiles: [...new Set(because.map(entry => entry.path))] };
       ticket.content = contentOf(product, reviewed);
       // A path Git refuses to stage (a repository with no commit, a path beyond a link) could not be committed either: the close goes on and holds.

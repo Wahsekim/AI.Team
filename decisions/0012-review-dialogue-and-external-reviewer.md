@@ -1,7 +1,7 @@
 # ADR 0012: One objection round in a batch review, and an external reviewer
 
 Date: 2026-12-16
-Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; decisions 19 to 21 amended by the owner on 2026-12-16 (reviewer boundary); nothing of it is built)
+Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; decisions 19 to 21 amended by the owner on 2026-12-16 (reviewer boundary); decisions 18, 19 and 22 amended by the owner on 2026-12-17 (restart, credential, launch, continuity); nothing of it is built)
 
 ## Context
 
@@ -401,11 +401,11 @@ with report schema version 1 and no objection.
 | 5 | B | Versioned Codex adapter, session continuity, timeout, failure classes, fallback |
 | 6 | B | Setting and its migration, routing, install line, accounting, dashboard, smoke; the release flag is set after the live smoke passes |
 
-## Proposed amendment of decisions 18, 19 and 22 (2026-12-17, not ratified)
+## Amendment of decisions 18, 19 and 22 (ratified by the owner on 2026-12-17)
 
-Raised by the external reviewer's reviews of build row 5. It waits for the
-owner. Until the owner ratifies it, the release flag of decision 16 is not
-set, and the adapter of row 5 has no caller.
+Raised by the external reviewer's reviews of build row 5 and ratified by the
+owner's decision. The release flag of decision 16 is still set only after the
+live smoke passes.
 
 - **Why.** A copy of the user's Codex login in a per-review home can end the
   user's own login: each home refreshes the token by itself, and a refresh in
