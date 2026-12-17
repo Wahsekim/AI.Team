@@ -90,7 +90,7 @@ function reviewCalls({ batch, after, kept, meter, claims = {} }) {
 // ADR 0012, decision 23: each external call of the batch with its own usage in the provider's unit, a count or unavailable;
 // a call the kit stopped is listed as stopped. Read only for a batch frozen with routing on, and absent when it recorded no
 // claim; `problem` when the file cannot be read, or when a verdict the external reviewer gave has no answered first call there.
-function externalOf(path, runId, routed, verdicts) {
+export function externalOf(path, runId, routed, verdicts) {
   const read = routed ? recordedCalls(path, runId) : { state: {}, calls: [] };
   if (read.problem) return { external: { problem: read.problem }, claims: {} };
   const answered = ({ reviewer, briefAttempt }) => read.calls.some(entry => entry.kind === 'first' && entry.reviewer === reviewer && entry.attempt === briefAttempt && !entry.call.stopped && entry.call.result?.outcome === 'answered');

@@ -473,7 +473,9 @@ The Panel column names where the field shows: the top (app bar, project line), t
 | Batch details | Run, branch, opened, closed, archived | available | `batch.json`, `after.json`, `abandoned.json` | Closed/archived until they happen. |
 | Batch details | Run time | derived | `closedAt - openedAt`, or now minus `openedAt` while open | Never. |
 | Batch details | Waiting for PM | derived / not-applicable | now minus `closedAt` while a halt waits for acknowledgement | An archived batch: no record says when the halt was acknowledged. |
-| Batch details | Guardian verdict; guardian and reviews tokens (unattributed) | available / counting | `settlement.json` `calls[]` with `ticket: null`, `reviewCost` | Counting until settlement. Unavailable, "not metered", when the settlement holds no guardian call or no review cost (`settle --not-metered`). |
+| Batch details | Guardian verdict; guardian and reviews tokens (unattributed) | available / counting | `settlement.json` `calls[]` with `ticket: null`, `reviewCost` | Counting until settlement. Unavailable, "not metered", when the settlement holds no guardian call or no review cost (`settle --not-metered`). Reviews tokens are kit tokens only: the external reviewer's usage is never added to them. |
+| Batch details | External reviewer | available | `batch.json` `externalReviewer`: the setting line frozen with the batch (ADR 0012, decision 16) | Left out when the batch has no `externalReviewer` record. |
+| Batch details | External reviewer usage · codex-tokens | available / unavailable | `settlement.json` `external.calls[].usage` once settled; before, `rw-batch-external.json` (open) or `batches/<run>/external.json`. Shown as `in N · out M`, each sum `unavailable` when any call's count is | Left out when the batch made no external call. Unavailable, "external reviewer records not read: ...", when the file cannot be read. |
 | Batch details | Output tokens (engine), ceiling, stop line | available / derived | `return.json` `budgetStatus.loopSpent`; `batch.json` `ceiling` (`outputTokens`, `stopLine`), or for an older record `return.json` `budgetStatus.ceiling` and 80% of it | Output: counting until the engine returns. Ceiling: no record holds one. |
 | Ticket | Id, title, goal, acceptance | available | `batch.json` `tickets[]` | Goal missing from the record. |
 | Ticket | Status | derived | Rules below | Never. |
@@ -481,7 +483,7 @@ The Panel column names where the field shows: the top (app bar, project line), t
 | Ticket | Ticket tokens | available / derived / counting | `settlement.json` `tickets[].spentTokens`; before settlement, with `--transcripts`, the running sum of the ticket's agents | Counting until settlement. |
 | Ticket | Output tokens | available | `return.json` `workerTokens + verifierTokens` | No engine result yet. |
 | Step | State | derived | `return.json` `workerStatus`, `verificationStatus` | Pending until a result exists. |
-| Batch step | Review | derived | Every ticket's reviewers and verdicts (Review evidence below): none required, a verdict awaited (a refused attempt that can be retried counts as awaited), all passed, or one rejected or not obtained | Not started until the batch closes. |
+| Batch step | Review | derived | Every ticket's reviewers and verdicts (Review evidence below): none required, a verdict awaited (a refused attempt that can be retried, or a provisional first answer, counts as awaited), all passed, or one rejected or not obtained | Not started until the batch closes. |
 | Batch step | Closing commit | derived | Per ticket: a sha in `commits.json` or `commit.json`; `abandoned.json`; a commit `after.json` plans. The card counts the committed tickets | Not started until a ticket is accepted. |
 | Batch step | Delivery | available | The last state in `delivery.jsonl`, in deliver's own word (`pushed`, `pipeline-passed`, `pipeline-failed`, `merged`, `abandoned`) | Not started while nothing is recorded; the detail says whether there is a commit to deliver. |
 | Step | Wrapper | available | `batch.json` `args.plan[]` | No plan entry. Commit step: not-applicable. |
@@ -499,7 +501,7 @@ The Panel column names where the field shows: the top (app bar, project line), t
 | Review evidence | Checker commands and exits | available | `return.json` `results[].verifier.commandsRun` | No verifier result yet. |
 | Review evidence | Checker run count | available | `after.json` `checkRuns.commands` (`seen` of `needed`), for the whole batch: the log does not say which ticket a run was for | Left out when the record has none. |
 | Review evidence | Kit re-run on the committed tree | available | `after.json` `verification.commands` (the second pass when there was one), whole batch | Until close; left out when the kit ran none. |
-| Review evidence | Reviewers and verdicts | available | `after.json` `tickets[].review.required`; the last entry per reviewer in `reviews.json` (`rw-batch-reviews.json` while open) | Until close; left out when no trigger was recorded. |
+| Review evidence | Reviewers and verdicts | available | `after.json` `tickets[].review.required`; the last entry per reviewer in `reviews.json` (`rw-batch-reviews.json` while open). A first answer with no finalization entry after it reads `<verdict> (provisional)`. A review the external reviewer answered reads `security (codex): passed`; one that fell back reads `security (internal after fallback: timeout): passed`, with the fallback's decision 18 row in the `title` | Until close; left out when no trigger was recorded. |
 | Review evidence | Commit | available | `commits.json`, or `commit.json`, `commits[].sha` of the ticket | Never: "none". |
 | Footer | Collected at, timezone, sources found and missing | derived | Host clock and `Intl` timezone | Never. |
 
