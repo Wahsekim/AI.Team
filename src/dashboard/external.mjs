@@ -2,16 +2,16 @@
 // unit, and who answered each review. Read-only.
 import { join } from 'node:path'
 import { externalOf } from '../router-worker/batch-settle.mjs'
-import { settingLine } from '../router-worker/external-setting.mjs'
+import { routedSetting, settingLine } from '../router-worker/external-setting.mjs'
 import { NO_USAGE, UNAVAILABLE } from '../router-worker/external-call-shapes.mjs'
 import { available, notApplicable, unavailable } from './model.mjs'
 
 export const USAGE_UNIT = NO_USAGE.unit
 const sumOf = (calls, name) => (calls.some(call => call.usage[name] === UNAVAILABLE) ? UNAVAILABLE : calls.reduce((total, call) => total + call.usage[name], 0))
 
-// A settled batch's usage is the settlement's; until then it is read from the batch's file, open or archived.
+// A settled batch's usage is the settlement's; until then it is read from the batch's file, open or archived, only when the batch was frozen routed.
 export function externalOfBatch(inst, { batch, settlement, path }) {
-  const { external: read, claims } = externalOf(join(inst, path), batch.runId)
+  const { external: read, claims } = externalOf(join(inst, path), batch.runId, routedSetting(batch.externalReviewer))
   const external = settlement ? settlement.external : read
   const source = settlement ? 'settlement.json external' : path
   const frozen = batch.externalReviewer?.setting

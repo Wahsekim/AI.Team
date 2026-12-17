@@ -1664,7 +1664,10 @@ test('The page for a batch with no externalReviewer record and no external file 
 })
 
 // A synthetic batch routed to the external reviewer: security answered by codex, provisional; architect fell back on a timeout and is final.
-const SETTING = (enabled, released) => ({ setting: { schemaVersion: 1, enabled, roles: ['security', 'architect'], timeoutSeconds: 900, maxPromptBytes: 400000, released }, digest: `sha256:${'0'.repeat(64)}` })
+const SETTING = (enabled, released) => {
+  const setting = { schemaVersion: 1, enabled, roles: ['security', 'architect'], timeoutSeconds: 900, maxPromptBytes: 400000, released }
+  return { setting, digest: digest(setting) }
+}
 const usage = (input, output) => ({ unit: 'codex-tokens', input, cachedInput: 'unavailable', cacheWriteInput: 'unavailable', output, reasoningOutput: 'unavailable' })
 const TIMEOUT = { failure: 'timeout', reviewer: 'architect', attempt: 1 }
 const firstAnswer = (reviewer, verdict, extra = {}) => ({ reviewer, attempt: 1, briefAttempt: 1, outcome: 'accepted', provisional: true, ...extra, tickets: [{ id: 'T-1', verdict }] })
@@ -1731,6 +1734,7 @@ test('External usage shows in its own unit, unavailable where the stream gave no
 
 test('an external file that cannot be read says so in the usage row', () => {
   const inst = openBatch(instance()), root = join(inst, 'rw-batch-external.json'), runId = readJSON(join(inst, 'rw-batch.json')).runId
+  editJSON(join(inst, 'rw-batch.json'), b => ({ ...b, externalReviewer: SETTING(true, true) }))
   assert.equal(batchFact(page(inst), 'External reviewer usage · codex-tokens'), null, 'no row without an external call')
   writeFileSync(root, 'not json')
   const row = batchFact(page(inst), 'External reviewer usage · codex-tokens')
@@ -1738,6 +1742,36 @@ test('an external file that cannot be read says so in the usage row', () => {
   assert.doesNotMatch(row, /\b0\b/)
   writeFileSync(root, JSON.stringify({ schemaVersion: 1, runId, failure: null, calls: { 'security-1-first': { result: { outcome: 'answered', usage: usage(900, 'unavailable') } } } }))
   assert.equal(batchFact(page(inst), 'External reviewer usage · codex-tokens'), 'in 900 · out unavailable', 'an open batch reads the root file')
+})
+
+test('An open batch frozen without routing shows nothing from a root external file, which is not its own', () => {
+  const inst = openBatch(instance()), runId = readJSON(join(inst, 'rw-batch.json')).runId
+  const stray = { schemaVersion: 1, runId, failure: TIMEOUT, calls: { 'security-1-first': { result: { outcome: 'answered', usage: usage(900, 40) } } },
+    claims: { 'security-1': [{ seq: 1, route: 'external', provider: 'codex' }, { seq: 2, route: 'internal', provider: 'internal', supersedes: 1, reason: { row: 'Timeout reached or process stalls', code: 'timeout', detail: 'no answer in 900 s' } }] } }
+  for (const frozen of [undefined, SETTING(false, false), SETTING(true, false)]) {
+    editJSON(join(inst, 'rw-batch.json'), ({ externalReviewer, ...b }) => (frozen ? { ...b, externalReviewer: frozen } : b))
+    for (const bytes of [JSON.stringify(stray), 'not json']) {
+      writeFileSync(join(inst, 'rw-batch-external.json'), bytes)
+      const html = page(inst)
+      assert.equal(batchFact(html, 'External reviewer usage · codex-tokens'), null, `no usage row from the root file (${frozen ? JSON.stringify(frozen.setting.enabled) : 'no record'})`)
+      assert.doesNotMatch(html, /rw-batch-external\.json|fallback: timeout|codex-tokens/)
+    }
+  }
+})
+
+test('A settlement whose codex verdict has no answered first call shows that problem in the usage row', () => {
+  const inst = externalRun(instance()), problem = 'external.json holds no answered first call of security brief attempt 1, whose verdict the external reviewer gave'
+  editJSON(join(inst, 'batches', RUN2, 'settlement.json'), s => ({ ...s, external: { problem } }))
+  const row = batchFact(page(inst), 'External reviewer usage · codex-tokens')
+  assert.ok(row.endsWith(`external reviewer records not read: ${problem}`), row)
+})
+
+test('A call settled with no result is listed as stopped and the usage row shows every count unavailable', () => {
+  const inst = externalRun(instance()), none = usage('unavailable', 'unavailable')
+  editJSON(join(inst, 'batches', RUN2, 'settlement.json'), s => ({ ...s, external: { failure: null, calls: [{ reviewer: 'architect', attempt: 1, call: 'first', outcome: 'stopped', usage: none }] } }))
+  assert.equal(batchFact(page(inst), 'External reviewer usage · codex-tokens'), 'in unavailable · out unavailable')
+  editJSON(join(inst, 'batches', RUN2, 'settlement.json'), s => ({ ...s, external: { failure: null, calls: [...s.external.calls, { reviewer: 'security', attempt: 1, call: 'first', outcome: 'answered', usage: usage(700, 30) }] } }))
+  assert.equal(batchFact(page(inst), 'External reviewer usage · codex-tokens'), 'in unavailable · out unavailable', 'a stopped call makes the sum unavailable, never a partial figure')
 })
 
 test("A batch frozen with the reviewer on but not released shows 'external reviewer on, not released in this kit: all reviews internal'", () => {
