@@ -121,7 +121,7 @@ const guardianText = batch => (batch.guardian.value ? `${esc(batch.guardian.valu
 
 function batchDetails(snap, batch, t) {
   const at = f => field(f, v => t.date.format(new Date(v)))
-  const status = snap.history.find(h => h.runId === batch.runId)?.status, made = status && abortedCommitted(status)
+  const status = snap.history.find(h => h.runId === batch.runId)?.status, made = madeOf(snap, batch)
   const facts = rows([
     ['Run', esc(batch.runId)],
     ['Branch', field(batch.branch)],
@@ -146,12 +146,15 @@ function batchDetails(snap, batch, t) {
   return `<dl class="batch-facts num">${facts}</dl><p class="muted">Guardian and reviews tokens are not attributed to a ticket (${S.tokensUnit}); output is a separate meter.</p>`
 }
 
-// An aborted batch keeps no commit record, so its commits come from the tickets its status gives as committed.
+// An aborted batch has no commit.json, the record of its closing commit: what it committed is read from the tickets its status gives as committed.
 function abortedCommitted(status) {
   if (status.delivery?.state !== 'aborted' || status.tickets.state !== 'known') return null
   const n = status.tickets.outcomes.filter(o => o.outcome === 'committed').length
   return n ? { n, of: status.tickets.outcomes.length } : null
 }
+const madeOf = (snap, batch) => { const status = snap.history.find(h => h.runId === batch.runId)?.status; return status ? abortedCommitted(status) : null }
+// "Without commit" is false of a batch aborted after commits: it says what was committed instead.
+const batchArchived = made => (made ? S.record.archivedAfter(made.n, made.of) : S.archivedNote)
 const NOTES = {
   tree: { 'not-verified': p => S.record.notVerified(esc(p.reason), p.exception === undefined ? undefined : esc(p.exception)), unknown: p => S.record.unknown(esc(p.reason)) },
   metering: { 'not-metered': p => S.record.notMetered(esc(p.reason)), unknown: p => S.record.unknown(esc(p.reason)) },
@@ -167,7 +170,7 @@ function historyList(history, currentId, t) {
     const outcome = h.phase === 'open' ? 'open' : h.halt ? `halted · ${esc(h.halt)}` : `${h.passed ?? '?'} of ${h.tickets} passed`
     const made = abortedCommitted(h.status), commits = made ? `committed ${S.record.ofTickets(made.n, made.of)}` : `${h.commits} commit${h.commits === 1 ? '' : 's'}`
     const notes = recordNotes(h.status).map(([label, text]) => `<span>${label}: ${text}</span>`).join('')
-    return `<li class="${h.runId === currentId ? 'current' : ''}" data-history="${esc(h.runId)}" data-phase="${h.phase}"><span class="history-run">${esc(h.runId)}</span><span class="muted">${esc(t.date.format(new Date(h.openedAt)))} · ${esc(S.batchPhase[h.phase])}</span><span>${outcome} · ${commits}</span>${notes}<span class="num">${field(h.tokens, int, { reason: true })}</span></li>`
+    return `<li class="${h.runId === currentId ? 'current' : ''}" data-history="${esc(h.runId)}" data-phase="${h.phase}"><span class="history-run">${esc(h.runId)}</span><span class="muted">${esc(t.date.format(new Date(h.openedAt)))} · ${esc(made ? S.record.archivedPhase : S.batchPhase[h.phase])}</span><span>${outcome} · ${commits}</span>${notes}<span class="num">${field(h.tokens, int, { reason: true })}</span></li>`
   }
   return `<ol class="history">${[...history].reverse().map(item).join('')}</ol>`
 }
@@ -294,10 +297,10 @@ ${eventRow(n.event, t)}${goalBlock(tk)}${artifacts(n.artifacts)}`
 const verdicts = tk => (tk.review.reviewers.value?.length ? tk.review.reviewers.value.map(v => `${esc(v.name)}: ${esc(v.verdict)}`).join(' · ')
   : tk.review.reviewers.state === 'unavailable' ? field(tk.review.reviewers, String, { reason: true }) : 'none required')
 
-function batchPanels(batch, steps, selected, t) {
+function batchPanels(batch, steps, selected, t, made) {
   const [review, commit, delivery] = steps, last = batch.tickets.map(tk => tk.nodes[2])
   const perTicket = html => `<ul class="plain">${batch.tickets.map((tk, i) => `<li>${esc(tk.id)}: ${html(tk, last[i])}</li>`).join('')}</ul>`
-  const closed = batch.phase === 'archived' ? eventRow({ atKind: 'record', text: S.archivedNote, at: batch.archivedAt }, t)
+  const closed = batch.phase === 'archived' ? eventRow({ atKind: 'record', text: batchArchived(made), at: batch.archivedAt }, t)
     : hasValue(batch.closedAt) ? eventRow({ atKind: 'record', text: 'Batch closed', at: batch.closedAt }, t) : ''
   const paths = last.map((n, i) => (n.detail.value ? `<details class="detail"><summary>${esc(batch.tickets[i].id)} · changed paths</summary><pre>${esc(n.detail.value)}</pre></details>` : '')).join('')
   return [
@@ -307,7 +310,7 @@ function batchPanels(batch, steps, selected, t) {
       facts: rows([['Executor', esc(review.who ?? S.nodeRole.review)], [`Reviews tokens · ${S.tokensUnit}`, field(batch.unattributed.reviews, int)]]),
     }),
     panel({
-      id: 'commit', hidden: selected !== 'commit', key: 'commit', state: commit.state,
+      id: 'commit', hidden: selected !== 'commit', key: 'commit', state: commit.state, label: esc(commit.label ?? S.nodeState[commit.state]),
       body: `<div class="section-label">Current activity</div>${perTicket((tk, n) => field(n.activity, String, { reason: true }))}${paths}${closed}${last[0] ? artifacts(last[0].artifacts) : ''}`,
       facts: rows([['Executor', S.nodeRole.commit], ['Commits', esc(commit.count ?? 'none')]]),
     }),
@@ -319,7 +322,7 @@ function batchPanels(batch, steps, selected, t) {
   ].join('')
 }
 
-function pmBanner(batch) {
+function pmBanner(batch, made) {
   const pending = batch.tickets.filter(tk => tk.pmPending), archived = batch.tickets.some(tk => tk.archivedWithoutCommit)
   if (!pending.length && !archived) return ''
   const lines = [
@@ -327,8 +330,8 @@ function pmBanner(batch) {
     ...(batch.blockers.value?.length ? [`Blockers: ${batch.blockers.value.map(esc).join(', ')}`] : []),
     ...batch.next.map(n => `Next: ${esc(n)}`),
   ]
-  const title = pending.length ? `${S.pmPending} · ${pending.map(tk => esc(tk.id)).join(', ')}` : S.archivedNote
-  return `<div class="pm-banner" role="status"><strong>${title}</strong>${pending.length && archived ? ` · ${S.archivedNote}` : ''}<ul>${lines.map(l => `<li>${l}</li>`).join('')}</ul></div>`
+  const title = pending.length ? `${S.pmPending} · ${pending.map(tk => esc(tk.id)).join(', ')}` : batchArchived(made)
+  return `<div class="pm-banner" role="status"><strong>${title}</strong>${pending.length && archived ? ` · ${batchArchived(made)}` : ''}<ul>${lines.map(l => `<li>${l}</li>`).join('')}</ul></div>`
 }
 
 function allRuns(tk) {
@@ -357,16 +360,16 @@ function ticketEvidence(tk) {
 <div class="review-body"><dl class="review-facts">${estimate}${authorized}${methods}${reviewers}${commits}</dl><div><div class="section-label">Checker commands</div>${checker}</div></div></section>`
 }
 
-function reviewEvidence(batch) {
+function reviewEvidence(batch, status) {
   const runs = batch.checkRuns.value ? `<p class="muted">Checker runs the hook logged, whole batch: ${batch.checkRuns.value.map(c => `${esc(c.command)} ${int(c.seen)} of ${int(c.needed)}`).join(' · ')}</p>` : ''
-  const kit = known(batch.verification) ? `<div class="section-label">Kit re-run on the committed tree (whole batch)</div>${batch.verification.value ? commandList(batch.verification.value, c => (c.timedOut ? 'timed out' : `exit ${c.exit}`)) : `<p>${field(batch.verification, String, { reason: true })}</p>`}` : ''
+  const kit = known(batch.verification) ? `<div class="section-label">${status?.tree?.state === 'not-verified' ? S.record.ranBeforeCommit : 'Kit re-run on the committed tree (whole batch)'}</div>${batch.verification.value ? commandList(batch.verification.value, c => (c.timedOut ? 'timed out' : `exit ${c.exit}`)) : `<p>${field(batch.verification, String, { reason: true })}</p>`}` : ''
   return `${batch.tickets.map(ticketEvidence).join('')}<div class="evidence-batch">${runs}${kit}<p class="muted">${S.noLinks}</p></div>`
 }
 
 function more(snap, t) {
   const batch = snap.batch.value, a = snap.attended.value
   const panels = [
-    batch && ['review', S.more.review, reviewEvidence(batch)],
+    batch && ['review', S.more.review, reviewEvidence(batch, snap.history.find(h => h.runId === batch.runId)?.status)],
     batch && ['batch', S.more.batch, batchDetails(snap, batch, t)],
     a && ['attended', `${S.more.attended} · ${int(a.entries.length)}`, attendedList(a)],
     snap.history.length > 1 && ['history', `${S.more.history} · ${int(snap.history.length)}`, historyList(snap.history, batch?.runId, t)],
@@ -377,9 +380,9 @@ function more(snap, t) {
 }
 
 function batchView(snap, batch, steps, waits, t) {
-  const selected = focusStep(batch)
+  const selected = focusStep(batch), made = madeOf(snap, batch), shown = made ? steps.map(s => (s.key === 'commit' && s.state === 'archived' ? { ...s, label: S.record.archivedStep, count: S.record.ofTickets(made.n, made.of) } : s)) : steps
   const panels = batch.tickets.flatMap((tk, at) => tk.nodes.slice(0, 2).map(n => stepPanel(tk, n, `${at}.${n.key}`, selected !== `${at}.${n.key}`, t))).join('')
-  return `${pmBanner(batch)}${canvas(batch, steps, selected, waits)}${panels}${batchPanels(batch, steps, selected, t)}`
+  return `${pmBanner(batch, made)}${canvas(batch, shown, selected, waits)}${panels}${batchPanels(batch, shown, selected, t, made)}`
 }
 
 const blockLabel = b => (b.note ? esc(b.note) : b.ticket ? `${esc(b.ticket)} · ${S.nodeTitle[b.step]}` : S.nodeTitle[b.step])

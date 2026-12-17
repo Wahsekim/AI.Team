@@ -19,6 +19,12 @@ function abandonedAt(run, archivedAt) {
   return { ...run, records: { ...run.records, abandoned: read(seal({ ...body, archivedAt })) } }
 }
 const without = (run, key) => ({ ...run, records: { ...run.records, [key]: { state: 'missing' } } })
+const resealed = (record, change) => { const { digest, ...body } = record.value; return read(seal({ ...body, ...change })) }
+// The shared fixture records no kit command run: this adds one and binds the later records to the new after.json.
+function withKitRun(run) {
+  const after = resealed(run.records.after, { verification: { commands: [{ command: 'npm test', exit: 0 }] } }), afterDigest = after.value.digest
+  return { ...run, records: { ...run.records, after, settlement: resealed(run.records.settlement, { afterDigest }), commit: resealed(run.records.commit, { afterDigest }) } }
+}
 const RUNS = [
   archived({ runId: 'rw-clean', openedAt: opened(10), tickets: ['T-1', 'T-2'] }),
   archived({ runId: 'rw-unverified', openedAt: opened(11), committedTree: 'not-verified' }),
@@ -68,9 +74,23 @@ test('an aborted batch that made commits says how many of its tickets were commi
   assert.match(aborted, /committed 1 of 3 tickets/)
   assert.doesNotMatch(aborted, /0 commits/, 'no count that contradicts the commits it made')
   assert.match(aborted, />Committed tree: unknown \(the batch was aborted after commits were made; only commit\.json records whether a committed tree was verified\)</)
+  assert.match(aborted, /archived after commits/)
+  assert.doesNotMatch(aborted, /without commit/, 'no claim that nothing was committed')
   const none = card(html, 'rw-aborted-none')
-  assert.match(none, /0 commits/)
+  assert.match(none, /archived without commit<[^]*0 commits/)
   assert.doesNotMatch(none, /Committed tree|committed \d+ of/)
+})
+
+test('the batch shown says an abort after commits as that, in its banner, its closing step and its event, and never as without commit', t => {
+  const html = pageOf(t, [RUNS[5]])
+  const banner = /<div class="pm-banner"[^]*?<\/div>/.exec(html)?.[0] ?? '', step = /<button class="node[^>]*data-select-node="commit"[^]*?<\/button>/.exec(html)?.[0] ?? '', panel = /<section class="inspector" data-panel="commit"[^]*?<\/section>/.exec(html)?.[0] ?? ''
+  assert.match(banner, /<strong>Batch archived after 1 of 3 tickets were committed<\/strong>/)
+  assert.match(step, /aria-label="Closing commit: Archived after commits"[^]*1 of 3 tickets/)
+  assert.match(panel, /Archived after commits<[^]*Batch archived after 1 of 3 tickets were committed[^]*<dt>Commits<\/dt><dd>1 of 3 tickets<\/dd>/)
+  for (const part of [banner, step, panel]) assert.doesNotMatch(part, /without commit/i)
+  const none = pageOf(t, [RUNS[6]])
+  assert.match(none, /<strong>Batch archived without commit<\/strong>/)
+  assert.match(none, /aria-label="Closing commit: Archived without commit"/)
 })
 
 test('the batch shown gives the same facts in its details, and only when they say something', t => {
@@ -79,4 +99,13 @@ test('the batch shown gives the same facts in its details, and only when they sa
   assert.doesNotMatch(unmetered, /Committed tree/)
   assert.match(details(pageOf(t, [RUNS[5]])), /<dt>Committed tree<\/dt><dd>unknown \([^<]*\)<\/dd>[^]*<dt>Committed<\/dt><dd>1 of 3 tickets<\/dd>/)
   assert.doesNotMatch(details(pageOf(t, [RUNS[0]])), /Committed tree|Metering/)
+})
+
+test('the evidence of a batch whose committed tree was not verified does not call its command runs a re-run on that tree', t => {
+  // The panel holds a section per ticket: it ends where the next panel starts.
+  const evidence = html => /id="more-review"[^]*?id="more-batch"/.exec(html)?.[0] ?? ''
+  const unverified = evidence(pageOf(t, [withKitRun(RUNS[1])]))
+  assert.match(unverified, /Kit run before the commit \(whole batch\); the committed tree was not verified/)
+  assert.doesNotMatch(unverified, /re-run on the committed tree/)
+  assert.match(evidence(pageOf(t, [withKitRun(RUNS[0])])), /Kit re-run on the committed tree \(whole batch\)/)
 })
