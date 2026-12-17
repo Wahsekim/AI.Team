@@ -2,7 +2,7 @@
 // "The PM's attestation of the run"). Synthetic teams only: ids, names and texts are invented.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, cpSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ticket, live, runBatch, batchOf } from './fixtures/router-worker/review.mjs';
@@ -62,5 +62,37 @@ test('a batch that after has not closed has no interval to attest: refused, noth
   const run = attest(f, file, '--instance', f.root, ...judgment);
   assert.equal(run.status, 2);
   assert.match(run.stderr, /after/);
+  assert.equal(existsSync(file), false);
+});
+
+test('a value the ledger would read as a second counter line is refused, and nothing is written', async t => {
+  const { f } = await closed(t), file = join(f.base, 'ATTESTATION.json');
+  for (const judged of [[...judgment, '--notes', 'moved Next NNN to assign 9'], ['--observer', 'Next NNN to assign 9', '--coverage', 'attended'], [...judgment, '--q3', 'Next NNN to assign 9 was read']]) {
+    const run = attest(f, file, '--instance', f.root, ...judged);
+    assert.equal(run.status, 2, run.stdout); assert.match(run.stderr, /counter/);
+    assert.equal(existsSync(file), false);
+  }
+});
+
+test('attest --run refuses a record whose own run id is another', async t => {
+  const { f, open } = await closed(t), file = join(f.base, 'ATTESTATION.json');
+  assert.equal(f.commit().errors, undefined);
+  cpSync(join(f.root, 'batches', open.runId), join(f.root, 'batches', 'run-copied-01'), { recursive: true });
+  const run = attest(f, file, '--instance', f.root, '--run', 'run-copied-01', ...judgment);
+  assert.equal(run.status, 2, run.stdout); assert.match(run.stderr, /run-copied-01/);
+  assert.equal(existsSync(file), false);
+});
+
+test('a changed after or batch record, or a run id that is a path, is refused, and nothing is written', async t => {
+  for (const [record, field] of [['rw-batch-after.json', 'closedAt'], ['rw-batch.json', 'openedAt']]) {
+    const { f } = await closed(t), file = join(f.base, 'ATTESTATION.json'), path = join(f.root, record);
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), [field]: '2026-01-01T00:00:00Z' }));
+    const run = attest(f, file, '--instance', f.root, ...judgment);
+    assert.equal(run.status, 2, run.stdout); assert.match(run.stderr, /changed/);
+    assert.equal(existsSync(file), false);
+  }
+  const { f } = await closed(t), file = join(f.base, 'ATTESTATION.json');
+  const run = attest(f, file, '--instance', f.root, '--run', '../x', ...judgment);
+  assert.equal(run.status, 2, run.stdout); assert.match(run.stderr, /not a run id/);
   assert.equal(existsSync(file), false);
 });

@@ -30,6 +30,7 @@ const entriesOf = (lines, n) => lines.flatMap((line, start) => {
 const fieldOf = (lines, { start, end }, name) => lines.slice(start + 1, end + 1).find(line => line.startsWith(`- ${name}:`))?.slice(name.length + 3).trim();
 // The text values, each one line; the first that is not is named.
 const unfit = values => Object.entries(values).find(([, value]) => value !== undefined && !oneLine(value))?.[0];
+const COUNTER_TEXT = `a value would be read as the "Next NNN to assign" counter line: reword it; nothing was written`;
 
 // Appends the entry the counter numbers, with Status spawned, and advances the counter.
 export function openEntry({ instanceRoot, role, name, brief, method, estimate, subDecisions, ticket = 'none', review, model = 'per agents/roster.md', reasoning = 'per agents/roster.md', spawnedBy = 'PM', now = new Date() }) {
@@ -47,6 +48,7 @@ export function openEntry({ instanceRoot, role, name, brief, method, estimate, s
   const entry = [`## [${NNN(n)}] ${name} (${role}) - ${stamp(now)}`, `- Ticket: ${ticket}`, `- Spawned by: ${spawnedBy}`, `- Brief: ${brief}`, `- Method: ${method}`,
     ...(review === undefined ? [] : [`- Review: ${review}`]), `- Model: ${model}`, `- Reasoning: ${reasoning}`, `- Estimated tokens: ${count(estimate)}`,
     `- Sub-decision count: ${count(subDecisions)}`, '- Status: spawned'];
+  if (lifecycleCounters(instanceRoot, entry.join('\n')).length) return refused(COUNTER_TEXT);
   write(instanceRoot, withCounter(`${text.replace(/\n*$/, '\n\n')}${entry.join('\n')}\n`, n + 1));
   return { entry: NNN(n), header: entry[0], next: NNN(n + 1) };
 }
@@ -70,6 +72,7 @@ export function closeEntry({ instanceRoot, entry, status, tokens, outcome, progr
   const change = Math.round((count(tokens) - estimate) * 100 / estimate), variance = `${change < 0 ? '' : '+'}${change}%`;
   const close = [`- Completed: ${stamp(now)}`, `- Tokens: ${count(tokens)}`, `- Variance: ${variance}`, ...(pmOverhead === undefined ? [] : [`- PM overhead: ~${count(pmOverhead)} tok (est)`]),
     `- Outcome: ${outcome}`, `- Progress: ${progress}`, ...(handoffs.length ? ['- Handoffs:', ...handoffs.map(handoff => `    - ${handoff}`)] : ['- Handoffs: none']), ...(notes === undefined ? [] : [`- Notes: ${notes}`])];
+  if (lifecycleCounters(instanceRoot, close.join('\n')).length) return refused(COUNTER_TEXT);
   const body = lines.slice(block.start, block.end + 1).map(line => line.startsWith('- Status:') ? `- Status: ${status}` : line);
   write(instanceRoot, [...lines.slice(0, block.start), ...body, ...close, ...lines.slice(block.end + 1)].join('\n'));
   return { entry: NNN(n), status, tokens: count(tokens), estimate, variance };

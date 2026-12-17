@@ -1,5 +1,6 @@
 // The Q3/Q4 monitoring attestation (docs/engine.md): its fields, its checks, and the one ledger line reconcile-run.mjs appends.
 // rw-batch.mjs attest runs the same checks before it writes the file.
+import { lifecycleCounters } from '../router-worker/lifecycle-counter.mjs';
 export const ATTESTATION_FIELDS = ['runId', 'observer', 'intervalStartUtc', 'intervalEndUtc', 'coverage', 'q3Events', 'q4Events', 'notes'];
 export const COVERAGES = ['attended', 'partial', 'unknown'];
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
@@ -22,5 +23,6 @@ export function attestationLine(m, runId) {
   const line = `- Monitoring attestation ${runId}: observer=${m.observer.trim()}; interval=${m.intervalStartUtc}/${m.intervalEndUtc}; coverage=${m.coverage}; q3Events=${m.q3Events.length}; q4Events=${m.q4Events.length}`
     + (events.length ? `; events: ${events.join(' | ')}` : '') + (m.notes ? `; notes: ${m.notes.trim()}` : '');
   if (/#/.test(line)) return { problem: "monitoring attestation: '#' is not allowed (it would forge markdown headings in the ledger)" };
+  if (lifecycleCounters(null, line).length) return { problem: "monitoring attestation: 'Next NNN to assign' followed by a number is not allowed (the ledger would read it as a second counter line)" };
   return { line };
 }

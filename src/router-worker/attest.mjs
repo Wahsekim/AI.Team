@@ -16,6 +16,7 @@ export function writeAttestation({ instanceRoot, runId, file, observer, coverage
   if (!existsSync(batchPath)) return refused(runId === undefined ? `No batch is open in ${instanceRoot}: name an archived one with --run <run id>` : `No batch ${runId} is archived under ${join(instanceRoot, ARCHIVE)}`);
   const batch = readJSON(batchPath), after = readJSON(afterPath);
   if (!intact(batch, 'batch-open')) return refused(`${batchPath} cannot be read, or was changed since before wrote it`);
+  if (runId !== undefined && batch.runId !== runId) return refused(`${batchPath} is the record of run ${plain(String(batch.runId))}, not ${runId}`);
   if (!existsSync(afterPath) || after?.stage === 'batch-closing') return refused(`The batch ${batch.runId} has not been closed: the interval ends when after closes the run. Run rw-batch.mjs after first`);
   if (!intact(after, 'batch-closed') || after.batchDigest !== batch.digest) return refused(`${afterPath} cannot be read, was changed, or belongs to another batch`);
   const attestation = { runId: batch.runId, observer, intervalStartUtc: batch.openedAt, intervalEndUtc: after.closedAt, coverage, q3Events, q4Events, ...(notes === undefined ? {} : { notes }) };

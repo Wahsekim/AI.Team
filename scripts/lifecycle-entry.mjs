@@ -6,8 +6,9 @@
 // close --instance <root> --entry <NNN> --status <completed|failed|aborted> --tokens <harness-measured> --outcome "<one line>" --progress <yes|no>
 //      [--handoff "<role> needs <thing> for <ticket>" ...] [--pm-overhead <tokens>] [--notes "<text>"]
 //   Fills the close fields of that entry only, still spawned or running, with the variance from its estimate. The header is not touched.
-// Prints the entry's number and fields as JSON. Exit 0 done, 2 refused (nothing written), 1 usage.
-import { resolve } from 'node:path';
+// Prints the entry's number and fields as JSON. Exit 0 done, 2 refused (nothing written, also while .reconcile-lock exists), 1 usage.
+import { resolve, join } from 'node:path';
+import { existsSync } from 'node:fs';
 import { openEntry, closeEntry } from '../src/router-worker/lifecycle-entry.mjs';
 
 const FLAGS = {
@@ -33,5 +34,8 @@ for (let i = 0; i < argv.length; i += 2) {
 }
 const missing = REQUIRED[command].filter(flag => options[flags[flag]] === undefined);
 if (missing.length) usage(`${command} needs ${missing.join(', ')}`);
-const done = (command === 'open' ? openEntry : closeEntry)({ ...options, instanceRoot: resolve(options.instanceRoot) });
+const instanceRoot = resolve(options.instanceRoot), lock = join(instanceRoot, '.reconcile-lock');
+// reconcile-run.mjs holds this lock while it reads and rewrites the ledger.
+const done = existsSync(lock) ? { errors: [{ code: 'LIFECYCLE_REFUSED', field: 'lifecycle', reason: `${lock} exists: a reconcile is writing the ledger; run this after it ends. Nothing was written` }] }
+  : (command === 'open' ? openEntry : closeEntry)({ ...options, instanceRoot });
 if (done.errors) { console.error(JSON.stringify(done)); process.exitCode = 2; } else process.stdout.write(`${JSON.stringify(done, null, 2)}\n`);
