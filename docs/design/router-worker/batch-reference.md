@@ -2038,8 +2038,8 @@ is not yet shown by a live run.
   is read only when it is a regular file inside the instance, not a link.
 - **A resumed patch is reviewed again by the role that held it (decision
   14).** When `after` flags a ticket whose frozen `resume` is held work (a
-  patch under `reviews/held/` or `left/`, by place, or every one with its
-  bytes), it walks from each such patch to the ticket and batch that saved
+  patch under `reviews/held/` or `left/`: every one with its bytes, the
+  one a resume names by place among them), it walks from each such patch to the ticket and batch that saved
   it, then to the work that ticket resumed, as its archived `batch.json`
   froze it or its lines in `reviews/tickets.jsonl` name it in `resumedFrom`,
   and to each ticket of that batch it lists in `dependsOn` (the owner of a
@@ -2510,10 +2510,12 @@ the defaults when the file is missing, never overwrite one, and print a line
 saying whether the external reviewer is on; `validate-team.sh` fails a file
 that is present and not valid. `before` reads the file with the lock held,
 refuses the batch with `EXTERNAL_SETTING_REFUSED` when it is not valid, and
-freezes the effective setting and its digest in the batch record as
-`externalReviewer`: `{setting, digest}`, where `setting.enabled` is on only
-when the profile says on and the kit is released (`released`). This kit is
-not released, so every review is internal. An older batch record has no
+freezes the setting and its digest in the batch record as
+`externalReviewer`: `{setting, digest}`, where `setting` holds the profile's
+five values unchanged plus the kit's `released`. The external reviewer is on
+only when `setting.enabled` and `setting.released` are both true. This kit is
+not released, so every review is internal. A link, a folder or a special file
+in place of the setting file is refused like an invalid one. An older batch record has no
 `externalReviewer` and reads as before.
 
 ## The external reviewer on a machine

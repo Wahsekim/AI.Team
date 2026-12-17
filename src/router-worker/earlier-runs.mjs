@@ -19,19 +19,18 @@ export const committedIn = (instance, id) => new Set([readJSON(join(instance, AR
 
 const origin = (runId, file) => RUN_ID.test(runId) && file.endsWith('.patch') && TICKET_ID.test(file.slice(0, -'.patch'.length)) ? { runId, ticket: file.slice(0, -'.patch'.length) } : null;
 // Every saved patch a `resume` ({ patch, digest }) names: the one at its place, reviews/held/<run id>/<ticket>.patch or
-// left/<run id>/<ticket>.patch, or, for a copy resumed from elsewhere in the team folder, each one with its bytes.
+// left/<run id>/<ticket>.patch, first, then each one with its bytes, whatever place or copy the resume names.
 export function savedOrigins(instance, resume) {
   if (typeof resume?.patch !== 'string') return [];
   // Read here, not at load: these modules import each other.
   const saved = [HELD, LEFT];
-  for (const folder of saved) {
-    const rest = resume.patch.startsWith(`${folder}/`) ? resume.patch.slice(folder.length + 1).split('/') : [], found = rest.length === 2 && origin(...rest);
-    if (found) return [found];
-  }
+  const named = saved.map(folder => resume.patch.startsWith(`${folder}/`) ? resume.patch.slice(folder.length + 1).split('/') : [])
+    .map(rest => rest.length === 2 && origin(...rest)).find(Boolean);
   const listed = dir => { try { return readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
-  return saved.flatMap(folder => listed(join(instance, folder)).filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
+  const twins = saved.flatMap(folder => listed(join(instance, folder)).filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
     .flatMap(run => listed(join(instance, folder, run)).filter(entry => entry.isFile()).map(entry => entry.name).sort()
       .map(name => origin(run, name)).filter(found => found && bytesDigest(readFileSync(join(instance, folder, found.runId, `${found.ticket}.patch`))) === resume.digest)));
+  return named ? [named, ...twins.filter(found => found.runId !== named.runId || found.ticket !== named.ticket)] : twins;
 }
 // The first of them.
 export const resumedFrom = (instance, resume) => savedOrigins(instance, resume)[0] ?? null;

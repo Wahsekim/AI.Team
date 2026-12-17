@@ -2,12 +2,12 @@
 // the validator's check. Synthetic teams only: ids, paths and texts are invented.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync, existsSync, rmSync, mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync, rmSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, chmodSync, lstatSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_SETTING, RELEASED, SETTING_FILE, TIMEOUT_SECONDS, PROMPT_BYTES, readSetting, effectiveSetting, settingLine } from '../src/router-worker/external-setting.mjs';
+import { DEFAULT_SETTING, RELEASED, SETTING_FILE, TIMEOUT_SECONDS, PROMPT_BYTES, readSetting, effectiveSetting, frozenSetting, installSetting, settingLine } from '../src/router-worker/external-setting.mjs';
 import { BATCH_FILE } from '../src/router-worker/batch.mjs';
 import { readStatus } from '../src/router-worker/batch-status.mjs';
 import { digest } from '../src/loop/contracts.mjs';
@@ -64,15 +64,67 @@ for (const [name, text, reason] of REFUSED) {
   });
 }
 
-test('readSetting refuses a file it cannot read', t => {
+test('readSetting refuses a folder in place of the file, and a profiles path it cannot look into', t => {
   const root = temp(t); mkdirSync(join(root, SETTING_FILE), { recursive: true });
-  assert.match(readSetting(root).refusal, /^profiles\/external-reviewer\.json cannot be read/);
+  assert.match(readSetting(root).refusal, /^profiles\/external-reviewer\.json is not a regular file/);
+  const fifo = temp(t); mkdirSync(join(fifo, 'profiles')); execFileSync('mkfifo', [join(fifo, SETTING_FILE)]);
+  assert.match(readSetting(fifo).refusal, /^profiles\/external-reviewer\.json is not a regular file/);
+  const other = temp(t); writeFileSync(join(other, 'profiles'), 'x');
+  assert.match(readSetting(other).refusal, /^profiles\/external-reviewer\.json cannot be read \(ENOTDIR\)/);
 });
+
+// A link in place of the file: to a valid file outside the team, or dangling. Neither is read through, neither means the defaults.
+const LINKS = [
+  ['a link to a valid file outside the team', (root, t) => { const outside = join(temp(t), 'setting.json'); writeFileSync(outside, JSON.stringify(DEFAULT_SETTING)); return outside; }],
+  ['a dangling link', root => join(root, 'gone.json')],
+];
+const putLink = (root, target) => { mkdirSync(join(root, 'profiles'), { recursive: true }); symlinkSync(target, join(root, SETTING_FILE)); };
+const NOT_PLAIN = /^profiles\/external-reviewer\.json is not a regular file/;
+for (const [name, target] of LINKS) {
+  test(`readSetting refuses ${name} in place of the file`, t => {
+    const root = temp(t); putLink(root, target(root, t));
+    const read = readSetting(root);
+    assert.equal(read.setting, undefined); assert.match(read.refusal, NOT_PLAIN);
+  });
+}
+
+test('install writes nothing through a dangling link and reports the refusal', t => {
+  const root = temp(t), gone = join(root, 'gone.json'); putLink(root, gone);
+  assert.match(installSetting(root), /^WARN - profiles\/external-reviewer\.json is not a regular file/);
+  assert.match(installSetting(root, true), /^WARN - /);
+  assert.equal(existsSync(gone), false); assert.ok(lstatSync(join(root, SETTING_FILE)).isSymbolicLink());
+});
+
+const INSTALL = fileURLToPath(new URL('../scripts/install-external-setting.mjs', import.meta.url));
+const SPOILED = [
+  ['a read-only profiles folder', root => { mkdirSync(join(root, 'profiles')); chmodSync(join(root, 'profiles'), 0o555); return () => chmodSync(join(root, 'profiles'), 0o755); }],
+  ['profiles as a file', root => { writeFileSync(join(root, 'profiles'), 'x'); }],
+  ['a dangling link', root => { putLink(root, join(root, 'gone.json')); }],
+];
+for (const [name, spoil] of SPOILED) {
+  test(`the install script warns with one line and exits 0 on ${name}`, t => {
+    const root = temp(t), undo = spoil(root);
+    const ran = spawnSync(process.execPath, [INSTALL, root], { encoding: 'utf8' });
+    undo?.();
+    assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+    assert.equal(ran.stderr, '');
+    assert.match(ran.stdout, /^WARN - profiles\/external-reviewer\.json [^\n]+\n$/);
+  });
+}
 
 test('decision 16: the effective setting is off while the kit is not released, whatever the profile says', () => {
   assert.equal(RELEASED, false);
-  assert.deepEqual(effectiveSetting(DEFAULT_SETTING), { ...DEFAULT_SETTING, enabled: false, released: false });
-  assert.deepEqual(effectiveSetting({ ...DEFAULT_SETTING, enabled: false }), { ...DEFAULT_SETTING, enabled: false, released: false });
+  assert.deepEqual(effectiveSetting(frozenSetting(DEFAULT_SETTING).setting), { ...DEFAULT_SETTING, enabled: false, released: false });
+  assert.deepEqual(effectiveSetting(frozenSetting({ ...DEFAULT_SETTING, enabled: false }).setting), { ...DEFAULT_SETTING, enabled: false, released: false });
+});
+
+test('the frozen record keeps what the profile said: on but not released differs from off, and neither is effective', () => {
+  const on = frozenSetting(DEFAULT_SETTING), off = frozenSetting({ ...DEFAULT_SETTING, enabled: false });
+  assert.deepEqual(on.setting, { ...DEFAULT_SETTING, released: false });
+  assert.deepEqual(off.setting, { ...DEFAULT_SETTING, enabled: false, released: false });
+  assert.notDeepEqual(on, off); assert.notEqual(on.digest, off.digest);
+  for (const frozen of [on, off]) assert.equal(effectiveSetting(frozen.setting).enabled, false);
+  assert.equal(effectiveSetting({ ...on.setting, released: true }).enabled, true, 'a released kit derives on from the same record shape');
 });
 
 test('the setting line says on but not released, on and released with how to turn it off, or off', () => {
@@ -82,7 +134,7 @@ test('the setting line says on but not released, on and released with how to tur
   for (const released of [false, true]) assert.match(settingLine({ ...DEFAULT_SETTING, enabled: false }, released), /^external reviewer off/);
 });
 
-const frozenOf = setting => { const effective = effectiveSetting(setting); return { setting: effective, digest: digest(effective) }; };
+const frozenOf = setting => { const frozen = { ...setting, released: false }; return { setting: frozen, digest: digest(frozen) }; };
 const opened = f => JSON.parse(readFileSync(join(f.root, BATCH_FILE), 'utf8'));
 
 test('before opens with no setting file and freezes the defaults, off while the kit is not released', async t => {
@@ -91,7 +143,8 @@ test('before opens with no setting file and freezes the defaults, off while the 
   const open = await f.before(batchOf(ticket('T-01', ['src/a.js'])));
   assert.equal(open.errors, undefined, JSON.stringify(open.errors));
   assert.deepEqual(opened(f).externalReviewer, frozenOf(DEFAULT_SETTING));
-  assert.equal(opened(f).externalReviewer.setting.enabled, false);
+  assert.equal(opened(f).externalReviewer.setting.enabled, true, 'the profile said on');
+  assert.equal(effectiveSetting(opened(f).externalReviewer.setting).enabled, false);
 });
 
 test('before freezes the profile as it reads at the lock, with its digest', async t => {
@@ -112,6 +165,16 @@ test('before refuses an invalid setting file with a named code, says what to fix
   assert.match(refused.reason, FILE); assert.match(refused.reason, /auditor is not a reviewer of the kit/);
   assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
 });
+
+for (const [name, target] of LINKS) {
+  test(`before refuses ${name} in place of the setting file with EXTERNAL_SETTING_REFUSED and opens nothing`, async t => {
+    const f = live(t); putLink(f.root, target(f.root, t));
+    const result = await f.before(batchOf(ticket('T-01', ['src/a.js'])));
+    const refused = result.errors?.find(error => error.code === 'EXTERNAL_SETTING_REFUSED');
+    assert.ok(refused, JSON.stringify(result)); assert.match(refused.reason, /is not a regular file/);
+    assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
+  });
+}
 
 test('a batch record without the frozen setting, as an older batch wrote it, is still read by the status command', async t => {
   const f = live(t);
@@ -237,3 +300,12 @@ test('the validator passes a missing and a valid setting file, and fails an inva
   assert.notEqual(r.status, 0);
   assert.match(r.out, /FAIL - external-reviewer: profiles\/external-reviewer\.json timeoutSeconds must be from/);
 });
+
+for (const [name, target] of LINKS) {
+  test(`the validator fails ${name} in place of the setting file`, t => {
+    const f = live(t); putLink(f.root, target(f.root, t));
+    const r = run(VALIDATOR, '--mode', 'deployment', f.root);
+    assert.notEqual(r.status, 0);
+    assert.match(r.out, /FAIL - external-reviewer: profiles\/external-reviewer\.json is not a regular file/);
+  });
+}
