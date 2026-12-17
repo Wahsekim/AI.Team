@@ -3,10 +3,12 @@ import { join } from 'node:path';
 
 export const LIFECYCLE = 'agents/lifecycle.md';
 // The number is on the counter's own line: an emptied counter must not take a number from the line below it.
-const COUNTER = /Next NNN to assign[^\d\n]*(\d+)/g;
+const COUNTER = /(Next NNN to assign[^\d\n]*)(\d+)/g;
+export const readLifecycle = instance => { try { return readFileSync(join(instance, LIFECYCLE), 'utf8'); } catch { return null; } };
 // The number of every counter line, as reconcile-run.mjs reads them; none when the ledger cannot be read.
-export function lifecycleCounters(instance) {
-  let text = ''; try { text = readFileSync(join(instance, LIFECYCLE), 'utf8'); } catch { return []; }
-  return [...text.matchAll(COUNTER)].map(found => Number(found[1]));
+export function lifecycleCounters(instance, text = readLifecycle(instance)) {
+  return text === null ? [] : [...text.matchAll(COUNTER)].map(found => Number(found[2]));
 }
 export const nextLifecycleNumber = instance => lifecycleCounters(instance)[0] ?? null;
+// The ledger with its one counter line set to `n`, three digits at least, as reconcile-run.mjs writes it.
+export const withCounter = (text, n) => text.replace(new RegExp(COUNTER.source), `$1${String(n).padStart(3, '0')}`);
