@@ -6,7 +6,7 @@
 //   in it. --receipt prints only the run id, the record's digest and path, what the PM tells the owner, the launch
 //   script's path, whether a live smoke is on record for this kit and Claude Code (rw-smoke.mjs), and the next step.
 // BATCH.json: {"tickets": [{"id", "title", "goal", "acceptance": [...], "paths": [...], "estimate": {"execTokens", "checkTokens", "reworkTokens", "outputTokens"}, "methods": {"check": "<method id>" | "none"}}],
-//              "verificationCommands": [...], "sensitivePaths": [...], "nextLifecycleNumber": n, "runId"?, "date"?}
+//              "verificationCommands": [...], "sensitivePaths": [...], "nextLifecycleNumber"?: n, "runId"?, "date"?}
 // abort --instance <instance-root>
 //   Clears a batch that will not be run, or what a "before" that died left behind. Also ends a review. A batch that
 //   "after" closed is archived; each ticket flagged for review that no review passed is saved as a patch under
@@ -120,6 +120,7 @@ const print = result => { if (result.errors) { console.error(JSON.stringify(resu
 // A pipe may take the text later than the write returns: leave once it has it all. A reader that left is no failure.
 process.stdout.on('error', error => { if (error.code !== 'EPIPE') console.error(`${process.argv[2]} could not write its output: ${error.code}`); process.exit(error.code === 'EPIPE' ? process.exitCode ?? 0 : 1); });
 async function leave(code = process.exitCode) {
+  process.exitCode = code;
   await Promise.all([process.stdout, process.stderr].map(stream => new Promise(written => stream.write('', written))));
   process.exit(code);
 }

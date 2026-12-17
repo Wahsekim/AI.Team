@@ -50,11 +50,11 @@ test('a failed rule rejects its ticket: it is held as a patch, the other tickets
   const f = live(t), paths = ['src/session.js', 'src/list/a.js', 'src/authz.js', 'src/list/b.js'];
   const { open } = await runBatch(f, paths.map((path, i) => ticket(`US-0${i + 1}`, [path])), edits(paths));
   const made = f.brief('security'), base = reportOf(made);
-  const report = failing({ ...base, items: base.items.map(item => item.ticket === 'US-01' ? { ...item, verdict: 'AMBER', finding: 'the session lifetime is long' } : item) }, 'US-03', 'kit.sec.secret-in-code');
+  const report = failing({ ...base, items: base.items.map(item => item.ticket === 'US-01' ? { ...item, verdict: 'AMBER', finding: 'the session lifetime is long', low: ['the session lifetime is long'] } : item) }, 'US-03', 'kit.sec.secret-in-code');
   const rejecting = transcriptOf(f, made, { report }), verdict = f.judge('security', rejecting);
   assert.equal(verdict.outcome, 'accepted', JSON.stringify(verdict));
   assert.deepEqual(verdict.tickets.map(item => [item.id, item.verdict, item.fails]), [['US-01', 'passed', []], ['US-03', 'rejected', ['kit.sec.secret-in-code']]]);
-  assert.equal(verdict.tickets[0].finding, 'the session lifetime is long', 'the AMBER concern is kept for the PM\'s backlog');
+  assert.equal(verdict.tickets[0].finding, 'the session lifetime is long', 'the AMBER concern is kept for the PM to decide');
   assert.deepEqual(f.lines('reviews/tickets.jsonl').map(line => [line.ticket, line.runId, line.reviewer, line.outcome, line.finding]), [['US-03', open.runId, 'security', 'rejected', 'a token is written in code']]);
   // Deleting the verdicts and the judged transcript lets the reviewer be judged again; the lines across batches still hold the rejection.
   const kept = f.read(VERDICTS_FILE);

@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, lstatSync, realpathSync, symlinkSync, chmodSync, rmSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, lstatSync, realpathSync, symlinkSync, chmodSync, rmSync, existsSync, openSync, fstatSync, statSync, closeSync, constants } from 'node:fs';
 import { join, relative, dirname, isAbsolute, sep } from 'node:path';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { searchable, secretName } from './search.mjs';
@@ -6,10 +6,26 @@ import { builtInOfFile, runScanner } from './external-disclosure.mjs';
 
 // ADR 0012 decision 19: the read-only snapshot of the product, the only project content the external reviewer can read.
 // Its file set is the workers' search set; the link rule, .git and the team root are its own.
-const CONTROL = /[\x00-\x1f\x7f]/;
+export const CONTROL = /[\x00-\x1f\x7f]/;
 const teamPrefixOf = (product, team) => { const rel = relative(product, team); return rel.startsWith('..') || isAbsolute(rel) ? null : rel.split(sep).join('/'); };
 const underTeam = (prefix, path) => prefix !== null && (prefix === '' || path === prefix || path.startsWith(`${prefix}/`));
 const nameExcluded = (prefix, path) => secretName(path) || CONTROL.test(path) || path.split('/').includes('.git') || underTeam(prefix, path);
+
+const kindOf = path => { try { return lstatSync(path, { throwIfNoEntry: false }); } catch { return undefined; } };
+
+// The bytes of the regular file at `path` inside the product, read through one descriptor that is then checked to be that
+// file: a link in any component, or a swap between the check and the read, gives null.
+function insideBytes(product, path) {
+  const absolute = join(product, path);
+  let fd;
+  try {
+    fd = openSync(absolute, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const opened = fstatSync(fd);
+    if (!opened.isFile()) return null;
+    const bytes = readFileSync(fd), real = realpathSync.native(absolute), now = statSync(real);
+    return real === absolute && now.ino === opened.ino && now.dev === opened.dev ? bytes : null;
+  } catch { return null; } finally { if (fd !== undefined) closeSync(fd); }
+}
 
 function chmodTree(dir, mode) {
   for (const name of readdirSync(dir)) { const path = join(dir, name); if (lstatSync(path).isDirectory()) chmodTree(path, mode); }
@@ -17,11 +33,11 @@ function chmodTree(dir, mode) {
 }
 
 export function makeSnapshot({ productRoot, teamRoot, dir }) {
-  const product = realpathSync(productRoot), prefix = teamPrefixOf(product, realpathSync(teamRoot));
+  const product = realpathSync.native(productRoot), prefix = teamPrefixOf(product, realpathSync.native(teamRoot));
   mkdirSync(dir, { recursive: true });
   if (readdirSync(dir).length) throw new Error(`The snapshot directory ${dir} is not empty`);
   const listed = searchable(product).filter(path => !nameExcluded(prefix, path));
-  const kinds = new Map(listed.map(path => [path, lstatSync(join(product, path), { throwIfNoEntry: false })]));
+  const kinds = new Map(listed.map(path => [path, kindOf(join(product, path))]));
   const files = new Set(listed.filter(path => kinds.get(path)?.isFile()));
   const linkTarget = path => {
     try { const real = realpathSync(join(product, path)), rel = relative(product, real).split(sep).join('/'); return files.has(rel) ? rel : null; } catch { return null; }
@@ -31,7 +47,8 @@ export function makeSnapshot({ productRoot, teamRoot, dir }) {
     const at = join(dir, path);
     if (files.has(path)) {
       // One read gives the bytes copied and the digest recorded, so the two cannot differ.
-      const bytes = readFileSync(join(product, path));
+      const bytes = insideBytes(product, path);
+      if (!bytes) continue;
       mkdirSync(dirname(at), { recursive: true }); writeFileSync(at, bytes, { mode: 0o444 });
       entries.push({ path, digest: bytesDigest(bytes) });
     } else if (kinds.get(path)?.isSymbolicLink()) {

@@ -442,7 +442,7 @@ const redact = s => String(s || '')
   .replace(/(["']?)\b((?:[A-Za-z0-9]+[_-])*(?:bearer|token|password|passwd|secret|credential|api[_-]?key|authorization)(?:[_-][A-Za-z0-9]+)*)\b\1(\s*[:=]\s*|\s+)"[^"\n]{4,}"/gi, '$1$2$1$3"[REDACTED]"')
   .replace(/(["']?)\b((?:[A-Za-z0-9]+[_-])*(?:bearer|token|password|passwd|secret|credential|api[_-]?key|authorization)(?:[_-][A-Za-z0-9]+)*)\b\1(\s*[:=]\s*|\s+)'[^'\n]{4,}'/gi, "$1$2$1$3'[REDACTED]'")
   // unquoted assignments, shell/env/JSON pair styles (R-03):
-  //   password=hunter2x99   OPENAI_API_KEY=sk...   "password":"quoted..."
+  //   password=<value>   OPENAI_API_KEY=<value>   "password":"<value>"
   .replace(/(["']?)\b((?:[A-Za-z0-9]+[_-])*(?:bearer|token|password|passwd|secret|credential|api[_-]?key|authorization)(?:[_-][A-Za-z0-9]+)*)\b\1(\s*[:=]\s*|\s+)(["']?)[^\s"']{6,}\4/gi, '$1$2$1$3$4[REDACTED]$4')
   // protocol control words are reserved: worker text must not be able to spoof
   // the untrusted-data fence sentinels in the guardian prompt (R-08)

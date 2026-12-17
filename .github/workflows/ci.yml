@@ -17,15 +17,14 @@ concurrency:
 
 jobs:
   test:
-    # The kit runs on macOS only (owner, 2026-11-25). The suite is split into 2 shards that run side
-    # by side: each shard needs a macOS runner of its own, and a runner that is not acquired costs the
-    # run 15 minutes, so the split is no finer than the suite's length asks for. scripts/test-shard.mjs
-    # keeps the two close in length. A shard takes about 17 minutes; a slow runner has taken twice that.
+    # The gate of a pull request: the whole suite on Linux runners, which start at once. Five shards keep
+    # each under five minutes (owner, 2026-12-17); scripts/test-shard.mjs keeps them close in length.
+    # A test file that alone takes minutes sets the floor of its shard: split it.
     strategy:
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
@@ -36,11 +35,31 @@ jobs:
       - name: Fast checks (shell syntax, kit validator, context budget)
         if: matrix.shard == 1
         run: bash scripts/fast-checks.sh
-      - name: Fault-injection test suite (shard ${{ matrix.shard }} of 2)
+      - name: Fault-injection test suite (shard ${{ matrix.shard }} of 5)
+        run: |
+          files=$(node scripts/test-shard.mjs ${{ matrix.shard }} 5)
+          test -n "$files"
+          # Unquoted on purpose: one path per word, none with a space.
+          node --test $files
+
+  test-macos:
+    # Teams run the kit on macOS, so the suite also runs there after each merge to main. It is no part
+    # of a pull request's gate: a macOS runner is slow to get and a shard takes about 17 minutes.
+    if: github.event_name == 'push'
+    strategy:
+      matrix:
+        shard: [1, 2]
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+      - name: Fault-injection test suite on macOS (shard ${{ matrix.shard }} of 2)
         run: |
           files=$(node scripts/test-shard.mjs ${{ matrix.shard }} 2)
           test -n "$files"
-          # Unquoted on purpose: one path per word, none with a space.
           node --test $files
 
   shellcheck:

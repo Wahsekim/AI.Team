@@ -2,7 +2,8 @@
 // and decision 20's check of every snapshot file before launch.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync, symlinkSync, lstatSync, readlinkSync, statSync, readdirSync, accessSync, constants } from 'node:fs';
+import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync, symlinkSync, lstatSync, readlinkSync, statSync, readdirSync, accessSync, existsSync, constants } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
@@ -99,4 +100,53 @@ test('every snapshot file is checked: a built-in finding in uncommitted work or 
   assert.deepEqual([scanned.clean, scanned.scanner.filter(entry => entry.result !== 'clean')], [false, [{ path: 'src/b.js', result: 'finding' }]]);
   const broken = checkSnapshot(snap(t, root, team), { scanner: { command: [join(dir, 'missing')], timeoutMs: 1000 } });
   assert.deepEqual([broken.clean, broken.scanner[0].result], [false, 'error']);
+});
+
+test('a tracked file reached through a symlinked parent directory is left out of the snapshot', t => {
+  const outside = temp(t, 'rw-ext-out-');
+  writeFileSync(join(outside, 'b.txt'), 'outside marker\n');
+  const root = product(t, { 'src/a.js': 'a\n', 'a/b.txt': 'inside\n' });
+  rmSync(join(root, 'a'), { recursive: true });
+  symlinkSync(outside, join(root, 'a'));
+  const s = snap(t, root, temp(t, 'rw-ext-team-'));
+  assert.deepEqual(s.files.map(entry => entry.path), ['src/a.js']);
+  assert.deepEqual(listed(s.dir), ['src/a.js']);
+});
+
+test('a file replaced by a link to outside the product between the check and the read is left out', t => {
+  const outside = temp(t, 'rw-ext-out-');
+  writeFileSync(join(outside, 'sentinel.txt'), 'outside marker\n');
+  const root = product(t, { 'src/a.js': 'a\n', 'src/b.js': 'b\n' }), target = join(root, 'src/b.js');
+  // The race is staged through the fs binding the module imports: the check sees the file, the read finds the link.
+  const real = fs.lstatSync;
+  let swapped = false;
+  fs.lstatSync = (path, ...rest) => {
+    const stat = real(path, ...rest);
+    if (path === target && !swapped) { swapped = true; rmSync(target); symlinkSync(join(outside, 'sentinel.txt'), target); }
+    return stat;
+  };
+  syncBuiltinESMExports();
+  let s;
+  try { s = snap(t, root, temp(t, 'rw-ext-team-')); } finally { fs.lstatSync = real; syncBuiltinESMExports(); }
+  assert.equal(swapped, true, 'the race was staged');
+  assert.deepEqual(s.files.map(entry => entry.path), ['src/a.js']);
+  assert.deepEqual(listed(s.dir), ['src/a.js']);
+});
+
+const caseInsensitive = (() => { const dir = mkdtempSync(join(tmpdir(), 'rw-ext-case-')); writeFileSync(join(dir, 'Probe'), ''); const found = existsSync(join(dir, 'PROBE')); rmSync(dir, { recursive: true, force: true }); return found; })();
+const NOT_INSENSITIVE = caseInsensitive ? false : 'the file system is case-sensitive, so a root spelled in another case names another folder';
+const recased = path => join(dirname(path), path.split('/').at(-1).toUpperCase());
+
+test('the team root spelled in another case is still left out of the snapshot', { skip: NOT_INSENSITIVE }, t => {
+  const root = product(t, { 'src/a.js': 'a\n', 'team/charter.md': 'team file\n' });
+  const s = snap(t, root, join(root, 'TEAM'));
+  assert.deepEqual(s.files.map(entry => entry.path), ['src/a.js']);
+  assert.equal(eligible(s, 'team/charter.md'), false);
+});
+
+test('the product root spelled in another case still leaves the team root out', { skip: NOT_INSENSITIVE }, t => {
+  const root = product(t, { 'src/a.js': 'a\n', 'team/charter.md': 'team file\n' });
+  const s = snap(t, recased(root), join(root, 'team'));
+  assert.deepEqual(s.files.map(entry => entry.path), ['src/a.js']);
+  assert.deepEqual([eligible(s, 'team/charter.md'), eligible(s, 'team/gone.md')], [false, false]);
 });

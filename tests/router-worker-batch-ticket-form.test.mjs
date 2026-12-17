@@ -21,7 +21,7 @@ test('a ticket id in the tracker form TRK#12 runs, commits, is set aside, settle
   assert.equal(f.commit().errors, undefined);
   assert.equal(git(f.product, 'log', '-1', '--format=%s').trim(), 'TRK#12: Ticket TRK#12');
   assert.doesNotMatch(f.ledger(), /TRK-1[23]/, 'no dashed form of the id reaches the ledger');
-  const next = await f.before({ ...batchOf(ticket('TRK#14', ['src/b.js'], { resume: patch, continues: 'TRK#13', replan: { cause: 'its check failed', feasible: 'the check is fixed', change: 'resumes the saved patch' } })), nextLifecycleNumber: 2 });
+  const next = await f.before(batchOf(ticket('TRK#14', ['src/b.js'], { resume: patch, continues: 'TRK#13', replan: { cause: 'its check failed', feasible: 'the check is fixed', change: 'resumes the saved patch' } })));
   assert.equal(next.errors, undefined, JSON.stringify(next.errors)); assert.equal(git(f.product, 'status', '--porcelain', 'src/b.js').trim(), '?? src/b.js', 'the patch set aside under TRK#13 is applied');
 });
 

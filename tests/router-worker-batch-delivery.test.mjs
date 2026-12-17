@@ -37,6 +37,15 @@ function forgeMerge(f, merge) {
 const unrelated = (forge, name) => { writeFileSync(join(forge, name), `${name}\n`); git(forge, 'add', name); git(forge, 'commit', '-q', '-m', `forge: ${name}`); };
 const lines = (f, runId) => readFileSync(join(f.root, 'batches', runId, 'delivery.jsonl'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
 
+test('pushed is recorded on a branch whose name holds a ticket mark such as #12', async t => {
+  const f = remoted(t), runId = await settled(f), branch = 'feat/T#12-labels';
+  git(f.product, 'push', '-q', 'origin', `work:refs/heads/${branch}`);
+  const pushed = f.deliver(runId, 'pushed', { ref: `origin/${branch}` });
+  assert.equal(pushed.errors, undefined, JSON.stringify(pushed.errors));
+  assert.deepEqual([pushed.state, pushed.evidence.verified, pushed.evidence.remoteRef], ['pushed', true, `refs/remotes/origin/${branch}`]);
+  for (const ref of ['origin/a b', 'origin/a..b', 'origin/-x', '#/x']) assert.match(refusal(f.deliver(runId, 'pushed', { ref }))?.reason ?? '', /is not a remote-tracking branch of the product/, ref);
+});
+
 test('a committed batch blocks the next before until deliver records it merged; pushed and merged are checked against the remote refs', async t => {
   const f = remoted(t), runId = await settled(f);
   const blocked = refusal(await f.next());
