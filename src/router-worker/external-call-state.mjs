@@ -1,0 +1,86 @@
+import { readFileSync, renameSync, openSync, writeSync, fsyncSync, closeSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { bytesDigest } from '../loop/contracts.mjs';
+import { RUN_ID } from './batch.mjs';
+
+// ADR 0012 decisions 18 and 22: the external calls of a batch, kept beside its review records. The file names its run: a
+// later batch reads none of an earlier one's state, so the next batch tries the external reviewer again.
+export const EXTERNAL_FILE = 'rw-batch-external.json';
+const fresh = runId => ({ schemaVersion: 1, runId, failure: null, calls: {} });
+// Only a missing file is a fresh state: one that cannot be read or parsed refuses the call.
+function stored(instance, runId) {
+  let text, state;
+  try { text = readFileSync(join(instance, EXTERNAL_FILE), 'utf8'); }
+  catch (error) { return error.code === 'ENOENT' ? { state: fresh(runId) } : { problem: `${EXTERNAL_FILE} cannot be read (${error.code ?? 'unknown'})` }; }
+  try { state = JSON.parse(text); } catch { return { problem: `${EXTERNAL_FILE} is not JSON` }; }
+  const record = value => typeof value === 'object' && value !== null && !Array.isArray(value);
+  if (state?.schemaVersion !== 1 || typeof state.runId !== 'string' || !RUN_ID.test(state.runId) || (state.failure !== null && !record(state.failure))
+    || !record(state.calls) || !Object.values(state.calls).every(record)) return { problem: `${EXTERNAL_FILE} is not a state of external calls` };
+  return { state: state.runId === runId ? state : fresh(runId) };
+}
+const stateOf = (instance, runId) => { const read = stored(instance, runId); if (read.problem) throw new Error(read.problem); return read.state; };
+export const stateProblem = (instance, runId) => stored(instance, runId).problem ?? null;
+const synced = (path, flags, write = () => {}) => { const fd = openSync(path, flags); try { write(fd); fsyncSync(fd); } finally { closeSync(fd); } };
+const writeAll = (fd, bytes) => {
+  for (let at = 0; at < bytes.length;) {
+    const n = writeSync(fd, bytes, at);
+    if (!(n > 0)) throw new Error(`${EXTERNAL_FILE} was not written whole`);
+    at += n;
+  }
+};
+// All the bytes or a throw, durable before it returns: the file, then the directory entry of the rename.
+const replace = (instance, state) => {
+  const path = join(instance, EXTERNAL_FILE);
+  synced(`${path}.tmp`, 'w', fd => writeAll(fd, Buffer.from(JSON.stringify(state, null, 2) + '\n')));
+  renameSync(`${path}.tmp`, path);
+  synced(instance, 'r');
+};
+const keyOf = ({ reviewer, attempt }, kind) => `${reviewer}-${attempt}-${kind}`;
+
+// The per-review folder: the snapshot the reviewer runs in (decision 19), the process's own HOME and TMPDIR, and each
+// call's files, outside the snapshot. The Codex home is the caller's.
+export function reviewPaths({ instance, runId, reviewer, attempt }) {
+  if (!RUN_ID.test(runId ?? '') || !/^[a-z]+$/.test(reviewer ?? '') || !Number.isSafeInteger(attempt) || attempt < 1) throw new Error('A review is named by its run id, reviewer and brief attempt');
+  const root = join(instance, 'reviews', 'external', runId, `${reviewer}-${attempt}`);
+  const call = name => Object.freeze({ stream: join(root, `${name}.jsonl`), stderr: join(root, `${name}.stderr`), last: join(root, `${name}-last.json`), schema: join(root, `${name}-schema.json`) });
+  return Object.freeze({ root, snapshot: join(root, 'snapshot'), userHome: join(root, 'user-home'), tmp: join(root, 'tmp'), first: call('first'), second: call('second') });
+}
+
+export const callOf = (instance, ids, kind) => stateOf(instance, ids.runId).calls[keyOf(ids, kind)] ?? null;
+export function recordCall(instance, ids, kind, entry) {
+  const state = stateOf(instance, ids.runId), key = keyOf(ids, kind);
+  replace(instance, { ...state, calls: { ...state.calls, [key]: { ...state.calls[key], ...entry } } });
+}
+// A call's result and, when its class says so, the batch's first failure of decision 18, in one replacement.
+export function settleCall(instance, ids, kind, entry, failure = null) {
+  const state = stateOf(instance, ids.runId), key = keyOf(ids, kind);
+  const batch = state.failure ?? (failure ? { failure, reviewer: ids.reviewer, attempt: ids.attempt } : null);
+  replace(instance, { ...state, failure: batch, calls: { ...state.calls, [key]: { ...state.calls[key], ...entry } } });
+}
+export const batchFailure = (instance, runId) => stateOf(instance, runId).failure;
+
+// A call's files, deleted unread, best effort.
+export const discard = files => { for (const path of Object.values(files)) try { rmSync(path, { force: true }); } catch { /* left for the next entry */ } };
+
+// Decision 22 per thread: the one rollout of the thread, its size and digest, taken after a first call the kit watched to
+// its end. Nothing of the conversation's content is checked.
+const bytesOf = path => { try { return { bytes: readFileSync(path) }; } catch (error) { return { problem: `the rollout cannot be read (${error.code ?? 'unknown'})` }; } };
+export function sealOf({ adapter, home, thread }) {
+  const found = adapter.rollout(home, thread);
+  if (found.problem) return found;
+  const read = bytesOf(found.path);
+  return read.problem ? read : { seal: Object.freeze({ thread, rollout: found.path, size: read.bytes.length, sha256: bytesDigest(read.bytes) }) };
+}
+// Before the continuation: the thread still maps to the sealed file, with the sealed bytes.
+export function sealHolds({ adapter, home, seal }) {
+  const found = adapter.rollout(home, seal.thread);
+  if (found.problem) return found.problem;
+  if (found.path !== seal.rollout) return 'the thread maps to another rollout file';
+  const read = bytesOf(found.path);
+  return read.problem ?? (read.bytes.length === seal.size && bytesDigest(read.bytes) === seal.sha256 ? null : 'its bytes changed');
+}
+// After the continuation: the sealed file still begins with the sealed bytes, and it grew.
+export function sealGrew(seal) {
+  const read = bytesOf(seal.rollout);
+  return read.problem ?? (read.bytes.length > seal.size && bytesDigest(read.bytes.subarray(0, seal.size)) === seal.sha256 ? null : 'it did not grow from its sealed bytes');
+}
