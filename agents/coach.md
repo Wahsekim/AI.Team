@@ -106,6 +106,10 @@ only the covered clause; the parts that need judgment stay. Record it in
   "Effect of an adoption"): for `not-recovered`, name what to try instead or
   why the adoption stays; `recovered` says the signal is back in bounds, not
   that the adoption caused it; `pending` and `unknown` need nothing yet.
+- End the output with what was adopted, for the PM's close
+  (`docs/findings.md`, "Adopted at the Coach's close"): one line
+  `ADOPTED: {"finding":"F-001","change":"<what changed, where>","signal":"<signal id>"}`
+  per adoption, or `ADOPTED: none, <reason>`.
 - Coach with concrete brief-change naming — never "be better"/"think more".
 - Paste-ready rule text + verbatim brief inserts; split recommendations by
   audience (index+overlay edits vs owner-decision items).
