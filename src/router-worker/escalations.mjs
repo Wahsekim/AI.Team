@@ -1,6 +1,6 @@
 import { readFileSync, appendFileSync, mkdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { digest } from '../loop/contracts.mjs';
+import { join, resolve, isAbsolute } from 'node:path';
+import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { overlap, plain } from './batch.mjs';
 import { byPerson, AT_TERMINAL } from './switch.mjs';
@@ -10,8 +10,8 @@ import { resumedFrom } from './earlier-runs.mjs';
 // obtained, in a second batch goes to the owner; one of each counts too. It is blocked, and so is every ticket related to it;
 // the rest of the plan goes on. The owner lifts a block at an interactive terminal.
 export const TICKETS = 'reviews/tickets.jsonl', ESCALATIONS = 'reviews/escalations.jsonl', ACKNOWLEDGED = 'reviews/acknowledged.jsonl';
-const LEDGER = 'pm-decisions.md', KIND = { rejected: 'second-rejection', 'not-obtained': 'review-not-obtained-again', 'held-for-owner': 'held-for-owner-again' }, MIXED = 'repeated-adverse';
-const SAID = { [KIND.rejected]: 'was rejected', [KIND['not-obtained']]: 'could not be reviewed', [KIND['held-for-owner']]: 'was held for the owner', [MIXED]: 'was rejected or could not be reviewed' };
+const LEDGER = 'pm-decisions.md', KIND = { rejected: 'second-rejection', 'not-obtained': 'review-not-obtained-again', 'held-for-owner': 'held-for-owner-again' }, MIXED = 'repeated-adverse', HELD = 'held-for-owner';
+const SAID = { [KIND.rejected]: 'was rejected', [KIND['not-obtained']]: 'could not be reviewed', [KIND['held-for-owner']]: 'was held for the owner', [HELD]: 'was held for the owner', [MIXED]: 'was rejected or could not be reviewed' };
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 // A line that is not JSON is skipped: these files only grow, and one broken line must not hide the others.
 const linesOf = path => { let text; try { text = readFileSync(path, 'utf8'); } catch { return []; } return text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean); };
@@ -19,6 +19,7 @@ const append = (path, rows) => { if (rows.length) appendFileSync(path, rows.map(
 
 // Appends a reviewer's final outcome for each ticket of a run, with the saved work it resumed, and returns the escalations it
 // raised. A line already there is not written again, so a judgment that died half-way is judged again without counting twice.
+// ADR 0012, decision 11: a ticket held for the owner is escalated at its first hold; the owner's acknowledgement lifts it.
 // `outcomes`: [{ ticket, outcome: 'rejected'|'held-for-owner'|'not-obtained', finding }]; `tickets`: [{ id, paths, resume }], the paths each
 // changed and the resume its batch record froze.
 export function recordOutcomes({ instance, runId, reviewer, outcomes, tickets, at }) {
@@ -28,7 +29,7 @@ export function recordOutcomes({ instance, runId, reviewer, outcomes, tickets, a
     .map(({ ticket, outcome, finding }) => { const from = resumedFrom(instance, entryOf(ticket)?.resume); return { ticket, runId, reviewer, outcome, finding, ...(from ? { resumedFrom: from } : {}), at }; });
   append(join(instance, TICKETS), fresh);
   const all = [...seen, ...fresh], known = linesOf(join(instance, ESCALATIONS)), raised = [];
-  for (const { ticket } of outcomes) {
+  for (const { ticket, outcome } of outcomes) {
     // A ticket's lines are those under its id and under every id whose saved work it resumed, followed down the chain.
     const ids = [ticket];
     for (let i = 0; i < ids.length; i++) for (const line of all) {
@@ -37,17 +38,18 @@ export function recordOutcomes({ instance, runId, reviewer, outcomes, tickets, a
     }
     // A second time is a second batch: two reviewers rejecting the same ticket in one batch is one rejection.
     const adverse = all.filter(line => ids.some(id => same(line.ticket, id))), runIds = [...new Set(adverse.map(line => line.runId))], kinds = new Set(adverse.map(line => line.outcome));
-    const id = `ESC-${ticket}-${runId}`;
-    if (runIds.length < 2 || [...known, ...raised].some(entry => same(entry.id, id))) continue;
-    raised.push({ id, kind: kinds.size > 1 ? MIXED : KIND[[...kinds][0]], ticket, reviewer, runIds, paths: entryOf(ticket)?.paths ?? [],
+    const id = escalationId(ticket, runId);
+    if ((runIds.length < 2 && outcome !== HELD) || [...known, ...raised].some(entry => same(entry.id, id))) continue;
+    raised.push({ id, kind: runIds.length < 2 ? HELD : kinds.size > 1 ? MIXED : KIND[[...kinds][0]], ticket, reviewer, runIds, paths: entryOf(ticket)?.paths ?? [],
       findings: adverse.map(line => ({ ticket: line.ticket, runId: line.runId, reviewer: line.reviewer, outcome: line.outcome, finding: line.finding })), at });
   }
   append(join(instance, ESCALATIONS), raised);
   const before = entry => [...new Set(entry.findings.map(item => item.ticket).filter(other => !same(other, entry.ticket)).map(other => plain(String(other))))];
-  if (raised.length) appendFileSync(join(instance, LEDGER), raised.map(entry => `${at.slice(0, 10)} ESCALATED ${entry.id}: ticket ${entry.ticket}${before(entry).length ? ` (resuming the work of ${before(entry).join(', ')})` : ''} ${SAID[entry.kind]} in batches ${entry.runIds.join(' and ')}; it and every ticket related to it are blocked until the owner reviews it and runs: team-mode.mjs acknowledge ${entry.id} --instance <instance-root>. Unrelated tickets are replanned and go on.\n`).join(''));
+  if (raised.length) appendFileSync(join(instance, LEDGER), raised.map(entry => `${at.slice(0, 10)} ESCALATED ${entry.id}: ticket ${entry.ticket}${before(entry).length ? ` (resuming the work of ${before(entry).join(', ')})` : ''} ${SAID[entry.kind]} in batch${entry.runIds.length > 1 ? 'es' : ''} ${entry.runIds.join(' and ')}; it and every ticket related to it are blocked until the owner reviews it and runs: team-mode.mjs acknowledge ${entry.id} --instance <instance-root>. Unrelated tickets are replanned and go on.\n`).join(''));
   return raised;
 }
 
+export const escalationId = (ticket, runId) => `ESC-${ticket}-${runId}`;
 export const outcomesOf = (instance, runId) => linesOf(join(instance, TICKETS)).filter(line => line.runId === runId);
 export const escalationsOf = (instance, runId) => linesOf(join(instance, ESCALATIONS)).filter(entry => entry.runIds?.includes(runId));
 // Only a line written at a terminal for the escalation as it stands lifts it; the kit cannot tell such a line from a forged one.
@@ -83,7 +85,9 @@ export function exhaustion({ instance, runs, at }) {
 }
 
 // The tickets of a batch an open escalation blocks: the escalated ticket itself, a ticket whose paths overlap its
-// paths, and a ticket that depends on a blocked one, directly or through others, here or in an archived batch.
+// paths, and a ticket that depends on a blocked one, directly or through others, here or in an archived batch. A ticket held
+// for the owner also blocks a ticket that resumes its saved patch (ADR 0012, decision 11); an exhausted ticket meets its own
+// refusal there. A batch file names its resume by path; a batch record froze it with its digest.
 export function blockedTickets({ instance, tickets, archived }) {
   const open = openEscalations(instance), blocked = new Map();
   // An exhausted ticket is blocked under every id its runs were filed under.
@@ -92,11 +96,15 @@ export function blockedTickets({ instance, tickets, archived }) {
     const entry = open.find(item => ticket.paths.some(path => item.paths.some(other => overlap(path, other))));
     if (entry && !blocked.has(ticket.id.toLowerCase())) blocked.set(ticket.id.toLowerCase(), entry);
   }
-  const graph = [...archived, ...tickets];
+  const fileDigest = path => { if (isAbsolute(path) || path.split(/[\\/]/).includes('..')) return null; try { return bytesDigest(readFileSync(join(instance, path))); } catch { return null; } };
+  const graph = [...archived, ...tickets].map(ticket => {
+    const from = resumedFrom(instance, typeof ticket.resume === 'string' ? { patch: ticket.resume, digest: fileDigest(ticket.resume) } : ticket.resume)?.ticket;
+    return { ...ticket, from };
+  });
   for (let grew = true; grew;) {
     grew = false;
     for (const ticket of graph) {
-      const on = (ticket.dependsOn ?? []).find(id => blocked.has(String(id).toLowerCase()));
+      const on = [...(ticket.dependsOn ?? []), ...(blocked.get(String(ticket.from).toLowerCase())?.kind === HELD ? [ticket.from] : [])].find(id => blocked.has(String(id).toLowerCase()));
       if (on && !blocked.has(ticket.id.toLowerCase())) { blocked.set(ticket.id.toLowerCase(), blocked.get(String(on).toLowerCase())); grew = true; }
     }
   }

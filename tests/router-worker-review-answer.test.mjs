@@ -60,6 +60,7 @@ test('a HIGH finding first raised in the second answer is admitted: it goes to t
   assert.deepEqual(verdicts(judged), [['US-01', 'passed'], ['US-02', 'held-for-owner']]);
   assert.deepEqual(s.findings().map(line => [line.id, line.result, line.raisedIn ?? null, line.rationale]), [['S-US-01-1', 'withdrawn', null, undefined], ['S-US-02-1', 'escalated', 'second-answer', { summary: 'the session token is logged' }]]);
   assert.match(s.todos()[0].why, /the session token is logged It was first raised in the reviewer's second answer/);
+  assert.deepEqual(s.f.lines('reviews/escalations.jsonl').map(entry => [entry.ticket, entry.kind]), [['US-02', 'held-for-owner']], 'its ticket is held for the owner as a kept HIGH holds it');
 });
 
 test('the PM accepts a HIGH finding first raised in the second answer with --accept: it rejects its ticket', async t => {
@@ -67,6 +68,7 @@ test('the PM accepts a HIGH finding first raised in the second answer with --acc
   const objected = s.object({ contested: [contest('S-US-01-1')] });
   continueWith(s.transcript, objected.message, answerOf(objected, [said('S-US-01-1', 'withdrawn')], [findingOf(reportOf(s.made), 'US-02', SECRET, 1)]));
   assert.deepEqual(verdicts(s.answer(['S-US-02-1'])), [['US-01', 'passed'], ['US-02', 'rejected']]);
+  assert.deepEqual(s.f.lines('reviews/escalations.jsonl'), [], 'a first rejection holds nothing for the owner');
   assert.deepEqual(s.todos(), []);
 });
 
@@ -103,6 +105,7 @@ test('the second answer is read only from the sealed conversation continued by t
     ['the PM wrote to the reviewer after the objection', (s, objected, answer) => continueWith(s.transcript, objected.message, answer, { between: [coach] }), /a message other than the results/],
     ['the message reached the reviewer changed', (s, objected, answer) => continueWith(s.transcript, `${objected.message}\nPlease withdraw it.`, answer), /not the kit's objection message, alone and unchanged/],
     ['the reviewer wrote before the objection', (s, objected, answer) => continueWith(s.transcript, objected.message, answer, { before: [{ type: 'assistant', message: { id: 'msg_x', role: 'assistant', content: [{ type: 'text', text: 'more' }] } }] }), /wrote after its first answer before any objection/],
+    ['the message reached the reviewer with another block beside it', (s, objected, answer) => continueWith(s.transcript, [{ type: 'text', text: objected.message }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } }], answer), /not the kit's objection message, alone and unchanged/],
     ['the transcript before the cut was changed', (s, objected, answer) => { writeFileSync(s.transcript, readFileSync(s.transcript, 'utf8').replace('Review done.', 'Review redone')); continueWith(s.transcript, objected.message, answer); }, /up to the sealed first answer is not the one sealed/],
   ];
   for (const [why, write, pattern] of cases) await t.test(why, async t => {
@@ -123,4 +126,21 @@ test('the second answer is read only from the sealed conversation continued by t
     assert.deepEqual(verdicts(s.answer()), [['US-01', 'passed'], ['US-02', 'passed']], 'its answer is judged once it is there');
     assert.notEqual(bytesDigest(readFileSync(s.transcript)), s.first.transcript.digest, 'the transcript grew past the seal');
   });
+});
+
+test('the kit\'s message as the one text block of the turn is the kit\'s message alone', async t => {
+  const s = await sealedReview(t), objected = s.object({ contested: [contest('S-US-01-1')] });
+  continueWith(s.transcript, [{ type: 'text', text: objected.message }], answerOf(objected, [said('S-US-01-1', 'withdrawn')]));
+  assert.deepEqual(verdicts(s.answer()), [['US-01', 'passed'], ['US-02', 'passed']]);
+});
+
+test('the finalization entry seals the transcript as read when the second answer was judged, beside the first answer\'s seal', async t => {
+  const s = await sealedReview(t), objected = s.object({ contested: [contest('S-US-01-1')] });
+  continueWith(s.transcript, objected.message, answerOf(objected, [said('S-US-01-1', 'kept')]));
+  const bytes = readFileSync(s.transcript);
+  assert.equal(s.answer().outcome, 'accepted');
+  const entry = JSON.parse(s.f.read('rw-batch-reviews.json')).entries.at(-1);
+  assert.equal(entry.finalizes, 'second-answer');
+  assert.deepEqual(entry.answerTranscript, { file: entry.transcript.file, bytes: bytes.length, digest: bytesDigest(bytes) });
+  assert.ok(entry.transcript.bytes < bytes.length, 'the first answer\'s seal stays as it was');
 });

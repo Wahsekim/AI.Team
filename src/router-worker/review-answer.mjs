@@ -22,8 +22,8 @@ export function continuedFrom(bytes, { seal, objection, heading }) {
   const turns = entriesOf(bytes.subarray(cut).toString('utf8')).filter(entry => entry.type === 'user' || entry.type === 'assistant');
   need(turns.length, NOT_YET);
   if (turns[0].type !== 'user') return { refused: 'the reviewer wrote after its first answer before any objection reached it' };
-  const text = textOf(turns[0].message?.content).trim(), end = text.lastIndexOf('\nobjectionDigest: ');
-  if (!(text.startsWith(`${heading}\n`) && end !== -1 && text.slice(end + 1) === `objectionDigest: ${objection.objectionDigest}` && digest(text.slice(0, end)) === objection.objectionDigest))
+  const content = turns[0].message?.content, text = textOf(content).trim(), end = text.lastIndexOf('\nobjectionDigest: ');
+  if (!((typeof content === 'string' || (Array.isArray(content) && content.length === 1 && content[0]?.type === 'text')) && text.startsWith(`${heading}\n`) && end !== -1 && text.slice(end + 1) === `objectionDigest: ${objection.objectionDigest}` && digest(text.slice(0, end)) === objection.objectionDigest))
     return { refused: 'the first message after the first answer is not the kit\'s objection message, alone and unchanged' };
   const rest = turns.slice(1);
   if (rest.some(entry => entry.type === 'user' && !(Array.isArray(entry.message?.content) && entry.message.content.length && entry.message.content.every(block => block?.type === 'tool_result'))))
@@ -68,13 +68,14 @@ export function judgeSecondAnswer({ reviewer, transcript, accept, ...context }) 
   let bytes, file; try { file = realpathSync(transcript); bytes = readFileSync(file); } catch { need(false, `${plain(transcript)} cannot be read; nothing was recorded`); }
   need(file === seal.transcript.file, `The second answer is read from the transcript the first answer was sealed from, ${plain(seal.transcript.file)}; nothing was recorded`);
   const read = continuedFrom(bytes, { seal, objection, heading: objectionHeading(reviewer, batch.runId, record.briefAttempt) });
+  const answerTranscript = { file, bytes: bytes.length, digest: bytesDigest(bytes) };
   const gaps = read.refused ? null : read.answer ? invalidities(read.answer, { reviewer, objection, seal, brief }) : [`ANSWER_NO_REPORT: ${read.said}`];
   const added = gaps?.length === 0 ? read.answer.findings.map(finding => ({ ticket: brief.tickets.find(item => same(item.id, finding.ticket)).id, id: finding.id, rule: finding.rule, file: said(finding.file, Infinity), line: finding.line, summary: said(finding.risk) })) : [];
   const stray = accept.filter(id => !added.some(finding => same(finding.id, id)));
   need(!stray.length, `--accept ${stray.map(plain).join(', ')}: not a HIGH finding first raised in a valid second answer; nothing was recorded`);
-  if (read.refused) return finish(context, reviewer, 'no-second-answer', { unavailable: `continuation refused: ${read.refused}` });
-  if (gaps.length) return finish(context, reviewer, 'no-second-answer', { unavailable: `invalid: ${gaps.join('; ').slice(0, 1000)}` });
-  return finish(context, reviewer, 'second-answer', { answers: read.answer.answers, added, accept: accept.map(id => added.find(finding => same(finding.id, id)).id) });
+  if (read.refused) return finish(context, reviewer, 'no-second-answer', { unavailable: `continuation refused: ${read.refused}`, answerTranscript });
+  if (gaps.length) return finish(context, reviewer, 'no-second-answer', { unavailable: `invalid: ${gaps.join('; ').slice(0, 1000)}`, answerTranscript });
+  return finish(context, reviewer, 'second-answer', { answers: read.answer.answers, added, accept: accept.map(id => added.find(finding => same(finding.id, id)).id), answerTranscript });
 }
 
 // Decision 10: no second answer came; no other reviewer answers in its place.

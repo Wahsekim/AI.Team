@@ -95,3 +95,10 @@ test('a review record that is empty or cannot be read, and a marker that is no d
   g.batch('rw-a', [verdict('rw-a', 'security', 1, 16)]);
   assert.match(reviewEntryReport(g.root)[0], /^WARN agents\/lifecycle\.md: 'Review entries required from: 2026-99-99' is not a date/);
 });
+
+test('an accepted review and its finalization entry are one reviewer call (ADR 0012, decision 5)', t => {
+  const f = team(t, { entries: entry(1, 'rw-a security attempt 1') });
+  const as = extra => { const { digest: _, ...body } = verdict('rw-a', 'security', 1, 16); return sealed({ ...body, ...extra }); };
+  f.batch('rw-a', [as({ provisional: true }), as({ finalizes: 'resolve' })]);
+  assert.deepEqual(reviewEntryReport(f.root), ['PASS each of the 1 reviewer call(s) from 2026-12-10 on has its lifecycle entry']);
+});

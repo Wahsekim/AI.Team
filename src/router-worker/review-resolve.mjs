@@ -8,7 +8,7 @@ import { runCommands, confirmedOf, declaredEnv, envField } from './run-commands.
 import { BATCH_FILE, AFTER_FILE, RESOLUTION_FILE, RUN_ID, TICKET_ID, changedPaths, contentOf, entriesOf, hooksOf, plain, HOOKS_MOVED } from './batch.mjs';
 import { openBatch, intact, Refusal, IN_PROGRESS, ABANDON, HELD_REASONS, HELD_FOR_OWNER, DEPENDENCY_HELD, FILES_FAILED, waitingOn, alive, treeOf, writesOutside } from './batch-close.mjs';
 import { ticketFiles } from './ticket-files.mjs';
-import { reviewGate, verdictsOf, briefsOf, finalOf } from './review-judge.mjs';
+import { reviewGate, requireJudged, verdictsOf, briefsOf, finalOf } from './review-judge.mjs';
 import { settleOpen } from './review-dialogue.mjs';
 
 // ADR 0011, decisions 14 and 15, with the owner's answer of 2026-11-20: once the reviews are over, each ticket a review
@@ -93,6 +93,14 @@ export function setAside({ instance, productRoot, head, changed, problem, record
   } catch (error) { return { state: 'in-tree', paths, problem: plain(error?.message ?? error).slice(0, 300), ...(saved ? { patch } : {}) }; }
 }
 
+// ADR 0012, decision 5: abort finalizes a provisional review as unobjected and an objected one as not obtained, before holdUnpassed
+// weighs the verdicts. Returns why that failed, or null; a review that cannot be finalized here passes no ticket.
+export function settleForAbort(instance) {
+  const after = readJSON(join(instance, AFTER_FILE)), batch = readJSON(join(instance, BATCH_FILE));
+  if (!(intact(after, 'batch-closed') && intact(batch, 'batch-open') && batch.runId === after.runId)) return null;
+  try { settleOpen({ instance, batch, after, cause: 'abort' }); return null; } catch (error) { return plain(error?.message ?? String(error)).slice(0, 300); }
+}
+
 // ADR 0011, amendment of 2026-11-26: abort holds each ticket after flagged that no review passed, and each one resolve held.
 // Against the product's HEAD, where a resume applies; a saved patch is never written over, so a second abort finds the first one's work done.
 export function holdUnpassed({ instance, productRoot, runId }) {
@@ -102,10 +110,6 @@ export function holdUnpassed({ instance, productRoot, runId }) {
   // A record changed since after wrote it cannot say which ticket a review needed: nothing is taken out on its word.
   if (!intact(after, 'batch-closed')) return tickets.filter(ticket => ticket.changedPaths.length)
     .map(ticket => ({ ticket: ticket.id, reason: 'not-reviewed', state: 'in-tree', paths: ticket.changedPaths, problem: `${AFTER_FILE} is not the record after wrote: it was changed since after wrote it, so nothing is taken out` }));
-  // ADR 0012, decision 5: abort finalizes a provisional review as unobjected and an objected one as not obtained. One that cannot
-  // be finalized here passes no ticket.
-  const batch = readJSON(join(instance, BATCH_FILE));
-  try { if (intact(batch, 'batch-open') && batch.runId === after.runId) settleOpen({ instance, batch, after, cause: 'abort' }); } catch { /* weighed below as not reviewed */ }
   let verdicts = [];
   try { verdicts = verdictsOf(instance, after.runId); } catch { /* verdicts that cannot be read pass no ticket */ }
   const resolution = readJSON(join(instance, RESOLUTION_FILE)), byResolve = new Map((Array.isArray(resolution?.removed) ? resolution.removed : []).map(entry => [entry?.ticket, entry]));
@@ -151,8 +155,9 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
     need(!kept || (kept.stage === 'batch-resolving' && kept.runId === batch.runId && kept.afterDigest === after.digest && Array.isArray(kept.removed)), `${RESOLUTION_FILE} cannot be read, or belongs to another batch. ${ABANDON}`);
     const boundary = readBoundary(instance);
     need(boundary && ((stateOf(boundary) === 'review' && boundary.runId === batch.runId) || (kept && stateOf(boundary) === 'closed')), 'No batch is in review in this team: resolve follows the reviews of a flagged batch');
-    // ADR 0012, decision 5: resolve finalizes each provisional review, before the verdicts are read.
-    if (!kept) settleOpen({ instance, batch, after, cause: 'resolve' });
+    // ADR 0012, decision 5: resolve finalizes each provisional review, before the verdicts are read, and only once no reviewer
+    // is still to judge: a refusal leaves the PM its objection to every provisional review.
+    if (!kept) settleOpen({ instance, batch, after, cause: 'resolve', ready: () => requireJudged(instance, batch, after) });
     const reviewsDigest = digest(verdictsOf(instance, batch.runId));
     need(!kept || kept.reviewsDigest === reviewsDigest, `${RESOLUTION_FILE} was started on other verdicts than those in the team now. ${ABANDON}`);
     const { env, reason: envChanged } = declaredEnv(instance, batch);

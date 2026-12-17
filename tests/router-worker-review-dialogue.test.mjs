@@ -6,8 +6,11 @@ import { mkdirSync, rmSync, readFileSync, existsSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { abortBatch } from '../src/router-worker/batch.mjs';
-import { refusal } from './fixtures/router-worker/review.mjs';
-import { sealedReview, contest, answerOf, continueWith, SECRET } from './fixtures/router-worker/dialogue.mjs';
+import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
+import { proposeAcknowledge, acknowledgeEscalation } from '../src/router-worker/escalations.mjs';
+import { git } from './fixtures/router-worker/standing-team.mjs';
+import { refusal, ticket, batchOf, reportOf, failing, transcriptOf } from './fixtures/router-worker/review.mjs';
+import { sealedReview, contest, answerOf, continueWith, SECRET, BOUNDARIES } from './fixtures/router-worker/dialogue.mjs';
 
 const count = (text, line) => text.split('\n').filter(row => row.includes(line)).length;
 
@@ -126,4 +129,72 @@ test('rw-batch.mjs review --object records the objection and prints the message;
   assert.deepEqual(JSON.parse(judged.stdout).tickets.map(item => [item.id, item.verdict]), [['US-01', 'passed'], ['US-02', 'passed']]);
   assert.equal(f.resolve().errors, undefined);
   assert.deepEqual(f.commit().held ?? [], [], 'a withdrawn finding holds nothing');
+});
+
+test('a ticket held for the owner blocks a batch with it, with a ticket resuming its held patch, a dependent or a ticket on its files, until the owner acknowledges it', async t => {
+  const { f, object, open, todos } = await sealedReview(t);
+  assert.equal(object({ contested: [contest('S-US-01-1')] }).errors, undefined);
+  assert.deepEqual(f.noAnswer('security', 'the reviewer agent was gone').tickets.map(item => [item.id, item.verdict]), [['US-01', 'held-for-owner'], ['US-02', 'passed']]);
+  const [escalation, ...more] = f.lines('reviews/escalations.jsonl');
+  assert.deepEqual(more, []);
+  assert.deepEqual([escalation?.kind, escalation?.ticket, escalation?.runIds, escalation?.paths], ['held-for-owner', 'US-01', [open.runId], ['src/authz.js']], 'the first hold opens the block');
+  assert.match(f.ledger(), new RegExp(`ESCALATED ${escalation.id}: ticket US-01 was held for the owner in batch ${open.runId}; it and every ticket related to it are blocked`));
+  assert.match(todos()[0].steps.map(step => step.text).join(' '), new RegExp(`team-mode\\.mjs acknowledge ${escalation.id}`), 'the owner to-do says how the block is lifted');
+  assert.equal(f.resolve().errors, undefined);
+  const committed = f.commit();
+  assert.equal(committed.errors, undefined, JSON.stringify(committed.errors));
+  assert.deepEqual(committed.escalations.map(entry => entry.id), [escalation.id]);
+  git(f.product, 'checkout', '-q', '--', '.'); git(f.product, 'clean', '-fdq');
+  assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
+
+  const replan = { cause: 'Security kept its finding', feasible: 'The owner answers the finding', change: 'The token is read from the environment' };
+  const held = `reviews/held/${open.runId}/US-01.patch`;
+  assert.ok(existsSync(join(f.root, held)));
+  const blocked = async (why, ...tickets) => { const refused = refusal(await f.before(batchOf(...tickets))); assert.equal(refused?.code, 'TICKET_ESCALATED', `${why}: ${refused?.reason}`); assert.match(refused.reason, new RegExp(escalation.id), why); };
+  await blocked('the held ticket', ticket('US-01', ['src/authz.js'], { replan }));
+  await blocked('a ticket of another id resuming its held patch', ticket('US-05', ['lib/q.js'], { resume: held, replan }));
+  await blocked('a ticket that depends on it', ticket('US-06', ['lib/y.js'], { dependsOn: ['US-01'] }));
+  await blocked('a ticket on its files', ticket('US-07', ['src/authz.js']));
+
+  const proposal = proposeAcknowledge({ ...f.common, id: escalation.id });
+  assert.equal(acknowledgeEscalation({ ...f.common, id: escalation.id, confirm: proposal.digest, atTerminal: true }).errors, undefined);
+  const lifted = await f.before(batchOf(ticket('US-01', ['src/authz.js'], { replan })));
+  assert.equal(lifted.errors, undefined, JSON.stringify(lifted.errors));
+});
+
+test('a held ticket\'s block is written once with the history, however often a finalization that died is finished', async t => {
+  const { f, object } = await sealedReview(t);
+  assert.equal(object({ contested: [contest('S-US-01-1')] }).errors, undefined);
+  mkdirSync(join(f.root, 'reviews/findings.jsonl'), { recursive: true });
+  assert.ok(refusal(f.noAnswer('security', 'the reviewer agent was gone')), 'the finalization stops part-way');
+  assert.equal(f.lines('reviews/escalations.jsonl').length, 1, 'the block is written with the history');
+  rmSync(join(f.root, 'reviews/findings.jsonl'), { recursive: true });
+  assert.equal(f.resolve().errors, undefined);
+  assert.equal(f.lines('reviews/escalations.jsonl').length, 1);
+  assert.equal(count(f.ledger(), 'ESCALATED '), 1);
+});
+
+test('resolve refuses with nothing finalized while another reviewer\'s review has no verdict or waits for a second answer', async t => {
+  const s = await sealedReview(t), arch = s.f.brief('architect', ['US-01']);
+  const unchanged = why => {
+    const kept = JSON.parse(s.f.read('rw-batch-reviews.json'));
+    assert.deepEqual([kept.reviews.security.state, kept.entries.filter(entry => entry.finalizes).length, s.f.lines('reviews/tickets.jsonl').length], ['provisional', 0, 0], why);
+  };
+  assert.match(refusal(s.f.resolve()).reason, /architect has no verdict/);
+  unchanged('architect is still briefed');
+  assert.equal(s.f.judge('architect', transcriptOf(s.f, arch, { report: failing(reportOf(arch), 'US-01', BOUNDARIES) })).outcome, 'accepted');
+  assert.equal(s.object({ contested: [contest('A-US-01-1')] }, 'architect').errors, undefined);
+  assert.match(refusal(s.f.resolve()).reason, /architect's review has an objection waiting for its second answer/);
+  unchanged('architect has objected');
+  assert.equal(s.object({ contested: [contest('S-US-01-1')] }).errors, undefined, 'the PM may still object to Security');
+});
+
+test('an abort whose finalization fails still ends, and its answer and the ledger say why', async t => {
+  const { f } = await sealedReview(t);
+  mkdirSync(join(f.root, 'reviews/findings.jsonl'), { recursive: true });
+  const aborted = abortBatch(f.common);
+  assert.equal(aborted.errors, undefined, JSON.stringify(aborted.errors));
+  assert.match(aborted.unsettled ?? '', /EISDIR/);
+  assert.match(aborted.next, /The reviews of this batch could not be finalized \(.*EISDIR.*\)/);
+  assert.match(f.ledger(), /ARCHIVED WITHOUT COMMIT.*The reviews of this batch could not be finalized \(.*EISDIR/);
 });

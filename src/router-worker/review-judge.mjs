@@ -359,15 +359,26 @@ export function recordNoAnswer({ teamRoot, instanceRoot, reviewer, reason, proje
   } catch (error) { return refuse(error); }
 }
 
+// Each flagged ticket, by a trigger or an elective brief, with the reviewers it needs.
+function needsOf(instance, batch, after) {
+  const needs = new Map((after.tickets ?? []).filter(ticket => ticket.review?.required.length).map(ticket => [ticket.id, new Set(ticket.review.required)]));
+  for (const reviewer of batch.review.reviewers) for (const brief of briefsOf(instance, reviewer, batch.runId))
+    for (const item of brief.tickets.filter(entry => entry.elective)) needs.set(item.id, new Set([...(needs.get(item.id) ?? []), reviewer]));
+  return needs;
+}
+// Refuses while a reviewer a flagged ticket needs has no verdict, final or provisional: resolve checks it before it finalizes any.
+export function requireJudged(instance, batch, after, verdicts = verdictsOf(instance, batch.runId)) {
+  const unjudged = [...new Set([...needsOf(instance, batch, after).values()].flatMap(reviewers => [...reviewers]))]
+    .filter(reviewer => !finalOf(verdicts, reviewer) && !verdicts.some(entry => entry.reviewer === reviewer && entry.provisional === true));
+  need(!unjudged.length, `The review of this batch is not over: ${unjudged.join(', ')} ${unjudged.length > 1 ? 'have' : 'has'} no verdict. Brief, dispatch and judge with: rw-batch.mjs review-brief --reviewer <reviewer> --instance <instance-root>, then rw-batch.mjs review --reviewer <reviewer> --transcript <agent-*.jsonl> --instance <instance-root> (or review --no-answer "<reason>"), or abort the batch`);
+}
+
 // Why a review holds each planned commit once the reviews are over: null, "held-for-owner", "rejected" or "review-not-obtained";
 // held for the owner comes before rejected (ADR 0012, decision 11). A
 // flagged ticket, by a trigger or an elective brief, needs a passed verdict from each of its reviewers. `heldWithoutCommit`: the
 // flagged tickets with no commit that a review holds, an owner whose only change is the shared file its follower commits.
 export function reviewGate(instance, batch, after) {
-  const needs = new Map((after.tickets ?? []).filter(ticket => ticket.review?.required.length).map(ticket => [ticket.id, new Set(ticket.review.required)]));
-  for (const reviewer of batch.review.reviewers) for (const brief of briefsOf(instance, reviewer, batch.runId))
-    for (const item of brief.tickets.filter(entry => entry.elective)) needs.set(item.id, new Set([...(needs.get(item.id) ?? []), reviewer]));
-  const verdicts = verdictsOf(instance, batch.runId);
+  const needs = needsOf(instance, batch, after), verdicts = verdictsOf(instance, batch.runId);
   // The lines across batches are written before the verdict: one the verdicts do not show is a judgment lost before its
   // verdict was kept, or verdicts changed or removed. Judging the same transcript again writes no second line.
   const lost = outcomesOf(instance, batch.runId).filter(line => finalOf(verdicts, line.reviewer)?.tickets.find(item => same(item.id, line.ticket))?.verdict !== line.outcome);
@@ -382,8 +393,8 @@ export function reviewGate(instance, batch, after) {
     return outcomes.find(reason => reason === HELD_FOR_OWNER) ?? outcomes.find(reason => reason === 'rejected') ?? outcomes.find(Boolean) ?? null;
   };
   const reasons = after.commits.map(commit => reasonOf(commit.ticket)), heldWithoutCommit = [...needs.keys()].filter(id => !after.commits.some(commit => commit.ticket === id) && reasonOf(id));
-  const provisional = [...open].filter(reviewer => verdicts.some(entry => entry.reviewer === reviewer && entry.provisional === true)), unjudged = [...open].filter(reviewer => !provisional.includes(reviewer));
-  need(!unjudged.length, `The review of this batch is not over: ${unjudged.join(', ')} ${unjudged.length > 1 ? 'have' : 'has'} no verdict. Brief, dispatch and judge with: rw-batch.mjs review-brief --reviewer <reviewer> --instance <instance-root>, then rw-batch.mjs review --reviewer <reviewer> --transcript <agent-*.jsonl> --instance <instance-root> (or review --no-answer "<reason>"), or abort the batch`);
+  const provisional = [...open].filter(reviewer => verdicts.some(entry => entry.reviewer === reviewer && entry.provisional === true));
+  requireJudged(instance, batch, after, verdicts);
   need(!provisional.length, `${provisional.join(' and ')}'s verdict is provisional: resolve it first with: rw-batch.mjs resolve --instance <instance-root>, which finalizes it`);
   return { reasons, flagged: needs.size > 0, heldWithoutCommit };
 }

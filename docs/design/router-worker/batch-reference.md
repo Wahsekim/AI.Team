@@ -1942,12 +1942,21 @@ is not yet shown by a live run.
   when `escalated`), an owner to-do per escalated finding in
   `owner-todo.json`, and the ledger line `REVIEW <run> <reviewer> FINAL
   (<event>)`; then the final verdict entry and the state `final`, together.
+  The final entry has `finalizes: <event>` and is no reviewer call of its own
+  (the validator's Review entries count the first answer's call once). After
+  a judged second answer it also carries `answerTranscript: {file, bytes,
+  digest}`, the transcript as read then, beside the first answer's
+  `transcript`.
   `review`, `review --object`, `review --no-answer`, `resolve` and `abort`
   finish an intent they find first. Each of them holds the judging claim and
   the product's command lease from its checks to its last write. `resolve`
-  finalizes each provisional review and is refused while an objection waits
-  for its second answer; `abort` finalizes provisional as unobjected and
-  objected as not obtained.
+  finalizes each provisional review; it is refused, with no review
+  finalized, while a reviewer a flagged ticket needs has no verdict or an
+  objection waits for its second answer. `abort` finalizes provisional as
+  unobjected and objected as not obtained; when that fails, the abort still
+  ends, a ticket whose review is not final is held as not reviewed, and the
+  cause is in its answer (`unsettled`, and the `next` text) and its ledger
+  line.
 - **Objection.** `review --object OBJECTION.json --reviewer R`, once, on a
   provisional review with no intent: `{"contested": [{"id", "reason",
   "evidence": [{"path", "lines": [first, last]} | {"run":
@@ -1964,7 +1973,8 @@ is not yet shown by a live run.
 - **Second answer.** `review --reviewer R --transcript <the sealed file>`
   judges it once. The transcript's bytes up to the seal are unchanged; the
   first turn after them is the objection message, alone, with its digest; the
-  only other user entries are tool results. The last fenced json block of the
+  only other user entries are tool results. The objection turn is a text, or
+  one text block; any other block beside it refuses the continuation. The last fenced json block of the
   reviewer's final message is `{schemaVersion: 1, reviewer, objectionDigest,
   answers: [{id, answer: "withdrawn"|"lowered"|"kept", reason}], findings}`,
   each contested id answered once and no other; `findings` holds new HIGH
@@ -1981,6 +1991,19 @@ is not yet shown by a live run.
   escalated finding, else `rejected` with any accepted one, else `passed`;
   across reviewers held for the owner comes before rejected. `resolve` holds
   a `held-for-owner` ticket as a patch, as it holds a rejected one.
+- **Held for the owner (decision 11).** The finalization that holds a ticket
+  for the owner opens an escalation at once, in the history step: `{id:
+  "ESC-<ticket>-<run>", kind: "held-for-owner", ticket, runIds: [run], paths:
+  <its changed paths>}` in `reviews/escalations.jsonl`, and a ledger line
+  `ESCALATED`. It is written once, whatever reviewer or restart finishes the
+  finalization again. `before` refuses (`TICKET_ESCALATED`) a batch with the
+  held ticket, a ticket whose paths overlap its paths, a ticket that depends
+  on a blocked one, or a ticket that resumes the held ticket's saved patch
+  (by place or by bytes), directly or through others. The owner to-do names
+  the command that lifts it: `team-mode.mjs acknowledge <id> --instance
+  <instance-root>`, typed by the owner at an interactive terminal, as for
+  every escalation. Only this kind blocks by resume; the other kinds keep
+  their rules.
 
 ## Resolve
 
