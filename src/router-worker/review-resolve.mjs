@@ -5,7 +5,7 @@ import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { git, gitRun, acquireLease, releaseLease } from './lease.mjs';
 import { readBoundary, closeBoundary, stateOf } from './write-boundary.mjs';
 import { runCommands, confirmedOf, declaredEnv, envField } from './run-commands.mjs';
-import { BATCH_FILE, AFTER_FILE, RESOLUTION_FILE, RUN_ID, TICKET_ID, changedPaths, contentOf, entriesOf, hooksOf, plain, HOOKS_MOVED } from './batch.mjs';
+import { BATCH_FILE, AFTER_FILE, RESOLUTION_FILE, ARCHIVE, RUN_ID, TICKET_ID, changedPaths, contentOf, entriesOf, hooksOf, plain, HOOKS_MOVED } from './batch.mjs';
 import { openBatch, intact, Refusal, IN_PROGRESS, ABANDON, HELD_REASONS, HELD_FOR_OWNER, DEPENDENCY_HELD, FILES_FAILED, waitingOn, alive, treeOf, writesOutside } from './batch-close.mjs';
 import { ticketFiles } from './ticket-files.mjs';
 import { reviewGate, requireJudged, verdictsOf, briefsOf, finalOf } from './review-judge.mjs';
@@ -99,6 +99,29 @@ export function settleForAbort(instance) {
   const after = readJSON(join(instance, AFTER_FILE)), batch = readJSON(join(instance, BATCH_FILE));
   if (!(intact(after, 'batch-closed') && intact(batch, 'batch-open') && batch.runId === after.runId)) return null;
   try { settleOpen({ instance, batch, after, cause: 'abort' }); return null; } catch (error) { return plain(error?.message ?? String(error)).slice(0, 300); }
+}
+
+// ADR 0012, decision 5: a finalization an abort could not finish is finished by the next before, from the archived records,
+// with the history resolve writes, once. Returns, for each archive that still owes it, why, and the tickets its open reviews
+// cover, as blockedTickets takes blocks: those tickets, and the tickets that resume their saved work, wait for it.
+export function settleAborted(instance, ids) {
+  const owed = [];
+  for (const id of ids) {
+    const dir = join(instance, ARCHIVE, id), keptAt = join(dir, 'reviews.json'), kept = readJSON(keptAt);
+    if (!readJSON(join(dir, 'abandoned.json'))?.unsettled) continue;
+    const open = Object.values(kept?.reviews ?? {}).filter(record => record?.intent || ['provisional', 'objected'].includes(record?.state)).map(record => record.reviewer);
+    if (kept && !open.length) continue;
+    const batch = readJSON(join(dir, 'batch.json')), after = readJSON(join(dir, 'after.json'));
+    try {
+      need(intact(batch, 'batch-open') && intact(after, 'batch-closed') && batch.runId === after.runId && batch.runId === id, 'its archived batch records were changed');
+      settleOpen({ instance, batch, after, cause: 'abort', keptAt });
+    } catch (error) {
+      const covered = (kept?.entries ?? []).filter(entry => open.includes(entry?.reviewer)).flatMap(entry => entry.tickets ?? []).map(item => item?.id);
+      const tickets = (covered.length ? covered : (batch?.tickets ?? []).map(item => item?.id)).filter(item => typeof item === 'string');
+      owed.push({ id, reason: plain(error?.message ?? String(error)).slice(0, 300), ticket: tickets[0], tickets, paths: [] });
+    }
+  }
+  return owed;
 }
 
 // ADR 0011, amendment of 2026-11-26: abort holds each ticket after flagged that no review passed, and each one resolve held.

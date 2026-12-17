@@ -85,8 +85,9 @@ test('a ticket runs at most three times without a commit, whatever kept each run
   const blocked = refusal(await f.before(batchOf(file(3))));
   assert.equal(blocked?.code, 'TICKET_ESCALATED'); assert.match(blocked.reason, new RegExp(escalation.id));
   const renamed = refusal(await f.before(batchOf(ticket('US-11', ['src/list/a.js'], { resume: `left/${failed[1]}/US-01.patch`, replan: replan(3) }))));
-  assert.equal(renamed?.code, 'TICKET_ATTEMPTS_EXHAUSTED', 'a new id that resumes the saved patch meets the same escalation');
-  assert.ok(renamed.reason.includes(escalation.id)); assert.match(renamed.reason, new RegExp(`US-11 ran 3 times.*${spent[2]} as US-01 `));
+  // ADR 0012, decision 11: every open escalation blocks a ticket that resumes the saved work of a ticket it blocks, before the count is read.
+  assert.equal(renamed?.code, 'TICKET_ESCALATED', 'a new id that resumes the saved patch meets the same escalation');
+  assert.ok(renamed.reason.includes(escalation.id));
   const named = refusal(await f.before(batchOf(ticket('US-12', ['src/list/b.js'], { continues: 'US-01', replan: replan(3) }))));
   assert.equal(named?.code, 'TICKET_ATTEMPTS_EXHAUSTED', 'a new id that names the ticket it continues meets the same escalation'); assert.ok(named.reason.includes(escalation.id));
   assert.equal(f.lines('reviews/escalations.jsonl').length, 1);
