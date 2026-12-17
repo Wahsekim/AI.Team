@@ -112,21 +112,24 @@ function blocksOf({ path, diff }) {
 }
 // Over the cap, each changed path in ticket order, shown as fully as the room left allows; once not even its line fits, one line
 // names the rest while it fits and counts the others. Every character of the section counts against the cap.
-export function overCap({ whole, files }, resumed) {
+export const overCap = (diff, resumed) => cappedDiff(diff, resumed).text;
+// The same section, with the paths whose whole diff it holds.
+export function cappedDiff({ whole, files }, resumed) {
   const intro = `The diff is ${whole.length} characters, over the cap of ${DIFF_CAP}. Each changed path follows in ticket order: its whole diff while this section fits in the cap, otherwise its removed lines, otherwise a line naming it.`;
   const rest = (paths, named = 0) => `${paths.length} more changed path(s) of the tickets above are not shown here${named ? `: ${paths.slice(0, named).join(', ')}${named < paths.length ? `, and ${paths.length - named} more` : ''}` : ''}. Open each with your Read tool for its change. Their removed lines are not in this brief: report a rule that rests on them as not-checked, and do not guess.`;
   const reserved = rest(files.map(file => file.path)).length;
   let room = DIFF_CAP - [intro, ...resumed].join('\n\n').length - reserved - 2;
-  const shown = [];
+  const shown = [], wholePaths = [];
   for (const file of files) {
-    const block = blocksOf(file).find(text => text.length + 2 <= room);
-    if (block === undefined) break;
-    shown.push(block); room -= block.length + 2;
+    const blocks = blocksOf(file), at = blocks.findIndex(text => text.length + 2 <= room);
+    if (at === -1) break;
+    shown.push(blocks[at]); room -= blocks[at].length + 2;
+    if (at === 0) wholePaths.push(file.path);
   }
   const left = files.slice(shown.length).map(file => file.path);
   let named = 0;
   while (named < left.length && rest(left, named + 1).length <= reserved + room) named++;
-  return [intro, ...shown, ...(left.length ? [rest(left, named)] : []), ...resumed].join('\n\n');
+  return { text: [intro, ...shown, ...(left.length ? [rest(left, named)] : []), ...resumed].join('\n\n'), wholePaths };
 }
 
 export const REPORT = (reviewer, briefDigest) => ({ schemaVersion: 1, reviewer, briefDigest,
