@@ -1972,7 +1972,15 @@ is not yet shown by a live run.
   unobjected and objected as not obtained; when that fails, the abort still
   ends, a ticket whose review is not final is held as not reviewed, and the
   cause is in its answer (`unsettled`, and the `next` text) and its ledger
-  line.
+  line. That finalization is then owed: the next `before` finishes it first,
+  from the archive's `reviews.json`, `batch.json` and `after.json` (an
+  archive whose `abandoned.json` has `unsettled` and whose `reviews.json` still
+  has a review open or an intent), with the same history writes, once; the
+  archive's `reviews.json` then holds the final entries. While it cannot,
+  `before` refuses (`REVIEW_NOT_FINALIZED`, with the batch and the cause) a
+  batch with a ticket an open review covers, or a ticket that depends on one
+  or resumes its saved work; a batch without them opens. When the archived
+  records name no ticket, no batch opens.
 - **Objection.** `review --object OBJECTION.json --reviewer R`, once, on a
   provisional review with no intent: `{"contested": [{"id", "reason",
   "evidence": [{"path", "lines": [first, last]} | {"run":
@@ -2010,16 +2018,23 @@ is not yet shown by a live run.
 - **Held for the owner (decision 11).** The finalization that holds a ticket
   for the owner opens an escalation at once, in the history step: `{id:
   "ESC-<ticket>-<run>", kind: "held-for-owner", ticket, runIds: [run], paths:
-  <its changed paths>}` in `reviews/escalations.jsonl`, and a ledger line
-  `ESCALATED`. It is written once, whatever reviewer or restart finishes the
-  finalization again. `before` refuses (`TICKET_ESCALATED`) a batch with the
+  <its changed paths and the shared files it owns>, findings}` in
+  `reviews/escalations.jsonl`, and a ledger line `ESCALATED` naming the
+  reviewers of its findings. An acknowledgement covers the findings the
+  escalation named when it was typed: a hold by a reviewer the escalation of
+  that ticket and batch does not name writes the escalation again under the
+  same id, naming that finding too, with its own `ESCALATED` line; the last
+  line of an id is the escalation as it stands, and only an acknowledgement
+  of it lifts the block. Each line, and its ledger line, is written once,
+  whatever restart finishes the finalization again. `before` refuses (`TICKET_ESCALATED`) a batch with the
   held ticket, a ticket whose paths overlap its paths, a ticket that depends
   on a blocked one, or a ticket that resumes the held ticket's saved patch
   (by place or by bytes), directly or through others. The owner to-do names
   the command that lifts it: `team-mode.mjs acknowledge <id> --instance
   <instance-root>`, typed by the owner at an interactive terminal, as for
-  every escalation. Only this kind blocks by resume; the other kinds keep
-  their rules.
+  every escalation. Every open escalation, whatever its kind, blocks a ticket
+  that resumes the saved patch of a ticket it blocks. A resume named by path
+  is read only when it is a regular file inside the instance, not a link.
 - **A resumed patch is reviewed again by the role that held it (decision
   14).** When `after` flags a ticket whose frozen `resume` is held work (a
   patch under `reviews/held/` or `left/`, by place or by bytes), it reads the

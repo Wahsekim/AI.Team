@@ -243,9 +243,10 @@ if (['review', 'periodic', 'outside', 'scan'].includes(process.argv[2])) {
     print(objected);
     await leave();
   }
-  const silent = options['--no-answer'] !== undefined, named = ['--transcript', '--agent'].filter(flag => options[flag] !== undefined).length;
+  // An empty --transcript or --agent names nothing.
+  const silent = options['--no-answer'] !== undefined, named = ['--transcript', '--agent'].filter(flag => options[flag] !== undefined).length, empty = ['--transcript', '--agent'].some(flag => options[flag] === '');
   const scan = process.argv[2] === 'scan';
-  if ((!scan && !options['--reviewer']) || !scanReviewer(scan, options) || !options['--instance'] || (silent ? named || files.length || accept.length : named !== 1 || files.length > 1)) { console.error(USAGE); process.exit(1); }
+  if ((!scan && !options['--reviewer']) || !scanReviewer(scan, options) || !options['--instance'] || empty || (silent ? named || files.length || accept.length : named !== 1 || files.length > 1)) { console.error(USAGE); process.exit(1); }
   const root = resolve(options['--instance']), common = { teamRoot: join(root, 'kit'), instanceRoot: root, reviewer: options['--reviewer'] };
   if (silent && options['--meter'] !== undefined) { console.error(USAGE); process.exit(1); }
   let report, meter;

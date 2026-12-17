@@ -10,6 +10,11 @@ import { sealedReview, contest, answerOf, continueWith, SECRET, BOUNDARIES } fro
 const said = (id, answer) => ({ id, answer, reason: `the reviewer ${answer} it` });
 const verdicts = judged => judged.tickets.map(item => [item.id, item.verdict]);
 const results = s => s.findings().map(line => [line.id, line.result]);
+// The finalization entry seals the transcript as it was when the second answer was judged, whatever the answer was.
+const sealedAsRead = (s, bytes, why) => {
+  const entry = JSON.parse(s.f.read('rw-batch-reviews.json')).entries.at(-1);
+  assert.deepEqual([entry.finalizes, entry.answerTranscript], ['no-second-answer', { file: entry.transcript.file, bytes: bytes.length, digest: bytesDigest(bytes) }], why);
+};
 
 test('withdrawn clears a finding, lowered makes it a LOW the PM decides, kept sends it to the owner; a finding not contested is accepted by the author', async t => {
   const s = await sealedReview(t, { high: [['US-01', SECRET], ['US-01', SECRET], ['US-02', SECRET], ['US-02', SECRET]] });
@@ -85,7 +90,9 @@ test('an invalid second answer, or none, leaves each contested HIGH escalated as
   for (const [why, shape, pattern] of cases) await t.test(why, async t => {
     const s = await sealedReview(t), objected = s.object({ contested: [contest('S-US-01-1')] });
     continueWith(s.transcript, objected.message, shape(objected, s));
+    const bytes = readFileSync(s.transcript);
     assert.deepEqual(verdicts(s.answer()), [['US-01', 'held-for-owner'], ['US-02', 'passed']], why);
+    sealedAsRead(s, bytes, why);
     assert.match(s.findings()[0].rationale.reason, pattern, why);
     assert.equal(s.findings()[0].result, 'escalated');
   });
@@ -111,7 +118,9 @@ test('the second answer is read only from the sealed conversation continued by t
   for (const [why, write, pattern] of cases) await t.test(why, async t => {
     const s = await sealedReview(t), objected = s.object({ contested: [contest('S-US-01-1')] });
     write(s, objected, answerOf(objected, [said('S-US-01-1', 'withdrawn')]));
+    const bytes = readFileSync(s.transcript);
     assert.deepEqual(verdicts(s.answer()), [['US-01', 'held-for-owner'], ['US-02', 'passed']], why);
+    sealedAsRead(s, bytes, why);
     assert.match(s.findings()[0].rationale.reason, new RegExp(`^continuation refused: .*${pattern.source}`), why);
   });
   await t.test('another transcript, or one not answered yet, records nothing', async t => {

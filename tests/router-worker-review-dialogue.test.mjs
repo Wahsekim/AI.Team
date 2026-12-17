@@ -120,6 +120,7 @@ test('rw-batch.mjs review --object records the objection and prints the message;
   const file = join(f.base, 'objection.json');
   writeFileSync(file, JSON.stringify({ contested: [contest('S-US-01-1')] }));
   assert.equal(cli('--object', file, '--reviewer', 'security', '--transcript', transcript, '--instance', f.root).status, 1, 'an objection takes no transcript');
+  assert.equal(cli('--reviewer', 'security', '--transcript', '', '--instance', f.root).status, 1, 'an empty transcript is no transcript');
   const done = cli('--object', file, '--reviewer', 'security', '--instance', f.root), objected = JSON.parse(done.stdout);
   assert.equal(done.status, 0, done.stderr);
   assert.deepEqual(objected.contested, ['S-US-01-1']);
