@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { bytesDigest } from '../loop/contracts.mjs';
 import { readingOf } from './read-coverage.mjs';
 import { fenced, cutContext, cappedDiff, DIFF_CAP } from './review-brief.mjs';
@@ -16,9 +18,15 @@ export const reasonsOf = found => [...found.reduce((by, [code, detail]) => by.se
 
 const addedLines = diff => diff.split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++ ')).length;
 
-// The diff section from each eligible path's own diff; over the cap, the paths whose added lines it leaves out.
+// A path's own diff names that path alone in its headers, or nothing when it is empty.
+const ownDiff = item => { const names = patchPaths(item.diff); return names !== null && (item.diff.trim() === '' ? !names.length : names.length === 1 && names[0] === item.path); };
+
+// The diff section from each eligible path's own diff; over the cap, the paths whose added lines it leaves out; `foreign`, the
+// eligible paths whose diff names another path or a header the kit cannot parse.
 export function diffSection(diffs, isEligible, resumed) {
-  const shown = diffs.filter(item => isEligible(item.path)).map(item => ({ path: item.path, diff: cutContext(item.diff) }));
+  const eligibleDiffs = diffs.filter(item => isEligible(item.path)), foreign = eligibleDiffs.filter(item => !ownDiff(item)).map(item => item.path);
+  if (foreign.length) return { foreign };
+  const shown = eligibleDiffs.map(item => ({ path: item.path, diff: cutContext(item.diff) }));
   const whole = shown.map(item => item.diff).join('');
   if (fenced(whole, 'diff').length <= DIFF_CAP) return { text: [whole ? fenced(whole, 'diff') : 'No change of an eligible path.', ...resumed].join('\n\n'), omitted: [] };
   const { text, wholePaths } = cappedDiff({ whole, files: shown }, resumed);
@@ -63,6 +71,9 @@ function productEvidence({ snapshot, content, omitted }, path, reason) {
   if (kind === 'media' || kind === 'misnamed') return { refusal: [CODES.REQUIRED_UNDELIVERABLE, `${path} is required and cannot be given whole (${kind === 'media' ? 'an image, a PDF or a notebook' : 'named as media'})`] };
   if (kind === 'binary') return { entry: entry(kind, 'named'), named: `${path}: ${DESCRIBED.binary}` };
   if (kind === 'large' && !omitted.includes(path)) return { entry: entry(kind, 'diff'), named: `${path}: over 256 KB, judged from its diff above, which holds all its added lines` };
+  // Text that is not valid UTF-8 would reach the prompt altered, so it is named like a binary file (decision 21: byte-exact).
+  const bytes = readFileSync(join(snapshot.dir, path));
+  if (!Buffer.from(bytes.toString('utf8'), 'utf8').equals(bytes)) return { entry: entry('binary', 'named'), named: `${path}: ${DESCRIBED.binary}` };
   return { entry: entry(kind, 'whole'), whole: path };
 }
 

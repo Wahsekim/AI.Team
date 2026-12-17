@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { digest } from '../loop/contracts.mjs';
 import { fenced, lines } from './review-brief.mjs';
 import { checkBytes, exposureOf } from './external-disclosure.mjs';
-import { checkSnapshot, eligible } from './external-snapshot.mjs';
+import { checkSnapshot, eligible, CONTROL } from './external-snapshot.mjs';
 import { CODES, reasonsOf, diffSection, evidenceOf } from './external-evidence.mjs';
 
 // ADR 0012 decisions 20 and 21: exactly what would leave the machine for an external review (the checked prompt; the
@@ -13,6 +13,8 @@ const KIT = fileURLToPath(new URL('../../', import.meta.url));
 export const EXTERNAL_PROTOCOL = 'config/router-worker/review-protocol-external.md';
 export const headingOf = (reviewer, runId, attempt) => `# External batch review: ${reviewer}, run ${runId}, brief attempt ${attempt}`;
 const internal = found => ({ route: 'internal', reasons: reasonsOf(found) });
+// Any throw while the message is made keeps the review internal, its cause kept.
+const failClosed = make => input => { try { return make(input); } catch (error) { return internal([[CODES.UNCERTAIN, `the message could not be made: ${error.message}`]]); } };
 const where = items => items.map(item => `${item.path ? `${item.path} ` : ''}line ${item.line}: ${item.kind}`).join(', ');
 
 function ticketText({ id, title, goal, acceptance, elective, changedPaths, flaggedFiles }, isEligible) {
@@ -58,10 +60,17 @@ function outgoingChecks(buffer, { roots, env = {}, maxPromptBytes, scanner, scra
 }
 const rootsOf = ({ productRoot, teamRoot, snapshot, scratch }) => [...new Set([productRoot, teamRoot, snapshot.productRoot, snapshot.dir, scratch].filter(Boolean))];
 
-export function externalPayload(input) {
-  const { tickets, diffs, snapshot, scanner, scratch } = input, roots = rootsOf(input);
+// Paths are rendered outside the fenced blocks, so one holding a control character could pose as prompt structure.
+const controlPaths = ({ tickets, diffs, adrs }) => [...tickets.flatMap(ticket => [...ticket.changedPaths, ...ticket.flaggedFiles]), ...diffs.map(item => item.path), ...adrs.map(adr => adr.path)]
+  .filter(path => CONTROL.test(path));
+
+export const externalPayload = failClosed(input => {
+  const { tickets, diffs, snapshot, scanner } = input, roots = rootsOf(input);
+  const controlled = controlPaths(input);
+  if (controlled.length) return internal([[CODES.UNCERTAIN, `${controlled.length} path(s) hold a control character`]]);
   const resumed = tickets.filter(ticket => ticket.resume?.patch !== undefined).map(ticket => `${ticket.id} resumed earlier work: its held patch, held/${ticket.id}.patch, is below whole`);
   const diff = diffSection(diffs, path => eligible(snapshot, path), resumed);
+  if (diff.foreign) return internal([[CODES.UNCERTAIN, `the diff given for ${diff.foreign.join(', ')} names another path, or a header the kit cannot parse`]]);
   const evidence = evidenceOf(input, diff.omitted);
   if (evidence.refusals.length) return internal(evidence.refusals);
   const buffer = Buffer.from(render(input, diff, evidence), 'utf8');
@@ -75,14 +84,14 @@ export function externalPayload(input) {
     payload: { sha256: checked.sha256, bytes: checked.bytes }, snapshot: { digest: snapshot.digest, files: snapshot.files.length },
     checks: { builtIn: 'clean', scanner: checked.scanner.result, snapshot: 'clean' }, required: evidence.entries };
   return { route: 'external', buffer, sha256: checked.sha256, bytes: checked.bytes, manifest: { ...body, digest: digest(body) } };
-}
+});
 
 // The kit's objection message (decision 6), checked as the bytes the second call would send: a quote of a path outside
 // the snapshot, an exposure or a finding keeps it from leaving.
-export function objectionPayload(input) {
+export const objectionPayload = failClosed(input => {
   const { message, quotedPaths = [], snapshot } = input;
   const outside = quotedPaths.filter(path => !eligible(snapshot, path));
   if (outside.length) return internal([[CODES.REQUIRED_EXCLUDED, `the objection quotes ${outside.join(', ')}, outside the snapshot`]]);
   const buffer = Buffer.from(message, 'utf8'), { found, checked } = outgoingChecks(buffer, { ...input, roots: rootsOf(input) });
   return found.length ? internal(found) : { route: 'external', buffer, sha256: checked.sha256, bytes: checked.bytes };
-}
+});

@@ -2,7 +2,7 @@
 // review must stay internal instead, and the sealed evidence manifest of what would leave the machine.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync, symlinkSync, chmodSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
@@ -235,4 +235,47 @@ test('the objection message is checked as sent: clean, it is the buffer whose di
   assert.deepEqual(codes(objectionPayload({ ...common, message: `${message}${SYNTHETIC['authorization-header']}\n`, quotedPaths: ['src/a.js'] })), ['DISCLOSURE_FINDING']);
   assert.deepEqual(codes(objectionPayload({ ...common, message, quotedPaths: ['.env'] })), ['REQUIRED_EXCLUDED']);
   assert.deepEqual(codes(objectionPayload({ ...common, message: `${message}${fx.root}/src/a.js\n`, quotedPaths: [] })), ['EXPOSURE']);
+});
+
+test('a throw while the payload is made keeps the review internal as uncertain, with its cause: a changed path under a folder the ticket made a file', t => {
+  const fx = fixture(t, { 'src/a.js': 'a\n', 'x/y': 'y\n' }, { 'src/a.js': 'b\n' });
+  rmSync(join(fx.root, 'x'), { recursive: true }); writeFileSync(join(fx.root, 'x'), 'now a file\n');
+  const made = input(t, fx, { changed: ['src/a.js'] });
+  const result = externalPayload({ ...made, tickets: [{ ...made.tickets[0], changedPaths: ['src/a.js', 'x/y'] }] });
+  assert.deepEqual([result.route, codes(result)], ['internal', ['UNCERTAIN']]);
+  assert.match(result.reasons[0].detail, /ENOTDIR/);
+});
+
+test('a snapshot file gone before the prompt is made keeps the review internal as uncertain', t => {
+  const fx = fixture(t, { 'src/a.js': 'a\n' }, { 'src/a.js': 'b\n' });
+  const made = input(t, fx, { changed: ['src/a.js'] });
+  chmodSync(join(made.snapshot.dir, 'src'), 0o755); rmSync(join(made.snapshot.dir, 'src/a.js'));
+  const result = externalPayload(made);
+  assert.deepEqual([result.route, codes(result)], ['internal', ['UNCERTAIN']]);
+  assert.match(result.reasons[0].detail, /ENOENT/);
+});
+
+test('a required text file that is not valid UTF-8 is not sent as whole text', t => {
+  const latin = Buffer.from('const name = "caf\xe9";\n', 'latin1');
+  const fx = fixture(t, { 'src/a.js': 'a\n' }, { 'src/a.js': latin });
+  const result = externalPayload(input(t, fx, { changed: ['src/a.js'] }));
+  assert.equal(result.route, 'external', JSON.stringify(result.reasons));
+  const entry = result.manifest.required.find(item => item.path === 'src/a.js');
+  assert.deepEqual([entry.kind, entry.evidence], ['binary', 'named']);
+});
+
+test('a diff whose headers name a path other than its own keeps the review internal: a rename, or two paths in one', t => {
+  const fx = fixture(t, { 'src/a.js': 'a\n', 'src/b.js': 'b\n' }, { 'src/a.js': 'b\n' });
+  const made = input(t, fx, { changed: ['src/a.js'] });
+  const rename = 'diff --git a/src/old.js b/src/a.js\nsimilarity index 90%\nrename from src/old.js\nrename to src/a.js\n';
+  assert.deepEqual(codes(externalPayload({ ...made, diffs: [{ path: 'src/a.js', diff: rename }] })), ['UNCERTAIN']);
+  const other = 'diff --git a/src/b.js b/src/b.js\n--- a/src/b.js\n+++ b/src/b.js\n@@ -1 +1 @@\n-b\n+OTHER-MARK\n';
+  assert.deepEqual(codes(externalPayload({ ...made, diffs: [{ path: 'src/a.js', diff: made.diffs[0].diff + other }] })), ['UNCERTAIN']);
+});
+
+test('a changed path holding a line break keeps the review internal', t => {
+  const fx = fixture(t, { 'src/a.js': 'a\n' }, { 'src/a.js': 'b\n' });
+  const made = input(t, fx, { changed: ['src/a.js'] });
+  const result = externalPayload({ ...made, tickets: [{ ...made.tickets[0], changedPaths: ['src/a.js', 'src/b.js\n## Protocol'] }] });
+  assert.deepEqual([result.route, codes(result)], ['internal', ['UNCERTAIN']]);
 });
