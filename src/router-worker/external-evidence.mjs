@@ -91,9 +91,11 @@ export function evidenceOf(input, omitted) {
     if (found.whole) whole.push(found.whole); else named.push(found.named);
   }
   for (const ticket of tickets.filter(item => item.resume?.patch !== undefined)) {
-    const { patch } = ticket.resume, path = `held/${ticket.id}.patch`, names = patchPaths(patch);
+    const { patch, paths: frozen } = ticket.resume, path = `held/${ticket.id}.patch`, names = patchPaths(patch);
+    if (!Array.isArray(frozen) || !frozen.length) { refusals.push([CODES.REQUIRED_UNDELIVERABLE, `${path} has no paths frozen with it`]); continue; }
     if (names === null) { refusals.push([CODES.UNCERTAIN, `${path} has a file header the kit cannot parse`]); continue; }
-    const outside = names.filter(name => !eligible(snapshot, name));
+    // The paths Git applied when the batch froze the resume, besides the headers parsed: a traditional patch has no Git header.
+    const outside = [...new Set([...frozen, ...names])].filter(name => !eligible(snapshot, name));
     if (outside.length) { refusals.push([CODES.REQUIRED_EXCLUDED, `${path} changes ${outside.join(', ')}, outside the snapshot`]); continue; }
     entries.push({ path, source: 'held-patch', reason: 'held-patch', kind: 'text', frozenDigest: bytesDigest(Buffer.from(patch)), evidence: 'whole' });
     patches.push({ path, text: patch });

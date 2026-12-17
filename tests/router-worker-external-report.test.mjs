@@ -65,3 +65,14 @@ test('the second-answer validator refuses a missing, duplicate or foreign contes
     ['a new finding reusing a first-answer id', { ...validAnswer(), findings: [finding('US-01', 1)] }], ['no object', null]])
     assert.equal(valid(answer), false, what);
 });
+
+test('both validators refuse a report holding a number that is not finite, which the internal sealing would throw on', t => {
+  const first = firstValidator(briefRecord, productOf(t)), second = secondValidator(context);
+  const report = JSON.parse(JSON.stringify(validReport()).replace('"line":1,"note"', '"line":1e400,"note"'));
+  assert.equal(report.rules[0].line, Infinity);
+  assert.equal(first(report), false);
+  assert.equal(first(validReport()), true);
+  const answer = JSON.parse(JSON.stringify({ ...validAnswer(), findings: [finding('US-01', 3)] }).replace('"line":1,', '"line":-1e400,'));
+  assert.equal(answer.findings[0].line, -Infinity);
+  assert.equal(second(answer), false);
+});
