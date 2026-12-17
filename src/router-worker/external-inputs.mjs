@@ -3,6 +3,7 @@ import { join, sep } from 'node:path';
 import { bytesDigest } from '../loop/contracts.mjs';
 import { contentOf } from './batch.mjs';
 import { EXTERNAL_REPORT } from './external-report.mjs';
+import { linkDigest } from './external-evidence.mjs';
 
 // ADR 0012 decisions 14, 20 and 21: the input externalPayload checks and renders, from what reviewBrief made in memory.
 // Text is read here that the internal brief only names: each ADR and each held patch it names. Each path's own diff comes
@@ -22,10 +23,11 @@ export function payloadInput(made, { instance, snapshot, setting, scratch }) {
     report: EXTERNAL_REPORT(reviewer, briefDigest), snapshot, maxPromptBytes: setting.maxPromptBytes, scanner: null, scratch };
 }
 
-// The digest each entry of a sealed manifest's `required` holds now, read as payloadInput read it; null when it cannot be read.
+// The digest each entry of a sealed manifest's `required` holds now, read as payloadInput read it (a link's raw target);
+// null when it cannot be read.
 export function requiredNow({ instance, product, batch }, required) {
   const roots = rootsOf(instance), text = (under, path) => { try { return bytesDigest(Buffer.from(teamText(instance, under, path), 'utf8')); } catch { return null; } };
-  return required.map(({ source, path }) => source === 'product' ? contentOf(product, [path])[path]
+  return required.map(({ source, path, kind }) => source === 'product' ? (kind === 'link' ? linkDigest(product, path) : contentOf(product, [path])[path])
     : source === 'held-patch' ? text(roots.slice(0, 1), batch.tickets.find(ticket => `held/${ticket.id}.patch` === path)?.resume?.patch) : text(roots, path));
 }
 

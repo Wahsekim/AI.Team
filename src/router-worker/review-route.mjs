@@ -54,7 +54,7 @@ function claimInternal(route, brief, reason, { supersedes = null, failure = null
   claimBrief(route.instance, idsOf(route, brief), { seq, route: 'internal', provider: 'internal', briefDigest: brief.briefDigest, claimedAt: now(), ...(supersedes ? { supersedes } : {}), reason }, failure);
   return internalBrief(route, brief, reason);
 }
-const fallBack = (route, brief, claim, reason, failure = null) => claimInternal(route, brief, reason, { supersedes: claim.seq, failure });
+const fallBack = (route, brief, claim, reason) => claimInternal(route, brief, reason, { supersedes: claim.seq });
 
 // Why a brief that is not yet claimed goes to the internal reviewer, or null when it is claimed external. The batch's failure,
 // the pin and the login are checked before any snapshot: a team that never ran setup copies nothing.
@@ -78,20 +78,19 @@ function internalReason(route, brief, made) {
   return null;
 }
 
+const wholeOf = manifest => (manifest?.required ?? []).filter(entry => entry.evidence === 'whole').map(entry => entry.path);
 function callInput(route, brief, payload) {
   const { instance, batch, reviewer, setting, testOnly } = route;
   return { instance, runId: batch.runId, reviewer, attempt: brief.attempt, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin,
-    payload, schema: reportSchema, validate: firstValidator(brief, route.product), timeoutSeconds: setting.timeoutSeconds, briefDigest: brief.briefDigest,
+    payload, schema: reportSchema, validate: firstValidator(brief, route.product, wholeOf(payload?.manifest)), timeoutSeconds: setting.timeoutSeconds, briefDigest: brief.briefDigest,
     testOnlyIdentify: testOnly.identify, testOnlyProcess: testOnly.process };
 }
 
-// Decision 21: the paths of the sealed manifest whose content is not the frozen one, and those the payload holds whole that
-// the report does not list as read.
-function evidenceGaps(route, manifest, report) {
+// Decision 21: the paths of the sealed manifest whose content is not the frozen one. That the report lists as read each path
+// the payload holds whole is the call's validator's check, so an answer settled as answered never lacks one.
+function changedEvidence(route, manifest) {
   const now = requiredNow({ instance: route.instance, product: route.product, batch: route.batch }, manifest.required);
-  const read = new Set(report.filesRead.filter(entry => entry?.read === true && typeof entry.path === 'string').map(entry => entry.path));
-  return { changed: manifest.required.filter((entry, i) => now[i] !== entry.frozenDigest).map(entry => entry.path),
-    unread: manifest.required.filter(entry => entry.evidence === 'whole' && !read.has(entry.path)).map(entry => entry.path) };
+  return manifest.required.filter((entry, i) => now[i] !== entry.frozenDigest).map(entry => entry.path);
 }
 // The judged first answer, recorded as the brief's provisional verdict with the stream bytes the adapter judged as its
 // transcript. The brief on disk must be the one claimed and called with.
@@ -102,11 +101,10 @@ function recordAnswer(route, brief, claim, answer) {
     const call = callOf(route.instance, idsOf(route, brief), 'first'), named = [['the claim', claim.briefDigest], ['the recorded call', call?.briefDigest]].filter(([, value]) => value !== context.brief.briefDigest);
     need(context.brief.runId === route.batch.runId && !named.length, `${named.map(([who]) => who).join(' and ')} name another brief digest than ${route.reviewer}'s brief ${brief.attempt} of run ${route.batch.runId} (${context.brief.briefDigest}); nothing was recorded`);
     need(claim.manifest, `${route.reviewer}'s brief ${brief.attempt} has no sealed manifest; nothing was recorded`);
-    const gaps = evidenceGaps(route, claim.manifest, answer.message), moved = [...new Set([...changedSince(route.product, context.brief), ...gaps.changed])];
+    const moved = [...new Set([...changedSince(route.product, context.brief), ...changedEvidence(route, claim.manifest)])];
     need(!moved.length, `${moved.slice(0, 5).map(plain).join(', ')} changed since the brief; the review would not judge what is committed. Restore it, then run review-brief again`);
     const { streamed } = answer, bytes = readFileSync(answer.files.stream);
     need(streamed && bytes.length >= streamed.bytes && bytesDigest(bytes.subarray(0, streamed.bytes)) === streamed.digest, `The event stream of ${route.reviewer}'s call is not the one the kit judged when it settled the call; nothing was recorded`);
-    if (gaps.unread.length) return fallBack(route, brief, claim, failureReason('final-message', `the report does not list as read ${gaps.unread.slice(0, 5).map(plain).join(', ')}, which the payload holds whole`), 'final-message');
     const derived = derive(answer.message, context.brief, route.reviewer, route.product, 2);
     return { verdict: record(context, route.reviewer, { refusals: derived.refusals, tickets: derived.tickets, provider: 'codex',
       transcript: { file: answer.files.stream, bytes: streamed.bytes, digest: streamed.digest }, reportDigest: digest(answer.message) }) };

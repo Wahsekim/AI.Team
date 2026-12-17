@@ -29,7 +29,8 @@ const SCRIPT_HEADER = 'const testOnlyIdentify = bytes => bytes.subarray(0, 2).to
 export function setup(t, calls, { version } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'rw-codex-')));
   const bin = join(base, 'bin'), instance = join(base, 'team'), home = join(base, 'codex-home');
-  const callsOf = () => existsSync(join(bin, 'calls')) ? readdirSync(join(bin, 'calls')).sort((a, b) => a - b).map(n => JSON.parse(readFileSync(join(bin, 'calls', n, 'call.json'), 'utf8'))) : [];
+  // A call counts once the stand-in has written its record: its folder exists while it still reads standard input.
+  const callsOf = () => existsSync(join(bin, 'calls')) ? readdirSync(join(bin, 'calls')).sort((a, b) => a - b).map(n => join(bin, 'calls', n, 'call.json')).filter(existsSync).map(file => JSON.parse(readFileSync(file, 'utf8'))) : [];
   const probesOf = () => existsSync(join(bin, 'probes')) ? readdirSync(join(bin, 'probes')).map(n => JSON.parse(readFileSync(join(bin, 'probes', n), 'utf8'))) : [];
   t.after(() => rmSync(base, { recursive: true, force: true }));
   mkdirSync(bin); mkdirSync(instance); mkdirSync(home, { mode: 0o700 });

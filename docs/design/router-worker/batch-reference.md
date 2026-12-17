@@ -1744,7 +1744,12 @@ below is written.
   differ from the digest the batch froze, or evidence that cannot be read
   supersedes the claim and leaves the batch's failure as it was. Then the one
   first call runs for up to the frozen `timeoutSeconds` (900 by default, up
-  to 3600). A failure supersedes the claim with its class; a valid answer is
+  to 3600). A report whose `filesRead` does not list as read every path the
+  payload holds whole is an invalid final message (decision 21), refused by
+  the call's validator: the call is settled as `final-message`, and the
+  same write makes the batch's later calls internal, also after a kill
+  before the fallback claim. A failure supersedes the claim with its
+  class; a valid answer is
   recorded at once as the provisional verdict, with `provider: "codex"` and
   as its transcript the bytes of the call's event stream the adapter judged
   (their length and digest are recorded when the call is settled), and
@@ -1752,11 +1757,10 @@ below is written.
 - **Judging an answer** (fresh or settled before a kill). Nothing is
   recorded and the command refuses when the brief on disk is not the one
   the claim and the recorded call name (run, attempt, `briefDigest`), when
-  a path of the sealed manifest no longer holds its frozen content, or when
-  the stream no longer begins with the judged bytes. A report whose
-  `filesRead` does not list as read every path the payload holds whole is
-  an invalid final message (decision 21): the claim is superseded as
-  `final-message` and the batch's later calls are internal.
+  a path of the sealed manifest no longer holds its frozen content (for a
+  link, the digest of its raw target as `readlink` gives it: a link
+  retargeted or deleted is changed), or when the stream no longer begins
+  with the judged bytes.
 - **Run in the background.** The PM runs a `review-brief` that may route
   external as a background command and waits for its end: a foreground
   command of the PM's harness is stopped sooner. Stopping it is not a retry:
