@@ -1718,8 +1718,18 @@ below is written.
   external claim once its payload passed the checks, the payload's sealed
   `manifest`. A fallback is a new claim with `supersedes` and a `reason`
   (`row` of the decision 18 table, `code`, `detail`). The last claim is the
-  current one. The claims are read and written under the command lease,
-  which `review-brief` releases only while the brief itself is made.
+  current one. `review-brief` holds the command lease from the reading of
+  the claims to its last write, the brief and the call included, so a
+  second `review-brief` meanwhile refuses at once. A brief's claims are
+  accepted only as a valid history: `seq` 1 to n, each later claim
+  superseding the one before, `route` and `provider` a known pair, and the
+  brief's own `briefDigest`. Any other list refuses the command and names
+  the file.
+- **Stopped calls first.** Before any route is decided, every call of the
+  run recorded with no result is settled as stopped (`timeout`), made
+  durable before its files are deleted. A kill during one reviewer's call
+  thus makes the next brief of the batch internal (`batch-failure`),
+  whichever reviewer is routed first.
 - **Internal at once.** A brief is claimed internal, with no snapshot and no
   call, when its role is not in `roles` (`role`), when this reviewer's review
   in the batch already fell back (the earlier reason), when an earlier call of
@@ -1727,17 +1737,32 @@ below is written.
   when the brief was made by an earlier command (`--dispatch`: its
   verification output is not kept, `REQUIRED_UNDELIVERABLE`), when the team
   has no readable pin (`executable`) or the kit-owned Codex home holds no
-  login (`authentication`). The last two set the batch's failure.
+  login (`authentication`): the home must be a directory and its
+  `auth.json` a regular file, neither a link (checked by `lstat`, never
+  opened). The last two set the batch's failure.
 - **External.** Otherwise the brief is claimed external, the snapshot is made
   under `reviews/external/<run>/<reviewer>-<attempt>/snapshot`, and the
   payload is built and checked. A refused payload, a held patch whose bytes
   differ from the digest the batch froze, or evidence that cannot be read
   supersedes the claim and leaves the batch's failure as it was. Then the one
   first call runs for up to the frozen `timeoutSeconds` (900 by default, up
-  to 3600). A failure supersedes the claim with its class; a valid answer is
+  to 3600). A report whose `filesRead` does not list as read every path the
+  payload holds whole is an invalid final message (decision 21), refused by
+  the call's validator: the call is settled as `final-message`, and the
+  same write makes the batch's later calls internal, also after a kill
+  before the fallback claim. A failure supersedes the claim with its
+  class; a valid answer is
   recorded at once as the provisional verdict, with `provider: "codex"` and
-  the call's event stream as its transcript, and printed as `review` prints
-  one.
+  as its transcript the bytes of the call's event stream the adapter judged
+  (their length and digest are recorded when the call is settled), and
+  printed as `review` prints one.
+- **Judging an answer** (fresh or settled before a kill). Nothing is
+  recorded and the command refuses when the brief on disk is not the one
+  the claim and the recorded call name (run, attempt, `briefDigest`), when
+  a path of the sealed manifest no longer holds its frozen content (for a
+  link, the digest of its raw target as `readlink` gives it: a link
+  retargeted or deleted is changed), or when the stream no longer begins
+  with the judged bytes.
 - **Run in the background.** The PM runs a `review-brief` that may route
   external as a background command and waits for its end: a foreground
   command of the PM's harness is stopped sooner. Stopping it is not a retry:
@@ -1756,11 +1781,14 @@ below is written.
 - **`review`.** `review --transcript` and `review --no-answer` refuse a brief
   whose current claim is external, and, while routing is on, one with no
   claim; after the fallback claim they work as before, with both internal
-  attempts of ADR 0011 decision 17 left.
+  attempts of ADR 0011 decision 17 left. With the setting frozen off, no
+  command reads `rw-batch-external.json`.
 - **Second answer** (decisions 8 to 10 and 22, built in
   `src/router-worker/review-external.mjs`). `review --object` on a review
-  whose first answer came from the external reviewer records the objection
-  as for an internal one. Then, under the command lease, the kit reads the
+  whose first answer came from the external reviewer takes the command
+  lease and holds it until the call is settled, so no other command runs
+  between the objection and its continuation. It records the objection as
+  for an internal one. Then the kit reads the
   snapshot folder again and checks its digest against the claim's sealed
   manifest, checks the objection message as it would leave the machine (a
   quoted path outside the snapshot refuses it), and continues the first
@@ -1770,12 +1798,18 @@ below is written.
   snapshot or a refused message finalizes the review at once as
   `no-second-answer`, with nothing sent. `review --reviewer R --instance
   <root> [--accept <id> ...]`, with no transcript, then judges the settled
-  call: an answer the adapter accepted finishes as `second-answer` exactly as
-  an internal one; any other result finishes as `no-second-answer` with its
+  call under the same lease: an answer the adapter accepted finishes as
+  `second-answer` exactly as an internal one, after the same checks as a
+  first answer (the brief on disk is the one the claim and the recorded
+  second call name, every path of the sealed manifest still holds its
+  frozen content, and the stream still begins with the bytes the adapter
+  judged); otherwise it refuses and records nothing; any other result finishes as `no-second-answer` with its
   reason (`not obtained`, `invalid` or `continuation refused`), so every
   contested finding is escalated. The final entry keeps the second stream as
-  `answerTranscript`. A call stopped by a kill is settled as not obtained and
-  its thread's claim stays; an objection whose call was never launched is
+  `answerTranscript`: for an accepted answer, the length and digest of the
+  bytes the adapter judged. A call stopped by a kill is settled as not
+  obtained, also by any routed `review-brief` that runs first, without a
+  batch failure, and its thread's claim stays; an objection whose call was never launched is
   judged as not obtained. Nothing launches a second continuation, a failed
   one leaves the batch's later calls external, and `review --transcript` and
   `--no-answer` refuse such a review. An escalated contested finding's

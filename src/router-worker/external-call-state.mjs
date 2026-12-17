@@ -72,6 +72,15 @@ export const batchFailure = (instance, runId) => stateOf(instance, runId).failur
 // fallback supersedes the one before it and names its reason.
 const claimKey = ({ reviewer, attempt }) => `${reviewer}-${attempt}`;
 export const claimsOf = (instance, ids) => stateOf(instance, ids.runId).claims?.[claimKey(ids)] ?? [];
+const PROVIDERS = { external: 'codex', internal: 'internal' };
+// The current claim of the brief whose digest is `briefDigest`, or null; a list that is not a valid history refuses.
+export function currentClaim(instance, ids, briefDigest) {
+  const list = claimsOf(instance, ids);
+  const valid = list.every((entry, i) => entry.seq === i + 1 && entry.supersedes === (i ? i : undefined) && typeof entry.route === 'string' && Object.hasOwn(PROVIDERS, entry.route)
+    && PROVIDERS[entry.route] === entry.provider && entry.briefDigest === briefDigest);
+  if (!valid) throw new Error(`${EXTERNAL_FILE} holds claims of ${claimKey(ids)} that are not a valid history for its brief ${briefDigest}; nothing was done`);
+  return list.at(-1) ?? null;
+}
 // Appends `entry`, which must be the next claim; `failure`, as settleCall takes it, sets the batch's first failure in the same replacement.
 export function claimBrief(instance, ids, entry, failure = null) {
   const state = stateOf(instance, ids.runId), key = claimKey(ids), list = state.claims?.[key] ?? [];

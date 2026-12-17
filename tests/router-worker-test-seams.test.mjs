@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const ALLOWED = [
-  ['src/router-worker/review-route.mjs', '// which takes it itself. `testOnly` is for tests alone: `setting` replaces the frozen one, `base` is the setup base, and'],
+  ['src/router-worker/review-route.mjs', '// so that two commands never route at once. `testOnly` is for tests alone: `setting` replaces the frozen one, `base` is the setup base, and'],
   ['src/router-worker/review-route.mjs', 'const settingOf = (batch, testOnly) => {'],
   ['src/router-worker/review-route.mjs', 'if (!testOnly.setting) return routedSetting(batch.externalReviewer);'],
   ['src/router-worker/review-route.mjs', 'return testOnly.setting.enabled === true && testOnly.setting.released === true ? testOnly.setting : null;'],
@@ -23,13 +23,13 @@ const ALLOWED = [
   ['src/router-worker/review-route.mjs', 'export async function routeBrief({ teamRoot, instanceRoot, reviewer, tickets = [], dispatch = false, testOnly = {} }) {'],
   ['src/router-worker/review-route.mjs', 'const setting = instance && batch ? settingOf(batch, testOnly) : null;'],
   ['src/router-worker/review-route.mjs', 'const context = { teamRoot, instanceRoot, instance, batch, reviewer, setting, testOnly, product: batch.productRoot };'],
-  ['src/router-worker/review-external.mjs', '// and no internal reviewer answers in its place. `testOnly` is for tests alone, as routeBrief takes it.'],
+  ['src/router-worker/review-external.mjs', '// thread, and no internal reviewer answers in its place. `testOnly` is for tests alone, as routeBrief takes it.'],
   ['src/router-worker/review-external.mjs', 'const settingOf = (batch, testOnly) => {'],
   ['src/router-worker/review-external.mjs', 'if (!testOnly.setting) return routedSetting(batch.externalReviewer);'],
   ['src/router-worker/review-external.mjs', 'return testOnly.setting.enabled === true && testOnly.setting.released === true ? testOnly.setting : null;'],
   ['src/router-worker/review-external.mjs', 'async function continued({ instance, batch, ids, options, objection, objected, testOnly }) {'],
-  ['src/router-worker/review-external.mjs', 'const context = waiting(options), setting = settingOf(batch, testOnly), paths = reviewPaths({ instance, ...ids }), claim = claimsOf(instance, ids).at(-1);'],
-  ['src/router-worker/review-external.mjs', 'return { result: await continueCall({ instance, ...ids, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin, payload, schema: secondSchema,'],
+  ['src/router-worker/review-external.mjs', 'const context = waiting(options), setting = settingOf(batch, testOnly), paths = reviewPaths({ instance, ...ids }), claim = currentClaim(instance, ids, context.brief.briefDigest);'],
+  ['src/router-worker/review-external.mjs', 'return { result: await continueCall({ instance, ...ids, briefDigest: context.brief.briefDigest, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin, payload, schema: secondSchema,'],
   ['src/router-worker/review-external.mjs', 'validate: validatorOf(context, ids.reviewer), timeoutSeconds: setting.timeoutSeconds, testOnlyIdentify: testOnly.identify, testOnlyProcess: testOnly.process }) };'],
   ['src/router-worker/review-external.mjs', 'export async function objectExternal({ teamRoot, instanceRoot, reviewer, objection, testOnly = {} }) {'],
   ['src/router-worker/review-external.mjs', 'const sent = await continued({ instance, batch, ids, options, objection, objected, testOnly });'],

@@ -7,6 +7,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { EXTERNAL_REPORT, reportSchema, secondSchema, firstValidator, secondValidator } from '../src/router-worker/external-report.mjs';
 import { BATCH_REPORT } from '../src/router-worker/review-brief.mjs';
+import { REVIEW_FILE, VERDICTS_FILE } from '../src/router-worker/batch.mjs';
+import answer, { VARIANTS } from './support/route-answer.mjs';
+import secondAnswer from './support/second-answer.mjs';
 
 const BRIEF_DIGEST = `sha256:${'0'.repeat(64)}`, OBJECTION_DIGEST = `sha256:${'1'.repeat(64)}`, RULE = 'kit.sec.secret-in-code';
 function productOf(t) {
@@ -64,4 +67,31 @@ test('the second-answer validator refuses a missing, duplicate or foreign contes
     ['a foreign id', { ...validAnswer(), answers: [first, second, { ...first, id: 'S-US-01-9' }] }], ['another objection', { ...validAnswer(), objectionDigest: BRIEF_DIGEST }],
     ['a new finding reusing a first-answer id', { ...validAnswer(), findings: [finding('US-01', 1)] }], ['no object', null]])
     assert.equal(valid(answer), false, what);
+});
+
+test('both validators refuse a report holding a number that is not finite, which the internal sealing would throw on', t => {
+  const first = firstValidator(briefRecord, productOf(t)), second = secondValidator(context);
+  const report = JSON.parse(JSON.stringify(validReport()).replace('"line":1,"note"', '"line":1e400,"note"'));
+  assert.equal(report.rules[0].line, Infinity);
+  assert.equal(first(report), false);
+  assert.equal(first(validReport()), true);
+  const answer = JSON.parse(JSON.stringify({ ...validAnswer(), findings: [finding('US-01', 3)] }).replace('"line":1,', '"line":-1e400,'));
+  assert.equal(answer.findings[0].line, -Infinity);
+  assert.equal(second(answer), false);
+});
+
+test('every answer the routing stand-in gives conforms to the schema the kit sends', t => {
+  const instance = productOf(t), dir = join(instance, 'reviews/external/run-1/security-1/snapshot');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(instance, REVIEW_FILE('security')), JSON.stringify({ entries: [{ ...briefRecord, stage: 'review-brief', attempt: 1 }] }));
+  for (const variant of VARIANTS) conforms(reportSchema, JSON.parse(answer(dir, variant)), variant);
+});
+
+test('every second answer the continuation stand-in gives conforms to the second schema the kit sends', t => {
+  const instance = productOf(t), dir = join(instance, 'reviews/external/run-1/security-1/snapshot');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(instance, REVIEW_FILE('security')), JSON.stringify({ entries: [{ ...briefRecord, stage: 'review-brief', attempt: 1 }] }));
+  writeFileSync(join(instance, VERDICTS_FILE), JSON.stringify({ reviews: { security: { objection: { contested: ['S-US-01-1', 'S-US-01-2', 'S-US-01-3'], objectionDigest: OBJECTION_DIGEST } } } }));
+  for (const variant of [{ answers: ['withdrawn', 'lowered', 'kept'] }, { answers: ['kept'], fresh: true }, { answers: [] }])
+    conforms(secondSchema, JSON.parse(secondAnswer(dir, variant)), JSON.stringify(variant));
 });

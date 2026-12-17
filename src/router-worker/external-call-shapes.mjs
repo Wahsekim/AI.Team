@@ -39,7 +39,8 @@ export function usageOf(raw, baseline = null) {
 export const NO_USAGE = usageOf(null);
 export const USAGE_COUNTS = Object.freeze(Object.keys(FIELDS));
 
-export const answered = ({ session, usage, message, files }) => Object.freeze({ outcome: 'answered', session, usage, message, files });
+// `streamed`: the length and digest of the stream bytes the adapter judged, for the verdict's transcript.
+export const answered = ({ session, usage, message, files, streamed }) => Object.freeze({ outcome: 'answered', session, usage, message, files, ...(streamed ? { streamed } : {}) });
 export const internal = (failure, detail, usage = NO_USAGE) => Object.freeze({ outcome: 'internal', failure, later: FAILURES[failure].later, detail, usage });
 export const unaccepted = (condition, detail, { failure, usage = NO_USAGE } = {}) =>
   Object.freeze({ outcome: 'unaccepted', condition, ...(failure ? { failure } : {}), detail: `${CONDITIONS[condition]}: ${detail}`, usage });

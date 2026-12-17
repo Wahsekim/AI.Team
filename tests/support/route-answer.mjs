@@ -1,15 +1,26 @@
 // The final message the fake codex gives a routed review: the report a reviewer returns for the brief the kit made for
-// that snapshot folder, as `variant` asks: a passing one, one with a HIGH finding, one with three, or one the kit refuses.
-import { readFileSync } from 'node:fs';
+// that snapshot folder, as `variant` asks: a passing one, one with a HIGH finding, one with three, one the kit refuses, or a
+// passing one whose filesRead names the flagged files only and not every file the sealed manifest holds whole.
+import { readFileSync, existsSync } from 'node:fs';
 import { join, basename, dirname, resolve } from 'node:path';
 import { REVIEW_FILE } from '../../src/router-worker/batch.mjs';
+import { EXTERNAL_FILE } from '../../src/router-worker/external-call-state.mjs';
 import { reportOf, failing } from '../fixtures/router-worker/review.mjs';
+
+export const VARIANTS = ['pass', 'high', 'highs', 'refused', 'flagged-only'];
+const wholeIn = (instance, key) => {
+  const path = join(instance, EXTERNAL_FILE);
+  const manifest = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).claims?.[key]?.at(-1)?.manifest : null;
+  return (manifest?.required ?? []).filter(entry => entry.evidence === 'whole').map(entry => entry.path);
+};
 
 export default function answer(dir, variant = 'pass') {
   const instance = resolve(dir, '../../../../..'), [reviewer, attempt] = basename(dirname(dir)).split('-');
   const record = JSON.parse(readFileSync(join(instance, REVIEW_FILE(reviewer)), 'utf8')).entries[Number(attempt) - 1];
-  const report = { ...reportOf({ record }), readBeyondPrompt: [] };
+  const made = reportOf({ record }), flagged = made.filesRead.map(entry => entry.path);
+  const read = variant === 'flagged-only' ? flagged : [...new Set([...flagged, ...wholeIn(instance, `${reviewer}-${attempt}`)])];
+  const report = { ...made, filesRead: read.map(path => ({ path, read: true })), rules: made.rules.map(row => ({ ...row, findings: [] })), readBeyondPrompt: [] };
   const high = { high: 1, highs: 3 }[variant] ?? 0;
-  const given = variant === 'refused' ? { ...report, items: [] } : Array.from({ length: high }).reduce(made => failing(made, record.tickets[0].id, record.ruleIds[0]), report);
+  const given = variant === 'refused' ? { ...report, items: [] } : Array.from({ length: high }).reduce(acc => failing(acc, record.tickets[0].id, record.ruleIds[0]), report);
   return JSON.stringify(given);
 }

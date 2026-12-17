@@ -1,6 +1,7 @@
 import { openSync, closeSync, fstatSync, readSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { bytesDigest } from '../loop/contracts.mjs';
 import { usageOf } from './external-call-shapes.mjs';
 
 // ADR 0012 decisions 18 and 22: one codex process. Its event stream, standard error and final message go to files the
@@ -92,12 +93,14 @@ const messageOf = text => {
   try { const value = JSON.parse(text); return value && typeof value === 'object' && !Array.isArray(value) ? { value } : { problem: 'the final message is not a JSON object' }; }
   catch { return { problem: 'the final message is not JSON' }; }
 };
-const read = (path, end) => { try { const bytes = readFileSync(path); return (end === undefined ? bytes : bytes.subarray(0, end)).toString('utf8'); } catch { return ''; } };
+const bytesUpTo = (path, end) => { try { const bytes = readFileSync(path); return end === undefined ? bytes : bytes.subarray(0, end); } catch { return null; } };
+const read = (path, end) => (bytesUpTo(path, end) ?? Buffer.alloc(0)).toString('utf8');
 
 // What the call's files hold after `run`. The detail is the kit's own words, never the provider's
 // text, so no value the process saw can reach a record. `baseline` is the thread's usage before this call.
 export function judge({ adapter, files, run, timeoutSeconds, stallSeconds, baseline = null }) {
-  const stream = adapter.read(read(files.stream, run.cut)), usage = usageOf(stream.usage, baseline);
+  // One read is parsed and hashed, so the transcript sealed is the stream judged.
+  const streamBytes = bytesUpTo(files.stream, run.cut), stream = adapter.read((streamBytes ?? Buffer.alloc(0)).toString('utf8')), usage = usageOf(stream.usage, baseline);
   const unproved = Boolean(run.unproved), end = unproved ? '; the end of its process group was not established' : '';
   const at = (failure, detail) => ({ failure, detail: detail + end + (stream.malformed ? '; a line of the stream is not an event' : ''), usage, stream, unproved });
   if (run.refusal) return at('executable', run.refusal);
@@ -114,5 +117,5 @@ export function judge({ adapter, files, run, timeoutSeconds, stallSeconds, basel
     if (!stream.events) return at('executable', `the process ended${exit} without an event; the cause is uncertain (startup, configuration or an upstream failure)`);
     return at('provider', `the provider reported an error${exit}`);
   }
-  return { usage, stream, message: messageOf(read(files.last)), unproved };
+  return { usage, stream, message: messageOf(read(files.last)), unproved, streamed: streamBytes && { bytes: streamBytes.length, digest: bytesDigest(streamBytes) } };
 }
