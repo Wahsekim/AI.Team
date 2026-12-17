@@ -119,7 +119,7 @@ export function finalize({ instance, batch, after, kept, reviewer, event, answer
   const record = kept.reviews[reviewer], first = firstOf(kept, reviewer);
   need(record && first, `${reviewer}'s review of this batch has no sealed first answer`);
   const transcript = { file: record.seal.transcript.file, digest: record.seal.transcript.digest };
-  const second = first.provider === 'codex' && answerTranscript ? { answerTranscript: { file: answerTranscript.file, digest: answerTranscript.digest } } : {};
+  const second = first.provider === 'codex' && answerTranscript ? { answerTranscript: { file: answerTranscript.file, bytes: answerTranscript.bytes, digest: answerTranscript.digest } } : {};
   const tickets = finalTickets(first, { contested: record.objection?.contested ?? [], transcript, ...second, ...how });
   entered(kept, reviewer, event);
   const { digest: _, ...was } = record, next = { ...kept, reviews: { ...kept.reviews, [reviewer]: sealed({ ...was, intent: { event, at: new Date().toISOString(), tickets, ...(answerTranscript ? { answerTranscript } : {}) } }) } };

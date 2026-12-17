@@ -1813,7 +1813,8 @@ below is written.
   judged as not obtained. Nothing launches a second continuation, a failed
   one leaves the batch's later calls external, and `review --transcript` and
   `--no-answer` refuse such a review. An escalated contested finding's
-  rationale and owner to-do name the second stream and its digest beside
+  rationale names the second stream with the length and digest of the
+  judged bytes, and its owner to-do names the stream and that digest, beside
   the first. While such an objection waits, `resolve` names the judging
   command.
 - **Accounting** (decision 23). Settle reads the archived `external.json`.
