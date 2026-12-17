@@ -10,6 +10,7 @@ import { signalsTrigger } from './signals.mjs';
 import { signalsAtSettle } from './settle-signals.mjs';
 import { DELIVER_COMMAND, remotesOf } from './batch-deliver.mjs';
 import { exitNotes } from './command-exit.mjs';
+import { registerAtSettle } from './settle-findings.mjs';
 
 // ADR 0010, decision 12: usage settled per ticket. The agents the runtime metered are matched to the calls
 // of the batch, each call's transcript is checked for its frozen brief, and each ticket's measured usage is
@@ -113,7 +114,7 @@ function unmeteredUpkeep({ instance, folder, names, id, draft }) {
     ...(readable ? [] : ['BATCH_FINDINGS and REVIEW_NOT_PASSED: the records of after or of the review were missing or changed'])];
   const { upkeep, news } = upkeepAt({ instance, runId: id, triggers: readable ? coachingTriggers({ after, limits: [], findings: [], kept }) : [],
     records: { batch, after, result, settlement: { ...draft, digest: digest(draft) } } });
-  return { upkeep: { ...upkeep, coaching: { ...upkeep.coaching, notJudged } }, news };
+  return { upkeep: { ...upkeep, coaching: { ...upkeep.coaching, notJudged } }, news, register: registerAtSettle({ instance, runId: id, batch: readable ? batch : null, after: readable ? after : null }) };
 }
 const refused = error => ({ errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: error instanceof Refusal || error instanceof SettlementRefusal ? error.message : `Settlement failed: ${error?.code ?? 'the return, the meter or a transcript could not be read'}` }] });
 
@@ -163,7 +164,8 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
       findings, run: settled.run, ticketRecords: settled.ticketRecords, journalSource: 'reconstructed-after-run', methods: methodsSelected(batch.tickets), ...(exits ? { exitNotes: exits } : {}) };
     const { upkeep, news } = upkeepAt({ instance, runId: batch.runId, triggers: coachingTriggers({ after, limits: limits.filter(entry => !unmeasured.includes(entry)), findings, kept }),
       records: { batch, after, result, settlement: { ...draft, digest: digest(draft) } } });
-    const body = { ...draft, upkeep, delivery: deliveryOf(instance) };
+    const register = registerAtSettle({ instance, runId: batch.runId, batch, after });
+    const body = { ...draft, upkeep, register, delivery: deliveryOf(instance) };
     const record = { ...body, digest: digest(body) };
     keep({ instance, folder, target: at('settlement'), record, runId: batch.runId });
     // Tickets that never ran are not in the comparison: the authorization named is that of the tickets settled.
@@ -188,8 +190,8 @@ export function markNotMetered({ teamRoot, instanceRoot, reason, runId }) {
     need(oneLine(reason), 'A batch is marked as not metered with a reason: one line, at most 200 characters');
     need(!exists(target), 'This batch was already settled');
     const draft = { schemaVersion: 1, stage: 'batch-not-metered', runId: id, reason, markedAt: new Date().toISOString() };
-    const { upkeep, news } = unmeteredUpkeep({ instance, folder, names, id, draft });
-    const body = { ...draft, upkeep, delivery: deliveryOf(instance) }, record = { ...body, digest: digest(body) };
+    const { upkeep, news, register } = unmeteredUpkeep({ instance, folder, names, id, draft });
+    const body = { ...draft, upkeep, register, delivery: deliveryOf(instance) }, record = { ...body, digest: digest(body) };
     // The ledger line goes first: a batch is never passed over without its line.
     appendFileSync(join(instance, LEDGER), `${body.markedAt.slice(0, 10)} BATCH ${id} NOT METERED by rw-batch.mjs settle --not-metered: ${plain(reason)}. Its usage was not set against its authorization; ${upkeepSaid({ upkeep, news })}.\n`);
     keep({ instance, folder, target, record, runId: id });

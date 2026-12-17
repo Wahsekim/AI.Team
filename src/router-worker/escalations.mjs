@@ -14,7 +14,7 @@ const LEDGER = 'pm-decisions.md', KIND = { rejected: 'second-rejection', 'not-ob
 const SAID = { [KIND.rejected]: 'was rejected', [KIND['not-obtained']]: 'could not be reviewed', [KIND['held-for-owner']]: 'was held for the owner', [HELD]: 'was held for the owner', [MIXED]: 'was rejected or could not be reviewed' };
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 // A line that is not JSON is skipped: these files only grow, and one broken line must not hide the others.
-const linesOf = path => { let text; try { text = readFileSync(path, 'utf8'); } catch { return []; } return text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean); };
+export const linesOf = path => { let text; try { text = readFileSync(path, 'utf8'); } catch { return []; } return text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean); };
 const append = (path, rows) => { if (rows.length) appendFileSync(path, rows.map(row => JSON.stringify(row) + '\n').join('')); };
 
 // Appends a reviewer's final outcome for each ticket of a run, with the saved work it resumed, and returns the escalations it

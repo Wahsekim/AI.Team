@@ -1,0 +1,47 @@
+import { join } from 'node:path';
+import { updateLocked } from '../record-file.mjs';
+import { FINDINGS_FILE, readFindings, addFinding, findingSeenAt } from '../findings/record.mjs';
+import { TICKETS, linesOf } from './escalations.mjs';
+import { FINDINGS } from './review-dialogue.mjs';
+import { plain } from './batch.mjs';
+
+// The batch's own problems, as settle writes them to the findings register (docs/findings.md, "Written by settle").
+// Each is keyed on its source by firstSeen.ref, so a settle that runs again adds nothing twice.
+const VERB = { 'accepted-by-author': 'rejected', rejected: 'rejected', escalated: 'held', 'held-for-owner': 'held' };
+const said = (verb, ticket) => verb === 'held' ? `held ${ticket} for the owner` : `rejected ${ticket}`;
+
+function reviewProblems(instance, runId) {
+  const own = path => linesOf(join(instance, path)).filter(line => line.runId === runId);
+  const findings = own(FINDINGS);
+  if (findings.length) return findings.filter(line => ['accepted-by-author', 'escalated'].includes(line.result)).map(line => ({
+    ref: `${runId} review ${line.ticket} ${line.reviewer} ${line.id}`,
+    title: `Batch ${runId}: ${line.reviewer} ${said(VERB[line.result], line.ticket)} on ${line.id} (${line.rule}): ${line.summary}` }));
+  return own(TICKETS).filter(line => ['rejected', 'held-for-owner'].includes(line.outcome)).map(line => ({
+    ref: `${runId} review ${line.ticket} ${line.reviewer}`, title: `Batch ${runId}: ${line.reviewer} ${said(VERB[line.outcome], line.ticket)}` }));
+}
+
+// The kit runs the passed tickets' commands on the whole tree and cannot tell which ticket broke it: one finding per command.
+function checkProblems(runId, batch, after) {
+  const failed = after?.findings?.find(finding => finding.code === 'VERIFICATION_FAILED')?.commands ?? [];
+  const runs = command => (after.tickets ?? []).filter(entry => entry.status === 'passed' && (batch?.tickets?.find(own => own.id === entry.id)?.verificationCommands ?? batch?.verificationCommands ?? []).includes(command)).map(entry => entry.id);
+  return failed.map(({ command, exit, timedOut }) => ({ ref: `${runId} check ${command}`,
+    title: `Batch ${runId}: the check ${command} failed at after (${timedOut ? 'timed out' : `exit ${exit}`}), run for ${runs(command).join(', ') || 'no ticket on record'}` }));
+}
+
+const guardianProblems = (runId, after) => Object.entries(after?.runCheck?.guardian ?? {}).filter(([, raised]) => raised === true)
+  .map(([flag]) => ({ ref: `${runId} guardian ${flag}`, title: `Batch ${runId}: the Guardian flagged ${flag}` }));
+
+// `batch` and `after` are null when settle could not trust them. Never throws: a register that cannot be written is recorded as the problem.
+export function registerAtSettle({ instance, runId, batch, after, now = new Date().toISOString() }) {
+  const problems = [...reviewProblems(instance, runId), ...checkProblems(runId, batch, after), ...guardianProblems(runId, after)]
+    .map(({ ref, title }) => ({ firstSeen: { kind: 'settlement', ref: plain(ref).trim() }, title: plain(title).trim() }));
+  if (!problems.length) return { found: 0, added: 0 };
+  try {
+    const added = updateLocked({ path: join(instance, FINDINGS_FILE), load: () => readFindings(instance), caller: 'settle' }, before => {
+      const fresh = problems.filter(problem => !findingSeenAt(before, problem.firstSeen));
+      const record = fresh.reduce((record, { title, firstSeen }) => addFinding(record, { title, foundBy: 'system', firstSeen, detection: null }, now).record, before);
+      return { record, said: fresh.length };
+    });
+    return { found: problems.length, added };
+  } catch (error) { return { found: problems.length, added: null, problem: plain(`${FINDINGS_FILE}: ${error?.message ?? error}`) }; }
+}
