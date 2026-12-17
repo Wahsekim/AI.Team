@@ -460,7 +460,8 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
 // the verdicts, after's plan and the held patches on disk.
 export const DEPENDENCY_HELD = 'dependency-held';
 export const FILES_FAILED = 'ticket-files-failed';
-export const HELD_REASONS = ['rejected', 'review-not-obtained', 'verification-failed-after-removal', DEPENDENCY_HELD, FILES_FAILED];
+export const HELD_FOR_OWNER = 'held-for-owner';
+export const HELD_REASONS = [HELD_FOR_OWNER, 'rejected', 'review-not-obtained', 'verification-failed-after-removal', DEPENDENCY_HELD, FILES_FAILED];
 // Inside a batch dependsOn is a delivery dependency: a ticket is committed only when every ticket of the batch it builds on,
 // directly or through others, is delivered. `dropped`: the ids of the batch's tickets that are not. Returns, for each other
 // ticket that depends on one of them, the ids of the batch it waits on directly. before refuses a dependency later in the batch.

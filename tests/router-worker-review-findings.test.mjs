@@ -23,12 +23,15 @@ test('a HIGH finding of an accepted report is accepted by the author: its ticket
   assert.equal(verdict.outcome, 'accepted', JSON.stringify(verdict.refusals));
   assert.deepEqual(verdict.tickets.map(item => [item.id, item.verdict, item.low]), [['US-01', 'rejected', 1], ['US-02', 'passed', 2]]);
   const key = { runId: open.runId, reviewer: 'security', briefAttempt: 1, ticket: 'US-01' };
-  assert.deepEqual(verdict.tickets[0].findings, [1, 2].map(n => ({ ...key, id: `S-US-01-${n}`, rule: SECRET, file: 'src/authz.js', line: 3, result: 'accepted-by-author' })));
+  const sealed = [1, 2].map(n => ({ ...key, id: `S-US-01-${n}`, rule: SECRET, file: 'src/authz.js', line: 3, summary: 'the token leaks with the source' }));
+  assert.deepEqual(verdict.tickets[0].findings, sealed, 'the first answer is provisional: its findings have no result yet');
   assert.deepEqual(verdict.tickets[1].findings, []);
-  const kept = JSON.parse(readFileSync(join(f.root, VERDICTS_FILE), 'utf8')).entries.at(-1);
-  assert.deepEqual(kept.tickets[0].findings, verdict.tickets[0].findings, 'the results are kept in the verdicts');
-  assert.deepEqual(f.lines('reviews/tickets.jsonl').map(line => [line.ticket, line.outcome]), [['US-01', 'rejected']]);
+  assert.deepEqual(f.lines('reviews/tickets.jsonl'), []);
   assert.equal(f.resolve().errors, undefined);
+  const kept = JSON.parse(readFileSync(join(f.root, VERDICTS_FILE), 'utf8')).entries.at(-1);
+  assert.deepEqual(kept.tickets[0].findings, sealed.map(finding => ({ ...finding, result: 'accepted-by-author' })), 'resolve keeps the results in the final verdict');
+  assert.deepEqual(kept.tickets.map(item => item.low), [1, 2]);
+  assert.deepEqual(f.lines('reviews/tickets.jsonl').map(line => [line.ticket, line.outcome]), [['US-01', 'rejected']]);
   assert.deepEqual(f.commit().held.map(entry => [entry.ticket, entry.reason]), [['US-01', 'rejected']]);
 });
 

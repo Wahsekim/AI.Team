@@ -61,7 +61,8 @@ function reviewCalls({ batch, after, kept, meter }) {
   need(!flagged || kept, `The batch was reviewed, and its verdicts (${VERDICTS_FILE}) are missing; it cannot be settled`);
   const verdicts = kept?.entries ?? [];
   need(!kept || (kept.runId === batch.runId && Array.isArray(verdicts) && verdicts.every(entry => intact(entry, 'review-verdict') && entry.runId === batch.runId)), `${VERDICTS_FILE} was changed, or belongs to another batch`);
-  const judged = verdicts.filter(entry => entry.transcript);
+  // A finalization (ADR 0012, decision 5) is no reviewer call: it names the transcript of the call it finalizes.
+  const judged = verdicts.filter(entry => entry.transcript && !entry.finalizes);
   if (!judged.length) return { reviews: [], findings: [] };
   const authorizedTokens = batch.limits?.authorizationPerReviewerCall;
   need(Number.isSafeInteger(authorizedTokens), 'The batch record carries no authorization per reviewer call');
@@ -84,7 +85,7 @@ const methodsSelected = tickets => tickets.some(entry => entry?.methods) ? `meth
 function coachingTriggers({ after, limits, findings, kept }) {
   const codes = [...new Set([...(after.findings ?? []), ...findings].map(finding => finding.code))];
   const reviews = (kept?.entries ?? []).flatMap(entry => [...(entry.outcome === 'refused' ? [`${entry.reviewer} attempt ${entry.attempt} refused`] : []),
-    ...(entry.tickets ?? []).filter(item => item.verdict !== 'passed').map(item => `${item.id} ${item.verdict} by ${entry.reviewer}`)]);
+    ...(entry.provisional ? [] : entry.tickets ?? []).filter(item => item.verdict !== 'passed').map(item => `${item.id} ${item.verdict} by ${entry.reviewer}`)]);
   return [limits.length ? { code: 'LIMIT_REACHED', detail: limits.map(entry => entry.limit).join(', ') } : null,
     codes.length ? { code: 'BATCH_FINDINGS', detail: codes.join(', ') } : null,
     reviews.length ? { code: 'REVIEW_NOT_PASSED', detail: reviews.join('; ') } : null].filter(Boolean);

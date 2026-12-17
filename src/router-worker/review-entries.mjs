@@ -22,7 +22,8 @@ function batchCalls(instance) {
     let kept; try { kept = JSON.parse(text); } catch { kept = null; }
     if (!(kept?.runId === id && Array.isArray(kept.entries) && kept.entries.every(entry => intact(entry, 'review-verdict') && entry.runId === id)))
       return { problem: `${file} was changed: its reviewer calls were not matched` };
-    return { calls: kept.entries.map(entry => ({ id, reviewer: entry.reviewer, attempt: entry.attempt, date: entry.judgedAt.slice(0, 10) })) };
+    // A finalization entry (ADR 0012, decision 5) closes the call of the first answer it names; it is no call of its own.
+    return { calls: kept.entries.filter(entry => !entry.finalizes).map(entry => ({ id, reviewer: entry.reviewer, attempt: entry.attempt, date: entry.judgedAt.slice(0, 10) })) };
   });
 }
 // A line with no brief (nothing to review, not triggered) dispatched no reviewer.

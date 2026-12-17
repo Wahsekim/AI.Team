@@ -7,6 +7,7 @@ import { join, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { bytesDigest } from '../src/loop/contracts.mjs';
 import { ticket, live, runBatch, edits, reportOf, transcriptOf } from './fixtures/router-worker/review.mjs';
+import { sealedReview, contest, answerOf, continueWith } from './fixtures/router-worker/dialogue.mjs';
 
 const idOf = path => basename(path).replace(/^agent-/, '').replace(/\.jsonl$/, '');
 const cli = (f, command, ...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), command, ...argv], { encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: f.base } });
@@ -46,4 +47,16 @@ test('an agent id with no transcript, or with two, is refused with the place sea
   assert.match(two.stderr, /session-1/); assert.match(two.stderr, /session-2/);
   const after = cli(f, 'review', '--reviewer', 'security', '--transcript', path, '--instance', f.root, report);
   assert.equal(after.status, 0, 'the refusals recorded nothing: the review is still to be judged');
+});
+
+test('the second answer of an objected review is judged from the agent id too', async t => {
+  const s = await sealedReview(t);
+  const objected = s.object({ contested: [contest('S-US-01-1')] });
+  assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
+  continueWith(s.transcript, objected.message, answerOf(objected, [{ id: 'S-US-01-1', answer: 'withdrawn', reason: 'the reviewer withdrew it' }]));
+  const run = cli(s.f, 'review', '--reviewer', 'security', '--agent', idOf(s.transcript), '--instance', s.f.root);
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  const judged = JSON.parse(run.stdout);
+  assert.equal(judged.finalizes, 'second-answer');
+  assert.deepEqual(judged.tickets.map(item => [item.id, item.verdict]), [['US-01', 'passed'], ['US-02', 'passed']]);
 });

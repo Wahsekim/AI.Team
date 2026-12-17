@@ -10,6 +10,7 @@ import { runCommands, confirmedOf, declaredEnv } from './run-commands.mjs';
 import { AFTER_FILE, REVIEW_FILE, contentOf, plain } from './batch.mjs';
 import { openBatch, intact, Refusal, checkPushGate, AT_BRIEF } from './batch-close.mjs';
 import { briefsOf, verdictsOf, finalOf, headingOf, changedSince, madeBefore, briefFileOf } from './review-judge.mjs';
+import { keptOf, reviewStateOf } from './review-dialogue.mjs';
 import { READ_RULE, readingOf, linksOf, linesOf, limitOf, offsetsOf } from './read-coverage.mjs';
 import { readingListOf } from './reading-list.mjs';
 export { REVIEW_FILE };
@@ -187,6 +188,8 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
     need(boundary.wrappers[wrapper]?.duty === 'review' && boundary.wrappers[wrapper].reviewer === reviewer, `The write boundary does not judge ${reviewer}'s wrapper; it was changed`);
     const entries = briefsOf(instance, reviewer, batch.runId), verdicts = verdictsOf(instance, batch.runId), final = finalOf(verdicts, reviewer), product = batch.productRoot;
     need(!final, `${reviewer}'s review of this batch is over (${final?.outcome}); no further brief is made`);
+    // ADR 0012, decision 5: once a first answer is sealed, a restart never asks for a new one.
+    need(reviewStateOf(keptOf(instance, batch.runId), reviewer) === 'briefed', `${reviewer}'s first answer is sealed (${reviewStateOf(keptOf(instance, batch.runId), reviewer)}); no further brief is made. Object to it, judge its second answer, or run resolve`);
     // ADR 0011, decision 4: a brief may have been dispatched until a verdict judges it. One whose commands failed, or whose pinned
     // files changed, or one the earlier kit made, may be made again first: its dispatch could not be judged.
     const mine = verdicts.filter(entry => entry.reviewer === reviewer), latest = entries.at(-1);

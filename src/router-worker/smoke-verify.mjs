@@ -5,7 +5,7 @@ import { gitRun } from './lease.mjs';
 import { ARCHIVE, RUN_ID } from './batch.mjs';
 import { intact } from './batch-close.mjs';
 import { launchedAs, checkerCalled } from './run-args.mjs';
-import { headingOf, briefFileOf } from './review-judge.mjs';
+import { headingOf, briefFileOf, finalOf } from './review-judge.mjs';
 import { linksOf } from './ticket-files.mjs';
 import { archivedBatches, SMOKE_ID } from './smoke-plan.mjs';
 import { SMOKE_DIR, VERSION, COMMIT } from './smoke-evidence.mjs';
@@ -84,9 +84,9 @@ export function verifySmoke({ instance, runId }) {
   const verdicts = Array.isArray(kept?.entries) && kept.runId === batch.runId ? kept.entries.filter(entry => intact(entry, 'review-verdict') && entry.runId === batch.runId) : [];
   const observations = {};
   for (const reviewer of reviewers) {
-    const final = verdicts.find(entry => entry.reviewer === reviewer && entry.outcome === 'accepted');
+    const final = finalOf(verdicts, reviewer)?.outcome === 'accepted' ? finalOf(verdicts, reviewer) : null;
     check(`review-${reviewer}`, final?.tickets?.find(entry => entry.id === ticket.id)?.verdict === 'passed', final ? `accepted, ticket ${final.tickets.find(entry => entry.id === ticket.id)?.verdict ?? 'not judged'}` : `no accepted verdict (${verdicts.filter(entry => entry.reviewer === reviewer).map(entry => entry.outcome).join(', ') || 'none'})`);
-    const text = final?.transcript?.file ? readText(final.transcript.file) : null, intactText = text !== null && bytesDigest(text) === final.transcript.digest;
+    const text = final?.transcript?.file ? readText(final.transcript.file) : null, intactText = text !== null && bytesDigest(final.transcript.bytes ? Buffer.from(text).subarray(0, final.transcript.bytes) : text) === final.transcript.digest;
     check(`transcript-${reviewer}`, intactText, !final ? 'no accepted verdict names a transcript' : text === null ? `${final.transcript.file} cannot be read` : intactText ? 'the transcript the verdict was judged from is intact' : 'the transcript changed since it was judged');
     if (intactText) observations[reviewer] = { transcript: final.transcript.file, ...observe(text, { heading: headingOf(reviewer, batch.runId, final.briefAttempt), briefFile: briefFileOf(instance, batch.runId, reviewer, final.briefAttempt) }) };
   }

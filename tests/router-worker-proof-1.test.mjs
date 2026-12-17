@@ -113,7 +113,7 @@ function checkBatchOne(f, one) {
     assert.match(ledger, new RegExp(line), line);
   assert.deepEqual(listing(f.root, `batches/${run}`).filter(name => name.endsWith('.json')).sort(),
     ['after.json', 'batch.json', 'commit.json', 'commits.json', 'resolution.json', 'return.json', 'review-architect.json', 'review-security.json', 'reviews.json', 'settlement.json']);
-  assert.deepEqual(f.lines('reviews/tickets.jsonl').map(line => [line.ticket, line.reviewer, line.outcome]), [['US-03', 'security', 'rejected'], ['US-04', 'architect', 'not-obtained']]);
+  assert.deepEqual(f.lines('reviews/tickets.jsonl').map(line => [line.ticket, line.reviewer, line.outcome]), [['US-04', 'architect', 'not-obtained'], ['US-03', 'security', 'rejected']], 'a provisional verdict writes its outcome when resolve finalizes it');
 }
 
 function roundTrip(f) {
