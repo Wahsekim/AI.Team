@@ -58,7 +58,8 @@ const unknown = (unit, reason) => measure({ value: null, unit, numerator: null, 
 // The tickets a run committed; an aborted run names the commits the kit had made ("<ticket> <sha>"). null when no trusted record says.
 export const committedOf = run => Array.isArray(run.commit?.commits) ? run.commit.commits.map(entry => entry.ticket)
   : Array.isArray(run.abandoned?.commitsMade) ? run.abandoned.commitsMade.map(made => String(made).split(' ')[0]) : null;
-const reviewMetered = review => Number.isSafeInteger(review?.spentTokens) || review?.countedWith !== undefined;
+// An external review (ADR 0012, decision 23) spends no kit tokens: its usage is in the provider's unit, not counted here.
+const reviewMetered = review => Number.isSafeInteger(review?.spentTokens) || review?.countedWith !== undefined || review?.provider === 'codex';
 // What a metered run spent and committed; null when any of it is not known.
 export function deliveryOf(run) {
   const committed = committedOf(run), calls = run.settlement?.calls, reviews = run.settlement?.reviews ?? [];

@@ -12,7 +12,7 @@ const MARKER = /^Review entries required from:[ \t]*[*"'`]{0,2}([^*"'`\s]*)/m, L
 const isDate = text => { const time = Date.parse(`${text}T00:00:00Z`); return /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === text; };
 const readText = path => { try { return readFileSync(path, 'utf8'); } catch { return ''; } };
 const keyOf = call => `${call.id} ${call.reviewer} ${call.attempt}`;
-const saidOf = call => `${call.id} ${call.reviewer} attempt ${call.attempt} (${call.date})`;
+const saidOf = call => `${call.id} ${call.reviewer} attempt ${call.attempt}${call.provider ? ` (${call.provider})` : ''} (${call.date})`;
 
 function batchCalls(instance) {
   let ids; try { ids = readdirSync(join(instance, ARCHIVE), { withFileTypes: true }).filter(entry => entry.isDirectory() && RUN_ID.test(entry.name)).map(entry => entry.name).sort(); } catch { ids = []; }
@@ -23,7 +23,7 @@ function batchCalls(instance) {
     if (!(kept?.runId === id && Array.isArray(kept.entries) && kept.entries.every(entry => intact(entry, 'review-verdict') && entry.runId === id)))
       return { problem: `${file} was changed: its reviewer calls were not matched` };
     // A finalization entry (ADR 0012, decision 5) closes the call of the first answer it names; it is no call of its own.
-    return { calls: kept.entries.filter(entry => !entry.finalizes).map(entry => ({ id, reviewer: entry.reviewer, attempt: entry.attempt, date: entry.judgedAt.slice(0, 10) })) };
+    return { calls: kept.entries.filter(entry => !entry.finalizes).map(entry => ({ id, reviewer: entry.reviewer, attempt: entry.attempt, date: entry.judgedAt.slice(0, 10), ...(entry.provider ? { provider: entry.provider } : {}) })) };
   });
 }
 // A line with no brief (nothing to review, not triggered) dispatched no reviewer.
@@ -54,5 +54,5 @@ export function reviewEntryReport(instance) {
   const due = calls.filter(call => call.date >= from), before = calls.length - due.length, linked = linkedCounts(instance);
   const missing = due.filter(call => { const left = linked.get(keyOf(call)) ?? 0; linked.set(keyOf(call), left - 1); return left < 1; });
   if (!missing.length) return [...problems, `PASS each of the ${due.length} reviewer call(s) from ${from} on has its lifecycle entry${before ? ` (${before} recorded before)` : ''}`];
-  return [...problems, `WARN ${missing.length} of ${due.length} reviewer call(s) from ${from} on have no lifecycle entry: ${missing.slice(0, SHOWN).map(saidOf).join(', ')}${missing.length > SHOWN ? `, ... (${missing.length} in all)` : ''}; add one entry for each, with the line "- Review: <run or period id> <reviewer> attempt <n>", its estimate, the Agent-tool tokens (or measure-spawn.mjs harness_eq) and its outcome`];
+  return [...problems, `WARN ${missing.length} of ${due.length} reviewer call(s) from ${from} on have no lifecycle entry: ${missing.slice(0, SHOWN).map(saidOf).join(', ')}${missing.length > SHOWN ? `, ... (${missing.length} in all)` : ''}; add one entry for each, with the line "- Review: <run or period id> <reviewer> attempt <n>", its estimate, the Agent-tool tokens (or measure-spawn.mjs harness_eq) and its outcome${missing.some(call => call.provider) ? '; for a call answered by the external reviewer (codex), its external usage from the settlement in place of the Agent-tool tokens' : ''}`];
 }

@@ -1,10 +1,13 @@
 import { readFileSync, writeFileSync, appendFileSync, lstatSync, linkSync, rmSync, readdirSync, realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, resolve, basename } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { settleEngineRun, Refusal as SettlementRefusal } from './launch-settle.mjs';
 import { readBoundary, stateOf } from './write-boundary.mjs';
-import { BATCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, VERDICTS_FILE, ARCHIVE, RUN_ID, oneLine, plain, proposedTokens } from './batch.mjs';
+import { BATCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, VERDICTS_FILE, EXTERNAL_FILE, ARCHIVE, RUN_ID, oneLine, plain, proposedTokens } from './batch.mjs';
+import { recordedCalls } from './external-call-state.mjs';
+import { routedSetting } from './external-setting.mjs';
+import { UNAVAILABLE, NO_USAGE, USAGE_COUNTS } from './external-call-shapes.mjs';
 import { upkeepOf } from './upkeep.mjs';
 import { signalsTrigger } from './signals.mjs';
 import { signalsAtSettle } from './settle-signals.mjs';
@@ -29,7 +32,7 @@ const intact = (value, stage) => { if (!value || typeof value !== 'object') retu
 
 // The batch to settle: the one that after closed and commit has not archived yet, or an archived one by its id.
 // A batch whose archive exists is settled there: what is still in the root is a clearing that did not finish.
-const ARCHIVED = { batch: 'batch.json', after: 'after.json', result: 'return.json', settlement: 'settlement.json', reviews: 'reviews.json' };
+const ARCHIVED = { batch: 'batch.json', after: 'after.json', result: 'return.json', settlement: 'settlement.json', reviews: 'reviews.json', external: 'external.json' };
 function recordsOf(instance, runId) {
   // The folder's own name, letter for letter: a file system that ignores case does not make two ids one.
   let folders; try { folders = readdirSync(join(instance, ARCHIVE)); } catch { folders = []; }
@@ -37,7 +40,7 @@ function recordsOf(instance, runId) {
   if (runId !== undefined) { need(known(runId), 'No archived batch of that id'); return archived(runId); }
   need(exists(join(instance, AFTER_FILE)), 'No closed batch is waiting in this team; name an archived one with --run <run id>');
   const id = readJSON(join(instance, AFTER_FILE))?.runId;
-  return known(id) ? archived(id) : { names: { batch: BATCH_FILE, after: AFTER_FILE, result: RETURN_FILE, settlement: SETTLE_FILE, reviews: VERDICTS_FILE }, folder: instance, id: typeof id === 'string' && RUN_ID.test(id) ? id : null };
+  return known(id) ? archived(id) : { names: { batch: BATCH_FILE, after: AFTER_FILE, result: RETURN_FILE, settlement: SETTLE_FILE, reviews: VERDICTS_FILE, external: EXTERNAL_FILE }, folder: instance, id: typeof id === 'string' && RUN_ID.test(id) ? id : null };
 }
 const instanceRootOf = (teamRoot, instanceRoot) => {
   let instance;
@@ -56,8 +59,10 @@ function keep({ instance, folder, target, record, runId }) {
   if (folder === instance && exists(home)) place(target, join(home, 'settlement.json'));
 }
 // ADR 0011, decision 23: each judged reviewer call is set against the authorization frozen with the batch. Its meter row
-// is the main-session agent of the reviewer's wrapper whose transcript is the one the verdict was judged from.
-function reviewCalls({ batch, after, kept, meter }) {
+// is the main-session agent of the reviewer's wrapper whose transcript is the one the verdict was judged from. ADR 0012,
+// decision 23: a call the external reviewer answered is no kit call; its usage is in `external`, in the provider's unit.
+// An internal call whose brief fell back from the external reviewer names the reason, unless its role was not routed.
+function reviewCalls({ batch, after, kept, meter, claims = {} }) {
   const flagged = Object.keys(after.reviews ?? {}).length > 0;
   need(!flagged || kept, `The batch was reviewed, and its verdicts (${VERDICTS_FILE}) are missing; it cannot be settled`);
   const verdicts = kept?.entries ?? [];
@@ -71,14 +76,36 @@ function reviewCalls({ batch, after, kept, meter }) {
   const rows = (Array.isArray(meter?.subagents) ? meter.subagents : []).filter(row => !row?.workflowRunId && typeof row.file === 'string' && Number.isSafeInteger(row.harnessEq));
   // A resumed reviewer keeps one transcript across attempts: its row is the whole of that agent's usage, counted once, on the last attempt.
   const lastOf = file => judged.findLastIndex(entry => entry.transcript.file === file);
-  const findings = [], reviews = judged.map(({ reviewer, attempt, transcript }, index) => {
-    if (lastOf(transcript.file) !== index) return { reviewer, attempt, transcript: transcript.file, spentTokens: null, countedWith: judged[lastOf(transcript.file)].attempt, authorizedTokens, overrun: null };
+  const fellBack = ({ reviewer, briefAttempt }) => { const claim = claims[`${reviewer}-${briefAttempt}`]?.at(-1);
+    return claim?.route === 'internal' && claim.reason && claim.reason.code !== 'role' ? { fallback: { code: claim.reason.code, row: claim.reason.row } } : {}; };
+  const findings = [], reviews = judged.map(({ reviewer, attempt, briefAttempt, transcript, provider }, index) => {
+    if (provider === 'codex') return { reviewer, attempt, transcript: transcript.file, provider, spentTokens: null, overrun: null };
+    if (lastOf(transcript.file) !== index) return { reviewer, attempt, transcript: transcript.file, spentTokens: null, countedWith: judged[lastOf(transcript.file)].attempt, authorizedTokens, overrun: null, ...fellBack({ reviewer, briefAttempt }) };
     const row = rows.find(candidate => candidate.agentType === batch.reviewWrappers?.[reviewer] && real(candidate.file) === transcript.file);
     if (!row) findings.push({ code: 'REVIEW_NOT_METERED', reviewer, attempt, transcript: transcript.file });
-    return { reviewer, attempt, transcript: transcript.file, spentTokens: row?.harnessEq ?? null, authorizedTokens, overrun: row ? row.harnessEq > authorizedTokens : null };
+    return { reviewer, attempt, transcript: transcript.file, spentTokens: row?.harnessEq ?? null, authorizedTokens, overrun: row ? row.harnessEq > authorizedTokens : null, ...fellBack({ reviewer, briefAttempt }) };
   });
   return { reviews, findings };
 }
+// ADR 0012, decision 23: each external call of the batch with its own usage in the provider's unit, a count or unavailable;
+// a call the kit stopped is listed as stopped. Read only for a batch frozen with routing on, and absent when it recorded no
+// claim; `problem` when the file cannot be read, or when a verdict the external reviewer gave has no answered first call there.
+function externalOf(path, runId, routed, verdicts) {
+  const read = routed ? recordedCalls(path, runId) : { state: {}, calls: [] };
+  if (read.problem) return { external: { problem: read.problem }, claims: {} };
+  const answered = ({ reviewer, briefAttempt }) => read.calls.some(entry => entry.kind === 'first' && entry.reviewer === reviewer && entry.attempt === briefAttempt && !entry.call.stopped && entry.call.result?.outcome === 'answered');
+  const missing = (Array.isArray(verdicts) ? verdicts : []).filter(entry => entry?.provider === 'codex' && entry.transcript && !entry.finalizes && !answered(entry));
+  if (missing.length) return { external: { problem: `${basename(path)} holds no answered first call of ${missing.map(entry => `${entry.reviewer} brief attempt ${entry.briefAttempt}`).join(', ')}, whose verdict the external reviewer gave` }, claims: {} };
+  if (!read.calls.length && !Object.keys(read.state.claims ?? {}).length) return { external: null, claims: {} };
+  const count = value => (Number.isSafeInteger(value) && value >= 0 ? value : UNAVAILABLE);
+  return { claims: read.state.claims ?? {}, external: { failure: read.state.failure, calls: read.calls.map(({ reviewer, attempt, kind, call }) => {
+    const stopped = call.stopped === true || !call.result, usage = stopped ? {} : call.result.usage ?? {};
+    return { reviewer, attempt, call: kind, outcome: stopped ? 'stopped' : call.result.outcome, usage: { unit: NO_USAGE.unit, ...Object.fromEntries(USAGE_COUNTS.map(name => [name, count(usage[name])])) } };
+  }) } };
+}
+const sumOf = (calls, name) => (calls.some(call => call.usage[name] === UNAVAILABLE) ? UNAVAILABLE : calls.reduce((total, call) => total + call.usage[name], 0));
+const externalSaid = external => (!external ? '' : external.problem ? `; external reviewer records not read: ${plain(external.problem)}`
+  : `; external reviewer ${external.calls.length} call(s): ${sumOf(external.calls, 'input')} in, ${sumOf(external.calls, 'output')} out ${NO_USAGE.unit}`);
 // How many of the batch's tickets were frozen with a kit method, from the choice before recorded for each; the owner adjusts method use from it.
 const methodsSelected = tickets => tickets.some(entry => entry?.methods) ? `methods selected: ${tickets.filter(entry => Object.values(entry?.methods ?? {}).some(choice => choice !== 'none')).length} of ${tickets.length} tickets`
   : 'methods selected: not recorded (the batch opened before the kit recorded them)';
@@ -154,13 +181,14 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
         note: 'the call used every turn its staffing allows and stopped there; staffing changes with a mode switch whose request raises it' });
     }
     // A reviewer call over its authorization is reported; the turn limit was its brake, and no ticket is held for it.
-    const kept = readJSON(at('reviews')), { reviews, findings: reviewFindings } = reviewCalls({ batch, after, kept, meter }), over = reviews.filter(entry => entry.overrun);
+    const kept = readJSON(at('reviews')), { external, claims } = externalOf(at('external'), batch.runId, routedSetting(batch.externalReviewer), kept?.entries);
+    const { reviews, findings: reviewFindings } = reviewCalls({ batch, after, kept, meter, claims }), over = reviews.filter(entry => entry.overrun);
     const reviewCost = reviews.reduce((total, entry) => total + (entry.spentTokens ?? 0), 0), findings = [...settled.findings, ...reviewFindings];
     if (over.length) { const observed = Math.max(...over.map(entry => entry.spentTokens)); limits.push({ limit: 'authorizationPerReviewerCall', observed, current: over[0].authorizedTokens, proposal: { authorizationPerReviewerCall: proposedTokens(observed) }, reviews: over.map(({ reviewer, attempt }) => ({ reviewer, attempt })) }); }
     // Information for the owner, outside the status: a ticket that passed while its checker last saw one of its commands exit other than 0.
     const exits = exitNotes({ batch, after, calls: settled.calls });
-    const draft = { schemaVersion: 1, stage: 'batch-settled', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, settledAt: new Date().toISOString(), status: settled.status === 'clear' && !findings.length && !over.length ? 'clear' : 'review',
-      tickets, limits, calls: settled.calls, reviews, reviewCost, mainSessionTokens: Number.isSafeInteger(meter?.session?.harnessEq) ? meter.session.harnessEq : null,
+    const draft = { schemaVersion: 1, stage: 'batch-settled', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, settledAt: new Date().toISOString(), status: settled.status === 'clear' && !findings.length && !over.length && !external?.problem ? 'clear' : 'review',
+      tickets, limits, calls: settled.calls, reviews, reviewCost, ...(external ? { external } : {}), mainSessionTokens: Number.isSafeInteger(meter?.session?.harnessEq) ? meter.session.harnessEq : null,
       findings, run: settled.run, ticketRecords: settled.ticketRecords, journalSource: 'reconstructed-after-run', methods: methodsSelected(batch.tickets), ...(exits ? { exitNotes: exits } : {}) };
     const { upkeep, news } = upkeepAt({ instance, runId: batch.runId, triggers: coachingTriggers({ after, limits: limits.filter(entry => !unmeasured.includes(entry)), findings, kept }),
       records: { batch, after, result, settlement: { ...draft, digest: digest(draft) } } });
@@ -169,8 +197,8 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
     const record = { ...body, digest: digest(body) };
     keep({ instance, folder, target: at('settlement'), record, runId: batch.runId });
     // Tickets that never ran are not in the comparison: the authorization named is that of the tickets settled.
-    const authorized = tickets.reduce((total, entry) => total + entry.authorizedTokens, 0);
-    try { appendFileSync(join(instance, LEDGER), `${body.settledAt.slice(0, 10)} BATCH ${batch.runId} SETTLED (${record.status}): ${settled.run.ticketTokens} token(s) on ${tickets.length} ticket(s) of ${authorized} authorized, Guardian ${settled.run.guardianTokens ?? 'not metered'}; ${reviews.length ? `review ${reviewCost} token(s) on ${reviews.length} reviewer call(s) of ${reviews[0].authorizedTokens} authorized each${over.length ? `, over: ${over.map(entry => `${entry.reviewer} attempt ${entry.attempt}`).join(', ')}` : ''}` : 'no review'}; run gate ${settled.run.runGate}; ${body.methods}${findings.length ? `; findings: ${findings.map(finding => finding.code).join(', ')}` : ''}; ${upkeepSaid({ upkeep, news })}.\n`); }
+    const authorized = tickets.reduce((total, entry) => total + entry.authorizedTokens, 0), kit = reviews.filter(entry => !entry.provider);
+    try { appendFileSync(join(instance, LEDGER), `${body.settledAt.slice(0, 10)} BATCH ${batch.runId} SETTLED (${record.status}): ${settled.run.ticketTokens} token(s) on ${tickets.length} ticket(s) of ${authorized} authorized, Guardian ${settled.run.guardianTokens ?? 'not metered'}; ${kit.length ? `review ${reviewCost} token(s) on ${kit.length} reviewer call(s) of ${kit[0].authorizedTokens} authorized each${over.length ? `, over: ${over.map(entry => `${entry.reviewer} attempt ${entry.attempt}`).join(', ')}` : ''}` : reviews.length ? 'no kit reviewer call' : 'no review'}${externalSaid(external)}; run gate ${settled.run.runGate}; ${body.methods}${findings.length ? `; findings: ${findings.map(finding => finding.code).join(', ')}` : ''}; ${upkeepSaid({ upkeep, news })}.\n`); }
     catch { /* the record is written; the line is the PM's to add */ }
     return record;
   } catch (error) { return refused(error); }

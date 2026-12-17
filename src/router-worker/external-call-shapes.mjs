@@ -37,6 +37,7 @@ export function usageOf(raw, baseline = null) {
   return Object.freeze({ unit: 'codex-tokens', ...own, cumulative: Object.freeze(cumulative) });
 }
 export const NO_USAGE = usageOf(null);
+export const USAGE_COUNTS = Object.freeze(Object.keys(FIELDS));
 
 // `streamed`: the length and digest of the stream bytes the adapter judged, for the verdict's transcript.
 export const answered = ({ session, usage, message, files, streamed }) => Object.freeze({ outcome: 'answered', session, usage, message, files, ...(streamed ? { streamed } : {}) });

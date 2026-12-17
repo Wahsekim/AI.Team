@@ -20,7 +20,8 @@ import { LEFT_COMMAND } from './batch-close.mjs';
 import { leftAt, LEFT } from './batch-left.mjs';
 import { loadPackages, isPackagesError, packagedTicket, packageOf, PACKAGES } from './packages.mjs';
 import { checkBase } from './baseline.mjs';
-import { readSetting, frozenSetting } from './external-setting.mjs';
+import { readSetting, frozenSetting, routedSetting } from './external-setting.mjs';
+import { disposeRun, recordsFor } from './external-call-state.mjs';
 import { loadMethods, methodCatalog, selectMethods, MethodError } from './methods.mjs';
 import { unusedSetup, setupDigest, usedLine, OWNER_COMMAND as SETUP_COMMAND } from './setup.mjs';
 import { pinnedKit } from './smoke-evidence.mjs';
@@ -41,8 +42,8 @@ import { checkBatch, INPUT_ESTIMATE, REPLAN, fold, named } from './batch-form.mj
 export const BATCH_FILE = 'rw-batch.json', LAUNCH_FILE = 'rw-batch-launch.js', AFTER_FILE = 'rw-batch-after.json', PROGRESS_FILE = 'rw-batch-commits.json', RETURN_FILE = 'rw-batch-return.json', SETTLE_FILE = 'rw-batch-settlement.json', ARCHIVE = 'batches';
 // What a batch leaves in the team's root, by the name it takes in the archive. The root is cleared in this
 // order: the files that name the run go last, so a clearing that died is finished by the next commit.
-export const REVIEW_FILE = reviewer => `rw-batch-review-${reviewer}.json`, VERDICTS_FILE = 'rw-batch-reviews.json', RESOLUTION_FILE = 'rw-batch-resolution.json';
-export const RECORDS = { 'resolution.json': RESOLUTION_FILE, 'review-security.json': REVIEW_FILE('security'), 'review-architect.json': REVIEW_FILE('architect'), 'reviews.json': VERDICTS_FILE, 'launch.js': LAUNCH_FILE, 'return.json': RETURN_FILE, 'settlement.json': SETTLE_FILE, 'batch.json': BATCH_FILE, 'after.json': AFTER_FILE, 'commits.json': PROGRESS_FILE };
+export const REVIEW_FILE = reviewer => `rw-batch-review-${reviewer}.json`, VERDICTS_FILE = 'rw-batch-reviews.json', RESOLUTION_FILE = 'rw-batch-resolution.json', EXTERNAL_FILE = 'rw-batch-external.json';
+export const RECORDS = { 'resolution.json': RESOLUTION_FILE, 'review-security.json': REVIEW_FILE('security'), 'review-architect.json': REVIEW_FILE('architect'), 'reviews.json': VERDICTS_FILE, 'external.json': EXTERNAL_FILE, 'launch.js': LAUNCH_FILE, 'return.json': RETURN_FILE, 'settlement.json': SETTLE_FILE, 'batch.json': BATCH_FILE, 'after.json': AFTER_FILE, 'commits.json': PROGRESS_FILE };
 export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export { TICKET_ID };
 const SHA = /^[a-f0-9]{40}$/;
@@ -143,6 +144,7 @@ export function archiveBatch(instance, runId, records, sources) {
   for (const [name, file] of Object.entries(sources)) if (exists(join(instance, file))) copyFileSync(join(instance, file), join(staging, name));
   renameSync(staging, final);
   for (const file of Object.values(sources)) rmSync(join(instance, file), { recursive: true, force: true });
+  disposeRun(instance, runId);
 }
 
 function checkProduct(product, startAsIs) {
@@ -401,8 +403,8 @@ function withinOutput(batch, limits) {
 
 // A reviewer call past its authorization is only found at settle, after the work: a batch whose flagged tickets are estimated
 // to reach it is split before it runs. No review is lowered or skipped to make a batch fit.
-function withinReview(batch, review, authorization, history) {
-  const { over, ...estimate } = reviewEstimate({ review, tickets: batch.tickets.map(ticket => ({ id: ticket.id, paths: [...ticket.paths, ...(ticket.expectedPaths ?? [])], declared: declaredOf(ticket, batch.sensitivePaths) })), authorization, history });
+function withinReview(batch, review, authorization, history, routed) {
+  const { over, ...estimate } = reviewEstimate({ review, tickets: batch.tickets.map(ticket => ({ id: ticket.id, paths: [...ticket.paths, ...(ticket.expectedPaths ?? [])], declared: declaredOf(ticket, batch.sensitivePaths) })), authorization, history, routed });
   need(!over.length, `${over.map(entry => `${entry.said}, which reaches the authorization per reviewer call of ${authorization}. Move flagged tickets to a later batch: at most ${entry.fit} of them fit in one batch for ${entry.reviewer}`).join('; ')}. Nothing was started. Raising the authorization is the owner's decision, at an interactive terminal with team-mode.mjs limits, and not the default remedy`, 'REVIEW_OVER_AUTHORIZATION');
   return estimate;
 }
@@ -424,6 +426,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     let archives; try { archives = readdirSync(join(instance, ARCHIVE), { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name); } catch (error) { need(error.code === 'ENOENT', `${ARCHIVE}/ cannot be listed (${error.code}): no archived batch could be checked. Nothing was started`); archives = []; }
     // ADR 0012, decision 5: reviews an abort could not finalize are finalized here first; what is still owed holds only the tickets they cover.
     const owed = settleAborted(instance, archives.filter(id => !id.startsWith('.')));
+    for (const id of archives.filter(id => !id.startsWith('.'))) disposeRun(instance, id);
     const unsettled = archives.filter(id => !id.startsWith('.') && exists(join(instance, ARCHIVE, id, 'after.json')) && !settles(readJSON(join(instance, ARCHIVE, id, 'settlement.json')), id)).sort();
     need(!unsettled.length, `The usage of ${unsettled.length === 1 ? 'batch' : 'batches'} ${unsettled.slice(0, 5).map(plain).join(', ')} was not settled. Settle it first: rw-batch.mjs settle METER.json --instance <instance-root> --run ${plain(unsettled[0])}; if it cannot be measured: rw-batch.mjs settle --not-metered "<reason>" --instance <instance-root> --run ${plain(unsettled[0])}`);
     // Each archive's batch record is read once here; one that cannot be read is kept, as null, for the commits made outside the kit.
@@ -488,7 +491,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(quotable(productRoot), UNQUOTABLE);
     confirmedOnly(batch, limits);
     withinOutput(batch, limits);
-    const estimated = withinReview(batch, review, limits.authorizationPerReviewerCall, reviewedBefore);
+    const estimated = withinReview(batch, review, limits.authorizationPerReviewerCall, reviewedBefore, routedSetting(frozenSetting(external.setting))?.roles);
     const setup = setupConfirmation(instance, batch);
     // Decision 11: paths already changed are kept out of the tickets' commits, so none may lie where a ticket writes.
     const mixed = product.preexisting.filter(path => batch.tickets.some(ticket => ticket.paths.some(grant => covers(grant, path))));
@@ -665,7 +668,7 @@ export function abortBatch({ teamRoot, instanceRoot }) {
       const stamp = new Date().toISOString(), note = { schemaVersion: 1, stage: 'batch-archived-without-commit', runId: id, archivedAt: stamp, commitsMade: made, held: holds, ...(unsettled ? { unsettled } : {}), boundary: boundary ? 'closed' : 'not-restored', lockReleased,
         next: `${hooksMoved}${work}: ${traced ? `save the work each ticket left as a patch, out of the work tree, with: ${LEFT_COMMAND}, then commit by hand on the working branch, or discard, only what belongs to no ticket${stuck.length ? '; a ticket left in the work tree that no review passed is never committed by hand: once the cause named below is gone, left saves it, unless abort already saved its patch' : ''}` : unknown}.${named}${out.length || stuck.length || aside.length ? ' A held patch comes back as the resume of a ticket of a later batch, where it is checked and reviewed as that ticket\'s work.' : ''}${boundary ? '' : ' The write-boundary file is missing or was changed: the owner rebuilds it with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>'}` };
       appendFileSync(join(instance, LEDGER), `${stamp.slice(0, 10)} BATCH ${id} ARCHIVED WITHOUT COMMIT by rw-batch.mjs abort: the batch was not finished by the kit. ${work}${traced ? '' : `: ${unknown}`}.${named}\n`);
-      archiveBatch(instance, id, { 'abandoned.json': { ...note, digest: digest(note) } }, RECORDS);
+      archiveBatch(instance, id, { 'abandoned.json': { ...note, digest: digest(note) } }, recordsFor(record));
       return { ...note, digest: digest(note) };
     }
     need(exists(join(instance, BATCH_FILE)) || ours || open, 'There is no batch to abort');

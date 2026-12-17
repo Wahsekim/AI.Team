@@ -1,26 +1,33 @@
-import { readFileSync, renameSync, openSync, writeSync, fsyncSync, closeSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { bytesDigest } from '../loop/contracts.mjs';
-import { RUN_ID } from './batch.mjs';
+import { readFileSync, renameSync, openSync, writeSync, fsyncSync, closeSync, rmSync, lstatSync, readdirSync } from 'node:fs';
+import { join, basename } from 'node:path';
+import { bytesDigest, digest } from '../loop/contracts.mjs';
+import { RUN_ID, EXTERNAL_FILE, ARCHIVE, RECORDS } from './batch.mjs';
 import { STOPPED } from './external-call-shapes.mjs';
+import { routedSetting } from './external-setting.mjs';
+import { removeSnapshot } from './external-snapshot.mjs';
 
-// ADR 0012 decisions 18 and 22: the external calls of a batch, kept beside its review records. The file names its run: a
-// later batch reads none of an earlier one's state, so the next batch tries the external reviewer again.
-export const EXTERNAL_FILE = 'rw-batch-external.json';
+// ADR 0012 decisions 18 and 22: the external calls of a batch, kept beside its review records and archived with them as
+// external.json. The file names its run: a later batch reads none of an earlier one's state, so the next batch tries the
+// external reviewer again.
+export { EXTERNAL_FILE };
+// The root records a batch archives: one frozen with routing off has no external state, so a root file of that name is not its record.
+export const recordsFor = batch => (routedSetting(batch?.externalReviewer) ? RECORDS : Object.fromEntries(Object.entries(RECORDS).filter(([name]) => name !== 'external.json')));
 const fresh = runId => ({ schemaVersion: 1, runId, failure: null, calls: {} });
 // Only a missing file is a fresh state: one that cannot be read or parsed refuses the call.
-function stored(instance, runId) {
+export function storedAt(path, runId) {
   let text, state;
-  try { text = readFileSync(join(instance, EXTERNAL_FILE), 'utf8'); }
-  catch (error) { return error.code === 'ENOENT' ? { state: fresh(runId) } : { problem: `${EXTERNAL_FILE} cannot be read (${error.code ?? 'unknown'})` }; }
-  try { state = JSON.parse(text); } catch { return { problem: `${EXTERNAL_FILE} is not JSON` }; }
+  const name = basename(path);
+  try { text = readFileSync(path, 'utf8'); }
+  catch (error) { return error.code === 'ENOENT' ? { state: fresh(runId) } : { problem: `${name} cannot be read (${error.code ?? 'unknown'})` }; }
+  try { state = JSON.parse(text); } catch { return { problem: `${name} is not JSON` }; }
   const record = value => typeof value === 'object' && value !== null && !Array.isArray(value);
   if (state?.schemaVersion !== 1 || typeof state.runId !== 'string' || !RUN_ID.test(state.runId) || (state.failure !== null && !record(state.failure))
     || !record(state.calls) || !Object.values(state.calls).every(record)
     || (state.claims !== undefined && !(record(state.claims) && Object.values(state.claims).every(list => Array.isArray(list) && list.every((entry, i) => record(entry) && entry.seq === i + 1)))))
-    return { problem: `${EXTERNAL_FILE} is not a state of external calls` };
+    return { problem: `${name} is not a state of external calls` };
   return { state: state.runId === runId ? state : fresh(runId) };
 }
+const stored = (instance, runId) => storedAt(join(instance, EXTERNAL_FILE), runId);
 const stateOf = (instance, runId) => { const read = stored(instance, runId); if (read.problem) throw new Error(read.problem); return read.state; };
 export const stateProblem = (instance, runId) => stored(instance, runId).problem ?? null;
 const synced = (path, flags, write = () => {}) => { const fd = openSync(path, flags); try { write(fd); fsyncSync(fd); } finally { closeSync(fd); } };
@@ -105,11 +112,39 @@ const callsIn = state => Object.entries(state?.calls ?? {}).flatMap(([key, call]
   const [, reviewer, attempt, kind] = CALL_KEY.exec(key) ?? [];
   return kind ? [{ reviewer, attempt: Number(attempt), kind, call }] : [];
 });
+// Each recorded call of the run, read from `path`: { reviewer, attempt (the brief attempt), kind, call }; or { problem }.
+export const recordedCalls = (path, runId) => { const read = storedAt(path, runId); return read.problem ? read : { state: read.state, calls: callsIn(read.state) }; };
 
-// Abort, after a kill: a call the kit stopped before settling it is settled as stopped, before the state is archived.
+// Under the lease, before a routed brief: a call the kit stopped before settling it is settled as stopped.
 export function settleStopped(instance, runId) {
   for (const { reviewer, attempt, kind, call } of callsIn(stored(instance, runId).state))
     if (!call.result || call.stopped) earlierResult({ instance, ids: { runId, reviewer, attempt }, kind, earlier: call });
+}
+
+const isDir = path => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
+const finalIn = (kept, runId, reviewer) => {
+  const record = kept?.runId === runId ? kept.reviews?.[reviewer] : null, { digest: recorded, ...body } = record ?? {};
+  return record?.stage === 'review-state' && record.state === 'final' && recorded === digest(body);
+};
+// Once the run is archived, a review final in its archived records does not continue. Its folder loses its snapshot, HOME,
+// TMPDIR and schemas, and keeps the streams, last messages and stderr the records name by path and digest. Only a batch frozen
+// with routing on is disposed of; nothing is reached through a link, and nothing in the kit-owned Codex home is touched.
+// Best effort: what is left is finished by the next before.
+export function disposeRun(instance, runId) {
+  const archive = join(instance, ARCHIVE, runId), chain = [join(instance, 'reviews'), join(instance, 'reviews', 'external'), join(instance, 'reviews', 'external', runId)];
+  if (!RUN_ID.test(runId) || !isDir(archive) || !routedSetting(readJSON(join(archive, 'batch.json'))?.externalReviewer) || !chain.every(isDir)) return;
+  const kept = readJSON(join(archive, 'reviews.json'));
+  let names = []; try { names = readdirSync(chain.at(-1)); } catch { /* left for the next before */ }
+  for (const name of names) {
+    const [, reviewer, attempt] = /^([a-z]+)-([1-9]\d*)$/.exec(name) ?? [];
+    if (!reviewer || !finalIn(kept, runId, reviewer)) continue;
+    const paths = reviewPaths({ instance, runId, reviewer, attempt: Number(attempt) });
+    if (!isDir(paths.root)) continue;
+    // A link is removed, never followed.
+    for (const path of [paths.snapshot, paths.userHome, paths.tmp]) try { if (isDir(path)) removeSnapshot(path); else rmSync(path, { force: true }); } catch { /* left for the next before */ }
+    discard({ first: paths.first.schema, second: paths.second.schema });
+  }
 }
 
 // Decision 22 per thread: the one rollout of the thread, its size and digest, taken after a first call the kit watched to
