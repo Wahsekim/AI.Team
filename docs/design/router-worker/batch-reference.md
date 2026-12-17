@@ -1814,28 +1814,37 @@ below is written.
   one leaves the batch's later calls external, and `review --transcript` and
   `--no-answer` refuse such a review. An escalated contested finding's
   rationale names the second stream with the length and digest of the
-  judged bytes, and its owner to-do names the stream and that digest, beside
-  the first. While such an objection waits, `resolve` names the judging
+  judged bytes, and its owner to-do names the stream, that length and that
+  digest, beside the first. While such an objection waits, `resolve` names the judging
   command.
-- **Accounting** (decision 23). Settle reads the archived `external.json`.
+- **Accounting** (decision 23). Settle reads the archived `external.json`
+  of a batch frozen with routing on, and no such file otherwise.
   A verdict the external reviewer gave is a `reviews[]` row with `provider:
   codex`, no meter lookup and no authorization; `external.calls` lists each
-  call's own usage in `codex-tokens`, each count a number or `unavailable`.
+  call's own usage in `codex-tokens`, each count a number or `unavailable`;
+  a call recorded with no result is `stopped`, every count `unavailable`.
   `reviewCost` and the ledger's review tokens stay kit tokens; the ledger
   line adds the external calls apart. An internal row whose brief fell back
-  names `fallback: {code, row}`. An `external.json` that cannot be read
-  makes the settlement `review` and names the problem. The lifecycle
-  warning names such a call `(codex)`, and the review estimate at `before`
-  names a routed role.
-- **Archival and disposal.** Commit and abort archive
-  `rw-batch-external.json` as `external.json`; abort first settles a call
-  the kit stopped as stopped and deletes its files unread. Once archived,
-  each review folder loses `snapshot/`, `user-home/`, `tmp/` and the
-  schemas, and keeps the streams, last messages and stderr the records
-  name. In the kit-owned Codex home, a final review's sealed rollout is
-  deleted when its thread holds no claim and its bytes still begin with the
-  sealed ones; nothing else there is touched. Each `before` finishes a
-  disposal that died.
+  names `fallback: {code, row}`, also when its transcript is counted with a
+  later attempt. An `external.json` that cannot be read, or that holds no
+  answered first call for a verdict the external reviewer gave (same
+  reviewer and brief attempt), makes the settlement `review` and names the
+  problem. The lifecycle warning names such a call `(codex)`, and the review
+  estimate at `before` names a routed role and gives its row `provider:
+  codex`.
+- **Archival and disposal.** For a batch frozen with routing on, commit
+  and abort archive `rw-batch-external.json` as `external.json`, as it is:
+  abort settles no call, and a call recorded with no result keeps its
+  files. With routing frozen off the root file is not the batch's: it is
+  neither archived nor removed. Once archived, the folder of a review final
+  in the archived `reviews.json` loses `snapshot/`, `user-home/`, `tmp/` and
+  the schemas, and keeps the streams, last messages and stderr the records
+  name; a review not yet final keeps them until a `before` finalizes it.
+  Disposal skips a run or review folder reached through a link (`reviews`,
+  `reviews/external`, the run and review folders must be directories), and
+  removes a link inside a review folder without following it. Nothing in
+  the kit-owned Codex home is touched. Each `before` finishes a disposal
+  that died.
 
 ## Review verdict, commit gate and escalation
 

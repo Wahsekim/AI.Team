@@ -1,16 +1,17 @@
 import { readFileSync, renameSync, openSync, writeSync, fsyncSync, closeSync, rmSync, lstatSync, readdirSync } from 'node:fs';
-import { join, basename, relative, isAbsolute } from 'node:path';
+import { join, basename } from 'node:path';
 import { bytesDigest, digest } from '../loop/contracts.mjs';
-import { RUN_ID, EXTERNAL_FILE, ARCHIVE } from './batch.mjs';
+import { RUN_ID, EXTERNAL_FILE, ARCHIVE, RECORDS } from './batch.mjs';
 import { STOPPED } from './external-call-shapes.mjs';
-import { UUID } from './codex-executable.mjs';
-import { setupPaths } from './external-setup.mjs';
+import { routedSetting } from './external-setting.mjs';
 import { removeSnapshot } from './external-snapshot.mjs';
 
 // ADR 0012 decisions 18 and 22: the external calls of a batch, kept beside its review records and archived with them as
 // external.json. The file names its run: a later batch reads none of an earlier one's state, so the next batch tries the
 // external reviewer again.
 export { EXTERNAL_FILE };
+// The root records a batch archives: one frozen with routing off has no external state, so a root file of that name is not its record.
+export const recordsFor = batch => (routedSetting(batch?.externalReviewer) ? RECORDS : Object.fromEntries(Object.entries(RECORDS).filter(([name]) => name !== 'external.json')));
 const fresh = runId => ({ schemaVersion: 1, runId, failure: null, calls: {} });
 // Only a missing file is a fresh state: one that cannot be read or parsed refuses the call.
 export function storedAt(path, runId) {
@@ -114,47 +115,36 @@ const callsIn = state => Object.entries(state?.calls ?? {}).flatMap(([key, call]
 // Each recorded call of the run, read from `path`: { reviewer, attempt (the brief attempt), kind, call }; or { problem }.
 export const recordedCalls = (path, runId) => { const read = storedAt(path, runId); return read.problem ? read : { state: read.state, calls: callsIn(read.state) }; };
 
-// Abort, after a kill: a call the kit stopped before settling it is settled as stopped, before the state is archived.
+// Under the lease, before a routed brief: a call the kit stopped before settling it is settled as stopped.
 export function settleStopped(instance, runId) {
   for (const { reviewer, attempt, kind, call } of callsIn(stored(instance, runId).state))
     if (!call.result || call.stopped) earlierResult({ instance, ids: { runId, reviewer, attempt }, kind, earlier: call });
 }
 
 const isDir = path => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const finalIn = (kept, runId, reviewer) => {
   const record = kept?.runId === runId ? kept.reviews?.[reviewer] : null, { digest: recorded, ...body } = record ?? {};
   return record?.stage === 'review-state' && record.state === 'final' && recorded === digest(body);
 };
-// The sealed rollout of decision 22, in `home`'s session store, under no claim, still beginning with the sealed bytes.
-function ownRollout(home, seal) {
-  const { thread, rollout, size, sha256 } = seal ?? {}, where = typeof rollout === 'string' ? relative(join(home, 'sessions'), rollout) : '..';
-  if (!UUID.test(thread ?? '') || where.startsWith('..') || isAbsolute(where) || !basename(rollout).startsWith('rollout-') || !rollout.endsWith(`-${thread}.jsonl`)) return false;
-  if (lstatSync(join(home, `${thread}.claim`), { throwIfNoEntry: false }) || !lstatSync(rollout, { throwIfNoEntry: false })?.isFile()) return false;
-  const bytes = readFileSync(rollout);
-  return Number.isSafeInteger(size) && bytes.length >= size && bytesDigest(bytes.subarray(0, size)) === sha256;
-}
-// Once the run is archived, none of its reviews continues. Each review folder loses its snapshot, HOME, TMPDIR and schemas,
-// and keeps the streams, last messages and stderr the records name by path and digest. In the kit-owned Codex home, a final
-// review's own sealed rollout goes; nothing else there. Best effort: what is left is finished by the next before.
-// `base`: the setup base, as setupPaths takes it.
-export function disposeRun(instance, runId, base) {
-  const dir = join(instance, 'reviews', 'external', runId);
-  if (!RUN_ID.test(runId) || !isDir(join(instance, ARCHIVE, runId)) || !isDir(dir)) return;
-  let names = []; try { names = readdirSync(dir); } catch { /* left for the next before */ }
+// Once the run is archived, a review final in its archived records does not continue. Its folder loses its snapshot, HOME,
+// TMPDIR and schemas, and keeps the streams, last messages and stderr the records name by path and digest. Only a batch frozen
+// with routing on is disposed of; nothing is reached through a link, and nothing in the kit-owned Codex home is touched.
+// Best effort: what is left is finished by the next before.
+export function disposeRun(instance, runId) {
+  const archive = join(instance, ARCHIVE, runId), chain = [join(instance, 'reviews'), join(instance, 'reviews', 'external'), join(instance, 'reviews', 'external', runId)];
+  if (!RUN_ID.test(runId) || !isDir(archive) || !routedSetting(readJSON(join(archive, 'batch.json'))?.externalReviewer) || !chain.every(isDir)) return;
+  const kept = readJSON(join(archive, 'reviews.json'));
+  let names = []; try { names = readdirSync(chain.at(-1)); } catch { /* left for the next before */ }
   for (const name of names) {
     const [, reviewer, attempt] = /^([a-z]+)-([1-9]\d*)$/.exec(name) ?? [];
-    if (!reviewer) continue;
+    if (!reviewer || !finalIn(kept, runId, reviewer)) continue;
     const paths = reviewPaths({ instance, runId, reviewer, attempt: Number(attempt) });
+    if (!isDir(paths.root)) continue;
     // A link is removed, never followed.
     for (const path of [paths.snapshot, paths.userHome, paths.tmp]) try { if (isDir(path)) removeSnapshot(path); else rmSync(path, { force: true }); } catch { /* left for the next before */ }
     discard({ first: paths.first.schema, second: paths.second.schema });
   }
-  const read = recordedCalls(join(instance, ARCHIVE, runId, 'external.json'), runId);
-  let kept = null; try { kept = JSON.parse(readFileSync(join(instance, ARCHIVE, runId, 'reviews.json'), 'utf8')); } catch { /* no review is final */ }
-  const sealed = (read.calls ?? []).filter(({ kind, reviewer, call }) => kind === 'first' && call.seal && finalIn(kept, runId, reviewer));
-  if (!sealed.length) return;
-  let home; try { home = setupPaths(instance, base).home; } catch { return; }
-  for (const { call } of sealed) try { if (ownRollout(home, call.seal)) rmSync(call.seal.rollout); } catch { /* left for the next before */ }
 }
 
 // Decision 22 per thread: the one rollout of the thread, its size and digest, taken after a first call the kit watched to
