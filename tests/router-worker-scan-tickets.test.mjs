@@ -78,7 +78,7 @@ test('queued prints the ticket content the PM completes, with its origin and the
   assert.ok(content.goal.includes('The same normalisation is written in two files.') && content.goal.includes('Gather the normalisation behind one module.'), content.goal);
   assert.deepEqual(content.acceptance, ['One module holds the normalisation.', ...ACCEPTANCE]);
   assert.deepEqual(content.origin, { scan: SCAN, candidate: 'C-1' });
-  for (const clause of [/verification commands pass/, /No test is deleted, skipped or loosened/, /states the observable behaviour it keeps and the assertion that replaces/, /characterisation test comes first/, /the worker stops and reports/])
+  for (const clause of [/verification commands pass/, /diff of the batch shows no test deleted, newly skipped or loosened, and none left with fewer cases; where the diff is unavailable or does not show the tests, this clause is unproven/, /the diff shows, for each rewrite, the observable behaviour it keeps and the assertion that replaces/, /characterisation test comes first/, /the worker stops and reports/])
     assert.ok(ACCEPTANCE.some(line => clause.test(line)), String(clause));
 });
 

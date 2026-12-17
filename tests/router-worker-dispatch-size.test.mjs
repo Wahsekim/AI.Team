@@ -26,11 +26,13 @@ import { live, ticket, batchOf, runBatch } from './fixtures/router-worker/review
 // 2026-12-16: the briefs name the kit's search, two lines with the product root and the kit's path (+192 bytes in the exec brief and
 // in the check brief, measured with the shorter refusal line), and the policy names the search script (args and record +428 in all).
 // Each exec, check, args and record ceiling raised by that measured amount; reviewer is as it was.
+// 2026-12-16: the briefs name the search's diff form, a third line and a few words in the refusal (+155 bytes in the exec brief
+// and in the check brief, measured; args and record +330). Each exec, check, args and record ceiling raised by that amount.
 const CEILINGS = {
-  bare: { exec: 16422, check: 16132, args: 47618, record: 58808 },
-  package: { exec: 17072, check: 16832, args: 49018, record: 60808 },
-  resumed: { exec: 16672, check: 16132, args: 47918, record: 59608 },
-  reviewed: { exec: 16422, check: 16132, args: 47618, record: 59048, reviewer: 42600 },
+  bare: { exec: 16577, check: 16287, args: 47948, record: 59138 },
+  package: { exec: 17227, check: 16987, args: 49348, record: 61138 },
+  resumed: { exec: 16827, check: 16287, args: 48248, record: 59938 },
+  reviewed: { exec: 16577, check: 16287, args: 47948, record: 59378, reviewer: 42600 },
 };
 const ROLES = ['exec', 'check', 'args', 'record', 'reviewer'];
 const write = (root, path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
