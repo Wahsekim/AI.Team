@@ -1653,8 +1653,9 @@ test('an instance with no archived business run shows the first screen with one 
 })
 
 // The page of a batch with no externalReviewer record and no external file, as the CLI wrote it before the external reviewer reached the dashboard.
-const NO_EXTERNAL_PAGE = 'sha256:8f462153a5322b9b656ce80ee351faebdecf99e103b38364a8a4b19005545134'
-const cliPage = inst => [inst, realpathSync(inst)].reduce((html, dir) => html.split(dir).join('<instance>'),
+const NO_EXTERNAL_PAGE = 'sha256:98f24cc831e68c3275b057e93bca0765749108d6dc44d2a3d5fe35f7c3649293'
+const KIT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
+const cliPage = inst => [[inst, '<instance>'], [realpathSync(inst), '<instance>'], [KIT, '<kit>'], [realpathSync(KIT), '<kit>']].reduce((html, [dir, mark]) => html.split(dir).join(mark),
   execFileSync(process.execPath, [SCRIPT, '--instance', inst, '--now', NOW.toISOString()], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }))
 const pageDigest = html => `sha256:${createHash('sha256').update(html).digest('hex')}`
 
