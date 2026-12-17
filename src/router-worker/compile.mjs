@@ -32,9 +32,15 @@ function fields(value, names, field) {
     field, 'Missing or unknown fields');
 }
 
-function text(value, field, max = 4000) {
-  requireValue(typeof value === 'string' && value.trim().length > 0 && value.length <= max && !CONTROL.test(value),
-    field, `Expected nonempty single-line text of at most ${max} UTF-16 code units`);
+// The limits on the text a PM writes for a ticket; before checks them too, naming the ticket.
+export const MAX_TITLE = 120, MAX_TEXT = 4000, MAX_LIST = 100;
+export const isText = (value, max = MAX_TEXT) => typeof value === 'string' && value.trim().length > 0 && value.length <= max && !CONTROL.test(value);
+const literalPath = value => !/[\\:*?\[\]{}]/.test(value) && !value.startsWith('/') && value.split('/').every(p => p && p !== '.' && p !== '..' && p === p.trim());
+export const isPath = value => isText(value, 512) && literalPath(value);
+export const isIdentifier = value => typeof value === 'string' && ID.test(value);
+
+function text(value, field, max = MAX_TEXT) {
+  requireValue(isText(value, max), field, `Expected nonempty single-line text of at most ${max} UTF-16 code units`);
 }
 
 function id(value, field, form = ID) { requireValue(typeof value === 'string' && form.test(value), field, 'Invalid identifier'); }
@@ -46,16 +52,14 @@ function ref(value, field) {
 }
 
 function list(value, field, validate, min = 1) {
-  requireValue(Array.isArray(value) && value.length >= min && value.length <= 100, field, 'Invalid array length');
+  requireValue(Array.isArray(value) && value.length >= min && value.length <= MAX_LIST, field, 'Invalid array length');
   value.forEach((entry, i) => validate(entry, `${field}[${i}]`));
   requireValue(new Set(value.map(canonical)).size === value.length, field, 'Duplicate entries');
 }
 
 function path(value, field) {
   text(value, field, 512);
-  requireValue(!/[\\:*?\[\]{}]/.test(value) && !value.startsWith('/')
-    && value.split('/').every(p => p && p !== '.' && p !== '..' && p === p.trim()),
-  field, 'Expected a literal normalized repository-relative path');
+  requireValue(literalPath(value), field, 'Expected a literal normalized repository-relative path');
 }
 
 function grant(value, field) {
@@ -73,7 +77,7 @@ function validateInput(input, bundle, standingBatch) {
   const withMethods = input.schemaVersion === 2;
   const { ticket: t, mandate: m, proposal: p, catalog: c, policy: policy, baseline: b } = input;
   fields(t, ['id', 'title', 'goal', 'acceptance', 'acceptanceRef', 'isCodeShipping', 'deliveryRequired', 'riskFlags', ...(Object.hasOwn(t ?? {}, 'readFirst') ? ['readFirst'] : [])], 'ticket');
-  id(t.id, 'ticket.id', TICKET_ID); text(t.title, 'ticket.title', 120); text(t.goal, 'ticket.goal');
+  id(t.id, 'ticket.id', TICKET_ID); text(t.title, 'ticket.title', MAX_TITLE); text(t.goal, 'ticket.goal');
   list(t.acceptance, 'ticket.acceptance', text); ref(t.acceptanceRef, 'ticket.acceptanceRef');
   requireValue(t.acceptanceRef.digest === digest(t.acceptance), 'ticket.acceptanceRef', 'Acceptance digest mismatch', 'DIGEST_MISMATCH');
   requireValue(t.isCodeShipping === true && t.deliveryRequired === false, 'ticket',

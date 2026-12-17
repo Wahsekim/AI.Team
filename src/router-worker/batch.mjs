@@ -6,32 +6,33 @@ import { instanceOf, teamFile } from './roots.mjs';
 import { git, gitRun, isRepositoryRoot, acquireLease, releaseLease, readLease, alive, commandRunning } from './lease.mjs';
 import { freezeRun, launchScript, ENGINE } from './run-args.mjs';
 import { TICKET_ID } from './ticket-id.mjs';
-import { openBoundary, closeBoundary, readBoundary, quotable, stateOf, within, searchScriptOf, UNQUOTABLE } from './write-boundary.mjs';
+import { openBoundary, closeBoundary, readBoundary, quotable, stateOf, searchScriptOf, UNQUOTABLE } from './write-boundary.mjs';
 import { observeIsolation } from './isolation.mjs';
 import { limitsOf, COUNT_LIMITS, LATER_LIMITS, boundLimits, rosterWrapper, GATE_PATH_OFF } from './switch.mjs';
 import { loadReview, isReviewListError, triggerChanges, recordFrozen } from './review-triggers.mjs';
 import { blockedTickets, exhaustion, runSaid } from './escalations.mjs';
 import { periodicDue, periodicDueReason, betweenOpen } from './review-periodic.mjs';
-import { resumePathProblem, resumePlan, applyResume, revertResume } from './batch-resume.mjs';
-import { checkOnlyFieldProblem, checkOnlySource } from './batch-check-only.mjs';
+import { resumePlan, applyResume, revertResume } from './batch-resume.mjs';
+import { checkOnlySource } from './batch-check-only.mjs';
 import { holdUnpassed, savedWhole, attributable, heldAt, BY_HAND, HELD } from './review-resolve.mjs';
 import { earlierRuns } from './earlier-runs.mjs';
 import { LEFT_COMMAND } from './batch-close.mjs';
 import { leftAt, LEFT } from './batch-left.mjs';
-import { loadPackages, isPackagesError, packagedTickets, packageOf, PACKAGES, PACKAGE_NAME } from './packages.mjs';
+import { loadPackages, isPackagesError, packagedTicket, packageOf, PACKAGES } from './packages.mjs';
 import { checkBase } from './baseline.mjs';
 import { loadMethods, methodCatalog, selectMethods, MethodError } from './methods.mjs';
-import { unusedSetup, setupDigest, setupProblem, usedLine, OWNER_COMMAND as SETUP_COMMAND } from './setup.mjs';
+import { unusedSetup, setupDigest, usedLine, OWNER_COMMAND as SETUP_COMMAND } from './setup.mjs';
 import { pinnedKit } from './smoke-evidence.mjs';
 import { RULE_FILES, MAX_RULE_BYTES, markerLine } from './worker-rules.mjs';
 import { reviewHistory, reviewEstimate } from './review-estimate.mjs';
 import { undelivered } from './batch-deliver.mjs';
-import { lessonsWellFormed, unindexedLessons, LESSONS_FILE, MAX_LESSONS } from './lessons.mjs';
+import { unindexedLessons, LESSONS_FILE } from './lessons.mjs';
 import { readingsAtOpen } from './dispatch-reading.mjs';
 import { nextLifecycleNumber, LIFECYCLE } from './lifecycle-counter.mjs';
 import { originProblem, originDropped, originReason } from './scan-decisions.mjs';
-import { planChecksOf } from './plan-checks.mjs';
-import { readFirstProblem } from './read-first.mjs';
+import { planChecksOf, REFUSED as PLAN_REFUSED } from './plan-checks.mjs';
+import { Refusal, need, gather, needNone, each } from './refusals.mjs';
+import { checkBatch, INPUT_ESTIMATE, REPLAN, fold, named } from './batch-form.mjs';
 
 // ADR 0010, decisions 8 to 12: the one command a PM runs before a batch in a standing Router/Worker team.
 // It builds the engine's inputs from the PM's tickets, checks the product repository, computes the ceiling,
@@ -45,27 +46,17 @@ export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export { TICKET_ID };
 const SHA = /^[a-f0-9]{40}$/;
 // Line and paragraph separators break a line too; bidi controls make a ledger line read other than it is.
-const UNSAFE = /[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
+export const UNSAFE = /[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
 export const oneLine = text => typeof text === 'string' && text.length > 0 && text.length <= 200 && text === text.trim() && !text.match(UNSAFE);
 // A hook a batch planted runs at the PM's next commit, the kit's or one by hand.
 export const HOOKS_FIRST = 'A commit by hand runs the repository\'s commit hooks as you: inspect the folder Git runs them from (git rev-parse --git-path hooks, git config core.hooksPath) and remove every hook the batch added or changed, before any commit by hand';
 export const HOOKS_MOVED = `The repository's commit hooks were changed or moved since the batch opened. ${HOOKS_FIRST}`;
 const MODE_FILE = 'profiles/team-mode.json', JOURNAL = 'holiday/.switch-in-progress.json', LEDGER = 'pm-decisions.md';
 const IN_PROGRESS = ['index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'rebase-merge', 'rebase-apply'];
-const TICKET_FIELDS = ['id', 'title', 'goal', 'acceptance', 'paths', 'estimate'], TICKET_OPTIONAL = ['expectedPaths', 'commitMessage', 'dependsOn', 'sharedPaths', 'riskFlags', 'moves', 'deletes', 'resume', 'checkOnly', 'continues', 'replan', 'verificationCommands', 'package', 'methods', 'setupCommands', 'lessons', 'origin', 'readFirst'], BATCH_FIELDS = ['tickets', 'verificationCommands', 'sensitivePaths'];
-// The compiler's estimate is input-side; outputTokens is the PM's estimate in the unit the engine's gate meters.
-const INPUT_ESTIMATE = ['execTokens', 'checkTokens', 'reworkTokens'], ESTIMATE = [...INPUT_ESTIMATE, 'outputTokens'], MAX_PATHS = 100, MAX_FLAGS = 10;
-// ADR 0010, amendment of 2026-11-27: what the PM writes for a ticket that runs again.
-const REPLAN = ['cause', 'feasible', 'change'];
 const STOP = ['Owner stop', 'Required scope or permission change', 'Missing verification environment'];
 // What a standing team accepts by decision: no sandbox is required, and Git-ignored build output is tolerated.
 const STANDING = ['BASH_NOT_SANDBOXED', 'IGNORED_PATHS_PRESENT'];
-// Never a ticket's to write: Git's own files run code at the PM's next commit, and .claude holds agents and hooks.
-const RESERVED = ['.git', '.claude'];
-const reserved = path => { const parts = path.toLowerCase().split('/'); return RESERVED.includes(parts[0]) || parts.includes('.git'); };
 
-class Refusal extends Error { constructor(reason, code = 'BATCH_REFUSED') { super(reason); this.code = code; } }
-const need = (condition, reason, code) => { if (!condition) throw new Refusal(reason, code); };
 const refuse = (reason, code = 'BATCH_REFUSED') => ({ errors: [{ code, field: 'batch', reason }] });
 // A token limit proposed to the owner from what a batch used: a quarter more, rounded up to the next thousand above.
 export const proposedTokens = observed => (Math.floor(observed * 5 / 4000) + 1) * 1000;
@@ -85,7 +76,6 @@ export const guards = (guarded, path) => overlap(path, guarded) || (!guarded.end
 const declaredOf = (ticket, sensitivePaths) => [...(ticket.riskFlags ?? []).map(flag => `riskFlag:${flag}`), ...(ticket.setupCommands ? ['setup'] : []),
   ...sensitivePaths.filter(guarded => ticket.paths.some(path => guards(guarded, path))).map(guarded => `sensitivePath:${guarded}`), ...(ticket.origin ? [originReason(ticket.origin)] : [])];
 export const plain = text => String(text).replace(UNSAFE, '?');
-const strings = (value, min = 1) => Array.isArray(value) && value.length >= min && value.every(entry => typeof entry === 'string' && entry);
 
 // The branches a batch never works on: every remote's default, the configured default, and the usual names.
 export function defaultBranches(product) {
@@ -167,94 +157,6 @@ function checkProduct(product, startAsIs) {
   return { head, branch, preexisting: changed };
 }
 
-// `known` holds the ids of the tickets of archived batches.
-function checkBatch(batch, known, choices) {
-  need(batch && typeof batch === 'object' && !Array.isArray(batch) && BATCH_FIELDS.every(key => Object.hasOwn(batch, key))
-    && Object.keys(batch).every(key => [...BATCH_FIELDS, 'nextLifecycleNumber', 'runId', 'date'].includes(key)), `The batch must carry ${BATCH_FIELDS.join(', ')} and optionally nextLifecycleNumber, runId, date`);
-  need(Array.isArray(batch.tickets) && batch.tickets.length >= 1 && batch.tickets.length <= MAX_PATHS, `The batch must list 1 to ${MAX_PATHS} tickets`);
-  need(strings(batch.sensitivePaths) && batch.sensitivePaths.length <= MAX_PATHS, `sensitivePaths must list 1 to ${MAX_PATHS} paths; a ticket that can write one is always reviewed by Security`);
-  need(strings(batch.verificationCommands) && batch.verificationCommands.length <= MAX_PATHS, `verificationCommands must list 1 to ${MAX_PATHS} commands`);
-  const ids = new Set();
-  batch.tickets.forEach((ticket, i) => {
-    need(ticket && typeof ticket === 'object' && !Array.isArray(ticket), `Ticket ${i + 1} is not an object`);
-    const missing = TICKET_FIELDS.filter(key => ticket[key] === undefined || ticket[key] === null || ticket[key] === '' || (Array.isArray(ticket[key]) && !ticket[key].length));
-    need(!missing.length, `Ticket ${ticket.id ?? i + 1} is incomplete: ${missing.join(', ')} missing`);
-    need(typeof ticket.id === 'string' && TICKET_ID.test(ticket.id), `Ticket ${i + 1}: the id must be 1 to 40 letters, digits, dots, dashes, underscores or '#', as the tracker writes it ("TRK#12"), not starting with a dot or dash`);
-    need(!ids.has(ticket.id.toLowerCase()), `Ticket ${ticket.id} appears twice`); ids.add(ticket.id.toLowerCase());
-    need(Object.keys(ticket).every(key => [...TICKET_FIELDS, ...TICKET_OPTIONAL].includes(key)), `Ticket ${ticket.id} carries a field the batch does not know`);
-    for (const key of ['title', ...(ticket.commitMessage === undefined ? [] : ['commitMessage'])])
-      need(oneLine(ticket[key]), `Ticket ${ticket.id}: ${key} must be one line of at most 200 characters, with no space at either end`);
-    need(strings(ticket.paths), `Ticket ${ticket.id}: paths must be a list of files or folder grants ("src/x.ts", "src/list/**")`);
-    need(ticket.estimate && typeof ticket.estimate === 'object' && Object.keys(ticket.estimate).sort().join() === [...ESTIMATE].sort().join(), `Ticket ${ticket.id}: the estimate must carry exactly ${ESTIMATE.join(', ')}`);
-    need(Number.isSafeInteger(ticket.estimate.outputTokens) && ticket.estimate.outputTokens > 0, `Ticket ${ticket.id}: estimate.outputTokens must be a whole number above 0: the output tokens of its exec and check together, thinking included`);
-    const claimed = ticket.paths.filter(reserved);
-    need(!claimed.length, `Ticket ${ticket.id} claims ${claimed.join(', ')}; no ticket writes under ${RESERVED.join(' or ')}`);
-    checkFiles(ticket);
-    need(ticket.verificationCommands === undefined || (strings(ticket.verificationCommands) && ticket.verificationCommands.every(command => batch.verificationCommands.includes(command))
-      && new Set(ticket.verificationCommands).size === ticket.verificationCommands.length),
-      `Ticket ${ticket.id}: verificationCommands must list 1 or more of the batch's verification commands, each once; its workers run only those. A command the batch does not list is added to the batch's verificationCommands first`);
-    need(ticket.package === undefined || (typeof ticket.package === 'string' && PACKAGE_NAME.test(ticket.package)), `Ticket ${ticket.id}: package must name a package of profiles/packages.json`);
-    checkMethods(ticket, choices);
-    const resumeProblem = resumePathProblem(ticket) ?? checkOnlyFieldProblem(ticket) ?? readFirstProblem(ticket);
-    need(!resumeProblem, resumeProblem);
-    need(ticket.continues === undefined || (typeof ticket.continues === 'string' && TICKET_ID.test(ticket.continues) && ticket.continues.toLowerCase() !== ticket.id.toLowerCase()),
-      `Ticket ${ticket.id}: continues must name the id of the earlier ticket whose work this one takes up, not its own`);
-    need(ticket.replan === undefined || (ticket.replan && typeof ticket.replan === 'object' && !Array.isArray(ticket.replan) && Object.keys(ticket.replan).sort().join() === [...REPLAN].sort().join() && REPLAN.every(key => oneLine(ticket.replan[key]))),
-      `Ticket ${ticket.id}: replan must carry exactly cause, feasible and change, each one line of at most 200 characters, with no space at either end`);
-    need(ticket.riskFlags === undefined || (strings(ticket.riskFlags) && ticket.riskFlags.length <= MAX_FLAGS && ticket.riskFlags.every(flag => TICKET_ID.test(flag))
-      && new Set(ticket.riskFlags.map(flag => flag.toLowerCase())).size === ticket.riskFlags.length),
-      `Ticket ${ticket.id}: riskFlags must list 1 to ${MAX_FLAGS} plain names ("auth", "payments"), each named once`);
-    need(ticket.setupCommands === undefined || !setupProblem(ticket.setupCommands), `Ticket ${ticket.id}: ${setupProblem(ticket.setupCommands)}`);
-    need(ticket.lessons === undefined || lessonsWellFormed(ticket.lessons), `Ticket ${ticket.id}: lessons must list 1 to ${MAX_LESSONS} lesson ids as ${LESSONS_FILE} writes them ("L07"), each named once`);
-    const files = ticket.paths.filter(path => !path.endsWith('/**'));
-    need(ticket.expectedPaths === undefined ? files.length > 0 : strings(ticket.expectedPaths), `Ticket ${ticket.id} grants only folders; add "expectedPaths" with at least one file the worker is expected to touch`);
-    need(ticket.sharedPaths === undefined || (strings(ticket.sharedPaths) && ticket.sharedPaths.every(path => !path.includes('*') && files.includes(path)) && new Set(ticket.sharedPaths).size === ticket.sharedPaths.length),
-      `Ticket ${ticket.id}: sharedPaths must list exact files of its own paths, each once, no folder grant: each a file that an earlier ticket of the batch, which this one depends on, also claims`);
-    if (ticket.dependsOn === undefined) return;
-    need(Array.isArray(ticket.dependsOn) && ticket.dependsOn.length <= MAX_PATHS && ticket.dependsOn.every(id => typeof id === 'string' && TICKET_ID.test(id)) && new Set(ticket.dependsOn.map(id => id.toLowerCase())).size === ticket.dependsOn.length,
-      `Ticket ${ticket.id}: dependsOn must be a list of ticket ids, each named once`);
-    // The tickets of a batch run in order: a ticket can wait only on one that runs before it.
-    const later = ticket.dependsOn.find(id => batch.tickets.slice(i).some(other => String(other?.id).toLowerCase() === id.toLowerCase()));
-    need(!later, `Ticket ${ticket.id} depends on ${later}, which does not run before it in this batch`);
-    const unknown = ticket.dependsOn.find(id => !ids.has(id.toLowerCase()) && !known.has(id.toLowerCase()));
-    need(!unknown, `Ticket ${ticket.id} depends on ${unknown}, which is not a ticket of this batch or of an archived batch`);
-  });
-  // A shared file has one owner and one follower: a third claim would leave no order to commit it in.
-  for (const ticket of batch.tickets) for (const path of ticket.sharedPaths ?? []) {
-    const owners = batch.tickets.filter(other => other !== ticket && other.paths.some(entry => overlap(entry, path)));
-    need(owners.length, `Ticket ${ticket.id} shares ${path}, which no other ticket of the batch claims; leave it out of sharedPaths`);
-    need(owners.length === 1, `${path} is claimed by ${[ticket, ...owners].map(entry => entry.id).join(', ')}: a file is shared by two tickets at most, the earlier one that claims it and one that depends on it; split the batch`);
-    need(![ticket, owners[0]].some(entry => named(entry).some(other => fold(other) === fold(path))), `Ticket ${ticket.id} shares ${path}, which ${[ticket, owners[0]].find(entry => named(entry).some(other => fold(other) === fold(path)))?.id} moves or deletes; a shared file is edited, never moved or deleted`);
-  }
-  // Decision 8: two tickets may not claim the same file, so each can be committed on its own; a file the later one shares is
-  // committed with it, after the earlier one's commit.
-  for (let i = 0; i < batch.tickets.length; i++) for (let j = i + 1; j < batch.tickets.length; j++) {
-    const a = batch.tickets[i], b = batch.tickets[j], met = a.paths.flatMap(path => b.paths.filter(other => overlap(path, other)).map(other => [path, other]));
-    const backwards = met.find(([path]) => (a.sharedPaths ?? []).includes(path));
-    need(!backwards, `Ticket ${a.id} shares ${backwards?.[0]}, which ${b.id} claims, but ${b.id} runs after it: the ticket that shares a file comes after the one that claims it, and depends on it`);
-    const shared = met.filter(([, other]) => (b.sharedPaths ?? []).includes(other)).map(([, other]) => other), unshared = met.filter(([, other]) => !shared.includes(other)).map(([path]) => path);
-    need(!unshared.length, `Tickets ${a.id} and ${b.id} claim the same file (${unshared.slice(0, 5).join(', ')}); put them in different batches, make one ticket of them, or let the later one depend on the earlier and list the file in its sharedPaths`);
-    if (!shared.length) continue;
-    need((b.dependsOn ?? []).some(id => id.toLowerCase() === a.id.toLowerCase()), `Ticket ${b.id} shares ${shared[0]} with ${a.id}, but does not list ${a.id} in dependsOn: a shared file is edited by its owner first`);
-    const other = shared.find(path => !within(path, a.paths));
-    need(!other, `Ticket ${a.id} claims ${other} only in another case; write it in both tickets as ${b.id} shares it`);
-  }
-  const all = new Set(batch.tickets.flatMap(ticket => ticket.paths));
-  need(all.size <= MAX_PATHS, `The tickets of one batch may claim at most ${MAX_PATHS} paths in all (${all.size} given); use folder grants or a smaller batch`);
-  // The owner confirms each setup command for one ticket: the same command handed to two tickets would run twice.
-  const setup = batch.tickets.flatMap(ticket => (ticket.setupCommands ?? []).map(command => ({ id: ticket.id, command })));
-  const twice = setup.find((entry, i) => setup.findIndex(other => other.command === entry.command) !== i);
-  need(!twice, `Ticket ${twice?.id}: the setup command ${plain(twice?.command)} is another ticket's setup command too; give each setup command to one ticket`);
-  const handled = batch.tickets.reduce((count, ticket) => count + (ticket.moves?.length ?? 0) + (ticket.deletes?.length ?? 0), 0);
-  need(handled <= MAX_PATHS, `The tickets of one batch may move or delete at most ${MAX_PATHS} files in all (${handled} given); use a smaller batch`);
-  // The commands run one after another: a path one of them creates or removes could redirect another that runs under it.
-  const declared = batch.tickets.flatMap(ticket => named(ticket).map(path => ({ id: ticket.id, path, key: fold(path) })));
-  for (const inner of declared) {
-    const outer = declared.find(other => inner.key.startsWith(`${other.key}/`));
-    need(!outer, `Ticket ${inner.id} names ${inner.path} in its moves or deletes, under ${outer?.path}, which ticket ${outer?.id} names too: no path a batch moves or deletes lies under another. Put them in different batches`);
-  }
-}
-
 // The kit's methods a batch can inject, by duty: each id of the verified catalog under each duty it allows in this mode.
 function methodChoices(bundle) {
   const choices = {};
@@ -262,37 +164,8 @@ function methodChoices(bundle) {
     for (const duty of method.allowedDuties) choices[duty] = [...(choices[duty] ?? []), method.id];
   return choices;
 }
-// Required, so a skipped selection is refused rather than silent; "none" is as valid as an id and needs no reason.
-function checkMethods(ticket, choices) {
-  const duties = Object.keys(choices).sort(), chosen = ticket.methods;
-  need(chosen && typeof chosen === 'object' && !Array.isArray(chosen) && Object.keys(chosen).sort().join() === duties.join()
-    && duties.every(duty => chosen[duty] === 'none' || choices[duty].includes(chosen[duty])),
-  `Ticket ${ticket.id}: methods must name, for each duty that has a kit method, one method id or "none": {${duties.map(duty => `"${duty}": ${[...choices[duty], 'none'].map(id => `"${id}"`).join(' | ')}`).join(', ')}}. "none" needs no reason`);
-}
 const selected = (ticket, duty) => ticket.methods[duty] && ticket.methods[duty] !== 'none' ? [ticket.methods[duty]] : [];
 
-// ADR 0010, amendment of 2026-11-24: the files a ticket moves or deletes with Git. Each is one literal path inside
-// its grant, written into a quoted shell command, and named once.
-const literal = path => typeof path === 'string' && path.length <= 512 && quotable(path) && !path.match(UNSAFE) && !/[*?[\]{}:]/.test(path) && path === path.normalize('NFC') && path.split('/').every(part => part && part !== '.' && part !== '..' && part === part.trim());
-// One file on a case-insensitive file system that does not tell composed from decomposed Unicode, as APFS.
-const fold = path => path.normalize('NFC').toLowerCase();
-const isMove = move => move && typeof move === 'object' && !Array.isArray(move) && Object.keys(move).sort().join() === 'from,to';
-const named = ticket => [...(ticket.moves ?? []).flatMap(move => [move.from, move.to]), ...(ticket.deletes ?? [])];
-function checkFiles(ticket) {
-  // An empty list declares nothing, as an absent one.
-  need(ticket.moves === undefined || (Array.isArray(ticket.moves) && ticket.moves.length <= MAX_PATHS && ticket.moves.every(isMove)),
-    `Ticket ${ticket.id}: moves must list at most ${MAX_PATHS} moves, each { "from": "<file>", "to": "<file>" }`);
-  need(ticket.deletes === undefined || (Array.isArray(ticket.deletes) && ticket.deletes.length <= MAX_PATHS), `Ticket ${ticket.id}: deletes must list at most ${MAX_PATHS} files`);
-  const files = named(ticket), odd = files.filter(path => !literal(path));
-  need(!odd.length, `Ticket ${ticket.id}: ${JSON.stringify(plain(String(odd[0])))} is not one plain file path a quoted shell command can hold (no folder grant, no "." or "..", none of " $ \` \\ ! * ? [ ] { } :, no control, bidirectional or zero-width character, written in composed Unicode (NFC))`);
-  const kept = files.filter(reserved);
-  need(!kept.length, `Ticket ${ticket.id} moves or deletes ${kept[0]}; no ticket writes under ${RESERVED.join(' or ')}`);
-  const outside = files.filter(path => !within(path, ticket.paths)), grant = ticket.paths.find(entry => outside.length && covers(entry, outside[0]));
-  need(!outside.length, grant ? `Ticket ${ticket.id} moves or deletes ${outside[0]}, which its paths grant only in another case (${grant}): write it as ${grant.endsWith('/**') ? grant.slice(0, -2) + outside[0].slice(grant.length - 2) : grant}`
-    : `Ticket ${ticket.id} moves or deletes ${outside[0]}, outside its paths; add it to the ticket's paths`);
-  const twice = files.find((path, i) => files.findIndex(other => fold(other) === fold(path)) !== i);
-  need(twice === undefined, `Ticket ${ticket.id} names ${twice} twice in its moves and deletes`);
-}
 // A move lands where nothing is, in a real folder of the product: a link would carry the file out of it. The native
 // real path gives the case the file system stores, and the Unicode form, which may not be the ticket's composed one.
 function landsInside(productRoot, path) {
@@ -536,7 +409,8 @@ function withinReview(batch, review, authorization, history) {
 
 export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = false, manifest, runner, canSleep }) {
   let lease = null, opened = false, instance, productRoot;
-  const applied = [];
+  // The draft's problems found from the plan checks to the lock, answered with any refusal that comes after them.
+  const applied = [], problems = [];
   try {
     let early;
     ({ instance, productRoot, limits: early } = liveTeam(teamRoot, instanceRoot));
@@ -559,7 +433,8 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     try { bundle = loadMethods(); } catch (error) { if (error instanceof MethodError) need(false, `The kit's method catalog cannot be verified (${error.message}); nothing was started. Restore the kit's pinned config/router-worker/catalog.json and agents/skill-packs/ files`); throw error; }
     const choices = methodChoices(bundle);
     checkBatch(batch, new Set(archived.map(entry => entry.id.toLowerCase())), choices);
-    const plan = planChecksOf({ instance, tickets: batch.tickets, productRoot }); need(!plan.refusal, plan.refusal?.reason, plan.refusal?.code);
+    const plan = planChecksOf({ instance, tickets: batch.tickets, productRoot });
+    if (plan.refusal?.code === PLAN_REFUSED) problems.push(new Refusal(plan.refusal.reason, plan.refusal.code)); else need(!plan.refusal, plan.refusal?.reason);
     const unindexed = unindexedLessons(instance, batch.tickets);
     need(!unindexed.length, `These lessons are not in the index ${LESSONS_FILE}: ${unindexed.join('; ')}. A ticket names only lessons the index holds: drop the id, or have the Coach add the lesson first. Nothing was started`);
     // Read again under the lock below; checked now as well, since it needs nothing from the product.
@@ -584,7 +459,9 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     withinReview(batch, review, early.authorizationPerReviewerCall, reviewedBefore);
     let team;
     try { team = loadPackages({ instance, productRoot }); } catch (error) { if (isPackagesError(error)) need(false, `${error.message}. Nothing was started`); throw error; }
-    try { batch = { ...batch, tickets: packagedTickets(batch, team) }; } catch (error) { if (isPackagesError(error)) need(false, error.message); throw error; }
+    const scoped = batch.tickets.map(ticket => { try { return packagedTicket(batch, team, ticket); } catch (error) { if (!isPackagesError(error)) throw error; problems.push(new Refusal(error.message)); return ticket; } });
+    needNone(problems);
+    batch = { ...batch, tickets: scoped };
     const packages = batch.tickets.map(ticket => packageOf(team, ticket));
     // ADR 0011, decision 7: a due periodic review is recorded before the next batch; one not obtained counts as recorded.
     const periodic = periodicDue({ instance, reviewers: review.reviewers });
@@ -609,7 +486,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const mixed = product.preexisting.filter(path => batch.tickets.some(ticket => ticket.paths.some(grant => covers(grant, path))));
     need(!mixed.length, `These paths are already changed and lie where a ticket of this batch writes (${mixed.slice(0, 5).map(plain).join(', ')}); they could not be kept out of its commit. Commit or discard them first`);
     const listings = productListings(productRoot);
-    for (const ticket of batch.tickets) { checkSpelling(listings, ticket); checkFilesInProduct(productRoot, ticket); }
+    needNone(batch.tickets.flatMap(ticket => gather(() => checkSpelling(listings, ticket), () => checkFilesInProduct(productRoot, ticket))));
     const resumes = batch.tickets.map(ticket => ticket.resume === undefined ? null : resumePlan({ instance, productRoot, ticket }));
     for (const resume of resumes) need(!resume?.problem, resume?.problem);
     const plans = resumes.map(resume => resume?.plan ?? null), resumedPaths = plans.flatMap(plan => plan?.paths ?? []);
@@ -724,7 +601,10 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
   } catch (error) {
     const stuck = applied.reverse().filter(plan => !revertResume(productRoot, plan)).map(plan => plain(plan.patch));
     const note = stuck.length ? ` The patch ${stuck.join(', ')} was applied and could not be taken back out of the product work tree; discard what it changed before the next batch.` : '';
-    if (error instanceof Refusal) return refuse(error.message + note, error.code);
+    if (error instanceof Refusal) {
+      const all = [...new Set([...problems, ...each(error)])];
+      return { errors: all.map((problem, i) => ({ code: problem.code, field: 'batch', reason: problem.message + (i ? '' : note) })) };
+    }
     return refuse((['BOUNDARY_REFUSED', 'RESUME_NOT_APPLIED'].includes(error?.code) ? error.message : `The batch could not be prepared: ${error?.code ?? error?.message}`) + note);
   } finally {
     if (opened) try { closeBoundary({ teamRoot: instance }); } catch { /* the next before names it and points to abort */ }
