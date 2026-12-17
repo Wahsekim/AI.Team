@@ -1060,6 +1060,17 @@ PM may attest after settling. `rw-batch.mjs monitoring --instance .` prints,
 read only, the newest 10 archived batches (by `openedAt`) with the same status,
 and what each status means. Nothing is refused on it.
 
+`rw-batch.mjs attest ATTESTATION.json --instance . --observer "<who>"
+--coverage <attended|partial|unknown> [--q3 "<event>" ...] [--q4 "<event>" ...]
+[--notes "<text>"] [--run <run id>]` writes the file `--monitoring` takes. The
+run id and the interval come from the batch's records: `openedAt` of the
+record `before` wrote and `closedAt` of the one `after` wrote, of the open
+batch or of the archived batch `--run` names; a batch `after` has not closed is
+refused. The PM gives only what it saw. It runs the reconciler's own checks
+first and writes nothing they refuse: an unknown flag (it lists the flags), a
+coverage other than the three, or a `#` anywhere in the line, which the
+reconciler refuses in every field.
+
 ### Coaching and hardening after settle
 
 `agents/pm.md` steps 14 and 15 run in this mode from the settlement: `settle`
@@ -1714,6 +1725,11 @@ offline on transcript fixtures.
   returns a subagent's report as its `message` input), only that input is
   read, not the text beside it; otherwise its text blocks are, and
   `REVIEW_NO_REPORT` names the blocks the message holds.
+- **`--agent <id>` in the place of `--transcript`**, in `review`, `periodic`,
+  `outside` and `scan`: the agent id the Agent tool returned names the file
+  `<projects>/*/*/subagents/agent-<id>.jsonl`. Exactly one file must match;
+  none or several are refused with the pattern searched and nothing is
+  judged. The file found is judged and recorded as if `--transcript` named it.
 - **Every dispatch is judged** (decisions 3 and 4). Three rules, all about R's
   latest brief, so that the PM cannot choose which report counts and a healthy
   review is never refused for it:
