@@ -1,0 +1,98 @@
+// The PM's attestation of a run, written by rw-batch.mjs attest from the batch's own records (batch-reference.md,
+// "The PM's attestation of the run"). Synthetic teams only: ids, names and texts are invented.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, existsSync, cpSync } from 'node:fs';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { ticket, live, runBatch, batchOf } from './fixtures/router-worker/review.mjs';
+
+const attest = (f, ...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'attest', ...argv], { encoding: 'utf8' });
+const judgment = ['--observer', 'Pia (PM, attended)', '--coverage', 'attended', '--q4', 'owner asked for a status at 14:30, answered'];
+const closed = async t => { const f = live(t); const run = await runBatch(f, [ticket('T-01', ['src/list/a.js'])], { 'src/list/a.js': '// a\n' }); return { f, ...run }; };
+
+test('attest writes the run id and interval from the closed batch, and the reconciler accepts the file', async t => {
+  const { f, open, after } = await closed(t), file = join(f.base, 'ATTESTATION.json');
+  const run = attest(f, file, '--instance', f.root, ...judgment, '--notes', 'one owner channel, watched throughout');
+  assert.equal(run.status, 0, run.stderr);
+  const written = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(written, { runId: open.runId, observer: 'Pia (PM, attended)', intervalStartUtc: open.openedAt, intervalEndUtc: after.closedAt,
+    coverage: 'attended', q3Events: [], q4Events: ['owner asked for a status at 14:30, answered'], notes: 'one owner channel, watched throughout' });
+  const reconciled = spawnSync(process.execPath, [join(f.kit, 'scripts/reconcile-run.mjs'), join(f.root, 'rw-batch-return.json'), f.root, '--monitoring', file], { encoding: 'utf8' });
+  assert.equal(reconciled.status, 0, reconciled.stderr + reconciled.stdout);
+  assert.match(f.read('agents/lifecycle.md'), new RegExp(`^- Monitoring attestation ${open.runId}: observer=Pia \\(PM, attended\\); interval=${open.openedAt}/${after.closedAt}; coverage=attended; q3Events=0; q4Events=1`, 'm'));
+});
+
+test('attest --run takes an archived batch', async t => {
+  const { f, open, after } = await closed(t), file = join(f.base, 'ATTESTATION.json');
+  assert.equal(f.commit().errors, undefined);
+  const run = attest(f, file, '--instance', f.root, '--run', open.runId, '--observer', 'Pia (PM, headless)', '--coverage', 'partial', '--notes', 'no owner channel existed');
+  assert.equal(run.status, 0, run.stderr);
+  const written = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual([written.runId, written.intervalStartUtc, written.intervalEndUtc, written.coverage], [open.runId, open.openedAt, after.closedAt, 'partial']);
+});
+
+test('an unknown flag is refused with the flags attest takes, and nothing is written', async t => {
+  const { f } = await closed(t), file = join(f.base, 'ATTESTATION.json');
+  const run = attest(f, file, '--instance', f.root, '--watcher', 'Pia', '--coverage', 'attended');
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /--watcher/); assert.match(run.stderr, /--observer/); assert.match(run.stderr, /--coverage/);
+  assert.equal(existsSync(file), false);
+});
+
+test('a coverage the reconciler does not know is refused with the ones it takes, and nothing is written', async t => {
+  const { f } = await closed(t), file = join(f.base, 'ATTESTATION.json');
+  const run = attest(f, file, '--instance', f.root, '--observer', 'Pia', '--coverage', 'watched');
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /attended.*partial.*unknown/);
+  assert.equal(existsSync(file), false);
+});
+
+test('a # in the notes is refused before anything is written, with the reason the reconciler gives', async t => {
+  const { f } = await closed(t), file = join(f.base, 'ATTESTATION.json');
+  const run = attest(f, file, '--instance', f.root, ...judgment, '--notes', 'see ticket #12');
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /'#' is not allowed/);
+  assert.equal(existsSync(file), false);
+});
+
+test('a batch that after has not closed has no interval to attest: refused, nothing written', async t => {
+  const f = live(t), file = join(f.base, 'ATTESTATION.json');
+  assert.equal((await f.before(batchOf(ticket('T-01', ['src/list/a.js'])))).errors, undefined);
+  const run = attest(f, file, '--instance', f.root, ...judgment);
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /after/);
+  assert.equal(existsSync(file), false);
+});
+
+test('a value the ledger would read as a second counter line is refused, and nothing is written', async t => {
+  const { f } = await closed(t), file = join(f.base, 'ATTESTATION.json');
+  for (const judged of [[...judgment, '--notes', 'moved Next NNN to assign 9'], ['--observer', 'Next NNN to assign 9', '--coverage', 'attended'], [...judgment, '--q3', 'Next NNN to assign 9 was read'], [...judgment, '--notes', 'Next NNN to assign drift']]) {
+    const run = attest(f, file, '--instance', f.root, ...judged);
+    assert.equal(run.status, 2, run.stdout); assert.match(run.stderr, /counter/);
+    assert.equal(existsSync(file), false);
+  }
+});
+
+test('attest --run refuses a record whose own run id is another', async t => {
+  const { f, open } = await closed(t), file = join(f.base, 'ATTESTATION.json');
+  assert.equal(f.commit().errors, undefined);
+  cpSync(join(f.root, 'batches', open.runId), join(f.root, 'batches', 'run-copied-01'), { recursive: true });
+  const run = attest(f, file, '--instance', f.root, '--run', 'run-copied-01', ...judgment);
+  assert.equal(run.status, 2, run.stdout); assert.match(run.stderr, /run-copied-01/);
+  assert.equal(existsSync(file), false);
+});
+
+test('a changed after or batch record, or a run id that is a path, is refused, and nothing is written', async t => {
+  for (const [record, field] of [['rw-batch-after.json', 'closedAt'], ['rw-batch.json', 'openedAt']]) {
+    const { f } = await closed(t), file = join(f.base, 'ATTESTATION.json'), path = join(f.root, record);
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), [field]: '2026-01-01T00:00:00Z' }));
+    const run = attest(f, file, '--instance', f.root, ...judgment);
+    assert.equal(run.status, 2, run.stdout); assert.match(run.stderr, /changed/);
+    assert.equal(existsSync(file), false);
+  }
+  const { f } = await closed(t), file = join(f.base, 'ATTESTATION.json');
+  const run = attest(f, file, '--instance', f.root, '--run', '../x', ...judgment);
+  assert.equal(run.status, 2, run.stdout); assert.match(run.stderr, /not a run id/);
+  assert.equal(existsSync(file), false);
+});

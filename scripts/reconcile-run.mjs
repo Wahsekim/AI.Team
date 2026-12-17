@@ -25,6 +25,7 @@ import { readFile, writeFile, rename, mkdir } from 'node:fs/promises'
 import { existsSync, rmSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { engineReturn } from '../src/loop/task-output.mjs'
+import { attestationLine } from '../src/loop/monitoring-attestation.mjs'
 
 const die = msg => { console.error(`FAIL - ${msg}`); process.exit(1) }
 
@@ -179,29 +180,14 @@ todo.messagesLogBlock.split('\n').forEach((l, i) => {
 })
 
 // ---- monitoring attestation: validated BEFORE any write; one single line.
-const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
-const noCtrl = s => typeof s === 'string' && !/[\x00-\x1F\x7F]/.test(s)
 let monitoringLine = null
 if (monitoringPath !== null) {
   if (!monitoringPath) die('--monitoring requires a file path')
   let m
   try { m = JSON.parse(await readFile(monitoringPath, 'utf8')) } catch (e) { die(`cannot read/parse monitoring attestation at ${monitoringPath}: ${e.message}`) }
-  if (!m || typeof m !== 'object' || Array.isArray(m)) die('monitoring attestation must be a JSON object')
-  const known = ['runId', 'observer', 'intervalStartUtc', 'intervalEndUtc', 'coverage', 'q3Events', 'q4Events', 'notes']
-  for (const k of Object.keys(m)) if (!known.includes(k)) die(`monitoring attestation: unknown field '${k}'`)
-  if (m.runId !== runId) die(`monitoring attestation is for runId '${m.runId}' but the result is '${runId}'`)
-  if (!noCtrl(m.observer) || m.observer.trim().length === 0 || m.observer.length > 120) die('monitoring attestation: observer must be a non-empty string <= 120 chars without control characters')
-  if (!ISO_UTC.test(m.intervalStartUtc) || !ISO_UTC.test(m.intervalEndUtc)) die("monitoring attestation: intervalStartUtc/intervalEndUtc must be ISO-8601 UTC instants ending in 'Z' (use scripts/now-utc.sh)")
-  if (Date.parse(m.intervalEndUtc) < Date.parse(m.intervalStartUtc)) die('monitoring attestation: intervalEndUtc precedes intervalStartUtc')
-  if (!['attended', 'partial', 'unknown'].includes(m.coverage)) die("monitoring attestation: coverage must be 'attended' | 'partial' | 'unknown'")
-  for (const k of ['q3Events', 'q4Events']) {
-    if (!Array.isArray(m[k]) || m[k].length > 50 || !m[k].every(e => noCtrl(e) && e.trim().length > 0 && e.length <= 200)) die(`monitoring attestation: ${k} must be an array (<= 50) of non-empty strings <= 200 chars without control characters`)
-  }
-  if (m.notes !== undefined && (!noCtrl(m.notes) || m.notes.length > 500)) die('monitoring attestation: notes must be a string <= 500 chars without control characters')
-  const events = [...m.q3Events.map(e => `Q3:${e}`), ...m.q4Events.map(e => `Q4:${e}`)]
-  monitoringLine = `- Monitoring attestation ${runId}: observer=${m.observer.trim()}; interval=${m.intervalStartUtc}/${m.intervalEndUtc}; coverage=${m.coverage}; q3Events=${m.q3Events.length}; q4Events=${m.q4Events.length}`
-    + (events.length ? `; events: ${events.join(' | ')}` : '') + (m.notes ? `; notes: ${m.notes.trim()}` : '')
-  if (/#/.test(monitoringLine)) die("monitoring attestation: '#' is not allowed (it would forge markdown headings in the ledger)")
+  const made = attestationLine(m, runId)
+  if (made.problem) die(made.problem)
+  monitoringLine = made.line
 }
 
 const NNN = n => String(n).padStart(3, '0')

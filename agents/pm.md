@@ -152,13 +152,15 @@ points at a nonexistent artifact.
    stack defines one). Apply the role/task method selection in `agents/templates.md`
    here, before dispatch (including when pre-building an engine plan).
 7. Open the lifecycle entry (next NNN per the counter) with estimate and
-   sub-decision count. Append the pm-decisions dispatch line. Transition the
+   sub-decision count: `node scripts/lifecycle-entry.mjs open` (`kit/scripts/`
+   in a two-root team) takes the number and advances the counter. Append the pm-decisions dispatch line. Transition the
    tracker ticket to In Progress BEFORE invoking the Agent tool.
 8. Dispatch through the role's named project wrapper (all-purpose dispatch only
    as documented inline fallback).
 9. Close the lifecycle entry: harness-measured tokens (M4 — dual-record
    self-report if >30% divergent), variance, PM overhead estimate, outcome,
-   progress, handoffs.
+   progress, handoffs. `lifecycle-entry.mjs close --entry NNN` fills them in
+   that entry only and computes the variance.
 10. **Variance pre-flags:** scan the last 3 closes globally AND the last 3 for
     the agent dispatched this cycle; 3 same-sign variances in either scan →
     surface in the cycle report immediately ("calibration drift forming") —
