@@ -11,5 +11,6 @@ if (rest.length !== 1 || rest[0].startsWith('-')) {
   console.log('FAIL - args: usage: install-external-setting.mjs [--check] ROOT')
   process.exitCode = 1
 } else {
-  console.log(installSetting(rest[0], check))
+  // A missing file means the defaults, so a failed write is said, not fatal; before and the validator refuse a bad file.
+  try { console.log(installSetting(rest[0], check)) } catch (error) { console.log(`WARN - profiles/external-reviewer.json could not be written (${error.code ?? error.message}); the defaults apply while it is missing`) }
 }
