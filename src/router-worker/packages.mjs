@@ -4,6 +4,7 @@ import { bytesDigest } from '../loop/contracts.mjs';
 import { relativePath, globOf } from './review-triggers.mjs';
 import { overlap } from './batch.mjs';
 import { MAX_CONVENTIONS_BYTES } from './compile.mjs';
+import { need as refuse, gather, needNone } from './refusals.mjs';
 
 // ADR 0010, amendment of 2026-11-27: the packages of one product repository, each a folder with its own conventions, verification
 // commands and interface files. The file is optional; a team without it has no packages.
@@ -70,19 +71,19 @@ export function packagedTicket(batch, team, ticket) {
   const written = [...ticket.paths, ...(ticket.moves ?? []).flatMap(move => [move.from, move.to]), ...(ticket.deletes ?? [])];
   // A ticket that stays inside one package names it: left out, it would run without that package's conventions.
   const home = ticket.package === undefined && team?.packages.find(entry => written.every(path => path.startsWith(`${entry.dir}/`)));
-  need(!home, `Ticket ${ticket.id} writes only inside the folder of package ${home?.name} (${home?.dir}/) and does not name it: add "package": "${home?.name}", so that it runs with that package's conventions and commands`);
+  refuse(!home, `Ticket ${ticket.id} writes only inside the folder of package ${home?.name} (${home?.dir}/) and does not name it: add "package": "${home?.name}", so that it runs with that package's conventions and commands`);
   if (ticket.package === undefined) return ticket;
-  need(team, `Ticket ${ticket.id} names package ${ticket.package}, but the team has no packages file (${PACKAGES}). Write it, or leave the field out`);
+  refuse(team, `Ticket ${ticket.id} names package ${ticket.package}, but the team has no packages file (${PACKAGES}). Write it, or leave the field out`);
   const own = team.packages.find(entry => entry.name.toLowerCase() === ticket.package.toLowerCase());
-  need(own, `Ticket ${ticket.id} names package ${ticket.package}, which ${PACKAGES} does not list (known: ${team.packages.map(entry => entry.name).join(', ') || 'none'})`);
+  refuse(own, `Ticket ${ticket.id} names package ${ticket.package}, which ${PACKAGES} does not list (known: ${team.packages.map(entry => entry.name).join(', ') || 'none'})`);
   const outside = written.find(path => !path.startsWith(`${own.dir}/`));
-  need(outside === undefined, `Ticket ${ticket.id} writes ${outside}, outside the folder of its package ${own.name} (${own.dir}/): ${SHARED}`);
   // The brief tells its workers to read outside the folder only the interface files.
   const unread = (ticket.readFirst ?? []).find(path => !path.startsWith(`${own.dir}/`) && !own.interfaces.some(pattern => globOf(pattern).test(path)));
-  need(unread === undefined, `Ticket ${ticket.id} reads first ${unread}, outside the folder of its package ${own.name} (${own.dir}/) and in none of its interfaces (${own.interfaces.join(', ') || 'none'}); its brief lets it read only those outside the folder. Drop the path from readFirst, or add it to the package's interfaces`);
+  needNone(gather(() => refuse(outside === undefined, `Ticket ${ticket.id} writes ${outside}, outside the folder of its package ${own.name} (${own.dir}/): ${SHARED}`),
+    () => refuse(unread === undefined, `Ticket ${ticket.id} reads first ${unread}, outside the folder of its package ${own.name} (${own.dir}/) and in none of its interfaces (${own.interfaces.join(', ') || 'none'}); its brief lets it read only those outside the folder. Drop the path from readFirst, or add it to the package's interfaces`)));
   if (ticket.verificationCommands || !own.verificationCommands) return ticket;
   const unlisted = own.verificationCommands.find(command => !batch.verificationCommands.includes(command));
-  need(unlisted === undefined, `Ticket ${ticket.id}: package ${own.name} verifies with ${unlisted}, which is not one of the batch's verificationCommands; add it to the batch's verificationCommands, or give the ticket its own verificationCommands, chosen from the batch's list`);
+  refuse(unlisted === undefined, `Ticket ${ticket.id}: package ${own.name} verifies with ${unlisted}, which is not one of the batch's verificationCommands; add it to the batch's verificationCommands, or give the ticket its own verificationCommands, chosen from the batch's list`);
   return { ...ticket, verificationCommands: own.verificationCommands };
 }
 export const packageOf = (team, ticket) => ticket.package === undefined ? null : team.packages.find(entry => entry.name.toLowerCase() === ticket.package.toLowerCase());

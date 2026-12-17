@@ -29,41 +29,44 @@ export function checkBatch(batch, known, choices) {
   const listed = strings(batch.verificationCommands) && batch.verificationCommands.length <= MAX_PATHS;
   const problems = gather(() => need(strings(batch.sensitivePaths) && batch.sensitivePaths.length <= MAX_PATHS, `sensitivePaths must list 1 to ${MAX_PATHS} paths; a ticket that can write one is always reviewed by Security`),
     () => need(listed, `verificationCommands must list 1 to ${MAX_PATHS} commands`));
-  const ids = new Set();
-  problems.push(...batch.tickets.flatMap((ticket, i) => ticketProblems(batch, ticket, i, { ids, known, choices, listed })));
-  needNone(problems);
+  const named = new Set(batch.tickets.filter(validId).map(ticket => ticket.id.toLowerCase()));
+  const ids = new Set(), checked = batch.tickets.map((ticket, i) => ticketProblems(batch, ticket, i, { ids, named, known, choices, listed }));
+  // The compiler's text limits come last, so a draft's first refusal is the one the form check gave without them.
+  needNone([...problems, ...checked.flatMap(found => found.form), ...checked.flatMap(found => found.limits)]);
   checkAcross(batch);
 }
 
+const validId = ticket => Boolean(ticket) && typeof ticket === 'object' && typeof ticket.id === 'string' && TICKET_ID.test(ticket.id);
+const movesShaped = ticket => ticket.moves === undefined || (Array.isArray(ticket.moves) && ticket.moves.length <= MAX_PATHS && ticket.moves.every(isMove));
+const deletesShaped = ticket => ticket.deletes === undefined || (Array.isArray(ticket.deletes) && ticket.deletes.length <= MAX_PATHS);
+
 // A ticket that is not an object, is incomplete or cannot be told by its id reports that alone; each other check runs
-// unless it reads what a failed one checks.
-function ticketProblems(batch, ticket, i, { ids, known, choices, listed }) {
+// unless it reads what a failed one checks. {form, limits}: limits are the compiler's text limits.
+function ticketProblems(batch, ticket, i, { ids, named, known, choices, listed }) {
   const unnamed = gather(() => {
     need(ticket && typeof ticket === 'object' && !Array.isArray(ticket), `Ticket ${i + 1} is not an object`);
     const missing = TICKET_FIELDS.filter(key => ticket[key] === undefined || ticket[key] === null || ticket[key] === '' || (Array.isArray(ticket[key]) && !ticket[key].length));
-    need(!missing.length, `Ticket ${ticket.id ?? i + 1} is incomplete: ${missing.join(', ')} missing`);
-    need(typeof ticket.id === 'string' && TICKET_ID.test(ticket.id), `Ticket ${i + 1}: the id must be 1 to 40 letters, digits, dots, dashes, underscores or '#', as the tracker writes it ("TRK#12"), not starting with a dot or dash`);
+    need(!missing.length, `Ticket ${validId(ticket) ? ticket.id : i + 1} is incomplete: ${missing.join(', ')} missing`);
+    need(validId(ticket), `Ticket ${i + 1}: the id must be 1 to 40 letters, digits, dots, dashes, underscores or '#', as the tracker writes it ("TRK#12"), not starting with a dot or dash`);
     need(!ids.has(ticket.id.toLowerCase()), `Ticket ${ticket.id} appears twice`);
   });
-  if (unnamed.length) return unnamed;
+  if (unnamed.length) return { form: unnamed, limits: [] };
   ids.add(ticket.id.toLowerCase());
   const paths = strings(ticket.paths), estimated = ticket.estimate && typeof ticket.estimate === 'object' && Object.keys(ticket.estimate).sort().join() === [...ESTIMATE].sort().join();
+  const literalPaths = paths && ticket.paths.every(path => isPath(path.endsWith('/**') ? path.slice(0, -3) : path)) && new Set(ticket.paths).size === ticket.paths.length;
   const files = paths ? ticket.paths.filter(path => !path.endsWith('/**')) : [];
+  const expected = paths && (ticket.expectedPaths === undefined ? files.length > 0 : strings(ticket.expectedPaths));
+  const flagged = ticket.riskFlags !== undefined && strings(ticket.riskFlags) && ticket.riskFlags.length <= MAX_FLAGS && ticket.riskFlags.every(flag => TICKET_ID.test(flag))
+    && new Set(ticket.riskFlags.map(flag => flag.toLowerCase())).size === ticket.riskFlags.length;
+  const flags = `Ticket ${ticket.id}: riskFlags must list 1 to ${MAX_FLAGS} plain names ("auth", "payments"), each named once`;
   const chained = Array.isArray(ticket.dependsOn) && ticket.dependsOn.length <= MAX_PATHS && ticket.dependsOn.every(id => typeof id === 'string' && TICKET_ID.test(id)) && new Set(ticket.dependsOn.map(id => id.toLowerCase())).size === ticket.dependsOn.length;
-  return gather(
+  const form = gather(
     () => need(Object.keys(ticket).every(key => [...TICKET_FIELDS, ...TICKET_OPTIONAL].includes(key)), `Ticket ${ticket.id} carries a field the batch does not know`),
-    () => { need(oneLine(ticket.title), `Ticket ${ticket.id}: title must be one line of at most 200 characters, with no space at either end`);
-      need(ticket.title.length <= MAX_TITLE, `Ticket ${ticket.id}: title must be at most ${MAX_TITLE} characters (${ticket.title.length} given)`); },
+    () => need(oneLine(ticket.title), `Ticket ${ticket.id}: title must be one line of at most ${MAX_TITLE} characters, with no space at either end`),
     ...(ticket.commitMessage === undefined ? [] : [() => need(oneLine(ticket.commitMessage), `Ticket ${ticket.id}: commitMessage must be one line of at most 200 characters, with no space at either end`)]),
-    () => need(isText(ticket.goal), `Ticket ${ticket.id}: goal must be text on one line of at most ${MAX_TEXT} characters, with no control character${typeof ticket.goal === 'string' ? ` (${ticket.goal.length} given)` : ''}`),
-    () => need(Array.isArray(ticket.acceptance) && ticket.acceptance.length <= MAX_LIST && ticket.acceptance.every(item => isText(item)) && new Set(ticket.acceptance).size === ticket.acceptance.length,
-      `Ticket ${ticket.id}: acceptance must list 1 to ${MAX_LIST} items, each once, each text on one line of at most ${MAX_TEXT} characters, with no control character`),
     () => need(paths, `Ticket ${ticket.id}: paths must be a list of files or folder grants ("src/x.ts", "src/list/**")`),
-    ...(paths ? [() => need(ticket.paths.every(path => isPath(path.endsWith('/**') ? path.slice(0, -3) : path)) && new Set(ticket.paths).size === ticket.paths.length,
-      `Ticket ${ticket.id}: paths must name each file or folder grant once, as a literal path of the product of at most 512 characters: no pattern but a final "/**", no "." or "..", no leading "/", no control character`)] : []),
     () => need(estimated, `Ticket ${ticket.id}: the estimate must carry exactly ${ESTIMATE.join(', ')}`),
-    ...(estimated ? [() => need(Number.isSafeInteger(ticket.estimate.outputTokens) && ticket.estimate.outputTokens > 0, `Ticket ${ticket.id}: estimate.outputTokens must be a whole number above 0: the output tokens of its exec and check together, thinking included`),
-      () => need(INPUT_ESTIMATE.every(key => Number.isSafeInteger(ticket.estimate[key]) && ticket.estimate[key] > 0), `Ticket ${ticket.id}: estimate.${INPUT_ESTIMATE.join(', ')} must each be a whole number above 0`)] : []),
+    ...(estimated ? [() => need(Number.isSafeInteger(ticket.estimate.outputTokens) && ticket.estimate.outputTokens > 0, `Ticket ${ticket.id}: estimate.outputTokens must be a whole number above 0: the output tokens of its exec and check together, thinking included`)] : []),
     ...(paths ? [() => { const claimed = ticket.paths.filter(reserved); need(!claimed.length, `Ticket ${ticket.id} claims ${claimed.join(', ')}; no ticket writes under ${RESERVED.join(' or ')}`); },
       () => checkFiles(ticket)] : []),
     ...(listed ? [() => need(ticket.verificationCommands === undefined || (strings(ticket.verificationCommands) && ticket.verificationCommands.every(command => batch.verificationCommands.includes(command))
@@ -71,30 +74,39 @@ function ticketProblems(batch, ticket, i, { ids, known, choices, listed }) {
       `Ticket ${ticket.id}: verificationCommands must list 1 or more of the batch's verification commands, each once; its workers run only those. A command the batch does not list is added to the batch's verificationCommands first`)] : []),
     () => need(ticket.package === undefined || (typeof ticket.package === 'string' && PACKAGE_NAME.test(ticket.package)), `Ticket ${ticket.id}: package must name a package of profiles/packages.json`),
     () => checkMethods(ticket, choices),
-    () => { const problem = resumePathProblem(ticket) ?? checkOnlyFieldProblem(ticket) ?? readFirstProblem(ticket); need(!problem, problem); },
+    () => { const problem = resumePathProblem(ticket); need(!problem, problem); },
+    // checkOnly reads the moves, deletes and setup commands.
+    ...(movesShaped(ticket) && deletesShaped(ticket) && (ticket.setupCommands === undefined || !setupProblem(ticket.setupCommands)) ? [() => { const problem = checkOnlyFieldProblem(ticket); need(!problem, problem); }] : []),
+    () => { const problem = readFirstProblem(ticket); need(!problem, problem); },
     () => need(ticket.continues === undefined || (typeof ticket.continues === 'string' && TICKET_ID.test(ticket.continues) && ticket.continues.toLowerCase() !== ticket.id.toLowerCase()),
       `Ticket ${ticket.id}: continues must name the id of the earlier ticket whose work this one takes up, not its own`),
     () => need(ticket.replan === undefined || (ticket.replan && typeof ticket.replan === 'object' && !Array.isArray(ticket.replan) && Object.keys(ticket.replan).sort().join() === [...REPLAN].sort().join() && REPLAN.every(key => oneLine(ticket.replan[key]))),
       `Ticket ${ticket.id}: replan must carry exactly cause, feasible and change, each one line of at most 200 characters, with no space at either end`),
-    () => need(ticket.riskFlags === undefined || (strings(ticket.riskFlags) && ticket.riskFlags.length <= MAX_FLAGS && ticket.riskFlags.every(flag => TICKET_ID.test(flag) && isIdentifier(flag))
-      && new Set(ticket.riskFlags.map(flag => flag.toLowerCase())).size === ticket.riskFlags.length),
-      `Ticket ${ticket.id}: riskFlags must list 1 to ${MAX_FLAGS} plain names ("auth", "payments"), each named once`),
+    () => need(ticket.riskFlags === undefined || flagged, flags),
     () => need(ticket.setupCommands === undefined || !setupProblem(ticket.setupCommands), `Ticket ${ticket.id}: ${setupProblem(ticket.setupCommands)}`),
     () => need(ticket.lessons === undefined || lessonsWellFormed(ticket.lessons), `Ticket ${ticket.id}: lessons must list 1 to ${MAX_LESSONS} lesson ids as ${LESSONS_FILE} writes them ("L07"), each named once`),
-    ...(paths ? [() => {
-      need(ticket.expectedPaths === undefined ? files.length > 0 : strings(ticket.expectedPaths), `Ticket ${ticket.id} grants only folders; add "expectedPaths" with at least one file the worker is expected to touch`);
-      need(ticket.expectedPaths === undefined || (ticket.expectedPaths.length <= MAX_LIST && ticket.expectedPaths.every(path => isPath(path) && within(path, ticket.paths)) && new Set(ticket.expectedPaths).size === ticket.expectedPaths.length),
-        `Ticket ${ticket.id}: expectedPaths must list at most ${MAX_LIST} files, each once, each a literal path inside the ticket's paths, written in the same case`);
-    }, () => need(ticket.sharedPaths === undefined || (strings(ticket.sharedPaths) && ticket.sharedPaths.every(path => !path.includes('*') && files.includes(path)) && new Set(ticket.sharedPaths).size === ticket.sharedPaths.length),
-      `Ticket ${ticket.id}: sharedPaths must list exact files of its own paths, each once, no folder grant: each a file that an earlier ticket of the batch, which this one depends on, also claims`)] : []),
+    ...(paths ? [() => need(expected, `Ticket ${ticket.id} grants only folders; add "expectedPaths" with at least one file the worker is expected to touch`),
+      () => need(ticket.sharedPaths === undefined || (strings(ticket.sharedPaths) && ticket.sharedPaths.every(path => !path.includes('*') && files.includes(path)) && new Set(ticket.sharedPaths).size === ticket.sharedPaths.length),
+        `Ticket ${ticket.id}: sharedPaths must list exact files of its own paths, each once, no folder grant: each a file that an earlier ticket of the batch, which this one depends on, also claims`)] : []),
     ...(ticket.dependsOn === undefined ? [] : [() => need(chained, `Ticket ${ticket.id}: dependsOn must be a list of ticket ids, each named once`)]),
     ...(ticket.dependsOn !== undefined && chained ? [() => {
       // The tickets of a batch run in order: a ticket can wait only on one that runs before it.
       const later = ticket.dependsOn.find(id => batch.tickets.slice(i).some(other => String(other?.id).toLowerCase() === id.toLowerCase()));
       need(!later, `Ticket ${ticket.id} depends on ${later}, which does not run before it in this batch`);
-      const unknown = ticket.dependsOn.find(id => !ids.has(id.toLowerCase()) && !known.has(id.toLowerCase()));
+      const unknown = ticket.dependsOn.find(id => !named.has(id.toLowerCase()) && !known.has(id.toLowerCase()));
       need(!unknown, `Ticket ${ticket.id} depends on ${unknown}, which is not a ticket of this batch or of an archived batch`);
     }] : []));
+  const limits = gather(
+    ...(oneLine(ticket.title) ? [() => need(ticket.title.length <= MAX_TITLE, `Ticket ${ticket.id}: title must be at most ${MAX_TITLE} characters (${ticket.title.length} given)`)] : []),
+    () => need(isText(ticket.goal), `Ticket ${ticket.id}: goal must be text on one line of at most ${MAX_TEXT} characters, with no control character${typeof ticket.goal === 'string' ? ` (${ticket.goal.length} given)` : ''}`),
+    () => need(Array.isArray(ticket.acceptance) && ticket.acceptance.length <= MAX_LIST && ticket.acceptance.every(item => isText(item)) && new Set(ticket.acceptance).size === ticket.acceptance.length,
+      `Ticket ${ticket.id}: acceptance must list 1 to ${MAX_LIST} items, each once, each text on one line of at most ${MAX_TEXT} characters, with no control character`),
+    ...(paths ? [() => need(literalPaths, `Ticket ${ticket.id}: paths must name each file or folder grant once, as a literal path of the product of at most 512 characters: no pattern but a final "/**", no "." or "..", no leading "/", no control character`)] : []),
+    ...(estimated ? [() => need(INPUT_ESTIMATE.every(key => Number.isSafeInteger(ticket.estimate[key]) && ticket.estimate[key] > 0), `Ticket ${ticket.id}: estimate.${INPUT_ESTIMATE.join(', ')} must each be a whole number above 0`)] : []),
+    ...(flagged ? [() => need(ticket.riskFlags.every(isIdentifier), flags)] : []),
+    ...(literalPaths && expected ? [() => need(ticket.expectedPaths === undefined || (ticket.expectedPaths.length <= MAX_LIST && ticket.expectedPaths.every(path => isPath(path) && within(path, ticket.paths)) && new Set(ticket.expectedPaths).size === ticket.expectedPaths.length),
+      `Ticket ${ticket.id}: expectedPaths must list at most ${MAX_LIST} files, each once, each a literal path inside the ticket's paths, written in the same case`)] : []));
+  return { form, limits };
 }
 
 function checkAcross(batch) {
@@ -151,9 +163,9 @@ const isMove = move => move && typeof move === 'object' && !Array.isArray(move) 
 export const named = ticket => [...(ticket.moves ?? []).flatMap(move => [move.from, move.to]), ...(ticket.deletes ?? [])];
 function checkFiles(ticket) {
   // An empty list declares nothing, as an absent one.
-  need(ticket.moves === undefined || (Array.isArray(ticket.moves) && ticket.moves.length <= MAX_PATHS && ticket.moves.every(isMove)),
+  need(movesShaped(ticket),
     `Ticket ${ticket.id}: moves must list at most ${MAX_PATHS} moves, each { "from": "<file>", "to": "<file>" }`);
-  need(ticket.deletes === undefined || (Array.isArray(ticket.deletes) && ticket.deletes.length <= MAX_PATHS), `Ticket ${ticket.id}: deletes must list at most ${MAX_PATHS} files`);
+  need(deletesShaped(ticket), `Ticket ${ticket.id}: deletes must list at most ${MAX_PATHS} files`);
   const files = named(ticket), odd = files.filter(path => !literal(path));
   need(!odd.length, `Ticket ${ticket.id}: ${JSON.stringify(plain(String(odd[0])))} is not one plain file path a quoted shell command can hold (no folder grant, no "." or "..", none of " $ \` \\ ! * ? [ ] { } :, no control, bidirectional or zero-width character, written in composed Unicode (NFC))`);
   const kept = files.filter(reserved);

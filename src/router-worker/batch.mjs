@@ -393,8 +393,7 @@ function confirmedOnly(batch, limits) {
 // A batch planned past the engine's stop line spends a run and leaves written work unchecked behind the gate.
 function withinOutput(batch, limits) {
   const allowance = limits.outputAllowancePerTicket, share = limits.guardianOutputShare, owner = 'Raising a limit is the owner\'s decision, at an interactive terminal with team-mode.mjs limits, and not the default remedy';
-  const over = batch.tickets.filter(ticket => ticket.estimate.outputTokens >= allowance);
-  need(!over.length, `Ticket ${over[0]?.id} is estimated at ${over[0]?.estimate.outputTokens} output tokens, which reaches the output allowance per ticket of ${allowance}. Split it into smaller tickets, each estimated below ${allowance}: by document section or by component, with "dependsOn" to keep their order. ${owner}`, 'TICKET_OUTPUT_OVER_ALLOWANCE');
+  needNone(batch.tickets.filter(ticket => ticket.estimate.outputTokens >= allowance).map(ticket => new Refusal(`Ticket ${ticket.id} is estimated at ${ticket.estimate.outputTokens} output tokens, which reaches the output allowance per ticket of ${allowance}. Split it into smaller tickets, each estimated below ${allowance}: by document section or by component, with "dependsOn" to keep their order. ${owner}`, 'TICKET_OUTPUT_OVER_ALLOWANCE')));
   const ceiling = batch.tickets.length * allowance + share, stopLine = Math.floor(ceiling * 4 / 5), total = batch.tickets.reduce((sum, ticket) => sum + ticket.estimate.outputTokens, 0);
   need(5 * (total + share) < 4 * ceiling, `The tickets are estimated at ${total} output tokens; with the Guardian's share of ${share} that is ${total + share}, which reaches the engine's stop line of ${stopLine} (80% of the ceiling of ${ceiling}), where it stops dispatching and a check of written work is refused. Move tickets to a later batch, or split them into smaller tickets with "dependsOn" to keep their order. ${owner}`, 'BATCH_OUTPUT_OVER_STOP_LINE');
 }
@@ -438,7 +437,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const unindexed = unindexedLessons(instance, batch.tickets);
     need(!unindexed.length, `These lessons are not in the index ${LESSONS_FILE}: ${unindexed.join('; ')}. A ticket names only lessons the index holds: drop the id, or have the Coach add the lesson first. Nothing was started`);
     // Read again under the lock below; checked now as well, since it needs nothing from the product.
-    confirmedOnly(batch, early); setupConfirmation(instance, batch);
+    problems.push(...gather(() => confirmedOnly(batch, early))); setupConfirmation(instance, batch);
     withinOutput(batch, early);
     // Owner rule of 2026-11-20: an escalated ticket blocks only itself and the tickets related to it; the rest of the plan goes on.
     const blocked = blockedTickets({ instance, tickets: batch.tickets, archived });
@@ -459,7 +458,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     withinReview(batch, review, early.authorizationPerReviewerCall, reviewedBefore);
     let team;
     try { team = loadPackages({ instance, productRoot }); } catch (error) { if (isPackagesError(error)) need(false, `${error.message}. Nothing was started`); throw error; }
-    const scoped = batch.tickets.map(ticket => { try { return packagedTicket(batch, team, ticket); } catch (error) { if (!isPackagesError(error)) throw error; problems.push(new Refusal(error.message)); return ticket; } });
+    const scoped = batch.tickets.map(ticket => { try { return packagedTicket(batch, team, ticket); } catch (error) { if (!(error instanceof Refusal)) throw error; problems.push(...each(error)); return ticket; } });
     needNone(problems);
     batch = { ...batch, tickets: scoped };
     const packages = batch.tickets.map(ticket => packageOf(team, ticket));
@@ -486,7 +485,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const mixed = product.preexisting.filter(path => batch.tickets.some(ticket => ticket.paths.some(grant => covers(grant, path))));
     need(!mixed.length, `These paths are already changed and lie where a ticket of this batch writes (${mixed.slice(0, 5).map(plain).join(', ')}); they could not be kept out of its commit. Commit or discard them first`);
     const listings = productListings(productRoot);
-    needNone(batch.tickets.flatMap(ticket => gather(() => checkSpelling(listings, ticket), () => checkFilesInProduct(productRoot, ticket))));
+    needNone(batch.tickets.flatMap(ticket => gather(() => { checkSpelling(listings, ticket); checkFilesInProduct(productRoot, ticket); })));
     const resumes = batch.tickets.map(ticket => ticket.resume === undefined ? null : resumePlan({ instance, productRoot, ticket }));
     for (const resume of resumes) need(!resume?.problem, resume?.problem);
     const plans = resumes.map(resume => resume?.plan ?? null), resumedPaths = plans.flatMap(plan => plan?.paths ?? []);

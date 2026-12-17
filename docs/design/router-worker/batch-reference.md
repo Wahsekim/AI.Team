@@ -101,10 +101,18 @@ budget per ticket. Those come from the team.
    a refusal at the first problem would give. The form of each ticket is
    checked whole (a ticket that is not an object, is incomplete, or has a bad
    or repeated id reports only that); the checks across tickets run once no
-   ticket has a problem of its own. With the form clean, the plan checks'
-   refusal and each ticket's package scope (its `readFirst` included) come in
-   one answer, with any refusal found between them; the product checks of each
-   ticket under the lock (spelling, moves and deletes) come together in another.
+   ticket has a problem of its own. The refusals the form check gave before
+   the text limits moved to it come first, in ticket order; the text limits
+   (title length, one-line texts, list sizes, entries named twice) follow, in
+   ticket order. A text limit is now refused by the form check naming its
+   ticket, no longer as `The batch cannot be frozen: ticket.title: …`. A check
+   that reads a value runs only when that value passed its own check, and a
+   ticket whose id is not valid is named by its position. With the form
+   clean, the plan checks' refusal, an unconfirmed verification command and
+   each ticket's package scope (its `readFirst` included) come in one answer,
+   with any refusal found between them, each ticket over its output allowance
+   among them; the product checks of each ticket under the lock (spelling,
+   then moves and deletes) come together in another.
    A refusal of the team, the kit or the product stays one refusal, at once.
 3. **The product repository**: on a branch that is not a default branch, no Git
    operation in progress, nothing uncommitted or untracked. Under the lock
