@@ -20,6 +20,7 @@ const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); 
 const sealed = body => ({ ...body, digest: digest(body) });
 const same = (a, b) => typeof a === 'string' && a.toLowerCase() === String(b).toLowerCase();
 export const said = (text, max = 300) => typeof text === 'string' ? plain(text.trim()).slice(0, max) : '';
+const filled = text => Boolean(said(text)) && !/^<.*>$/.test(text.trim()), FINDING_TEXT = ['risk', 'blastRadius', 'cost', 'gain', 'closure'];
 const refuse = error => ({ errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The review could not be judged: ${error?.code ?? error?.message}` }] });
 export const projectsOf = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects');
 const CLAIM_MS = 60000;
@@ -198,12 +199,47 @@ export function evidenceOf({ transcript, text, projectsRoot, wrapper, reviewer, 
   return { refusals, agentType, report, file: real ?? resolve(transcript) };
 }
 
+// ADR 0012, decision 2: each HIGH finding of a schema 2 report is whole, with an id unique in the report that names its ticket.
+function checkFindings(report, reviewer, gap) {
+  const initial = reviewer[0].toUpperCase(), seen = new Set();
+  for (const [i, finding] of report.findings.entries()) {
+    const name = typeof finding?.id === 'string' ? plain(finding.id) : `Finding ${i + 1}`;
+    if (!(typeof finding?.id === 'string' && typeof finding.rule === 'string' && typeof finding.ticket === 'string' && filled(finding.file) && Number.isInteger(finding.line) && finding.line > 0 && FINDING_TEXT.every(key => filled(finding[key]))))
+      gap('REVIEW_FINDING_FIELD', `${name}: a HIGH finding needs id, rule, ticket, file, line, and one line each for ${FINDING_TEXT.join(', ')}`);
+    if (!(filled(finding?.fix) && said(finding?.control?.detects) && said(finding?.control?.variation) && typeof finding?.control?.toolCanDetect === 'boolean'))
+      gap('REVIEW_CONTROL_MISSING', `${name}: a HIGH finding needs a fix and a proposed control (detects, variation, toolCanDetect)`);
+    if (typeof finding?.id !== 'string') continue;
+    if (seen.has(finding.id.toLowerCase())) gap('REVIEW_FINDING_DUPLICATE', `${name} is the id of more than one finding`);
+    seen.add(finding.id.toLowerCase());
+    const prefix = `${initial}-${finding.ticket}-`;
+    if (!(finding.id.toLowerCase().startsWith(prefix.toLowerCase()) && /^[1-9]\d*$/.test(finding.id.slice(prefix.length))))
+      gap('REVIEW_FINDING_TICKET', `${name}: a finding of ${reviewer} on ${plain(String(finding.ticket))} has the id ${plain(prefix)}<n>`);
+  }
+}
+// ADR 0012, decision 2: a failed rule names its HIGH findings of the ticket by id, and each HIGH finding is named by its failed rule.
+function linkFindings(id, brief, rows, mine, gap) {
+  const named = new Set();
+  for (const [i, rule] of brief.ruleIds.entries()) if (rows[i]?.result === 'fail') {
+    const ids = Array.isArray(rows[i].findings) ? rows[i].findings : [], known = ids.filter(name => mine.some(entry => entry?.rule === rule && same(entry.id, name)));
+    if (!ids.length || known.length < ids.length) gap('REVIEW_FINDING_UNLINKED', `Ticket ${id}: the failed rule ${rule} names in findings the id of each of its HIGH findings on this ticket, and only those`);
+    for (const name of known) named.add(String(name).toLowerCase());
+  }
+  const loose = mine.filter(entry => !(typeof entry?.id === 'string' && named.has(entry.id.toLowerCase())));
+  if (loose.length) gap('REVIEW_FINDING_UNLINKED', `Ticket ${id}: ${loose.map(entry => plain(String(entry?.id))).join(', ')} named by no failed rule; a HIGH finding goes with a failed rule`);
+}
+
 // ADR 0011, decision 13, with the owner's answer of 2026-11-20: only a failed rule rejects a ticket, a RED verdict
-// must coincide with one, and decision 19: each failed rule comes with a fix and a proposed control.
-export function derive(report, brief, reviewer, product) {
-  const refusals = [], gap = (code, detail) => refusals.push({ code, detail });
-  if (report.schemaVersion !== 1 || report.reviewer !== reviewer || report.briefDigest !== brief.briefDigest || !['filesRead', 'rules', 'items'].every(key => Array.isArray(report[key])))
-    return { refusals: [{ code: 'REVIEW_REPORT_SHAPE', detail: `The report must be schemaVersion 1, reviewer ${reviewer}, briefDigest ${brief.briefDigest}, with the lists filesRead, rules and items` }], tickets: [] };
+// must coincide with one, and decision 19: each failed rule comes with a fix and a proposed control. A batch review reports
+// in schema 2 (ADR 0012, decisions 2 and 3): the fix and control go with each HIGH finding, and each item lists its LOW findings.
+export function derive(report, brief, reviewer, product, schema = 1) {
+  const refusals = [], gap = (code, detail) => refusals.push({ code, detail }), lists = schema === 2 ? ['filesRead', 'rules', 'items', 'findings'] : ['filesRead', 'rules', 'items'];
+  if (report.schemaVersion !== schema || report.reviewer !== reviewer || report.briefDigest !== brief.briefDigest || !lists.every(key => Array.isArray(report[key])))
+    return { refusals: [{ code: 'REVIEW_REPORT_SHAPE', detail: `The report must be schemaVersion ${schema}, reviewer ${reviewer}, briefDigest ${brief.briefDigest}, with the lists ${lists.join(', ')}` }], tickets: [] };
+  if (schema === 2) {
+    checkFindings(report, reviewer, gap);
+    const astray = report.findings.filter(entry => !brief.tickets.some(item => same(entry?.ticket, item.id)));
+    if (astray.length) gap('REVIEW_FINDING_UNLINKED', `${astray.map(entry => plain(String(entry?.id))).join(', ')} name no ticket of the brief`);
+  }
   const read = new Set(report.filesRead.filter(entry => entry?.read === true && typeof entry.path === 'string').map(entry => entry.path));
   const unread = flaggedOf(brief, product).filter(item => !read.has(item.path) && !read.has(item.absolute));
   if (unread.length) gap('REVIEW_FILE_NOT_READ', `The report does not list as read: ${unread.slice(0, 5).map(item => plain(item.path)).join(', ')}`);
@@ -222,6 +258,15 @@ export function derive(report, brief, reviewer, product) {
     const item = report.items.find(entry => same(entry?.ticket, id) && VERDICTS.includes(entry.verdict));
     if (!item) gap('REVIEW_ITEM_MISSING', `Ticket ${id}: no GREEN, AMBER or RED verdict`);
     else if ((item.verdict === 'RED') !== (fails.length > 0)) gap('REVIEW_VERDICT_MISMATCH', `Ticket ${id}: ${item.verdict} with ${fails.length ? `the failed rule(s) ${fails.join(', ')}` : 'no failed rule'}; RED goes with a failed rule and only with one`);
+    if (schema === 2) {
+      const low = Array.isArray(item?.low) && item.low.every(filled) ? item.low : null, mine = report.findings.filter(entry => same(entry?.ticket, id));
+      if (item && !low) gap('REVIEW_ITEM_MISSING', `Ticket ${id}: the item lists its LOW findings in low, one line each (an empty list when there is none)`);
+      else if (item?.verdict === 'AMBER' && !low.length) gap('REVIEW_VERDICT_MISMATCH', `Ticket ${id}: AMBER with no LOW finding in low`);
+      linkFindings(id, brief, rows, mine, gap);
+      // ADR 0012, decision 9: with no objection round yet, each HIGH finding is accepted by the author.
+      return { id, verdict: fails.length ? 'rejected' : 'passed', item: item?.verdict ?? null, fails, notChecked, finding: said(item?.finding), low: low?.length ?? 0,
+        findings: mine.map(entry => ({ runId: brief.runId, reviewer, briefAttempt: brief.attempt, ticket: id, id: entry?.id, rule: entry?.rule, file: said(entry?.file), line: entry?.line, result: 'accepted-by-author' })) };
+    }
     const control = item?.control;
     if (fails.length && !(said(item?.fix) && said(control?.detects) && said(control?.variation) && typeof control?.toolCanDetect === 'boolean'))
       gap('REVIEW_CONTROL_MISSING', `Ticket ${id}: a failed rule needs a fix and a proposed control (detects, variation, toolCanDetect)`);
@@ -271,7 +316,7 @@ export function judgeReview({ teamRoot, instanceRoot, reviewer, transcript, repo
       const evidence = evidenceOf({ transcript, text, projectsRoot, wrapper: brief.wrapper, reviewer, heading, briefFile, brief, product });
       const refusals = [...evidence.refusals];
       if (evidence.report && given !== undefined && digest(given) !== digest(evidence.report)) refusals.push({ code: 'REVIEW_REPORT_MISMATCH', detail: 'The report file given is not the report the transcript ends with' });
-      const derived = evidence.report ? derive(evidence.report, brief, reviewer, product) : { refusals: [], tickets: [] };
+      const derived = evidence.report ? derive(evidence.report, brief, reviewer, product, 2) : { refusals: [], tickets: [] };
       return record(context, reviewer, { refusals: [...refusals, ...derived.refusals], tickets: derived.tickets,
         transcript: { file: evidence.file, digest: fileDigest, agentType: evidence.agentType }, reportDigest: evidence.report ? digest(evidence.report) : null });
     });

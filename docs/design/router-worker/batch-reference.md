@@ -1762,14 +1762,33 @@ offline on transcript fixtures.
   `toolCanDetect`). A rule reported more than once for a ticket with
   different results, or a ticket listed more than once with different
   verdicts, is refused. Any gap refuses the report. A failed rule rejects the
-  ticket; `AMBER` does not (the ticket is committed and the PM files the
-  concern, kept as `finding`, as a backlog ticket). A single `not-checked` is
+  ticket; `AMBER` does not (the ticket is committed and the PM decides what to
+  do with the concern, kept as `finding`). A single `not-checked` is
   recorded in the verdict and the ledger.
+- **Report schema 2** (ADR 0012, decisions 1 to 3). The batch review's report
+  has `schemaVersion: 2`; the periodic review, the outside review and the scan
+  keep schema 1, and archived verdicts of schema 1 are read as before. A
+  failed rule is HIGH; its fix and control move from the item to each HIGH
+  finding in `findings`: `{id, rule, ticket, file, line, risk, blastRadius,
+  cost, gain, closure, fix, control: {detects, variation, toolCanDetect}}`,
+  the id `<S|A>-<ticket>-<n>` unique in the report, `line` a positive
+  integer, `control.variation` the one nearby variation. A failed rule row
+  names its findings' ids in `findings`, and every finding is named by the
+  failed rule row of its rule and ticket. Each item lists its LOW findings
+  (an AMBER concern, a remark) in `low`, one line each; `AMBER` lists at
+  least one. Refusal codes besides those below: `REVIEW_FINDING_FIELD`,
+  `REVIEW_FINDING_DUPLICATE`, `REVIEW_FINDING_TICKET` (an id naming another
+  ticket or reviewer), `REVIEW_FINDING_UNLINKED`; a finding with no fix or
+  control is `REVIEW_CONTROL_MISSING`.
 - **Verdict entry**: `{stage: "review-verdict", runId, reviewer, attempt,
   briefAttempt, briefDigest, outcome: "accepted"|"refused"|"not-obtained",
   refusals: [{code, detail}], transcript: {file, digest, agentType},
   reportDigest, tickets: [{id, verdict: "passed"|"rejected"|"not-obtained",
-  item, fails, notChecked, finding, fix?, control?}], judgedAt}`. Each judgment
+  item, fails, notChecked, finding, fix?, control?}], judgedAt}`; from a
+  schema 2 report a ticket carries `low` (its LOW count) and `findings`, one
+  result per HIGH finding: `{runId, reviewer, briefAttempt, ticket, id, rule,
+  file, line, result: "accepted-by-author"}` (no objection round yet, so each
+  rejects its ticket), in place of `fix` and `control`. Each judgment
   writes a `REVIEW <run> <reviewer> ACCEPTED|REFUSED|NOT OBTAINED` ledger line.
   Refusal codes: `REVIEW_TRANSCRIPT_PLACE`, `REVIEW_NOT_REVIEWER`,
   `REVIEW_WORKFLOW_AGENT`, `REVIEW_BRIEF_NOT_FOUND`,

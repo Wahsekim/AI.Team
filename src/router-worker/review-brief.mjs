@@ -134,6 +134,14 @@ export const REPORT = (reviewer, briefDigest) => ({ schemaVersion: 1, reviewer, 
   rules: [{ rule: '<rule id>', ticket: '<ticket id>', result: 'pass|fail|not-checked', file: '<path>', line: 1, note: '<what was checked>' }],
   items: [{ ticket: '<ticket id>', verdict: 'GREEN|AMBER|RED', finding: '<finding>', fix: '<fix>', control: { detects: '<what a control would detect>', variation: '<the variation it must also catch>', toolCanDetect: true } }],
   residualRisk: '<what remains>' });
+// ADR 0012, decisions 2 and 3: a batch review's report, with its HIGH findings in full and its LOW findings listed per ticket.
+export const BATCH_REPORT = (reviewer, briefDigest) => { const id = `${reviewer[0].toUpperCase()}-<ticket id>-1`; return { schemaVersion: 2, reviewer, briefDigest,
+  filesRead: [{ path: '<flagged path>', read: true }],
+  rules: [{ rule: '<rule id>', ticket: '<ticket id>', result: 'pass|fail|not-checked', file: '<path>', line: 1, note: '<what was checked>', findings: [`<on fail: ${id}, the id of each HIGH finding on this rule>`] }],
+  items: [{ ticket: '<ticket id>', verdict: 'GREEN|AMBER|RED', finding: '<summary>', low: ['<a LOW finding, one line>'] }],
+  findings: [{ id, rule: '<the failed rule id>', ticket: '<ticket id>', file: '<path>', line: 1, risk: '<one line>', blastRadius: '<one line>', cost: '<one line>', gain: '<one line>',
+    closure: '<a condition that shows the finding closed, and can be shown false>', fix: '<fix>', control: { detects: '<what a control would detect>', variation: '<one nearby variation it must also catch>', toolCanDetect: true } }],
+  residualRisk: '<what remains>' }; };
 
 function render({ instance, batch, reviewer, attempt, tickets, diff, rules, adrs, verification, dropped, protocol, reading, retryReason }) {
   const ticketText = tickets.map(({ ticket, frozen, elective, flaggedFiles, content, links, because, shared }) => [
@@ -155,7 +163,7 @@ function render({ instance, batch, reviewer, attempt, tickets, diff, rules, adrs
     '## Verification run by the kit, from the product root', runs || 'No command was run.',
     ...(dropped.length ? [`Frozen in the batch but no longer confirmed for the team, so not run: ${dropped.join(' | ')}`] : []),
     '## Report', 'Return your report as JSON in this shape; return it as the last fenced json block of your final message.',
-    fenced(JSON.stringify(REPORT(reviewer, '<the briefDigest below>'), null, 2), 'json')]);
+    fenced(JSON.stringify(BATCH_REPORT(reviewer, '<the briefDigest below>'), null, 2), 'json')]);
 }
 
 // The team's own review protocol, or the kit's.

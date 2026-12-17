@@ -19,11 +19,15 @@ It adds to the reviewer's own role file; it replaces none of its obligations.
    review was not done.
 4. Give each ticket a verdict:
    - GREEN: every rule passes.
-   - AMBER: a concern that fails no rule. The ticket is still committed; the PM files the concern as a
-     backlog ticket.
+   - AMBER: a concern that fails no rule. The ticket is still committed; the PM decides what to do with
+     the concern.
    - RED: at least one rule fails. Only a failed rule rejects a ticket.
 5. For each failed rule, name the fix and propose a control that would catch it next time: what it detects,
-   the variation it must also catch, and whether a tool (lint, test, scanner) can detect it.
+   the variation it must also catch, and whether a tool (lint, test, scanner) can detect it. When the
+   brief's schema has `findings`, each finding behind a failed rule is a HIGH finding there, with its own
+   id, the risk, blast radius, cost and gain in one line each, and a closure condition that can be shown
+   false; the failed rule names the ids of its findings. Any other concern is a LOW finding: list it in
+   the ticket's `low`.
 6. Write nothing in the product and run no shell command. The Architect may write an ADR draft under
    `decisions/drafts/` of the team folder, and nowhere else.
 7. Return the report in the schema the brief gives, as the last fenced json block of the final message,
