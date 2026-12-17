@@ -45,6 +45,9 @@
 //   --accept <id> (repeatable) accepts a HIGH finding first raised in that answer, any other goes to the owner.
 // review --object OBJECTION.json --reviewer <security|architect> --instance <instance-root>
 //   Objects once to HIGH findings of a provisional review and prints the message to send to the same reviewer agent.
+//   When the first answer came from the external reviewer, the kit sends the message on that reviewer's thread itself.
+// review --reviewer <security|architect> --instance <instance-root> [--accept <id> ...]
+//   With no transcript: judges the external reviewer's second answer as the objection settled it, and finalizes the review.
 // review --no-answer "<reason>" --reviewer <security|architect> --instance <instance-root>
 //   Records an attempt that brought no answer. A second failed attempt means the review was not obtained. On an objected
 //   review: no second answer came, and each contested finding goes to the owner.
@@ -116,7 +119,7 @@ import { routeBrief } from '../src/router-worker/review-route.mjs';
 import { judgeReview, recordNoAnswer } from '../src/router-worker/review-judge.mjs';
 import { agentTranscript } from '../src/router-worker/agent-transcript.mjs';
 import { resolveBatch } from '../src/router-worker/review-resolve.mjs';
-import { objectReview } from '../src/router-worker/review-objection.mjs';
+import { objectExternal, judgeExternalSecond, externalReview } from '../src/router-worker/review-external.mjs';
 import { saveLeftWork } from '../src/router-worker/batch-left.mjs';
 import { decideCandidate } from '../src/router-worker/scan-decisions.mjs';
 import { loadPlanChecks, runPlanChecks, refusedLines, hintLines, draftReadable, REFUSED } from '../src/router-worker/plan-checks.mjs';
@@ -241,13 +244,23 @@ if (['review', 'periodic', 'outside', 'scan'].includes(process.argv[2])) {
   if (options['--object'] !== undefined) {
     if (!options['--reviewer'] || !options['--instance'] || files.length || accept.length || Object.keys(options).length !== 3) { console.error(USAGE); process.exit(1); }
     let objection; try { objection = JSON.parse(readFileSync(options['--object'], 'utf8')); } catch { print({ errors: [{ code: 'OBJECTION_REFUSED', field: 'objection', reason: `${options['--object']} is not readable JSON` }] }); process.exit(); }
-    const root = resolve(options['--instance']), objected = objectReview({ teamRoot: join(root, 'kit'), instanceRoot: root, reviewer: options['--reviewer'], objection });
+    const root = resolve(options['--instance']), objected = await objectExternal({ teamRoot: join(root, 'kit'), instanceRoot: root, reviewer: options['--reviewer'], objection });
     print(objected);
     await leave();
   }
   // An empty --transcript or --agent names nothing.
   const silent = options['--no-answer'] !== undefined, named = ['--transcript', '--agent'].filter(flag => options[flag] !== undefined).length, empty = ['--transcript', '--agent'].some(flag => options[flag] === '');
   const scan = process.argv[2] === 'scan';
+  // An objected review whose first answer was external: its settled continuation is judged, with no transcript.
+  if (process.argv[2] === 'review' && !silent && !named && !files.length && options['--reviewer'] && options['--instance']) {
+    const root = resolve(options['--instance']), common = { teamRoot: join(root, 'kit'), instanceRoot: root, reviewer: options['--reviewer'] };
+    if (externalReview(common)) {
+      const judged = await judgeExternalSecond({ ...common, accept });
+      print(judged);
+      if (!judged.errors && judged.outcome !== 'accepted') process.exitCode = 2;
+      await leave();
+    }
+  }
   if ((!scan && !options['--reviewer']) || !scanReviewer(scan, options) || !options['--instance'] || empty || (silent ? named || files.length || accept.length : named !== 1 || files.length > 1)) { console.error(USAGE); process.exit(1); }
   const root = resolve(options['--instance']), common = { teamRoot: join(root, 'kit'), instanceRoot: root, reviewer: options['--reviewer'] };
   if (silent && options['--meter'] !== undefined) { console.error(USAGE); process.exit(1); }

@@ -1755,6 +1755,28 @@ below is written.
   whose current claim is external, and, while routing is on, one with no
   claim; after the fallback claim they work as before, with both internal
   attempts of ADR 0011 decision 17 left.
+- **Second answer** (decisions 8 to 10 and 22, built in
+  `src/router-worker/review-external.mjs`). `review --object` on a review
+  whose first answer came from the external reviewer records the objection
+  as for an internal one. Then, under the command lease, the kit reads the
+  snapshot folder again and checks its digest against the claim's sealed
+  manifest, checks the objection message as it would leave the machine (a
+  quoted path outside the snapshot refuses it), and continues the first
+  call's thread once with that message, for up to the frozen
+  `timeoutSeconds`. The call is settled in `rw-batch-external.json` under
+  `<reviewer>-<attempt>-second` and the review stays `objected`. A changed
+  snapshot or a refused message finalizes the review at once as
+  `no-second-answer`, with nothing sent. `review --reviewer R --instance
+  <root> [--accept <id> ...]`, with no transcript, then judges the settled
+  call: an answer the adapter accepted finishes as `second-answer` exactly as
+  an internal one; any other result finishes as `no-second-answer` with its
+  reason (`not obtained`, `invalid` or `continuation refused`), so every
+  contested finding is escalated. The final entry keeps the second stream as
+  `answerTranscript`. A call stopped by a kill is settled as not obtained and
+  its thread's claim stays; an objection whose call was never launched is
+  judged as not obtained. Nothing launches a second continuation, a failed
+  one leaves the batch's later calls external, and `review --transcript` and
+  `--no-answer` refuse such a review.
 
 ## Review verdict, commit gate and escalation
 
