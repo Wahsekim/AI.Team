@@ -753,9 +753,9 @@ test('a cancelled status line run takes the chained command with it', async () =
     child.stdin.end(statusline(LIMITS))
     for (let i = 0; i < 500 && pidsIn(pids).length < 2; i++) await pause(10)
     assert.equal(pidsIn(pids).length, 2, 'the chained command started')
-    const closed = new Promise(done => child.on('close', done))
+    const closed = new Promise(done => child.on('close', (code, signal) => done(signal)))
     child.kill('SIGTERM')
-    await closed
+    assert.equal(await closed, 'SIGTERM', 'the script ends on the signal, not at its timeout')
     assert.ok(await allGone(pidsIn(pids)), `SIGTERM to the script leaves neither the shell nor its child running (${left(pidsIn(pids))})`)
   } finally { killLeft([child.pid, ...pidsIn(pids)]) }
 })
