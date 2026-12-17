@@ -43,7 +43,8 @@ export function checkFinding(input) {
   if (!FIRST_SEEN.includes(input.firstSeen.kind)) throw new Error(`firstSeen.kind must be one of ${FIRST_SEEN.join(', ')}`)
   const firstSeen = { kind: input.firstSeen.kind, ref: line(input.firstSeen.ref, 'firstSeen.ref') }
   const detection = checkDetection(input.detection ?? null)
-  if (input.foundBy === 'system' && !detection?.signal) throw new Error('a system finding names the signal that found it: detection {"signal": "<signal id>"}')
+  // Settle writes the batch's own problems, which no signal counts: the settlement found them.
+  if (input.foundBy === 'system' && !detection?.signal && !(firstSeen.kind === 'settlement' && detection === null)) throw new Error('a system finding names the signal that found it: detection {"signal": "<signal id>"}')
   return { title, foundBy: input.foundBy, firstSeen, detection }
 }
 
@@ -112,6 +113,8 @@ export function addFinding(record, input, now) {
   const item = { id, recordedAt: now, ...finding, adoptions: [] }
   return { record: { ...record, items: [...record.items, item] }, item }
 }
+
+export const findingSeenAt = (record, { kind, ref }) => record.items.find(item => item.firstSeen.kind === kind && item.firstSeen.ref === ref) ?? null
 
 export function detectFinding(record, id, detection) {
   const found = find(record, id)
