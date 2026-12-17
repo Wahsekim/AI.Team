@@ -32,7 +32,7 @@ test('a HIGH finding of an accepted report is accepted by the author: its ticket
   assert.deepEqual(f.commit().held.map(entry => [entry.ticket, entry.reason]), [['US-01', 'rejected']]);
 });
 
-test('a schema 2 report whose HIGH findings miss a field, repeat an id, name another ticket or do not match a failed rule is refused', async t => {
+test('a schema 2 report whose HIGH findings miss a field, repeat an id, name another ticket or do not match a failed rule, or whose rows repeat or leave the brief, is refused', async t => {
   const f = live(t);
   await runBatch(f, [ticket('US-01', ['src/authz.js']), ticket('US-02', ['src/session.js'])], edits(['src/authz.js', 'src/session.js']));
   const check = (why, code, shape) => {
@@ -56,4 +56,12 @@ test('a schema 2 report whose HIGH findings miss a field, repeat an id, name ano
   check('a failed rule that names no finding', 'REVIEW_FINDING_UNLINKED', made => { const report = red(made); return { ...report, findings: [], rules: report.rules.map(({ findings, ...row }) => row) }; });
   check('a failed rule that names an unknown finding', 'REVIEW_FINDING_UNLINKED', made => { const report = red(made); return { ...report, rules: report.rules.map(row => row.findings ? { ...row, findings: ['S-US-01-9'] } : row) }; });
   check('a finding on a rule that passed', 'REVIEW_FINDING_UNLINKED', made => { const report = red(made); return { ...report, findings: [...report.findings, findingOf(report, 'US-01', ACCESS, 2)] }; });
+  check('a failed row on a rule the brief does not hold', 'REVIEW_RULE_UNKNOWN', made => { const report = reportOf(made); return { ...report, rules: [...report.rules, { ticket: 'US-01', rule: 'kit.sec.access-chek', result: 'fail', note: 'Missing authorization' }] }; });
+  check('a failed rule reported twice, the second row naming another finding', 'REVIEW_RULE_DUPLICATE', made => { const report = red(made); return { ...report, rules: [...report.rules, { ...report.rules.find(row => row.findings), findings: ['S-US-01-9'] }] }; });
+  const TEMPLATE = { detects: '<what a control would detect>', variation: '<one nearby variation it must also catch>' };
+  for (const field of ['detects', 'variation'])
+    check(`a control whose ${field} is left as the template, with no tool to detect it`, 'REVIEW_CONTROL_MISSING', made => { const report = red(made); return { ...report, findings: report.findings.map(entry => ({ ...entry, control: { ...entry.control, toolCanDetect: false, [field]: TEMPLATE[field] } })) }; });
+  check('a measure on two lines', 'REVIEW_FINDING_FIELD', made => failing(reportOf(made), 'US-01', SECRET, { risk: 'one\ntwo' }));
+  check('a finding reference that is no string', 'REVIEW_FINDING_UNLINKED', made => { const report = red(made); return { ...report, rules: report.rules.map(row => row.findings ? { ...row, findings: [row.findings] } : row) }; });
+  check('two items for one ticket', 'REVIEW_ITEM_CONFLICT', made => { const report = reportOf(made); return { ...report, items: [...report.items, report.items[0]] }; });
 });

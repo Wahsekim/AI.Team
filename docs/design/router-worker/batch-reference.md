@@ -1778,8 +1778,11 @@ offline on transcript fixtures.
   (an AMBER concern, a remark) in `low`, one line each; `AMBER` lists at
   least one. Refusal codes besides those below: `REVIEW_FINDING_FIELD`,
   `REVIEW_FINDING_DUPLICATE`, `REVIEW_FINDING_TICKET` (an id naming another
-  ticket or reviewer), `REVIEW_FINDING_UNLINKED`; a finding with no fix or
-  control is `REVIEW_CONTROL_MISSING`.
+  ticket or reviewer), `REVIEW_FINDING_UNLINKED`, `REVIEW_RULE_UNKNOWN` (a
+  rule row on a ticket or rule the brief does not hold),
+  `REVIEW_RULE_DUPLICATE` (a rule reported in more than one row of a ticket);
+  a finding with no fix or control is `REVIEW_CONTROL_MISSING`, and a ticket
+  in more than one item is `REVIEW_ITEM_CONFLICT`.
 - **Verdict entry**: `{stage: "review-verdict", runId, reviewer, attempt,
   briefAttempt, briefDigest, outcome: "accepted"|"refused"|"not-obtained",
   refusals: [{code, detail}], transcript: {file, digest, agentType},
@@ -1877,7 +1880,9 @@ offline on transcript fixtures.
   the reviewer, and not the PM's session, wrote it.
 - The Coach takes the findings after the batch, off the critical path: every
   verdict, with each ticket's `finding` and, for a failed rule, its `fix` and
-  proposed `control`, is in `batches/<run id>/reviews.json`
+  proposed `control` (under schema 2, each HIGH finding's result record; the
+  fix and control stay in the reviewer's report, in the transcript the
+  verdict names), is in `batches/<run id>/reviews.json`
   (`rw-batch-reviews.json` until the batch is archived);
   `reviews/tickets.jsonl` holds only the outcomes that were not a pass, so it
   does not exist until a ticket is rejected or not obtained; periodic and

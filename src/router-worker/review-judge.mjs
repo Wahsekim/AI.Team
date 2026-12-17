@@ -204,9 +204,9 @@ function checkFindings(report, reviewer, gap) {
   const initial = reviewer[0].toUpperCase(), seen = new Set();
   for (const [i, finding] of report.findings.entries()) {
     const name = typeof finding?.id === 'string' ? plain(finding.id) : `Finding ${i + 1}`;
-    if (!(typeof finding?.id === 'string' && typeof finding.rule === 'string' && typeof finding.ticket === 'string' && filled(finding.file) && Number.isInteger(finding.line) && finding.line > 0 && FINDING_TEXT.every(key => filled(finding[key]))))
+    if (!(typeof finding?.id === 'string' && typeof finding.rule === 'string' && typeof finding.ticket === 'string' && filled(finding.file) && Number.isInteger(finding.line) && finding.line > 0 && FINDING_TEXT.every(key => filled(finding[key]) && !/[\r\n]/.test(finding[key]))))
       gap('REVIEW_FINDING_FIELD', `${name}: a HIGH finding needs id, rule, ticket, file, line, and one line each for ${FINDING_TEXT.join(', ')}`);
-    if (!(filled(finding?.fix) && said(finding?.control?.detects) && said(finding?.control?.variation) && typeof finding?.control?.toolCanDetect === 'boolean'))
+    if (!(filled(finding?.fix) && filled(finding?.control?.detects) && filled(finding?.control?.variation) && typeof finding?.control?.toolCanDetect === 'boolean'))
       gap('REVIEW_CONTROL_MISSING', `${name}: a HIGH finding needs a fix and a proposed control (detects, variation, toolCanDetect)`);
     if (typeof finding?.id !== 'string') continue;
     if (seen.has(finding.id.toLowerCase())) gap('REVIEW_FINDING_DUPLICATE', `${name} is the id of more than one finding`);
@@ -220,7 +220,7 @@ function checkFindings(report, reviewer, gap) {
 function linkFindings(id, brief, rows, mine, gap) {
   const named = new Set();
   for (const [i, rule] of brief.ruleIds.entries()) if (rows[i]?.result === 'fail') {
-    const ids = Array.isArray(rows[i].findings) ? rows[i].findings : [], known = ids.filter(name => mine.some(entry => entry?.rule === rule && same(entry.id, name)));
+    const ids = Array.isArray(rows[i].findings) ? rows[i].findings : [], known = ids.filter(name => typeof name === 'string' && mine.some(entry => entry?.rule === rule && same(entry.id, name)));
     if (!ids.length || known.length < ids.length) gap('REVIEW_FINDING_UNLINKED', `Ticket ${id}: the failed rule ${rule} names in findings the id of each of its HIGH findings on this ticket, and only those`);
     for (const name of known) named.add(String(name).toLowerCase());
   }
@@ -239,6 +239,8 @@ export function derive(report, brief, reviewer, product, schema = 1) {
     checkFindings(report, reviewer, gap);
     const astray = report.findings.filter(entry => !brief.tickets.some(item => same(entry?.ticket, item.id)));
     if (astray.length) gap('REVIEW_FINDING_UNLINKED', `${astray.map(entry => plain(String(entry?.id))).join(', ')} name no ticket of the brief`);
+    const stray = report.rules.filter(row => !(brief.tickets.some(item => same(row?.ticket, item.id)) && brief.ruleIds.includes(row?.rule)));
+    if (stray.length) gap('REVIEW_RULE_UNKNOWN', `${stray.length} rule row(s) name a ticket or rule the brief does not hold, the first ${plain(String(stray[0]?.ticket))} ${plain(String(stray[0]?.rule))}`);
   }
   const read = new Set(report.filesRead.filter(entry => entry?.read === true && typeof entry.path === 'string').map(entry => entry.path));
   const unread = flaggedOf(brief, product).filter(item => !read.has(item.path) && !read.has(item.absolute));
@@ -259,13 +261,16 @@ export function derive(report, brief, reviewer, product, schema = 1) {
     if (!item) gap('REVIEW_ITEM_MISSING', `Ticket ${id}: no GREEN, AMBER or RED verdict`);
     else if ((item.verdict === 'RED') !== (fails.length > 0)) gap('REVIEW_VERDICT_MISMATCH', `Ticket ${id}: ${item.verdict} with ${fails.length ? `the failed rule(s) ${fails.join(', ')}` : 'no failed rule'}; RED goes with a failed rule and only with one`);
     if (schema === 2) {
+      const twice = brief.ruleIds.filter(rule => report.rules.filter(row => row?.rule === rule && same(row.ticket, id)).length > 1);
+      if (twice.length) gap('REVIEW_RULE_DUPLICATE', `Ticket ${id}: ${twice.join(', ')} reported in more than one row; one row for each rule`);
+      if (report.items.filter(entry => same(entry?.ticket, id)).length > 1) gap('REVIEW_ITEM_CONFLICT', `Ticket ${id}: listed in more than one item; one item for each ticket`);
       const low = Array.isArray(item?.low) && item.low.every(filled) ? item.low : null, mine = report.findings.filter(entry => same(entry?.ticket, id));
       if (item && !low) gap('REVIEW_ITEM_MISSING', `Ticket ${id}: the item lists its LOW findings in low, one line each (an empty list when there is none)`);
       else if (item?.verdict === 'AMBER' && !low.length) gap('REVIEW_VERDICT_MISMATCH', `Ticket ${id}: AMBER with no LOW finding in low`);
       linkFindings(id, brief, rows, mine, gap);
       // ADR 0012, decision 9: with no objection round yet, each HIGH finding is accepted by the author.
       return { id, verdict: fails.length ? 'rejected' : 'passed', item: item?.verdict ?? null, fails, notChecked, finding: said(item?.finding), low: low?.length ?? 0,
-        findings: mine.map(entry => ({ runId: brief.runId, reviewer, briefAttempt: brief.attempt, ticket: id, id: entry?.id, rule: entry?.rule, file: said(entry?.file), line: entry?.line, result: 'accepted-by-author' })) };
+        findings: mine.map(entry => ({ runId: brief.runId, reviewer, briefAttempt: brief.attempt, ticket: id, id: entry?.id, rule: entry?.rule, file: said(entry?.file, Infinity), line: entry?.line, result: 'accepted-by-author' })) };
     }
     const control = item?.control;
     if (fails.length && !(said(item?.fix) && said(control?.detects) && said(control?.variation) && typeof control?.toolCanDetect === 'boolean'))
