@@ -58,6 +58,12 @@ export function boundLimits(instance) {
   let text; try { text = readFileSync(join(instance, LEDGER), 'utf8'); } catch { return null; }
   return text.split(/\r?\n/).reduce((last, line) => BINDING.exec(line)?.[1] ?? last, null);
 }
+// The validator's warning for a live team: limits no ledger line binds start no batch. Null when a line binds them.
+export function unboundLimits(instance) {
+  let limits; try { limits = JSON.parse(readFileSync(join(instance, MODE_FILE), 'utf8')).limits; } catch { return null; }
+  if (!limits || boundLimits(instance) === digest(limits)) return null;
+  return `no line of ${LEDGER} binds the limits in ${MODE_FILE}, so the next batch is refused. If a rotation moved the line to an archive, put the newest MODE SWITCH or LIMITS CHANGED line that ends in "limits sha256:..." back into ${LEDGER}; if the limits were edited by hand, the owner confirms them at an interactive terminal with: team-mode.mjs limits <LIMITS.json> --instance <instance-root>`;
+}
 
 // Only a person confirms limits or lifts an escalation: the kit's command reads the code from a real terminal. `node --test` sets NODE_TEST_CONTEXT.
 // A faked terminal or test context is not detected (ADR 0010 amendment of 2026-11-20).

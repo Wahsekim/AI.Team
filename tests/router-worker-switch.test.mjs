@@ -11,6 +11,7 @@ import { acquireLease, readLease } from '../src/router-worker/lease.mjs';
 import { readBoundary, decideCall, boundaryGap } from '../src/router-worker/write-boundary.mjs';
 import { bytesDigest, digest } from '../src/loop/contracts.mjs';
 import { fixture, git, CLI } from './fixtures/router-worker/standing-team.mjs';
+import { live } from './fixtures/router-worker/review.mjs';
 
 const SHARED = ['charter.md', 'CLAUDE.md', 'agents/lifecycle.md', 'agents/lessons.md', 'agents/pm.local.md', 'memory/pm.md', 'profiles/project.md', 'profiles/stack.md', 'kit.lock'];
 
@@ -494,4 +495,22 @@ test('a change of limits that died after its ledger line is finished only by a c
   const changed = changeLimits({ ...common, limits: { attemptsPerTicket: 2 }, confirm: proposal.digest, atTerminal: true });
   assert.equal(changed.errors, undefined, JSON.stringify(changed.errors)); assert.match(changed.leftover, /was removed/); assert.equal(existsSync(leftover), false);
   assert.equal(JSON.parse(f.read('profiles/team-mode.json')).limits.attemptsPerTicket, 2); assert.equal(readLease({ productRoot: f.product }).status, 'free');
+});
+
+test('the validator of a live Router/Worker team warns when no ledger line binds its limits, as after a rotation that moved the line away, and passes once the line is back', t => {
+  const f = live(t), own = () => spawnSync('bash', [join(f.kit, 'scripts/validate-team.sh'), '--mode', 'deployment', f.root], { encoding: 'utf8', env: { ...process.env, CLAUDE_CODE_EXECPATH: '' } }).stdout.split('\n').filter(line => line.includes('rw-limits-bound'));
+  const bound = ['PASS - rw-limits-bound: a line of pm-decisions.md binds the limits in profiles/team-mode.json'];
+  assert.deepEqual(own(), bound);
+  const ledger = f.read('pm-decisions.md');
+  writeFileSync(join(f.root, 'pm-decisions-archive-2026-12.md'), ledger); writeFileSync(join(f.root, 'pm-decisions.md'), '# PM decisions\n');
+  const warned = own();
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /^WARN - rw-limits-bound: no line of pm-decisions\.md binds the limits in profiles\/team-mode\.json, so the next batch is refused\. If a rotation moved the line to an archive, put the newest MODE SWITCH or LIMITS CHANGED line that ends in "limits sha256:\.\.\." back into pm-decisions\.md; if the limits were edited by hand, the owner confirms them at an interactive terminal with: team-mode\.mjs limits /);
+  writeFileSync(join(f.root, 'pm-decisions.md'), ledger);
+  assert.deepEqual(own(), bound);
+  const profile = JSON.parse(f.read('profiles/team-mode.json'));
+  writeFileSync(join(f.root, 'profiles/team-mode.json'), JSON.stringify({ ...profile, limits: { ...profile.limits, outputAllowancePerTicket: profile.limits.outputAllowancePerTicket + 1 } }));
+  assert.match(own()[0], /^WARN - rw-limits-bound: no line of pm-decisions\.md binds/, 'limits edited by hand are not the limits a line binds');
+  writeFileSync(join(f.root, 'profiles/team-mode.json'), JSON.stringify({ ...profile, mode: 'specialist' }));
+  assert.deepEqual(own(), [], 'only a live Router/Worker team is checked');
 });
