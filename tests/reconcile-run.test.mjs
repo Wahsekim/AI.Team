@@ -196,6 +196,17 @@ test('F-06: messages block for a different runId/date is rejected (cross-field i
   })
 })
 
+test('an emptied counter takes no number from the line below it: nothing is written', async () => {
+  await withDeployment(async (root, resultPath) => {
+    const emptied = '# Lifecycle\n\n## [001] bootstrap — deployed\n\nNext NNN to assign:\nMethod required from: [002]\n'
+    await writeFile(join(root, 'agents', 'lifecycle.md'), emptied)
+    const { code, out } = await runTool(resultPath, root)
+    assert.equal(code, 1, out)
+    assert.match(out, /no 'Next NNN to assign' counter/)
+    assert.equal(await readFile(join(root, 'agents', 'lifecycle.md'), 'utf8'), emptied)
+  })
+})
+
 test('F-06: missing lifecycle counter fails BEFORE any write (matches the validator contract)', async () => {
   await withDeployment(async (root, resultPath) => {
     await writeFile(join(root, 'agents', 'lifecycle.md'), '# Lifecycle\n\n## [001] bootstrap — deployed\n')

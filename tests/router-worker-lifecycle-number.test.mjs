@@ -48,3 +48,16 @@ test('a ledger with no counter line takes the number the batch gives, and refuse
   assert.equal(open.errors, undefined, JSON.stringify(open.errors));
   assert.equal(open.args.nextLifecycleNumber, 3);
 });
+
+test('an emptied counter takes no number from the line below it, and two counter lines are refused', async t => {
+  const f = live(t);
+  for (const below of ['\nMethod required from: [001]\n', '\r\n## [046] an entry\r\n']) {
+    rewrite(f, text => text.replace(/Next NNN to assign[^\n]*\n/, `Next NNN to assign:${below}`));
+    assert.match(refusal(await f.before(plan())).reason, /has no "Next NNN to assign" line: give "nextLifecycleNumber"/);
+    assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
+    rewrite(f, text => text.replace(`Next NNN to assign:${below}`, 'Next NNN to assign: **047**\n'));
+  }
+  rewrite(f, text => `${text}\nNext NNN to assign: **009**\n`);
+  assert.match(refusal(await f.before(plan())).reason, /has 2 "Next NNN to assign" lines/);
+  assert.match(refusal(await f.before(plan({ nextLifecycleNumber: 47 }))).reason, /has 2 "Next NNN to assign" lines/);
+});
