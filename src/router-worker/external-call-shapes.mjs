@@ -8,23 +8,31 @@ export const FAILURES = Object.freeze({
   provider: Object.freeze({ row: 'Usage limit or provider error', later: 'internal' }),
   timeout: Object.freeze({ row: 'Timeout reached or process stalls', later: 'internal' }),
   'final-message': Object.freeze({ row: 'Final message missing, malformed, incomplete or refused under ADR 0011 decision 13', later: 'internal' }),
+  context: Object.freeze({ row: 'Payload over `maxPromptBytes`, context refused, evidence not deliverable (decision 21)', later: 'unchanged' }),
 });
 
 // The acceptance conditions of decision 22 a second answer can fail. Whether its final message passes decision 8 is the
 // caller's judgment; `final-message` here means there is none to judge.
 export const CONDITIONS = Object.freeze({
   claim: 'the claim file in the configuration home was already held',
-  store: 'the session store changed after the first call',
+  store: 'the thread\'s rollout is not the one sealed after the first call',
   thread: 'the second stream does not name the first call\'s thread',
   turns: 'the second stream does not hold exactly one turn',
-  'final-message': 'the second final message is missing or is not JSON',
+  'final-message': 'the second final message is missing, is not JSON, or fails the caller\'s validation',
   call: 'the second call failed',
 });
 
 // Decision 23: usage per call in the provider's own unit, each count a number or UNAVAILABLE, never zero for unknown.
+// `turn.completed` reports the thread's totals: a continuation's own usage is the difference from the first call's.
 export const UNAVAILABLE = 'unavailable';
+const FIELDS = Object.freeze({ input: 'input_tokens', cachedInput: 'cached_input_tokens', cacheWriteInput: 'cache_write_input_tokens', output: 'output_tokens', reasoningOutput: 'reasoning_output_tokens' });
 const count = value => (Number.isSafeInteger(value) && value >= 0 ? value : UNAVAILABLE);
-export const usageOf = raw => Object.freeze({ unit: 'codex-tokens', input: count(raw?.input_tokens), cachedInput: count(raw?.cached_input_tokens), output: count(raw?.output_tokens) });
+const since = (total, before) => (total === UNAVAILABLE || before === UNAVAILABLE || total < before ? UNAVAILABLE : total - before);
+export function usageOf(raw, baseline = null) {
+  const cumulative = Object.fromEntries(Object.entries(FIELDS).map(([name, field]) => [name, raw ? count(raw[field]) : UNAVAILABLE]));
+  const own = Object.fromEntries(Object.keys(FIELDS).map(name => [name, baseline ? since(cumulative[name], baseline[name] ?? UNAVAILABLE) : cumulative[name]]));
+  return Object.freeze({ unit: 'codex-tokens', ...own, cumulative: Object.freeze(cumulative) });
+}
 export const NO_USAGE = usageOf(null);
 
 export const answered = ({ session, usage, message, files }) => Object.freeze({ outcome: 'answered', session, usage, message, files });

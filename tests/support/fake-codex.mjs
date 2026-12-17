@@ -1,26 +1,60 @@
-#!/usr/bin/env node
-// A stand-in for the codex CLI: it plays the scripted call of scenario.json beside it and records what it was given.
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, appendFileSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+// A stand-in for codex-cli 0.175.0: it plays the scripted call of scenario.json beside it, keeps a rollout per thread in
+// CODEX_HOME/sessions the way 0.175.0 names it, and records what it was given. Tests install it with an absolute shebang.
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, appendFileSync, existsSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 
 const here = dirname(process.argv[1]), args = process.argv.slice(2);
 const scenario = JSON.parse(readFileSync(join(here, 'scenario.json'), 'utf8'));
-if (args[0] === '--version') { process.stdout.write(`codex-cli ${scenario.version ?? '0.175.0'}\n`); process.exit(0); }
-const calls = join(here, 'calls');
-mkdirSync(calls, { recursive: true });
-const n = readdirSync(calls).length, step = scenario.calls[n] ?? {}, mine = join(calls, String(n + 1));
+const count = dir => (mkdirSync(dir, { recursive: true }), readdirSync(dir).length);
+const seen = { env: { ...process.env }, ppid: process.ppid, pid: process.pid };
+
+if (args.length === 1 && args[0] === '--version') {
+  writeFileSync(join(here, 'probes', `${count(join(here, 'probes')) + 1}.json`), JSON.stringify(seen));
+  process.stdout.write(`codex-cli ${scenario.version ?? '0.175.0'}\n`);
+  process.exit(0);
+}
+
+const FIRST = ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '-C', null, '--json', '--output-schema', null, '-o', null, '-'];
+const SECOND = ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '-C', null, 'resume', '--json', '--output-schema', null, '-o', null, null, '-'];
+const fits = list => args.length === list.length && list.every((want, i) => want === null || args[i] === want);
+const shape = fits(FIRST) ? { dir: args[5], schema: args[8], last: args[10] } : fits(SECOND) ? { dir: args[5], schema: args[9], last: args[11], resume: args[12] } : null;
+const refuse = text => { process.stderr.write(`${text}\n`); process.exit(2); };
+if (!shape) refuse(`error: unexpected arguments ${JSON.stringify(args)}`);
+try { JSON.parse(readFileSync(shape.schema, 'utf8')); } catch { refuse(`error: --output-schema ${shape.schema} is not a JSON schema file`); }
+
+const home = process.env.CODEX_HOME, sessions = join(home, 'sessions');
+const rolloutOf = thread => (existsSync(sessions) ? readdirSync(sessions, { recursive: true }).map(name => join(sessions, name)).find(path => path.endsWith(`-${thread}.jsonl`)) : undefined);
+const n = count(join(here, 'calls')), step = scenario.calls[n] ?? {}, mine = join(here, 'calls', String(n + 1));
 mkdirSync(mine);
-writeFileSync(join(mine, 'stdin.bin'), readFileSync(0));
-const home = process.env.CODEX_HOME, last = args[args.indexOf('-o') + 1];
-writeFileSync(join(mine, 'call.json'), JSON.stringify({ argv: args, home, homeEntries: readdirSync(home).sort(), pid: process.pid }));
-const text = event => (typeof event === 'string' ? event : JSON.stringify(event)) + '\n';
-if (step.session) { mkdirSync(join(home, 'sessions'), { recursive: true }); appendFileSync(join(home, 'sessions', 'rollout.jsonl'), `call ${n + 1}\n`); }
+const stdin = readFileSync(0);
+writeFileSync(join(mine, 'stdin.bin'), stdin);
+const external = join(resolve(shape.dir, '../../../../..'), 'rw-batch-external.json');
+writeFileSync(join(mine, 'call.json'), JSON.stringify({ argv: args, ...seen, homeEntries: readdirSync(home).sort(), recordAtStart: existsSync(external) ? readFileSync(external, 'utf8') : null }));
+
+const thread = (step.events ?? []).find(event => event?.type === 'thread.started')?.thread_id;
+const history = shape.resume ? rolloutOf(shape.resume) : undefined;
+if (shape.resume && !history) { process.stderr.write(`Error: thread/resume: no rollout found for thread id ${shape.resume}\n`); process.exit(1); }
+const totals = history ? readFileSync(history, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(line => line.payload?.type === 'token_count').at(-1)?.payload.info.total_token_usage ?? {} : {};
+const cumulative = usage => Object.fromEntries(Object.entries(usage).map(([key, value]) => [key, value + (totals[key] ?? 0)]));
+const text = event => (typeof event === 'string' ? event : JSON.stringify(step.rawUsage || event?.type !== 'turn.completed' || !event.usage ? event : { ...event, usage: cumulative(event.usage) })) + '\n';
+
+if (step.session && thread) {
+  const now = new Date(), pad = value => String(value).padStart(2, '0');
+  const day = [String(now.getFullYear()), pad(now.getMonth() + 1), pad(now.getDate())];
+  const stamp = `${day.join('-')}T${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+  const path = history ?? join(sessions, ...day, `rollout-${stamp}-${thread}.jsonl`);
+  mkdirSync(dirname(path), { recursive: true });
+  const usage = (step.events ?? []).find(event => event?.type === 'turn.completed')?.usage ?? {};
+  const line = payload => JSON.stringify({ timestamp: now.toISOString(), type: payload.type === 'session_meta' ? 'session_meta' : 'event_msg', payload: payload.type === 'session_meta' ? { id: thread } : payload }) + '\n';
+  appendFileSync(path, (history ? '' : line({ type: 'session_meta' })) + line({ type: 'task_started' }) + line({ type: 'user_message', message: stdin.toString('utf8') })
+    + line({ type: 'token_count', info: { total_token_usage: cumulative(usage) } }) + line({ type: 'task_complete', last_agent_message: step.last ?? null }));
+}
 for (const event of step.events ?? []) process.stdout.write(text(event));
 if (step.stderr) process.stderr.write(step.stderr);
-if (step.last !== undefined) writeFileSync(last, step.last);
+if (step.last !== undefined) writeFileSync(shape.last, step.last);
 // Output after the kit stopped the call: a process of its own session, out of the reach of a group kill.
-if (step.late) spawn(process.execPath, ['-e', `setTimeout(() => { process.stdout.write(${JSON.stringify(step.late.events.map(text).join(''))}); require('fs').writeFileSync(${JSON.stringify(last)}, ${JSON.stringify(step.late.last)}); }, ${step.late.afterMs})`],
+if (step.late) spawn(process.execPath, ['-e', `setTimeout(() => { process.stdout.write(${JSON.stringify(step.late.events.map(text).join(''))}); require('fs').writeFileSync(${JSON.stringify(shape.last)}, ${JSON.stringify(step.late.last)}); }, ${step.late.afterMs})`],
   { detached: true, stdio: ['ignore', 1, 'ignore'] }).unref();
 if (step.sleepMs) await new Promise(done => setTimeout(done, step.sleepMs));
 process.exit(step.exit ?? 0);
