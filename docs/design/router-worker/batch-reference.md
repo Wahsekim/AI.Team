@@ -2487,6 +2487,36 @@ when the profile says on and the kit is released (`released`). This kit is
 not released, so every review is internal. An older batch record has no
 `externalReviewer` and reads as before.
 
+## The external reviewer on a machine
+
+ADR 0012, amendment of decisions 18, 19 and 22. The Codex home and the pin of
+the executable belong to one machine and one team, and live outside the team
+folder and every repository: `~/.ai-team/external-reviewer/<team key>/`, where
+the team key is the first 16 hex characters of the sha256 of the team folder's
+real path. `~` is the account's home from the user database, not `$HOME`. The
+directory holds `codex-home/` (mode 0700), the Codex home the owner logs in to,
+and `executable.json` (mode 0600): `schemaVersion` 1, the real `path` of the
+native codex binary, its `sha256`, the `version` its probe printed and
+`recordedAt`.
+
+- `node kit/scripts/external-reviewer.mjs setup --instance <root> [--codex <path>]`
+  runs at an interactive terminal only. It checks the binary as the adapter
+  does before a launch (a regular, native executable for this machine whose
+  CLI version has an adapter entry), records the pin, creates the home and
+  prints the one command the owner runs to log in:
+  `CODEX_HOME='<home>' codex login`. The kit never runs, reads or copies that
+  login; it checks only that the login file is present. Without `--codex` it
+  looks `codex` up on `PATH`; a launcher script is refused, so pass the native
+  binary. Exit 0 done, 2 refused, 1 usage.
+- `node kit/scripts/external-reviewer.mjs status --instance <root> [--json]`
+  prints the pin or why there is none, whether the pinned binary still
+  matches, whether the home exists and holds a login file, the setting line
+  and what is still to do. It works without a terminal.
+
+A CLI upgrade changes the binary, so the pin no longer matches: run `setup`
+again, which replaces the pin and prints the old and new sha256 prefixes.
+Until the pin matches and the home holds a login, every review is internal.
+
 ## The lock of a command
 
 The lock on the product repository has two kinds of holder. A batch holds it
