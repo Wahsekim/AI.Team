@@ -10,7 +10,7 @@ import { recordOutcomes, outcomesOf, TICKETS } from './escalations.mjs';
 import { keptOf, writeKept, entered, reviewStateOf, completeOpen, underLease } from './review-dialogue.mjs';
 import { judgeSecondAnswer, noSecondAnswer } from './review-answer.mjs';
 import { READ_RULE, rangeOf, uncovered, readingOf, linksOf } from './read-coverage.mjs';
-import { claimsOf } from './external-call-state.mjs';
+import { currentClaim } from './external-call-state.mjs';
 import { routedSetting } from './external-setting.mjs';
 
 // ADR 0011, decisions 13, 17 and 19: the kit judges a reviewer's report from the reviewer's own session transcript
@@ -325,7 +325,7 @@ export function underReview(options, run) {
   });
 }
 // ADR 0012 decision 17: a brief reaches the internal reviewer only through an internal claim while routing is on.
-const routedAway = ({ instance, batch, brief }) => { const claim = claimsOf(instance, { runId: batch.runId, reviewer: brief.reviewer, attempt: brief.attempt }).at(-1); return claim ? claim.route === 'external' : routedSetting(batch.externalReviewer) !== null; };
+const routedAway = ({ instance, batch, brief }) => routedSetting(batch.externalReviewer) !== null && currentClaim(instance, { runId: batch.runId, reviewer: brief.reviewer, attempt: brief.attempt }, brief.briefDigest)?.route !== 'internal';
 const routedSaid = ({ brief }) => `${brief.reviewer}'s brief ${brief.attempt} is routed to the external reviewer, or not claimed: review-brief judges its answer or records its fallback. Run: rw-batch.mjs review-brief --reviewer ${brief.reviewer} --instance <instance-root>`;
 const dialogue = (options, objected, first) => underReview(options, (context, finished) => finished
   ?? (context.state === 'objected' ? objected(context) : (need(context.state === 'briefed', sealedSaid(options.reviewer)), need(!routedAway(context), routedSaid(context)), first(context))));

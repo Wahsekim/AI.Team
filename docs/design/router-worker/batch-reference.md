@@ -1716,8 +1716,18 @@ below is written.
   external claim once its payload passed the checks, the payload's sealed
   `manifest`. A fallback is a new claim with `supersedes` and a `reason`
   (`row` of the decision 18 table, `code`, `detail`). The last claim is the
-  current one. The claims are read and written under the command lease,
-  which `review-brief` releases only while the brief itself is made.
+  current one. `review-brief` holds the command lease from the reading of
+  the claims to its last write, the brief and the call included, so a
+  second `review-brief` meanwhile refuses at once. A brief's claims are
+  accepted only as a valid history: `seq` 1 to n, each later claim
+  superseding the one before, `route` and `provider` a known pair, and the
+  brief's own `briefDigest`. Any other list refuses the command and names
+  the file.
+- **Stopped calls first.** Before any route is decided, every call of the
+  run recorded with no result is settled as stopped (`timeout`), made
+  durable before its files are deleted. A kill during one reviewer's call
+  thus makes the next brief of the batch internal (`batch-failure`),
+  whichever reviewer is routed first.
 - **Internal at once.** A brief is claimed internal, with no snapshot and no
   call, when its role is not in `roles` (`role`), when this reviewer's review
   in the batch already fell back (the earlier reason), when an earlier call of
@@ -1725,7 +1735,9 @@ below is written.
   when the brief was made by an earlier command (`--dispatch`: its
   verification output is not kept, `REQUIRED_UNDELIVERABLE`), when the team
   has no readable pin (`executable`) or the kit-owned Codex home holds no
-  login (`authentication`). The last two set the batch's failure.
+  login (`authentication`): the home must be a directory and its
+  `auth.json` a regular file, neither a link (checked by `lstat`, never
+  opened). The last two set the batch's failure.
 - **External.** Otherwise the brief is claimed external, the snapshot is made
   under `reviews/external/<run>/<reviewer>-<attempt>/snapshot`, and the
   payload is built and checked. A refused payload, a held patch whose bytes
@@ -1734,8 +1746,17 @@ below is written.
   first call runs for up to the frozen `timeoutSeconds` (900 by default, up
   to 3600). A failure supersedes the claim with its class; a valid answer is
   recorded at once as the provisional verdict, with `provider: "codex"` and
-  the call's event stream as its transcript, and printed as `review` prints
-  one.
+  as its transcript the bytes of the call's event stream the adapter judged
+  (their length and digest are recorded when the call is settled), and
+  printed as `review` prints one.
+- **Judging an answer** (fresh or settled before a kill). Nothing is
+  recorded and the command refuses when the brief on disk is not the one
+  the claim and the recorded call name (run, attempt, `briefDigest`), when
+  a path of the sealed manifest no longer holds its frozen content, or when
+  the stream no longer begins with the judged bytes. A report whose
+  `filesRead` does not list as read every path the payload holds whole is
+  an invalid final message (decision 21): the claim is superseded as
+  `final-message` and the batch's later calls are internal.
 - **Run in the background.** The PM runs a `review-brief` that may route
   external as a background command and waits for its end: a foreground
   command of the PM's harness is stopped sooner. Stopping it is not a retry:
@@ -1754,7 +1775,8 @@ below is written.
 - **`review`.** `review --transcript` and `review --no-answer` refuse a brief
   whose current claim is external, and, while routing is on, one with no
   claim; after the fallback claim they work as before, with both internal
-  attempts of ADR 0011 decision 17 left.
+  attempts of ADR 0011 decision 17 left. With the setting frozen off, no
+  command reads `rw-batch-external.json`.
 
 ## Review verdict, commit gate and escalation
 

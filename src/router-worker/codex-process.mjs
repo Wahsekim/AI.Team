@@ -1,6 +1,7 @@
 import { openSync, closeSync, fstatSync, readSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { bytesDigest } from '../loop/contracts.mjs';
 import { usageOf } from './external-call-shapes.mjs';
 
 // ADR 0012 decisions 18 and 22: one codex process. Its event stream, standard error and final message go to files the
@@ -93,6 +94,7 @@ const messageOf = text => {
   catch { return { problem: 'the final message is not JSON' }; }
 };
 const read = (path, end) => { try { const bytes = readFileSync(path); return (end === undefined ? bytes : bytes.subarray(0, end)).toString('utf8'); } catch { return ''; } };
+const streamedOf = (path, end) => { try { const bytes = readFileSync(path).subarray(0, end); return { bytes: bytes.length, digest: bytesDigest(bytes) }; } catch { return null; } };
 
 // What the call's files hold after `run`. The detail is the kit's own words, never the provider's
 // text, so no value the process saw can reach a record. `baseline` is the thread's usage before this call.
@@ -114,5 +116,5 @@ export function judge({ adapter, files, run, timeoutSeconds, stallSeconds, basel
     if (!stream.events) return at('executable', `the process ended${exit} without an event; the cause is uncertain (startup, configuration or an upstream failure)`);
     return at('provider', `the provider reported an error${exit}`);
   }
-  return { usage, stream, message: messageOf(read(files.last)), unproved };
+  return { usage, stream, message: messageOf(read(files.last)), unproved, streamed: streamedOf(files.stream, run.cut) };
 }

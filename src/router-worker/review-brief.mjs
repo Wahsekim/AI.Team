@@ -200,13 +200,14 @@ export function protocolOf(instance) {
 }
 
 // `routed`: the caller (review-route.mjs) has shown the latest brief was never dispatched: it holds no dispatch claim.
-export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named = [], run = runCommands, routed = false, pathDiffs = false }) {
+// `leaseHeld`: the caller holds the command lease, which the push-gate check then uses; `opened`: openBatch's result, read by the caller.
+export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named = [], run = runCommands, routed = false, pathDiffs = false, leaseHeld = false, opened = null }) {
   try {
     let instance;
     try { instance = instanceOf(resolve(teamRoot), instanceRoot); } catch (error) { need(false, `The two-root layout is required (${error.message})`); }
     const boundary = instance ? readBoundary(instance) : null;
     need(boundary && stateOf(boundary) === 'review', 'No batch is in review in this team');
-    const { batch } = openBatch(teamRoot, instanceRoot), after = readJSON(join(instance, AFTER_FILE));
+    const { batch } = opened ?? openBatch(teamRoot, instanceRoot), after = readJSON(join(instance, AFTER_FILE));
     need(boundary.runId === batch.runId && intact(after, 'batch-closed') && after.batchDigest === batch.digest, `The review state, ${AFTER_FILE} and the open batch do not name the same run`);
     need(batch.review.reviewers.includes(reviewer), `${plain(reviewer)} is not a reviewer of the kit (${batch.review.reviewers.join(', ')})`);
     const wrapper = batch.reviewWrappers[reviewer];
@@ -254,7 +255,7 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
     const { env, reason: envChanged } = declaredEnv(instance, batch);
     need(!envChanged, `${envChanged}. No brief was made`);
     // The check clears and adds a work tree of the product, so it runs under the lock commit holds for it.
-    const locked = check => {
+    const locked = leaseHeld ? check => check() : check => {
       const taken = acquireLease({ teamRoot: instance, productRoot: product, command: true });
       need(!taken.errors, `The lock on the product repository could not be taken: ${taken.errors?.[0]?.reason}. No brief was made`);
       try { return check(); } finally { releaseLease({ productRoot: product, lease: taken.lease.digest }); }
