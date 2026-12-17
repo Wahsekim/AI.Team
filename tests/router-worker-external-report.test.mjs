@@ -1,0 +1,78 @@
+// ADR 0012 decisions 2, 8 and 18: the report an external reviewer returns, its JSON Schemas, and the validators a call
+// passes its final message through before the kit accepts it.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { EXTERNAL_REPORT, reportSchema, secondSchema, firstValidator, secondValidator } from '../src/router-worker/external-report.mjs';
+import { BATCH_REPORT } from '../src/router-worker/review-brief.mjs';
+
+const BRIEF_DIGEST = `sha256:${'0'.repeat(64)}`, OBJECTION_DIGEST = `sha256:${'1'.repeat(64)}`, RULE = 'kit.sec.secret-in-code';
+function productOf(t) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'rw-ext-report-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'src')); writeFileSync(join(root, 'src/store.js'), 'export const token = process.env.TOKEN;\n');
+  return root;
+}
+const briefRecord = { reviewer: 'security', briefDigest: BRIEF_DIGEST, ruleIds: [RULE], tickets: [{ id: 'US-01', flaggedFiles: ['src/store.js'], content: { 'src/store.js': 'sha256:frozen' }, links: {} }] };
+const finding = (ticket = 'US-01', n = 1) => ({ id: `S-${ticket}-${n}`, rule: RULE, ticket, file: 'src/store.js', line: 1, risk: 'a token leaks with the source', blastRadius: 'every deployment',
+  cost: 'one line', gain: 'no leaked token', closure: 'no literal token in src/', fix: 'read it from the environment',
+  control: { detects: 'a literal assigned to a token name', variation: 'the same literal in a fixture', toolCanDetect: true } });
+const validReport = () => ({ schemaVersion: 2, reviewer: 'security', briefDigest: BRIEF_DIGEST, filesRead: [{ path: 'src/store.js', read: true }],
+  rules: [{ rule: RULE, ticket: 'US-01', result: 'fail', file: 'src/store.js', line: 1, note: 'a literal token on line 1', findings: ['S-US-01-1'] }],
+  items: [{ ticket: 'US-01', verdict: 'RED', finding: 'a token is written in code', low: [] }], findings: [finding()], residualRisk: 'none seen', readBeyondPrompt: ['src/config.js'] });
+
+// Enough of JSON Schema to hold a value against the strict schemas the kit writes: every key named and required, no other key.
+function conforms(schema, value, at = '$') {
+  const types = [schema.type].flat(), type = value === null ? 'null' : Array.isArray(value) ? 'array' : Number.isInteger(value) ? 'integer' : typeof value;
+  assert.ok(types.includes(type) || (type === 'integer' && types.includes('number')), `${at}: ${type} is not ${types.join('|')}`);
+  if (schema.enum) assert.ok(schema.enum.includes(value), `${at}: ${value} is not one of ${schema.enum.join(', ')}`);
+  if (type === 'array') value.forEach((item, i) => conforms(schema.items, item, `${at}[${i}]`));
+  if (type !== 'object') return;
+  assert.equal(schema.additionalProperties, false, `${at}: a strict schema allows no other key`);
+  assert.deepEqual([...schema.required].sort(), Object.keys(schema.properties).sort(), `${at}: a strict schema requires every key it names`);
+  assert.deepEqual(Object.keys(value).sort(), Object.keys(schema.properties).sort(), `${at}: the value has exactly the schema's keys`);
+  for (const [key, inner] of Object.entries(schema.properties)) conforms(inner, value[key], `${at}.${key}`);
+}
+
+test('the first-answer validator accepts a schema 2 report with readBeyondPrompt and refuses a missing HIGH field, a foreign ticket or a missing readBeyondPrompt', t => {
+  const product = productOf(t), valid = firstValidator(briefRecord, product);
+  assert.deepEqual(EXTERNAL_REPORT('security', BRIEF_DIGEST), { ...BATCH_REPORT('security', BRIEF_DIGEST), readBeyondPrompt: EXTERNAL_REPORT('security', BRIEF_DIGEST).readBeyondPrompt });
+  assert.ok(EXTERNAL_REPORT('security', BRIEF_DIGEST).readBeyondPrompt.every(item => typeof item === 'string'), 'the shape shows readBeyondPrompt as a list of paths');
+  conforms(reportSchema, validReport());
+  assert.equal(valid(validReport()), true);
+  assert.equal(valid({ ...validReport(), readBeyondPrompt: [] }), true, 'an empty readBeyondPrompt says nothing was read beyond the prompt');
+  const { closure, ...noClosure } = finding();
+  const foreign = { ...validReport(), findings: [finding(), finding('US-99')] };
+  for (const [what, report] of [['a missing HIGH field', { ...validReport(), findings: [noClosure] }], ['a foreign ticket', foreign],
+    ['a missing readBeyondPrompt', (({ readBeyondPrompt, ...rest }) => rest)(validReport())], ['a readBeyondPrompt that is not a list of paths', { ...validReport(), readBeyondPrompt: [1] }],
+    ['a schema 1 report', { ...validReport(), schemaVersion: 1 }], ['another brief', { ...validReport(), briefDigest: OBJECTION_DIGEST }], ['no object', null], ['a list', []]])
+    assert.equal(valid(report), false, what);
+});
+
+const context = { reviewer: 'security', objection: { objectionDigest: OBJECTION_DIGEST, contested: ['S-US-01-1', 'S-US-01-2'] }, seal: { high: ['S-US-01-1', 'S-US-01-2'] }, brief: briefRecord };
+const validAnswer = () => ({ schemaVersion: 1, reviewer: 'security', objectionDigest: OBJECTION_DIGEST,
+  answers: [{ id: 'S-US-01-1', answer: 'withdrawn', reason: 'the literal is a placeholder' }, { id: 'S-US-01-2', answer: 'kept', reason: 'the literal matches a live token format' }], findings: [] });
+
+test('the second-answer validator refuses a missing, duplicate or foreign contested id', () => {
+  const valid = secondValidator(context), [first, second] = validAnswer().answers;
+  conforms(secondSchema, { ...validAnswer(), findings: [finding('US-01', 3)] });
+  assert.equal(valid(validAnswer()), true);
+  assert.equal(valid({ ...validAnswer(), findings: [finding('US-01', 3)] }), true, 'a new HIGH finding in the shape of decision 2 is valid');
+  for (const [what, answer] of [['a missing id', { ...validAnswer(), answers: [first] }], ['a duplicate id', { ...validAnswer(), answers: [first, second, first] }],
+    ['a foreign id', { ...validAnswer(), answers: [first, second, { ...first, id: 'S-US-01-9' }] }], ['another objection', { ...validAnswer(), objectionDigest: BRIEF_DIGEST }],
+    ['a new finding reusing a first-answer id', { ...validAnswer(), findings: [finding('US-01', 1)] }], ['no object', null]])
+    assert.equal(valid(answer), false, what);
+});
+
+test('both validators refuse a report holding a number that is not finite, which the internal sealing would throw on', t => {
+  const first = firstValidator(briefRecord, productOf(t)), second = secondValidator(context);
+  const report = JSON.parse(JSON.stringify(validReport()).replace('"line":1,"note"', '"line":1e400,"note"'));
+  assert.equal(report.rules[0].line, Infinity);
+  assert.equal(first(report), false);
+  assert.equal(first(validReport()), true);
+  const answer = JSON.parse(JSON.stringify({ ...validAnswer(), findings: [finding('US-01', 3)] }).replace('"line":1,', '"line":-1e400,'));
+  assert.equal(answer.findings[0].line, -Infinity);
+  assert.equal(second(answer), false);
+});

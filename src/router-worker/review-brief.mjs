@@ -89,18 +89,28 @@ export const toOpen = (product, item, gone) => lines(item.flaggedFiles.map(path 
   return `${absolute} (${file.lines} lines, ${Math.ceil(file.size / 1024)} KB: read it in ranges, each Read with limit ${limit}, at offsets ${offsetsOf(file.lines, limit)})`;
 }));
 
-// The ticket paths' change from the batch's start, untracked files included, through an index of its own; over the cap,
-// also each path's own, renames not followed, so a path's removed lines stay with it.
-function diffOf(product, head, paths) {
+// The ticket paths' change from the batch's start, untracked files included, through an index of its own. `use` gets the
+// diff command and `ok`, which refuses unless the index and every run it is given succeeded.
+function indexed(product, head, paths, use) {
   const dir = mkdtempSync(join(tmpdir(), 'rw-review-')), env = { GIT_INDEX_FILE: join(dir, 'index') };
   const diff = (...options) => gitRun(product, ['--literal-pathspecs', 'diff', '--cached', '--no-color', '--no-ext-diff', '--no-textconv', ...options], { env });
   try {
     const steps = [gitRun(product, ['read-tree', head], { env }),
       gitRun(product, ['--literal-pathspecs', 'add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'], { env, input: paths.join('\0') })];
-    const whole = diff(head), each = fenced(cutContext(whole.stdout ?? ''), 'diff').length > DIFF_CAP ? paths.map(path => diff('--no-renames', head, '--', path)) : [];
-    need([...steps, whole, ...each].every(step => step.status === 0 && !step.error), 'The diff of the tickets could not be made');
-    return { whole: cutContext(whole.stdout), files: each.length ? paths.map((path, i) => ({ path, diff: cutContext(each[i].stdout) })) : null };
+    return use(diff, runs => need([...steps, ...runs].every(step => step.status === 0 && !step.error), 'The diff of the tickets could not be made'));
   } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+// Each path's own diff, renames not followed, so a path's removed lines stay with it.
+const ownDiffs = (diff, head, paths) => paths.map(path => diff('--no-renames', head, '--', path));
+// The whole diff; over the cap, also each path's own. `perPath`: each path's own diff in any case, uncut in `diffs`, as an
+// external review's payload takes it from the same index as the brief.
+function diffOf(product, head, paths, perPath) {
+  return indexed(product, head, paths, (diff, ok) => {
+    const whole = diff(head), over = fenced(cutContext(whole.stdout ?? ''), 'diff').length > DIFF_CAP, each = over || perPath ? ownDiffs(diff, head, paths) : [];
+    ok([whole, ...each]);
+    return { whole: cutContext(whole.stdout), files: over ? paths.map((path, i) => ({ path, diff: cutContext(each[i].stdout) })) : null,
+      ...(perPath ? { diffs: paths.map((path, i) => ({ path, diff: each[i].stdout })) } : {}) };
+  });
 }
 // The ways one path's diff can be shown, longest first: whole, its removed lines under their hunk headers, a line naming it.
 function blocksOf({ path, diff }) {
@@ -186,7 +196,7 @@ export function protocolOf(instance) {
   try { return readFileSync(join(instance, PROTOCOL), 'utf8'); } catch { return readFileSync(join(KIT, KIT_PROTOCOL), 'utf8'); }
 }
 
-export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named = [], run = runCommands }) {
+export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named = [], run = runCommands, pathDiffs = false }) {
   try {
     let instance;
     try { instance = instanceOf(resolve(teamRoot), instanceRoot); } catch (error) { need(false, `The two-root layout is required (${error.message})`); }
@@ -255,8 +265,9 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
 
     const rules = batch.review.rules.filter(rule => rule.reviewer === reviewer), adrs = batch.review.adrs.map(path => join(instance, path));
     const protocol = protocolOf(instance);
-    const attempt = entries.length + 1, diff = diffOf(product, batch.productHead, briefed);
-    const body = render({ instance, batch, reviewer, attempt, tickets, diff, rules, adrs, verification, dropped, protocol, reading: wrapperReading(instance, wrapper), retryReason, earlier: earlierOf(instance, reviewer, tickets) }), briefDigest = digest(body);
+    const attempt = entries.length + 1, diff = diffOf(product, batch.productHead, briefed, pathDiffs);
+    const earlier = earlierOf(instance, reviewer, tickets);
+    const body = render({ instance, batch, reviewer, attempt, tickets, diff, rules, adrs, verification, dropped, protocol, reading: wrapperReading(instance, wrapper), retryReason, earlier }), briefDigest = digest(body);
     const kept = keepBrief(briefFileOf(instance, batch.runId, reviewer, attempt), body, briefDigest);
     // The briefs of a batch are numbered across its reviewers, so resolve can tell which run of the commands came last.
     const seq = 1 + Math.max(0, ...batch.review.reviewers.flatMap(name => briefsOf(instance, name, batch.runId)).map(entry => entry.seq ?? 0));
@@ -268,7 +279,12 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
     // resolve holds the batch on a failure here while it is the latest brief of the batch, so the PM hears of it now.
     const failed = verification.filter(entry => entry.exit !== 0 || entry.timedOut).map(entry => `${plain(entry.command)} (${entry.timedOut ? 'timed out' : `exit ${entry.exit}`})`);
     const notice = failed.length ? `A verification command failed or timed out when this brief was made: ${failed.join(', ')}. If it is flaky or its cause is gone, brief again with: rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root> before dispatching the reviewer; resolve reads the latest brief of any reviewer.` : undefined;
-    return { ...kept, record, ...(notice ? { notice } : {}) };
+    // In memory only, for an external review of this brief (payloadInput, external-inputs.mjs).
+    // A ticket's `resume` is here only when the brief names its held patch: over the cap (render).
+    const made = { batch, reviewer, attempt, briefDigest, paths: briefed, content: recorded, rules, adrs: batch.review.adrs, verification, env, earlier, ...(diff.diffs ? { diffs: diff.diffs } : {}),
+      tickets: tickets.map(({ ticket, frozen, elective: chosenElectively, flaggedFiles }) => ({ id: ticket.id, title: frozen.title, goal: frozen.goal, acceptance: frozen.acceptance,
+        elective: chosenElectively, changedPaths: ticket.changedPaths, flaggedFiles, ...(frozen.resume && diff.files ? { resume: frozen.resume } : {}) })) };
+    return { ...kept, record, made, ...(notice ? { notice } : {}) };
   } catch (error) {
     return { errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The brief could not be made: ${error?.code ?? error?.message}`, ...(error instanceof Refusal ? error.detail : {}) }] };
   }
