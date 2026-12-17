@@ -319,6 +319,9 @@ test('A smoke whose stream was changed fails external-<r>, as does a missing man
   writeFileSync(paths('security').first.stream, Buffer.concat([stream, Buffer.from('{"type":"item.completed"}\n')]).subarray(1));
   assert.match(reasonOf(verify(), 'external-security'), /stream .*changed/);
   writeFileSync(paths('security').first.stream, stream);
+  writeFileSync(paths('security').first.stream, Buffer.concat([stream, Buffer.from('{"type":"item.completed"}\n')]));
+  assert.deepEqual(failed(verify()), [], 'bytes after the prefix the adapter validated leave the verdict\'s stream intact');
+  writeFileSync(paths('security').first.stream, stream);
   const state = JSON.parse(kept), call = state.calls['security-1-first'], claim = state.claims['security-1'].at(-1);
   const broken = (change, why) => {
     writeFileSync(file, JSON.stringify(change(structuredClone(state))));
