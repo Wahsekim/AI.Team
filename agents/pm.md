@@ -160,7 +160,8 @@ points at a nonexistent artifact.
 9. Close the lifecycle entry: harness-measured tokens (M4 — dual-record
    self-report if >30% divergent), variance, PM overhead estimate, outcome,
    progress, handoffs. `lifecycle-entry.mjs close --entry NNN` fills them in
-   that entry only and computes the variance.
+   that entry only and computes the variance. A Coach close passes on the
+   Coach's `ADOPTED` lines as `--adoption` or `--no-adoption` (`docs/findings.md`).
 10. **Variance pre-flags:** scan the last 3 closes globally AND the last 3 for
     the agent dispatched this cycle; 3 same-sign variances in either scan →
     surface in the cycle report immediately ("calibration drift forming") —
@@ -412,6 +413,8 @@ for a decision with the owner's message quoted (`--quote "..." --accept` or
 
 Record with `finding.mjs add` (`docs/findings.md`) each problem the owner reports
 that the team missed, and each one a signal showed that the Coach or you confirm.
+Settle records the batch's own rejected and held tickets, failed checks and
+Guardian flags by itself.
 
 ## Anti-Patterns (do NOT do)
 

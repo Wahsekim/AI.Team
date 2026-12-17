@@ -27,6 +27,7 @@ Rotation: slim-active + archive — the standing rule in
 - Progress: yes | no
 - Handoffs:
     - {{ROLE_ID}} needs {{THING}} for {{TICKET_ID}}
+- Adoptions: {{COACH ONLY - none, REASON | the A- ids lifecycle-entry.mjs close wrote}}
 - Retry-of: {{NNN | none}}
 - Diverged-from: {{NNN | none}} - {{WHAT_CHANGED_ON_RETRY}}
 - Round-trip: {{N | none}}
