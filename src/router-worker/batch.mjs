@@ -28,6 +28,7 @@ import { reviewHistory, reviewEstimate } from './review-estimate.mjs';
 import { undelivered } from './batch-deliver.mjs';
 import { lessonsWellFormed, unindexedLessons, LESSONS_FILE, MAX_LESSONS } from './lessons.mjs';
 import { readingsAtOpen } from './dispatch-reading.mjs';
+import { nextLifecycleNumber, LIFECYCLE } from './lifecycle-counter.mjs';
 import { originProblem, originDropped, originReason } from './scan-decisions.mjs';
 import { planChecksOf } from './plan-checks.mjs';
 import { readFirstProblem } from './read-first.mjs';
@@ -51,7 +52,7 @@ export const HOOKS_FIRST = 'A commit by hand runs the repository\'s commit hooks
 export const HOOKS_MOVED = `The repository's commit hooks were changed or moved since the batch opened. ${HOOKS_FIRST}`;
 const MODE_FILE = 'profiles/team-mode.json', JOURNAL = 'holiday/.switch-in-progress.json', LEDGER = 'pm-decisions.md';
 const IN_PROGRESS = ['index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'rebase-merge', 'rebase-apply'];
-const TICKET_FIELDS = ['id', 'title', 'goal', 'acceptance', 'paths', 'estimate'], TICKET_OPTIONAL = ['expectedPaths', 'commitMessage', 'dependsOn', 'sharedPaths', 'riskFlags', 'moves', 'deletes', 'resume', 'checkOnly', 'continues', 'replan', 'verificationCommands', 'package', 'methods', 'setupCommands', 'lessons', 'origin', 'readFirst'], BATCH_FIELDS = ['tickets', 'verificationCommands', 'sensitivePaths', 'nextLifecycleNumber'];
+const TICKET_FIELDS = ['id', 'title', 'goal', 'acceptance', 'paths', 'estimate'], TICKET_OPTIONAL = ['expectedPaths', 'commitMessage', 'dependsOn', 'sharedPaths', 'riskFlags', 'moves', 'deletes', 'resume', 'checkOnly', 'continues', 'replan', 'verificationCommands', 'package', 'methods', 'setupCommands', 'lessons', 'origin', 'readFirst'], BATCH_FIELDS = ['tickets', 'verificationCommands', 'sensitivePaths'];
 // The compiler's estimate is input-side; outputTokens is the PM's estimate in the unit the engine's gate meters.
 const INPUT_ESTIMATE = ['execTokens', 'checkTokens', 'reworkTokens'], ESTIMATE = [...INPUT_ESTIMATE, 'outputTokens'], MAX_PATHS = 100, MAX_FLAGS = 10;
 // ADR 0010, amendment of 2026-11-27: what the PM writes for a ticket that runs again.
@@ -169,7 +170,7 @@ function checkProduct(product, startAsIs) {
 // `known` holds the ids of the tickets of archived batches.
 function checkBatch(batch, known, choices) {
   need(batch && typeof batch === 'object' && !Array.isArray(batch) && BATCH_FIELDS.every(key => Object.hasOwn(batch, key))
-    && Object.keys(batch).every(key => [...BATCH_FIELDS, 'runId', 'date'].includes(key)), `The batch must carry ${BATCH_FIELDS.join(', ')} and optionally runId, date`);
+    && Object.keys(batch).every(key => [...BATCH_FIELDS, 'nextLifecycleNumber', 'runId', 'date'].includes(key)), `The batch must carry ${BATCH_FIELDS.join(', ')} and optionally nextLifecycleNumber, runId, date`);
   need(Array.isArray(batch.tickets) && batch.tickets.length >= 1 && batch.tickets.length <= MAX_PATHS, `The batch must list 1 to ${MAX_PATHS} tickets`);
   need(strings(batch.sensitivePaths) && batch.sensitivePaths.length <= MAX_PATHS, `sensitivePaths must list 1 to ${MAX_PATHS} paths; a ticket that can write one is always reviewed by Security`);
   need(strings(batch.verificationCommands) && batch.verificationCommands.length <= MAX_PATHS, `verificationCommands must list 1 to ${MAX_PATHS} commands`);
@@ -629,11 +630,14 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const outside = outsideCommits(instance, archivedAll, productRoot, product.branch);
 
     // The default id is new at every "before": the same tickets prepared again are another run, and a run is told by its id.
-    const runId = batch.runId ?? `rw-${product.head.slice(0, 8)}-L${batch.nextLifecycleNumber}-${Date.now().toString(36)}`;
+    const counter = nextLifecycleNumber(instance), first = batch.nextLifecycleNumber ?? counter;
+    need(first !== null && (counter === null || first === counter), counter === null ? `${LIFECYCLE} has no "Next NNN to assign" line: give "nextLifecycleNumber" in the batch`
+      : `The batch gives nextLifecycleNumber ${plain(first)} and ${LIFECYCLE} says the next entry is ${counter}: leave the field out and "before" takes the number the ledger holds`);
+    const runId = batch.runId ?? `rw-${product.head.slice(0, 8)}-L${first}-${Date.now().toString(36)}`;
     need(typeof runId === 'string' && RUN_ID.test(runId) && !exists(join(instance, ARCHIVE, runId)), `The run id ${plain(runId)} is not a plain identifier, or a batch of that id was already closed; give another "runId"`);
     // Decision 10: the ceiling is computed, never chosen. The engine stops dispatching at 80% of it.
     const ceiling = count * limits.outputAllowancePerTicket + limits.guardianOutputShare, allPaths = [...new Set(batch.tickets.flatMap(ticket => ticket.paths))].sort();
-    const run = { rounds: count, date: batch.date ?? new Date().toISOString().slice(0, 10), nextLifecycleNumber: batch.nextLifecycleNumber, runId,
+    const run = { rounds: count, date: batch.date ?? new Date().toISOString().slice(0, 10), nextLifecycleNumber: first, runId,
       budgetCeilingTokens: ceiling, estimatedOutputTokens: Math.floor(ceiling / 2), guardianEstimateTokens: limits.authorizationPerTicket, maxAttemptsPerTicket: limits.attemptsPerTicket };
     const inputs = batch.tickets.map((ticket, i) => inputOf(ticket, { batch, profile, wrappers, product, productRoot, searchScript: searchScriptOf(resolve(teamRoot)), limits, allPaths, gitCommands: gitCommands[i], resumedPaths: plans[i]?.paths,
       ranBefore: ran[i].count ? { runs: ran[i].runs, count: ran[i].count, replan: ticket.replan } : null, pkg: packages[i], bundle, choices, rules }));
