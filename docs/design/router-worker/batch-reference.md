@@ -2020,6 +2020,25 @@ is not yet shown by a live run.
   <instance-root>`, typed by the owner at an interactive terminal, as for
   every escalation. Only this kind blocks by resume; the other kinds keep
   their rules.
+- **A resumed patch is reviewed again by the role that held it (decision
+  14).** When `after` flags a ticket whose frozen `resume` is held work (a
+  patch under `reviews/held/` or `left/`, by place or by bytes), it reads the
+  lines of `reviews/tickets.jsonl` under the resumed ticket's id and every id
+  that ticket's lines name in `resumedFrom`, down the chain. Each line with
+  outcome `rejected` (an `accepted-by-author` finding, or the legacy value)
+  or `held-for-owner` (an `escalated` finding) adds its reviewer to the
+  ticket's `review.required`, with a cause `{reviewer, heldBy: {runId,
+  ticket}, path}` on each path the ticket changed. Triggers and declarations
+  still add theirs; nothing is removed. A withdrawn or lowered finding passed
+  its reviewer and left no line, so it requires nothing. That reviewer's
+  brief adds the section "Your earlier findings on the work these tickets
+  resume": one JSON line per finding in `reviews/findings.jsonl` of that
+  run, reviewer and ticket with result `accepted-by-author` or `escalated`
+  (`{ticket, batch, id, rule, file, line, summary, result, lastWord}`,
+  `lastWord` from the rationale when there is one), in a fenced block quoted
+  as data. A line with no finding results gives `{ticket, batch, summary,
+  result}` from its `finding`. A ticket that resumes nothing, or a copy
+  edited outside the held folders, gets neither.
 
 ## Resolve
 

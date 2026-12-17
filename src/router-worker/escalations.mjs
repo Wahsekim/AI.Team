@@ -14,7 +14,7 @@ const LEDGER = 'pm-decisions.md', KIND = { rejected: 'second-rejection', 'not-ob
 const SAID = { [KIND.rejected]: 'was rejected', [KIND['not-obtained']]: 'could not be reviewed', [KIND['held-for-owner']]: 'was held for the owner', [HELD]: 'was held for the owner', [MIXED]: 'was rejected or could not be reviewed' };
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 // A line that is not JSON is skipped: these files only grow, and one broken line must not hide the others.
-const linesOf = path => { let text; try { text = readFileSync(path, 'utf8'); } catch { return []; } return text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean); };
+export const linesOf = path => { let text; try { text = readFileSync(path, 'utf8'); } catch { return []; } return text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean); };
 const append = (path, rows) => { if (rows.length) appendFileSync(path, rows.map(row => JSON.stringify(row) + '\n').join('')); };
 
 // Appends a reviewer's final outcome for each ticket of a run, with the saved work it resumed, and returns the escalations it
@@ -30,12 +30,7 @@ export function recordOutcomes({ instance, runId, reviewer, outcomes, tickets, a
   append(join(instance, TICKETS), fresh);
   const all = [...seen, ...fresh], known = linesOf(join(instance, ESCALATIONS)), raised = [];
   for (const { ticket, outcome } of outcomes) {
-    // A ticket's lines are those under its id and under every id whose saved work it resumed, followed down the chain.
-    const ids = [ticket];
-    for (let i = 0; i < ids.length; i++) for (const line of all) {
-      const from = line.resumedFrom?.ticket;
-      if (same(line.ticket, ids[i]) && typeof from === 'string' && !ids.some(id => same(id, from))) ids.push(from);
-    }
+    const ids = chainOf(all, ticket);
     // A second time is a second batch: two reviewers rejecting the same ticket in one batch is one rejection.
     const adverse = all.filter(line => ids.some(id => same(line.ticket, id))), runIds = [...new Set(adverse.map(line => line.runId))], kinds = new Set(adverse.map(line => line.outcome));
     const id = escalationId(ticket, runId);
@@ -49,6 +44,15 @@ export function recordOutcomes({ instance, runId, reviewer, outcomes, tickets, a
   return raised;
 }
 
+// A ticket's lines are those under its id and under every id whose saved work it resumed, followed down the chain.
+export function chainOf(lines, ticket) {
+  const ids = [ticket];
+  for (let i = 0; i < ids.length; i++) for (const line of lines) {
+    const from = line.resumedFrom?.ticket;
+    if (same(line.ticket, ids[i]) && typeof from === 'string' && !ids.some(id => same(id, from))) ids.push(from);
+  }
+  return ids;
+}
 export const escalationId = (ticket, runId) => `ESC-${ticket}-${runId}`;
 export const outcomesOf = (instance, runId) => linesOf(join(instance, TICKETS)).filter(line => line.runId === runId);
 export const escalationsOf = (instance, runId) => linesOf(join(instance, ESCALATIONS)).filter(entry => entry.runIds?.includes(runId));
