@@ -60,6 +60,7 @@ test('pinned impact method reaches only check and binds source, adapter and rend
     sourceCommit: selected.receipt.sourceCommit, renderedDigest: selected.receipt.renderedDigest,
     licenseRefs: selected.receipt.licenseRefs }, golden);
   assert.equal(selected.receipt.renderedDigest, bytesDigest(selected.body));
+  assert.match(selected.body, /To find callers and uses, run a search line of this brief/, 'the method names the search a checker has');
   assert.equal(selected.receipt.sourceCommit, 'f99500fad55ea7f3fd1e54fc392364c0762321bc');
   assert.equal(selected.receipt.files.length, 2);
   assert.deepEqual(output.assignment.methods, [selected.receipt]);
