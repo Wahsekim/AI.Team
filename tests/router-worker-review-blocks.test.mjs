@@ -173,6 +173,13 @@ test('a ticket resuming a blocked ticket\'s saved work through a chain or by cop
   assert.deepEqual(blockedTickets({ instance, tickets, archived }), [{ ticket: 'T-3', escalation: escalation.id }, { ticket: 'T-4', escalation: escalation.id }]);
 });
 
+test('a copy of bytes two saved patches share is blocked when either one\'s ticket is', t => {
+  const instance = storeIn(t), [escalation] = outcome(instance, 'r1', 'T-2', 'held-for-owner');
+  put(instance, 'reviews/held/r0/T-1.patch', 'the same work\n'); put(instance, 'reviews/held/r1/T-2.patch', 'the same work\n');
+  const copy = put(instance, 'handoff/work.patch', 'the same work\n'), tickets = [{ id: 'T-3', paths: ['src/c.js'], resume: copy }, { id: 'T-4', paths: ['src/d.js'], resume: 'reviews/held/r0/T-1.patch' }];
+  assert.deepEqual(blockedTickets({ instance, tickets, archived: [] }), [{ ticket: 'T-3', escalation: escalation.id }]);
+});
+
 test('a resume is read only as a regular file inside the team folder: a link out of it is not followed, a FIFO does not hang', t => {
   const instance = storeIn(t), outside = storeIn(t);
   outcome(instance, 'r0', 'T-1', 'held-for-owner');

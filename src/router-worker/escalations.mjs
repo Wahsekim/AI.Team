@@ -4,7 +4,7 @@ import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { overlap, plain } from './batch.mjs';
 import { byPerson, AT_TERMINAL } from './switch.mjs';
-import { resumedFrom } from './earlier-runs.mjs';
+import { resumedFrom, savedOrigins } from './earlier-runs.mjs';
 
 // ADR 0011, decisions 16 and 17, with the owner's rule of 2026-11-20: a ticket rejected, or whose review was not
 // obtained, in a second batch goes to the owner; one of each counts too. It is blocked, and so is every ticket related to it;
@@ -33,12 +33,7 @@ export function recordOutcomes({ instance, runId, reviewer, outcomes, tickets, a
   const all = [...seen, ...fresh], known = linesOf(join(instance, ESCALATIONS)), raised = [];
   const names = entry => entry?.findings?.some(item => item.runId === runId && item.reviewer === reviewer);
   for (const { ticket, outcome } of outcomes) {
-    // A ticket's lines are those under its id and under every id whose saved work it resumed, followed down the chain.
-    const ids = [ticket];
-    for (let i = 0; i < ids.length; i++) for (const line of all) {
-      const from = line.resumedFrom?.ticket;
-      if (same(line.ticket, ids[i]) && typeof from === 'string' && !ids.some(id => same(id, from))) ids.push(from);
-    }
+    const ids = chainOf(all, ticket);
     // A second time is a second batch: two reviewers rejecting the same ticket in one batch is one rejection.
     const adverse = all.filter(line => ids.some(id => same(line.ticket, id))), runIds = [...new Set(adverse.map(line => line.runId))], kinds = new Set(adverse.map(line => line.outcome));
     const id = escalationId(ticket, runId), standing = [...known, ...raised].findLast(entry => same(entry.id, id));
@@ -54,6 +49,15 @@ export function recordOutcomes({ instance, runId, reviewer, outcomes, tickets, a
   return raised;
 }
 
+// A ticket's lines are those under its id and under every id whose saved work it resumed, followed down the chain.
+export function chainOf(lines, ticket) {
+  const ids = [ticket];
+  for (let i = 0; i < ids.length; i++) for (const line of lines) {
+    const from = line.resumedFrom?.ticket;
+    if (same(line.ticket, ids[i]) && typeof from === 'string' && !ids.some(id => same(id, from))) ids.push(from);
+  }
+  return ids;
+}
 const exists = path => Boolean(lstatSync(path, { throwIfNoEntry: false }));
 // An escalation written again under its id stands as its last line.
 const standingOf = lines => lines.filter((entry, at) => !lines.slice(at + 1).some(later => same(later.id, entry.id)));
@@ -101,7 +105,7 @@ export function exhaustion({ instance, runs, at }) {
 
 // The tickets of a batch an open escalation blocks: the escalated ticket itself, a ticket whose paths overlap its
 // paths, a ticket that depends on a blocked one, directly or through others, here or in an archived batch, and a ticket that
-// resumes the saved patch of a blocked one (ADR 0012, decision 11). A batch file names its resume by path; a batch record
+// resumes the saved patch of a blocked one, or a copy of the bytes of one (ADR 0012, decision 11). A batch file names its resume by path; a batch record
 // froze it with its digest. `open`: the blocks to apply, the open escalations unless given.
 export function blockedTickets({ instance, tickets, archived, open = openEscalations(instance) }) {
   const blocked = new Map();
@@ -117,13 +121,13 @@ export function blockedTickets({ instance, tickets, archived, open = openEscalat
     try { const file = join(instance, path); return lstatSync(file).isFile() && realpathSync(file).startsWith(realpathSync(instance) + sep) ? bytesDigest(readFileSync(file)) : null; } catch { return null; }
   };
   const graph = [...archived, ...tickets].map(ticket => {
-    const from = resumedFrom(instance, typeof ticket.resume === 'string' ? { patch: ticket.resume, digest: fileDigest(ticket.resume) } : ticket.resume)?.ticket;
+    const from = savedOrigins(instance, typeof ticket.resume === 'string' ? { patch: ticket.resume, digest: fileDigest(ticket.resume) } : ticket.resume).map(found => found.ticket);
     return { ...ticket, from };
   });
   for (let grew = true; grew;) {
     grew = false;
     for (const ticket of graph) {
-      const on = [...(ticket.dependsOn ?? []), ...(ticket.from ? [ticket.from] : [])].find(id => blocked.has(String(id).toLowerCase()));
+      const on = [...(ticket.dependsOn ?? []), ...ticket.from].find(id => blocked.has(String(id).toLowerCase()));
       if (on && !blocked.has(ticket.id.toLowerCase())) { blocked.set(ticket.id.toLowerCase(), blocked.get(String(on).toLowerCase())); grew = true; }
     }
   }
