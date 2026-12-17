@@ -31,8 +31,9 @@ test('before refuses a path in another case than the product spells it, and give
     /US-01 moves or deletes SRC\/new\.js, which its paths grant only in another case \(src\/\*\*\): write it as src\/new\.js/);
   await misspelled(f, /US-01 names src\/App\.js, which the product spells src\/app\.js/, ticket('US-01', ['src/App.js']));
   await misspelled(f, /US-01 names SRC\/\*\*, which the product spells src\/\*\*/, ticket('US-01', ['SRC/**'], { expectedPaths: ['SRC/new.js'] }));
-  assert.match(await refused(f, ticket('US-01', ['src/**'], { expectedPaths: ['src/new.js'], deletes: ['src/APP.js'] })),
-    foldsCase(f) ? /US-01 names src\/APP\.js, which the product spells src\/app\.js/ : /US-01 moves or deletes src\/APP\.js, which is not a file tracked at the product's HEAD/);
+  const deleted = (await f.before(batchOf(ticket('US-01', ['src/**'], { expectedPaths: ['src/new.js'], deletes: ['src/APP.js'] })))).errors.map(error => error.reason);
+  assert.equal(deleted.length, 1, JSON.stringify(deleted));
+  assert.match(deleted[0], foldsCase(f) ? /US-01 names src\/APP\.js, which the product spells src\/app\.js/ : /US-01 moves or deletes src\/APP\.js, which is not a file tracked at the product's HEAD/);
   await misspelled(f, /US-01 names src\/App\.js, which the product spells src\/app\.js/, ticket('US-01', ['src/**'], { expectedPaths: ['src/App.js'] }));
   assert.match(await refused(f, ticket('US-01', ['src/app.js']), ticket('US-02', ['src/APP.js'])), /Tickets US-01 and US-02 claim the same file/, 'two tickets claiming one file in two cases are refused as before');
   await opens(f, ticket('US-01', ['src/**'], { expectedPaths: ['src/new.js'], moves: [{ from: 'src/app.js', to: 'src/new.js' }] }));

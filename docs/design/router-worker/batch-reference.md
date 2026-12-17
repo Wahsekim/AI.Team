@@ -26,8 +26,9 @@ the kit does not cover. The runbook sends you to a section here by its title.
 | Field | Meaning |
 |---|---|
 | `id` | 1 to 40 letters, digits, dots, dashes, underscores or `#`, not starting with a dot or dash; unique in the batch, whatever the case. Write it in the profile's `ticket_id_form` (`TRK#12`, `#12`): the kit's ledger lines, patch names and commits then carry the same form as the PM's |
-| `paths` | What the ticket's worker may write: a file, or a folder grant ending in `/**`. Never under `.git` or `.claude`. At most 100 paths over the whole batch |
-| `expectedPaths` | The files the worker is expected to touch; by default the `paths` that are files. Required when a ticket grants only folders |
+| `title`, `goal`, `acceptance` | `title`: one line of at most 120 characters, no space at either end. `goal` and each of the 1 to 100 `acceptance` items: one line of at most 4000 characters with no control character; an item is listed once |
+| `paths` | What the ticket's worker may write: a file, or a folder grant ending in `/**`, each once, as a literal path (no other pattern, no `.` or `..`, no leading `/`, at most 512 characters). Never under `.git` or `.claude`. At most 100 paths over the whole batch |
+| `expectedPaths` | The files the worker is expected to touch; by default the `paths` that are files. Required when a ticket grants only folders. Each a literal path inside the ticket's `paths`, in the same case, named once |
 | `estimate` | Input-side tokens for execution, check and rework; their sum may not exceed the authorization per ticket. `outputTokens`, required: the PM's estimate of the output tokens of exec and check together, thinking included, the unit the engine's gate meters; a whole number above 0, kept out of the compiler's input-side estimate. "before" refuses a ticket whose `outputTokens` reaches `outputAllowancePerTicket` (`TICKET_OUTPUT_OVER_ALLOWANCE`), and a batch whose summed `outputTokens` plus `guardianOutputShare` reaches the engine's stop line, 80% of the computed ceiling (`BATCH_OUTPUT_OVER_STOP_LINE`); it checks both before it takes the lock and again under it. The remedy is a split (by document section or by component, with `dependsOn` for order) or a later batch; a higher limit is the owner's decision through `team-mode.mjs limits`. The ceiling formula and the engine's gate are unchanged |
 | `methods` | Required: for each duty that has an entry in `config/router-worker/catalog.json`, the id of one of its methods or `"none"`. A ticket without it, or with an id the catalog does not hold for that duty, is refused, and the refusal lists the valid values. "before" renders a chosen method into that duty's frozen brief (`Selected method: <id> (<digest>)`, under the 20000-character cap of a brief) and freezes its receipt in the ticket's record entry; `"none"` is frozen as is. `settle` writes `methods selected: <n> of <m> tickets` in its record and ledger line |
 | `sensitivePaths` | Paths whose tickets Security always reviews ([ADR 0011](../../../decisions/0011-router-worker-batch-review.md), decision 6). They are judged against `paths`, which is what bounds the worker, not against the plan: a ticket whose grant covers a sensitive path, or lies under one, is declared sensitive (`sensitivePath:<entry>`). An entry written as a bare folder (`src/auth`) guards everything under it. At least one entry |
@@ -94,6 +95,25 @@ budget per ticket. Those come from the team.
    of the commands the owner confirmed for the team (`allowedCommands` in its
    limits); this is checked right after the tickets, before the escalations and
    the product, and again under the lock.
+
+   A draft refused for what the PM wrote gets every such problem in one answer:
+   `errors` lists them, each naming its ticket, and its first entry is the one
+   a refusal at the first problem would give. The form of each ticket is
+   checked whole (a ticket that is not an object, is incomplete, or has a bad
+   or repeated id reports only that); the checks across tickets run once no
+   ticket has a problem of its own. The refusals the form check gave before
+   the text limits moved to it come first, in ticket order; the text limits
+   (title length, one-line texts, list sizes, entries named twice) follow, in
+   ticket order. A text limit is now refused by the form check naming its
+   ticket, no longer as `The batch cannot be frozen: ticket.title: …`. A check
+   that reads a value runs only when that value passed its own check, and a
+   ticket whose id is not valid is named by its position. With the form
+   clean, the plan checks' refusal, an unconfirmed verification command and
+   each ticket's package scope (its `readFirst` included) come in one answer,
+   with any refusal found between them, each ticket over its output allowance
+   among them; the product checks of each ticket under the lock (spelling,
+   then moves and deletes) come together in another.
+   A refusal of the team, the kit or the product stays one refusal, at once.
 3. **The product repository**: on a branch that is not a default branch, no Git
    operation in progress, nothing uncommitted or untracked. Under the lock
    (step 4), a ticket's path, folder grant, expected path, move or delete that
