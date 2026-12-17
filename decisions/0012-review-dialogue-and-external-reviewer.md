@@ -401,6 +401,39 @@ with report schema version 1 and no objection.
 | 5 | B | Versioned Codex adapter, session continuity, timeout, failure classes, fallback |
 | 6 | B | Setting and its migration, routing, install line, accounting, dashboard, smoke; the release flag is set after the live smoke passes |
 
+## Proposed amendment of decisions 19 and 22 (2026-12-17, not ratified)
+
+Raised by the external reviewer's review of build row 5. It waits for the
+owner. Until the owner ratifies it, the release flag of decision 16 is not
+set, and the adapter of row 5 has no caller.
+
+- **Why.** A copy of the user's Codex login in a per-review home can end the
+  user's own login: each home refreshes the token by itself, and a refresh in
+  one can invalidate the other's. CLI 0.175.0 has no setting that shares one
+  credential between homes.
+- **Credential (decision 19).** The kit never copies, links or reads a
+  credential. The team's setting names one channel. `api-key`:
+  `CODEX_API_KEY` from the kit's environment reaches the reviewer process
+  only, and the home stays one per review. `home-login`: one kit-owned Codex
+  home per team, in which the owner logs in once at a terminal, a login of its
+  own; the directory with the snapshot stays one per review. In both, the
+  home holds the kit's `config.toml` and nothing of the user's configuration.
+- **Launch (decision 19).** The version probe and the reviewer get an
+  environment the kit builds (`PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`,
+  `CODEX_HOME`, and the key under `api-key`), never the parent's. Commands the
+  reviewer spawns inherit nothing. Trust in the executable is a pin the owner
+  records at install: the real path of the native binary and its sha256,
+  checked before every execution, the version probe included.
+- **Continuity (decision 22).** The seal after the first call names the
+  thread id, the path of that thread's rollout file and its digest, in place
+  of a digest of the whole session store, and the claim is per thread. A
+  continuation is refused when the thread no longer maps to that one file
+  with those bytes.
+- **Sentinel (decisions 19 and 24).** The confinement test also shows that
+  commands the reviewer spawns cannot read the credential or another review's
+  rollout, and the live smoke shows that the kit's login leaves the user's own
+  login valid.
+
 ## Review
 
 Reviewed by Codex (external reviewer) on 2026-12-16: 9 HIGH findings accepted,
