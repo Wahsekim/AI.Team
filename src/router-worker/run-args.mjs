@@ -4,6 +4,7 @@ import { canonical, digest, bytesDigest, parseJSON } from '../loop/contracts.mjs
 import { runWorkflow } from '../../scripts/lib/workflow-harness.mjs';
 import { compile } from './compile.mjs';
 import { rulesSection } from './worker-rules.mjs';
+import { isSearch } from './search.mjs';
 
 // Rollout gate G-05. Builds the complete arguments of the existing count engine
 // from compiled previews and the roster, so count, Q5 ceiling, failure policy
@@ -158,7 +159,7 @@ const recoveryOf = r => r.workerStatus !== 'skipped' && (fixRetestOf(r) || r.ver
 // What the engine compares two failed checks by, uncleaned. Equal keys are the same failure to the engine; unequal keys may still
 // be, since it cleans the text first (redaction, whitespace, a cut at 300 characters), which the return cannot settle.
 function failureKey(verifier) {
-  const failing = (Array.isArray(verifier?.commandsRun) ? verifier.commandsRun : []).filter(c => c && c.exitCode !== 0).map(c => JSON.stringify(c.command) ?? '').sort();
+  const failing = (Array.isArray(verifier?.commandsRun) ? verifier.commandsRun : []).filter(c => c && c.exitCode !== 0 && !isSearch(c)).map(c => JSON.stringify(c.command) ?? '').sort();
   return JSON.stringify(failing.length ? { failing } : { summary: verifier?.summary });
 }
 const failureAfter = (r, policy) => policy === 'skip-dependents' && r.done !== true && r.verificationStatus !== 'unproven' ? failureKey(r.verifier) : null;

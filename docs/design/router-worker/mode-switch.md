@@ -211,10 +211,11 @@ are named and may write nothing. Any other agent of the team, a governance role
 for example, is not judged. A batch's "before" command ([batch.md](batch.md)) replaces
 that file with the batch's own write paths. The switch also registers the
 owner-todo hook (`UserPromptSubmit`, [dashboard.md](../../dashboard.md), "The
-owner-todo hook") and the command-exit hook (`PostToolUse` and
+owner-todo hook"), the command-exit hook (`PostToolUse` and
 `PostToolUseFailure`, matcher `Bash`, [write-boundary.md](write-boundary.md),
-"The command-exit hook"), and the switch back removes both with the
-write-boundary hook. A team that went live before a kit added one of them gets
+"The command-exit hook") and the large-output hook (`PostToolUse`, matcher
+`Bash|Read`, same file, "The large-output hook"), and the switch back removes
+them with the write-boundary hook. A team that went live before a kit added one of them gets
 it from `pin-kit.sh` ([upgrade.md](../../upgrade.md)).
 
 The three workers are named as the live roster names them. A roster that does

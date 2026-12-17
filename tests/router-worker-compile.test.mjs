@@ -137,7 +137,7 @@ test('a standing batch brief states the ticket\'s grant and the exact git comman
 test('a standing batch\'s briefs say every unlisted command is refused and how to count a file\'s lines; an offline preview\'s do not', () => {
   const { exec, check } = compile(inputFixture({ standing: true }), { standingBatch: true }).renderedBriefs;
   for (const brief of [exec, check]) {
-    assert.match(brief, /The host refuses any other command \(ls, cat, wc, find, grep, git status, a bare cd\): use Read instead\. Grep and Glob may be missing: once a call says the tool is not available, do not call it again/);
+    assert.match(brief, /The host refuses any other command \(ls, cat, wc, find, grep, git status, a bare cd\): read files with Read; to search, run a search line, your pattern and globs in single quotes, not Grep or Glob; the diff line shows what this batch changed\./);
     assert.match(brief, /Count a file's lines as the last line number Read shows for the whole file \(past 2000 lines, read on with an offset\)\./);
   }
   assert.match(check, /run only the listed verification commands, each exactly as written, from the product root\. The host refuses any other command/);

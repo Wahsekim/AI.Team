@@ -109,6 +109,107 @@ hook and removes it on the switch back; a team that went live earlier gets it
 from `pin-kit.sh` ([upgrade.md](../../upgrade.md)). A disposable copy
 (`armBoundary`) does not register it.
 
+## The large-output hook
+
+The PM is the team's persistent main session: a large tool result stays in its
+context for the whole session. A standing team registers
+`scripts/hooks/pm-large-output.mjs` under `PostToolUse`, matcher `Bash|Read`
+(logic in `src/router-worker/print-hook.mjs`). The size is the length of the
+call's `tool_response` as JSON. When a call of the main session (an input with
+no `agent_type`) returns more than 10,000 characters from Bash or 40,000 from
+Read, the hook adds a note to the PM's context
+(`hookSpecificOutput.additionalContext`) that names the tool, the size and the
+fix: bound the shell output, read with offset and limit, give long reading to a
+worker, and put long text for the owner in a file. It never blocks, always
+exits 0, and prints nothing otherwise. The switch, `pin-kit.sh` and the switch
+back handle it as they handle the command-exit hook.
+
+## The search
+
+Claude Code gives a subagent that holds Bash no Grep and no Glob, and the hook
+refuses `ls`, `find` and `grep` in a batch. The exec worker and the checker
+search with the kit's script instead (`scripts/rw-search.mjs`, logic in
+`src/router-worker/search.mjs`), run from the product root:
+
+- `node "<kit>/scripts/rw-search.mjs" grep [-i] [-l] [-F] '<pattern>' ['<path or glob>' ...]`
+  prints `path:line:text` (with `-l`, paths). The pattern is a JavaScript
+  regular expression, or a literal with `-F`.
+- `node "<kit>/scripts/rw-search.mjs" files ['<glob>' ...]` prints paths.
+- `node "<kit>/scripts/rw-search.mjs" diff ['<path or glob>' ...]` prints
+  what the open batch changed (`src/router-worker/change.mjs`).
+
+It reads what Git shows in the product root: tracked files and untracked ones
+Git does not ignore (`git ls-files -co --exclude-standard`). It never lists or
+reads an ignored file or a secret-looking name, whatever Git says (`.env` and
+`.env.*` except `.env.example`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`,
+`id_ed25519*`, `.netrc`, `.npmrc`), nor a path with a control character.
+`grep` reads a link only when its target is itself one of those files, so a
+link reaches no ignored file, no secret-looking name and nothing under `.git`.
+It also skips a binary file (a NUL in its first 8000 bytes) and one over
+1 MB. A path or glob is relative to the
+product root, without `..`; a glob uses the review triggers' matcher. Output
+is capped at 200 lines of grep, each cut at 300 characters, and 500 paths; a
+last line says how many were not shown. Exit 0 with or without matches, 2 for
+a usage error (an invalid pattern included).
+
+The diff form compares the commit the open batch started at with the work
+tree, staged and unstaged changes together. It finds that commit through the
+product's lease and the sealed batch record the lease's team holds; it takes
+no revision and no option, and refuses a word that starts with `-` or holds
+`~`, `^` or `@{`. When no batch is open, the lease or the record cannot be
+verified, or HEAD is no longer that commit, it prints one line that says the
+diff is unavailable and why, and exits 0; a clause that needs the change then
+stays unproven. It prints a header with the base and the scope, labelled as
+the change of the whole batch so far (it does not attribute a change to a
+ticket), one line per changed path with its status (added, modified,
+deleted; a rename is a deletion and an addition), then the hunks of text
+files with two lines of context. An untracked file is listed as added
+without hunks; a link, a submodule, a binary file, a file over 1 MiB and an
+unreadable one are named with that mark and no hunks. So is a path the
+record of a batch started as it found the product lists as changed before
+it opened: no ticket holds such a path, and its change is not the batch's.
+The search's
+exclusions apply to both sides of a path: a secret-looking name, a path with
+a control character, an ignored file, or a link whose target the search would
+not read, on the base side or the current one, contributes neither name nor
+content, and one line says how many paths were left out. A file whose
+content is that of a base file the search leaves out (a move or a copy of
+one) is named with that mark and no hunks; once such a file is edited it is
+an ordinary file, to the diff as to the search and to Read. The hunks under
+a path are that path's alone: a file that replaces a folder shows nothing of
+what lay under the folder. A tracked path with the assume-unchanged or
+skip-worktree flag of the index is in no comparison Git makes with the work
+tree, so one line counts such paths and names the first of them: the diff is
+incomplete for them, and where Git lists such a path as changed (it compares
+the staged content) the path is named with that mark and no hunks. Output is capped at 500 paths and 400 hunk lines, and a
+line says how many were not shown; a line over 300 characters ends in
+`[cut]`, and a last line counts those. "No path changed" is said only when
+no path changed, in the scope when one is given. Git runs with the scrubbed environment of the other
+kit calls, literal pathspecs after `--`, no external diff, no textconv, no
+color and no rename detection. A clean filter the product's own Git
+configuration sets for a path still runs, as in any comparison with the work
+tree; a worker cannot write that configuration.
+
+A kit script, not `find` or `grep`: those can run commands (`find -exec`, a
+grep filter) and read any file, ignored secrets included.
+
+The hook approves it for an exec or check wrapper only while a batch is open,
+inside the sandbox, in the prefixes of a verification command (`cd
+"<product root>" && `, unquoted when the path needs no quotes, or none at the
+product root), and only as `node "<path>" grep|files|diff` followed by
+words that are bare (`A-Z a-z 0-9 _ / . + @ % , : = -`) or single-quoted with
+no quote or control character inside; a word of `diff` does not start with
+`-`. Anything else is refused as before, and a refusal in
+a batch names the three search lines. `<path>` is the search script beside the
+hook, by the path the hook was registered with; the briefs name the same path
+(`policy.searchScript`, from the kit root `before` runs in). The boundary file
+is unchanged.
+
+A search is never verification evidence. Its approved call carries no
+`command` in the log, so `after` neither counts it nor pairs its exit; the
+count engine and the main-session gate leave a reported search out of
+`commandsRun`, so it grounds no pass and its exit fails none.
+
 ## Limits
 
 - **Bash is not covered in a disposable copy.** A wrapper with Bash can still write anywhere through
@@ -142,7 +243,7 @@ switch, not by a run, and a boundary file exists at all times:
 | State (`state`) | Boundary file | Workers | Reviewers | Other agents |
 |---|---|---|---|---|
 | no batch open (`closed`) | the three workers, no write path | every write and command refused | not judged | not judged |
-| batch open (`batch`) | the three workers, exec with the batch's write paths | exec inside its paths only; exec and the checker the confirmed commands, exec also the Git moves and deletions the batch's tickets declare, all tickets together | not judged | not judged |
+| batch open (`batch`) | the three workers, exec with the batch's write paths | exec inside its paths only; exec and the checker the confirmed commands, exec also the Git moves and deletions the batch's tickets declare, all tickets together; exec and the checker the kit's search ("The search") | not judged | not judged |
 | batch in review (`review`, ADR 0011) | the three workers with nothing, each reviewer's wrapper with `duty: "review"`, the run id and the team root | every write and command refused | no product write, no shell; the Architect writes `decisions/drafts/**` of the team folder only | not judged |
 | file missing or edited | none readable | every write refused | every write refused | every write refused |
 

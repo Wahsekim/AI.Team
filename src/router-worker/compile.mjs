@@ -87,8 +87,9 @@ function validateInput(input, bundle, standingBatch) {
 
   fields(policy, ['schemaVersion', 'mode', 'approvalRef', 'stackRef', 'runtimeRef', 'rosterRef',
     'profiles', 'allowedWritePaths', 'allowedTools', 'sensitivePaths', 'verificationCommands',
-    'maxBriefChars', 'budgetUnit', 'maxTicketBudget', ...(withMethods ? ['methodAllowlist'] : []), ...['securityReview', 'productRoot', 'workerRules'].filter(key => Object.hasOwn(policy ?? {}, key))], 'policy');
+    'maxBriefChars', 'budgetUnit', 'maxTicketBudget', ...(withMethods ? ['methodAllowlist'] : []), ...['securityReview', 'productRoot', 'searchScript', 'workerRules'].filter(key => Object.hasOwn(policy ?? {}, key))], 'policy');
   requireValue(policy.productRoot === undefined || (standingBatch === true && typeof policy.productRoot === 'string' && isAbsolute(policy.productRoot) && !/["$`\\!\x00-\x1f\x7f]/.test(policy.productRoot)), 'policy.productRoot', 'Only a standing batch names the product root, as a quotable absolute path');
+  requireValue(policy.searchScript === undefined || (policy.productRoot !== undefined && typeof policy.searchScript === 'string' && isAbsolute(policy.searchScript) && policy.searchScript.endsWith('/scripts/rw-search.mjs') && !/["$`\\!\x00-\x1f\x7f]/.test(policy.searchScript)), 'policy.searchScript', 'Only a batch that names the product root names the kit\'s search, as a quotable absolute path');
   // ADR 0011, decision 6: set only by a standing batch, whose Security review covers a declared-sensitive ticket.
   const standingReview = Object.hasOwn(policy, 'securityReview');
   requireValue(!standingReview || policy.securityReview === 'standing-batch', 'policy.securityReview', 'The only security review a policy can name is "standing-batch"');
@@ -242,8 +243,8 @@ const CHECK = {
 // Workers have no shell to look for a file; CLAUDE.instance.template.md states the same path rule for the PM.
 const PATHS = 'A team-relative path named here or in a role file (agents/..., docs/..., profiles/...) resolves in the team root when it exists there, otherwise under kit/; writePaths, plannedPaths and gitCommands are relative to the product root. Read files with Read, never with the shell. Count a file\'s lines as the last line number Read shows for the whole file (past 2000 lines, read on with an offset).';
 // The write-boundary hook refuses any command outside the lists, and each refusal costs the worker a turn.
-// Claude Code on macOS and Linux gives a subagent that holds Bash no Grep and no Glob; each call of a missing tool costs a turn too.
-const REFUSED = 'The host refuses any other command (ls, cat, wc, find, grep, git status, a bare cd): use Read instead. Grep and Glob may be missing: once a call says the tool is not available, do not call it again; go by the paths the ticket and the files you read name.';
+// Claude Code on macOS and Linux gives a subagent that holds Bash no Grep and no Glob: the kit's search (search.mjs) stands in.
+const REFUSED = 'The host refuses any other command (ls, cat, wc, find, grep, git status, a bare cd): read files with Read; to search, run a search line, your pattern and globs in single quotes, not Grep or Glob; the diff line shows what this batch changed.';
 const EXIT = 'Run each command in the foreground with a timeout long enough for it (up to 600000 ms). Only a command that takes longer goes to the background; then wait for its completion notice instead of checking on it, since each check costs a turn and sleep is refused. The Bash tool reports each command\'s exit code: append nothing to a command (no `; echo $?`, pipe or redirect); the host refuses any other form.';
 const RESUMED = 'resumedPaths hold an earlier attempt at this ticket, which the host applied before you started: read them first, keep what is right, finish the rest and verify. Do not start over.';
 const RAN_BEFORE = 'ranBefore names the earlier runs of this ticket that were not committed, and the PM\'s replan: why the latest was not committed, why the ticket can be done as written, and what is different this time. What failed before must not fail again.';
@@ -264,6 +265,8 @@ function render(input, duty, methods, standingBatch) {
     ...(duty === 'exec' && t.readFirst ? { readFirst: t.readFirst, readFirstNote: READ_FIRST } : {}),
     ...(m.package ? { package: { name: m.package.name, dir: m.package.dir, interfaces: m.package.interfaces }, packageNote: PACKAGE } : {}),
     // The exact text the hook accepts, from any folder: the worker's shell does not start at the product root.
+    // The search the hook approves: grep prints path:line:text, files prints paths, diff the batch's change; Grep and Glob are missing beside Bash.
+    ...(policy.searchScript ? { search: [`grep [-i] [-l] [-F] '<pattern>' ['<path or glob>' ...]`, `files ['<glob>' ...]`, `diff ['<path or glob>' ...]`].map(form => `cd "${policy.productRoot}" && node "${policy.searchScript}" ${form}`) } : {}),
     ...(policy.productRoot ? { runAs: [...(m.verificationCommands ?? policy.verificationCommands), ...(duty === 'exec' ? [...m.gitCommands ?? [], ...m.setupCommands ?? []] : [])].map(command => `cd "${policy.productRoot}" && ${command}`) } : {}),
     writeBoundary: duty === 'exec' ? 'Write only inside writePaths; plannedPaths are the files expected to change: create each one that does not exist, and make each relative link in Markdown you change name a path in the product, or the kit fails the ticket. The host refuses any other write' : standingBatch ? `No product write; run only the listed verification commands, each exactly as written, from the product root. ${REFUSED} ${EXIT}` : 'No product mutation; use the approved isolated verification runner',
     requestedExecTools: p.requestedTools,

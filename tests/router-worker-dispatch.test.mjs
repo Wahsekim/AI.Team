@@ -267,6 +267,9 @@ test('a pass must be grounded as the count engine requires: no-op, comment-only 
   assert.equal(verdict(one('npm test')), 'passed');
   assert.equal(verdict(one('echo starting tests && npm test')), 'passed', 'a compound command that starts with echo is real evidence');
   assert.equal(verdict([{ command: 'echo start', exitCode: 0 }, { command: 'fvm flutter test', exitCode: 0 }]), 'passed', 'a real command next to a no-op');
+  const search = 'cd "/p" && node "/kit/scripts/rw-search.mjs" grep \'a\'';
+  assert.equal(verdict(one(search)), 'check-report-invalid', 'the kit\'s search alone is no evidence');
+  assert.equal(verdict([{ command: 'npm test', exitCode: 0 }, { command: search, exitCode: 2 }]), 'passed', 'the search\'s exit fails no pass');
   const r = rig(); r.step('exec-a', execReport()); r.step('check-a', checkReport(true, { commandsRun: one('true') }));
   assert.deepEqual(r.next().tickets.map(t => t.status), ['check-report-invalid', 'not-dispatched'], 'a rejected pass does not advance to the next ticket');
 });

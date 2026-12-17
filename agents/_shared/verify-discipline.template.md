@@ -44,14 +44,14 @@ sections even when a placeholder resolves to "none".
 ## Runtime log audit
 
 After every server boot + request cycle: capture server stdout to disk, then
-grep for `warning|error|exception|fail` minus the brief-supplied allow-list.
-Any surviving line = FAIL. The PM supplies the allow-list in the brief; never
-allow-list a new warning without explicit owner ack.
+grep (in a batch: Read or the search line) for `warning|error|exception|fail`
+minus the brief-supplied allow-list. Any surviving line = FAIL. The PM supplies
+the allow-list in the brief; never allow-list a new warning without owner ack.
 
 ## File-existence checks
 
-Always recursive: `find <path> -name '<pattern>'` (or `ls -R`) - a bare
-`ls <dir>` misses nested files and produces false flags.
+Recurse (in a batch: the `files` search, else `find`): a bare
+`ls <dir>` misses nested files.
 
 ## Oracle falsifiability (review 2026-09-25, F-03)
 

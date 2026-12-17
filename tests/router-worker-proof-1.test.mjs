@@ -138,13 +138,13 @@ function roundTrip(f) {
 }
 
 async function batchTwo(f) {
-  const tickets = [ticket('US-06', ['src/list/c.js'])], denied = await f.before({ tickets, verificationCommands: ['echo not-confirmed'], sensitivePaths: ['src/auth/**'], nextLifecycleNumber: 20 });
+  const tickets = [ticket('US-06', ['src/list/c.js'])], denied = await f.before({ tickets, verificationCommands: ['echo not-confirmed'], sensitivePaths: ['src/auth/**'] });
   assert.match(refusal(denied).reason, /echo not-confirmed/, 'a command the owner did not confirm is refused');
-  const { open, after, guardianBrief } = await runBatch(f, tickets, { 'src/list/c.js': '// c\n' }, { nextLifecycleNumber: 20 });
+  const { open, after, guardianBrief } = await runBatch(f, tickets, { 'src/list/c.js': '// c\n' });
   assert.equal(after.status, 'clean'); assert.deepEqual(open.limits, JSON.parse(f.read('profiles/team-mode.json')).limits, 'the batch freezes the bound limits');
   const committed = f.commit();
   assert.equal(committed.errors, undefined, JSON.stringify(committed.errors)); assert.deepEqual(committed.commits.map(commit => commit.ticket), ['US-06']);
-  assert.match(refusal(await f.before({ tickets: [ticket('US-07', ['src/list/d.js'])], verificationCommands: f.commands, sensitivePaths: ['src/auth/**'], nextLifecycleNumber: 30 })).reason,
+  assert.match(refusal(await f.before({ tickets: [ticket('US-07', ['src/list/d.js'])], verificationCommands: f.commands, sensitivePaths: ['src/auth/**'] })).reason,
     new RegExp(`${open.runId}.*settle`), 'the next batch waits for the settlement');
   const meter = meterOf({ ...f, open, guardianBrief }, tokensOf(1), { session: 'sess-2' });
   const settled = settle(f, meter, open.runId);
