@@ -6,7 +6,7 @@ One persistent PM session runs a software project with a roster of AI agents
 makes the decisions. The kit came out of a multi-agent team that ran a real
 product for about three months, and it keeps that team's governance.
 
-Status: alpha. CI runs a deterministic fault-injection suite on macOS. Use the
+Status: alpha. CI runs a deterministic fault-injection suite on Linux and macOS. Use the
 kit for attended, low-sensitivity pilots that you can roll back. [SECURITY.md](SECURITY.md) and
 [docs/harness-assumptions.md](docs/harness-assumptions.md) state the limits.
 
@@ -69,7 +69,7 @@ kit for attended, low-sensitivity pilots that you can roll back. [SECURITY.md](S
 - git. A remote is not required.
 - Node.js 22 or 24, bash with coreutils, grep and awk, and perl. Some
   Router/Worker tools and the loop supervisor need Node 24.
-- macOS. CI runs on macOS. Linux and Windows are not tested.
+- macOS. CI runs the suite on Linux for each pull request and on macOS after each merge. Windows is not tested.
 - An issue tracker is optional. [methodologies/kanban.md](methodologies/kanban.md)
   describes the adapters and the fallback without one.
 

@@ -132,6 +132,14 @@ Every append-only surface runs **slim-active + archive**:
   duplicate numbers, no second "close" headers (`agents/lifecycle.md` counter
   rules).
 - Engine-emitted blocks are pasted verbatim, then rotate like everything else.
+- Router/Worker team: the kit reads only the active `pm-decisions.md` and
+  `memory/pm.md`, never their archives. Rotate `pm-decisions.md` only while no
+  batch is open, and keep in the active file, verbatim, the newest
+  `MODE SWITCH` or `LIMITS CHANGED` line that ends in `limits sha256:...` and
+  every `SETUP COMMANDS CONFIRMED` line that no later `RUNS SETUP COMMANDS`
+  line has used: without them the next `before` refuses until the owner
+  confirms again. In `memory/pm.md` the `## Counters` block stays in the active
+  file; only dated blocks move.
 
 Supersede with dated entries instead of rewriting history, everywhere.
 

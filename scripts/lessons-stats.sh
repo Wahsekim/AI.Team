@@ -44,12 +44,12 @@ elif ! node --input-type=module -e 'const [src, root] = process.argv.slice(1); c
   : > "$BATCH_FILE"
 fi
 
-# Archives first, active last: "last" citation follows file order then entry order.
+# Archives first, active last: "last" citation and the stale window follow file order then entry order.
 FILES=()
 for f in "$ROOT"/agents/archive/lifecycle-*.md; do [ -f "$f" ] && FILES+=("$f"); done
 FILES+=("$ACTIVE")
 
-awk -v index_file="$INDEX" -v active_file="$ACTIVE" -v batch_file="$BATCH_FILE" \
+awk -v index_file="$INDEX" -v batch_file="$BATCH_FILE" \
     -v stale_window="$STALE_WINDOW" -v promote_min="$PROMOTE_MIN" \
     -v fold_min="$FOLD_MIN" -v fold_roles="$FOLD_ROLES" '
 function cite(id, entry, role, from) {
@@ -91,10 +91,8 @@ FNR == 1 { entry = ""; role = "" }
   entry = $2; sub(/^\[/, "", entry); sub(/\]$/, "", entry)
   role = ""
   if (match($0, /\([^)]*\)/)) role = substr($0, RSTART + 1, RLENGTH - 2)
-  if (FILENAME == active_file) {
-    active_entries[++active_n] = entry
-    active_at[active_n] = (match($0, /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/) ? substr($0, RSTART, RLENGTH) : "")
-  }
+  entries[++entry_n] = entry
+  entry_at[entry_n] = (match($0, /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/) ? substr($0, RSTART, RLENGTH) : "")
   next
 }
 /^- Lessons:/ {
@@ -120,18 +118,18 @@ END {
       printf "WARN - promote: %s candidate cited=%d (>=%d distinct entries) -> Coach: codify to active\n", id, c, promote_min
     if (c >= fold_min && r >= fold_roles)
       printf "WARN - fold: %s cited=%d roles=%d -> Coach: fold proposal (coach.md Lessons Regime)\n", id, c, r
-    if (status[id] == "active" && active_n >= stale_window) {
-      first = active_n - stale_window + 1
+    if (status[id] == "active" && entry_n >= stale_window) {
+      first = entry_n - stale_window + 1
       hit = 0
-      for (j = first; j <= active_n; j++) if ((id SUBSEP active_entries[j]) in cited_in) hit = 1
+      for (j = first; j <= entry_n; j++) if ((id SUBSEP entries[j]) in cited_in) hit = 1
       # A ticket committed at or after the first timed entry of the window is a dispatch inside it.
       since = ""
-      for (j = first; j <= active_n && since == ""; j++) since = active_at[j]
+      for (j = first; j <= entry_n && since == ""; j++) since = entry_at[j]
       if (since != "" && batch_at[id] >= since) hit = 1
       why = ""
       if (since == "") why = "no entry of the window has a time"
       else if (id in batch_untimed) why = "a batch citation has no time"
-      else if (active_at[first] == "") why = "the oldest entry of the window has no time"
+      else if (entry_at[first] == "") why = "the oldest entry of the window has no time"
       if (hit) continue
       if (count[id, "batches"] > 0 && why != "")
         printf "WARN - stale-unknown: %s active uncited in the lifecycle of the last %d dispatches; its batch citations (%d) could not be placed against them (%s) -> not grounds to retire it\n", id, stale_window, count[id, "batches"], why
