@@ -1,4 +1,4 @@
-// ADR 0012 decision 19: executable trust, the launch environment and the credential channels.
+// ADR 0012 decision 19: executable trust, the launch environment and the Codex home.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync, appendFileSync, symlinkSync, chmodSync, rmSync } from 'node:fs';
@@ -10,7 +10,7 @@ import { at } from './support/external-synthetic.mjs';
 import { setup, fellBack, ok } from './support/codex-harness.mjs';
 
 const header = (size, fill) => { const bytes = Buffer.alloc(size); fill(bytes); return bytes; };
-const elf = (type, machine, magic = 0x7f) => header(64, b => { b[0] = magic; b.write('ELF', 1); b[4] = 2; b[5] = 1; b.writeUInt16LE(type, 16); b.writeUInt16LE(machine, 18); });
+const elf = (type, machine, magic = 0x7f, elfClass = 2) => header(64, b => { b[0] = magic; b.write('ELF', 1); b[4] = elfClass; b[5] = 1; b.writeUInt16LE(type, 16); b.writeUInt16LE(machine, 18); });
 const macho = (filetype, cpu) => header(32, b => { b.writeUInt32LE(0xfeedfacf, 0); b.writeUInt32LE(cpu, 4); b.writeUInt32LE(filetype, 12); });
 const fat = (...slices) => Buffer.concat([header(8 + 20 * slices.length, b => {
   b.writeUInt32BE(0xcafebabe, 0); b.writeUInt32BE(slices.length, 4);
@@ -35,9 +35,21 @@ test('the native check identifies an executable for this machine from its header
   assert.equal(nativeExecutable(Buffer.from('#!/usr/bin/env node\nrequire("x")\n'), mac('arm64')), false, 'a script launcher');
 });
 
+test('the native check refuses truncated headers, another ELF class, a slice outside the file and a 64-bit universal header', () => {
+  const linux = { platform: 'linux', arch: 'x64' }, mac = { platform: 'darwin', arch: 'arm64' };
+  assert.equal(nativeExecutable(elf(2, 62).subarray(0, 20), linux), false, 'an ELF header cut at 20 bytes');
+  assert.equal(nativeExecutable(elf(2, 62, 0x7f, 1), linux), false, 'a 32-bit ELF');
+  assert.equal(nativeExecutable(macho(2, ARM64).subarray(0, 16), mac), false, 'a Mach-O header cut at 16 bytes');
+  const whole = fat({ cpu: ARM64, filetype: 2 });
+  assert.equal(nativeExecutable(whole, mac), true, 'the slice inside the file');
+  assert.equal(nativeExecutable(whole.subarray(0, whole.length - 1), mac), false, 'its slice runs past the end');
+  const wide = Buffer.from(whole); wide.writeUInt32BE(0xcafebabf, 0);
+  assert.equal(nativeExecutable(wide, mac), false, 'a 64-bit universal header');
+});
+
 test('with the production check, the script launcher is refused before even its version probe', async t => {
   const s = setup(t, [ok]);
-  fellBack(assert, await s.first({ identify: undefined }), 'executable');
+  fellBack(assert, await s.first({ testOnlyIdentify: undefined }), 'executable');
   assert.deepEqual(s.probesOf(), []);
   assert.deepEqual(s.callsOf(), []);
 });
@@ -61,8 +73,8 @@ test('a pin through a link runs the real path it resolves to, never a search of 
 test('the executable is checked again just before the launch: a change after the probe is refused', async t => {
   const s = setup(t, [ok]);
   let checks = 0;
-  const identify = () => { checks += 1; if (checks === 1) appendFileSync(s.pin.path, '// changed after the first check\n'); return true; };
-  fellBack(assert, await s.first({ identify }), 'executable');
+  const testOnlyIdentify = () => { checks += 1; if (checks === 1) appendFileSync(s.pin.path, '// changed after the first check\n'); return true; };
+  fellBack(assert, await s.first({ testOnlyIdentify }), 'executable');
   assert.deepEqual(s.callsOf(), []);
 });
 
@@ -79,7 +91,7 @@ test('a continuation refuses an executable that is not the one the first call ra
   const s = setup(t, [ok, ok]);
   await s.first();
   appendFileSync(s.pin.path, '// upgraded\n');
-  const result = await s.second({ identify: () => true, pin: { ...s.pin, sha256: `sha256:${'1'.repeat(64)}` } });
+  const result = await s.second({ testOnlyIdentify: () => true, pin: { ...s.pin, sha256: `sha256:${'1'.repeat(64)}` } });
   assert.equal(result.failure, 'executable');
   assert.equal(s.callsOf().length, 1);
 });
@@ -105,30 +117,32 @@ test('the probe and the reviewer get an allowlisted environment, never the paren
   }
 });
 
-test('channel api-key: the key from the kit\'s own environment reaches the reviewer only, and no record', async t => {
-  const key = at('sk-', 'synthetic-', 'k'.repeat(24));
-  plant(t, { CODEX_API_KEY: key });
-  const s = setup(t, [ok], { credential: 'api-key' });
-  const result = await s.first();
-  assert.equal(result.outcome, 'answered');
-  assert.equal(s.callsOf()[0].env.CODEX_API_KEY, key);
-  assert.equal(s.probesOf()[0].env.CODEX_API_KEY, undefined);
-  assert.ok(!s.recorded().includes(key) && !JSON.stringify(result).includes(key));
-});
-
-test('a missing credential is an authentication failure, never a login and never a throw', async t => {
-  plant(t, { CODEX_API_KEY: '' });
-  delete process.env.CODEX_API_KEY;
-  const keyless = setup(t, [ok], { credential: 'api-key' });
-  fellBack(assert, await keyless.first(), 'authentication');
-  const loggedOut = setup(t, [ok], { credential: 'home-login' });
+test('a home with no login is an authentication failure, never a login and never a throw', async t => {
+  const loggedOut = setup(t, [ok]);
   rmSync(join(loggedOut.home, 'auth.json'));
   fellBack(assert, await loggedOut.first(), 'authentication');
   assert.deepEqual(batchFailure(loggedOut.ids.instance, 'run-1'), { failure: 'authentication', reviewer: 'security', attempt: 1 });
-  assert.deepEqual([...keyless.callsOf(), ...loggedOut.callsOf()], []);
+  assert.deepEqual(loggedOut.callsOf(), []);
 });
 
-test('channel home-login checks the login by its presence only: an unreadable login still launches', async t => {
+test('an unreadable Codex home is a failure result, never a throw', async t => {
+  const s = setup(t, [ok]);
+  chmodSync(s.home, 0o000);
+  const result = await s.first();
+  chmodSync(s.home, 0o700);
+  fellBack(assert, result, 'executable');
+  assert.deepEqual(s.callsOf(), []);
+});
+
+test('a config.toml that is a link is refused unread, even when its target holds the kit\'s configuration', async t => {
+  const s = setup(t, [ok]);
+  writeFileSync(join(s.base, 'elsewhere.toml'), CONFIG_TOML);
+  symlinkSync(join(s.base, 'elsewhere.toml'), join(s.home, 'config.toml'));
+  fellBack(assert, await s.first(), 'executable');
+  assert.deepEqual(s.callsOf(), []);
+});
+
+test('the login is checked by its presence only: an unreadable login still launches', async t => {
   const s = setup(t, [ok]);
   chmodSync(join(s.home, 'auth.json'), 0o000);
   assert.equal((await s.first()).outcome, 'answered');

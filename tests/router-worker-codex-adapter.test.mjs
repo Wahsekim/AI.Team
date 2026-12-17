@@ -1,7 +1,7 @@
 // ADR 0012 decisions 18, 22 and 23: the versioned Codex adapter's calls, fallback and restarts, against a fake codex.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync, existsSync, appendFileSync, readdirSync, copyFileSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync, appendFileSync, readdirSync, copyFileSync, rmSync, renameSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { batchFailure } from '../src/router-worker/external-call-state.mjs';
 import { setup, fellBack, until, forgetSettlement, THREAD, OTHER, SCHEMA, USAGE, ANSWER, SECOND, ok, turn, started, FIRST_TEXT } from './support/codex-harness.mjs';
@@ -28,13 +28,13 @@ test('a first call: the exact argv, the payload byte for byte on standard input,
   assert.deepEqual(Object.values(s.state().calls)[0].executable, { path: s.pin.path, version: '0.175.0', sha256: s.pin.sha256 });
 });
 
-test('the reviewer starts only after its process and deadline are recorded', async t => {
+test('the launch is recorded before the reviewer starts', async t => {
   const s = setup(t, [ok]);
   await s.first();
   const [call] = s.callsOf(), entry = Object.values(JSON.parse(call.recordAtStart).calls)[0];
-  assert.equal(entry.process.pid, call.ppid, 'the recorded process is the one that started the reviewer');
-  assert.equal(typeof entry.process.started, 'string');
-  assert.ok(entry.process.deadline > Date.parse(entry.startedAt));
+  assert.equal(entry.briefDigest, 'sha256:brief');
+  assert.deepEqual(entry.argv, call.argv);
+  assert.equal(entry.result, undefined);
 });
 
 test('authentication wordings of 0.175.0: internal, no interactive login, later calls internal', async t => {
@@ -121,6 +121,11 @@ test('a call without a validator is refused before anything runs', async t => {
   assert.deepEqual(s.probesOf(), []);
 });
 
+test('usage whose input total is zero is unavailable, its raw totals kept', async t => {
+  const s = setup(t, [{ session: true, events: turn(THREAD, { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 }), last: ANSWER }]);
+  assert.deepEqual((await s.first()).usage, usage(U, U, U, [0, 0, 0]));
+});
+
 test('a stream with no usage records every count as unavailable, never as zero', async t => {
   const s = setup(t, [{ session: true, events: [...started(), { type: 'turn.completed' }], last: ANSWER }]);
   const result = await s.first();
@@ -128,8 +133,8 @@ test('a stream with no usage records every count as unavailable, never as zero',
   assert.deepEqual(result.usage, usage(U, U, U));
 });
 
-test('a stream with two threads, a turn completed before it started, or a session id that is not a UUID is not an answer', async t => {
-  for (const events of [[...turn(), { type: 'thread.started', thread_id: OTHER }], [{ type: 'thread.started', thread_id: THREAD }, { type: 'turn.completed', usage: USAGE }, { type: 'turn.started' }], turn('--last')]) {
+test('a stream with two threads, a turn completed before it started, or a session id that is not a string UUID is not an answer', async t => {
+  for (const events of [[...turn(), { type: 'thread.started', thread_id: OTHER }], [{ type: 'thread.started', thread_id: THREAD }, { type: 'turn.completed', usage: USAGE }, { type: 'turn.started' }], turn('--last'), turn([THREAD])]) {
     const result = await setup(t, [{ session: true, events, last: ANSWER }]).first();
     fellBack(assert, result, 'final-message');
     assert.equal(result.session, undefined);
@@ -151,64 +156,49 @@ test('a settled first call is returned from its record without a new process', a
   assert.equal(s.callsOf().length, 1);
 });
 
-test('a crash after a valid answer and before settlement: the answer is recovered, sealed, and resumed exactly once', async t => {
-  const s = setup(t, [ok, { session: true, events: turn(THREAD, { input_tokens: 500, cached_input_tokens: 100, output_tokens: 50 }), last: SECOND }]);
-  const before = await s.first();
-  forgetSettlement(s, 'first');
-  assert.deepEqual(await s.first(), JSON.parse(JSON.stringify(before)));
-  const second = await s.second();
-  assert.equal(second.outcome, 'answered');
-  assert.equal(s.callsOf().length, 2);
-  assert.deepEqual(await s.second(), JSON.parse(JSON.stringify(second)));
-  assert.equal(s.callsOf().length, 2);
-});
+const firstFiles = s => Object.values(s.paths.first).filter(path => !path.endsWith('-schema.json'));
 
-test('a crash at settlement of a failed call: the restart writes the result and the batch failure together', async t => {
-  const s = setup(t, [failedWith('stream disconnected')]);
+test('an unsettled first call found on entry is a timeout: batch failure set, its files deleted unread, no second launch', async t => {
+  const s = setup(t, [ok, ok]);
   await s.first();
   forgetSettlement(s, 'first');
-  assert.equal(batchFailure(s.ids.instance, 'run-1'), null);
-  fellBack(assert, await s.first(), 'provider');
-  assert.deepEqual(s.state().failure, { failure: 'provider', reviewer: 'security', attempt: 1 });
-});
-
-test('a recovered answer whose rollout holds another turn stands, and its continuation is refused without a call', async t => {
-  const s = setup(t, [ok, { session: true, events: turn(), last: SECOND }]);
-  await s.first();
-  forgetSettlement(s, 'first');
-  const [rollout] = rollouts(s);
-  appendFileSync(rollout, JSON.stringify({ timestamp: 'x', type: 'event_msg', payload: { type: 'user_message', message: 'an intervening turn' } }) + '\n');
-  assert.equal((await s.first()).outcome, 'answered');
-  const result = await s.second();
-  assert.equal(result.outcome, 'unaccepted');
-  assert.equal(result.condition, 'store');
+  assert.equal(readFileSync(s.paths.first.last, 'utf8'), ANSWER, 'a valid answer is planted in its files');
+  fellBack(assert, await s.first(), 'timeout');
+  assert.deepEqual(batchFailure(s.ids.instance, 'run-1'), { failure: 'timeout', reviewer: 'security', attempt: 1 });
+  assert.deepEqual(Object.values(s.paths.first).filter(existsSync), []);
   assert.equal(s.callsOf().length, 1);
 });
 
-test('a recovered answer the validator rejects is a final-message failure', async t => {
-  const s = setup(t, [{ session: true, events: turn(), last: '{"verdict": 7}' }]);
-  await s.first({ validate: () => true });
+test('a crash between the stopped disposition and the deletion: the next entry deletes the files, launches nothing', async t => {
+  const s = setup(t, [ok, ok]);
+  await s.first();
   forgetSettlement(s, 'first');
-  fellBack(assert, await s.first(), 'final-message');
+  const kept = firstFiles(s).map(path => [path, readFileSync(path)]);
+  const stopped = await s.first();
+  for (const [path, bytes] of kept) writeFileSync(path, bytes);
+  assert.deepEqual(await s.first(), JSON.parse(JSON.stringify(stopped)));
+  assert.deepEqual(Object.values(s.paths.first).filter(existsSync), []);
+  assert.equal(s.callsOf().length, 1);
 });
 
-test('a restart while the reviewer outlives its kit stops it first, ignores its output, and makes no second first call', async t => {
-  const s = setup(t, [{ events: started(), late: { afterMs: 1500, events: [{ type: 'turn.completed', usage: USAGE }], last: ANSWER }, sleepMs: 8000 }]);
+test('a kit that dies during a call leaves no live reviewer; the next entry is a timeout without a second launch', async t => {
+  const s = setup(t, [{ events: started(), sleepMs: 8000 }]);
   const child = s.kit('first', 'p');
   await until(assert, () => existsSync(s.paths.first.stream) && readFileSync(s.paths.first.stream, 'utf8').includes('turn.started'), 'the first call started');
   child.kill('SIGKILL');
-  await new Promise(done => child.once('exit', done));
   const [call] = s.callsOf();
+  await until(assert, () => { try { process.kill(call.pid, 0); return false; } catch { return true; } }, 'the reviewer was stopped by its supervisor', 2000);
   fellBack(assert, await s.first(), 'timeout');
-  assert.throws(() => process.kill(call.pid, 0), 'the orphan was stopped');
   assert.equal(s.callsOf().length, 1);
 });
 
-test('a restart after the first file of a call was made, before the others, judges it without throwing', async t => {
-  const s = setup(t, [ok]);
-  writeFileSync(s.paths.first.last, '');
-  fellBack(assert, await s.first(), 'executable');
-  assert.deepEqual(s.callsOf(), []);
+test('a reviewer still running at the deadline is stopped by its supervisor while the kit is frozen', async t => {
+  const s = setup(t, [{ events: started(), sleepMs: 8000 }]);
+  const child = s.kit('first', 'p', 1.5);
+  await until(assert, () => existsSync(s.paths.first.stream) && readFileSync(s.paths.first.stream, 'utf8').includes('turn.started'), 'the first call started');
+  child.kill('SIGSTOP');
+  const [call] = s.callsOf();
+  await until(assert, () => { try { process.kill(call.pid, 0); return false; } catch { return true; } }, 'the reviewer was stopped at the deadline', 4000);
 });
 
 test('a continuation: the resume argv of the same thread, the objection on standard input, a claim per thread, usage as a difference', async t => {
@@ -235,17 +225,38 @@ test('a continuation whose counter went down, or with no usage, records those co
   assert.deepEqual((await none.second()).usage, usage(U, U, U, [U, U, U]));
 });
 
-test('a continuation refuses a changed rollout, or a thread that maps to two rollouts, without a call', async t => {
-  const changed = setup(t, [ok, { session: true, events: turn(), last: SECOND }]);
-  await changed.first();
-  appendFileSync(rollouts(changed)[0], '{"type":"event_msg","payload":{"type":"task_started"}}\n');
-  assert.equal((await changed.second()).condition, 'store');
-  const twice = setup(t, [ok, { session: true, events: turn(), last: SECOND }]);
-  await twice.first();
-  const [only] = rollouts(twice);
-  copyFileSync(only, only.replace(`-${THREAD}.jsonl`, `-${THREAD}_${OTHER}.jsonl`));
-  assert.equal((await twice.second()).condition, 'store');
-  assert.equal(changed.callsOf().length + twice.callsOf().length, 2);
+const refusedBeforeSending = async (t, change) => {
+  const s = setup(t, [ok, { session: true, events: turn(), last: SECOND }]);
+  await s.first();
+  change(s, rollouts(s)[0]);
+  const result = await s.second();
+  assert.equal(result.condition, 'store');
+  assert.equal(s.callsOf().length, 1, 'nothing was sent');
+  return { s, result };
+};
+
+test('the seal: changed bytes, a second file naming the thread, a name and first line that disagree, a missing file, each refused before anything is sent', async t => {
+  await refusedBeforeSending(t, (s, only) => appendFileSync(only, '{"type":"event_msg","payload":{"type":"token_count"}}\n'));
+  await refusedBeforeSending(t, (s, only) => copyFileSync(only, only.replace(`-${THREAD}.jsonl`, `-${THREAD}_${OTHER}.jsonl`)));
+  await refusedBeforeSending(t, (s, only) => copyFileSync(only, only.replace(`-${THREAD}.jsonl`, `-${OTHER}.jsonl`)));
+  await refusedBeforeSending(t, (s, only) => renameSync(only, only.replace(`-${THREAD}.jsonl`, `-${OTHER}.jsonl`)));
+  await refusedBeforeSending(t, (s, only) => rmSync(only));
+});
+
+test('an unreadable sessions tree refuses the continuation with a result, never a throw', async t => {
+  const { s, result } = await refusedBeforeSending(t, s => chmodSync(join(s.home, 'sessions'), 0o000));
+  chmodSync(join(s.home, 'sessions'), 0o700);
+  assert.match(result.detail, /cannot be read/);
+});
+
+test('after the continuation, a sealed rollout that did not grow or whose first bytes changed is not accepted', async t => {
+  for (const rollout of ['still', 'rewrite']) {
+    const s = setup(t, [ok, { session: true, rollout, events: turn(), last: SECOND }]);
+    await s.first();
+    const result = await s.second();
+    assert.equal(result.condition, 'store', rollout);
+    assert.equal(s.callsOf().length, 2);
+  }
 });
 
 test('a continuation whose stream names another thread is not accepted', async t => {
@@ -282,17 +293,20 @@ test('a continuation that fails, or that the validator rejects, is not accepted 
   assert.equal(batchFailure(rejected.ids.instance, 'run-1'), null);
 });
 
-test('a restart while the continuation outlives its kit stops it before its claim is released', async t => {
+
+test('an unsettled continuation found on entry is not obtained: batch state unchanged, its claim left, no second launch', async t => {
   const s = setup(t, [ok, { session: true, events: started(), sleepMs: 8000 }]);
   await s.first();
   const child = s.kit('second', 'objection');
   await until(assert, () => s.callsOf().length === 2 && existsSync(s.paths.second.stream) && readFileSync(s.paths.second.stream, 'utf8').includes('turn.started'), 'the continuation started');
   child.kill('SIGKILL');
-  await new Promise(done => child.once('exit', done));
-  assert.ok(existsSync(join(s.home, `${THREAD}.claim`)));
-  const [, call] = s.callsOf(), result = await s.second();
+  const [, call] = s.callsOf();
+  await until(assert, () => { try { process.kill(call.pid, 0); return false; } catch { return true; } }, 'the reviewer was stopped by its supervisor', 2000);
+  const result = await s.second();
   assert.equal(result.condition, 'call');
   assert.equal(result.failure, 'timeout');
-  assert.throws(() => process.kill(call.pid, 0), 'the orphan was stopped');
-  assert.equal(existsSync(join(s.home, `${THREAD}.claim`)), false);
+  assert.equal(batchFailure(s.ids.instance, 'run-1'), null);
+  assert.ok(existsSync(join(s.home, `${THREAD}.claim`)), 'the claim of an unsettled call stays');
+  assert.deepEqual(Object.values(s.paths.second).filter(existsSync), []);
+  assert.equal(s.callsOf().length, 2);
 });

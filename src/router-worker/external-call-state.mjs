@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { readFileSync, renameSync, openSync, writeSync, fsyncSync, closeSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { bytesDigest } from '../loop/contracts.mjs';
 import { RUN_ID } from './batch.mjs';
@@ -9,7 +9,14 @@ export const EXTERNAL_FILE = 'rw-batch-external.json';
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const fresh = runId => ({ schemaVersion: 1, runId, failure: null, calls: {} });
 const stateOf = (instance, runId) => { const state = readJSON(join(instance, EXTERNAL_FILE)); return state?.schemaVersion === 1 && state.runId === runId ? state : fresh(runId); };
-const replace = (instance, state) => { const path = join(instance, EXTERNAL_FILE); writeFileSync(`${path}.tmp`, JSON.stringify(state, null, 2) + '\n'); renameSync(`${path}.tmp`, path); };
+const synced = (path, flags, write = () => {}) => { const fd = openSync(path, flags); try { write(fd); fsyncSync(fd); } finally { closeSync(fd); } };
+// Durable before it returns: the file, then the directory entry of the rename.
+const replace = (instance, state) => {
+  const path = join(instance, EXTERNAL_FILE);
+  synced(`${path}.tmp`, 'w', fd => writeSync(fd, JSON.stringify(state, null, 2) + '\n'));
+  renameSync(`${path}.tmp`, path);
+  synced(instance, 'r');
+};
 const keyOf = ({ reviewer, attempt }, kind) => `${reviewer}-${attempt}-${kind}`;
 
 // The per-review folder: the snapshot the reviewer runs in (decision 19), the process's own HOME and TMPDIR, and each
@@ -17,7 +24,7 @@ const keyOf = ({ reviewer, attempt }, kind) => `${reviewer}-${attempt}-${kind}`;
 export function reviewPaths({ instance, runId, reviewer, attempt }) {
   if (!RUN_ID.test(runId ?? '') || !/^[a-z]+$/.test(reviewer ?? '') || !Number.isSafeInteger(attempt) || attempt < 1) throw new Error('A review is named by its run id, reviewer and brief attempt');
   const root = join(instance, 'reviews', 'external', runId, `${reviewer}-${attempt}`);
-  const call = name => Object.freeze({ stream: join(root, `${name}.jsonl`), stderr: join(root, `${name}.stderr`), last: join(root, `${name}-last.json`), schema: join(root, `${name}-schema.json`), ended: join(root, `${name}.ended`) });
+  const call = name => Object.freeze({ stream: join(root, `${name}.jsonl`), stderr: join(root, `${name}.stderr`), last: join(root, `${name}-last.json`), schema: join(root, `${name}-schema.json`) });
   return Object.freeze({ root, snapshot: join(root, 'snapshot'), userHome: join(root, 'user-home'), tmp: join(root, 'tmp'), first: call('first'), second: call('second') });
 }
 
@@ -34,20 +41,28 @@ export function settleCall(instance, ids, kind, entry, failure = null) {
 }
 export const batchFailure = (instance, runId) => stateOf(instance, runId).failure;
 
-// Decision 22 per thread: the one rollout of the thread and its digest, sealed only when it holds exactly the submitted
-// turn and its completed answer. `payloadDigest` is the digest of the bytes given on standard input.
-export function sealOf({ adapter, home, thread, payloadDigest }) {
-  const found = adapter.rollouts(home, thread);
-  if (found.length !== 1) return { problem: `the thread maps to ${found.length} rollout files` };
-  let bytes;
-  try { bytes = readFileSync(found[0]); } catch (error) { return { problem: `the rollout cannot be read (${error.code ?? 'unknown'})` }; }
-  const turns = adapter.turns(bytes.toString('utf8'));
-  const exact = !turns.unreadable && turns.started === 1 && turns.completed === 1 && turns.users.length === 1 && bytesDigest(Buffer.from(turns.users[0], 'utf8')) === payloadDigest;
-  if (!exact) return { problem: 'the rollout does not hold exactly the submitted turn and its completed answer' };
-  return { seal: Object.freeze({ thread, rollout: found[0], sha256: bytesDigest(bytes) }) };
+// A call's files, deleted unread, best effort.
+export const discard = files => { for (const path of Object.values(files)) try { rmSync(path, { force: true }); } catch { /* left for the next entry */ } };
+
+// Decision 22 per thread: the one rollout of the thread, its size and digest, taken after a first call the kit watched to
+// its end. Nothing of the conversation's content is checked.
+const bytesOf = path => { try { return { bytes: readFileSync(path) }; } catch (error) { return { problem: `the rollout cannot be read (${error.code ?? 'unknown'})` }; } };
+export function sealOf({ adapter, home, thread }) {
+  const found = adapter.rollout(home, thread);
+  if (found.problem) return found;
+  const read = bytesOf(found.path);
+  return read.problem ? read : { seal: Object.freeze({ thread, rollout: found.path, size: read.bytes.length, sha256: bytesDigest(read.bytes) }) };
 }
+// Before the continuation: the thread still maps to the sealed file, with the sealed bytes.
 export function sealHolds({ adapter, home, seal }) {
-  const found = adapter.rollouts(home, seal.thread);
-  if (found.length !== 1 || found[0] !== seal.rollout) return `the thread maps to ${found.length === 1 ? 'another rollout file' : `${found.length} rollout files`}`;
-  try { return bytesDigest(readFileSync(found[0])) === seal.sha256 ? null : 'its bytes changed'; } catch { return 'it cannot be read'; }
+  const found = adapter.rollout(home, seal.thread);
+  if (found.problem) return found.problem;
+  if (found.path !== seal.rollout) return 'the thread maps to another rollout file';
+  const read = bytesOf(found.path);
+  return read.problem ?? (read.bytes.length === seal.size && bytesDigest(read.bytes) === seal.sha256 ? null : 'its bytes changed');
+}
+// After the continuation: the sealed file still begins with the sealed bytes, and it grew.
+export function sealGrew(seal) {
+  const read = bytesOf(seal.rollout);
+  return read.problem ?? (read.bytes.length > seal.size && bytesDigest(read.bytes.subarray(0, seal.size)) === seal.sha256 ? null : 'it did not grow from its sealed bytes');
 }

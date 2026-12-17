@@ -39,16 +39,19 @@ const totals = history ? readFileSync(history, 'utf8').trim().split('\n').map(li
 const cumulative = usage => Object.fromEntries(Object.entries(usage).map(([key, value]) => [key, value + (totals[key] ?? 0)]));
 const text = event => (typeof event === 'string' ? event : JSON.stringify(step.rawUsage || event?.type !== 'turn.completed' || !event.usage ? event : { ...event, usage: cumulative(event.usage) })) + '\n';
 
-if (step.session && thread) {
+// The rollout's first line is the session metadata 0.175.0 writes; later lines are only the usage counts, no history.
+// `rollout: 'still'` leaves a resumed rollout as it was, `rollout: 'rewrite'` changes its first bytes as it extends it.
+if (step.session && thread && step.rollout !== 'still') {
   const now = new Date(), pad = value => String(value).padStart(2, '0');
   const day = [String(now.getFullYear()), pad(now.getMonth() + 1), pad(now.getDate())];
   const stamp = `${day.join('-')}T${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
   const path = history ?? join(sessions, ...day, `rollout-${stamp}-${thread}.jsonl`);
   mkdirSync(dirname(path), { recursive: true });
   const usage = (step.events ?? []).find(event => event?.type === 'turn.completed')?.usage ?? {};
-  const line = payload => JSON.stringify({ timestamp: now.toISOString(), type: payload.type === 'session_meta' ? 'session_meta' : 'event_msg', payload: payload.type === 'session_meta' ? { id: thread } : payload }) + '\n';
-  appendFileSync(path, (history ? '' : line({ type: 'session_meta' })) + line({ type: 'task_started' }) + line({ type: 'user_message', message: stdin.toString('utf8') })
-    + line({ type: 'token_count', info: { total_token_usage: cumulative(usage) } }) + line({ type: 'task_complete', last_agent_message: step.last ?? null }));
+  const meta = JSON.stringify({ timestamp: now.toISOString(), type: 'session_meta', payload: { session_id: thread, id: thread, cli_version: '0.175.0' } }) + '\n';
+  const counts = JSON.stringify({ timestamp: now.toISOString(), type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: cumulative(usage) } } }) + '\n';
+  if (step.rollout === 'rewrite') writeFileSync(path, readFileSync(path, 'utf8').replace(/^\{"timestamp":"[^"]*"/, '{"timestamp":"1999-01-01T00:00:00.000Z"'));
+  appendFileSync(path, (history ? '' : meta) + counts);
 }
 for (const event of step.events ?? []) process.stdout.write(text(event));
 if (step.stderr) process.stderr.write(step.stderr);

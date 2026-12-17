@@ -15,7 +15,7 @@ export const FAILURES = Object.freeze({
 // caller's judgment; `final-message` here means there is none to judge.
 export const CONDITIONS = Object.freeze({
   claim: 'the claim file in the configuration home was already held',
-  store: 'the thread\'s rollout is not the one sealed after the first call',
+  store: 'the thread\'s rollout is not the one sealed after the first call, or did not grow from its sealed bytes',
   thread: 'the second stream does not name the first call\'s thread',
   turns: 'the second stream does not hold exactly one turn',
   'final-message': 'the second final message is missing, is not JSON, or fails the caller\'s validation',
@@ -28,9 +28,12 @@ export const UNAVAILABLE = 'unavailable';
 const FIELDS = Object.freeze({ input: 'input_tokens', cachedInput: 'cached_input_tokens', cacheWriteInput: 'cache_write_input_tokens', output: 'output_tokens', reasoningOutput: 'reasoning_output_tokens' });
 const count = value => (Number.isSafeInteger(value) && value >= 0 ? value : UNAVAILABLE);
 const since = (total, before) => (total === UNAVAILABLE || before === UNAVAILABLE || total < before ? UNAVAILABLE : total - before);
+// The CLI reports zeros when it got no usage notification: a zero input total is no measurement. The raw totals stay.
+const unmeasured = totals => totals?.input === 0;
 export function usageOf(raw, baseline = null) {
   const cumulative = Object.fromEntries(Object.entries(FIELDS).map(([name, field]) => [name, raw ? count(raw[field]) : UNAVAILABLE]));
-  const own = Object.fromEntries(Object.keys(FIELDS).map(name => [name, baseline ? since(cumulative[name], baseline[name] ?? UNAVAILABLE) : cumulative[name]]));
+  const unknown = unmeasured(cumulative) || unmeasured(baseline);
+  const own = Object.fromEntries(Object.keys(FIELDS).map(name => [name, unknown ? UNAVAILABLE : baseline ? since(cumulative[name], baseline[name] ?? UNAVAILABLE) : cumulative[name]]));
   return Object.freeze({ unit: 'codex-tokens', ...own, cumulative: Object.freeze(cumulative) });
 }
 export const NO_USAGE = usageOf(null);

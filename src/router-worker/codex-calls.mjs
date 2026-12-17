@@ -1,44 +1,53 @@
-import { writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { adapterOf, resolveExecutable, trusted, manifestOf, UUID } from './codex-executable.mjs';
-import { openFiles, launched, runProcess, processStart, recover, judge } from './codex-process.mjs';
-import { CHANNELS, launchEnv, keyOf, prepareHome } from './codex-home.mjs';
-import { reviewPaths, callOf, recordCall, settleCall, sealOf, sealHolds } from './external-call-state.mjs';
+import { openFiles, runProcess, judge } from './codex-process.mjs';
+import { launchEnv, prepareHome } from './codex-home.mjs';
+import { reviewPaths, callOf, recordCall, settleCall, discard, sealOf, sealHolds, sealGrew } from './external-call-state.mjs';
 import { answered, internal, unaccepted, NO_USAGE } from './external-call-shapes.mjs';
 
 // ADR 0012 decisions 18 and 22: the first call of an external review and its one continuation. Each call is launched at
-// most once: its result is recorded with the batch, and a call whose files exist is judged from them, never run again.
-// The caller holds the command lease of decision 5, has made the snapshot in reviewPaths(...).snapshot, and names the
-// pinned executable, the Codex home and its credential channel, and the validator of the final message.
+// most once: the launch is recorded durably before the spawn, and a recorded call with no result when the kit comes back
+// is a stopped call, settled without reading its files. The caller holds the command lease of decision 5, has made the
+// snapshot in reviewPaths(...).snapshot, and names the pinned executable, the Codex home and the validator of the answer.
 const idsOf = ({ runId, reviewer, attempt }) => ({ runId, reviewer, attempt });
 function requireContract(input) {
   if (typeof input.validate !== 'function') throw new TypeError('An external call needs the caller\'s validator of its final message');
-  if (!CHANNELS.includes(input.credential)) throw new TypeError(`An external call names its credential channel: ${CHANNELS.join(' or ')}`);
   if (typeof input.home !== 'string') throw new TypeError('An external call names its Codex home');
 }
 const limits = input => ({ timeoutSeconds: input.timeoutSeconds, stallSeconds: input.stallSeconds ?? input.timeoutSeconds });
 
 async function launch({ input, paths, files, argv, adapter, executable, kind, entry, baseline }) {
-  const ids = idsOf(input), deadline = Date.now() + input.timeoutSeconds * 1000;
+  const trust = trusted(input.pin, input.testOnlyIdentify);
+  if (trust.path !== executable.path || trust.sha256 !== executable.sha256) return { failure: 'executable', detail: trust.problem ?? `${executable.path} changed since it was checked`, usage: NO_USAGE };
+  const deadline = Date.now() + input.timeoutSeconds * 1000;
+  recordCall(input.instance, idsOf(input), kind, { ...entry, argv, payload: { sha256: input.payload.sha256, bytes: input.payload.bytes }, startedAt: new Date().toISOString() });
   writeFileSync(files.schema, JSON.stringify(input.schema, null, 2) + '\n');
-  recordCall(input.instance, ids, kind, { ...entry, argv, payload: { sha256: input.payload.sha256, bytes: input.payload.bytes }, startedAt: new Date().toISOString() });
-  const fds = openFiles(files);
-  const admit = pid => {
-    const started = processStart(pid);
-    if (!started) return 'the reviewer process could not be identified';
-    recordCall(input.instance, ids, kind, { process: { pid, started, deadline } });
-    const trust = trusted(input.pin, input.identify);
-    return trust.path === executable.path && trust.sha256 === executable.sha256 ? null : trust.problem ?? `${executable.path} changed since it was checked`;
-  };
-  const env = launchEnv({ home: input.home, paths, key: keyOf(input.credential) });
-  const run = await runProcess({ path: executable.path, argv, input: input.payload.buffer, fds, env, cwd: paths.snapshot, ended: files.ended, adapter, deadline, stallSeconds: limits(input).stallSeconds, admit });
+  const run = await runProcess({ path: executable.path, argv, input: input.payload.buffer, fds: openFiles(files), env: launchEnv({ home: input.home, paths }), cwd: paths.snapshot, adapter, deadline, stallSeconds: limits(input).stallSeconds });
   return judge({ adapter, files, run, ...limits(input), baseline });
 }
 
-// A launched call whose kit died: its running process stopped first, then its files judged when they can be.
-async function rejudge({ input, files, adapter, earlier, baseline }) {
-  const recovered = await recover({ process: earlier?.process, files });
-  return recovered.failure ? { failure: recovered.failure, detail: recovered.detail, usage: NO_USAGE } : judge({ adapter, files, run: recovered.run, ...limits(input), baseline });
+// A recorded call: its result, or, when the kit stopped before settling it, the stopped disposition made durable first.
+// Its files are then deleted unread; a crash before the deletion is finished by the next entry.
+function earlierResult({ instance, ids, kind, files, earlier, stoppedResult, failure }) {
+  if (!earlier.result) settleCall(instance, ids, kind, { result: stoppedResult, stopped: true }, failure);
+  if (earlier.stopped || !earlier.result) discard(files);
+  return earlier.result ?? stoppedResult;
+}
+
+// The thread's claim in the home, or why it cannot be taken. Removed only after a call the kit watched to its end.
+function claimOf(home, thread, ids) {
+  const path = join(home, `${thread}.claim`);
+  try { writeFileSync(path, JSON.stringify(ids) + '\n', { flag: 'wx' }); return { path }; }
+  catch (error) { return { held: error.code === 'EEXIST', problem: error.code === 'EEXIST' ? `${path} exists` : `the claim cannot be made (${error.code ?? 'unknown'})` }; }
+}
+
+// The seal of decision 22, taken under the thread's claim.
+function sealAfter({ adapter, home, thread, ids }) {
+  const claim = claimOf(home, thread, ids);
+  if (claim.problem) return { sealProblem: claim.problem };
+  try { const sealed = sealOf({ adapter, home, thread }); return sealed.seal ? { seal: sealed.seal } : { sealProblem: sealed.problem }; }
+  finally { rmSync(claim.path, { force: true }); }
 }
 
 function firstOf(judged, files, validate) {
@@ -55,24 +64,16 @@ export async function firstCall(input) {
   requireContract(input);
   const { instance, home } = input, ids = idsOf(input), paths = reviewPaths(input), files = paths.first;
   const earlier = callOf(instance, ids, 'first');
-  if (earlier?.result) return earlier.result;
-  const settle = (result, adapter = null, payloadDigest = null) => {
-    const sealed = result.outcome === 'answered' ? sealOf({ adapter, home, thread: result.session, payloadDigest }) : {};
-    settleCall(instance, ids, 'first', { result, ...(sealed.seal ? { seal: sealed.seal } : {}), ...(sealed.problem ? { sealProblem: sealed.problem } : {}) }, result.later === 'internal' ? result.failure : null);
-    return result;
-  };
-  if (launched(files)) {
-    const adapter = adapterOf(earlier?.executable);
-    if (!adapter) return settle(internal('executable', 'a launched call has no record to judge it by'));
-    return settle(firstOf(await rejudge({ input, files, adapter, earlier }), files, input.validate), adapter, earlier.payload?.sha256);
-  }
-  const refused = prepareHome({ home, credential: input.credential, paths });
+  if (earlier) return earlierResult({ instance, ids, kind: 'first', files, earlier, failure: 'timeout', stoppedResult: internal('timeout', 'the kit stopped before the call was settled; its output is not judged') });
+  const settle = (result, sealed = {}) => { settleCall(instance, ids, 'first', { result, ...sealed }, result.later === 'internal' ? result.failure : null); return result; };
+  const refused = prepareHome({ home, paths });
   if (refused) return settle(internal(refused.failure, refused.detail));
-  const executable = resolveExecutable({ pin: input.pin, env: launchEnv({ home, paths }), identify: input.identify });
+  const executable = resolveExecutable({ pin: input.pin, env: launchEnv({ home, paths }), testOnlyIdentify: input.testOnlyIdentify });
   if (!executable.usable) return settle(internal('executable', executable.detail));
   const adapter = adapterOf(executable), argv = adapter.first({ dir: paths.snapshot, schema: files.schema, last: files.last });
   const judged = await launch({ input, paths, files, argv, adapter, executable, kind: 'first', entry: { briefDigest: input.briefDigest, executable: manifestOf(executable) } });
-  return settle(firstOf(judged, files, input.validate), adapter, input.payload.sha256);
+  const result = firstOf(judged, files, input.validate);
+  return settle(result, result.outcome === 'answered' ? sealAfter({ adapter, home, thread: result.session, ids }) : {});
 }
 
 function secondOf(judged, files, session, validate) {
@@ -86,36 +87,29 @@ function secondOf(judged, files, session, validate) {
   return answered({ session, usage, message: message.value, files: { stream: files.stream, last: files.last } });
 }
 
-// A claim this batch's reviewer left when its kit died is released by the restart that judges the call.
-const ownClaim = (path, { runId, reviewer }) => { try { const held = JSON.parse(readFileSync(path, 'utf8')); return held.runId === runId && held.reviewer === reviewer; } catch { return false; } };
-
 export async function continueCall(input) {
   requireContract(input);
   const { instance, home } = input, ids = idsOf(input), paths = reviewPaths(input), files = paths.second;
   const earlier = callOf(instance, ids, 'second');
-  if (earlier?.result) return earlier.result;
+  if (earlier) return earlierResult({ instance, ids, kind: 'second', files, earlier, stoppedResult: unaccepted('call', 'the kit stopped before the call was settled; its answer is not obtained', { failure: 'timeout' }) });
   const first = callOf(instance, ids, 'first');
   if (first?.result?.outcome !== 'answered') throw new Error('A continuation follows an answered first call of the same review');
   const settle = result => { settleCall(instance, ids, 'second', { result }); return result; };
-  const adapter = adapterOf(first.executable), session = first.result.session, baseline = first.result.usage.cumulative;
+  const adapter = adapterOf(first.executable), session = first.result.session, seal = first.seal;
   if (!UUID.test(session)) return settle(unaccepted('thread', 'the first call\'s session id is not a UUID'));
-  const claim = join(home, `${session}.claim`);
-  if (launched(files)) {
-    const result = settle(secondOf(await rejudge({ input, files, adapter, earlier, baseline }), files, session, input.validate));
-    if (ownClaim(claim, ids)) rmSync(claim, { force: true });
-    return result;
-  }
-  if (!first.seal) return settle(unaccepted('store', first.sealProblem ?? 'no seal was recorded after the first call'));
-  const refused = prepareHome({ home, credential: input.credential, paths });
+  if (!seal) return settle(unaccepted('store', first.sealProblem ?? 'no seal was recorded after the first call'));
+  const refused = prepareHome({ home, paths });
   if (refused) return settle(unaccepted('call', refused.detail, { failure: refused.failure }));
-  const trust = trusted(input.pin, input.identify);
+  const trust = trusted(input.pin, input.testOnlyIdentify);
   if (trust.problem || trust.sha256 !== first.executable.sha256) return settle(unaccepted('call', 'the executable is not the one the first call ran', { failure: 'executable' }));
-  try { writeFileSync(claim, JSON.stringify({ ...ids, pid: process.pid }) + '\n', { flag: 'wx' }); }
-  catch (error) { if (error.code === 'EEXIST') return settle(unaccepted('claim', `${claim} exists`)); return settle(unaccepted('call', `the claim cannot be made (${error.code ?? 'unknown'})`, { failure: 'executable' })); }
+  const claim = claimOf(home, session, ids);
+  if (claim.problem) return settle(unaccepted(claim.held ? 'claim' : 'call', claim.problem, claim.held ? {} : { failure: 'executable' }));
   try {
-    const changed = sealHolds({ adapter, home, seal: first.seal });
+    const changed = sealHolds({ adapter, home, seal });
     if (changed) return settle(unaccepted('store', changed));
     const executable = { ...first.executable, path: trust.path }, argv = adapter.second({ dir: paths.snapshot, schema: files.schema, last: files.last, session });
-    return settle(secondOf(await launch({ input, paths, files, argv, adapter, executable, kind: 'second', entry: { claimTaken: true, executable: manifestOf(executable) }, baseline }), files, session, input.validate));
-  } finally { rmSync(claim, { force: true }); }
+    const judged = await launch({ input, paths, files, argv, adapter, executable, kind: 'second', entry: { claimTaken: true, executable: manifestOf(executable) }, baseline: first.result.usage.cumulative });
+    const result = secondOf(judged, files, session, input.validate), grew = result.outcome === 'answered' ? sealGrew(seal) : null;
+    return settle(grew ? unaccepted('store', grew, { usage: result.usage }) : result);
+  } finally { rmSync(claim.path, { force: true }); }
 }

@@ -1,5 +1,5 @@
-import { readFileSync, realpathSync, statSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, realpathSync, statSync, readdirSync, openSync, readSync, closeSync } from 'node:fs';
+import { join, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { bytesDigest } from '../loop/contracts.mjs';
 import { nativeExecutable } from './native-executable.mjs';
@@ -21,7 +21,7 @@ function read0175(text) {
     read.events += 1;
     if (event.type === 'thread.started') {
       read.threads += 1;
-      if (read.threads > 1 || !UUID.test(String(event.thread_id))) read.disordered = true; else read.session = event.thread_id;
+      if (read.threads > 1 || typeof event.thread_id !== 'string' || !UUID.test(event.thread_id)) read.disordered = true; else read.session = event.thread_id;
     } else if (event.type === 'turn.started') { if (open || !read.threads) read.disordered = true; open = true; read.turns += 1; }
     else if (event.type === 'turn.completed') { if (!open) read.disordered = true; open = false; read.completed += 1; read.usage = event.usage ?? null; }
     else if (event.type === 'turn.failed') { if (!open) read.disordered = true; open = false; read.failed = true; read.errors.push(String(event.error?.message ?? '')); }
@@ -38,18 +38,33 @@ const SIGNATURES_0175 = Object.freeze({
   limit: /usage limit|rate limit|\b429\b|quota|out of credits|spend cap|spend limit/i,
 });
 
-// Rollouts of a thread in the session store: `sessions/YYYY/MM/DD/rollout-<local time>-<thread id>.jsonl`, or with
-// `_<rollout id>` after a revert. Each line is `{timestamp, type, payload}`.
-function rollouts0175(home, thread) {
-  const sessions = join(home, 'sessions');
-  if (!statSync(sessions, { throwIfNoEntry: false })?.isDirectory()) return [];
-  const named = name => { const base = name.split('/').at(-1); return base.startsWith('rollout-') && (base.endsWith(`-${thread}.jsonl`) || base.includes(`-${thread}_`)); };
-  return [...new Set(readdirSync(sessions, { recursive: true }).filter(named).map(name => realpathSync(join(sessions, name))))];
+// The first line of a file, read until its first newline.
+function firstLine(path) {
+  const fd = openSync(path, 'r'), chunks = [];
+  try {
+    for (let at = 0, chunk = Buffer.alloc(65536); ;) {
+      const n = readSync(fd, chunk, 0, chunk.length, at), end = chunk.subarray(0, n).indexOf(10);
+      chunks.push(Buffer.from(chunk.subarray(0, end < 0 ? n : end)));
+      if (end >= 0 || n === 0) return Buffer.concat(chunks).toString('utf8');
+      at += n;
+    }
+  } finally { closeSync(fd); }
 }
-function turns0175(text) {
-  const events = text.split('\n').filter(line => line.trim()).map(line => { try { return JSON.parse(line); } catch { return null; } });
-  const of = type => events.filter(line => line?.type === 'event_msg' && line.payload?.type === type);
-  return { users: of('user_message').map(line => String(line.payload.message ?? '')), started: of('task_started').length, completed: of('task_complete').length, unreadable: events.includes(null) };
+const sessionOf = line => { try { const meta = JSON.parse(line); return meta?.type === 'session_meta' ? meta.payload?.id : undefined; } catch { return undefined; } };
+
+// The one rollout of a thread in the session store, `sessions/YYYY/MM/DD/rollout-<local time>-<thread id>.jsonl`, whose
+// first line is `{timestamp, type: "session_meta", payload: {id: <thread id>, ...}}`. Every rollout file is read: exactly
+// one must name the thread, and its name and first line must agree; otherwise why not. Never throws.
+function rollout0175(home, thread) {
+  const sessions = join(home, 'sessions'), named = [];
+  try {
+    for (const name of readdirSync(sessions, { recursive: true }).filter(item => basename(item).startsWith('rollout-'))) {
+      const path = join(sessions, name), byName = basename(name).includes(thread), byLine = sessionOf(firstLine(path)) === thread;
+      if (byName !== byLine) return { problem: `${path} names the thread in its ${byName ? 'name' : 'first line'} only` };
+      if (byName) named.push(path);
+    }
+  } catch (error) { return { problem: `the session store cannot be read (${error.code ?? 'unknown'})` }; }
+  return named.length === 1 ? { path: named[0] } : { problem: `the thread maps to ${named.length} rollout files` };
 }
 
 const CLI_0175 = Object.freeze({
@@ -58,8 +73,7 @@ const CLI_0175 = Object.freeze({
   second: ({ dir, schema, last, session }) => [...COMMON, '-C', dir, 'resume', '--json', '--output-schema', schema, '-o', last, session, '-'],
   read: read0175,
   signatures: SIGNATURES_0175,
-  rollouts: rollouts0175,
-  turns: turns0175,
+  rollout: rollout0175,
   // A failure the CLI will not recover from in this call: the kit stops it there instead of at the timeout.
   fatal: event => event?.type === 'turn.failed' || (event?.type === 'error' && Object.values(SIGNATURES_0175).some(pattern => pattern.test(String(event.message ?? '')))),
 });
@@ -69,19 +83,20 @@ export const adapterOf = executable => (executable?.version && Object.hasOwn(ADA
 
 // The pin's real path when it is a regular file, a native executable for this machine and the pinned bytes; otherwise
 // why not. Not covered: a swap by a process with the same user's privileges between this check and the spawn.
-export function trusted(pin, identify = nativeExecutable) {
+// `testOnlyIdentify` lets tests run a script fake; production callers leave it undefined.
+export function trusted(pin, testOnlyIdentify = nativeExecutable) {
   if (typeof pin?.path !== 'string' || typeof pin?.sha256 !== 'string') return { problem: 'no executable is pinned' };
   let path, bytes;
   try { path = realpathSync(pin.path); if (!statSync(path).isFile()) return { problem: `${path} is not a regular file` }; bytes = readFileSync(path); }
   catch (error) { return { problem: `${pin.path} cannot be read (${error.code ?? 'unknown'})` }; }
-  if (!identify(bytes)) return { problem: `${path} is not a native executable for this machine` };
+  if (!testOnlyIdentify(bytes)) return { problem: `${path} is not a native executable for this machine` };
   if (bytesDigest(bytes) !== pin.sha256) return { problem: `${path} is not the pinned executable` };
   return { path, sha256: pin.sha256 };
 }
 
 // The trusted executable and the CLI version its probe reports, or why it is unusable.
-export function resolveExecutable({ pin, env, identify }) {
-  const trust = trusted(pin, identify);
+export function resolveExecutable({ pin, env, testOnlyIdentify }) {
+  const trust = trusted(pin, testOnlyIdentify);
   if (trust.problem) return { usable: false, detail: trust.problem };
   const run = spawnSync(trust.path, ['--version'], { encoding: 'utf8', env, cwd: env.HOME, timeout: 10000, killSignal: 'SIGKILL' });
   const version = run.status === 0 ? VERSION.exec(run.stdout.trim())?.[1] : undefined;

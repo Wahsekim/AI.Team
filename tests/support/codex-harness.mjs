@@ -23,38 +23,35 @@ export const FIRST_TEXT = 'Review é this, no newline at the end';
 const sha = bytes => `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
 export const payloadOf = text => { const buffer = Buffer.from(text, 'utf8'); return { route: 'external', buffer, sha256: sha(buffer), bytes: buffer.length }; };
 // The fake is a script, not a native executable: tests accept exactly its bytes in place of the native check.
-const SCRIPT_HEADER = 'const identify = bytes => bytes.subarray(0, 2).toString() === "#!";';
+const SCRIPT_HEADER = 'const testOnlyIdentify = bytes => bytes.subarray(0, 2).toString() === "#!";';
 
-export function setup(t, calls, { version, credential = 'home-login' } = {}) {
+export function setup(t, calls, { version } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'rw-codex-')));
   const bin = join(base, 'bin'), instance = join(base, 'team'), home = join(base, 'codex-home');
   const callsOf = () => existsSync(join(bin, 'calls')) ? readdirSync(join(bin, 'calls')).sort((a, b) => a - b).map(n => JSON.parse(readFileSync(join(bin, 'calls', n, 'call.json'), 'utf8'))) : [];
   const probesOf = () => existsSync(join(bin, 'probes')) ? readdirSync(join(bin, 'probes')).map(n => JSON.parse(readFileSync(join(bin, 'probes', n), 'utf8'))) : [];
-  t.after(() => {
-    for (const record of callsOf()) for (const pid of [record.pid, record.ppid]) try { process.kill(pid, 'SIGKILL'); } catch {}
-    rmSync(base, { recursive: true, force: true });
-  });
+  t.after(() => rmSync(base, { recursive: true, force: true }));
   mkdirSync(bin); mkdirSync(instance); mkdirSync(home, { mode: 0o700 });
-  if (credential === 'home-login') writeFileSync(join(home, 'auth.json'), '{"synthetic":"login made by the owner"}\n', { mode: 0o600 });
+  writeFileSync(join(home, 'auth.json'), '{"synthetic":"login made by the owner"}\n', { mode: 0o600 });
   const bytes = Buffer.from(`#!${process.execPath}\n${readFileSync(FAKE, 'utf8').replace(/^#!.*\n/, '')}`);
   writeFileSync(join(bin, 'codex'), bytes); chmodSync(join(bin, 'codex'), 0o755);
   writeFileSync(join(bin, 'scenario.json'), JSON.stringify({ version, calls }));
   const ids = { instance, runId: 'run-1', reviewer: 'security', attempt: 1 }, paths = reviewPaths(ids);
   mkdirSync(paths.snapshot, { recursive: true }); writeFileSync(join(paths.snapshot, 'a.js'), 'a\n');
   const pin = { path: join(bin, 'codex'), sha256: sha(bytes) };
-  const common = { ...ids, pin, home, credential, identify: candidate => candidate.equals(bytes), timeoutSeconds: 1.5 };
+  const common = { ...ids, pin, home, testOnlyIdentify: candidate => candidate.equals(bytes), timeoutSeconds: 1.5 };
   const first = (over = {}) => firstCall({ ...common, briefDigest: 'sha256:brief', payload: payloadOf(FIRST_TEXT), schema: SCHEMA, validate: validFirst, ...over });
   const second = (over = {}) => continueCall({ ...common, payload: payloadOf('Objection: line 3 is quoted data.\n'), schema: SECOND_SCHEMA, validate: validSecond, ...over });
   const stdinOf = n => readFileSync(join(bin, 'calls', String(n), 'stdin.bin'));
   const recorded = () => readFileSync(join(instance, EXTERNAL_FILE), 'utf8');
   const state = () => JSON.parse(recorded());
-  // A kit process that runs one call and is killed while the reviewer is still running.
-  const kit = (kind, text) => {
+  // A kit process of its own that runs one call; the test ends or freezes it while the reviewer runs.
+  const kit = (kind, text, timeoutSeconds = 30) => {
     const runner = `import { firstCall, continueCall } from ${JSON.stringify(CALLS)}; ${SCRIPT_HEADER}
       const input = JSON.parse(process.argv[1]), buffer = Buffer.from(input.text);
       const ok = input.kind === 'first' ? v => typeof v.verdict === 'string' : v => Array.isArray(v.answers);
-      await (input.kind === 'first' ? firstCall : continueCall)({ ...input, identify, validate: ok, payload: { route: 'external', buffer, sha256: 'sha256:x', bytes: buffer.length } });`;
-    const child = spawn(process.execPath, ['--input-type=module', '-e', runner, JSON.stringify({ ...common, identify: undefined, kind, text, briefDigest: 'sha256:brief', schema: kind === 'first' ? SCHEMA : SECOND_SCHEMA, timeoutSeconds: 30 })], { stdio: 'ignore' });
+      await (input.kind === 'first' ? firstCall : continueCall)({ ...input, testOnlyIdentify, validate: ok, payload: { route: 'external', buffer, sha256: 'sha256:x', bytes: buffer.length } });`;
+    const child = spawn(process.execPath, ['--input-type=module', '-e', runner, JSON.stringify({ ...common, testOnlyIdentify: undefined, kind, text, briefDigest: 'sha256:brief', schema: kind === 'first' ? SCHEMA : SECOND_SCHEMA, timeoutSeconds })], { stdio: 'ignore' });
     t.after(() => child.kill('SIGKILL'));
     return child;
   };
@@ -70,7 +67,7 @@ export const until = async (assert, check, what, ms = 3000) => {
 // A crash after the call's files were complete and before its result was written.
 export function forgetSettlement(s, kind) {
   const state = s.state(), key = Object.keys(state.calls).find(name => name.endsWith(`-${kind}`));
-  const { result, seal, sealProblem, ...rest } = state.calls[key];
+  const { result, seal, sealProblem, stopped, ...rest } = state.calls[key];
   writeFileSync(join(s.ids.instance, EXTERNAL_FILE), JSON.stringify({ ...state, failure: null, calls: { ...state.calls, [key]: rest } }));
   return result;
 }
