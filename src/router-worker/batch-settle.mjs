@@ -1,11 +1,12 @@
 import { readFileSync, writeFileSync, appendFileSync, lstatSync, linkSync, rmSync, readdirSync, realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, resolve, basename } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { settleEngineRun, Refusal as SettlementRefusal } from './launch-settle.mjs';
 import { readBoundary, stateOf } from './write-boundary.mjs';
 import { BATCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, VERDICTS_FILE, EXTERNAL_FILE, ARCHIVE, RUN_ID, oneLine, plain, proposedTokens } from './batch.mjs';
 import { recordedCalls } from './external-call-state.mjs';
+import { routedSetting } from './external-setting.mjs';
 import { UNAVAILABLE, NO_USAGE, USAGE_COUNTS } from './external-call-shapes.mjs';
 import { upkeepOf } from './upkeep.mjs';
 import { signalsTrigger } from './signals.mjs';
@@ -79,7 +80,7 @@ function reviewCalls({ batch, after, kept, meter, claims = {} }) {
     return claim?.route === 'internal' && claim.reason && claim.reason.code !== 'role' ? { fallback: { code: claim.reason.code, row: claim.reason.row } } : {}; };
   const findings = [], reviews = judged.map(({ reviewer, attempt, briefAttempt, transcript, provider }, index) => {
     if (provider === 'codex') return { reviewer, attempt, transcript: transcript.file, provider, spentTokens: null, overrun: null };
-    if (lastOf(transcript.file) !== index) return { reviewer, attempt, transcript: transcript.file, spentTokens: null, countedWith: judged[lastOf(transcript.file)].attempt, authorizedTokens, overrun: null };
+    if (lastOf(transcript.file) !== index) return { reviewer, attempt, transcript: transcript.file, spentTokens: null, countedWith: judged[lastOf(transcript.file)].attempt, authorizedTokens, overrun: null, ...fellBack({ reviewer, briefAttempt }) };
     const row = rows.find(candidate => candidate.agentType === batch.reviewWrappers?.[reviewer] && real(candidate.file) === transcript.file);
     if (!row) findings.push({ code: 'REVIEW_NOT_METERED', reviewer, attempt, transcript: transcript.file });
     return { reviewer, attempt, transcript: transcript.file, spentTokens: row?.harnessEq ?? null, authorizedTokens, overrun: row ? row.harnessEq > authorizedTokens : null, ...fellBack({ reviewer, briefAttempt }) };
@@ -87,10 +88,14 @@ function reviewCalls({ batch, after, kept, meter, claims = {} }) {
   return { reviews, findings };
 }
 // ADR 0012, decision 23: each external call of the batch with its own usage in the provider's unit, a count or unavailable;
-// a call the kit stopped is listed as stopped. Absent when the batch recorded no claim; `problem` when its file cannot be read.
-export function externalOf(path, runId) {
-  const read = recordedCalls(path, runId);
+// a call the kit stopped is listed as stopped. Read only for a batch frozen with routing on, and absent when it recorded no
+// claim; `problem` when the file cannot be read, or when a verdict the external reviewer gave has no answered first call there.
+export function externalOf(path, runId, routed, verdicts) {
+  const read = routed ? recordedCalls(path, runId) : { state: {}, calls: [] };
   if (read.problem) return { external: { problem: read.problem }, claims: {} };
+  const answered = ({ reviewer, briefAttempt }) => read.calls.some(entry => entry.kind === 'first' && entry.reviewer === reviewer && entry.attempt === briefAttempt && !entry.call.stopped && entry.call.result?.outcome === 'answered');
+  const missing = (Array.isArray(verdicts) ? verdicts : []).filter(entry => entry?.provider === 'codex' && entry.transcript && !entry.finalizes && !answered(entry));
+  if (missing.length) return { external: { problem: `${basename(path)} holds no answered first call of ${missing.map(entry => `${entry.reviewer} brief attempt ${entry.briefAttempt}`).join(', ')}, whose verdict the external reviewer gave` }, claims: {} };
   if (!read.calls.length && !Object.keys(read.state.claims ?? {}).length) return { external: null, claims: {} };
   const count = value => (Number.isSafeInteger(value) && value >= 0 ? value : UNAVAILABLE);
   return { claims: read.state.claims ?? {}, external: { failure: read.state.failure, calls: read.calls.map(({ reviewer, attempt, kind, call }) => {
@@ -176,8 +181,8 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
         note: 'the call used every turn its staffing allows and stopped there; staffing changes with a mode switch whose request raises it' });
     }
     // A reviewer call over its authorization is reported; the turn limit was its brake, and no ticket is held for it.
-    const { external, claims } = externalOf(at('external'), batch.runId);
-    const kept = readJSON(at('reviews')), { reviews, findings: reviewFindings } = reviewCalls({ batch, after, kept, meter, claims }), over = reviews.filter(entry => entry.overrun);
+    const kept = readJSON(at('reviews')), { external, claims } = externalOf(at('external'), batch.runId, routedSetting(batch.externalReviewer), kept?.entries);
+    const { reviews, findings: reviewFindings } = reviewCalls({ batch, after, kept, meter, claims }), over = reviews.filter(entry => entry.overrun);
     const reviewCost = reviews.reduce((total, entry) => total + (entry.spentTokens ?? 0), 0), findings = [...settled.findings, ...reviewFindings];
     if (over.length) { const observed = Math.max(...over.map(entry => entry.spentTokens)); limits.push({ limit: 'authorizationPerReviewerCall', observed, current: over[0].authorizedTokens, proposal: { authorizationPerReviewerCall: proposedTokens(observed) }, reviews: over.map(({ reviewer, attempt }) => ({ reviewer, attempt })) }); }
     // Information for the owner, outside the status: a ticket that passed while its checker last saw one of its commands exit other than 0.

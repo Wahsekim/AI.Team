@@ -48,9 +48,9 @@ export function reviewEstimate({ review, tickets, authorization, history, routed
   const reviewers = review.reviewers.map(reviewer => {
     const flaggedIds = tickets.filter(ticket => flagPaths(review, ticket.paths, ticket.declared).required.includes(reviewer)).map(ticket => ticket.id);
     const observed = history.filter(call => call.reviewer === reviewer).slice(-RECENT_CALLS), { fixed, perTicket, basis } = partsOf(observed);
-    return { reviewer, tickets: flaggedIds, estimate: fixed + perTicket * flaggedIds.length, fixed, perTicket, basis, observations: observed.length };
+    return { reviewer, ...(routed.includes(reviewer) ? { provider: 'codex' } : {}), tickets: flaggedIds, estimate: fixed + perTicket * flaggedIds.length, fixed, perTicket, basis, observations: observed.length };
   }).filter(entry => entry.tickets.length);
-  const said = entry => `${entry.reviewer}${routed.includes(entry.reviewer) ? ' (external reviewer codex; internal on fallback)' : ''}: ${entry.tickets.length} flagged ticket(s) (${entry.tickets.join(', ')}) are estimated at ${entry.estimate} tokens (${entry.fixed} + ${entry.perTicket} per ticket, ${entry.basis === 'history' ? `from the last ${entry.observations} settled reviewer call(s) of this team` : 'the kit default: no settled reviewer call of this team'})`;
+  const said = entry => `${entry.reviewer}${entry.provider ? ` (external reviewer ${entry.provider}; internal on fallback)` : ''}: ${entry.tickets.length} flagged ticket(s) (${entry.tickets.join(', ')}) are estimated at ${entry.estimate} tokens (${entry.fixed} + ${entry.perTicket} per ticket, ${entry.basis === 'history' ? `from the last ${entry.observations} settled reviewer call(s) of this team` : 'the kit default: no settled reviewer call of this team'})`;
   const over = reviewers.filter(entry => entry.estimate >= authorization && entry.tickets.length > 1).map(entry => ({ ...entry,
     fit: Math.max(1, Math.ceil((authorization - entry.fixed) / entry.perTicket) - 1), said: said(entry) }));
   const warnings = reviewers.filter(entry => 5 * entry.estimate >= 4 * authorization && !over.some(other => other.reviewer === entry.reviewer))
