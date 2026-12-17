@@ -54,6 +54,15 @@ test('CLI: monitoring prints the newest archived batches with their status and w
   assert.match(printed.meaning.missing, /no one attested the run; this says nothing about whether a stop occurred/);
 });
 
+test('CLI: an output longer than a pipe takes at once arrives whole', t => {
+  const { root, line } = team(t);
+  appendFileSync(join(root, 'agents/lifecycle.md'), `${line}\n`.repeat(2000));
+  const done = spawnSync(process.execPath, [join(KIT, 'scripts/rw-batch.mjs'), 'monitoring', '--instance', root], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  assert.equal(done.status, 0, done.stderr);
+  assert.ok(done.stdout.length > 65536, `${done.stdout.length} characters`);
+  assert.equal(JSON.parse(done.stdout).batches.find(entry => entry.runId === RUN).attestations.length, 2001);
+});
+
 test('an observer whose text spells the fields a second time cannot raise the status', () => {
   const line = '- Monitoring attestation run-x: observer=Pia; interval=2026-07-16T14:09:00Z/2026-07-16T14:54:00Z; coverage=attended; q3Events=0; q4Events=0; interval=2026-07-16T14:09:00Z/2026-07-16T14:54:00Z; coverage=partial; q3Events=0; q4Events=0';
   assert.deepEqual(monitoringOf('/nowhere', 'run-x', line), { runId: 'run-x', status: 'partial', attestations: [{ coverage: null, q3Events: null, q4Events: null }] });

@@ -1,4 +1,4 @@
-import { UPKEEP_ROLES, causeOf, committedOf, committedUnverified, deliveryOf, dispatchesOf, firstPassOf, hasCommitOutcome, trusted } from './measures.mjs';
+import { UPKEEP_ROLES, causeOf, committedOf, committedUnverified, deliveryOf, dispatchesOf, firstPassOf, groupedByKit, hasCommitOutcome, trusted } from './measures.mjs';
 
 // The kit's signals: what is out of bounds in a team's archived batches, each with a stable id and a state (docs/kit-signals.md).
 // Reads only, no model. The thresholds were calibrated on a real team's history (docs/kit-signals.md, "Thresholds").
@@ -21,6 +21,10 @@ export function historyOf(archived) {
   return archived.map(run => ({ runId: run.runId, ...trusted(run) })).filter(run => run.kind === 'business' && typeof run.batch.openedAt === 'string')
     .sort((a, b) => a.batch.openedAt.localeCompare(b.batch.openedAt) || a.runId.localeCompare(b.runId));
 }
+
+// The kit commits of the last WINDOW runs of a history and of every earlier run; it informs, no signal reads it.
+const kitCounts = runs => groupedByKit(runs).map(({ commit, runs: own }) => ({ commit, runs: own.length }));
+export const kitsOf = history => ({ window: kitCounts(lastRuns(history)), earlier: kitCounts(history.slice(0, -WINDOW)) });
 
 // The last WINDOW runs that hold what a figure needs, against every earlier one. Unknown when either side has fewer than WINDOW
 // runs or a figure has nothing to divide.

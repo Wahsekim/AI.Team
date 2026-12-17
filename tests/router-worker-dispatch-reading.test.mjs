@@ -86,7 +86,9 @@ test('a batch opens with a problem reading when the lifecycle log cannot be read
   const f = live(t);
   chmodSync(join(f.root, 'agents/lifecycle.md'), 0o000);
   t.after(() => chmodSync(join(f.root, 'agents/lifecycle.md'), 0o644));
-  const open = await f.before(batchOf(ticket('TK-1', ['src/a.js'])));
+  // No counter can be read either, so the batch gives its first lifecycle number; without one it is refused.
+  assert.match((await f.before(batchOf(ticket('TK-1', ['src/a.js'])))).errors[0].reason, /give "nextLifecycleNumber"/);
+  const open = await f.before({ ...batchOf(ticket('TK-1', ['src/a.js'])), nextLifecycleNumber: 1 });
   assert.equal(open.errors, undefined, JSON.stringify(open.errors));
   const sealed = JSON.parse(readFileSync(join(f.root, BATCH_FILE), 'utf8')).readings.dispatches;
   assert.deepEqual(Object.keys(sealed), ['problem']);

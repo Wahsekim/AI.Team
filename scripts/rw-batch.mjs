@@ -6,7 +6,7 @@
 //   in it. --receipt prints only the run id, the record's digest and path, what the PM tells the owner, the launch
 //   script's path, whether a live smoke is on record for this kit and Claude Code (rw-smoke.mjs), and the next step.
 // BATCH.json: {"tickets": [{"id", "title", "goal", "acceptance": [...], "paths": [...], "estimate": {"execTokens", "checkTokens", "reworkTokens", "outputTokens"}, "methods": {"check": "<method id>" | "none"}}],
-//              "verificationCommands": [...], "sensitivePaths": [...], "nextLifecycleNumber": n, "runId"?, "date"?}
+//              "verificationCommands": [...], "sensitivePaths": [...], "nextLifecycleNumber"?: n, "runId"?, "date"?}
 // abort --instance <instance-root>
 //   Clears a batch that will not be run, or what a "before" that died left behind. Also ends a review. A batch that
 //   "after" closed is archived; each ticket flagged for review that no review passed is saved as a patch under
@@ -117,6 +117,12 @@ import { engineReturn } from '../src/loop/task-output.mjs';
 // Printed beside a settlement, not sealed in it: the PM may attest the run after settling it.
 const attested = (record, root) => record.errors ? record : { ...record, monitoring: (m => ({ ...m, meaning: MEANING[m.status] }))(monitoringOf(resolve(root), record.runId)) };
 const print = result => { if (result.errors) { console.error(JSON.stringify(result)); process.exitCode = 2; } else process.stdout.write(JSON.stringify(result, null, 2) + '\n'); };
+// A pipe may take the text later than the write returns: leave once it has it all. A reader that left is no failure.
+process.stdout.on('error', error => { if (error.code !== 'EPIPE') console.error(`${process.argv[2]} could not write its output: ${error.code}`); process.exit(error.code === 'EPIPE' ? process.exitCode ?? 0 : 1); });
+async function leave(code = process.exitCode) {
+  await Promise.all([process.stdout, process.stderr].map(stream => new Promise(written => stream.write('', written))));
+  process.exit(code);
+}
 // --receipt is the last word of a command that takes it.
 const receiptAsked = argv => argv.at(-1) === '--receipt' ? [argv.slice(0, -1), true] : [argv, false];
 // A settlement is kept with its batch: in the archive once the batch is there.
@@ -128,7 +134,7 @@ if (['abort', 'commit', 'resolve'].includes(process.argv[2])) {
   const done = { abort: abortBatch, commit: commitBatch, resolve: resolveBatch }[process.argv[2]]({ teamRoot: join(resolve(root), 'kit'), instanceRoot: resolve(root), notVerified });
   print(done);
   if (!done.errors && done.removed?.length) process.exitCode = 2;
-  process.exit();
+  await leave();
 }
 if (process.argv[2] === 'plan-check') {
   const given = process.argv.slice(3), at = given.indexOf('--instance'), root = at < 0 ? undefined : given[at + 1], [file, ...extra] = given.filter((_, i) => i !== at && i !== at + 1);
@@ -143,23 +149,21 @@ if (process.argv[2] === 'plan-check') {
   const checks = runPlanChecks(draft.tickets, loaded.config, typeof productRoot === 'string' ? productRoot : undefined);
   print({ planChecks: checks });
   for (const line of refusedLines(checks)) console.error(`${REFUSED} ${line}`);
-  process.exit(refusedLines(checks).length ? 1 : 0);
+  await leave(refusedLines(checks).length ? 1 : 0);
 }
 if (process.argv[2] === 'monitoring') {
   const [flag, root, ...extra] = process.argv.slice(3);
   if (flag !== '--instance' || !root || extra.length) { console.error(USAGE); process.exit(1); }
   print({ batches: archivedMonitoring(resolve(root)), meaning: MEANING });
-  process.exit();
+  await leave();
 }
 if (process.argv[2] === 'status') {
   const argv = process.argv.slice(3), json = argv.at(-1) === '--json', [flag, root, runFlag, runId, ...extra] = json ? argv.slice(0, -1) : argv;
   if (flag !== '--instance' || !root || root.startsWith('--') || (runFlag !== undefined && (runFlag !== '--run' || !runId || runId.startsWith('--'))) || extra.length) { console.error(USAGE); process.exit(1); }
   const found = readStatus(resolve(root), runId);
   if (found.problem) { console.error(found.problem); process.exit(1); }
-  // A pipe may take the text later than the write returns: exit once it has it all, or when the reader has left.
-  process.stdout.on('error', error => { if (error.code !== 'EPIPE') console.error(`status could not write its output: ${error.code}`); process.exit(error.code === 'EPIPE' ? 0 : 1); });
-  await new Promise(written => process.stdout.write(`${json ? JSON.stringify(found.status, null, 2) : found.lines.join('\n')}\n`, written));
-  process.exit();
+  process.stdout.write(`${json ? JSON.stringify(found.status, null, 2) : found.lines.join('\n')}\n`);
+  await leave();
 }
 if (process.argv[2] === 'left') {
   const [flag, root, runFlag, runId, ...extra] = process.argv.slice(3);
@@ -167,7 +171,7 @@ if (process.argv[2] === 'left') {
   const saved = saveLeftWork({ teamRoot: join(resolve(root), 'kit'), instanceRoot: resolve(root), ...(runId ? { runId } : {}) });
   print(saved);
   if (!saved.errors && saved.tickets.some(entry => entry.state === 'in-tree')) process.exitCode = 2;
-  process.exit();
+  await leave();
 }
 if (process.argv[2] === 'review-brief') {
   const argv = process.argv.slice(3), options = { '--ticket': [] };
@@ -179,7 +183,7 @@ if (process.argv[2] === 'review-brief') {
   const root = resolve(options['--instance']), made = reviewBrief({ teamRoot: join(root, 'kit'), instanceRoot: root, reviewer: options['--reviewer'], tickets: options['--ticket'] });
   if (made.notice) console.error(made.notice);
   if (made.errors) print(made); else await new Promise(done => process.stdout.write(made.prompt, done));
-  process.exit();
+  await leave();
 }
 // The scan is the Architect's only: its commands name no reviewer, and take --reviewer architect, which the kit's messages may give.
 const scanReviewer = (scan, options) => !scan || options['--reviewer'] === undefined || options['--reviewer'] === 'architect';
@@ -195,7 +199,7 @@ if (['periodic-brief', 'outside-brief', 'scan-brief'].includes(process.argv[2]))
   if (made.notice) console.error(made.notice);
   // With nothing to review, the record is printed.
   if (made.prompt) await new Promise(done => process.stdout.write(made.prompt, done)); else print(made);
-  process.exit();
+  await leave();
 }
 if (['review', 'periodic', 'outside', 'scan'].includes(process.argv[2])) {
   const periodic = process.argv[2] !== 'review', argv = process.argv.slice(3), options = {}, files = [];
@@ -216,7 +220,7 @@ if (['review', 'periodic', 'outside', 'scan'].includes(process.argv[2])) {
   const judged = silent ? silence({ ...common, reason: options['--no-answer'] }) : judge({ ...common, transcript: resolve(options['--transcript']), ...(files.length ? { report } : {}), ...(meter ? { meter } : {}) });
   print(judged);
   if (!judged.errors && judged.outcome !== 'accepted') process.exitCode = 2;
-  process.exit();
+  await leave();
 }
 if (process.argv[2] === 'scan-decide') {
   const argv = process.argv.slice(3), options = {}, FLAGS = ['--instance', '--scan', '--candidate', '--outcome', '--reason'];
@@ -227,7 +231,7 @@ if (process.argv[2] === 'scan-decide') {
   if (FLAGS.some(flag => options[flag] === undefined)) { console.error(USAGE); process.exit(1); }
   const root = resolve(options['--instance']);
   print(decideCandidate({ teamRoot: join(root, 'kit'), instanceRoot: root, scan: options['--scan'], candidate: options['--candidate'], outcome: options['--outcome'], reason: options['--reason'] }));
-  process.exit();
+  await leave();
 }
 if (process.argv[2] === 'deliver') {
   const argv = process.argv.slice(3), options = {};
@@ -238,13 +242,13 @@ if (process.argv[2] === 'deliver') {
   if (!options['--instance'] || !options['--run'] || !options['--state']) { console.error(USAGE); process.exit(1); }
   const root = resolve(options['--instance']);
   print(recordDelivery({ teamRoot: join(root, 'kit'), instanceRoot: root, runId: options['--run'], state: options['--state'], ref: options['--ref'], note: options['--note'] }));
-  process.exit();
+  await leave();
 }
 if (process.argv[2] === 'settle' && process.argv[3] === '--not-metered') {
   const [[reason, flag, root, runFlag, runId, ...extra], short] = receiptAsked(process.argv.slice(4));
   if (reason === undefined || flag !== '--instance' || !root || (runFlag !== undefined && (runFlag !== '--run' || !runId)) || extra.length) { console.error(USAGE); process.exit(1); }
   print(settledAs(attested(markNotMetered({ teamRoot: join(resolve(root), 'kit'), instanceRoot: resolve(root), reason, ...(runId ? { runId } : {}) }), root), root, short));
-  process.exit();
+  await leave();
 }
 if (process.argv[2] === 'settle') {
   const [[meterFile, flag, root, runFlag, runId, ...extra], short] = receiptAsked(process.argv.slice(3));
@@ -255,7 +259,7 @@ if (process.argv[2] === 'settle') {
   const settled = settleBatch({ teamRoot: join(resolve(root), 'kit'), instanceRoot: resolve(root), meter, rules, ...(runId ? { runId } : {}) });
   print(settledAs(attested(settled, root), root, short));
   if (!settled.errors && settled.status !== 'clear') process.exitCode = 2;
-  process.exit();
+  await leave();
 }
 if (process.argv[2] === 'after') {
   const [[resultFile, flag, root, ...extra], short] = receiptAsked(process.argv.slice(3));
@@ -267,7 +271,7 @@ if (process.argv[2] === 'after') {
   const closed = afterBatch({ teamRoot: join(resolve(root), 'kit'), instanceRoot: resolve(root), result });
   print(short && !closed.errors ? afterReceipt(closed, { result, recordFile: join(resolve(root), AFTER_FILE), returnFile: join(resolve(root), RETURN_FILE) }) : closed);
   if (!closed.errors && closed.status !== 'clean') process.exitCode = 2;
-  process.exit();
+  await leave();
 }
 const [command, file, ...rest] = process.argv.slice(2), at = rest.indexOf('--instance'), instance = at === -1 ? undefined : rest[at + 1];
 const others = rest.filter((_, i) => i !== at && i !== at + 1);

@@ -19,8 +19,7 @@ the kit does not cover. The runbook sends you to a section here by its title.
       "methods": { "check": "none" } }
   ],
   "verificationCommands": ["npm run test:tag-list"],
-  "sensitivePaths": ["src/auth/**"],
-  "nextLifecycleNumber": 41
+  "sensitivePaths": ["src/auth/**"]
 }
 ```
 
@@ -46,6 +45,7 @@ the kit does not cover. The runbook sends you to a section here by its title.
 | `checkOnly` (optional) | `true`, beside `resume`, on a ticket whose resumed work passed its check in the archived batch the patch comes from: the engine runs its checker alone, with no exec call. `left` prints it for the tickets that qualify; "before" refuses it when a condition does not hold. Not for a ticket with `moves`, `deletes` or `setupCommands`. See "Check-only resume" |
 | `continues` (optional) | The id of the earlier ticket whose work this one takes up under a new id, when it resumes no saved patch of it: a new attempt from nothing, or one part of a split. That ticket's earlier runs count as this one's (see "Earlier runs of a ticket"). Refused when it names the ticket itself or an id no archived batch holds. Frozen in the batch record and named in the ledger line. |
 | `replan` (optional) | Required on a ticket that ran before and was not committed (see "Earlier runs of a ticket"), refused on any other: `{ "cause": "<why the earlier run was not committed>", "feasible": "<why the ticket can be done as it is now written>", "change": "<what is different this time>" }`, exactly these three, each one line of at most 200 characters with no space at either end. Frozen in the ticket's entry of the record, logged for the owner, and put in the ticket's exec and check briefs |
+| `nextLifecycleNumber` (optional) | Default: the number on the "Next NNN to assign" line of `agents/lifecycle.md` when `before` runs, so a plan drafted earlier needs no edit after other entries were written. `before` refuses a batch that gives another number than that line holds, one that gives none when the ledger has no such line, and any batch when it has two. A number given without the line opens the batch; `reconcile-run.mjs` still needs the line back before it writes the entries |
 | `runId`, `date` (optional) | Default: `rw-<commit>-L<nextLifecycleNumber>-<time>`, new at every `before`, and today |
 
 The PM does not write a ceiling, a number of rounds, a wrapper name or a
@@ -713,7 +713,7 @@ their shell:
 | the same with the product root unquoted, when its path needs no quotes | approved |
 | the same command alone, when the shell is at the product root | approved |
 | any other text: an argument added, two commands joined, a pipe, another folder, a command of the team's list that is not this batch's | refused, and the refusal names the commands that run |
-| exec worker or checker, the kit's search in one of the forms above (`node "<kit>/scripts/rw-search.mjs" grep ...` or `files ...`, see [write-boundary.md](write-boundary.md), "The search") | approved; never counted as a run of a verification command |
+| exec worker or checker, the kit's search in one of the forms above (`node "<kit>/scripts/rw-search.mjs" grep ...`, `files ...` or `diff ...`, see [write-boundary.md](write-boundary.md), "The search") | approved; never counted as a run of a verification command |
 | a confirmed command or the search asked to run outside the sandbox | refused |
 | the Guardian, any command | refused |
 | any worker when no batch is open | refused |
@@ -724,7 +724,7 @@ The text must be the confirmed command exactly; only spaces and line breaks
 around it are ignored. A worker reads files with its file tools; it has no
 `ls`, `cat`, `grep`, `find` or `git` in a batch, apart from the exact Git commands of the
 batch's declared moves and deletions, and searches with the kit's search, whose
-two lines its brief gives (`search`). Each brief of a standing batch says so,
+three lines its brief gives (`search`). Each brief of a standing batch says so,
 and gives the path rule: a team-relative path (`agents/...`, `docs/...`) is
 read in the team root when it exists there, otherwise under `kit/`, and the
 ticket's paths are relative to the product root. A command a ticket needs and the list lacks is
@@ -836,6 +836,15 @@ prompt.
   after any indent, with `=== Rules files of the ` or `Rules file: `, as the
   section's own marker lines do (a worker could take what follows for the end
   of its rules). The message names the line.
+
+An exec or check worker of a batch holds Bash, and the runtime gives such a
+worker no Grep and no Glob. For a team live in Router/Worker mode,
+`scripts/validate-team.sh --mode deployment` gives one warning
+(`worker-rules-tools`) per rules file of the team's own that those two duties
+read and that sends a worker to one of them, with the line numbers; a mention
+that says the tool is missing is left alone. The files only the guard reads
+are not looked at: the guard holds Grep and Glob. The brief names the search
+line whatever the rules say.
 
 The compiler also refuses a standing input without the seven files and an
 offline one with them. The batch record holds `workerRules`: for each file its
@@ -2125,7 +2134,11 @@ periodic review does, with these differences.
   at them), a missing or
   empty field, an id that is not `C-1` to `C-99`, a title over 120 characters,
   a location over 300 or more than 30 files (`SCAN_CANDIDATE_INCOMPLETE`), a
-  location that is no line of a regular text file of the product at
+  location that is not one path and one line number (`SCAN_LOCATION_FORMAT`;
+  a real path and line followed by white space and words, a range of lines,
+  a column, or a comma or semicolon and a second place is kept as that
+  place),
+  one that is no line of a regular text file of the product at
   `productHead`, so not a directory, a link or a path outside it
   (`SCAN_LOCATION_NOT_FOUND`), candidates
   beside a result other than `candidates` or none beside `candidates`

@@ -980,6 +980,36 @@ if [ "$DEPLOYED" = 1 ] && [ "$TWO_ROOT" = 1 ] && [ -d "$ROOT/batches" ] && [ -f 
   fi
 fi
 
+# ------------- check 10b: the team's own rules files send no worker to a tool it lacks (src/router-worker/worker-rules.mjs)
+# A WARN, never a FAIL: the brief names the search line whatever the rules say.
+WT_SRC="src/router-worker/worker-rules.mjs"
+if [ "$RW_LIVE" = 1 ] && [ -f "$KIT/$WT_SRC" ] && grep -q toolWarnings "$KIT/$WT_SRC"; then
+  if WT_OUT=$(node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { toolWarnings } = await import(src); for (const line of toolWarnings(root)) console.log(line);' "$KIT/$WT_SRC" "$ROOT" 2>&1); then
+    if [ -z "$WT_OUT" ]; then
+      pass "worker-rules-tools" "no rules file of the team sends a worker to Grep or Glob"
+    else
+      while IFS= read -r WT_LINE; do warn "worker-rules-tools" "$WT_LINE"; done <<< "$WT_OUT"
+    fi
+  else
+    warn "worker-rules-tools" "the team's rules files could not be read: $(printf '%s' "$WT_OUT" | head -1 | cut -c1-300)"
+  fi
+fi
+
+# ------------- check 10c: a ledger line binds the limits of a live Router/Worker team (docs/design/router-worker/mode-switch.md)
+# A WARN: the batch itself refuses to start without the line; this says so before the owner asks for one.
+LB_SRC="src/router-worker/switch.mjs"
+if [ "$RW_LIVE" = 1 ] && [ -f "$KIT/$LB_SRC" ] && grep -q unboundLimits "$KIT/$LB_SRC"; then
+  if LB_OUT=$(node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { unboundLimits } = await import(src); const gap = unboundLimits(root); if (gap) console.log(gap);' "$KIT/$LB_SRC" "$ROOT" 2>&1); then
+    if [ -z "$LB_OUT" ]; then
+      pass "rw-limits-bound" "a line of pm-decisions.md binds the limits in profiles/team-mode.json"
+    else
+      warn "rw-limits-bound" "$LB_OUT"
+    fi
+  else
+    warn "rw-limits-bound" "the limits could not be checked against pm-decisions.md: $(printf '%s' "$LB_OUT" | head -1 | cut -c1-300)"
+  fi
+fi
+
 # ------------- check 11: context budgets of the instance's read sets (scripts/measure-context.sh, docs/context-budget.md)
 # A WARN, never a FAIL: a FAIL blocks every dispatch at wake step 0, which a few hundred tokens over a ratchet does not justify.
 MC_SCRIPT="$KIT/scripts/measure-context.sh"

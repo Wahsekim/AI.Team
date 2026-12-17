@@ -245,13 +245,34 @@ function planCheckMeasures(business) {
   return { recorded: { value: recorded.length, unit: 'business batches whose record holds the plan checks', total: business.length }, rules: Object.fromEntries(RULE_NAMES.map(name => [name, ofRule(name)])) };
 }
 
+const measuresFor = business => ({ ...tokenMeasures(business), upkeepShare: upkeepShare(business), ...reviewMeasures(business), ...commitMeasures(business), ...runMeasures(business) });
+
+// The kit commit a batch ran on, as its record names it; null when it names none or something that is not a commit.
+const COMMIT = /^[0-9a-f]{7,64}$/;
+export const kitOf = run => typeof run.batch?.kit?.commit === 'string' && COMMIT.test(run.batch.kit.commit) ? run.batch.kit.commit : null;
+export const shortKit = commit => commit === null ? 'unrecorded' : commit.slice(0, 12);
+// Runs grouped by kit commit, in the order the runs come: `[{ commit, runs: [...] }]`.
+export const groupedByKit = runs => [...new Set(runs.map(kitOf))].map(commit => ({ commit, runs: runs.filter(run => kitOf(run) === commit) }));
+
+// Runs that do not say when they opened come after those that do.
+const opened = run => typeof run.batch.openedAt === 'string';
+const inOpeningOrder = (a, b) => Number(opened(b)) - Number(opened(a)) || (opened(a) && opened(b) ? a.batch.openedAt.localeCompare(b.batch.openedAt) : 0) || a.batch.runId.localeCompare(b.batch.runId);
+// A kit commit gets the measures counted run by run. The upkeep share is a measure of a period: the dispatches inside it are
+// not tied to a run, so they cannot be told apart by kit.
+const ownRuns = ({ upkeepShare, ...measures }) => measures;
+function byKit(business) {
+  const ordered = [...business].sort(inOpeningOrder);
+  return groupedByKit(ordered).map(({ commit, runs }) => ({ commit, runs: runs.length, firstRun: runs[0].batch.runId, lastRun: runs.at(-1).batch.runId, measures: ownRuns(measuresFor(runs)) }));
+}
+
 export function measuresOf(archived, scanLog = { scans: [], decisions: [] }) {
   const runs = archived.map(trusted), business = runs.filter(run => run.kind === 'business'), smoke = runs.filter(run => run.kind === 'smoke');
   return {
     schemaVersion: 1,
     runs: { archived: runs.length, business: business.length, smoke: smoke.length, unclassified: runs.filter(run => run.kind === 'unclassified').length, damaged: tally(runs.flatMap(run => run.damaged)) },
     smoke: smokeLine(smoke),
-    measures: { ...tokenMeasures(business), upkeepShare: upkeepShare(business), ...reviewMeasures(business), ...commitMeasures(business), ...runMeasures(business) },
+    measures: measuresFor(business),
+    byKit: byKit(business),
     scans: scanMeasures(scanLog, runs),
     planChecks: planCheckMeasures(business),
   };

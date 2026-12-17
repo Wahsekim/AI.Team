@@ -150,11 +150,14 @@ test('the briefs of a standing batch name the search in the form the team\'s hoo
   const taskData = brief => JSON.parse(brief.split('\n').find(line => line.startsWith('{"assignmentId"')));
   const [{ brief, verifierBrief, agentType, verifierAgentType }] = open.args.plan;
   for (const [text, wrapper] of [[brief, agentType], [verifierBrief, verifierAgentType]]) {
-    const [grep, files] = taskData(text).search;
+    const [grep, files, diff] = taskData(text).search;
     assert.match(text, /rw-search\.mjs/);
-    const typed = [grep.replace(/ \[-i\].*$/, ` -i 'needle' 'src/**'`), files.replace(/ \[.*$/, ` '**/*.js'`)];
-    assert.deepEqual(runUnderHook(f.root, wrapper, typed), ['approve', 'approve'], typed.join('\n'));
+    assert.match(text, /the diff line shows what this batch changed/);
+    const typed = [grep.replace(/ \[-i\].*$/, ` -i 'needle' 'src/**'`), files.replace(/ \[.*$/, ` '**/*.js'`), diff.replace(/ \[.*$/, ` 'src/**'`)];
+    assert.deepEqual(runUnderHook(f.root, wrapper, typed), ['approve', 'approve', 'approve'], typed.join('\n'));
     assert.equal(spawnSync('sh', ['-c', typed[1]], { encoding: 'utf8' }).status, 0, 'the kit beside the hook holds the search');
+    const changed = spawnSync('sh', ['-c', typed[2]], { encoding: 'utf8' });
+    assert.deepEqual([changed.status, changed.stdout.split('\n')[1]], [0, 'No path changed in this scope.'], changed.stdout);
   }
 });
 

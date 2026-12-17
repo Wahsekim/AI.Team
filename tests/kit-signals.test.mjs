@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { CONTEXT_RISE, FIRST_PASS_DROP, METHOD_STREAK_BOUND, REVIEW_RISE, TOKEN_RISE, WINDOW, historyOf, newsOf, signalsOf, signalsTrigger } from '../src/router-worker/signals.mjs';
+import { CONTEXT_RISE, FIRST_PASS_DROP, METHOD_STREAK_BOUND, REVIEW_RISE, TOKEN_RISE, WINDOW, historyOf, kitsOf, newsOf, signalsOf, signalsTrigger } from '../src/router-worker/signals.mjs';
+import { effectsOf, kitChangeOf } from '../src/router-worker/effects.mjs';
 import { readArchive } from '../src/router-worker/measures.mjs';
 import { archived, call, instanceWith, passed } from './fixtures/router-worker/archive.mjs';
 
@@ -375,4 +376,55 @@ test('turns are compared before rounding, and every duty with turns has its own 
   const risen = [...runs(2 * WINDOW, () => check(4)), ...runs(WINDOW, () => check(9), 2 * WINDOW)];
   assert.deepEqual([...new Set(states(risen, 'turns-per-call-check'))], ['unknown', null, 'new', 'same'], 'the check row opens on its own turns');
   assert.deepEqual([...new Set(states(risen, 'turns-per-call-exec'))], ['unknown', null]);
+});
+
+const KIT_A = 'a'.repeat(40), KIT_B = 'b'.repeat(40);
+const onKit = commit => ({ kit: { commit } });
+
+test('the kits of the window and of the earlier runs are grouped by commit in the order they first appear, and never change a signal', () => {
+  const short = historyOf(runs(3, n => onKit(n === 1 ? KIT_B : KIT_A)));
+  assert.deepEqual(kitsOf(short), { window: [{ commit: KIT_A, runs: 2 }, { commit: KIT_B, runs: 1 }], earlier: [] });
+  const make = n => n < 4 ? onKit(KIT_A) : n === 4 ? onKit(42) : onKit(KIT_B);
+  const long = historyOf(runs(WINDOW + 3, make));
+  assert.deepEqual(kitsOf(long), { window: [{ commit: KIT_A, runs: 1 }, { commit: null, runs: 1 }, { commit: KIT_B, runs: 3 }], earlier: [{ commit: KIT_A, runs: 3 }] });
+  assert.deepEqual(kitsOf(historyOf(runs(2, n => n ? onKit(null) : { kit: { commit: { sha: KIT_A } } }))), { window: [{ commit: null, runs: 2 }], earlier: [] });
+  assert.deepEqual(signalsOf(long), signalsOf(historyOf(runs(WINDOW + 3))), 'the kit commit changes no signal');
+});
+
+const adoptedOn = kit => runs(WINDOW + 1, n => ({ ...(n === 0 ? { settlement: 'not-metered' } : {}), ...(n > 0 ? { readings: { adoptions: { items: [{ id: 'A-001', finding: 'F-001', signal: 'not-metered' }] } } } : {}), ...onKit(kit(n)) }));
+
+test('an effect names the kit commits before and since its adoption, and whether they changed; its verdict is the same', () => {
+  const same = historyOf(adoptedOn(() => KIT_A)), [effect] = effectsOf(same).effects;
+  assert.deepEqual(kitChangeOf(effect, same), { kitChanged: false, kitUnrecorded: false, kits: { before: [KIT_A], since: [KIT_A] } });
+  const spanning = historyOf(adoptedOn(n => n < 3 ? KIT_A : KIT_B)), [changed] = effectsOf(spanning).effects;
+  assert.deepEqual(kitChangeOf(changed, spanning), { kitChanged: true, kitUnrecorded: false, kits: { before: [KIT_A], since: [KIT_A, KIT_B] } });
+  const unsaid = historyOf(adoptedOn(n => n ? KIT_A : null));
+  assert.deepEqual(kitChangeOf(effectsOf(unsaid).effects[0], unsaid), { kitChanged: false, kitUnrecorded: true, kits: { before: [null], since: [KIT_A] } }, 'a run that names no kit is not a kit change');
+  const old = historyOf(runs(WINDOW + 4, n => onKit(n ? KIT_B : KIT_A)));
+  assert.deepEqual(kitChangeOf({ since: old[WINDOW + 2].runId }, old), { kitChanged: true, kitUnrecorded: false, kits: { before: [KIT_A, KIT_B], since: [KIT_B] } },
+    'a signal may have opened on any earlier run: the whole history before the adoption counts');
+  assert.deepEqual(changed, effect, 'the kit commit changes no verdict');
+});
+
+test('the command prints the kit commits after the header and a kit change after an effect, and puts both in --json', t => {
+  const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' });
+  const spanning = instanceWith(adoptedOn(n => n < 3 ? KIT_A : n === 3 ? 7 : KIT_B));
+  t.after(() => rmSync(spanning, { recursive: true, force: true }));
+  const lines = run('--instance', spanning).stdout.trimEnd().split('\n');
+  assert.equal(lines[1], 'Kit commits by archive order: last 5 run(s) aaaaaaaaaaaa x2, unrecorded x1, bbbbbbbbbbbb x2; earlier 1 run(s) aaaaaaaaaaaa x1');
+  assert.equal(lines.at(-1), 'A-001  F-001  not-metered  recovered  since rw-001  kit changed: aaaaaaaaaaaa -> aaaaaaaaaaaa, unrecorded, bbbbbbbbbbbb');
+  const record = JSON.parse(run('--instance', spanning, '--json').stdout);
+  assert.deepEqual(record.kits, { window: [{ commit: KIT_A, runs: 2 }, { commit: null, runs: 1 }, { commit: KIT_B, runs: 2 }], earlier: [{ commit: KIT_A, runs: 1 }] });
+  assert.deepEqual([record.effects[0].kitChanged, record.effects[0].kitUnrecorded, record.effects[0].kits], [true, true, { before: [KIT_A], since: [KIT_A, null, KIT_B] }]);
+  const steady = instanceWith(adoptedOn(() => KIT_A));
+  t.after(() => rmSync(steady, { recursive: true, force: true }));
+  const quiet = run('--instance', steady).stdout.trimEnd().split('\n');
+  assert.equal(quiet[1], 'Kit commits by archive order: last 5 run(s) aaaaaaaaaaaa x5; earlier 1 run(s) aaaaaaaaaaaa x1');
+  assert.equal(quiet.at(-1), 'A-001  F-001  not-metered  recovered  since rw-001');
+  assert.equal(JSON.parse(run('--instance', steady, '--json').stdout).effects[0].kitChanged, false);
+  const unsaid = instanceWith(adoptedOn(n => n ? KIT_A : null)), moved = instanceWith(runs(WINDOW * 2, n => onKit(n < WINDOW ? KIT_A : KIT_B))), few = instanceWith(runs(2, () => onKit(KIT_A)));
+  t.after(() => [unsaid, moved, few].forEach(dir => rmSync(dir, { recursive: true, force: true })));
+  assert.equal(run('--instance', unsaid).stdout.trimEnd().split('\n').at(-1), 'A-001  F-001  not-metered  recovered  since rw-001  kit unrecorded for some runs');
+  assert.equal(run('--instance', moved).stdout.split('\n')[1], 'Kit commits by archive order: last 5 run(s) bbbbbbbbbbbb x5; earlier 5 run(s) aaaaaaaaaaaa x5', 'a whole move to another kit shows');
+  assert.equal(run('--instance', few).stdout.split('\n')[1], 'Kit commits by archive order: last 2 run(s) aaaaaaaaaaaa x2; no earlier run');
 });

@@ -23,9 +23,12 @@ const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); 
 
 // The sealed lines of a batch's delivery record, oldest first; a line that was changed is reported, never skipped.
 export function deliveryOf(instance, runId) {
-  let text; try { text = readFileSync(join(instance, ARCHIVE, runId, DELIVERY_FILE), 'utf8'); } catch { return { lines: [], last: null }; }
+  // No log is no delivery recorded; a log that cannot be read is not that.
+  let text; try { text = readFileSync(join(instance, ARCHIVE, runId, DELIVERY_FILE), 'utf8'); } catch (error) { return { lines: [], last: null, ...(error?.code === 'ENOENT' ? {} : { broken: true }) }; }
   const lines = text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } });
-  const broken = lines.some(line => !intact(line, 'batch-delivery') || line.runId !== runId);
+  // A line no digest can be taken of (a number JSON does not hold) is a changed line.
+  const whole = line => { try { return intact(line, 'batch-delivery'); } catch { return false; } };
+  const broken = lines.some(line => !whole(line) || line.runId !== runId);
   return { lines, last: lines.at(-1) ?? null, broken };
 }
 const said = line => line ? `${line.state}${line.ref ? ` on ${plain(line.ref)}` : ''} at ${line.recordedAt}` : 'none recorded';
