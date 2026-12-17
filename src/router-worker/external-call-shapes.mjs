@@ -1,0 +1,44 @@
+// ADR 0012 decisions 18, 22 and 23: what one external call gives its caller. A first call is `answered` or `internal`; a
+// continuation is `answered` or `unaccepted`, and decision 10, its consequence, is the caller's.
+
+// One class per row of the decision 18 table a call can reach, with that row's "later external calls in the batch".
+export const FAILURES = Object.freeze({
+  executable: Object.freeze({ row: 'Executable missing or unusable', later: 'internal' }),
+  authentication: Object.freeze({ row: 'Authentication missing, expired or refused', later: 'internal' }),
+  provider: Object.freeze({ row: 'Usage limit or provider error', later: 'internal' }),
+  timeout: Object.freeze({ row: 'Timeout reached or process stalls', later: 'internal' }),
+  'final-message': Object.freeze({ row: 'Final message missing, malformed, incomplete or refused under ADR 0011 decision 13', later: 'internal' }),
+  context: Object.freeze({ row: 'Payload over `maxPromptBytes`, context refused, evidence not deliverable (decision 21)', later: 'unchanged' }),
+});
+
+// The acceptance conditions of decision 22 a second answer can fail. Whether its final message passes decision 8 is the
+// caller's judgment; `final-message` here means there is none to judge.
+export const CONDITIONS = Object.freeze({
+  claim: 'the claim file in the configuration home was already held',
+  store: 'the thread\'s rollout is not the one sealed after the first call, or did not grow from its sealed bytes',
+  thread: 'the second stream does not name the first call\'s thread',
+  turns: 'the second stream does not hold exactly one turn',
+  'final-message': 'the second final message is missing, is not JSON, or fails the caller\'s validation',
+  call: 'the second call failed',
+});
+
+// Decision 23: usage per call in the provider's own unit, each count a number or UNAVAILABLE, never zero for unknown.
+// `turn.completed` reports the thread's totals: a continuation's own usage is the difference from the first call's.
+export const UNAVAILABLE = 'unavailable';
+const FIELDS = Object.freeze({ input: 'input_tokens', cachedInput: 'cached_input_tokens', cacheWriteInput: 'cache_write_input_tokens', output: 'output_tokens', reasoningOutput: 'reasoning_output_tokens' });
+const count = value => (Number.isSafeInteger(value) && value >= 0 ? value : UNAVAILABLE);
+const since = (total, before) => (total === UNAVAILABLE || before === UNAVAILABLE || total < before ? UNAVAILABLE : total - before);
+// The CLI reports zeros when it got no usage notification: a zero input total is no measurement. The raw totals stay.
+const unmeasured = totals => totals?.input === 0;
+export function usageOf(raw, baseline = null) {
+  const cumulative = Object.fromEntries(Object.entries(FIELDS).map(([name, field]) => [name, raw ? count(raw[field]) : UNAVAILABLE]));
+  const unknown = unmeasured(cumulative) || unmeasured(baseline);
+  const own = Object.fromEntries(Object.keys(FIELDS).map(name => [name, unknown ? UNAVAILABLE : baseline ? since(cumulative[name], baseline[name] ?? UNAVAILABLE) : cumulative[name]]));
+  return Object.freeze({ unit: 'codex-tokens', ...own, cumulative: Object.freeze(cumulative) });
+}
+export const NO_USAGE = usageOf(null);
+
+export const answered = ({ session, usage, message, files }) => Object.freeze({ outcome: 'answered', session, usage, message, files });
+export const internal = (failure, detail, usage = NO_USAGE) => Object.freeze({ outcome: 'internal', failure, later: FAILURES[failure].later, detail, usage });
+export const unaccepted = (condition, detail, { failure, usage = NO_USAGE } = {}) =>
+  Object.freeze({ outcome: 'unaccepted', condition, ...(failure ? { failure } : {}), detail: `${CONDITIONS[condition]}: ${detail}`, usage });

@@ -401,6 +401,66 @@ with report schema version 1 and no objection.
 | 5 | B | Versioned Codex adapter, session continuity, timeout, failure classes, fallback |
 | 6 | B | Setting and its migration, routing, install line, accounting, dashboard, smoke; the release flag is set after the live smoke passes |
 
+## Proposed amendment of decisions 18, 19 and 22 (2026-12-17, not ratified)
+
+Raised by the external reviewer's reviews of build row 5. It waits for the
+owner. Until the owner ratifies it, the release flag of decision 16 is not
+set, and the adapter of row 5 has no caller.
+
+- **Why.** A copy of the user's Codex login in a per-review home can end the
+  user's own login: each home refreshes the token by itself, and a refresh in
+  one can invalidate the other's. CLI 0.175.0 has no setting that shares one
+  credential between homes. And an answer read from files after a restart
+  cannot be shown to be the one the stopped call would have given in time.
+- **Restart (decision 18).** The last sentence of decision 18 becomes: a call
+  that was not settled when the kit comes back is a stopped call, never a
+  source of an answer. A first call is settled as "Timeout reached or process
+  stalls", a continuation as decision 10, and that is made durable before the
+  call's files are deleted unread. The launch is recorded before the process
+  starts, so a restart never makes a second first call for the same brief.
+  The record of a batch's calls is replaced whole and synced, the file and
+  then its directory. Only a missing record is a fresh one: a record that
+  cannot be read or parsed refuses the call. The kit keeps no process
+  identity across a restart and signals nothing by a recorded pid. The claim
+  of a continuation that was interrupted stays, so no later call continues
+  that thread.
+- **Credential (decision 19).** The kit never copies, links or reads a
+  credential, and holds no key. There is one kit-owned Codex home per team,
+  in which the owner logs in once at a terminal, a login of its own; the
+  directory with the snapshot stays one per review. The home holds the kit's
+  `config.toml` and nothing of the user's configuration. A channel by API key
+  is not built.
+- **Launch (decision 19).** The version probe and the reviewer get an
+  environment the kit builds (`PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`,
+  `CODEX_HOME`), never the parent's. The one exception is the coverage
+  variable Node adds by itself to a child when the kit runs under coverage,
+  which neither the shell nor the native binary reads. Commands the reviewer
+  spawns inherit nothing. Trust in the executable is a pin the owner records
+  at install: the real path of the native binary and its sha256, checked
+  before every execution, the version probe included.
+- **Supervision (decision 19).** The reviewer runs under a constant
+  supervisor script that is part of the kit's trusted code. The supervisor
+  first checks that it leads its own process group and starts nothing if it
+  does not. Every signal to that group comes from inside it: the supervisor
+  stops the group when the kit closes a descriptor only the kit holds (which
+  also happens when the kit dies), at the deadline by its own timer, and
+  after the reviewer ends. The kit then checks with signal 0 that the group
+  is empty. When that is not shown, a first answer is not sealed, a
+  continuation is not obtained, and its claim stays. Not covered here: a
+  process that left the group, and a reviewer command that stops the
+  supervisor's own watchers, after which a call can outlast its deadline.
+- **Continuity (decision 22).** The seal is taken after a first call the kit
+  watched to its end, under a claim per thread: the thread id, the one rollout
+  file in the home that names that thread by its file name and by its first
+  line, its size and its digest, in place of a digest of the whole session
+  store. Before the continuation that file must still be the only one and
+  unchanged; after it, it must begin with the sealed bytes and have grown, and
+  the second stream must name the same thread. Otherwise decision 10 applies.
+- **Sentinel (decisions 19 and 24).** The confinement test also shows that
+  commands the reviewer spawns cannot read the kit's login or another review's
+  rollout and cannot outlive the supervisor, and the live smoke shows that the
+  kit's login leaves the user's own login valid.
+
 ## Review
 
 Reviewed by Codex (external reviewer) on 2026-12-16: 9 HIGH findings accepted,
