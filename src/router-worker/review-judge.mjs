@@ -318,10 +318,11 @@ export function record({ instance, batch, after, brief, kept, mine }, reviewer, 
 // ADR 0012, decisions 4 and 5: a sealed first answer is not judged again; a finalization under way is finished first.
 const sealedSaid = reviewer => `${reviewer}'s first answer is sealed as provisional and is not judged again. To contest a HIGH finding, object once with: rw-batch.mjs review --object OBJECTION.json --reviewer ${reviewer} --instance <instance-root>; otherwise run resolve, which finalizes it`;
 // One command on a reviewer's review, under the judging claim and the product's command lease, from check to last write.
+// `options.leaseHeld`: the caller already holds that lease.
 export function underReview(options, run) {
   return judging(options, () => {
-    const context = inReview(options);
-    return underLease(context.instance, context.batch.productRoot, () => run(context, completeOpen({ ...context, reviewer: options.reviewer })));
+    const context = inReview(options), step = () => run(context, completeOpen({ ...context, reviewer: options.reviewer }));
+    return options.leaseHeld ? step() : underLease(context.instance, context.batch.productRoot, step);
   });
 }
 // ADR 0012 decision 17: a brief reaches the internal reviewer only through an internal claim while routing is on.

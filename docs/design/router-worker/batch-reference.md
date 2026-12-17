@@ -1779,8 +1779,10 @@ below is written.
   command reads `rw-batch-external.json`.
 - **Second answer** (decisions 8 to 10 and 22, built in
   `src/router-worker/review-external.mjs`). `review --object` on a review
-  whose first answer came from the external reviewer records the objection
-  as for an internal one. Then, under the command lease, the kit reads the
+  whose first answer came from the external reviewer takes the command
+  lease and holds it until the call is settled, so no other command runs
+  between the objection and its continuation. It records the objection as
+  for an internal one. Then the kit reads the
   snapshot folder again and checks its digest against the claim's sealed
   manifest, checks the objection message as it would leave the machine (a
   quoted path outside the snapshot refuses it), and continues the first
@@ -1790,12 +1792,18 @@ below is written.
   snapshot or a refused message finalizes the review at once as
   `no-second-answer`, with nothing sent. `review --reviewer R --instance
   <root> [--accept <id> ...]`, with no transcript, then judges the settled
-  call: an answer the adapter accepted finishes as `second-answer` exactly as
-  an internal one; any other result finishes as `no-second-answer` with its
+  call under the same lease: an answer the adapter accepted finishes as
+  `second-answer` exactly as an internal one, after the same checks as a
+  first answer (the brief on disk is the one the claim and the recorded
+  second call name, every path of the sealed manifest still holds its
+  frozen content, and the stream still begins with the bytes the adapter
+  judged); otherwise it refuses and records nothing; any other result finishes as `no-second-answer` with its
   reason (`not obtained`, `invalid` or `continuation refused`), so every
   contested finding is escalated. The final entry keeps the second stream as
-  `answerTranscript`. A call stopped by a kill is settled as not obtained and
-  its thread's claim stays; an objection whose call was never launched is
+  `answerTranscript`: for an accepted answer, the length and digest of the
+  bytes the adapter judged. A call stopped by a kill is settled as not
+  obtained, also by any routed `review-brief` that runs first, without a
+  batch failure, and its thread's claim stays; an objection whose call was never launched is
   judged as not obtained. Nothing launches a second continuation, a failed
   one leaves the batch's later calls external, and `review --transcript` and
   `--no-answer` refuse such a review.

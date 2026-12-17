@@ -3,7 +3,7 @@
 // judges the settled call. A continuation that fails, or is never launched, escalates every contested finding.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, appendFileSync, existsSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -112,18 +112,20 @@ test('an invalid second answer escalates every contested finding as invalid', as
 });
 
 // A kit process of its own running the objection to the Security review. With `nth`, it is killed at the nth rename onto
-// rw-batch-external.json, `before` or `after` it.
-function objecting(t, r, { when, nth } = {}) {
+// rw-batch-external.json, `before` or `after` it. With `pause`, it writes that file and waits three seconds at the first
+// release of the product's lease after the objection is recorded.
+function objecting(t, r, { when, nth, pause } = {}) {
   const runner = `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; import { objectExternal } from ${JSON.stringify(EXTERNAL)};
-    const input = JSON.parse(process.argv[1]), bytes = fs.readFileSync(input.codex), rename = fs.renameSync; let n = 0;
-    if (input.nth) {
-      fs.renameSync = (from, to) => { const hit = String(to).endsWith('/${EXTERNAL_FILE}') && ++n === input.nth;
-        if (hit && input.when === 'before') process.kill(process.pid, 'SIGKILL'); rename(from, to); if (hit && input.when === 'after') process.kill(process.pid, 'SIGKILL'); };
-      syncBuiltinESMExports();
-    }
+    const input = JSON.parse(process.argv[1]), bytes = fs.readFileSync(input.codex), rename = fs.renameSync, unlink = fs.unlinkSync; let n = 0, objected = false, paused = false;
+    fs.renameSync = (from, to) => { const hit = input.nth && String(to).endsWith('/${EXTERNAL_FILE}') && ++n === input.nth;
+      if (hit && input.when === 'before') process.kill(process.pid, 'SIGKILL'); rename(from, to); if (hit && input.when === 'after') process.kill(process.pid, 'SIGKILL');
+      if (String(to).endsWith('/${VERDICTS_FILE}')) objected = true; };
+    fs.unlinkSync = path => { unlink(path);
+      if (input.pause && objected && !paused && String(path).endsWith('.release-lock')) { paused = true; fs.writeFileSync(input.pause, ''); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000); } };
+    syncBuiltinESMExports();
     await objectExternal({ ...input.options, testOnly: { setting: input.setting, base: input.base, identify: candidate => candidate.equals(bytes) } });`;
   const options = { ...r.f.common, reviewer: 'security', objection: objectionOf(ids(1)) };
-  const child = spawn(process.execPath, ['--input-type=module', '-e', runner, JSON.stringify({ codex: r.s.pin.path, when, nth, setting: r.setting, base: r.base, options })], { stdio: 'ignore' });
+  const child = spawn(process.execPath, ['--input-type=module', '-e', runner, JSON.stringify({ codex: r.s.pin.path, when, nth, pause, setting: r.setting, base: r.base, options })], { stdio: 'ignore' });
   t.after(() => child.kill('SIGKILL'));
   return { child, ended: new Promise(done => child.on('exit', (code, signal) => done(signal ?? code))) };
 }
@@ -229,4 +231,70 @@ test('a second review --object for the same review launches nothing', async t =>
   assert.ok(refusal(await r.object(objectionOf(ids(1)))), 'a final review takes no objection');
   assert.match(refusal(await r.judge()).reason, /already final/);
   assert.equal(r.s.callsOf().length, 2);
+});
+
+test('one lease holds from the objection to the settled continuation: another command meanwhile is refused at once and launches nothing', async t => {
+  const r = await sealedExternal(t, { calls: [{ ...second(['withdrawn']), sleepMs: 3000 }] }), mark = join(r.f.base, 'paused');
+  const kit = objecting(t, r, { pause: mark });
+  await until(assert, () => existsSync(mark) || r.s.callsOf().length === 2, 'the objection is recorded', 30000);
+  const at = Date.now(), other = await r.route('architect', { tickets: ['US-01'] }), judged = await r.judge();
+  assert.ok(Date.now() - at < 2000, 'both are refused at once');
+  assert.match(refusal(other).reason, /lock on the product repository/); assert.match(refusal(judged).reason, /lock on the product repository/);
+  assert.equal(await kit.ended, 0);
+  assert.equal(r.s.callsOf().length, 2); assert.equal(r.s.callsOf()[1].argv.at(-2), THREAD, 'the one later call is the continuation');
+  assert.equal(r.state().claims['architect-1'], undefined, 'Architect claimed nothing');
+  finalAs(await r.judge(), 'second-answer');
+});
+
+test('a second answer is judged only against the brief its claim and its recorded call name: otherwise the command refuses and records nothing', async t => {
+  const other = `sha256:${'0'.repeat(64)}`;
+  for (const [where, why] of [['call', /recorded second call names another brief digest/], ['claim', /not a valid history/]]) {
+    const r = await sealedExternal(t, { calls: [second(['withdrawn'])] });
+    assert.equal((await r.object(objectionOf(ids(1)))).second.outcome, 'answered');
+    const state = r.state(), file = join(r.f.root, EXTERNAL_FILE);
+    const changed = where === 'call' ? { ...state, calls: { ...state.calls, 'security-1-second': { ...state.calls['security-1-second'], briefDigest: other } } }
+      : { ...state, claims: { ...state.claims, 'security-1': state.claims['security-1'].map(claim => ({ ...claim, briefDigest: other })) } };
+    writeFileSync(file, JSON.stringify(changed, null, 2) + '\n');
+    assert.match(refusal(await r.judge()).reason, why, where);
+    assert.equal(r.kept().reviews.security.state, 'objected', where); assert.equal(r.kept().reviews.security.intent, undefined, where);
+    writeFileSync(file, JSON.stringify(state, null, 2) + '\n');
+    finalAs(await r.judge(), 'second-answer');
+  }
+});
+
+test('a path of the sealed manifest whose content changed after the second call settled is not judged; restored, the answer is judged', async t => {
+  const r = await sealedExternal(t, { calls: [second(['withdrawn'])] });
+  assert.equal((await r.object(objectionOf(ids(1)))).second.outcome, 'answered');
+  assert.ok(r.state().claims['security-1'][0].manifest.required.some(entry => entry.path === PATH), 'the manifest holds the changed file');
+  const file = join(r.f.product, PATH), kept = readFileSync(file);
+  appendFileSync(file, '// changed after the second call\n');
+  assert.match(refusal(await r.judge()).reason, new RegExp(`${PATH}.*changed`));
+  assert.equal(r.kept().reviews.security.state, 'objected'); assert.equal(r.kept().reviews.security.intent, undefined);
+  writeFileSync(file, kept);
+  finalAs(await r.judge(), 'second-answer');
+  assert.equal(r.s.callsOf().length, 2);
+});
+
+test('the answer transcript is the second stream the adapter validated: bytes appended later are not in it, and a changed prefix is not judged', async t => {
+  const r = await sealedExternal(t, { calls: [second(['withdrawn'])] });
+  assert.equal((await r.object(objectionOf(ids(1)))).second.outcome, 'answered');
+  const stream = r.paths.second.stream, validated = readFileSync(stream);
+  writeFileSync(stream, Buffer.concat([Buffer.from('X'), validated.subarray(1)]));
+  assert.match(refusal(await r.judge()).reason, /stream/);
+  assert.equal(r.kept().reviews.security.state, 'objected');
+  writeFileSync(stream, Buffer.concat([validated, Buffer.from('{"type":"late"}\n')]));
+  const judged = await r.judge();
+  finalAs(judged, 'second-answer');
+  assert.deepEqual(judged.answerTranscript, { file: stream, bytes: validated.length, digest: bytesDigest(validated) });
+});
+
+test('a kill during the continuation, then Architect routed first: the stopped second call is settled, the batch failure stays null, and judging escalates with no second launch', async t => {
+  const r = await sealedExternal(t, { calls: [{ ...second(['withdrawn']), sleepMs: 20000 }, passing] }), kit = objecting(t, r);
+  await until(assert, () => r.s.callsOf().length === 2, 'the continuation starts', 30000);
+  kit.child.kill('SIGKILL'); await kit.ended;
+  const next = await r.route('architect', { tickets: ['US-01'] });
+  assert.equal(next.verdict?.provider, 'codex', JSON.stringify(next.errors ?? next.fallback));
+  assert.equal(r.state().calls['security-1-second'].stopped, true); assert.equal(r.state().failure, null);
+  unresolved(r, await r.judge(), ids(1), /^not obtained: .*stopped/);
+  assert.equal(r.s.callsOf().length, 3);
 });
