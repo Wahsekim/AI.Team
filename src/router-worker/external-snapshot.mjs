@@ -75,8 +75,12 @@ export function readSnapshot({ dir, productRoot, teamRoot }) {
     for (const name of readdirSync(folder)) {
       const at = join(folder, name), kind = lstatSync(at), path = relative(dir, at).split(sep).join('/');
       if (kind.isDirectory()) walk(at);
-      else if (kind.isSymbolicLink()) entries.push({ path, link: relative(dir, resolve(dirname(at), readlinkSync(at))).split(sep).join('/') });
-      else if (kind.isFile()) entries.push({ path, digest: bytesDigest(readFileSync(at)) });
+      else if (kind.isSymbolicLink()) {
+        const raw = readlinkSync(at), link = relative(dir, resolve(dirname(at), raw)).split(sep).join('/');
+        if (raw !== relative(dirname(at), join(dir, link))) throw new Error(`The snapshot link ${path} is not the link makeSnapshot writes`);
+        entries.push({ path, link });
+      } else if (kind.isFile()) entries.push({ path, digest: bytesDigest(readFileSync(at)) });
+      else throw new Error(`The snapshot holds ${path}, a special file`);
     }
   };
   walk(dir);

@@ -7,7 +7,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { digest } from '../src/loop/contracts.mjs';
-import { REVIEW_FILE, pathDiffs, protocolOf, wrapperReading, fenced, cutContext } from '../src/router-worker/review-brief.mjs';
+import { REVIEW_FILE, reviewBrief, protocolOf, wrapperReading, fenced, cutContext, DIFF_CAP } from '../src/router-worker/review-brief.mjs';
 import { briefFileOf } from '../src/router-worker/review-judge.mjs';
 import { openBatch } from '../src/router-worker/batch-close.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
@@ -36,13 +36,13 @@ function close(f, runId) {
   assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId }).errors, undefined);
 }
 // Batch 1 holds US-01 by each of `roles`; batch 2 runs US-02, which resumes that work, and US-03, a plain ticket on `plainBody`.
-async function resumedBatch(t, { roles = ['security'], plainBody = '// b\n' } = {}) {
+async function resumedBatch(t, { roles = ['security'], plainBody = '// b\n', heldBody = '// first\n', resumedBody = '// first\n// again\n' } = {}) {
   const f = live(t);
-  const { open: one } = await runBatch(f, [ticket('US-01', [PATH], SENSITIVE)], { [PATH]: '// first\n' });
+  const { open: one } = await runBatch(f, [ticket('US-01', [PATH], SENSITIVE)], { [PATH]: heldBody });
   for (const role of roles) role === 'security' ? sealFailing(f, role, SECRET) : sealFailing(f, role, BOUNDARIES, ['US-01']);
   close(f, one.runId);
   const held = `reviews/held/${one.runId}/US-01.patch`;
-  const { open: two } = await runBatch(f, [ticket('US-02', [PATH], { resume: held, replan }), ticket('US-03', [PLAIN], SENSITIVE)], { [PATH]: '// first\n// again\n', [PLAIN]: plainBody });
+  const { open: two } = await runBatch(f, [ticket('US-02', [PATH], { resume: held, replan }), ticket('US-03', [PLAIN], SENSITIVE)], { [PATH]: resumedBody, [PLAIN]: plainBody });
   return { f, runs: [one.runId, two.runId], held };
 }
 function snapshotOf(t, productRoot, teamRoot) {
@@ -50,6 +50,8 @@ function snapshotOf(t, productRoot, teamRoot) {
   t.after(() => { removeSnapshot(dir); rmSync(parent, { recursive: true, force: true }); });
   return makeSnapshot({ productRoot, teamRoot, dir });
 }
+// The brief as an external review asks for it: each briefed path's own diff, made with the brief's.
+const briefOf = (f, reviewer = 'security') => reviewBrief({ ...f.common, reviewer, pathDiffs: true });
 const inputOf = (t, f, made) => payloadInput(made, { instance: f.root, snapshot: snapshotOf(t, f.product, f.root), setting: DEFAULT_SETTING, scratch: temp(t, 'rw-ext-scratch-') });
 
 // What review-brief printed and wrote, with what differs between two runs of the same fixture (folders, run ids, head, times, the
@@ -82,17 +84,19 @@ test('review-brief prints and records byte for byte what it did before this chan
 test('the per-path diffs joined equal the brief\'s diff under the cap', async t => {
   const f = live(t), paths = [PATH, 'src/list/new.js'];
   await runBatch(f, [ticket('US-01', paths, SENSITIVE)], { [PATH]: '// first\n', 'src/list/new.js': 'export const added = 1;\n' });
-  const { brief, made } = f.brief('security'), head = made.batch.productHead;
-  const diffs = pathDiffs(f.product, head, paths);
+  const { brief, made } = briefOf(f), head = made.batch.productHead, diffs = made.diffs;
   assert.deepEqual(diffs.map(item => item.path), paths);
   assert.ok(diffs.every(item => item.diff.includes(`+++ b/${item.path}`)), 'each path\'s diff names that path');
   const section = brief.slice(brief.indexOf(`## Diff from ${head}\n\n`) + `## Diff from ${head}\n\n`.length, brief.indexOf('\n\n## Rules to check'));
   assert.equal(section, fenced(diffs.map(item => cutContext(item.diff)).join(''), 'diff'));
 });
 
-test('a resumed ticket\'s payload input holds its held patch whole and only this reviewer\'s earlier findings', async t => {
-  const { f, held } = await resumedBatch(t, { roles: ['security', 'architect'] });
-  const { brief, made } = f.brief('security'), input = inputOf(t, f, made);
+const BIG = Array.from({ length: 2000 }, (_, i) => `// line ${i + 1} of a large synthetic module\n`).join('');
+const HELD_MARK = 'HELD-ONLY-MARK-5Z';
+
+test('over the diff cap, a resumed ticket\'s payload input holds its held patch whole and only this reviewer\'s earlier findings', async t => {
+  const { f, held } = await resumedBatch(t, { roles: ['security', 'architect'], plainBody: BIG });
+  const { brief, made } = briefOf(f), input = inputOf(t, f, made);
   assert.equal(input.tickets.find(item => item.id === 'US-02').resume.patch, readFileSync(join(f.root, held), 'utf8'));
   assert.equal(input.tickets.find(item => item.id === 'US-03').resume, undefined);
   assert.ok(input.earlierFindings.length && input.earlierFindings.every(item => item.reviewer === 'security'), 'every earlier finding is the reviewer\'s');
@@ -118,17 +122,104 @@ test('a snapshot read back has makeSnapshot\'s digest, and a changed file change
   assert.notEqual(changed.files.find(item => item.path === 'src/deep/util.js').digest, made.files.find(item => item.path === 'src/deep/util.js').digest);
 });
 
-test('payloadInput\'s result is accepted by externalPayload for a batch with one plain ticket and one resumed ticket', async t => {
-  const { f, held } = await resumedBatch(t);
-  const { made } = f.brief('security'), input = inputOf(t, f, made);
-  // The fixture's pwd prints the product root itself (no trailing slash), which the payload refuses as an exposure.
+test('a snapshot link whose raw target is not the one makeSnapshot writes, or a special file in its folder, is refused', t => {
+  const product = temp(t, 'rw-ext-prod-'), team = temp(t, 'rw-ext-team-');
+  mkdirSync(join(product, 'src')); writeFileSync(join(product, 'src/store.js'), 'export const list = [];\n'); symlinkSync('store.js', join(product, 'src/alias.js'));
+  execFileSync('git', ['-C', product, 'init', '-q']);
+  const made = snapshotOf(t, product, team), read = () => readSnapshot({ dir: made.dir, productRoot: product, teamRoot: team }), alias = join(made.dir, 'src/alias.js');
+  chmodSync(dirname(alias), 0o755);
+  rmSync(alias); symlinkSync('missing/../store.js', alias);
+  assert.throws(read, /link/);
+  rmSync(alias); symlinkSync('store.js', alias);
+  assert.deepEqual(read(), made, 'the link makeSnapshot wrote reads back as made');
+  execFileSync('mkfifo', [join(made.dir, 'src/pipe')]);
+  assert.throws(read, /special file/);
+});
+
+// The fixture's pwd prints the product root itself (no trailing slash), which the payload refuses as an exposure.
+const withoutPwd = input => ({ ...input, verification: input.verification.filter(run => run.command !== 'pwd') });
+const heldEntries = result => result.manifest.required.filter(entry => entry.source === 'held-patch').map(entry => entry.path);
+
+test('under the diff cap, payloadInput\'s result is accepted by externalPayload and holds no held patch, which the brief does not name', async t => {
+  const { f, held } = await resumedBatch(t, { heldBody: `// ${HELD_MARK}\n`, resumedBody: '// again\n' });
+  assert.ok(readFileSync(join(f.root, held), 'utf8').includes(HELD_MARK), 'the held patch holds the marker the resumed work removed');
+  const { brief, made } = briefOf(f), input = inputOf(t, f, made);
+  assert.ok(!brief.includes(held), 'the internal brief does not name the held patch under the cap');
   assert.deepEqual(externalPayload(input).reasons?.map(reason => reason.code), ['EXPOSURE']);
-  const result = externalPayload({ ...input, verification: input.verification.filter(run => run.command !== 'pwd') });
+  const result = externalPayload(withoutPwd(input));
   assert.equal(result.route, 'external', JSON.stringify(result.reasons));
   const text = result.buffer.toString('utf8');
-  for (const part of ['### US-02: Ticket US-02', '### US-03: Ticket US-03', 'held/US-02.patch', 'S-US-01-1', `+++ b/${PLAIN}`, 'verified-by-kit', '"readBeyondPrompt"', made.briefDigest])
+  for (const part of ['### US-02: Ticket US-02', '### US-03: Ticket US-03', 'S-US-01-1', `+++ b/${PLAIN}`, 'verified-by-kit', '"readBeyondPrompt"', made.briefDigest])
     assert.ok(text.includes(part), part);
+  assert.ok(!text.includes(HELD_MARK) && !text.includes('held/US-02.patch'), 'the held patch is not in the prompt');
   assert.ok(!text.includes(f.root) && !text.includes(f.product), 'no folder of the machine is in the prompt');
-  assert.ok(result.manifest.required.some(entry => entry.source === 'held-patch' && entry.path === 'held/US-02.patch'), 'the held patch is required evidence');
+  assert.deepEqual(heldEntries(result), [], 'no held patch is required evidence');
   assert.ok(existsSync(join(f.root, held)));
+});
+
+test('over the diff cap, the held patch the brief names is in the payload and its manifest', async t => {
+  const { f, held } = await resumedBatch(t, { heldBody: `// ${HELD_MARK}\n`, resumedBody: '// again\n', plainBody: BIG });
+  const { brief, made } = briefOf(f);
+  assert.ok(brief.includes(held), 'the internal brief names the held patch over the cap');
+  const result = externalPayload(withoutPwd(inputOf(t, f, made)));
+  assert.equal(result.route, 'external', JSON.stringify(result.reasons));
+  assert.ok(result.buffer.toString('utf8').includes(HELD_MARK), 'the held patch is in the prompt');
+  assert.deepEqual(heldEntries(result), ['held/US-02.patch']);
+});
+
+test('two resumed tickets whose diffs cross the cap only together each send their held patch', async t => {
+  const f = live(t), second = 'src/list/c.js', half = name => Array.from({ length: 1000 }, (_, i) => `// ${name} line ${i + 1} of resumed work\n`).join('');
+  const { open: one } = await runBatch(f, [ticket('US-01', [PATH], SENSITIVE), ticket('US-04', [second], SENSITIVE)], { [PATH]: '// HELD-MARK-A\n', [second]: '// HELD-MARK-B\n' });
+  const first = f.brief('security');
+  assert.equal(first.errors, undefined, JSON.stringify(first.errors));
+  const report = failing(failing(reportOf(first), 'US-01', SECRET), 'US-04', SECRET);
+  assert.equal(f.judge('security', transcriptOf(f, first, { report })).outcome, 'accepted');
+  close(f, one.runId);
+  const resume = id => ({ resume: `reviews/held/${one.runId}/${id}.patch`, replan });
+  await runBatch(f, [ticket('US-02', [PATH], resume('US-01')), ticket('US-05', [second], resume('US-04'))], { [PATH]: half('a'), [second]: half('b') });
+  const { made } = briefOf(f), whole = made.diffs.map(item => item.diff);
+  assert.ok(whole.every(diff => fenced(cutContext(diff), 'diff').length <= DIFF_CAP) && fenced(cutContext(whole.join('')), 'diff').length > DIFF_CAP, 'each diff fits the cap alone, not together');
+  const result = externalPayload(withoutPwd(inputOf(t, f, made)));
+  assert.equal(result.route, 'external', JSON.stringify(result.reasons));
+  const text = result.buffer.toString('utf8');
+  assert.ok(text.includes('HELD-MARK-A') && text.includes('HELD-MARK-B'), 'both held patches are in the prompt');
+  assert.deepEqual(heldEntries(result).sort(), ['held/US-02.patch', 'held/US-05.patch']);
+});
+
+// A ticket whose generated files are briefed but not flagged: the evidence check verifies only flagged content.
+const GENERATED = { 'src/gen/b.js': '// ORIGINAL-B\n', 'src/gen/alias.js': { link: 'b.js' }, 'src/gen/run.sh': '#!/bin/sh\necho run\n' };
+test('the payload input holds the diffs made with the brief, not the product as it is later', async t => {
+  const f = live(t);
+  writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [], rules: [], adrs: [], generated: ['src/gen/**'] }));
+  await runBatch(f, [ticket('US-01', [PATH, ...Object.keys(GENERATED)], SENSITIVE)], { [PATH]: '// first\n', ...GENERATED });
+  const { made } = briefOf(f);
+  assert.equal(made.errors, undefined);
+  assert.deepEqual(made.tickets[0].flaggedFiles, [PATH], 'the generated files are briefed, not flagged');
+  writeFileSync(join(f.product, 'src/gen/b.js'), '// CHANGED-AFTER-BRIEF\n');
+  rmSync(join(f.product, 'src/gen/alias.js')); symlinkSync('LINK-AFTER-BRIEF', join(f.product, 'src/gen/alias.js'));
+  chmodSync(join(f.product, 'src/gen/run.sh'), 0o755);
+  const diffs = Object.fromEntries(inputOf(t, f, made).diffs.map(item => [item.path, item.diff])), all = Object.values(diffs).join('');
+  assert.ok(diffs['src/gen/b.js'].includes('+// ORIGINAL-B') && diffs['src/gen/alias.js'].includes('+b.js') && diffs['src/gen/run.sh'].includes('new file mode 100644'), 'the original diffs');
+  for (const changed of ['CHANGED-AFTER-BRIEF', 'LINK-AFTER-BRIEF', '100755']) assert.ok(!all.includes(changed), changed);
+});
+
+test('a listed ADR is read only when it is a regular file inside the team or its kit', async t => {
+  const f = live(t), marker = 'TEAM-LEDGER-MARK-8R';
+  await runBatch(f, [ticket('US-01', [PATH], SENSITIVE)], { [PATH]: '// first\n' });
+  const { made } = briefOf(f), outside = temp(t, 'rw-ext-outside-');
+  mkdirSync(join(f.root, 'decisions'), { recursive: true });
+  writeFileSync(join(f.root, 'decisions/0001-regular.md'), '# ADR 0001: regular\n');
+  writeFileSync(join(f.root, 'ledger-synthetic.md'), `${marker}\n`);
+  symlinkSync('../ledger-synthetic.md', join(f.root, 'decisions/0002-link.md'));
+  writeFileSync(join(outside, 'notes.md'), `${marker}\n`); symlinkSync(outside, join(f.root, 'decisions-linked'));
+  const listed = adrs => inputOf(t, f, { ...made, adrs });
+  assert.deepEqual(listed(['decisions/0001-regular.md', 'kit/decisions/0000-template.md']).adrs.map(adr => adr.text),
+    ['# ADR 0001: regular\n', readFileSync(join(f.kit, 'decisions/0000-template.md'), 'utf8')]);
+  for (const path of ['decisions/0002-link.md', 'decisions-linked/notes.md'])
+    assert.throws(() => listed([path]), error => /not deliverable/.test(error.message) && !error.message.includes(marker), path);
+  assert.throws(() => inputOf(t, f, { ...made, diffs: undefined }), /not deliverable/, 'a brief made without its per-path diffs gives nothing to send');
+  const held = patch => inputOf(t, f, { ...made, tickets: [{ ...made.tickets[0], resume: { patch, paths: [PATH] } }] });
+  assert.equal(held('decisions/0001-regular.md').tickets[0].resume.patch, '# ADR 0001: regular\n', 'a held patch is read as a regular file of the team');
+  for (const path of ['decisions/0002-link.md', 'decisions-linked/notes.md'])
+    assert.throws(() => held(path), error => /not deliverable/.test(error.message) && !error.message.includes(marker), `held patch ${path}`);
 });

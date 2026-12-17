@@ -205,15 +205,38 @@ test("the role's own earlier findings on resumed work are sent; another role's f
 test('a held patch of resumed work is given whole and recorded; one naming an excluded path, or one the kit cannot parse, keeps the review internal', t => {
   const fx = fixture(t, { 'src/a.js': 'a\n' }, { 'src/a.js': 'b\n' });
   const patch = 'diff --git a/src/a.js b/src/a.js\n--- a/src/a.js\n+++ b/src/a.js\n@@ -1 +1 @@\n-a\n+HELD-PATCH-MARK\n';
-  const made = input(t, fx, { changed: ['src/a.js'], ticket: { resume: { patch } } });
+  const made = input(t, fx, { changed: ['src/a.js'], ticket: { resume: { patch, paths: ['src/a.js'] } } });
   const sent = externalPayload(made);
   assert.equal(sent.buffer.toString('utf8').includes('+HELD-PATCH-MARK'), true);
   const entry = sent.manifest.required.find(item => item.source === 'held-patch');
   assert.deepEqual(entry, { path: 'held/T-1.patch', source: 'held-patch', reason: 'held-patch', kind: 'text', frozenDigest: `sha256:${createHash('sha256').update(patch).digest('hex')}`, evidence: 'whole' });
   const secret = 'diff --git a/.env b/.env\n--- a/.env\n+++ b/.env\n@@ -1 +1 @@\n-A=1\n+A=2\n';
-  assert.deepEqual(codes(externalPayload({ ...made, tickets: [{ ...made.tickets[0], resume: { patch: secret } }] })), ['REQUIRED_EXCLUDED']);
+  assert.deepEqual(codes(externalPayload({ ...made, tickets: [{ ...made.tickets[0], resume: { patch: secret, paths: ['.env'] } }] })), ['REQUIRED_EXCLUDED']);
   const quoted = 'diff --git "a/src/\\303\\251.js" "b/src/\\303\\251.js"\n--- "a/src/\\303\\251.js"\n+++ "b/src/\\303\\251.js"\n@@ -1 +1 @@\n-a\n+b\n';
-  assert.deepEqual(codes(externalPayload({ ...made, tickets: [{ ...made.tickets[0], resume: { patch: quoted } }] })), ['UNCERTAIN']);
+  assert.deepEqual(codes(externalPayload({ ...made, tickets: [{ ...made.tickets[0], resume: { patch: quoted, paths: ['src/é.js'] } }] })), ['UNCERTAIN']);
+});
+
+const TRADITIONAL = name => `--- a/${name}\n+++ b/${name}\n@@ -1 +1 @@\n-MODE=one\n+MODE=two\n`;
+const resumed = (made, resume) => ({ ...made, tickets: [{ ...made.tickets[0], resume }] });
+
+test('a traditional held patch whose frozen paths name an excluded file keeps the review internal; an eligible one is sent', t => {
+  const fx = fixture(t, { 'src/a.js': 'a\n' }, { 'src/a.js': 'b\n' }), made = input(t, fx, { changed: ['src/a.js'] });
+  assert.deepEqual(codes(externalPayload(resumed(made, { patch: TRADITIONAL('.env'), paths: ['.env'] }))), ['REQUIRED_EXCLUDED']);
+  const sent = externalPayload(resumed(made, { patch: TRADITIONAL('src/a.js'), paths: ['src/a.js'] }));
+  assert.equal(sent.route, 'external', JSON.stringify(sent.reasons));
+  assert.equal(sent.buffer.toString('utf8').includes('+MODE=two'), true);
+});
+
+test('a held patch mixing a Git header for an eligible file and traditional headers for an excluded one keeps the review internal', t => {
+  const fx = fixture(t, { 'src/a.js': 'a\n' }, { 'src/a.js': 'b\n' }), made = input(t, fx, { changed: ['src/a.js'] });
+  const patch = `diff --git a/src/a.js b/src/a.js\n--- a/src/a.js\n+++ b/src/a.js\n@@ -1 +1 @@\n-a\n+b\n${TRADITIONAL('.env')}`;
+  assert.deepEqual(codes(externalPayload(resumed(made, { patch, paths: ['.env', 'src/a.js'] }))), ['REQUIRED_EXCLUDED']);
+});
+
+test('a held patch whose frozen record names no path keeps the review internal as not deliverable', t => {
+  const fx = fixture(t, { 'src/a.js': 'a\n' }, { 'src/a.js': 'b\n' }), made = input(t, fx, { changed: ['src/a.js'] });
+  const patch = 'diff --git a/src/a.js b/src/a.js\n--- a/src/a.js\n+++ b/src/a.js\n@@ -1 +1 @@\n-a\n+b\n';
+  for (const resume of [{ patch }, { patch, paths: [] }]) assert.deepEqual(codes(externalPayload(resumed(made, resume))), ['REQUIRED_UNDELIVERABLE']);
 });
 
 test('source, diffs and findings are framed as quoted data: a fence inside a file cannot close the block it is in', t => {

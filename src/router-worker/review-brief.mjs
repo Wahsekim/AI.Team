@@ -102,20 +102,16 @@ function indexed(product, head, paths, use) {
 }
 // Each path's own diff, renames not followed, so a path's removed lines stay with it.
 const ownDiffs = (diff, head, paths) => paths.map(path => diff('--no-renames', head, '--', path));
-// The whole diff; over the cap, also each path's own.
-function diffOf(product, head, paths) {
+// The whole diff; over the cap, also each path's own. `perPath`: each path's own diff in any case, uncut in `diffs`, as an
+// external review's payload takes it from the same index as the brief.
+function diffOf(product, head, paths, perPath) {
   return indexed(product, head, paths, (diff, ok) => {
-    const whole = diff(head), each = fenced(cutContext(whole.stdout ?? ''), 'diff').length > DIFF_CAP ? ownDiffs(diff, head, paths) : [];
+    const whole = diff(head), over = fenced(cutContext(whole.stdout ?? ''), 'diff').length > DIFF_CAP, each = over || perPath ? ownDiffs(diff, head, paths) : [];
     ok([whole, ...each]);
-    return { whole: cutContext(whole.stdout), files: each.length ? paths.map((path, i) => ({ path, diff: cutContext(each[i].stdout) })) : null };
+    return { whole: cutContext(whole.stdout), files: over ? paths.map((path, i) => ({ path, diff: cutContext(each[i].stdout) })) : null,
+      ...(perPath ? { diffs: paths.map((path, i) => ({ path, diff: each[i].stdout })) } : {}) };
   });
 }
-// Each path's own diff, uncut, as an external review's payload takes it.
-export const pathDiffs = (product, head, paths) => indexed(product, head, paths, (diff, ok) => {
-  const each = ownDiffs(diff, head, paths);
-  ok(each);
-  return paths.map((path, i) => ({ path, diff: each[i].stdout }));
-});
 // The ways one path's diff can be shown, longest first: whole, its removed lines under their hunk headers, a line naming it.
 function blocksOf({ path, diff }) {
   const rows = diff.split('\n'), start = rows.findIndex(row => row.startsWith('@@'));
@@ -200,7 +196,7 @@ export function protocolOf(instance) {
   try { return readFileSync(join(instance, PROTOCOL), 'utf8'); } catch { return readFileSync(join(KIT, KIT_PROTOCOL), 'utf8'); }
 }
 
-export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named = [], run = runCommands }) {
+export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named = [], run = runCommands, pathDiffs = false }) {
   try {
     let instance;
     try { instance = instanceOf(resolve(teamRoot), instanceRoot); } catch (error) { need(false, `The two-root layout is required (${error.message})`); }
@@ -269,7 +265,7 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
 
     const rules = batch.review.rules.filter(rule => rule.reviewer === reviewer), adrs = batch.review.adrs.map(path => join(instance, path));
     const protocol = protocolOf(instance);
-    const attempt = entries.length + 1, diff = diffOf(product, batch.productHead, briefed);
+    const attempt = entries.length + 1, diff = diffOf(product, batch.productHead, briefed, pathDiffs);
     const earlier = earlierOf(instance, reviewer, tickets);
     const body = render({ instance, batch, reviewer, attempt, tickets, diff, rules, adrs, verification, dropped, protocol, reading: wrapperReading(instance, wrapper), retryReason, earlier }), briefDigest = digest(body);
     const kept = keepBrief(briefFileOf(instance, batch.runId, reviewer, attempt), body, briefDigest);
@@ -284,9 +280,10 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
     const failed = verification.filter(entry => entry.exit !== 0 || entry.timedOut).map(entry => `${plain(entry.command)} (${entry.timedOut ? 'timed out' : `exit ${entry.exit}`})`);
     const notice = failed.length ? `A verification command failed or timed out when this brief was made: ${failed.join(', ')}. If it is flaky or its cause is gone, brief again with: rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root> before dispatching the reviewer; resolve reads the latest brief of any reviewer.` : undefined;
     // In memory only, for an external review of this brief (payloadInput, external-inputs.mjs).
-    const made = { batch, reviewer, attempt, briefDigest, paths: briefed, content: recorded, rules, adrs: batch.review.adrs, verification, env, earlier,
+    // A ticket's `resume` is here only when the brief names its held patch: over the cap (render).
+    const made = { batch, reviewer, attempt, briefDigest, paths: briefed, content: recorded, rules, adrs: batch.review.adrs, verification, env, earlier, ...(diff.diffs ? { diffs: diff.diffs } : {}),
       tickets: tickets.map(({ ticket, frozen, elective: chosenElectively, flaggedFiles }) => ({ id: ticket.id, title: frozen.title, goal: frozen.goal, acceptance: frozen.acceptance,
-        elective: chosenElectively, changedPaths: ticket.changedPaths, flaggedFiles, ...(frozen.resume ? { resume: frozen.resume } : {}) })) };
+        elective: chosenElectively, changedPaths: ticket.changedPaths, flaggedFiles, ...(frozen.resume && diff.files ? { resume: frozen.resume } : {}) })) };
     return { ...kept, record, made, ...(notice ? { notice } : {}) };
   } catch (error) {
     return { errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The brief could not be made: ${error?.code ?? error?.message}`, ...(error instanceof Refusal ? error.detail : {}) }] };
