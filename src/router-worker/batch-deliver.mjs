@@ -16,7 +16,7 @@ export const DELIVER_COMMAND = 'rw-batch.mjs deliver --instance <instance-root> 
 const LEDGER = 'pm-decisions.md', MODE_FILE = 'profiles/team-mode.json', STATEMENT = "the PM's statement; the kit cannot see the pipeline or the forge";
 // How far back on the target branch a squashed merge is looked for.
 const SQUASH_SCAN = 500;
-const REMOTE_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._/-]+$/;
+const REMOTE_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._/#-]+$/;
 class Refusal extends Error {}
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
