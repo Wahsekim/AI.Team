@@ -70,7 +70,7 @@ const PROVIDERS = { external: 'codex', internal: 'internal' };
 // The current claim of the brief whose digest is `briefDigest`, or null; a list that is not a valid history refuses.
 export function currentClaim(instance, ids, briefDigest) {
   const list = claimsOf(instance, ids);
-  const valid = list.every((entry, i) => entry.seq === i + 1 && entry.supersedes === (i ? i : undefined) && Object.hasOwn(PROVIDERS, entry.route)
+  const valid = list.every((entry, i) => entry.seq === i + 1 && entry.supersedes === (i ? i : undefined) && typeof entry.route === 'string' && Object.hasOwn(PROVIDERS, entry.route)
     && PROVIDERS[entry.route] === entry.provider && entry.briefDigest === briefDigest);
   if (!valid) throw new Error(`${EXTERNAL_FILE} holds claims of ${claimKey(ids)} that are not a valid history for its brief ${briefDigest}; nothing was done`);
   return list.at(-1) ?? null;

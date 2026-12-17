@@ -49,7 +49,8 @@ function firstOf(judged, files, validate) {
   if (stream.malformed || stream.disordered || !stream.session || stream.turns !== 1 || stream.completed !== 1)
     return internal('final-message', `the event stream is incomplete or inconsistent (${stream.threads} thread(s), ${stream.turns} turn(s) started, ${stream.completed} completed${stream.malformed ? ', a line is not an event' : ''})`, usage);
   if (message.problem) return internal('final-message', message.problem, usage);
-  if (validate(message.value) !== true) return internal('final-message', 'the final message does not pass the caller\'s validation', usage);
+  const valid = validate(message.value);
+  if (valid !== true) return internal('final-message', typeof valid === 'string' ? valid : 'the final message does not pass the caller\'s validation', usage);
   return answered({ session: stream.session, usage, message: message.value, files: { stream: files.stream, last: files.last }, streamed: judged.streamed });
 }
 

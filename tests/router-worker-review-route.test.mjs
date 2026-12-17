@@ -16,8 +16,8 @@ import { acquireLease, releaseLease } from '../src/router-worker/lease.mjs';
 import { briefsOf, verdictsOf } from '../src/router-worker/review-judge.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { VERDICTS_FILE, BATCH_FILE, AFTER_FILE, REVIEW_FILE } from '../src/router-worker/batch.mjs';
-import { git } from './fixtures/router-worker/standing-team.mjs';
-import { live, ticket, runBatch, transcriptOf, reportOf, failing, refusal } from './fixtures/router-worker/review.mjs';
+import { git, afterBatch } from './fixtures/router-worker/standing-team.mjs';
+import { live, ticket, runBatch, engineRun, transcriptOf, reportOf, failing, refusal } from './fixtures/router-worker/review.mjs';
 import { SECRET } from './fixtures/router-worker/dialogue.mjs';
 import { setup, turn, until } from './support/codex-harness.mjs';
 import { SYNTHETIC } from './support/external-synthetic.mjs';
@@ -460,6 +460,58 @@ test('a claim history that is not valid is refused by review-brief and by review
   released(r.f);
   const made = r.f.brief('security'), transcript = transcriptOf(r.f, made);
   for (const [name, list] of Object.entries(histories(made.record.briefDigest))) {
+    writeFileSync(join(r.f.root, EXTERNAL_FILE), JSON.stringify({ schemaVersion: 1, runId: r.open.runId, failure: null, calls: {}, claims: { 'security-1': list } }) + '\n');
+    assert.match(refusal(await r.route('security')).reason, new RegExp(EXTERNAL_FILE), name);
+    assert.match(refusal(r.f.judge('security', transcript)).reason, new RegExp(EXTERNAL_FILE), name);
+  }
+  assert.equal(verdictsOf(r.f.root, r.open.runId).length, 0); assert.equal(r.s.callsOf().length, 0);
+});
+
+// A committed large file the ticket replaces with a link: its diff, over the cap, omits the link's added line, so the link is
+// required and named, unflagged.
+const LINK = 'src/list/c.js';
+const linkCapped = async f => {
+  mkdirSync(join(f.product, 'src/list'), { recursive: true }); writeFileSync(join(f.product, LINK), BIG);
+  git(f.product, 'add', LINK); git(f.product, 'commit', '-qm', 'a large synthetic module');
+  const { open, result } = await engineRun(f, [ticket('US-01', [AUTH, LINK])], { [AUTH]: '// a\n' });
+  rmSync(join(f.product, LINK)); symlinkSync('token.js', join(f.product, LINK));
+  const after = afterBatch({ ...f.common, result });
+  assert.equal(after.errors, undefined, JSON.stringify(after.errors));
+  return { open, after };
+};
+
+test('a required link the capped diff omits is bound by its raw target: retargeted or deleted after the call settled, it is not judged', async t => {
+  for (const change of ['retarget', 'delete']) {
+    const r = await routed(t, { batch: linkCapped, calls: [answered(), answered()] });
+    assert.equal(await killed(t, r, { file: EXTERNAL_FILE, when: 'after', nth: 4 }).ended, 'SIGKILL', change);
+    assert.deepEqual([requiredOf(r, LINK)?.reason, requiredOf(r, LINK)?.kind, requiredOf(r, LINK)?.evidence], ['diff-omits-added-lines', 'link', 'named'], change);
+    rmSync(join(r.f.product, LINK));
+    if (change === 'retarget') symlinkSync('./token.js', join(r.f.product, LINK));
+    assert.match(refusal(await r.route('security')).reason, new RegExp(`${LINK}.*changed`), change);
+    assert.equal(verdictsOf(r.f.root, r.open.runId).length, 0, change);
+    if (change === 'retarget') rmSync(join(r.f.product, LINK));
+    symlinkSync('token.js', join(r.f.product, LINK));
+    const done = await r.route('security');
+    assert.equal(done.verdict?.outcome, 'accepted', JSON.stringify(done.errors ?? done.fallback)); assert.equal(r.s.callsOf().length, 1, change);
+  }
+});
+
+test('an answer that does not list a required file as read is settled as an invalid final message: after a kill, Architect routed first is internal', async t => {
+  const r = await routed(t, { batch: capped, calls: [answered('flagged-only'), answered()] });
+  // The fourth write of the state settles the call.
+  assert.equal(await killed(t, r, { file: EXTERNAL_FILE, when: 'after', nth: 4 }).ended, 'SIGKILL');
+  assert.deepEqual([r.state().calls['security-1-first'].result.outcome, r.state().failure?.failure], ['internal', 'final-message']);
+  const next = await r.route('architect', { tickets: ['US-01'] });
+  internalBrief(next); assert.equal(r.claims('architect').at(-1).reason.code, 'batch-failure');
+  assert.equal(r.state().failure.failure, 'final-message'); assert.equal(r.s.callsOf().length, 1);
+});
+
+test('a claim whose route or provider is not a string is refused, though it names a known pair once coerced', async t => {
+  const r = await routed(t);
+  released(r.f);
+  const made = r.f.brief('security'), transcript = transcriptOf(r.f, made);
+  for (const [name, entry] of Object.entries({ 'a route list': { route: ['external'], provider: 'codex' }, 'a provider list': { route: 'internal', provider: ['internal'] } })) {
+    const list = [{ seq: 1, ...entry, briefDigest: made.record.briefDigest, claimedAt: 'x', reason: { row: 'r', code: 'role', detail: 'd' } }];
     writeFileSync(join(r.f.root, EXTERNAL_FILE), JSON.stringify({ schemaVersion: 1, runId: r.open.runId, failure: null, calls: {}, claims: { 'security-1': list } }) + '\n');
     assert.match(refusal(await r.route('security')).reason, new RegExp(EXTERNAL_FILE), name);
     assert.match(refusal(r.f.judge('security', transcript)).reason, new RegExp(EXTERNAL_FILE), name);
