@@ -62,7 +62,7 @@ of reason on standard error; it exits 0 only when all pass.
 | `document-check` | no `TICKET_FILES_FAILED`, and the committed note holds a relative link that resolves in the commit |
 | `reviewers-required` | the note required every reviewer |
 | `review-<reviewer>` | the reviewer has an accepted verdict that passed the ticket |
-| `transcript-<reviewer>` | the transcript the verdict was judged from is still there, unchanged. For an external review it is the first call's stream, kept by path and digest after the archive removes the snapshot |
+| `transcript-<reviewer>` | the transcript the verdict was judged from is still there, unchanged. For an external review it is the first call's stream, kept by path and digest after disposal removes the snapshot, which it does only once the review is final in the archived `reviews.json` |
 | `external-<reviewer>` | only for a review whose verdict names the external reviewer (`provider`): the current claim of its brief in the archived `external.json` is external with a sealed manifest, its first call was answered, its stream is intact and the call recorded a usage. The reason names which failed |
 | `routed-<reviewer>` | only for a role the frozen setting routes to the external reviewer: no brief of that role fell back to the internal reviewer. A fallback fails it and names its code and row. A kit with the release flag off routes no role and has no such check |
 | `one-commit` | the commit record is chained to the batch and `after`, holds one commit, of the ticket, that the product holds, and nothing held, left or escalated |
