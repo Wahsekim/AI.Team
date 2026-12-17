@@ -144,7 +144,7 @@ function upkeepShare(business) {
 }
 
 // The cause a review flag names: a trigger id, or what the ticket declared.
-export const causeOf = entry => entry.trigger ?? `declared ${entry.declared}`;
+export const causeOf = entry => entry.trigger ?? (entry.heldBy ? 'held work' : `declared ${entry.declared}`);
 
 function reviewMeasures(business) {
   const closed = business.filter(run => run.after), total = business.length;
