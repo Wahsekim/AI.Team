@@ -22,8 +22,10 @@ export const reportSchema = object({ schemaVersion: { type: 'integer', enum: [2]
 export const secondSchema = object({ schemaVersion: { type: 'integer', enum: [1] }, reviewer: text, objectionDigest: text,
   answers: list(object({ id: text, answer: oneOf(['withdrawn', 'lowered', 'kept']), reason: text })), findings: list(finding) });
 
-// The final message is the provider's: any value, and a check that throws on it refuses it.
-const holds = check => value => { try { return value !== null && typeof value === 'object' && !Array.isArray(value) && check(value); } catch { return false; } };
+// The final message is the provider's: any value, and a check that throws on it refuses it. JSON's 1e400 parses to
+// Infinity, which the internal sealing throws on.
+const finite = value => typeof value === 'number' ? Number.isFinite(value) : value === null || typeof value !== 'object' || Object.values(value).every(finite);
+const holds = check => value => { try { return value !== null && typeof value === 'object' && !Array.isArray(value) && finite(value) && check(value); } catch { return false; } };
 
 // `brief`: the sealed brief record; `product`: the product root the flagged files are read from.
 export const firstValidator = (brief, product) => holds(report => Array.isArray(report.readBeyondPrompt) && report.readBeyondPrompt.every(path => typeof path === 'string')
