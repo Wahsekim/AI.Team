@@ -86,13 +86,14 @@ export function recordExecutable({ instance, candidate, base = userBase(), testO
 export function setupStatus(instance, base, testOnlyIdentify) {
   const paths = setupPaths(instance, base), read = readPin(instance, base), setting = readSetting(instance);
   const executableProblem = read.pin ? trusted(read.pin, testOnlyIdentify).problem ?? null : null;
-  let homeExists = false, login = false, homeProblem = null;
-  try { homeExists = lstatSync(paths.home, { throwIfNoEntry: false })?.isDirectory() === true; login = homeExists && loginPresent(paths.home); }
-  catch (error) { homeProblem = `${paths.home} cannot be read (${error.code ?? 'unknown'})`; }
+  // `blocked`: the folder whose reading failed, the setup folder until the home is found.
+  let homeExists = false, login = false, homeProblem = null, blocked = paths.dir;
+  try { homeExists = lstatSync(paths.home, { throwIfNoEntry: false })?.isDirectory() === true; blocked = paths.home; login = homeExists && loginPresent(paths.home); }
+  catch (error) { homeProblem = `${blocked} cannot be read (${error.code ?? 'unknown'})`; }
   const todo = [
-    ...(homeProblem ? [`chmod 700 ${quoted(paths.dir)}`] : []),
+    ...(homeProblem ? [`chmod 700 ${quoted(blocked)}`] : []),
     ...(read.problem || executableProblem || !homeExists ? [`node kit/scripts/external-reviewer.mjs setup --instance ${quoted(instance)}`] : []),
-    ...(homeExists && !login ? [loginCommand(paths.home)] : []),
+    ...(homeExists && !login && !homeProblem ? [loginCommand(paths.home)] : []),
   ];
   return { dir: paths.dir, home: paths.home, pin: read.pin ?? null, pinProblem: read.problem ?? null, executableProblem, homeExists, homeProblem, loginPresent: login,
     setting: setting.refusal ?? settingLine(setting.setting), todo };

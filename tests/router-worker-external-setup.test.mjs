@@ -206,3 +206,12 @@ test('status reports a setup folder it cannot read as what the owner must fix', 
   assert.match(status.homeProblem, /cannot be read/);
   assert.ok(status.todo.some(step => step.includes(`chmod 700 '${m.paths.dir}'`)), JSON.stringify(status.todo));
 });
+
+test('status names the home when the home cannot be read and its folder can, and gives no login advice until it can', t => {
+  const m = machine(t);
+  m.record(); chmodSync(m.paths.home, 0o000);
+  let status;
+  try { status = setupStatus(m.team, m.base, identify); } finally { chmodSync(m.paths.home, 0o700); }
+  assert.match(status.homeProblem, new RegExp(`^${m.paths.home} cannot be read`));
+  assert.deepEqual(status.todo, [`chmod 700 '${m.paths.home}'`]);
+});

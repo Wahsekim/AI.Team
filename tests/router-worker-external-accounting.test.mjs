@@ -263,7 +263,7 @@ test('An escalation of a finding the external reviewer kept names the second str
   const [finding] = r.f.lines('reviews/findings.jsonl');
   assert.equal(finding.result, 'escalated');
   assert.deepEqual(finding.rationale.transcript, { file: paths.first.stream, digest: bytesDigest(first) });
-  assert.deepEqual(finding.rationale.answerTranscript, { file: paths.second.stream, digest: bytesDigest(stream) });
+  assert.deepEqual(finding.rationale.answerTranscript, { file: paths.second.stream, bytes: stream.length, digest: bytesDigest(stream) });
   assert.deepEqual(judged.tickets[0].findings[0].rationale, finding.rationale);
   const todo = JSON.parse(r.f.read('owner-todo.json')).items.find(item => item.title.includes('S-US-01-1'));
   assert.ok(todo.steps[0].text.includes(`${paths.first.stream} (${bytesDigest(first)})`) && todo.steps[0].text.includes(`${paths.second.stream} (${bytesDigest(stream)})`), todo.steps[0].text);

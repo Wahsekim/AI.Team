@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { bytesDigest } from '../loop/contracts.mjs';
 import { readingOf } from './read-coverage.mjs';
@@ -56,15 +56,21 @@ export function patchPaths(patch) {
   return [...paths];
 }
 
+// A link's content is its raw target, what readlink gives, not the file it points to; null when it is no longer a link.
+export const linkDigest = (product, path) => { try { return bytesDigest(readlinkSync(join(product, path), { encoding: 'buffer' })); } catch { return null; } };
+
 const DESCRIBED = { binary: 'a binary file: named, not shown', link: target => `a symbolic link to ${target}: named, its target is its content`, deleted: 'deleted by the ticket: nothing to show' };
 
 // One required product path: its manifest entry and the prompt's evidence of it, or the reason it cannot be given.
-function productEvidence({ snapshot, content, omitted }, path, reason) {
+function productEvidence({ snapshot, content, omitted, productRoot }, path, reason) {
   if (!eligible(snapshot, path)) return { refusal: [CODES.REQUIRED_EXCLUDED, `${path} is required but outside the snapshot`] };
   if (!Object.hasOwn(content, path)) return { refusal: [CODES.CONTENT_CHANGED, `${path} has no frozen content digest`] };
   const frozen = content[path], held = snapshot.files.find(item => item.path === path), changed = [CODES.CONTENT_CHANGED, `${path} changed since it was frozen`];
   const entry = (kind, evidence) => ({ path, source: 'product', reason, kind, frozenDigest: frozen, evidence });
-  if (held?.link) return frozen === null ? { entry: entry('link', 'named'), named: `${path}: ${DESCRIBED.link(held.link)}` } : { refusal: changed };
+  if (held?.link) {
+    const target = frozen === null ? linkDigest(productRoot, path) : null;
+    return target ? { entry: { ...entry('link', 'named'), frozenDigest: target }, named: `${path}: ${DESCRIBED.link(held.link)}` } : { refusal: changed };
+  }
   if (!held) return frozen === null ? { entry: entry('deleted', 'named'), named: `${path}: ${DESCRIBED.deleted}` } : { refusal: changed };
   if (held.digest !== frozen) return { refusal: changed };
   const { kind } = readingOf(snapshot.dir, { content, links: {} }, path);
@@ -79,21 +85,23 @@ function productEvidence({ snapshot, content, omitted }, path, reason) {
 
 // Every required path of the review, its manifest entry and its evidence; `refusals` when any cannot be given.
 export function evidenceOf(input, omitted) {
-  const { snapshot, content, tickets, adrs, earlierFindings = [], reviewer } = input;
+  const { snapshot, content, tickets, adrs, earlierFindings = [], reviewer, productRoot } = input;
   const refusals = [], entries = [], whole = [], named = [], patches = [];
   const product = new Map();
   for (const [path, reason] of [...tickets.flatMap(ticket => ticket.flaggedFiles.map(item => [item, 'flagged'])), ...omitted.map(item => [item, 'diff-omits-added-lines'])])
     if (!product.has(path)) product.set(path, reason);
   for (const [path, reason] of product) {
-    const found = productEvidence({ snapshot, content, omitted }, path, reason);
+    const found = productEvidence({ snapshot, content, omitted, productRoot }, path, reason);
     if (found.refusal) { refusals.push(found.refusal); continue; }
     entries.push(found.entry);
     if (found.whole) whole.push(found.whole); else named.push(found.named);
   }
   for (const ticket of tickets.filter(item => item.resume?.patch !== undefined)) {
-    const { patch } = ticket.resume, path = `held/${ticket.id}.patch`, names = patchPaths(patch);
+    const { patch, paths: frozen } = ticket.resume, path = `held/${ticket.id}.patch`, names = patchPaths(patch);
+    if (!Array.isArray(frozen) || !frozen.length) { refusals.push([CODES.REQUIRED_UNDELIVERABLE, `${path} has no paths frozen with it`]); continue; }
     if (names === null) { refusals.push([CODES.UNCERTAIN, `${path} has a file header the kit cannot parse`]); continue; }
-    const outside = names.filter(name => !eligible(snapshot, name));
+    // The paths Git applied when the batch froze the resume, besides the headers parsed: a traditional patch has no Git header.
+    const outside = [...new Set([...frozen, ...names])].filter(name => !eligible(snapshot, name));
     if (outside.length) { refusals.push([CODES.REQUIRED_EXCLUDED, `${path} changes ${outside.join(', ')}, outside the snapshot`]); continue; }
     entries.push({ path, source: 'held-patch', reason: 'held-patch', kind: 'text', frozenDigest: bytesDigest(Buffer.from(patch)), evidence: 'whole' });
     patches.push({ path, text: patch });

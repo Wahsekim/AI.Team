@@ -49,8 +49,9 @@ function firstOf(judged, files, validate) {
   if (stream.malformed || stream.disordered || !stream.session || stream.turns !== 1 || stream.completed !== 1)
     return internal('final-message', `the event stream is incomplete or inconsistent (${stream.threads} thread(s), ${stream.turns} turn(s) started, ${stream.completed} completed${stream.malformed ? ', a line is not an event' : ''})`, usage);
   if (message.problem) return internal('final-message', message.problem, usage);
-  if (validate(message.value) !== true) return internal('final-message', 'the final message does not pass the caller\'s validation', usage);
-  return answered({ session: stream.session, usage, message: message.value, files: { stream: files.stream, last: files.last } });
+  const valid = validate(message.value);
+  if (valid !== true) return internal('final-message', typeof valid === 'string' ? valid : 'the final message does not pass the caller\'s validation', usage);
+  return answered({ session: stream.session, usage, message: message.value, files: { stream: files.stream, last: files.last }, streamed: judged.streamed });
 }
 
 export async function firstCall(input) {
@@ -80,7 +81,7 @@ function secondOf(judged, files, session, validate) {
   if (stream.disordered || stream.turns !== 1 || stream.completed !== 1) return unaccepted('turns', `${stream.turns} turn(s) started, ${stream.completed} completed${stream.disordered ? ', out of order' : ''}`, { usage });
   if (message.problem) return unaccepted('final-message', message.problem, { usage });
   if (validate(message.value) !== true) return unaccepted('final-message', 'the final message does not pass the caller\'s validation', { usage });
-  return answered({ session, usage, message: message.value, files: { stream: files.stream, last: files.last } });
+  return answered({ session, usage, message: message.value, files: { stream: files.stream, last: files.last }, streamed: judged.streamed });
 }
 
 export async function continueCall(input) {
@@ -108,7 +109,7 @@ export async function continueCall(input) {
     if (changed) return settle(unaccepted('store', changed));
     const executable = { ...first.executable, path: trust.path }, argv = adapter.second({ dir: paths.snapshot, schema: files.schema, last: files.last, session });
     held = true;
-    const judged = await launch({ input, paths, files, argv, adapter, executable, kind: 'second', entry: { claimTaken: true, executable: manifestOf(executable) }, baseline: first.result.usage.cumulative });
+    const judged = await launch({ input, paths, files, argv, adapter, executable, kind: 'second', entry: { claimTaken: true, briefDigest: input.briefDigest, executable: manifestOf(executable) }, baseline: first.result.usage.cumulative });
     held = judged.unproved === true;
     const result = held ? unaccepted('call', judged.failure ? judged.detail : 'the end of the reviewer\'s process group was not established', { failure: 'timeout', usage: judged.usage })
       : secondOf(judged, files, session, input.validate), grew = result.outcome === 'answered' ? sealGrew(seal) : null;

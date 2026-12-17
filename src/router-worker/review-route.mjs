@@ -10,19 +10,19 @@ import { briefsOf, verdictsOf, briefFileOf, inReview, record, lockedIn, derive, 
 import { routedSetting } from './external-setting.mjs';
 import { setupPaths, readPin } from './external-setup.mjs';
 import { loginPresent } from './codex-home.mjs';
-import { reviewPaths, claimsOf, claimBrief, sealManifest, batchFailure, callOf } from './external-call-state.mjs';
+import { reviewPaths, claimsOf, currentClaim, claimBrief, sealManifest, batchFailure, callOf, settleStopped } from './external-call-state.mjs';
 import { FAILURES } from './external-call-shapes.mjs';
 import { CODES } from './external-evidence.mjs';
 import { makeSnapshot } from './external-snapshot.mjs';
-import { payloadInput } from './external-inputs.mjs';
+import { payloadInput, requiredNow } from './external-inputs.mjs';
 import { externalPayload } from './external-payload.mjs';
 import { reportSchema, firstValidator } from './external-report.mjs';
 import { firstCall } from './codex-calls.mjs';
 
 // ADR 0012 decisions 17 and 18: review-brief routes a batch review. Each brief gets a dispatch claim before either provider
 // is launched; a fallback is a claim that supersedes it and names its reason; a brief has one first call, also across a kill.
-// The command lease of decision 5 is held from the reading of the claims to the last write, except while reviewBrief runs,
-// which takes it itself. `testOnly` is for tests alone: `setting` replaces the frozen one, `base` is the setup base, and
+// The command lease of decision 5 is held from the reading of the claims to the last write, the brief and the call included,
+// so that two commands never route at once. `testOnly` is for tests alone: `setting` replaces the frozen one, `base` is the setup base, and
 // `identify` and `process` go to firstCall.
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
 const ROLE_ROW = 'Setting off or role not listed', DISCLOSURE_ROW = 'Disclosure check finds something or cannot run (decision 20)';
@@ -62,8 +62,9 @@ function internalReason(route, brief, made) {
   const { instance, reviewer, setting, batch, testOnly } = route;
   if (!setting.roles.includes(reviewer)) return { row: ROLE_ROW, code: 'role', detail: `${reviewer} is not in roles of the frozen setting` };
   // Decision 18: a review switched to the internal reviewer keeps it for both internal attempts.
+  const briefs = briefsOf(instance, reviewer, batch.runId);
   for (let attempt = brief.attempt - 1; attempt >= 1; attempt--) {
-    const earlier = claimsOf(instance, { runId: batch.runId, reviewer, attempt }).at(-1);
+    const earlier = currentClaim(instance, { runId: batch.runId, reviewer, attempt }, briefs[attempt - 1]?.briefDigest);
     if (earlier?.route === 'internal') return earlier.reason;
   }
   const failed = batchFailure(instance, batch.runId);
@@ -77,26 +78,39 @@ function internalReason(route, brief, made) {
   return null;
 }
 
+const wholeOf = manifest => (manifest?.required ?? []).filter(entry => entry.evidence === 'whole').map(entry => entry.path);
 function callInput(route, brief, payload) {
   const { instance, batch, reviewer, setting, testOnly } = route;
   return { instance, runId: batch.runId, reviewer, attempt: brief.attempt, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin,
-    payload, schema: reportSchema, validate: firstValidator(brief, route.product), timeoutSeconds: setting.timeoutSeconds, briefDigest: brief.briefDigest,
+    payload, schema: reportSchema, validate: firstValidator(brief, route.product, wholeOf(payload?.manifest)), timeoutSeconds: setting.timeoutSeconds, briefDigest: brief.briefDigest,
     testOnlyIdentify: testOnly.identify, testOnlyProcess: testOnly.process };
 }
 
-// The judged first answer, recorded as the brief's provisional verdict with the call's stream as its transcript.
-function recordAnswer(route, brief, answer) {
+// Decision 21: the paths of the sealed manifest whose content is not the frozen one. That the report lists as read each path
+// the payload holds whole is the call's validator's check, so an answer settled as answered never lacks one.
+function changedEvidence(route, manifest) {
+  const now = requiredNow({ instance: route.instance, product: route.product, batch: route.batch }, manifest.required);
+  return manifest.required.filter((entry, i) => now[i] !== entry.frozenDigest).map(entry => entry.path);
+}
+// The judged first answer, recorded as the brief's provisional verdict with the stream bytes the adapter judged as its
+// transcript. The brief on disk must be the one claimed and called with.
+function recordAnswer(route, brief, claim, answer) {
   return lockedIn(route.instance, () => {
     const context = inReview({ teamRoot: route.teamRoot, instanceRoot: route.instanceRoot, reviewer: route.reviewer });
     need(context.state === 'briefed' && context.brief?.attempt === brief.attempt, `${route.reviewer}'s brief ${brief.attempt} is no longer the one to judge; nothing was recorded`);
-    const moved = changedSince(route.product, context.brief);
+    const call = callOf(route.instance, idsOf(route, brief), 'first'), named = [['the claim', claim.briefDigest], ['the recorded call', call?.briefDigest]].filter(([, value]) => value !== context.brief.briefDigest);
+    need(context.brief.runId === route.batch.runId && !named.length, `${named.map(([who]) => who).join(' and ')} name another brief digest than ${route.reviewer}'s brief ${brief.attempt} of run ${route.batch.runId} (${context.brief.briefDigest}); nothing was recorded`);
+    need(claim.manifest, `${route.reviewer}'s brief ${brief.attempt} has no sealed manifest; nothing was recorded`);
+    const moved = [...new Set([...changedSince(route.product, context.brief), ...changedEvidence(route, claim.manifest)])];
     need(!moved.length, `${moved.slice(0, 5).map(plain).join(', ')} changed since the brief; the review would not judge what is committed. Restore it, then run review-brief again`);
-    const derived = derive(answer.message, context.brief, route.reviewer, route.product, 2), bytes = readFileSync(answer.files.stream);
+    const { streamed } = answer, bytes = readFileSync(answer.files.stream);
+    need(streamed && bytes.length >= streamed.bytes && bytesDigest(bytes.subarray(0, streamed.bytes)) === streamed.digest, `The event stream of ${route.reviewer}'s call is not the one the kit judged when it settled the call; nothing was recorded`);
+    const derived = derive(answer.message, context.brief, route.reviewer, route.product, 2);
     return { verdict: record(context, route.reviewer, { refusals: derived.refusals, tickets: derived.tickets, provider: 'codex',
-      transcript: { file: answer.files.stream, bytes: bytes.length, digest: bytesDigest(bytes) }, reportDigest: digest(answer.message) }) };
+      transcript: { file: answer.files.stream, bytes: streamed.bytes, digest: streamed.digest }, reportDigest: digest(answer.message) }) };
   });
 }
-const afterCall = (route, brief, claim, result) => result.outcome === 'answered' ? recordAnswer(route, brief, result)
+const afterCall = (route, brief, claim, result) => result.outcome === 'answered' ? recordAnswer(route, brief, claim, result)
   : fallBack(route, brief, claim, failureReason(result.failure, result.detail));
 
 // What a claim left when the command that made it ended: nothing is launched again.
@@ -131,36 +145,38 @@ async function send(route, brief, made) {
   const { payload, reason: kept } = payloadOf(route, brief, made);
   if (kept) return fallBack(route, brief, claim, kept);
   sealManifest(route.instance, idsOf(route, brief), payload.manifest);
-  return afterCall(route, brief, claim, await firstCall(callInput(route, brief, payload)));
+  return afterCall(route, brief, { ...claim, manifest: payload.manifest }, await firstCall(callInput(route, brief, payload)));
 }
 
 // The latest brief's claim completed, the latest brief routed for --dispatch, or null when a new brief is due.
 async function openClaim(context, dispatch) {
   const { instance, batch, reviewer } = context, latest = briefsOf(instance, reviewer, batch.runId).at(-1);
   if (!latest) { need(!dispatch, `${reviewer} has no brief to dispatch`); return null; }
-  const claims = claimsOf(instance, idsOf(context, latest)), judged = verdictsOf(instance, batch.runId).some(entry => entry.reviewer === reviewer && entry.briefAttempt === latest.attempt);
-  if (claims.length && !judged) return complete(context, latest, claims.at(-1));
+  const claim = currentClaim(instance, idsOf(context, latest), latest.briefDigest), judged = verdictsOf(instance, batch.runId).some(entry => entry.reviewer === reviewer && entry.briefAttempt === latest.attempt);
+  if (claim && !judged) return complete(context, latest, claim);
   if (!dispatch) return null;
-  need(!claims.length && !judged, `${reviewer}'s brief ${latest.attempt} was already routed or judged; --dispatch sends only a brief kept unclaimed`);
+  need(!claim && !judged, `${reviewer}'s brief ${latest.attempt} was already routed or judged; --dispatch sends only a brief kept unclaimed`);
   return send(context, latest, null);
 }
 
 export async function routeBrief({ teamRoot, instanceRoot, reviewer, tickets = [], dispatch = false, testOnly = {} }) {
-  let instance = null, batch = null;
-  try { instance = instanceOf(resolve(teamRoot), instanceRoot); ({ batch } = openBatch(teamRoot, instanceRoot)); } catch { /* reviewBrief says why */ }
+  let instance = null, opened = null;
+  try { instance = instanceOf(resolve(teamRoot), instanceRoot); opened = openBatch(teamRoot, instanceRoot); } catch { /* reviewBrief says why */ }
+  const batch = opened?.batch ?? null;
   const setting = instance && batch ? settingOf(batch, testOnly) : null;
-  if (!setting) return dispatch ? refuse(new Refusal('--dispatch sends a brief kept unclaimed by the external reviewer\'s routing, which is off for this batch: review-brief prints every brief to dispatch')) : reviewBrief({ teamRoot, instanceRoot, reviewer, tickets });
+  if (!setting) return dispatch ? refuse(new Refusal('--dispatch sends a brief kept unclaimed by the external reviewer\'s routing, which is off for this batch: review-brief prints every brief to dispatch')) : reviewBrief({ teamRoot, instanceRoot, reviewer, tickets, opened });
   const context = { teamRoot, instanceRoot, instance, batch, reviewer, setting, testOnly, product: batch.productRoot };
   try {
-    const open = await leased(context, () => openClaim(context, dispatch));
-    if (open) return open;
-    const made = reviewBrief({ teamRoot, instanceRoot, reviewer, tickets, routed: true });
-    if (made.errors) return made;
-    if (made.notice) return { notice: made.notice, unclaimed: `Nothing launched: ${reviewer}'s brief ${made.record.attempt} is kept unclaimed. Brief again with: rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root>, or send it as it stands with: rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root> --dispatch` };
-    return await leased(context, () => {
-      const latest = briefsOf(instance, reviewer, batch.runId).at(-1);
-      need(latest?.attempt === made.record.attempt && !claimsOf(instance, idsOf(context, latest)).length, `${reviewer}'s brief ${made.record.attempt} is no longer the latest unclaimed one; nothing launched. Run review-brief again`);
-      return send(context, latest, made.made);
+    return await leased(context, async () => {
+      // Decision 18: no call runs while the lease is held, so a recorded call with no result was stopped. Settled first, its
+      // failure decides every route below.
+      settleStopped(instance, batch.runId);
+      const open = await openClaim(context, dispatch);
+      if (open) return open;
+      const made = reviewBrief({ teamRoot, instanceRoot, reviewer, tickets, routed: true, pathDiffs: true, leaseHeld: true, opened });
+      if (made.errors) return made;
+      if (made.notice) return { notice: made.notice, unclaimed: `Nothing launched: ${reviewer}'s brief ${made.record.attempt} is kept unclaimed. Brief again with: rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root>, or send it as it stands with: rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root> --dispatch` };
+      return send(context, made.record, made.made);
     });
   } catch (error) { return refuse(error); }
 }

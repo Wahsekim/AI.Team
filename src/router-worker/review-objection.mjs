@@ -86,9 +86,10 @@ function messageOf({ reviewer, runId, attempt, contested }) {
   return { body, objectionDigest: digest(body) };
 }
 
-export function objectReview({ teamRoot, instanceRoot, reviewer, objection }) {
+// `leaseHeld`: the caller holds the product's command lease, as underReview takes it.
+export function objectReview({ teamRoot, instanceRoot, reviewer, objection, leaseHeld = false }) {
   try {
-    return underReview({ teamRoot, instanceRoot, reviewer }, (context, finished) => {
+    return underReview({ teamRoot, instanceRoot, reviewer, leaseHeld }, (context, finished) => {
       need(!finished, `${reviewer}'s review was being finalized and is now final; an objection is refused once a finalization has begun`);
       const { instance, batch, kept, state } = context, record = kept.reviews[reviewer];
       need(state === 'provisional', state === 'objected' ? `${reviewer}'s review was already objected to; an objection is made once` : `${reviewer} has no sealed first answer to object to`);
