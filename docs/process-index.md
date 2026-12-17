@@ -71,6 +71,7 @@ Conflicts resolve upward in the order `CLAUDE.md` gives.
 | `scripts/migrate-to-instance.sh` | one-time move of a single-root deployment into an instance root | PM + owner |
 | `scripts/preflight-run.mjs` | static launch preflight (engine dry-validation, live-wrapper registry, session freshness, product candidate) + frozen launch-bundle digest | PM |
 | `scripts/reconcile-run.mjs` | atomic engine-run reconciliation (ledgers + counter, per-target idempotent; `--monitoring` Q3/Q4 attestation) | PM |
+| `scripts/lifecycle-entry.mjs` | opens an attended lifecycle entry with the counter's number, closes it by number (close fields, variance) | PM |
 | `scripts/now-utc.sh` | the only sanctioned ledger timestamp source (host UTC) | PM |
 | `scripts/check-public-data.sh` | CI gate: no tracker ids or denylisted client names in the tracked tree (names in the `PUBLIC_DATA_DENYLIST` secret) | owner |
 | `scripts/owner-todo.mjs` | owner to-do list the dashboard shows: steps only the owner can run (`docs/dashboard.md`, "Owner to-do") | PM |
