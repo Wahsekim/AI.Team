@@ -2,7 +2,7 @@
 // its one first call is recorded as a provisional verdict, and every fallback is a recorded claim that names its reason.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, readFileSync, appendFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, appendFileSync, rmSync, existsSync, copyFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -213,23 +213,46 @@ test('a held lease refuses a concurrent review-brief', async t => {
   assert.equal(briefsOf(r.f.root, 'security', r.open.runId).length, 0); assert.equal(r.s.callsOf().length, 0);
 });
 
-test('a held patch that changed since the batch froze it is not sent', async t => {
-  let held;
-  const r = await routed(t, { batch: async f => {
-    const { open: one } = await runBatch(f, [ticket('US-01', [PATH], SENSITIVE)], { [PATH]: '// first\n' });
+// Batch 1 holds US-01 on a Security finding; batch 2 runs US-02, which resumes that work and removes MARK, and US-03, a flagged
+// ticket whose large diff puts the Security brief over the diff cap, so that the brief names the held patch.
+const MARK = 'HELD-ROUTE-MARK-7Q', BIG = Array.from({ length: 2000 }, (_, i) => `// line ${i + 1} of a large synthetic module\n`).join('');
+function resumedBatch() {
+  const out = {};
+  out.batch = async f => {
+    const { open: one } = await runBatch(f, [ticket('US-01', [PATH], SENSITIVE)], { [PATH]: `// ${MARK}\n` });
     const made = f.brief('security');
     assert.equal(f.judge('security', transcriptOf(f, made, { report: failing(reportOf(made), 'US-01', SECRET) })).outcome, 'accepted');
     assert.equal(f.resolve().errors, undefined); assert.equal(f.commit().errors, undefined);
     git(f.product, 'checkout', '-q', '--', '.'); git(f.product, 'clean', '-fdq');
     assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: one.runId }).errors, undefined);
-    held = `reviews/held/${one.runId}/US-01.patch`;
+    out.held = `reviews/held/${one.runId}/US-01.patch`;
     const replan = { cause: 'A reviewer held the work', feasible: 'The finding can be closed', change: 'The resumed work closes the finding' };
-    return runBatch(f, [ticket('US-02', [PATH], { resume: held, replan })], { [PATH]: '// first\n// again\n' });
-  } });
-  appendFileSync(join(r.f.root, held), '\n');
+    return runBatch(f, [ticket('US-02', [PATH], { resume: out.held, replan }), ticket('US-03', [OTHER], SENSITIVE)], { [PATH]: '// again\n', [OTHER]: BIG });
+  };
+  return out;
+}
+
+test('a held patch that changed since the batch froze it is not sent; under the diff cap no held patch is sent at all', async t => {
+  const resumed = resumedBatch(), r = await routed(t, { batch: resumed.batch });
+  appendFileSync(join(r.f.root, resumed.held), '\n');
+  const done = await r.route('security');
+  internalBrief(done); assert.ok(done.brief.includes(resumed.held), 'over the cap the brief names the held patch');
+  assert.equal(r.claims('security').at(-1).reason.code, 'CONTENT_CHANGED');
+  assert.equal(r.s.callsOf().length, 0); assert.equal(r.state().failure, null);
+  // The Architect brief of US-02 alone is under the cap: it names no held patch, so the changed one is neither read nor sent.
+  const under = await r.route('architect', { tickets: ['US-02'] });
+  assert.equal(under.verdict?.outcome, 'accepted', JSON.stringify(under.errors ?? under.fallback));
+  assert.ok(!readFileSync(join(r.s.bin, 'calls', '1', 'stdin.bin'), 'utf8').includes(MARK), 'the held patch is not in the prompt');
+  assert.deepEqual(r.state().claims['architect-1'][0].manifest.required.filter(entry => entry.source === 'held-patch'), []);
+});
+
+test('a held patch that is a link is not sent and the review stays internal', async t => {
+  const resumed = resumedBatch(), r = await routed(t, { batch: resumed.batch }), file = join(r.f.root, resumed.held);
+  copyFileSync(file, `${file}.copy`); rmSync(file); symlinkSync(`${file}.copy`, file);
   const done = await r.route('security');
   internalBrief(done);
-  assert.equal(r.claims('security').at(-1).reason.code, 'CONTENT_CHANGED');
+  assert.deepEqual(r.claims('security').map(({ route, supersedes, reason }) => [route, supersedes, reason?.code]), [['external', undefined, undefined], ['internal', 1, 'REQUIRED_UNDELIVERABLE']]);
+  assert.match(r.claims('security').at(-1).reason.detail, /not deliverable/);
   assert.equal(r.s.callsOf().length, 0); assert.equal(r.state().failure, null);
 });
 

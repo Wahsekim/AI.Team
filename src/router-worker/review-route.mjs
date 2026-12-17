@@ -154,7 +154,7 @@ export async function routeBrief({ teamRoot, instanceRoot, reviewer, tickets = [
   try {
     const open = await leased(context, () => openClaim(context, dispatch));
     if (open) return open;
-    const made = reviewBrief({ teamRoot, instanceRoot, reviewer, tickets, routed: true });
+    const made = reviewBrief({ teamRoot, instanceRoot, reviewer, tickets, routed: true, pathDiffs: true });
     if (made.errors) return made;
     if (made.notice) return { notice: made.notice, unclaimed: `Nothing launched: ${reviewer}'s brief ${made.record.attempt} is kept unclaimed. Brief again with: rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root>, or send it as it stands with: rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root> --dispatch` };
     return await leased(context, () => {
