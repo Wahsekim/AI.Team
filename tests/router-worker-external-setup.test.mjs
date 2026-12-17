@@ -2,7 +2,7 @@
 // codex of fake-codex.mjs, temp base directories and synthetic team folders only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync, appendFileSync, symlinkSync, chmodSync, mkdirSync, existsSync, statSync, realpathSync } from 'node:fs';
+import { writeFileSync, readFileSync, appendFileSync, symlinkSync, chmodSync, mkdirSync, existsSync, statSync, realpathSync, renameSync, rmSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -165,4 +165,44 @@ test('the script refuses setup without a terminal and writes nothing; status wor
   assert.equal(run().status, 1);
   assert.equal(run('status').status, 1);
   assert.equal(run('setup', '--instance', m.team, '--bogus', 'x').status, 1);
+});
+
+test('readPin refuses a pin that is a link, or a setup folder reached through a link, and gives no pin', t => {
+  const m = machine(t), elsewhere = join(m.s.base, 'elsewhere');
+  m.record(); mkdirSync(elsewhere);
+  renameSync(m.paths.executable, join(elsewhere, 'executable.json')); symlinkSync(join(elsewhere, 'executable.json'), m.paths.executable);
+  assert.deepEqual(Object.keys(readPin(m.team, m.base)), ['problem']); assert.match(readPin(m.team, m.base).problem, /not a regular file/);
+  rmSync(m.paths.executable); renameSync(join(elsewhere, 'executable.json'), m.paths.executable);
+  assert.ok(readPin(m.team, m.base).pin, 'the pin back in place is read');
+  const moved = join(elsewhere, 'setup');
+  renameSync(m.paths.dir, moved); symlinkSync(moved, m.paths.dir);
+  assert.deepEqual(Object.keys(readPin(m.team, m.base)), ['problem']); assert.match(readPin(m.team, m.base).problem, /link/);
+});
+
+test('a second setup tightens an existing codex-home to 0700', t => {
+  const m = machine(t);
+  m.record(); chmodSync(m.paths.home, 0o755);
+  assert.equal(m.record().refusal, undefined);
+  assert.equal(mode(m.paths.home), 0o700);
+});
+
+test('a linked .ai-team or external-reviewer folder is refused before anything is created through it', t => {
+  for (const linked of [['.ai-team'], ['.ai-team', 'external-reviewer']]) {
+    const m = machine(t), outside = join(m.s.base, 'outside');
+    mkdirSync(outside);
+    if (linked.length === 2) mkdirSync(join(m.base, '.ai-team'));
+    symlinkSync(outside, join(m.base, ...linked));
+    assert.match(m.record().refusal, /link/, linked.join('/'));
+    assert.deepEqual(readdirSync(outside), [], `nothing is created through ${linked.join('/')}`);
+  }
+});
+
+test('status reports a setup folder it cannot read as what the owner must fix', t => {
+  const m = machine(t);
+  m.record(); chmodSync(m.paths.dir, 0o000);
+  let status;
+  try { status = setupStatus(m.team, m.base, identify); } finally { chmodSync(m.paths.dir, 0o700); }
+  assert.equal(status.loginPresent, false);
+  assert.match(status.homeProblem, /cannot be read/);
+  assert.ok(status.todo.some(step => step.includes(`chmod 700 '${m.paths.dir}'`)), JSON.stringify(status.todo));
 });

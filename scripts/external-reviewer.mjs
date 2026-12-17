@@ -30,7 +30,7 @@ if (command === 'status') {
   if (options['--json']) { say(1, JSON.stringify(status, null, 2)); process.exit(0); }
   say(1, `pin: ${status.pin ? `${status.pin.path} (${status.pin.sha256})` : status.pinProblem}`);
   if (status.executableProblem) say(1, `executable: ${status.executableProblem}`);
-  say(1, `Codex home: ${status.home} (${status.homeExists ? (status.loginPresent ? 'a login file is present' : 'no login file') : 'missing'})`);
+  say(1, `Codex home: ${status.home} (${status.homeProblem ?? (status.homeExists ? (status.loginPresent ? 'a login file is present' : 'no login file') : 'missing')})`);
   say(1, status.setting);
   say(1, status.todo.length ? `to do:\n${status.todo.map(step => `  ${step}`).join('\n')}` : 'nothing to do');
   process.exit(0);

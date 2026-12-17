@@ -1700,6 +1700,62 @@ a narrower pattern would miss `oauth/` or `authz.js`.
   `Read`, which the judging no longer accepts for a long file.
   `validate-team.sh` checks both parts with the same code.
 
+## Routing of a batch review
+
+ADR 0012, decisions 17 and 18, built in `src/router-worker/review-route.mjs`.
+Routing runs only when the batch's frozen `externalReviewer` record says
+`enabled: true` and `released: true` and its digest is that of its setting.
+Until the kit's release flag is set, no batch routes: `review-brief`,
+`review` and `resolve` print and write what they did before, and nothing
+below is written.
+
+- **Dispatch claim.** Before either provider is launched, `review-brief`
+  records a claim for the brief in `rw-batch-external.json` under `claims`,
+  keyed `<reviewer>-<attempt>`: `seq`, `route` (`external` or `internal`),
+  `provider` (`codex` or `internal`), `briefDigest`, `claimedAt`, and, on an
+  external claim once its payload passed the checks, the payload's sealed
+  `manifest`. A fallback is a new claim with `supersedes` and a `reason`
+  (`row` of the decision 18 table, `code`, `detail`). The last claim is the
+  current one. The claims are read and written under the command lease,
+  which `review-brief` releases only while the brief itself is made.
+- **Internal at once.** A brief is claimed internal, with no snapshot and no
+  call, when its role is not in `roles` (`role`), when this reviewer's review
+  in the batch already fell back (the earlier reason), when an earlier call of
+  the batch failed in a row whose later calls are internal (`batch-failure`),
+  when the brief was made by an earlier command (`--dispatch`: its
+  verification output is not kept, `REQUIRED_UNDELIVERABLE`), when the team
+  has no readable pin (`executable`) or the kit-owned Codex home holds no
+  login (`authentication`). The last two set the batch's failure.
+- **External.** Otherwise the brief is claimed external, the snapshot is made
+  under `reviews/external/<run>/<reviewer>-<attempt>/snapshot`, and the
+  payload is built and checked. A refused payload, a held patch whose bytes
+  differ from the digest the batch froze, or evidence that cannot be read
+  supersedes the claim and leaves the batch's failure as it was. Then the one
+  first call runs for up to the frozen `timeoutSeconds` (900 by default, up
+  to 3600). A failure supersedes the claim with its class; a valid answer is
+  recorded at once as the provisional verdict, with `provider: "codex"` and
+  the call's event stream as its transcript, and printed as `review` prints
+  one.
+- **Run in the background.** The PM runs a `review-brief` that may route
+  external as a background command and waits for its end: a foreground
+  command of the PM's harness is stopped sooner. Stopping it is not a retry:
+  the next `review-brief` finds the claim, settles the call as stopped
+  (`timeout`) and prints the internal brief. It never launches a second
+  first call for the same brief.
+- **A second `review-brief`** completes what the latest brief's claim left
+  and launches nothing: an internal claim prints its brief again; an
+  external claim with no call is superseded as `UNCERTAIN`; a settled call
+  is judged or superseded. A brief killed before its claim is never
+  dispatched, so the next `review-brief` briefs again.
+- **Verification failed.** A brief whose verification command failed or
+  timed out is kept unclaimed and nothing is printed to dispatch (exit 2).
+  Brief again, or send that brief as it stands with
+  `review-brief --reviewer R --instance <root> --dispatch`.
+- **`review`.** `review --transcript` and `review --no-answer` refuse a brief
+  whose current claim is external, and, while routing is on, one with no
+  claim; after the fallback claim they work as before, with both internal
+  attempts of ADR 0011 decision 17 left.
+
 ## Review verdict, commit gate and escalation
 
 [ADR 0011](../../../decisions/0011-router-worker-batch-review.md), decisions 3,

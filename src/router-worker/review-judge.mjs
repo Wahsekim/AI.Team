@@ -10,6 +10,8 @@ import { recordOutcomes, outcomesOf, TICKETS } from './escalations.mjs';
 import { keptOf, writeKept, entered, reviewStateOf, completeOpen, underLease } from './review-dialogue.mjs';
 import { judgeSecondAnswer, noSecondAnswer } from './review-answer.mjs';
 import { READ_RULE, rangeOf, uncovered, readingOf, linksOf } from './read-coverage.mjs';
+import { claimsOf } from './external-call-state.mjs';
+import { routedSetting } from './external-setting.mjs';
 
 // ADR 0011, decisions 13, 17 and 19: the kit judges a reviewer's report from the reviewer's own session transcript
 // and derives the verdict itself. Each judgment is appended, sealed, to rw-batch-reviews.json; commit reads it.
@@ -74,7 +76,7 @@ export function changedSince(product, brief) {
 export const madeBefore = brief => brief.tickets.some(item => !Object.hasOwn(item, 'links'));
 
 // The batch in review and this reviewer's latest brief, which no verdict has judged yet.
-function inReview({ teamRoot, instanceRoot, reviewer }) {
+export function inReview({ teamRoot, instanceRoot, reviewer }) {
   let instance;
   try { instance = instanceOf(resolve(teamRoot), instanceRoot); } catch (error) { need(false, `The two-root layout is required (${error.message})`); }
   const boundary = instance ? readBoundary(instance) : null;
@@ -287,12 +289,12 @@ export function derive(report, brief, reviewer, product, schema = 1) {
 }
 
 // Records one judgment. The second failed attempt is final: the review was not obtained.
-function record({ instance, batch, after, brief, kept, mine }, reviewer, judged) {
+export function record({ instance, batch, after, brief, kept, mine }, reviewer, judged) {
   const outcome = !judged.refusals.length ? 'accepted' : mine.length + 1 >= ATTEMPTS ? 'not-obtained' : 'refused', at = new Date().toISOString();
   const reason = judged.refusals.map(item => `${item.code}: ${item.detail}`).join('; ');
   const tickets = outcome === 'accepted' ? judged.tickets : outcome === 'not-obtained' ? brief.tickets.map(item => ({ id: item.id, verdict: 'not-obtained' })) : [];
   const entry = sealed({ schemaVersion: 1, stage: 'review-verdict', runId: batch.runId, reviewer, attempt: mine.length + 1, briefAttempt: brief.attempt, briefDigest: brief.briefDigest,
-    outcome, ...(outcome === 'accepted' ? { provisional: true } : {}), refusals: judged.refusals, transcript: judged.transcript ?? null, reportDigest: judged.reportDigest ?? null, tickets, judgedAt: at });
+    outcome, ...(outcome === 'accepted' ? { provisional: true } : {}), ...(judged.provider ? { provider: judged.provider } : {}), refusals: judged.refusals, transcript: judged.transcript ?? null, reportDigest: judged.reportDigest ?? null, tickets, judgedAt: at });
   // The lines across batches go first: they are written once, so a judgment that died before its verdict is judged again.
   // ADR 0012, decision 4: an accepted report is sealed as provisional and writes none; its finalization does.
   const outcomes = outcome === 'accepted' ? [] : tickets.filter(item => item.verdict !== 'passed').map(item => ({ ticket: item.id, outcome: item.verdict, finding: item.verdict === 'rejected' ? item.finding : said(reason) }));
@@ -322,8 +324,11 @@ export function underReview(options, run) {
     return underLease(context.instance, context.batch.productRoot, () => run(context, completeOpen({ ...context, reviewer: options.reviewer })));
   });
 }
+// ADR 0012 decision 17: a brief reaches the internal reviewer only through an internal claim while routing is on.
+const routedAway = ({ instance, batch, brief }) => { const claim = claimsOf(instance, { runId: batch.runId, reviewer: brief.reviewer, attempt: brief.attempt }).at(-1); return claim ? claim.route === 'external' : routedSetting(batch.externalReviewer) !== null; };
+const routedSaid = ({ brief }) => `${brief.reviewer}'s brief ${brief.attempt} is routed to the external reviewer, or not claimed: review-brief judges its answer or records its fallback. Run: rw-batch.mjs review-brief --reviewer ${brief.reviewer} --instance <instance-root>`;
 const dialogue = (options, objected, first) => underReview(options, (context, finished) => finished
-  ?? (context.state === 'objected' ? objected(context) : (need(context.state === 'briefed', sealedSaid(options.reviewer)), first(context))));
+  ?? (context.state === 'objected' ? objected(context) : (need(context.state === 'briefed', sealedSaid(options.reviewer)), need(!routedAway(context), routedSaid(context)), first(context))));
 
 export function judgeReview({ teamRoot, instanceRoot, reviewer, transcript, report: given, accept = [], projectsRoot = projectsOf() }) {
   try {

@@ -121,9 +121,8 @@ test('a snapshot read back has makeSnapshot\'s digest, and a changed file change
 test('payloadInput\'s result is accepted by externalPayload for a batch with one plain ticket and one resumed ticket', async t => {
   const { f, held } = await resumedBatch(t);
   const { made } = f.brief('security'), input = inputOf(t, f, made);
-  // The fixture's pwd prints the product root itself (no trailing slash), which the payload refuses as an exposure.
-  assert.deepEqual(externalPayload(input).reasons?.map(reason => reason.code), ['EXPOSURE']);
-  const result = externalPayload({ ...input, verification: input.verification.filter(run => run.command !== 'pwd') });
+  // The fixture's pwd prints the product root itself, which the payload shows as `.`.
+  const result = externalPayload(input);
   assert.equal(result.route, 'external', JSON.stringify(result.reasons));
   const text = result.buffer.toString('utf8');
   for (const part of ['### US-02: Ticket US-02', '### US-03: Ticket US-03', 'held/US-02.patch', 'S-US-01-1', `+++ b/${PLAIN}`, 'verified-by-kit', '"readBeyondPrompt"', made.briefDigest])

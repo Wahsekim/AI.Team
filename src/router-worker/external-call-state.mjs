@@ -15,7 +15,9 @@ function stored(instance, runId) {
   try { state = JSON.parse(text); } catch { return { problem: `${EXTERNAL_FILE} is not JSON` }; }
   const record = value => typeof value === 'object' && value !== null && !Array.isArray(value);
   if (state?.schemaVersion !== 1 || typeof state.runId !== 'string' || !RUN_ID.test(state.runId) || (state.failure !== null && !record(state.failure))
-    || !record(state.calls) || !Object.values(state.calls).every(record)) return { problem: `${EXTERNAL_FILE} is not a state of external calls` };
+    || !record(state.calls) || !Object.values(state.calls).every(record)
+    || (state.claims !== undefined && !(record(state.claims) && Object.values(state.claims).every(list => Array.isArray(list) && list.every((entry, i) => record(entry) && entry.seq === i + 1)))))
+    return { problem: `${EXTERNAL_FILE} is not a state of external calls` };
   return { state: state.runId === runId ? state : fresh(runId) };
 }
 const stateOf = (instance, runId) => { const read = stored(instance, runId); if (read.problem) throw new Error(read.problem); return read.state; };
@@ -58,6 +60,24 @@ export function settleCall(instance, ids, kind, entry, failure = null) {
   replace(instance, { ...state, failure: batch, calls: { ...state.calls, [key]: { ...state.calls[key], ...entry } } });
 }
 export const batchFailure = (instance, runId) => stateOf(instance, runId).failure;
+
+// Decision 17: the dispatch claims of each brief, keyed <reviewer>-<attempt>; the last is the current one. A claim that is a
+// fallback supersedes the one before it and names its reason.
+const claimKey = ({ reviewer, attempt }) => `${reviewer}-${attempt}`;
+export const claimsOf = (instance, ids) => stateOf(instance, ids.runId).claims?.[claimKey(ids)] ?? [];
+// Appends `entry`, which must be the next claim; `failure`, as settleCall takes it, sets the batch's first failure in the same replacement.
+export function claimBrief(instance, ids, entry, failure = null) {
+  const state = stateOf(instance, ids.runId), key = claimKey(ids), list = state.claims?.[key] ?? [];
+  if (entry.seq !== list.length + 1) throw new Error(`Claim ${entry.seq} of ${key} is not the next one (${list.length + 1}); nothing was claimed`);
+  const batch = state.failure ?? (failure ? { failure, reviewer: ids.reviewer, attempt: ids.attempt } : null);
+  replace(instance, { ...state, failure: batch, claims: { ...state.claims, [key]: [...list, entry] } });
+}
+// The sealed payload manifest, set once on the current claim when it is external.
+export function sealManifest(instance, ids, manifest) {
+  const state = stateOf(instance, ids.runId), key = claimKey(ids), list = state.claims?.[key] ?? [], last = list.at(-1);
+  if (last?.route !== 'external' || last.manifest) throw new Error(`${key} has no external claim without a manifest`);
+  replace(instance, { ...state, claims: { ...state.claims, [key]: [...list.slice(0, -1), { ...last, manifest }] } });
+}
 
 // A call's files, deleted unread, best effort.
 export const discard = files => { for (const path of Object.values(files)) try { rmSync(path, { force: true }); } catch { /* left for the next entry */ } };

@@ -24,8 +24,10 @@ function ticketText({ id, title, goal, acceptance, elective, changedPaths, flagg
     ...(outside.length ? [`Changed paths outside the snapshot, of which this prompt holds nothing: ${outside.join(', ')}`] : [])].join('\n');
 }
 
-// Paths in the kit's command output are shown relative to the product root, as in the diff.
-const relativeTail = (tail, roots) => roots.reduce((text, root) => text.replaceAll(`${root}/`, ''), tail);
+// Paths in the kit's command output are shown relative to the product root, as in the diff, and the root itself, as pwd
+// prints it, as `.`. A root followed by a character that can continue its last name is left for the exposure check.
+const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const relativeTail = (tail, roots) => roots.reduce((text, root) => text.replaceAll(`${root}/`, '').replace(new RegExp(`${escaped(root)}(?=$|[\\s'"\`:;,|)\\]}>])`, 'g'), '.'), tail);
 
 function render(input, diff, evidence) {
   const { reviewer, runId, attempt, productHead, tickets, rules, adrs, verification, earlierFindings = [], report, snapshot } = input;

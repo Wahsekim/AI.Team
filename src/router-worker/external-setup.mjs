@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync, renameSync, rmSync, mkdirSync, lstatSync, realpathSync, statSync, accessSync, constants } from 'node:fs';
-import { join, isAbsolute, delimiter } from 'node:path';
+import { readFileSync, writeFileSync, renameSync, rmSync, mkdirSync, lstatSync, realpathSync, statSync, accessSync, chmodSync, constants } from 'node:fs';
+import { join, dirname, isAbsolute, delimiter } from 'node:path';
 import { userInfo, tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { bytesDigest } from '../loop/contracts.mjs';
@@ -24,10 +24,15 @@ export function setupPaths(instance, base = userBase()) {
 
 // { pin: { path, sha256 } } as firstCall takes it, or { problem }.
 export function readPin(instance, base) {
-  const { executable } = setupPaths(instance, base);
+  const { dir, executable } = setupPaths(instance, base);
   let value;
-  try { value = JSON.parse(readFileSync(executable, 'utf8')); } catch (error) {
-    if (error.code === 'ENOENT') return { problem: `${executable} is missing: no executable is pinned` };
+  try {
+    const entry = lstatSync(executable, { throwIfNoEntry: false });
+    if (!entry) return { problem: `${executable} is missing: no executable is pinned` };
+    if (!entry.isFile()) return { problem: `${executable} is not a regular file (a link is not followed)` };
+    if (realpathSync(dir) !== dir) return { problem: `${dir} is reached through a link` };
+    value = JSON.parse(readFileSync(executable, 'utf8'));
+  } catch (error) {
     return { problem: error instanceof SyntaxError ? `${executable} is not JSON` : `${executable} cannot be read (${error.code ?? 'unknown'})` };
   }
   const shaped = value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === PIN_KEYS.length
@@ -45,11 +50,14 @@ function onPath() {
 }
 
 function writePin(paths, record) {
+  // The recursive mkdir would create the setup folder through a linked parent before the check below could see it.
+  for (const parent of [dirname(dirname(paths.dir)), dirname(paths.dir)])
+    if (lstatSync(parent, { throwIfNoEntry: false })?.isSymbolicLink()) return `${parent} is a link; nothing is written`;
   mkdirSync(paths.dir, { recursive: true, mode: 0o700 });
   if (realpathSync(paths.dir) !== paths.dir) return `${paths.dir} is reached through a link; nothing is written`;
   const home = lstatSync(paths.home, { throwIfNoEntry: false });
   if (home && !home.isDirectory()) return `${paths.home} is not a directory (a link is not followed); nothing is written`;
-  if (!home) mkdirSync(paths.home, { mode: 0o700 });
+  if (!home) mkdirSync(paths.home, { mode: 0o700 }); else chmodSync(paths.home, 0o700);
   const temp = `${paths.executable}.${process.pid}.tmp`;
   rmSync(temp, { force: true });
   writeFileSync(temp, JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
@@ -78,12 +86,14 @@ export function recordExecutable({ instance, candidate, base = userBase(), testO
 export function setupStatus(instance, base, testOnlyIdentify) {
   const paths = setupPaths(instance, base), read = readPin(instance, base), setting = readSetting(instance);
   const executableProblem = read.pin ? trusted(read.pin, testOnlyIdentify).problem ?? null : null;
-  const homeExists = lstatSync(paths.home, { throwIfNoEntry: false })?.isDirectory() === true;
-  const login = homeExists && loginPresent(paths.home);
+  let homeExists = false, login = false, homeProblem = null;
+  try { homeExists = lstatSync(paths.home, { throwIfNoEntry: false })?.isDirectory() === true; login = homeExists && loginPresent(paths.home); }
+  catch (error) { homeProblem = `${paths.home} cannot be read (${error.code ?? 'unknown'})`; }
   const todo = [
+    ...(homeProblem ? [`chmod 700 ${quoted(paths.dir)}`] : []),
     ...(read.problem || executableProblem || !homeExists ? [`node kit/scripts/external-reviewer.mjs setup --instance ${quoted(instance)}`] : []),
     ...(homeExists && !login ? [loginCommand(paths.home)] : []),
   ];
-  return { dir: paths.dir, home: paths.home, pin: read.pin ?? null, pinProblem: read.problem ?? null, executableProblem, homeExists, loginPresent: login,
+  return { dir: paths.dir, home: paths.home, pin: read.pin ?? null, pinProblem: read.problem ?? null, executableProblem, homeExists, homeProblem, loginPresent: login,
     setting: setting.refusal ?? settingLine(setting.setting), todo };
 }

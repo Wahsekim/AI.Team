@@ -62,7 +62,9 @@ if (step.session && thread && step.rollout !== 'still') {
 }
 for (const event of step.events ?? []) process.stdout.write(text(event));
 if (step.stderr) process.stderr.write(step.stderr);
-if (step.last !== undefined) writeFileSync(shape.last, step.last);
+// `answer`: a module whose default export makes the final message from the snapshot folder, for an answer naming the brief just made.
+const last = step.answer ? (await import(step.answer.module)).default(shape.dir, step.answer.variant) : step.last;
+if (last !== undefined) writeFileSync(shape.last, last);
 // Output after the kit stopped the call: a process of its own session, out of the reach of a group kill.
 if (step.late) spawn(process.execPath, ['-e', `setTimeout(() => { process.stdout.write(${JSON.stringify(step.late.events.map(text).join(''))}); require('fs').writeFileSync(${JSON.stringify(shape.last)}, ${JSON.stringify(step.late.last)}); }, ${step.late.afterMs})`],
   { detached: true, stdio: ['ignore', 1, 'ignore'] }).unref();

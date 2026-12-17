@@ -222,12 +222,13 @@ A batch is in review when a ticket that passed is flagged for a reviewer:
 over no batch, mode switch or change of limits starts. For each reviewer R
 that `after` names:
 
-1. `review-brief --reviewer R` keeps R's brief under `reviews/briefs/` and
-   prints a short dispatch prompt naming that file and its size; a failed
-   push-gate check makes none. The brief
-   holds R's wrapper reading list whole, so R's budget starts there. When it warns on standard
-   error that a verification command failed, and the failure is flaky or its
-   cause is gone, brief again before dispatching.
+1. `review-brief --reviewer R` keeps R's brief (with R's wrapper reading
+   list whole) under `reviews/briefs/` and prints a dispatch prompt; a failed
+   push-gate check makes none. If a verification command failed and its
+   cause is gone, brief again. Routed
+   [external](batch-reference.md#routing-of-a-batch-review), it may run the
+   frozen `timeoutSeconds`: run it in the background and wait; stopping it
+   records a fallback to internal, never a second call.
 2. Dispatch R's wrapper from the PM's own session as a new agent, with the
    printed prompt unchanged as its prompt. The reviewer Reads the brief file
    whole; do not retype the brief. A reviewer started inside an engine
