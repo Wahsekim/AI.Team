@@ -3,7 +3,7 @@ import { bytesDigest, digest } from '../loop/contracts.mjs';
 import { plain } from './batch.mjs';
 import { Refusal } from './batch-close.mjs';
 import { entriesOf, textOf, lastReportOf, checkFindings, said } from './review-judge.mjs';
-import { finalize } from './review-dialogue.mjs';
+import { finalize, firstOf } from './review-dialogue.mjs';
 import { objectionHeading } from './review-objection.mjs';
 
 // ADR 0012, decisions 7, 8 and 10: the second answer of the internal reviewer is read from the conversation its first answer was
@@ -56,7 +56,17 @@ export function invalidities(answer, { reviewer, objection, seal, brief }) {
   return gaps;
 }
 
-const finish = (context, reviewer, event, how) => {
+// Decision 10: an external reviewer's second answer is the continuation of its own thread, judged by review with no transcript.
+const internalOnly = (kept, reviewer) => need(firstOf(kept, reviewer)?.provider !== 'codex', `${reviewer}'s first answer came from the external reviewer, whose second answer is the continuation review --object launched. Judge it with: rw-batch.mjs review --reviewer ${reviewer} --instance <instance-root>; nothing was recorded`);
+// The HIGH findings first raised in a valid second answer, and those of them the PM accepts with --accept.
+export const addedOf = (answer, brief) => answer.findings.map(finding => ({ ticket: brief.tickets.find(item => same(item.id, finding.ticket)).id, id: finding.id, rule: finding.rule, file: said(finding.file, Infinity), line: finding.line, summary: said(finding.risk) }));
+export function acceptedOf(accept, added) {
+  const stray = accept.filter(id => !added.some(finding => same(finding.id, id)));
+  need(!stray.length, `--accept ${stray.map(plain).join(', ')}: not a HIGH finding first raised in a valid second answer; nothing was recorded`);
+  return accept.map(id => added.find(finding => same(finding.id, id)).id);
+}
+
+export const finish = (context, reviewer, event, how) => {
   const entry = finalize({ ...context, reviewer, event, ...how }), held = entry.tickets.filter(item => item.verdict === 'held-for-owner').map(item => item.id);
   return { ...entry, next: `${reviewer}'s review is final${held.length ? `; ${held.join(', ')} ${held.length > 1 ? 'are' : 'is'} held for the owner, with an owner to-do for each escalated finding; do not file ${held.length > 1 ? 'them' : 'it'} again before the owner answers` : ''}. Once every reviewer is judged, run: rw-batch.mjs resolve --instance <instance-root>, then rw-batch.mjs commit --instance <instance-root>` };
 };
@@ -65,18 +75,17 @@ const finish = (context, reviewer, event, how) => {
 // says, leaves each contested finding escalated as unresolved. `accept`: HIGH findings first raised in the answer that the PM accepts.
 export function judgeSecondAnswer({ reviewer, transcript, accept, ...context }) {
   const { batch, brief, kept } = context, record = kept.reviews[reviewer], { seal, objection } = record;
+  internalOnly(kept, reviewer);
   let bytes, file; try { file = realpathSync(transcript); bytes = readFileSync(file); } catch { need(false, `${plain(transcript)} cannot be read; nothing was recorded`); }
   need(file === seal.transcript.file, `The second answer is read from the transcript the first answer was sealed from, ${plain(seal.transcript.file)}; nothing was recorded`);
   const read = continuedFrom(bytes, { seal, objection, heading: objectionHeading(reviewer, batch.runId, record.briefAttempt) });
   const answerTranscript = { file, bytes: bytes.length, digest: bytesDigest(bytes) };
   const gaps = read.refused ? null : read.answer ? invalidities(read.answer, { reviewer, objection, seal, brief }) : [`ANSWER_NO_REPORT: ${read.said}`];
-  const added = gaps?.length === 0 ? read.answer.findings.map(finding => ({ ticket: brief.tickets.find(item => same(item.id, finding.ticket)).id, id: finding.id, rule: finding.rule, file: said(finding.file, Infinity), line: finding.line, summary: said(finding.risk) })) : [];
-  const stray = accept.filter(id => !added.some(finding => same(finding.id, id)));
-  need(!stray.length, `--accept ${stray.map(plain).join(', ')}: not a HIGH finding first raised in a valid second answer; nothing was recorded`);
+  const added = gaps?.length === 0 ? addedOf(read.answer, brief) : [], accepted = acceptedOf(accept, added);
   if (read.refused) return finish(context, reviewer, 'no-second-answer', { unavailable: `continuation refused: ${read.refused}`, answerTranscript });
   if (gaps.length) return finish(context, reviewer, 'no-second-answer', { unavailable: `invalid: ${gaps.join('; ').slice(0, 1000)}`, answerTranscript });
-  return finish(context, reviewer, 'second-answer', { answers: read.answer.answers, added, accept: accept.map(id => added.find(finding => same(finding.id, id)).id), answerTranscript });
+  return finish(context, reviewer, 'second-answer', { answers: read.answer.answers, added, accept: accepted, answerTranscript });
 }
 
 // Decision 10: no second answer came; no other reviewer answers in its place.
-export const noSecondAnswer = ({ reviewer, reason, ...context }) => finish(context, reviewer, 'no-second-answer', { unavailable: `absent: ${reason}` });
+export const noSecondAnswer = ({ reviewer, reason, ...context }) => (internalOnly(context.kept, reviewer), finish(context, reviewer, 'no-second-answer', { unavailable: `absent: ${reason}` }));

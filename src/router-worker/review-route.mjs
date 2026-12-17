@@ -36,7 +36,7 @@ const settingOf = (batch, testOnly) => {
 };
 const idsOf = (route, brief) => ({ runId: route.batch.runId, reviewer: route.reviewer, attempt: brief.attempt });
 
-async function leased(route, run) {
+export async function leased(route, run) {
   const taken = acquireLease({ teamRoot: route.instance, productRoot: route.product, command: true });
   need(!taken.errors, `The lock on the product repository could not be taken: ${taken.errors?.[0]?.reason}. Nothing was launched`);
   try { return await run(); } finally { releaseLease({ productRoot: route.product, lease: taken.lease.digest }); }
