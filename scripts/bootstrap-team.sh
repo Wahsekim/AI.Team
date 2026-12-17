@@ -311,6 +311,15 @@ if [ -n "$SEED_LABEL" ]; then
     printf '%s\n' "$SOUT"
   fi
 fi
+if [ "$TEAM_MODE" = router-worker ]; then
+  if [ "$DRY" = 1 ]; then
+    node "$SCRIPT_DIR/install-external-setting.mjs" --check "$ROOT"
+  else
+    SOUT=$(node "$SCRIPT_DIR/install-external-setting.mjs" "$ROOT" 2>&1) \
+      || { printf '%s\n' "$SOUT"; failboot "write: profiles/external-reviewer.json failed"; }
+    printf '%s\n' "$SOUT"
+  fi
+fi
 
 # The kit pin is written once; an upgrade changes it deliberately.
 if [ -n "$SEED_LABEL" ]; then

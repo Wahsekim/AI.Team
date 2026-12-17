@@ -20,6 +20,7 @@ import { LEFT_COMMAND } from './batch-close.mjs';
 import { leftAt, LEFT } from './batch-left.mjs';
 import { loadPackages, isPackagesError, packagedTicket, packageOf, PACKAGES } from './packages.mjs';
 import { checkBase } from './baseline.mjs';
+import { readSetting, frozenSetting } from './external-setting.mjs';
 import { loadMethods, methodCatalog, selectMethods, MethodError } from './methods.mjs';
 import { unusedSetup, setupDigest, usedLine, OWNER_COMMAND as SETUP_COMMAND } from './setup.mjs';
 import { pinnedKit } from './smoke-evidence.mjs';
@@ -481,6 +482,8 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     lease = taken.lease.digest;
     // With the lock held, no switch and no change of limits can run: what is read now is what the batch uses.
     const { profile, limits } = liveTeam(teamRoot, instanceRoot), product = checkProduct(productRoot, startAsIs === true), count = batch.tickets.length, rules = workerRules(instance), readings = readingsAtOpen(instance);
+    const external = readSetting(instance);
+    need(!external.refusal, `${external.refusal}. Nothing was started`, 'EXTERNAL_SETTING_REFUSED');
     // In a batch a worker's shell runs the commands the owner confirmed for the team, and no other, from the product root.
     need(quotable(productRoot), UNQUOTABLE);
     confirmedOnly(batch, limits);
@@ -577,7 +580,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
       limits, ceiling: { outputTokens: ceiling, stopLine: Math.floor(ceiling * 4 / 5) },
       tickets: batch.tickets.map((ticket, i) => ({ ...sealed[i], earlierRuns: { runs: ran[i].runs, count: ran[i].count }, ...(ticket.continues ? { continues: ticket.continues } : {}), ...(ticket.replan ? { replan: ticket.replan } : {}),
         ...(plans[i] ? { resume: { patch: plans[i].patch, digest: plans[i].digest, paths: plans[i].paths, content: contentOf(productRoot, plans[i].paths) } } : {}), ...(checks[i] ? { checkOnly: checks[i].source } : {}) })),
-      ...(runsAgain.length ? { runsAgain } : {}), ...(team ? { packages: { file: PACKAGES, digest: team.digest, packages: team.packages.map(({ name, dir, interfaces }) => ({ name, dir, interfaces })) } } : {}), sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands, review, reviewWrappers, reviewEstimate: estimated, triggerChanges: triggerChanges(lastFrozen, review), outsideCommits: outside, ...(setup ? { setup } : {}),
+      ...(runsAgain.length ? { runsAgain } : {}), ...(team ? { packages: { file: PACKAGES, digest: team.digest, packages: team.packages.map(({ name, dir, interfaces }) => ({ name, dir, interfaces })) } } : {}), sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands, review, reviewWrappers, reviewEstimate: estimated, triggerChanges: triggerChanges(lastFrozen, review), outsideCommits: outside, ...(setup ? { setup } : {}), externalReviewer: frozenSetting(external.setting),
       // The files the sections of the arguments were rendered from; smoke-verify walks each section by these sizes and digests.
       workerRules: Object.fromEntries(Object.entries(rules).map(([name, { path, digest: sealed, text }]) => [name, { path, digest: sealed, bytes: Buffer.byteLength(text) }])),
       readings, planChecks: plan.checks, launchManifest: manifest ? 'chained' : 'absent', kit: { commit: pinnedKit(instance) }, runRecord: frozen.record, args: frozen.args, launch: { script: LAUNCH_FILE, digest: bytesDigest(script) } };

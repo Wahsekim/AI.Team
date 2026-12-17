@@ -9,6 +9,7 @@ import { draftRequest } from '../src/router-worker/request.mjs';
 import { proposeAcknowledge, acknowledgeEscalation } from '../src/router-worker/escalations.mjs';
 import { proposeSetup, confirmSetup } from '../src/router-worker/setup.mjs';
 import { proposeRearm, rearmBoundary } from '../src/router-worker/rearm.mjs';
+import { installSetting } from '../src/router-worker/external-setting.mjs';
 
 // Written synchronously: process.exit would cut a pending pipe write short.
 const finish = (result, done) => {
@@ -146,7 +147,13 @@ if (process.argv[2] === 'switch' || process.argv[2] === 'install') {
   if (result.errors) finish(result, false);
   if (to === 'specialist') writeSync(2, 'NOTE: specialist mode is deprecated (ADR 0010, amended 2026-12-16). This switch stays as the way back and as a recovery step; a team is meant to work in Router/Worker mode.\n');
   typedAtTerminal(result, install ? 'install this Router/Worker team' : `switch this team from ${result.from} to ${result.to}`);
-  finish(switchMode({ ...common, confirm: result.digest, atTerminal: true }), true);
+  const switched = switchMode({ ...common, confirm: result.digest, atTerminal: true });
+  if (!switched.errors && to === 'router-worker') {
+    // The switch is done; a missing setting file means the defaults, so a failed write is said, not fatal.
+    let line; try { line = installSetting(instanceRoot); } catch (error) { line = `WARN - profiles/external-reviewer.json could not be written (${error.code ?? error.message}); the defaults apply while it is missing`; }
+    writeSync(1, line + '\n');
+  }
+  finish(switched, true);
 }
 
 const argv = process.argv.slice(2), flag = argv.indexOf('--instance');
