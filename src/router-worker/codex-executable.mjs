@@ -10,6 +10,13 @@ const COMMON = Object.freeze(['exec', '--skip-git-repo-check', '--sandbox', 'rea
 const VERSION = /^codex-cli (\d+\.\d+\.\d+)$/;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// An event's text as a string; the reviewer's output is untrusted, so no value makes this throw.
+const textOf = value => {
+  if (typeof value === 'string') return value;
+  if (value === undefined || value === null) return '';
+  try { return JSON.stringify(value); } catch { return '[unreadable]'; }
+};
+
 // The event stream of `codex exec --json`, one JSON event per line: one thread, and turns that start before they end.
 function read0175(text) {
   const read = { events: 0, session: null, threads: 0, turns: 0, completed: 0, usage: null, failed: false, errors: [], malformed: false, disordered: false };
@@ -24,8 +31,8 @@ function read0175(text) {
       if (read.threads > 1 || typeof event.thread_id !== 'string' || !UUID.test(event.thread_id)) read.disordered = true; else read.session = event.thread_id;
     } else if (event.type === 'turn.started') { if (open || !read.threads) read.disordered = true; open = true; read.turns += 1; }
     else if (event.type === 'turn.completed') { if (!open) read.disordered = true; open = false; read.completed += 1; read.usage = event.usage ?? null; }
-    else if (event.type === 'turn.failed') { if (!open) read.disordered = true; open = false; read.failed = true; read.errors.push(String(event.error?.message ?? '')); }
-    else if (event.type === 'error') read.errors.push(String(event.message ?? ''));
+    else if (event.type === 'turn.failed') { if (!open) read.disordered = true; open = false; read.failed = true; read.errors.push(textOf(event.error?.message)); }
+    else if (event.type === 'error') read.errors.push(textOf(event.message));
   }
   return read;
 }
@@ -77,7 +84,7 @@ const CLI_0175 = Object.freeze({
   signatures: SIGNATURES_0175,
   rollout: rollout0175,
   // A failure the CLI will not recover from in this call: the kit stops it there instead of at the timeout.
-  fatal: event => event?.type === 'turn.failed' || (event?.type === 'error' && Object.values(SIGNATURES_0175).some(pattern => pattern.test(String(event.message ?? '')))),
+  fatal: event => event?.type === 'turn.failed' || (event?.type === 'error' && Object.values(SIGNATURES_0175).some(pattern => pattern.test(textOf(event.message)))),
 });
 
 export const ADAPTERS = Object.freeze({ '0.175.0': CLI_0175 });

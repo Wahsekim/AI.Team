@@ -13,7 +13,9 @@ function stored(instance, runId) {
   try { text = readFileSync(join(instance, EXTERNAL_FILE), 'utf8'); }
   catch (error) { return error.code === 'ENOENT' ? { state: fresh(runId) } : { problem: `${EXTERNAL_FILE} cannot be read (${error.code ?? 'unknown'})` }; }
   try { state = JSON.parse(text); } catch { return { problem: `${EXTERNAL_FILE} is not JSON` }; }
-  if (state?.schemaVersion !== 1 || typeof state.runId !== 'string' || typeof state.calls !== 'object' || !state.calls) return { problem: `${EXTERNAL_FILE} is not a state of external calls` };
+  const record = value => typeof value === 'object' && value !== null && !Array.isArray(value);
+  if (state?.schemaVersion !== 1 || typeof state.runId !== 'string' || !RUN_ID.test(state.runId) || (state.failure !== null && !record(state.failure))
+    || !record(state.calls) || !Object.values(state.calls).every(record)) return { problem: `${EXTERNAL_FILE} is not a state of external calls` };
   return { state: state.runId === runId ? state : fresh(runId) };
 }
 const stateOf = (instance, runId) => { const read = stored(instance, runId); if (read.problem) throw new Error(read.problem); return read.state; };

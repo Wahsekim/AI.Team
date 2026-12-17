@@ -340,6 +340,26 @@ test('a state file that cannot be parsed or read is not a fresh state: a failure
   }
 });
 
+test('a stored state of the wrong shape is refused: a failure result, nothing launched, the file unchanged', async t => {
+  const shapes = [{ calls: [] }, { calls: { 'security-1-first': null } }, { runId: 7 }, { runId: 'not a plain id' }, { failure: 3 }];
+  for (const shape of shapes) {
+    const s = setup(t, [ok]), path = join(s.ids.instance, 'rw-batch-external.json');
+    writeFileSync(path, JSON.stringify({ schemaVersion: 1, runId: 'run-1', failure: null, calls: {}, ...shape }));
+    const before = s.recorded();
+    fellBack(assert, await s.first(), 'executable');
+    assert.equal(s.callsOf().length, 0, JSON.stringify(shape));
+    assert.equal(s.recorded(), before);
+  }
+  const c = setup(t, [ok, { session: true, events: turn(), last: SECOND }]);
+  await c.first();
+  const state = c.state();
+  writeFileSync(join(c.ids.instance, 'rw-batch-external.json'), JSON.stringify({ ...state, calls: { ...state.calls, 'security-1-second': null } }));
+  const before = c.recorded(), result = await c.second();
+  assert.deepEqual([result.condition, result.failure], ['call', 'executable']);
+  assert.equal(c.callsOf().length, 1);
+  assert.equal(c.recorded(), before);
+});
+
 test('a failure while the stopped disposition is written launches nothing at the next entry', async t => {
   const s = setup(t, [ok, ok]);
   await s.first();
@@ -377,6 +397,33 @@ test('a group never shown empty: the first answer is kept with no seal, a contin
   assert.ok(existsSync(join(c.home, `${THREAD}.claim`)), 'the claim stays');
   const limited = setup(t, [{ events: [...started(), { type: 'error', message: 'You’ve hit your usage limit. Try again later.' }], exit: 1, sleepMs: 5000 }]);
   fellBack(assert, await limited.first({ testOnlyProcess: never }), 'timeout');
+});
+
+const HOSTILE = { type: 'error', message: { toString: 0 } };
+
+test('a hostile event message is judged without a throw: a continuation never shown empty keeps its claim, a first call is a failure', async t => {
+  const c = setup(t, [ok, { session: true, events: [...turn(), HOSTILE], last: SECOND }]);
+  await c.first();
+  const result = await c.second({ testOnlyProcess: { probe: () => false } });
+  assert.deepEqual([result.outcome, result.condition, result.failure], ['unaccepted', 'call', 'timeout']);
+  assert.ok(existsSync(join(c.home, `${THREAD}.claim`)), 'the claim stays');
+  const f = setup(t, [{ session: true, events: [...started(), HOSTILE], exit: 1 }]);
+  assert.equal((await f.first()).outcome, 'internal');
+  const [entry] = Object.values(f.state().calls);
+  assert.equal(entry.seal, undefined);
+});
+
+test('only the supervisor killed during a continuation never shown empty: a timeout, the claim kept', async t => {
+  const s = setup(t, [ok, { session: true, events: started(), sleepMs: 8000 }]);
+  await s.first();
+  const pending = s.second({ testOnlyProcess: { probe: () => false } });
+  await until(assert, () => s.callsOf().length === 2 && readFileSync(s.paths.second.stream, 'utf8').includes('turn.started'), 'the continuation started');
+  const [, call] = s.callsOf();
+  t.after(() => { if (!gone(call.pid)) process.kill(call.pid, 'SIGKILL'); });
+  process.kill(call.ppid, 'SIGKILL');
+  const result = await pending;
+  assert.deepEqual([result.condition, result.failure], ['call', 'timeout']);
+  assert.ok(existsSync(join(s.home, `${THREAD}.claim`)), 'the claim stays');
 });
 
 test('only the supervisor killed during a continuation: not accepted, the group ends, then the claim is released', async t => {

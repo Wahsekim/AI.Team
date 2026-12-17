@@ -115,9 +115,10 @@ export async function continueCall(input) {
     const changed = sealHolds({ adapter, home, seal });
     if (changed) return settle(unaccepted('store', changed));
     const executable = { ...first.executable, path: trust.path }, argv = adapter.second({ dir: paths.snapshot, schema: files.schema, last: files.last, session });
+    held = true;
     const judged = await launch({ input, paths, files, argv, adapter, executable, kind: 'second', entry: { claimTaken: true, executable: manifestOf(executable) }, baseline: first.result.usage.cumulative });
     held = judged.unproved === true;
-    const result = held && !judged.failure ? unaccepted('call', 'the end of the reviewer\'s process group was not established', { failure: 'timeout', usage: judged.usage })
+    const result = held ? unaccepted('call', judged.failure ? judged.detail : 'the end of the reviewer\'s process group was not established', { failure: 'timeout', usage: judged.usage })
       : secondOf(judged, files, session, input.validate), grew = result.outcome === 'answered' ? sealGrew(seal) : null;
     return settle(grew ? unaccepted('store', grew, { usage: result.usage }) : result);
   } finally { if (!held) rmSync(claim.path, { force: true }); }
