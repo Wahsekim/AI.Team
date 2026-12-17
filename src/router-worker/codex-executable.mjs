@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, statSync, readdirSync, openSync, readSync, closeSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync, lstatSync, readdirSync, openSync, readSync, closeSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { bytesDigest } from '../loop/contracts.mjs';
@@ -53,13 +53,15 @@ function firstLine(path) {
 const sessionOf = line => { try { const meta = JSON.parse(line); return meta?.type === 'session_meta' ? meta.payload?.id : undefined; } catch { return undefined; } };
 
 // The one rollout of a thread in the session store, `sessions/YYYY/MM/DD/rollout-<local time>-<thread id>.jsonl`, whose
-// first line is `{timestamp, type: "session_meta", payload: {id: <thread id>, ...}}`. Every rollout file is read: exactly
-// one must name the thread, and its name and first line must agree; otherwise why not. Never throws.
+// first line is `{timestamp, type: "session_meta", payload: {id: <thread id>, ...}}`. Every regular rollout file is read,
+// links ignored: exactly one must name the thread, and its name and first line must agree; otherwise why not. Never throws.
 function rollout0175(home, thread) {
   const sessions = join(home, 'sessions'), named = [];
   try {
     for (const name of readdirSync(sessions, { recursive: true }).filter(item => basename(item).startsWith('rollout-'))) {
-      const path = join(sessions, name), byName = basename(name).includes(thread), byLine = sessionOf(firstLine(path)) === thread;
+      const path = join(sessions, name);
+      if (!lstatSync(path).isFile()) continue;
+      const byName = basename(name).includes(thread), byLine = sessionOf(firstLine(path)) === thread;
       if (byName !== byLine) return { problem: `${path} names the thread in its ${byName ? 'name' : 'first line'} only` };
       if (byName) named.push(path);
     }

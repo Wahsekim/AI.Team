@@ -1,7 +1,8 @@
 // ADR 0012 decision 19: executable trust, the launch environment and the Codex home.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync, appendFileSync, symlinkSync, chmodSync, rmSync } from 'node:fs';
+import { writeFileSync, readFileSync, appendFileSync, symlinkSync, chmodSync, rmSync, existsSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { nativeExecutable } from '../src/router-worker/native-executable.mjs';
 import { CONFIG_TOML } from '../src/router-worker/codex-home.mjs';
@@ -157,4 +158,16 @@ test('the kit writes its config.toml into the home and refuses a home whose conf
   writeFileSync(join(other.home, 'config.toml'), 'model = "another"\n');
   fellBack(assert, await other.first(), 'executable');
   assert.deepEqual(other.callsOf(), []);
+});
+
+test('a supervisor that does not lead its own process group is refused: nothing launched, nothing in the test\'s group signalled', async t => {
+  const s = setup(t, [ok]), mark = join(s.base, 'signalled');
+  const sentinel = spawn(process.execPath, ['-e', `for (const name of ['SIGTERM', 'SIGHUP', 'SIGINT']) process.on(name, () => require('fs').appendFileSync(${JSON.stringify(mark)}, name)); setInterval(() => {}, 1000);`], { stdio: 'ignore' });
+  t.after(() => sentinel.kill('SIGKILL'));
+  const result = await s.first({ testOnlyProcess: { attached: true } });
+  fellBack(assert, result, 'executable');
+  assert.match(result.detail, /did not lead its own process group/);
+  assert.deepEqual(s.callsOf(), []);
+  await new Promise(done => setTimeout(done, 300));
+  assert.deepEqual([sentinel.exitCode, sentinel.signalCode, existsSync(mark)], [null, null, false]);
 });

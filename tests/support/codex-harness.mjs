@@ -1,5 +1,6 @@
 // A team, a review folder and the fake codex of fake-codex.mjs, for the Codex adapter tests.
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync, chmodSync, existsSync, readdirSync } from 'node:fs';
+import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync, chmodSync, existsSync, readdirSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
@@ -70,4 +71,22 @@ export function forgetSettlement(s, kind) {
   const { result, seal, sealProblem, stopped, ...rest } = state.calls[key];
   writeFileSync(join(s.ids.instance, EXTERNAL_FILE), JSON.stringify({ ...state, failure: null, calls: { ...state.calls, [key]: rest } }));
   return result;
+}
+
+// The state file's next write stops halfway and the disk is then full; other writes pass. Returns the undo.
+export function diskFullAfterShortWrite(t) {
+  const real = fs.writeSync;
+  let cut = false;
+  fs.writeSync = (fd, data, ...args) => {
+    const bytes = Buffer.from(data);
+    if (!bytes.includes('"schemaVersion"')) return real(fd, data, ...args);
+    if (cut) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+    cut = true;
+    const left = Buffer.isBuffer(data) ? bytes.subarray(args[0] ?? 0) : bytes;
+    return real(fd, left.subarray(0, left.length >> 1));
+  };
+  syncBuiltinESMExports();
+  const undo = () => { fs.writeSync = real; syncBuiltinESMExports(); };
+  t.after(undo);
+  return undo;
 }

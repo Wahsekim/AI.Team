@@ -1,10 +1,10 @@
 // ADR 0012 decisions 18, 22 and 23: the versioned Codex adapter's calls, fallback and restarts, against a fake codex.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync, existsSync, appendFileSync, readdirSync, copyFileSync, rmSync, renameSync, chmodSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync, appendFileSync, readdirSync, copyFileSync, rmSync, renameSync, chmodSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { batchFailure } from '../src/router-worker/external-call-state.mjs';
-import { setup, fellBack, until, forgetSettlement, THREAD, OTHER, SCHEMA, USAGE, ANSWER, SECOND, ok, turn, started, FIRST_TEXT } from './support/codex-harness.mjs';
+import { setup, fellBack, until, forgetSettlement, diskFullAfterShortWrite, THREAD, OTHER, SCHEMA, USAGE, ANSWER, SECOND, ok, turn, started, FIRST_TEXT } from './support/codex-harness.mjs';
 
 const U = 'unavailable';
 const usage = (input, cachedInput, output, cumulative = [input, cachedInput, output]) => ({ unit: 'codex-tokens', input, cachedInput, cacheWriteInput: U, output, reasoningOutput: U,
@@ -216,6 +216,13 @@ test('a continuation: the resume argv of the same thread, the objection on stand
   assert.equal(batchFailure(s.ids.instance, 'run-1'), null);
 });
 
+test('a first call whose input total is zero makes the continuation\'s own usage unavailable', async t => {
+  const s = setup(t, [{ session: true, events: turn(THREAD, { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 }), last: ANSWER },
+    { session: true, events: turn(THREAD, { input_tokens: 500, cached_input_tokens: 100, output_tokens: 50 }), last: SECOND }]);
+  await s.first();
+  assert.deepEqual((await s.second()).usage, usage(U, U, U, [500, 100, 50]));
+});
+
 test('a continuation whose counter went down, or with no usage, records those counts as unavailable', async t => {
   const lower = setup(t, [ok, { session: true, rawUsage: true, events: turn(THREAD, { input_tokens: 1000, cached_input_tokens: 400, output_tokens: 500 }), last: SECOND }]);
   await lower.first();
@@ -241,6 +248,7 @@ test('the seal: changed bytes, a second file naming the thread, a name and first
   await refusedBeforeSending(t, (s, only) => copyFileSync(only, only.replace(`-${THREAD}.jsonl`, `-${OTHER}.jsonl`)));
   await refusedBeforeSending(t, (s, only) => renameSync(only, only.replace(`-${THREAD}.jsonl`, `-${OTHER}.jsonl`)));
   await refusedBeforeSending(t, (s, only) => rmSync(only));
+  await refusedBeforeSending(t, (s, only) => { const outside = join(s.base, 'outside.jsonl'); renameSync(only, outside); symlinkSync(outside, only); });
 });
 
 test('an unreadable sessions tree refuses the continuation with a result, never a throw', async t => {
@@ -309,4 +317,77 @@ test('an unsettled continuation found on entry is not obtained: batch state unch
   assert.ok(existsSync(join(s.home, `${THREAD}.claim`)), 'the claim of an unsettled call stays');
   assert.deepEqual(Object.values(s.paths.second).filter(existsSync), []);
   assert.equal(s.callsOf().length, 2);
+});
+
+test('a state write that stops short publishes nothing: the earlier state stays and nothing launches', async t => {
+  const s = setup(t, [ok, { session: true, events: turn(), last: SECOND }]);
+  await s.first();
+  const before = s.recorded();
+  diskFullAfterShortWrite(t);
+  await assert.rejects(s.second(), /not written whole|ENOSPC/);
+  assert.equal(s.recorded(), before);
+  assert.equal(s.callsOf().length, 1);
+});
+
+test('a state file that cannot be parsed or read is not a fresh state: a failure result and nothing launched', async t => {
+  for (const spoil of [path => writeFileSync(path, '{"schemaVersion": 1, "runId": "run-1", "calls": {'), path => chmodSync(path, 0o000)]) {
+    const s = setup(t, [ok, ok, ok]);
+    await s.first();
+    spoil(join(s.ids.instance, 'rw-batch-external.json'));
+    fellBack(assert, await s.first(), 'executable');
+    assert.equal((await s.second()).failure, 'executable');
+    assert.equal(s.callsOf().length, 1);
+  }
+});
+
+test('a failure while the stopped disposition is written launches nothing at the next entry', async t => {
+  const s = setup(t, [ok, ok]);
+  await s.first();
+  forgetSettlement(s, 'first');
+  const undo = diskFullAfterShortWrite(t);
+  await assert.rejects(s.first(), /not written whole|ENOSPC/);
+  undo();
+  fellBack(assert, await s.first(), 'timeout');
+  assert.equal(s.callsOf().length, 1);
+});
+
+const gone = pid => { try { process.kill(pid, 0); return false; } catch (error) { return error.code === 'ESRCH'; } };
+
+test('a group member that ignores TERM does not outlive a normal end; the claim is released once it is gone', async t => {
+  const s = setup(t, [ok, { session: true, linger: true, events: turn(), last: SECOND }]);
+  await s.first();
+  const result = await s.second(), pid = Number(readFileSync(join(s.bin, 'calls', '2', 'linger.pid'), 'utf8'));
+  t.after(() => { if (!gone(pid)) process.kill(pid, 'SIGKILL'); });
+  assert.equal(result.outcome, 'answered');
+  assert.ok(gone(pid), 'the member that ignores TERM is gone');
+  assert.equal(existsSync(join(s.home, `${THREAD}.claim`)), false);
+});
+
+test('a group never shown empty: the first answer is kept with no seal, a continuation keeps its claim, a stopped call is a timeout', async t => {
+  const never = { probe: () => false };
+  const s = setup(t, [ok, { session: true, events: turn(), last: SECOND }]);
+  assert.equal((await s.first({ testOnlyProcess: never })).outcome, 'answered');
+  assert.match(Object.values(s.state().calls)[0].sealProblem ?? '', /not established/);
+  assert.equal((await s.second()).condition, 'store', 'no continuation without a seal');
+  assert.equal(s.callsOf().length, 1);
+  const c = setup(t, [ok, { session: true, events: turn(), last: SECOND }]);
+  await c.first();
+  const result = await c.second({ testOnlyProcess: never });
+  assert.deepEqual([result.condition, result.failure], ['call', 'timeout']);
+  assert.ok(existsSync(join(c.home, `${THREAD}.claim`)), 'the claim stays');
+  const limited = setup(t, [{ events: [...started(), { type: 'error', message: 'You’ve hit your usage limit. Try again later.' }], exit: 1, sleepMs: 5000 }]);
+  fellBack(assert, await limited.first({ testOnlyProcess: never }), 'timeout');
+});
+
+test('only the supervisor killed during a continuation: not accepted, the group ends, then the claim is released', async t => {
+  const s = setup(t, [ok, { session: true, events: started(), sleepMs: 8000 }]);
+  await s.first();
+  const pending = s.second();
+  await until(assert, () => s.callsOf().length === 2 && readFileSync(s.paths.second.stream, 'utf8').includes('turn.started'), 'the continuation started');
+  const [, call] = s.callsOf();
+  process.kill(call.ppid, 'SIGKILL');
+  const result = await pending;
+  assert.equal(result.outcome, 'unaccepted');
+  assert.ok(gone(call.pid), 'the reviewer is gone');
+  assert.equal(existsSync(join(s.home, `${THREAD}.claim`)), false);
 });

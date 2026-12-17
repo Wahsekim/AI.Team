@@ -32,6 +32,13 @@ writeFileSync(join(mine, 'stdin.bin'), stdin);
 const external = join(resolve(shape.dir, '../../../../..'), 'rw-batch-external.json');
 writeFileSync(join(mine, 'call.json'), JSON.stringify({ argv: args, ...seen, homeEntries: readdirSync(home).sort(), recordAtStart: existsSync(external) ? readFileSync(external, 'utf8') : null }));
 
+// `linger`: a process of the reviewer's group that ignores TERM, ready before the reviewer goes on.
+if (step.linger) {
+  const ready = join(mine, 'linger.pid');
+  spawn(process.execPath, ['-e', `process.on('SIGTERM', () => {}); require('fs').writeFileSync(${JSON.stringify(ready)}, String(process.pid)); setInterval(() => {}, 1000);`], { stdio: 'ignore' }).unref();
+  while (!existsSync(ready)) await new Promise(done => setTimeout(done, 10));
+}
+
 const thread = (step.events ?? []).find(event => event?.type === 'thread.started')?.thread_id;
 const history = shape.resume ? rolloutOf(shape.resume) : undefined;
 if (shape.resume && !history) { process.stderr.write(`Error: thread/resume: no rollout found for thread id ${shape.resume}\n`); process.exit(1); }

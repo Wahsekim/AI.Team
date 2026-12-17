@@ -6,14 +6,30 @@ import { RUN_ID } from './batch.mjs';
 // ADR 0012 decisions 18 and 22: the external calls of a batch, kept beside its review records. The file names its run: a
 // later batch reads none of an earlier one's state, so the next batch tries the external reviewer again.
 export const EXTERNAL_FILE = 'rw-batch-external.json';
-const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const fresh = runId => ({ schemaVersion: 1, runId, failure: null, calls: {} });
-const stateOf = (instance, runId) => { const state = readJSON(join(instance, EXTERNAL_FILE)); return state?.schemaVersion === 1 && state.runId === runId ? state : fresh(runId); };
+// Only a missing file is a fresh state: one that cannot be read or parsed refuses the call.
+function stored(instance, runId) {
+  let text, state;
+  try { text = readFileSync(join(instance, EXTERNAL_FILE), 'utf8'); }
+  catch (error) { return error.code === 'ENOENT' ? { state: fresh(runId) } : { problem: `${EXTERNAL_FILE} cannot be read (${error.code ?? 'unknown'})` }; }
+  try { state = JSON.parse(text); } catch { return { problem: `${EXTERNAL_FILE} is not JSON` }; }
+  if (state?.schemaVersion !== 1 || typeof state.runId !== 'string' || typeof state.calls !== 'object' || !state.calls) return { problem: `${EXTERNAL_FILE} is not a state of external calls` };
+  return { state: state.runId === runId ? state : fresh(runId) };
+}
+const stateOf = (instance, runId) => { const read = stored(instance, runId); if (read.problem) throw new Error(read.problem); return read.state; };
+export const stateProblem = (instance, runId) => stored(instance, runId).problem ?? null;
 const synced = (path, flags, write = () => {}) => { const fd = openSync(path, flags); try { write(fd); fsyncSync(fd); } finally { closeSync(fd); } };
-// Durable before it returns: the file, then the directory entry of the rename.
+const writeAll = (fd, bytes) => {
+  for (let at = 0; at < bytes.length;) {
+    const n = writeSync(fd, bytes, at);
+    if (!(n > 0)) throw new Error(`${EXTERNAL_FILE} was not written whole`);
+    at += n;
+  }
+};
+// All the bytes or a throw, durable before it returns: the file, then the directory entry of the rename.
 const replace = (instance, state) => {
   const path = join(instance, EXTERNAL_FILE);
-  synced(`${path}.tmp`, 'w', fd => writeSync(fd, JSON.stringify(state, null, 2) + '\n'));
+  synced(`${path}.tmp`, 'w', fd => writeAll(fd, Buffer.from(JSON.stringify(state, null, 2) + '\n')));
   renameSync(`${path}.tmp`, path);
   synced(instance, 'r');
 };
