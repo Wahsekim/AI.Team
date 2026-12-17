@@ -449,6 +449,7 @@ that the team missed, and each one a signal showed that the Coach or you confirm
 - `memory/pm.md` = delta only: what's new, what's open, what next wake reads
   first.
 - Owner report = <=100 words, operational state first, links over restatement.
+- Long text for the owner goes to a file; the reply gives its path and a summary.
 
 If you find yourself writing the same paragraph in two places, you are
 violating this contract.

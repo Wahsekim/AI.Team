@@ -109,6 +109,21 @@ hook and removes it on the switch back; a team that went live earlier gets it
 from `pin-kit.sh` ([upgrade.md](../../upgrade.md)). A disposable copy
 (`armBoundary`) does not register it.
 
+## The large-output hook
+
+The PM is the team's persistent main session: a large tool result stays in its
+context for the whole session. A standing team registers
+`scripts/hooks/pm-large-output.mjs` under `PostToolUse`, matcher `Bash|Read`
+(logic in `src/router-worker/print-hook.mjs`). The size is the length of the
+call's `tool_response` as JSON. When a call of the main session (an input with
+no `agent_type`) returns more than 10,000 characters from Bash or 40,000 from
+Read, the hook adds a note to the PM's context
+(`hookSpecificOutput.additionalContext`) that names the tool, the size and the
+fix: bound the shell output, read with offset and limit, give long reading to a
+worker, and put long text for the owner in a file. It never blocks, always
+exits 0, and prints nothing otherwise. The switch, `pin-kit.sh` and the switch
+back handle it as they handle the command-exit hook.
+
 ## The search
 
 Claude Code gives a subagent that holds Bash no Grep and no Glob, and the hook
