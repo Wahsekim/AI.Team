@@ -4,6 +4,7 @@ import { canonical, digest, parseJSON } from '../loop/contracts.mjs';
 import { compile } from './compile.mjs';
 import { withTodoHook, withoutTodoHook } from './todo-hook.mjs';
 import { withExitHook, withoutExitHook } from './exit-hook.mjs';
+import { withPrintHook, withoutPrintHook } from './print-hook.mjs';
 import { SEARCH_SCRIPT, BARE, SEARCH_WORDS } from './search.mjs';
 
 // Runtime write boundary of one Router/Worker run. Arming freezes, per wrapper,
@@ -103,17 +104,17 @@ export const hookGap = hookPath => typeof hookPath === 'string' && isAbsolute(ho
   ? null : `The hook ${typeof hookPath === 'string' ? basename(hookPath) : ''} is missing from the kit, or the kit's path holds a character that cannot be quoted in a hook command`;
 
 // A standing team between batches: the hook is registered and the three workers may write nothing.
-// Any other agent of the team is not judged. The owner-todo hook (`todoHookPath`) and the command-exit hook (`exitHookPath`) belong to the mode too.
-export function standBoundary({ teamRoot, productRoot, wrappers, hookPath, todoHookPath, exitHookPath }) {
+// Any other agent of the team is not judged. The owner-todo (`todoHookPath`), command-exit (`exitHookPath`) and large-output (`printHookPath`) hooks belong to the mode too.
+export function standBoundary({ teamRoot, productRoot, wrappers, hookPath, todoHookPath, exitHookPath, printHookPath }) {
   need(DUTIES.every(duty => typeof wrappers?.[duty] === 'string' && wrappers[duty]) && new Set(DUTIES.map(duty => wrappers[duty])).size === DUTIES.length, 'One wrapper per duty is required');
-  const gap = [hookPath, todoHookPath, exitHookPath].map(hookGap).find(Boolean);
+  const gap = [hookPath, todoHookPath, exitHookPath, printHookPath].map(hookGap).find(Boolean);
   need(!gap, gap);
   const { path, settings } = teamSettings(teamRoot, true), existing = settings.hooks?.PreToolUse ?? [];
   const body = { schemaVersion: 1, state: 'closed', productRoot, wrappers: Object.fromEntries(DUTIES.map(duty => [wrappers[duty], { duty, writePaths: [], commands: [] }])) };
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(join(teamRoot, BOUNDARY_FILE), JSON.stringify({ ...body, digest: digest(body) }, null, 2) + '\n');
   const guarded = { ...settings, hooks: { ...settings.hooks, PreToolUse: [...withoutOurs(existing), { matcher: MATCHER, hooks: [{ type: 'command', command: `node "${hookPath}"` }] }] } };
-  writeFileSync(path, JSON.stringify(withExitHook(withTodoHook(guarded, todoHookPath), exitHookPath), null, 2) + '\n');
+  writeFileSync(path, JSON.stringify(withPrintHook(withExitHook(withTodoHook(guarded, todoHookPath), exitHookPath), printHookPath), null, 2) + '\n');
 }
 
 // A batch opens in a standing team: the closed boundary becomes the batch's, with the exec worker's write
@@ -164,7 +165,7 @@ function withoutGuard(settings, existing) {
 export function dropBoundary({ teamRoot }) {
   rmSync(join(teamRoot, BOUNDARY_FILE), { force: true });
   const { path, settings } = teamSettings(teamRoot, false), existing = settings.hooks?.PreToolUse ?? [];
-  const unguarded = existing.some(holdsOurs) ? withoutGuard(settings, existing) : settings, next = withoutExitHook(withoutTodoHook(unguarded));
+  const unguarded = existing.some(holdsOurs) ? withoutGuard(settings, existing) : settings, next = withoutPrintHook(withoutExitHook(withoutTodoHook(unguarded)));
   if (next === settings) return;
   // A settings file that held nothing but our hooks is removed with them.
   if (Object.keys(next).length) writeFileSync(path, JSON.stringify(next, null, 2) + '\n'); else rmSync(path);
@@ -304,7 +305,7 @@ function decideCommand({ input, boundary, allow, deny, searchScript }) {
   if (searches && sandboxed && prefixes.some(prefix => text.startsWith(prefix) && searchForm(searchScript).test(text.slice(prefix.length)))) return { decision: 'approve', search: true };
   const matched = sandboxed ? entry.commands.find(command => prefixes.some(prefix => prefix + command === text)) : undefined;
   if (matched !== undefined) return { decision: 'approve', command: matched };
-  const search = searches ? `; to search the product: cd "${root}" && node "${searchScript}" grep '<pattern>' ['<path or glob>' ...], or: cd "${root}" && node "${searchScript}" files ['<glob>' ...]` : '';
+  const search = searches ? `; to search the product: cd "${root}" && node "${searchScript}" grep '<pattern>' ['<path or glob>' ...], or: cd "${root}" && node "${searchScript}" files ['<glob>' ...], or what the batch changed: cd "${root}" && node "${searchScript}" diff ['<path or glob>' ...]` : '';
   return deny(entry.commands.length
     ? `${input.agent_type}: in a batch the shell runs only the verification commands confirmed for this team, from the product root, each exactly as written and inside the sandbox if there is one: ${entry.commands.map(command => `cd "${root}" && ${command}`).join('  |  ')}; append nothing to a command: the Bash tool reports the exit code${search}`
     : `${input.agent_type}: no batch is open, or this worker runs no command in it; the shell is closed`);

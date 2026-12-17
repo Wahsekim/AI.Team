@@ -995,6 +995,21 @@ if [ "$RW_LIVE" = 1 ] && [ -f "$KIT/$WT_SRC" ] && grep -q toolWarnings "$KIT/$WT
   fi
 fi
 
+# ------------- check 10c: a ledger line binds the limits of a live Router/Worker team (docs/design/router-worker/mode-switch.md)
+# A WARN: the batch itself refuses to start without the line; this says so before the owner asks for one.
+LB_SRC="src/router-worker/switch.mjs"
+if [ "$RW_LIVE" = 1 ] && [ -f "$KIT/$LB_SRC" ] && grep -q unboundLimits "$KIT/$LB_SRC"; then
+  if LB_OUT=$(node --input-type=module -e 'const [src, root] = process.argv.slice(1); const { unboundLimits } = await import(src); const gap = unboundLimits(root); if (gap) console.log(gap);' "$KIT/$LB_SRC" "$ROOT" 2>&1); then
+    if [ -z "$LB_OUT" ]; then
+      pass "rw-limits-bound" "a line of pm-decisions.md binds the limits in profiles/team-mode.json"
+    else
+      warn "rw-limits-bound" "$LB_OUT"
+    fi
+  else
+    warn "rw-limits-bound" "the limits could not be checked against pm-decisions.md: $(printf '%s' "$LB_OUT" | head -1 | cut -c1-300)"
+  fi
+fi
+
 # ------------- check 11: context budgets of the instance's read sets (scripts/measure-context.sh, docs/context-budget.md)
 # A WARN, never a FAIL: a FAIL blocks every dispatch at wake step 0, which a few hundred tokens over a ratchet does not justify.
 MC_SCRIPT="$KIT/scripts/measure-context.sh"

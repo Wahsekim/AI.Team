@@ -12,6 +12,7 @@ import { standBoundary, dropBoundary, closeBoundary, readBoundary, settingsGap, 
 import { randomBytes } from 'node:crypto';
 import { TODO_HOOK } from './todo-hook.mjs';
 import { EXIT_HOOK } from './exit-hook.mjs';
+import { PRINT_HOOK } from './print-hook.mjs';
 
 // ADR 0010: a deployed team is switched between specialist and Router/Worker mode. The live mode's own
 // files (roster, delivery role files, wrappers, mode profile) are moved into holiday/<mode>/ and the
@@ -57,6 +58,12 @@ const BINDING = new RegExp(`^\\d{4}-\\d{2}-\\d{2} (?:MODE SWITCH|LIMITS CHANGED)
 export function boundLimits(instance) {
   let text; try { text = readFileSync(join(instance, LEDGER), 'utf8'); } catch { return null; }
   return text.split(/\r?\n/).reduce((last, line) => BINDING.exec(line)?.[1] ?? last, null);
+}
+// The validator's warning for a live team: limits no ledger line binds start no batch. Null when a line binds them.
+export function unboundLimits(instance) {
+  let limits; try { limits = JSON.parse(readFileSync(join(instance, MODE_FILE), 'utf8')).limits; } catch { return null; }
+  if (!limits || boundLimits(instance) === digest(limits)) return null;
+  return `no line of ${LEDGER} binds the limits in ${MODE_FILE}, so the next batch is refused. If a rotation moved the line to an archive, put the newest MODE SWITCH or LIMITS CHANGED line that ends in "limits sha256:..." back into ${LEDGER}; if the limits were edited by hand, the owner confirms them at an interactive terminal with: team-mode.mjs limits <LIMITS.json> --instance <instance-root>`;
 }
 
 // Only a person confirms limits or lifts an escalation: the kit's command reads the code from a real terminal. `node --test` sets NODE_TEST_CONTEXT.
@@ -232,7 +239,7 @@ function plan({ to, request, teamRoot, instanceRoot, productRoot, firstInstall =
   need(!taken.length, `holiday/${live.name} already holds a packed team (${taken.slice(0, 5).join(', ')}); it is never overwritten. Move it away by hand if it is not needed`);
 
   // Hooks must be able to run only where the team is going into Router/Worker mode.
-  const gap = settingsGap(instance, { hooksNeeded: to === 'router-worker' }) ?? (to === 'router-worker' ? [HOOK, TODO_HOOK, EXIT_HOOK].map(path => hookGap(join(kit, path))).find(Boolean) ?? null : null);
+  const gap = settingsGap(instance, { hooksNeeded: to === 'router-worker' }) ?? (to === 'router-worker' ? [HOOK, TODO_HOOK, EXIT_HOOK, PRINT_HOOK].map(path => hookGap(join(kit, path))).find(Boolean) ?? null : null);
   need(!gap, `${gap}; the switch changes the team's hooks and will not guess`);
 
   const packed = packedTeam(instance, to), base = { schemaVersion: 1, stage: 'switch-proposed', from: live.name, to, pack };
@@ -308,7 +315,7 @@ function setWriteLimits(instance, kit, to, productRoot, backupName) {
   standTeam(instance, kit, productRoot);
 }
 // The closed boundary of a standing team, with the mode's hooks registered.
-export const standTeam = (instance, kit, productRoot) => standBoundary({ teamRoot: instance, productRoot, hookPath: join(kit, HOOK), todoHookPath: join(kit, TODO_HOOK), exitHookPath: join(kit, EXIT_HOOK), wrappers: workerWrappers(instance) });
+export const standTeam = (instance, kit, productRoot) => standBoundary({ teamRoot: instance, productRoot, hookPath: join(kit, HOOK), todoHookPath: join(kit, TODO_HOOK), exitHookPath: join(kit, EXIT_HOOK), printHookPath: join(kit, PRINT_HOOK), wrappers: workerWrappers(instance) });
 // The wrapper the live roster names for a role, by the name its file declares: {name}, or {gap} saying why there is none.
 export function rosterWrapper(instance, role) {
   let roster; try { roster = readFileSync(join(instance, ROSTER), 'utf8'); } catch { return { gap: `${ROSTER} cannot be read` }; }
