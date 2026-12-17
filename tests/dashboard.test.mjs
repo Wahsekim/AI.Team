@@ -711,7 +711,10 @@ test('install chains the status line of the user settings and prints nothing els
 })
 
 const pause = ms => new Promise(done => setTimeout(done, ms))
-const running = pid => { try { process.kill(pid, 0); return true } catch { return false } }
+// Linux: a killed process answers signal 0 until its parent collects it. It runs nothing, so it is gone; its state is the field after "(name) ".
+const procState = pid => { try { const stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); return stat.slice(stat.lastIndexOf(') ') + 2).split(' ').slice(0, 2).join(' of parent ') } catch { return null } }
+const running = pid => { try { process.kill(pid, 0); return !procState(pid)?.startsWith('Z') } catch { return false } }
+const left = pids => pids.filter(running).map(pid => `${pid}: ${procState(pid) ?? 'running'}`).join(', ')
 const pidsIn = file => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(Number) : [])
 async function allGone(pids) {
   for (let i = 0; i < 200 && pids.some(running); i++) await pause(10)
@@ -734,7 +737,7 @@ test('--then falls back to the quota line when the chained command fails or hang
     assert.equal(run(`trap "" TERM; ${HANGS(pids)}`).stdout, '5h 37%\n')
     assert.ok(Date.now() - started < 10000, 'a chained command that ignores SIGTERM is still cut off at the timeout')
     assert.equal(pidsIn(pids).length, 2)
-    assert.ok(await allGone(pidsIn(pids)), 'the timeout leaves neither the shell nor its child running')
+    assert.ok(await allGone(pidsIn(pids)), `the timeout leaves neither the shell nor its child running (${left(pidsIn(pids))})`)
   } finally { killLeft(pidsIn(pids)) }
   assert.deepEqual(readJSON(quota).windows, LIMITS)
   assert.equal(run().status, 2, '--then needs a command')
@@ -750,10 +753,10 @@ test('a cancelled status line run takes the chained command with it', async () =
     child.stdin.end(statusline(LIMITS))
     for (let i = 0; i < 500 && pidsIn(pids).length < 2; i++) await pause(10)
     assert.equal(pidsIn(pids).length, 2, 'the chained command started')
-    const closed = new Promise(done => child.on('close', done))
+    const closed = new Promise(done => child.on('close', (code, signal) => done(signal)))
     child.kill('SIGTERM')
-    await closed
-    assert.ok(await allGone(pidsIn(pids)), 'SIGTERM to the script leaves neither the shell nor its child running')
+    assert.equal(await closed, 'SIGTERM', 'the script ends on the signal, not at its timeout')
+    assert.ok(await allGone(pidsIn(pids)), `SIGTERM to the script leaves neither the shell nor its child running (${left(pidsIn(pids))})`)
   } finally { killLeft([child.pid, ...pidsIn(pids)]) }
 })
 

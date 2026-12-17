@@ -19,8 +19,7 @@ the kit does not cover. The runbook sends you to a section here by its title.
       "methods": { "check": "none" } }
   ],
   "verificationCommands": ["npm run test:tag-list"],
-  "sensitivePaths": ["src/auth/**"],
-  "nextLifecycleNumber": 41
+  "sensitivePaths": ["src/auth/**"]
 }
 ```
 
@@ -46,6 +45,7 @@ the kit does not cover. The runbook sends you to a section here by its title.
 | `checkOnly` (optional) | `true`, beside `resume`, on a ticket whose resumed work passed its check in the archived batch the patch comes from: the engine runs its checker alone, with no exec call. `left` prints it for the tickets that qualify; "before" refuses it when a condition does not hold. Not for a ticket with `moves`, `deletes` or `setupCommands`. See "Check-only resume" |
 | `continues` (optional) | The id of the earlier ticket whose work this one takes up under a new id, when it resumes no saved patch of it: a new attempt from nothing, or one part of a split. That ticket's earlier runs count as this one's (see "Earlier runs of a ticket"). Refused when it names the ticket itself or an id no archived batch holds. Frozen in the batch record and named in the ledger line. |
 | `replan` (optional) | Required on a ticket that ran before and was not committed (see "Earlier runs of a ticket"), refused on any other: `{ "cause": "<why the earlier run was not committed>", "feasible": "<why the ticket can be done as it is now written>", "change": "<what is different this time>" }`, exactly these three, each one line of at most 200 characters with no space at either end. Frozen in the ticket's entry of the record, logged for the owner, and put in the ticket's exec and check briefs |
+| `nextLifecycleNumber` (optional) | Default: the number on the "Next NNN to assign" line of `agents/lifecycle.md` when `before` runs, so a plan drafted earlier needs no edit after other entries were written. `before` refuses a batch that gives another number than that line holds, one that gives none when the ledger has no such line, and any batch when it has two. A number given without the line opens the batch; `reconcile-run.mjs` still needs the line back before it writes the entries |
 | `runId`, `date` (optional) | Default: `rw-<commit>-L<nextLifecycleNumber>-<time>`, new at every `before`, and today |
 
 The PM does not write a ceiling, a number of rounds, a wrapper name or a
@@ -1762,14 +1762,36 @@ offline on transcript fixtures.
   `toolCanDetect`). A rule reported more than once for a ticket with
   different results, or a ticket listed more than once with different
   verdicts, is refused. Any gap refuses the report. A failed rule rejects the
-  ticket; `AMBER` does not (the ticket is committed and the PM files the
-  concern, kept as `finding`, as a backlog ticket). A single `not-checked` is
+  ticket; `AMBER` does not (the ticket is committed and the PM decides what to
+  do with the concern, kept as `finding`). A single `not-checked` is
   recorded in the verdict and the ledger.
+- **Report schema 2** (ADR 0012, decisions 1 to 3). The batch review's report
+  has `schemaVersion: 2`; the periodic review, the outside review and the scan
+  keep schema 1, and archived verdicts of schema 1 are read as before. A
+  failed rule is HIGH; its fix and control move from the item to each HIGH
+  finding in `findings`: `{id, rule, ticket, file, line, risk, blastRadius,
+  cost, gain, closure, fix, control: {detects, variation, toolCanDetect}}`,
+  the id `<S|A>-<ticket>-<n>` unique in the report, `line` a positive
+  integer, `control.variation` the one nearby variation. A failed rule row
+  names its findings' ids in `findings`, and every finding is named by the
+  failed rule row of its rule and ticket. Each item lists its LOW findings
+  (an AMBER concern, a remark) in `low`, one line each; `AMBER` lists at
+  least one. Refusal codes besides those below: `REVIEW_FINDING_FIELD`,
+  `REVIEW_FINDING_DUPLICATE`, `REVIEW_FINDING_TICKET` (an id naming another
+  ticket or reviewer), `REVIEW_FINDING_UNLINKED`, `REVIEW_RULE_UNKNOWN` (a
+  rule row on a ticket or rule the brief does not hold),
+  `REVIEW_RULE_DUPLICATE` (a rule reported in more than one row of a ticket);
+  a finding with no fix or control is `REVIEW_CONTROL_MISSING`, and a ticket
+  in more than one item is `REVIEW_ITEM_CONFLICT`.
 - **Verdict entry**: `{stage: "review-verdict", runId, reviewer, attempt,
   briefAttempt, briefDigest, outcome: "accepted"|"refused"|"not-obtained",
   refusals: [{code, detail}], transcript: {file, digest, agentType},
   reportDigest, tickets: [{id, verdict: "passed"|"rejected"|"not-obtained",
-  item, fails, notChecked, finding, fix?, control?}], judgedAt}`. Each judgment
+  item, fails, notChecked, finding, fix?, control?}], judgedAt}`; from a
+  schema 2 report a ticket carries `low` (its LOW count) and `findings`, one
+  result per HIGH finding: `{runId, reviewer, briefAttempt, ticket, id, rule,
+  file, line, result: "accepted-by-author"}` (no objection round yet, so each
+  rejects its ticket), in place of `fix` and `control`. Each judgment
   writes a `REVIEW <run> <reviewer> ACCEPTED|REFUSED|NOT OBTAINED` ledger line.
   Refusal codes: `REVIEW_TRANSCRIPT_PLACE`, `REVIEW_NOT_REVIEWER`,
   `REVIEW_WORKFLOW_AGENT`, `REVIEW_BRIEF_NOT_FOUND`,
@@ -1858,7 +1880,9 @@ offline on transcript fixtures.
   the reviewer, and not the PM's session, wrote it.
 - The Coach takes the findings after the batch, off the critical path: every
   verdict, with each ticket's `finding` and, for a failed rule, its `fix` and
-  proposed `control`, is in `batches/<run id>/reviews.json`
+  proposed `control` (under schema 2, each HIGH finding's result record; the
+  fix and control stay in the reviewer's report, in the transcript the
+  verdict names), is in `batches/<run id>/reviews.json`
   (`rw-batch-reviews.json` until the batch is archived);
   `reviews/tickets.jsonl` holds only the outcomes that were not a pass, so it
   does not exist until a ticket is rejected or not obtained; periodic and

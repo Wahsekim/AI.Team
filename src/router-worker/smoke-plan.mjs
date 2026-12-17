@@ -2,13 +2,13 @@ import { readFileSync, writeFileSync, readdirSync, lstatSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { git, isRepositoryRoot } from './lease.mjs';
 import { BATCH_FILE, AFTER_FILE, ARCHIVE, defaultBranches } from './batch.mjs';
+import { nextLifecycleNumber, LIFECYCLE } from './lifecycle-counter.mjs';
 import { loadReview, flagPaths, isReviewListError } from './review-triggers.mjs';
 
 // The live smoke batch (docs/design/router-worker/smoke.md): one ticket that writes one Markdown note where the kit's own
 // triggers require every reviewer, with a relative link for after's document check. The batch then runs as any other.
 export const SMOKE_FILE = 'SMOKE-BATCH.json', SMOKE_ID = /^SMOKE-(\d+)$/, FOLDER = 'docs/kit-smoke/migrations';
-const MODE_FILE = 'profiles/team-mode.json', LIFECYCLE = 'agents/lifecycle.md', CATALOG = 'config/router-worker/catalog.json';
-const COUNTER = /Next NNN to assign[^\d]*(\d+)/;
+const MODE_FILE = 'profiles/team-mode.json', CATALOG = 'config/router-worker/catalog.json';
 class Refusal extends Error {}
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
@@ -19,12 +19,6 @@ export function archivedBatches(instance) {
   let ids; try { ids = readdirSync(join(instance, ARCHIVE)).filter(id => !id.startsWith('.')); } catch { ids = []; }
   return ids.map(id => ({ id, record: readJSON(join(instance, ARCHIVE, id, 'batch.json')) })).filter(({ record }) => record && typeof record.openedAt === 'string')
     .sort((a, b) => a.record.openedAt.localeCompare(b.record.openedAt));
-}
-// The next lifecycle number, read from the counter line as reconcile-run.mjs reads it; null when there is none.
-export function nextLifecycleNumber(instance) {
-  let text = ''; try { text = readFileSync(join(instance, LIFECYCLE), 'utf8'); } catch { return null; }
-  const found = COUNTER.exec(text);
-  return found ? Number(found[1]) : null;
 }
 // Execution, check and rework within the authorization per ticket; output below the allowance and the batch's stop line.
 function estimateOf(limits) {

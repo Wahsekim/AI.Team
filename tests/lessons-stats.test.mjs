@@ -94,7 +94,7 @@ test('>=5 citations across >=2 roles gets a fold advisory', async () => {
   assert.match(stdout, /^WARN - fold: L01 cited=5 roles=2/m)
 })
 
-test('active lesson uncited in the last 30 active entries gets a stale advisory, only once 30 exist', async () => {
+test('active lesson uncited in the last 30 entries gets a stale advisory, only once 30 exist', async () => {
   const thirty = Array.from({ length: 30 }, (_, i) => entry(i + 1, 'QA', 'qa', i === 0 ? 'L01' : 'none')).join('\n')
   const root = makeRoot({ index: INDEX, active: thirty })
   const { stdout } = await exec('bash', [SCRIPT, root])
@@ -105,6 +105,18 @@ test('active lesson uncited in the last 30 active entries gets a stale advisory,
   const few = makeRoot({ index: INDEX, active: entry(1, 'QA', 'qa', 'none') })
   const r2 = await exec('bash', [SCRIPT, few])
   assert.doesNotMatch(r2.stdout, /WARN - stale/)
+})
+
+test('the stale window runs across a rotation: the last 30 dispatches, archived ones included', async () => {
+  const run = (from, to, cited) => Array.from({ length: to - from + 1 }, (_, i) => entry(from + i, 'QA', 'qa', from + i === cited ? 'L01' : 'none')).join('\n')
+  const outside = makeRoot({ index: INDEX, archive: run(1, 28, 1), active: run(29, 31) })
+  const first = await exec('bash', [SCRIPT, outside])
+  assert.match(first.stdout, /^WARN - stale: L03 active uncited in last 30 dispatches/m)
+  assert.match(first.stdout, /^WARN - stale: L01 active uncited in last 30 dispatches/m, 'cited only in entry 1, the 31st from the end')
+  const inside = makeRoot({ index: INDEX, archive: run(1, 28, 5), active: run(29, 31) })
+  const second = await exec('bash', [SCRIPT, inside])
+  assert.doesNotMatch(second.stdout, /WARN - stale: L01/, 'an archived citation inside the window counts')
+  assert.match(second.stdout, /^WARN - stale: L03/m)
 })
 
 test('citation of a lesson missing from the index is reported; tokens inside words are not', async () => {
@@ -203,7 +215,7 @@ test('a batch citation with no time is unknown, unless another batch citation of
   assert.doesNotMatch(stdout, /WARN - stale(-unknown)?: L03/)
 })
 
-test('the stale window is the last 30 active entries, and nothing is judged before 30 exist', async () => {
+test('the stale window is the last 30 entries, and nothing is judged before 30 exist', async () => {
   const run = async active => (await exec('bash', [SCRIPT, makeRoot({ index: INDEX, active })])).stdout
   assert.doesNotMatch(await run(qaEntries(29)), /WARN - stale/)
   const thirty = await run(qaEntries(30, { lessons: n => (n === 1 ? 'L01' : 'none') }))
