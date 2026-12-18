@@ -82,6 +82,8 @@ const unavailable = (instance, options, how) => lockedIn(instance, () => {
   return done ?? (need(context.state === 'objected', `${options.reviewer}'s review has no objection waiting for its second answer`), finish(context, options.reviewer, 'no-second-answer', how));
 });
 
+// The objections whose continuation was entered; only continueCall launches.
+const continuing = new WeakSet();
 // The checked objection message sent on the first call's thread, or why nothing is sent.
 async function continued({ instance, batch, ids, options, objection, objected, testOnly }) {
   const context = waiting(options), setting = settingOf(batch, testOnly), paths = reviewPaths({ instance, ...ids }), claim = currentClaim(instance, ids, context.brief.briefDigest);
@@ -94,6 +96,7 @@ async function continued({ instance, batch, ids, options, objection, objected, t
   const payload = objectionPayload({ message: objected.message, quotedPaths, snapshot, productRoot: batch.productRoot, teamRoot: instance,
     env: context.brief.verificationEnv ?? {}, maxPromptBytes: setting.maxPromptBytes, scanner: null, scratch: paths.root });
   if (payload.route !== 'external') return { reason: payload.reasons.map(item => `${item.code}: ${item.detail}`).join('; ') };
+  continuing.add(objected);
   return { result: await continueCall({ instance, ...ids, briefDigest: context.brief.briefDigest, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin, payload, schema: secondSchema,
     validate: validatorOf(context, ids.reviewer), timeoutSeconds: setting.timeoutSeconds, testOnlyIdentify: testOnly.identify, testOnlyProcess: testOnly.process }) };
 }
@@ -108,6 +111,10 @@ export async function objectExternal({ teamRoot, instanceRoot, reviewer, objecti
   const { instance, batch, ids } = external;
   const next = `The objection went to the external reviewer's thread; nothing is sent by hand. Judge its second answer with: ${JUDGE(reviewer)} [--accept <id> ...], where --accept takes a HIGH finding first raised in that answer`;
   const notLaunched = `The objection is recorded and nothing was sent to the external reviewer. Judge with: ${JUDGE(reviewer)}, which escalates each contested finding as not obtained`;
+  const unsettled = `The objection is recorded and may have reached the external reviewer, since the kit failed after it started the continuation. Judge with: ${JUDGE(reviewer)}`;
+  // continueCall records the launch before the spawn: once it was entered, a recorded second call, or a state that cannot
+  // be read, may have been sent.
+  const launched = () => { try { return callOf(instance, ids, 'second') !== null; } catch { return true; } };
   try {
     return await leased({ instance, product: batch.productRoot }, async () => {
       const objected = objectReview({ ...options, objection, leaseHeld: true });
@@ -117,7 +124,10 @@ export async function objectExternal({ teamRoot, instanceRoot, reviewer, objecti
         if (sent.result) return { ...objected, second: { outcome: sent.result.outcome, ...(sent.result.detail ? { detail: sent.result.detail } : {}) }, next };
         const verdict = unavailable(instance, options, { unavailable: `not obtained: ${sent.reason}` });
         return { ...objected, second: { outcome: 'not-obtained', detail: sent.reason }, verdict, next: verdict.next };
-      } catch (error) { return { ...objected, second: { outcome: 'not-launched', detail: reasonOf(error) }, next: notLaunched }; }
+      } catch (error) {
+        const reached = continuing.has(objected) && launched();
+        return { ...objected, second: { outcome: reached ? 'unsettled' : 'not-launched', detail: reasonOf(error) }, next: reached ? unsettled : notLaunched };
+      }
     });
   } catch (error) { return refused(error, 'The objection could not be recorded'); }
 }

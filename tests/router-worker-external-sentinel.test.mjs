@@ -55,7 +55,7 @@ async function sentinel(t, { calls, paths = [PATH], others = [OTHER_PATH], extra
 }
 const holds = (bytes, marker) => Buffer.from(bytes).includes(marker);
 
-test('The marker of a secret-looking file reaches neither the snapshot folder nor the kit\'s records after the first call and its continuation', async t => {
+test('The marker of a secret-looking file reaches neither the snapshot folder, nor the bytes of either call\'s standard input, nor the kit\'s records', async t => {
   const r = await sentinel(t, { calls: [first('high'), second(['kept'])] });
   assert.equal((await r.route()).verdict?.provider, 'codex');
   const snapshot = filesIn(r.paths.snapshot);
@@ -63,7 +63,9 @@ test('The marker of a secret-looking file reaches neither the snapshot folder no
   assert.deepEqual(snapshot.filter(path => holds(readFileSync(path), r.marker)), []);
   assert.equal((await r.object(objectionOf())).second.outcome, 'answered');
   assert.equal((await r.judge()).errors, undefined);
-  assert.equal(r.stdins().length, 2, 'the first call and its continuation');
+  const stdins = r.stdins();
+  assert.equal(stdins.length, 2, 'the first call and its continuation');
+  assert.deepEqual(stdins.map(bytes => holds(bytes, r.marker)), [false, false]);
   for (const record of [EXTERNAL_FILE, VERDICTS_FILE]) assert.equal(holds(readFileSync(join(r.f.root, record)), r.marker), false, record);
 });
 

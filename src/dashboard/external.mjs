@@ -8,7 +8,7 @@ import { available, notApplicable, unavailable } from './model.mjs'
 
 export const USAGE_UNIT = NO_USAGE.unit
 const sumOf = (calls, name) => (calls.some(call => call.usage[name] === UNAVAILABLE) ? UNAVAILABLE : calls.reduce((total, call) => total + call.usage[name], 0))
-const countOrUnavailable = value => Number.isSafeInteger(value) || value === UNAVAILABLE
+const countOrUnavailable = value => (Number.isSafeInteger(value) && value >= 0) || value === UNAVAILABLE
 const wellFormed = calls => Array.isArray(calls) && calls.every(call => countOrUnavailable(call?.usage?.input) && countOrUnavailable(call.usage.output))
 // The frozen setting as the page can state it: one that routed no review, though it says enabled and released, cannot be.
 function settingField(record) {

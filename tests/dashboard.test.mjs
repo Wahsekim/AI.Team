@@ -1814,7 +1814,7 @@ test('A frozen setting whose digest does not match, or that holds no roles list,
 
 test('A malformed settlement external record shows the usage row as unavailable with a reason, and the page still builds', () => {
   const inst = externalRun(instance()), settlement = join(inst, 'batches', RUN2, 'settlement.json')
-  for (const calls of ['two calls', [{ reviewer: 'security', attempt: 1, call: 'first', outcome: 'answered' }], [null], [{ usage: { unit: 'codex-tokens', input: '12', output: 3 } }]]) {
+  for (const calls of ['two calls', [{ reviewer: 'security', attempt: 1, call: 'first', outcome: 'answered' }], [null], [{ usage: { unit: 'codex-tokens', input: '12', output: 3 } }], [{ usage: { unit: 'codex-tokens', input: -100, output: 3 } }]]) {
     editJSON(settlement, s => ({ ...s, external: { failure: null, calls } }))
     const row = batchFact(page(inst), 'External reviewer usage · codex-tokens')
     assert.match(row ?? '', /^Unavailable.*external reviewer records not read: settlement\.json external calls are not as the kit writes them/, JSON.stringify(calls))

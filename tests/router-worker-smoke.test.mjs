@@ -382,19 +382,34 @@ test('routed-<r> needs the final verdict to name a provider and its brief attemp
   writeFileSync(file, kept); assert.deepEqual(failed(verify()), []);
 });
 
-test('external-<r> also checks the stream of the second answer its finalization was judged from', async t => {
-  const { f, open, verify } = await externalSmoke(t, { roles: ['security'] }), second = join(f.base, 'second-stream.jsonl'), bytes = Buffer.from('{"type":"item.completed"}\n');
-  writeFileSync(second, bytes);
-  reviewsChanged(f, open.runId, entry => [entry.reviewer === 'security' && entry.finalizes ? { ...entry, answerTranscript: { file: second, bytes: bytes.length, digest: bytesDigest(bytes) } } : entry]);
-  assert.deepEqual(failed(verify()), [], 'the finalization judged from an intact second stream');
+test('external-<r> checks the stream its second answer was judged from against the recorded second call', async t => {
+  const { f, open, verify } = await externalSmoke(t, { roles: ['security'] }), file = join(f.root, 'batches', open.runId, 'external.json'), kept = JSON.parse(readFileSync(file, 'utf8'));
+  const second = join(f.base, 'second-stream.jsonl'), unrelated = join(f.base, 'unrelated.jsonl'), bytes = Buffer.from('{"type":"item.completed"}\n'), other = Buffer.from('{"type":"other"}\n');
+  writeFileSync(second, bytes); writeFileSync(unrelated, other);
+  const judged = { file: second, bytes: bytes.length, digest: bytesDigest(bytes) };
+  const call = { result: { outcome: 'answered', files: { stream: second }, streamed: { bytes: judged.bytes, digest: judged.digest } } };
+  const recorded = calls => writeFileSync(file, JSON.stringify({ ...kept, calls: { ...kept.calls, ...calls } }));
+  const finalized = answerTranscript => reviewsChanged(f, open.runId, entry => [entry.reviewer === 'security' && entry.finalizes ? { ...entry, finalizes: 'second-answer', answerTranscript } : entry]);
+  const fails = why => { const verified = verify(); assert.deepEqual(failed(verified), ['external-security'], JSON.stringify(verified.record.checks, null, 1)); assert.match(reasonOf(verified, 'external-security'), why); };
+  recorded({ 'security-1-second': call });
+  let restore = finalized(judged);
+  assert.deepEqual(failed(verify()), [], 'the second answer judged from the stream its recorded call names');
   writeFileSync(second, Buffer.concat([bytes, Buffer.from('later\n')]));
   assert.deepEqual(failed(verify()), [], 'bytes after the judged prefix leave it intact');
   writeFileSync(second, Buffer.from('{"type":"item.changed"}\n'));
-  const verified = verify();
-  assert.deepEqual(failed(verified), ['external-security']);
-  assert.match(reasonOf(verified, 'external-security'), /second answer.*changed/);
+  fails(/second answer.*changed/);
   rmSync(second);
-  assert.match(reasonOf(verify(), 'external-security'), /second answer.*cannot be read/);
+  fails(/second answer.*cannot be read/);
+  writeFileSync(second, bytes); restore();
+  restore = finalized({ file: unrelated, bytes: other.length, digest: bytesDigest(other) });
+  fails(/second answer is not the one its recorded second call names/);
+  restore(); restore = finalized(undefined);
+  fails(/second answer names no stream/);
+  restore(); restore = finalized(judged);
+  recorded({});
+  fails(/second answer is not the one its recorded second call names/);
+  recorded({ 'security-1-second': { result: { ...call.result, streamed: { ...call.result.streamed, bytes: 1 } } } });
+  fails(/second answer is not the one its recorded second call names/);
 });
 
 // A `claude` that prints `version`, first on PATH; or no `claude` at all.

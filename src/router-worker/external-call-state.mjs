@@ -144,7 +144,7 @@ export function disposeRun(instance, runId) {
   let names = []; try { names = readdirSync(chain.at(-1)); } catch { /* left for the next before */ }
   for (const name of names) {
     const [, reviewer, attempt] = /^([a-z]+)-([1-9]\d*)$/.exec(name) ?? [];
-    if (!reviewer || !doneIn(kept, runId, reviewer)) continue;
+    if (!reviewer || !Number.isSafeInteger(Number(attempt)) || !doneIn(kept, runId, reviewer)) continue;
     const paths = reviewPaths({ instance, runId, reviewer, attempt: Number(attempt) });
     if (!isDir(paths.root)) continue;
     // A link is removed, never followed.

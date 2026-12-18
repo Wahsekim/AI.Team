@@ -46,10 +46,20 @@ function externalProblem(external, reviewer, final, streamIntact) {
   if (!claim.manifest) return 'its external claim has no sealed manifest';
   if (result?.outcome !== 'answered') return `its first call was not answered (${result?.outcome ?? 'no result'})`;
   if (!streamIntact) return 'the stream its verdict was judged from changed or cannot be read';
-  if (final.answerTranscript && !heldIntact(final.answerTranscript)) return 'the stream of its second answer changed or cannot be read';
+  const second = secondProblem(external, reviewer, final);
+  if (second) return second;
   const usage = result.usage, counts = USAGE_COUNTS.map(name => usage?.[name]);
   if (usage?.unit !== NO_USAGE.unit || !counts.every(value => count(value) !== null || value === UNAVAILABLE) || counts.every(value => value === UNAVAILABLE)) return 'its first call recorded no usage';
   return null;
+}
+// A second answer is judged from the stream, judged length and digest its recorded second call names.
+function secondProblem(external, reviewer, final) {
+  const transcript = final.answerTranscript, result = external?.calls?.[`${reviewer}-${final.briefAttempt}-second`]?.result;
+  if (final.finalizes === 'second-answer') {
+    if (!transcript) return 'its second answer names no stream';
+    if (result?.outcome !== 'answered' || transcript.file !== result.files?.stream || transcript.bytes !== result.streamed?.bytes || transcript.digest !== result.streamed?.digest) return 'the stream of its second answer is not the one its recorded second call names';
+  }
+  return transcript && !heldIntact(transcript) ? 'the stream of its second answer changed or cannot be read' : null;
 }
 // Each brief of `reviewer` whose current claim is not external, as a reason.
 const fallbacksOf = (external, reviewer) => Object.entries(external?.claims ?? {}).filter(([key]) => key.startsWith(`${reviewer}-`)).map(([, list]) => list.at(-1))
