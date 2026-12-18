@@ -48,7 +48,23 @@ const totals = history ? readFileSync(history, 'utf8').trim().split('\n').map(li
 const cumulative = usage => Object.fromEntries(Object.entries(usage).map(([key, value]) => [key, value + (totals[key] ?? 0)]));
 const text = event => (typeof event === 'string' ? event : JSON.stringify(step.rawUsage || event?.type !== 'turn.completed' || !event.usage ? event : { ...event, usage: cumulative(event.usage) })) + '\n';
 
-// The rollout's first line is the session metadata 0.175.0 writes; later lines are only the usage counts, no history.
+// The permissions a call of 0.175.0 records, from the profile the kit wrote in CODEX_HOME, in the spelling measured on
+// 2026-12-18: the workspace roots expand to one path entry per root, and the client adds one read entry of its own.
+function permissions(dir) {
+  const config = readFileSync(join(home, 'reviewer.config.toml'), 'utf8'), id = /^default_permissions = "([^"]+)"$/m.exec(config)[1];
+  const table = [...config.split(`[permissions.${id}.filesystem]\n`)[1].split('\n\n')[0].matchAll(/^"([^"]+)" = "([^"]+)"$/gm)];
+  const spelled = ([key, access]) => key === ':minimal' ? [{ access, path: { type: 'special', value: { kind: 'minimal' } } }]
+    : key === ':workspace_roots' ? [{ access, path: { type: 'path', path: dir } }]
+      : [{ access, path: key.endsWith('**') ? { type: 'glob_pattern', pattern: key } : { type: 'path', path: key } }];
+  const arg0 = { access: 'read', path: { type: 'path', path: join(home, 'tmp', 'arg0-macos', `codex-arg0${Math.random().toString(36).slice(2, 8)}`) } };
+  const network = /\[permissions\.[^.\]]+\.network\]\nenabled = false/.test(config) ? 'restricted' : 'enabled';
+  return { active_permission_profile: { id }, approval_policy: /^approval_policy = "([^"]+)"$/m.exec(config)[1],
+    permission_profile: { type: 'managed', file_system: { type: 'restricted', entries: [...table.flatMap(([, key, access]) => spelled([key, access])), arg0] }, network } };
+}
+
+// A first call writes the session metadata, its turn's context and the settings it applied; a resume appends its settings
+// and its turn's context. Only the usage counts follow, no history. `alter` is the source of a function that changes this
+// call's records before they are written (a string record is written as it is).
 // `rollout: 'still'` leaves a resumed rollout as it was, `rollout: 'rewrite'` changes its first bytes as it extends it.
 if (step.session && thread && step.rollout !== 'still') {
   const now = new Date(), pad = value => String(value).padStart(2, '0');
@@ -57,10 +73,18 @@ if (step.session && thread && step.rollout !== 'still') {
   const path = history ?? join(sessions, ...day, `rollout-${stamp}-${thread}.jsonl`);
   mkdirSync(dirname(path), { recursive: true });
   const usage = (step.events ?? []).find(event => event?.type === 'turn.completed')?.usage ?? {};
-  const meta = JSON.stringify({ timestamp: now.toISOString(), type: 'session_meta', payload: { session_id: thread, id: thread, cli_version: '0.175.0' } }) + '\n';
-  const counts = JSON.stringify({ timestamp: now.toISOString(), type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: cumulative(usage) } } }) + '\n';
+  const record = (type, payload) => ({ timestamp: now.toISOString(), type, payload });
+  const { active_permission_profile, approval_policy, permission_profile } = permissions(shape.dir);
+  const meta = record('session_meta', { session_id: thread, id: thread, cli_version: '0.175.0', cwd: shape.dir, runtime_workspace_roots: [shape.dir] });
+  const context = record('turn_context', { cwd: shape.dir, approval_policy, sandbox_policy: { type: 'read-only' }, active_permission_profile, permission_profile });
+  const settings = record('event_msg', { type: 'thread_settings_applied', thread_id: thread,
+    thread_settings: { ...permissions(shape.dir), cwd: shape.dir, runtime_workspace_roots: [shape.dir] } });
+  const counts = record('event_msg', { type: 'token_count', info: { total_token_usage: cumulative(usage) } });
+  const records = history ? [settings, context, counts] : [meta, context, settings, counts];
+  const alter = step.alter ? (await import(`data:text/javascript,export default ${encodeURIComponent(step.alter)}`)).default : list => list;
   if (step.rollout === 'rewrite') writeFileSync(path, readFileSync(path, 'utf8').replace(/^\{"timestamp":"[^"]*"/, '{"timestamp":"1999-01-01T00:00:00.000Z"'));
-  appendFileSync(path, (history ? '' : meta) + counts);
+  let ordinal = history ? readFileSync(history, 'utf8').split('\n').filter(Boolean).length : 0;
+  appendFileSync(path, alter(records, { home }).map(item => (typeof item === 'string' ? item : JSON.stringify({ timestamp: item.timestamp, ordinal: ordinal++, ...item })) + '\n').join(''));
 }
 for (const event of step.events ?? []) process.stdout.write(text(event));
 if (step.stderr) process.stderr.write(step.stderr);

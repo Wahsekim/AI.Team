@@ -300,6 +300,65 @@ test('after the continuation, a sealed rollout that did not grow or whose first 
   }
 });
 
+// Amended decision 22: the permissions the sealed rollout records, compared with what the kit set before anything is sent.
+// Each `alter` changes the records the fake writes; it runs in the fake, so it names nothing of this file.
+const recordsOf = (list, type) => list.filter(item => item.type === type || item.payload?.type === type).map(item => item.payload.thread_settings ?? item.payload);
+const differing = async (t, alter, key) => {
+  const s = setup(t, [{ ...ok, alter: String(alter) }, { session: true, events: turn(), last: SECOND }]);
+  assert.equal((await s.first()).outcome, 'answered');
+  const result = await s.second();
+  assert.equal(result.condition, 'permissions', String(alter));
+  assert.match(result.detail, key);
+  assert.ok(!result.detail.includes('elsewhere'), 'the reason names the key, not the content');
+  assert.equal(s.callsOf().length, 1, 'no second call');
+};
+const each = (type, change) => `(list, context) => { const recordsOf = ${recordsOf}; recordsOf(list, ${JSON.stringify(type)}).forEach(record => (${change})(record, context)); return list; }`;
+const entries = record => record.permission_profile.file_system.entries;
+
+test('a sealed rollout recording the permissions the kit set, with the client\'s one entry, continues', async t => {
+  const s = setup(t, [ok, { session: true, events: turn(), last: SECOND }]);
+  await s.first();
+  const lines = readFileSync(rollouts(s)[0], 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(recordsOf(lines, 'turn_context')[0].permission_profile.file_system.entries.filter(entry => entry.path.path?.includes('arg0')).length, 1);
+  assert.equal((await s.second()).outcome, 'answered');
+  assert.equal(s.callsOf().length, 2);
+});
+
+test('after a restart of the kit process, the same rollout continues', async t => {
+  const s = setup(t, [ok, { session: true, events: turn(), last: SECOND }]);
+  const kit = s.kit('first', FIRST_TEXT);
+  await new Promise(done => kit.on('exit', done));
+  assert.equal(Object.values(s.state().calls)[0].result.outcome, 'answered');
+  assert.equal((await s.second()).outcome, 'answered');
+});
+
+test('a sealed rollout recording other permissions refuses the continuation before anything is sent, naming the key', async t => {
+  const roots = /session_meta.*runtime_workspace_roots/;
+  await differing(t, each('session_meta', 'record => record.runtime_workspace_roots.push("/elsewhere")'), roots);
+  await differing(t, each('session_meta', 'record => { delete record.runtime_workspace_roots; }'), /session_meta.*runtime_workspace_roots.*absent/);
+  await differing(t, each('session_meta', 'record => { record.runtime_workspace_roots = []; }'), roots);
+  await differing(t, each('thread_settings_applied', 'record => record.runtime_workspace_roots.push("/elsewhere")'), /thread_settings_applied.*runtime_workspace_roots/);
+  await differing(t, each('turn_context', 'record => { record.cwd = "/elsewhere"; }'), /turn_context.*cwd/);
+  await differing(t, each('turn_context', 'record => { record.active_permission_profile.id = "elsewhere"; }'), /turn_context.*active_permission_profile/);
+  await differing(t, each('thread_settings_applied', 'record => { record.approval_policy = "on-request"; }'), /thread_settings_applied.*approval_policy/);
+  await differing(t, each('turn_context', `record => (${entries})(record).push({ access: "read", path: { type: "path", path: "/elsewhere" } })`), /turn_context.*entries/);
+  await differing(t, each('turn_context', `record => { const list = (${entries})(record); list.splice(list.findIndex(entry => entry.access === "deny"), 1); }`), /turn_context.*entries/);
+  await differing(t, each('turn_context', `(record, { home }) => (${entries})(record).push({ access: "read", path: { type: "path", path: home + "/tmp/arg0-macos/codex-arg0second" } })`), /turn_context.*entries/);
+  await differing(t, each('turn_context', `record => { const arg0 = (${entries})(record).at(-1); arg0.path.path = "/elsewhere/tmp/arg0-macos/codex-arg0abc"; }`), /turn_context.*entries/);
+  await differing(t, each('turn_context', `record => { (${entries})(record)[0].path.recursive = true; }`), /turn_context.*entries/);
+  await differing(t, '(list => list.filter(item => item.type !== "turn_context"))', /turn_context/);
+  await differing(t, '(list => [list[0], "not a line of JSON", ...list.slice(1)])', /line 2 .*JSON/);
+});
+
+test('a resumed turn recording other permissions is not accepted', async t => {
+  const s = setup(t, [ok, { session: true, events: turn(), last: SECOND, alter: each('turn_context', 'record => { record.approval_policy = "on-request"; }') }]);
+  await s.first();
+  const result = await s.second();
+  assert.deepEqual([result.outcome, result.condition], ['unaccepted', 'permissions']);
+  assert.match(result.detail, /resumed turn.*turn_context.*approval_policy/);
+  assert.equal(s.callsOf().length, 2);
+});
+
 test('a continuation whose stream names another thread is not accepted', async t => {
   const s = setup(t, [ok, { session: true, events: turn(OTHER), last: SECOND }]);
   await s.first();

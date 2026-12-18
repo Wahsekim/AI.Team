@@ -121,7 +121,9 @@ smoke with it on and checks, by hand:
 7. Both invocations run in the review's place under
    `~/.ai-team/external-reviewer/<key>/reviews/`, with no Git repository at
    or above it, on the pinned CLI.
-8. After a restart, the resume runs with the same effective permissions.
+8. After a restart, the resume runs with the same effective permissions:
+   the kit's check of the permissions the sealed rollout records passes before
+   the resume and for the turn it appended, on the real CLI's rollout.
 9. No descendant of the reviewer outlives the supervisor.
 10. The user's own login is still valid afterwards, and the kit's login left
     it unchanged.

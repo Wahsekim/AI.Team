@@ -1,5 +1,6 @@
-import { writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { writeFileSync, rmSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { bytesDigest } from '../loop/contracts.mjs';
 import { adapterOf, resolveExecutable, trusted, manifestOf, UUID } from './codex-executable.mjs';
 import { openFiles, runProcess, judge } from './codex-process.mjs';
 import { launchEnv, prepareHome, placeFoldersProblem } from './codex-home.mjs';
@@ -44,6 +45,17 @@ function sealAfter({ adapter, home, thread, ids }) {
   if (claim.problem) return { sealProblem: claim.problem };
   try { const sealed = sealOf({ adapter, home, thread }); return sealed.seal ? { seal: sealed.seal } : { sealProblem: sealed.problem }; }
   finally { rmSync(claim.path, { force: true }); }
+}
+
+// Amended decision 22: the permissions the sealed rollout records, read from the sealed bytes themselves, or after the
+// continuation from what it appended to them; the first difference from what the kit set, or null.
+function grantsProblem({ adapter, seal, expected, resumed = false }) {
+  let bytes;
+  try { bytes = readFileSync(seal.rollout); } catch (error) { return `the rollout cannot be read (${error.code ?? 'unknown'})`; }
+  const sealed = bytes.subarray(0, seal.size);
+  if (bytesDigest(sealed) !== seal.sha256 || (resumed ? bytes.length <= seal.size : bytes.length !== seal.size)) return 'the rollout is not the sealed one';
+  const differs = adapter.grantsDiffer((resumed ? bytes.subarray(seal.size) : sealed).toString('utf8'), expected, { meta: !resumed });
+  return differs && (resumed ? `the resumed turn: ${differs}` : differs);
 }
 
 function firstOf(judged, files, validate) {
@@ -110,12 +122,16 @@ export async function continueCall(input) {
   try {
     const changed = sealHolds({ adapter, home, seal });
     if (changed) return settle(unaccepted('store', changed));
+    const expected = adapter.expected({ snapshot: paths.snapshot, home }), granted = grantsProblem({ adapter, seal, expected });
+    if (granted) return settle(unaccepted('permissions', granted));
     const executable = { ...first.executable, path: trust.path }, argv = adapter.second({ dir: paths.snapshot, schema: files.schema, last: files.last, session });
     held = true;
     const judged = await launch({ input, paths, files, argv, adapter, executable, kind: 'second', entry: { claimTaken: true, briefDigest: input.briefDigest, executable: manifestOf(executable) }, baseline: first.result.usage.cumulative });
     held = judged.unproved === true;
     const result = held ? unaccepted('call', judged.failure ? judged.detail : 'the end of the reviewer\'s process group was not established', { failure: 'timeout', usage: judged.usage })
       : secondOf(judged, files, session, input.validate), grew = result.outcome === 'answered' ? sealGrew(seal) : null;
-    return settle(grew ? unaccepted('store', grew, { usage: result.usage }) : result);
+    if (grew) return settle(unaccepted('store', grew, { usage: result.usage }));
+    const resumed = result.outcome === 'answered' ? grantsProblem({ adapter, seal, expected, resumed: true }) : null;
+    return settle(resumed ? unaccepted('permissions', resumed, { usage: result.usage }) : result);
   } finally { if (!held) rmSync(claim.path, { force: true }); }
 }
