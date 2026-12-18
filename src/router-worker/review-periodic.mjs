@@ -58,7 +58,7 @@ const refuse = (kind, error) => ({ errors: [{ code: 'REVIEW_REFUSED', field: 're
 const heading = (kind, reviewer, id, attempt) => `# ${kind.title}: ${reviewer}, ${kind.unit} ${id}, attempt ${attempt}`;
 const COMMANDS = commandsOf('periodic');
 // Why no batch opens while a review between batches is open.
-export const betweenOpen = id => { const kind = kindOf(id); return `${kind.opener} (${plain(id)}) is not over: no batch opens until ${kind.waits} has an outcome. Brief it with: rw-batch.mjs ${kind.name}-brief${by(kind, '<reviewer>')} --instance <instance-root>, and judge it with: rw-batch.mjs ${kind.name}${by(kind, '<reviewer>')} --transcript <agent-*.jsonl> --instance <instance-root>`; };
+export const betweenOpen = (id, smoke = false) => { const kind = kindOf(id); return `${kind.opener} (${plain(id)}) is not over: no batch opens until ${kind.waits} has an outcome. Brief it with: rw-batch.mjs ${kind.name}-brief${by(kind, '<reviewer>')} --instance <instance-root>, and judge it with: rw-batch.mjs ${kind.name}${by(kind, '<reviewer>')} --transcript <agent-*.jsonl> --instance <instance-root>${smoke ? ` A smoke batch waits for it too (its commits are not counted, but the open review holds the write boundary): finish it, or record it as not obtained with: rw-batch.mjs ${kind.name} --no-answer "<reason>"${by(kind, '<reviewer>')} --instance <instance-root>; then run the smoke.` : ''}`; };
 
 // The default of a `{{NAME | default:X}}` placeholder that bootstrap left unfilled, or undefined when the value is not one.
 export const placeholderDefault = (value, name = '[A-Z0-9_]+') => new RegExp(`^\\{\\{${name} \\| default:([^}]*)\\}\\}$`).exec(value ?? '')?.[1];
@@ -131,7 +131,7 @@ function linesOf(instance, kind) {
 // Owner decision of 2026-12-18: a smoke batch tests the kit, not the product; its commits are never counted, and its before is
 // not held by a due periodic review. A smoke writes only under the kit's smoke folder.
 export const smokeBatch = record => isSmoke(record) && Array.isArray(record.tickets[0].paths) && record.tickets[0].paths.every(path => typeof path === 'string' && path.startsWith(`${FOLDER}/`));
-// The committed tickets the periodic review counts: not a smoke batch's, nor a batch's whose delivery was recorded abandoned.
+// The committed tickets the periodic review and the deepening scan count: not a smoke batch's, nor a batch's whose delivery was recorded abandoned.
 function countedOf(instance) {
   const skipped = new Set(archivesOf(instance).filter(id => {
     const record = readJSON(join(instance, ARCHIVE, id, 'batch.json')), { last, broken } = deliveryOf(instance, id);
@@ -260,13 +260,13 @@ function outsideScopeOf({ instance, product, reviewer, named, id }) {
   return { counted: scope.map(entry => entry.sha), scope };
 }
 function scanScope({ instance, kept, reviewer, interval }) {
-  const pending = pendingOf(committedOf(instance), kept, reviewer);
+  const pending = pendingOf(countedOf(instance), kept, reviewer);
   need(pending.length >= interval, `No deepening scan is due: ${pending.length} committed ticket(s) since the last, of ${interval}`);
   return { counted: pending.map(entry => entry.sha), scope: pending };
 }
 // The deepening scan's count: the committed tickets no final scan line counted.
 export function scanDue(instance) {
-  const pending = pendingOf(committedOf(instance), linesOf(instance, KINDS.scan), SCANNER).length;
+  const pending = pendingOf(countedOf(instance), linesOf(instance, KINDS.scan), SCANNER).length;
   return { interval: SCAN_INTERVAL, pending, due: pending >= SCAN_INTERVAL };
 }
 

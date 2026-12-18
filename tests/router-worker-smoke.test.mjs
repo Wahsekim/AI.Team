@@ -44,7 +44,7 @@ const settle = (f, meter, runId) => settleBatch({ ...f.common, meter, rules: loa
 // The whole smoke on the fixture team: plan, before, the engine on mock agents, after, both reviews by file with a hand-back,
 // resolve, commit and settle. `architect`: the reports Architect returns, one per attempt.
 async function smokeRun(t, { architect = [null], markers = false } = {}) {
-  const f = live(t), kitCommit = pinKit(f), planned = planSmoke({ instance: f.root, sensitive: ['src/auth/**'] });
+  const f = live(t), kitCommit = pinKit(f), planned = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'] });
   assert.equal(planned.errors, undefined, JSON.stringify(planned.errors));
   const { tickets: [planTicket], ...fields } = JSON.parse(f.read(SMOKE_FILE));
   const smokeTicket = markers ? { ...planTicket, title: `${MARK} title`, goal: `${MARK} goal`, commitMessage: `${MARK} commit` } : planTicket;
@@ -93,7 +93,7 @@ function normalized(f, { record: { verifiedAt, ...record }, evidence }) {
 const WHOLE_SMOKE = 'sha256:98e8020b05ac72035e31bc9d380495995fc7e288860627ed30e0d8ad99051cb7';
 
 test('plan writes one ticket whose new note every reviewer must review by the kit\'s own triggers, with the confirmed command and the catalog\'s check method', t => {
-  const f = live(t), first = planSmoke({ instance: f.root, sensitive: ['src/auth/**'], now: new Date('2026-12-02T10:00:00Z') });
+  const f = live(t), first = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'], now: new Date('2026-12-02T10:00:00Z') });
   assert.equal(first.errors, undefined, JSON.stringify(first.errors));
   const batch = JSON.parse(f.read(SMOKE_FILE)), [only] = batch.tickets;
   assert.deepEqual([only.id, only.paths, batch.verificationCommands, batch.sensitivePaths, only.methods], ['SMOKE-1', ['docs/kit-smoke/migrations/session-note-20261202t100000.md'], [COMMANDS[0]], ['src/auth/**'], { check: 'pstack-blast-radius' }]);
@@ -102,25 +102,25 @@ test('plan writes one ticket whose new note every reviewer must review by the ki
   assert.equal(first.warning, undefined, 'a branch with no remote is taken as the scratch branch');
   assert.equal(first.link, 'src/app.js'); assert.ok(only.acceptance.some(line => line.includes('(../../../src/app.js)')));
   assert.ok(only.acceptance.every(line => line.includes(only.paths[0]) || line.includes('src/app.js')), 'every item can be proved by reading the note: the checker has no command that lists the changed files');
-  assert.equal(batch.nextLifecycleNumber, 1, 'read from the lifecycle counter line');
+  assert.equal('nextLifecycleNumber' in batch, false, 'before takes the number from the ledger when it runs');
   assert.ok(only.estimate.outputTokens < 15000 && 5 * (only.estimate.outputTokens + 6000) < 4 * 21000, 'within the allowance and the stop line');
-  const second = planSmoke({ instance: f.root, sensitive: ['src/auth/**'], command: COMMANDS[1], method: 'none', now: new Date('2026-12-02T10:05:00Z') });
+  const second = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'], command: COMMANDS[1], method: 'none', now: new Date('2026-12-02T10:05:00Z') });
   assert.notEqual(second.path, first.path, 'a fresh note per plan'); assert.equal(second.verificationCommand, COMMANDS[1]); assert.equal(second.method, 'none');
-  assert.match(refused(planSmoke({ instance: f.root, sensitive: ['src/auth/**'], command: 'rm -rf /' })), /not a command the owner confirmed/);
-  assert.match(refused(planSmoke({ instance: f.root, sensitive: ['src/auth/**'], method: 'other' })), /not a check method/);
-  assert.match(refused(planSmoke({ instance: f.root })), /--sensitive <path>/);
+  assert.match(refused(planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'], command: 'rm -rf /' })), /not a command the owner confirmed/);
+  assert.match(refused(planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'], method: 'other' })), /not a check method/);
+  assert.match(refused(planSmoke({ testOnlyPlatform: 'linux', instance: f.root })), /--sensitive <path>/);
 });
 
 test('plan warns, and still plans, when the product\'s branch tracks a remote branch', t => {
   const f = live(t), remote = join(f.base, 'remote.git'), branch = git(f.product, 'symbolic-ref', '--short', 'HEAD').trim();
   git(f.base, 'init', '-q', '--bare', remote); git(f.product, 'remote', 'add', 'origin', remote); git(f.product, 'push', '-q', '-u', 'origin', branch);
-  const plan = planSmoke({ instance: f.root, sensitive: ['src/auth/**'] });
+  const plan = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'] });
   assert.equal(plan.errors, undefined, JSON.stringify(plan.errors));
   assert.match(plan.warning, new RegExp(`on ${branch}, which tracks origin/${branch}: .*switch --no-track -c chore/kit-smoke-`));
 });
 
 test('plan refuses, saying what to do, a team that is not live, an open batch, the default branch and no confirmed command', t => {
-  const f = live(t), profilePath = join(f.root, 'profiles/team-mode.json'), profile = JSON.parse(f.read('profiles/team-mode.json')), plan = () => refused(planSmoke({ instance: f.root, sensitive: ['src/auth/**'] }));
+  const f = live(t), profilePath = join(f.root, 'profiles/team-mode.json'), profile = JSON.parse(f.read('profiles/team-mode.json')), plan = () => refused(planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'] }));
   writeFileSync(profilePath, JSON.stringify({ ...profile, status: 'proposed' })); assert.match(plan(), /not live in Router\/Worker mode/);
   writeFileSync(profilePath, JSON.stringify({ ...profile, limits: { ...profile.limits, allowedCommands: [] } })); assert.match(plan(), /allowedCommands is empty.*team-mode\.mjs limits/);
   writeFileSync(profilePath, JSON.stringify(profile));
@@ -148,7 +148,7 @@ test('a whole smoke verifies: every check passes, the runtime observations are r
   for (const secret of [MARK, open.runId, 'SMOKE-1', f.base, f.root, f.product, 'kit-smoke', 'migrations', ...rows.map(([file, wrapper]) => wrapper), ...rows.map(([file]) => file)]) assert.ok(!shown.includes(secret), `${secret} leaked into ${shown}`);
   assert.equal(JSON.parse(f.read(`smoke/${open.runId}.json`)).passed, true);
   // The next smoke reads the sensitive paths from the archive and takes the next id.
-  const next = planSmoke({ instance: f.root });
+  const next = planSmoke({ testOnlyPlatform: 'linux', instance: f.root });
   assert.equal(next.errors, undefined, JSON.stringify(next.errors)); assert.equal(next.ticket, 'SMOKE-2'); assert.deepEqual(JSON.parse(f.read(SMOKE_FILE)).sensitivePaths, ['src/auth/**']);
   const cli = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-smoke.mjs'), 'verify', '--instance', f.root], { encoding: 'utf8' });
   assert.equal(cli.status, 0, cli.stderr); assert.deepEqual(Object.keys(JSON.parse(cli.stdout)), Object.keys(evidence)); assert.match(cli.stderr, /PASS - launch-script/);
@@ -222,7 +222,7 @@ test('verify fails monitoring-attested without the PM\'s attestation, and one-co
 });
 
 test('verify refuses a batch that is not one SMOKE ticket, also by --run, and a record that is not intact, writing nothing', async t => {
-  const f = live(t), planned = planSmoke({ instance: f.root, sensitive: ['src/auth/**'] });
+  const f = live(t), planned = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'] });
   const { tickets: [smokeTicket], ...fields } = JSON.parse(f.read(SMOKE_FILE)), note = `# Kit smoke\n\nSee [${planned.link}](../../../${planned.link}).\n`;
   const other = { ...smokeTicket, id: 'US-02', title: 'Ticket US-02', goal: 'Goal of US-02', acceptance: ['US-02 acceptance holds'], paths: ['src/authz.js'] };
   const { open } = await runBatch(f, [smokeTicket, other], { [planned.path]: note, 'src/authz.js': 'export const token = "x";\n' }, fields);
@@ -259,7 +259,7 @@ function versioned(meter, version) {
 // The whole smoke with the frozen setting routing `roles` to the stand-in for codex, whose calls are `calls`, in order. A review
 // the stand-in did not answer goes to an internal reviewer by file.
 async function externalSmoke(t, { calls = [answered(), answered(turn(OTHER))], roles = ['security', 'architect'] } = {}) {
-  const f = live(t), kitCommit = pinKit(f), planned = planSmoke({ instance: f.root, sensitive: ['src/auth/**'] });
+  const f = live(t), kitCommit = pinKit(f), planned = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'] });
   t.after(() => removeSnapshot(join(f.root, 'reviews/external')));
   const { tickets: [smokeTicket], ...fields } = JSON.parse(f.read(SMOKE_FILE)), note = `# Kit smoke note\n\nSee [${planned.link}](../../../${planned.link}).\n`;
   const { open, result, guardianBrief } = await engineRun(f, [smokeTicket], { [planned.path]: note }, fields);
@@ -537,4 +537,34 @@ test('the receipt says whether a smoke is on record, and shows the first five tr
   assert.equal(abortBatch(f.common).errors, undefined);
   const third = before(runtimePath(t, f, null));
   assert.equal(third.status, 0, third.stderr); assert.equal(JSON.parse(third.stdout).smoke, `none for kit ${sha.slice(0, 7)} on Claude Code unknown`, 'a missing claude never refuses the batch');
+});
+
+test('plan leaves the lifecycle number to before, so entries opened after the plan do not make before refuse', async t => {
+  const f = live(t), planned = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'] });
+  assert.equal(planned.errors, undefined, JSON.stringify(planned.errors)); assert.equal('nextLifecycleNumber' in planned, false);
+  const ledger = join(f.root, 'agents/lifecycle.md'), text = readFileSync(ledger, 'utf8'), counter = /Next NNN to assign: \**(\d+)/.exec(text);
+  assert.ok(counter, 'the fixture ledger has a counter');
+  writeFileSync(ledger, text.replace(counter[0], counter[0].replace(counter[1], String(Number(counter[1]) + 2).padStart(3, '0'))));
+  const opened = await f.before(JSON.parse(f.read(SMOKE_FILE)));
+  assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));
+  assert.match(opened.runId, new RegExp(`-L${Number(counter[1]) + 2}-`));
+  assert.equal(abortBatch(f.common).errors, undefined);
+});
+
+test('plan refuses, naming the fix, when the external reviewer is on but this instance has no pinned executable or no login', t => {
+  const f = live(t), s = setup(t, []), base = join(s.base, 'user'), bytes = readFileSync(s.pin.path), identify = candidate => candidate.equals(bytes);
+  mkdirSync(base);
+  const plan = () => planSmoke({ testOnlyPlatform: 'darwin', testOnlyBase: base, testOnlyIdentify: identify, instance: f.root, sensitive: ['src/auth/**'] });
+  const fix = /external reviewer is on .* not ready .*external-reviewer\.mjs setup --instance <instance-root> and log in.*"enabled" to false in profiles\/external-reviewer\.json/;
+  assert.match(refused(plan()), fix);
+  assert.equal(existsSync(join(f.root, SMOKE_FILE)), false, 'nothing is planned');
+  assert.equal(recordExecutable({ instance: f.root, candidate: s.pin.path, base, testOnlyIdentify: identify }).refusal, undefined);
+  const { home } = setupPaths(f.root, base);
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  assert.match(refused(plan()), /no login in its Codex home/, 'pinned but not logged in');
+  writeFileSync(join(home, 'auth.json'), '{"synthetic":"login made by the owner"}\n', { mode: 0o600 });
+  assert.equal(plan().errors, undefined, 'pinned and logged in');
+  writeFileSync(join(f.root, 'profiles/external-reviewer.json'), JSON.stringify({ ...DEFAULT_SETTING, enabled: false }));
+  rmSync(join(home, 'auth.json'));
+  assert.equal(plan().errors, undefined, 'off for this instance: nothing to check');
 });

@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const ALLOWED = [
+  ['src/router-worker/smoke-plan.mjs', 'export function planSmoke({ instance, command, method, sensitive = [], now = new Date(), testOnlyBase, testOnlyIdentify, testOnlyPlatform }) {'],
+  ['src/router-worker/smoke-plan.mjs', 'externalReady(instance, testOnlyBase, testOnlyIdentify, testOnlyPlatform);'],
   ['src/router-worker/review-route.mjs', '// so that two commands never route at once. `testOnly` is for tests alone: `setting` replaces the frozen one, `base` is the setup base, `platform` the running one, and'],
   ['src/router-worker/review-route.mjs', 'const settingOf = (batch, testOnly) => {'],
   ['src/router-worker/review-route.mjs', 'if (!testOnly.setting) return routedSetting(batch.externalReviewer);'],
