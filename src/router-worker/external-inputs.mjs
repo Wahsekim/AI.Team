@@ -10,12 +10,12 @@ import { linkDigest } from './external-evidence.mjs';
 // from the brief, made with `pathDiffs`.
 // `made`: reviewBrief's `made`; `snapshot`: makeSnapshot's; `setting`: the effective setting; `scratch`: the disclosure check's folder.
 export function payloadInput(made, { instance, snapshot, setting, scratch }) {
-  const { batch, reviewer, attempt, briefDigest, tickets, diffs, content, rules, adrs, verification, env, earlier } = made;
+  const { batch, reviewer, attempt, briefDigest, tickets, diffs, content, rules, adrs, verification, env, earlier, batchChanged } = made;
   if (!diffs) throw new Error('The brief was made without its per-path diffs: its evidence is not deliverable');
   const roots = rootsOf(instance);
   return { reviewer, runId: batch.runId, attempt, productHead: batch.productHead, productRoot: batch.productRoot, teamRoot: instance,
     tickets: tickets.map(({ resume, ...ticket }) => resume ? { ...ticket, resume: { patch: teamText(instance, roots.slice(0, 1), resume.patch), paths: resume.paths } } : ticket),
-    diffs, content,
+    diffs, content, batchChanged,
     rules: rules.map(({ id, text }) => ({ id, text })), adrs: adrs.map(path => ({ path, text: teamText(instance, roots, path) })),
     verification, env,
     // The brief's own quote of the reviewer's findings, each marked as the reviewer's, as the payload's evidence check requires.
