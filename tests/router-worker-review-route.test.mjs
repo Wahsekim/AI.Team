@@ -40,7 +40,7 @@ async function routed(t, { calls = [answered()], roles = ['security', 'architect
   if (pin) assert.equal(recordExecutable({ instance: f.root, candidate: s.pin.path, base, testOnlyIdentify: candidate => candidate.equals(bytes) }).refusal, undefined);
   const { home } = setupPaths(f.root, base);
   if (login) { mkdirSync(home, { recursive: true, mode: 0o700 }); writeFileSync(join(home, 'auth.json'), '{"synthetic":"login made by the owner"}\n', { mode: 0o600 }); }
-  const setting = { ...DEFAULT_SETTING, roles, timeoutSeconds, released: true };
+  const setting = { ...DEFAULT_SETTING, roles, timeoutSeconds, released: true, profiled: true };
   const route = (reviewer, over = {}) => routeBrief({ ...f.common, reviewer, ...over, testOnly: { setting, base, identify: candidate => candidate.equals(bytes) } });
   const claims = (reviewer, attempt = 1) => claimsOf(f.root, { runId: ran.open.runId, reviewer, attempt });
   const state = () => JSON.parse(f.read(EXTERNAL_FILE));
@@ -55,7 +55,7 @@ const internalBrief = (result, attempt = 1) => {
 // The open batch frozen with the setting on and released, as a released kit freezes it; `after` names the resealed batch.
 function released(f) {
   const reseal = (file, change) => { const { digest: _old, ...body } = change(JSON.parse(f.read(file))); writeFileSync(join(f.root, file), JSON.stringify({ ...body, digest: digest(body) }, null, 2) + '\n'); };
-  const setting = { ...DEFAULT_SETTING, released: true };
+  const setting = { ...DEFAULT_SETTING, released: true, profiled: true };
   reseal(BATCH_FILE, batch => ({ ...batch, externalReviewer: { setting, digest: digest(setting) } }));
   const batchDigest = JSON.parse(f.read(BATCH_FILE)).digest;
   reseal(AFTER_FILE, after => ({ ...after, batchDigest }));
@@ -76,7 +76,7 @@ test('with the setting frozen off, review-brief writes no rw-batch-external.json
 });
 
 test('a frozen record whose digest does not match, or whose released is not exactly true, routes nothing', () => {
-  const on = { ...DEFAULT_SETTING, released: true }, frozen = setting => ({ setting, digest: digest(setting) });
+  const on = { ...DEFAULT_SETTING, released: true, profiled: true }, frozen = setting => ({ setting, digest: digest(setting) });
   assert.deepEqual(routedSetting(frozen(on)), on);
   for (const record of [{ ...frozen(on), digest: `sha256:${'0'.repeat(64)}` }, frozen({ ...on, released: 'true' }), frozen({ ...on, released: false }), frozen({ ...on, enabled: 1 }),
     frozenSetting(DEFAULT_SETTING), { setting: on }, undefined, null])
@@ -94,7 +94,7 @@ test('a routed role is claimed external before the call, and its answer is recor
   assert.equal(atStart.length, 1);
   assert.deepEqual([atStart[0].seq, atStart[0].route, atStart[0].provider, atStart[0].briefDigest], [1, 'external', 'codex', brief.briefDigest]);
   assert.equal(atStart[0].manifest.stage, 'external-payload');
-  const stream = reviewPaths({ instance: r.f.root, runId: r.open.runId, reviewer: 'security', attempt: 1 }).first.stream;
+  const stream = reviewPaths({ instance: r.f.root, runId: r.open.runId, reviewer: 'security', attempt: 1, base: r.base }).first.stream;
   assert.deepEqual(verdict.transcript, { file: stream, bytes: readFileSync(stream).length, digest: bytesDigest(readFileSync(stream)) });
   const kept = JSON.parse(r.f.read(VERDICTS_FILE));
   assert.equal(kept.reviews.security.state, 'provisional'); assert.deepEqual(kept.reviews.security.seal.transcript, verdict.transcript);
@@ -430,7 +430,7 @@ test('a complete report on unchanged evidence passes; a required file changed af
 test('the verdict\'s transcript is the stream the adapter validated: bytes appended later are not in it, and a changed prefix is not judged', async t => {
   const r = await routed(t);
   assert.equal(await killed(t, r, { file: EXTERNAL_FILE, when: 'after', nth: 4 }).ended, 'SIGKILL');
-  const stream = reviewPaths({ instance: r.f.root, runId: r.open.runId, reviewer: 'security', attempt: 1 }).first.stream, validated = readFileSync(stream);
+  const stream = reviewPaths({ instance: r.f.root, runId: r.open.runId, reviewer: 'security', attempt: 1, base: r.base }).first.stream, validated = readFileSync(stream);
   writeFileSync(stream, Buffer.concat([Buffer.from('X'), validated.subarray(1)]));
   assert.match(refusal(await r.route('security')).reason, /stream/);
   writeFileSync(stream, Buffer.concat([validated, Buffer.from('{"type":"late"}\n')]));

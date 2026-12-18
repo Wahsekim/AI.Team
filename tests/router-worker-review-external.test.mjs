@@ -44,11 +44,11 @@ async function sealedExternal(t, { high = 'high', calls = [], batch = twoTickets
   assert.equal(recordExecutable({ instance: f.root, candidate: s.pin.path, base, testOnlyIdentify: candidate => candidate.equals(bytes) }).refusal, undefined);
   const { home } = setupPaths(f.root, base);
   mkdirSync(home, { recursive: true, mode: 0o700 }); writeFileSync(join(home, 'auth.json'), '{"synthetic":"login made by the owner"}\n', { mode: 0o600 });
-  const setting = { ...DEFAULT_SETTING, roles: ['security', 'architect'], timeoutSeconds: 60, released: true };
+  const setting = { ...DEFAULT_SETTING, roles: ['security', 'architect'], timeoutSeconds: 60, released: true, profiled: true };
   const testOnly = { setting, base, identify: candidate => candidate.equals(bytes) };
   const routed = await routeBrief({ ...f.common, reviewer: 'security', testOnly });
   assert.equal(routed.verdict?.provider, 'codex', JSON.stringify(routed.errors ?? routed.fallback));
-  const paths = reviewPaths({ instance: f.root, runId: ran.open.runId, reviewer: 'security', attempt: 1 });
+  const paths = reviewPaths({ instance: f.root, runId: ran.open.runId, reviewer: 'security', attempt: 1, base });
   return { f, s, home, setting, base, testOnly, paths, open: ran.open, verdict: routed.verdict,
     route: (reviewer, over = {}) => routeBrief({ ...f.common, reviewer, ...over, testOnly }),
     object: objection => objectExternal({ ...f.common, reviewer: 'security', objection, testOnly }),

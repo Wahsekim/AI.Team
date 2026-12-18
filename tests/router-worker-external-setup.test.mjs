@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { setupPaths, recordExecutable, readPin, setupStatus } from '../src/router-worker/external-setup.mjs';
 import { settingLine, DEFAULT_SETTING } from '../src/router-worker/external-setting.mjs';
+import { CONFIG_TOML, REVIEWER_CONFIG_TOML } from '../src/router-worker/codex-home.mjs';
 import { setup } from './support/codex-harness.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../scripts/external-reviewer.mjs', import.meta.url));
@@ -45,6 +46,17 @@ test('setup records the real path and sha256 of the stand-in, outside the team f
   assert.ok(m.paths.dir.startsWith(join(m.base, '.ai-team', 'external-reviewer') + '/'));
   assert.ok(!m.paths.dir.startsWith(m.team + '/') && !m.paths.dir.startsWith(m.s.base + '/team'));
   assert.equal(done.replaced, null);
+});
+
+test('setup writes the kit\'s two configuration files into the home, so the owner\'s login runs under them, and keeps them on a second setup', t => {
+  const m = machine(t);
+  assert.equal(m.record().refusal, undefined);
+  assert.equal(readFileSync(join(m.paths.home, 'config.toml'), 'utf8'), CONFIG_TOML);
+  assert.equal(readFileSync(join(m.paths.home, 'reviewer.config.toml'), 'utf8'), REVIEWER_CONFIG_TOML);
+  assert.equal(mode(join(m.paths.home, 'reviewer.config.toml')), 0o600);
+  assert.equal(m.record().refusal, undefined, 'a second setup finds them as written');
+  writeFileSync(join(m.paths.home, 'reviewer.config.toml'), 'default_permissions = "elsewhere"\n');
+  assert.match(m.record().refusal ?? '', /reviewer\.config\.toml/);
 });
 
 test('without a candidate, codex is looked up on PATH', t => {

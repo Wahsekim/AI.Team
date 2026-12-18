@@ -86,7 +86,7 @@ const unavailable = (instance, options, how) => lockedIn(instance, () => {
 const continuing = new WeakSet();
 // The checked objection message sent on the first call's thread, or why nothing is sent.
 async function continued({ instance, batch, ids, options, objection, objected, testOnly }) {
-  const context = waiting(options), setting = settingOf(batch, testOnly), paths = reviewPaths({ instance, ...ids }), claim = currentClaim(instance, ids, context.brief.briefDigest);
+  const context = waiting(options), setting = settingOf(batch, testOnly), paths = reviewPaths({ instance, ...ids, base: testOnly.base }), claim = currentClaim(instance, ids, context.brief.briefDigest);
   if (!setting) return { reason: 'the external reviewer\'s frozen setting is off' };
   if (claim?.route !== 'external' || !claim.manifest) return { reason: 'the review has no external claim with a sealed payload' };
   let snapshot;
@@ -97,7 +97,7 @@ async function continued({ instance, batch, ids, options, objection, objected, t
     env: context.brief.verificationEnv ?? {}, maxPromptBytes: setting.maxPromptBytes, scanner: null, scratch: paths.root });
   if (payload.route !== 'external') return { reason: payload.reasons.map(item => `${item.code}: ${item.detail}`).join('; ') };
   continuing.add(objected);
-  return { result: await continueCall({ instance, ...ids, briefDigest: context.brief.briefDigest, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin, payload, schema: secondSchema,
+  return { result: await continueCall({ instance, ...ids, base: testOnly.base, briefDigest: context.brief.briefDigest, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin, payload, schema: secondSchema,
     validate: validatorOf(context, ids.reviewer), timeoutSeconds: setting.timeoutSeconds, testOnlyIdentify: testOnly.identify, testOnlyProcess: testOnly.process }) };
 }
 

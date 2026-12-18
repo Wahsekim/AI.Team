@@ -23,7 +23,7 @@ test('a first call: the exact argv, the payload byte for byte on standard input,
   assert.deepEqual(result.usage, usage(1200, 300, 450));
   assert.deepEqual(result.message, { verdict: 'pass' });
   const [call] = s.callsOf();
-  assert.deepEqual(call.argv, ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '-C', s.paths.snapshot, '--json', '--output-schema', s.paths.first.schema, '-o', s.paths.first.last, '-']);
+  assert.deepEqual(call.argv, ['exec', '--skip-git-repo-check', '--strict-config', '--ignore-rules', '--profile', 'reviewer', '-C', s.paths.snapshot, '--json', '--output-schema', s.paths.first.schema, '-o', s.paths.first.last, '-']);
   assert.deepEqual(s.stdinOf(1), Buffer.from(FIRST_TEXT, 'utf8'));
   assert.deepEqual(JSON.parse(readFileSync(s.paths.first.schema, 'utf8')), SCHEMA);
   assert.deepEqual(readdirSync(s.paths.snapshot), ['a.js']);
@@ -212,11 +212,41 @@ test('a continuation: the resume argv of the same thread, the objection on stand
   assert.deepEqual(result.message, { answers: [] });
   assert.deepEqual(result.usage, usage(500, 100, 50, [1700, 400, 500]));
   const [, call] = s.callsOf();
-  assert.deepEqual(call.argv, ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '-C', s.paths.snapshot, 'resume', '--json', '--output-schema', s.paths.second.schema, '-o', s.paths.second.last, THREAD, '-']);
+  assert.deepEqual(call.argv, ['exec', '--skip-git-repo-check', '--strict-config', '--ignore-rules', '--profile', 'reviewer', '-C', s.paths.snapshot, 'resume', '--json', '--output-schema', s.paths.second.schema, '-o', s.paths.second.last, THREAD, '-']);
   assert.deepEqual(s.stdinOf(2), Buffer.from('Objection: line 3 is quoted data.\n'));
   assert.ok(call.homeEntries.includes(`${THREAD}.claim`), 'the claim is held during the call');
   assert.equal(existsSync(join(s.home, `${THREAD}.claim`)), false);
   assert.equal(batchFailure(s.ids.instance, 'run-1'), null);
+});
+
+test('no argv of either call holds a legacy sandbox flag, a bypass flag or a configuration override', async t => {
+  const s = setup(t, [ok, { session: true, events: turn(), last: SECOND }]);
+  await s.first(); await s.second();
+  const forbidden = /^(-s|--sandbox|--full-auto|--yolo|--dangerously-bypass-approvals-and-sandbox|--dangerously-bypass-hook-trust|-c|--config|--enable|--add-dir|--ignore-user-config)$|^(read-only|workspace-write|danger-full-access)$/;
+  for (const { argv } of s.callsOf()) assert.deepEqual(argv.filter(arg => forbidden.test(arg)), [], argv.join(' '));
+});
+
+// What every real call of 0.175.0 under the kit's configuration emits after thread.started (a live probe of 2026-12-18).
+const DEPRECATED = id => ({ type: 'item.completed', item: { id, type: 'error', message: '`[features].multi_agent` is deprecated. It still controls the V1 fallback. `[agents].enabled = false` disables subagent tools even when the model selects a subagent version, unless `[features].multi_agent_v2` is enabled.' } });
+
+test('the two error items the CLI emits for a deprecated feature key do not fail a call that ends with a valid answer', async t => {
+  const [thread, ...rest] = turn();
+  const s = setup(t, [{ session: true, events: [thread, DEPRECATED('item_0'), DEPRECATED('item_1'), ...rest], last: ANSWER }]);
+  const result = await s.first();
+  assert.equal(result.outcome, 'answered', result.detail);
+  assert.deepEqual(result.message, { verdict: 'pass' });
+  assert.equal(batchFailure(s.ids.instance, 'run-1'), null);
+});
+
+test('a profile the CLI refuses is an unusable executable, and no broader profile is tried', async t => {
+  const s = setup(t, [{ stderr: 'Error: default_permissions refers to undefined profile `review_snapshot`\n', exit: 1 }]);
+  const result = await s.first();
+  fellBack(assert, result, 'executable');
+  assert.equal(s.callsOf().length, 1);
+  const midway = setup(t, [{ events: [...started(), { type: 'error', message: 'failed to apply the sandbox: permission profile review_snapshot was refused' }, { type: 'turn.failed', error: { message: 'sandbox' } }], exit: 1 }]);
+  fellBack(assert, await midway.first(), 'executable');
+  assert.equal(midway.callsOf().length, 1);
+  assert.deepEqual(batchFailure(midway.ids.instance, 'run-1'), { failure: 'executable', reviewer: 'security', attempt: 1 });
 });
 
 test('a first call whose input total is zero makes the continuation\'s own usage unavailable', async t => {

@@ -45,8 +45,8 @@ async function sentinel(t, { calls, paths = [PATH], others = [OTHER_PATH], extra
   assert.equal(recordExecutable({ instance: f.root, candidate: s.pin.path, base, testOnlyIdentify: candidate => candidate.equals(bytes) }).refusal, undefined);
   const { home } = setupPaths(f.root, base);
   mkdirSync(home, { recursive: true, mode: 0o700 }); writeFileSync(join(home, 'auth.json'), '{"synthetic":"login made by the owner"}\n', { mode: 0o600 });
-  const testOnly = { setting: { ...DEFAULT_SETTING, roles: ['security'], timeoutSeconds: 60, released: true }, base, identify: candidate => candidate.equals(bytes) };
-  const review = reviewPaths({ instance: f.root, runId: open.runId, reviewer: 'security', attempt: 1 });
+  const testOnly = { setting: { ...DEFAULT_SETTING, roles: ['security'], timeoutSeconds: 60, released: true, profiled: true }, base, identify: candidate => candidate.equals(bytes) };
+  const review = reviewPaths({ instance: f.root, runId: open.runId, reviewer: 'security', attempt: 1, base });
   return { f, s, base, home, marker, paths: review,
     route: () => routeBrief({ ...f.common, reviewer: 'security', testOnly }),
     object: objection => objectExternal({ ...f.common, reviewer: 'security', objection, testOnly }),

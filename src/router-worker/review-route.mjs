@@ -8,7 +8,7 @@ import { acquireLease, releaseLease } from './lease.mjs';
 import { reviewBrief, briefPrompt } from './review-brief.mjs';
 import { briefsOf, verdictsOf, briefFileOf, inReview, record, lockedIn, derive, changedSince } from './review-judge.mjs';
 import { routedSetting } from './external-setting.mjs';
-import { setupPaths, readPin } from './external-setup.mjs';
+import { setupPaths, setupBase, readPin } from './external-setup.mjs';
 import { loginPresent } from './codex-home.mjs';
 import { reviewPaths, claimsOf, currentClaim, claimBrief, sealManifest, batchFailure, callOf, settleStopped } from './external-call-state.mjs';
 import { FAILURES } from './external-call-shapes.mjs';
@@ -81,7 +81,7 @@ function internalReason(route, brief, made) {
 const wholeOf = manifest => (manifest?.required ?? []).filter(entry => entry.evidence === 'whole').map(entry => entry.path);
 function callInput(route, brief, payload) {
   const { instance, batch, reviewer, setting, testOnly } = route;
-  return { instance, runId: batch.runId, reviewer, attempt: brief.attempt, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin,
+  return { instance, runId: batch.runId, reviewer, attempt: brief.attempt, base: testOnly.base, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin,
     payload, schema: reportSchema, validate: firstValidator(brief, route.product, wholeOf(payload?.manifest)), timeoutSeconds: setting.timeoutSeconds, briefDigest: brief.briefDigest,
     testOnlyIdentify: testOnly.identify, testOnlyProcess: testOnly.process };
 }
@@ -123,7 +123,7 @@ async function complete(route, brief, claim) {
 
 // The snapshot and the checked payload, or the reason the review stays internal; nothing is sent here.
 function payloadOf(route, brief, made) {
-  const paths = reviewPaths({ instance: route.instance, ...idsOf(route, brief) });
+  const paths = reviewPaths({ instance: route.instance, ...idsOf(route, brief), base: route.testOnly.base });
   let snapshot, input;
   try { snapshot = makeSnapshot({ productRoot: route.product, teamRoot: route.instance, dir: paths.snapshot }); }
   catch (error) { return { reason: contextReason(CODES.UNCERTAIN, `the snapshot could not be made: ${error.message}`) }; }
@@ -140,7 +140,7 @@ function payloadOf(route, brief, made) {
 async function send(route, brief, made) {
   const reason = internalReason(route, brief, made);
   if (reason) { const { failure, ...said } = reason; return claimInternal(route, brief, said, { failure }); }
-  const claim = { seq: 1, route: 'external', provider: 'codex', briefDigest: brief.briefDigest, claimedAt: now() };
+  const claim = { seq: 1, route: 'external', provider: 'codex', briefDigest: brief.briefDigest, claimedAt: now(), setupBase: setupBase(route.testOnly.base) };
   claimBrief(route.instance, idsOf(route, brief), claim);
   const { payload, reason: kept } = payloadOf(route, brief, made);
   if (kept) return fallBack(route, brief, claim, kept);

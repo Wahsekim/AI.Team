@@ -1,10 +1,11 @@
-import { readFileSync, renameSync, openSync, writeSync, fsyncSync, closeSync, rmSync, lstatSync, readdirSync } from 'node:fs';
-import { join, basename } from 'node:path';
+import { readFileSync, renameSync, openSync, writeSync, fsyncSync, closeSync, rmSync, rmdirSync, lstatSync, realpathSync } from 'node:fs';
+import { join, basename, dirname, isAbsolute } from 'node:path';
 import { bytesDigest, digest } from '../loop/contracts.mjs';
 import { RUN_ID, EXTERNAL_FILE, ARCHIVE, RECORDS } from './batch.mjs';
 import { STOPPED } from './external-call-shapes.mjs';
 import { routedSetting } from './external-setting.mjs';
 import { removeSnapshot } from './external-snapshot.mjs';
+import { setupPaths } from './external-setup.mjs';
 
 // ADR 0012 decisions 18 and 22: the external calls of a batch, kept beside its review records and archived with them as
 // external.json. The file names its run: a later batch reads none of an earlier one's state, so the next batch tries the
@@ -47,13 +48,14 @@ const replace = (instance, state) => {
 };
 const keyOf = ({ reviewer, attempt }, kind) => `${reviewer}-${attempt}-${kind}`;
 
-// The per-review folder: the snapshot the reviewer runs in (decision 19), the process's own HOME and TMPDIR, and each
-// call's files, outside the snapshot. The Codex home is the caller's.
-export function reviewPaths({ instance, runId, reviewer, attempt }) {
+// Where a review's files live. `root`, in the team: each call's files, which the records name. `place`, in the kit's folder
+// of the setup base (`base`, the account's home unless a test names one), where no folder above is a Git repository
+// (amendment of 2026-12-18): the snapshot the reviewer runs in (decision 19) and the process's own HOME and TMPDIR.
+export function reviewPaths({ instance, runId, reviewer, attempt, base }) {
   if (!RUN_ID.test(runId ?? '') || !/^[a-z]+$/.test(reviewer ?? '') || !Number.isSafeInteger(attempt) || attempt < 1) throw new Error('A review is named by its run id, reviewer and brief attempt');
-  const root = join(instance, 'reviews', 'external', runId, `${reviewer}-${attempt}`);
-  const call = name => Object.freeze({ stream: join(root, `${name}.jsonl`), stderr: join(root, `${name}.stderr`), last: join(root, `${name}-last.json`), schema: join(root, `${name}-schema.json`) });
-  return Object.freeze({ root, snapshot: join(root, 'snapshot'), userHome: join(root, 'user-home'), tmp: join(root, 'tmp'), first: call('first'), second: call('second') });
+  const name = `${reviewer}-${attempt}`, root = join(instance, 'reviews', 'external', runId, name), place = join(setupPaths(instance, base).dir, 'reviews', runId, name);
+  const call = kind => Object.freeze({ stream: join(root, `${kind}.jsonl`), stderr: join(root, `${kind}.stderr`), last: join(root, `${kind}-last.json`), schema: join(root, `${kind}-schema.json`) });
+  return Object.freeze({ root, place, snapshot: join(place, 'snapshot'), userHome: join(place, 'user-home'), tmp: join(place, 'tmp'), first: call('first'), second: call('second') });
 }
 
 export const callOf = (instance, ids, kind) => stateOf(instance, ids.runId).calls[keyOf(ids, kind)] ?? null;
@@ -133,23 +135,34 @@ const doneIn = (kept, runId, reviewer) => {
   const record = reviews[reviewer], { digest: recorded, ...body } = record ?? {};
   return record?.stage === 'review-state' && record.state === 'final' && recorded === digest(body);
 };
-// Once the run is archived, a review done in its archived records does not continue. Its folder loses its snapshot, HOME,
-// TMPDIR and schemas, and keeps the streams, last messages and stderr the records name by path and digest. Only a batch frozen
-// with routing on is disposed of; nothing is reached through a link, and nothing in the kit-owned Codex home is touched.
-// Best effort: what is left is finished by the next before.
+// The setup base the review's external claim recorded when its place was made, or null.
+const baseOf = claims => (Array.isArray(claims) ? claims.find(claim => claim?.route === 'external' && typeof claim.setupBase === 'string' && isAbsolute(claim.setupBase))?.setupBase ?? null : null);
+const removeEach = paths => { for (const path of paths) try { if (isDir(path)) removeSnapshot(path); else rmSync(path, { force: true }); } catch { /* left for the next before */ } };
+// The place loses its snapshot, HOME and TMPDIR, then itself and its run's folder once empty. A folder above it that is a
+// link, or a setup folder reached through one, leaves it whole.
+function disposePlace(paths, dir) {
+  try { if (realpathSync(dir) !== dir) return; } catch { return; }
+  if (![join(dir, 'reviews'), dirname(paths.place), paths.place].every(isDir)) return;
+  removeEach([paths.snapshot, paths.userHome, paths.tmp]);
+  for (const path of [paths.place, dirname(paths.place)]) try { rmdirSync(path); } catch { /* not empty, or left for the next before */ }
+}
+// Once the run is archived, a review done in its archived records does not continue. Each review with an external claim
+// loses its place, found from the setup base the claim recorded, and the schemas in its team folder; it keeps the streams,
+// last messages and stderr the records name by path and digest. Only a batch frozen with routing on is disposed of; nothing
+// is reached through a link, and nothing in the kit-owned Codex home is touched. Best effort: what is left is finished by
+// the next before.
 export function disposeRun(instance, runId) {
-  const archive = join(instance, ARCHIVE, runId), chain = [join(instance, 'reviews'), join(instance, 'reviews', 'external'), join(instance, 'reviews', 'external', runId)];
-  if (!RUN_ID.test(runId) || !isDir(archive) || !routedSetting(readJSON(join(archive, 'batch.json'))?.externalReviewer) || !chain.every(isDir)) return;
-  const kept = readJSON(join(archive, 'reviews.json'));
-  let names = []; try { names = readdirSync(chain.at(-1)); } catch { /* left for the next before */ }
-  for (const name of names) {
-    const [, reviewer, attempt] = /^([a-z]+)-([1-9]\d*)$/.exec(name) ?? [];
-    if (!reviewer || !Number.isSafeInteger(Number(attempt)) || !doneIn(kept, runId, reviewer)) continue;
-    const paths = reviewPaths({ instance, runId, reviewer, attempt: Number(attempt) });
-    if (!isDir(paths.root)) continue;
-    // A link is removed, never followed.
-    for (const path of [paths.snapshot, paths.userHome, paths.tmp]) try { if (isDir(path)) removeSnapshot(path); else rmSync(path, { force: true }); } catch { /* left for the next before */ }
-    discard({ first: paths.first.schema, second: paths.second.schema });
+  const archive = join(instance, ARCHIVE, runId);
+  if (!RUN_ID.test(runId) || !isDir(archive) || !routedSetting(readJSON(join(archive, 'batch.json'))?.externalReviewer)) return;
+  const kept = readJSON(join(archive, 'reviews.json')), claims = storedAt(join(archive, 'external.json'), runId).state?.claims ?? {};
+  const teamSide = [join(instance, 'reviews'), join(instance, 'reviews', 'external'), join(instance, 'reviews', 'external', runId)].every(isDir);
+  for (const [key, list] of Object.entries(claims)) {
+    const [, reviewer, attempt] = /^([a-z]+)-([1-9]\d*)$/.exec(key) ?? [], base = baseOf(list);
+    if (!reviewer || !Number.isSafeInteger(Number(attempt)) || !base || !doneIn(kept, runId, reviewer)) continue;
+    let paths, dir;
+    try { paths = reviewPaths({ instance, runId, reviewer, attempt: Number(attempt), base }); dir = setupPaths(instance, base).dir; } catch { continue; }
+    disposePlace(paths, dir);
+    if (teamSide && isDir(paths.root)) discard({ first: paths.first.schema, second: paths.second.schema });
   }
 }
 

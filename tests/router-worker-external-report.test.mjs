@@ -84,7 +84,7 @@ test('every answer the routing stand-in gives conforms to the schema the kit sen
   const instance = productOf(t), dir = join(instance, 'reviews/external/run-1/security-1/snapshot');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(instance, REVIEW_FILE('security')), JSON.stringify({ entries: [{ ...briefRecord, stage: 'review-brief', attempt: 1 }] }));
-  for (const variant of VARIANTS) conforms(reportSchema, JSON.parse(answer(dir, variant)), variant);
+  for (const variant of VARIANTS) conforms(reportSchema, JSON.parse(answer(dir, variant, instance)), variant);
 });
 
 test('every second answer the continuation stand-in gives conforms to the second schema the kit sends', t => {
@@ -93,5 +93,5 @@ test('every second answer the continuation stand-in gives conforms to the second
   writeFileSync(join(instance, REVIEW_FILE('security')), JSON.stringify({ entries: [{ ...briefRecord, stage: 'review-brief', attempt: 1 }] }));
   writeFileSync(join(instance, VERDICTS_FILE), JSON.stringify({ reviews: { security: { objection: { contested: ['S-US-01-1', 'S-US-01-2', 'S-US-01-3'], objectionDigest: OBJECTION_DIGEST } } } }));
   for (const variant of [{ answers: ['withdrawn', 'lowered', 'kept'] }, { answers: ['kept'], fresh: true }, { answers: [] }])
-    conforms(secondSchema, JSON.parse(secondAnswer(dir, variant)), JSON.stringify(variant));
+    conforms(secondSchema, JSON.parse(secondAnswer(dir, variant, instance)), JSON.stringify(variant));
 });

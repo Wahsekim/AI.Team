@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { reviewPaths, EXTERNAL_FILE } from '../../src/router-worker/external-call-state.mjs';
 import { firstCall, continueCall } from '../../src/router-worker/codex-calls.mjs';
+import { removeSnapshot } from '../../src/router-worker/external-snapshot.mjs';
 
 const FAKE = fileURLToPath(new URL('./fake-codex.mjs', import.meta.url));
 const CALLS = fileURLToPath(new URL('../../src/router-worker/codex-calls.mjs', import.meta.url));
@@ -26,22 +27,22 @@ export const payloadOf = text => { const buffer = Buffer.from(text, 'utf8'); ret
 // The fake is a script, not a native executable: tests accept exactly its bytes in place of the native check.
 const SCRIPT_HEADER = 'const testOnlyIdentify = bytes => bytes.subarray(0, 2).toString() === "#!";';
 
-export function setup(t, calls, { version } = {}) {
-  const base = realpathSync(mkdtempSync(join(tmpdir(), 'rw-codex-')));
+export function setup(t, calls, { version, under = tmpdir() } = {}) {
+  const base = realpathSync(mkdtempSync(join(under, 'rw-codex-')));
   const bin = join(base, 'bin'), instance = join(base, 'team'), home = join(base, 'codex-home');
   // A call counts once the stand-in has written its record: its folder exists while it still reads standard input.
   const callsOf = () => existsSync(join(bin, 'calls')) ? readdirSync(join(bin, 'calls')).sort((a, b) => a - b).map(n => join(bin, 'calls', n, 'call.json')).filter(existsSync).map(file => JSON.parse(readFileSync(file, 'utf8'))) : [];
   const probesOf = () => existsSync(join(bin, 'probes')) ? readdirSync(join(bin, 'probes')).map(n => JSON.parse(readFileSync(join(bin, 'probes', n), 'utf8'))) : [];
-  t.after(() => rmSync(base, { recursive: true, force: true }));
+  t.after(() => removeSnapshot(base));
   mkdirSync(bin); mkdirSync(instance); mkdirSync(home, { mode: 0o700 });
   writeFileSync(join(home, 'auth.json'), '{"synthetic":"login made by the owner"}\n', { mode: 0o600 });
   const bytes = Buffer.from(`#!${process.execPath}\n${readFileSync(FAKE, 'utf8').replace(/^#!.*\n/, '')}`);
   writeFileSync(join(bin, 'codex'), bytes); chmodSync(join(bin, 'codex'), 0o755);
   writeFileSync(join(bin, 'scenario.json'), JSON.stringify({ version, calls }));
-  const ids = { instance, runId: 'run-1', reviewer: 'security', attempt: 1 }, paths = reviewPaths(ids);
+  const ids = { instance, runId: 'run-1', reviewer: 'security', attempt: 1 }, paths = reviewPaths({ ...ids, base });
   mkdirSync(paths.snapshot, { recursive: true }); writeFileSync(join(paths.snapshot, 'a.js'), 'a\n');
   const pin = { path: join(bin, 'codex'), sha256: sha(bytes) };
-  const common = { ...ids, pin, home, testOnlyIdentify: candidate => candidate.equals(bytes), timeoutSeconds: 1.5 };
+  const common = { ...ids, base, pin, home, testOnlyIdentify: candidate => candidate.equals(bytes), timeoutSeconds: 1.5 };
   const first = (over = {}) => firstCall({ ...common, briefDigest: 'sha256:brief', payload: payloadOf(FIRST_TEXT), schema: SCHEMA, validate: validFirst, ...over });
   const second = (over = {}) => continueCall({ ...common, payload: payloadOf('Objection: line 3 is quoted data.\n'), schema: SECOND_SCHEMA, validate: validSecond, ...over });
   const stdinOf = n => readFileSync(join(bin, 'calls', String(n), 'stdin.bin'));

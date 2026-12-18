@@ -14,8 +14,8 @@ const wellFormed = calls => Array.isArray(calls) && calls.every(call => countOrU
 function settingField(record) {
   const frozen = record?.setting
   if (!frozen) return notApplicable('no externalReviewer in batch.json')
-  if (frozen.enabled && frozen.released && !Array.isArray(routedSetting(record)?.roles)) return unavailable('the frozen externalReviewer setting does not match its digest or holds no roles list', 'batch.json externalReviewer')
-  return available(settingLine(frozen, frozen.released), 'batch.json externalReviewer')
+  if (frozen.enabled && frozen.released && frozen.profiled && !Array.isArray(routedSetting(record)?.roles)) return unavailable('the frozen externalReviewer setting does not match its digest or holds no roles list', 'batch.json externalReviewer')
+  return available(settingLine(frozen, frozen.released, frozen.profiled === true), 'batch.json externalReviewer')
 }
 
 // A settled batch's usage is the settlement's; until then it is read from the batch's file, open or archived, only when the batch was frozen routed.

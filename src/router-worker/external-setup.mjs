@@ -4,7 +4,7 @@ import { userInfo, tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { bytesDigest } from '../loop/contracts.mjs';
 import { resolveExecutable, trusted, manifestOf } from './codex-executable.mjs';
-import { launchEnv, loginPresent } from './codex-home.mjs';
+import { launchEnv, loginPresent, writeKitConfig } from './codex-home.mjs';
 import { readSetting, settingLine } from './external-setting.mjs';
 
 // ADR 0012, amendment of decisions 18, 19 and 22: per machine and team, outside every repository, the Codex home the
@@ -16,6 +16,8 @@ const userBase = () => userInfo().homedir;
 const quoted = text => `'${text.replaceAll("'", `'\\''`)}'`;
 export const loginCommand = home => `CODEX_HOME=${quoted(home)} codex login`;
 
+// The setup base as a path with no link, which an external claim records for the disposal of its review's place.
+export const setupBase = (base = userBase()) => realpathSync(base);
 export function setupPaths(instance, base = userBase()) {
   const key = createHash('sha256').update(realpathSync(instance)).digest('hex').slice(0, 16);
   const dir = join(realpathSync(base), '.ai-team', 'external-reviewer', key);
@@ -58,6 +60,8 @@ function writePin(paths, record) {
   const home = lstatSync(paths.home, { throwIfNoEntry: false });
   if (home && !home.isDirectory()) return `${paths.home} is not a directory (a link is not followed); nothing is written`;
   if (!home) mkdirSync(paths.home, { mode: 0o700 }); else chmodSync(paths.home, 0o700);
+  const config = writeKitConfig(paths.home);
+  if (config) return `${config}; the pin is not written`;
   const temp = `${paths.executable}.${process.pid}.tmp`;
   rmSync(temp, { force: true });
   writeFileSync(temp, JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 });

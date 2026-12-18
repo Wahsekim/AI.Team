@@ -1665,7 +1665,7 @@ test('The page for a batch with no externalReviewer record and no external file 
 
 // A synthetic batch routed to the external reviewer: security answered by codex, provisional; architect fell back on a timeout and is final.
 const SETTING = (enabled, released) => {
-  const setting = { schemaVersion: 1, enabled, roles: ['security', 'architect'], timeoutSeconds: 900, maxPromptBytes: 400000, released }
+  const setting = { schemaVersion: 1, enabled, roles: ['security', 'architect'], timeoutSeconds: 900, maxPromptBytes: 400000, released, profiled: true }
   return { setting, digest: digest(setting) }
 }
 const usage = (input, output) => ({ unit: 'codex-tokens', input, cachedInput: 'unavailable', cacheWriteInput: 'unavailable', output, reasoningOutput: 'unavailable' })

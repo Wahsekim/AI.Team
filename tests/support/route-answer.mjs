@@ -3,7 +3,7 @@
 // passing one whose filesRead names the flagged files only and not every file the sealed manifest holds whole, or a passing one
 // after a search that reads every file of the folder and names the paths it read.
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
-import { join, basename, dirname, resolve } from 'node:path';
+import { join, basename, dirname } from 'node:path';
 import { REVIEW_FILE } from '../../src/router-worker/batch.mjs';
 import { EXTERNAL_FILE } from '../../src/router-worker/external-call-state.mjs';
 import { reportOf, failing } from '../fixtures/router-worker/review.mjs';
@@ -15,8 +15,8 @@ const wholeIn = (instance, key) => {
   return (manifest?.required ?? []).filter(entry => entry.evidence === 'whole').map(entry => entry.path);
 };
 
-export default function answer(dir, variant = 'pass') {
-  const instance = resolve(dir, '../../../../..'), [reviewer, attempt] = basename(dirname(dir)).split('-');
+export default function answer(dir, variant = 'pass', instance) {
+  const [reviewer, attempt] = basename(dirname(dir)).split('-');
   const record = JSON.parse(readFileSync(join(instance, REVIEW_FILE(reviewer)), 'utf8')).entries[Number(attempt) - 1];
   const searched = variant === 'search' ? readdirSync(dir, { recursive: true }).filter(path => statSync(join(dir, path)).isFile()).sort() : [];
   for (const path of searched) readFileSync(join(dir, path));

@@ -3,10 +3,11 @@ import { join, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { bytesDigest } from '../loop/contracts.mjs';
 import { nativeExecutable } from './native-executable.mjs';
+import { REVIEWER_PROFILE } from './codex-home.mjs';
 
 // ADR 0012 decisions 19 and 22: the pinned codex executable, and the adapter entry of its CLI version. A new CLI version
 // needs one new entry in ADAPTERS; a version without one is unusable (decision 18).
-const COMMON = Object.freeze(['exec', '--skip-git-repo-check', '--sandbox', 'read-only']);
+const COMMON = Object.freeze(['exec', '--skip-git-repo-check', '--strict-config', '--ignore-rules', '--profile', REVIEWER_PROFILE]);
 const VERSION = /^codex-cli (\d+\.\d+\.\d+)$/;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -40,6 +41,8 @@ function read0175(text) {
 // Signatures from the CLI's own wording (login/src/auth/manager.rs, protocol/src/error.rs at rust-v0.175.0); the
 // recorded fixtures of decision 24 pin them for each version.
 const SIGNATURES_0175 = Object.freeze({
+  // Only the first wording was seen (a probe of 2026-12-18); the others name the profile or the sandbox not starting.
+  unusable: /refers to undefined profile|permission profile|(?:unknown|unrecognized) (?:configuration )?(?:field|key)|failed to apply (?:the )?sandbox|sandbox (?:could not|did not|failed to) start|seatbelt/i,
   context: /context window|context_length_exceeded/i,
   authentication: /\b401\b|\b403\b|unauthori[sz]ed|not logged in|log ?in again|sign in again|refresh token|authentication|token (?:has )?expired|invalid api key/i,
   limit: /usage limit|rate limit|\b429\b|quota|out of credits|spend cap|spend limit/i,
@@ -78,7 +81,7 @@ function rollout0175(home, thread) {
 
 const CLI_0175 = Object.freeze({
   first: ({ dir, schema, last }) => [...COMMON, '-C', dir, '--json', '--output-schema', schema, '-o', last, '-'],
-  // Sandbox and directory flags go before `resume`, which refuses them after it.
+  // Profile and directory flags go before `resume`, which refuses them after it.
   second: ({ dir, schema, last, session }) => [...COMMON, '-C', dir, 'resume', '--json', '--output-schema', schema, '-o', last, session, '-'],
   read: read0175,
   signatures: SIGNATURES_0175,
