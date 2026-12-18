@@ -259,6 +259,15 @@ test('a smoke batch opens with the business count at the interval; a business ba
   assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));
 });
 
+test('a smoke batch is refused while a periodic review is open, and the refusal names the two ways out; a business batch\'s does not', async t => {
+  const { f } = await due(t);
+  assert.equal(f.periodicBrief('security').errors, undefined);
+  const smoked = refusal(await f.before(batchOf(smoke(1)))).reason, business = refusal(await next(f)).reason;
+  assert.match(smoked, /is not over/);
+  assert.match(smoked, /A smoke batch waits for it too.*finish it, or record it as not obtained with: rw-batch\.mjs periodic --no-answer "<reason>" --reviewer <reviewer> --instance <instance-root>/);
+  assert.match(business, /is not over/); assert.doesNotMatch(business, /smoke/);
+});
+
 test('a SMOKE- ticket that writes outside docs/kit-smoke/ is a business batch: counted and gated', async t => {
   const f = team(t);
   await committed(f, [ticket('US-01', ['src/one.js'])]); await committed(f, [ticket('SMOKE-1', ['src/two.js'])]);
