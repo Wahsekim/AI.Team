@@ -69,7 +69,9 @@ What counts as worse is the row's own: a count that grew, or a figure past
 the value it last reported as `new` or `worse` by the same margin that opened
 it. A `same` does not move that value. A signal not
 reported is one the history shows in bounds. Missing evidence is `unknown`,
-never 0.
+never 0. The command names the signals not reported on an `In bounds:` line
+after the others (`inBounds` in `--json`), so each signal the kit computes at
+the last run is either printed or named there.
 
 ## Each signal
 

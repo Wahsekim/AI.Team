@@ -320,6 +320,20 @@ test('the command prints the signals at the last run or at --as-of, with --json,
   assert.equal(run('--instance', root, '--csv').status, 1);
 });
 
+test('the command names every signal it read in bounds, so no signal is silently absent', t => {
+  const root = instanceWith(runs(2 * WINDOW, () => ({ methods: { check: 'method-a' }, calls: [call('T-1', 'exec', 100)] })));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' });
+  const record = JSON.parse(run('--instance', root, '--json').stdout);
+  assert.deepEqual(record.signals.filter(signal => ['review-rate', 'first-pass-rate'].includes(signal.id)), [], 'both read in bounds, so neither is a signal');
+  assert.deepEqual(record.inBounds, ['method-not-selected', 'tokens-per-ticket-exec', 'unverified-commit', 'not-metered', 'review-rate', 'first-pass-rate']);
+  const table = run('--instance', root);
+  assert.equal(table.status, 0, table.stderr);
+  assert.match(table.stdout, /^In bounds: method-not-selected, tokens-per-ticket-exec, unverified-commit, not-metered, review-rate, first-pass-rate$/m);
+  const quiet = JSON.parse(run('--instance', root, '--as-of', 'rw-000', '--json').stdout);
+  assert.ok(!quiet.inBounds.includes('review-rate') && quiet.signals.some(signal => signal.id === 'review-rate' && signal.state === 'unknown'), 'a row it cannot read is unknown, not in bounds');
+});
+
 test('the command prints the effect of each adoption the last run sealed after the signals, and puts them in --json', t => {
   const adopted = { readings: { adoptions: { items: [{ id: 'A-001', finding: 'F-001', signal: 'not-metered' }, { id: 'A-002', finding: 'F-001', signal: 'no-such-signal' }] } } };
   const root = instanceWith(runs(WINDOW + 1, n => ({ ...(n === 0 ? { settlement: 'not-metered' } : {}), ...(n > 0 ? adopted : {}) })));

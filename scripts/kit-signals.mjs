@@ -22,8 +22,9 @@ const history = historyOf(archive), asOf = pairs['--as-of'];
 const end = asOf === undefined ? history.length : history.findIndex(run => run.runId === asOf) + 1;
 if (!end && asOf !== undefined) { console.error(`kit-signals: ${asOf} is not a trusted business run of this archive`); process.exit(2); }
 const past = history.slice(0, end), series = seriesOf(past), signals = series.at(-1)?.signals ?? [], { effects: judged, problem } = effectsOf(past, series);
+const inBounds = (series.at(-1)?.rows ?? []).filter(id => !signals.some(signal => signal.id === id));
 const effects = judged && judged.map(effect => ({ ...effect, ...kitChangeOf(effect, past) })), kits = kitsOf(past);
-const record = { schemaVersion: 1, asOf: past.at(-1)?.runId ?? null, businessRuns: past.length, kits, signals, effects, ...(problem ? { effectsProblem: problem } : {}) };
+const record = { schemaVersion: 1, asOf: past.at(-1)?.runId ?? null, businessRuns: past.length, kits, signals, inBounds, effects, ...(problem ? { effectsProblem: problem } : {}) };
 
 const row = s => s.state === 'unknown' ? `${s.id.padEnd(28)} unknown${s.since ? ` (open since ${s.since})` : ''}: ${s.reason}`
   : `${s.id.padEnd(28)} ${s.state.padEnd(8)} ${String(s.value).padEnd(8)} bound ${String(s.bound).padEnd(8)} since ${s.since}  ${s.detail ?? ''}`.trimEnd();
@@ -36,4 +37,4 @@ const runsOf = groups => groups.reduce((total, group) => total + group.runs, 0);
 const kitLine = `Kit commits by archive order: last ${runsOf(kits.window)} run(s) ${counted(kits.window)}; ${kits.earlier.length ? `earlier ${runsOf(kits.earlier)} run(s) ${counted(kits.earlier)}` : 'no earlier run'}`;
 const effectLines = problem ? [`Effects of adoptions not computed: ${problem}`] : effects.length ? [`Effects of adoptions as of ${record.asOf}`, ...effects.map(effect)] : [];
 if (json) process.stdout.write(JSON.stringify(record, null, 2) + '\n');
-else process.stdout.write([...(record.asOf ? [`Signals as of ${record.asOf} (${past.length} business runs)`, kitLine] : ['Signals: no business run archived']), ...signals.map(row), ...effectLines].join('\n') + '\n');
+else process.stdout.write([...(record.asOf ? [`Signals as of ${record.asOf} (${past.length} business runs)`, kitLine] : ['Signals: no business run archived']), ...signals.map(row), ...(inBounds.length ? [`In bounds: ${inBounds.join(', ')}`] : []), ...effectLines].join('\n') + '\n');
