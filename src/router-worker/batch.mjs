@@ -11,7 +11,7 @@ import { observeIsolation } from './isolation.mjs';
 import { limitsOf, COUNT_LIMITS, LATER_LIMITS, boundLimits, rosterWrapper, GATE_PATH_OFF } from './switch.mjs';
 import { loadReview, isReviewListError, triggerChanges, recordFrozen } from './review-triggers.mjs';
 import { blockedTickets, exhaustion, runSaid } from './escalations.mjs';
-import { periodicDue, periodicDueReason, betweenOpen } from './review-periodic.mjs';
+import { periodicDue, periodicDueReason, betweenOpen, smokeBatch } from './review-periodic.mjs';
 import { resumePlan, applyResume, revertResume } from './batch-resume.mjs';
 import { checkOnlySource } from './batch-check-only.mjs';
 import { settleForAbort, settleAborted, holdUnpassed, savedWhole, attributable, heldAt, BY_HAND, HELD } from './review-resolve.mjs';
@@ -475,7 +475,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const packages = batch.tickets.map(ticket => packageOf(team, ticket));
     // ADR 0011, decision 7: a due periodic review is recorded before the next batch; one not obtained counts as recorded.
     const periodic = periodicDue({ instance, reviewers: review.reviewers });
-    need(!periodic.due.length, periodicDueReason(periodic), 'PERIODIC_REVIEW_DUE');
+    need(smokeBatch(batch) || !periodic.due.length, periodicDueReason(periodic), 'PERIODIC_REVIEW_DUE');
     checkProduct(productRoot, startAsIs === true);
     const held = readLease({ productRoot });
     // A command's lock is judged by acquireLease, which takes it over once its process is gone.
