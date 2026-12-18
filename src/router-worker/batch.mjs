@@ -410,7 +410,7 @@ function withinReview(batch, review, authorization, history, routed) {
   return estimate;
 }
 
-export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = false, manifest, runner, canSleep, testOnlyBase }) {
+export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = false, manifest, runner, canSleep, testOnlyBase, testOnlyPlatform }) {
   let lease = null, opened = false, instance, productRoot;
   // The draft's problems found from the plan checks to the lock, answered with any refusal that comes after them.
   const applied = [], problems = [];
@@ -492,7 +492,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(quotable(productRoot), UNQUOTABLE);
     confirmedOnly(batch, limits);
     withinOutput(batch, limits);
-    const estimated = withinReview(batch, review, limits.authorizationPerReviewerCall, reviewedBefore, routedSetting(frozenSetting(external.setting))?.roles);
+    const estimated = withinReview(batch, review, limits.authorizationPerReviewerCall, reviewedBefore, routedSetting(frozenSetting(external.setting, testOnlyPlatform))?.roles);
     const setup = setupConfirmation(instance, batch);
     // Decision 11: paths already changed are kept out of the tickets' commits, so none may lie where a ticket writes.
     const mixed = product.preexisting.filter(path => batch.tickets.some(ticket => ticket.paths.some(grant => covers(grant, path))));
@@ -584,7 +584,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
       limits, ceiling: { outputTokens: ceiling, stopLine: Math.floor(ceiling * 4 / 5) },
       tickets: batch.tickets.map((ticket, i) => ({ ...sealed[i], earlierRuns: { runs: ran[i].runs, count: ran[i].count }, ...(ticket.continues ? { continues: ticket.continues } : {}), ...(ticket.replan ? { replan: ticket.replan } : {}),
         ...(plans[i] ? { resume: { patch: plans[i].patch, digest: plans[i].digest, paths: plans[i].paths, content: contentOf(productRoot, plans[i].paths) } } : {}), ...(checks[i] ? { checkOnly: checks[i].source } : {}) })),
-      ...(runsAgain.length ? { runsAgain } : {}), ...(team ? { packages: { file: PACKAGES, digest: team.digest, packages: team.packages.map(({ name, dir, interfaces }) => ({ name, dir, interfaces })) } } : {}), sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands, review, reviewWrappers, reviewEstimate: estimated, triggerChanges: triggerChanges(lastFrozen, review), outsideCommits: outside, ...(setup ? { setup } : {}), externalReviewer: frozenSetting(external.setting),
+      ...(runsAgain.length ? { runsAgain } : {}), ...(team ? { packages: { file: PACKAGES, digest: team.digest, packages: team.packages.map(({ name, dir, interfaces }) => ({ name, dir, interfaces })) } } : {}), sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands, review, reviewWrappers, reviewEstimate: estimated, triggerChanges: triggerChanges(lastFrozen, review), outsideCommits: outside, ...(setup ? { setup } : {}), externalReviewer: frozenSetting(external.setting, testOnlyPlatform),
       // The files the sections of the arguments were rendered from; smoke-verify walks each section by these sizes and digests.
       workerRules: Object.fromEntries(Object.entries(rules).map(([name, { path, digest: sealed, text }]) => [name, { path, digest: sealed, bytes: Buffer.byteLength(text) }])),
       readings, planChecks: plan.checks, launchManifest: manifest ? 'chained' : 'absent', kit: { commit: pinnedKit(instance) }, runRecord: frozen.record, args: frozen.args, launch: { script: LAUNCH_FILE, digest: bytesDigest(script) } };

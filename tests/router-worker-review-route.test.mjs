@@ -75,11 +75,11 @@ test('with the setting frozen off, review-brief writes no rw-batch-external.json
   assert.match(refusal(await routeBrief({ ...f.common, reviewer: 'security', dispatch: true })).reason, /--dispatch/);
 });
 
-test('a frozen record whose digest does not match, or whose released is not exactly true, routes nothing', () => {
+test('a frozen record whose digest does not match, whose released is not exactly true, or frozen on a platform with no reviewer profile, routes nothing', () => {
   const on = { ...DEFAULT_SETTING, released: true, profiled: true }, frozen = setting => ({ setting, digest: digest(setting) });
   assert.deepEqual(routedSetting(frozen(on)), on);
   for (const record of [{ ...frozen(on), digest: `sha256:${'0'.repeat(64)}` }, frozen({ ...on, released: 'true' }), frozen({ ...on, released: false }), frozen({ ...on, enabled: 1 }),
-    frozenSetting(DEFAULT_SETTING), { setting: on }, undefined, null])
+    frozenSetting(DEFAULT_SETTING, 'linux'), { setting: on }, undefined, null])
     assert.equal(routedSetting(record), null, JSON.stringify(record));
 });
 
