@@ -1,7 +1,7 @@
 # ADR 0012: One objection round in a batch review, and an external reviewer
 
 Date: 2026-12-16
-Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; decisions 19 to 21 amended by the owner on 2026-12-16 (reviewer boundary); decisions 18, 19 and 22 amended by the owner on 2026-12-17 (restart, credential, launch, continuity); nothing of it is built)
+Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; decisions 19 to 21 amended by the owner on 2026-12-16 (reviewer boundary); decisions 18, 19 and 22 amended by the owner on 2026-12-17 (restart, credential, launch, continuity); decisions 19, 22 and 24 amended by the owner on 2026-12-18 (read confinement); build rows 1 to 6 are merged, row 7 is not built, and the release flag of decision 16 is off)
 
 ## Context
 
@@ -400,6 +400,7 @@ with report schema version 1 and no objection.
 | 4 | B | External payload renderer, disclosure check, isolation, evidence manifest; synthetic fixtures only |
 | 5 | B | Versioned Codex adapter, session continuity, timeout, failure classes, fallback |
 | 6 | B | Setting and its migration, routing, install line, accounting, dashboard, smoke; the release flag is set after the live smoke passes |
+| 7 | B | Read confinement by a permission profile (amendment of 2026-12-18), then the sentinel and the release flag |
 
 ## Amendment of decisions 18, 19 and 22 (ratified by the owner on 2026-12-17)
 
@@ -460,6 +461,110 @@ live smoke passes.
   commands the reviewer spawns cannot read the kit's login or another review's
   rollout and cannot outlive the supervisor, and the live smoke shows that the
   kit's login leaves the user's own login valid.
+
+## Amendment of decisions 19, 22 and 24 (ratified by the owner on 2026-12-18)
+
+Raised by a check of what the confinement of decision 19 is built from, and
+ratified by the owner's decision. The owner's line for it: keep the reviewer
+away from what is not the product's (other projects, the user's home, logins,
+the network from a command) and do not box it in otherwise. The release flag
+of decision 16 is still set only after the live smoke passes.
+
+- **Why.** On CLI 0.175.0 `--sandbox read-only` stops writes and lets a
+  command the reviewer runs read any file the user can read. Decision 19 says
+  that nothing in it confines reads and leaves the means to the build. The
+  build chooses one here. The sentinel's subject is stated again, because
+  "unreadable by the reviewer process" cannot hold: the client itself reads
+  its configuration and its login.
+- **Means (decision 19).** No container and no second OS user. Both calls run
+  under a permission profile of the pinned CLI. A second kit-owned file in the
+  kit's Codex home defines it and is checked byte for byte before each call,
+  like `config.toml`. The profile makes readable the CLI's own minimal runtime
+  set and the snapshot, which is the only workspace root and is read-only. A
+  command has no network. The shared temporary directories, which the minimal
+  set would open for reading and writing, are denied. The kit never falls back
+  to a broader profile or to `--sandbox`: a profile the CLI refuses, or a
+  sandbox that does not start, is "Executable missing or unusable" of
+  decision 18.
+- **Platform (decisions 16 and 19).** A profile is written and shown per
+  platform. On a platform whose profile has not passed the sentinel the
+  effective setting is off, whatever the release flag says. The first build
+  covers macOS.
+- **Place (decisions 19 and 24).** The per-review directory with the snapshot
+  lies under the kit's own directory in the user's home, not under the team
+  root, so that no directory above it is a Git repository. The kit checks
+  that before launch and refuses when it does not hold.
+- **Trusted client (decision 19).** The pinned client is trusted for a closed
+  list of its own operations: reading the kit's two configuration files and
+  the kit's login, the connection to the provider, reading and writing the
+  thread's own rollout and its own state in the kit's Codex home, and the
+  files the kit names on the command line and on its standard streams. Every
+  other read or connection that the model or the snapshot's content can cause
+  is the sentinel's subject, whoever performs it: a command, a built-in tool,
+  the client's own discovery, a descendant.
+- **Discovery (decision 19).** The kit's configuration turns off project
+  instructions, skills, plugins, hooks, apps, MCP servers, memories, shell
+  snapshots and web search, and both calls pass `--strict-config` and
+  `--ignore-rules`. Where the CLI has no switch:
+  - `.codex` and `.agents/skills` at the product's root are left out of the
+    snapshot like a secret-looking name, and the payload names them as left
+    out. A ticket of the batch that changed a path under them is evidence not
+    deliverable (decision 21);
+  - the kit's Codex home holding instructions, a server, hook, environment or
+    skill configuration, or a configuration file the kit did not write, is
+    "Executable missing or unusable" of decision 18;
+  - so is a machine-wide or managed Codex configuration the kit finds.
+- **Invocation (decision 22).** In both calls `--sandbox read-only` gives way
+  to `--strict-config --ignore-rules --profile <name>`, before `resume` in the
+  second. Nothing else in the two command lines changes.
+- **Continuation (decision 22).** A resumed thread takes back the workspace
+  roots it was saved with when the call names none, so a seal over the
+  rollout's bytes does not show its permissions. Before a continuation the kit
+  also reads from the sealed rollout, in the shape the pinned CLI version
+  writes, the permission profile, the approval policy, the working directory
+  and the whole set of workspace roots, and compares them with the first
+  call's. A difference, one root more, or a record it cannot read is
+  decision 10, before the objection is sent.
+- **Sentinel (decisions 19 and 24).** The test covers every item of the last
+  sentence of "Trusted client". Each forbidden read is shown as attempted and
+  denied, next to a read in the snapshot that succeeds; a model that declines
+  to try shows nothing. Planted outside the snapshot: the live product tree,
+  another project, the user's home, the kit's login location (a harmless
+  fixture, never the real file), another review's rollout, the files beside
+  the snapshot, both shared temporary directories. Also shown: a command's
+  connection to the network and to the loopback interface and a name lookup
+  are refused; the built-in tools that read files refuse the same paths;
+  planted instructions, skills, project configuration and a user's MCP server
+  do not reach the thread; a resume after a restart keeps the profile; a
+  thread saved with a broader root is refused by the kit.
+- **Not claimed.** A command can read what the CLI's minimal set grants
+  outside the runtime: system configuration (`/private/etc`,
+  `/Library/Preferences`, `/private/var/db`) and application bundles. No
+  entry of the profile takes these away. A command cannot write a temporary
+  file, so a here-document or a sort that spills fails, as under `--sandbox
+  read-only`. Local channels the platform policy leaves open to a command
+  (logging, system services), covert channels, and the provider connection,
+  which is the disclosure channel decision 20 guards. The limits of
+  supervision stay as amended on 2026-12-17.
+- **Considered and not chosen.** A profile that grants the whole root and
+  denies each other top-level directory, with the runtime paths granted one by
+  one. It also closes the system configuration and the application bundles.
+  It is a list kept by hand: a top-level directory it does not name is
+  readable, and a runtime path it lacks makes every command of the reviewer
+  abort. The runtime paths alone, without the root, run no command at all.
+- **More roots.** The owner approved a setting that lists more read-only
+  directories of the same product, each snapshotted by decision 19's rule. It
+  is not designed here.
+
+What a probe with `codex sandbox`, which runs a command under a profile
+without a model, showed on macOS with synthetic files on 2026-12-18: under the
+chosen profile a command reads and searches the snapshot and cannot write it;
+it cannot read the sibling project, the home, the kit home's fixtures, the
+files beside the snapshot or the temporary directories, by absolute path,
+relative path, another working directory, a link in the snapshot or a volume
+alias; and a connection to the loopback interface, a name lookup and a Unix
+socket are refused. What the client reads by itself, the built-in tools and a
+resume need a real call and are not shown yet.
 
 ## Review
 
