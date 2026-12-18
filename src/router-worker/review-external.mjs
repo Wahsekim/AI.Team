@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, existsSync } from 'node:fs';
+import { resolve, join } from 'node:path';
 import { bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
-import { plain } from './batch.mjs';
+import { plain, BATCH_FILE } from './batch.mjs';
 import { openBatch, Refusal } from './batch-close.mjs';
 import { inReview, lockedIn, changedSince } from './review-judge.mjs';
 import { keptOf, firstOf, completeOpen } from './review-dialogue.mjs';
@@ -29,15 +29,18 @@ const JUDGE = reviewer => `rw-batch.mjs review --reviewer ${reviewer} --instance
 const UNAVAILABLE = { call: 'not obtained', 'final-message': 'invalid' };
 const NOT_LAUNCHED = 'not obtained: no continuation was launched for the objection; nothing was sent';
 
-// The review's batch and key when its sealed first answer came from the external reviewer, otherwise null.
+// The review's batch and key when its sealed first answer came from the external reviewer, null when it did not or no batch
+// is open; a batch or review record that cannot be read or trusted throws.
 function externalOf({ teamRoot, instanceRoot, reviewer }) {
-  try {
-    const instance = instanceOf(resolve(teamRoot), instanceRoot), { batch } = openBatch(teamRoot, instanceRoot);
-    const first = firstOf(keptOf(instance, batch.runId), reviewer);
-    return first?.provider === 'codex' ? { instance, batch, ids: { runId: batch.runId, reviewer, attempt: first.briefAttempt } } : null;
-  } catch { return null; }
+  let instance;
+  try { instance = instanceOf(resolve(teamRoot), instanceRoot); } catch { /* openBatch refuses the layout in its own words */ }
+  if (instance && !existsSync(join(instance, BATCH_FILE))) return null;
+  const { batch } = openBatch(teamRoot, instanceRoot), first = firstOf(keptOf(instance, batch.runId), reviewer);
+  return first?.provider === 'codex' ? { instance, batch, ids: { runId: batch.runId, reviewer, attempt: first.briefAttempt } } : null;
 }
-export const externalReview = options => externalOf(options) !== null;
+// A record that cannot be read is the external path's to report: judging names it.
+export const externalReview = options => { try { return externalOf(options) !== null; } catch { return true; } };
+const refused = (error, what) => ({ errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `${what}: ${reasonOf(error)}` }] });
 
 const settingOf = (batch, testOnly) => {
   if (!testOnly.setting) return routedSetting(batch.externalReviewer);
@@ -98,10 +101,13 @@ async function continued({ instance, batch, ids, options, objection, objected, t
 // review --object: objectReview's result alone unless the first answer was external; then the objection, the second call and
 // its settlement, or the review finalized at once when nothing can be sent, all under one lease.
 export async function objectExternal({ teamRoot, instanceRoot, reviewer, objection, testOnly = {} }) {
-  const options = { teamRoot, instanceRoot, reviewer }, external = externalOf(options);
+  const options = { teamRoot, instanceRoot, reviewer };
+  let external;
+  try { external = externalOf(options); } catch (error) { return refused(error, 'The objection could not be recorded'); }
   if (!external) return objectReview({ ...options, objection });
   const { instance, batch, ids } = external;
   const next = `The objection went to the external reviewer's thread; nothing is sent by hand. Judge its second answer with: ${JUDGE(reviewer)} [--accept <id> ...], where --accept takes a HIGH finding first raised in that answer`;
+  const notLaunched = `The objection is recorded and nothing was sent to the external reviewer. Judge with: ${JUDGE(reviewer)}, which escalates each contested finding as not obtained`;
   try {
     return await leased({ instance, product: batch.productRoot }, async () => {
       const objected = objectReview({ ...options, objection, leaseHeld: true });
@@ -111,16 +117,17 @@ export async function objectExternal({ teamRoot, instanceRoot, reviewer, objecti
         if (sent.result) return { ...objected, second: { outcome: sent.result.outcome, ...(sent.result.detail ? { detail: sent.result.detail } : {}) }, next };
         const verdict = unavailable(instance, options, { unavailable: `not obtained: ${sent.reason}` });
         return { ...objected, second: { outcome: 'not-obtained', detail: sent.reason }, verdict, next: verdict.next };
-      } catch (error) { return { ...objected, second: { outcome: 'not-launched', detail: reasonOf(error) }, next }; }
+      } catch (error) { return { ...objected, second: { outcome: 'not-launched', detail: reasonOf(error) }, next: notLaunched }; }
     });
-  } catch (error) { return { errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The objection could not be recorded: ${reasonOf(error)}` }] }; }
+  } catch (error) { return refused(error, 'The objection could not be recorded'); }
 }
 
 // review with no transcript: the settled continuation judged once. A recorded call never settled is settled as stopped by
 // continueCall, which launches nothing for a recorded call; with no recorded call, none was launched.
 export async function judgeExternalSecond({ teamRoot, instanceRoot, reviewer, accept = [] }) {
-  const options = { teamRoot, instanceRoot, reviewer }, external = externalOf(options);
+  const options = { teamRoot, instanceRoot, reviewer };
   try {
+    const external = externalOf(options);
     need(external, `${reviewer}'s review has no external second answer to judge; review takes --transcript, --agent or --no-answer`);
     const { instance, batch, ids } = external, paths = reviewPaths({ instance, ...ids });
     return await leased({ instance, product: batch.productRoot }, async () => {
@@ -138,5 +145,5 @@ export async function judgeExternalSecond({ teamRoot, instanceRoot, reviewer, ac
         return finish(now, reviewer, 'second-answer', { answers: result.message.answers, added, accept: accepted, ...judgedStream(reviewer, result) });
       });
     });
-  } catch (error) { return { errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The second answer could not be judged: ${reasonOf(error)}` }] }; }
+  } catch (error) { return refused(error, 'The second answer could not be judged'); }
 }

@@ -298,3 +298,29 @@ test('a kill during the continuation, then Architect routed first: the stopped s
   unresolved(r, await r.judge(), ids(1), /^not obtained: .*stopped/);
   assert.equal(r.s.callsOf().length, 3);
 });
+
+test('an objection whose continuation throws before launch says nothing went to the thread and names the judging command', async t => {
+  const r = await sealedExternal(t, { calls: [second(['kept'])] });
+  const state = r.state(), [claim] = state.claims['security-1'];
+  writeFileSync(join(r.f.root, EXTERNAL_FILE), JSON.stringify({ ...state, claims: { ...state.claims, 'security-1': [{ ...claim, seq: 5 }] } }));
+  const objected = await r.object(objectionOf(ids(1)));
+  assert.equal(objected.second?.outcome, 'not-launched', JSON.stringify(objected));
+  assert.doesNotMatch(objected.next, /went to the external reviewer's thread/);
+  assert.match(objected.next, /nothing was sent/);
+  assert.match(objected.next, /rw-batch\.mjs review --reviewer security --instance <instance-root>/);
+  assert.equal(r.s.callsOf().length, 1);
+});
+
+test('a review record that cannot be trusted is reported by review with no transcript, not taken for an internal review', async t => {
+  const r = await sealedExternal(t), file = join(r.f.root, VERDICTS_FILE), kept = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...kept, entries: kept.entries.map(entry => ({ ...entry, judgedAt: 'changed' })) }));
+  const cli = spawnSync(process.execPath, [join(r.f.kit, 'scripts/rw-batch.mjs'), 'review', '--reviewer', 'security', '--instance', r.f.root], { encoding: 'utf8' });
+  assert.doesNotMatch(cli.stderr, /^usage:/);
+  const printed = JSON.parse(cli.stderr);
+  assert.equal(printed.errors?.[0]?.code, 'REVIEW_REFUSED', cli.stderr);
+  assert.match(printed.errors[0].reason, new RegExp(`${VERDICTS_FILE.replace('.', '\\.')} was changed`));
+  const objected = await r.object(objectionOf(ids(1)));
+  assert.match(objected.errors?.[0]?.reason ?? '', new RegExp(`${VERDICTS_FILE.replace('.', '\\.')} was changed`), JSON.stringify(objected));
+  assert.doesNotMatch(JSON.stringify(objected), /SendMessage/);
+  assert.equal(r.s.callsOf().length, 1);
+});

@@ -54,10 +54,25 @@ function snapshotOf(t, productRoot, teamRoot) {
 const briefOf = (f, reviewer = 'security') => reviewBrief({ ...f.common, reviewer, pathDiffs: true });
 const inputOf = (t, f, made) => payloadInput(made, { instance: f.root, snapshot: snapshotOf(t, f.product, f.root), setting: DEFAULT_SETTING, scratch: temp(t, 'rw-ext-scratch-') });
 
+// What normalized() names instead, checked first: the record's seal and the brief digest recomputed, and the prompt's size and
+// Read ranges covering the brief's lines from the first, each range starting where the one before ends.
+function sealedAndCovered({ prompt, brief, record }) {
+  const { digest: sealed, ...body } = record, tail = `\nbriefDigest: ${record.briefDigest}\n`;
+  assert.equal(sealed, digest(body), 'the review record is sealed over what it holds');
+  assert.ok(brief.endsWith(tail) && digest(brief.slice(0, -tail.length)) === record.briefDigest, 'the brief digest is the digest of the brief above its line');
+  const lines = brief.split('\n').length - 1, size = /\((\d+) lines, about (\d+) tokens\)/.exec(prompt);
+  assert.deepEqual([Number(size?.[1]), Number(size?.[2])], [lines, Math.ceil(Buffer.byteLength(brief) / 4)], 'the prompt states the brief\'s lines and size');
+  const ranges = /each Read with limit (\d+), at offsets ([\d, ]+?)(?: and so on to (\d+))?\. /.exec(prompt);
+  assert.ok(ranges, 'the prompt gives Read ranges');
+  const limit = Number(ranges[1]), listed = ranges[2].split(', ').map(Number), last = ranges[3] === undefined ? listed.at(-1) : Number(ranges[3]);
+  assert.ok(limit > 0 && listed.every((offset, i) => offset === 1 + i * limit), `offsets ${listed.join(', ')} step by ${limit} from line 1`);
+  assert.ok((last - 1) % limit === 0 && last <= lines && lines < last + limit, `the last range, from ${last}, ends the ${lines}-line brief`);
+}
 // What review-brief printed and wrote, with what differs between two runs of the same fixture (folders, run ids, head, times, the
 // digests over them, and the sizes the prompt gives) and what the kit's own documents and rules supply named instead.
 function normalized(f, runs, { prompt, brief, review }) {
   const { batch } = openBatch(f.kit, f.root), record = JSON.parse(review).entries.at(-1);
+  sealedAndCovered({ prompt, brief, record });
   const named = (text, part, name) => { assert.ok(text.includes(part), `the brief holds ${name} as the kit read it`); return text.replaceAll(part, `<${name}>`); };
   let text = named(named(brief, protocolOf(f.root).trim(), 'protocol'), wrapperReading(f.root, record.wrapper), 'reading');
   for (const rule of batch.review.rules.filter(item => item.reviewer === 'security')) text = named(text, `${rule.id}: ${rule.text}`, `rule ${rule.id}`);

@@ -200,6 +200,18 @@ test('review --transcript and --no-answer are refused for an external claim and 
   assert.equal(judged.outcome, 'accepted', JSON.stringify(judged.errors));
 });
 
+test('review run as its own process against a brief no claim names is refused while routing is on, and records nothing', async t => {
+  const f = live(t), { open } = await twoTickets(f);
+  released(f);
+  const made = f.brief('security'), transcript = transcriptOf(f, made);
+  const cli = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'review', '--transcript', transcript, '--reviewer', 'security', '--instance', f.root], { encoding: 'utf8' });
+  const printed = JSON.parse(cli.stderr || cli.stdout);
+  assert.equal(printed.errors?.[0]?.code, 'REVIEW_REFUSED', cli.stdout + cli.stderr);
+  assert.match(printed.errors[0].reason, /routed to the external reviewer, or not claimed: .*rw-batch\.mjs review-brief --reviewer security/);
+  assert.equal(verdictsOf(f.root, open.runId).length, 0);
+  assert.ok(!existsSync(join(f.root, EXTERNAL_FILE)), 'review claims nothing');
+});
+
 // Batch 1 fails its external call and is closed; batch 2 is a new run.
 test('the next batch tries external again after a failed batch', async t => {
   const r = await routed(t, { calls: [{ session: true, events: [], exit: 1 }, answered()] });

@@ -314,3 +314,14 @@ test('the product root printed alone, as pwd prints it, is sent as .; a longer n
   for (const tail of [`${fx.root}-old/notes.txt\n`, `${fx.root}x\n`, `${homedir()}/elsewhere/notes.txt\n`])
     assert.deepEqual(codes(externalPayload({ ...made, verification: [run(tail)] })), ['EXPOSURE'], tail);
 });
+
+test('a required link that cannot be read when the manifest is built keeps the review internal as CONTENT_CHANGED', t => {
+  const fx = fixture(t, { 'src/store.js': 'a\n' }, { 'src/store.js': 'b\n' });
+  symlinkSync('store.js', join(fx.root, 'src/alias.js'));
+  const made = input(t, fx, { changed: ['src/store.js', 'src/alias.js'] });
+  assert.equal(externalPayload(made).route, 'external', 'the link is named while it can be read');
+  rmSync(join(fx.root, 'src/alias.js'));
+  const result = externalPayload(made);
+  assert.deepEqual([result.route, codes(result)], ['internal', ['CONTENT_CHANGED']]);
+  assert.match(result.reasons[0].detail, /src\/alias\.js/);
+});
