@@ -65,6 +65,11 @@ const ALLOWED = [
   ['src/router-worker/batch.mjs', 'const disposal = archiveBatch(instance, id, { \'abandoned.json\': { ...note, digest: digest(note) } }, recordsFor(record), testOnlyBase);'],
   ['src/router-worker/external-call-state.mjs', 'export function disposeRun(instance, runId, testOnlyBase) {'],
   ['src/router-worker/external-call-state.mjs', 'try { base = setupBase(testOnlyBase); } catch (error) { return [`run ${runId}: the setup base cannot be read (${error.code ?? \'unknown\'}); no review place was disposed of`]; }'],
+  ['src/router-worker/sentinel/continue.mjs', 'const result = await continueCall({ ...input, payload: payloadOf(SECOND_PROMPT), schema: SECOND_SCHEMA, validate: validSecond, testOnlyIdentify: identify });'],
+  ['src/router-worker/sentinel/run.mjs', 'const first = await firstCall({ ...common, payload, schema: FIRST_SCHEMA, validate: validFirst, testOnlyIdentify: identify });'],
+  ['src/router-worker/sentinel/run.mjs', '// names one); `machine` names the temporary folders, denied prefixes and lookup control. `testOnly` is for tests alone:'],
+  ['src/router-worker/sentinel/run.mjs', 'export async function runSentinel({ teamRoot, base, machine = MACHINE, runId = newRunId(), timeoutSeconds = DEFAULT_SETTING.timeoutSeconds, testOnly = {} }) {'],
+  ['src/router-worker/sentinel/run.mjs', 'const evidence = await gather({ instance, scratch, base, runId, machine, timeoutSeconds, identify: testOnly.identify, main: testOnly.continueMain ?? CONTINUE, undo, track });'],
 ];
 
 const named = () => execFileSync('git', ['-C', ROOT, 'ls-files', '-co', '--exclude-standard', '--', 'src', 'scripts'], { encoding: 'utf8' }).split('\n').filter(Boolean)

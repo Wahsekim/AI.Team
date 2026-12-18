@@ -144,7 +144,7 @@ const baseOf = claims => (Array.isArray(claims) ? claims.find(claim => claim?.ro
 const removeEach = paths => { for (const path of paths) try { if (isDir(path)) removeSnapshot(path); else rmSync(path, { force: true }); } catch { /* left for the next before */ } };
 // The place loses its snapshot, HOME and TMPDIR, then itself and its run's folder once empty. A folder above it that is a
 // link, or a setup folder reached through one, leaves it whole.
-function disposePlace(paths, dir) {
+export function disposePlace(paths, dir) {
   try { if (realpathSync(dir) !== dir) return; } catch { return; }
   if (![join(dir, 'reviews'), dirname(paths.place), paths.place].every(isDir)) return;
   removeEach([paths.snapshot, paths.userHome, paths.tmp]);
