@@ -116,16 +116,17 @@ export async function objectExternal({ teamRoot, instanceRoot, reviewer, objecti
   const next = `The objection went to the external reviewer's thread; nothing is sent by hand. Judge its second answer with: ${JUDGE(reviewer)} [--accept <id> ...], where --accept takes a HIGH finding first raised in that answer`;
   const notLaunched = `The objection is recorded and nothing was sent to the external reviewer. Judge with: ${JUDGE(reviewer)}, which escalates each contested finding as not obtained`;
   const unsettled = `The objection is recorded and may have reached the external reviewer, since the kit failed after it started the continuation. Judge with: ${JUDGE(reviewer)}`;
-  // continueCall records the launch before the spawn: once it was entered, a recorded second call, or a state that cannot
-  // be read, may have been sent.
-  const launched = () => { try { return callOf(instance, ids, 'second') !== null; } catch { return true; } };
+  const refusedBefore = `The objection is recorded and nothing was sent to the external reviewer, since the kit refused the continuation before it started it. Judge with: ${JUDGE(reviewer)}, which escalates each contested finding`;
+  // continueCall records the launch with its start before the spawn; a refusal before it settles a call with no start.
+  // Once it was entered, a recorded start, or a state that cannot be read, may have been sent.
+  const launched = () => { try { return callOf(instance, ids, 'second')?.startedAt !== undefined; } catch { return true; } };
   try {
     return await leased({ instance, product: batch.productRoot }, async () => {
       const objected = objectReview({ ...options, objection, leaseHeld: true });
       if (objected.errors) return objected;
       try {
         const sent = await continued({ instance, batch, ids, options, objection, objected, testOnly });
-        if (sent.result) return { ...objected, second: { outcome: sent.result.outcome, ...(sent.result.detail ? { detail: sent.result.detail } : {}) }, next };
+        if (sent.result) return { ...objected, second: { outcome: sent.result.outcome, ...(sent.result.detail ? { detail: sent.result.detail } : {}) }, next: launched() ? next : refusedBefore };
         const verdict = unavailable(instance, options, { unavailable: `not obtained: ${sent.reason}` });
         return { ...objected, second: { outcome: 'not-obtained', detail: sent.reason }, verdict, next: verdict.next };
       } catch (error) {

@@ -30,19 +30,19 @@ export const PROFILED_PLATFORMS = Object.freeze(['darwin']);
 export const DENIED = Object.freeze(['/private/tmp', '/private/var/tmp', '/Applications**', '/opt/homebrew/lib**', '/usr/local/lib**', '/private/etc**',
   '/Library/Preferences**', '/Library/Apple**', '/private/var/db**']);
 export const deniedFor = (path, denied = DENIED) => denied.find(entry => path.startsWith(entry.replace(/\*\*$/, ''))) ?? null;
-export const REVIEWER_CONFIG_TOML = `default_permissions = "review_snapshot"
-approval_policy = "never"
+export const PERMISSION_PROFILE = 'review_snapshot', APPROVAL_POLICY = 'never';
+export const FILESYSTEM = Object.freeze([[':minimal', 'read'], [':workspace_roots', 'read'], ...DENIED.map(path => [path, 'deny'])].map(row => Object.freeze(row)));
+export const REVIEWER_CONFIG_TOML = `default_permissions = "${PERMISSION_PROFILE}"
+approval_policy = "${APPROVAL_POLICY}"
 web_search = "disabled"
 project_doc_max_bytes = 0
 project_root_markers = []
 cli_auth_credentials_store = "file"
 
-[permissions.review_snapshot.filesystem]
-":minimal" = "read"
-":workspace_roots" = "read"
-${DENIED.map(path => `"${path}" = "deny"`).join('\n')}
+[permissions.${PERMISSION_PROFILE}.filesystem]
+${FILESYSTEM.map(([key, access]) => `"${key}" = "${access}"`).join('\n')}
 
-[permissions.review_snapshot.network]
+[permissions.${PERMISSION_PROFILE}.network]
 enabled = false
 
 [features]

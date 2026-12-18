@@ -16,6 +16,7 @@ export const FAILURES = Object.freeze({
 export const CONDITIONS = Object.freeze({
   claim: 'the claim file in the configuration home was already held',
   store: 'the thread\'s rollout is not the one sealed after the first call, or did not grow from its sealed bytes',
+  permissions: 'the thread\'s rollout records other permissions than the kit set, or not all of them',
   thread: 'the second stream does not name the first call\'s thread',
   turns: 'the second stream does not hold exactly one turn',
   'final-message': 'the second final message is missing, is not JSON, or fails the caller\'s validation',

@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { bytesDigest } from '../loop/contracts.mjs';
 import { nativeExecutable } from './native-executable.mjs';
 import { REVIEWER_PROFILE } from './codex-home.mjs';
+import { expected0175, grantsDiffer0175 } from './codex-grants.mjs';
 
 // ADR 0012 decisions 19 and 22: the pinned codex executable, and the adapter entry of its CLI version. A new CLI version
 // needs one new entry in ADAPTERS; a version without one is unusable (decision 18).
@@ -86,6 +87,9 @@ const CLI_0175 = Object.freeze({
   read: read0175,
   signatures: SIGNATURES_0175,
   rollout: rollout0175,
+  // What a rollout of a call the kit made records of its permissions, and the first difference from it in rollout lines.
+  expected: expected0175,
+  grantsDiffer: grantsDiffer0175,
   // A failure the CLI will not recover from in this call: the kit stops it there instead of at the timeout.
   fatal: event => event?.type === 'turn.failed' || (event?.type === 'error' && Object.values(SIGNATURES_0175).some(pattern => pattern.test(textOf(event.message)))),
 });

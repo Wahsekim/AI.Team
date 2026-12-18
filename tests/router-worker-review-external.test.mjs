@@ -36,11 +36,11 @@ const ids = n => Array.from({ length: n }, (_, i) => `S-US-01-${i + 1}`);
 
 // A batch in review whose Security review was routed to the fake codex and sealed with `high` HIGH findings ('high' or
 // 'highs'); `calls` are the fake's later calls, the continuation first.
-async function sealedExternal(t, { high = 'high', calls = [], batch = twoTickets, commands } = {}) {
+async function sealedExternal(t, { high = 'high', calls = [], batch = twoTickets, commands, alter } = {}) {
   const f = live(t, commands ? { commands } : {});
   t.after(() => removeSnapshot(join(f.root, 'reviews/external')));
   const ran = await batch(f);
-  const s = setup(t, [first(high), ...calls]), base = join(s.base, 'user'), bytes = readFileSync(s.pin.path);
+  const s = setup(t, [{ ...first(high), ...(alter ? { alter } : {}) }, ...calls]), base = join(s.base, 'user'), bytes = readFileSync(s.pin.path);
   mkdirSync(base);
   assert.equal(recordExecutable({ instance: f.root, candidate: s.pin.path, base, testOnlyIdentify: candidate => candidate.equals(bytes) }).refusal, undefined);
   const { home } = setupPaths(f.root, base);
@@ -103,6 +103,22 @@ test('another thread or a changed rollout escalates as unresolved', async t => {
     assert.equal((await r.object(objectionOf(ids(1)))).second.outcome, 'unaccepted');
     unresolved(r, await r.judge(), ids(1), why);
     assert.equal(r.s.callsOf().length, 2);
+  }
+});
+
+test('a rollout recording other permissions escalates as unresolved: before the objection is sent, telling that nothing was sent, or for the resumed turn', async t => {
+  const roots = '(list => { list.find(item => item.type === "session_meta").payload.runtime_workspace_roots.push("/x"); return list; })';
+  const policy = '(list => { list.find(item => item.type === "turn_context").payload.approval_policy = "on-request"; return list; })';
+  for (const [alter, calls, sent] of [[{ first: roots }, [second(['withdrawn'])], 1], [{}, [{ ...second(['withdrawn']), alter: policy }], 2]]) {
+    const r = await sealedExternal(t, { calls, alter: alter.first });
+    const objected = await r.object(objectionOf(ids(1)));
+    assert.equal(objected.second.outcome, 'unaccepted');
+    if (sent === 1) {
+      assert.match(objected.next, /nothing was sent to the external reviewer/);
+      assert.doesNotMatch(objected.next, /went to the external reviewer's thread/);
+    } else assert.match(objected.next, /went to the external reviewer's thread/);
+    unresolved(r, await r.judge(), ids(1), /^continuation refused: .*permissions/);
+    assert.equal(r.s.callsOf().length, sent);
   }
 });
 
