@@ -350,6 +350,39 @@ test('a sealed rollout recording other permissions refuses the continuation befo
   await differing(t, '(list => [list[0], "not a line of JSON", ...list.slice(1)])', /line 2 .*JSON/);
 });
 
+test('a sealed rollout missing a permission key, its thread settings or holding a kit entry twice refuses the continuation', async t => {
+  await differing(t, each('turn_context', 'record => { delete record.permission_profile; }'), /turn_context.*permission_profile/);
+  await differing(t, '(list => list.filter(item => item.payload?.type !== "thread_settings_applied"))', /thread_settings_applied/);
+  await differing(t, '(list => { delete list.find(item => item.payload?.type === "thread_settings_applied").payload.thread_settings; return list; })', /thread_settings_applied at line \d+ has no settings/);
+  await differing(t, each('turn_context', `record => { const list = (${entries})(record); list.unshift(list.find(entry => entry.access === "deny")); }`), /turn_context.*entries/);
+});
+
+test('a sealed rollout whose turn_context and thread_settings_applied records are not paired refuses the continuation', async t => {
+  await differing(t, '(list => [...list, list.find(item => item.type === "turn_context")])', /2 turn_context and 1 thread_settings_applied/);
+});
+
+test('a sealed rollout with a record of an unknown kind carrying permissions refuses the continuation', async t => {
+  const unknown = '(list => [...list, { timestamp: list[0].timestamp, type: "event_msg", payload: { type: "unknown_kind", nested: [{ permission_profile: { type: "disabled" } }] } }])';
+  await differing(t, unknown, /line 5: a record of a kind the adapter does not know carries permissions/);
+});
+
+test('a sealed rollout with the kit\'s entries in another order, or an unknown record naming permissions only in text, continues', async t => {
+  const mention = '(list => [...list, { timestamp: list[0].timestamp, type: "event_msg", payload: { type: "unknown_kind", text: "permission_profile active_permission_profile runtime_workspace_roots" } }])';
+  for (const alter of [each('turn_context', `record => (${entries})(record).reverse()`), mention]) {
+    const s = setup(t, [{ ...ok, alter }, { session: true, events: turn(), last: SECOND }]);
+    assert.equal((await s.first()).outcome, 'answered');
+    assert.equal((await s.second()).outcome, 'answered', alter);
+  }
+});
+
+test('a resume that appended only unrelated events is not accepted', async t => {
+  const s = setup(t, [ok, { session: true, events: turn(), last: SECOND, alter: '(list => list.filter(item => item.payload?.type === "token_count"))' }]);
+  await s.first();
+  const result = await s.second();
+  assert.deepEqual([result.outcome, result.condition], ['unaccepted', 'permissions']);
+  assert.match(result.detail, /resumed turn: .*turn_context/);
+});
+
 test('a resumed turn recording other permissions is not accepted', async t => {
   const s = setup(t, [ok, { session: true, events: turn(), last: SECOND, alter: each('turn_context', 'record => { record.approval_policy = "on-request"; }') }]);
   await s.first();

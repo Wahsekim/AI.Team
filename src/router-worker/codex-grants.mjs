@@ -57,9 +57,14 @@ function permissionsDiffer(record, expected) {
   return entries && `permission_profile.file_system.entries ${entries}`;
 }
 
+// Measured on 0.175.0: no record kind but session_meta, turn_context and thread_settings_applied holds these keys.
+const CARRIERS = ['permission_profile', 'active_permission_profile', 'runtime_workspace_roots'];
+const carries = value => value !== null && typeof value === 'object'
+  && ((!Array.isArray(value) && CARRIERS.some(name => Object.hasOwn(value, name))) || Object.values(value).some(carries));
+
 // What differs, by record and key, in rollout lines of 0.175.0, or null. `meta`: the lines begin the rollout, so they hold
-// its one session_meta; otherwise they are what a resume appended and hold none. Either holds a turn_context and a
-// thread_settings_applied.
+// its one session_meta; otherwise they are what a resume appended and hold none. Either holds as many turn_context as
+// thread_settings_applied, at least one, and no record of another kind carries a permission key.
 export function grantsDiffer0175(text, expected, { meta }) {
   const lines = text.endsWith('\n') ? text.slice(0, -1).split('\n') : [text], seen = { session_meta: 0, turn_context: 0, thread_settings_applied: 0 };
   for (const [i, line] of lines.entries()) {
@@ -67,7 +72,10 @@ export function grantsDiffer0175(text, expected, { meta }) {
     try { record = JSON.parse(line); } catch { return `line ${i + 1} is not JSON`; }
     if (record === null || typeof record !== 'object' || typeof record.type !== 'string' || record.payload === null || typeof record.payload !== 'object') return `line ${i + 1} is not a record of the rollout`;
     const kind = record.type === 'event_msg' ? record.payload.type : record.type;
-    if (!Object.hasOwn(seen, kind)) continue;
+    if (!Object.hasOwn(seen, kind)) {
+      if (carries(record)) return `line ${i + 1}: a record of a kind the adapter does not know carries permissions`;
+      continue;
+    }
     seen[kind] += 1;
     const body = kind === 'thread_settings_applied' ? record.payload.thread_settings : record.payload;
     if (body === null || typeof body !== 'object') return `${kind} at line ${i + 1} has no settings`;
@@ -76,6 +84,6 @@ export function grantsDiffer0175(text, expected, { meta }) {
     if (differs) return `${kind} at line ${i + 1}: ${differs}`;
   }
   if (seen.session_meta !== (meta ? 1 : 0)) return `the lines hold ${seen.session_meta} session_meta`;
-  const missing = ['turn_context', 'thread_settings_applied'].find(kind => !seen[kind]);
-  return missing ? `the lines hold no ${missing}` : null;
+  const { turn_context: turns, thread_settings_applied: settings } = seen;
+  return turns && turns === settings ? null : `the lines hold ${turns} turn_context and ${settings} thread_settings_applied`;
 }
