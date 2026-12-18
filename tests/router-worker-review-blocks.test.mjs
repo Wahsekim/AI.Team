@@ -143,6 +143,22 @@ test('an abort whose finalization fails leaves it to the next before, which fini
   });
 });
 
+test('a review the next before finalizes holds none of its tickets there when another reviewer\'s finalization still fails', async t => {
+  const s = await sealedReview(t), runId = s.open.runId, arch = s.f.brief('architect', ['US-02']);
+  assert.equal(s.f.judge('architect', transcriptOf(s.f, arch, { report: failing(reportOf(arch), 'US-02', BOUNDARIES) })).outcome, 'accepted');
+  assert.equal(s.object({ contested: [contest('A-US-02-1', { evidence: [{ path: 'src/session.js', lines: [1, 1] }] })] }, 'architect').errors, undefined);
+  // Both finalizations fail at abort; at the next before only the architect's, whose kept finding writes an owner to-do, still does.
+  mkdirSync(join(s.f.root, 'reviews/tickets.jsonl'), { recursive: true });
+  assert.match(abortBatch(s.f.common).unsettled ?? '', /EISDIR/);
+  discard(s.f, runId);
+  rmSync(join(s.f.root, 'reviews/tickets.jsonl'), { recursive: true });
+  mkdirSync(join(s.f.root, 'owner-todo.json'));
+  const reason = await refusedWith(s.f, 'REVIEW_NOT_FINALIZED', 'the architect\'s review is still open', ticket('US-01', ['src/authz.js'], { replan }), ticket('US-02', ['src/session.js'], { replan }));
+  assert.deepEqual(s.findings().filter(line => line.reviewer === 'security').map(line => [line.id, line.result]), [['S-US-01-1', 'accepted-by-author']], 'this before finalized Security\'s review');
+  assert.match(reason, new RegExp(`US-02 \\(batch ${runId}: .*EISDIR`));
+  assert.doesNotMatch(reason, /US-01 \(batch/, 'a ticket only Security\'s review covered does not wait');
+});
+
 // A team folder with the history files only, for the rules of the stores themselves.
 const storeIn = t => { const instance = mkdtempSync(join(tmpdir(), 'rw-blocks-')); t.after(() => rmSync(instance, { recursive: true, force: true })); return instance; };
 const outcome = (instance, runId, id, verdict, resume) => recordOutcomes({ instance, runId, reviewer: 'security', outcomes: [{ ticket: id, outcome: verdict, finding: 'x' }], tickets: [{ id, paths: ['src/a.js'], resume }], at: '2026-12-17T10:00:00.000Z' });
@@ -159,6 +175,20 @@ test('a hold whose escalation write died at either boundary is written once, wit
     assert.equal(linesIn(instance, ESCALATIONS).length, 1, why);
     assert.equal(count(linesIn(instance, 'pm-decisions.md').join('\n'), 'ESCALATED ESC-T-1-r1:'), 1, why);
   }
+});
+
+test('a hold whose ledger line died and that a second reviewer\'s hold superseded is named in the superseding line', t => {
+  const instance = storeIn(t), held = reviewer => recordOutcomes({ instance, runId: 'r1', reviewer, outcomes: [{ ticket: 'T-1', outcome: 'held-for-owner', finding: 'x' }],
+    tickets: [{ id: 'T-1', paths: ['src/a.js'] }], at: '2026-12-17T10:00:00.000Z' });
+  mkdirSync(join(instance, 'pm-decisions.md'), { recursive: true });
+  assert.throws(() => held('security'), /EISDIR/);
+  rmSync(join(instance, 'pm-decisions.md'), { recursive: true });
+  held('architect');
+  held('security');
+  assert.equal(linesIn(instance, ESCALATIONS).length, 2);
+  const lines = linesIn(instance, 'pm-decisions.md').filter(line => line.includes('ESCALATED ESC-T-1-r1:'));
+  assert.equal(lines.length, 1, lines.join('\n'));
+  assert.match(lines[0], /Findings named: security in r1, architect in r1\.$/);
 });
 
 test('a ticket resuming a blocked ticket\'s saved work through a chain or by copied bytes is blocked, whatever kind the block is', t => {

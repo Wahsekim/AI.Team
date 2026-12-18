@@ -1829,7 +1829,9 @@ below is written.
   later attempt. An `external.json` that cannot be read, or that holds no
   answered first call for a verdict the external reviewer gave (same
   reviewer and brief attempt), makes the settlement `review` and names the
-  problem. The lifecycle warning names such a call `(codex)`, and the review
+  problem: the ledger line says the external reviewer's records were not
+  read, or, for a missing answered call (`external.incomplete`), that they
+  are incomplete. The lifecycle warning names such a call `(codex)`, and the review
   estimate at `before` names a routed role and gives its row `provider:
   codex`.
 - **Archival and disposal.** For a batch frozen with routing on, commit
@@ -2197,7 +2199,10 @@ is not yet shown by a live run.
   that reviewer in the archived `reviews.json` passed a ticket the walk
   reached by its resume. A batch aborted before a reviewer answered, or a
   worker check that failed, leaves no line and does not end the walk.
-  Triggers and declarations still add theirs; nothing is removed. A
+  Triggers and declarations still add theirs; nothing is removed. A line
+  whose reviewer is not one of the batch's reviewers adds no reviewer: its
+  cause stays in `review.because`, and `next` names the ticket, the role
+  and the held work. A
   withdrawn or lowered finding passed its reviewer and left no line, so it
   requires nothing. That reviewer's brief adds the section "Your earlier
   findings on the work these tickets resume": in a fenced block quoted as

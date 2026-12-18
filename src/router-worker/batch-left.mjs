@@ -102,7 +102,7 @@ export function saveLeftWork({ teamRoot, instanceRoot, runId }) {
     // A path no ticket of this batch changed may be what a ticket of another archived batch left.
     const claims = outside.length ? claimsOf(instance, all, id) : [], claimOf = path => claims.find(entry => entry.paths.includes(path));
     const claimed = outside.flatMap(path => { const claim = claimOf(path); return claim ? [{ path, runId: claim.runId, ticket: claim.ticket }] : []; }), unclaimed = outside.filter(path => !claimOf(path));
-    const runsOf = earlierRuns(instance, all.filter(entry => entry.batch && typeof entry.batch === 'object').map(entry => ({ id: entry.id, record: entry.batch })));
+    const archived = all.filter(entry => entry.batch && typeof entry.batch === 'object').map(entry => ({ id: entry.id, record: entry.batch }));
     const done = tickets.map(({ ticket, recorded }) => {
       const whole = partial.get(ticket.id), inTree = changed.some(path => recorded.includes(path)), found = whole ? [whole] : [heldAt(after.runId, ticket.id), heldAt(id, ticket.id), leftAt(id, ticket.id)];
       const out = whole ? setAside({ instance, productRoot, head, changed, recorded, problem: 'abort saved this ticket\'s patch and could not take all of it out of the work tree', patch: whole, found })
@@ -110,8 +110,9 @@ export function saveLeftWork({ teamRoot, instanceRoot, runId }) {
       if (out.state === 'not-in-tree') return null;
       if (out.state === 'in-tree') return { entry: { ticket: ticket.id, ...out, ...(whole ? { patch: whole } : {}) }, now: false };
       const by = out.patch === byAfter.get(ticket.id)?.patch ? 'after' : out.patch.startsWith(`${LEFT}/`) ? 'left' : resolved.has(ticket.id) ? 'resolve' : 'abort', also = [...new Set(found)].filter(path => path && path !== out.patch && exists(join(instance, path)));
+      // Its earlier runs are looked up per ticket: the lookup lists the saved patches once, and this loop saves one per ticket.
       // The HEAD is compared here; whether the patch still gives the content that passed, only before can tell, once it applies it.
-      const resume = resumeOf({ instance, productRoot, ticket, patch: out.patch }), passed = resume.resume && !needsExec(ticket) && passedIn(instance, ticket.id, resume.resume, runsOf(ticket, { patch: resume.resume }).every), alone = passed && !passed.problem && passed.batch.productHead === head;
+      const resume = resumeOf({ instance, productRoot, ticket, patch: out.patch }), passed = resume.resume && !needsExec(ticket) && passedIn(instance, ticket.id, resume.resume, earlierRuns(instance, archived)(ticket, { patch: resume.resume }).every), alone = passed && !passed.problem && passed.batch.productHead === head;
       return { entry: { ticket: ticket.id, state: 'patch', patch: out.patch, by, ...(also.length ? { also } : {}), ...resume, ...(alone ? { checkOnly: true } : {}) }, now: inTree };
     }).filter(Boolean);
     // Two tickets that share a file are checked alone together or not at all (batch.mjs), so one is offered only with the other.

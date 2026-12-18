@@ -77,7 +77,7 @@ function reviewCalls({ batch, after, kept, meter, claims = {} }) {
   // A resumed reviewer keeps one transcript across attempts: its row is the whole of that agent's usage, counted once, on the last attempt.
   const lastOf = file => judged.findLastIndex(entry => entry.transcript.file === file);
   const fellBack = ({ reviewer, briefAttempt }) => { const claim = claims[`${reviewer}-${briefAttempt}`]?.at(-1);
-    return claim?.route === 'internal' && claim.reason && claim.reason.code !== 'role' ? { fallback: { code: claim.reason.code, row: claim.reason.row } } : {}; };
+    return claim?.route === 'internal' && typeof claim.reason?.code === 'string' && claim.reason.code !== 'role' ? { fallback: { code: claim.reason.code, row: claim.reason.row } } : {}; };
   const findings = [], reviews = judged.map(({ reviewer, attempt, briefAttempt, transcript, provider }, index) => {
     if (provider === 'codex') return { reviewer, attempt, transcript: transcript.file, provider, spentTokens: null, overrun: null };
     if (lastOf(transcript.file) !== index) return { reviewer, attempt, transcript: transcript.file, spentTokens: null, countedWith: judged[lastOf(transcript.file)].attempt, authorizedTokens, overrun: null, ...fellBack({ reviewer, briefAttempt }) };
@@ -89,13 +89,13 @@ function reviewCalls({ batch, after, kept, meter, claims = {} }) {
 }
 // ADR 0012, decision 23: each external call of the batch with its own usage in the provider's unit, a count or unavailable;
 // a call the kit stopped is listed as stopped. Read only for a batch frozen with routing on, and absent when it recorded no
-// claim; `problem` when the file cannot be read, or when a verdict the external reviewer gave has no answered first call there.
+// claim; `problem` when the file cannot be read, or, with `incomplete`, when a verdict the external reviewer gave has no answered first call there.
 export function externalOf(path, runId, routed, verdicts) {
   const read = routed ? recordedCalls(path, runId) : { state: {}, calls: [] };
   if (read.problem) return { external: { problem: read.problem }, claims: {} };
   const answered = ({ reviewer, briefAttempt }) => read.calls.some(entry => entry.kind === 'first' && entry.reviewer === reviewer && entry.attempt === briefAttempt && !entry.call.stopped && entry.call.result?.outcome === 'answered');
   const missing = (Array.isArray(verdicts) ? verdicts : []).filter(entry => entry?.provider === 'codex' && entry.transcript && !entry.finalizes && !answered(entry));
-  if (missing.length) return { external: { problem: `${basename(path)} holds no answered first call of ${missing.map(entry => `${entry.reviewer} brief attempt ${entry.briefAttempt}`).join(', ')}, whose verdict the external reviewer gave` }, claims: {} };
+  if (missing.length) return { external: { problem: `${basename(path)} holds no answered first call of ${missing.map(entry => `${entry.reviewer} brief attempt ${entry.briefAttempt}`).join(', ')}, whose verdict the external reviewer gave`, incomplete: true }, claims: {} };
   if (!read.calls.length && !Object.keys(read.state.claims ?? {}).length) return { external: null, claims: {} };
   const count = value => (Number.isSafeInteger(value) && value >= 0 ? value : UNAVAILABLE);
   return { claims: read.state.claims ?? {}, external: { failure: read.state.failure, calls: read.calls.map(({ reviewer, attempt, kind, call }) => {
@@ -104,7 +104,7 @@ export function externalOf(path, runId, routed, verdicts) {
   }) } };
 }
 const sumOf = (calls, name) => (calls.some(call => call.usage[name] === UNAVAILABLE) ? UNAVAILABLE : calls.reduce((total, call) => total + call.usage[name], 0));
-const externalSaid = external => (!external ? '' : external.problem ? `; external reviewer records not read: ${plain(external.problem)}`
+const externalSaid = external => (!external ? '' : external.problem ? `; external reviewer records ${external.incomplete ? 'incomplete' : 'not read'}: ${plain(external.problem)}`
   : `; external reviewer ${external.calls.length} call(s): ${sumOf(external.calls, 'input')} in, ${sumOf(external.calls, 'output')} out ${NO_USAGE.unit}`);
 // How many of the batch's tickets were frozen with a kit method, from the choice before recorded for each; the owner adjusts method use from it.
 const methodsSelected = tickets => tickets.some(entry => entry?.methods) ? `methods selected: ${tickets.filter(entry => Object.values(entry?.methods ?? {}).some(choice => choice !== 'none')).length} of ${tickets.length} tickets`
@@ -123,6 +123,7 @@ const signalsSaid = ({ signals, signalsProblem }, news) => signals ? `signals ${
 const verdicts = effects => Object.entries(effects.reduce((counts, effect) => ({ ...counts, [effect.verdict]: (counts[effect.verdict] ?? 0) + 1 }), {})).map(([verdict, n]) => `${verdict} ${n}`).join(', ');
 // When the signals failed, the effects carry the same problem: the line names it once.
 const effectsSaid = ({ signals, effects, effectsProblem }) => effects ? (effects.length ? `; effects: ${verdicts(effects)}` : '') : signals ? `; effects not computed: ${plain(effectsProblem)}` : '';
+const registerSaid = register => (register.added === null ? `; findings register not written (${register.found} found): ${register.problem}` : '');
 const upkeepSaid = ({ upkeep: { coaching, hardening, ignored, ...rest }, news }) => `coaching ${coaching.due ? `due (${[...coaching.triggers.map(item => item.code), ...coaching.queued.map(item => `queued from ${item.runId}`)].join(', ')})` : 'not due'}; hardening ${hardening.committedTicketsSinceReset} of ${hardening.interval} committed ticket(s)${hardening.due ? ', due' : ''}${/^enabled\b/.test(hardening.workflow) ? '' : ` (WF-18 ${plain(hardening.workflow)})`}${ignored ? `; ignored ${ignored.join(', ')} in memory/pm.md` : ''}; ${signalsSaid(rest, news)}${effectsSaid(rest)}`;
 // The upkeep of a settlement, with the signals and the effects as of its batch computed from `records` (signalsAtSettle). Neither ever
 // costs a team its settlement: what cannot be computed has its problem recorded in its place.
@@ -198,7 +199,7 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
     keep({ instance, folder, target: at('settlement'), record, runId: batch.runId });
     // Tickets that never ran are not in the comparison: the authorization named is that of the tickets settled.
     const authorized = tickets.reduce((total, entry) => total + entry.authorizedTokens, 0), kit = reviews.filter(entry => !entry.provider);
-    try { appendFileSync(join(instance, LEDGER), `${body.settledAt.slice(0, 10)} BATCH ${batch.runId} SETTLED (${record.status}): ${settled.run.ticketTokens} token(s) on ${tickets.length} ticket(s) of ${authorized} authorized, Guardian ${settled.run.guardianTokens ?? 'not metered'}; ${kit.length ? `review ${reviewCost} token(s) on ${kit.length} reviewer call(s) of ${kit[0].authorizedTokens} authorized each${over.length ? `, over: ${over.map(entry => `${entry.reviewer} attempt ${entry.attempt}`).join(', ')}` : ''}` : reviews.length ? 'no kit reviewer call' : 'no review'}${externalSaid(external)}; run gate ${settled.run.runGate}; ${body.methods}${findings.length ? `; findings: ${findings.map(finding => finding.code).join(', ')}` : ''}; ${upkeepSaid({ upkeep, news })}.\n`); }
+    try { appendFileSync(join(instance, LEDGER), `${body.settledAt.slice(0, 10)} BATCH ${batch.runId} SETTLED (${record.status}): ${settled.run.ticketTokens} token(s) on ${tickets.length} ticket(s) of ${authorized} authorized, Guardian ${settled.run.guardianTokens ?? 'not metered'}; ${kit.length ? `review ${reviewCost} token(s) on ${kit.length} reviewer call(s) of ${kit[0].authorizedTokens} authorized each${over.length ? `, over: ${over.map(entry => `${entry.reviewer} attempt ${entry.attempt}`).join(', ')}` : ''}` : reviews.length ? 'no kit reviewer call' : 'no review'}${externalSaid(external)}; run gate ${settled.run.runGate}; ${body.methods}${findings.length ? `; findings: ${findings.map(finding => finding.code).join(', ')}` : ''}${registerSaid(register)}; ${upkeepSaid({ upkeep, news })}.\n`); }
     catch { /* the record is written; the line is the PM's to add */ }
     return record;
   } catch (error) { return refused(error); }
@@ -221,7 +222,7 @@ export function markNotMetered({ teamRoot, instanceRoot, reason, runId }) {
     const { upkeep, news, register } = unmeteredUpkeep({ instance, folder, names, id, draft });
     const body = { ...draft, upkeep, register, delivery: deliveryOf(instance) }, record = { ...body, digest: digest(body) };
     // The ledger line goes first: a batch is never passed over without its line.
-    appendFileSync(join(instance, LEDGER), `${body.markedAt.slice(0, 10)} BATCH ${id} NOT METERED by rw-batch.mjs settle --not-metered: ${plain(reason)}. Its usage was not set against its authorization; ${upkeepSaid({ upkeep, news })}.\n`);
+    appendFileSync(join(instance, LEDGER), `${body.markedAt.slice(0, 10)} BATCH ${id} NOT METERED by rw-batch.mjs settle --not-metered: ${plain(reason)}. Its usage was not set against its authorization${registerSaid(register)}; ${upkeepSaid({ upkeep, news })}.\n`);
     keep({ instance, folder, target, record, runId: id });
     return record;
   } catch (error) { return refused(error); }

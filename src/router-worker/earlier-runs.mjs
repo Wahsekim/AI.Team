@@ -18,22 +18,25 @@ export const committedIn = (instance, id) => new Set([readJSON(join(instance, AR
   .flatMap(list => Array.isArray(list) ? list.map(commit => commit?.ticket) : []));
 
 const origin = (runId, file) => RUN_ID.test(runId) && file.endsWith('.patch') && TICKET_ID.test(file.slice(0, -'.patch'.length)) ? { runId, ticket: file.slice(0, -'.patch'.length) } : null;
-// Every saved patch a `resume` ({ patch, digest }) names: the one at its place, reviews/held/<run id>/<ticket>.patch or
-// left/<run id>/<ticket>.patch, first, then each one with its bytes, whatever place or copy the resume names.
-export function savedOrigins(instance, resume) {
-  if (typeof resume?.patch !== 'string') return [];
+// The saved patches a `resume` ({ patch, digest }) names: the one at its place, reviews/held/<run id>/<ticket>.patch or
+// left/<run id>/<ticket>.patch, first, then each one with its bytes, whatever place or copy the resume names. Every saved
+// patch is hashed once, at the first resume that needs it, for all the resumes looked up with the one returned function.
+export function savedOriginsIn(instance) {
   // Read here, not at load: these modules import each other.
   const saved = [HELD, LEFT];
-  const named = saved.map(folder => resume.patch.startsWith(`${folder}/`) ? resume.patch.slice(folder.length + 1).split('/') : [])
-    .map(rest => rest.length === 2 && origin(...rest)).find(Boolean);
   const listed = dir => { try { return readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
-  const twins = saved.flatMap(folder => listed(join(instance, folder)).filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
+  let hashed = null;
+  const all = () => (hashed ??= saved.flatMap(folder => listed(join(instance, folder)).filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
     .flatMap(run => listed(join(instance, folder, run)).filter(entry => entry.isFile()).map(entry => entry.name).sort()
-      .map(name => origin(run, name)).filter(found => found && bytesDigest(readFileSync(join(instance, folder, found.runId, `${found.ticket}.patch`))) === resume.digest)));
-  return named ? [named, ...twins.filter(found => found.runId !== named.runId || found.ticket !== named.ticket)] : twins;
+      .map(name => origin(run, name)).filter(Boolean).map(found => ({ found, digest: bytesDigest(readFileSync(join(instance, folder, found.runId, `${found.ticket}.patch`))) })))));
+  return resume => {
+    if (typeof resume?.patch !== 'string') return [];
+    const named = saved.map(folder => resume.patch.startsWith(`${folder}/`) ? resume.patch.slice(folder.length + 1).split('/') : [])
+      .map(rest => rest.length === 2 && origin(...rest)).find(Boolean);
+    const twins = all().filter(entry => entry.digest === resume.digest).map(entry => entry.found);
+    return named ? [named, ...twins.filter(found => found.runId !== named.runId || found.ticket !== named.ticket)] : twins;
+  };
 }
-// The first of them.
-export const resumedFrom = (instance, resume) => savedOrigins(instance, resume)[0] ?? null;
 
 // `archived`: [{ id, record }], the archives' batch records as before read them. Each archive's after record and commits
 // are read once and Git is not called, so the scan stays small however many batches a team archived. For a ticket and the
@@ -51,9 +54,10 @@ export function earlierRuns(instance, archived) {
         .map(entry => ({ runId: id, ticket: entry.id, status: entry.status, ...(entry.ticketFiles === 'failed' ? { ticketFiles: 'failed' } : {}),
           ...(Array.isArray(entry.waitsOn) && entry.waitsOn.length && entry.waitsOn.every(on => typeof on === 'string' && TICKET_ID.test(on)) ? { waitsOn: entry.waitsOn } : {}), findings, replan: record.tickets.find(ticket => ticket?.id === entry.id)?.replan, origin: record.tickets.find(ticket => ticket?.id === entry.id)?.origin })) };
     });
+  const originsOf = savedOriginsIn(instance);
   return (ticket, resume) => {
     const ids = [ticket.id], isMine = other => ids.some(id => same(id, other));
-    const linked = (entry, patch) => [entry.continues, resumedFrom(instance, patch)?.ticket].filter(id => typeof id === 'string' && TICKET_ID.test(id) && !isMine(id));
+    const linked = (entry, patch) => [entry.continues, originsOf(patch)[0]?.ticket].filter(id => typeof id === 'string' && TICKET_ID.test(id) && !isMine(id));
     ids.push(...linked(ticket, resume));
     // Committed work is done: the id filed again is new work, and the runs before that commit are not its runs;
     // and so is a linked ticket the kit committed since: its runs before that commit are closed with it.
