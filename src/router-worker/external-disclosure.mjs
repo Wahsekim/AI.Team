@@ -60,13 +60,13 @@ export function builtInFindings(text) {
 
 // The texts the built-in check matched in `buffer`, and the credential each carries alone, without its label. For memory
 // only: no record, log, manifest or error detail may hold them.
-const lineFrom = (text, index) => text.slice(index).split('\n')[0];
+const lineFrom = (text, index, length) => { const end = text.indexOf('\n', index + length); return text.slice(index, end === -1 ? text.length : end); };
 const afterColon = text => text.slice(text.indexOf(':') + 1).trim();
 // A kind whose match is the value itself (a token, an address, a number) has no entry. Set-Cookie's later pairs are attributes.
 const ALONE = {
   'credential-assignment': ({ text }) => [/(["'])([^"']+)\1$/.exec(text)?.[2] ?? text.slice(text.indexOf('=') + 1)],
   'authorization-header': ({ text }) => [afterColon(text), afterColon(text).split(/\s+/).at(-1)],
-  'cookie-header': ({ text, index }, all) => [...afterColon(/^set-/i.test(text) ? text : lineFrom(all, index)).matchAll(/[^\s;=]+=([^;\s'"]+)/g)].map(pair => pair[1]),
+  'cookie-header': ({ text, index }, all) => [...afterColon(/^set-/i.test(text) ? text : lineFrom(all, index, text.length)).matchAll(/[^\s;=]+=([^;\s'"]+)/g)].map(pair => pair[1]),
   'private-key': ({ text, index }, all) => { const end = all.indexOf('-----END', index); return end === -1 ? [] : all.slice(index + text.length, end).split(/\n|\\n/).map(line => line.trim()).filter(Boolean); },
 };
 export const matchedTexts = buffer => {

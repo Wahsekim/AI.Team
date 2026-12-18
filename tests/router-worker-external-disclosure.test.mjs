@@ -80,6 +80,8 @@ test('matchedTexts keeps each credential alone beside the text matched; a kind w
   assert.deepEqual(texts(SYNTHETIC['authorization-header']), [SYNTHETIC['authorization-header'], `Bearer ${token}`, token]);
   assert.deepEqual(texts(`${SYNTHETIC['cookie-header']}; theme=darkblue`), [SYNTHETIC['cookie-header'], session, 'darkblue']);
   assert.deepEqual(texts(at('Set-', SYNTHETIC['cookie-header'], '; Path=/; Domain=example.com')), [at('Set-', SYNTHETIC['cookie-header']), session]);
+  const folded = SYNTHETIC['cookie-header'].replace(': ', ':\n ');
+  assert.deepEqual(texts(`${folded}; theme=darkblue`), [folded, session, 'darkblue'], 'a header folded over a line break keeps its values');
   assert.deepEqual(texts(SYNTHETIC['credential-assignment']), [SYNTHETIC['credential-assignment'].replace('const ', ''), 'w'.repeat(12)]);
   assert.deepEqual(texts(SYNTHETIC['credential-assignment#env']), [SYNTHETIC['credential-assignment#env'], 'v'.repeat(16)]);
   assert.deepEqual(texts(SYNTHETIC['private-key']), [SYNTHETIC['private-key'].split('\n')[0], SYNTHETIC['private-key'].split('\n')[1]]);
