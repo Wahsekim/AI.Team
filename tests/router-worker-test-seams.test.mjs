@@ -1,6 +1,6 @@
-// The external reviewer's test seams (ADR 0012 decisions 17 to 19): tests may replace the setting, the setup base, the
-// native-executable check and the process supervision. No production caller passes one: the lines of src/ that name a
-// seam are the definitions and pass-throughs below, and no line of scripts/ names one.
+// The external reviewer's test seams (ADR 0012 decisions 17 to 19): tests may replace the setting, the setup base (also
+// disposal's), the running platform, the native-executable check and the process supervision. No production caller
+// passes one: the lines of src/ that name a seam are the definitions and pass-throughs below, and no line of scripts/ names one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const ALLOWED = [
-  ['src/router-worker/review-route.mjs', '// so that two commands never route at once. `testOnly` is for tests alone: `setting` replaces the frozen one, `base` is the setup base, and'],
+  ['src/router-worker/review-route.mjs', '// so that two commands never route at once. `testOnly` is for tests alone: `setting` replaces the frozen one, `base` is the setup base, `platform` the running one, and'],
   ['src/router-worker/review-route.mjs', 'const settingOf = (batch, testOnly) => {'],
   ['src/router-worker/review-route.mjs', 'if (!testOnly.setting) return routedSetting(batch.externalReviewer);'],
   ['src/router-worker/review-route.mjs', 'return testOnly.setting.enabled === true && testOnly.setting.released === true ? testOnly.setting : null;'],
@@ -18,8 +18,10 @@ const ALLOWED = [
   ['src/router-worker/review-route.mjs', 'const pin = readPin(instance, testOnly.base);'],
   ['src/router-worker/review-route.mjs', 'try { login = loginPresent(setupPaths(instance, testOnly.base).home); } catch { /* an unreadable home holds no usable login */ }'],
   ['src/router-worker/review-route.mjs', 'const { instance, batch, reviewer, setting, testOnly } = route;'],
-  ['src/router-worker/review-route.mjs', 'return { instance, runId: batch.runId, reviewer, attempt: brief.attempt, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin,'],
+  ['src/router-worker/review-route.mjs', 'return { instance, runId: batch.runId, reviewer, attempt: brief.attempt, base: testOnly.base, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin,'],
   ['src/router-worker/review-route.mjs', 'testOnlyIdentify: testOnly.identify, testOnlyProcess: testOnly.process };'],
+  ['src/router-worker/review-route.mjs', 'const paths = reviewPaths({ instance: route.instance, ...idsOf(route, brief), base: route.testOnly.base });'],
+  ['src/router-worker/review-route.mjs', 'const claim = { seq: 1, route: \'external\', provider: \'codex\', briefDigest: brief.briefDigest, claimedAt: now(), setupBase: setupBase(route.testOnly.base) };'],
   ['src/router-worker/review-route.mjs', 'export async function routeBrief({ teamRoot, instanceRoot, reviewer, tickets = [], dispatch = false, testOnly = {} }) {'],
   ['src/router-worker/review-route.mjs', 'const setting = instance && batch ? settingOf(batch, testOnly) : null;'],
   ['src/router-worker/review-route.mjs', 'const context = { teamRoot, instanceRoot, instance, batch, reviewer, setting, testOnly, product: batch.productRoot };'],
@@ -28,8 +30,8 @@ const ALLOWED = [
   ['src/router-worker/review-external.mjs', 'if (!testOnly.setting) return routedSetting(batch.externalReviewer);'],
   ['src/router-worker/review-external.mjs', 'return testOnly.setting.enabled === true && testOnly.setting.released === true ? testOnly.setting : null;'],
   ['src/router-worker/review-external.mjs', 'async function continued({ instance, batch, ids, options, objection, objected, testOnly }) {'],
-  ['src/router-worker/review-external.mjs', 'const context = waiting(options), setting = settingOf(batch, testOnly), paths = reviewPaths({ instance, ...ids }), claim = currentClaim(instance, ids, context.brief.briefDigest);'],
-  ['src/router-worker/review-external.mjs', 'return { result: await continueCall({ instance, ...ids, briefDigest: context.brief.briefDigest, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin, payload, schema: secondSchema,'],
+  ['src/router-worker/review-external.mjs', 'const context = waiting(options), setting = settingOf(batch, testOnly), paths = reviewPaths({ instance, ...ids, base: testOnly.base }), claim = currentClaim(instance, ids, context.brief.briefDigest);'],
+  ['src/router-worker/review-external.mjs', 'return { result: await continueCall({ instance, ...ids, base: testOnly.base, briefDigest: context.brief.briefDigest, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin, payload, schema: secondSchema,'],
   ['src/router-worker/review-external.mjs', 'validate: validatorOf(context, ids.reviewer), timeoutSeconds: setting.timeoutSeconds, testOnlyIdentify: testOnly.identify, testOnlyProcess: testOnly.process }) };'],
   ['src/router-worker/review-external.mjs', 'export async function objectExternal({ teamRoot, instanceRoot, reviewer, objection, testOnly = {} }) {'],
   ['src/router-worker/review-external.mjs', 'const sent = await continued({ instance, batch, ids, options, objection, objected, testOnly });'],
@@ -50,6 +52,19 @@ const ALLOWED = [
   ['src/router-worker/external-setup.mjs', 'const executable = resolveExecutable({ pin: { path: given, sha256 }, env: launchEnv({ home: paths.home, paths: { userHome: realpathSync(base), tmp: tmpdir() } }), testOnlyIdentify });'],
   ['src/router-worker/external-setup.mjs', 'export function setupStatus(instance, base, testOnlyIdentify) {'],
   ['src/router-worker/external-setup.mjs', 'const executableProblem = read.pin ? trusted(read.pin, testOnlyIdentify).problem ?? null : null;'],
+  ['src/router-worker/review-route.mjs', 'const off = platformProblem(testOnly.platform);'],
+  ['src/router-worker/review-route.mjs', 'const place = placeProblem(reviewPaths({ instance, ...idsOf(route, brief), base: testOnly.base }).place);'],
+  ['src/router-worker/review-external.mjs', 'const off = platformProblem(testOnly.platform);'],
+  ['src/router-worker/batch-close.mjs', 'export function commitBatch({ teamRoot, instanceRoot, notVerified, testOnlyBase }) {'],
+  ['src/router-worker/batch-close.mjs', 'const disposal = archiveBatch(instance, batch.runId, { \'commit.json\': record }, recordsFor(batch), testOnlyBase);'],
+  ['src/router-worker/batch.mjs', 'export function archiveBatch(instance, runId, records, sources, testOnlyBase) {'],
+  ['src/router-worker/batch.mjs', 'return disposeRun(instance, runId, testOnlyBase);'],
+  ['src/router-worker/batch.mjs', 'export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = false, manifest, runner, canSleep, testOnlyBase }) {'],
+  ['src/router-worker/batch.mjs', 'const disposal = archives.filter(id => !id.startsWith(\'.\')).flatMap(id => disposeRun(instance, id, testOnlyBase));'],
+  ['src/router-worker/batch.mjs', 'export function abortBatch({ teamRoot, instanceRoot, testOnlyBase }) {'],
+  ['src/router-worker/batch.mjs', 'const disposal = archiveBatch(instance, id, { \'abandoned.json\': { ...note, digest: digest(note) } }, recordsFor(record), testOnlyBase);'],
+  ['src/router-worker/external-call-state.mjs', 'export function disposeRun(instance, runId, testOnlyBase) {'],
+  ['src/router-worker/external-call-state.mjs', 'try { base = setupBase(testOnlyBase); } catch (error) { return [`run ${runId}: the setup base cannot be read (${error.code ?? \'unknown\'}); no review place was disposed of`]; }'],
 ];
 
 const named = () => execFileSync('git', ['-C', ROOT, 'ls-files', '-co', '--exclude-standard', '--', 'src', 'scripts'], { encoding: 'utf8' }).split('\n').filter(Boolean)

@@ -111,6 +111,7 @@ export function judge({ adapter, files, run, timeoutSeconds, stallSeconds, basel
   if (run.lost && !run.stopped) return at('executable', 'the supervisor ended without the reviewer\'s exit status; its output is not judged');
   if (run.stopped === 'failure' || stream.failed || run.code !== 0) {
     const said = [...stream.errors, read(files.stderr)].join('\n'), exit = run.code === undefined || run.code === null ? '' : ` (exit ${run.code})`;
+    if (adapter.signatures.unusable.test(said)) return at('executable', `the CLI refused the reviewer's permission profile or its sandbox did not start${exit}; no broader profile is tried`);
     if (adapter.signatures.context.test(said)) return at('context', `the provider refused the payload for its context window${exit}`);
     if (adapter.signatures.authentication.test(said)) return at('authentication', `authentication was missing, expired or refused${exit}; no login is attempted`);
     if (adapter.signatures.limit.test(said)) return at('provider', `the provider reported a usage limit${exit}; no wait for a reset`);

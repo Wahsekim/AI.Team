@@ -7,9 +7,9 @@ import { plain } from './batch.mjs';
 import { acquireLease, releaseLease } from './lease.mjs';
 import { reviewBrief, briefPrompt } from './review-brief.mjs';
 import { briefsOf, verdictsOf, briefFileOf, inReview, record, lockedIn, derive, changedSince } from './review-judge.mjs';
-import { routedSetting } from './external-setting.mjs';
-import { setupPaths, readPin } from './external-setup.mjs';
-import { loginPresent } from './codex-home.mjs';
+import { routedSetting, platformProblem } from './external-setting.mjs';
+import { setupPaths, setupBase, readPin } from './external-setup.mjs';
+import { loginPresent, placeProblem } from './codex-home.mjs';
 import { reviewPaths, claimsOf, currentClaim, claimBrief, sealManifest, batchFailure, callOf, settleStopped } from './external-call-state.mjs';
 import { FAILURES } from './external-call-shapes.mjs';
 import { CODES } from './external-evidence.mjs';
@@ -22,7 +22,7 @@ import { firstCall } from './codex-calls.mjs';
 // ADR 0012 decisions 17 and 18: review-brief routes a batch review. Each brief gets a dispatch claim before either provider
 // is launched; a fallback is a claim that supersedes it and names its reason; a brief has one first call, also across a kill.
 // The command lease of decision 5 is held from the reading of the claims to the last write, the brief and the call included,
-// so that two commands never route at once. `testOnly` is for tests alone: `setting` replaces the frozen one, `base` is the setup base, and
+// so that two commands never route at once. `testOnly` is for tests alone: `setting` replaces the frozen one, `base` is the setup base, `platform` the running one, and
 // `identify` and `process` go to firstCall.
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
 const ROLE_ROW = 'Setting off or role not listed', DISCLOSURE_ROW = 'Disclosure check finds something or cannot run (decision 20)';
@@ -57,10 +57,12 @@ function claimInternal(route, brief, reason, { supersedes = null, failure = null
 const fallBack = (route, brief, claim, reason) => claimInternal(route, brief, reason, { supersedes: claim.seq });
 
 // Why a brief that is not yet claimed goes to the internal reviewer, or null when it is claimed external. The batch's failure,
-// the pin and the login are checked before any snapshot: a team that never ran setup copies nothing.
+// the pin, the login and the review's place are checked before any snapshot: a refused place receives no copy.
 function internalReason(route, brief, made) {
   const { instance, reviewer, setting, batch, testOnly } = route;
   if (!setting.roles.includes(reviewer)) return { row: ROLE_ROW, code: 'role', detail: `${reviewer} is not in roles of the frozen setting` };
+  const off = platformProblem(testOnly.platform);
+  if (off) return { row: ROLE_ROW, code: 'platform', detail: off };
   // Decision 18: a review switched to the internal reviewer keeps it for both internal attempts.
   const briefs = briefsOf(instance, reviewer, batch.runId);
   for (let attempt = brief.attempt - 1; attempt >= 1; attempt--) {
@@ -75,13 +77,14 @@ function internalReason(route, brief, made) {
   let login = false;
   try { login = loginPresent(setupPaths(instance, testOnly.base).home); } catch { /* an unreadable home holds no usable login */ }
   if (!login) return { ...failureReason('authentication', 'the kit-owned Codex home holds no login; no login is attempted'), failure: 'authentication' };
-  return null;
+  const place = placeProblem(reviewPaths({ instance, ...idsOf(route, brief), base: testOnly.base }).place);
+  return place ? { ...failureReason('executable', place), failure: 'executable' } : null;
 }
 
 const wholeOf = manifest => (manifest?.required ?? []).filter(entry => entry.evidence === 'whole').map(entry => entry.path);
 function callInput(route, brief, payload) {
   const { instance, batch, reviewer, setting, testOnly } = route;
-  return { instance, runId: batch.runId, reviewer, attempt: brief.attempt, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin,
+  return { instance, runId: batch.runId, reviewer, attempt: brief.attempt, base: testOnly.base, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin,
     payload, schema: reportSchema, validate: firstValidator(brief, route.product, wholeOf(payload?.manifest)), timeoutSeconds: setting.timeoutSeconds, briefDigest: brief.briefDigest,
     testOnlyIdentify: testOnly.identify, testOnlyProcess: testOnly.process };
 }
@@ -123,7 +126,7 @@ async function complete(route, brief, claim) {
 
 // The snapshot and the checked payload, or the reason the review stays internal; nothing is sent here.
 function payloadOf(route, brief, made) {
-  const paths = reviewPaths({ instance: route.instance, ...idsOf(route, brief) });
+  const paths = reviewPaths({ instance: route.instance, ...idsOf(route, brief), base: route.testOnly.base });
   let snapshot, input;
   try { snapshot = makeSnapshot({ productRoot: route.product, teamRoot: route.instance, dir: paths.snapshot }); }
   catch (error) { return { reason: contextReason(CODES.UNCERTAIN, `the snapshot could not be made: ${error.message}`) }; }
@@ -140,7 +143,7 @@ function payloadOf(route, brief, made) {
 async function send(route, brief, made) {
   const reason = internalReason(route, brief, made);
   if (reason) { const { failure, ...said } = reason; return claimInternal(route, brief, said, { failure }); }
-  const claim = { seq: 1, route: 'external', provider: 'codex', briefDigest: brief.briefDigest, claimedAt: now() };
+  const claim = { seq: 1, route: 'external', provider: 'codex', briefDigest: brief.briefDigest, claimedAt: now(), setupBase: setupBase(route.testOnly.base) };
   claimBrief(route.instance, idsOf(route, brief), claim);
   const { payload, reason: kept } = payloadOf(route, brief, made);
   if (kept) return fallBack(route, brief, claim, kept);

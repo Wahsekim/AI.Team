@@ -15,22 +15,24 @@ if (args.length === 1 && args[0] === '--version') {
   process.exit(0);
 }
 
-const FIRST = ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '-C', null, '--json', '--output-schema', null, '-o', null, '-'];
-const SECOND = ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '-C', null, 'resume', '--json', '--output-schema', null, '-o', null, null, '-'];
+const COMMON = ['exec', '--skip-git-repo-check', '--strict-config', '--ignore-rules', '--profile', 'reviewer'];
+const FIRST = [...COMMON, '-C', null, '--json', '--output-schema', null, '-o', null, '-'];
+const SECOND = [...COMMON, '-C', null, 'resume', '--json', '--output-schema', null, '-o', null, null, '-'];
 const fits = list => args.length === list.length && list.every((want, i) => want === null || args[i] === want);
-const shape = fits(FIRST) ? { dir: args[5], schema: args[8], last: args[10] } : fits(SECOND) ? { dir: args[5], schema: args[9], last: args[11], resume: args[12] } : null;
+const shape = fits(FIRST) ? { dir: args[7], schema: args[10], last: args[12] } : fits(SECOND) ? { dir: args[7], schema: args[11], last: args[13], resume: args[14] } : null;
 const refuse = text => { process.stderr.write(`${text}\n`); process.exit(2); };
 if (!shape) refuse(`error: unexpected arguments ${JSON.stringify(args)}`);
 try { JSON.parse(readFileSync(shape.schema, 'utf8')); } catch { refuse(`error: --output-schema ${shape.schema} is not a JSON schema file`); }
 
 const home = process.env.CODEX_HOME, sessions = join(home, 'sessions');
+if (!existsSync(join(home, 'reviewer.config.toml'))) refuse('Error: profile `reviewer` has no reviewer.config.toml in CODEX_HOME');
 const rolloutOf = thread => (existsSync(sessions) ? readdirSync(sessions, { recursive: true }).map(name => join(sessions, name)).find(path => path.endsWith(`-${thread}.jsonl`)) : undefined);
 const n = count(join(here, 'calls')), step = scenario.calls[n] ?? {}, mine = join(here, 'calls', String(n + 1));
 mkdirSync(mine);
 const stdin = readFileSync(0);
 writeFileSync(join(mine, 'stdin.bin'), stdin);
-const external = join(resolve(shape.dir, '../../../../..'), 'rw-batch-external.json');
-writeFileSync(join(mine, 'call.json'), JSON.stringify({ argv: args, ...seen, homeEntries: readdirSync(home).sort(), recordAtStart: existsSync(external) ? readFileSync(external, 'utf8') : null }));
+const instance = resolve(dirname(shape.last), '../../../..'), external = join(instance, 'rw-batch-external.json');
+writeFileSync(join(mine, 'call.json'), JSON.stringify({ argv: args, ...seen, cwd: process.cwd(), homeEntries: readdirSync(home).sort(), recordAtStart: existsSync(external) ? readFileSync(external, 'utf8') : null }));
 
 // `linger`: a process of the reviewer's group that ignores TERM, ready before the reviewer goes on.
 if (step.linger) {
@@ -62,8 +64,8 @@ if (step.session && thread && step.rollout !== 'still') {
 }
 for (const event of step.events ?? []) process.stdout.write(text(event));
 if (step.stderr) process.stderr.write(step.stderr);
-// `answer`: a module whose default export makes the final message from the snapshot folder, for an answer naming the brief just made.
-const last = step.answer ? (await import(step.answer.module)).default(shape.dir, step.answer.variant) : step.last;
+// `answer`: a module whose default export makes the final message from the snapshot folder and the team root, for an answer naming the brief just made.
+const last = step.answer ? (await import(step.answer.module)).default(shape.dir, step.answer.variant, instance) : step.last;
 if (last !== undefined) writeFileSync(shape.last, last);
 // Output after the kit stopped the call: a process of its own session, out of the reach of a group kill.
 if (step.late) spawn(process.execPath, ['-e', `setTimeout(() => { process.stdout.write(${JSON.stringify(step.late.events.map(text).join(''))}); require('fs').writeFileSync(${JSON.stringify(shape.last)}, ${JSON.stringify(step.late.last)}); }, ${step.late.afterMs})`],

@@ -30,11 +30,13 @@ import { live, ticket, batchOf, runBatch } from './fixtures/router-worker/review
 // and in the check brief, measured; args and record +330). Each exec, check, args and record ceiling raised by that amount.
 // 2026-12-17: the record holds the external-reviewer setting frozen at open and its digest (+341 bytes, measured). Each record
 // ceiling raised by that amount. No worker receives it: exec, check and args are as they were.
+// 2026-12-18: the frozen setting records whether the platform has a reviewer profile (`"profiled": true`, +24 bytes on macOS,
+// +25 with false elsewhere). Each record ceiling raised by 25. No worker receives it.
 const CEILINGS = {
-  bare: { exec: 16577, check: 16287, args: 47948, record: 59479 },
-  package: { exec: 17227, check: 16987, args: 49348, record: 61479 },
-  resumed: { exec: 16827, check: 16287, args: 48248, record: 60279 },
-  reviewed: { exec: 16577, check: 16287, args: 47948, record: 59719, reviewer: 42600 },
+  bare: { exec: 16577, check: 16287, args: 47948, record: 59504 },
+  package: { exec: 17227, check: 16987, args: 49348, record: 61504 },
+  resumed: { exec: 16827, check: 16287, args: 48248, record: 60304 },
+  reviewed: { exec: 16577, check: 16287, args: 47948, record: 59744, reviewer: 42600 },
 };
 const ROLES = ['exec', 'check', 'args', 'record', 'reviewer'];
 const write = (root, path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };

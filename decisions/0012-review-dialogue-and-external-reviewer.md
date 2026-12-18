@@ -573,10 +573,11 @@ of decision 16 is still set only after the live smoke passes.
 - **Not claimed.** A command can read the system code and data that the
   minimal set grants and no pattern takes away: the system frameworks and
   libraries, `/usr/share`, the file that names the OS version. What the set
-  grants below the depth the probe swept is not known. A command cannot write
-  a temporary
-  file, so a here-document or a sort that spills fails, as under `--sandbox
-  read-only`. Local channels the platform policy leaves open to a command
+  grants below the depth the probe swept is not known. A command can ask
+  whether a path outside the snapshot exists and how large it is, and cannot
+  read or list it. A command cannot write a temporary file, so a
+  here-document or a sort that spills fails, as under `--sandbox read-only`.
+  Local channels the platform policy leaves open to a command
   (logging, system services), covert channels, and the provider connection,
   which is the disclosure channel decision 20 guards. The limits of
   supervision stay as amended on 2026-12-17.
@@ -605,9 +606,21 @@ alias; it cannot read a project's files planted under the application
 directory or under `/opt/homebrew/lib`, nor the system configuration; and a
 connection to the loopback interface, a name lookup and a Unix socket are
 refused. That is 49 of 49 checks. The pattern for `/usr/local/lib` is not
-measured, because the directory does not exist on the probe machine. What the
-client reads by itself, the built-in tools and a resume need a real call and
-are not shown yet.
+measured, because the directory does not exist on the probe machine.
+
+What nine real calls of the pinned CLI under that profile showed on the same
+day, with synthetic files and a login in a probe-owned home: the same reads
+are denied by a command and by the built-in tools that read files (image
+view, patch), in the first call and after a resume; a command reaches neither
+the loopback interface nor a name server; instructions in the snapshot and
+above it, project configuration and a skill planted in the snapshot do not
+reach the thread; the output schema holds in both calls; the resumed call
+records the same profile, approval policy, working directory and roots as
+the first. The client must be started by the real path of the executable:
+through a link the built-in tools fail at the sandbox helper. A denied
+command is recorded in the rollout and not in the output stream, so the
+sentinel takes its evidence from the rollout. Not shown: a thread saved with
+a broader root, Linux, and the sentinel as the kit's own repeatable test.
 
 ## Review
 

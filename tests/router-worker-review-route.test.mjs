@@ -2,7 +2,7 @@
 // its one first call is recorded as a provisional verdict, and every fallback is a recorded claim that names its reason.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, readFileSync, appendFileSync, rmSync, existsSync, copyFileSync, symlinkSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, appendFileSync, rmSync, existsSync, copyFileSync, symlinkSync, readdirSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -31,20 +31,20 @@ const twoTickets = f => runBatch(f, [ticket('US-01', [PATH], SENSITIVE), ticket(
 
 // A team with a batch in review, the fake codex pinned for it under a base folder of its own, and the kit-owned home with a
 // login file. `pin: false` and `login: false` leave either out.
-async function routed(t, { calls = [answered()], roles = ['security', 'architect'], timeoutSeconds = 60, commands, batch = twoTickets, pin = true, login = true } = {}) {
+async function routed(t, { calls = [answered()], roles = ['security', 'architect'], timeoutSeconds = 60, commands, batch = twoTickets, pin = true, login = true, under } = {}) {
   const f = live(t, commands ? { commands } : {});
   t.after(() => removeSnapshot(join(f.root, 'reviews/external')));
   const ran = await batch(f);
-  const s = setup(t, calls), base = join(s.base, 'user'), bytes = readFileSync(s.pin.path);
+  const s = setup(t, calls, under ? { under } : {}), base = join(s.base, 'user'), bytes = readFileSync(s.pin.path);
   mkdirSync(base);
   if (pin) assert.equal(recordExecutable({ instance: f.root, candidate: s.pin.path, base, testOnlyIdentify: candidate => candidate.equals(bytes) }).refusal, undefined);
   const { home } = setupPaths(f.root, base);
   if (login) { mkdirSync(home, { recursive: true, mode: 0o700 }); writeFileSync(join(home, 'auth.json'), '{"synthetic":"login made by the owner"}\n', { mode: 0o600 }); }
-  const setting = { ...DEFAULT_SETTING, roles, timeoutSeconds, released: true };
-  const route = (reviewer, over = {}) => routeBrief({ ...f.common, reviewer, ...over, testOnly: { setting, base, identify: candidate => candidate.equals(bytes) } });
+  const setting = { ...DEFAULT_SETTING, roles, timeoutSeconds, released: true, profiled: true };
+  const route = (reviewer, over = {}) => routeBrief({ ...f.common, reviewer, ...over, testOnly: { setting, base, platform: 'darwin', identify: candidate => candidate.equals(bytes) } });
   const claims = (reviewer, attempt = 1) => claimsOf(f.root, { runId: ran.open.runId, reviewer, attempt });
   const state = () => JSON.parse(f.read(EXTERNAL_FILE));
-  return { f, s, base, home, setting, route, claims, state, open: ran.open };
+  return { f, s, base, home, setting, route, claims, state, open: ran.open, identify: candidate => candidate.equals(bytes) };
 }
 const internalBrief = (result, attempt = 1) => {
   assert.equal(result.errors, undefined, JSON.stringify(result.errors));
@@ -55,7 +55,7 @@ const internalBrief = (result, attempt = 1) => {
 // The open batch frozen with the setting on and released, as a released kit freezes it; `after` names the resealed batch.
 function released(f) {
   const reseal = (file, change) => { const { digest: _old, ...body } = change(JSON.parse(f.read(file))); writeFileSync(join(f.root, file), JSON.stringify({ ...body, digest: digest(body) }, null, 2) + '\n'); };
-  const setting = { ...DEFAULT_SETTING, released: true };
+  const setting = { ...DEFAULT_SETTING, released: true, profiled: true };
   reseal(BATCH_FILE, batch => ({ ...batch, externalReviewer: { setting, digest: digest(setting) } }));
   const batchDigest = JSON.parse(f.read(BATCH_FILE)).digest;
   reseal(AFTER_FILE, after => ({ ...after, batchDigest }));
@@ -76,7 +76,7 @@ test('with the setting frozen off, review-brief writes no rw-batch-external.json
 });
 
 test('a frozen record whose digest does not match, or whose released is not exactly true, routes nothing', () => {
-  const on = { ...DEFAULT_SETTING, released: true }, frozen = setting => ({ setting, digest: digest(setting) });
+  const on = { ...DEFAULT_SETTING, released: true, profiled: true }, frozen = setting => ({ setting, digest: digest(setting) });
   assert.deepEqual(routedSetting(frozen(on)), on);
   for (const record of [{ ...frozen(on), digest: `sha256:${'0'.repeat(64)}` }, frozen({ ...on, released: 'true' }), frozen({ ...on, released: false }), frozen({ ...on, enabled: 1 }),
     frozenSetting(DEFAULT_SETTING), { setting: on }, undefined, null])
@@ -94,7 +94,7 @@ test('a routed role is claimed external before the call, and its answer is recor
   assert.equal(atStart.length, 1);
   assert.deepEqual([atStart[0].seq, atStart[0].route, atStart[0].provider, atStart[0].briefDigest], [1, 'external', 'codex', brief.briefDigest]);
   assert.equal(atStart[0].manifest.stage, 'external-payload');
-  const stream = reviewPaths({ instance: r.f.root, runId: r.open.runId, reviewer: 'security', attempt: 1 }).first.stream;
+  const stream = reviewPaths({ instance: r.f.root, runId: r.open.runId, reviewer: 'security', attempt: 1, base: r.base }).first.stream;
   assert.deepEqual(verdict.transcript, { file: stream, bytes: readFileSync(stream).length, digest: bytesDigest(readFileSync(stream)) });
   const kept = JSON.parse(r.f.read(VERDICTS_FILE));
   assert.equal(kept.reviews.security.state, 'provisional'); assert.deepEqual(kept.reviews.security.seal.transcript, verdict.transcript);
@@ -300,7 +300,7 @@ function killed(t, r, { file, when, nth = 1, over = {}, out } = {}) {
         if (hit && input.when === 'before') process.kill(process.pid, 'SIGKILL'); rename(from, to); if (hit && input.when === 'after') process.kill(process.pid, 'SIGKILL'); };
       syncBuiltinESMExports();
     }
-    const result = await routeBrief({ ...input.options, testOnly: { setting: input.setting, base: input.base, identify: candidate => candidate.equals(bytes) } });
+    const result = await routeBrief({ ...input.options, testOnly: { setting: input.setting, base: input.base, platform: 'darwin', identify: candidate => candidate.equals(bytes) } });
     if (input.out) fs.writeFileSync(input.out, JSON.stringify(result));`;
   const child = spawn(process.execPath, ['--input-type=module', '-e', runner, JSON.stringify({ codex: r.s.pin.path, file, when, nth, out, setting: r.setting, base: r.base, options: { ...r.f.common, reviewer: 'security', ...over } })], { stdio: 'ignore' });
   t.after(() => child.kill('SIGKILL'));
@@ -440,7 +440,7 @@ test('a complete report on unchanged evidence passes; a required file changed af
 test('the verdict\'s transcript is the stream the adapter validated: bytes appended later are not in it, and a changed prefix is not judged', async t => {
   const r = await routed(t);
   assert.equal(await killed(t, r, { file: EXTERNAL_FILE, when: 'after', nth: 4 }).ended, 'SIGKILL');
-  const stream = reviewPaths({ instance: r.f.root, runId: r.open.runId, reviewer: 'security', attempt: 1 }).first.stream, validated = readFileSync(stream);
+  const stream = reviewPaths({ instance: r.f.root, runId: r.open.runId, reviewer: 'security', attempt: 1, base: r.base }).first.stream, validated = readFileSync(stream);
   writeFileSync(stream, Buffer.concat([Buffer.from('X'), validated.subarray(1)]));
   assert.match(refusal(await r.route('security')).reason, /stream/);
   writeFileSync(stream, Buffer.concat([validated, Buffer.from('{"type":"late"}\n')]));
@@ -539,6 +539,43 @@ test('a claim whose route or provider is not a string is refused, though it name
     assert.match(refusal(r.f.judge('security', transcript)).reason, new RegExp(EXTERNAL_FILE), name);
   }
   assert.equal(verdictsOf(r.f.root, r.open.runId).length, 0); assert.equal(r.s.callsOf().length, 0);
+});
+
+test('a place refused for a Git repository above it, a link or a denied prefix is claimed internal as executable before any copy is made', async t => {
+  const listing = dir => readdirSync(dir, { recursive: true }).sort();
+  const cases = {
+    'a Git repository above': r => writeFileSync(join(r.base, '.git'), 'gitdir: /nowhere\n'),
+    'a reviews folder that is a link': r => { const aside = join(r.s.base, 'aside'); mkdirSync(aside); symlinkSync(aside, join(setupPaths(r.f.root, r.base).dir, 'reviews')); },
+    ...(process.platform === 'darwin' ? { 'a denied prefix': () => {} } : {}),
+  };
+  for (const [label, plant] of Object.entries(cases)) {
+    const r = await routed(t, label === 'a denied prefix' ? { under: '/private/tmp' } : {}), dir = setupPaths(r.f.root, r.base).dir;
+    plant(r);
+    const before = listing(dir), aside = existsSync(join(r.s.base, 'aside')) ? listing(join(r.s.base, 'aside')) : null, probes = r.s.probesOf().length;
+    const done = await r.route('security');
+    internalBrief(done);
+    assert.deepEqual(r.claims('security').map(claim => [claim.route, claim.reason?.code]), [['internal', 'executable']], label);
+    assert.match(r.claims('security')[0].reason.detail, /\.git|link|denies/, label);
+    assert.equal(r.state().failure.failure, 'executable', label);
+    assert.deepEqual(listing(dir), before, `${label}: no folder is made in the setup folder`);
+    if (aside) assert.deepEqual(listing(join(r.s.base, 'aside')), aside, `${label}: nothing is made through the link`);
+    const place = reviewPaths({ instance: r.f.root, runId: r.open.runId, reviewer: 'security', attempt: 1, base: r.base }).place;
+    assert.equal(lstatSync(place, { throwIfNoEntry: false }), undefined, `${label}: no place, snapshot, HOME or TMPDIR`);
+    assert.deepEqual([r.s.probesOf().length, r.s.callsOf().length], [probes, 0], `${label}: no probe and no call`);
+  }
+});
+
+test('on a platform with no reviewer profile, a frozen record enabled, released and digested launches no first call: the review is internal and names the platform', async t => {
+  const r = await routed(t);
+  released(r.f);
+  const probes = r.s.probesOf().length;
+  const done = await routeBrief({ ...r.f.common, reviewer: 'security', testOnly: { base: r.base, platform: 'linux', identify: r.identify } });
+  internalBrief(done);
+  const [claim] = r.claims('security');
+  assert.deepEqual([claim.route, claim.reason.code], ['internal', 'platform']);
+  assert.match(claim.reason.detail, /linux/); assert.match(done.fallback, /linux/);
+  assert.deepEqual([r.s.probesOf().length, r.s.callsOf().length], [probes, 0], 'no probe and no call');
+  assert.ok(!existsSync(setupPaths(r.f.root, r.base).dir + '/reviews'), 'no place is made');
 });
 
 // Review of slice X, finding 1: a run may print a value of a file the snapshot left out without its assignment.

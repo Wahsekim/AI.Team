@@ -4,6 +4,9 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { digest } from '../loop/contracts.mjs';
 import { KIT_REVIEW } from './review-triggers.mjs';
+import { PROFILED_PLATFORMS } from './codex-home.mjs';
+
+export { PROFILED_PLATFORMS };
 
 export const SETTING_FILE = 'profiles/external-reviewer.json';
 // Provisional until the fixtures of decision 24 set them.
@@ -45,15 +48,20 @@ export function readSetting(instance) {
   return problem ? { refusal: `${SETTING_FILE} ${problem}; it holds exactly ${KEYS.join(', ')}` } : { setting: value };
 }
 
-// The frozen record keeps the profile's values and the kit's release; effectiveSetting reads such a record.
-export const frozenSetting = setting => { const frozen = { ...setting, released: RELEASED }; return { setting: frozen, digest: digest(frozen) }; };
-export const effectiveSetting = frozen => ({ ...frozen, enabled: frozen.enabled && frozen.released });
-// Decision 17 routes only on a frozen record read strictly: both flags exactly true and the digest the setting's own.
-export const routedSetting = record => { const setting = record?.setting; return setting?.enabled === true && setting.released === true && record.digest === digest(setting) ? setting : null; };
+const profiledOn = platform => PROFILED_PLATFORMS.includes(platform);
+// The frozen record keeps the profile's values, the kit's release and whether this platform has a reviewer permission
+// profile (amendment of 2026-12-18); effectiveSetting reads such a record.
+export const frozenSetting = (setting, platform = process.platform) => { const frozen = { ...setting, released: RELEASED, profiled: profiledOn(platform) }; return { setting: frozen, digest: digest(frozen) }; };
+// A launch, first call or continuation, also needs the running platform to have the profile; a record is read on any platform.
+export const platformProblem = (platform = process.platform) => profiledOn(platform) ? null : `${platform} has no reviewer permission profile (only macOS has one); nothing is launched`;
+export const effectiveSetting = frozen => ({ ...frozen, enabled: frozen.enabled && frozen.released && frozen.profiled === true });
+// Decision 17 routes only on a frozen record read strictly: the three flags exactly true and the digest the setting's own.
+export const routedSetting = record => { const setting = record?.setting; return setting?.enabled === true && setting.released === true && setting.profiled === true && record.digest === digest(setting) ? setting : null; };
 
-export function settingLine(setting, released = RELEASED) {
+export function settingLine(setting, released = RELEASED, profiled = profiledOn(process.platform)) {
   if (!setting.enabled) return `external reviewer off (enabled is false in ${SETTING_FILE}): all reviews internal`;
-  if (!released) return 'external reviewer on, not released in this kit: all reviews internal';
+  const why = [...(released ? [] : ['not released in this kit']), ...(profiled ? [] : ['no reviewer permission profile for this platform (only macOS has one)'])];
+  if (why.length) return `external reviewer on, ${why.join(', and ')}: all reviews internal`;
   return `external reviewer on: the product snapshot may go to the external reviewer's service for the ${setting.roles.join(' and ')} reviews of a batch; to turn it off, set enabled to false in ${SETTING_FILE}`;
 }
 

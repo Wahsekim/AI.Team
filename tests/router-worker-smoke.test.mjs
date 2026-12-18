@@ -264,7 +264,7 @@ async function externalSmoke(t, { calls = [answered(), answered(turn(OTHER))], r
   const { tickets: [smokeTicket], ...fields } = JSON.parse(f.read(SMOKE_FILE)), note = `# Kit smoke note\n\nSee [${planned.link}](../../../${planned.link}).\n`;
   const { open, result, guardianBrief } = await engineRun(f, [smokeTicket], { [planned.path]: note }, fields);
   // The setting as before freezes it on a kit whose release flag is on.
-  const setting = { ...DEFAULT_SETTING, roles, timeoutSeconds: 60, released: true };
+  const setting = { ...DEFAULT_SETTING, roles, timeoutSeconds: 60, released: true, profiled: true };
   reseal(join(f.root, BATCH_FILE), { externalReviewer: { setting, digest: digest(setting) } });
   assert.equal(afterBatch({ ...f.common, result }).errors, undefined);
   const s = setup(t, calls), base = join(s.base, 'user'), bytes = readFileSync(s.pin.path);
@@ -274,16 +274,17 @@ async function externalSmoke(t, { calls = [answered(), answered(turn(OTHER))], r
   mkdirSync(home, { recursive: true, mode: 0o700 }); writeFileSync(join(home, 'auth.json'), '{"synthetic":"login made by the owner"}\n', { mode: 0o600 });
   const rows = [];
   for (const reviewer of ['security', 'architect']) {
-    const made = await routeBrief({ ...f.common, reviewer, testOnly: { base, identify: candidate => candidate.equals(bytes) } });
+    const made = await routeBrief({ ...f.common, reviewer, testOnly: { base, platform: 'darwin', identify: candidate => candidate.equals(bytes) } });
     assert.equal(made.errors, undefined, JSON.stringify(made.errors));
     if (made.verdict) continue;
     const file = byFile(f, made); assert.equal(f.judge(reviewer, file).outcome, 'accepted'); rows.push([file, made.record.wrapper]);
   }
-  assert.equal(f.resolve().errors, undefined); assert.equal(f.commit().errors, undefined);
+  // Disposal takes its setup base from its caller: this commit names the test's.
+  assert.equal(f.resolve().errors, undefined); assert.equal(f.commit(undefined, { testOnlyBase: base }).errors, undefined);
   const meter = versioned(withReviewers(meterOf({ ...f, open, guardianBrief }, [12000, 6000, 5000]), rows), '9.9.9');
   assert.equal(settle(f, meter, open.runId).errors, undefined);
   attest(f, open.runId);
-  const paths = reviewer => reviewPaths({ instance: f.root, runId: open.runId, reviewer, attempt: 1 });
+  const paths = reviewer => reviewPaths({ instance: f.root, runId: open.runId, reviewer, attempt: 1, base });
   return { f, open, kitCommit, paths, verify: () => verifySmoke({ instance: f.root, projectsRoot: f.base }) };
 }
 const reasonOf = (verified, name) => verified.record.checks.find(entry => entry.name === name)?.reason;

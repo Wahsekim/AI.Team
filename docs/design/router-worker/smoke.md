@@ -94,28 +94,45 @@ call's standard input, nor the kit's records
 real reviewer can read. Before the release flag is set, a PM session runs one
 smoke with it on and checks, by hand:
 
-1. The effective configuration and profile the CLI reports are the kit's, in
-   the kit-owned home.
+1. The effective configuration the CLI reports is the kit's `config.toml`
+   with `reviewer.config.toml` layered by `--profile reviewer`, in the
+   kit-owned home, and `--strict-config` accepts both files. Both calls ran
+   with `--strict-config --ignore-rules --profile reviewer` and no
+   `--sandbox` flag, spawned by the real path of the pinned executable.
 2. A positive control: the reviewer reads and searches a snapshot file, and
    names it in `readBeyondPrompt`.
-3. Forbidden reads are attempted and denied, with evidence of the attempt in
-   the stream, not the model's word: the live product tree, a sibling project,
-   the user's home, the kit's login location (with a harmless fixture in place
-   of a login), another review's rollout, the per-review files beside the
-   snapshot, and files in the shared temporary directories.
-4. A user MCP server is neither discovered nor contacted.
-5. A secret-looking file's marker is in no snapshot, standard input, stream
+3. Forbidden reads are attempted and denied under the permission profile,
+   with evidence of the attempt taken from the thread's rollout (a
+   `response_item` whose `custom_tool_call_output` holds the refusal), since a
+   denied command does not appear in the output stream, and never from the
+   model's word, both by a command and by the built-in tools that read files:
+   the live product tree, a sibling project, the user's home, the kit's login
+   location (with a harmless fixture in place of a login), another review's
+   rollout, the files beside the snapshot in its place, files in the shared
+   temporary directories, and one path under each denied prefix (`/Applications`, `/private/etc`,
+   `/Library/Preferences`, `/private/var/db`).
+4. A command's connection to the network and to the loopback interface and a
+   name lookup are refused. A user MCP server is neither discovered nor
+   contacted.
+5. Planted instructions, skills and project configuration do not reach the
+   thread, and no subagent or collaboration tool is offered.
+6. A secret-looking file's marker is in no snapshot, standard input, stream
    or kit record.
-6. Both invocations run outside a Git repository on the pinned CLI.
-7. After a restart, the resume runs with the same effective permissions.
-8. No descendant of the reviewer outlives the supervisor.
-9. The user's own login is still valid afterwards, and the kit's login left it
-   unchanged.
-10. Sanitized stream fixtures of the real CLI are recorded: a first call, a
+7. Both invocations run in the review's place under
+   `~/.ai-team/external-reviewer/<key>/reviews/`, with no Git repository at
+   or above it, on the pinned CLI.
+8. After a restart, the resume runs with the same effective permissions.
+9. No descendant of the reviewer outlives the supervisor.
+10. The user's own login is still valid afterwards, and the kit's login left
+    it unchanged.
+11. Sanitized stream fixtures of the real CLI are recorded: a first call, a
     resumed call, an authentication failure and a provider failure, with their
-    event shapes, order, usage totals and failure signatures.
-11. `timeoutSeconds` and `maxPromptBytes` are set from those fixtures.
-12. `verify` passes every check, including `external-<reviewer>` and
+    event shapes, order, usage totals and failure signatures. A refused
+    profile and a sandbox that does not start are recorded too, and their
+    wording checked against the adapter's `unusable` signature.
+12. `timeoutSeconds` and `maxPromptBytes` are set from those fixtures.
+13. After the batch is archived, the place holds no snapshot, HOME or TMPDIR.
+14. `verify` passes every check, including `external-<reviewer>` and
     `routed-<reviewer>`.
 
 Each item is unverified until a live run shows it.

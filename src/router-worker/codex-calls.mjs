@@ -1,8 +1,8 @@
-import { writeFileSync, rmSync } from 'node:fs';
+import { writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { adapterOf, resolveExecutable, trusted, manifestOf, UUID } from './codex-executable.mjs';
 import { openFiles, runProcess, judge } from './codex-process.mjs';
-import { launchEnv, prepareHome } from './codex-home.mjs';
+import { launchEnv, prepareHome, placeFoldersProblem } from './codex-home.mjs';
 import { reviewPaths, stateProblem, callOf, recordCall, settleCall, earlierResult, sealOf, sealHolds, sealGrew } from './external-call-state.mjs';
 import { answered, internal, unaccepted, NO_USAGE } from './external-call-shapes.mjs';
 
@@ -20,8 +20,11 @@ const limits = input => ({ timeoutSeconds: input.timeoutSeconds, stallSeconds: i
 async function launch({ input, paths, files, argv, adapter, executable, kind, entry, baseline }) {
   const trust = trusted(input.pin, input.testOnlyIdentify);
   if (trust.path !== executable.path || trust.sha256 !== executable.sha256) return { failure: 'executable', detail: trust.problem ?? `${executable.path} changed since it was checked`, usage: NO_USAGE };
+  const folders = placeFoldersProblem(paths);
+  if (folders) return { failure: 'executable', detail: folders, usage: NO_USAGE };
   const deadline = Date.now() + input.timeoutSeconds * 1000;
   recordCall(input.instance, idsOf(input), kind, { ...entry, argv, payload: { sha256: input.payload.sha256, bytes: input.payload.bytes }, startedAt: new Date().toISOString() });
+  mkdirSync(paths.root, { recursive: true, mode: 0o700 });
   writeFileSync(files.schema, JSON.stringify(input.schema, null, 2) + '\n');
   const run = await runProcess({ path: executable.path, argv, input: input.payload.buffer, fds: openFiles(files), env: launchEnv({ home: input.home, paths }), cwd: paths.snapshot, adapter, deadline, stallSeconds: limits(input).stallSeconds, testOnly: input.testOnlyProcess });
   return judge({ adapter, files, run, ...limits(input), baseline });

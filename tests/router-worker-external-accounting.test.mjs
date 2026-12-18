@@ -17,7 +17,7 @@ import { reviewEstimate } from '../src/router-worker/review-estimate.mjs';
 import { reviewEntryReport } from '../src/router-worker/review-entries.mjs';
 import { routeBrief } from '../src/router-worker/review-route.mjs';
 import { objectExternal, judgeExternalSecond } from '../src/router-worker/review-external.mjs';
-import { reviewPaths, disposeRun } from '../src/router-worker/external-call-state.mjs';
+import { reviewPaths, disposeRun, claimBrief } from '../src/router-worker/external-call-state.mjs';
 import { DEFAULT_SETTING } from '../src/router-worker/external-setting.mjs';
 import { setupPaths, recordExecutable } from '../src/router-worker/external-setup.mjs';
 import { removeSnapshot } from '../src/router-worker/external-snapshot.mjs';
@@ -78,15 +78,17 @@ async function externalBatch(t, { calls = [answered()], roles = ['security', 'ar
   assert.equal(recordExecutable({ instance: f.root, candidate: s.pin.path, base, testOnlyIdentify: candidate => candidate.equals(bytes) }).refusal, undefined);
   const { home } = setupPaths(f.root, base);
   mkdirSync(home, { recursive: true, mode: 0o700 }); writeFileSync(join(home, 'auth.json'), '{"synthetic":"login made by the owner"}\n', { mode: 0o600 });
-  const setting = { ...DEFAULT_SETTING, roles, timeoutSeconds: 60, released: true }, testOnly = { setting, base, identify: candidate => candidate.equals(bytes) };
+  const setting = { ...DEFAULT_SETTING, roles, timeoutSeconds: 60, released: true, profiled: true }, testOnly = { setting, base, platform: 'darwin', identify: candidate => candidate.equals(bytes) };
   frozenOn(f, setting);
-  return { f, s, base, home, open, setting,
+  // Disposal takes the setup base from its caller: the batch commands of these tests name the test's base.
+  const g = { ...f, common: { ...f.common, testOnlyBase: base }, commit: notVerified => f.commit(notVerified, { testOnlyBase: base }), before: batch => f.before(batch, { testOnlyBase: base }) };
+  return { f: g, s, base, home, open, setting,
     route: (reviewer, over = {}) => routeBrief({ ...f.common, reviewer, ...over, testOnly }),
     object: objection => objectExternal({ ...f.common, reviewer: 'security', objection, testOnly }),
     judge: () => judgeExternalSecond({ ...f.common, reviewer: 'security', accept: [] }),
     engine: () => meterOf({ ...f, open, guardianBrief }, ENGINE),
     settle: meter => settleBatch({ ...f.common, meter, rules: rulesOf(f), runId: open.runId }),
-    paths: reviewer => reviewPaths({ instance: f.root, runId: open.runId, reviewer, attempt: 1 }),
+    paths: reviewer => reviewPaths({ instance: f.root, runId: open.runId, reviewer, attempt: 1, base }),
     archived: name => JSON.parse(f.read(`batches/${open.runId}/${name}`)) };
 }
 // The batch's Security review answered by the fake codex, resolved and committed.
@@ -196,10 +198,12 @@ test('Commit archives the external state as external.json and removes snapshot, 
   assert.equal(done.verdict?.provider, 'codex');
   const state = r.f.read(EXTERNAL_FILE);
   assert.ok([paths.snapshot, paths.userHome, paths.tmp, paths.first.schema].every(existsSync), 'the review folder is whole while the batch is open');
+  assert.ok(!paths.snapshot.startsWith(r.f.root) && paths.snapshot.startsWith(join(realpathSync(r.base), '.ai-team')), 'the snapshot lies in the kit\'s folder of the setup base');
+  assert.equal(JSON.parse(state).claims['security-1'][0].setupBase, realpathSync(r.base), 'the external claim records the setup base its place lies under');
   ok(r.f.resolve()); ok(r.f.commit());
   assert.equal(r.f.read(`batches/${r.open.runId}/external.json`), state);
   assert.ok(!existsSync(join(r.f.root, EXTERNAL_FILE)), 'the root keeps no external state');
-  assert.deepEqual([paths.snapshot, paths.userHome, paths.tmp, paths.first.schema].filter(existsSync), []);
+  assert.deepEqual([paths.snapshot, paths.userHome, paths.tmp, paths.first.schema, paths.place].filter(existsSync), [], 'the place itself goes once empty');
   assert.ok([paths.first.stream, paths.first.last, paths.first.stderr].every(existsSync), 'the streams stay');
   const stream = readFileSync(paths.first.stream), verdict = r.archived('reviews.json').entries.find(entry => entry.provider === 'codex');
   assert.deepEqual(verdict.transcript, { file: paths.first.stream, bytes: stream.length, digest: bytesDigest(stream) });
@@ -209,7 +213,7 @@ test('Commit archives the external state as external.json and removes snapshot, 
 function routing(t, r) {
   const runner = `import fs from 'node:fs'; import { routeBrief } from ${JSON.stringify(ROUTE)};
     const input = JSON.parse(process.argv[1]), bytes = fs.readFileSync(input.codex);
-    await routeBrief({ ...input.options, testOnly: { setting: input.setting, base: input.base, identify: candidate => candidate.equals(bytes) } });`;
+    await routeBrief({ ...input.options, testOnly: { setting: input.setting, base: input.base, platform: 'darwin', identify: candidate => candidate.equals(bytes) } });`;
   const child = spawn(process.execPath, ['--input-type=module', '-e', runner, JSON.stringify({ codex: r.s.pin.path, setting: r.setting, base: r.base, options: { ...r.f.common, reviewer: 'security' } })], { stdio: 'ignore' });
   t.after(() => child.kill('SIGKILL'));
   return { child, ended: new Promise(done => child.on('exit', (code, signal) => done(signal ?? code))) };
@@ -229,6 +233,8 @@ test('Abort archives a call a dead kit left unsettled as it is, and the settleme
   assert.deepEqual(r.archived('external.json'), left, 'archived as it was');
   assert.ok(!existsSync(join(r.f.root, EXTERNAL_FILE)));
   assert.ok(existsSync(paths.first.stream), 'its partial stream is kept like the others');
+  assert.ok(!existsSync(join(r.f.root, 'reviews.json')) && !existsSync(join(r.f.root, 'batches', r.open.runId, 'reviews.json')), 'no verdict was ever recorded');
+  assert.deepEqual([paths.snapshot, paths.userHome, paths.tmp, paths.place].filter(existsSync), [], 'the abort disposes of the whole place');
   assert.equal(r.s.callsOf().length, 1);
   // That batch has no verdict and is never settled; a committed one carrying the same record is.
   const c = await committedExternal(t);
@@ -261,7 +267,6 @@ test('Disposal deletes nothing in the kit-owned Codex home: a rollout a first ca
   assert.equal(JSON.parse(r.f.read(EXTERNAL_FILE)).calls['security-1-first'].seal?.rollout, rollout, 'the first call sealed a rollout it did not make');
   ok(r.f.resolve()); ok(r.f.commit());
   const home = listed(r.home);
-  // r.base names this test's home to a disposal that would reach into one.
   disposeRun(r.f.root, r.open.runId, r.base);
   assert.deepEqual(listed(r.home), home, 'the home is as it was');
   ok(markNotMetered({ ...r.f.common, reason: 'not measured in this test', runId: r.open.runId }));
@@ -271,30 +276,31 @@ test('Disposal deletes nothing in the kit-owned Codex home: a rollout a first ca
   ok(abortBatch(r.f.common));
 });
 
-test('Disposal goes through no link: a linked review folder or reviews/external keeps its target whole, and a linked snapshot is only unlinked', async t => {
-  const r = await committedExternal(t), external = join(r.f.root, 'reviews/external'), run = join(external, r.open.runId), review = join(run, 'security-1');
+test('Disposal goes through no link: a linked place or reviews folder keeps its target whole, and a linked snapshot is only unlinked', async t => {
+  const r = await committedExternal(t), paths = r.paths('security'), reviews = join(setupPaths(r.f.root, r.base).dir, 'reviews');
   const fill = dir => { for (const sub of ['tmp', 'snapshot']) { mkdirSync(join(dir, sub), { recursive: true, mode: 0o700 }); writeFileSync(join(dir, sub, 'kept.txt'), 'kept\n', { mode: 0o600 }); } };
-  const target = join(r.base, 'elsewhere'), aside = join(r.base, 'security-1');
-  fill(target); renameSync(review, aside); symlinkSync(target, review);
-  const linkedReview = listed(target);
-  disposeRun(r.f.root, r.open.runId);
-  assert.deepEqual(listed(target), linkedReview, 'a review folder that is a link is skipped');
-  assert.ok(lstatSync(review).isSymbolicLink());
-  rmSync(review); renameSync(aside, review); fill(review);
-  const moved = join(r.base, 'external');
-  renameSync(external, moved); symlinkSync(moved, external);
+  assert.equal(existsSync(paths.place), false, 'the commit disposed of the place');
+  const target = join(r.base, 'elsewhere');
+  fill(target); mkdirSync(dirname(paths.place), { recursive: true }); symlinkSync(target, paths.place);
+  const linkedPlace = listed(target);
+  disposeRun(r.f.root, r.open.runId, r.base);
+  assert.deepEqual(listed(target), linkedPlace, 'a place that is a link is skipped');
+  assert.ok(lstatSync(paths.place).isSymbolicLink());
+  rmSync(paths.place); fill(paths.place);
+  const moved = join(r.base, 'reviews-moved');
+  renameSync(reviews, moved); symlinkSync(moved, reviews);
   const linkedAbove = listed(moved);
-  disposeRun(r.f.root, r.open.runId);
-  assert.deepEqual(listed(moved), linkedAbove, 'a run under a linked reviews/external is skipped');
-  rmSync(external); renameSync(moved, external);
+  disposeRun(r.f.root, r.open.runId, r.base);
+  assert.deepEqual(listed(moved), linkedAbove, 'a place under a linked reviews folder is skipped');
+  rmSync(reviews); renameSync(moved, reviews);
   const outside = join(r.base, 'outside');
   mkdirSync(outside, { mode: 0o700 }); writeFileSync(join(outside, 'kept.txt'), 'kept\n', { mode: 0o600 });
-  rmSync(join(review, 'snapshot'), { recursive: true }); symlinkSync(outside, join(review, 'snapshot'));
+  removeSnapshot(paths.snapshot); symlinkSync(outside, paths.snapshot);
   const linkedSnapshot = listed(outside);
-  disposeRun(r.f.root, r.open.runId);
-  assert.equal(lstatSync(join(review, 'snapshot'), { throwIfNoEntry: false }), undefined, 'the link is removed');
+  disposeRun(r.f.root, r.open.runId, r.base);
+  assert.equal(lstatSync(paths.snapshot, { throwIfNoEntry: false }), undefined, 'the link is removed');
   assert.deepEqual(listed(outside), linkedSnapshot, 'its target is untouched');
-  assert.equal(existsSync(join(review, 'tmp')), false, 'a real review folder is still disposed of');
+  assert.equal(existsSync(paths.tmp), false, 'a real place is still disposed of');
 });
 
 test('an archived external file that does not parse makes the settlement not clear and says why', async t => {
@@ -366,14 +372,15 @@ test('A review folder whose reviewer has no state in the archived reviews.json i
   for (const readable of [true, false]) {
     const r = await externalBatch(t), paths = r.paths('architect');
     assert.equal((await r.route('security')).verdict?.provider, 'codex');
-    // What a call stopped before any verdict, or a brief aborted before judgment, leaves.
+    // What a call stopped before any verdict, or a brief aborted before judgment, leaves: an external claim and its place.
+    claimBrief(r.f.root, { runId: r.open.runId, reviewer: 'architect', attempt: 1 }, { seq: 1, route: 'external', provider: 'codex', briefDigest: `sha256:${'a'.repeat(64)}`, claimedAt: new Date().toISOString(), setupBase: realpathSync(r.base) });
     for (const dir of [paths.snapshot, paths.userHome, paths.tmp]) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'left.txt'), 'left\n'); }
     ok(r.f.resolve()); ok(r.f.commit());
     assert.equal(r.archived('reviews.json').reviews.architect, undefined, 'Architect reached no state');
     if (readable) { assert.deepEqual([paths.snapshot, paths.userHome, paths.tmp].filter(existsSync), []); continue; }
     for (const dir of [paths.snapshot, paths.userHome, paths.tmp]) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'left.txt'), 'left\n'); }
     writeFileSync(join(r.f.root, 'batches', r.open.runId, 'reviews.json'), '{ not json');
-    disposeRun(r.f.root, r.open.runId);
+    disposeRun(r.f.root, r.open.runId, r.base);
     assert.ok([paths.snapshot, paths.userHome, paths.tmp].every(existsSync), 'an unreadable reviews.json disposes of nothing');
   }
 });
@@ -439,4 +446,52 @@ test('while an external objection waits, resolve names the judging command', asy
   assert.match(said, /security's review has an objection waiting for its second answer\. Judge it with: rw-batch\.mjs review --reviewer security --instance <instance-root> \[--accept <id> \.\.\.\]/);
   assert.doesNotMatch(said, /--transcript|--no-answer/);
   ok(await r.judge());
+});
+
+test('Abort after the snapshot was made and before the first process started disposes of the whole place', async t => {
+  const r = await externalBatch(t), paths = r.paths('security'), ids = { runId: r.open.runId, reviewer: 'security', attempt: 1 };
+  const brief = await r.f.brief('security');
+  claimBrief(r.f.root, ids, { seq: 1, route: 'external', provider: 'codex', briefDigest: brief.record.briefDigest, claimedAt: '2026-12-18T10:00:00.000Z', setupBase: realpathSync(r.base) });
+  for (const dir of [paths.snapshot, paths.userHome, paths.tmp]) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'left.txt'), 'left\n'); }
+  ok(abortBatch(r.f.common));
+  assert.deepEqual([paths.snapshot, paths.userHome, paths.tmp, paths.place].filter(existsSync), [], 'nothing of the place is left');
+  assert.equal(r.s.callsOf().length, 0);
+});
+
+// The archived claims of the run, each external one naming `base` as its setup base.
+const claimedAt = (r, base) => rewrite(r, state => ({ ...state, claims: Object.fromEntries(Object.entries(state.claims).map(([key, list]) => [key, list.map(claim => claim.route === 'external' ? { ...claim, setupBase: base } : claim)])) }));
+const planted = (r, base) => {
+  const elsewhere = reviewPaths({ instance: r.f.root, runId: r.open.runId, reviewer: 'security', attempt: 1, base });
+  for (const dir of [elsewhere.snapshot, elsewhere.userHome, elsewhere.tmp]) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'kept.txt'), 'kept\n'); }
+  return listed(base);
+};
+
+test('Disposal takes its setup base from its caller, never from the claim: a claim naming another base is skipped and named, at commit and at the next before', async t => {
+  const r = await externalBatch(t), done = await r.route('security'), paths = r.paths('security'), other = join(r.s.base, 'other');
+  assert.equal(done.verdict?.provider, 'codex');
+  mkdirSync(other);
+  const tree = planted(r, other);
+  const state = JSON.parse(r.f.read(EXTERNAL_FILE)), claims = state.claims;
+  writeFileSync(join(r.f.root, EXTERNAL_FILE), JSON.stringify({ ...state, claims: { ...claims, 'security-1': claims['security-1'].map(claim => ({ ...claim, setupBase: realpathSync(other) })) } }, null, 2) + '\n');
+  ok(r.f.resolve());
+  const committed = ok(r.f.commit());
+  assert.deepEqual(listed(other), tree, 'the tree under the other base is untouched');
+  assert.ok(existsSync(paths.snapshot), 'nothing is deleted for that claim');
+  assert.match(committed.disposal?.join('\n') ?? '', /security-1.*another setup base/);
+  ok(markNotMetered({ ...r.f.common, reason: 'not measured in this test', runId: r.open.runId }));
+  git(r.f.product, 'checkout', '-q', '--', '.'); git(r.f.product, 'clean', '-fdq');
+  const opened = ok(await r.f.before({ ...batchOf(ticket('US-03', [PATH])), verificationCommands: r.f.commands }));
+  assert.deepEqual(listed(other), tree, 'the next before leaves it untouched too');
+  assert.match(opened.disposal?.join('\n') ?? '', /security-1.*another setup base/);
+  ok(abortBatch(r.f.common));
+});
+
+test('Disposal refuses a claim whose setup base is reached through a link, and deletes nothing for it', async t => {
+  const r = await committedExternal(t), paths = r.paths('security'), link = join(r.s.base, 'linked-base');
+  symlinkSync(realpathSync(r.base), link);
+  for (const dir of [paths.snapshot, paths.userHome, paths.tmp]) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'left.txt'), 'left\n'); }
+  claimedAt(r, link);
+  const named = disposeRun(r.f.root, r.open.runId, r.base);
+  assert.ok([paths.snapshot, paths.userHome, paths.tmp].every(existsSync), 'the place is left whole');
+  assert.match(named.join('\n'), /security-1.*another setup base/);
 });

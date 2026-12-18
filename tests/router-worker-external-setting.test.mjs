@@ -7,7 +7,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_SETTING, RELEASED, SETTING_FILE, TIMEOUT_SECONDS, PROMPT_BYTES, readSetting, effectiveSetting, frozenSetting, installSetting, settingLine } from '../src/router-worker/external-setting.mjs';
+import { DEFAULT_SETTING, RELEASED, SETTING_FILE, TIMEOUT_SECONDS, PROMPT_BYTES, readSetting, effectiveSetting, frozenSetting, routedSetting, platformProblem, PROFILED_PLATFORMS, installSetting, settingLine } from '../src/router-worker/external-setting.mjs';
 import { BATCH_FILE } from '../src/router-worker/batch.mjs';
 import { readStatus } from '../src/router-worker/batch-status.mjs';
 import { digest } from '../src/loop/contracts.mjs';
@@ -114,27 +114,41 @@ for (const [name, spoil] of SPOILED) {
 
 test('decision 16: the effective setting is off while the kit is not released, whatever the profile says', () => {
   assert.equal(RELEASED, false);
-  assert.deepEqual(effectiveSetting(frozenSetting(DEFAULT_SETTING).setting), { ...DEFAULT_SETTING, enabled: false, released: false });
-  assert.deepEqual(effectiveSetting(frozenSetting({ ...DEFAULT_SETTING, enabled: false }).setting), { ...DEFAULT_SETTING, enabled: false, released: false });
+  assert.deepEqual(effectiveSetting(frozenSetting(DEFAULT_SETTING, 'darwin').setting), { ...DEFAULT_SETTING, enabled: false, released: false, profiled: true });
+  assert.deepEqual(effectiveSetting(frozenSetting({ ...DEFAULT_SETTING, enabled: false }, 'darwin').setting), { ...DEFAULT_SETTING, enabled: false, released: false, profiled: true });
 });
 
 test('the frozen record keeps what the profile said: on but not released differs from off, and neither is effective', () => {
-  const on = frozenSetting(DEFAULT_SETTING), off = frozenSetting({ ...DEFAULT_SETTING, enabled: false });
-  assert.deepEqual(on.setting, { ...DEFAULT_SETTING, released: false });
-  assert.deepEqual(off.setting, { ...DEFAULT_SETTING, enabled: false, released: false });
+  const on = frozenSetting(DEFAULT_SETTING, 'darwin'), off = frozenSetting({ ...DEFAULT_SETTING, enabled: false }, 'darwin');
+  assert.deepEqual(on.setting, { ...DEFAULT_SETTING, released: false, profiled: true });
+  assert.deepEqual(off.setting, { ...DEFAULT_SETTING, enabled: false, released: false, profiled: true });
   assert.notDeepEqual(on, off); assert.notEqual(on.digest, off.digest);
   for (const frozen of [on, off]) assert.equal(effectiveSetting(frozen.setting).enabled, false);
   assert.equal(effectiveSetting({ ...on.setting, released: true }).enabled, true, 'a released kit derives on from the same record shape');
 });
 
-test('the setting line says on but not released, on and released with how to turn it off, or off', () => {
-  assert.equal(settingLine(DEFAULT_SETTING), NOT_RELEASED);
-  const released = settingLine(DEFAULT_SETTING, true);
-  assert.match(released, /product snapshot may go to the external reviewer's service/); assert.match(released, /set enabled to false in profiles\/external-reviewer\.json/);
-  for (const released of [false, true]) assert.match(settingLine({ ...DEFAULT_SETTING, enabled: false }, released), /^external reviewer off/);
+test('a platform with no reviewer profile makes the effective setting off whatever the release flag says, and the line says why', () => {
+  assert.deepEqual(PROFILED_PLATFORMS, ['darwin']);
+  const linux = frozenSetting(DEFAULT_SETTING, 'linux');
+  assert.equal(linux.setting.profiled, false);
+  const releasedThere = { ...linux.setting, released: true };
+  assert.equal(effectiveSetting(releasedThere).enabled, false);
+  assert.equal(routedSetting({ setting: releasedThere, digest: digest(releasedThere) }), null);
+  const mac = { ...frozenSetting(DEFAULT_SETTING, 'darwin').setting, released: true };
+  assert.equal(routedSetting({ setting: mac, digest: digest(mac) }), mac);
+  assert.equal(settingLine(DEFAULT_SETTING, true, false), 'external reviewer on, no reviewer permission profile for this platform (only macOS has one): all reviews internal');
+  assert.equal(settingLine(DEFAULT_SETTING, false, false), 'external reviewer on, not released in this kit, and no reviewer permission profile for this platform (only macOS has one): all reviews internal');
+  assert.match(settingLine({ ...DEFAULT_SETTING, enabled: false }, true, false), /^external reviewer off/);
 });
 
-const frozenOf = setting => { const frozen = { ...setting, released: false }; return { setting: frozen, digest: digest(frozen) }; };
+test('the setting line says on but not released, on and released with how to turn it off, or off', () => {
+  assert.equal(settingLine(DEFAULT_SETTING, RELEASED, true), NOT_RELEASED);
+  const released = settingLine(DEFAULT_SETTING, true, true);
+  assert.match(released, /product snapshot may go to the external reviewer's service/); assert.match(released, /set enabled to false in profiles\/external-reviewer\.json/);
+  for (const released of [false, true]) assert.match(settingLine({ ...DEFAULT_SETTING, enabled: false }, released, true), /^external reviewer off/);
+});
+
+const frozenOf = setting => { const frozen = { ...setting, released: false, profiled: PROFILED_PLATFORMS.includes(process.platform) }; return { setting: frozen, digest: digest(frozen) }; };
 const opened = f => JSON.parse(readFileSync(join(f.root, BATCH_FILE), 'utf8'));
 
 test('before opens with no setting file and freezes the defaults, off while the kit is not released', async t => {
@@ -211,7 +225,7 @@ const CUSTOM = '{"schemaVersion":1,"enabled":false,"roles":["security"],"timeout
 test('bootstrap --mode router-worker writes the defaults when the file is missing, leaves one there byte for byte, and prints the line', t => {
   const { root, boot } = instance(t);
   assert.equal(boot.status, 0, boot.out);
-  assert.match(boot.out, /DONE - profiles\/external-reviewer\.json: written with the defaults; external reviewer on, not released in this kit: all reviews internal/);
+  assert.ok(boot.out.includes(`DONE - profiles/external-reviewer.json: written with the defaults; ${settingLine(DEFAULT_SETTING)}`), boot.out);
   assert.deepEqual(settingOf(root), DEFAULT_SETTING);
   rmSync(join(root, SETTING_FILE));
   const dry = bootstrap(root, '--mode', 'router-worker', '--dry-run');
@@ -236,7 +250,7 @@ test('pin-kit writes the defaults when the file is missing, leaves one there byt
   assert.match(r.out, /PLAN - profiles\/external-reviewer\.json: would write the defaults/); assert.equal(existsSync(join(root, SETTING_FILE)), false, 'a dry run writes nothing');
   r = pin(root);
   assert.equal(r.status, 0, r.out);
-  assert.match(r.out, /DONE - profiles\/external-reviewer\.json: written with the defaults; external reviewer on, not released in this kit: all reviews internal/);
+  assert.ok(r.out.includes(`DONE - profiles/external-reviewer.json: written with the defaults; ${settingLine(DEFAULT_SETTING)}`), r.out);
   assert.deepEqual(settingOf(root), DEFAULT_SETTING);
   put(root, CUSTOM);
   r = pin(root);
@@ -275,7 +289,7 @@ test('the install into Router/Worker mode writes the defaults when the file is m
   rmSync(join(f.root, SETTING_FILE), { force: true });
   const pty = installAtTerminal(f);
   assert.equal(pty.status, 0, pty.stdout);
-  assert.match(pty.stdout, /DONE - profiles\/external-reviewer\.json: written with the defaults; external reviewer on, not released in this kit: all reviews internal/);
+  assert.ok(pty.stdout.includes(`DONE - profiles/external-reviewer.json: written with the defaults; ${settingLine(DEFAULT_SETTING)}`), pty.stdout);
   assert.deepEqual(settingOf(f.root), DEFAULT_SETTING);
 });
 
@@ -309,3 +323,11 @@ for (const [name, target] of LINKS) {
     assert.match(r.out, /FAIL - external-reviewer: profiles\/external-reviewer\.json is not a regular file/);
   });
 }
+
+test('a launch also needs the running platform to have a reviewer profile, while a record frozen elsewhere is still read for accounting', () => {
+  const on = { ...DEFAULT_SETTING, released: true, profiled: true }, record = { setting: on, digest: digest(on) };
+  assert.equal(platformProblem('darwin'), null);
+  assert.match(platformProblem('linux'), /^linux has no reviewer permission profile/);
+  assert.equal(typeof platformProblem(), process.platform === 'darwin' ? 'object' : 'string', 'the running platform by default');
+  assert.deepEqual(routedSetting(record), on, 'settlement and the dashboard read the record as before, on any platform');
+});
