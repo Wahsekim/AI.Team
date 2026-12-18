@@ -12,8 +12,8 @@ export const SETTING_FILE = 'profiles/external-reviewer.json';
 // Provisional until the fixtures of decision 24 set them.
 export const TIMEOUT_SECONDS = { min: 60, max: 3600 }, PROMPT_BYTES = { min: 100000, max: 1200000 };
 export const DEFAULT_SETTING = Object.freeze({ schemaVersion: 1, enabled: true, roles: Object.freeze(['security', 'architect']), timeoutSeconds: 900, maxPromptBytes: 400000 });
-// Decision 16: set by the last Part B pull request, after the release criteria and a live smoke.
-export const RELEASED = false;
+// Decision 16. Released by the owner before the evidence of decision 24, which is collected after the release.
+export const RELEASED = true;
 
 const KEYS = Object.keys(DEFAULT_SETTING);
 const kitReviewers = () => JSON.parse(readFileSync(fileURLToPath(new URL(`../../${KIT_REVIEW}`, import.meta.url)), 'utf8')).reviewers;
