@@ -81,9 +81,40 @@ test('a context-window refusal is internal for this review and leaves later call
   assert.equal(batchFailure(s.ids.instance, 'run-1'), null);
 });
 
-test('a generic error event followed by a completed turn is an answer', async t => {
-  const s = setup(t, [{ session: true, events: [...started(), { type: 'error', message: 'Reconnecting... 1/5' }, { type: 'turn.completed', usage: USAGE }], last: ANSWER }]);
-  assert.equal((await s.first()).outcome, 'answered');
+const UNRECOGNISED = { type: 'error', message: 'Reconnecting... 1/5' };
+const unrecognisedFallback = (result, begun) => {
+  fellBack(assert, result, 'provider');
+  assert.match(result.detail, /not recognise/);
+  assert.doesNotMatch(result.detail, /Reconnecting/);
+  assert.ok(Date.now() - begun < 1400, 'stopped at the event, not at the timeout');
+};
+
+test('an error event the adapter does not recognise ends the call before a completed turn and a valid answer can be accepted', async t => {
+  const s = setup(t, [{ session: true, events: [...started(), UNRECOGNISED, { type: 'turn.completed', usage: USAGE }], last: ANSWER, sleepMs: 5000 }]);
+  const begun = Date.now();
+  unrecognisedFallback(await s.first(), begun);
+});
+
+test('an unrecognised error event alone stops the running process at the event', async t => {
+  const s = setup(t, [{ events: [...started(), UNRECOGNISED], sleepMs: 5000 }]);
+  const begun = Date.now();
+  unrecognisedFallback(await s.first(), begun);
+});
+
+test('a completed turn after an unrecognised error is not an answer even when the process exits 0 before it is stopped', async t => {
+  const s = setup(t, [{ session: true, events: [...started(), UNRECOGNISED, { type: 'turn.completed', usage: USAGE }], last: ANSWER }]);
+  const begun = Date.now();
+  unrecognisedFallback(await s.first(), begun);
+});
+
+test('an unrecognised error event ends a continuation at the event', async t => {
+  const s = setup(t, [ok, { session: true, events: [...started(), UNRECOGNISED, { type: 'turn.completed', usage: USAGE }], last: SECOND, sleepMs: 5000 }]);
+  await s.first();
+  const begun = Date.now(), result = await s.second();
+  assert.deepEqual([result.outcome, result.condition, result.failure], ['unaccepted', 'call', 'provider']);
+  assert.match(result.detail, /not recognise/);
+  assert.doesNotMatch(result.detail, /Reconnecting/);
+  assert.ok(Date.now() - begun < 1400, 'stopped at the event, not at the timeout');
 });
 
 test('a timeout stops the process; output after it is ignored, also on a restart', async t => {
