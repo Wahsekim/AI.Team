@@ -89,11 +89,20 @@ enabled = false
 `;
 const KIT_FILES = Object.freeze({ 'config.toml': CONFIG_TOML, [`${REVIEWER_PROFILE}.config.toml`]: REVIEWER_CONFIG_TOML });
 
-// What may sit in the home besides the kit's files: the CLI's own state, named from codex-cli 0.175.0's strings and not
-// yet seen in a real home, and a thread's claim the kit keeps. Anything else, a link included, makes the home unusable.
+// What may sit in the home besides the kit's files: the CLI's own state, named from codex-cli 0.175.0's strings and
+// compared with a real home of it on 2026-12-18, and a thread's claim the kit keeps. Anything else, a link included,
+// makes the home unusable. Each entry is checked by lstat and listing only; no file under it is opened.
+const notLink = (path, stat) => !stat.isSymbolicLink();
+const isFile = (path, stat) => stat.isFile();
+const isDir = (path, stat) => stat.isDirectory();
+// The CLI writes its bundled system skills here even with bundled skills off; a user skill beside them is refused.
+const systemSkillsOnly = (path, stat) => stat.isDirectory() && readdirSync(path).join('/') === '.system'
+  && lstatSync(join(path, '.system')).isDirectory();
 const CLI_STATE = Object.freeze([
-  /^auth\.json$/, /^(sessions|archived_sessions|tmp|log)$/, /^(history\.jsonl|version\.json|models_cache\.json|installation_id)$/,
-  /^(state|logs|goals|agent_message_board)_\d+\.sqlite(-wal|-shm)?$/, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.claim$/i,
+  [/^auth\.json$/, notLink], [/^(sessions|archived_sessions|tmp|log)$/, notLink],
+  [/^(history\.jsonl|version\.json|models_cache\.json|installation_id)$/, notLink],
+  [/^[a-z_]+_\d+\.sqlite(-wal|-shm)?$/, notLink], [/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.claim$/i, notLink],
+  [/^(auth\.json\.lock|auth\.lock)$/, isFile], [/^thread-writer-locks$/, isDir], [/^skills$/, systemSkillsOnly],
 ]);
 // The machine-wide and managed configuration codex-cli 0.175.0 reads (strings of the binary; the managed-preferences
 // domain is inferred). Its cloud-managed requirements are fetched from the provider and cannot be seen here.
@@ -119,7 +128,7 @@ export function writeKitConfig(home) {
 }
 
 const foreignIn = home => readdirSync(home).find(name => !Object.hasOwn(KIT_FILES, name)
-  && (!CLI_STATE.some(pattern => pattern.test(name)) || lstatSync(join(home, name)).isSymbolicLink()));
+  && !CLI_STATE.some(([pattern, allowed]) => pattern.test(name) && allowed(join(home, name), lstatSync(join(home, name)))));
 export const machineConfigFound = (paths = [...MACHINE_CONFIG, managedForUser()]) => paths.find(path => lstatSync(path, { throwIfNoEntry: false })) ?? null;
 
 // The place is its real path, under no denied prefix, and neither it nor a folder above it holds a `.git` entry.

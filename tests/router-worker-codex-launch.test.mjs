@@ -199,7 +199,8 @@ test('reviewer.config.toml selects the read-only profile over the snapshot, with
 
 // Names a user's or another tool's configuration would put in a Codex home; none is the kit's or the CLI's own state.
 const FOREIGN = [['AGENTS.md', 'file'], ['AGENTS.override.md', 'file'], ['hooks.json', 'file'], ['skills', 'dir'], ['rules', 'dir'], ['plugins', 'dir'], ['prompts', 'dir'],
-  ['other.config.toml', 'file'], ['config.toml.bak', 'file'], ['.env', 'file'], ['mcp.json', 'file']];
+  ['other.config.toml', 'file'], ['config.toml.bak', 'file'], ['.env', 'file'], ['mcp.json', 'file'],
+  ['fixture-credential.json', 'file'], ['reviewer2.config.toml', 'file'], ['reviewerbad.config.toml', 'file']];
 
 test('a Codex home holding instructions or configuration the kit did not write is unusable, and nothing runs', async t => {
   for (const [name, kind] of FOREIGN) {
@@ -222,6 +223,46 @@ test('the CLI\'s own state in the home is allowed: sessions, tmp, logs, history,
   mkdirSync(join(linked.base, 'elsewhere'));
   symlinkSync(join(linked.base, 'elsewhere'), join(linked.home, 'sessions'));
   fellBack(assert, await linked.first(), 'executable');
+});
+
+// The home of codex-cli 0.175.0 after nine real calls, measured 2026-12-18, less the kit's two files and the probe's own.
+const MEASURED_FILES = ['auth.json', 'auth.json.lock', 'auth.lock', 'goals_1.sqlite', 'installation_id', 'logs_2.sqlite', 'memories_1.sqlite',
+  'models_cache.json', 'queue_1.sqlite', 'queue_1.sqlite-shm', 'queue_1.sqlite-wal', 'state_5.sqlite', 'state_5.sqlite-shm', 'state_5.sqlite-wal',
+  'thread_history_1.sqlite', 'thread_history_1.sqlite-shm', 'thread_history_1.sqlite-wal', 'thread-writer-locks/.coordination.lock'];
+const MEASURED_DIRS = ['log', 'sessions', 'skills', 'skills/.system', 'skills/.system/review-agent', 'thread-writer-locks', 'tmp'];
+
+test('a home as codex-cli 0.175.0 leaves it after real calls is usable: lock files, its databases, its lock folder and its system skills', async t => {
+  const s = setup(t, [ok]);
+  for (const dir of MEASURED_DIRS) mkdirSync(join(s.home, dir));
+  for (const file of MEASURED_FILES) writeFileSync(join(s.home, file), '');
+  assert.equal((await s.first()).outcome, 'answered');
+});
+
+test('skills is allowed only as a real folder holding nothing but the real folder .system', async t => {
+  const cases = {
+    'a user skill beside .system': home => { mkdirSync(join(home, 'skills', '.system'), { recursive: true }); mkdirSync(join(home, 'skills', 'mine')); },
+    'skills as a link': (home, base) => { mkdirSync(join(base, 'elsewhere', '.system'), { recursive: true }); symlinkSync(join(base, 'elsewhere'), join(home, 'skills')); },
+    '.system as a link': (home, base) => { mkdirSync(join(base, 'elsewhere')); mkdirSync(join(home, 'skills')); symlinkSync(join(base, 'elsewhere'), join(home, 'skills', '.system')); },
+    '.system as a file': home => { mkdirSync(join(home, 'skills')); writeFileSync(join(home, 'skills', '.system'), ''); },
+  };
+  for (const [label, plant] of Object.entries(cases)) {
+    const s = setup(t, [ok]);
+    plant(s.home, s.base);
+    const result = await s.first();
+    fellBack(assert, result, 'executable');
+    assert.ok(result.detail.includes('skills'), label);
+    assert.deepEqual([...s.probesOf(), ...s.callsOf()], [], label);
+  }
+});
+
+test('the lock folder must be a real folder and the lock files regular files', async t => {
+  for (const [name, plant] of [['thread-writer-locks', path => writeFileSync(path, '')], ['auth.lock', path => mkdirSync(path)], ['auth.json.lock', path => mkdirSync(path)]]) {
+    const s = setup(t, [ok]);
+    plant(join(s.home, name));
+    const result = await s.first();
+    fellBack(assert, result, 'executable');
+    assert.ok(result.detail.includes(name), name);
+  }
 });
 
 test('a machine-wide or managed Codex configuration is found by its paths, and the list names the CLI\'s own', t => {
