@@ -49,13 +49,19 @@ const PATTERNS = [
 const lineAt = (text, index) => { let line = 1; for (let at = text.indexOf('\n'); at !== -1 && at < index; at = text.indexOf('\n', at + 1)) line++; return line; };
 const textOf = buffer => buffer.toString(buffer.subarray(0, PROBE).includes(0) ? 'latin1' : 'utf8');
 
+const matchesOf = text => PATTERNS.flatMap(([kind, pattern, accept = () => true]) => [...text.matchAll(pattern)].filter(match => accept(match[0])).map(match => ({ kind, index: match.index, text: match[0] })));
+
 // Each finding of the built-in check in `text`, by line, then kind.
 export function builtInFindings(text) {
   const found = new Map();
-  for (const [kind, pattern, accept = () => true] of PATTERNS)
-    for (const match of text.matchAll(pattern)) if (accept(match[0])) { const line = lineAt(text, match.index); found.set(`${line}\0${kind}`, { kind, line }); }
+  for (const { kind, index } of matchesOf(text)) { const line = lineAt(text, index); found.set(`${line}\0${kind}`, { kind, line }); }
   return [...found.values()].sort((a, b) => a.line - b.line || a.kind.localeCompare(b.kind));
 }
+
+// The texts the built-in check matched in `buffer`, and a credential assignment's value alone. For memory only: no record,
+// log, manifest or error detail may hold them.
+const assignedValue = text => /(["'])([^"']+)\1$/.exec(text)?.[2] ?? text.slice(text.indexOf('=') + 1);
+export const matchedTexts = buffer => [...new Set(matchesOf(textOf(buffer)).flatMap(match => match.kind === 'credential-assignment' ? [match.text, assignedValue(match.text)] : [match.text]))];
 
 // The team's scanner on one file: exit 0 clean, 1 a finding; anything else, a timeout or no start is an error. Its output
 // is not kept: it may repeat what it found.
@@ -78,12 +84,14 @@ export function checkBytes(buffer, { scanner = null, scratch = tmpdir() } = {}) 
   return { sha256, bytes: buffer.length, findings, scanner: scanned, clean: !findings.length && ['clean', 'not-configured'].includes(scanned.result) };
 }
 
-// What the prompt may never hold beyond the checks above: an absolute path of a root or of the home folder, and the
-// value of a declared environment variable.
+// What the prompt may never hold beyond the checks above: an absolute path of a root or of the home folder, the value of
+// a declared environment variable, and a text `matchedTexts` gave for a file the snapshot left out as flagged.
 export const MIN_VALUE = 6;
-export function exposureOf(text, { paths = [], values = [] }) {
-  const found = [];
+export function exposureOf(text, { paths = [], values = [], flagged = [] }) {
+  const found = [], each = (needles, kind) => {
+    for (const needle of needles.filter(item => typeof item === 'string' && item.length >= MIN_VALUE)) for (let i = text.indexOf(needle); i !== -1; i = text.indexOf(needle, i + 1)) found.push({ kind, line: lineAt(text, i) });
+  };
   for (const path of [...new Set([...paths, homedir()])].filter(Boolean)) for (let at = text.indexOf(path); at !== -1; at = text.indexOf(path, at + 1)) found.push({ kind: 'absolute-path', line: lineAt(text, at) });
-  for (const value of values.filter(item => typeof item === 'string' && item.length >= MIN_VALUE)) for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + 1)) found.push({ kind: 'environment-value', line: lineAt(text, at) });
+  each(values, 'environment-value'); each(flagged, 'left-out-value');
   return [...new Map(found.map(item => [`${item.line}\0${item.kind}`, item])).values()].sort((a, b) => a.line - b.line);
 }

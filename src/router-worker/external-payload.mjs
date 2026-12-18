@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { digest } from '../loop/contracts.mjs';
 import { fenced, lines } from './review-brief.mjs';
 import { checkBytes, exposureOf } from './external-disclosure.mjs';
-import { eligible, leftOutChanged, CONTROL } from './external-snapshot.mjs';
+import { eligible, leftOutChanged, flaggedValues, CONTROL } from './external-snapshot.mjs';
 import { CODES, reasonsOf, diffSection, evidenceOf } from './external-evidence.mjs';
 
 // ADR 0012 decisions 20 and 21: exactly what would leave the machine for an external review (the checked prompt; the
@@ -66,11 +66,14 @@ function render(input, diff, evidence) {
 }
 
 // The checks every outgoing message passes, on the buffer that would be sent.
-function outgoingChecks(buffer, { roots, env = {}, maxPromptBytes, scanner, scratch }) {
-  const found = [];
+function outgoingChecks(buffer, { roots, env = {}, maxPromptBytes, scanner, scratch, snapshot }) {
+  const found = [], flagged = flaggedValues(snapshot);
   if (buffer.length > maxPromptBytes) found.push([CODES.PAYLOAD_OVER_LIMIT, `${buffer.length} bytes, over maxPromptBytes ${maxPromptBytes}`]);
-  const exposed = exposureOf(buffer.toString('utf8'), { paths: roots, values: Object.values(env) });
-  if (exposed.length) found.push([CODES.EXPOSURE, where(exposed)]);
+  const exposed = exposureOf(buffer.toString('utf8'), { paths: roots, values: Object.values(env), flagged: flagged.texts });
+  const exposure = exposed.filter(item => item.kind !== 'left-out-value'), leftOutValues = exposed.filter(item => item.kind === 'left-out-value');
+  if (exposure.length) found.push([CODES.EXPOSURE, where(exposure)]);
+  if (leftOutValues.length) found.push([CODES.DISCLOSURE_FINDING, `${where(leftOutValues)} (a text of a file left out as flagged)`]);
+  if (flagged.lost.length) found.push([CODES.DISCLOSURE_ERROR, `${flagged.lost.length} file(s) left out as flagged changed or went since the snapshot, so the message cannot be checked for their texts: ${flagged.lost.slice(0, 5).join(', ')}`]);
   const checked = checkBytes(buffer, { scanner, scratch });
   if (checked.findings.length) found.push([CODES.DISCLOSURE_FINDING, where(checked.findings)]);
   if (checked.scanner.result === 'finding') found.push([CODES.DISCLOSURE_FINDING, 'the team scanner flagged the message']);
@@ -90,6 +93,7 @@ export const externalPayload = failClosed(input => {
   const resumed = tickets.filter(ticket => ticket.resume?.patch !== undefined).map(ticket => `${ticket.id} resumed earlier work: its held patch, held/${ticket.id}.patch, is below whole`);
   const diff = diffSection(diffs, path => eligible(snapshot, path), resumed);
   if (diff.foreign) return internal([[CODES.UNCERTAIN, `the diff given for ${diff.foreign.join(', ')} names another path, or a header the kit cannot parse`]]);
+  if (!Array.isArray(input.batchChanged)) return internal([[CODES.UNCERTAIN, 'the batch\'s record of changed paths, work set aside included, is not a list of paths']]);
   const evidence = evidenceOf(input, diff.omitted), touched = leftOutChanged(snapshot, input.batchChanged);
   const refusals = [...evidence.refusals, ...(touched.length ? [[CODES.REQUIRED_UNDELIVERABLE, `a ticket of the batch changed ${touched.length} path(s) left out of the snapshot: ${touched.slice(0, 5).join(', ')}`]] : [])];
   if (refusals.length) return internal(refusals);
@@ -99,9 +103,15 @@ export const externalPayload = failClosed(input => {
   if (found.length) return internal(found);
   const body = { schemaVersion: 1, stage: 'external-payload', runId: input.runId, reviewer: input.reviewer, attempt: input.attempt,
     payload: { sha256: checked.sha256, bytes: checked.bytes }, snapshot: { digest: snapshot.digest, files: snapshot.files.length, leftOut: snapshot.leftOut.length },
-    checks: { builtIn: 'clean', scanner: checked.scanner.result, snapshot: 'clean' }, required: evidence.entries, leftOut: snapshot.leftOut.map(({ path, reason }) => ({ path, reason })) };
+    checks: { builtIn: 'clean', scanner: checked.scanner.result, snapshot: 'clean' }, required: evidence.entries, leftOut: snapshot.leftOut.map(entry => ({ ...entry })) };
   return { route: 'external', buffer, sha256: checked.sha256, bytes: checked.bytes, manifest: { ...body, digest: digest(body) } };
 });
+
+// The sealed manifest's list of paths left out, or null when the manifest does not match its seal or the list its count.
+export const sealedLeftOut = manifest => {
+  const { digest: seal, ...body } = manifest ?? {};
+  return seal === digest(body) && Array.isArray(body.leftOut) && body.leftOut.length === body.snapshot?.leftOut ? body.leftOut : null;
+};
 
 // The kit's objection message (decision 6), checked as the bytes the second call would send: a quote of a path outside
 // the snapshot, an exposure or a finding keeps it from leaving.

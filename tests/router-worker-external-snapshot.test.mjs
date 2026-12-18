@@ -183,3 +183,32 @@ test('the product root spelled in another case still leaves the team root out', 
   assert.deepEqual(s.files.map(entry => entry.path), ['src/a.js']);
   assert.deepEqual([eligible(s, 'team/charter.md'), eligible(s, 'team/gone.md')], [false, false]);
 });
+
+test('a path not written in its one canonical relative form is never eligible as evidence, also once the file is gone', t => {
+  const root = product(t, { 'src/a.js': 'a\n', 'src/notes.txt': `${SYNTHETIC['credential-assignment#env']}\n`, '.codex/config.toml': 'model = "x"\n' });
+  const s = snap(t, root, temp(t, 'rw-ext-team-'));
+  rmSync(join(root, 'src/notes.txt')); rmSync(join(root, '.codex'), { recursive: true });
+  const aliases = ['./src/notes.txt', 'src//notes.txt', 'src/./notes.txt', 'src/notes.txt/', 'lib/../src/notes.txt', './.codex/config.toml', '.codex//config.toml', './src/a.js', 'src/gone/../never.js'];
+  assert.deepEqual(aliases.map(path => eligible(s, path)), aliases.map(() => false));
+  assert.deepEqual([eligible(s, 'src/a.js'), eligible(s, 'src/never.js')], [true, true]);
+});
+
+test('names are compared as one file system compares them: composed and decomposed Unicode, any case, the Kelvin sign', t => {
+  const kelvin = '.agents/sKills/x.md', composed = 'café.txt', decomposed = 'café.txt';
+  const root = product(t, { 'src/a.js': 'a\n', [kelvin]: 's\n', [composed]: `${SYNTHETIC['credential-assignment#env']}\n` }), team = temp(t, 'rw-ext-team-');
+  const s = snap(t, root, team);
+  assert.deepEqual(s.files.map(entry => entry.path), ['src/a.js']);
+  assert.deepEqual(reasons(s), [[kelvin, 'discovery'], [composed, 'flagged']]);
+  rmSync(join(root, composed));
+  const back = readSnapshot({ dir: s.dir, productRoot: root, teamRoot: team, leftOut: s.leftOut });
+  assert.deepEqual([composed, decomposed, decomposed.toUpperCase()].map(path => [eligible(s, path), eligible(back, path)]), [[false, false], [false, false], [false, false]]);
+});
+
+test('a clean snapshot entry whose name only differs in case from a path left out is not eligible', t => {
+  const root = product(t, { 'notes.txt': `${SYNTHETIC['credential-assignment#env']}\n` }), team = temp(t, 'rw-ext-team-');
+  const made = snap(t, root, team), parent = temp(t, 'rw-ext-snap-'), dir = join(parent, 'review');
+  mkdirSync(dir); writeFileSync(join(dir, 'Notes.txt'), 'clean\n');
+  const s = readSnapshot({ dir, productRoot: root, teamRoot: team, leftOut: made.leftOut });
+  assert.deepEqual(s.files.map(entry => entry.path), ['Notes.txt']);
+  assert.deepEqual([eligible(s, 'Notes.txt'), eligible(s, 'NOTES.TXT')], [false, false]);
+});

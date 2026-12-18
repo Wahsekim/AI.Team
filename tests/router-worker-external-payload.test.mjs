@@ -8,7 +8,7 @@ import { tmpdir, homedir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { externalPayload, objectionPayload } from '../src/router-worker/external-payload.mjs';
-import { makeSnapshot, removeSnapshot } from '../src/router-worker/external-snapshot.mjs';
+import { makeSnapshot, readSnapshot, removeSnapshot } from '../src/router-worker/external-snapshot.mjs';
 import { contentOf } from '../src/router-worker/batch.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 import { SYNTHETIC, at } from './support/external-synthetic.mjs';
@@ -137,7 +137,8 @@ test('a flagged or discovery file no ticket changed is left out, named by path a
 test('the evidence manifest lists every path left out and why, and counts them with the snapshot', t => {
   const fx = fixture(t, { 'src/a.js': 'a\n', '.agents/skills/s/SKILL.md': 's\n' }, { 'src/a.js': 'b\n', 'src/notes.txt': `${SYNTHETIC['identity-number']}\n` });
   const { manifest } = externalPayload(input(t, fx, { changed: ['src/a.js'] }));
-  assert.deepEqual(manifest.leftOut, [{ path: '.agents/skills/s/SKILL.md', reason: 'discovery' }, { path: 'src/notes.txt', reason: 'flagged' }]);
+  const checked = `sha256:${createHash('sha256').update(`${SYNTHETIC['identity-number']}\n`).digest('hex')}`;
+  assert.deepEqual(manifest.leftOut, [{ path: '.agents/skills/s/SKILL.md', reason: 'discovery' }, { path: 'src/notes.txt', reason: 'flagged', digest: checked }]);
   assert.equal(manifest.snapshot.leftOut, 2);
   assert.deepEqual(manifest.checks, { builtIn: 'clean', scanner: 'not-configured', snapshot: 'clean' });
 });
@@ -396,4 +397,40 @@ test('a required link that cannot be read when the manifest is built keeps the r
   const result = externalPayload(made);
   assert.deepEqual([result.route, codes(result)], ['internal', ['CONTENT_CHANGED']]);
   assert.match(result.reasons[0].detail, /src\/alias\.js/);
+});
+
+// Finding 1 of the review of slice X: a value of a file left out as flagged never leaves in another part of the message.
+const VALUE = at('Zq7v', 'Rm2p', 'Kx9w', 'Tb4n'), ASSIGNED = at('API_TOKEN', '=', VALUE);
+const printed = tail => [{ command: 'npm test', exit: 0, timedOut: false, tail }];
+
+test('a passing verification run that prints only the value of a credential in a file left out keeps the review internal; without it the review stays external', t => {
+  const fx = fixture(t, { 'src/a.js': 'a\n' }, { 'src/a.js': 'b\n', 'src/notes.txt': `${ASSIGNED}\n` });
+  const made = input(t, fx, { changed: ['src/a.js'] });
+  assert.deepEqual(made.snapshot.leftOut.map(entry => entry.path), ['src/notes.txt']);
+  const leaked = externalPayload({ ...made, verification: printed(`ok token ${VALUE}\n`) });
+  assert.deepEqual([leaked.route, codes(leaked)], ['internal', ['DISCLOSURE_FINDING']]);
+  assert.equal(JSON.stringify(leaked).includes(VALUE), false, 'the reason does not repeat the value');
+  assert.equal(externalPayload({ ...made, verification: printed('ok token printed elsewhere\n') }).route, 'external');
+});
+
+test('an objection holding the value of a credential in a file left out is refused, also on the snapshot read back; read back after the file changed or went, any objection is', t => {
+  const fx = fixture(t, { 'src/a.js': 'a\n' }, { 'src/a.js': 'b\n', 'src/notes.txt': `${ASSIGNED}\n` });
+  const made = input(t, fx, { changed: ['src/a.js'] }), manifest = externalPayload(made).manifest;
+  const object = (snapshot, message) => objectionPayload({ ...made, snapshot, message, quotedPaths: [] });
+  const back = () => readSnapshot({ dir: made.snapshot.dir, productRoot: fx.root, teamRoot: fx.team, leftOut: manifest.leftOut });
+  assert.equal(object(made.snapshot, 'The run printed nothing of note.').route, 'external');
+  assert.deepEqual(codes(object(made.snapshot, `Evidence: the run printed ${VALUE}.`)), ['DISCLOSURE_FINDING']);
+  assert.deepEqual(codes(object(back(), `Evidence: the run printed ${VALUE}.`)), ['DISCLOSURE_FINDING']);
+  assert.equal(object(back(), 'The run printed nothing of note.').route, 'external');
+  writeFileSync(join(fx.root, 'src/notes.txt'), at('API_TOKEN', '=', 'another-value-entirely\n'));
+  assert.deepEqual(codes(object(back(), 'The run printed nothing of note.')), ['DISCLOSURE_ERROR']);
+  rmSync(join(fx.root, 'src/notes.txt'));
+  const gone = object(back(), 'The run printed nothing of note.');
+  assert.deepEqual(codes(gone), ['DISCLOSURE_ERROR']);
+  assert.equal(JSON.stringify(gone).includes(VALUE), false);
+});
+
+test('a ticket\'s change to a path left out, written in the other Unicode form, keeps the review internal', t => {
+  undeliverable(touched(t, {}, { 'café.txt': `${SYNTHETIC['identity-number']}\n` }, ['café.txt']));
+  undeliverable(touched(t, {}, { 'docs/café.txt': `${SYNTHETIC['identity-number']}\n` }, ['DOCS/CAFÉ.TXT']));
 });

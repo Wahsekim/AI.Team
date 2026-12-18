@@ -1748,9 +1748,16 @@ below is written.
   each by path and reason, up to 8 KB of lines and then a count, and the
   manifest's `leftOut` lists them all. A path left out that the payload
   requires, or that any ticket of the batch changed (either name of a
-  rename, compared without case), keeps the review internal
+  rename, work set aside included, names compared in composed Unicode
+  without case), keeps the review internal
   (`REQUIRED_EXCLUDED`, `REQUIRED_UNDELIVERABLE`), as does a file the
-  scanner could not check (`DISCLOSURE_ERROR`). A refused payload, a held patch whose bytes
+  scanner could not check (`DISCLOSURE_ERROR`). A message to the reviewer
+  holding a text the built-in check matched in a flagged file, or a
+  credential's value alone, is a `DISCLOSURE_FINDING`; the texts stay in
+  memory, and the objection round finds them again in the product or stays
+  internal. Not closed: a flagged value in another form (encoded, split),
+  and a file only the team's scanner flags, which gives no text to look
+  for. A refused payload, a held patch whose bytes
   differ from the digest the batch froze, or evidence that cannot be read
   supersedes the claim and leaves the batch's failure as it was. Then the one
   first call runs for up to the frozen `timeoutSeconds` (900 by default, up
