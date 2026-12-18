@@ -106,12 +106,17 @@ test('another thread or a changed rollout escalates as unresolved', async t => {
   }
 });
 
-test('a rollout recording other permissions escalates as unresolved: before the objection is sent, or for the resumed turn', async t => {
+test('a rollout recording other permissions escalates as unresolved: before the objection is sent, telling that nothing was sent, or for the resumed turn', async t => {
   const roots = '(list => { list.find(item => item.type === "session_meta").payload.runtime_workspace_roots.push("/x"); return list; })';
   const policy = '(list => { list.find(item => item.type === "turn_context").payload.approval_policy = "on-request"; return list; })';
   for (const [alter, calls, sent] of [[{ first: roots }, [second(['withdrawn'])], 1], [{}, [{ ...second(['withdrawn']), alter: policy }], 2]]) {
     const r = await sealedExternal(t, { calls, alter: alter.first });
-    assert.equal((await r.object(objectionOf(ids(1)))).second.outcome, 'unaccepted');
+    const objected = await r.object(objectionOf(ids(1)));
+    assert.equal(objected.second.outcome, 'unaccepted');
+    if (sent === 1) {
+      assert.match(objected.next, /nothing was sent to the external reviewer/);
+      assert.doesNotMatch(objected.next, /went to the external reviewer's thread/);
+    } else assert.match(objected.next, /went to the external reviewer's thread/);
     unresolved(r, await r.judge(), ids(1), /^continuation refused: .*permissions/);
     assert.equal(r.s.callsOf().length, sent);
   }
