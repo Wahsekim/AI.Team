@@ -4,7 +4,7 @@ import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { overlap, plain } from './batch.mjs';
 import { byPerson, AT_TERMINAL } from './switch.mjs';
-import { resumedFrom, savedOrigins } from './earlier-runs.mjs';
+import { savedOriginsIn } from './earlier-runs.mjs';
 
 // ADR 0011, decisions 16 and 17, with the owner's rule of 2026-11-20: a ticket rejected, or whose review was not
 // obtained, in a second batch goes to the owner; one of each counts too. It is blocked, and so is every ticket related to it;
@@ -26,9 +26,9 @@ const append = (path, rows) => { if (rows.length) appendFileSync(path, rows.map(
 // changed and the resume its batch record froze.
 export function recordOutcomes({ instance, runId, reviewer, outcomes, tickets, at }) {
   mkdirSync(join(instance, 'reviews'), { recursive: true });
-  const seen = linesOf(join(instance, TICKETS)), entryOf = ticket => tickets.find(entry => same(entry.id, ticket));
+  const seen = linesOf(join(instance, TICKETS)), entryOf = ticket => tickets.find(entry => same(entry.id, ticket)), originsOf = savedOriginsIn(instance);
   const fresh = outcomes.filter(entry => !seen.some(line => same(line.ticket, entry.ticket) && line.runId === runId && line.reviewer === reviewer))
-    .map(({ ticket, outcome, finding }) => { const from = resumedFrom(instance, entryOf(ticket)?.resume); return { ticket, runId, reviewer, outcome, finding, ...(from ? { resumedFrom: from } : {}), at }; });
+    .map(({ ticket, outcome, finding }) => { const from = originsOf(entryOf(ticket)?.resume)[0] ?? null; return { ticket, runId, reviewer, outcome, finding, ...(from ? { resumedFrom: from } : {}), at }; });
   append(join(instance, TICKETS), fresh);
   const all = [...seen, ...fresh], known = linesOf(join(instance, ESCALATIONS)), raised = [];
   const names = entry => entry?.findings?.some(item => item.runId === runId && item.reviewer === reviewer);
@@ -120,8 +120,8 @@ export function blockedTickets({ instance, tickets, archived, open = openEscalat
     if (isAbsolute(path) || path.split(/[\\/]/).includes('..')) return null;
     try { const file = join(instance, path); return lstatSync(file).isFile() && realpathSync(file).startsWith(realpathSync(instance) + sep) ? bytesDigest(readFileSync(file)) : null; } catch { return null; }
   };
-  const graph = [...archived, ...tickets].map(ticket => {
-    const from = savedOrigins(instance, typeof ticket.resume === 'string' ? { patch: ticket.resume, digest: fileDigest(ticket.resume) } : ticket.resume).map(found => found.ticket);
+  const originsOf = savedOriginsIn(instance), graph = [...archived, ...tickets].map(ticket => {
+    const from = originsOf(typeof ticket.resume === 'string' ? { patch: ticket.resume, digest: fileDigest(ticket.resume) } : ticket.resume).map(found => found.ticket);
     return { ...ticket, from };
   });
   for (let grew = true; grew;) {

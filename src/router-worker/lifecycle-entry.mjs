@@ -97,7 +97,7 @@ export function closeEntry({ instanceRoot, entry, status, tokens, outcome, progr
   const filled = CLOSE_FIELDS.filter(name => fieldOf(lines, block, name) !== undefined);
   if (filled.length) return refused(`Entry [${NNN(n)}] already has ${filled.join(', ')}: close it by hand`);
   if (!estimate) return refused(`Entry [${NNN(n)}] has no Estimated tokens above zero to compute the variance from`);
-  const coach = roleOf(lines[block.start]) === COACH, given = wanted.length > 0 || noAdoption !== undefined;
+  const coach = roleOf(lines[block.start])?.toLowerCase() === COACH, given = wanted.length > 0 || noAdoption !== undefined;
   if (!coach && given) return refused(`--adoption and --no-adoption close only a Coach dispatch; entry [${NNN(n)}] is not one: nothing was written`);
   if (coach && wanted.length && noAdoption !== undefined) return refused(`A Coach close takes either ${FORMS}, not both: nothing was written`);
   if (coach && !given) return refused(`Entry [${NNN(n)}] is a Coach dispatch: its close names what was adopted, ${FORMS}; nothing was written`);

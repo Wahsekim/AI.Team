@@ -2,7 +2,7 @@
 // per ticket, and before counts the earlier runs of a ticket's work that the kit did not commit.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync, existsSync, mkdirSync, rmSync, chmodSync, statSync, mkdtempSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync, mkdirSync, rmSync, chmodSync, statSync, mkdtempSync, renameSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
@@ -266,6 +266,26 @@ test('left refuses during a review, while another command holds the lock, and fo
   try { assert.match(left(f).refused.reason, /lock on the product repository could not be taken/); } finally { releaseLease({ productRoot: f.product, lease: lease.lease.digest }); }
   assert.match(left(f, '--run', 'rw-none').refused.reason, /No batch rw-none is archived/);
   assert.deepEqual(changed(f), ['src/list/e.js']); assert.equal(existsSync(join(f.root, 'left')), false);
+});
+
+test('a resume whose bytes left saves in the same run links to that saved patch, not to a later run\'s copy, and checkOnly is still offered', async t => {
+  const f = live(t), asIs = { ...f, before: batch => beforeBatch({ runner: passing, ...f.common, batch, startAsIs: true }) };
+  // Batch rw-0: US-02's work, saved by left and moved out of left/ as the handoff patch it resumes next.
+  await runBatch(f, [ticket('US-02', ['src/list/b.js'])], { 'src/list/b.js': '// b\n' }, { runId: 'rw-0' });
+  assert.equal(abortBatch(f.common).errors, undefined); assert.equal(left(f).status, 0); settled(f, 'rw-0');
+  mkdirSync(join(f.root, 'handoff')); renameSync(join(f.root, 'left/rw-0/US-02.patch'), join(f.root, 'handoff/P.patch'));
+  // Batch rw-a: US-01, then US-02 resuming the handoff patch and leaving the same work; both pass and abort leaves them in the tree.
+  await runBatch(f, [ticket('US-01', ['src/list/a.js']), ticket('US-02', ['src/list/b.js'], { resume: 'handoff/P.patch', replan })], { 'src/list/a.js': '// a\n', 'src/list/b.js': '// b\n' }, { runId: 'rw-a' });
+  assert.equal(abortBatch(f.common).errors, undefined); settled(f, 'rw-a');
+  // Batch rw-z, later: US-03 runs, and the bytes of the handoff patch are saved as its left patch.
+  await runBatch(asIs, [ticket('US-03', ['src/list/c.js'])], { 'src/list/c.js': '// c\n' }, { runId: 'rw-z' });
+  assert.equal(abortBatch(f.common).errors, undefined); assert.equal(left(f, '--run', 'rw-z').status, 0);
+  copyFileSync(join(f.root, 'handoff/P.patch'), join(f.root, 'left/rw-z/US-03.patch'));
+  assert.deepEqual(changed(f), ['src/list/a.js', 'src/list/b.js']);
+  const saved = left(f, '--run', 'rw-a');
+  assert.equal(saved.status, 0, JSON.stringify(saved.refused));
+  assert.ok(readFileSync(join(f.root, 'left/rw-a/US-02.patch')).equals(readFileSync(join(f.root, 'handoff/P.patch'))), 'US-02 left the bytes it resumed');
+  assert.deepEqual(saved.out.tickets.map(entry => [entry.ticket, entry.patch, entry.checkOnly]), [['US-01', 'left/rw-a/US-01.patch', true], ['US-02', 'left/rw-a/US-02.patch', true]]);
 });
 
 test('the earlier runs frozen for a ticket are the newest twenty, oldest first, with how many there are', t => {

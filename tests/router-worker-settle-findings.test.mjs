@@ -8,7 +8,7 @@ import { afterBatch } from '../src/router-worker/batch-close.mjs';
 import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { SETTLE_FILE } from '../src/router-worker/batch.mjs';
-import { readFindings } from '../src/findings/store.mjs';
+import { readFindings, updateFindings, addFinding } from '../src/findings/store.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { ticket, live, engineRun, edits } from './fixtures/router-worker/review.mjs';
 
@@ -109,4 +109,58 @@ test('a register that cannot be written costs no settlement: the problem is reco
   assert.equal(record.register.added, null);
   assert.equal(record.register.found, 2);
   assert.match(record.register.problem, /findings\.json/);
+  const line = b.f.ledger().split('\n').find(entry => entry.includes(` BATCH ${b.open.runId} SETTLED `));
+  assert.match(line, /; findings register not written \(2 found\): findings\.json/);
+});
+
+test('a batch marked not metered whose register cannot be written names the failed write in its ledger line', async t => {
+  const b = await closed(t, { guardian: flagged, run: failingPwd });
+  writeFileSync(join(b.f.root, 'findings.json'), '{ not json');
+  const record = b.mark();
+  assert.equal(record.register.added, null);
+  const line = b.f.ledger().split('\n').find(entry => entry.includes(` BATCH ${b.open.runId} NOT METERED `));
+  assert.match(line, /; findings register not written \(2 found\): findings\.json/);
+});
+
+test('a written register is not named in the ledger line', async t => {
+  const b = await closed(t, { guardian: flagged, run: failingPwd });
+  b.settled();
+  assert.doesNotMatch(b.f.ledger(), /findings register/);
+});
+
+test('the same finding id in two brief attempts is two findings, each with its own ref', async t => {
+  const b = await closed(t), runId = b.open.runId;
+  b.jsonl('findings.jsonl', [finding(runId, 'security', 'TK-1', 'S-TK-1-1', 'accepted-by-author'), { ...finding(runId, 'security', 'TK-1', 'S-TK-1-1', 'accepted-by-author'), briefAttempt: 2 }]);
+  const record = b.settled();
+  assert.deepEqual(record.register, { found: 2, added: 2 });
+  const refs = sources(b.register());
+  assert.equal(new Set(refs).size, 2, JSON.stringify(refs));
+  assert.ok(refs.includes(`${runId} review TK-1 security S-TK-1-1`), 'the first attempt keeps the ref it had');
+});
+
+test('one finding written twice, its id in another case, and an outcome written twice are each one finding', async t => {
+  const b = await closed(t), runId = b.open.runId;
+  b.jsonl('findings.jsonl', [finding(runId, 'security', 'TK-1', 'S-TK-1-1', 'accepted-by-author'), finding(runId, 'security', 'TK-1', 's-tk-1-1', 'accepted-by-author')]);
+  assert.deepEqual(b.settled().register, { found: 1, added: 1 });
+  assert.deepEqual(sources(b.register()), [`${runId} review TK-1 security S-TK-1-1`]);
+  const c = await closed(t), other = c.open.runId;
+  c.jsonl('tickets.jsonl', [outcome(other, 'security', 'TK-1', 'rejected'), outcome(other, 'security', 'TK-1', 'rejected')]);
+  assert.deepEqual(c.settled().register, { found: 2, added: 1 });
+  assert.deepEqual(sources(c.register()), [`${other} review TK-1 security`]);
+});
+
+test('a later attempt\'s finding an older kit registered without its attempt is not registered again; with two attempts of one id the new refs are used', async t => {
+  const legacy = (b, runId) => updateFindings(b.f.root, before => ({ record: addFinding(before, { title: `Batch ${runId}: security rejected TK-1 on S-TK-1-1 (no-secret-in-log): S-TK-1-1 summary`,
+    foundBy: 'system', firstSeen: { kind: 'settlement', ref: `${runId} review TK-1 security S-TK-1-1` }, detection: null }, at).record, said: null }));
+  const second = runId => ({ ...finding(runId, 'security', 'TK-1', 'S-TK-1-1', 'accepted-by-author'), briefAttempt: 2 });
+  const b = await closed(t), runId = b.open.runId;
+  legacy(b, runId);
+  b.jsonl('findings.jsonl', [second(runId)]);
+  assert.deepEqual(b.settled().register, { found: 1, added: 0 });
+  assert.deepEqual(sources(b.register()), [`${runId} review TK-1 security S-TK-1-1`]);
+  const c = await closed(t), other = c.open.runId;
+  legacy(c, other);
+  c.jsonl('findings.jsonl', [finding(other, 'security', 'TK-1', 'S-TK-1-1', 'accepted-by-author'), second(other)]);
+  assert.deepEqual(c.settled().register, { found: 2, added: 1 });
+  assert.deepEqual(sources(c.register()), [`${other} review TK-1 security S-TK-1-1`, `${other} review TK-1 security attempt 2 S-TK-1-1`]);
 });

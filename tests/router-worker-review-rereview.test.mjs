@@ -2,7 +2,7 @@
 // triggers and declarations say, and that role's brief carries its earlier findings on the work.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, rmSync, mkdirSync, copyFileSync, readFileSync } from 'node:fs';
+import { existsSync, rmSync, mkdirSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AFTER_FILE, abortBatch } from '../src/router-worker/batch.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
@@ -63,6 +63,16 @@ test('a patch Security rejected is reviewed again by Security, with its finding 
   assert.ok(refusal(f.resolve()), 'nor a resolve');
   assert.equal(f.judge('security', transcriptOf(f, made)).outcome, 'accepted');
   assert.deepEqual(close(f, open.runId).commits.map(commit => commit.ticket), ['US-02'], 'Security\'s pass lets it through');
+});
+
+test('a hold by a role that is not a reviewer of the batch is named by after, not dropped silently', async t => {
+  const f = live(t), one = await heldOnce(f, () => sealFailing(f, 'security', 'US-01', SECRET));
+  // A role the kit no longer names a reviewer of held the work.
+  const outcomes = join(f.root, 'reviews/tickets.jsonl');
+  writeFileSync(outcomes, readFileSync(outcomes, 'utf8').replaceAll('"reviewer":"security"', '"reviewer":"auditor"'));
+  const { after } = await resumeIn(f, 'US-02', one.held);
+  assert.deepEqual(required(f), { 'US-02': [] });
+  assert.ok(after.next.some(line => line.includes(`US-02 resumes work held by auditor's review of US-01 in batch ${one.runId}`)), JSON.stringify(after.next));
 });
 
 test('a hold from a finding the reviewer kept is reviewed again by that reviewer once the owner acknowledged it, with its last word', async t => {

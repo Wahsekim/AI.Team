@@ -109,14 +109,17 @@ export function settleAborted(instance, ids) {
   for (const id of ids) {
     const dir = join(instance, ARCHIVE, id), keptAt = join(dir, 'reviews.json'), kept = readJSON(keptAt);
     if (!readJSON(join(dir, 'abandoned.json'))?.unsettled) continue;
-    const open = Object.values(kept?.reviews ?? {}).filter(record => record?.intent || ['provisional', 'objected'].includes(record?.state)).map(record => record.reviewer);
+    const openIn = record => Object.values(record?.reviews ?? {}).filter(review => review?.intent || ['provisional', 'objected'].includes(review?.state)).map(review => review.reviewer);
+    const open = openIn(kept);
     if (kept && !open.length) continue;
     const batch = readJSON(join(dir, 'batch.json')), after = readJSON(join(dir, 'after.json'));
     try {
       need(intact(batch, 'batch-open') && intact(after, 'batch-closed') && batch.runId === after.runId && batch.runId === id, 'its archived batch records were changed');
       settleOpen({ instance, batch, after, cause: 'abort', keptAt });
     } catch (error) {
-      const covered = (kept?.entries ?? []).filter(entry => open.includes(entry?.reviewer)).flatMap(entry => entry.tickets ?? []).map(item => item?.id);
+      // A review this retry finalized before another failed covers nothing now.
+      const now = readJSON(keptAt), still = now && openIn(now).length ? openIn(now) : open;
+      const covered = (kept?.entries ?? []).filter(entry => still.includes(entry?.reviewer)).flatMap(entry => entry.tickets ?? []).map(item => item?.id);
       const tickets = (covered.length ? covered : (batch?.tickets ?? []).map(item => item?.id)).filter(item => typeof item === 'string');
       owed.push({ id, reason: plain(error?.message ?? String(error)).slice(0, 300), ticket: tickets[0], tickets, paths: [] });
     }
