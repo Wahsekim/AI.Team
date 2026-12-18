@@ -557,6 +557,18 @@ test('a passing verification run printing only the value of a credential in a fi
   }
 });
 
+test('a passing verification run printing only the credential of a header in a file left out launches no call', async t => {
+  for (const kind of ['authorization-header', 'cookie-header']) {
+    const credential = SYNTHETIC[kind].split(/[ =]/).at(-1), r = await routed(t, { commands: ["sed 's/.*[ =]//' notes/scratch.txt"] });
+    mkdirSync(join(r.f.product, 'notes')); writeFileSync(join(r.f.product, 'notes/scratch.txt'), `${SYNTHETIC[kind]}\n`);
+    const done = await r.route('security'), claim = r.claims('security').at(-1);
+    internalBrief(done);
+    assert.equal(claim.reason.code, 'DISCLOSURE_FINDING', kind);
+    assert.equal(JSON.stringify(r.state()).includes(credential), false, 'no record repeats the credential');
+    assert.equal(r.s.callsOf().length, 0, kind);
+  }
+});
+
 // Finding 3: the batch's changed paths include work set aside, so a failed ticket's change to a path left out counts.
 const failedOn = (files, before = {}, removed = []) => async f => {
   for (const [path, body] of Object.entries(before)) { mkdirSync(join(f.product, path, '..'), { recursive: true }); writeFileSync(join(f.product, path), body); }

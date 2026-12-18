@@ -434,3 +434,23 @@ test('a ticket\'s change to a path left out, written in the other Unicode form, 
   undeliverable(touched(t, {}, { 'café.txt': `${SYNTHETIC['identity-number']}\n` }, ['café.txt']));
   undeliverable(touched(t, {}, { 'docs/café.txt': `${SYNTHETIC['identity-number']}\n` }, ['DOCS/CAFÉ.TXT']));
 });
+
+// Round 2: the credential of a recognized header, printed or quoted without its header.
+const aloneOf = kind => SYNTHETIC[kind].split(/[ =]/).at(-1);
+
+test('the credential of a header in a file left out, printed alone by a passing run or quoted alone by an objection, also on the snapshot read back, keeps the message from leaving', t => {
+  for (const kind of ['authorization-header', 'cookie-header']) {
+    const credential = aloneOf(kind), fx = fixture(t, { 'src/a.js': 'a\n' }, { 'src/a.js': 'b\n', 'src/notes.txt': `${SYNTHETIC[kind]}\n` });
+    const made = input(t, fx, { changed: ['src/a.js'] }), first = externalPayload(made);
+    assert.deepEqual([first.route, made.snapshot.leftOut.map(entry => entry.path)], ['external', ['src/notes.txt']], kind);
+    const leaked = externalPayload({ ...made, verification: printed(`ok ${credential}\n`) });
+    assert.deepEqual([leaked.route, codes(leaked)], ['internal', ['DISCLOSURE_FINDING']], kind);
+    assert.equal(JSON.stringify(leaked).includes(credential), false, 'the reason does not repeat the credential');
+    const back = readSnapshot({ dir: made.snapshot.dir, productRoot: fx.root, teamRoot: fx.team, leftOut: first.manifest.leftOut });
+    const object = (snapshot, message) => objectionPayload({ ...made, snapshot, message, quotedPaths: [] });
+    for (const snapshot of [made.snapshot, back]) {
+      assert.deepEqual(codes(object(snapshot, `Evidence: the run printed ${credential}.`)), ['DISCLOSURE_FINDING'], kind);
+      assert.equal(object(snapshot, 'The run printed nothing of note.').route, 'external', kind);
+    }
+  }
+});

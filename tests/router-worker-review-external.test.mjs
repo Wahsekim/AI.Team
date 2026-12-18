@@ -21,7 +21,7 @@ import { live, ticket, runBatch, refusal } from './fixtures/router-worker/review
 import { sealedReview, contest } from './fixtures/router-worker/dialogue.mjs';
 import { setup, turn, until, THREAD, OTHER } from './support/codex-harness.mjs';
 import { FRESH } from './support/second-answer.mjs';
-import { at } from './support/external-synthetic.mjs';
+import { SYNTHETIC, at } from './support/external-synthetic.mjs';
 
 const EXTERNAL = fileURLToPath(new URL('../src/router-worker/review-external.mjs', import.meta.url));
 const ROUTE_ANSWER = fileURLToPath(new URL('./support/route-answer.mjs', import.meta.url));
@@ -374,6 +374,22 @@ test('an objection quoting a verification run whose output holds the value of a 
   assert.equal(objected.message.includes(VALUE), true, 'the objection quotes a run the first payload did not hold');
   unresolved(r, objected.verdict, ids(1), /^not obtained: DISCLOSURE_FINDING/);
   assert.equal(r.s.callsOf().length, 1);
+});
+
+test('an objection quoting a verification run whose output holds only the credential of a header in a file left out launches no continuation', async t => {
+  for (const kind of ['authorization-header', 'cookie-header']) {
+    const credential = SYNTHETIC[kind].split(/[ =]/).at(-1);
+    const r = await sealedExternal(t, { commands: ['cat probe.txt 2>/dev/null; true'], batch: committed({ 'src/notes.txt': `${SYNTHETIC[kind]}\n` }) });
+    writeFileSync(join(r.f.product, 'probe.txt'), `printed ${credential}\n`);
+    const other = await r.route('architect', { tickets: ['US-01'] });
+    assert.equal(other.errors, undefined, JSON.stringify(other.errors));
+    assert.equal(r.s.callsOf().length, 1, 'the brief whose run printed the credential went internal');
+    const objected = await r.object({ contested: [contest(ids(1)[0], { evidence: [{ run: 'architect-1-1' }] })] });
+    assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
+    assert.equal(objected.message.includes(credential), true, 'the objection quotes a run the first payload did not hold');
+    unresolved(r, objected.verdict, ids(1), /^not obtained: DISCLOSURE_FINDING/);
+    assert.equal(r.s.callsOf().length, 1, kind);
+  }
 });
 
 test('an objection whose sealed manifest lost its list of paths left out launches no continuation', async t => {
