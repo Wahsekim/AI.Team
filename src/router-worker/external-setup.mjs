@@ -16,7 +16,7 @@ const userBase = () => userInfo().homedir;
 const quoted = text => `'${text.replaceAll("'", `'\\''`)}'`;
 export const loginCommand = home => `CODEX_HOME=${quoted(home)} codex login`;
 
-// The setup base as a path with no link, which an external claim records for the disposal of its review's place.
+// The setup base as a path with no link: an external claim records it, and disposal compares it with its own.
 export const setupBase = (base = userBase()) => realpathSync(base);
 export function setupPaths(instance, base = userBase()) {
   const key = createHash('sha256').update(realpathSync(instance)).digest('hex').slice(0, 16);

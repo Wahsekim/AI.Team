@@ -29,12 +29,12 @@ export function live(t, { commands = COMMANDS, blank = false } = {}) {
   const common = { teamRoot: f.kit, instanceRoot: f.root }, projectsRoot = join(f.base, 'projects');
   return { ...f, common, projectsRoot, commands: confirmed,
     // The commands' run on the base tree is tested on its own, with the real runner (router-worker-batch-baseline.test.mjs).
-    before: batch => beforeBatch({ ...common, batch, runner: passing }),
+    before: (batch, extra = {}) => beforeBatch({ ...common, batch, runner: passing, ...extra }),
     brief: (reviewer, tickets) => reviewBrief({ ...common, reviewer, ...(tickets ? { tickets } : {}) }),
     judge: (reviewer, transcript, report, accept) => judgeReview({ ...common, reviewer, transcript, projectsRoot, ...(report ? { report } : {}), ...(accept ? { accept } : {}) }),
     noAnswer: (reviewer, reason) => recordNoAnswer({ ...common, reviewer, reason, projectsRoot }),
     resolve: () => resolveBatch(common),
-    commit: notVerified => commitBatch({ ...common, notVerified }), state: () => readBoundary(f.root)?.state, ledger: () => f.read('pm-decisions.md'),
+    commit: (notVerified, extra = {}) => commitBatch({ ...common, notVerified, ...extra }), state: () => readBoundary(f.root)?.state, ledger: () => f.read('pm-decisions.md'),
     lines: file => existsSync(join(f.root, file)) ? f.read(file).split('\n').filter(Boolean).map(line => JSON.parse(line)) : [] };
 }
 export const changed = f => git(f.product, 'status', '--porcelain', '--untracked-files=all').split('\n').filter(Boolean).map(line => line.slice(3)).sort();

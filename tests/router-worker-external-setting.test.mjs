@@ -7,7 +7,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_SETTING, RELEASED, SETTING_FILE, TIMEOUT_SECONDS, PROMPT_BYTES, readSetting, effectiveSetting, frozenSetting, routedSetting, PROFILED_PLATFORMS, installSetting, settingLine } from '../src/router-worker/external-setting.mjs';
+import { DEFAULT_SETTING, RELEASED, SETTING_FILE, TIMEOUT_SECONDS, PROMPT_BYTES, readSetting, effectiveSetting, frozenSetting, routedSetting, platformProblem, PROFILED_PLATFORMS, installSetting, settingLine } from '../src/router-worker/external-setting.mjs';
 import { BATCH_FILE } from '../src/router-worker/batch.mjs';
 import { readStatus } from '../src/router-worker/batch-status.mjs';
 import { digest } from '../src/loop/contracts.mjs';
@@ -323,3 +323,11 @@ for (const [name, target] of LINKS) {
     assert.match(r.out, /FAIL - external-reviewer: profiles\/external-reviewer\.json is not a regular file/);
   });
 }
+
+test('a launch also needs the running platform to have a reviewer profile, while a record frozen elsewhere is still read for accounting', () => {
+  const on = { ...DEFAULT_SETTING, released: true, profiled: true }, record = { setting: on, digest: digest(on) };
+  assert.equal(platformProblem('darwin'), null);
+  assert.match(platformProblem('linux'), /^linux has no reviewer permission profile/);
+  assert.equal(typeof platformProblem(), process.platform === 'darwin' ? 'object' : 'string', 'the running platform by default');
+  assert.deepEqual(routedSetting(record), on, 'settlement and the dashboard read the record as before, on any platform');
+});

@@ -8,7 +8,7 @@ import { nativeExecutable } from '../src/router-worker/native-executable.mjs';
 import { CONFIG_TOML, REVIEWER_CONFIG_TOML, MACHINE_CONFIG, machineConfigFound, DENIED, deniedFor } from '../src/router-worker/codex-home.mjs';
 import { batchFailure } from '../src/router-worker/external-call-state.mjs';
 import { at } from './support/external-synthetic.mjs';
-import { setup, fellBack, ok } from './support/codex-harness.mjs';
+import { setup, fellBack, ok, turn, SECOND, THREAD } from './support/codex-harness.mjs';
 
 const header = (size, fill) => { const bytes = Buffer.alloc(size); fill(bytes); return bytes; };
 const elf = (type, machine, magic = 0x7f, elfClass = 2) => header(64, b => { b[0] = magic; b.write('ELF', 1); b[4] = elfClass; b[5] = 1; b.writeUInt16LE(type, 16); b.writeUInt16LE(machine, 18); });
@@ -311,4 +311,49 @@ test('a place whose real path lies under a denied prefix is refused before anyth
   fellBack(assert, result, 'executable');
   assert.match(result.detail, /\/private\/tmp/);
   assert.deepEqual([...s.probesOf(), ...s.callsOf()], []);
+});
+
+// The snapshot, HOME or TMPDIR put back as a link to a real folder beside the place.
+const linked = (s, dir) => { const aside = join(s.base, `aside-${dir.split('/').at(-1)}`); if (existsSync(dir)) renameSync(dir, aside); else mkdirSync(aside); symlinkSync(aside, dir); return aside; };
+
+test('right before the first call, the snapshot, HOME and TMPDIR must be real folders directly under the place: a link launches nothing', async t => {
+  for (const which of ['snapshot', 'userHome', 'tmp']) {
+    const s = setup(t, [ok]);
+    linked(s, s.paths[which]);
+    const result = await s.first();
+    fellBack(assert, result, 'executable');
+    assert.match(result.detail, /link|real folder/, which);
+    assert.deepEqual(s.callsOf(), [], which);
+    assert.equal(batchFailure(s.ids.instance, 'run-1')?.failure, 'executable', which);
+  }
+});
+
+test('right before the continuation, also from a kit started again, a snapshot replaced by a link launches nothing', async t => {
+  const s = setup(t, [ok, { session: true, events: turn(), last: SECOND }]);
+  assert.equal((await s.first()).outcome, 'answered');
+  linked(s, s.paths.snapshot);
+  const child = s.kit('second', 'objection');
+  await new Promise(done => child.on('exit', done));
+  const settled = s.state().calls['security-1-second']?.result;
+  assert.equal(settled?.outcome, 'unaccepted', JSON.stringify(settled));
+  assert.equal(settled.condition, 'call'); assert.equal(settled.failure, 'executable');
+  assert.equal(s.callsOf().length, 1, 'no continuation is launched');
+  assert.ok(!existsSync(join(s.home, `${THREAD}.claim`)), 'the thread\'s claim is let go');
+});
+
+test('each entry of the home has the type measured, and only the measured database families are allowed', async t => {
+  const file = path => writeFileSync(path, ''), dir = path => mkdirSync(path);
+  const cases = [['state_5.sqlite', dir], ['queue_1.sqlite-wal', dir], ['installation_id', dir], ['history.jsonl', dir], ['models_cache.json', dir],
+    [`${'0'.repeat(8)}-0000-7000-8000-000000000009.claim`, dir], ['sessions', file], ['log', file], ['tmp', file], ['x_1.sqlite', file], ['x_1.sqlite-shm', file]];
+  for (const [name, plant] of cases) {
+    const s = setup(t, [ok]);
+    plant(join(s.home, name));
+    const result = await s.first();
+    fellBack(assert, result, 'executable');
+    assert.ok(result.detail.includes(name), name);
+    assert.deepEqual([...s.probesOf(), ...s.callsOf()], [], name);
+  }
+  const s = setup(t, [ok]);
+  for (const stem of ['state', 'logs', 'goals', 'memories', 'queue', 'thread_history', 'agent_message_board']) file(join(s.home, `${stem}_1.sqlite`));
+  assert.equal((await s.first()).outcome, 'answered');
 });

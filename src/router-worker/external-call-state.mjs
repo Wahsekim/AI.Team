@@ -5,7 +5,7 @@ import { RUN_ID, EXTERNAL_FILE, ARCHIVE, RECORDS } from './batch.mjs';
 import { STOPPED } from './external-call-shapes.mjs';
 import { routedSetting } from './external-setting.mjs';
 import { removeSnapshot } from './external-snapshot.mjs';
-import { setupPaths } from './external-setup.mjs';
+import { setupPaths, setupBase } from './external-setup.mjs';
 
 // ADR 0012 decisions 18 and 22: the external calls of a batch, kept beside its review records and archived with them as
 // external.json. The file names its run: a later batch reads none of an earlier one's state, so the next batch tries the
@@ -125,9 +125,13 @@ export function settleStopped(instance, runId) {
 
 const isDir = path => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
+// The archive keeps no reviews.json when the batch ended before any verdict was recorded.
+const NO_VERDICT = Symbol('no reviews.json');
+const keptAt = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch (error) { return error.code === 'ENOENT' ? NO_VERDICT : null; } };
 // A review that is final in the run's readable reviews.json, or that reached no state there (a call stopped before any
-// verdict, a brief aborted before judgment), does not continue.
+// verdict, a brief aborted before judgment, a batch archived before its first verdict), does not continue.
 const doneIn = (kept, runId, reviewer) => {
+  if (kept === NO_VERDICT) return true;
   if (kept?.runId !== runId) return false;
   const reviews = kept.reviews ?? {};
   if (typeof reviews !== 'object' || Array.isArray(reviews)) return false;
@@ -135,7 +139,7 @@ const doneIn = (kept, runId, reviewer) => {
   const record = reviews[reviewer], { digest: recorded, ...body } = record ?? {};
   return record?.stage === 'review-state' && record.state === 'final' && recorded === digest(body);
 };
-// The setup base the review's external claim recorded when its place was made, or null.
+// The setup base the review's external claim recorded when its place was made, or null; disposal only compares it.
 const baseOf = claims => (Array.isArray(claims) ? claims.find(claim => claim?.route === 'external' && typeof claim.setupBase === 'string' && isAbsolute(claim.setupBase))?.setupBase ?? null : null);
 const removeEach = paths => { for (const path of paths) try { if (isDir(path)) removeSnapshot(path); else rmSync(path, { force: true }); } catch { /* left for the next before */ } };
 // The place loses its snapshot, HOME and TMPDIR, then itself and its run's folder once empty. A folder above it that is a
@@ -147,23 +151,28 @@ function disposePlace(paths, dir) {
   for (const path of [paths.place, dirname(paths.place)]) try { rmdirSync(path); } catch { /* not empty, or left for the next before */ }
 }
 // Once the run is archived, a review done in its archived records does not continue. Each review with an external claim
-// loses its place, found from the setup base the claim recorded, and the schemas in its team folder; it keeps the streams,
-// last messages and stderr the records name by path and digest. Only a batch frozen with routing on is disposed of; nothing
-// is reached through a link, and nothing in the kit-owned Codex home is touched. Best effort: what is left is finished by
-// the next before.
-export function disposeRun(instance, runId) {
+// loses its place and the schemas in its team folder; it keeps the streams, last messages and stderr the records name by
+// path and digest. The setup base is the disposal's own, as a launch takes it (the account's home unless a test names
+// one): a claim that recorded another base, one reached through a link included, is skipped and named in what this
+// returns. Only a batch frozen with routing on is disposed of; nothing is reached through a link, and nothing in the
+// kit-owned Codex home is touched. Best effort: what is left is finished by the next before.
+export function disposeRun(instance, runId, testOnlyBase) {
   const archive = join(instance, ARCHIVE, runId);
-  if (!RUN_ID.test(runId) || !isDir(archive) || !routedSetting(readJSON(join(archive, 'batch.json'))?.externalReviewer)) return;
-  const kept = readJSON(join(archive, 'reviews.json')), claims = storedAt(join(archive, 'external.json'), runId).state?.claims ?? {};
+  if (!RUN_ID.test(runId) || !isDir(archive) || !routedSetting(readJSON(join(archive, 'batch.json'))?.externalReviewer)) return [];
+  let base;
+  try { base = setupBase(testOnlyBase); } catch (error) { return [`run ${runId}: the setup base cannot be read (${error.code ?? 'unknown'}); no review place was disposed of`]; }
+  const kept = keptAt(join(archive, 'reviews.json')), claims = storedAt(join(archive, 'external.json'), runId).state?.claims ?? {}, skipped = [];
   const teamSide = [join(instance, 'reviews'), join(instance, 'reviews', 'external'), join(instance, 'reviews', 'external', runId)].every(isDir);
   for (const [key, list] of Object.entries(claims)) {
-    const [, reviewer, attempt] = /^([a-z]+)-([1-9]\d*)$/.exec(key) ?? [], base = baseOf(list);
-    if (!reviewer || !Number.isSafeInteger(Number(attempt)) || !base || !doneIn(kept, runId, reviewer)) continue;
+    const [, reviewer, attempt] = /^([a-z]+)-([1-9]\d*)$/.exec(key) ?? [], recorded = baseOf(list);
+    if (!reviewer || !Number.isSafeInteger(Number(attempt)) || !recorded || !doneIn(kept, runId, reviewer)) continue;
+    if (recorded !== base) { skipped.push(`${key} of run ${runId}: its claim names another setup base than ${base}; its review place was not disposed of`); continue; }
     let paths, dir;
     try { paths = reviewPaths({ instance, runId, reviewer, attempt: Number(attempt), base }); dir = setupPaths(instance, base).dir; } catch { continue; }
     disposePlace(paths, dir);
     if (teamSide && isDir(paths.root)) discard({ first: paths.first.schema, second: paths.second.schema });
   }
+  return skipped;
 }
 
 // Decision 22 per thread: the one rollout of the thread, its size and digest, taken after a first call the kit watched to

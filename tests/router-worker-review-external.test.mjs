@@ -45,7 +45,7 @@ async function sealedExternal(t, { high = 'high', calls = [], batch = twoTickets
   const { home } = setupPaths(f.root, base);
   mkdirSync(home, { recursive: true, mode: 0o700 }); writeFileSync(join(home, 'auth.json'), '{"synthetic":"login made by the owner"}\n', { mode: 0o600 });
   const setting = { ...DEFAULT_SETTING, roles: ['security', 'architect'], timeoutSeconds: 60, released: true, profiled: true };
-  const testOnly = { setting, base, identify: candidate => candidate.equals(bytes) };
+  const testOnly = { setting, base, platform: 'darwin', identify: candidate => candidate.equals(bytes) };
   const routed = await routeBrief({ ...f.common, reviewer: 'security', testOnly });
   assert.equal(routed.verdict?.provider, 'codex', JSON.stringify(routed.errors ?? routed.fallback));
   const paths = reviewPaths({ instance: f.root, runId: ran.open.runId, reviewer: 'security', attempt: 1, base });
@@ -124,7 +124,7 @@ function objecting(t, r, { when, nth, pause, out } = {}) {
     fs.unlinkSync = path => { unlink(path);
       if (input.pause && objected && !paused && String(path).endsWith('.release-lock')) { paused = true; fs.writeFileSync(input.pause, ''); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000); } };
     syncBuiltinESMExports();
-    const result = await objectExternal({ ...input.options, testOnly: { setting: input.setting, base: input.base, identify: candidate => candidate.equals(bytes) } });
+    const result = await objectExternal({ ...input.options, testOnly: { setting: input.setting, base: input.base, platform: 'darwin', identify: candidate => candidate.equals(bytes) } });
     if (input.out) fs.writeFileSync(input.out, JSON.stringify(result));`;
   const options = { ...r.f.common, reviewer: 'security', objection: objectionOf(ids(1)) };
   const child = spawn(process.execPath, ['--input-type=module', '-e', runner, JSON.stringify({ codex: r.s.pin.path, when, nth, pause, out, setting: r.setting, base: r.base, options })], { stdio: 'ignore' });
@@ -339,4 +339,12 @@ test('a review record that cannot be trusted is reported by review with no trans
   assert.match(objected.errors?.[0]?.reason ?? '', new RegExp(`${VERDICTS_FILE.replace('.', '\\.')} was changed`), JSON.stringify(objected));
   assert.doesNotMatch(JSON.stringify(objected), /SendMessage/);
   assert.equal(r.s.callsOf().length, 1);
+});
+
+test('on a platform with no reviewer profile, the continuation is not launched: every contested finding escalates and names the platform', async t => {
+  const r = await sealedExternal(t, { calls: [second(['withdrawn'])] });
+  const objected = await objectExternal({ ...r.f.common, reviewer: 'security', objection: objectionOf(ids(1)), testOnly: { ...r.testOnly, platform: 'linux' } });
+  unresolved(r, objected.verdict, ids(1), /^not obtained: .*linux/);
+  assert.equal(r.s.callsOf().length, 1);
+  assert.equal(r.state().calls['security-1-second'], undefined, 'no continuation is recorded');
 });

@@ -137,14 +137,15 @@ export function treeEntriesOf(product, sha, paths) {
   return pick(paths, entryLines(listed.stdout, 2));
 }
 // The records of a batch leave the team's root in one move, so a batch is either open or archived.
-export function archiveBatch(instance, runId, records, sources) {
+// What disposal skipped is returned for the command's output.
+export function archiveBatch(instance, runId, records, sources, testOnlyBase) {
   const final = join(instance, ARCHIVE, runId), staging = join(instance, ARCHIVE, `.${runId}.tmp`);
   rmSync(staging, { recursive: true, force: true }); mkdirSync(staging, { recursive: true });
   for (const [name, record] of Object.entries(records)) writeFileSync(join(staging, name), JSON.stringify(record, null, 2) + '\n');
   for (const [name, file] of Object.entries(sources)) if (exists(join(instance, file))) copyFileSync(join(instance, file), join(staging, name));
   renameSync(staging, final);
   for (const file of Object.values(sources)) rmSync(join(instance, file), { recursive: true, force: true });
-  disposeRun(instance, runId);
+  return disposeRun(instance, runId, testOnlyBase);
 }
 
 function checkProduct(product, startAsIs) {
@@ -409,7 +410,7 @@ function withinReview(batch, review, authorization, history, routed) {
   return estimate;
 }
 
-export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = false, manifest, runner, canSleep }) {
+export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = false, manifest, runner, canSleep, testOnlyBase }) {
   let lease = null, opened = false, instance, productRoot;
   // The draft's problems found from the plan checks to the lock, answered with any refusal that comes after them.
   const applied = [], problems = [];
@@ -426,7 +427,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     let archives; try { archives = readdirSync(join(instance, ARCHIVE), { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name); } catch (error) { need(error.code === 'ENOENT', `${ARCHIVE}/ cannot be listed (${error.code}): no archived batch could be checked. Nothing was started`); archives = []; }
     // ADR 0012, decision 5: reviews an abort could not finalize are finalized here first; what is still owed holds only the tickets they cover.
     const owed = settleAborted(instance, archives.filter(id => !id.startsWith('.')));
-    for (const id of archives.filter(id => !id.startsWith('.'))) disposeRun(instance, id);
+    const disposal = archives.filter(id => !id.startsWith('.')).flatMap(id => disposeRun(instance, id, testOnlyBase));
     const unsettled = archives.filter(id => !id.startsWith('.') && exists(join(instance, ARCHIVE, id, 'after.json')) && !settles(readJSON(join(instance, ARCHIVE, id, 'settlement.json')), id)).sort();
     need(!unsettled.length, `The usage of ${unsettled.length === 1 ? 'batch' : 'batches'} ${unsettled.slice(0, 5).map(plain).join(', ')} was not settled. Settle it first: rw-batch.mjs settle METER.json --instance <instance-root> --run ${plain(unsettled[0])}; if it cannot be measured: rw-batch.mjs settle --not-metered "<reason>" --instance <instance-root> --run ${plain(unsettled[0])}`);
     // Each archive's batch record is read once here; one that cannot be read is kept, as null, for the commits made outside the kit.
@@ -609,7 +610,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     writeFileSync(join(instance, LAUNCH_FILE), script);
     writeFileSync(join(instance, BATCH_FILE), JSON.stringify(record, null, 2) + '\n', { flag: 'wx' });
     lease = null; opened = false; applied.length = 0;
-    return record;
+    return disposal.length ? { ...record, disposal } : record;
   } catch (error) {
     const stuck = applied.reverse().filter(plan => !revertResume(productRoot, plan)).map(plan => plain(plan.patch));
     const note = stuck.length ? ` The patch ${stuck.join(', ')} was applied and could not be taken back out of the product work tree; discard what it changed before the next batch.` : '';
@@ -626,7 +627,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
 
 // Clears a batch that will not be run, or what a "before" that died left behind: the boundary is closed, this
 // team's lock is released and the batch record removed. It checks nothing about the work; that is "after".
-export function abortBatch({ teamRoot, instanceRoot }) {
+export function abortBatch({ teamRoot, instanceRoot, testOnlyBase }) {
   try {
     let instance;
     try { instance = instanceOf(resolve(teamRoot), instanceRoot); } catch (error) { need(false, `The two-root layout is required (${error.message})`); }
@@ -668,8 +669,8 @@ export function abortBatch({ teamRoot, instanceRoot }) {
       const stamp = new Date().toISOString(), note = { schemaVersion: 1, stage: 'batch-archived-without-commit', runId: id, archivedAt: stamp, commitsMade: made, held: holds, ...(unsettled ? { unsettled } : {}), boundary: boundary ? 'closed' : 'not-restored', lockReleased,
         next: `${hooksMoved}${work}: ${traced ? `save the work each ticket left as a patch, out of the work tree, with: ${LEFT_COMMAND}, then commit by hand on the working branch, or discard, only what belongs to no ticket${stuck.length ? '; a ticket left in the work tree that no review passed is never committed by hand: once the cause named below is gone, left saves it, unless abort already saved its patch' : ''}` : unknown}.${named}${out.length || stuck.length || aside.length ? ' A held patch comes back as the resume of a ticket of a later batch, where it is checked and reviewed as that ticket\'s work.' : ''}${boundary ? '' : ' The write-boundary file is missing or was changed: the owner rebuilds it with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>'}` };
       appendFileSync(join(instance, LEDGER), `${stamp.slice(0, 10)} BATCH ${id} ARCHIVED WITHOUT COMMIT by rw-batch.mjs abort: the batch was not finished by the kit. ${work}${traced ? '' : `: ${unknown}`}.${named}\n`);
-      archiveBatch(instance, id, { 'abandoned.json': { ...note, digest: digest(note) } }, recordsFor(record));
-      return { ...note, digest: digest(note) };
+      const disposal = archiveBatch(instance, id, { 'abandoned.json': { ...note, digest: digest(note) } }, recordsFor(record), testOnlyBase);
+      return { ...note, digest: digest(note), ...(disposal.length ? { disposal } : {}) };
     }
     need(exists(join(instance, BATCH_FILE)) || ours || open, 'There is no batch to abort');
     if (open) closeBoundary({ teamRoot: instance });

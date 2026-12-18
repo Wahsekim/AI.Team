@@ -9,7 +9,7 @@ import { keptOf, firstOf, completeOpen } from './review-dialogue.mjs';
 import { objectReview } from './review-objection.mjs';
 import { finish, addedOf, acceptedOf } from './review-answer.mjs';
 import { leased } from './review-route.mjs';
-import { routedSetting } from './external-setting.mjs';
+import { routedSetting, platformProblem } from './external-setting.mjs';
 import { setupPaths, readPin } from './external-setup.mjs';
 import { reviewPaths, currentClaim, callOf } from './external-call-state.mjs';
 import { requiredNow } from './external-inputs.mjs';
@@ -88,6 +88,8 @@ const continuing = new WeakSet();
 async function continued({ instance, batch, ids, options, objection, objected, testOnly }) {
   const context = waiting(options), setting = settingOf(batch, testOnly), paths = reviewPaths({ instance, ...ids, base: testOnly.base }), claim = currentClaim(instance, ids, context.brief.briefDigest);
   if (!setting) return { reason: 'the external reviewer\'s frozen setting is off' };
+  const off = platformProblem(testOnly.platform);
+  if (off) return { reason: off };
   if (claim?.route !== 'external' || !claim.manifest) return { reason: 'the review has no external claim with a sealed payload' };
   let snapshot;
   try { snapshot = readSnapshot({ dir: paths.snapshot, productRoot: batch.productRoot, teamRoot: instance }); } catch (error) { return { reason: `the snapshot cannot be read (${error.code ?? error.message})` }; }

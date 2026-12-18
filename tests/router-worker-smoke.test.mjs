@@ -274,12 +274,13 @@ async function externalSmoke(t, { calls = [answered(), answered(turn(OTHER))], r
   mkdirSync(home, { recursive: true, mode: 0o700 }); writeFileSync(join(home, 'auth.json'), '{"synthetic":"login made by the owner"}\n', { mode: 0o600 });
   const rows = [];
   for (const reviewer of ['security', 'architect']) {
-    const made = await routeBrief({ ...f.common, reviewer, testOnly: { base, identify: candidate => candidate.equals(bytes) } });
+    const made = await routeBrief({ ...f.common, reviewer, testOnly: { base, platform: 'darwin', identify: candidate => candidate.equals(bytes) } });
     assert.equal(made.errors, undefined, JSON.stringify(made.errors));
     if (made.verdict) continue;
     const file = byFile(f, made); assert.equal(f.judge(reviewer, file).outcome, 'accepted'); rows.push([file, made.record.wrapper]);
   }
-  assert.equal(f.resolve().errors, undefined); assert.equal(f.commit().errors, undefined);
+  // Disposal takes its setup base from its caller: this commit names the test's.
+  assert.equal(f.resolve().errors, undefined); assert.equal(f.commit(undefined, { testOnlyBase: base }).errors, undefined);
   const meter = versioned(withReviewers(meterOf({ ...f, open, guardianBrief }, [12000, 6000, 5000]), rows), '9.9.9');
   assert.equal(settle(f, meter, open.runId).errors, undefined);
   attest(f, open.runId);

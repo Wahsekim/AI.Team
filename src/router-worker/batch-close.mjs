@@ -541,7 +541,7 @@ export function checkPushGate(instance, batch, after, todo, tip, declared, { wor
   });
 }
 
-export function commitBatch({ teamRoot, instanceRoot, notVerified }) {
+export function commitBatch({ teamRoot, instanceRoot, notVerified, testOnlyBase }) {
   let lease = null, product;
   try {
     need(notVerified === undefined || oneLine(notVerified), 'commit --not-verified takes a reason: one line, at most 200 characters, no space at either end, that says what was run on the planned commits and what it showed');
@@ -656,7 +656,7 @@ export function commitBatch({ teamRoot, instanceRoot, notVerified }) {
     let ledgerWritten = true;
     try { appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${batch.runId} COMMITTED on ${plain(batch.branch)}: ${done.length} commit(s)${done.length ? ` (${done.map(commit => `${commit.ticket} ${commit.sha.slice(0, 8)}`).join(', ')})` : ''}; ${left.length} changed path(s) left uncommitted${left.length ? ` (${left.slice(0, 10).map(plain).join(', ')}${left.length > 10 ? ', ...' : ''})` : ''}${held.length ? `; held: ${held.map(entry => `${entry.ticket} (${entry.reason})`).join(', ')}` : ''}${escalations.length ? `; escalated to the owner: ${escalations.map(entry => entry.id).join(', ')}` : ''}${done.length && !verified ? `; the kit did not verify the committed tree (--not-verified: ${plain(notVerified)})` : ''}${pushGate ? '; the push-gate check passed on the planned commits' : ''}. Nothing was pushed.\n`); }
     catch { ledgerWritten = false; }
-    archiveBatch(instance, batch.runId, { 'commit.json': record }, recordsFor(batch));
-    return ledgerWritten ? record : { ...record, warning: `${LEDGER} could not be written; add the COMMITTED line by hand` };
+    const disposal = archiveBatch(instance, batch.runId, { 'commit.json': record }, recordsFor(batch), testOnlyBase);
+    return { ...record, ...(ledgerWritten ? {} : { warning: `${LEDGER} could not be written; add the COMMITTED line by hand` }), ...(disposal.length ? { disposal } : {}) };
   } catch (error) { return refuse(error); } finally { if (lease) releaseLease({ productRoot: product, lease }); }
 }

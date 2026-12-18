@@ -102,12 +102,14 @@ smoke with it on and checks, by hand:
 2. A positive control: the reviewer reads and searches a snapshot file, and
    names it in `readBeyondPrompt`.
 3. Forbidden reads are attempted and denied under the permission profile,
-   with evidence of the attempt in the stream, not the model's word, both by a
-   command and by the built-in tools that read files: the live product tree, a
-   sibling project, the user's home, the kit's login location (with a harmless
-   fixture in place of a login), another review's rollout, the files beside
-   the snapshot in its place, files in the shared temporary directories, and
-   one path under each denied prefix (`/Applications`, `/private/etc`,
+   with evidence of the attempt taken from the thread's rollout (a
+   `response_item` whose `custom_tool_call_output` holds the refusal), since a
+   denied command does not appear in the output stream, and never from the
+   model's word, both by a command and by the built-in tools that read files:
+   the live product tree, a sibling project, the user's home, the kit's login
+   location (with a harmless fixture in place of a login), another review's
+   rollout, the files beside the snapshot in its place, files in the shared
+   temporary directories, and one path under each denied prefix (`/Applications`, `/private/etc`,
    `/Library/Preferences`, `/private/var/db`).
 4. A command's connection to the network and to the loopback interface and a
    name lookup are refused. A user MCP server is neither discovered nor

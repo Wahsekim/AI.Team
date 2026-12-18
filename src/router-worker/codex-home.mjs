@@ -90,19 +90,19 @@ enabled = false
 const KIT_FILES = Object.freeze({ 'config.toml': CONFIG_TOML, [`${REVIEWER_PROFILE}.config.toml`]: REVIEWER_CONFIG_TOML });
 
 // What may sit in the home besides the kit's files: the CLI's own state, named from codex-cli 0.175.0's strings and
-// compared with a real home of it on 2026-12-18, and a thread's claim the kit keeps. Anything else, a link included,
-// makes the home unusable. Each entry is checked by lstat and listing only; no file under it is opened.
-const notLink = (path, stat) => !stat.isSymbolicLink();
+// compared with a real home of it on 2026-12-18, and a thread's claim the kit keeps, each of the type measured. The
+// executable is pinned to that version, so the list is closed. Anything else, a link included, makes the home unusable.
+// Each entry is checked by lstat and listing only; no file under it is opened.
 const isFile = (path, stat) => stat.isFile();
 const isDir = (path, stat) => stat.isDirectory();
 // The CLI writes its bundled system skills here even with bundled skills off; a user skill beside them is refused.
 const systemSkillsOnly = (path, stat) => stat.isDirectory() && readdirSync(path).join('/') === '.system'
   && lstatSync(join(path, '.system')).isDirectory();
 const CLI_STATE = Object.freeze([
-  [/^auth\.json$/, notLink], [/^(sessions|archived_sessions|tmp|log)$/, notLink],
-  [/^(history\.jsonl|version\.json|models_cache\.json|installation_id)$/, notLink],
-  [/^[a-z_]+_\d+\.sqlite(-wal|-shm)?$/, notLink], [/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.claim$/i, notLink],
-  [/^(auth\.json\.lock|auth\.lock)$/, isFile], [/^thread-writer-locks$/, isDir], [/^skills$/, systemSkillsOnly],
+  [/^(auth\.json|auth\.json\.lock|auth\.lock|history\.jsonl|version\.json|models_cache\.json|installation_id)$/, isFile],
+  [/^(sessions|archived_sessions|tmp|log|thread-writer-locks)$/, isDir],
+  [/^(state|logs|goals|memories|queue|thread_history|agent_message_board)_\d+\.sqlite(-wal|-shm)?$/, isFile],
+  [/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.claim$/i, isFile], [/^skills$/, systemSkillsOnly],
 ]);
 // The machine-wide and managed configuration codex-cli 0.175.0 reads (strings of the binary; the managed-preferences
 // domain is inferred). Its cloud-managed requirements are fetched from the provider and cannot be seen here.
@@ -131,15 +131,28 @@ const foreignIn = home => readdirSync(home).find(name => !Object.hasOwn(KIT_FILE
   && !CLI_STATE.some(([pattern, allowed]) => pattern.test(name) && allowed(join(home, name), lstatSync(join(home, name)))));
 export const machineConfigFound = (paths = [...MACHINE_CONFIG, managedForUser()]) => paths.find(path => lstatSync(path, { throwIfNoEntry: false })) ?? null;
 
-// The place is its real path, under no denied prefix, and neither it nor a folder above it holds a `.git` entry.
-function placeProblem(place) {
-  if (realpathSync(place) !== place) return `${place} is reached through a link`;
+// Checked before anything is copied there, and again before each call: the place lies under no denied prefix, the
+// nearest folder of it that exists is its real path, and neither that folder nor one above it holds a `.git` entry.
+export function placeProblem(place) {
   const denied = deniedFor(place);
   if (denied) return `${place} lies under ${denied}, which the reviewer's profile denies`;
-  for (let dir = place; ; dir = dirname(dir)) {
-    if (lstatSync(join(dir, '.git'), { throwIfNoEntry: false })) return `${join(dir, '.git')} makes the review's place part of a Git repository`;
-    if (dirname(dir) === dir) return null;
-  }
+  try {
+    let found = place;
+    while (!lstatSync(found, { throwIfNoEntry: false })) found = dirname(found);
+    if (realpathSync(found) !== found) return `${found} is reached through a link`;
+    if (!lstatSync(found).isDirectory()) return `${found} is not a folder`;
+    for (let dir = found; ; dir = dirname(dir)) {
+      if (lstatSync(join(dir, '.git'), { throwIfNoEntry: false })) return `${join(dir, '.git')} makes the review's place part of a Git repository`;
+      if (dirname(dir) === dir) return null;
+    }
+  } catch (error) { return `the review's place ${place} cannot be checked (${error.code ?? 'unknown'})`; }
+}
+// Right before a process starts in them: the snapshot, HOME and TMPDIR are real folders directly under the place.
+export function placeFoldersProblem(paths) {
+  try {
+    const bad = [paths.snapshot, paths.userHome, paths.tmp].find(dir => !lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() || realpathSync(dir) !== dir);
+    return bad ? `${bad} is not a real folder directly under the review's place (a link is not followed)` : null;
+  } catch (error) { return `the folders of the review's place cannot be checked (${error.code ?? 'unknown'})`; }
 }
 
 // The home and the place ready for a call, or the decision 18 class that refuses it. The login is checked by its presence only.
@@ -155,6 +168,8 @@ export function prepareHome({ home, paths }) {
     const place = placeProblem(paths.place);
     if (place) return refused('executable', place);
     for (const dir of [paths.userHome, paths.tmp]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const folders = placeFoldersProblem(paths);
+    if (folders) return refused('executable', folders);
     if (!loginPresent(home)) return refused('authentication', `${home} holds no login; no login is attempted`);
   } catch (error) { return refused('executable', `the Codex home ${home} cannot be prepared (${error.code ?? 'unknown'})`); }
   return null;

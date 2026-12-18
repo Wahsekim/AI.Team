@@ -52,6 +52,8 @@ const profiledOn = platform => PROFILED_PLATFORMS.includes(platform);
 // The frozen record keeps the profile's values, the kit's release and whether this platform has a reviewer permission
 // profile (amendment of 2026-12-18); effectiveSetting reads such a record.
 export const frozenSetting = (setting, platform = process.platform) => { const frozen = { ...setting, released: RELEASED, profiled: profiledOn(platform) }; return { setting: frozen, digest: digest(frozen) }; };
+// A launch, first call or continuation, also needs the running platform to have the profile; a record is read on any platform.
+export const platformProblem = (platform = process.platform) => profiledOn(platform) ? null : `${platform} has no reviewer permission profile (only macOS has one); nothing is launched`;
 export const effectiveSetting = frozen => ({ ...frozen, enabled: frozen.enabled && frozen.released && frozen.profiled === true });
 // Decision 17 routes only on a frozen record read strictly: the three flags exactly true and the digest the setting's own.
 export const routedSetting = record => { const setting = record?.setting; return setting?.enabled === true && setting.released === true && setting.profiled === true && record.digest === digest(setting) ? setting : null; };
