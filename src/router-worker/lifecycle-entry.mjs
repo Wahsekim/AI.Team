@@ -34,6 +34,8 @@ const entriesOf = (lines, n) => lines.flatMap((line, start) => {
 const fieldOf = (lines, { start, end }, name) => lines.slice(start + 1, end + 1).find(line => line.startsWith(`- ${name}:`))?.slice(name.length + 3).trim();
 // The text values, each one line; the first that is not is named.
 const unfit = values => Object.entries(values).find(([, value]) => value !== undefined && !oneLine(value))?.[0];
+// The rule validate-team.sh lifecycle-method applies to the written line.
+const METHOD = /^(none|[A-Za-z0-9][A-Za-z0-9._\/@-]*)[ \t]*(\(.*\))?[ \t]*(#.*)?$/;
 const COUNTER_TEXT = `a value would be read as the "Next NNN to assign" counter line: reword it; nothing was written`;
 
 // Appends the entry the counter numbers, with Status spawned, and advances the counter.
@@ -41,6 +43,7 @@ export function openEntry({ instanceRoot, role, name, brief, method, estimate, s
   const bad = unfit({ role, name, brief, method, ticket, review, model, reasoning, spawnedBy });
   if (bad) return refused(`${bad} must be one line of at most 200 characters, without control characters`);
   if (count(estimate) === null || count(subDecisions) === null) return refused('--estimate and --sub-decisions are whole numbers');
+  if (!METHOD.test(method)) return refused('--method is a method id or none, a reason may follow in parentheses (validate-team lifecycle-method: "- Method: <id> | none")');
   const text = readLifecycle(instanceRoot);
   if (text === null) return refused(`${LIFECYCLE} cannot be read`);
   const counters = lifecycleCounters(instanceRoot, text);

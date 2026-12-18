@@ -4,6 +4,8 @@ import { git, isRepositoryRoot } from './lease.mjs';
 import { BATCH_FILE, AFTER_FILE, ARCHIVE, defaultBranches } from './batch.mjs';
 import { nextLifecycleNumber, LIFECYCLE } from './lifecycle-counter.mjs';
 import { loadReview, flagPaths, isReviewListError } from './review-triggers.mjs';
+import { readSetting, frozenSetting, routedSetting } from './external-setting.mjs';
+import { setupStatus } from './external-setup.mjs';
 
 // The live smoke batch (docs/design/router-worker/smoke.md): one ticket that writes one Markdown note where the kit's own
 // triggers require every reviewer, with a relative link for after's document check. The batch then runs as any other.
@@ -36,7 +38,15 @@ function linkTarget(productRoot) {
 }
 const stampOf = at => at.toISOString().replace(/[-:]/g, '').slice(0, 15).toLowerCase();
 
-export function planSmoke({ instance, command, method, sensitive = [], now = new Date() }) {
+// The smoke reaches every reviewer: with the external reviewer on, its instance setup is checked as status checks it (existence only).
+function externalReady(instance, base, identify, platform) {
+  const { setting, refusal } = readSetting(instance);
+  need(!refusal, refusal);
+  if (!routedSetting(frozenSetting(setting, platform))) return;
+  const status = setupStatus(instance, base, identify);
+  need(!status.todo.length, `The external reviewer is on for this instance but its setup is not ready (${status.pinProblem ?? status.executableProblem ?? status.homeProblem ?? (status.homeExists ? 'no login in its Codex home' : 'no Codex home')}): run node kit/scripts/external-reviewer.mjs setup --instance <instance-root> and log in (${status.todo.join('; ')}), or set "enabled" to false in profiles/external-reviewer.json, then plan again`);
+}
+export function planSmoke({ instance, command, method, sensitive = [], now = new Date(), testOnlyBase, testOnlyIdentify, testOnlyPlatform }) {
   try {
     const profile = readJSON(join(instance, MODE_FILE)), limits = profile?.limits;
     need(profile?.mode === 'router-worker' && profile.status === 'live', 'The team is not live in Router/Worker mode; the smoke batch runs only on a live Router/Worker team (team-mode.mjs switch router-worker)');
@@ -49,6 +59,7 @@ export function planSmoke({ instance, command, method, sensitive = [], now = new
     need(!defaultBranches(productRoot).includes(branch), `The product repository is on its default branch (${branch}); the smoke commits a file, so the owner names a scratch branch for it, and the PM checks it out before planning`);
     // A branch that tracks another branch is shared work, not a scratch branch: the smoke's commit would land there.
     const upstream = git(productRoot, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', `${branch}@{upstream}`)?.trim();
+    externalReady(instance, testOnlyBase, testOnlyIdentify, testOnlyPlatform);
     const allowed = Array.isArray(limits?.allowedCommands) ? limits.allowedCommands : [];
     need(allowed.length, 'The team has no confirmed verification command (allowedCommands is empty); the owner confirms one with team-mode.mjs limits at a terminal');
     const verify = command ?? allowed[0];
@@ -65,14 +76,15 @@ export function planSmoke({ instance, command, method, sensitive = [], now = new
     need(!missing.length, `${path} does not require ${missing.join(', ')} under the review triggers; the smoke must exercise every reviewer. The kit's triggers changed: update FOLDER in smoke-plan.mjs`);
     const used = archived.flatMap(({ record }) => (record.tickets ?? []).map(entry => SMOKE_ID.exec(entry?.id ?? '')?.[1])).filter(Boolean).map(Number);
     const id = `SMOKE-${Math.max(0, ...used) + 1}`, target = linkTarget(productRoot), link = posix.relative(posix.dirname(path), target), lifecycle = nextLifecycleNumber(instance);
+    // No nextLifecycleNumber in the plan: before takes the ledger's number when it runs, so entries opened in between do not make it stale.
     // Every acceptance item is one the checker can prove by reading the note; which files changed is the kit's to prove (WRITE_OUTSIDE_PATHS in after; one-commit in verify).
     const batch = { tickets: [{ id, title: 'Kit smoke note', goal: `Write a short session note at ${path} to prove a live batch end to end`,
       acceptance: [`${path} exists and holds about 10 lines of Markdown: a title, the date, and a sentence saying it is a kit smoke note`, `The note links to ${target} with the relative link [${target}](${link})`],
       paths: [path], estimate: estimateOf(limits), methods: { check: chosen } }],
-    verificationCommands: [verify], sensitivePaths, nextLifecycleNumber: lifecycle };
+    verificationCommands: [verify], sensitivePaths };
     writeFileSync(join(instance, SMOKE_FILE), JSON.stringify(batch, null, 2) + '\n');
     return { file: join(instance, SMOKE_FILE), ticket: id, path, link: target, branch, reviewers: flagged.required, because: flagged.because.map(entry => `${entry.reviewer} by ${entry.trigger}`),
-      method: chosen, verificationCommand: verify, nextLifecycleNumber: lifecycle,
+      method: chosen, verificationCommand: verify,
       ...(upstream ? { warning: `The product is on ${branch}, which tracks ${upstream}: the smoke commits a file on it. Unless the owner named this branch for the smoke, cut a scratch branch from the default branch (git -C <product> switch --no-track -c chore/kit-smoke-<date> <default branch>) and plan again` } : {}),
       ...(lifecycle === null ? { notice: `${LIFECYCLE} has no "Next NNN to assign" line: fill nextLifecycleNumber in ${SMOKE_FILE} before step 1` } : {}),
       steps: [
