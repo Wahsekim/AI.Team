@@ -112,20 +112,22 @@ test('an invalid second answer escalates every contested finding as invalid', as
 });
 
 // A kit process of its own running the objection to the Security review. With `nth`, it is killed at the nth rename onto
-// rw-batch-external.json, `before` or `after` it. With `pause`, it writes that file and waits three seconds at the first
-// release of the product's lease after the objection is recorded.
-function objecting(t, r, { when, nth, pause } = {}) {
+// rw-batch-external.json, `before` or `after` it, or that rename throws (`throw`). With `pause`, it writes that file and waits
+// three seconds at the first release of the product's lease after the objection is recorded. With `out`, the result is
+// written there.
+function objecting(t, r, { when, nth, pause, out } = {}) {
   const runner = `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; import { objectExternal } from ${JSON.stringify(EXTERNAL)};
     const input = JSON.parse(process.argv[1]), bytes = fs.readFileSync(input.codex), rename = fs.renameSync, unlink = fs.unlinkSync; let n = 0, objected = false, paused = false;
     fs.renameSync = (from, to) => { const hit = input.nth && String(to).endsWith('/${EXTERNAL_FILE}') && ++n === input.nth;
-      if (hit && input.when === 'before') process.kill(process.pid, 'SIGKILL'); rename(from, to); if (hit && input.when === 'after') process.kill(process.pid, 'SIGKILL');
+      if (hit && input.when === 'before') process.kill(process.pid, 'SIGKILL'); if (hit && input.when === 'throw') throw new Error('the disk refused the write'); rename(from, to); if (hit && input.when === 'after') process.kill(process.pid, 'SIGKILL');
       if (String(to).endsWith('/${VERDICTS_FILE}')) objected = true; };
     fs.unlinkSync = path => { unlink(path);
       if (input.pause && objected && !paused && String(path).endsWith('.release-lock')) { paused = true; fs.writeFileSync(input.pause, ''); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000); } };
     syncBuiltinESMExports();
-    await objectExternal({ ...input.options, testOnly: { setting: input.setting, base: input.base, identify: candidate => candidate.equals(bytes) } });`;
+    const result = await objectExternal({ ...input.options, testOnly: { setting: input.setting, base: input.base, identify: candidate => candidate.equals(bytes) } });
+    if (input.out) fs.writeFileSync(input.out, JSON.stringify(result));`;
   const options = { ...r.f.common, reviewer: 'security', objection: objectionOf(ids(1)) };
-  const child = spawn(process.execPath, ['--input-type=module', '-e', runner, JSON.stringify({ codex: r.s.pin.path, when, nth, pause, setting: r.setting, base: r.base, options })], { stdio: 'ignore' });
+  const child = spawn(process.execPath, ['--input-type=module', '-e', runner, JSON.stringify({ codex: r.s.pin.path, when, nth, pause, out, setting: r.setting, base: r.base, options })], { stdio: 'ignore' });
   t.after(() => child.kill('SIGKILL'));
   return { child, ended: new Promise(done => child.on('exit', (code, signal) => done(signal ?? code))) };
 }
@@ -156,6 +158,20 @@ test('after a kill between the continuation and the judgement, judging records t
   assert.equal(r.state().calls['security-1-second'].result.outcome, 'answered');
   finalAs(await r.judge(), 'second-answer');
   assert.deepEqual(r.results(), [['S-US-01-1', 'withdrawn']]);
+  assert.equal(r.s.callsOf().length, 2);
+});
+
+test('an objection whose continuation is sent and then fails to settle says the objection may have reached the reviewer and names the judging command', async t => {
+  const r = await sealedExternal(t, { calls: [second(['withdrawn'])] }), out = join(r.s.base, 'objected.json');
+  // The second write of the state during the objection: the launch, then the call's result.
+  assert.equal(await objecting(t, r, { when: 'throw', nth: 2, out }).ended, 0);
+  const objected = JSON.parse(readFileSync(out, 'utf8'));
+  assert.equal(r.s.callsOf().length, 2, 'the continuation was launched');
+  assert.equal(objected.second?.outcome, 'unsettled', JSON.stringify(objected));
+  assert.doesNotMatch(objected.next, /nothing was sent/);
+  assert.match(objected.next, /may have reached the external reviewer/);
+  assert.match(objected.next, /rw-batch\.mjs review --reviewer security --instance <instance-root>/);
+  unresolved(r, await r.judge(), ids(1), /^not obtained: .*stopped/);
   assert.equal(r.s.callsOf().length, 2);
 });
 
@@ -297,4 +313,30 @@ test('a kill during the continuation, then Architect routed first: the stopped s
   assert.equal(r.state().calls['security-1-second'].stopped, true); assert.equal(r.state().failure, null);
   unresolved(r, await r.judge(), ids(1), /^not obtained: .*stopped/);
   assert.equal(r.s.callsOf().length, 3);
+});
+
+test('an objection whose continuation throws before launch says nothing went to the thread and names the judging command', async t => {
+  const r = await sealedExternal(t, { calls: [second(['kept'])] });
+  const state = r.state(), [claim] = state.claims['security-1'];
+  writeFileSync(join(r.f.root, EXTERNAL_FILE), JSON.stringify({ ...state, claims: { ...state.claims, 'security-1': [{ ...claim, seq: 5 }] } }));
+  const objected = await r.object(objectionOf(ids(1)));
+  assert.equal(objected.second?.outcome, 'not-launched', JSON.stringify(objected));
+  assert.doesNotMatch(objected.next, /went to the external reviewer's thread/);
+  assert.match(objected.next, /nothing was sent/);
+  assert.match(objected.next, /rw-batch\.mjs review --reviewer security --instance <instance-root>/);
+  assert.equal(r.s.callsOf().length, 1);
+});
+
+test('a review record that cannot be trusted is reported by review with no transcript, not taken for an internal review', async t => {
+  const r = await sealedExternal(t), file = join(r.f.root, VERDICTS_FILE), kept = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...kept, entries: kept.entries.map(entry => ({ ...entry, judgedAt: 'changed' })) }));
+  const cli = spawnSync(process.execPath, [join(r.f.kit, 'scripts/rw-batch.mjs'), 'review', '--reviewer', 'security', '--instance', r.f.root], { encoding: 'utf8' });
+  assert.doesNotMatch(cli.stderr, /^usage:/);
+  const printed = JSON.parse(cli.stderr);
+  assert.equal(printed.errors?.[0]?.code, 'REVIEW_REFUSED', cli.stderr);
+  assert.match(printed.errors[0].reason, new RegExp(`${VERDICTS_FILE.replace('.', '\\.')} was changed`));
+  const objected = await r.object(objectionOf(ids(1)));
+  assert.match(objected.errors?.[0]?.reason ?? '', new RegExp(`${VERDICTS_FILE.replace('.', '\\.')} was changed`), JSON.stringify(objected));
+  assert.doesNotMatch(JSON.stringify(objected), /SendMessage/);
+  assert.equal(r.s.callsOf().length, 1);
 });

@@ -362,6 +362,32 @@ test('A review archived before it is final keeps its scratch folders until a lat
   ok(abortBatch(r.f.common));
 });
 
+test('A review folder whose reviewer has no state in the archived reviews.json is disposed of; one in a run whose reviews.json cannot be read is kept', async t => {
+  for (const readable of [true, false]) {
+    const r = await externalBatch(t), paths = r.paths('architect');
+    assert.equal((await r.route('security')).verdict?.provider, 'codex');
+    // What a call stopped before any verdict, or a brief aborted before judgment, leaves.
+    for (const dir of [paths.snapshot, paths.userHome, paths.tmp]) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'left.txt'), 'left\n'); }
+    ok(r.f.resolve()); ok(r.f.commit());
+    assert.equal(r.archived('reviews.json').reviews.architect, undefined, 'Architect reached no state');
+    if (readable) { assert.deepEqual([paths.snapshot, paths.userHome, paths.tmp].filter(existsSync), []); continue; }
+    for (const dir of [paths.snapshot, paths.userHome, paths.tmp]) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'left.txt'), 'left\n'); }
+    writeFileSync(join(r.f.root, 'batches', r.open.runId, 'reviews.json'), '{ not json');
+    disposeRun(r.f.root, r.open.runId);
+    assert.ok([paths.snapshot, paths.userHome, paths.tmp].every(existsSync), 'an unreadable reviews.json disposes of nothing');
+  }
+});
+
+test('Before leaves a review folder whose attempt number is not a safe integer and still opens the next batch', async t => {
+  const r = await committedExternal(t), stray = join(r.f.root, 'reviews', 'external', r.open.runId, 'architect-9007199254740992');
+  mkdirSync(join(stray, 'snapshot'), { recursive: true }); writeFileSync(join(stray, 'snapshot', 'left.txt'), 'left\n');
+  ok(markNotMetered({ ...r.f.common, reason: 'not measured in this test', runId: r.open.runId }));
+  git(r.f.product, 'checkout', '-q', '--', '.'); git(r.f.product, 'clean', '-fdq');
+  ok(await r.f.before({ ...batchOf(ticket('US-03', [PATH])), verificationCommands: r.f.commands }));
+  assert.equal(readFileSync(join(stray, 'snapshot', 'left.txt'), 'utf8'), 'left\n', 'the stray folder is untouched');
+  ok(abortBatch(r.f.common));
+});
+
 test('A routed role\'s estimate row names its provider when no warning is made', () => {
   const review = { reviewers: ['security', 'architect'], triggers: [{ id: 'auth', match: { contains: ['auth'] }, reviewers: ['security', 'architect'] }] };
   const estimate = reviewEstimate({ review, tickets: [{ id: 'US-01', paths: ['src/auth1.js'], declared: [] }], authorization: 300000, history: [], routed: ['security'] });

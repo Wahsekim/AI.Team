@@ -1789,3 +1789,34 @@ test('For a batch frozen off, the page differs from that one only by the Externa
   assert.equal(html.split(row).length, 2, 'the row is there once')
   assert.equal(pageDigest(html.replace(row, '')), NO_EXTERNAL_PAGE)
 })
+
+test('A fallback claim whose reason has no string code shows no fallback, and nothing reads undefined', () => {
+  const inst = externalRun(instance()), file = join(inst, 'batches', RUN2, 'external.json')
+  editJSON(join(inst, 'batches', RUN2, 'reviews.json'), r => ({ ...r, entries: [...r.entries, finalization('security', 'passed')] }))
+  for (const reason of ['timeout', { code: 7 }, { row: 'Timeout reached or process stalls' }]) {
+    editJSON(file, s => ({ ...s, claims: { ...s.claims, 'architect-1': [s.claims['architect-1'][0], { ...s.claims['architect-1'][1], reason }] } }))
+    const snap = collect(inst, OPTS)
+    assert.deepEqual(ticket(snap).review.reviewers.value.find(v => v.name === 'architect'), { name: 'architect', verdict: 'passed' }, JSON.stringify(reason))
+    assert.doesNotMatch(render(snap), /undefined/, JSON.stringify(reason))
+  }
+})
+
+test('A frozen setting whose digest does not match, or that holds no roles list, shows the External reviewer row as unavailable and the page still builds', () => {
+  const inst = externalRun(instance()), batch = join(inst, 'batches', RUN2, 'batch.json')
+  const noRoles = (({ roles, ...setting }) => setting)(SETTING(true, true).setting)
+  for (const frozen of [{ ...SETTING(true, true), digest: digest({ other: true }) }, { setting: noRoles, digest: digest(noRoles) }]) {
+    editJSON(batch, b => ({ ...b, externalReviewer: frozen }))
+    const html = page(inst)
+    assert.equal(batchFact(html, 'External reviewer'), 'Unavailable', JSON.stringify(frozen))
+    assert.doesNotMatch(html, /external reviewer on: the product snapshot may go/)
+  }
+})
+
+test('A malformed settlement external record shows the usage row as unavailable with a reason, and the page still builds', () => {
+  const inst = externalRun(instance()), settlement = join(inst, 'batches', RUN2, 'settlement.json')
+  for (const calls of ['two calls', [{ reviewer: 'security', attempt: 1, call: 'first', outcome: 'answered' }], [null], [{ usage: { unit: 'codex-tokens', input: '12', output: 3 } }], [{ usage: { unit: 'codex-tokens', input: -100, output: 3 } }]]) {
+    editJSON(settlement, s => ({ ...s, external: { failure: null, calls } }))
+    const row = batchFact(page(inst), 'External reviewer usage · codex-tokens')
+    assert.match(row ?? '', /^Unavailable.*external reviewer records not read: settlement\.json external calls are not as the kit writes them/, JSON.stringify(calls))
+  }
+})

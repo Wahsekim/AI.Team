@@ -123,11 +123,17 @@ export function settleStopped(instance, runId) {
 
 const isDir = path => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
-const finalIn = (kept, runId, reviewer) => {
-  const record = kept?.runId === runId ? kept.reviews?.[reviewer] : null, { digest: recorded, ...body } = record ?? {};
+// A review that is final in the run's readable reviews.json, or that reached no state there (a call stopped before any
+// verdict, a brief aborted before judgment), does not continue.
+const doneIn = (kept, runId, reviewer) => {
+  if (kept?.runId !== runId) return false;
+  const reviews = kept.reviews ?? {};
+  if (typeof reviews !== 'object' || Array.isArray(reviews)) return false;
+  if (!Object.hasOwn(reviews, reviewer)) return true;
+  const record = reviews[reviewer], { digest: recorded, ...body } = record ?? {};
   return record?.stage === 'review-state' && record.state === 'final' && recorded === digest(body);
 };
-// Once the run is archived, a review final in its archived records does not continue. Its folder loses its snapshot, HOME,
+// Once the run is archived, a review done in its archived records does not continue. Its folder loses its snapshot, HOME,
 // TMPDIR and schemas, and keeps the streams, last messages and stderr the records name by path and digest. Only a batch frozen
 // with routing on is disposed of; nothing is reached through a link, and nothing in the kit-owned Codex home is touched.
 // Best effort: what is left is finished by the next before.
@@ -138,7 +144,7 @@ export function disposeRun(instance, runId) {
   let names = []; try { names = readdirSync(chain.at(-1)); } catch { /* left for the next before */ }
   for (const name of names) {
     const [, reviewer, attempt] = /^([a-z]+)-([1-9]\d*)$/.exec(name) ?? [];
-    if (!reviewer || !finalIn(kept, runId, reviewer)) continue;
+    if (!reviewer || !Number.isSafeInteger(Number(attempt)) || !doneIn(kept, runId, reviewer)) continue;
     const paths = reviewPaths({ instance, runId, reviewer, attempt: Number(attempt) });
     if (!isDir(paths.root)) continue;
     // A link is removed, never followed.

@@ -55,7 +55,7 @@ async function sentinel(t, { calls, paths = [PATH], others = [OTHER_PATH], extra
 }
 const holds = (bytes, marker) => Buffer.from(bytes).includes(marker);
 
-test('The marker of a secret-looking file reaches neither the snapshot folder nor the bytes of either call\'s standard input', async t => {
+test('The marker of a secret-looking file reaches neither the snapshot folder, nor the bytes of either call\'s standard input, nor the kit\'s records', async t => {
   const r = await sentinel(t, { calls: [first('high'), second(['kept'])] });
   assert.equal((await r.route()).verdict?.provider, 'codex');
   const snapshot = filesIn(r.paths.snapshot);

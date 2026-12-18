@@ -14,7 +14,7 @@ import { loadReview } from '../src/router-worker/review-triggers.mjs';
 import { planSmoke, SMOKE_FILE } from '../src/router-worker/smoke-plan.mjs';
 import { verifySmoke } from '../src/router-worker/smoke-verify.mjs';
 import { covers, smokeFor, pinnedKit, runtimeVersion, RUNTIME_BOUNDARY, KIT_EVIDENCE } from '../src/router-worker/smoke-evidence.mjs';
-import { digest } from '../src/loop/contracts.mjs';
+import { digest, bytesDigest } from '../src/loop/contracts.mjs';
 import { routeBrief } from '../src/router-worker/review-route.mjs';
 import { DEFAULT_SETTING } from '../src/router-worker/external-setting.mjs';
 import { setupPaths, recordExecutable } from '../src/router-worker/external-setup.mjs';
@@ -333,6 +333,83 @@ test('A smoke whose stream was changed fails external-<r>, as does a missing man
   broken(next => { const { usage, ...rest } = call.result; next.calls['security-1-first'] = { ...call, result: rest }; return next; }, /usage/);
   assert.equal(claim.route, 'external');
   writeFileSync(file, kept); assert.deepEqual(failed(verify()), []);
+});
+
+test('A smoke with Security external and Architect internal verifies each by its own route, and a usage count the stream did not give stays unavailable', async t => {
+  const { f, open, verify } = await externalSmoke(t, { roles: ['security'] }), file = join(f.root, 'batches', open.runId, 'external.json');
+  const verified = verify();
+  assert.deepEqual(failed(verified), [], JSON.stringify(verified.record.checks, null, 1));
+  const names = verified.record.checks.map(entry => entry.name);
+  assert.ok(names.includes('external-security') && names.includes('routed-security') && !names.some(name => /-architect$/.test(name) && /^(external|routed)-/.test(name)), names.join(', '));
+  assert.deepEqual(verified.evidence.observations, { security: { provider: 'codex', cliVersion: '0.175.0' }, architect: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' } });
+  assert.deepEqual(Object.keys(verified.evidence.tokens.reviewers), ['architect'], 'only the internal reviewer has a kit token row');
+  assert.ok(verified.evidence.tokens.reviewers.architect > 0);
+  assert.deepEqual(verified.evidence.tokens.external, { security: { unit: 'codex-tokens', input: 1200, output: 450 } });
+  assert.equal(verified.evidence.runtimeVersion, '9.9.9', 'read from the internal reviewer\'s transcript');
+  const state = JSON.parse(readFileSync(file, 'utf8')), call = state.calls['security-1-first'];
+  writeFileSync(file, JSON.stringify({ ...state, calls: { ...state.calls, 'security-1-first': { ...call, result: { ...call.result, usage: { ...call.result.usage, output: 'unavailable' } } } } }));
+  const partial = verify();
+  assert.deepEqual(failed(partial), [], 'one count unavailable is still a recorded usage');
+  assert.deepEqual(partial.evidence.tokens.external, { security: { unit: 'codex-tokens', input: 1200, output: 'unavailable' } });
+});
+
+// The archived reviews.json with each entry `change` returns resealed; an undefined value drops the field.
+function reviewsChanged(f, runId, change) {
+  const path = join(f.root, 'batches', runId, 'reviews.json'), kept = JSON.parse(readFileSync(path, 'utf8'));
+  const seal = entry => { const { digest: _, ...body } = Object.fromEntries(Object.entries(entry).filter(([, value]) => value !== undefined)); return { ...body, digest: digest(body) }; };
+  writeFileSync(path, JSON.stringify({ ...kept, entries: kept.entries.flatMap(entry => change(entry).map(seal)) }));
+  return () => writeFileSync(path, JSON.stringify(kept));
+}
+
+test('routed-<r> needs the final verdict to name a provider and its brief attempt to hold a claim, and an archived external.json of another run is none', async t => {
+  const { f, open, verify } = await externalSmoke(t, { roles: ['security'] }), file = join(f.root, 'batches', open.runId, 'external.json'), kept = readFileSync(file, 'utf8');
+  assert.deepEqual(failed(verify()), []);
+  const security = entry => entry.reviewer === 'security' && entry.provider === 'codex';
+  let restore = reviewsChanged(f, open.runId, entry => [security(entry) ? { ...entry, provider: undefined } : entry]);
+  let verified = verify();
+  assert.deepEqual(failed(verified), ['routed-security'], JSON.stringify(verified.record.checks, null, 1));
+  assert.match(reasonOf(verified, 'routed-security'), /final verdict names no provider/);
+  restore();
+  restore = reviewsChanged(f, open.runId, entry => [entry.reviewer === 'security' ? { ...entry, briefAttempt: 2 } : entry]);
+  verified = verify();
+  assert.ok(failed(verified).includes('routed-security'), JSON.stringify(verified.record.checks, null, 1));
+  assert.match(reasonOf(verified, 'routed-security'), /brief 2 .*no claim/);
+  restore();
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(kept), runId: `${open.runId}x` }));
+  verified = verify();
+  assert.deepEqual(failed(verified), ['external-security', 'routed-security'], JSON.stringify(verified.record.checks, null, 1));
+  assert.match(reasonOf(verified, 'routed-security'), /no brief of it was claimed/);
+  writeFileSync(file, kept); assert.deepEqual(failed(verify()), []);
+});
+
+test('external-<r> checks the stream its second answer was judged from against the recorded second call', async t => {
+  const { f, open, verify } = await externalSmoke(t, { roles: ['security'] }), file = join(f.root, 'batches', open.runId, 'external.json'), kept = JSON.parse(readFileSync(file, 'utf8'));
+  const second = join(f.base, 'second-stream.jsonl'), unrelated = join(f.base, 'unrelated.jsonl'), bytes = Buffer.from('{"type":"item.completed"}\n'), other = Buffer.from('{"type":"other"}\n');
+  writeFileSync(second, bytes); writeFileSync(unrelated, other);
+  const judged = { file: second, bytes: bytes.length, digest: bytesDigest(bytes) };
+  const call = { result: { outcome: 'answered', files: { stream: second }, streamed: { bytes: judged.bytes, digest: judged.digest } } };
+  const recorded = calls => writeFileSync(file, JSON.stringify({ ...kept, calls: { ...kept.calls, ...calls } }));
+  const finalized = answerTranscript => reviewsChanged(f, open.runId, entry => [entry.reviewer === 'security' && entry.finalizes ? { ...entry, finalizes: 'second-answer', answerTranscript } : entry]);
+  const fails = why => { const verified = verify(); assert.deepEqual(failed(verified), ['external-security'], JSON.stringify(verified.record.checks, null, 1)); assert.match(reasonOf(verified, 'external-security'), why); };
+  recorded({ 'security-1-second': call });
+  let restore = finalized(judged);
+  assert.deepEqual(failed(verify()), [], 'the second answer judged from the stream its recorded call names');
+  writeFileSync(second, Buffer.concat([bytes, Buffer.from('later\n')]));
+  assert.deepEqual(failed(verify()), [], 'bytes after the judged prefix leave it intact');
+  writeFileSync(second, Buffer.from('{"type":"item.changed"}\n'));
+  fails(/second answer.*changed/);
+  rmSync(second);
+  fails(/second answer.*cannot be read/);
+  writeFileSync(second, bytes); restore();
+  restore = finalized({ file: unrelated, bytes: other.length, digest: bytesDigest(other) });
+  fails(/second answer is not the one its recorded second call names/);
+  restore(); restore = finalized(undefined);
+  fails(/second answer names no stream/);
+  restore(); restore = finalized(judged);
+  recorded({});
+  fails(/second answer is not the one its recorded second call names/);
+  recorded({ 'security-1-second': { result: { ...call.result, streamed: { ...call.result.streamed, bytes: 1 } } } });
+  fails(/second answer is not the one its recorded second call names/);
 });
 
 // A `claude` that prints `version`, first on PATH; or no `claude` at all.
