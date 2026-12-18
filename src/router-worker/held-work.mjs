@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { savedOrigins } from './earlier-runs.mjs';
+import { savedOriginsIn } from './earlier-runs.mjs';
 import { ARCHIVE } from './batch.mjs';
 import { TICKETS, linesOf } from './escalations.mjs';
 import { FINDINGS } from './review-dialogue.mjs';
@@ -18,7 +18,7 @@ const verdictsIn = (instance, runId) => { const entries = readJSON(join(instance
 // that saved it, and on to the work that ticket resumed, as its batch record froze it or its outcome lines name it, and to the
 // tickets of that batch it depends on. A role's holds count until a review of that role passed the work.
 function heldBy(instance, resume) {
-  const lines = linesOf(join(instance, TICKETS)), found = new Set(), seen = new Set();
+  const lines = linesOf(join(instance, TICKETS)), found = new Set(), seen = new Set(), originsOf = savedOriginsIn(instance);
   const visit = ({ runId, ticket }, done) => {
     const key = JSON.stringify([runId, ticket.toLowerCase(), [...done].sort()]);
     if (seen.has(key)) return;
@@ -29,9 +29,9 @@ function heldBy(instance, resume) {
     // Work held because of a ticket it depends on, a shared file's owner included, carries that ticket's holds, whatever passed it.
     for (const on of Array.isArray(frozen?.dependsOn) ? frozen.dependsOn : []) visit({ runId, ticket: on }, done);
     const passed = new Set([...done, ...verdicts.map(entry => entry.reviewer).filter(reviewer => finalOf(verdicts, reviewer)?.tickets?.find?.(item => same(item?.id, ticket))?.verdict === 'passed')]);
-    for (const from of [...savedOrigins(instance, frozen?.resume), ...here.map(line => line.resumedFrom).filter(from => typeof from?.runId === 'string' && typeof from.ticket === 'string')]) visit(from, passed);
+    for (const from of [...originsOf(frozen?.resume), ...here.map(line => line.resumedFrom).filter(from => typeof from?.runId === 'string' && typeof from.ticket === 'string')]) visit(from, passed);
   };
-  for (const from of savedOrigins(instance, resume)) visit(from, new Set());
+  for (const from of originsOf(resume)) visit(from, new Set());
   return [...found];
 }
 

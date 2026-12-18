@@ -354,7 +354,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     // Every changed path is pinned, flagged or not: an elective review reads what after saw, not what is there later. The reviews
     // read the bytes; commit binds what Git records (review finding F2): a mode, a link's target, an absence.
     // A passed ticket that changed nothing is not committed, so it is not flagged, even when it declared itself sensitive.
-    const unread = [];
+    const unread = [], unstaffed = [];
     // The owner's work is in a shared file its follower commits: the file counts for the owner's review too, even when it is all the owner changed.
     const frozenOf = id => batch.tickets.find(entry => entry.id === id), ownerOf = (follower, path) => batch.tickets.find(ticket => ticket.id !== follower && within(path, ticket.paths)).id;
     const reviewedOf = ticket => [...ticket.changedPaths, ...ownedShared(frozenOf(ticket.id), files)], flagsOf = ticket => flagPaths(batch.review, reviewedOf(ticket), frozenOf(ticket.id).declared ?? []);
@@ -364,6 +364,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
         .flatMap(path => flagsOf(tickets.find(entry => entry.id === ownerOf(ticket.id, path))).because.filter(entry => entry.declared && entry.path === path));
       const own = [...flagsOf(ticket).because, ...heldCauses(instance, frozenOf(ticket.id).resume, reviewedOf(ticket))], because = [...own, ...inherited.filter(entry => !own.some(mine => JSON.stringify(mine) === JSON.stringify(entry)))], reviewed = reviewedOf(ticket);
       ticket.review = { required: batch.review.reviewers.filter(name => because.some(entry => entry.reviewer === name)), because, flaggedFiles: [...new Set(because.map(entry => entry.path))] };
+      unstaffed.push(...new Set(because.filter(entry => entry.heldBy && !batch.review.reviewers.includes(entry.reviewer)).map(entry => `${ticket.id} resumes work held by ${plain(entry.reviewer)}'s review of ${entry.heldBy.ticket} in batch ${entry.heldBy.runId}`)));
       ticket.content = contentOf(product, reviewed);
       // A path Git refuses to stage (a repository with no commit, a path beyond a link) could not be committed either: the close goes on and holds.
       try { ticket.entries = entriesOf(product, batch.productHead, ticket.changedPaths); } catch { unread.push(ticket.id); }
@@ -442,6 +443,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
       next.push(`A change of limits is proposed in ${LIMITS_PROPOSAL}. The owner decides; to apply it, type in a separate interactive terminal (a ! command inside Claude Code is not one): cd ${shellWord(instance)} && node kit/scripts/team-mode.mjs limits ${LIMITS_PROPOSAL} --instance .`);
     } catch { next.push(`The proposed change of limits could not be written to ${LIMITS_PROPOSAL}; it is ${JSON.stringify(proposed)}`); }
     const reviewers = Object.keys(reviews);
+    if (unstaffed.length) next.push(`Not reviewed, as the role is not a reviewer of the batch (${batch.review.reviewers.join(', ')}): ${unstaffed.join('; ')}`);
     if (reviewers.length) next.push(`The batch is in review: brief each reviewer with ${reviewers.map(reviewer => `rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root>`).join(', and ')}; no batch, switch or change of limits starts until the review is over`);
     const status = () => findings.length || account.blockers.length || reviewers.length ? 'review' : 'clean';
     try { appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${batch.runId} CLOSED (${status()}): ${passed} of ${tickets.length} ticket(s) passed; ${commits.length} to commit, ${left.length} changed path(s) left${aside.length ? `; set aside as patches: ${aside.map(entry => `${entry.ticket} ${entry.patch}`).join(', ')}` : ''}${stuck.length ? `; not set aside, left in the work tree: ${stuck.map(entry => entry.ticket).join(', ')}` : ''}${reviewers.length ? `; review required by ${reviewers.join(', ')}` : ''}${findings.length ? `; findings: ${findings.map(finding => finding.code).join(', ')}` : ''}.\n`); }

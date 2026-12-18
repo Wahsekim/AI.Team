@@ -145,6 +145,19 @@ test('A review that fell back names its reason in its settlement row; a role not
   assert.equal(settled.external.calls[0].outcome, 'internal'); assert.equal(settled.external.failure.reviewer, 'security');
 });
 
+test('A fallback claim whose reason is not an object with a string code gives the row no fallback fields', async t => {
+  for (const reason of ['timeout', null, { code: 7, row: 'a row' }, { row: 'a row' }]) {
+    const r = await externalBatch(t, { calls: [{ session: true, events: [], exit: 1 }], roles: ['security'] });
+    const made = await r.route('security'), file = transcriptOf(r.f, made);
+    assert.match(made.fallback, /goes to the internal reviewer/);
+    assert.equal(r.f.judge('security', file).outcome, 'accepted');
+    ok(r.f.resolve()); ok(r.f.commit());
+    rewrite(r, state => ({ ...state, claims: { ...state.claims, 'security-1': state.claims['security-1'].map((claim, i, all) => (i === all.length - 1 ? { ...claim, reason } : claim)) } }));
+    const settled = ok(r.settle(withReviewer(r.engine(), file, made.record.wrapper, 1000))), row = settled.reviews.find(entry => entry.reviewer === 'security');
+    assert.equal(Object.hasOwn(row, 'fallback'), false, JSON.stringify(reason));
+  }
+});
+
 test('deliveryOf counts a batch with an external review as metered', () => {
   const settlement = { stage: 'batch-settled', calls: [{ tokens: 12000 }], findings: [],
     reviews: [{ reviewer: 'security', attempt: 1, transcript: '/synthetic/first.jsonl', provider: 'codex', spentTokens: null, overrun: null }] };
@@ -301,7 +314,8 @@ test('A codex verdict whose answered first call is not in the archived external 
     const settled = ok(r.settle(r.engine()));
     assert.equal(settled.status, 'review', name);
     assert.match(settled.external?.problem ?? '', /no answered first call of security brief attempt 1/, name);
-    assert.match(r.f.ledger(), /SETTLED \(review\): .*external reviewer records not read: .*no answered first call of security brief attempt 1/, name);
+    assert.match(r.f.ledger(), /SETTLED \(review\): .*; external reviewer records incomplete: .*no answered first call of security brief attempt 1/, name);
+    assert.doesNotMatch(r.f.ledger(), /records not read/, name);
   }
 });
 

@@ -53,13 +53,14 @@ claim of cause (`docs/kit-signals.md`, "Effect of an adoption").
 problems as `system` findings with `firstSeen.kind` `settlement` and
 `detection` `null`, since no signal counts them. Each is keyed on its source
 in `firstSeen.ref`, and one whose key is already there is skipped, so a settle
-that runs again, or resumes after a stop, adds nothing twice. A later batch
+that runs again, or resumes after a stop, adds nothing twice, nor a source
+listed twice in one settle. A later batch
 with the same problem has another key and adds another finding: titles name
 the batch, and no similarity is matched.
 
 | Source | `firstSeen.ref` |
 |---|---|
-| a HIGH review finding of the batch the author accepted (ticket rejected) or that went to the owner (ticket held), from `reviews/findings.jsonl` | `<run id> review <ticket> <reviewer> <finding id>` |
+| a HIGH review finding of the batch the author accepted (ticket rejected) or that went to the owner (ticket held), from `reviews/findings.jsonl` | `<run id> review <ticket> <reviewer> <finding id>`, or `<run id> review <ticket> <reviewer> attempt <n> <finding id>` for a brief attempt after the first; a finding id written twice in one attempt, in any case, is one finding |
 | without HIGH findings of the batch there, each `rejected` or `held-for-owner` line of `reviews/tickets.jsonl` | `<run id> review <ticket> <reviewer>` |
 | each command of after's `VERIFICATION_FAILED`, one per command: the kit runs them on the whole tree and cannot tell which ticket broke it, so the title names the passed tickets that run it | `<run id> check <command>` |
 | each Guardian flag after recorded as `true` in `runCheck.guardian` (`runawayDetected`, `droppedFixRetest`, `missedHaltRisk`) | `<run id> guardian <flag>` |
@@ -67,12 +68,13 @@ the batch, and no similarity is matched.
 A batch marked not metered whose `batch.json` or `after.json` cannot be
 trusted adds the review findings only. The settlement says what it did as
 `register`: `{ found, added }`, or `{ found, added: null, problem }` when
-`findings.json` could not be read or written. Like the signals, the register
-never costs a team its settlement.
+`findings.json` could not be read or written; the ledger line then says
+`findings register not written` with the count and the problem. Like the
+signals, the register never costs a team its settlement.
 
 ## Adopted at the Coach's close
 
-`lifecycle-entry.mjs close` of an entry whose role is `coach` needs what the
+`lifecycle-entry.mjs close` of an entry whose role is `coach`, in any case, needs what the
 Coach adopted: `--adoption '{"finding":"F-001","change":"lesson L-12 in
 agents/lessons.md","signal":"board-stale"}'`, once per adoption, or
 `--no-adoption "<reason>"`. With neither, or both, it is refused and nothing

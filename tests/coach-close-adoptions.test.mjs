@@ -94,3 +94,14 @@ test('a close of any other role takes no adoption and needs none', t => {
   assert.match(close(root, n, '--no-adoption', 'none').stderr, /only a Coach dispatch/);
   assert.equal(close(root, n).status, 0);
 });
+
+test('a dispatch opened with the role in another case is a Coach dispatch at its close', t => {
+  for (const role of ['Coach', 'COACH']) {
+    const root = team(t), n = open(root, role);
+    const bare = close(root, n);
+    assert.equal(bare.status, 2, role);
+    assert.match(bare.stderr, /is a Coach dispatch/, role);
+    assert.equal(close(root, n, '--adoption', JSON.stringify(ADOPTED)).status, 0, role);
+    assert.equal(adoptionsOf(root).length, 1, role);
+  }
+});
