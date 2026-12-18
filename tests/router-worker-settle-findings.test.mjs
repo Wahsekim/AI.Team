@@ -8,7 +8,7 @@ import { afterBatch } from '../src/router-worker/batch-close.mjs';
 import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { SETTLE_FILE } from '../src/router-worker/batch.mjs';
-import { readFindings } from '../src/findings/store.mjs';
+import { readFindings, updateFindings, addFinding } from '../src/findings/store.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { ticket, live, engineRun, edits } from './fixtures/router-worker/review.mjs';
 
@@ -147,4 +147,20 @@ test('one finding written twice, its id in another case, and an outcome written 
   c.jsonl('tickets.jsonl', [outcome(other, 'security', 'TK-1', 'rejected'), outcome(other, 'security', 'TK-1', 'rejected')]);
   assert.deepEqual(c.settled().register, { found: 2, added: 1 });
   assert.deepEqual(sources(c.register()), [`${other} review TK-1 security`]);
+});
+
+test('a later attempt\'s finding an older kit registered without its attempt is not registered again; with two attempts of one id the new refs are used', async t => {
+  const legacy = (b, runId) => updateFindings(b.f.root, before => ({ record: addFinding(before, { title: `Batch ${runId}: security rejected TK-1 on S-TK-1-1 (no-secret-in-log): S-TK-1-1 summary`,
+    foundBy: 'system', firstSeen: { kind: 'settlement', ref: `${runId} review TK-1 security S-TK-1-1` }, detection: null }, at).record, said: null }));
+  const second = runId => ({ ...finding(runId, 'security', 'TK-1', 'S-TK-1-1', 'accepted-by-author'), briefAttempt: 2 });
+  const b = await closed(t), runId = b.open.runId;
+  legacy(b, runId);
+  b.jsonl('findings.jsonl', [second(runId)]);
+  assert.deepEqual(b.settled().register, { found: 1, added: 0 });
+  assert.deepEqual(sources(b.register()), [`${runId} review TK-1 security S-TK-1-1`]);
+  const c = await closed(t), other = c.open.runId;
+  legacy(c, other);
+  c.jsonl('findings.jsonl', [finding(other, 'security', 'TK-1', 'S-TK-1-1', 'accepted-by-author'), second(other)]);
+  assert.deepEqual(c.settled().register, { found: 2, added: 1 });
+  assert.deepEqual(sources(c.register()), [`${other} review TK-1 security S-TK-1-1`, `${other} review TK-1 security attempt 2 S-TK-1-1`]);
 });

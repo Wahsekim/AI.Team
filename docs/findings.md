@@ -60,7 +60,7 @@ the batch, and no similarity is matched.
 
 | Source | `firstSeen.ref` |
 |---|---|
-| a HIGH review finding of the batch the author accepted (ticket rejected) or that went to the owner (ticket held), from `reviews/findings.jsonl` | `<run id> review <ticket> <reviewer> <finding id>`, or `<run id> review <ticket> <reviewer> attempt <n> <finding id>` for a brief attempt after the first; a finding id written twice in one attempt, in any case, is one finding |
+| a HIGH review finding of the batch the author accepted (ticket rejected) or that went to the owner (ticket held), from `reviews/findings.jsonl` | `<run id> review <ticket> <reviewer> <finding id>`, or `<run id> review <ticket> <reviewer> attempt <n> <finding id>` for a brief attempt after the first; a finding id written twice in one attempt, in any case, is one finding; a later attempt's finding already registered under the ref without `attempt <n>` (by an older kit) is not added again, unless another attempt has the same id |
 | without HIGH findings of the batch there, each `rejected` or `held-for-owner` line of `reviews/tickets.jsonl` | `<run id> review <ticket> <reviewer>` |
 | each command of after's `VERIFICATION_FAILED`, one per command: the kit runs them on the whole tree and cannot tell which ticket broke it, so the title names the passed tickets that run it | `<run id> check <command>` |
 | each Guardian flag after recorded as `true` in `runCheck.guardian` (`runawayDetected`, `droppedFixRetest`, `missedHaltRisk`) | `<run id> guardian <flag>` |
