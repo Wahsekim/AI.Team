@@ -14,6 +14,9 @@ import { fenced, lines, REPORT, protocolOf, OPEN_RULE, toOpen, bounded, keepBrie
 import { linksOf } from './read-coverage.mjs';
 import { renderScan, deriveScan, scanSaid } from './scan.mjs';
 import { decisionsOf } from './scan-decisions.mjs';
+import { isSmoke } from './smoke-verify.mjs';
+import { FOLDER } from './smoke-plan.mjs';
+import { deliveryOf } from './batch-deliver.mjs';
 
 // ADR 0011, decision 7: every HARDENING_INTERVAL committed tickets, Security once and Architect once read what was
 // committed since their last periodic review and that no triggered review of theirs passed, under the evidence rules
@@ -125,6 +128,17 @@ function linesOf(instance, kind) {
   need(kept.every(line => intact(line, kind.line)), `${kind.file} was changed; the periodic count cannot be derived. Restore it`);
   return kept;
 }
+// Owner decision of 2026-12-18: a smoke batch tests the kit, not the product; its commits are never counted, and its before is
+// not held by a due periodic review. A smoke writes only under the kit's smoke folder.
+export const smokeBatch = record => isSmoke(record) && Array.isArray(record.tickets[0].paths) && record.tickets[0].paths.every(path => typeof path === 'string' && path.startsWith(`${FOLDER}/`));
+// The committed tickets the periodic review counts: not a smoke batch's, nor a batch's whose delivery was recorded abandoned.
+function countedOf(instance) {
+  const skipped = new Set(archivesOf(instance).filter(id => {
+    const record = readJSON(join(instance, ARCHIVE, id, 'batch.json')), { last, broken } = deliveryOf(instance, id);
+    return (intact(record, 'batch-open') && record.runId === id && smokeBatch(record)) || (!broken && last?.state === 'abandoned');
+  }));
+  return committedOf(instance).filter(entry => !skipped.has(entry.runId));
+}
 // The committed tickets that no final periodic review of this reviewer counted.
 function pendingOf(committed, kept, reviewer) {
   const counted = new Set(kept.filter(line => line.reviewer === reviewer && FINAL.includes(line.outcome)).flatMap(line => line.counted));
@@ -134,7 +148,7 @@ function pendingOf(committed, kept, reviewer) {
 const sameShas = (a, b) => a.length === b.length && a.every(sha => b.includes(sha));
 const triedOf = (kept, reviewer, counted) => kept.filter(line => line.reviewer === reviewer && line.outcome === 'refused' && sameShas(line.counted, counted));
 export function periodicDue({ instance, reviewers, kit = KIT }) {
-  const interval = hardeningInterval(instance, kit), committed = committedOf(instance), kept = linesOf(instance, KINDS.periodic);
+  const interval = hardeningInterval(instance, kit), committed = countedOf(instance), kept = linesOf(instance, KINDS.periodic);
   return { interval, due: reviewers.map(reviewer => ({ reviewer, pending: pendingOf(committed, kept, reviewer).length })).filter(entry => entry.pending >= interval.value) };
 }
 export const periodicDueReason = ({ interval, due }) => `A periodic review is due, every ${interval.value} committed tickets (${interval.note}; ADR 0011, decision 7): ${due.map(entry => `${entry.reviewer} (${entry.pending} committed tickets since its last)`).join(', ')}. No batch opens until each is recorded: ${COMMANDS}. A review not obtained twice is recorded, reported to the owner, and stops nothing`;
@@ -232,7 +246,7 @@ function patchesOf(product, commits) {
 
 // What a review of each kind reads, `scope`, and the commits it counts once it has an outcome, `counted`.
 function periodicScope({ instance, kept, reviewer, interval, note }) {
-  const pending = pendingOf(committedOf(instance), kept, reviewer), passed = new Map(), outside = outsideJudged(instance, reviewer).passed;
+  const pending = pendingOf(countedOf(instance), kept, reviewer), passed = new Map(), outside = outsideJudged(instance, reviewer).passed;
   need(pending.length >= interval, `No periodic review by ${reviewer} is due: ${pending.length} committed ticket(s) since its last, of ${interval} (${note})`);
   return { counted: pending.map(entry => entry.sha), scope: pending.filter(entry => {
     if (!entry.runId) return !outside.has(entry.sha);
