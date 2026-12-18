@@ -1742,7 +1742,15 @@ below is written.
   opened). The last two set the batch's failure.
 - **External.** Otherwise the brief is claimed external, the snapshot is made
   under `reviews/external/<run>/<reviewer>-<attempt>/snapshot`, and the
-  payload is built and checked. A refused payload, a held patch whose bytes
+  payload is built and checked. The snapshot leaves out `.codex` and
+  `.agents/skills` at the product root (`discovery`) and every file the
+  built-in check or the team's scanner flags (`flagged`); the payload names
+  each by path and reason, up to 8 KB of lines and then a count, and the
+  manifest's `leftOut` lists them all. A path left out that the payload
+  requires, or that any ticket of the batch changed (either name of a
+  rename, compared without case), keeps the review internal
+  (`REQUIRED_EXCLUDED`, `REQUIRED_UNDELIVERABLE`), as does a file the
+  scanner could not check (`DISCLOSURE_ERROR`). A refused payload, a held patch whose bytes
   differ from the digest the batch froze, or evidence that cannot be read
   supersedes the claim and leaves the batch's failure as it was. Then the one
   first call runs for up to the frozen `timeoutSeconds` (900 by default, up

@@ -10,7 +10,7 @@ import { eligible } from './external-snapshot.mjs';
 export const CODES = Object.freeze({
   REQUIRED_EXCLUDED: 'REQUIRED_EXCLUDED', REQUIRED_UNDELIVERABLE: 'REQUIRED_UNDELIVERABLE', CONTENT_CHANGED: 'CONTENT_CHANGED',
   FOREIGN_FINDINGS: 'FOREIGN_FINDINGS', UNCERTAIN: 'UNCERTAIN', DISCLOSURE_FINDING: 'DISCLOSURE_FINDING', DISCLOSURE_ERROR: 'DISCLOSURE_ERROR',
-  SNAPSHOT_FINDING: 'SNAPSHOT_FINDING', PAYLOAD_OVER_LIMIT: 'PAYLOAD_OVER_LIMIT', EXPOSURE: 'EXPOSURE',
+  PAYLOAD_OVER_LIMIT: 'PAYLOAD_OVER_LIMIT', EXPOSURE: 'EXPOSURE',
 });
 // One reason per code, its details joined, in the order the codes first arose.
 export const reasonsOf = found => [...found.reduce((by, [code, detail]) => by.set(code, [...(by.get(code) ?? []), detail]), new Map())]

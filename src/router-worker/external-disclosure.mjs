@@ -78,8 +78,6 @@ export function checkBytes(buffer, { scanner = null, scratch = tmpdir() } = {}) 
   return { sha256, bytes: buffer.length, findings, scanner: scanned, clean: !findings.length && ['clean', 'not-configured'].includes(scanned.result) };
 }
 
-export const builtInOfFile = buffer => builtInFindings(textOf(buffer));
-
 // What the prompt may never hold beyond the checks above: an absolute path of a root or of the home folder, and the
 // value of a declared environment variable.
 export const MIN_VALUE = 6;

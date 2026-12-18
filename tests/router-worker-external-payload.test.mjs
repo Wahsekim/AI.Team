@@ -36,23 +36,25 @@ function diffsOf({ root, head }, paths) {
   rmSync(dir, { recursive: true, force: true });
   return diffs;
 }
-function snapshotOf(t, fx) {
+function snapshotOf(t, fx, scanner = null) {
   const parent = realpathSync(mkdtempSync(join(tmpdir(), 'rw-ext-snap-'))), dir = join(parent, 'review');
   t.after(() => { removeSnapshot(dir); rmSync(parent, { recursive: true, force: true }); });
-  return makeSnapshot({ productRoot: fx.root, teamRoot: fx.team, dir });
+  return makeSnapshot({ productRoot: fx.root, teamRoot: fx.team, dir, scanner });
 }
 const REPORT = { schemaVersion: 2, reviewer: 'security', briefDigest: '<brief digest>', filesRead: [{ path: '<path>', read: true }], readBeyondPrompt: ['<path>'] };
-function input(t, fx, { changed, flagged = changed, overrides = {}, ticket = {} }) {
-  const snapshot = snapshotOf(t, fx);
+function input(t, fx, { changed, flagged = changed, overrides = {}, ticket = {}, batchChanged = changed, snapshotScanner = null }) {
+  const snapshot = snapshotOf(t, fx, snapshotScanner);
   return { reviewer: 'security', runId: 'run-0001', attempt: 1, productHead: fx.head, productRoot: fx.root, teamRoot: fx.team, snapshot,
     tickets: [{ id: 'T-1', title: 'Add the store', goal: 'Store items in the list', acceptance: ['an item can be added', 'an item can be read back'],
       elective: false, changedPaths: changed, flaggedFiles: flagged, workerReport: 'WORKER-REPORT-MARK', checkerVerdict: 'CHECKER-MARK', ...ticket }],
-    content: contentOf(fx.root, changed), diffs: diffsOf(fx, changed),
+    content: contentOf(fx.root, changed), diffs: diffsOf(fx, changed), batchChanged,
     rules: [{ id: 'S1', text: 'Input from a user is validated before use.' }], adrs: [{ path: 'decisions/0001-layering.md', text: '# ADR 0001: layering\n\nThe store never imports the web layer.\n' }],
     verification: [{ command: 'npm test', exit: 0, timedOut: false, tail: `ok 1 store\nat ${fx.root}/src/store.js:2\n` }],
     earlierFindings: [], report: REPORT, env: { DB_HOST: 'db-host-synthetic-value' }, maxPromptBytes: 400000, scratch: temp(t, 'rw-ext-scratch-'), ...overrides };
 }
 const codes = result => result.reasons.map(reason => reason.code);
+function scannerOf(t, body) { const dir = temp(t, 'rw-ext-scan-'), script = join(dir, 'scan.mjs'); writeFileSync(script, body); return { command: [process.execPath, script], timeoutMs: 5000 }; }
+const FLAG_ME = "import { readFileSync } from 'node:fs';\nprocess.exit(readFileSync(process.argv[2], 'utf8').includes('FLAG-ME') ? 1 : 0);\n";
 
 test('the payload holds the goal, acceptance, rules, ADR text, the provider protocol, the relative diff, flagged files whole and the verification output', t => {
   const store = 'export function add(list, item) {\n  return [...list, item];\n}\n';
@@ -79,7 +81,7 @@ test('the evidence manifest records the payload digest and size, the snapshot di
   assert.equal(sealed, digest(body));
   assert.deepEqual([manifest.schemaVersion, manifest.runId, manifest.reviewer, manifest.attempt], [1, 'run-0001', 'security', 1]);
   assert.deepEqual(manifest.payload, { sha256, bytes: buffer.length });
-  assert.deepEqual(manifest.snapshot, { digest: made.snapshot.digest, files: made.snapshot.files.length });
+  assert.deepEqual([manifest.snapshot, manifest.leftOut], [{ digest: made.snapshot.digest, files: made.snapshot.files.length, leftOut: 0 }, []]);
   assert.deepEqual(manifest.checks, { builtIn: 'clean', scanner: 'not-configured', snapshot: 'clean' });
   const by = Object.fromEntries(manifest.required.map(entry => [entry.path, entry]));
   assert.deepEqual(by['src/store.js'], { path: 'src/store.js', source: 'product', reason: 'flagged', kind: 'text', frozenDigest: made.content['src/store.js'], evidence: 'whole' });
@@ -111,17 +113,87 @@ test('a declared environment value, or an absolute path left in the output, keep
   assert.deepEqual(codes(externalPayload({ ...made, verification: [{ command: 'npm test', exit: 0, timedOut: false, tail: `team at ${fx.team}/x\n` }] })), ['EXPOSURE']);
 });
 
-test('personal data in a flagged file keeps the review internal, by the payload and by the snapshot check', t => {
+test('personal data in a file a ticket changed leaves it out of the snapshot, and the review is internal because the batch changed it', t => {
   const fx = fixture(t, { 'src/a.js': 'a\n' }, { 'src/a.js': `// owner ${SYNTHETIC.email}, ${SYNTHETIC.phone}\n` });
   const result = externalPayload(input(t, fx, { changed: ['src/a.js'] }));
-  assert.deepEqual([result.route, codes(result).sort()], ['internal', ['DISCLOSURE_FINDING', 'SNAPSHOT_FINDING']]);
+  assert.deepEqual([result.route, codes(result)], ['internal', ['REQUIRED_EXCLUDED', 'REQUIRED_UNDELIVERABLE']]);
+  assert.equal(JSON.stringify(result.reasons).includes(SYNTHETIC.email), false);
 });
 
-test('a snapshot file the prompt does not hold still keeps the review internal when it is flagged', t => {
-  const fx = fixture(t, { 'src/a.js': 'a\n', 'src/other.js': 'o\n' }, { 'src/a.js': 'b\n', 'src/notes.txt': `${SYNTHETIC['identity-number']}\n` });
-  const result = externalPayload(input(t, fx, { changed: ['src/a.js'] }));
-  assert.deepEqual([result.route, codes(result)], ['internal', ['SNAPSHOT_FINDING']]);
-  assert.match(result.reasons[0].detail, /src\/notes\.txt/);
+const LEFT_OUT = '## Left out of the snapshot';
+const leftOutSection = text => text.slice(text.indexOf(LEFT_OUT), text.indexOf('\n## ', text.indexOf(LEFT_OUT) + 1));
+
+test('a flagged or discovery file no ticket changed is left out, named by path and reason, and the review stays external', t => {
+  const fx = fixture(t, { 'src/a.js': 'a\n', '.codex/config.toml': 'note = "CODEX-CONFIG-MARK"\n' },
+    { 'src/a.js': 'b\n', 'src/notes.txt': `${SYNTHETIC['identity-number']}\n`, 'docs/scan.md': 'FLAG-ME HARMLESS-SCAN-MARK\n' });
+  const result = externalPayload(input(t, fx, { changed: ['src/a.js'], snapshotScanner: scannerOf(t, FLAG_ME) }));
+  assert.equal(result.route, 'external', JSON.stringify(result.reasons));
+  const text = result.buffer.toString('utf8'), section = leftOutSection(text);
+  assert.match(section, /you did not see/i);
+  for (const line of ['.codex/config.toml (discovery)', 'docs/scan.md (flagged)', 'src/notes.txt (flagged)']) assert.equal(section.includes(line), true, line);
+  for (const never of ['CODEX-CONFIG-MARK', 'HARMLESS-SCAN-MARK', SYNTHETIC['identity-number']]) assert.equal(text.includes(never), false, never);
+});
+
+test('the evidence manifest lists every path left out and why, and counts them with the snapshot', t => {
+  const fx = fixture(t, { 'src/a.js': 'a\n', '.agents/skills/s/SKILL.md': 's\n' }, { 'src/a.js': 'b\n', 'src/notes.txt': `${SYNTHETIC['identity-number']}\n` });
+  const { manifest } = externalPayload(input(t, fx, { changed: ['src/a.js'] }));
+  assert.deepEqual(manifest.leftOut, [{ path: '.agents/skills/s/SKILL.md', reason: 'discovery' }, { path: 'src/notes.txt', reason: 'flagged' }]);
+  assert.equal(manifest.snapshot.leftOut, 2);
+  assert.deepEqual(manifest.checks, { builtIn: 'clean', scanner: 'not-configured', snapshot: 'clean' });
+});
+
+test('thousands of paths left out are named up to a bound, with a true count of the rest, and all are in the manifest', t => {
+  const many = Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [`.codex/prompts/${'deep-folder-name/'.repeat(3)}prompt-${String(i).padStart(4, '0')}.md`, 'p\n']));
+  const fx = fixture(t, { 'src/a.js': 'a\n', ...many }, { 'src/a.js': 'b\n' });
+  const result = externalPayload(input(t, fx, { changed: ['src/a.js'], overrides: { maxPromptBytes: 120000 } }));
+  assert.equal(result.route, 'external', JSON.stringify(result.reasons));
+  const section = leftOutSection(result.buffer.toString('utf8')), shown = section.split('\n').filter(line => line.startsWith('- ')).length;
+  assert.equal(Buffer.byteLength(section) < 20000, true, `${Buffer.byteLength(section)} bytes`);
+  assert.match(section, new RegExp(`and ${2000 - shown} more paths left out \\(discovery ${2000 - shown}\\)`));
+  assert.equal(result.manifest.leftOut.length, 2000);
+});
+
+test('a team scanner error on a snapshot file keeps the review internal', t => {
+  const fx = fixture(t, { 'src/a.js': 'a\n' }, { 'src/a.js': 'b\n' });
+  const result = externalPayload(input(t, fx, { changed: ['src/a.js'], flagged: [], snapshotScanner: { command: [join(temp(t, 'rw-ext-scan-'), 'missing')], timeoutMs: 1000 } }));
+  assert.deepEqual([result.route, codes(result).includes('DISCLOSURE_ERROR')], ['internal', true]);
+});
+
+// Decision 20 with 4a: a path left out that any ticket of the batch touched, under either name and in any case, is evidence not deliverable.
+const touched = (t, before, after, batchChanged) => {
+  const fx = fixture(t, { 'src/a.js': 'a\n', ...before }, { 'src/a.js': 'b\n', ...after });
+  return externalPayload(input(t, fx, { changed: ['src/a.js'], batchChanged: ['src/a.js', ...batchChanged] }));
+};
+const undeliverable = result => { assert.deepEqual([result.route, codes(result)], ['internal', ['REQUIRED_UNDELIVERABLE']]); };
+
+test('a ticket that deleted a path left out keeps the review internal', t => {
+  undeliverable(touched(t, { '.codex/config.toml': 'c\n' }, { '.codex/config.toml': null }, ['.codex/config.toml']));
+});
+
+test('a ticket that renamed a path left out away from it keeps the review internal', t => {
+  undeliverable(touched(t, { '.codex/notes.md': 'n\n' }, { '.codex/notes.md': null, 'docs/notes.md': 'n\n' }, ['.codex/notes.md', 'docs/notes.md']));
+});
+
+test('a ticket that renamed a file to a name left out keeps the review internal', t => {
+  undeliverable(touched(t, { 'docs/plain.md': `${SYNTHETIC['identity-number']}\n` }, { 'docs/plain.md': null, 'docs/moved.md': `${SYNTHETIC['identity-number']}\n` }, ['docs/plain.md', 'docs/moved.md']));
+});
+
+test('a ticket\'s change recorded in another case than the path left out keeps the review internal', t => {
+  undeliverable(touched(t, {}, { 'Config.yml': `${SYNTHETIC['identity-number']}\n` }, ['config.yml']));
+  undeliverable(touched(t, {}, {}, ['.CODEX/x']));
+});
+
+test('a path left out changed by a ticket outside this reviewer\'s brief keeps the review internal; untouched, it does not', t => {
+  undeliverable(touched(t, {}, { 'lib/other.txt': `${SYNTHETIC['identity-number']}\n` }, ['lib/other.txt']));
+  assert.equal(touched(t, {}, { 'lib/other.txt': `${SYNTHETIC['identity-number']}\n` }, []).route, 'external');
+});
+
+test('an objection that quotes a path left out stays internal, also once the path is deleted', t => {
+  const fx = fixture(t, { 'src/a.js': 'a\n' }, { 'src/a.js': 'b\n', 'src/notes.txt': `${SYNTHETIC['identity-number']}\n` });
+  const made = input(t, fx, { changed: ['src/a.js'] });
+  rmSync(join(fx.root, 'src/notes.txt'));
+  const result = objectionPayload({ ...made, message: 'See src/notes.txt line 1.', quotedPaths: ['src/notes.txt'] });
+  assert.deepEqual([result.route, codes(result)], ['internal', ['REQUIRED_EXCLUDED']]);
 });
 
 test('a secret-looking file gives the prompt no evidence: required, the review is internal; not required, its diff and content stay out', t => {

@@ -90,7 +90,7 @@ async function continued({ instance, batch, ids, options, objection, objected, t
   if (!setting) return { reason: 'the external reviewer\'s frozen setting is off' };
   if (claim?.route !== 'external' || !claim.manifest) return { reason: 'the review has no external claim with a sealed payload' };
   let snapshot;
-  try { snapshot = readSnapshot({ dir: paths.snapshot, productRoot: batch.productRoot, teamRoot: instance }); } catch (error) { return { reason: `the snapshot cannot be read (${error.code ?? error.message})` }; }
+  try { snapshot = readSnapshot({ dir: paths.snapshot, productRoot: batch.productRoot, teamRoot: instance, leftOut: claim.manifest.leftOut ?? [] }); } catch (error) { return { reason: `the snapshot cannot be read (${error.code ?? error.message})` }; }
   if (snapshot.digest !== claim.manifest.snapshot.digest) return { reason: 'the snapshot changed since the first answer' };
   const quotedPaths = objection.contested.flatMap(entry => entry.evidence.filter(piece => typeof piece.path === 'string').map(piece => piece.path));
   const payload = objectionPayload({ message: objected.message, quotedPaths, snapshot, productRoot: batch.productRoot, teamRoot: instance,

@@ -26,7 +26,7 @@ import { firstCall } from './codex-calls.mjs';
 // `identify` and `process` go to firstCall.
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
 const ROLE_ROW = 'Setting off or role not listed', DISCLOSURE_ROW = 'Disclosure check finds something or cannot run (decision 20)';
-const DISCLOSURE = [CODES.DISCLOSURE_FINDING, CODES.DISCLOSURE_ERROR, CODES.SNAPSHOT_FINDING, CODES.EXPOSURE];
+const DISCLOSURE = [CODES.DISCLOSURE_FINDING, CODES.DISCLOSURE_ERROR, CODES.EXPOSURE];
 const contextReason = (code, detail) => ({ row: DISCLOSURE.includes(code) ? DISCLOSURE_ROW : FAILURES.context.row, code, detail });
 const failureReason = (failure, detail) => ({ row: FAILURES[failure].row, code: failure, detail });
 

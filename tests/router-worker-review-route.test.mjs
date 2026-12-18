@@ -148,12 +148,22 @@ test('a timeout supersedes the claim with its reason and makes the batch\'s next
   assert.equal(r.s.callsOf().length, 1);
 });
 
+test('a flagged file no ticket changed is left out of the snapshot: the review stays external and its claim\'s manifest names it', async t => {
+  const r = await routed(t), notes = join(r.f.product, 'notes/scratch.txt');
+  mkdirSync(join(r.f.product, 'notes')); writeFileSync(notes, `key ${SYNTHETIC['access-token']}\n`);
+  await r.route('security');
+  const claim = r.claims('security').at(-1);
+  assert.equal(claim.route, 'external', JSON.stringify(claim.reason));
+  assert.deepEqual(r.state().claims['security-1'][0].manifest.leftOut, [{ path: 'notes/scratch.txt', reason: 'flagged' }]);
+  assert.equal(r.s.callsOf().length, 1);
+});
+
 test('a disclosure finding launches nothing and leaves the next role external', async t => {
-  const r = await routed(t, { roles: ['security', 'architect'] }), notes = join(r.f.product, 'notes/scratch.txt');
+  const r = await routed(t, { roles: ['security', 'architect'] }), notes = join(r.f.product, `notes/${SYNTHETIC.email}.txt`);
   mkdirSync(join(r.f.product, 'notes')); writeFileSync(notes, `key ${SYNTHETIC['access-token']}\n`);
   const done = await r.route('security');
   internalBrief(done);
-  assert.equal(r.claims('security').at(-1).reason.code, 'SNAPSHOT_FINDING');
+  assert.equal(r.claims('security').at(-1).reason.code, 'DISCLOSURE_FINDING');
   assert.equal(r.s.callsOf().length, 0); assert.equal(r.state().failure, null);
   rmSync(join(r.f.product, 'notes'), { recursive: true });
   assert.equal((await r.route('architect', { tickets: ['US-01'] })).verdict.outcome, 'accepted');
