@@ -34,7 +34,7 @@ function read0175(text) {
     } else if (event.type === 'turn.started') { if (open || !read.threads) read.disordered = true; open = true; read.turns += 1; }
     else if (event.type === 'turn.completed') { if (!open) read.disordered = true; open = false; read.completed += 1; read.usage = event.usage ?? null; }
     else if (event.type === 'turn.failed') { if (!open) read.disordered = true; open = false; read.failed = true; read.errors.push(textOf(event.error?.message)); }
-    else if (event.type === 'error') read.errors.push(textOf(event.message));
+    else if (event.type === 'error') { read.failed = true; read.errors.push(textOf(event.message)); }
   }
   return read;
 }
@@ -90,8 +90,8 @@ const CLI_0175 = Object.freeze({
   // What a rollout of a call the kit made records of its permissions, and the first difference from it in rollout lines.
   expected: expected0175,
   grantsDiffer: grantsDiffer0175,
-  // A failure the CLI will not recover from in this call: the kit stops it there instead of at the timeout.
-  fatal: event => event?.type === 'turn.failed' || (event?.type === 'error' && Object.values(SIGNATURES_0175).some(pattern => pattern.test(textOf(event.message)))),
+  // A failed turn or any top-level error ends the call (decision 24): the kit stops it there instead of at the timeout.
+  fatal: event => event?.type === 'turn.failed' || event?.type === 'error',
 });
 
 export const ADAPTERS = Object.freeze({ '0.175.0': CLI_0175 });

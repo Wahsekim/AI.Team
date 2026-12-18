@@ -337,7 +337,8 @@ with report schema version 1 and no objection.
       a resumed call, and the failures of decision 18;
     - on the pinned CLI version: exact event shapes and order, the resumed
       thread's identity, schema enforcement on resume, usage totals,
-      authentication and quota failure signatures, exit codes, retries,
+      authentication and quota failure signatures (quota: see the record of
+      2026-12-18 below), exit codes, retries,
       behavior on forced stop, and running with a kit-owned configuration
       home;
     - `timeoutSeconds` and `maxPromptBytes` set from the fixtures: bytes
@@ -621,6 +622,15 @@ through a link the built-in tools fail at the sandbox helper. A denied
 command is recorded in the rollout and not in the output stream, so the
 sentinel takes its evidence from the rollout. Not shown: a thread saved with
 a broader root, Linux, and the sentinel as the kit's own repeatable test.
+
+Ratified by the owner on 2026-12-18, for the quota failure signature of
+decision 24: it is recorded at its first real occurrence, not before the
+release. Until then the adapter matches the wordings read from the pinned
+client's source. Any top-level `error` event ends the call, and the review
+goes to the internal reviewer. Read from the pinned client's source and not
+observed: an exhausted usage limit gives `thread.started`, `turn.started`,
+`error`, `turn.failed`, exit code 1 and no retry. The first observed
+occurrence becomes a recorded fixture with the next pin.
 
 ## Review
 
