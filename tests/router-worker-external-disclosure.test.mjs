@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync } from '
 import { join } from 'node:path';
 import { tmpdir, homedir } from 'node:os';
 import { createHash } from 'node:crypto';
-import { builtInFindings, checkBytes, runScanner, exposureOf } from '../src/router-worker/external-disclosure.mjs';
+import { builtInFindings, checkBytes, runScanner, exposureOf, matchedTexts } from '../src/router-worker/external-disclosure.mjs';
 import { SYNTHETIC, at } from './support/external-synthetic.mjs';
 
 
@@ -70,4 +70,21 @@ test('absolute paths of the roots or the home folder and declared environment va
   assert.deepEqual(exposureOf('x\nat /synthetic/product/src/a.js:3\n', { paths: roots, values: [] }), [{ kind: 'absolute-path', line: 2 }]);
   assert.deepEqual(exposureOf(`in ${homedir()}/notes\n`, { paths: [], values: [] }), [{ kind: 'absolute-path', line: 1 }]);
   assert.deepEqual(exposureOf('a\nb\nuses s3cr3t-value here\n', { paths: [], values: ['s3cr3t-value'] }), [{ kind: 'environment-value', line: 3 }]);
+});
+
+// Review of slice X, round 2: the credential a recognized header or key carries is kept alone too, so a text that
+// repeats it without its label is still found in a message.
+test('matchedTexts keeps each credential alone beside the text matched; a kind whose match is the value adds nothing', () => {
+  const texts = text => matchedTexts(Buffer.from(`${text}\n`)), aloneOf = kind => SYNTHETIC[kind].split(/[ =]/).at(-1);
+  const token = aloneOf('authorization-header'), session = aloneOf('cookie-header');
+  assert.deepEqual(texts(SYNTHETIC['authorization-header']), [SYNTHETIC['authorization-header'], `Bearer ${token}`, token]);
+  assert.deepEqual(texts(`${SYNTHETIC['cookie-header']}; theme=darkblue`), [SYNTHETIC['cookie-header'], session, 'darkblue']);
+  assert.deepEqual(texts(at('Set-', SYNTHETIC['cookie-header'], '; Path=/; Domain=example.com')), [at('Set-', SYNTHETIC['cookie-header']), session]);
+  const folded = SYNTHETIC['cookie-header'].replace(': ', ':\n ');
+  assert.deepEqual(texts(`${folded}; theme=darkblue`), [folded, session, 'darkblue'], 'a header folded over a line break keeps its values');
+  assert.deepEqual(texts(SYNTHETIC['credential-assignment']), [SYNTHETIC['credential-assignment'].replace('const ', ''), 'w'.repeat(12)]);
+  assert.deepEqual(texts(SYNTHETIC['credential-assignment#env']), [SYNTHETIC['credential-assignment#env'], 'v'.repeat(16)]);
+  assert.deepEqual(texts(SYNTHETIC['private-key']), [SYNTHETIC['private-key'].split('\n')[0], SYNTHETIC['private-key'].split('\n')[1]]);
+  for (const kind of Object.keys(SYNTHETIC).filter(kind => !/^(?:authorization-header|cookie-header|credential-assignment|private-key)/.test(kind)))
+    assert.equal(texts(SYNTHETIC[kind]).length, 1, kind);
 });

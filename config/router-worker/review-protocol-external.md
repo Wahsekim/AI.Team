@@ -8,6 +8,8 @@ The protocol an external Security or Architect reviewer follows when the kit sen
    a worker's report, the checker's verdict or another reviewer's opinion; do not ask for them.
 2. Your working directory is a read-only snapshot of the product under review. Read and search it as far as the
    review needs: you decide your own coverage. Name each path you read beyond the prompt in `readBeyondPrompt`.
+   The paths the prompt lists as left out of the snapshot are not in it: you did not see them, so judge nothing
+   from them and do not report them as read.
 3. Each required file is in the prompt, whole, or named with the reason it is not shown (binary, a symbolic
    link, deleted, or too large and judged from its diff). Report each in `filesRead` with `read: true`, or
    `read: false` and the reason, and each held patch and ADR the prompt holds the same way, by the path its

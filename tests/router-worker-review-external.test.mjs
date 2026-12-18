@@ -3,7 +3,7 @@
 // judges the settled call. A continuation that fails, or is never launched, escalates every contested finding.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, readFileSync, appendFileSync, existsSync, chmodSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, appendFileSync, existsSync, chmodSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +21,7 @@ import { live, ticket, runBatch, refusal } from './fixtures/router-worker/review
 import { sealedReview, contest } from './fixtures/router-worker/dialogue.mjs';
 import { setup, turn, until, THREAD, OTHER } from './support/codex-harness.mjs';
 import { FRESH } from './support/second-answer.mjs';
+import { SYNTHETIC, at } from './support/external-synthetic.mjs';
 
 const EXTERNAL = fileURLToPath(new URL('../src/router-worker/review-external.mjs', import.meta.url));
 const ROUTE_ANSWER = fileURLToPath(new URL('./support/route-answer.mjs', import.meta.url));
@@ -35,8 +36,8 @@ const ids = n => Array.from({ length: n }, (_, i) => `S-US-01-${i + 1}`);
 
 // A batch in review whose Security review was routed to the fake codex and sealed with `high` HIGH findings ('high' or
 // 'highs'); `calls` are the fake's later calls, the continuation first.
-async function sealedExternal(t, { high = 'high', calls = [], batch = twoTickets } = {}) {
-  const f = live(t);
+async function sealedExternal(t, { high = 'high', calls = [], batch = twoTickets, commands } = {}) {
+  const f = live(t, commands ? { commands } : {});
   t.after(() => removeSnapshot(join(f.root, 'reviews/external')));
   const ran = await batch(f);
   const s = setup(t, [first(high), ...calls]), base = join(s.base, 'user'), bytes = readFileSync(s.pin.path);
@@ -347,4 +348,63 @@ test('on a platform with no reviewer profile, the continuation is not launched: 
   unresolved(r, objected.verdict, ids(1), /^not obtained: .*linux/);
   assert.equal(r.s.callsOf().length, 1);
   assert.equal(r.state().calls['security-1-second'], undefined, 'no continuation is recorded');
+});
+
+// Review of slice X: a file the snapshot left out, committed before the batch, then the path an objection quotes.
+const VALUE = at('Zq7v', 'Rm2p', 'Kx9w', 'Tb4n'), ASSIGNED = at('API_TOKEN', '=', VALUE);
+const committed = files => f => {
+  for (const [path, body] of Object.entries(files)) { mkdirSync(join(f.product, path, '..'), { recursive: true }); writeFileSync(join(f.product, path), body); }
+  git(f.product, 'add', '-A'); git(f.product, 'commit', '-qm', 'files the snapshot leaves out');
+  return twoTickets(f);
+};
+const LEFT = { 'src/notes.txt': `a clean first line\n${ASSIGNED}\n`, '.codex/config.toml': 'model = "x"\n' };
+
+test('an objection quoting a path left out by another spelling, once the file is gone, launches no continuation', async t => {
+  for (const [file, alias] of [['src/notes.txt', './src/notes.txt'], ['.codex/config.toml', './.codex/config.toml']]) {
+    const r = await sealedExternal(t, { batch: committed(LEFT) });
+    assert.deepEqual(r.state().claims['security-1'][0].manifest.leftOut.map(entry => entry.path), ['.codex/config.toml', 'src/notes.txt']);
+    rmSync(join(r.f.product, file));
+    const objected = await r.object(objectionOf(ids(1), alias));
+    assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
+    unresolved(r, objected.verdict, ids(1), /^not obtained: .*outside the snapshot/);
+    assert.equal(r.s.callsOf().length, 1, alias);
+  }
+});
+
+test('an objection quoting a verification run whose output holds the value of a credential in a file left out launches no continuation', async t => {
+  const r = await sealedExternal(t, { commands: ['cat probe.txt 2>/dev/null; true'], batch: committed({ 'src/notes.txt': `${ASSIGNED}\n` }) });
+  writeFileSync(join(r.f.product, 'probe.txt'), `printed ${VALUE}\n`);
+  const other = await r.route('architect', { tickets: ['US-01'] });
+  assert.equal(other.errors, undefined, JSON.stringify(other.errors));
+  assert.equal(r.s.callsOf().length, 1, 'the brief whose run printed the value went internal');
+  const objected = await r.object({ contested: [contest(ids(1)[0], { evidence: [{ run: 'architect-1-1' }] })] });
+  assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
+  assert.equal(objected.message.includes(VALUE), true, 'the objection quotes a run the first payload did not hold');
+  unresolved(r, objected.verdict, ids(1), /^not obtained: DISCLOSURE_FINDING/);
+  assert.equal(r.s.callsOf().length, 1);
+});
+
+test('an objection quoting a verification run whose output holds only the credential of a header in a file left out launches no continuation', async t => {
+  for (const kind of ['authorization-header', 'cookie-header']) {
+    const credential = SYNTHETIC[kind].split(/[ =]/).at(-1);
+    const r = await sealedExternal(t, { commands: ['cat probe.txt 2>/dev/null; true'], batch: committed({ 'src/notes.txt': `${SYNTHETIC[kind]}\n` }) });
+    writeFileSync(join(r.f.product, 'probe.txt'), `printed ${credential}\n`);
+    const other = await r.route('architect', { tickets: ['US-01'] });
+    assert.equal(other.errors, undefined, JSON.stringify(other.errors));
+    assert.equal(r.s.callsOf().length, 1, 'the brief whose run printed the credential went internal');
+    const objected = await r.object({ contested: [contest(ids(1)[0], { evidence: [{ run: 'architect-1-1' }] })] });
+    assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
+    assert.equal(objected.message.includes(credential), true, 'the objection quotes a run the first payload did not hold');
+    unresolved(r, objected.verdict, ids(1), /^not obtained: DISCLOSURE_FINDING/);
+    assert.equal(r.s.callsOf().length, 1, kind);
+  }
+});
+
+test('an objection whose sealed manifest lost its list of paths left out launches no continuation', async t => {
+  const r = await sealedExternal(t, { batch: committed(LEFT) }), file = join(r.f.root, EXTERNAL_FILE), state = r.state();
+  delete state.claims['security-1'][0].manifest.leftOut;
+  writeFileSync(file, JSON.stringify(state, null, 2) + '\n');
+  const objected = await r.object(objectionOf(ids(1)));
+  unresolved(r, objected.verdict, ids(1), /^not obtained: .*manifest/);
+  assert.equal(r.s.callsOf().length, 1);
 });

@@ -14,7 +14,7 @@ import { setupPaths, readPin } from './external-setup.mjs';
 import { reviewPaths, currentClaim, callOf } from './external-call-state.mjs';
 import { requiredNow } from './external-inputs.mjs';
 import { readSnapshot } from './external-snapshot.mjs';
-import { objectionPayload } from './external-payload.mjs';
+import { objectionPayload, sealedLeftOut } from './external-payload.mjs';
 import { secondSchema, secondValidator } from './external-report.mjs';
 import { continueCall } from './codex-calls.mjs';
 
@@ -91,8 +91,10 @@ async function continued({ instance, batch, ids, options, objection, objected, t
   const off = platformProblem(testOnly.platform);
   if (off) return { reason: off };
   if (claim?.route !== 'external' || !claim.manifest) return { reason: 'the review has no external claim with a sealed payload' };
+  const leftOut = sealedLeftOut(claim.manifest);
+  if (!leftOut) return { reason: 'the sealed manifest does not match its seal, or its list of paths left out is missing or does not match its count' };
   let snapshot;
-  try { snapshot = readSnapshot({ dir: paths.snapshot, productRoot: batch.productRoot, teamRoot: instance }); } catch (error) { return { reason: `the snapshot cannot be read (${error.code ?? error.message})` }; }
+  try { snapshot = readSnapshot({ dir: paths.snapshot, productRoot: batch.productRoot, teamRoot: instance, leftOut }); } catch (error) { return { reason: `the snapshot cannot be read (${error.code ?? error.message})` }; }
   if (snapshot.digest !== claim.manifest.snapshot.digest) return { reason: 'the snapshot changed since the first answer' };
   const quotedPaths = objection.contested.flatMap(entry => entry.evidence.filter(piece => typeof piece.path === 'string').map(piece => piece.path));
   const payload = objectionPayload({ message: objected.message, quotedPaths, snapshot, productRoot: batch.productRoot, teamRoot: instance,

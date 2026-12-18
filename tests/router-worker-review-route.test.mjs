@@ -17,10 +17,10 @@ import { briefsOf, verdictsOf } from '../src/router-worker/review-judge.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { VERDICTS_FILE, BATCH_FILE, AFTER_FILE, REVIEW_FILE } from '../src/router-worker/batch.mjs';
 import { git, afterBatch } from './fixtures/router-worker/standing-team.mjs';
-import { live, ticket, runBatch, engineRun, transcriptOf, reportOf, failing, refusal } from './fixtures/router-worker/review.mjs';
+import { live, ticket, runBatch, engineRun, transcriptOf, reportOf, failing, refusal, checker } from './fixtures/router-worker/review.mjs';
 import { SECRET } from './fixtures/router-worker/dialogue.mjs';
 import { setup, turn, until } from './support/codex-harness.mjs';
-import { SYNTHETIC } from './support/external-synthetic.mjs';
+import { SYNTHETIC, at } from './support/external-synthetic.mjs';
 
 const ROUTE = fileURLToPath(new URL('../src/router-worker/review-route.mjs', import.meta.url));
 const ANSWER = fileURLToPath(new URL('./support/route-answer.mjs', import.meta.url));
@@ -148,12 +148,22 @@ test('a timeout supersedes the claim with its reason and makes the batch\'s next
   assert.equal(r.s.callsOf().length, 1);
 });
 
+test('a flagged file no ticket changed is left out of the snapshot: the review stays external and its claim\'s manifest names it', async t => {
+  const r = await routed(t), notes = join(r.f.product, 'notes/scratch.txt');
+  mkdirSync(join(r.f.product, 'notes')); writeFileSync(notes, `key ${SYNTHETIC['access-token']}\n`);
+  await r.route('security');
+  const claim = r.claims('security').at(-1);
+  assert.equal(claim.route, 'external', JSON.stringify(claim.reason));
+  assert.deepEqual(r.state().claims['security-1'][0].manifest.leftOut, [{ path: 'notes/scratch.txt', reason: 'flagged', digest: bytesDigest(readFileSync(notes)) }]);
+  assert.equal(r.s.callsOf().length, 1);
+});
+
 test('a disclosure finding launches nothing and leaves the next role external', async t => {
-  const r = await routed(t, { roles: ['security', 'architect'] }), notes = join(r.f.product, 'notes/scratch.txt');
+  const r = await routed(t, { roles: ['security', 'architect'] }), notes = join(r.f.product, `notes/${SYNTHETIC.email}.txt`);
   mkdirSync(join(r.f.product, 'notes')); writeFileSync(notes, `key ${SYNTHETIC['access-token']}\n`);
   const done = await r.route('security');
   internalBrief(done);
-  assert.equal(r.claims('security').at(-1).reason.code, 'SNAPSHOT_FINDING');
+  assert.equal(r.claims('security').at(-1).reason.code, 'DISCLOSURE_FINDING');
   assert.equal(r.s.callsOf().length, 0); assert.equal(r.state().failure, null);
   rmSync(join(r.f.product, 'notes'), { recursive: true });
   assert.equal((await r.route('architect', { tickets: ['US-01'] })).verdict.outcome, 'accepted');
@@ -566,4 +576,62 @@ test('on a platform with no reviewer profile, a frozen record enabled, released 
   assert.match(claim.reason.detail, /linux/); assert.match(done.fallback, /linux/);
   assert.deepEqual([r.s.probesOf().length, r.s.callsOf().length], [probes, 0], 'no probe and no call');
   assert.ok(!existsSync(setupPaths(r.f.root, r.base).dir + '/reviews'), 'no place is made');
+});
+
+// Review of slice X, finding 1: a run may print a value of a file the snapshot left out without its assignment.
+const VALUE = at('Zq7v', 'Rm2p', 'Kx9w', 'Tb4n'), ASSIGNED = at('API_TOKEN', '=', VALUE);
+
+test('a passing verification run printing only the value of a credential in a file left out launches no call; printing the name alone, the review stays external', async t => {
+  for (const [field, external] of [[2, false], [1, true]]) {
+    const r = await routed(t, { commands: [`cut -d= -f${field} notes/scratch.txt`] });
+    mkdirSync(join(r.f.product, 'notes')); writeFileSync(join(r.f.product, 'notes/scratch.txt'), `${ASSIGNED}\n`);
+    const done = await r.route('security'), claim = r.claims('security').at(-1);
+    if (external) { assert.equal(claim.route, 'external', JSON.stringify(claim.reason)); assert.equal(r.s.callsOf().length, 1); continue; }
+    internalBrief(done);
+    assert.equal(claim.reason.code, 'DISCLOSURE_FINDING');
+    assert.equal(JSON.stringify(r.state()).includes(VALUE), false, 'no record repeats the value');
+    assert.equal(r.s.callsOf().length, 0);
+  }
+});
+
+test('a passing verification run printing only the credential of a header in a file left out launches no call', async t => {
+  for (const kind of ['authorization-header', 'cookie-header']) {
+    const credential = SYNTHETIC[kind].split(/[ =]/).at(-1), r = await routed(t, { commands: ["sed 's/.*[ =]//' notes/scratch.txt"] });
+    mkdirSync(join(r.f.product, 'notes')); writeFileSync(join(r.f.product, 'notes/scratch.txt'), `${SYNTHETIC[kind]}\n`);
+    const done = await r.route('security'), claim = r.claims('security').at(-1);
+    internalBrief(done);
+    assert.equal(claim.reason.code, 'DISCLOSURE_FINDING', kind);
+    assert.equal(JSON.stringify(r.state()).includes(credential), false, 'no record repeats the credential');
+    assert.equal(r.s.callsOf().length, 0, kind);
+  }
+});
+
+// Finding 3: the batch's changed paths include work set aside, so a failed ticket's change to a path left out counts.
+const failedOn = (files, before = {}, removed = []) => async f => {
+  for (const [path, body] of Object.entries(before)) { mkdirSync(join(f.product, path, '..'), { recursive: true }); writeFileSync(join(f.product, path), body); }
+  if (Object.keys(before).length) { git(f.product, 'add', '-A'); git(f.product, 'commit', '-qm', 'before the batch'); }
+  const { open, result } = await engineRun(f, [ticket('US-01', [PATH], SENSITIVE), ticket('US-02', [...Object.keys(files), ...removed])], { [PATH]: '// a\n', ...files }, {}, checker(2));
+  for (const path of removed) rmSync(join(f.product, path));
+  const after = afterBatch({ ...f.common, result });
+  assert.equal(after.errors, undefined, JSON.stringify(after.errors));
+  return { open, after };
+};
+const setAsideOf = r => JSON.parse(r.f.read(AFTER_FILE)).setAside;
+
+test('a failed ticket whose change to a discovery file was saved as a patch keeps the batch internal and launches no call', async t => {
+  const r = await routed(t, { batch: failedOn({ '.codex/config.toml': 'model = "x"\n' }) });
+  assert.deepEqual(setAsideOf(r).map(entry => [entry.ticket, entry.state, entry.paths]), [['US-02', 'patch', ['.codex/config.toml']]]);
+  internalBrief(await r.route('security'));
+  assert.equal(r.claims('security').at(-1).reason.code, 'REQUIRED_UNDELIVERABLE');
+  assert.equal(r.s.callsOf().length, 0);
+});
+
+test('a failed ticket that renamed a file away from or to a discovery path, saved as a patch, keeps the batch internal', async t => {
+  for (const [from, to] of [['.codex/config.toml', 'conf/codex.toml'], ['docs/skill.md', '.agents/skills/s/SKILL.md']]) {
+    const r = await routed(t, { batch: failedOn({ [to]: 'moved\n' }, { [from]: 'moved\n' }, [from]) });
+    assert.deepEqual(setAsideOf(r).map(entry => [entry.ticket, entry.state, [...entry.paths].sort()]), [['US-02', 'patch', [from, to].sort()]]);
+    internalBrief(await r.route('security'));
+    assert.equal(r.claims('security').at(-1).reason.code, 'REQUIRED_UNDELIVERABLE', from);
+    assert.equal(r.s.callsOf().length, 0);
+  }
 });
