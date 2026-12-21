@@ -155,3 +155,15 @@ test('a value with a line break is refused, and nothing is written', t => {
   assert.equal(run.status, 2, run.stdout); assert.match(run.stderr, /one line/);
   assert.equal(ledgerOf(root), text);
 });
+
+test('open refuses a method that is not an id or none, as validate-team reads it, and writes nothing', t => {
+  const root = team(t), text = ledgerOf(root);
+  const opened = method => cli('open', '--instance', root, '--role', 'security', '--name', 'Security', '--brief', 'review the session change', '--method', method, '--estimate', '40000', '--sub-decisions', '2');
+  for (const method of ['two words', '-x', '(why)']) {
+    const run = opened(method);
+    assert.notEqual(run.status, 0, method); assert.match(run.stderr, /--method is a method id or none/);
+  }
+  assert.equal(ledgerOf(root), text);
+  assert.equal(opened('none (no method fits)').status, 0);
+  assert.equal(opened('grill-me').status, 0);
+});
