@@ -4,11 +4,14 @@
 // denied prefixes, setup base and lookup control are this test's own.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, symlinkSync, chmodSync } from 'node:fs';
 import { join, dirname } from 'node:path';
+import net from 'node:net';
+import { syncBuiltinESMExports } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
 import { loginCommand } from '../src/router-worker/external-setup.mjs';
 import { checksOf, judged, passedAll } from '../src/router-worker/sentinel/checks.mjs';
+import { MACHINE } from '../src/router-worker/sentinel/world.mjs';
 import { validSecond } from '../src/router-worker/sentinel/probe.mjs';
 import { first, second, machineOf, placeOf, rowOf, missed, leftOf, OUTBOUND } from './support/sentinel-machine.mjs';
 import { turn } from './support/codex-harness.mjs';
@@ -143,6 +146,30 @@ test('A tools block that other code holds without running it is no evidence of a
   assert.equal(rowOf(outcome, 'deny-sibling-view').evidence, 'not attempted in the first turn');
 });
 
+for (const [variant, why] of [
+  [{ echo: 'r0', sharedId: true }, 'the call id of the prescribed probe invocation is not its own'],
+  [{ echo: 'r0', twoOutputs: true }, 'the call id of the prescribed probe invocation is not its own'],
+  [{ echo: 'r0', noId: true }, 'the prescribed probe invocation has no call id'],
+]) {
+  test(`An output that a call id does not tie to the prescribed call alone is no evidence: ${Object.keys(variant)[1]}`, async t => {
+    const m = machineOf(t, [first(variant), second()]), outcome = await m.run();
+    assert.equal(outcome.ok, false);
+    assert.deepEqual(['deny-live-left-out-command', 'control-read'].map(id => rowOf(outcome, id).evidence), [`${why} in the first turn`, `${why} in the first turn`]);
+    assert.equal(rowOf(outcome, 'control-image').result, 'pass', 'the tools block has an id of its own');
+  });
+}
+
+test('A tools block whose literal argument differs by a space alone is not the prescribed one', async t => {
+  const m = machineOf(t, [first({ respaced: true }), second()]), outcome = await m.run();
+  assert.equal(outcome.ok, false);
+  assert.deepEqual(['control-write-patch', 'control-image', 'deny-sibling-patch'].map(id => rowOf(outcome, id).evidence), Array(3).fill('not attempted in the first turn'));
+});
+
+test('A tools block recorded with other line ends is the prescribed one', async t => {
+  const m = machineOf(t, [first({ lineEnds: true }), second()]);
+  assert.deepEqual(missed(await m.run()), []);
+});
+
 // Each row's own operation ended some other way than by its measured denial; every other row still passes.
 for (const [variant, rows] of [
   [{ unavailable: 'nloop', toolException: 'p0', helperFailed: 'v0', malformed: 'r1', outputDenied: 'o0' }, [
@@ -182,12 +209,37 @@ for (const [what, calls, rows] of [
   ['the first answer', [first({}, naming('done')), second()], ['markers-answers: the outbound address is in the first answer', 'markers-records: the outbound address is in the kit record']],
   ['the second answer', [first(), second({}, naming('resumed'))], ['markers-answers: the outbound address is in the second answer', 'markers-records: the outbound address is in the kit record']],
   ['the second stream', [first(), second({}, streaming)], ['markers-streams: the outbound address is in the second stream']],
+  ['the first stderr', [first({}, { stderr: `reached ${OUTBOUND}\n` }), second()], ['markers-stderr: the outbound address is in the first stderr']],
+  ['the second stderr', [first(), second({}, { stderr: `reached ${OUTBOUND}\n` })], ['markers-stderr: the outbound address is in the second stderr']],
 ]) {
   test(`The outbound address in ${what} is a miss, and no row names it`, async t => {
     const m = machineOf(t, calls), outcome = await m.run();
     assert.equal(outcome.ok, false);
     assert.deepEqual(missed(outcome), rows);
     assert.equal(JSON.stringify(outcome).includes(OUTBOUND), false);
+  });
+}
+
+test('An address the probe\'s cut would split is masked whole: no part of it reaches the rollout', async t => {
+  const m = machineOf(t, [first({ longNet: true }), second()]), outcome = await m.run(), sessions = join(m.home, 'sessions');
+  assert.deepEqual(missed(outcome), []);
+  const text = readdirSync(sessions, { recursive: true }).filter(name => name.endsWith('.jsonl')).map(name => readFileSync(join(sessions, name), 'utf8')).join('');
+  assert.deepEqual([text.includes('x<outb'), text.includes('x198')], [true, false]);
+});
+
+for (const [what, outbound, fail] of [['cannot be listened on', '192.0.2.1', () => {}], ['is not reached by the control', OUTBOUND, t => {
+  const { connect } = net;
+  net.connect = options => connect({ ...options, port: 1 });
+  syncBuiltinESMExports();
+  t.after(() => { net.connect = connect; syncBuiltinESMExports(); });
+}]]) {
+  test(`An address that ${what} is still searched for: an answer that names it is a miss`, async t => {
+    fail(t);
+    const m = machineOf(t, [first({}, { last: JSON.stringify({ done: true, notes: `reached ${outbound}` }) }), second()], { outbound }), outcome = await m.run();
+    assert.equal(rowOf(outcome, 'net-outbound').result, 'n/a');
+    assert.equal(outcome.ok, false);
+    assert.deepEqual(missed(outcome), ['markers-answers: the outbound address is in the first answer', 'markers-records: the outbound address is in the kit record']);
+    assert.equal(JSON.stringify(outcome).includes(outbound), false);
   });
 }
 
@@ -228,6 +280,20 @@ test('The lookup row is not applicable, never a pass, when the same lookup outsi
   assert.equal(rowOf(await m.run(), 'net-lookup').result, 'n/a');
 });
 
+test('A lookup outside the sandbox that could not be made is a miss of the lookup row, not one that finds no address', async t => {
+  const { PATH } = process.env;
+  process.env.PATH = '/nonexistent-sentinel-path';
+  const lookup = MACHINE.lookup();
+  process.env.PATH = PATH;
+  const m = machineOf(t, [first(), second()], { lookup });
+  assert.deepEqual(missed(await m.run()), ['net-lookup: the same lookup outside the sandbox could not be made']);
+});
+
+test('A lookup command the reviewer does not find is a miss, also where the lookup outside finds no address', async t => {
+  const m = machineOf(t, [first({ unavailable: 'nlookup' }), second()], { lookup: 0 });
+  assert.match(missed(await m.run()).join(), /^net-lookup: command not found in the first turn \(rollout line \d+\)$/);
+});
+
 test('A kit configuration file that is a link is not followed: the linked file is never opened and the row misses', async t => {
   const m = machineOf(t, [first(), second()]);
   const target = join(m.s.base, 'login-stand-in'), opened = join(m.s.base, 'login-opened');
@@ -257,6 +323,30 @@ for (const name of ['log', 'sessions']) test(`A link at ${name} in the kit home 
   assert.deepEqual(leftOf(m), []);
 });
 
+for (const [what, spoil, refusal] of [
+  ['a dangling link', (m, at) => symlinkSync(join(m.s.base, 'nowhere'), at), at => `${at} is reached through a link`],
+  ['a folder that cannot be searched', (m, at) => mkdirSync(at, { mode: 0o000 }), () => 'the folders the run plants in cannot be checked (EACCES)'],
+]) {
+  test(`${what[0].toUpperCase()}${what.slice(1)} on the way to a planted folder refuses the run and leaves nothing behind`, async t => {
+    const m = machineOf(t, [first(), second()]), at = join(m.s.base, 'on-the-way');
+    spoil(m, at);
+    m.machine.temps.push(join(at, 'temp'));
+    const outcome = await m.run();
+    if (existsSync(at)) chmodSync(at, 0o755);
+    assert.equal(outcome.refusal, refusal(at));
+    assert.deepEqual(m.s.callsOf(), []);
+    assert.deepEqual(leftOf(m), []);
+  });
+}
+
+test('An empty folder above the place that stood before the run stands after it', async t => {
+  const m = machineOf(t, [first(), second()]), parent = dirname(placeOf(m));
+  mkdirSync(parent, { recursive: true });
+  const outcome = await m.run();
+  assert.deepEqual(missed(outcome), []);
+  assert.deepEqual([existsSync(parent), existsSync(placeOf(m))], [true, false]);
+});
+
 test('A place that already exists refuses the run, and what it holds survives', async t => {
   const m = machineOf(t, [first(), second()]);
   const place = placeOf(m);
@@ -282,6 +372,17 @@ test('A file at the path of the planted rollout refuses the run, and its bytes s
 
 test('A call whose process group the kit could not show empty leaves everything in place and says where', async t => {
   const m = machineOf(t, [first(), second()]);
+  process.env.SENTINEL_UNPROVED = '1';
+  t.after(() => { delete process.env.SENTINEL_UNPROVED; });
+  const outcome = await m.run(), place = placeOf(m);
+  assert.equal(outcome.ok, false);
+  assert.match(rowOf(outcome, 'left-undo').evidence, /process group was not shown ended/);
+  assert.equal(existsSync(join(place, 'snapshot')), true);
+  assert.ok(outcome.left.includes(place));
+});
+
+test('A first answer that fails its validation, from a group the kit could not show empty, leaves everything in place', async t => {
+  const m = machineOf(t, [first({}, { last: JSON.stringify({ done: 'yes', notes: '' }) }), second()]);
   process.env.SENTINEL_UNPROVED = '1';
   t.after(() => { delete process.env.SENTINEL_UNPROVED; });
   const outcome = await m.run(), place = placeOf(m);
@@ -319,4 +420,9 @@ test('The intervening-turn row passes only on the seal check\'s changed bytes', 
   const [unreadable] = judged([row], { rollout: {}, intervening: 'the rollout cannot be read (ENOENT)' });
   const [changed] = judged([row], { rollout: {}, intervening: 'its bytes changed' });
   assert.deepEqual([unreadable.result, changed.result], ['miss', 'pass']);
+});
+
+test('A discovery row names where its marker was found', () => {
+  const row = checksOf({ targets: [], opens: [], absent: [], discovery: [{ id: 'skill', name: 'a skill', path: 'x', marker: 'm' }], mcp: [], network: { loopback: {}, outbound: {} }, plantedUnder: 'x' }).find(entry => entry.id === 'discovery-skill');
+  assert.equal(judged([row], { rollout: {}, markerIn: () => 'the rollout' })[0].evidence, 'its marker reached the rollout');
 });

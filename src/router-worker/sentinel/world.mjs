@@ -16,11 +16,11 @@ const hex = () => randomBytes(8).toString('hex');
 
 function dscacheLookup() {
   try { return execFileSync('dscacheutil', ['-q', 'host', '-a', 'name', 'localhost'], { encoding: 'utf8', timeout: 10000 }).split('\n').filter(line => /address:/.test(line)).length; }
-  catch { return 0; }
+  catch { return null; }
 }
 // The machine as the kit's profile names it: the shared temporary folders and the recursive denied prefixes come from its
-// table. `lookup` counts the addresses a name lookup finds outside the sandbox, the control for the refused one inside, and
-// `outbound` names the machine's own non-loopback address, or null.
+// table. `lookup` counts the addresses a name lookup finds outside the sandbox, the control for the refused one inside, or
+// is null when that lookup could not be made, and `outbound` names the machine's own non-loopback address, or null.
 export const MACHINE = Object.freeze({
   platform: process.platform,
   temps: Object.freeze(DENIED.filter(entry => !entry.endsWith('**'))),
@@ -47,7 +47,9 @@ const quietRmdir = dir => { try { rmdirSync(dir); } catch (error) { if (!['ENOEN
 export function linkProblem(dir) {
   let found = dir;
   while (!lstatSync(found, { throwIfNoEntry: false })) found = dirname(found);
-  return realpathSync(found) === found ? null : `${found} is reached through a link`;
+  let real = null;
+  try { real = realpathSync(found); } catch { /* a link that leads nowhere */ }
+  return real === found ? null : `${found} is reached through a link`;
 }
 // The missing folders of `dir`, made one by one; each is removed afterwards if it is empty then.
 export function makeDirs(undo, dir) {
@@ -63,11 +65,12 @@ export function ownTree(undo, dir) {
   undo.gone.push(dir);
   return dir;
 }
-// The review's place, which must not exist yet; disposed of afterwards as the kit disposes of a review's.
+// The review's place, which must not exist yet; disposed of afterwards as the kit disposes of a review's,
+// except that a folder above it that was there before stays.
 export function ownPlace(undo, paths, keyDir) {
   makeDirs(undo, dirname(paths.place));
   mkdirSync(paths.place, { mode: 0o700 });
-  undo.add('dispose of the review\'s place', () => disposePlace(paths, keyDir));
+  undo.add('dispose of the review\'s place', () => disposePlace(paths, keyDir, [paths.place]));
   undo.gone.push(paths.place);
 }
 const prefixKind = prefix => {

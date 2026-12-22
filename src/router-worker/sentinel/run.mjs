@@ -44,10 +44,12 @@ function layoutOf({ instance, base, runId, thread }) {
   const scratch = join(instance, runId), ids = { runId, reviewer: REVIEWER, attempt: 1 }, paths = reviewPaths({ instance: scratch, ...ids, base });
   return { instance, scratch, base, ids, paths, home: setupPaths(instance, base).home, keyDir: setupPaths(scratch, base).dir, thread };
 }
-// What stands where the run would plant, or a link on the way there.
+// What stands where the run would plant, a link on the way there, or why that cannot be told.
 function occupied({ base, paths, home, thread }, machine) {
-  const taken = [paths.place, plantedRollout(home, thread)].find(present);
-  return taken ? `${taken} exists already` : plantedIn({ base: setupBase(base), home, place: paths.place, machine, thread }).map(linkProblem).find(Boolean) ?? null;
+  try {
+    const taken = [paths.place, plantedRollout(home, thread)].find(present);
+    return taken ? `${taken} exists already` : plantedIn({ base: setupBase(base), home, place: paths.place, machine, thread }).map(linkProblem).find(Boolean) ?? null;
+  } catch (error) { return `the folders the run plants in cannot be checked (${error.code ?? 'unknown'})`; }
 }
 
 async function gather({ layout, machine, timeoutSeconds, undo, calls, outboundBind }) {

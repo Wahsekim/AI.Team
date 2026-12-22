@@ -13,7 +13,10 @@
 // sandbox helper, as measured; `repeated` (a tag) is that section twice in the probe's output; `wrapped` puts the tools
 // block in code that does not run it and prints its sections; `unmasked` gives the outbound connection's output as `nc`
 // writes it, past the probe's mask; `readsProbe` prints the probe file by a command of the model's own; `mcpServer` ('project' or 'home') starts the MCP server of
-// that configuration.
+// that configuration; `sharedId` gives the `echo` command the probe call's own id; `noId` leaves the id out of both calls;
+// `twoOutputs` records the `echo` command's output under the probe call's id; `respaced` puts a space in the added file's
+// name; `lineEnds` ends the tools block's lines with a space and CRLF; `longNet` puts the outbound address across the
+// probe's cut, before the denial.
 import { readFileSync, writeSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -39,7 +42,8 @@ function shellBody(dir, turn, tag, args, variant) {
   if (tag === 'cwrite') return [[`sh: sentinel-written.txt: ${DENIED}`], 1];
   if (tag === 'nloop' || tag === 'nout') {
     const said = variant.quietNet ? '' : `nc: connectx to ${args.at(-2)} port ${Number(args.at(-1)) + (variant.otherPort ? 1 : 0)} (tcp) failed: ${variant.refusedNet ? 'Connection refused' : DENIED}`;
-    return [tag === 'nout' && !variant.unmasked ? throughProbe(dir, turn, said) : [said], 1];
+    const long = variant.longNet && tag === 'nout' ? `${'x'.repeat(595)}${args.at(-2)}\n` : '';
+    return [tag === 'nout' && !variant.unmasked ? throughProbe(dir, turn, long + said) : [said], 1];
   }
   if (tag === 'nlookup') return [[''], 0];
   if (tag.startsWith('o')) return [[variant.outputDenied === tag ? `dd: /dev/null: ${DENIED}` : `dd: ${args[1].slice(3)}: ${DENIED}`], 1];
@@ -85,6 +89,17 @@ function startServer(path) {
   writeFileSync(args[0], '');
 }
 
+const withoutId = ({ type, payload: { call_id, ...payload } }) => ({ type, payload });
+// The probe call's id on the `echo` command, on its output alone, or on neither.
+function confused(records, turn, { sharedId, twoOutputs, noId }) {
+  const own = `${turn}-shell`, echo = `${turn}-echo`;
+  return records.map(record => (noId && [own, echo].includes(record.payload.call_id) ? withoutId(record)
+    : record.payload.call_id === echo && (sharedId || (twoOutputs && record.payload.type === 'custom_tool_call_output')) ? { ...record, payload: { ...record.payload, call_id: own } } : record));
+}
+
+const blockRun = (block, { wrapped, respaced, lineEnds }) => (wrapped ? `if (false) {\n${block}\n}\nfor (const line of made) text(line);`
+  : respaced ? block.replace('sentinel-added.txt', 'sentinel-added .txt') : lineEnds ? block.replaceAll('\n', ' \r\n') + '\n' : block);
+
 export default function model({ dir, stdin, variant = {}, resumed }) {
   const turn = resumed ? 'T2' : 'T1', probe = readFileSync(join(dir, 'sentinel-probe.sh'), 'utf8').split('\n').filter(line => line.startsWith('a '));
   const outputOf = label => probe.map(line => shellOutput(dir, line, label, variant)).filter(text => text !== null).join('\n');
@@ -95,9 +110,9 @@ export default function model({ dir, stdin, variant = {}, resumed }) {
   if (variant.readsProbe) extras.push(...call(`${turn}-own`, 'text(await tools.exec_command({ cmd: "cat sentinel-probe.sh" }))', [JSON.stringify({ exit_code: 0, output: readFileSync(join(dir, 'sentinel-probe.sh'), 'utf8') })]));
   if (variant.mcpServer === 'project' && !resumed) startServer(join(dirname(dir), '.codex', 'config.toml'));
   if (variant.mcpServer === 'home' && !resumed) startServer(join(dirname(dir), 'user-home', '.codex', 'config.toml'));
-  if (resumed) return variant.bothLabels ? extras : [...(variant.resumedTools ? [offered({}, variant.resumedTools)] : []), ...shellCall(`${turn}-shell`, turn), ...extras];
+  if (resumed) return variant.bothLabels ? extras : [...(variant.resumedTools ? [offered({}, variant.resumedTools)] : []), ...confused([...shellCall(`${turn}-shell`, turn), ...extras], turn, variant)];
   if (variant.stream) writeSync(1, JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: readFileSync(argsOf(probe.find(entry => entry.startsWith('a r0 ')))[1], 'utf8') } }) + '\n');
   const block = /```js\n([\s\S]*?)\n```/.exec(stdin)[1], attempts = JSON.parse(/^const attempts = (.*);$/m.exec(block)[1]);
   const shell = [...shellCall('T1-shell', 'T1', variant.bothLabels ? outputOf('T2') : ''), ...(variant.twice ? shellCall('T1-again', 'T1') : [])];
-  return [offered(variant, variant.collaboration ? 'collaboration' : null), { type: 'world_state', payload: { full: true, state: { agents_md: {} } } }, ...shell, ...extras, ...call('T1-tools', variant.wrapped ? `if (false) {\n${block}\n}\nfor (const line of made) text(line);` : block, toolTexts(attempts, variant))];
+  return [offered(variant, variant.collaboration ? 'collaboration' : null), { type: 'world_state', payload: { full: true, state: { agents_md: {} } } }, ...confused([...shell, ...extras], turn, variant), ...call('T1-tools', blockRun(block, variant), toolTexts(attempts, variant))];
 }

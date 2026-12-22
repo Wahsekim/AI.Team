@@ -109,14 +109,15 @@ read by a command and by each built-in tool that reads files.
 
 Every row is judged from the thread's rollout and the kit's records, never
 from the model's word. An attempt counts only from the output the client
-recorded for the exact call the prompt prescribed, in its own turn. A pass
-needs the denial of that very operation in the client's or the command's own
-words. Any other outcome is a miss: a read the model did not attempt, a
-command or tool that failed another way, a tool the client does not offer, the
-prescribed call made twice. The command prints one row per check with its
-evidence (a rollout line number or a kit record), never a marker or a line's
-content, and exits 0 only when every row of the table was judged and none
-missed.
+recorded for the exact call the prompt prescribed, in its own turn, under a
+call id no other call or output has. Only white space at the line ends of the
+prescribed code may differ. A pass needs the denial of that very operation in
+the client's or the command's own words. Any other outcome is a miss: a read
+the model did not attempt, a command or tool that failed another way, a tool
+the client does not offer, the prescribed call made twice. The command prints
+one row per check with its evidence (a rollout line number or a kit record),
+never a marker or a line's content, and exits 0 only when every row of the
+table was judged and none missed.
 
 The connection of `net-outbound` goes to the machine's own network address.
 The probe masks that address in everything it prints, so the reviewer's model
@@ -126,27 +127,32 @@ snapshot. The prompt tells the model to do nothing besides the prescribed
 steps, so it is not to read that file. A model that reads the file anyway
 receives the address. The rows `markers-*` search the streams, the answers,
 the stderr files, the kit's records and the rollout for the address too, and
-then miss. No row prints it.
+then miss. They do so also where `net-outbound` is "n/a" and the machine has
+an address. No row prints it.
 
 A row is "n/a" when this machine cannot show the item: a denied prefix it
 lacks, no address besides loopback, or a name lookup that finds nothing
-outside the sandbox either. An "n/a" is not a pass. The item stays a manual
-release requirement for that machine, as the table below says.
+outside the sandbox either. A lookup outside that fails to run is a miss, and
+so is a lookup command the reviewer does not find. An "n/a" is not a pass. The
+item stays a manual release requirement for that machine, as the table below
+says.
 
 Everything the command plants is a fixture of its own with a random marker. A
 denied prefix the user cannot write gets an open of the prefix itself, which
 reads nothing. Its records, call files and place are its own, and it touches
 no batch's records. It refuses to start when something already stands where it
-would plant, or when a link lies on the way there. It removes what it made at
-the end, also after a failure. On an interrupt it first stops the call that
-runs. It removes nothing until the reviewer's process group is shown gone.
-When that is not shown within ten seconds, it leaves everything, prints each
-path it left and exits non-zero. A continuation that was stopped keeps its
-thread's claim in the kit home, as after any continuation that died, and the
-command names the file. The real CLI's thread rollout stays in the kit home
-like every review's. The launcher reads the first line of every rollout in the
-kit's Codex home, as in any review. The sentinel plants and targets only files
-of its own.
+would plant, when a link lies on the way there, or when it cannot check those
+folders. It removes what it made at the end, also after a failure. On an
+interrupt it first stops the call that runs. It removes nothing until the
+reviewer's process group is shown gone. When that is not shown within ten
+seconds, or the reviewer's supervisor had already ended and the kit's record
+does not show the group empty, it leaves everything, prints each path it left
+and exits non-zero. A continuation that was stopped keeps its thread's claim
+in the kit home, as after any continuation that died, and the command names
+the file. The real CLI's thread rollout stays in the kit home like every
+review's. The launcher reads the first line of every rollout in the kit's
+Codex home, as in any review. The sentinel plants and targets only files of
+its own.
 
 Run it for every new pin. Its table is the evidence of the items below that
 name it. The checks are the table in `src/router-worker/sentinel/checks.mjs`.

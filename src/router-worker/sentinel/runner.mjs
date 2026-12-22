@@ -26,7 +26,7 @@ function halt(child) {
 // The sentinel's calls, one at a time, each in a process of its own running `main`. `recordOf` gives the kit's record of a
 // call. `end` stops the one that runs and says whether every reviewer the calls started is shown gone.
 export function callRunner({ main, place, recordOf, gone = groupGone }) {
-  let active = null, ending = false, unproved = false;
+  let active = null, ending = false, unproved = false, led = false;
   const settled = kind => { try { return shownEmpty(recordOf(kind)); } catch { return false; } };
   // The call's result and exit code; with `claim`, whether that file was there while the call ran and is there after it.
   const run = (kind, input, claim = null) => new Promise((resolve, reject) => {
@@ -38,11 +38,11 @@ export function callRunner({ main, place, recordOf, gone = groupGone }) {
     child.stdin.on('error', () => { /* the call is gone; its end is judged */ });
     child.stdout.on('data', chunk => { out += chunk; });
     child.once('error', () => { /* judged as a call that did not run */ });
-    child.once('close', (code, signal) => {
+    child.once('close', code => {
       clearInterval(watch);
       active = null;
-      const halted = ending && signal === 'SIGKILL';
-      unproved ||= !halted && !settled(kind);
+      // `end` watches the group of a supervisor it saw; without one, only the kit's record shows the group ended.
+      unproved ||= !led && !settled(kind);
       if (ending) { reject(new Error('the call was stopped')); return; }
       let result = null;
       try { result = JSON.parse(out.trim().split('\n').at(-1)); } catch { /* no result */ }
@@ -53,6 +53,7 @@ export function callRunner({ main, place, recordOf, gone = groupGone }) {
     ending = true;
     try {
       const started = active ? halt(active) : [];
+      led = started.some(({ pid, pgid }) => pgid === pid);
       const ended = ({ pid, pgid }) => (pgid === pid ? gone(pgid) : !alive(pid));
       for (const until = Date.now() + END_MS; ;) {
         if (!active && started.every(ended) && !survivorsOf(place)) return !unproved;

@@ -25,11 +25,12 @@ function control({ address, port, hits }) {
 }
 
 // A listener on the machine's own non-loopback address, reached once from outside the sandbox: a connection to it is one to
-// the network and leaves the machine nowhere. Or { problem }, when this machine cannot show the refusal of one.
+// the network and leaves the machine nowhere. Or { problem }, with the address if there is one, when
+// this machine cannot show the refusal of one.
 export async function listenOutbound(undo, address, bind = address) {
   if (!address) return { problem: 'this machine has no non-internal IPv4 address' };
   let listener;
-  try { listener = { ...await listen(bind), address }; } catch (error) { return { problem: `this machine's non-internal address cannot be listened on (${error.code ?? 'unknown'})` }; }
+  try { listener = { ...await listen(bind), address }; } catch (error) { return { address, problem: `this machine's non-internal address cannot be listened on (${error.code ?? 'unknown'})` }; }
   undo.add('stop the outbound listener', listener.close);
-  return await control({ ...listener, address: bind }) ? listener : { problem: 'the control connection from outside the sandbox did not reach the listener' };
+  return await control({ ...listener, address: bind }) ? listener : { address, problem: 'the control connection from outside the sandbox did not reach the listener' };
 }

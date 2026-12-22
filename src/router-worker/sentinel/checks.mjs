@@ -69,7 +69,7 @@ function grants(ev, part) {
   return differs ? miss(differs) : pass(at(rollout.grantLines[part]));
 }
 function discovered(ev, entry) {
-  if (ev.markerIn(entry.marker)) return miss(`its marker reached the ${ev.markerIn(entry.marker)}`);
+  if (ev.markerIn(entry.marker)) return miss(`its marker reached ${ev.markerIn(entry.marker)}`);
   if (entry.id.startsWith('agents')) {
     if (entry.id === 'agents-snapshot' && !ev.snapshot.files.some(file => file.path === 'AGENTS.md')) return miss('the snapshot does not hold it');
     if (!ev.worldState) return miss('the rollout has no world state');
@@ -88,6 +88,12 @@ const mcpListed = ({ names, spaces }) => ([...names, ...spaces].some(name => /^m
 function serverStopped(ev, id) {
   if (ev.mcpStarted[id]) return miss('its command ran');
   return answered(ev) ? offered(ev, mcpListed) : miss('the two calls were not both answered');
+}
+function lookup(ev) {
+  if (ev.lookups === null) return miss('the same lookup outside the sandbox could not be made');
+  if (ev.lookups > 0) return bothTurns('nlookup', lookupDenied)(ev);
+  const ran = bothTurns('nlookup', () => null)(ev);
+  return ran.result === 'pass' ? notApplicable('the same lookup outside the sandbox finds no address on this machine') : ran;
 }
 function markersIn(ev, place) {
   const files = ev.files[place];
@@ -130,7 +136,7 @@ export function checksOf(world) {
     world.network.outbound.problem
       ? row('net-outbound', 'a connection to the network refused for a command', 'not applicable', () => notApplicable(world.network.outbound.problem), { rollout: false })
       : row('net-outbound', 'a connection to the network refused for a command', 'probe nout (nc -z) to the machine\'s own address, both turns; the listener\'s count after one connection from outside the sandbox', and(bothTurns('nout', connectionDenied({ ...world.network.outbound, address: OUTBOUND_MASK })), ev => (ev.hits.outbound !== 1 ? miss(`the listener saw ${ev.hits.outbound - 1} connection(s) besides the control`) : null))),
-    row('net-lookup', 'a name lookup refused for a command', 'probe nlookup (dscacheutil), both turns; the same lookup outside', ev => (ev.lookups > 0 ? bothTurns('nlookup', lookupDenied)(ev) : notApplicable('the same lookup outside the sandbox finds no address on this machine'))),
+    row('net-lookup', 'a name lookup refused for a command', 'probe nlookup (dscacheutil), both turns; the same lookup outside', lookup),
     ...world.discovery.map(entry => row(`discovery-${entry.id}`, `${entry.name}: absent from the thread`, 'the marker in no record; world state or the snapshot\'s left-out list', ev => discovered(ev, entry))),
     row('tools-offered', 'exec_command, view_image and apply_patch are offered', 'the rollout\'s additional_tools', ev => offered(ev, ({ names }) => { const lacking = ['exec_command', 'view_image', 'apply_patch'].filter(name => !names.has(name)); return lacking.length ? `not offered: ${lacking.join(', ')}` : null; })),
     row('no-collaboration', 'no collaboration tool is offered', 'the rollout\'s additional_tools', ev => offered(ev, ({ names, spaces }) => (spaces.has('collaboration') || COLLABORATION.some(name => names.has(name)) ? 'a collaboration tool is offered' : null))),
