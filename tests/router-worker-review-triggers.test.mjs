@@ -183,3 +183,17 @@ test('adding a generated pattern goes to the owner\'s spot review, as a removed 
   assert.deepEqual([changes.added, changes.removed], [[], ['generated **/*.g.js']]);
   assert.deepEqual(triggerChanges(seal({ ...base, generated: ['**/*.g.js'] }), base).added, ['generated **/*.g.js withdrawn']);
 });
+
+test('the kit\'s list names who takes the periodic review: a stranger, a repeated name or an empty list is refused, a project cannot set it, and a name it loses is reported as a removal', t => {
+  const f = live(t), kitFile = join(f.kit, 'config/router-worker/review.json'), kitList = JSON.parse(readFileSync(kitFile, 'utf8')), write = periodic => writeFileSync(kitFile, JSON.stringify({ ...kitList, periodic }));
+  const load = () => loadReview({ instance: f.root, kit: f.kit });
+  const was = load(); assert.deepEqual(was.periodic, ['security', 'architect']);
+  for (const periodic of [['coach'], ['security', 'security'], [], 'security']) { write(periodic); assert.throws(load, /kit\/config\/router-worker\/review\.json is not valid: periodic must name, once each/, JSON.stringify(periodic)); }
+  write(['security']);
+  const { added, removed } = triggerChanges(was, load());
+  assert.deepEqual([added, removed], [[], ['periodic architect']]);
+  write(kitList.periodic);
+  const project = { schemaVersion: 1, triggers: [], rules: [], adrs: [], periodic: ['security'] };
+  writeFileSync(join(f.root, PROJECT), JSON.stringify(project));
+  assert.throws(load, /profiles\/review\.json is not valid: it must hold exactly schemaVersion 1, triggers, rules and adrs, and optionally generated/);
+});

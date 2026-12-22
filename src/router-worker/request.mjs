@@ -51,7 +51,7 @@ export function draftRequest({ teamRoot, instanceRoot, model = 'opus', ui = fals
   const worker = (effort, maxTurns, tools) => ({ model, effort, maxTurns, tools }), writes = worker('medium', 40, [...READ, 'Write', 'Edit']), reads = worker('medium', 40, READ);
   const spec = { schemaVersion: 1, mode: 'router-worker', project: { name: answers.name, slug: answers.slug, productRoot, ui: ui === true },
     profiles: { exec: worker('high', 60, [...READ, 'Bash', 'Write', 'Edit']), check: worker('medium', 40, [...READ, 'Bash']), guard: worker('high', 40, READ) },
-    governance: { architect: writes, coach: writes, auditor: reads, security: reads }, workflowStates };
+    governance: { architect: writes, coach: writes, auditor: reads, security: reads, code: reads }, workflowStates };
   // The commands a worker runs without a permission prompt are proposed from the project's own stack profile.
   const stack = readStackSource({ root: instance });
   if (stack.errors) notes.push(`profiles/stack.md gives no verification commands (${stack.errors[0].reason}); allowedCommands is empty, and no batch can start until it lists them`);

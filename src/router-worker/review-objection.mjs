@@ -11,7 +11,7 @@ import { fenced } from './review-brief.mjs';
 // ADR 0012, decisions 6 and 13: the PM objects once to HIGH findings of a sealed first answer. The PM gives a reason and
 // evidence the kit can read itself: a product path at the batch's frozen content, or a verification run the batch recorded.
 // The kit writes the message the reviewer gets, with every word of the PM and every quote fenced as data.
-const LEDGER = 'pm-decisions.md', MAX_REASON = 1000, RUN = /^(security|architect)-([1-9]\d*)-([1-9]\d*)$/;
+const LEDGER = 'pm-decisions.md', MAX_REASON = 1000, RUN = /^([A-Za-z0-9][A-Za-z0-9._-]*)-([1-9]\d*)-([1-9]\d*)$/;
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 const plainObject = value => value && typeof value === 'object' && !Array.isArray(value);

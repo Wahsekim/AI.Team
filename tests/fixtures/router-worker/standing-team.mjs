@@ -13,7 +13,7 @@ import { draftSpecFixture } from './draft-spec.mjs';
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 export const CLI = fileURLToPath(new URL('../../../scripts/team-mode.mjs', import.meta.url));
 export const git = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8' });
-const GOVERNANCE = ['architect', 'coach', 'auditor', 'security'];
+const GOVERNANCE = ['architect', 'coach', 'auditor', 'security', 'code'];
 const readOnly = { model: 'sonnet', effort: 'medium', maxTurns: 12, tools: ['Read', 'Grep', 'Glob'] };
 
 // Building a team takes seconds, so a test file builds each kind once and every test starts from a copy of it at the same

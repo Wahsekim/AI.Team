@@ -1520,7 +1520,7 @@ The list has two parts of the same shape:
 
 | Part | File | Owner |
 |---|---|---|
-| General | `kit/config/router-worker/review.json`: the reviewers (`security`, `architect`) and the kit's triggers and rules, ids starting with `kit.` | the kit |
+| General | `kit/config/router-worker/review.json`: the reviewers (`security`, `architect`), those of them that take the periodic review (`periodic`), and the kit's triggers and rules, ids starting with `kit.` | the kit |
 | Project | `profiles/review.json` in the team's folder, instantiated by bootstrap from `kit/profiles/review.template.json` (empty); ids never start with `kit.` | Security and Architect propose, the owner confirms |
 
 The project part may also hold `generated`: glob patterns of files a tool
@@ -1539,7 +1539,10 @@ the removed triggers for the owner's spot review (`generated <pattern>`).
 
 A `glob` matches the whole path (`**/` any folders, `*` and `?` inside one);
 `contains` is a substring of the path. Both ignore case. Adding a reviewer is
-one entry in the kit's `reviewers` plus its triggers. The kit's triggers: a
+one entry in the kit's `reviewers` plus its triggers. `periodic` names, once
+each, the reviewers that take the [periodic review](#periodic-review); a
+project part that holds the key is refused, and `before` logs a name it loses
+with the removed triggers. The kit's triggers: a
 dependency manifest, lock file or registry setting (Security and Architect), a
 path containing auth, session, token, crypto, secret or credential (Security), a
 database migration (Architect and Security), a CI or deployment file at any
@@ -2363,7 +2366,10 @@ each with `by: "resolve"`. To take a held ticket back, name its patch as the
 
 [ADR 0011](../../../decisions/0011-router-worker-batch-review.md), decision 7.
 What no trigger flags is read by Security once and Architect once every
-`HARDENING_INTERVAL` committed tickets.
+`HARDENING_INTERVAL` committed tickets. The kit's review list names these
+reviewers under `periodic`. A reviewer it does not name is never due, and
+`periodic-brief` refuses it. A batch frozen before the key existed reads as
+one that named every reviewer of its list.
 
 - **Interval.** The number in the instance's `charter.md` line "At counter =
   `N`", or the placeholder's default; before bootstrap, `charter.template.md`.
@@ -2592,6 +2598,13 @@ the rules of a [periodic review](#periodic-review), with these differences.
   nothing to read.
   When nothing is left to read, `nothing-to-review` is recorded, and such a
   line counts as judged for R.
+- **Commits before a reviewer was staffed.** `scripts/install-code-reviewer.mjs`
+  appends one line for the reviewer it staffs: `outcome: "before-reviewer"`,
+  `reviewed: false`, `productHead` (the commit the product was on), `counted`
+  (the commits made outside the kit it knew of) and an empty `passed`. It is
+  no judgment and no pass, and the ledger says `NOT REVIEWED`. The reviewer's
+  outside briefs leave out the commits it counts and every ancestor of
+  `productHead`; `--commit <sha>` still brings one in by name.
 - **Triggers.** A commit goes to R when its changed paths require R by the
   rule that flags a ticket in a batch ([Review triggers](#review-triggers)):
   the review list as it stands, the kit's part and `profiles/review.json`,
