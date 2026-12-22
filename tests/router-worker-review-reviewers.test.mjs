@@ -60,3 +60,65 @@ test('before names every reviewer that has to be staffed', async t => {
   const { live, ticket, batchOf } = await from('tests/fixtures/router-worker/review.mjs'), f = live(t);
   assert.match((await f.before(batchOf(ticket('T-01', ['src/plain.js'])))).errors?.[0]?.reason, /quality is not staffed.*every reviewer \(security, architect, quality\)/);
 });
+
+// One batch of the kit and 24 commits by hand: 25 commits, the kit's default interval, none of which triggers a reviewer.
+async function twentyFive(t) {
+  const { live, ticket, batchOf, runBatch, edits, transcriptOf } = await from('tests/fixtures/router-worker/review.mjs');
+  const { git } = await from('tests/fixtures/router-worker/standing-team.mjs'), { markNotMetered } = await from('src/router-worker/batch-settle.mjs');
+  const f = live(t); staffThird(f);
+  writeFileSync(join(f.root, 'charter.md'), f.read('charter.md').replace(/At counter = `[^`]*`/, 'At counter = `25`'));
+  const { open } = await runBatch(f, [ticket('T-01', ['src/one.js'])], edits(['src/one.js']));
+  assert.equal(f.commit().errors, undefined);
+  assert.equal(markNotMetered({ ...f.common, reason: 'fixture', runId: open.runId }).errors, undefined);
+  for (let i = 1; i <= 24; i++) git(f.product, 'commit', '-q', '--allow-empty', '-m', `by hand ${i}`);
+  return { f, git, transcriptOf, next: () => f.before(batchOf(ticket('T-02', ['src/two.js']))) };
+}
+
+test('a reviewer the periodic list does not name is never due: before waits for Security and Architect only', async t => {
+  const { f, next, transcriptOf } = await twentyFive(t), { periodicBrief, judgePeriodic } = await from('src/router-worker/review-periodic.mjs');
+  const refused = (await next()).errors?.[0];
+  assert.equal(refused?.code, 'PERIODIC_REVIEW_DUE');
+  assert.match(refused.reason, /: security \(25 committed tickets since its last\), architect \(25 committed tickets since its last\)\. No batch opens/);
+  for (const reviewer of ['security', 'architect']) {
+    const judged = judgePeriodic({ ...f.common, reviewer, transcript: transcriptOf(f, periodicBrief({ ...f.common, reviewer })), projectsRoot: f.projectsRoot });
+    assert.equal(judged.outcome, 'accepted', JSON.stringify(judged));
+  }
+  assert.equal(f.state(), 'closed', 'the periodic review waits for no other reviewer');
+  assert.equal((await next()).errors, undefined);
+});
+
+test('periodic-brief for a reviewer the periodic list does not name is refused and says why', async t => {
+  const { f } = await twentyFive(t), { periodicBrief } = await from('src/router-worker/review-periodic.mjs');
+  assert.match(periodicBrief({ ...f.common, reviewer: THIRD }).errors?.[0]?.reason, /^quality takes no periodic review: the kit's review list \(kit\/config\/router-worker\/review\.json\) names security and architect under periodic$/);
+  assert.equal(f.state(), 'closed');
+});
+
+test('an outside commit that does not trigger a reviewer outside the periodic list is not said to stay in its periodic review', async t => {
+  const { f, git } = await twentyFive(t), { outsideBrief } = await from('src/router-worker/review-periodic.mjs');
+  writeFileSync(join(f.product, 'notes.md'), 'by hand\n'); git(f.product, 'add', 'notes.md'); git(f.product, 'commit', '-q', '-m', 'notes');
+  const said = outsideBrief({ ...f.common, reviewer: THIRD });
+  assert.equal(said.outcome, 'not-triggered', JSON.stringify(said));
+  for (const text of [said.next, f.ledger().split('\n').find(line => line.includes('NOT TRIGGERED'))]) {
+    assert.match(text, /quality takes no periodic review/); assert.doesNotMatch(text, /stay in/);
+  }
+});
+
+test('a batch frozen before the periodic list existed closes and commits, and the next one logs no change of the list', async t => {
+  const { live, ticket, batchOf, runBatch, edits } = await from('tests/fixtures/router-worker/review.mjs');
+  const { markNotMetered } = await from('src/router-worker/batch-settle.mjs'), { digest } = await from('src/loop/contracts.mjs');
+  const twoOnly = readFileSync(join(ROOT, LIST), 'utf8'), three = readFileSync(join(kit, LIST), 'utf8');
+  writeFileSync(join(kit, LIST), twoOnly); t.after(() => writeFileSync(join(kit, LIST), three));
+  const f = live(t), seal = ({ digest: _, ...body }) => ({ ...body, digest: digest(body) }), file = join(f.root, 'rw-batch.json');
+  const old = { ...f, before: async batch => {
+    const open = await f.before(batch), { periodic, ...review } = readJSON(file).review;
+    assert.deepEqual(periodic, ['security', 'architect'], 'the batch freezes the list');
+    writeFileSync(file, JSON.stringify(seal({ ...readJSON(file), review: seal(review) }), null, 2) + '\n');
+    return open;
+  } };
+  const { open } = await runBatch(old, [ticket('T-01', ['src/one.js'])], edits(['src/one.js']));
+  const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors));
+  assert.equal(markNotMetered({ ...f.common, reason: 'fixture', runId: open.runId }).errors, undefined);
+  const before = f.ledger();
+  assert.equal((await f.before(batchOf(ticket('T-02', ['src/two.js'])))).errors, undefined);
+  assert.doesNotMatch(f.ledger().slice(before.length), /REVIEW TRIGGERS/);
+});

@@ -462,7 +462,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     // A declared-sensitive ticket is flagged for Security by name (ADR 0011, decision 6).
     need(review.reviewers.includes('security'), 'The kit\'s review list names no security reviewer; a declared-sensitive ticket would go unreviewed. Nothing was started');
     const staffed = review.reviewers.map(reviewer => [reviewer, rosterWrapper(instance, reviewer)]), unstaffed = staffed.find(([, found]) => !found.name);
-    need(!unstaffed, `The reviewer ${unstaffed?.[0]} is not staffed (${unstaffed?.[1].gap}); every reviewer (${review.reviewers.join(', ')}) is needed before a batch opens. Staff it in the Router/Worker team's governance, then switch again. Nothing was started`);
+    need(!unstaffed, `The reviewer ${unstaffed?.[0]} is not staffed (${unstaffed?.[1].gap}); every reviewer (${review.reviewers.join(', ')}) is needed before a batch opens. A team installed before the kit had the code reviewer gets it with: node kit/scripts/install-code-reviewer.mjs <instance-root>. Any other is staffed in the Router/Worker team's governance, then switch again. Nothing was started`);
     const reviewWrappers = Object.fromEntries(staffed.map(([reviewer, found]) => [reviewer, found.name])), origin = originProblem({ instance, tickets: batch.tickets, archives: archivedAll });
     need(!origin, origin?.reason, origin?.code);
     const reviewedBefore = reviewHistory(instance, archivedAll.map(({ id }) => id));
@@ -474,7 +474,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     batch = { ...batch, tickets: scoped };
     const packages = batch.tickets.map(ticket => packageOf(team, ticket));
     // ADR 0011, decision 7: a due periodic review is recorded before the next batch; one not obtained counts as recorded.
-    const periodic = periodicDue({ instance, reviewers: review.reviewers });
+    const periodic = periodicDue({ instance, reviewers: review.periodic });
     need(smokeBatch(batch) || !periodic.due.length, periodicDueReason(periodic), 'PERIODIC_REVIEW_DUE');
     checkProduct(productRoot, startAsIs === true);
     const held = readLease({ productRoot });
