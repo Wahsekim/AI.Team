@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { beforeBatch, BATCH_FILE } from '../src/router-worker/batch.mjs';
+import { BATCH_FILE } from '../src/router-worker/batch.mjs';
 import { commitBatch } from '../src/router-worker/batch-close.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
 import { runWorkflow, makeAgentImpl, makeBudget } from '../scripts/lib/workflow-harness.mjs';
-import { fixture, git, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
+import { fixture, git, checksRan, beforeBatch, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 import { bytesDigest } from '../src/loop/contracts.mjs';
 import { stayAwake, AS_SESSION } from './support/awake.mjs';
 

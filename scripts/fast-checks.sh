@@ -3,9 +3,9 @@
 #
 # Usage: scripts/fast-checks.sh [--all]
 #
-# Without --all: shell syntax, the kit validator and the context budget, as CI's first shard runs
-# them before its tests. --all adds ShellCheck and the public-data check, which CI runs in jobs of
-# their own; run it before a push. Exit 0 = every check passed.
+# Without --all: shell syntax, the kit validator, the context budget and the platform pin of the
+# tests' batches, as CI's first shard runs them before its tests. --all adds ShellCheck and the
+# public-data check, which CI runs in jobs of their own; run it before a push. Exit 0 = every check passed.
 
 cd "$(dirname "$0")/.." || exit 1
 ALL=0
@@ -17,6 +17,7 @@ syntax() { local f rc=0; for f in scripts/*.sh scripts/watchdog/*.sh; do bash -n
 check shell-syntax syntax
 check validator bash scripts/validate-team.sh .
 check context-budget bash scripts/measure-context.sh .
+check test-platform node scripts/check-test-platform.mjs .
 if [ "$ALL" = 1 ]; then
   if command -v shellcheck >/dev/null 2>&1; then
     check shellcheck shellcheck -S warning scripts/*.sh scripts/watchdog/*.sh
