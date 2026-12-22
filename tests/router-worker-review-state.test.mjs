@@ -30,7 +30,8 @@ function live(t) {
   const f = fixture(t, { switched: COMMANDS });
   writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [], rules: [{ id: 'no-raw-sql', reviewer: 'security', text: 'Queries go through the repository layer.' }], adrs: ['decisions/0003-auth.md'] }));
   const common = { teamRoot: f.kit, instanceRoot: f.root };
-  return { ...f, common, before: batch => beforeBatch({ runner: passing, ...common, batch }), abort: () => abortBatch(common), brief: (reviewer, tickets) => reviewBrief({ ...common, reviewer, ...(tickets ? { tickets } : {}) }),
+  // Frozen with no routing on any host, as the shared fixture does: these briefs are made without review-brief's claim.
+  return { ...f, common, before: batch => beforeBatch({ runner: passing, testOnlyPlatform: 'linux', ...common, batch }), abort: () => abortBatch(common), brief: (reviewer, tickets) => reviewBrief({ ...common, reviewer, ...(tickets ? { tickets } : {}) }),
     state: () => readBoundary(f.root)?.state };
 }
 // A batch run by the real engine with mock agents; `edits` is what the workers leave in the product.
