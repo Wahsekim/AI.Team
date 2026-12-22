@@ -44,9 +44,10 @@ function field(f, fmt = String, { reason = false, markup = false } = {}) {
 }
 
 // A time the page's script keeps counting. Off for screen readers: it would be read out every second.
-function ticking(kind, iso, t) {
+// `passed`: escaped text that a countdown reads once its instant is reached.
+function ticking(kind, iso, t, passed) {
   const at = Date.parse(iso)
-  return `<time data-tick="${kind}" data-at="${at}" aria-live="off">${tickText(kind, at, t.now)}</time>`
+  return `<time data-tick="${kind}" data-at="${at}" aria-live="off"${passed ? ` data-passed="${passed}"` : ''}>${tickText(kind, at, t.now, passed)}</time>`
 }
 // A duration that still runs ticks from its start; one that has ended is plain text.
 const elapsed = (since, ms, t, opts) => (hasValue(since) ? field(since, at => ticking('up', at, t), { ...opts, markup: true }) : field(ms, duration, opts))
@@ -57,7 +58,7 @@ const plural = (n, word) => `${int(n)} ${word}${n === 1 ? '' : 's'}`
 
 function resetNote(iso, t) {
   const time = esc(t.short.format(new Date(iso)))
-  return Date.parse(iso) > t.now ? `<span class="muted reset" title="${time}">${S.resets} ${ticking('down', iso, t)}</span>` : `<span class="muted reset">${S.resets} ${time}</span>`
+  return Date.parse(iso) > t.now ? `<span class="muted reset" title="${time}">${S.resets} ${ticking('down', iso, t, time)}</span>` : `<span class="muted reset">${S.resets} ${time}</span>`
 }
 
 function quotaMeters(snap, t) {

@@ -88,18 +88,18 @@ the text:
 
 ```html
 <time data-tick="up" data-at="<epoch ms>">3 min 12 s</time>
-<time data-tick="down" data-at="<epoch ms>">in 41 min 3 s</time>
+<time data-tick="down" data-at="<epoch ms>" data-passed="24 Nov, 18:41">in 41 min 3 s</time>
 ```
 
-`up` shows the time since `data-at`. `down` shows the time until it and stops
-at zero. `src/dashboard/tick.mjs` holds the one formatter. The server prints
+`up` shows the time since `data-at`. `down` shows the time until it, and the
+text of `data-passed` from that instant on, as a page generated then does. `src/dashboard/tick.mjs` holds the one formatter. The server prints
 with it, and the page gets the source of the same functions. A page without
 JavaScript shows the text of the moment it was generated.
 
 | Time | Ticks | Counts from |
 |---|---|---|
 | Running step: its card, and "Step time" in its detail | while the batch is open and the step runs | the step's first tool call (approx.) |
-| Run time | until the batch closes or is archived | `batch.json` `openedAt` |
+| Run time | until the batch closes or is archived (a close that died partway is not a close) | `batch.json` `openedAt` |
 | Waiting for PM | while the page shows a wait | `after.json` `closedAt` |
 | Reset of the 5-hour limit, in the app bar | until the reset | the reset time, also in the `title` |
 | "Collected ... ago" in the footer | always | the moment the page was generated |

@@ -7,10 +7,10 @@ export function duration(ms, ticking = false) {
   return m ? `${m} min ${s} s` : `${s} s`
 }
 
-// kind 'up' counts from `at`, 'down' counts to it; `at` and `now` are epoch ms.
-export function tickText(kind, at, now) {
-  const text = duration(Math.max(0, kind === 'down' ? at - now : now - at), true)
-  return kind === 'down' ? `in ${text}` : text
+// kind 'up' counts from `at`, 'down' counts to it and then reads `passed`; `at` and `now` are epoch ms.
+export function tickText(kind, at, now, passed) {
+  if (kind === 'down') return at > now ? `in ${duration(at - now, true)}` : passed
+  return duration(Math.max(0, now - at), true)
 }
 
 export const TICK_SCRIPT = `${duration}\n${tickText}\n`

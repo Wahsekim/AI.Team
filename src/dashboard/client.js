@@ -53,7 +53,7 @@
     // Runs just after each full second, so no second is skipped; duration and tickText come from tick.mjs.
     const tick = () => {
       const now = Date.now()
-      for (const time of all('[data-tick]')) time.textContent = tickText(time.dataset.tick, Number(time.dataset.at), now)
+      for (const time of all('[data-tick]')) time.textContent = tickText(time.dataset.tick, Number(time.dataset.at), now, time.dataset.passed)
       setTimeout(tick, 1000 - now % 1000)
     }
     const copy = async button => {

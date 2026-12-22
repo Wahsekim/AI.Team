@@ -148,7 +148,7 @@ const SETTLE_SRC = 'settlement.json calls[] (input+cache_creation)'
 function engineStep(c, duty, wrapper, wrapperKey, outputKey) {
   const calls = settledCalls(c.run.settlement, c.id, duty)
   const split = splitOf(calls, c.run.split)
-  const activity = activityOf(c.run.log, wrapper, c.live ? c.live.windows[duty] ?? NO_WINDOW : c.window)
+  const activity = activityOf(c.run.log, wrapper, c.live ? c.live.windows[duty] ?? NO_WINDOW : c.run.window)
   return {
     wrapper: wrapper ? available(wrapper, `batch.json args.plan[].${wrapperKey}`) : unavailable('no plan entry'),
     model: modelOf(c.run.teamMode, duty, split),
@@ -243,7 +243,6 @@ function context(spec, run) {
     planned: (run.after?.commits ?? []).some(c => c.ticket === id),
     status: statusOf({ result, afterTicket, committed: Boolean(commit), phase: run.phase, live }),
     plan,
-    window: { from: run.batch.openedAt, to: run.after?.closedAt ?? run.now },
     attempt: result ? available(result.attempts, 'return.json results[].attempts')
       : live ? derived(1, 'batch.json args.maxAttemptsPerTicket is 1') : unavailable('no engine result yet'),
   }

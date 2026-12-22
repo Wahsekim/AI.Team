@@ -41,17 +41,21 @@ function withBusinessRuns(inst) {
   return inst
 }
 
-const TIME = /<time data-tick="(up|down)" data-at="(\d+)" aria-live="off">([^<]*)<\/time>/g
-const ticking = html => [...html.matchAll(TIME)].map(([, kind, start, text]) => ({ kind, at: Number(start), text }))
+const TIME = /<time data-tick="(up|down)" data-at="(\d+)" aria-live="off"(?: data-passed="([^"]*)")?>([^<]*)<\/time>/g
+const ticking = html => [...html.matchAll(TIME)].map(([, kind, start, passed, text]) => ({ kind, at: Number(start), text, ...(passed === undefined ? {} : { passed }) }))
 const fact = (html, label) => new RegExp(`<dt>${label}</dt><dd>(.*?)</dd>`).exec(html)?.[1] ?? null
 const card = (html, id) => new RegExp(`<button class="node[^>]*data-select-node="${id}"[^]*?</button>`).exec(html)[0]
+const panel = (html, id) => new RegExp(`<section class="inspector" data-panel="${id}"[^]*?</section>`).exec(html)[0]
+const resetOf = html => /<span class="muted reset"[^]*?<\/span>/.exec(html)[0]
+const textOf = html => html.replace(/<[^>]*>/g, '')
+const historyRow = (html, run) => new RegExp(`<li [^>]*data-history="${run}"[^]*?</li>`).exec(html)[0]
 const footerOf = html => /<footer[^]*<\/footer>/.exec(html)[0]
 const firstScreenOf = html => /<section class="first-screen"[^]*?<\/section>/.exec(html)[0]
 
 function openPage(html, { now, hash = '' }) {
   let clock = now, wake = null
   const handlers = {}, address = { hash }
-  const times = ticking(html).map(({ kind, at: start, text }) => ({ dataset: { tick: kind, at: String(start) }, textContent: text }))
+  const times = ticking(html).map(({ kind, at: start, text, passed }) => ({ dataset: { tick: kind, at: String(start), passed }, textContent: text }))
   const attributes = {}
   const section = { dataset: { figures: /<section class="first-screen"[^>]*data-figures="(\w+)"/.exec(html)?.[1] } }
   const toggle = { dataset: {}, getAttribute: name => attributes[name], setAttribute: (name, value) => { attributes[name] = value }, closest: selector => (selector === '[data-figures-toggle]' ? toggle : null) }
@@ -80,8 +84,9 @@ test('a ticking duration always shows its seconds, a finished one drops them abo
   assert.equal(tickText('down', 41 * MINUTE + 3 * SECOND, 0), 'in 41 min 3 s')
 })
 
-test('a countdown stops at zero, and a clock behind the start shows zero', () => {
-  assert.equal(tickText('down', 5 * SECOND, 9 * SECOND), 'in 0 s')
+test('a countdown gives the time it counted to once that is reached, and a clock behind the start shows zero', () => {
+  assert.equal(tickText('down', 5 * SECOND, 4 * SECOND, '24 Nov, 18:41'), 'in 1 s')
+  for (const now of [5 * SECOND, 9 * SECOND]) assert.equal(tickText('down', 5 * SECOND, now, '24 Nov, 18:41'), '24 Nov, 18:41')
   assert.equal(tickText('up', 9 * SECOND, 5 * SECOND), '0 s')
 })
 
@@ -96,6 +101,17 @@ test('the page prints for a moment the text the server prints for it', () => {
     assert.ok(shared.length >= 4, 'run time, step card, step time and the limit reset')
     for (const [time, text] of shared) assert.equal(text, server.find(other => other.at === time.at && other.kind === time.kind).text)
   }
+})
+
+test('at the reset of the 5-hour limit, and after it, the open page reads as one generated then', () => {
+  const inst = instance(), quota = join(inst, 'limits.json'), reset = at('2026-11-24T18:41:03.000Z'), generated = reset - 5 * SECOND
+  writeFileSync(quota, JSON.stringify({ sampled_at: '2026-11-24T18:40:00Z', windows: { five_hour: { used_percentage: 37, resets_at: new Date(reset).toISOString() } } }))
+  const html = page(inst, generated, { quota }), opened = openPage(html, { now: generated }), index = ticking(html).findIndex(time => time.kind === 'down')
+  for (const [step, expected] of [[4 * SECOND, 'resets in 1 s'], [SECOND, 'resets 24 Nov, 18:41'], [SECOND, 'resets 24 Nov, 18:41']]) {
+    opened.pass(step)
+    assert.equal(`resets ${opened.texts()[index]}`, expected)
+  }
+  for (const [now, expected] of [[reset - SECOND, 'resets in 1 s'], [reset, 'resets 24 Nov, 18:41'], [reset + SECOND, 'resets 24 Nov, 18:41']]) assert.equal(textOf(resetOf(page(inst, now, { quota }))), expected)
 })
 
 test('every time in the page moves each second', () => {
@@ -126,9 +142,14 @@ test('a finished step, and a step not started, hold no ticking time', () => {
 })
 
 test('a step whose start no record gives does not tick', () => {
-  const batch = collect(openInstance(), { now: new Date('2026-11-24T17:30:00.000Z') }).batch.value
+  const inst = openInstance(), now = '2026-11-24T17:30:00.000Z', html = page(inst, now)
+  const batch = collect(inst, { now: new Date(now) }).batch.value
   for (const node of batch.tickets[0].nodes) assert.equal(node.runningSince.value, null)
   assert.ok(batch.tickets[0].nodes[0].runningSince.reason)
+  for (const id of ['0.exec', '0.check', 'commit']) {
+    assert.doesNotMatch(card(html, id), /data-tick/)
+    assert.doesNotMatch(panel(html, id), /data-tick/)
+  }
 })
 
 test('the run time ticks while the batch is open and is plain text once it closed', () => {
@@ -146,6 +167,55 @@ test('a batch archived before it closed ran until it was archived, whatever the 
   for (const now of ['2026-11-24T18:00:00.000Z', '2026-11-25T18:00:00.000Z']) assert.match(fact(page(inst, now), 'Run time'), /^<span class="field" data-state="derived">10 min 0 s</)
 })
 
+// What a close that died leaves in after.json, as batch-close.mjs claims it.
+const CLAIM = { stage: 'batch-closing', runId: RUN, claimedAt: '2026-11-24T17:01:00.000Z', pid: 4242 }
+function claimedArchive() {
+  const inst = instance()
+  writeFileSync(batchFile(inst, 'after.json'), JSON.stringify(CLAIM))
+  editJSON(batchFile(inst, 'abandoned.json'), note => ({ ...note, archivedAt: '2026-11-24T17:07:54.330Z' }))
+  return inst
+}
+
+test('a batch archived while its close was claimed ran until it was archived, whatever the time now', () => {
+  const inst = claimedArchive()
+  for (const now of ['2026-11-24T18:00:00.000Z', '2026-11-25T18:00:00.000Z']) {
+    const runTime = fact(page(inst, now), 'Run time')
+    assert.match(runTime, /^<span class="field" data-state="derived">10 min 0 s</)
+    assert.deepEqual(ticking(runTime), [])
+  }
+})
+
+test('an archive left with a claimed close does not stop the page of a later batch, and its row counts no passed ticket', () => {
+  const inst = claimedArchive(), LATER = 'rw-later-open'
+  editJSON(batchFile(inst, 'return.json'), ret => ({ ...ret, haltReason: 'count-complete', haltRequiresAcknowledgement: false }))
+  cpSync(batchFile(inst, 'batch.json'), join(inst, 'rw-batch.json'))
+  editJSON(join(inst, 'rw-batch.json'), batch => ({ ...batch, runId: LATER, openedAt: '2026-11-24T17:20:00.000Z' }))
+  const html = page(inst, '2026-11-24T17:30:01.000Z')
+  assert.deepEqual(ticking(fact(html, 'Run time')).map(time => time.text), ['10 min 1 s'])
+  assert.match(historyRow(html, RUN), /<span>\? of 1 passed/)
+  assert.match(historyRow(html, LATER), /data-phase="open"/)
+})
+
+test('a current batch whose close is only claimed reads as not closed yet', () => {
+  const inst = openInstance()
+  cpSync(batchFile(inst, 'return.json'), join(inst, 'rw-batch-return.json'))
+  writeFileSync(join(inst, 'rw-batch-after.json'), JSON.stringify(CLAIM))
+  const now = '2026-11-24T17:57:55.330Z', html = page(inst, now), batch = collect(inst, { now: new Date(now) }).batch.value
+  assert.equal(batch.phase, 'returned')
+  assert.equal(batch.closedAt.reason, 'batch not closed yet')
+  assert.match(html, /batch not closed yet/)
+  assert.deepEqual(ticking(fact(html, 'Run time')).map(time => time.text), ['1 h 0 min 1 s'])
+})
+
+test('a step of a batch archived before it closed keeps its time when tool calls follow the archive', () => {
+  for (const missing of [['after.json'], ['after.json', 'return.json']]) {
+    const inst = claimedArchive()
+    for (const file of missing) rmSync(batchFile(inst, file))
+    writeFileSync(join(inst, LOG), ['2026-11-24T17:00:00.000Z', '2026-11-24T17:02:00.000Z', '2026-11-24T17:20:00.000Z'].map(time => `${JSON.stringify({ at: time, tool: 'Bash', agentType: EXEC })}\n`).join(''))
+    for (const now of ['2026-11-24T17:10:00.000Z', '2026-11-24T17:30:00.000Z']) assert.match(fact(page(inst, now), 'Step time'), /^<span class="field" data-state="derived">2 min 0 s /, `without ${missing}, at ${now}`)
+  }
+})
+
 test('the wait for the PM ticks from the close of a halted batch, and an archived batch has no such time', () => {
   const waits = instance()
   rmSync(batchFile(waits, 'abandoned.json'))
@@ -156,14 +226,13 @@ test('the wait for the PM ticks from the close of a halted batch, and an archive
 test('the app bar counts down to the reset of the 5-hour limit and keeps the time of it, and a passed reset is a plain time', () => {
   const inst = instance(), quota = join(inst, 'limits.json')
   const write = resets => writeFileSync(quota, JSON.stringify({ sampled_at: '2026-11-24T17:59:00Z', windows: { five_hour: { used_percentage: 37, resets_at: resets } } }))
-  const reset = html => /<span class="muted reset"[^]*?<\/span>/.exec(html)[0]
   const now = '2026-11-24T18:00:00.000Z'
   write('2026-11-24T18:41:03Z')
-  const ahead = reset(page(inst, now, { quota }))
-  assert.deepEqual(ticking(ahead), [{ kind: 'down', at: at('2026-11-24T18:41:03Z'), text: 'in 41 min 3 s' }])
+  const ahead = resetOf(page(inst, now, { quota }))
+  assert.deepEqual(ticking(ahead), [{ kind: 'down', at: at('2026-11-24T18:41:03Z'), text: 'in 41 min 3 s', passed: '24 Nov, 18:41' }])
   assert.match(ahead, /title="24 Nov, 18:41"/)
   write('2026-11-24T17:30:00Z')
-  const passed = reset(page(inst, now, { quota }))
+  const passed = resetOf(page(inst, now, { quota }))
   assert.deepEqual(ticking(passed), [])
   assert.match(passed, /resets 24 Nov, 17:30/)
 })
