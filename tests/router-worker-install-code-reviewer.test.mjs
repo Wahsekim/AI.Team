@@ -2,13 +2,15 @@
 // scripts/install-code-reviewer.mjs, and the commits made outside the kit before it are recorded as not reviewed by it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync, existsSync, mkdtempSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { digest } from '../src/loop/contracts.mjs';
 import { abortBatch } from '../src/router-worker/batch.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { outsideBrief } from '../src/router-worker/review-periodic.mjs';
+import { put } from '../src/router-worker/code-reviewer.mjs';
 import { fixture, git } from './fixtures/router-worker/standing-team.mjs';
 import { live, ticket, batchOf, runBatch, edits, transcriptOf } from './fixtures/router-worker/review.mjs';
 
@@ -172,4 +174,13 @@ test('pin-kit.sh installs the code reviewer, also when the pin is unchanged; a r
   const dry = pin('--dry-run'); assert.match(dry.out, /PLAN - agents\/code\.md/); assert.ok(!existsSync(join(f.root, 'agents/code.md')));
   const done = pin(); assert.equal(done.code, 0, done.out); assert.match(done.out, /DONE - agents\/code\.md[^]*RESULT: KIT-PIN-UNCHANGED/);
   validated(f);
+});
+
+test('a file that appears after the plan is left as it is, where the script meant to create one', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'code-reviewer-put-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'role.md'), 'theirs');
+  assert.throws(() => put(dir, 'role.md', 'ours', true), /role\.md appeared while this ran and was left as it is/);
+  assert.equal(readFileSync(join(dir, 'role.md'), 'utf8'), 'theirs');
+  put(dir, 'new/role.md', 'ours', true); put(dir, 'role.md', 'replaced');
+  assert.deepEqual([readFileSync(join(dir, 'new/role.md'), 'utf8'), readFileSync(join(dir, 'role.md'), 'utf8'), readdirSync(dir).sort()], ['ours', 'replaced', ['new', 'role.md']]);
 });
