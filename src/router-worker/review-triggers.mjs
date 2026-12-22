@@ -58,6 +58,8 @@ export function loadReview({ instance, kit = ROOT, projectFile = join(instance, 
   need(!twice, `${PROJECT_REVIEW} is not valid: the id ${twice} is used twice. ${fix}`);
   return { ...body, digest: digest(body) };
 }
+// The reviewers alone, for the code that names them outside a batch's frozen list.
+export const kitReviewers = () => read(join(ROOT, KIT_REVIEW), `kit/${KIT_REVIEW}`, 'The kit checkout is broken; restore it from the pinned kit').reviewers;
 export const isReviewListError = error => error instanceof ReviewListError;
 
 // Each pattern, reviewer and rule as one line, so a narrowed trigger shows as the patterns it lost.

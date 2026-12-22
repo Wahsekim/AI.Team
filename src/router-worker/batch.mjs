@@ -43,7 +43,7 @@ export const BATCH_FILE = 'rw-batch.json', LAUNCH_FILE = 'rw-batch-launch.js', A
 // What a batch leaves in the team's root, by the name it takes in the archive. The root is cleared in this
 // order: the files that name the run go last, so a clearing that died is finished by the next commit.
 export const REVIEW_FILE = reviewer => `rw-batch-review-${reviewer}.json`, VERDICTS_FILE = 'rw-batch-reviews.json', RESOLUTION_FILE = 'rw-batch-resolution.json', EXTERNAL_FILE = 'rw-batch-external.json';
-export const RECORDS = { 'resolution.json': RESOLUTION_FILE, 'review-security.json': REVIEW_FILE('security'), 'review-architect.json': REVIEW_FILE('architect'), 'reviews.json': VERDICTS_FILE, 'external.json': EXTERNAL_FILE, 'launch.js': LAUNCH_FILE, 'return.json': RETURN_FILE, 'settlement.json': SETTLE_FILE, 'batch.json': BATCH_FILE, 'after.json': AFTER_FILE, 'commits.json': PROGRESS_FILE };
+export const RECORDS = { 'resolution.json': RESOLUTION_FILE, 'reviews.json': VERDICTS_FILE, 'external.json': EXTERNAL_FILE, 'launch.js': LAUNCH_FILE, 'return.json': RETURN_FILE, 'settlement.json': SETTLE_FILE, 'batch.json': BATCH_FILE, 'after.json': AFTER_FILE, 'commits.json': PROGRESS_FILE };
 export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export { TICKET_ID };
 const SHA = /^[a-f0-9]{40}$/;
@@ -462,7 +462,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     // A declared-sensitive ticket is flagged for Security by name (ADR 0011, decision 6).
     need(review.reviewers.includes('security'), 'The kit\'s review list names no security reviewer; a declared-sensitive ticket would go unreviewed. Nothing was started');
     const staffed = review.reviewers.map(reviewer => [reviewer, rosterWrapper(instance, reviewer)]), unstaffed = staffed.find(([, found]) => !found.name);
-    need(!unstaffed, `The reviewer ${unstaffed?.[0]} is not staffed (${unstaffed?.[1].gap}); both reviewers (${review.reviewers.join(', ')}) are needed before a batch opens. Staff it in the Router/Worker team's governance, then switch again. Nothing was started`);
+    need(!unstaffed, `The reviewer ${unstaffed?.[0]} is not staffed (${unstaffed?.[1].gap}); every reviewer (${review.reviewers.join(', ')}) is needed before a batch opens. Staff it in the Router/Worker team's governance, then switch again. Nothing was started`);
     const reviewWrappers = Object.fromEntries(staffed.map(([reviewer, found]) => [reviewer, found.name])), origin = originProblem({ instance, tickets: batch.tickets, archives: archivedAll });
     need(!origin, origin?.reason, origin?.code);
     const reviewedBefore = reviewHistory(instance, archivedAll.map(({ id }) => id));

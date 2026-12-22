@@ -1,7 +1,8 @@
 import { readFileSync, renameSync, openSync, writeSync, fsyncSync, closeSync, rmSync, rmdirSync, lstatSync, realpathSync } from 'node:fs';
 import { join, basename, dirname, isAbsolute } from 'node:path';
 import { bytesDigest, digest } from '../loop/contracts.mjs';
-import { RUN_ID, EXTERNAL_FILE, ARCHIVE, RECORDS } from './batch.mjs';
+import { RUN_ID, EXTERNAL_FILE, ARCHIVE, RECORDS, REVIEW_FILE } from './batch.mjs';
+import { kitReviewers } from './review-triggers.mjs';
 import { STOPPED } from './external-call-shapes.mjs';
 import { routedSetting } from './external-setting.mjs';
 import { removeSnapshot } from './external-snapshot.mjs';
@@ -12,7 +13,8 @@ import { setupPaths, setupBase } from './external-setup.mjs';
 // external reviewer again.
 export { EXTERNAL_FILE };
 // The root records a batch archives: one frozen with routing off has no external state, so a root file of that name is not its record.
-export const recordsFor = batch => (routedSetting(batch?.externalReviewer) ? RECORDS : Object.fromEntries(Object.entries(RECORDS).filter(([name]) => name !== 'external.json')));
+export const recordsFor = batch => ({ ...Object.fromEntries(kitReviewers().map(reviewer => [`review-${reviewer}.json`, REVIEW_FILE(reviewer)])),
+  ...(routedSetting(batch?.externalReviewer) ? RECORDS : Object.fromEntries(Object.entries(RECORDS).filter(([name]) => name !== 'external.json'))) });
 const fresh = runId => ({ schemaVersion: 1, runId, failure: null, calls: {} });
 // Only a missing file is a fresh state: one that cannot be read or parsed refuses the call.
 export function storedAt(path, runId) {
