@@ -57,7 +57,7 @@ function validateSpec(spec) {
   }
 }
 
-function validateProfile(p) {
+export function validateProfile(p) {
   fields(p, ['model', 'effort', 'maxTurns', 'tools']);
   requireValue(typeof p.model === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(p.model), 'Invalid roster model identifier');
   requireValue(['low', 'medium', 'high', 'max'].includes(p.effort) && Number.isSafeInteger(p.maxTurns)
@@ -110,7 +110,7 @@ function workerRole(duty) {
 const deniedTools = p => ['Agent', 'Task', ...(p.tools.some(t => WRITE_TOOLS.includes(t)) ? [] : ['Write', 'Edit', 'NotebookEdit'])];
 
 // role: a worker duty ('worker-exec') or a governance role id ('architect').
-function wrapper(spec, role, p, twoRoot) {
+export function wrapper(spec, role, p, twoRoot) {
   const name = `${spec.project.slug}-${role}`, duty = role.startsWith('worker-') ? role.slice('worker-'.length) : null;
   const label = duty ?? `governance ${role}`;
   const extra = duty === 'guard' ? '\nRead agents/chaos.md for the original guardian and halt-investigation obligations.\n'

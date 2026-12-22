@@ -43,9 +43,10 @@ repository pinned by `kit.lock`. Run everything from the instance root.
    worker runs, and the large-output hook, which tells the PM when a Bash or
    Read result was large ([write-boundary.md](design/router-worker/write-boundary.md));
    a registration of an older kit path is replaced. `--dry-run` names what it
-   would register.
+   would register. It also staffs the code reviewer in such a team when it is
+   missing (`scripts/install-code-reviewer.mjs`, below).
    It writes the review entries first, then the engine copy, then the read
-   scope and the team's hooks, then `kit.lock`.
+   scope, the team's hooks and its code reviewer, then `kit.lock`.
    If it fails part-way (`RESULT: PIN-FAILED`), `kit.lock` still names the old
    commit: fix the cause and run it again. Entries already recorded, open or
    ticked, are not added twice. A `.pin-lock` directory serializes runs; remove
@@ -73,7 +74,8 @@ repository pinned by `kit.lock`. Run everything from the instance root.
 | Loop engine copy | Re-copied by `pin-kit.sh`; a locally edited copy is refused |
 | `.ignore`, the read rule in `.claude/settings.json` | Missing lines and the rule added by `pin-kit.sh`; nothing else in either file changes |
 | The owner-todo hook in `.claude/settings.json` (live Router/Worker team) | Added by `pin-kit.sh` when missing; other hooks kept |
-| `charter.md`, profiles, roster, role files, ledgers, `CLAUDE.md` | Unchanged; ported by hand from the `REVIEW` list |
+| The code reviewer (live Router/Worker team) | Staffed once by `pin-kit.sh` when missing: `agents/code.md`, its wrapper, its roster row, its entries in `profiles/team-mode.json`, one line in `reviews/outside.jsonl` |
+| Other parts of `charter.md`, profiles, roster, role files, ledgers, `CLAUDE.md` | Unchanged; ported by hand from the `REVIEW` list |
 | `agents/pm.local.md` (the team's band rows and PM rules) | Never overwritten; an instance without it copies `kit/agents/pm.local.template.md` once, as `pin-kit.sh` notes |
 | Dashboard quota band | Unchanged; in an instance that never answered, the PM asks the owner once, then runs `kit/scripts/quota-statusline.mjs install` or `decline` (`docs/dashboard.md`, "Quota") |
 
@@ -110,6 +112,34 @@ terminal with `node kit/scripts/team-mode.mjs limits <LIMITS.json> --instance
 instance file changes
 ([batch-reference.md](design/router-worker/batch-reference.md), "The push-gate
 check").
+
+A Router/Worker team installed before the kit had a code reviewer (ADR 0011,
+amendment of 2026-12-22): `pin-kit.sh` runs
+`kit/scripts/install-code-reviewer.mjs`, which staffs the role `code` with the
+model, reasoning, turn limit and tools of Security. By hand, from the instance
+root:
+
+```bash
+node kit/scripts/install-code-reviewer.mjs --check .   # prints what it would write
+node kit/scripts/install-code-reviewer.mjs .
+```
+
+- It also records, in `reviews/outside.jsonl` and `pm-decisions.md`, that the
+  commits made outside the kit until now were not reviewed by this reviewer.
+  They count as unreviewed, never as passed. Its first outside brief starts
+  after them, and `outside-brief --commit <sha>` still asks for one of them.
+- It refuses, and writes nothing, while a batch or a review is open, and when
+  `agents/code.md`, the wrapper or the roster row is there with other content.
+  It names the file. A team with a role of its own named `code` renames that
+  role first. `pin-kit.sh` prints the refusal and still records the pin; run
+  the script again once the cause is fixed.
+- It never changes `profiles/external-reviewer.json`. When `roles` there does
+  not name `code`, its reviews run internally, and the script says so once the
+  kit lists the reviewer.
+- A team packed under `holiday/router-worker` without this reviewer comes back
+  without it: run the script after the switch.
+- The kit asks this reviewer for nothing until `config/router-worker/review.json`
+  lists it. Until then batches run with Security and the Architect as before.
 
 ## Legacy single-root deployments
 

@@ -47,17 +47,15 @@ function readApproval(path, expectedDigest, spec, draft) {
   return approval;
 }
 
-// Turns the draft's inactive files under `root` into live ones. Throws when a marker is missing or duplicated.
+// The live text of a file the draft wrote inactive. Throws when a marker is missing or duplicated.
+export const liveText = (path, draft, phrases) => rewritesFor(phrases).filter(([pattern]) => pattern.test(path)).flatMap(([, edits]) => edits).reduce((text, [from, to]) => {
+  const found = typeof from === 'string' ? text.split(from).length - 1 : (text.match(new RegExp(from.source, 'gm')) ?? []).length;
+  need(found === 1, 'ACTIVATION_REFUSED', `${path}: expected exactly one inactive marker, found ${found}`);
+  return text.replace(from, to);
+}, draft);
+// Turns the draft's inactive files under `root` into live ones.
 export function makeLive(root, paths, phrases) {
-  for (const path of paths) for (const [, edits] of rewritesFor(phrases).filter(([pattern]) => pattern.test(path))) {
-    let text = readFileSync(join(root, path), 'utf8');
-    for (const [from, to] of edits) {
-      const found = typeof from === 'string' ? text.split(from).length - 1 : (text.match(new RegExp(from.source, 'gm')) ?? []).length;
-      need(found === 1, 'ACTIVATION_REFUSED', `${path}: expected exactly one inactive marker, found ${found}`);
-      text = text.replace(from, to);
-    }
-    writeFileSync(join(root, path), text);
-  }
+  for (const path of paths.filter(path => rewritesFor(phrases).some(([pattern]) => pattern.test(path)))) writeFileSync(join(root, path), liveText(path, readFileSync(join(root, path), 'utf8'), phrases));
 }
 
 export function activateTeam(input, artifact, activePath, { teamRoot = ROOT, instanceRoot, approvalPath, expectedApprovalDigest } = {}) {

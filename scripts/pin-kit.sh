@@ -14,7 +14,8 @@
 #
 # Write order: review items, then the engine copy, then the read scope
 # (scope-kit-reads.mjs) and the owner-todo, command-exit and large-output hooks of a Router/Worker
-# team (install-team-hooks.mjs) and its external-reviewer setting (install-external-setting.mjs), then kit.lock. kit.lock is
+# team (install-team-hooks.mjs), its external-reviewer setting (install-external-setting.mjs) and its code reviewer
+# (install-code-reviewer.mjs; a refusal of that one is printed and does not stop the pin), then kit.lock. kit.lock is
 # the commit point, so a run that fails part-way leaves the old pin and a retry
 # repeats the remaining steps; items already recorded (open or ticked) are not
 # appended again.
@@ -65,6 +66,7 @@ scope_reads() {
       *) printf '%s\n' "$SOUT" ;;
     esac
     node "$SCRIPT_DIR/install-external-setting.mjs" --check "$ROOT"
+    node "$SCRIPT_DIR/install-code-reviewer.mjs" --check "$ROOT" || true
     return 0
   fi
   SOUT=$(node "$SCRIPT_DIR/scope-kit-reads.mjs" "$ROOT" 2>&1) \
@@ -76,6 +78,8 @@ scope_reads() {
   SOUT=$(node "$SCRIPT_DIR/install-external-setting.mjs" "$ROOT" 2>&1) \
     || { printf '%s\n' "$SOUT"; failpin "write: profiles/external-reviewer.json failed; the pin is unchanged"; }
   printf '%s\n' "$SOUT"
+  node "$SCRIPT_DIR/install-code-reviewer.mjs" "$ROOT" \
+    || echo "WARN - code reviewer: not installed; the pin goes on. Fix what the line above names, then run: node kit/scripts/install-code-reviewer.mjs $ROOT"
 }
 
 if [ "$OLD" = "$NEW" ] && cmp -s "$ROOT/$ENGINE" "$KIT/$ENGINE"; then
