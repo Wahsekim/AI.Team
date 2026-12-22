@@ -519,3 +519,74 @@ with the periodic review.
    kit can follow its earlier runs: a guard against a forgotten field. The
    origin stays the PM's declaration, as a risk flag is; the kit cannot tell
    a candidate's work that was never declared.
+
+## Amendment of 2026-12-22: a base code review of every batch
+
+Status: Accepted for points 1 to 3. The owner decided them in session on
+2026-12-22. Points 4 to 8 are Proposed: the owner has not confirmed them in
+so many words. They are the kit's defaults from the change that turns the
+review on, until the owner confirms or changes them.
+
+A batch with no flagged ticket reached the commit with no reviewer: decision 4
+dispatches none. No reviewer had general code correctness as its job either.
+Security and Architect judge the rules of their own field, on the tickets a
+trigger flags. The Checker judges the acceptance criteria and runs the
+commands inside the engine run. A wrong result, a race, a swallowed error or a
+test that proves nothing could pass all of them. A fault found before the
+commit costs one ticket; found later, it also costs the work built on it.
+
+This record decides the review. The kit does not run it yet: until the list of
+reviewers in `config/router-worker/review.json` names `code`, every batch runs
+as before this amendment.
+
+1. **A third reviewer, `code`.** Every batch that commits at least one ticket
+   is reviewed by it before the commits, in one call over all those tickets.
+   It judges correctness against the ticket, concurrency, error paths and test
+   quality. It is added the way decision 1 foresaw, by a role and a trigger; the
+   trigger matches every path. Decision 1 now names three reviewers. In
+   decision 4, "at most one Security call and one Architect call" gains one
+   `code` call, and "a batch with no flagged ticket dispatches no reviewer" now
+   describes only a batch that commits nothing.
+2. **No reviewer is removed.** The triggered Security and Architect reviews,
+   the periodic review, the outside review and the deepening scan stay.
+3. **Needless calls are cut at two wide triggers,** each in a later change of
+   its own: `kit.migration` matches Markdown, and `kit.sensitive-word` matches
+   part of a word.
+4. **A `code` review that cannot be obtained holds every ticket of the batch.**
+   Decision 17 commits the unflagged tickets in that case. With this review no
+   ticket that would commit is unflagged. The two attempts of decision 17 stay.
+5. **`code` takes no part in the periodic review of decision 7.** That review
+   is the backstop for the trigger list, and a trigger that matches every path
+   leaves no batch work unread. Decision 7 stays Security once and Architect
+   once.
+6. **The limit of decision 23 stays at 300,000 per reviewer call.** With the
+   kit's default estimate, `before` refuses a batch of eight or more tickets.
+   The PM splits it.
+7. **Where the external reviewer is on with its default roles, `code` is
+   routed to it.** The snapshot of every batch then goes to the external
+   reviewer, where today only a flagged batch's does. A role list the team
+   edited is left alone.
+8. **A commit made by hand gets a `code` review only through the outside
+   review.** `before` warns with the number of such commits and does not refuse.
+
+Cost, in the kit's unit (input plus cache creation; cache reads and output are
+not in it, so the full cost is higher). No `code` call has been measured. The
+kit's default estimate for a reviewer call is 60,000 plus 30,000 for each
+ticket: 90,000 for one ticket, 270,000 for seven, and 300,000 for eight, which
+reaches the limit.
+
+`agents/auditor.md` and WF-20 in `docs/workflow-catalog.md` say per-change code
+review is retired unless the owner directs otherwise. Point 1 is that
+direction. The Auditor stays periodic. Both texts are pointed at this review by
+the change that turns it on.
+
+Planned separately:
+
+- The change that turns the review on: the list entry, the trigger and the
+  rules of `code`.
+- The script that staffs `code` in a team already installed. Without it such a
+  team could open no batch once the review is on, because `before` refuses
+  while a reviewer of the list is not staffed.
+- The two narrower triggers of point 3.
+- A measured figure on the dashboard, tokens per upheld finding for each type
+  of reviewer. Whether the periodic reviews change is decided from it.
