@@ -152,14 +152,16 @@ async function send(route, brief, made) {
 }
 
 // The latest brief's claim completed, the latest brief routed for --dispatch, or null when a new brief is due.
-async function openClaim(context, dispatch) {
+async function openClaim(context, dispatch, tickets) {
   const { instance, batch, reviewer } = context, latest = briefsOf(instance, reviewer, batch.runId).at(-1);
   if (!latest) { need(!dispatch, `${reviewer} has no brief to dispatch`); return null; }
   const claim = currentClaim(instance, idsOf(context, latest), latest.briefDigest), judged = verdictsOf(instance, batch.runId).some(entry => entry.reviewer === reviewer && entry.briefAttempt === latest.attempt);
-  if (claim && !judged) return complete(context, latest, claim);
-  if (!dispatch) return null;
-  need(!claim && !judged, `${reviewer}'s brief ${latest.attempt} was already routed or judged; --dispatch sends only a brief kept unclaimed`);
-  return send(context, latest, null);
+  const open = claim && !judged;
+  if (!open && !dispatch) return null;
+  need(open || (!claim && !judged), `${reviewer}'s brief ${latest.attempt} was already routed or judged; --dispatch sends only a brief kept unclaimed`);
+  const absent = tickets.filter(id => !latest.tickets.some(item => item.id === id));
+  need(!absent.length, `${reviewer}'s brief ${latest.attempt} has no verdict yet and does not hold ${absent.map(plain).join(', ')}; a kept brief takes no more tickets. Nothing was launched. Run the command again without ${absent.length > 1 ? 'them' : 'it'}`);
+  return open ? complete(context, latest, claim) : send(context, latest, null);
 }
 
 export async function routeBrief({ teamRoot, instanceRoot, reviewer, tickets = [], dispatch = false, testOnly = {} }) {
@@ -174,7 +176,7 @@ export async function routeBrief({ teamRoot, instanceRoot, reviewer, tickets = [
       // Decision 18: no call runs while the lease is held, so a recorded call with no result was stopped. Settled first, its
       // failure decides every route below.
       settleStopped(instance, batch.runId);
-      const open = await openClaim(context, dispatch);
+      const open = await openClaim(context, dispatch, tickets);
       if (open) return open;
       const made = reviewBrief({ teamRoot, instanceRoot, reviewer, tickets, routed: true, pathDiffs: true, leaseHeld: true, opened });
       if (made.errors) return made;

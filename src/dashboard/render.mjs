@@ -8,6 +8,7 @@ import { batchSteps, focusStep } from './steps.mjs'
 import { firstScreenSection } from './render-first-screen.mjs'
 import { esc } from './escape.mjs'
 import { USAGE_UNIT } from './external.mjs'
+import { duration, tickText, TICK_SCRIPT } from './tick.mjs'
 
 const CSS = readFileSync(new URL('./style.css', import.meta.url), 'utf8')
 const CLIENT = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
@@ -17,12 +18,6 @@ const CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-i
 const int = n => new Intl.NumberFormat('en-US').format(n)
 const count = n => (Number.isFinite(n) ? int(n) : n)
 
-function duration(ms) {
-  const total = Math.round(ms / 1000), h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60
-  if (h) return `${h} h ${m} min`
-  return m ? `${m} min ${s} s` : `${s} s`
-}
-
 // clock 11:43:02 · date 4 Dec, 11:43:02 · short 4 Dec, 11:43
 const timeFormat = (tz, kind) => new Intl.DateTimeFormat('en-GB', {
   timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -31,13 +26,14 @@ const timeFormat = (tz, kind) => new Intl.DateTimeFormat('en-GB', {
 })
 
 // One rendering per Field state, so "no source" can never look like a value.
-function field(f, fmt = String, { reason = false } = {}) {
+// `markup`: fmt returns HTML that needs no escaping.
+function field(f, fmt = String, { reason = false, markup = false } = {}) {
   const why = f.reason ? esc(f.reason) : ''
   const tail = reason && why ? ` <span class="na-reason">${why}</span>` : ''
   let body
   if (f.state === 'available' || f.state === 'derived') {
     const mark = f.source?.includes(UNSETTLED) ? UNSETTLED : f.source?.includes('approx') ? '(approx.)' : ''
-    body = esc(fmt(f.value)) + (mark ? ` <span class="muted">${mark}</span>` : '')
+    body = (markup ? fmt(f.value) : esc(fmt(f.value))) + (mark ? ` <span class="muted">${mark}</span>` : '')
   } else if (f.state === 'stale') {
     body = `${esc(fmt(f.value))} <span class="na">· ${S.stale}</span>${tail}`
   } else {
@@ -47,15 +43,29 @@ function field(f, fmt = String, { reason = false } = {}) {
   return `<span class="field" data-state="${f.state}">${body}</span>`
 }
 
+// A time the page's script keeps counting. Off for screen readers: it would be read out every second.
+// `passed`: escaped text that a countdown reads once its instant is reached.
+function ticking(kind, iso, t, passed) {
+  const at = Date.parse(iso)
+  return `<time data-tick="${kind}" data-at="${at}" aria-live="off"${passed ? ` data-passed="${passed}"` : ''}>${tickText(kind, at, t.now, passed)}</time>`
+}
+// A duration that still runs ticks from its start; one that has ended is plain text.
+const elapsed = (since, ms, t, opts) => (hasValue(since) ? field(since, at => ticking('up', at, t), { ...opts, markup: true }) : field(ms, duration, opts))
+
 const known = f => f.state !== 'not-applicable'
 const rows = (list, pair = html => html) => list.filter(([, , f]) => !f || known(f)).map(([k, v]) => pair(`<dt>${k}</dt><dd>${v}</dd>`)).join('')
 const plural = (n, word) => `${int(n)} ${word}${n === 1 ? '' : 's'}`
+
+function resetNote(iso, t) {
+  const time = esc(t.short.format(new Date(iso)))
+  return Date.parse(iso) > t.now ? `<span class="muted reset" title="${time}">${S.resets} ${ticking('down', iso, t, time)}</span>` : `<span class="muted reset">${S.resets} ${time}</span>`
+}
 
 function quotaMeters(snap, t) {
   const q = snap.quota
   if (!known(q)) return ''
   if (!q.value) return `<button class="quota-setup" data-more-open="quota">${S.quotaTitle}: ${S.unavailable.toLowerCase()}</button>`
-  const meter = w => `<div class="quota-item" data-window="${esc(w.key)}"><span class="muted">${esc(S.quotaWindow[w.key])}</span><div class="micro-track" role="img" aria-label="${esc(S.quotaWindow[w.key])}: ${esc(w.usedPercentage)}% used"><span class="micro-fill" style="width:${Number(w.usedPercentage)}%"></span></div><strong class="num">${esc(w.usedPercentage)}%</strong>${w.key === 'five_hour' && w.resetsAt ? `<span class="muted reset">resets ${esc(t.short.format(new Date(w.resetsAt)))}</span>` : ''}</div>`
+  const meter = w => `<div class="quota-item" data-window="${esc(w.key)}"><span class="muted">${esc(S.quotaWindow[w.key])}</span><div class="micro-track" role="img" aria-label="${esc(S.quotaWindow[w.key])}: ${esc(w.usedPercentage)}% used"><span class="micro-fill" style="width:${Number(w.usedPercentage)}%"></span></div><strong class="num">${esc(w.usedPercentage)}%</strong>${w.key === 'five_hour' && w.resetsAt ? resetNote(w.resetsAt, t) : ''}</div>`
   return `<div class="quota" aria-label="Account-wide subscription quota" data-quota-state="${q.state}">${q.value.windows.map(meter).join('')}${q.state === 'stale' ? `<span class="na">${S.stale}</span>` : ''}</div>`
 }
 
@@ -133,8 +143,8 @@ function batchDetails(snap, batch, t) {
     ...(status ? recordNotes(status) : []),
     ...(made ? [[S.record.committed, S.record.ofTickets(made.n, made.of)]] : []),
     ...(batch.phase === 'archived' ? [['Archived', at(batch.archivedAt)]] : []),
-    ['Run time', field(batch.runElapsedMs, duration)],
-    ['Waiting for PM', field(batch.waitingMs, duration), batch.waitingMs],
+    ['Run time', elapsed(batch.runSince, batch.runElapsedMs, t)],
+    ['Waiting for PM', elapsed(batch.waitingSince, batch.waitingMs, t), batch.waitingMs],
     [`${S.batchTokens} · ${S.tokensUnit}`, field(batch.tokens, int, { reason: true })],
     [`${S.mainSession} · ${S.mainSessionUnit}`, field(batch.mainSession, int, { reason: true })],
     ['Tickets', field(batch.ticketTotal)],
@@ -180,12 +190,12 @@ function historyList(history, currentId, t) {
 
 const tone = state => NODE_STATES[state].tone
 
-// One card of the path; every text argument is already escaped. `waits` is the number of the owner to-do that holds the step back.
-function nodeCard({ id, key, state, label, role, right, selected, waits }) {
+// One card of the path; every text argument is already escaped. `timer` is the running time, kept out of the button's name. `waits` is the number of the owner to-do that holds the step back.
+function nodeCard({ id, key, state, label, timer = '', role, right, selected, waits }) {
   const meta = NODE_STATES[state], shown = waits ? S.awaitingOwner : label
   const symbol = meta.symbol && !waits ? `<span class="node-symbol" aria-hidden="true">${meta.symbol}</span>` : ''
   const corner = waits ? `<span class="todo-link">${S.todo.button} ${waits}</span>` : `<span>${right}</span>`
-  return `<button class="node ${waits ? 'amber' : meta.tone}${selected ? ' selected' : ''}" data-select-node="${id}" data-node-state="${state}"${waits ? ` data-open-todo="${waits}"` : ''} aria-pressed="${selected}" aria-label="${S.nodeTitle[key]}: ${shown}">${symbol}<span class="node-title"><span class="node-icon">${icon(S.nodeIcon[key])}</span><span>${S.nodeTitle[key]}</span></span><span class="node-role">${role}</span><span class="node-footer"><span class="node-state">${shown}</span>${corner}</span></button>`
+  return `<button class="node ${waits ? 'amber' : meta.tone}${selected ? ' selected' : ''}" data-select-node="${id}" data-node-state="${state}"${waits ? ` data-open-todo="${waits}"` : ''} aria-pressed="${selected}" aria-label="${S.nodeTitle[key]}: ${shown}">${symbol}<span class="node-title"><span class="node-icon">${icon(S.nodeIcon[key])}</span><span>${S.nodeTitle[key]}</span></span><span class="node-role">${role}</span><span class="node-footer"><span class="node-state">${shown}${waits ? '' : timer}</span>${corner}</span></button>`
 }
 
 // The first thing a to-do blocks is the step that waits now, while that step is in the batch shown and not done.
@@ -211,10 +221,11 @@ function statusTone(status) {
   return ['accepted', 'committed'].includes(status) ? 'green' : ''
 }
 
-function lane(tk, at, selected, waits) {
+function lane(tk, at, selected, waits, t) {
   const cards = tk.nodes.slice(0, 2).map(n => nodeCard({
     id: `${at}.${n.key}`, key: n.key, state: n.state, selected: selected === `${at}.${n.key}`,
-    label: `${S.nodeState[n.state]}${n.state === 'running' && hasValue(n.elapsedMs) ? ` · ${duration(n.elapsedMs.value)}` : ''}`,
+    label: S.nodeState[n.state],
+    timer: hasValue(n.runningSince) ? ` · ${ticking('up', n.runningSince.value, t)}` : '',
     role: `${S.nodeRole[n.key]}${n.model.value ? ` · ${esc(n.model.value)}` : ''}`,
     right: n.attempt.value ? `Attempt ${esc(n.attempt.value)}` : S.notDispatched,
     waits: waits.get(`${tk.id}.${n.key}`),
@@ -234,10 +245,10 @@ function tail(steps, selected, waits) {
   return `<div class="tail"><span class="arrow in" aria-hidden="true"></span>${card.review}<span class="arrow turn" aria-hidden="true"></span>${card.commit}<span class="arrow down" aria-hidden="true"></span>${card.delivery}</div>`
 }
 
-function canvas(batch, steps, selected, waits) {
+function canvas(batch, steps, selected, waits, t) {
   const findings = batch.guardian.value?.findings.length ? `<div class="canvas-bottom">Guardian: ${guardianText(batch)}</div>` : ''
   return `<section class="canvas" aria-label="Batch execution path"><div class="canvas-head"><span class="flex">${icon('git-branch')}${S.path} · ${plural(batch.tickets.length, 'ticket')}</span><span>${S.pathHint}</span></div>
-<div class="graph-scroll"><div class="graph"><div class="lanes">${batch.tickets.map((tk, at) => lane(tk, at, selected, waits)).join('')}</div>${tail(steps, selected, waits)}</div></div>${findings}</section>`
+<div class="graph-scroll"><div class="graph"><div class="lanes">${batch.tickets.map((tk, at) => lane(tk, at, selected, waits, t)).join('')}</div>${tail(steps, selected, waits)}</div></div>${findings}</section>`
 }
 
 function artifactChip(a) {
@@ -286,7 +297,7 @@ function stepPanel(tk, n, id, hidden, t) {
     ['Executor', `${S.nodeRole[n.key]}${n.wrapper.value ? ` · ${esc(n.wrapper.value)}` : ''}`],
     ['Model', field(n.model), n.model],
     ['Attempt', attempt, n.attempt],
-    ['Step time', field(n.elapsedMs, duration, { reason: true }), n.elapsedMs],
+    ['Step time', elapsed(n.runningSince, n.elapsedMs, t, { reason: true }), n.elapsedMs],
     [`Tokens · ${S.tokensUnit}`, field(n.tokens, int), n.tokens],
     ['Output tokens · engine', field(n.outputTokens, int), n.outputTokens],
     ['Token split', split(n.split), n.split],
@@ -390,7 +401,7 @@ function more(snap, t) {
 function batchView(snap, batch, steps, waits, t) {
   const selected = focusStep(batch), made = madeOf(snap, batch), shown = made ? steps.map(s => (s.key === 'commit' ? { ...s, state: 'archived', label: S.record.archivedStep, count: S.record.ofTickets(made.n, made.of) } : s)) : steps
   const panels = batch.tickets.flatMap((tk, at) => tk.nodes.slice(0, 2).map(n => stepPanel(tk, n, `${at}.${n.key}`, selected !== `${at}.${n.key}`, t))).join('')
-  return `${pmBanner(batch, made)}${canvas(batch, shown, selected, waits)}${panels}${batchPanels(batch, shown, selected, t, made)}`
+  return `${pmBanner(batch, made)}${canvas(batch, shown, selected, waits, t)}${panels}${batchPanels(batch, shown, selected, t, made)}`
 }
 
 const blockLabel = b => (b.note ? esc(b.note) : b.ticket ? `${esc(b.ticket)} · ${S.nodeTitle[b.step]}` : S.nodeTitle[b.step])
@@ -439,18 +450,18 @@ function todoPanel(snap, now, t) {
 function footer(snap, t, refresh) {
   const found = snap.sources.filter(s => s.found).map(s => s.name), missing = snap.sources.filter(s => !s.found).map(s => s.name)
   const mode = refresh ? `reloads every ${int(refresh)} s` : 'static snapshot, regenerate to refresh'
-  return `<footer class="footer"><span>Collected ${esc(t.date.format(new Date(snap.collectedAt)))} · ${esc(snap.timezone)} · ${mode}</span><span>Sources found: ${esc(found.join(', ') || 'none')} · missing: ${esc(missing.join(', ') || 'none')}</span></footer>`
+  return `<footer class="footer"><span><strong>${S.collected} ${ticking('up', snap.collectedAt, t)} ${S.ago}</strong> · ${esc(t.date.format(new Date(snap.collectedAt)))} · ${esc(snap.timezone)} · ${mode}</span><span>Sources found: ${esc(found.join(', ') || 'none')} · missing: ${esc(missing.join(', ') || 'none')}</span></footer>`
 }
 
 // `refresh` (seconds) makes the page reload itself, for a file that --watch keeps rewriting.
 export function render(snap, { refresh = null } = {}) {
-  const t = { clock: timeFormat(snap.timezone, 'clock'), date: timeFormat(snap.timezone, 'date'), short: timeFormat(snap.timezone, 'short') }
+  const t = { now: Date.parse(snap.collectedAt), clock: timeFormat(snap.timezone, 'clock'), date: timeFormat(snap.timezone, 'date'), short: timeFormat(snap.timezone, 'short') }
   const title = snap.project.name.value ? `AI.Team · ${snap.project.name.value}` : 'AI.Team dashboard'
   const batch = snap.batch.value, steps = batch ? batchSteps(batch) : []
   const waits = batch ? waiting(snap, batch, steps) : { byStep: new Map(), now: new Set() }
   const view = batch ? batchView(snap, batch, steps, waits.byStep, t) : `<div class="notice" data-batch-state="${snap.batch.state}"><h2>${S.specialist}</h2><p class="muted">${esc(snap.batch.reason)}</p></div>`
   return `<!doctype html>
-<html lang="en"${refresh ? ` data-refresh="${Number(refresh)}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${CSP}"><title>${esc(title)}</title><style>${CSS}</style><script>${CLIENT}</script></head>
+<html lang="en"${refresh ? ` data-refresh="${Number(refresh)}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${CSP}"><title>${esc(title)}</title><style>${CSS}</style><script>${TICK_SCRIPT}${CLIENT}</script></head>
 <body><div class="dash" data-run="${esc(batch?.runId ?? '')}"><div class="top">${appbar(snap, t)}${projectLine(snap, t)}</div>
 <div class="panes"><div class="page" data-scroll="y"><div class="page-inner"><main class="main">${firstScreenSection(snap.firstScreen)}${view}${more(snap, t)}</main>${footer(snap, t, refresh)}</div></div>${todoPanel(snap, waits.now, t)}</div></div></body></html>
 `

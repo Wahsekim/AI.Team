@@ -1786,7 +1786,8 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
 - **A second `review-brief`** completes what the latest brief's claim left
   and launches nothing: an internal claim prints its brief again; an
   external claim with no call is superseded as `UNCERTAIN`; a settled call
-  is judged or superseded. A brief killed before its claim is never
+  is judged or superseded. A `--ticket` that brief does not hold is refused,
+  also with `--dispatch`. A brief killed before its claim is never
   dispatched, so the next `review-brief` briefs again.
 - **Verification failed.** A brief whose verification command failed or
   timed out is kept unclaimed and nothing is printed to dispatch (exit 2).
