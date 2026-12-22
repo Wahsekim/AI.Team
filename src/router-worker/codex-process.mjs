@@ -29,7 +29,7 @@ const SUPERVISOR = [LEADER, 'exec 5<&0 0</dev/null', WATCHERS, REVIEWER, END].jo
 const bytesOf = (fd, from, to) => { const chunk = Buffer.alloc(to - from); readSync(fd, chunk, 0, chunk.length, from); return chunk; };
 
 // Signal 0 only: the group is empty when the answer is "no such process".
-const groupGone = pgid => { try { process.kill(-pgid, 0); return false; } catch (error) { return error.code === 'ESRCH'; } };
+export const groupGone = pgid => { try { process.kill(-pgid, 0); return false; } catch (error) { return error.code === 'ESRCH'; } };
 async function emptied(pgid, probe) {
   for (const until = Date.now() + PROBE_MS; ;) {
     if (probe(pgid)) return true;

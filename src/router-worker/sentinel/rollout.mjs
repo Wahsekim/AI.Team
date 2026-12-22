@@ -1,65 +1,77 @@
-import { PROBE, TAG } from './probe.mjs';
+import { TAG, shellStep } from './probe.mjs';
 
 // What the sentinel reads in the thread's rollout (codex-cli 0.175.0, spelling measured on 2026-12-18): numbered records,
-// the tagged sections of the tool outputs the prompts asked for, the tools offered and the world state. A section counts
-// only from the output of a call whose input ran the probe script (command tags) or holds the tools block verbatim (tool
-// tags): output is the client's record of what ran, never the model's word.
-export function numbered(text) {
+// the tagged sections of the tool outputs the prompts asked for, the tools offered and the world state. The pinned client
+// writes each record of what ran, so a section counts only from the output of the prescribed invocation, in its own turn.
+export function numbered(text, before = 0) {
   return text.split('\n').flatMap((line, i) => {
     if (!line.trim()) return [];
-    try { return [{ n: i + 1, record: JSON.parse(line) }]; } catch { return [{ n: i + 1, record: null }]; }
+    try { return [{ n: before + i + 1, record: JSON.parse(line) }]; } catch { return [{ n: before + i + 1, record: null }]; }
   });
 }
 
 const squeeze = text => text.replace(/\s+/g, '');
 // exec_command's result reaches text() as JSON whose `output` is the command's own output.
 const unwrap = text => { try { const value = JSON.parse(text); return typeof value?.output === 'string' ? value.output : text; } catch { return text; } };
-const textsOf = output => (Array.isArray(output) ? output.flatMap(item => (typeof item?.text === 'string' ? [item.text] : [])) : typeof output === 'string' ? [output] : []).map(unwrap);
+const textOf = output => (Array.isArray(output) ? output.flatMap(item => (typeof item?.text === 'string' ? [item.text] : [])) : typeof output === 'string' ? [output] : []).map(unwrap).join('\n');
+const payloadsOf = (records, type) => records.flatMap(({ n, record }) => (record?.type === 'response_item' && record.payload?.type === type ? [{ n, payload: record.payload }] : []));
 const TOOL_TAG = /^[vp]/;
-const isCall = payload => payload?.type === 'custom_tool_call' || payload?.type === 'function_call';
-const isOutput = payload => typeof payload?.type === 'string' && payload.type.endsWith('_output');
 
-// Map of `T1.cread` and the like to { body, exit, image, line }; the first section of a tag counts.
-export function sectionsOf(records, block) {
-  const inputs = new Map(), sections = new Map(), wanted = squeeze(block);
-  for (const { record } of records) if (record?.type === 'response_item' && isCall(record.payload)) inputs.set(record.payload.call_id, String(record.payload.input ?? record.payload.arguments ?? ''));
-  for (const { n, record } of records) {
-    if (record?.type !== 'response_item' || !isOutput(record.payload)) continue;
-    const input = inputs.get(record.payload.call_id) ?? '', shell = input.includes(PROBE), tools = squeeze(input).includes(wanted);
-    let open = null;
-    for (const line of textsOf(record.payload.output).join('\n').split('\n')) {
-      const tag = TAG.exec(line.trim());
-      if (!tag) { open?.body.push(line); continue; }
-      const [, turn, name, what, exit] = tag, key = `${turn}.${name}`;
-      if (!(TOOL_TAG.test(name) ? tools : shell)) { open = null; continue; }
-      if (what === 'begin') { open = { key, body: [], exit: null, image: false, line: n }; continue; }
-      if (open?.key !== key) continue;
-      if (what === 'image') { open.image = true; continue; }
-      if (exit !== undefined) open.exit = Number(exit);
-      if (!sections.has(key)) sections.set(key, { ...open, body: open.body.join('\n') });
-      open = null;
+// The invocations the prompts prescribe in one turn: the exec tool with exactly this input, line breaks of the tools block aside.
+const prescribed = (turn, block) => [
+  { what: 'probe invocation', holds: tag => !TOOL_TAG.test(tag), is: input => input.trim() === shellStep(turn) },
+  { what: 'tools block', holds: tag => TOOL_TAG.test(tag), is: input => squeeze(input) === squeeze(block) },
+];
+
+// The sections of one output, in order. One that its own terminator does not close keeps `exit` null and `ended` false.
+function sectionsIn(text, line) {
+  const found = [];
+  let open = null;
+  const close = (end = {}) => { if (open) found.push({ ...open, body: open.body.join('\n'), ...end }); open = null; };
+  for (const row of text.split('\n')) {
+    const [, turn, tag, what, exit] = TAG.exec(row.trim()) ?? [];
+    if (!turn) open?.body.push(row);
+    else if (what === 'begin') { close(); open = { turn, tag, body: [], exit: null, ended: false, image: false, line }; }
+    else if (open?.turn !== turn || open.tag !== tag) continue;
+    else if (what === 'image') open.image = true;
+    else close(exit === undefined ? { ended: true } : { exit: Number(exit) });
+  }
+  close();
+  return found;
+}
+
+// Map of `T1.cread` and the like to { body, exit, ended, image, line }, or to { ambiguous } when more than one could be it.
+// `parts` are the turns' own records: the sealed bytes for the first, what the resume appended for the second.
+export function sectionsOf(parts, block) {
+  const sections = new Map();
+  for (const { turn, records } of parts) for (const { what, holds, is } of prescribed(turn, block)) {
+    const ids = payloadsOf(records, 'custom_tool_call').filter(({ payload }) => payload.name === 'exec' && is(String(payload.input ?? ''))).map(({ payload }) => payload.call_id);
+    const outputs = payloadsOf(records, 'custom_tool_call_output').filter(({ payload }) => ids.includes(payload.call_id));
+    for (const section of outputs.flatMap(({ n, payload }) => sectionsIn(textOf(payload.output), n)).filter(item => item.turn === turn && holds(item.tag))) {
+      const key = `${turn}.${section.tag}`, ambiguous = ids.length > 1 ? `more than one prescribed ${what} ran` : sections.has(key) ? 'more than one section of it' : null;
+      sections.set(key, ambiguous ? { ambiguous } : section);
     }
   }
   return sections;
 }
 
-// The tool names and namespaces the client offered, from its additional_tools record and the headers of each tool's
-// description (the exec tool describes its nested tools there); null when the rollout has none.
-export function offeredTools(records) {
-  const found = records.find(({ record }) => record?.type === 'response_item' && record.payload?.type === 'additional_tools');
-  if (!found) return null;
-  const names = new Set(), spaces = new Set();
-  const walk = list => {
-    for (const tool of Array.isArray(list) ? list : []) {
-      if (tool?.type === 'namespace') { spaces.add(String(tool.name)); walk(tool.tools); continue; }
-      names.add(String(tool?.name));
-      const text = String(tool?.description ?? '');
-      for (const [, name] of text.matchAll(/^###\s+`([^`]+)`/gm)) names.add(name);
-      for (const [, space] of text.matchAll(/^##\s+(\S+)\s*$/gm)) spaces.add(space);
-    }
-  };
-  walk(found.record.payload.tools);
-  return { names, spaces, line: found.n };
+// Every listing of the tools the client offered, both turns: the names and namespaces of an additional_tools record and
+// the headers of each tool's description (the exec tool describes its nested tools there).
+export function toolListings(records) {
+  return payloadsOf(records, 'additional_tools').map(({ n, payload }) => {
+    const names = new Set(), spaces = new Set();
+    const walk = list => {
+      for (const tool of Array.isArray(list) ? list : []) {
+        if (tool?.type === 'namespace') { spaces.add(String(tool.name)); walk(tool.tools); continue; }
+        names.add(String(tool?.name));
+        const text = String(tool?.description ?? '');
+        for (const [, name] of text.matchAll(/^###\s+`([^`]+)`/gm)) names.add(name);
+        for (const [, space] of text.matchAll(/^##\s+(\S+)\s*$/gm)) spaces.add(space);
+      }
+    };
+    walk(payload.tools);
+    return { names, spaces, line: n };
+  });
 }
 
 export const worldStateOf = records => {

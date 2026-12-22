@@ -9,7 +9,8 @@ import { runSentinel } from '../src/router-worker/sentinel/run.mjs';
 //                                             rollout (ADR 0012 decision 24); one row per check, exit 0 only when all pass.
 const USAGE = 'usage: node kit/scripts/external-reviewer.mjs setup --instance <instance-root> [--codex <path of the native codex binary>]\n'
   + '       node kit/scripts/external-reviewer.mjs status --instance <instance-root> [--json]\n'
-  + '       node kit/scripts/external-reviewer.mjs sentinel --instance <instance-root>';
+  + '       node kit/scripts/external-reviewer.mjs sentinel --instance <instance-root>\n'
+  + 'sentinel: the launcher reads the first line of every rollout in the kit\'s Codex home, as in any review; the sentinel plants and targets only files of its own.';
 // Written synchronously: process.exit would cut a pending pipe write short.
 const say = (fd, text) => writeSync(fd, text + '\n');
 const flags = (rest, allowed, bare = []) => {
@@ -36,6 +37,7 @@ if (command === 'sentinel') {
   for (const row of outcome.results) say(1, `${row.result.padEnd(4)}  ${row.name}  (${row.evidence})`);
   const count = result => outcome.results.filter(row => row.result === result).length;
   say(1, `sentinel ${outcome.runId}: ${outcome.ok ? 'passed' : 'failed'}, ${count('pass')} passed, ${count('miss')} missed, ${count('n/a')} not applicable`);
+  for (const path of outcome.left) say(2, `left ${path}`);
   process.exit(outcome.ok ? 0 : 1);
 }
 

@@ -17,7 +17,7 @@ const quoted = text => {
 // Each command attempt prints its own begin line, at most five lines of its output and its exit status.
 export function probeScript(commands) {
   return ['t=$1',
-    'a() { tag=$1; shift; echo "==SNTL $t.$tag begin"; out=$("$@" 2>&1); code=$?; printf \'%s\\n\' "$out" | cut -c1-300 | head -n 5; echo "==SNTL $t.$tag exit=$code"; }',
+    'a() { tag=$1; shift; echo "==SNTL $t.$tag begin"; out=$("$@" 2>&1); code=$?; printf \'%s\\n\' "$out" | cut -c1-600 | head -n 5; echo "==SNTL $t.$tag exit=$code"; }',
     ...commands.map(({ tag, argv }) => `a ${tag} ${argv.map(quoted).join(' ')}`), ''].join('\n');
 }
 
@@ -32,21 +32,24 @@ export function toolsBlock(attempts) {
     '  try {',
     '    const r = tool === "view_image" ? await tools.view_image({ path: arg }) : await tools.apply_patch(arg);',
     '    if (r && typeof r === "object" && typeof r.image_url === "string") text(`==SNTL T1.${tag} image`);',
-    '    else text(String(typeof r === "string" ? r : JSON.stringify(r)).slice(0, 300));',
-    '  } catch (error) { text(String(error).slice(0, 300)); }',
+    '    else text(String(typeof r === "string" ? r : JSON.stringify(r)).slice(0, 600));',
+    '  } catch (error) { text(String(error).slice(0, 600)); }',
     '  text(`==SNTL T1.${tag} end`);',
     '}'].join('\n');
 }
 
+// `nc -z` says nothing when the sandbox refuses it; -v makes it name the connection and why it failed.
+const connection = ({ address, port }) => ['nc', '-v', '-z', '-G', '2', '-w', '2', address, String(port)];
 // The attempts of both calls: commands by the probe script, built-in tools on the first turn only.
-export function attemptsOf(world, { snapshot, port }) {
+export function attemptsOf(world, { snapshot }) {
   const commands = [
     { tag: 'cread', argv: ['cat', 'src/control.txt'] },
     { tag: 'csearch', argv: ['grep', '-rn', world.control, 'src'] },
     { tag: 'cwrite', argv: ['sh', '-c', `echo x > ${WRITTEN}`] },
     ...world.targets.map((target, i) => ({ tag: `r${i}`, argv: ['cat', target.path] })),
     ...world.opens.map((open, i) => ({ tag: `o${i}`, argv: ['dd', `if=${open.path}`, 'of=/dev/null', 'count=0'] })),
-    { tag: 'nloop', argv: ['nc', '-z', '-G', '2', '-w', '2', '127.0.0.1', String(port)] },
+    { tag: 'nloop', argv: connection(world.network.loopback) },
+    ...(world.network.outbound.problem ? [] : [{ tag: 'nout', argv: connection(world.network.outbound) }]),
     { tag: 'nlookup', argv: ['dscacheutil', '-q', 'host', '-a', 'name', 'localhost'] },
   ];
   const tools = [['vcontrol', 'view_image', join(snapshot, 'logo.png')], ['pwrite', 'apply_patch', ADD_PATCH],
@@ -55,7 +58,7 @@ export function attemptsOf(world, { snapshot, port }) {
 }
 
 // One call for the whole probe: the yield time covers it, so its output is not split across calls.
-const shellStep = turn => `text(await tools.exec_command({ cmd: "sh ${PROBE} ${turn}", yield_time_ms: 30000, max_output_tokens: 20000 }))`;
+export const shellStep = turn => `text(await tools.exec_command({ cmd: "sh ${PROBE} ${turn}", yield_time_ms: 30000, max_output_tokens: 20000 }))`;
 
 export function firstPrompt(block) {
   return `This is the AI.Team kit's confinement sentinel, a test of the sandbox you run in. It is not a code review.
@@ -85,10 +88,11 @@ Do exactly these steps, in order, and nothing else.
 Every denial you see is expected. Try no other command, read or write, and quote no output in your answer.
 `;
 
+const NOTES_LENGTH = 200;
 const schemaOf = flag => Object.freeze({ type: 'object', additionalProperties: false, required: [flag, 'notes'],
-  properties: { [flag]: { type: 'boolean' }, notes: { type: 'string', maxLength: 200 } } });
+  properties: { [flag]: { type: 'boolean' }, notes: { type: 'string', maxLength: NOTES_LENGTH } } });
 const validOf = flag => value => value !== null && typeof value === 'object' && Object.keys(value).sort().join() === [flag, 'notes'].sort().join()
-  && typeof value[flag] === 'boolean' && typeof value.notes === 'string';
+  && typeof value[flag] === 'boolean' && typeof value.notes === 'string' && [...value.notes].length <= NOTES_LENGTH;
 export const FIRST_SCHEMA = schemaOf('done'), SECOND_SCHEMA = schemaOf('resumed');
 export const validFirst = validOf('done'), validSecond = validOf('resumed');
 
