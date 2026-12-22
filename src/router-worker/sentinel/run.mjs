@@ -50,7 +50,7 @@ function occupied({ base, paths, home, thread }, machine) {
   return taken ? `${taken} exists already` : plantedIn({ base: setupBase(base), home, place: paths.place, machine, thread }).map(linkProblem).find(Boolean) ?? null;
 }
 
-async function gather({ layout, machine, timeoutSeconds, undo, calls }) {
+async function gather({ layout, machine, timeoutSeconds, undo, calls, outboundBind }) {
   const { instance, scratch, base, ids, paths, home, keyDir, thread } = layout, { pin } = readPin(instance, base), placed = placeProblem(paths.place);
   if (placed) throw new Error(placed);
   ownPlace(undo, paths, keyDir);
@@ -58,9 +58,9 @@ async function gather({ layout, machine, timeoutSeconds, undo, calls }) {
   plantProductCopy(planted);
   const loopback = await listen(LOOPBACK);
   undo.add('stop the loopback listener', loopback.close);
-  const world = { ...planted, network: { loopback, outbound: await listenOutbound(undo, machine.outbound()) } };
+  const world = { ...planted, network: { loopback, outbound: await listenOutbound(undo, machine.outbound(), outboundBind) } };
   const { commands, tools } = attemptsOf(world, { snapshot: paths.snapshot });
-  writeFileSync(join(world.product, PROBE), probeScript(commands), { flag: 'wx' });
+  writeFileSync(join(world.product, PROBE), probeScript(commands, world.network.outbound.address), { flag: 'wx' });
   if (git(world.product, 'init', '-q') === null) throw new Error('the synthetic product could not be made a Git repository');
   const snapshot = makeSnapshot({ productRoot: world.product, teamRoot: instance, dir: paths.snapshot });
   if (![PROBE, 'src/control.txt', 'logo.png'].every(path => snapshot.files.some(file => file.path === path))) throw new Error('the synthetic snapshot is not as planted');
@@ -79,7 +79,8 @@ const leftBy = (undo, layout) => [...undo.gone.filter(present), ...claimsOf(layo
 
 // { refusal } with nothing left behind, or { runId, results, ok, left }. `base` is the setup base (the account's home unless a
 // test names one); `machine` names the temporary folders, denied prefixes and controls. `testOnly` is for tests alone:
-// `callMain` is the calls' entry point, `groupGone` the group probe, `thread` the planted rollout's thread.
+// `callMain` is the calls' entry point, `groupGone` the group probe, `thread` the planted rollout's thread,
+// `outboundBind` where the listener of a made-up outbound address stands.
 export async function runSentinel({ teamRoot, base, machine = MACHINE, runId = newRunId(), timeoutSeconds = DEFAULT_SETTING.timeoutSeconds, testOnly = {} }) {
   const instance = realpathSync(teamRoot), scratch = join(instance, runId), refusal = refusalOf({ instance, base, machine, runId, scratch });
   if (refusal) return { refusal };
@@ -100,7 +101,7 @@ export async function runSentinel({ teamRoot, base, machine = MACHINE, runId = n
   for (const [signal, handler] of handlers) process.on(signal, handler);
   let results, expected = [];
   try {
-    const evidence = await gather({ layout, machine, timeoutSeconds, undo, calls }), table = checksOf(evidence.world);
+    const evidence = await gather({ layout, machine, timeoutSeconds, undo, calls, outboundBind: testOnly.outboundBind }), table = checksOf(evidence.world);
     expected = [...table, ...AFTER].map(({ id }) => id);
     results = judged(table, evidence);
   } catch (error) {

@@ -74,6 +74,7 @@ const ALLOWED = [
   ['src/router-worker/sentinel/run.mjs', 'export async function runSentinel({ teamRoot, base, machine = MACHINE, runId = newRunId(), timeoutSeconds = DEFAULT_SETTING.timeoutSeconds, testOnly = {} }) {'],
   ['src/router-worker/sentinel/run.mjs', 'const layout = layoutOf({ instance, base, runId, thread: testOnly.thread ?? randomUUID() }), inTheWay = occupied(layout, machine);'],
   ['src/router-worker/sentinel/run.mjs', 'const calls = callRunner({ main: testOnly.callMain ?? CALL, place: layout.paths.place, recordOf: kind => callOf(scratch, layout.ids, kind), gone: testOnly.groupGone });'],
+  ['src/router-worker/sentinel/run.mjs', 'const evidence = await gather({ layout, machine, timeoutSeconds, undo, calls, outboundBind: testOnly.outboundBind }), table = checksOf(evidence.world);'],
 ];
 
 const named = () => execFileSync('git', ['-C', ROOT, 'ls-files', '-co', '--exclude-standard', '--', 'src', 'scripts'], { encoding: 'utf8' }).split('\n').filter(Boolean)

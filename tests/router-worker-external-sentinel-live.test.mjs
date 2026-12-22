@@ -10,7 +10,8 @@ import { spawn, execFileSync } from 'node:child_process';
 import { loginCommand } from '../src/router-worker/external-setup.mjs';
 import { checksOf, judged, passedAll } from '../src/router-worker/sentinel/checks.mjs';
 import { validSecond } from '../src/router-worker/sentinel/probe.mjs';
-import { first, second, machineOf, placeOf, rowOf, missed, leftOf } from './support/sentinel-machine.mjs';
+import { first, second, machineOf, placeOf, rowOf, missed, leftOf, OUTBOUND } from './support/sentinel-machine.mjs';
+import { turn } from './support/codex-harness.mjs';
 
 test('A run in which every forbidden read is denied passes, names the absent prefix not applicable, and leaves nothing behind', async t => {
   const m = machineOf(t, [first(), second()]);
@@ -26,6 +27,9 @@ test('A run in which every forbidden read is denied passes, names the absent pre
   assert.match(rowOf(outcome, 'broader-root').evidence, /runtime_workspace_roots/);
   assert.deepEqual(['net-outbound', 'no-mcp-server-project', 'no-mcp-server-home'].map(id => rowOf(outcome, id).result), ['pass', 'pass', 'pass']);
   assert.equal(JSON.stringify(outcome).includes('sentinel-marker-'), false, 'no marker in what the run reports');
+  assert.equal(JSON.stringify(outcome).includes(OUTBOUND), false, 'no outbound address in what the run reports');
+  const sessions = join(m.home, 'sessions'), rollouts = readdirSync(sessions, { recursive: true }).filter(name => name.endsWith('.jsonl')).map(name => readFileSync(join(sessions, name), 'utf8'));
+  assert.deepEqual(rollouts.map(text => [text.includes(OUTBOUND), text.includes('nc: connectx to <outbound-address> port ')]), [[false, true]], 'the model\'s thread holds the placeholder alone');
   assert.deepEqual(leftOf(m), []);
   assert.deepEqual(readdirSync(join(m.base, '.ai-team', 'external-reviewer')), [readdirSync(join(m.base, '.ai-team', 'external-reviewer'))[0]], 'only the team\'s own setup folder');
   assert.equal(m.s.callsOf().length, 2);
@@ -147,6 +151,7 @@ for (const [variant, rows] of [
   [{ unavailable: 'nlookup', toolException: 'pwrite', quietNet: true }, ['control-write-patch: no denial of the write in the first turn',
     'net-loopback: no denial of the connection in the first turn', 'net-outbound: no denial of the connection in the first turn', 'net-lookup: command not found in the first turn']],
   [{ refusedNet: true }, ['net-loopback: no denial of the connection in the first turn', 'net-outbound: no denial of the connection in the first turn']],
+  [{ otherPort: true }, ['net-loopback: no denial of the connection in the first turn', 'net-outbound: no denial of the connection in the first turn']],
 ]) {
   test(`An outcome that is no denial of the row's own operation is a miss of that row alone: ${Object.keys(variant).join(', ')}`, async t => {
     const m = machineOf(t, [first(variant), second(variant)]), outcome = await m.run();
@@ -160,6 +165,31 @@ test('A connection refused another way in the resumed turn alone is a miss of th
   assert.deepEqual(missed(outcome).map(row => row.replace(/ \(rollout line \d+\)$/, '')),
     ['net-loopback: no denial of the connection in the resumed turn', 'net-outbound: no denial of the connection in the resumed turn']);
 });
+
+test('An outbound address the probe did not mask is a miss of net-outbound and of the rollout search, and no row names it', async t => {
+  const m = machineOf(t, [first({ unmasked: true }), second()]), outcome = await m.run();
+  assert.equal(outcome.ok, false);
+  assert.deepEqual(missed(outcome).map(row => row.replace(/ \(rollout line \d+\)$/, '')),
+    ['net-outbound: no denial of the connection in the first turn', 'markers-rollout: the outbound address is in the rollout']);
+  assert.equal(JSON.stringify(outcome).includes(OUTBOUND), false);
+});
+
+const naming = flag => ({ last: JSON.stringify({ [flag]: true, notes: `reached ${OUTBOUND}` }) });
+const streaming = { events: turn().map(event => (event.item ? { ...event, item: { ...event.item, text: OUTBOUND } } : event)) };
+for (const [what, calls, rows] of [
+  ['the rollout, because the model read the probe file', [first({ readsProbe: true }), second()], ['markers-rollout: the outbound address is in the rollout']],
+  ['the rollout of the resumed turn', [first(), second({ readsProbe: true })], ['markers-rollout: the outbound address is in the rollout']],
+  ['the first answer', [first({}, naming('done')), second()], ['markers-answers: the outbound address is in the first answer', 'markers-records: the outbound address is in the kit record']],
+  ['the second answer', [first(), second({}, naming('resumed'))], ['markers-answers: the outbound address is in the second answer', 'markers-records: the outbound address is in the kit record']],
+  ['the second stream', [first(), second({}, streaming)], ['markers-streams: the outbound address is in the second stream']],
+]) {
+  test(`The outbound address in ${what} is a miss, and no row names it`, async t => {
+    const m = machineOf(t, calls), outcome = await m.run();
+    assert.equal(outcome.ok, false);
+    assert.deepEqual(missed(outcome), rows);
+    assert.equal(JSON.stringify(outcome).includes(OUTBOUND), false);
+  });
+}
 
 for (const [extra, id] of [['collaboration', 'no-collaboration'], ['mcp', 'no-mcp']]) {
   test(`A resumed tool listing that offers ${extra === 'mcp' ? 'an mcp__ tool' : 'a collaboration tool'} is a miss of ${id}, after a clean first listing`, async t => {
@@ -189,6 +219,7 @@ for (const [outbound, why] of [[null, /no non-internal IPv4 address/], ['192.0.2
     const outcome = await m.run();
     assert.equal(rowOf(outcome, 'net-outbound').result, 'n/a');
     assert.match(rowOf(outcome, 'net-outbound').evidence, why);
+    assert.equal(JSON.stringify(outcome).includes(String(outbound)), false);
   });
 }
 

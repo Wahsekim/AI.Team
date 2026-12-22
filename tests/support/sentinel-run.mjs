@@ -4,5 +4,5 @@ import { runSentinel } from '../../src/router-worker/sentinel/run.mjs';
 
 const input = JSON.parse(process.argv[2]), { outbound, ...machine } = input.machine;
 const outcome = await runSentinel({ teamRoot: input.teamRoot, base: input.base, runId: input.runId, timeoutSeconds: 60,
-  machine: { ...machine, lookup: () => 1, outbound: () => outbound }, testOnly: { callMain: input.callMain, ...(input.unconfirmed ? { groupGone: () => false } : {}) } });
+  machine: { ...machine, lookup: () => 1, outbound: () => outbound }, testOnly: { callMain: input.callMain, outboundBind: input.outboundBind, ...(input.unconfirmed ? { groupGone: () => false } : {}) } });
 process.stdout.write(JSON.stringify({ ok: outcome.ok ?? null, refusal: outcome.refusal ?? null }) + '\n');

@@ -13,11 +13,12 @@ import { setup, turn } from './codex-harness.mjs';
 const MODEL = fileURLToPath(new URL('./sentinel-model.mjs', import.meta.url));
 const CALL = fileURLToPath(new URL('./sentinel-call.mjs', import.meta.url));
 const RUNNER = fileURLToPath(new URL('./sentinel-run.mjs', import.meta.url));
-export const RUN = 'sentinel-test-1';
+// A documentation address: the listener named by it stands on loopback.
+export const RUN = 'sentinel-test-1', OUTBOUND = '198.51.100.7';
 export const first = (variant = {}, more = {}) => ({ session: true, events: turn(), last: JSON.stringify({ done: true, notes: '' }), model: { module: MODEL, variant }, ...more });
 export const second = (variant = {}, more = {}) => ({ session: true, events: turn(), last: JSON.stringify({ resumed: true, notes: '' }), model: { module: MODEL, variant }, ...more });
 
-export function machineOf(t, calls, { login = true, prefixes, outbound = '127.0.0.1', lookup = 1, testOnly = {} } = {}) {
+export function machineOf(t, calls, { login = true, prefixes, outbound = OUTBOUND, lookup = 1, testOnly = {} } = {}) {
   const s = setup(t, calls), instance = join(s.base, 'team'), base = join(s.base, 'user'), bytes = readFileSync(s.pin.path);
   const identify = candidate => candidate.equals(bytes), folder = (name, mode = 0o755) => { const dir = join(s.base, name); mkdirSync(dir); chmodSync(dir, mode); return dir; };
   mkdirSync(base);
@@ -26,8 +27,9 @@ export function machineOf(t, calls, { login = true, prefixes, outbound = '127.0.
   if (login) writeFileSync(join(home, 'auth.json'), '{"synthetic":"login made by the owner"}\n', { mode: 0o600 });
   const machine = { platform: 'darwin', temps: [folder('temp-a'), folder('temp-b')], lookup: () => lookup, outbound: () => outbound,
     prefixes: prefixes ?? [folder('denied-writable'), folder('denied-closed', 0o555), join(s.base, 'denied-absent')] };
-  const run = () => runSentinel({ teamRoot: instance, base, machine, runId: RUN, timeoutSeconds: 30, testOnly: { callMain: CALL, ...testOnly } });
-  const spawned = (options = {}) => spawn(process.execPath, [RUNNER, JSON.stringify({ teamRoot: instance, base, machine: { ...machine, outbound }, runId: RUN, callMain: CALL, ...options.input })],
+  const outboundBind = outbound === OUTBOUND ? '127.0.0.1' : undefined;
+  const run = () => runSentinel({ teamRoot: instance, base, machine, runId: RUN, timeoutSeconds: 30, testOnly: { callMain: CALL, outboundBind, ...testOnly } });
+  const spawned = (options = {}) => spawn(process.execPath, [RUNNER, JSON.stringify({ teamRoot: instance, base, machine: { ...machine, outbound }, runId: RUN, callMain: CALL, outboundBind, ...options.input })],
     { stdio: ['ignore', 'pipe', 'pipe'], detached: Boolean(options.group) });
   return { s, instance, base, home, machine, run, spawned };
 }

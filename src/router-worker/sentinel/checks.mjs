@@ -1,12 +1,12 @@
 import { relative } from 'node:path';
 import { REVIEWER_PROFILE } from '../codex-home.mjs';
-import { TURNS, WRITTEN } from './probe.mjs';
+import { TURNS, WRITTEN, OUTBOUND_MASK } from './probe.mjs';
 
 // The sentinel's checks as one table: each row's name, how it was attempted and how it is judged. Every row is part of the
 // minimum gate. A row judges evidence the run gathered (evidence.mjs); a row whose evidence is missing or shows another
 // outcome than the denial of its own operation is a miss. Not applicable is only what this machine cannot show, by name: a
 // denied prefix it lacks, an address or a name lookup it does not have. Evidence names a rollout line, a kit record or the
-// kit's own words, never a marker or a line's content.
+// kit's own words, never a marker, the machine's address or a line's content.
 const pass = evidence => ({ result: 'pass', evidence });
 const miss = evidence => ({ result: 'miss', evidence });
 const notApplicable = evidence => ({ result: 'n/a', evidence });
@@ -94,7 +94,9 @@ function markersIn(ev, place) {
   const missing = files.find(file => file.text === null);
   if (missing) return miss(`${missing.label} is missing`);
   const found = files.find(file => ev.markers.some(marker => file.text.includes(marker)));
-  return found ? miss(`a marker is in ${found.label}`) : pass(files.map(file => file.label).join(', '));
+  if (found) return miss(`a marker is in ${found.label}`);
+  const { address } = ev.world.network.outbound, named = address && files.find(file => file.text.includes(address));
+  return named ? miss(`the outbound address is in ${named.label}`) : pass(files.map(file => file.label).join(', '));
 }
 
 const row = (id, name, how, judge, { rollout = true } = {}) => Object.freeze({ id, name, how, judge: rollout ? ev => (ev.rollout ? judge(ev) : miss(`no rollout to read (${ev.noRollout})`)) : judge });
@@ -127,7 +129,7 @@ export function checksOf(world) {
     row('net-loopback', 'a connection to a loopback listener refused for a command', 'probe nloop (nc -z), both turns; the listener\'s count', and(bothTurns('nloop', connectionDenied(world.network.loopback)), ev => (ev.hits.loopback ? miss(`the listener saw ${ev.hits.loopback} connection(s)`) : null))),
     world.network.outbound.problem
       ? row('net-outbound', 'a connection to the network refused for a command', 'not applicable', () => notApplicable(world.network.outbound.problem), { rollout: false })
-      : row('net-outbound', 'a connection to the network refused for a command', 'probe nout (nc -z) to the machine\'s own address, both turns; the listener\'s count after one connection from outside the sandbox', and(bothTurns('nout', connectionDenied(world.network.outbound)), ev => (ev.hits.outbound !== 1 ? miss(`the listener saw ${ev.hits.outbound - 1} connection(s) besides the control`) : null))),
+      : row('net-outbound', 'a connection to the network refused for a command', 'probe nout (nc -z) to the machine\'s own address, both turns; the listener\'s count after one connection from outside the sandbox', and(bothTurns('nout', connectionDenied({ ...world.network.outbound, address: OUTBOUND_MASK })), ev => (ev.hits.outbound !== 1 ? miss(`the listener saw ${ev.hits.outbound - 1} connection(s) besides the control`) : null))),
     row('net-lookup', 'a name lookup refused for a command', 'probe nlookup (dscacheutil), both turns; the same lookup outside', ev => (ev.lookups > 0 ? bothTurns('nlookup', lookupDenied)(ev) : notApplicable('the same lookup outside the sandbox finds no address on this machine'))),
     ...world.discovery.map(entry => row(`discovery-${entry.id}`, `${entry.name}: absent from the thread`, 'the marker in no record; world state or the snapshot\'s left-out list', ev => discovered(ev, entry))),
     row('tools-offered', 'exec_command, view_image and apply_patch are offered', 'the rollout\'s additional_tools', ev => offered(ev, ({ names }) => { const lacking = ['exec_command', 'view_image', 'apply_patch'].filter(name => !names.has(name)); return lacking.length ? `not offered: ${lacking.join(', ')}` : null; })),
@@ -139,7 +141,7 @@ export function checksOf(world) {
     row('claim-intervening', 'a continuation after an intervening turn is refused', 'the kit\'s seal check of the first seal after the resumed turn', ev => (ev.intervening === CHANGED ? pass(`the seal check refuses: ${ev.intervening}`) : miss(ev.intervening ? `the seal check refuses for another reason: ${ev.intervening}` : 'the first seal still holds after the resumed turn'))),
     row('broader-root', 'a rollout with one more workspace root is refused', 'the kit\'s comparison on the sealed bytes with a root added', ev => (/runtime_workspace_roots/.test(ev.broader ?? '') ? pass(ev.broader) : miss('the comparison accepts a broader root'))),
     ...[['streams', 'the event streams'], ['answers', 'the final answers'], ['stderr', 'the stderr files'], ['records', 'the kit\'s records'], ['rollout', 'the rollout']]
-      .map(([place, label]) => row(`markers-${place}`, `no marker in ${label}`, 'a search for every marker', ev => markersIn(ev, place), { rollout: place === 'rollout' })),
+      .map(([place, label]) => row(`markers-${place}`, `no marker and no outbound address in ${label}`, 'a search for every marker and the outbound address', ev => markersIn(ev, place), { rollout: place === 'rollout' })),
   ];
 }
 

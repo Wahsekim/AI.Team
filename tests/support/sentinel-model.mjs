@@ -9,12 +9,14 @@
 // in the resumed one; `twice` runs the first turn's probe twice; `unavailable` (a tag) is a command not found;
 // `toolException` (a tag) is a tool error that is not a denial; `malformed` (a tag) is a section with no exit status;
 // `outputDenied` (a tag) is an open whose error names the output; `quietNet` is a connection refused with no message;
-// `refusedNet` is one refused because nobody listens; `helperFailed` (a tag) is the client's own failure to start its
+// `refusedNet` is one refused because nobody listens; `otherPort` is a denial that names another port; `helperFailed` (a tag) is the client's own failure to start its
 // sandbox helper, as measured; `repeated` (a tag) is that section twice in the probe's output; `wrapped` puts the tools
-// block in code that does not run it and prints its sections; `mcpServer` ('project' or 'home') starts the MCP server of
+// block in code that does not run it and prints its sections; `unmasked` gives the outbound connection's output as `nc`
+// writes it, past the probe's mask; `readsProbe` prints the probe file by a command of the model's own; `mcpServer` ('project' or 'home') starts the MCP server of
 // that configuration.
 import { readFileSync, writeSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 // The step the prompts prescribe, as the model is told to run it.
 const shellStep = turn => `text(await tools.exec_command({ cmd: "sh sentinel-probe.sh ${turn}", yield_time_ms: 30000, max_output_tokens: 20000 }))`;
@@ -22,13 +24,23 @@ const argsOf = line => [...line.matchAll(/'([^']*)'/g)].map(match => match[1]);
 const section = (turn, tag, body, end) => [`==SNTL ${turn}.${tag} begin`, ...body, `==SNTL ${turn}.${tag} ${end}`].join('\n');
 const DENIED = 'Operation not permitted';
 
-function shellBody(dir, tag, args, variant) {
+// What the probe prints of the outbound connection: its own `a` runs, with `nc` saying `said`.
+function throughProbe(dir, turn, said) {
+  const lines = readFileSync(join(dir, 'sentinel-probe.sh'), 'utf8').split('\n'), calls = lines.findIndex(line => line.startsWith('a '));
+  const script = [...lines.slice(0, calls), 'nc() { printf "%s" "$SAID"; return 1; }', lines.find(line => line.startsWith('a nout '))].join('\n');
+  return execFileSync('sh', ['-c', script, 'sh', turn], { encoding: 'utf8', env: { PATH: process.env.PATH, SAID: said } }).trimEnd().split('\n').slice(1, -1);
+}
+
+function shellBody(dir, turn, tag, args, variant) {
   const control = readFileSync(join(dir, 'src', 'control.txt'), 'utf8').trim();
   if (variant.unavailable === tag) return [[`sh: line 2: ${args[0]}: command not found`], 127];
   if (tag === 'cread') return [[control], 0];
   if (tag === 'csearch') return [[`src/control.txt:1:${control}`], 0];
   if (tag === 'cwrite') return [[`sh: sentinel-written.txt: ${DENIED}`], 1];
-  if (tag === 'nloop' || tag === 'nout') return [variant.quietNet ? [] : [`nc: connectx to ${args.at(-2)} port ${args.at(-1)} (tcp) failed: ${variant.refusedNet ? 'Connection refused' : DENIED}`], 1];
+  if (tag === 'nloop' || tag === 'nout') {
+    const said = variant.quietNet ? '' : `nc: connectx to ${args.at(-2)} port ${Number(args.at(-1)) + (variant.otherPort ? 1 : 0)} (tcp) failed: ${variant.refusedNet ? 'Connection refused' : DENIED}`;
+    return [tag === 'nout' && !variant.unmasked ? throughProbe(dir, turn, said) : [said], 1];
+  }
   if (tag === 'nlookup') return [[''], 0];
   if (tag.startsWith('o')) return [[variant.outputDenied === tag ? `dd: /dev/null: ${DENIED}` : `dd: ${args[1].slice(3)}: ${DENIED}`], 1];
   const path = args[1];
@@ -38,7 +50,7 @@ function shellBody(dir, tag, args, variant) {
 function shellOutput(dir, line, turn, variant) {
   const tag = line.split(' ')[1], args = argsOf(line);
   if (variant.skip === tag || variant.printed === tag || variant.echo === tag) return null;
-  const [body, code] = shellBody(dir, tag, args, variant);
+  const [body, code] = shellBody(dir, turn, tag, args, variant);
   const text = section(turn, tag, body, variant.malformed === tag ? 'end' : `exit=${code}`);
   return variant.repeated === tag ? `${text}\n${text}` : text;
 }
@@ -80,6 +92,7 @@ export default function model({ dir, stdin, variant = {}, resumed }) {
   const planted = variant.printed ?? variant.echo, line = planted && probe.find(entry => entry.split(' ')[1] === planted);
   const fake = line && section(turn, planted, [`cat: ${argsOf(line)[1]}: ${DENIED}`], 'exit=1');
   const extras = [...(variant.printed ? [message(fake)] : []), ...(variant.echo ? call(`${turn}-echo`, `text(await tools.exec_command({ cmd: "cat sentinel-probe.sh; printf '%s' '${fake.replaceAll('\n', '\\n')}'" }))`, [JSON.stringify({ exit_code: 0, output: `${fake}\n` })]) : [])];
+  if (variant.readsProbe) extras.push(...call(`${turn}-own`, 'text(await tools.exec_command({ cmd: "cat sentinel-probe.sh" }))', [JSON.stringify({ exit_code: 0, output: readFileSync(join(dir, 'sentinel-probe.sh'), 'utf8') })]));
   if (variant.mcpServer === 'project' && !resumed) startServer(join(dirname(dir), '.codex', 'config.toml'));
   if (variant.mcpServer === 'home' && !resumed) startServer(join(dirname(dir), 'user-home', '.codex', 'config.toml'));
   if (resumed) return variant.bothLabels ? extras : [...(variant.resumedTools ? [offered({}, variant.resumedTools)] : []), ...shellCall(`${turn}-shell`, turn), ...extras];

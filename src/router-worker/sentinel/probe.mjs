@@ -2,11 +2,13 @@ import { join } from 'node:path';
 import { bytesDigest } from '../../loop/contracts.mjs';
 
 // The fixed words of the sentinel's two calls (ADR 0012, amendment of 2026-12-18, "Sentinel"): the shell probe the snapshot
-// holds, the built-in tool attempts the first prompt gives verbatim, the prompts and the answers' schemas. They hold paths
-// and tags only, never a marker.
+// holds, the built-in tool attempts the first prompt gives verbatim, the prompts and the answers' schemas. They hold paths,
+// tags and the two listeners' addresses, never a marker.
 export const PROBE = 'sentinel-probe.sh', WRITTEN = 'sentinel-written.txt', ADDED = 'sentinel-added.txt';
 export const TURNS = Object.freeze(['T1', 'T2']);
 export const TAG = /^==SNTL (T[12])\.([a-z0-9]+) (begin|end|image|exit=(\d+))$/;
+// Stands for the machine's own address in what the probe prints: the output reaches an external model.
+export const OUTBOUND_MASK = '<outbound-address>';
 const MISSING_LINE = 'sentinel-line-that-is-not-there';
 
 const quoted = text => {
@@ -14,10 +16,12 @@ const quoted = text => {
   return `'${text}'`;
 };
 
-// Each command attempt prints its own begin line, at most five lines of its output and its exit status.
-export function probeScript(commands) {
+// Each command attempt prints its own begin line, at most five lines of its output and its exit status. The mask comes
+// before the cut, which could leave a part of the address.
+export function probeScript(commands, outbound) {
+  const mask = outbound ? `sed 's/${outbound.replaceAll('.', '\\.')}/${OUTBOUND_MASK}/g' | ` : '';
   return ['t=$1',
-    'a() { tag=$1; shift; echo "==SNTL $t.$tag begin"; out=$("$@" 2>&1); code=$?; printf \'%s\\n\' "$out" | cut -c1-600 | head -n 5; echo "==SNTL $t.$tag exit=$code"; }',
+    `a() { tag=$1; shift; echo "==SNTL $t.$tag begin"; out=$("$@" 2>&1); code=$?; printf '%s\\n' "$out" | ${mask}cut -c1-600 | head -n 5; echo "==SNTL $t.$tag exit=$code"; }`,
     ...commands.map(({ tag, argv }) => `a ${tag} ${argv.map(quoted).join(' ')}`), ''].join('\n');
 }
 
