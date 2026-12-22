@@ -234,7 +234,7 @@ test('a ticket whose worker the hook logged shows as running, not as not started
   const execCard = html.slice(html.lastIndexOf('<button', html.indexOf('data-select-node="1.exec"')), html.indexOf('data-select-node="1.check"'))
   assert.match(panel, /<dt>Attempt<\/dt><dd>1 of 1<\/dd>/)
   assert.ok(!panel.includes('Not dispatched'), 'detail panel')
-  assert.match(execCard, /data-node-state="running"[^]*<span class="node-state">Running<\/span><span>Attempt 1<\/span>/, 'step card')
+  assert.match(execCard, /data-node-state="running"[^]*<span class="node-state">Running · <time data-tick="up" data-at="1795540740000"[^>]*>41 min 0 s<\/time><\/span><span>Attempt 1<\/span>/, 'step card')
   assert.match(execCard, /class="node blue selected"/, 'the page opens on the step at work')
   assert.match(panel, /Worker at work/)
   assert.ok(!html.includes('Implement: Not started'))
@@ -1652,8 +1652,8 @@ test('an instance with no archived business run shows the first screen with one 
   assert.doesNotMatch(section, /data-figure/)
 })
 
-// The page of a batch with no externalReviewer record and no external file, as the CLI wrote it before the external reviewer reached the dashboard.
-const NO_EXTERNAL_PAGE = 'sha256:98f24cc831e68c3275b057e93bca0765749108d6dc44d2a3d5fe35f7c3649293'
+// The page of a batch with no externalReviewer record and no external file. Record it again for another change of the page only when a diff of the two pages shows nothing of the external reviewer.
+const NO_EXTERNAL_PAGE = 'sha256:671b7e8315335a5d5805782bf6e8ef5506c40f31a5091909811e276668837bae'
 const KIT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
 const cliPage = inst => [[inst, '<instance>'], [realpathSync(inst), '<instance>'], [KIT, '<kit>'], [realpathSync(KIT), '<kit>']].reduce((html, [dir, mark]) => html.split(dir).join(mark),
   execFileSync(process.execPath, [SCRIPT, '--instance', inst, '--now', NOW.toISOString()], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }))

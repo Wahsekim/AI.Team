@@ -138,7 +138,7 @@ function focusOf(nodes) {
 }
 
 function node(key, fields) {
-  return { key, failures: [], unproven: [], files: notApplicable('no file list for this step'), split: notApplicable('kit step'), ...fields }
+  return { key, failures: [], unproven: [], files: notApplicable('no file list for this step'), split: notApplicable('kit step'), runningSince: notApplicable('kit step'), ...fields }
 }
 
 // A step of a live ticket that has not started has no calls of its own, though its wrapper served earlier tickets.
@@ -154,6 +154,7 @@ function engineStep(c, duty, wrapper, wrapperKey, outputKey) {
     model: modelOf(c.run.teamMode, duty, split),
     event: { text: eventText(c.events, `${c.id}.${duty}.${c.result?.attempts ?? 1}`), at: activity.at, atKind: 'first-tool-call' },
     elapsedMs: activity.elapsedMs,
+    runningSince: c.live && c[duty] === 'running' && c.run.phase === 'open' ? activity.at : notApplicable('the step is not running'),
     tokens: tokensOf(calls, Boolean(c.run.settlement), SETTLE_SRC, c.running?.[duty], c.run.running),
     outputTokens: c.result ? available(c.result[outputKey], `return.json results[].${outputKey} (engine output meter)`) : unavailable('no engine result yet'),
     split,
