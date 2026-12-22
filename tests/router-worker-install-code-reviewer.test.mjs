@@ -2,7 +2,7 @@
 // scripts/install-code-reviewer.mjs, and the commits made outside the kit before it are recorded as not reviewed by it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, rmSync, existsSync, mkdtempSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync, existsSync, mkdtempSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -183,4 +183,17 @@ test('a file that appears after the plan is left as it is, where the script mean
   assert.equal(readFileSync(join(dir, 'role.md'), 'utf8'), 'theirs');
   put(dir, 'new/role.md', 'ours', true); put(dir, 'role.md', 'replaced');
   assert.deepEqual([readFileSync(join(dir, 'new/role.md'), 'utf8'), readFileSync(join(dir, 'role.md'), 'utf8'), readdirSync(dir).sort()], ['ours', 'replaced', ['new', 'role.md']]);
+});
+
+test('a ledger whose last line has no line end keeps that line whole when the script appends to it', t => {
+  const f = twoReviewers(t), outside = join(f.root, 'reviews/outside.jsonl'), ledger = join(f.root, 'pm-decisions.md');
+  const body = { schemaVersion: 1, stage: 'outside-review', id: 'outside-earlier', reviewer: 'security', outcome: 'nothing-to-review', counted: [], passed: [], at: '2026-01-01T00:00:00.000Z' };
+  mkdirSync(join(f.root, 'reviews'), { recursive: true });
+  writeFileSync(outside, JSON.stringify({ ...body, digest: digest(body) }));
+  writeFileSync(ledger, `${existsSync(ledger) ? readFileSync(ledger, 'utf8').trimEnd() : '# Decisions'}\nlast line by hand`);
+  const ran = f.run();
+  assert.equal(ran.code, 0, ran.out);
+  const lines = readFileSync(outside, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(lines.map(line => [line.reviewer, line.outcome]), [['security', 'nothing-to-review'], ['code', 'before-reviewer']]);
+  assert.match(readFileSync(ledger, 'utf8'), /\nlast line by hand\n\d{4}-\d\d-\d\d OUTSIDE REVIEW /);
 });
