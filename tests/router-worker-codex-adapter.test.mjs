@@ -555,6 +555,14 @@ test('a group never shown empty: the first answer is kept with no seal, a contin
   fellBack(assert, await limited.first({ testOnlyProcess: never }), 'timeout');
 });
 
+test('a first answer that fails validation from a group never shown empty: the same failure, and the record says the group was not shown ended', async t => {
+  const refused = { session: true, events: turn(), last: '{}' }, s = setup(t, [refused]), p = setup(t, [refused]);
+  const result = await s.first({ testOnlyProcess: { probe: () => false } });
+  fellBack(assert, result, 'final-message');
+  assert.deepEqual(result, await p.first(), 'the result does not change');
+  assert.deepEqual([s, p].map(each => Object.values(each.state().calls)[0].sealProblem), ['the end of the first call\'s process group was not established', undefined]);
+});
+
 const HOSTILE = { type: 'error', message: { toString: 0 } };
 
 test('a hostile event message is judged without a throw: a continuation never shown empty keeps its claim, a first call is a failure', async t => {

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { lstatSync, openSync, readSync, closeSync, readFileSync, realpathSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { globOf, relativePath } from './review-triggers.mjs';
+import { gitEnv } from './lease.mjs';
 
 // The read-only search of a standing batch's exec and check workers (write-boundary.md, "The search"). It reads what Git
 // shows in the product root and nothing that looks like a secret; its output lands in the worker's context, so it is capped.
@@ -48,7 +49,7 @@ function readable(root, path, eligible) {
 }
 // Tracked files and untracked ones Git does not ignore, sorted, without a secret-looking name or a control character in the path.
 export function searchable(root) {
-  const listed = execFileSync('git', ['-C', root, 'ls-files', '-co', '--exclude-standard', '-z'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  const listed = execFileSync('git', ['-C', root, 'ls-files', '-co', '--exclude-standard', '-z'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: gitEnv() });
   return [...new Set(listed.split('\0').filter(Boolean))].sort().filter(path => !secretName(path) && !/[\x00-\x1f\x7f]/.test(path));
 }
 

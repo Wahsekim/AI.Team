@@ -69,6 +69,12 @@ const ALLOWED = [
   ['src/router-worker/batch.mjs', 'const disposal = archiveBatch(instance, id, { \'abandoned.json\': { ...note, digest: digest(note) } }, recordsFor(record), testOnlyBase);'],
   ['src/router-worker/external-call-state.mjs', 'export function disposeRun(instance, runId, testOnlyBase) {'],
   ['src/router-worker/external-call-state.mjs', 'try { base = setupBase(testOnlyBase); } catch (error) { return [`run ${runId}: the setup base cannot be read (${error.code ?? \'unknown\'}); no review place was disposed of`]; }'],
+  ['src/router-worker/sentinel/call.mjs', 'const result = await call({ ...input, payload: payloadOf(prompt), schema, validate, testOnlyIdentify: identify });'],
+  ['src/router-worker/sentinel/run.mjs', '// test names one); `machine` names the temporary folders, denied prefixes and controls. `testOnly` is for tests alone:'],
+  ['src/router-worker/sentinel/run.mjs', 'export async function runSentinel({ teamRoot, base, machine = MACHINE, runId = newRunId(), timeoutSeconds = DEFAULT_SETTING.timeoutSeconds, testOnly = {} }) {'],
+  ['src/router-worker/sentinel/run.mjs', 'const layout = layoutOf({ instance, base, runId, thread: testOnly.thread ?? randomUUID() }), inTheWay = occupied(layout, machine);'],
+  ['src/router-worker/sentinel/run.mjs', 'const calls = callRunner({ main: testOnly.callMain ?? CALL, place: layout.paths.place, recordOf: kind => callOf(scratch, layout.ids, kind), gone: testOnly.groupGone });'],
+  ['src/router-worker/sentinel/run.mjs', 'const evidence = await gather({ layout, machine, timeoutSeconds, undo, calls, outboundBind: testOnly.outboundBind }), table = checksOf(evidence.world);'],
 ];
 
 const named = () => execFileSync('git', ['-C', ROOT, 'ls-files', '-co', '--exclude-standard', '--', 'src', 'scripts'], { encoding: 'utf8' }).split('\n').filter(Boolean)
