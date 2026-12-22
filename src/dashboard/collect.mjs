@@ -6,7 +6,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { RECORDS, BATCH_FILE, ARCHIVE } from '../router-worker/batch.mjs'
 import { LOG_FILE } from '../router-worker/write-boundary.mjs'
-import { available, derived, counting, notApplicable, unavailable, UNSETTLED } from './model.mjs'
+import { available, derived, counting, notApplicable, unavailable, hasValue, UNSETTLED } from './model.mjs'
 import { deriveTicket } from './ticket.mjs'
 import { roundsFromLog, liveProgress, runningTokens } from './live.mjs'
 import { readQuota, QUOTA_FILE } from './quota.mjs'
@@ -64,6 +64,8 @@ function readBatch(inst, loc) {
     const rel = loc.file(name)
     rec[name] = rel ? { rel, data: readJSON(join(inst, rel)) } : { rel: null, data: null }
   }
+  // A close that died leaves its claim in after.json (batch-close.mjs): the batch has no close record yet.
+  if (rec['after.json'].data?.stage === 'batch-closing') rec['after.json'].data = null
   rec.externalPath = loc.file('external.json')
   return rec
 }
@@ -157,22 +159,27 @@ function collectBatch(inst, rec, ctx) {
   const batch = rec['batch.json'].data, ret = rec['return.json'].data, after = rec['after.json'].data
   const settlement = rec['settlement.json'].data, abandoned = rec['abandoned.json'].data
   const phase = phaseOf(rec)
+  const end = after?.closedAt ?? null, archivedAt = abandoned?.archivedAt ?? null
+  const window = { from: batch.openedAt, to: end ?? archivedAt ?? ctx.now.toISOString() }
   const external = externalOfBatch(inst, { batch, settlement, path: rec.externalPath })
   const artifacts = artifactsOf(inst, rec)
   const plan = batch.args?.plan ?? [], maxAttempts = batch.args?.maxAttemptsPerTicket ?? 1
-  const rounds = ret ? null : roundsFromLog(ctx.log, plan, { from: batch.openedAt, to: ctx.now.toISOString() })
+  const rounds = ret ? null : roundsFromLog(ctx.log, plan, window)
   const progress = rounds && liveProgress(rounds, plan, maxAttempts)
-  const measured = settlement ? null : runningTokens(ctx.split, batch, { from: batch.openedAt, to: after?.closedAt ?? ctx.now.toISOString() })
+  const measured = settlement ? null : runningTokens(ctx.split, batch, window)
   const running = measured && { ...measured, label: phase === 'open' ? '(running, approx.)' : UNSETTLED }
   const run = {
     batch, ret, after, settlement, abandoned, commits: rec['commits.json'].data ?? rec['commit.json'].data, phase, progress, running,
     verdicts: rec['reviews.json'].data?.entries ?? [], claims: external.claims, totals: ctx.totals,
-    teamMode: ctx.teamMode, log: ctx.log, split: ctx.split, now: ctx.now.toISOString(), artifacts,
+    teamMode: ctx.teamMode, log: ctx.log, split: ctx.split, window, artifacts,
   }
   const tickets = (batch.tickets ?? []).map(spec => deriveTicket(spec, run))
   const guardCalls = new Map((settlement?.calls ?? []).filter(c => c.ticket === null).map(c => [c.agentId, c]))
   const settledOr = (value, source) => (settlement ? settledFigure(value, source) : counting('settlement.json', SETTLED_WHEN))
-  const end = after?.closedAt ?? null
+  const waitingMs = !ret?.haltRequiresAcknowledgement ? notApplicable('no halt waits for the PM')
+    : abandoned ? unavailable('batch archived; no record says when the halt was acknowledged')
+    : end ? derived(ctx.now - Date.parse(end), 'now - after.json closedAt')
+    : unavailable('batch not closed yet')
 
   const activeTicketId = ret ? haltTicket(ret) : progress?.activeId ?? null
   return {
@@ -207,11 +214,11 @@ function collectBatch(inst, rec, ctx) {
     },
     external: { setting: external.setting, usage: external.usage },
     runElapsedMs: end ? derived(Date.parse(end) - Date.parse(batch.openedAt), 'after.json closedAt - batch.json openedAt')
+      : archivedAt ? derived(Date.parse(archivedAt) - Date.parse(batch.openedAt), 'abandoned.json archivedAt - batch.json openedAt (archived before it closed)')
       : derived(ctx.now - Date.parse(batch.openedAt), 'now - batch.json openedAt (still open)'),
-    waitingMs: !ret?.haltRequiresAcknowledgement ? notApplicable('no halt waits for the PM')
-      : abandoned ? unavailable('batch archived; no record says when the halt was acknowledged')
-      : end ? derived(ctx.now - Date.parse(end), 'now - after.json closedAt')
-      : unavailable('batch not closed yet'),
+    runSince: end || archivedAt ? notApplicable('the batch has ended') : available(batch.openedAt, 'batch.json openedAt'),
+    waitingMs,
+    waitingSince: hasValue(waitingMs) ? available(end, 'after.json closedAt') : notApplicable('no wait is counted'),
     halt: ret ? available({ reason: ret.haltReason, requiresAck: Boolean(ret.haltRequiresAcknowledgement) }, 'return.json haltReason') : unavailable('no engine result yet'),
     blockers: after ? available(after.account?.blockers ?? [], 'after.json account.blockers') : unavailable('batch not closed yet'),
     next: abandoned ? [abandoned.next] : after?.next ?? [],

@@ -1,6 +1,7 @@
 // The first screen (first-screen.mjs) -> HTML: one tile per figure. Draws only; every word comes from strings.mjs.
 import { STRINGS } from './strings.mjs'
 import { esc } from './escape.mjs'
+import { icon } from './icons.mjs'
 
 const S = STRINGS.first
 const int = n => new Intl.NumberFormat('en-US').format(n)
@@ -9,14 +10,14 @@ const percent = n => `${Math.round(n * 100)}%`
 const FORMAT = { tokens: int, firstPass: percent, systemShare: percent, todos: decimal }
 
 const value = text => `<strong class="figure-value num">${text}</strong>`
-const unknownValue = reason => `<strong class="figure-value na">${S.unknown}</strong><span class="na-reason">${esc(reason)}</span>`
+const unknownValue = reason => `<strong class="figure-value na" title="${esc(reason)}">${S.unknown}</strong><span class="na-reason">${esc(reason)}</span>`
 const trendSpan = trend => (trend ? `<span class="figure-trend" data-trend="${trend}">${S.trend[trend]}</span>` : '')
 
 const wasSide = (side, format) => (side.value === null ? `<span title="${esc(side.reason)}">${S.was} ${S.unknown.toLowerCase()}</span>` : `${S.was} ${format(side.value)}`)
 
 function was(fig, format) {
   const before = fig.baseline ? wasSide(fig.baseline, format) : S.noBaseline
-  return `<span class="muted">${before}${fig.trend ? ` · ${trendSpan(fig.trend)}` : ''}</span>`
+  return `<span class="muted"><span class="figure-was">${before}${fig.trend ? ' · ' : ''}</span>${trendSpan(fig.trend)}</span>`
 }
 
 const DETAIL = {
@@ -40,12 +41,12 @@ function plainTile(fig) {
 function exceptionsTile(fig) {
   const count = (key, label) => {
     const covered = period => (period[key].value !== null && period[key].of < period.runs ? ` ${S.ofKnown(int(period[key].of), int(period.runs))}` : '')
-    const side = fig.current[key], before = fig.baseline ? ` <span class="muted">(${wasSide(fig.baseline[key], int)}${covered(fig.baseline)})</span>` : ''
-    const partial = covered(fig.current) && `<span class="muted">${covered(fig.current)}</span>`
+    const side = fig.current[key], before = fig.baseline ? ` <span class="muted figure-was">(${wasSide(fig.baseline[key], int)}${covered(fig.baseline)})</span>` : ''
+    const partial = covered(fig.current) && `<span class="muted figure-detail">${covered(fig.current)}</span>`
     return side.value === null ? `<span class="figure-count">${unknownValue(side.reason)}<span class="muted">${label}</span>${before}</span>`
       : `<span class="figure-count">${value(int(side.value))}<span class="muted">${label}</span>${partial}${before}</span>`
   }
-  return `${count('unverified', S.unverified)}${count('notMetered', S.notMetered)}<span class="muted">${fig.baseline ? trendSpan(fig.trend) : S.noBaseline}</span>`
+  return `${count('unverified', S.unverified)}${count('notMetered', S.notMetered)}${fig.baseline ? trendSpan(fig.trend) : `<span class="muted figure-was">${S.noBaseline}</span>`}`
 }
 
 const tile = fig => `<div class="figure" data-figure="${fig.id}"><span class="stat-label">${S.figure[fig.id]}</span>${fig.id === 'exceptions' ? exceptionsTile(fig) : plainTile(fig)}</div>`
@@ -53,7 +54,8 @@ const tile = fig => `<div class="figure" data-figure="${fig.id}"><span class="st
 export function firstScreenSection(screen) {
   if (screen.problem) return `<section class="first-screen" aria-label="${S.title}"><h2 class="section-label">${S.title}</h2><p class="muted">${esc(S.failed(screen.problem))}</p></section>`
   const { periods } = screen
-  const head = periods ? `${S.title} · ${esc(S.period(int(periods.current.runs), periods.current.from, periods.baseline && int(periods.baseline.runs)))}` : S.title
-  const body = periods ? `<div class="figures">${screen.figures.map(tile).join('')}</div>` : `<p class="muted">${S.none}</p>`
-  return `<section class="first-screen" aria-label="${S.title}"><h2 class="section-label">${head}</h2>${body}</section>`
+  if (!periods) return `<section class="first-screen" aria-label="${S.title}"><h2 class="section-label">${S.title}</h2><p class="muted">${S.none}</p></section>`
+  const head = `${S.title} · ${esc(S.period(int(periods.current.runs), periods.current.from, periods.baseline && int(periods.baseline.runs)))}`
+  // Sent open, for a page without the script; client.js closes it, and data-figures alone says which (style.css).
+  return `<section class="first-screen" data-figures="open" aria-label="${S.title}"><h2 class="section-label"><button class="figures-toggle" data-figures-toggle aria-expanded="true" aria-controls="figures">${icon('chevron-right')}<span>${head}</span></button></h2><div class="figures" id="figures">${screen.figures.map(tile).join('')}</div></section>`
 }

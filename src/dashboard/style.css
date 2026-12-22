@@ -135,6 +135,9 @@ body{margin:0;background:light-dark(#eef0f4,#0e1015)}
 .dash .failures{margin:8px 0 0;padding-left:18px;font-size:14px}
 .dash .activity+.section-label,.dash .plain+.section-label{margin-top:14px}
 .dash .event-row{display:flex;align-items:flex-start;gap:4px 12px;margin-top:12px;font-size:13px;color:var(--muted);flex-wrap:wrap}
+.dash time[data-tick]{font-variant-numeric:tabular-nums}
+.dash .reset time{display:inline-block;min-width:9em}
+.dash .node-state:has(time){flex-basis:100%}
 .dash .event-row time{font-variant-numeric:tabular-nums;white-space:nowrap}
 .dash .inspect-facts{display:grid;gap:2px;font-size:14px;margin:0;padding-left:18px;border-left:1px solid var(--edge);align-content:start}
 .dash .inspect-facts dt{color:var(--muted);font-size:13px}
@@ -148,9 +151,9 @@ body{margin:0;background:light-dark(#eef0f4,#0e1015)}
 .dash .more{display:grid;gap:12px}
 .dash .more-buttons{display:flex;gap:8px;flex-wrap:wrap}
 .dash .more-button{display:flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;font-size:14px;background:var(--paper);border:1px solid var(--edge);border-radius:8px}
-.dash .more-button .icon{width:14px;height:14px;transition:transform .12s}
+.dash .more-button .icon,.dash .figures-toggle .icon{width:14px;height:14px;transition:transform .12s}
 .dash .more-button[aria-expanded=true]{background:var(--bluebg);border-color:var(--selected)}
-.dash .more-button[aria-expanded=true] .icon{transform:rotate(90deg)}
+.dash .more-button[aria-expanded=true] .icon,.dash .figures-toggle[aria-expanded=true] .icon{transform:rotate(90deg)}
 .dash .more-panel{display:grid;gap:12px;font-size:14px}
 .dash .more-panel:not(#more-review){border:1px solid var(--edge);border-radius:10px;background:var(--paper);padding:16px 17px}
 .dash .review-body{padding:16px 17px;display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:16px 28px}
@@ -170,6 +173,7 @@ body{margin:0;background:light-dark(#eef0f4,#0e1015)}
 .dash .history-run{font-size:14px}
 .dash .attended ol{margin:6px 0 4px;padding-left:18px}
 .dash .quota-detail{display:grid;gap:8px}
+.dash .footer strong{font-weight:600;color:var(--ink)}
 .dash .footer{display:flex;justify-content:space-between;gap:6px 10px;padding:10px 20px;border-top:1px solid var(--edge);background:var(--paper);font-size:13px;color:var(--muted);flex-wrap:wrap}
 .dash .todo{display:none;flex:none;width:min(420px,100%);background:var(--paper);border-left:1px solid var(--edge);overflow-y:auto;overscroll-behavior:contain}
 :root[data-todo=panel] .dash .todo,:root[data-todo=full] .dash .todo{display:block}
@@ -251,3 +255,11 @@ body{margin:0;background:light-dark(#eef0f4,#0e1015)}
 .dash .figure-count{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 6px}
 .dash .figure-trend[data-trend=better]{color:var(--green)}
 .dash .figure-trend[data-trend=worse]{color:var(--red)}
+.dash .figures-toggle{display:flex;align-items:center;gap:6px;padding:0;text-align:left;background:transparent;border:0}
+.dash [data-figures=closed] :is(.figure-was,.figure-detail,.na-reason){display:none}
+.dash [data-figures=closed] .figures{display:flex;flex-wrap:wrap;gap:10px 22px;padding:10px 14px;background:var(--paper);border:1px solid var(--edge);border-radius:10px}
+.dash [data-figures=closed] .figure{display:block;max-width:225px;padding:0;background:transparent;border:0;border-radius:0}
+.dash [data-figures=closed] .stat-label{display:block}
+.dash [data-figures=closed] .figure-count{display:inline-flex}
+.dash [data-figures=closed] .figure>:is(.figure-value,.figure-count){margin-right:7px}
+.dash [data-figures=closed] .figure-value{font-size:15px;letter-spacing:0}

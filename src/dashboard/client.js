@@ -1,6 +1,6 @@
 (() => {
   // What the owner chose rides in the URL fragment, so that a reload (--watch with --refresh) keeps it:
-  // node (selected step) with run (its batch), todo (panel|full), item (opened to-do), more (opened sections), theme, y and ty (scroll).
+  // node (selected step) with run (its batch), todo (panel|full), item (opened to-do), figures (open), more (opened sections), theme, y and ty (scroll).
   const root = document.documentElement
   const saved = new URLSearchParams(location.hash.slice(1))
   const remember = (key, value) => {
@@ -45,6 +45,17 @@
       remember('more', keys.join(','))
     }
     const opened = () => all('[data-more][aria-expanded=true]').map(button => button.dataset.more)
+    const showFigures = open => {
+      for (const section of all('[data-figures]')) section.dataset.figures = open ? 'open' : 'closed'
+      for (const button of all('[data-figures-toggle]')) button.setAttribute('aria-expanded', String(open))
+      remember('figures', open ? 'open' : null)
+    }
+    // Runs just after each full second, so no second is skipped; duration and tickText come from tick.mjs.
+    const tick = () => {
+      const now = Date.now()
+      for (const time of all('[data-tick]')) time.textContent = tickText(time.dataset.tick, Number(time.dataset.at), now, time.dataset.passed)
+      setTimeout(tick, 1000 - now % 1000)
+    }
     const copy = async button => {
       const text = button.previousElementSibling.textContent
       let copied = true
@@ -69,6 +80,8 @@
       setTimeout(() => delete button.dataset[state], 1500)
     }
 
+    tick()
+    showFigures(saved.get('figures') === 'open')
     // A step chosen in an earlier batch is not this batch's: the page opens on the step at work again.
     const run = document.querySelector('.dash').dataset.run
     if (saved.get('run') === run && all('[data-select-node]').some(button => button.dataset.selectNode === saved.get('node'))) selectNode(saved.get('node'))
@@ -110,6 +123,7 @@
       ['[data-todo-toggle]', () => todoMode(root.dataset.todo === 'hidden' ? 'panel' : 'hidden')],
       ['[data-todo-mode]', button => todoMode(button.dataset.todoMode)],
       ['[data-copy]', copy],
+      ['[data-figures-toggle]', button => showFigures(button.getAttribute('aria-expanded') !== 'true')],
       ['.todo-head', head => {
         const id = head.closest('[data-todo-item]').dataset.todoItem
         openItem(id === openedItem() && root.dataset.todo !== 'full' ? null : id)

@@ -37,6 +37,7 @@
 //   mainSession: Field<number>           the whole PM session, not this batch alone
 //   unattributed: { guardian, reviews: Field<number> }
 //   runElapsedMs, waitingMs: Field<number>
+//   runSince, waitingSince: Field<ISO>   from when each still counts; no value once it has ended
 //   halt: Field<{ reason, requiresAck }>; blockers: Field<string[]>; next: string[]
 //   verification: Field<[{ command, exit, timedOut }]>   the kit's own run on the tree it commits
 //   checkRuns: Field<[{ command, needed, seen }]>         checker runs the hook logged, whole batch
@@ -59,6 +60,7 @@
 //   wrapper, model: Field<string>, attempt: Field<number>
 //   activity, detail: Field<string>, failures: string[], unproven: string[], files: Field<string[]>
 //   event: { text, at: Field<ISO>, atKind: 'first-tool-call'|'record' }, elapsedMs: Field<number>
+//   runningSince: Field<ISO>             from when a running step counts; no value for any other step
 //   tokens, outputTokens: Field<number>, split: Field<{ input, output, cacheCreate, cacheRead, model }>
 //   artifacts: Artifact[]
 // }
