@@ -75,11 +75,11 @@ test('with the setting frozen off, review-brief writes no rw-batch-external.json
   assert.match(refusal(await routeBrief({ ...f.common, reviewer: 'security', dispatch: true })).reason, /--dispatch/);
 });
 
-test('a frozen record whose digest does not match, or whose released is not exactly true, routes nothing', () => {
+test('a frozen record whose digest does not match, whose released is not exactly true, or frozen on a platform with no reviewer profile, routes nothing', () => {
   const on = { ...DEFAULT_SETTING, released: true, profiled: true }, frozen = setting => ({ setting, digest: digest(setting) });
   assert.deepEqual(routedSetting(frozen(on)), on);
   for (const record of [{ ...frozen(on), digest: `sha256:${'0'.repeat(64)}` }, frozen({ ...on, released: 'true' }), frozen({ ...on, released: false }), frozen({ ...on, enabled: 1 }),
-    frozenSetting(DEFAULT_SETTING), { setting: on }, undefined, null])
+    frozenSetting(DEFAULT_SETTING, 'linux'), { setting: on }, undefined, null])
     assert.equal(routedSetting(record), null, JSON.stringify(record));
 });
 
@@ -110,6 +110,15 @@ test('a second review-brief for the same brief launches nothing', async t => {
   assert.equal(r.s.callsOf().length, 1);
   assert.equal(r.claims('security').length, 1); assert.equal(r.claims('architect').length, 1);
   assert.equal(briefsOf(r.f.root, 'security', r.open.runId).length, 1);
+});
+
+test('a second review-brief naming a ticket the kept brief lacks is refused; the first command again prints the kept brief', async t => {
+  const r = await routed(t, { roles: ['security'] }), first = await r.route('architect', { tickets: ['US-01'] });
+  internalBrief(first);
+  for (const id of ['US-02', 'US-99'])
+    assert.match(refusal(await r.route('architect', { tickets: ['US-01', id] }))?.reason ?? 'not refused', new RegExp(`architect's brief 1 .*does not hold ${id};`));
+  assert.equal((await r.route('architect', { tickets: ['US-01'] })).prompt, first.prompt);
+  assert.equal(briefsOf(r.f.root, 'architect', r.open.runId).length, 1); assert.equal(r.claims('architect').length, 1);
 });
 
 test('a role not in roles is claimed internal and gets the internal brief', async t => {
@@ -187,6 +196,7 @@ test('a brief whose verification failed is unclaimed and launches nothing; --dis
   const kept = await r.route('security');
   assert.match(kept.notice, /failed or timed out when this brief was made/); assert.match(kept.unclaimed, /Nothing launched.*--dispatch/);
   assert.equal(kept.prompt, undefined); assert.deepEqual(r.claims('security'), []);
+  assert.match(refusal(await r.route('security', { tickets: ['US-02'], dispatch: true }))?.reason ?? 'not refused', /does not hold US-02;/); assert.deepEqual(r.claims('security'), []);
   const sent = await r.route('security', { dispatch: true });
   internalBrief(sent);
   assert.equal(r.claims('security').at(-1).reason.code, 'REQUIRED_UNDELIVERABLE');

@@ -227,3 +227,18 @@ test('the excerpt names the pinned upstream files, and their digests match the l
   assert.deepEqual(named.map(([path]) => path).sort(), ['skills/engineering/codebase-design/DEEPENING.md', 'skills/engineering/codebase-design/SKILL.md', 'skills/engineering/improve-codebase-architecture/SKILL.md']);
   for (const [path, sha] of named) assert.equal(lock.files[path], sha, `${path} changed upstream since the excerpt was written: review config/router-worker/scan-method.md, then record the new digest`);
 });
+
+test('a smoke batch\'s commit is not counted toward the deepening scan', async t => {
+  const f = team(t), { open } = await committed(f, [ticket('US-01', ['src/one.js'])]);
+  assert.equal(settle(f, open.runId).errors, undefined);
+  const before = f.pending(), smoke = [ticket('SMOKE-1', ['docs/kit-smoke/migrations/session-note-1.md'])];
+  const { open: smoked, after } = await runBatch(f, smoke, edits(smoke[0].paths));
+  const flagged = ['security', 'architect'].filter(name => after.reviews?.[name]);
+  assert.ok(flagged.length, 'the smoke reaches the reviewers');
+  for (const reviewer of flagged) assert.equal(f.judge(reviewer, transcriptOf(f, f.brief(reviewer))).outcome, 'accepted');
+  assert.equal(f.resolve().errors, undefined);
+  const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors));
+  assert.equal(settle(f, smoked.runId).errors, undefined);
+  assert.equal(done.commits.length, 1);
+  assert.equal(f.pending(), before);
+});

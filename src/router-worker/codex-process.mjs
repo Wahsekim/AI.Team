@@ -116,7 +116,7 @@ export function judge({ adapter, files, run, timeoutSeconds, stallSeconds, basel
     if (adapter.signatures.authentication.test(said)) return at('authentication', `authentication was missing, expired or refused${exit}; no login is attempted`);
     if (adapter.signatures.limit.test(said)) return at('provider', `the provider reported a usage limit${exit}; no wait for a reset`);
     if (!stream.events) return at('executable', `the process ended${exit} without an event; the cause is uncertain (startup, configuration or an upstream failure)`);
-    return at('provider', `the provider reported an error${exit}`);
+    return at('provider', `the provider reported an error the adapter does not recognise${exit}`);
   }
   return { usage, stream, message: messageOf(read(files.last)), unproved, streamed: streamBytes && { bytes: streamBytes.length, digest: bytesDigest(streamBytes) } };
 }

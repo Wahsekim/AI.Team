@@ -112,19 +112,22 @@ for (const [name, spoil] of SPOILED) {
   });
 }
 
-test('decision 16: the effective setting is off while the kit is not released, whatever the profile says', () => {
-  assert.equal(RELEASED, false);
-  assert.deepEqual(effectiveSetting(frozenSetting(DEFAULT_SETTING, 'darwin').setting), { ...DEFAULT_SETTING, enabled: false, released: false, profiled: true });
-  assert.deepEqual(effectiveSetting(frozenSetting({ ...DEFAULT_SETTING, enabled: false }, 'darwin').setting), { ...DEFAULT_SETTING, enabled: false, released: false, profiled: true });
+test('decision 16: this kit is released, so the default setting frozen on macOS is effective and routes, and the profile can still turn it off', () => {
+  assert.equal(RELEASED, true);
+  const mac = frozenSetting(DEFAULT_SETTING, 'darwin');
+  assert.deepEqual(effectiveSetting(mac.setting), { ...DEFAULT_SETTING, released: true, profiled: true });
+  assert.deepEqual(routedSetting(mac), mac.setting);
+  assert.deepEqual(effectiveSetting(frozenSetting({ ...DEFAULT_SETTING, enabled: false }, 'darwin').setting), { ...DEFAULT_SETTING, enabled: false, released: true, profiled: true });
+  assert.equal(routedSetting(frozenSetting(DEFAULT_SETTING, 'linux')), null, 'a platform with no reviewer profile routes nothing');
 });
 
-test('the frozen record keeps what the profile said: on but not released differs from off, and neither is effective', () => {
+test('the frozen record keeps what the profile said: on differs from off, only on is effective, and a record frozen unreleased is off', () => {
   const on = frozenSetting(DEFAULT_SETTING, 'darwin'), off = frozenSetting({ ...DEFAULT_SETTING, enabled: false }, 'darwin');
-  assert.deepEqual(on.setting, { ...DEFAULT_SETTING, released: false, profiled: true });
-  assert.deepEqual(off.setting, { ...DEFAULT_SETTING, enabled: false, released: false, profiled: true });
+  assert.deepEqual(on.setting, { ...DEFAULT_SETTING, released: true, profiled: true });
+  assert.deepEqual(off.setting, { ...DEFAULT_SETTING, enabled: false, released: true, profiled: true });
   assert.notDeepEqual(on, off); assert.notEqual(on.digest, off.digest);
-  for (const frozen of [on, off]) assert.equal(effectiveSetting(frozen.setting).enabled, false);
-  assert.equal(effectiveSetting({ ...on.setting, released: true }).enabled, true, 'a released kit derives on from the same record shape');
+  assert.deepEqual([effectiveSetting(on.setting).enabled, effectiveSetting(off.setting).enabled], [true, false]);
+  assert.equal(effectiveSetting({ ...on.setting, released: false }).enabled, false, 'a kit with the flag off derives off from the same record shape');
 });
 
 test('a platform with no reviewer profile makes the effective setting off whatever the release flag says, and the line says why', () => {
@@ -142,24 +145,26 @@ test('a platform with no reviewer profile makes the effective setting off whatev
 });
 
 test('the setting line says on but not released, on and released with how to turn it off, or off', () => {
-  assert.equal(settingLine(DEFAULT_SETTING, RELEASED, true), NOT_RELEASED);
-  const released = settingLine(DEFAULT_SETTING, true, true);
+  assert.equal(settingLine(DEFAULT_SETTING, false, true), NOT_RELEASED);
+  const released = settingLine(DEFAULT_SETTING, RELEASED, true);
   assert.match(released, /product snapshot may go to the external reviewer's service/); assert.match(released, /set enabled to false in profiles\/external-reviewer\.json/);
   for (const released of [false, true]) assert.match(settingLine({ ...DEFAULT_SETTING, enabled: false }, released, true), /^external reviewer off/);
 });
 
-const frozenOf = setting => { const frozen = { ...setting, released: false, profiled: PROFILED_PLATFORMS.includes(process.platform) }; return { setting: frozen, digest: digest(frozen) }; };
+const frozenOf = (setting, profiled = false) => { const frozen = { ...setting, released: true, profiled }; return { setting: frozen, digest: digest(frozen) }; };
 const opened = f => JSON.parse(readFileSync(join(f.root, BATCH_FILE), 'utf8'));
 
-test('before opens with no setting file and freezes the defaults, off while the kit is not released', async t => {
-  const f = live(t);
-  assert.equal(existsSync(join(f.root, SETTING_FILE)), false);
-  const open = await f.before(batchOf(ticket('T-01', ['src/a.js'])));
-  assert.equal(open.errors, undefined, JSON.stringify(open.errors));
-  assert.deepEqual(opened(f).externalReviewer, frozenOf(DEFAULT_SETTING));
-  assert.equal(opened(f).externalReviewer.setting.enabled, true, 'the profile said on');
-  assert.equal(effectiveSetting(opened(f).externalReviewer.setting).enabled, false);
-});
+for (const [platform, profiled] of [['darwin', true], ['linux', false]]) {
+  test(`before on ${platform} opens with no setting file and freezes the defaults released, ${profiled ? 'on' : 'off for want of a reviewer profile'}`, async t => {
+    const f = live(t);
+    assert.equal(existsSync(join(f.root, SETTING_FILE)), false);
+    const open = await f.before(batchOf(ticket('T-01', ['src/a.js'])), { testOnlyPlatform: platform });
+    assert.equal(open.errors, undefined, JSON.stringify(open.errors));
+    assert.deepEqual(opened(f).externalReviewer, frozenOf(DEFAULT_SETTING, profiled));
+    assert.equal(opened(f).externalReviewer.setting.enabled, true, 'the profile said on');
+    assert.equal(effectiveSetting(opened(f).externalReviewer.setting).enabled, profiled);
+  });
+}
 
 test('before freezes the profile as it reads at the lock, with its digest', async t => {
   const f = live(t), setting = { ...DEFAULT_SETTING, roles: ['architect'], timeoutSeconds: TIMEOUT_SECONDS.max };

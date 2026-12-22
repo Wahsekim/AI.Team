@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { abortBatch } from '../src/router-worker/batch.mjs';
+import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
 import { periodicBrief, judgePeriodic, recordPeriodicNoAnswer, hardeningInterval, periodicDue, periodicDueReason } from '../src/router-worker/review-periodic.mjs';
 import { proposeRearm, rearmBoundary } from '../src/router-worker/rearm.mjs';
 import { readBoundary, decideCall } from '../src/router-worker/write-boundary.mjs';
@@ -27,10 +28,9 @@ const settled = (f, runId) => assert.equal(markNotMetered({ ...f.common, reason:
 // A batch run, reviewed and passed by Security when flagged, committed and marked as not metered.
 async function committed(f, tickets) {
   const { open, after } = await runBatch(f, tickets, edits(tickets.flatMap(entry => entry.paths)));
-  if (after.reviews?.security) {
-    assert.equal(f.judge('security', transcriptOf(f, f.brief('security'))).outcome, 'accepted');
-    assert.equal(f.resolve().errors, undefined);
-  }
+  const flagged = ['security', 'architect'].filter(reviewer => after.reviews?.[reviewer]);
+  for (const reviewer of flagged) assert.equal(f.judge(reviewer, transcriptOf(f, f.brief(reviewer))).outcome, 'accepted');
+  if (flagged.length) assert.equal(f.resolve().errors, undefined);
   const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   settled(f, open.runId);
   return done;
@@ -228,4 +228,49 @@ test('a failed rule in a periodic review is a finding with its control; no commi
   assert.equal(judged.findings[0].control.toolCanDetect, true);
   assert.equal(git(f.product, 'rev-parse', 'HEAD').trim(), head); assert.deepEqual(changed(f), []);
   assert.match(f.ledger(), /security ACCEPTED \(attempt 1\): 1 committed ticket\(s\) reviewed, 1 finding\(s\) for the PM to file as tickets: US-02 RED/);
+});
+
+// A smoke batch as rw-smoke.mjs plans it: one SMOKE-<n> ticket writing one note under docs/kit-smoke/.
+const smoke = n => ticket(`SMOKE-${n}`, [`docs/kit-smoke/migrations/session-note-${n}.md`]);
+
+test('a smoke batch\'s commit is not counted toward the periodic review and does not enter its brief', async t => {
+  const f = team(t);
+  const business = await committed(f, [ticket('US-01', ['src/one.js'])]), smoked = await committed(f, [smoke(1)]);
+  assert.deepEqual(periodicDue({ instance: f.root, reviewers: ['security', 'architect'], kit: f.kit }).due, []);
+  const second = await committed(f, [ticket('US-02', ['src/two.js'])]), made = f.periodicBrief('security');
+  assert.deepEqual(made.record.counted, [business.commits[0].sha, second.commits[0].sha]);
+  assert.ok(!made.record.counted.includes(smoked.commits[0].sha));
+});
+
+test('a commit whose delivery was recorded abandoned is not counted toward the periodic review and does not enter its brief', async t => {
+  const f = team(t);
+  const kept = await committed(f, [ticket('US-01', ['src/one.js'])]), dropped = await committed(f, [ticket('US-02', ['src/two.js'])]);
+  assert.equal(recordDelivery({ ...f.common, runId: dropped.runId, state: 'abandoned', note: 'scratch branch deleted' }).errors, undefined);
+  assert.deepEqual(periodicDue({ instance: f.root, reviewers: ['security', 'architect'], kit: f.kit }).due, []);
+  const third = await committed(f, [ticket('US-03', ['src/three.js'])]);
+  assert.deepEqual(f.periodicBrief('security').record.counted, [kept.commits[0].sha, third.commits[0].sha]);
+});
+
+test('a smoke batch opens with the business count at the interval; a business batch is still refused', async t => {
+  const { f } = await due(t);
+  assert.equal(refusal(await next(f)).code, 'PERIODIC_REVIEW_DUE');
+  const opened = await f.before(batchOf(smoke(1)));
+  assert.notEqual(refusal(opened)?.code, 'PERIODIC_REVIEW_DUE', JSON.stringify(opened.errors));
+  assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));
+});
+
+test('a smoke batch is refused while a periodic review is open, and the refusal names the two ways out; a business batch\'s does not', async t => {
+  const { f } = await due(t);
+  assert.equal(f.periodicBrief('security').errors, undefined);
+  const smoked = refusal(await f.before(batchOf(smoke(1)))).reason, business = refusal(await next(f)).reason;
+  assert.match(smoked, /is not over/);
+  assert.match(smoked, /A smoke batch waits for it too.*finish it, or record it as not obtained with: rw-batch\.mjs periodic --no-answer "<reason>" --reviewer <reviewer> --instance <instance-root>/);
+  assert.match(business, /is not over/); assert.doesNotMatch(business, /smoke/);
+});
+
+test('a SMOKE- ticket that writes outside docs/kit-smoke/ is a business batch: counted and gated', async t => {
+  const f = team(t);
+  await committed(f, [ticket('US-01', ['src/one.js'])]); await committed(f, [ticket('SMOKE-1', ['src/two.js'])]);
+  assert.equal(periodicDue({ instance: f.root, reviewers: ['security'], kit: f.kit }).due.length, 1);
+  assert.equal(refusal(await f.before(batchOf(ticket('SMOKE-2', ['src/three.js'])))).code, 'PERIODIC_REVIEW_DUE');
 });

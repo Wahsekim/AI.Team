@@ -11,7 +11,7 @@ import { observeIsolation } from './isolation.mjs';
 import { limitsOf, COUNT_LIMITS, LATER_LIMITS, boundLimits, rosterWrapper, GATE_PATH_OFF } from './switch.mjs';
 import { loadReview, isReviewListError, triggerChanges, recordFrozen } from './review-triggers.mjs';
 import { blockedTickets, exhaustion, runSaid } from './escalations.mjs';
-import { periodicDue, periodicDueReason, betweenOpen } from './review-periodic.mjs';
+import { periodicDue, periodicDueReason, betweenOpen, smokeBatch } from './review-periodic.mjs';
 import { resumePlan, applyResume, revertResume } from './batch-resume.mjs';
 import { checkOnlySource } from './batch-check-only.mjs';
 import { settleForAbort, settleAborted, holdUnpassed, savedWhole, attributable, heldAt, BY_HAND, HELD } from './review-resolve.mjs';
@@ -410,7 +410,7 @@ function withinReview(batch, review, authorization, history, routed) {
   return estimate;
 }
 
-export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = false, manifest, runner, canSleep, testOnlyBase }) {
+export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = false, manifest, runner, canSleep, testOnlyBase, testOnlyPlatform }) {
   let lease = null, opened = false, instance, productRoot;
   // The draft's problems found from the plan checks to the lock, answered with any refusal that comes after them.
   const applied = [], problems = [];
@@ -421,7 +421,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(!asleep, asleep);
     need(!exists(join(instance, BATCH_FILE)) && !exists(join(instance, AFTER_FILE)), `A batch is already open (${BATCH_FILE}); close it with after and commit, or abort it, before starting another`);
     const standing = readBoundary(instance);
-    need(!standing?.periodic || stateOf(standing) !== 'review', betweenOpen(standing?.runId));
+    need(!standing?.periodic || stateOf(standing) !== 'review', betweenOpen(standing?.runId, smokeBatch(batch)));
     need(!standing || stateOf(standing) !== 'review', `Batch ${plain(standing?.runId ?? '(unnamed)')} is in review: no batch opens until its review is over. Brief each reviewer with: rw-batch.mjs review-brief --reviewer <reviewer> --instance <instance-root>; or abort it with: rw-batch.mjs abort --instance <instance-root>`);
     // ADR 0010, amendment of 2026-11-18: a batch that ran is settled, or marked as not metered, before the next one opens.
     let archives; try { archives = readdirSync(join(instance, ARCHIVE), { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name); } catch (error) { need(error.code === 'ENOENT', `${ARCHIVE}/ cannot be listed (${error.code}): no archived batch could be checked. Nothing was started`); archives = []; }
@@ -475,7 +475,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const packages = batch.tickets.map(ticket => packageOf(team, ticket));
     // ADR 0011, decision 7: a due periodic review is recorded before the next batch; one not obtained counts as recorded.
     const periodic = periodicDue({ instance, reviewers: review.reviewers });
-    need(!periodic.due.length, periodicDueReason(periodic), 'PERIODIC_REVIEW_DUE');
+    need(smokeBatch(batch) || !periodic.due.length, periodicDueReason(periodic), 'PERIODIC_REVIEW_DUE');
     checkProduct(productRoot, startAsIs === true);
     const held = readLease({ productRoot });
     // A command's lock is judged by acquireLease, which takes it over once its process is gone.
@@ -492,7 +492,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(quotable(productRoot), UNQUOTABLE);
     confirmedOnly(batch, limits);
     withinOutput(batch, limits);
-    const estimated = withinReview(batch, review, limits.authorizationPerReviewerCall, reviewedBefore, routedSetting(frozenSetting(external.setting))?.roles);
+    const estimated = withinReview(batch, review, limits.authorizationPerReviewerCall, reviewedBefore, routedSetting(frozenSetting(external.setting, testOnlyPlatform))?.roles);
     const setup = setupConfirmation(instance, batch);
     // Decision 11: paths already changed are kept out of the tickets' commits, so none may lie where a ticket writes.
     const mixed = product.preexisting.filter(path => batch.tickets.some(ticket => ticket.paths.some(grant => covers(grant, path))));
@@ -584,7 +584,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
       limits, ceiling: { outputTokens: ceiling, stopLine: Math.floor(ceiling * 4 / 5) },
       tickets: batch.tickets.map((ticket, i) => ({ ...sealed[i], earlierRuns: { runs: ran[i].runs, count: ran[i].count }, ...(ticket.continues ? { continues: ticket.continues } : {}), ...(ticket.replan ? { replan: ticket.replan } : {}),
         ...(plans[i] ? { resume: { patch: plans[i].patch, digest: plans[i].digest, paths: plans[i].paths, content: contentOf(productRoot, plans[i].paths) } } : {}), ...(checks[i] ? { checkOnly: checks[i].source } : {}) })),
-      ...(runsAgain.length ? { runsAgain } : {}), ...(team ? { packages: { file: PACKAGES, digest: team.digest, packages: team.packages.map(({ name, dir, interfaces }) => ({ name, dir, interfaces })) } } : {}), sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands, review, reviewWrappers, reviewEstimate: estimated, triggerChanges: triggerChanges(lastFrozen, review), outsideCommits: outside, ...(setup ? { setup } : {}), externalReviewer: frozenSetting(external.setting),
+      ...(runsAgain.length ? { runsAgain } : {}), ...(team ? { packages: { file: PACKAGES, digest: team.digest, packages: team.packages.map(({ name, dir, interfaces }) => ({ name, dir, interfaces })) } } : {}), sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands, review, reviewWrappers, reviewEstimate: estimated, triggerChanges: triggerChanges(lastFrozen, review), outsideCommits: outside, ...(setup ? { setup } : {}), externalReviewer: frozenSetting(external.setting, testOnlyPlatform),
       // The files the sections of the arguments were rendered from; smoke-verify walks each section by these sizes and digests.
       workerRules: Object.fromEntries(Object.entries(rules).map(([name, { path, digest: sealed, text }]) => [name, { path, digest: sealed, bytes: Buffer.byteLength(text) }])),
       readings, planChecks: plan.checks, launchManifest: manifest ? 'chained' : 'absent', kit: { commit: pinnedKit(instance) }, runRecord: frozen.record, args: frozen.args, launch: { script: LAUNCH_FILE, digest: bytesDigest(script) } };

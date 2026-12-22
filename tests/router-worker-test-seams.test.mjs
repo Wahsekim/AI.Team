@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const ALLOWED = [
+  ['src/router-worker/smoke-plan.mjs', 'export function planSmoke({ instance, command, method, sensitive = [], now = new Date(), testOnlyBase, testOnlyIdentify, testOnlyPlatform }) {'],
+  ['src/router-worker/smoke-plan.mjs', 'externalReady(instance, testOnlyBase, testOnlyIdentify, testOnlyPlatform);'],
   ['src/router-worker/review-route.mjs', '// so that two commands never route at once. `testOnly` is for tests alone: `setting` replaces the frozen one, `base` is the setup base, `platform` the running one, and'],
   ['src/router-worker/review-route.mjs', 'const settingOf = (batch, testOnly) => {'],
   ['src/router-worker/review-route.mjs', 'if (!testOnly.setting) return routedSetting(batch.externalReviewer);'],
@@ -59,7 +61,9 @@ const ALLOWED = [
   ['src/router-worker/batch-close.mjs', 'const disposal = archiveBatch(instance, batch.runId, { \'commit.json\': record }, recordsFor(batch), testOnlyBase);'],
   ['src/router-worker/batch.mjs', 'export function archiveBatch(instance, runId, records, sources, testOnlyBase) {'],
   ['src/router-worker/batch.mjs', 'return disposeRun(instance, runId, testOnlyBase);'],
-  ['src/router-worker/batch.mjs', 'export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = false, manifest, runner, canSleep, testOnlyBase }) {'],
+  ['src/router-worker/batch.mjs', 'export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = false, manifest, runner, canSleep, testOnlyBase, testOnlyPlatform }) {'],
+  ['src/router-worker/batch.mjs', 'const estimated = withinReview(batch, review, limits.authorizationPerReviewerCall, reviewedBefore, routedSetting(frozenSetting(external.setting, testOnlyPlatform))?.roles);'],
+  ['src/router-worker/batch.mjs', '...(runsAgain.length ? { runsAgain } : {}), ...(team ? { packages: { file: PACKAGES, digest: team.digest, packages: team.packages.map(({ name, dir, interfaces }) => ({ name, dir, interfaces })) } } : {}), sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands, review, reviewWrappers, reviewEstimate: estimated, triggerChanges: triggerChanges(lastFrozen, review), outsideCommits: outside, ...(setup ? { setup } : {}), externalReviewer: frozenSetting(external.setting, testOnlyPlatform),'],
   ['src/router-worker/batch.mjs', 'const disposal = archives.filter(id => !id.startsWith(\'.\')).flatMap(id => disposeRun(instance, id, testOnlyBase));'],
   ['src/router-worker/batch.mjs', 'export function abortBatch({ teamRoot, instanceRoot, testOnlyBase }) {'],
   ['src/router-worker/batch.mjs', 'const disposal = archiveBatch(instance, id, { \'abandoned.json\': { ...note, digest: digest(note) } }, recordsFor(record), testOnlyBase);'],

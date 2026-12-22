@@ -1706,10 +1706,9 @@ a narrower pattern would miss `oauth/` or `authz.js`.
 
 ADR 0012, decisions 17 and 18, built in `src/router-worker/review-route.mjs`.
 Routing runs only when the batch's frozen `externalReviewer` record says
-`enabled: true` and `released: true` and its digest is that of its setting.
-Until the kit's release flag is set, no batch routes: `review-brief`,
-`review` and `resolve` print and write what they did before, and nothing
-below is written.
+`enabled: true`, `released: true` and `profiled: true` and its digest is that
+of its setting. Any other batch does not route: `review-brief`, `review` and
+`resolve` print and write what they did before, and nothing below is written.
 
 - **Dispatch claim.** Before either provider is launched, `review-brief`
   records a claim for the brief in `rw-batch-external.json` under `claims`,
@@ -1787,7 +1786,8 @@ below is written.
 - **A second `review-brief`** completes what the latest brief's claim left
   and launches nothing: an internal claim prints its brief again; an
   external claim with no call is superseded as `UNCERTAIN`; a settled call
-  is judged or superseded. A brief killed before its claim is never
+  is judged or superseded. A `--ticket` that brief does not hold is refused,
+  also with `--dispatch`. A brief killed before its claim is never
   dispatched, so the next `review-brief` briefs again.
 - **Verification failed.** A brief whose verification command failed or
   timed out is kept unclaimed and nothing is printed to dispatch (exit 2).
@@ -2678,9 +2678,11 @@ that is present and not valid. `before` reads the file with the lock held,
 refuses the batch with `EXTERNAL_SETTING_REFUSED` when it is not valid, and
 freezes the setting and its digest in the batch record as
 `externalReviewer`: `{setting, digest}`, where `setting` holds the profile's
-five values unchanged plus the kit's `released`. The external reviewer is on
-only when `setting.enabled` and `setting.released` are both true. This kit is
-not released, so every review is internal. A link, a folder or a special file
+five values unchanged plus the kit's `released`, true in this kit, and
+`profiled`, whether the running platform has a reviewer permission profile
+(only macOS has one). The external reviewer is on only when `setting.enabled`,
+`setting.released` and `setting.profiled` are all true; otherwise every review
+is internal. A link, a folder or a special file
 in place of the setting file is refused like an invalid one. An older batch record has no
 `externalReviewer` and reads as before.
 
