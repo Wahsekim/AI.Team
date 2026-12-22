@@ -1,9 +1,8 @@
 // The external-reviewer setting of a Router/Worker team (ADR 0012, decisions 15 and 16).
 import { readFileSync, writeFileSync, mkdirSync, existsSync, lstatSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { digest } from '../loop/contracts.mjs';
-import { KIT_REVIEW } from './review-triggers.mjs';
+import { kitReviewers } from './review-triggers.mjs';
 import { PROFILED_PLATFORMS } from './codex-home.mjs';
 
 export { PROFILED_PLATFORMS };
@@ -16,7 +15,6 @@ export const DEFAULT_SETTING = Object.freeze({ schemaVersion: 1, enabled: true, 
 export const RELEASED = true;
 
 const KEYS = Object.keys(DEFAULT_SETTING);
-const kitReviewers = () => JSON.parse(readFileSync(fileURLToPath(new URL(`../../${KIT_REVIEW}`, import.meta.url)), 'utf8')).reviewers;
 const whole = (value, { min, max }, key) => !Number.isInteger(value) ? `${key} must be a whole number` : value < min || value > max ? `${key} must be from ${min} to ${max}` : null;
 
 function problemOf(value) {

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { resolve, join, dirname, basename, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseJSON, canonical, bytesDigest } from '../loop/contracts.mjs';
-import { verifyDraft } from './draft.mjs';
+import { verifyDraft, GOVERNANCE } from './draft.mjs';
 import { loadCoverage } from './coverage.mjs';
 import { instanceOf, teamFile } from './roots.mjs';
 import { mentions } from './reading-list.mjs';
@@ -157,7 +157,7 @@ export function stageTeam(input, artifact, stagingPath, { teamRoot = ROOT, insta
 
     const wrapperOf = role => `${REGISTRY}/${basename(Object.keys(draft.files).find(path => path.startsWith(`${REGISTRY}/`) && path.endsWith(`-${role}.md`)))}`;
     const workers = ['exec', 'check', 'guard'].map(duty => [duty, wrapperOf(`worker-${duty}`), `worker-${duty}`]);
-    const governance = ['architect', 'coach', 'auditor', 'security'].filter(role => roles.has(role)).map(role => [role, wrapperOf(role), role]);
+    const governance = GOVERNANCE.filter(role => roles.has(role)).map(role => [role, wrapperOf(role), role]);
     const closureOf = entries => {
       const { nodes, missing, estimatedTokens } = readClosures(stagingPath, entries.map(([, wrapper, role]) => [wrapper, role]));
       return { context: { metric: 'ceil-utf8-bytes/4', roots: Object.fromEntries(entries.map(([key, wrapper]) => [key, [wrapper]])), nodes, estimatedTokens }, missing };

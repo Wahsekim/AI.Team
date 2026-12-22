@@ -117,12 +117,19 @@ const refused = (failure, detail) => Object.freeze({ failure, detail });
 // The file Codex 0.175.0 writes at login, checked by name only: its content is never read. A home or login that is a link is none.
 export const loginPresent = home => lstatSync(home, { throwIfNoEntry: false })?.isDirectory() === true && lstatSync(join(home, 'auth.json'), { throwIfNoEntry: false })?.isFile() === true;
 
-// The kit's files written where missing; the first one that is not as the kit writes it, or null. A link is not followed.
+// The kit's files as they are; the first one that is missing or not as the kit writes it, or null. A link is not followed.
+const asWritten = (path, text) => lstatSync(path, { throwIfNoEntry: false })?.isFile() === true && readFileSync(path, 'utf8') === text;
+const notWritten = path => `${path} is not the configuration the kit writes`;
+export function kitConfigProblem(home) {
+  const name = Object.keys(KIT_FILES).find(file => !asWritten(join(home, file), KIT_FILES[file]));
+  return name ? notWritten(join(home, name)) : null;
+}
+// The same, each missing file written first.
 export function writeKitConfig(home) {
   for (const [name, text] of Object.entries(KIT_FILES)) {
-    const path = join(home, name), present = lstatSync(path, { throwIfNoEntry: false });
-    if (!present) writeFileSync(path, text, { flag: 'wx', mode: 0o600 });
-    else if (!present.isFile() || readFileSync(path, 'utf8') !== text) return `${path} is not the configuration the kit writes`;
+    const path = join(home, name);
+    if (!lstatSync(path, { throwIfNoEntry: false })) writeFileSync(path, text, { flag: 'wx', mode: 0o600 });
+    else if (!asWritten(path, text)) return notWritten(path);
   }
   return null;
 }

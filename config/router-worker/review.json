@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "reviewers": ["security", "architect"],
+  "periodic": ["security", "architect"],
   "triggers": [
     { "id": "kit.dependency-manifest", "reviewers": ["security", "architect"],
       "match": { "glob": ["**/package.json", "**/*.lock", "**/package-lock.json", "**/go.mod", "**/requirements*.txt", "**/pyproject.toml", "**/Cargo.toml", "**/*.csproj", "**/pnpm-lock.yaml", "**/pom.xml", "**/build.gradle", "**/build.gradle.kts", "**/.npmrc", "**/Gemfile", "**/pubspec.yaml", "**/Podfile", "**/Package.swift", "**/Package.resolved",

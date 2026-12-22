@@ -80,7 +80,9 @@ if (step.session && thread && step.rollout !== 'still') {
   const settings = record('event_msg', { type: 'thread_settings_applied', thread_id: thread,
     thread_settings: { ...permissions(shape.dir), cwd: shape.dir, runtime_workspace_roots: [shape.dir] } });
   const counts = record('event_msg', { type: 'token_count', info: { total_token_usage: cumulative(usage) } });
-  const records = history ? [settings, context, counts] : [meta, context, settings, counts];
+  // `model`: a module whose default export gives the records of the model's own turn (tool calls and their outputs).
+  const modeled = step.model ? (await import(step.model.module)).default({ dir: shape.dir, stdin: stdin.toString('utf8'), home, variant: step.model.variant, resumed: Boolean(history) }) : [];
+  const records = history ? [settings, context, ...modeled, counts] : [meta, context, settings, ...modeled, counts];
   const alter = step.alter ? (await import(`data:text/javascript,export default ${encodeURIComponent(step.alter)}`)).default : list => list;
   if (step.rollout === 'rewrite') writeFileSync(path, readFileSync(path, 'utf8').replace(/^\{"timestamp":"[^"]*"/, '{"timestamp":"1999-01-01T00:00:00.000Z"'));
   let ordinal = history ? readFileSync(history, 'utf8').split('\n').filter(Boolean).length : 0;
