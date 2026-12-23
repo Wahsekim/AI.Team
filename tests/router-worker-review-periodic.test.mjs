@@ -231,16 +231,17 @@ test('a failed rule in a periodic review is a finding with its control; no commi
   assert.match(f.ledger(), /security ACCEPTED \(attempt 1\): 1 committed ticket\(s\) reviewed, 1 finding\(s\) for the PM to file as tickets: US-02 RED/);
 });
 
-// A smoke batch as rw-smoke.mjs plans it: one SMOKE-<n> ticket writing one note under docs/kit-smoke/.
-const smoke = n => ticket(`SMOKE-${n}`, [`docs/kit-smoke/migrations/session-note-${n}.md`]);
+// A smoke batch as rw-smoke.mjs plans it: one SMOKE-<n> ticket writing one note under docs/kit-smoke/. An earlier kit wrote it one
+// folder deeper.
+const smoke = n => ticket(`SMOKE-${n}`, [`docs/kit-smoke/note-${n}.md`]), earlierSmoke = n => ticket(`SMOKE-${n}`, [`docs/kit-smoke/migrations/session-note-${n}.md`]);
 
 test('a smoke batch\'s commit is not counted toward the periodic review and does not enter its brief', async t => {
   const f = team(t);
-  const business = await committed(f, [ticket('US-01', ['src/one.js'])]), smoked = await committed(f, [smoke(1)]);
+  const business = await committed(f, [ticket('US-01', ['src/one.js'])]), smoked = await committed(f, [earlierSmoke(1)]), later = await committed(f, [smoke(2)]);
   assert.deepEqual(periodicDue({ instance: f.root, reviewers: ['security', 'architect'], kit: f.kit }).due, []);
   const second = await committed(f, [ticket('US-02', ['src/two.js'])]), made = f.periodicBrief('security');
   assert.deepEqual(made.record.counted, [business.commits[0].sha, second.commits[0].sha]);
-  assert.ok(!made.record.counted.includes(smoked.commits[0].sha));
+  assert.ok(!made.record.counted.includes(smoked.commits[0].sha) && !made.record.counted.includes(later.commits[0].sha));
 });
 
 test('a commit whose delivery was recorded abandoned is not counted toward the periodic review and does not enter its brief', async t => {

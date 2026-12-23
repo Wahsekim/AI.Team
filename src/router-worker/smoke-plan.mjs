@@ -7,9 +7,10 @@ import { loadReview, flagPaths, isReviewListError } from './review-triggers.mjs'
 import { readSetting, frozenSetting, routedSetting } from './external-setting.mjs';
 import { setupStatus } from './external-setup.mjs';
 
-// The live smoke batch (docs/design/router-worker/smoke.md): one ticket that writes one Markdown note where the kit's own
-// triggers require every reviewer, with a relative link for after's document check. The batch then runs as any other.
-export const SMOKE_FILE = 'SMOKE-BATCH.json', SMOKE_ID = /^SMOKE-(\d+)$/, FOLDER = 'docs/kit-smoke/migrations';
+// The live smoke batch (docs/design/router-worker/smoke.md): one ticket that writes one Markdown note, which the kit's
+// own triggers give to the code reviewer; the steps name the others with --ticket. A relative link is there for after's document
+// check. The batch then runs as any other. An earlier kit wrote the note in FOLDER's migrations/.
+export const SMOKE_FILE = 'SMOKE-BATCH.json', SMOKE_ID = /^SMOKE-(\d+)$/, FOLDER = 'docs/kit-smoke', BASE_REVIEWER = 'code';
 const MODE_FILE = 'profiles/team-mode.json', CATALOG = 'config/router-worker/catalog.json';
 class Refusal extends Error {}
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
@@ -31,7 +32,7 @@ function estimateOf(limits) {
 }
 // A tracked file of the product the note links to: README.md when tracked, else the first plain path.
 function linkTarget(productRoot) {
-  const tracked = (git(productRoot, 'ls-files', '-z') ?? '').split('\0').filter(path => path && /^[A-Za-z0-9._/-]+$/.test(path) && !path.startsWith('docs/kit-smoke/')).sort();
+  const tracked = (git(productRoot, 'ls-files', '-z') ?? '').split('\0').filter(path => path && /^[A-Za-z0-9._/-]+$/.test(path) && !path.startsWith(`${FOLDER}/`)).sort();
   const target = tracked.find(path => path === 'README.md') ?? tracked[0];
   need(target, 'The product tracks no file with a plain name for the note to link to; commit one first');
   return target;
@@ -69,11 +70,11 @@ export function planSmoke({ instance, command, method, sensitive = [], now = new
     const catalog = readJSON(join(instance, 'kit', CATALOG)), checks = (catalog?.methods ?? []).filter(entry => entry.allowedDuties?.includes('check') && entry.allowedModes?.includes('router-worker')).map(entry => entry.id);
     const chosen = method ?? checks[0] ?? 'none';
     need(chosen === 'none' || checks.includes(chosen), `${JSON.stringify(chosen)} is not a check method of the kit's catalog (${[...checks, 'none'].join(', ')})`);
-    // The path is judged by the kit's own trigger matcher, as after will judge it: the smoke must reach every reviewer.
-    const path = `${FOLDER}/session-note-${stampOf(now)}.md`;
+    // The path is judged by the kit's own trigger matcher, as after will judge it: a reviewer it does not require reviews electively.
+    const path = `${FOLDER}/note-${stampOf(now)}.md`;
     let review; try { review = loadReview({ instance, kit: join(instance, 'kit') }); } catch (error) { if (isReviewListError(error)) need(false, error.message); throw error; }
-    const flagged = flagPaths(review, [path]), missing = review.reviewers.filter(name => !flagged.required.includes(name));
-    need(!missing.length, `${path} does not require ${missing.join(', ')} under the review triggers; the smoke must exercise every reviewer. The kit's triggers changed: update FOLDER in smoke-plan.mjs`);
+    const flagged = flagPaths(review, [path]), elective = review.reviewers.filter(name => !flagged.required.includes(name));
+    need(flagged.required.includes(BASE_REVIEWER), `${path} does not require ${BASE_REVIEWER} under the review triggers; the smoke must exercise the review every batch gets. Restore kit.every-change in the kit's review list`);
     const used = archived.flatMap(({ record }) => (record.tickets ?? []).map(entry => SMOKE_ID.exec(entry?.id ?? '')?.[1])).filter(Boolean).map(Number);
     const id = `SMOKE-${Math.max(0, ...used) + 1}`, target = linkTarget(productRoot), link = posix.relative(posix.dirname(path), target), lifecycle = nextLifecycleNumber(instance);
     // No nextLifecycleNumber in the plan: before takes the ledger's number when it runs, so entries opened in between do not make it stale.
@@ -83,7 +84,7 @@ export function planSmoke({ instance, command, method, sensitive = [], now = new
       paths: [path], estimate: estimateOf(limits), methods: { check: chosen } }],
     verificationCommands: [verify], sensitivePaths };
     writeFileSync(join(instance, SMOKE_FILE), JSON.stringify(batch, null, 2) + '\n');
-    return { file: join(instance, SMOKE_FILE), ticket: id, path, link: target, branch, reviewers: flagged.required, because: flagged.because.map(entry => `${entry.reviewer} by ${entry.trigger}`),
+    return { file: join(instance, SMOKE_FILE), ticket: id, path, link: target, branch, reviewers: review.reviewers, elective, because: flagged.because.map(entry => `${entry.reviewer} by ${entry.trigger}`),
       method: chosen, verificationCommand: verify,
       ...(upstream ? { warning: `The product is on ${branch}, which tracks ${upstream}: the smoke commits a file on it. Unless the owner named this branch for the smoke, cut a scratch branch from the default branch (git -C <product> switch --no-track -c chore/kit-smoke-<date> <default branch>) and plan again` } : {}),
       ...(lifecycle === null ? { notice: `${LIFECYCLE} has no "Next NNN to assign" line: fill nextLifecycleNumber in ${SMOKE_FILE} before step 1` } : {}),
@@ -92,7 +93,7 @@ export function planSmoke({ instance, command, method, sensitive = [], now = new
         'Call the Workflow tool with the receipt\'s scriptPath and no args; wait for its completion notice',
         'node kit/scripts/rw-batch.mjs after <the task output file> --instance .',
         'node kit/scripts/reconcile-run.mjs <the task output file> . --monitoring ATTESTATION.json',
-        ...review.reviewers.flatMap(reviewer => [`node kit/scripts/rw-batch.mjs review-brief --reviewer ${reviewer} --instance .`, `Dispatch the ${reviewer} wrapper as a new agent with the printed prompt unchanged`,
+        ...review.reviewers.flatMap(reviewer => [`node kit/scripts/rw-batch.mjs review-brief --reviewer ${reviewer}${elective.includes(reviewer) ? ` --ticket ${id}` : ''} --instance .`, `Dispatch the ${reviewer} wrapper as a new agent with the printed prompt unchanged`,
           `node kit/scripts/rw-batch.mjs review --reviewer ${reviewer} --transcript <its agent-*.jsonl> --instance .`]),
         'node kit/scripts/rw-batch.mjs resolve --instance .',
         'node kit/scripts/rw-batch.mjs commit --instance .',
