@@ -269,20 +269,25 @@ of the stopped agent is never known whole, so no command turns this status into
 
 The status holds nothing. `commit`, `deliver` and the next `before` do not read
 it: `before` asks only that the batch is settled. The kit asks no decision of
-the owner for it. The PM reads the finding's `rerun`:
+the owner for it. The PM reads the finding's `rerun`. It describes the agent
+that ran the call next. When a call was cut twice in a row, the first finding
+says `not-completed`, because the next agent was cut too, and the last finding of
+the call says how the call ended:
 
-- **`completed`.** The call ran to its end the second time. The work is judged
-  as in any batch, and only the spend of the stopped agent is unknown. The PM
+- **`completed`.** The next agent ran the call to its end. The work is judged
+  as in any batch. Only the spend of the stopped agents is unknown when the
+  `OUTPUT_NOT_MEASURED` finding names no other reading. Any other entry of its
+  `readings` is an agent whose spend is not known whole either. The PM
   tells the owner that the settled spend is a lower bound, does what
   `upkeep.next` says, and goes on: `commit` if it was not run yet, then
   `deliver`.
-- **`not-completed`.** The second agent did not finish either, so the meter does
+- **`not-completed`.** The next agent did not finish either, so the meter does
   not show that the duty ran to its end. The PM reads the ticket's status in the
   record of `after`. A ticket that did not pass is not committed: its work is a
   patch, or `left` saves it, and a later batch takes it up with `resume` and
   `replan` (see "Resuming left work"). When the Guardian gave no answer, `after`
   already held every commit (`GUARDIAN_NOT_CLEAN`), and `abort` archives the batch.
-- **`unknown`.** The meter does not say whether the second agent finished. The PM
+- **`unknown`.** The meter does not say whether the next agent finished. The PM
   does as for `not-completed`.
 
 A call that was cut and never run again gets no `CALL_ABANDONED`. When the

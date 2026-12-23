@@ -182,6 +182,8 @@ test('settle prints the external route of a review the external reviewer answere
   assert.deepEqual(printed.reviewRoutes, ['security attempt 1: external reviewer', 'code attempt 1: internal reviewer']);
   const broken = await committedExternal(t); writeFileSync(archivedAt(broken), 'not json');
   assert.deepEqual(printedBy(broken, broken.engine()).reviewRoutes, ['security attempt 1: external reviewer', 'code attempt 1: internal reviewer (whether it replaced the external reviewer is not known: the external records were not read)']);
+  const incomplete = await committedExternal(t); rewrite(incomplete, state => ({ ...state, calls: {} }));
+  assert.deepEqual(printedBy(incomplete, incomplete.engine()).reviewRoutes, ['security attempt 1: external reviewer', 'code attempt 1: internal reviewer (whether it replaced the external reviewer is not known: the external records were read and hold no answered call for a verdict of the external reviewer)']);
 });
 
 test('settle prints no route for a batch with no review', () => {

@@ -35,6 +35,6 @@ export function reviewRoutes({ reviews, external }) {
   if (!reviews?.length) return {};
   const said = ({ provider, fallback }) => provider ? 'external reviewer'
     : fallback ? `internal reviewer, in place of the external reviewer (${fallback.row}${fallback.code === 'batch-failure' ? ', in an earlier review of the batch' : ''})`
-    : `internal reviewer${external?.problem ? ' (whether it replaced the external reviewer is not known: the external records were not read)' : ''}`;
+    : `internal reviewer${external?.problem ? ` (whether it replaced the external reviewer is not known: the external records were ${external.incomplete ? 'read and hold no answered call for a verdict of the external reviewer' : 'not read'})` : ''}`;
   return { reviewRoutes: reviews.map(review => `${review.reviewer} attempt ${review.attempt}: ${said(review)}`) };
 }

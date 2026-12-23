@@ -111,18 +111,40 @@ const externalSaid = external => (!external ? '' : external.problem ? `; externa
 // How many of the batch's tickets were frozen with a kit method, from the choice before recorded for each; the owner adjusts method use from it.
 const methodsSelected = tickets => tickets.some(entry => entry?.methods) ? `methods selected: ${tickets.filter(entry => Object.values(entry?.methods ?? {}).some(choice => choice !== 'none')).length} of ${tickets.length} tickets`
   : 'methods selected: not recorded (the batch opened before the kit recorded them)';
-// The two findings the engine itself writes about a gate it could not verify: any other entry may be a ground of the Guardian's own.
-const GATE_FINDINGS = [/^budget-gate-unverified:resumed-run: /, /^guardian verdict 'clean' without all four flags /];
-const onlyTheGate = guardian => guardian?.budgetGateCorrect === false && ['runawayDetected', 'missedHaltRisk', 'droppedFixRetest'].every(flag => guardian[flag] === false)
-  && [guardian.findings, guardian.newPatternCandidates].every(Array.isArray) && !guardian.newPatternCandidates.length && guardian.findings.every(finding => GATE_FINDINGS.some(own => own.test(finding)));
+const listOf = value => Array.isArray(value) ? value : [];
+const figureOf = (ticket, duty, attempt, tokens, made, reported) => ({ ticket, duty, attempt, tokens, made, reported: made && reported });
+// The figure the engine wrote for each call, in the order it made them: null for a call that reported at no spend, never 0.
+const figuresOf = ({ results, guardian, guardianTokens }) => [...listOf(results).flatMap(entry => [
+  ...listOf(entry?.priorAttempts).flatMap(prior => [figureOf(entry.ticket, 'exec', prior?.attempt, prior?.workerTokens, true, true), figureOf(entry.ticket, 'check', prior?.attempt, prior?.verifierTokens, true, true)]),
+  figureOf(entry?.ticket, 'exec', entry?.attempts, entry?.workerTokens, !['check_only', 'skipped'].includes(entry?.workerStatus), Boolean(entry?.worker)),
+  figureOf(entry?.ticket, 'check', entry?.attempts, entry?.verifierTokens, entry?.verifierDispatched === true, Boolean(entry?.verifier))]),
+figureOf(null, 'guard', null, guardianTokens, true, guardian?.status === 'ok')];
+const asWritten = ({ tokens, made, reported }) => tokens === null ? reported : Number.isSafeInteger(tokens) && (reported ? tokens > 0 : made ? tokens >= 0 : tokens === 0);
+// A resume replays the first calls of the run and none after a call that ran live. `calls` is what the meter showed, absent without one:
+// a replayed call had finished, and a call was cut at the first live call or before it.
+function resumeShown({ result, findings, calls }) {
+  const unmeasured = result?.budgetStatus?.unmeasured;
+  if (unmeasured?.cause !== 'resumed-run' || !Number.isSafeInteger(unmeasured.calls) || unmeasured.calls < 1) return false;
+  const all = figuresOf(result), made = all.filter(figure => figure.made), live = made.findIndex(figure => figure.tokens > 0);
+  const replayed = made.filter(figure => figure.tokens === null), same = (a, b) => a.ticket === b.ticket && a.duty === b.duty && a.attempt === b.attempt;
+  if (!all.every(asWritten) || replayed.length !== unmeasured.calls || live < 0 || made.findLastIndex(figure => figure.tokens === null) > live) return false;
+  return !calls || (calls.length === made.length && calls.every((call, i) => same(call, made[i]) && (made[i].tokens !== null || call.finished === true))
+    && findings.filter(finding => finding.code === 'CALL_ABANDONED').every(cut => made.findIndex(figure => same(cut, figure)) <= live));
+}
+// The engine's own findings, word for word as run-n-rounds.js writes them: any other list may hold a ground of the Guardian's own.
+const INCONSISTENT = "guardian verdict 'clean' without all four flags explicitly at passing values (runaway=false, missedHalt=false, budgetGate=true, droppedFixRetest=false) — demoted to main-session-action-required (fail-closed)";
+const engineFindings = result => [...(result.guardianConsistencyFailure == null ? [] : [INCONSISTENT]),
+  `budget-gate-unverified:resumed-run: ${result.budgetStatus.unmeasured.calls} call(s) not measured (the run was resumed and took these results from its log); loopSpent is a lower bound, and the whole spend is known only from the transcripts`];
+const onlyTheGate = ({ guardian, ...result }) => guardian?.budgetGateCorrect === false && guardian.verdict === 'main-session-action-required' && ['runawayDetected', 'missedHaltRisk', 'droppedFixRetest'].every(flag => guardian[flag] === false)
+  && Array.isArray(guardian.newPatternCandidates) && !guardian.newPatternCandidates.length && JSON.stringify(guardian.findings) === JSON.stringify(engineFindings(result));
 // The output is not measured whole for the cut agents alone: any other reading, and a missing one, stays a ground of its own.
 const onlyTheCut = findings => { const cut = findings.filter(finding => finding.code === 'CALL_ABANDONED').map(finding => finding.agentId), unread = findings.filter(finding => finding.code === 'OUTPUT_NOT_MEASURED');
   return unread.length > 0 && unread.every(finding => Array.isArray(finding.readings) && finding.readings.every(entry => entry.reading === 'partial' && cut.includes(entry.agentId))); };
-const resumeCaused = (result, findings) => result?.budgetStatus?.unmeasured?.cause === 'resumed-run'
-  ? ['CALL_ABANDONED', ...(onlyTheGate(result.guardian) ? ['GUARDIAN_ATTENTION'] : []), ...(onlyTheCut(findings) ? ['OUTPUT_NOT_MEASURED'] : [])] : [];
+const resumeCaused = ({ result, findings, calls }) => resumeShown({ result, findings, calls })
+  ? ['CALL_ABANDONED', ...(onlyTheGate(result) ? ['GUARDIAN_ATTENTION'] : []), ...(onlyTheCut(findings) ? ['OUTPUT_NOT_MEASURED'] : [])] : [];
 // The batch's own coaching triggers (agents/pm.md step 14). The settlement holds no estimate, so a limit reached stands for variance.
-function coachingTriggers({ after, limits, findings, kept, result }) {
-  const all = [...new Set([...(after.findings ?? []), ...findings].map(finding => finding.code))], resumed = resumeCaused(result, findings);
+function coachingTriggers({ after, limits, findings, kept, result, calls }) {
+  const all = [...new Set([...(after.findings ?? []), ...findings].map(finding => finding.code))], resumed = resumeCaused({ result, findings, calls });
   const codes = all.filter(code => !resumed.includes(code)), leftOut = all.filter(code => resumed.includes(code));
   const reviews = (kept?.entries ?? []).flatMap(entry => [...(entry.outcome === 'refused' ? [`${entry.reviewer} attempt ${entry.attempt} refused`] : []),
     ...(entry.provisional ? [] : entry.tickets ?? []).filter(item => item.verdict !== 'passed').map(item => `${item.id} ${item.verdict} by ${entry.reviewer}`)]);
@@ -146,6 +168,8 @@ function upkeepAt({ instance, runId, own: { triggers, leftOut }, records }) {
   const upkeep = upkeepOf({ instance, runId, triggers: [...triggers, signalsTrigger(found.news)].filter(Boolean) }), { effects } = found;
   return { upkeep: { ...upkeep, ...(leftOut ? { coaching: { ...upkeep.coaching, leftOut } } : {}), signals: found.signals, ...(found.problem ? { signalsProblem: found.problem } : {}), effects: effects.effects, ...(effects.problem ? { effectsProblem: effects.problem } : {}) }, news: found.news.length };
 }
+// A return whose digest cannot be computed (a number JSON reads as infinite) does not match.
+const keptAsClosed = (result, after) => { try { return Boolean(result) && digest(result) === after.returnDigest; } catch { return false; } };
 // A batch marked not metered still fires its coaching triggers from its records; only a limit reached needs the meter.
 function unmeteredUpkeep({ instance, folder, names, id, draft }) {
   const batch = readJSON(join(folder, names.batch)), after = readJSON(join(folder, names.after)), kept = readJSON(join(folder, names.reviews)), result = readJSON(join(folder, names.result));
@@ -153,7 +177,7 @@ function unmeteredUpkeep({ instance, folder, names, id, draft }) {
     && (!kept || (kept.runId === batch.runId && Array.isArray(kept.entries) && kept.entries.every(entry => intact(entry, 'review-verdict') && entry.runId === batch.runId)));
   const notJudged = ['LIMIT_REACHED: the batch was not metered, so no usage was set against its authorizations',
     ...(readable ? [] : ['BATCH_FINDINGS and REVIEW_NOT_PASSED: the records of after or of the review were missing or changed'])];
-  const { upkeep, news } = upkeepAt({ instance, runId: id, own: readable ? coachingTriggers({ after, limits: [], findings: [], kept, result: result && digest(result) === after.returnDigest ? result : null }) : { triggers: [] },
+  const { upkeep, news } = upkeepAt({ instance, runId: id, own: readable ? coachingTriggers({ after, limits: [], findings: [], kept, result: keptAsClosed(result, after) ? result : null }) : { triggers: [] },
     records: { batch, after, result, settlement: { ...draft, digest: digest(draft) } } });
   return { upkeep: { ...upkeep, coaching: { ...upkeep.coaching, notJudged } }, news, register: registerAtSettle({ instance, runId: id, batch: readable ? batch : null, after: readable ? after : null }) };
 }
@@ -204,7 +228,7 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
     const draft = { schemaVersion: 1, stage: 'batch-settled', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, settledAt: new Date().toISOString(), status: settled.status === 'clear' && !findings.length && !over.length && !external?.problem ? 'clear' : 'review',
       tickets, limits, calls: withSearches({ after, calls: settled.calls }), reviews, reviewCost, ...(external ? { external } : {}), mainSessionTokens: Number.isSafeInteger(meter?.session?.harnessEq) ? meter.session.harnessEq : null,
       findings, run: settled.run, ticketRecords: settled.ticketRecords, journalSource: 'reconstructed-after-run', methods: methodsSelected(batch.tickets), ...(exits ? { exitNotes: exits } : {}) };
-    const { upkeep, news } = upkeepAt({ instance, runId: batch.runId, own: coachingTriggers({ after, limits: limits.filter(entry => !unmeasured.includes(entry)), findings, kept, result }),
+    const { upkeep, news } = upkeepAt({ instance, runId: batch.runId, own: coachingTriggers({ after, limits: limits.filter(entry => !unmeasured.includes(entry)), findings, kept, result, calls: settled.calls }),
       records: { batch, after, result, settlement: { ...draft, digest: digest(draft) } } });
     const register = registerAtSettle({ instance, runId: batch.runId, batch, after });
     const body = { ...draft, upkeep, register, delivery: deliveryOf(instance) };

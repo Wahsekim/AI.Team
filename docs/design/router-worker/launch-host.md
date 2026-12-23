@@ -158,7 +158,7 @@ the launch was closed with. It runs once.
    wrapper is a call stopped and run again when the run was resumed: it is set
    aside as the finding `CALL_ABANDONED`, with the ticket, duty and attempt of the
    call run again, its agent id, its tokens, which no ticket's usage counts, and
-   `rerun`, which says whether the second run of the call finished.
+   `rerun`, which says whether the agent that ran the call next finished.
    Anything else is refused and nothing is written.
 2. **Briefs.** The transcript of each exec and check call must carry the frozen
    brief of its plan item (the runtime relays it with every line indented by two

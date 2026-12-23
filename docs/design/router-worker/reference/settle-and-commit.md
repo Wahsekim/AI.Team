@@ -38,8 +38,9 @@ settlement: in the batch's archive folder once the batch is archived.
    of the same wrapper is set aside as the finding `CALL_ABANDONED`: the
    ticket (`null` for the Guardian), duty and attempt of the call run again,
    the stopped agent's `agentId` and its `tokens`, and `rerun`: `completed`
-   when the agent that ran the call again finished, `not-completed` when it did
-   not, `unknown` when the meter does not say. Those tokens are in no
+   when the agent that ran the call next finished, `not-completed` when it did
+   not, `unknown` when the meter does not say. After two cuts in a row the
+   first one's next agent is the second cut agent, so it says `not-completed`. Those tokens are in no
    ticket's usage and no `input+cache_creation` total of the run. Any other
    difference is refused.
 4. A call whose transcript does not carry the brief frozen for it is a
@@ -211,11 +212,16 @@ above it.
 - **`coaching.leftOut`**: the codes that only a resume caused, and the reason.
   They stay in the findings and are not counted in `BATCH_FINDINGS`. It is
   there only when the engine's return gives `budgetStatus.unmeasured.cause` as
-  `resumed-run`. `CALL_ABANDONED` is then left out. `GUARDIAN_ATTENTION` is left
+  `resumed-run` and the rest of the evidence agrees. In the return, the calls
+  whose figure is `null` are as many as `unmeasured.calls`, each gave a report,
+  and they all come before the first measured call. In the meter, each of them
+  finished, and no call was cut after the first measured one. When one of these
+  does not hold, nothing is left out. `CALL_ABANDONED` is left out when they
+  hold. `GUARDIAN_ATTENTION` is left
   out only when the unverified budget gate is its sole ground: every other flag
-  is `false`, there is no new pattern candidate, and each entry of
-  `guardian.findings` is one the engine wrote about the gate. A finding in the
-  Guardian's own words keeps the code in the trigger. `OUTPUT_NOT_MEASURED`
+  is `false`, there is no new pattern candidate, and `guardian.findings` holds
+  exactly the texts the engine itself writes about the gate, each once. Any other
+  finding, and an empty list, keeps the code in the trigger. `OUTPUT_NOT_MEASURED`
   comes with every `CALL_ABANDONED`; it is left out only when each of its
   readings is `partial` and belongs to an agent a `CALL_ABANDONED` names. A
   missing reading, or a reading of any other agent, keeps it in the trigger.

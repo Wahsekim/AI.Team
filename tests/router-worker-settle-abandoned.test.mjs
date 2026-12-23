@@ -3,13 +3,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.mjs';
+import { afterBatch } from '../src/router-worker/batch-close.mjs';
+import { RETURN_FILE } from '../src/router-worker/batch-files.mjs';
+import { proposeLimits, changeLimits } from '../src/router-worker/switch.mjs';
 import { loadRetryRules, inspectRetryJournal } from '../src/router-worker/retries.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { makeAgentImpl, makeBudget } from '../scripts/lib/workflow-harness.mjs';
-import { refusal, ticket, live, runBatch, edits, codeReviewed, withRow, agentsOf } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, live, engineRun, edits, codeReviewed, withRow, agentsOf } from './fixtures/router-worker/review.mjs';
 
 // Exec and check of three tickets, then the Guardian: a figure of its own per call, so a row charged to another call shows.
 const ENGINE = [11000, 6000, 12000, 7000, 13000, 8000, 5000];
@@ -22,13 +26,16 @@ const notMeasured = (b, measuredTokens, readings) => ({ code: 'OUTPUT_NOT_MEASUR
 const NOT_THE_CALLS = /^The metered agents are not the calls of this run, in order$/;
 
 // `spends`: whether the engine's meter counts the nth call of the run. `agents`: mock agents in the place of the default ones.
-async function closed(t, spends = () => true, agents = {}) {
+// `change`: the return that reaches after, made from the engine's.
+async function closed(t, spends = () => true, agents = {}, change = result => result, limits = null) {
   const f = live(t), paths = ['src/a.js', 'src/b.js', 'src/c.js'], rules = loadRetryRules(f.common);
+  if (limits) assert.equal(changeLimits({ ...f.common, limits, confirm: proposeLimits({ ...f.common, limits }).digest, atTerminal: true }).errors, undefined);
   const budget = makeBudget(), mock = makeAgentImpl({ ...agentsOf(f.commands), ...agents }); let calls = 0;
   const counted = (prompt, opts) => { if (spends(++calls)) budget.bump(100); return mock(prompt, opts); };
-  const { open, after, guardianBrief } = await runBatch(f, paths.map((path, i) => ticket(`TK-${i + 1}`, [path])), edits(paths), {}, { worker: counted, verifier: counted, guardian: counted }, budget);
+  const { open, result, guardianBrief } = await engineRun(f, paths.map((path, i) => ticket(`TK-${i + 1}`, [path])), edits(paths), {}, { worker: counted, verifier: counted, guardian: counted }, budget), after = afterBatch({ ...f.common, result: change(result) });
+  assert.equal(after.errors, undefined, JSON.stringify(after.errors));
   const code = codeReviewed(f);
-  return { rules, after, notMetered: () => markNotMetered({ ...f.common, reason: 'the transcripts are gone' }), stopLine: open.ceiling.stopLine, ledger: f.ledger, meter: options => withRow(meterOf({ ...f, open, guardianBrief }, ENGINE, options), code), settle: meter => settleBatch({ ...f.common, meter, rules }) };
+  return { rules, after, returnFile: join(f.root, RETURN_FILE), notMetered: () => markNotMetered({ ...f.common, reason: 'the transcripts are gone' }), stopLine: open.ceiling.stopLine, ledger: f.ledger, meter: options => withRow(meterOf({ ...f, open, guardianBrief }, ENGINE, options), code), settle: meter => settleBatch({ ...f.common, meter, rules }) };
 }
 const figures = settled => ({ tickets: settled.tickets.map(entry => [entry.ticket, entry.spentTokens]), ticketTokens: settled.run.ticketTokens, guardianTokens: settled.run.guardianTokens, totalTokens: settled.run.totalTokens });
 const callsOf = settled => settled.calls.map(call => [call.ticket, call.duty, call.attempt, call.agentId]);
@@ -153,6 +160,14 @@ test('a call that was cut and never run again is a call of the run with no CALL_
   assert.equal(settled.calls.find(call => call.agentId === 'wf_1-check2').finished, false);
 });
 
+test('a call cut twice in a row names for each cut the agent that ran the call next: the first rerun did not finish, the second did', async t => {
+  const b = await closed(t), settled = b.settle(b.meter({ killed: [[4, 4, 4000], [4, 4, 3000]] }));
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  assert.deepEqual(settled.findings.filter(finding => finding.code === 'CALL_ABANDONED').map(({ ticket, duty, attempt, agentId, rerun }) => [ticket, duty, attempt, agentId, rerun]),
+    [['TK-3', 'exec', 1, 'wf_1-killed0', 'not-completed'], ['TK-3', 'exec', 1, 'wf_1-killed1', 'completed']]);
+  assert.equal(settled.status, 'review');
+});
+
 const audit = (over = {}) => () => ({ runawayDetected: false, missedHaltRisk: false, budgetGateCorrect: false, droppedFixRetest: false, verdict: 'main-session-action-required', findings: [], newPatternCandidates: [], ...over });
 const attentionOf = after => after.findings.find(finding => finding.code === 'GUARDIAN_ATTENTION');
 
@@ -177,7 +192,7 @@ test('findings a resume alone caused stay in the settlement and make no coaching
   assert.deepEqual(settled.findings.map(finding => finding.code), ['CALL_ABANDONED', 'OUTPUT_NOT_MEASURED']);
   assert.equal(batchFindings(settled), undefined, 'the only reading that is not whole is the cut agent');
   assert.deepEqual(settled.upkeep.coaching.leftOut.codes, ['GUARDIAN_ATTENTION', 'CALL_ABANDONED', 'OUTPUT_NOT_MEASURED']);
-  const other = await closed(t, REPLAYED, { guardian: audit() }), mixed = other.settle(unfinished(other.meter({ killed: [[6, 6, 2000]] }), 'wf_1-check1'));
+  const other = await closed(t, REPLAYED, { guardian: audit() }), mixed = other.settle(spending(other.meter({ killed: [[6, 6, 2000]] }), row => row.agentId === 'wf_1-check1' ? undefined : 100));
   assert.equal(batchFindings(mixed), 'OUTPUT_NOT_MEASURED', 'a reading of an agent that was not cut still counts');
   assert.deepEqual(mixed.upkeep.coaching.leftOut.codes, ['GUARDIAN_ATTENTION', 'CALL_ABANDONED']);
 });
@@ -194,4 +209,65 @@ test('a resumed batch marked not metered leaves the same codes out of its coachi
   const marked = (await closed(t, REPLAYED, { guardian: audit() })).notMetered();
   assert.equal(marked.errors, undefined, JSON.stringify(marked.errors));
   assert.equal(batchFindings(marked), undefined); assert.deepEqual(marked.upkeep.coaching.leftOut.codes, ['GUARDIAN_ATTENTION']);
+});
+
+const nothingLeftOut = (record, codes, message) => { assert.equal(record.errors, undefined, JSON.stringify(record.errors)); assert.equal(batchFindings(record), codes, message); assert.equal('leftOut' in record.upkeep.coaching, false, message); };
+const GATE_TEXT = calls => `budget-gate-unverified:resumed-run: ${calls} call(s) not measured (the run was resumed and took these results from its log); loopSpent is a lower bound, and the whole spend is known only from the transcripts`;
+const claiming = unmeasured => result => ({ ...result, budgetStatus: { ...result.budgetStatus, unmeasured }, guardian: { ...result.guardian, findings: [GATE_TEXT(unmeasured.calls)] } });
+const firstTicket = change => result => ({ ...result, results: result.results.map((entry, i) => i === 0 ? { ...entry, ...change } : entry) });
+
+test('a return that names a resume its own figures do not show leaves nothing out, metered or not', async t => {
+  const resumed = calls => claiming({ calls, cause: 'resumed-run' });
+  for (const [name, spends, change, unmetered = false] of [
+    ['every call measured', undefined, resumed(6), true],
+    ['fewer calls than the figures show', REPLAYED, resumed(5), true],
+    ['more calls than the figures show', REPLAYED, resumed(7)],
+    ['no call', undefined, resumed(0)],
+    ['a count that is no number', REPLAYED, resumed('6')],
+    ['a measured call before one that was not', call => call !== 3, resumed(1)],
+    ['no measured call at all', () => false, resumed(7)],
+    ['a figure of 0 for a call that reported', REPLAYED, result => firstTicket({ workerTokens: 0 })(resumed(5)(result))],
+    ['no figure for a call that gave no report', REPLAYED, firstTicket({ verifier: null })]]) {
+    const b = await closed(t, spends, { guardian: audit() }, change); assert.equal(attentionOf(b.after)?.code, 'GUARDIAN_ATTENTION', name);
+    nothingLeftOut(b.settle(b.meter()), 'GUARDIAN_ATTENTION', name);
+    if (!unmetered) continue;
+    const other = await closed(t, spends, { guardian: audit() }, change); nothingLeftOut(other.notMetered(), 'GUARDIAN_ATTENTION', name);
+  }
+});
+
+test('a Guardian finding is the engine\'s own only by its exact text, once, and the engine always writes it', async t => {
+  const guardianOf = change => result => ({ ...result, guardian: { ...result.guardian, ...change(result.guardian) } });
+  for (const [name, guardian, change] of [
+    ['its own words after the budget prefix', audit({ findings: ['budget-gate-unverified:resumed-run: the second ticket was dispatched twice'] })],
+    ['its own words after the verdict prefix', audit({ findings: ["guardian verdict 'clean' without all four flags hides a second dispatch"] })],
+    ['the engine\'s text with words added', audit({ findings: [`${GATE_TEXT(6)}; a ticket was dispatched twice`] })],
+    ['the engine\'s text of another count', audit({ findings: [GATE_TEXT(5)] })],
+    ['the same engine text twice', audit({ findings: [GATE_TEXT(6)] })],
+    ['no finding at all', audit(), guardianOf(() => ({ findings: [] }))],
+    ['the verdict text with no such failure in the return', audit({ verdict: 'clean' }), result => ({ ...result, guardianConsistencyFailure: null })]]) {
+    const b = await closed(t, REPLAYED, { guardian }, change); assert.equal(attentionOf(b.after)?.code, 'GUARDIAN_ATTENTION', name);
+    nothingLeftOut(b.settle(b.meter()), 'GUARDIAN_ATTENTION', name);
+  }
+});
+
+test('a meter that does not show the resume the return names leaves nothing out', async t => {
+  const b = await closed(t, REPLAYED, { guardian: audit() });
+  nothingLeftOut(b.settle(unfinished(b.meter({ killed: [[6, 6, 2000]] }), 'wf_1-check1')), 'GUARDIAN_ATTENTION, CALL_ABANDONED, OUTPUT_NOT_MEASURED', 'a call taken from the log whose agent did not finish');
+  const late = await closed(t, call => call > 4, { guardian: audit() });
+  nothingLeftOut(late.settle(late.meter({ killed: [[6, 6, 2000]] })), 'GUARDIAN_ATTENTION, CALL_ABANDONED, OUTPUT_NOT_MEASURED', 'a call cut after the resumed run had gone on');
+});
+
+test('a resumed run whose replayed ticket was retried is a resume too', async t => {
+  let checks = 0; const pass = agentsOf(['echo verified-by-kit', 'pwd']).verifier;
+  const b = await closed(t, call => call > 4, { guardian: audit(), verifier: () => ++checks === 1 ? { ...pass(), pass: false, summary: 'broken', failures: ['a test fails'] } : pass() }, undefined, { attemptsPerTicket: 2 });
+  assert.equal(checks, 4);
+  const marked = b.notMetered(); assert.equal(marked.errors, undefined, JSON.stringify(marked.errors));
+  assert.deepEqual(marked.upkeep.coaching.leftOut?.codes, ['GUARDIAN_ATTENTION']);
+});
+
+test('a kept return whose digest cannot be computed does not stop --not-metered, and leaves nothing out', async t => {
+  const b = await closed(t, REPLAYED, { guardian: audit() }), text = readFileSync(b.returnFile, 'utf8'), damaged = text.replace(/"loopSpent": ?\d+/, '"loopSpent": 1e999');
+  assert.notEqual(damaged, text); writeFileSync(b.returnFile, damaged);
+  const marked = b.notMetered();
+  nothingLeftOut(marked, 'GUARDIAN_ATTENTION'); assert.equal(marked.stage, 'batch-not-metered'); assert.match(b.ledger(), /NOT METERED/);
 });
