@@ -93,14 +93,14 @@ const sansCode = ({ record, evidence }) => {
   return { record: { ...record, checks: checks(record.checks), observations: less(record.observations), evidence: shown }, evidence: shown };
 };
 // The smoke record less verifiedAt, and the evidence, with what differs between two runs of the same fixture named instead:
-// folders, times, dates, commits and the wall clock.
+// folders, times, dates, commits, the wall clock and the digest of the engine file.
 function normalized(f, { record: { verifiedAt, ...record }, evidence }) {
   const text = JSON.stringify(sansCode({ record, evidence }));
-  return [[realpathSync(f.base), '<base>'], [f.base, '<base>']].reduce((out, [from, to]) => out.replaceAll(from, to), text)
+  return [[realpathSync(f.base), '<base>'], [f.base, '<base>'], [evidence.engineDigest, '<engine>']].reduce((out, [from, to]) => out.replaceAll(from, to), text)
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, '<time>').replace(/\d{4}-\d{2}-\d{2}/g, '<date>').replace(/\b[0-9a-f]{40}\b/g, '<sha>').replace(/(on kit |commit\(s\), )[0-9a-f]{7,8}\b/g, '$1<sha>').replace(/"wallClockSeconds":\d+/g, '"wallClockSeconds":"<n>"');
 }
 // The normalized record and evidence of the whole smoke below, as the kit made them before external reviews were verified (captured twice).
-const WHOLE_SMOKE = 'sha256:98e8020b05ac72035e31bc9d380495995fc7e288860627ed30e0d8ad99051cb7';
+const WHOLE_SMOKE = 'sha256:b2ecc96748b3faefb0f0661f2094fd0aadd51d72d6149eba9e48f21e0c636803';
 
 test('plan writes one ticket whose new note the code reviewer must review and the others review electively, with the confirmed command and the catalog\'s check method', t => {
   const f = live(t), first = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'], now: new Date('2026-12-02T10:00:00Z') });
