@@ -261,7 +261,7 @@ test('left refuses during a review, while another command holds the lock, and fo
   await runBatch(f, [ticket('US-05', ['src/list/e.js'])], { 'src/list/e.js': '// e\n' });
   assert.equal(abortBatch(f.common).errors, undefined);
   reviewBoundary({ teamRoot: f.root, runId: 'periodic-1', reviewers: { security: 'fixture-security-reviewer' }, periodic: true });
-  assert.match(left(f).refused.reason, /write boundary is in the review state/); closeBoundary({ teamRoot: f.root });
+  assert.match(left(f).refused.reason, /write boundary is in the review state/); closeBoundary({ teamRoot: f.root, periodic: true });
   const lease = acquireLease({ teamRoot: f.root, productRoot: f.product });
   try { assert.match(left(f).refused.reason, /lock on the product repository could not be taken/); } finally { releaseLease({ productRoot: f.product, lease: lease.lease.digest }); }
   assert.match(left(f, '--run', 'rw-none').refused.reason, /No batch rw-none is archived/);

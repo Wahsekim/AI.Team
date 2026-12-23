@@ -519,3 +519,28 @@ with the periodic review.
    kit can follow its earlier runs: a guard against a forgotten field. The
    origin stays the PM's declaration, as a risk flag is; the kit cannot tell
    a candidate's work that was never declared.
+
+## Amendment of 2026-12-22: a smoke beside an open periodic review, and no answer from a reviewer that stopped
+
+Status: Proposed. The owner has not confirmed it. It is the kit's behaviour
+from the change that adds it, until the owner confirms or changes it.
+
+**A smoke batch may run while a periodic review is open.** The open review
+protects four things. Its reviewers, who may be at work, write nothing in the
+product and run no shell command. Its id and reviewers live in the write
+boundary. The files its briefs pin must not change before the judgment. Its
+scope is the counted commits. The smoke keeps each of them: the boundary holds
+the review's id and reviewers through the smoke and is then the review's again,
+unchanged; the smoke writes only its note under `docs/kit-smoke/migrations/`,
+and a pinned file that changed still refuses the judgment; its commit is not
+counted. A business batch still waits. An outside review and a deepening scan
+still hold a smoke.
+
+**`--no-answer` between batches is decided by the transcript.** The amendment
+of 2026-11-26 refuses it while a transcript carries the latest brief, so the PM
+cannot choose which report counts. A reviewer that was stopped left no report to
+choose. For a periodic review, an outside review and a deepening scan,
+`--no-answer` is accepted when each transcript that carries the brief ends with
+no report, as the kit reads it. A transcript that ends with a report, valid or
+not, still refuses it. The attempt is used. `review --no-answer` in a batch is
+unchanged.

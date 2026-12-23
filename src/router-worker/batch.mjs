@@ -11,7 +11,7 @@ import { observeIsolation } from './isolation.mjs';
 import { limitsOf, COUNT_LIMITS, LATER_LIMITS, boundLimits, rosterWrapper, GATE_PATH_OFF } from './switch.mjs';
 import { loadReview, isReviewListError, triggerChanges, recordFrozen } from './review-triggers.mjs';
 import { blockedTickets, exhaustion, runSaid } from './escalations.mjs';
-import { periodicDue, periodicDueReason, betweenOpen, smokeBatch } from './review-periodic.mjs';
+import { periodicDue, periodicDueReason, betweenOpen, smokeBatch, runsBeside } from './review-periodic.mjs';
 import { resumePlan, applyResume, revertResume } from './batch-resume.mjs';
 import { checkOnlySource } from './batch-check-only.mjs';
 import { settleForAbort, settleAborted, holdUnpassed, savedWhole, attributable, heldAt, BY_HAND, HELD } from './review-resolve.mjs';
@@ -420,9 +420,9 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const asleep = canSleep?.();
     need(!asleep, asleep);
     need(!exists(join(instance, BATCH_FILE)) && !exists(join(instance, AFTER_FILE)), `A batch is already open (${BATCH_FILE}); close it with after and commit, or abort it, before starting another`);
-    const standing = readBoundary(instance);
-    need(!standing?.periodic || stateOf(standing) !== 'review', betweenOpen(standing?.runId, smokeBatch(batch)));
-    need(!standing || stateOf(standing) !== 'review', `Batch ${plain(standing?.runId ?? '(unnamed)')} is in review: no batch opens until its review is over. Brief each reviewer with: rw-batch.mjs review-brief --reviewer <reviewer> --instance <instance-root>; or abort it with: rw-batch.mjs abort --instance <instance-root>`);
+    const standing = readBoundary(instance), beside = runsBeside(batch, standing);
+    need(beside || !standing?.periodic, betweenOpen(standing?.runId, smokeBatch(batch)));
+    need(beside || !standing || stateOf(standing) !== 'review', `Batch ${plain(standing?.runId ?? '(unnamed)')} is in review: no batch opens until its review is over. Brief each reviewer with: rw-batch.mjs review-brief --reviewer <reviewer> --instance <instance-root>; or abort it with: rw-batch.mjs abort --instance <instance-root>`);
     // ADR 0010, amendment of 2026-11-18: a batch that ran is settled, or marked as not metered, before the next one opens.
     let archives; try { archives = readdirSync(join(instance, ARCHIVE), { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name); } catch (error) { need(error.code === 'ENOENT', `${ARCHIVE}/ cannot be listed (${error.code}): no archived batch could be checked. Nothing was started`); archives = []; }
     // ADR 0012, decision 5: reviews an abort could not finalize are finalized here first; what is still owed holds only the tickets they cover.
@@ -510,12 +510,13 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const gitCommands = batch.tickets.map(gitCommandsOf);
     const closed = readBoundary(instance);
     need(closed && closed.productRoot === productRoot, 'The write-boundary file is missing or was changed. Rebuild it with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>');
-    need(stateOf(closed) === 'closed', 'The write boundary is open: an earlier batch was not closed. Clear it with: rw-batch.mjs abort --instance <instance-root>');
+    const besideReview = runsBeside(batch, closed);
+    need(besideReview || stateOf(closed) === 'closed', 'The write boundary is open: an earlier batch was not closed. Clear it with: rw-batch.mjs abort --instance <instance-root>');
     const hooks = hooksOf(productRoot), hooked = batch.tickets.flatMap(ticket => ticket.paths.filter(path => hooks.guarded.some(guard => overlap(path, guard) || overlap(path, `${guard}/**`))));
     need(!hooked.length, `The repository's commit hooks live in ${hooks.guarded.join(', ')}; no ticket writes there (${hooked.slice(0, 5).join(', ')}): a hook runs as the PM at the next commit`);
     const scanned = batch.tickets.flatMap(ticket => ticket.paths.filter(path => (limits.pushGatePaths ?? []).some(guarded => guards(guarded, path))).map(path => `${ticket.id} ${plain(path)}`));
     need(!scanned.length, `These tickets could write a file the push-gate check reads (${scanned.slice(0, 5).join(', ')}; pushGatePaths: ${limits.pushGatePaths?.map(plain).join(', ')}): the check runs from the commits it judges, so a ticket could change what judges it. Nothing was started. Leave those paths out of the tickets; the scanner's files change through an owner-reviewed commit outside the batch`);
-    const wrappers = Object.fromEntries(Object.entries(closed.wrappers).map(([name, entry]) => [entry.duty, name]));
+    const wrappers = Object.fromEntries(Object.entries(closed.wrappers).filter(([, entry]) => entry.duty !== 'review').map(([name, entry]) => [entry.duty, name]));
     const outside = outsideCommits(instance, archivedAll, productRoot, product.branch);
 
     // The default id is new at every "before": the same tickets prepared again are another run, and a run is told by its id.
@@ -571,7 +572,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(readLease({ productRoot }).lease?.digest === lease, 'The lock on the product repository was released while the batch was being prepared; run the command again');
 
     // The write boundary opens last, once nothing can refuse the batch any more but the record itself.
-    const boundary = openBoundary({ teamRoot: instance, productRoot, writePaths: allPaths, commands: batch.verificationCommands, execCommands: [...gitCommands.flat(), ...batch.tickets.flatMap(ticket => ticket.setupCommands ?? [])] });
+    const boundary = openBoundary({ teamRoot: instance, productRoot, writePaths: allPaths, commands: batch.verificationCommands, execCommands: [...gitCommands.flat(), ...batch.tickets.flatMap(ticket => ticket.setupCommands ?? [])], besideReview });
     opened = true;
     for (const plan of plans.filter(Boolean)) { applyResume(productRoot, plan); applied.push(plan); }
     // With every patch in the tree, a check-only ticket's paths hold what the earlier close sealed as passed, as Git would record it.
@@ -625,6 +626,10 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
   }
 }
 
+// What a closed batch left of the write boundary: the review between batches it ran beside is open again.
+const leftOpen = instance => { const now = readBoundary(instance); return now?.periodic ? now.runId : null; };
+const stillOpen = id => `The review ${plain(id)} is still open: the batch ran beside it. Judge it, or end it with a second: rw-batch.mjs abort --instance <instance-root>`;
+
 // Clears a batch that will not be run, or what a "before" that died left behind: the boundary is closed, this
 // team's lock is released and the batch record removed. It checks nothing about the work; that is "after".
 export function abortBatch({ teamRoot, instanceRoot, testOnlyBase }) {
@@ -647,6 +652,7 @@ export function abortBatch({ teamRoot, instanceRoot, testOnlyBase }) {
     // if after did not get that far, its records are archived, and nothing is committed.
     if (exists(join(instance, AFTER_FILE))) {
       if (open) closeBoundary({ teamRoot: instance });
+      const beside = leftOpen(instance);
       if (ours) { const released = releaseLease({ productRoot, lease: held.lease.digest }); need(!released.errors, `The lock could not be released: ${released.errors?.[0]?.reason}`); }
       const id = typeof record?.runId === 'string' && RUN_ID.test(record.runId) && !exists(join(instance, ARCHIVE, record.runId)) ? record.runId : `unreadable-${Date.now()}`;
       // Commits the kit already made for this batch are named: they are on the branch and stay there.
@@ -666,23 +672,25 @@ export function abortBatch({ teamRoot, instanceRoot, testOnlyBase }) {
         stuck.length ? `LEFT IN THE WORK TREE with no review passed, since abort could not take them out: ${stuck.map(entry => `${entry.ticket} (${entry.reason}; ${entry.problem}${entry.patch ? `; ${savedWhole(entry.patch)}` : ''})`).join(', ')}` : '',
         gone.length ? `Flagged for review, not passed, and no longer in the work tree: ${gone.map(entry => `${entry.ticket} (${entry.reason})`).join(', ')}` : '',
         found.length ? `Already saved as patches for this batch, and taken out of the work tree or being taken out: ${found.join(', ')}; that work is not saved again by hand` : ''].filter(Boolean).map(text => ` ${text}.`).join('');
-      const stamp = new Date().toISOString(), note = { schemaVersion: 1, stage: 'batch-archived-without-commit', runId: id, archivedAt: stamp, commitsMade: made, held: holds, ...(unsettled ? { unsettled } : {}), boundary: boundary ? 'closed' : 'not-restored', lockReleased,
-        next: `${hooksMoved}${work}: ${traced ? `save the work each ticket left as a patch, out of the work tree, with: ${LEFT_COMMAND}, then commit by hand on the working branch, or discard, only what belongs to no ticket${stuck.length ? '; a ticket left in the work tree that no review passed is never committed by hand: once the cause named below is gone, left saves it, unless abort already saved its patch' : ''}` : unknown}.${named}${out.length || stuck.length || aside.length ? ' A held patch comes back as the resume of a ticket of a later batch, where it is checked and reviewed as that ticket\'s work.' : ''}${boundary ? '' : ' The write-boundary file is missing or was changed: the owner rebuilds it with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>'}` };
+      const stamp = new Date().toISOString(), note = { schemaVersion: 1, stage: 'batch-archived-without-commit', runId: id, archivedAt: stamp, commitsMade: made, held: holds, ...(unsettled ? { unsettled } : {}), boundary: beside ? 'periodic-review-open' : boundary ? 'closed' : 'not-restored', lockReleased,
+        next: `${hooksMoved}${work}: ${traced ? `save the work each ticket left as a patch, out of the work tree, with: ${LEFT_COMMAND}, then commit by hand on the working branch, or discard, only what belongs to no ticket${stuck.length ? '; a ticket left in the work tree that no review passed is never committed by hand: once the cause named below is gone, left saves it, unless abort already saved its patch' : ''}` : unknown}.${named}${out.length || stuck.length || aside.length ? ' A held patch comes back as the resume of a ticket of a later batch, where it is checked and reviewed as that ticket\'s work.' : ''}${boundary ? '' : ' The write-boundary file is missing or was changed: the owner rebuilds it with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>'}${beside ? ` ${stillOpen(beside)}` : ''}` };
       appendFileSync(join(instance, LEDGER), `${stamp.slice(0, 10)} BATCH ${id} ARCHIVED WITHOUT COMMIT by rw-batch.mjs abort: the batch was not finished by the kit. ${work}${traced ? '' : `: ${unknown}`}.${named}\n`);
       const disposal = archiveBatch(instance, id, { 'abandoned.json': { ...note, digest: digest(note) } }, recordsFor(record), testOnlyBase);
       return { ...note, digest: digest(note), ...(disposal.length ? { disposal } : {}) };
     }
     need(exists(join(instance, BATCH_FILE)) || ours || open, 'There is no batch to abort');
-    if (open) closeBoundary({ teamRoot: instance });
+    // A review between batches ends here only when no batch, nor a before that died, stands over it.
+    if (open) closeBoundary({ teamRoot: instance, periodic: !exists(join(instance, BATCH_FILE)) && !ours });
+    const beside = leftOpen(instance);
     if (ours) { const released = releaseLease({ productRoot, lease: held.lease.digest }); need(!released.errors, `The lock could not be released: ${released.errors?.[0]?.reason}`); }
     // The record is a file the PM can write; only a well-formed id reaches the ledger.
     const named = record?.runId ?? boundary?.runId, at = new Date().toISOString(), runId = typeof named === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(named) ? named : null;
     // A boundary that is missing or was changed refuses every subagent's write and shell command. This command cannot rebuild it; team-mode.mjs boundary does.
-    appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${runId ?? '(no readable record)'} ABORTED by rw-batch.mjs abort: ${boundary ? 'the write boundary is closed' : 'the write boundary is missing or was changed and was NOT restored'}${ours ? ', the lock released' : ''}. Nothing about the work was checked.\n`);
+    appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${runId ?? '(no readable record)'} ABORTED by rw-batch.mjs abort: ${beside ? `the review ${plain(beside)} is still open` : boundary ? 'the write boundary is closed' : 'the write boundary is missing or was changed and was NOT restored'}${ours ? ', the lock released' : ''}. Nothing about the work was checked.\n`);
     rmSync(join(instance, LAUNCH_FILE), { force: true });
     rmSync(join(instance, BATCH_FILE), { recursive: true, force: true });
-    const body = { schemaVersion: 1, stage: 'batch-aborted', runId, boundary: boundary ? 'closed' : 'not-restored', lockReleased, abortedAt: at,
-      ...(boundary && !hooksMoved ? {} : { next: `${hooksMoved}${boundary ? '' : 'The write boundary is missing or was changed: every subagent write and shell command is refused until the owner rebuilds it with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>'}`.trim() }) };
+    const body = { schemaVersion: 1, stage: 'batch-aborted', runId, boundary: beside ? 'periodic-review-open' : boundary ? 'closed' : 'not-restored', lockReleased, abortedAt: at,
+      ...(boundary && !hooksMoved && !beside ? {} : { next: `${hooksMoved}${beside ? stillOpen(beside) : ''}${boundary ? '' : 'The write boundary is missing or was changed: every subagent write and shell command is refused until the owner rebuilds it with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>'}`.trim() }) };
     return { ...body, digest: digest(body) };
   } catch (error) {
     return refuse(error instanceof Refusal || error?.code === 'BOUNDARY_REFUSED' ? error.message : `The batch could not be aborted: ${error?.code ?? error?.message}`);

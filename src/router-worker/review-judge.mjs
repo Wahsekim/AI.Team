@@ -110,6 +110,7 @@ const SUBAGENT = /^agent-[A-Za-z0-9_-]+\.jsonl$/;
 const agentTypeOf = file => { const meta = readJSON(join(dirname(file), basename(file).replace(/\.jsonl$/, '.meta.json'))); return typeof meta?.agentType === 'string' ? meta.agentType : null; };
 const entryOf = line => { try { const entry = JSON.parse(line); return entry && typeof entry === 'object' ? entry : null; } catch { return null; } };
 export const entriesOf = text => text.split('\n').filter(Boolean).map(entryOf).filter(Boolean);
+const assistantOf = entries => entries.filter(entry => entry.type === 'assistant' && entry.message && Array.isArray(entry.message.content));
 // A transcript's first user entry, read no further than its line: a reviewer's transcript runs to megabytes.
 function firstUserOf(file) {
   const fd = openSync(file, 'r'), chunk = Buffer.allocUnsafe(1 << 20);
@@ -138,15 +139,19 @@ const CLOCK_MS = 2000;
 // Refuses while a subagent transcript of `wrapper`, in any session under `projectsRoot`, carries the brief `heading` (kept in `briefFile`) and was
 // dispatched before the transcript `file` (when that carries it too), or at all when there is no transcript or `file` does not
 // carry it. Only the files written since the brief was made can carry it, so only those are opened. `command`: review or periodic.
-export function judgeFirst({ projectsRoot, wrapper, heading, briefFile, since, file, reviewer, command }) {
+// `reportless`: a transcript that ends with no report refuses nothing; the first of those, with its digest, is returned.
+export function judgeFirst({ projectsRoot, wrapper, heading, briefFile, since, file, reviewer, command, reportless = false }) {
   const given = file ? dispatchOf(file, heading, briefFile) : null, own = given?.carries ? given : null, from = Date.parse(since) - CLOCK_MS;
-  let root; try { root = realpathSync(projectsRoot); } catch { return; }
-  const waiting = foldersOf(root).flatMap(foldersOf).flatMap(session => {
+  let root; try { root = realpathSync(projectsRoot); } catch { return null; }
+  const found = foldersOf(root).flatMap(foldersOf).flatMap(session => {
     const folder = join(session, 'subagents');
     let names; try { names = readdirSync(folder).filter(name => SUBAGENT.test(name)); } catch { return []; }
     return names.map(name => join(folder, name)).flatMap(path => { try { return statSync(path).mtimeMs >= from && agentTypeOf(path) === wrapper ? [dispatchOf(path, heading, briefFile)] : []; } catch { return []; } });
   }).filter(other => other.carries && (!own || (other.file !== own.file && earlier(other, own)))).sort((a, b) => earlier(a, b) ? -1 : 1);
-  need(!waiting.length, `${waiting.map(item => plain(item.file)).join(', ')} ${waiting.length > 1 ? 'carry' : 'carries'} ${reviewer}'s latest brief${own ? ' and began before this transcript' : given ? ', which the transcript given does not carry' : ''}, and no record judged ${waiting.length > 1 ? 'them' : 'it'}. Judge ${waiting.length > 1 ? 'the first' : 'it'} with: rw-batch.mjs ${command} --reviewer ${reviewer} --transcript <that file> --instance <instance-root>; that uses the attempt, and a reviewer that stopped without a report is judged REVIEW_NO_REPORT. --no-answer is for a dispatch that left no transcript. Nothing was recorded`);
+  const read = reportless ? found.map(item => { const text = readFileSync(item.file, 'utf8'); return { file: realpathSync(item.file), digest: bytesDigest(text), report: lastReportOf(assistantOf(entriesOf(text))).report }; }) : [];
+  const waiting = reportless ? found.filter((_, i) => read[i].report) : found;
+  need(!waiting.length, `${waiting.map(item => plain(item.file)).join(', ')} ${waiting.length > 1 ? 'carry' : 'carries'} ${reviewer}'s latest brief${own ? ' and began before this transcript' : given ? ', which the transcript given does not carry' : ''}, and no record judged ${waiting.length > 1 ? 'them' : 'it'}. Judge ${waiting.length > 1 ? 'the first' : 'it'} with: rw-batch.mjs ${command} --reviewer ${reviewer} --transcript <that file> --instance <instance-root>; that uses the attempt, and a reviewer that stopped without a report is judged REVIEW_NO_REPORT. --no-answer is for a dispatch that left no transcript${command === 'review' ? '' : ', or one that ends with no report'}. Nothing was recorded`);
+  return read.length ? { file: read[0].file, digest: read[0].digest } : null;
 }
 
 // The lines a Read result returns, each after its number and a tab, numbered one after another.
@@ -176,7 +181,7 @@ export function evidenceOf({ transcript, text, projectsRoot, wrapper, reviewer, 
   const entries = entriesOf(text);
   const prompt = textOf(entries.find(entry => entry.type === 'user')?.message?.content);
   if (prompt.trimStart().startsWith('[Workflow harness')) gap('REVIEW_WORKFLOW_AGENT', 'The transcript starts with a task relayed by the workflow harness: the reviewer was not dispatched by the PM');
-  const assistant = entries.filter(entry => entry.type === 'assistant' && entry.message && Array.isArray(entry.message.content));
+  const assistant = assistantOf(entries);
   // A Read counts when its result is not an error: once for media, and together the Reads of a text file cover each of its lines.
   const succeeded = new Map(entries.filter(entry => entry.type === 'user' && Array.isArray(entry.message?.content))
     .flatMap(entry => entry.message.content.filter(block => block?.type === 'tool_result' && block.is_error !== true).map(block => [block.tool_use_id, textOf(block.content)])));

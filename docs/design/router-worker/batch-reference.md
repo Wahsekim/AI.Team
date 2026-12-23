@@ -1792,6 +1792,11 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   timed out is kept unclaimed and nothing is printed to dispatch (exit 2).
   Brief again, or send that brief as it stands with
   `review-brief --reviewer R --instance <root> --dispatch`.
+- **Lifecycle entry.** With the setting frozen on, a `review-brief` that made
+  a reviewer call, or prints an internal prompt, names on standard error the
+  `- Review:` line its lifecycle entry needs, by the attempt the verdict has or
+  will get, and the `lifecycle-entry.mjs open` command. The kit does not write
+  the entry. With the setting frozen off nothing is added.
 - **`review`.** `review --transcript` and `review --no-answer` refuse a brief
   whose current claim is external, and, while routing is on, one with no
   claim; after the fallback claim they work as before, with both internal
@@ -2380,7 +2385,8 @@ What no trigger flags is read by Security once and Architect once every
   counted once. A final line is `accepted`, `not-obtained` or
   `nothing-to-review`. A refused attempt counts nothing.
 - **Due.** `before` refuses with `PERIODIC_REVIEW_DUE` while any reviewer's count
-  is at the interval or above, and names the commands. It checks this after the
+  is at the interval or above, and names the commands. A smoke batch is exempt.
+  It checks this after the
   settlement of earlier batches, so a PM settles first.
 - **Scope.** `periodic-brief --reviewer R` runs only between batches (no
   `rw-batch.json` or `rw-batch-after.json`) and only when R is due. Its scope is
@@ -2400,9 +2406,18 @@ What no trigger flags is read by Security once and Architect once every
 - **Review state.** The first brief arms the review state of the write
   boundary with `periodic: true` and the period id (`periodic-<time>`) as its
   run id; the hook bounds both reviewers as in a batch review. While it is open
-  no batch, switch or change of limits starts; `settle` of an archived batch
-  still runs. It closes when no reviewer is due any more. `abort` ends it; the
-  review is then still due.
+  no batch but a smoke, no switch and no change of limits starts; `settle` of an
+  archived batch still runs. It closes when no reviewer is due any more. `abort`
+  ends it when no batch is open; the review is then still due.
+- **A smoke batch beside it.** A batch whose one ticket is `SMOKE-<n>` and
+  writes only under `docs/kit-smoke/migrations/` opens, runs and settles while
+  the periodic review is open. The boundary of the smoke keeps the review's id
+  and reviewers in `suspended`, and the hook bounds those reviewers all along.
+  When the smoke closes, is aborted or could not start, the boundary is the
+  review's again, byte for byte. The smoke's commit enters neither the count
+  nor a brief. `periodic-brief` and `periodic` refuse while the smoke is open; a
+  reviewer dispatched before it is judged after it. An open outside review or
+  deepening scan holds a smoke batch as it holds any other.
 - **Nothing to review.** When every counted ticket was passed by R's triggered
   reviews, `periodic-brief` records `nothing-to-review` at once and prints the
   line instead of a brief.
@@ -2411,7 +2426,7 @@ What no trigger flags is read by Security once and Architect once every
   each text or media file, every rule per ticket, RED only with a failed rule,
   a fix and a control per failed rule). A refused report is briefed and
   dispatched once more, to a new agent as in a batch review; the second
-  failure, or `--no-answer` twice, is
+  failure, or `--no-answer` twice with a new brief between, is
   `not-obtained`. Attempts are counted per reviewer over the same pending
   commits, so an `abort` between them, which gives the review a new period id,
   does not reset the count.
@@ -2424,6 +2439,13 @@ What no trigger flags is read by Security once and Architect once every
   judgment and says to brief again, and the new brief is then made with the
   files as they stand; or when the earlier kit made it (no `links` on its
   tickets).
+- **No answer.** B3 differs here, and for an outside review and a deepening
+  scan: `--no-answer` is also accepted when every transcript that carries the
+  latest brief ends with no report, as for a reviewer that was stopped. The kit
+  reads the transcripts to decide; the PM's reason is only recorded. One
+  transcript that ends with a report, valid or not, refuses it and is named: it
+  is judged with `--transcript`. The line records the first such transcript,
+  and the attempt is used.
 - **Holds nothing.** No commit is touched. Each RED or AMBER ticket of an
   accepted report is a finding, with its commits, failed rules, fix and proposed
   control, for the PM to file as a ticket. Owner answer of 2026-11-20: a review
@@ -2471,7 +2493,8 @@ periodic review does, with these differences.
   Architect's only (`--reviewer architect` is accepted, since the kit's
   shared messages may give it).
 - **Review state.** The brief arms the review state as a periodic brief does,
-  with the scan id (`scan-<time>`): while it is open no batch opens, until the
+  with the scan id (`scan-<time>`): while it is open no batch opens, a smoke
+  included, until the
   Architect has an outcome; `abort` ends it and the scan stays due.
 - **Brief.** Heading `# Deepening scan brief: architect, scan <id>, attempt
   <n>`, kept in `reviews/briefs/<scan id>/architect-<n>.md`. It holds the
@@ -2827,6 +2850,11 @@ with `team-mode.mjs boundary` (mode-switch.md, "Rebuilding the write boundary").
 
 A "before" that finds this team's lock with no batch record, or a boundary
 that is not closed, refuses and names `abort`.
+
+When the batch is a smoke that ran beside an open periodic review, `abort`
+gives the boundary back to that review: `boundary` is `periodic-review-open`
+and `next` says so. The same holds for a smoke's "before" that died. A second
+`abort`, with no batch open, ends the review.
 
 Its output's `lockReleased` is `true` when it released this team's lock,
 `"already-free"` when no lock was held (`after` releases it when it closes a

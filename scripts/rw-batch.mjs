@@ -8,7 +8,8 @@
 // BATCH.json: {"tickets": [{"id", "title", "goal", "acceptance": [...], "paths": [...], "estimate": {"execTokens", "checkTokens", "reworkTokens", "outputTokens"}, "methods": {"check": "<method id>" | "none"}}],
 //              "verificationCommands": [...], "sensitivePaths": [...], "nextLifecycleNumber"?: n, "runId"?, "date"?}
 // abort --instance <instance-root>
-//   Clears a batch that will not be run, or what a "before" that died left behind. Also ends a review. A batch that
+//   Clears a batch that will not be run, or what a "before" that died left behind. Also ends a review; the periodic review a
+//   smoke batch ran beside stays open, and a second abort ends it. A batch that
 //   "after" closed is archived; each ticket flagged for review that no review passed is saved as a patch under
 //   reviews/held/<run id>/ and taken out of the work tree.
 // left --instance <instance-root> [--run <run id>]
@@ -36,6 +37,7 @@
 // review-brief --reviewer <security|architect> --instance <instance-root> [--ticket <id> ...]
 //   For a batch in review: runs the confirmed verification commands, prints the reviewer's brief and records it,
 //   sealed, in rw-batch-review-<reviewer>.json. --ticket adds an elective review, which binds like a required one.
+//   With the external reviewer on for the batch, standard error names the lifecycle entry the call needs and the command that opens it.
 // review --reviewer <security|architect> --transcript <agent-*.jsonl> | --agent <agent id> --instance <instance-root> [REPORT.json]
 //   Judges the reviewer's report from its own session transcript and records the verdict in rw-batch-reviews.json.
 //   --agent takes the agent id the Agent tool returned in the place of the file: <projects>/*/*/subagents/agent-<id>.jsonl, exactly one.
@@ -66,7 +68,8 @@
 //   Judges the periodic report like a batch review and appends it to reviews/periodic.jsonl; holds nothing. Exit 0 when
 //   accepted, 2 when refused or not obtained. --meter (measure-spawn.mjs --json) records the call's tokens.
 // periodic --no-answer "<reason>" --reviewer <security|architect> --instance <instance-root>
-//   Records an attempt that brought no answer. Not obtained twice is reported to the owner and stops no batch.
+//   Records an attempt that brought no answer: no transcript carries the brief, or each that does ends with no report; the kit reads
+//   them and refuses otherwise. Not obtained twice is reported to the owner and stops no batch.
 // outside-brief --reviewer <security|architect> --instance <instance-root> [--commit <sha> ...]
 //   Between batches (ADR 0011, amendments of 2026-12-01 and 2026-12-02): prints and records one brief, each commit's diff in it, over
 //   the commits made on the product outside the kit that no accepted outside review of the reviewer judged and whose paths the review
@@ -211,7 +214,7 @@ if (process.argv[2] === 'review-brief') {
   }
   if (!options['--reviewer'] || !options['--instance']) { console.error(USAGE); process.exit(1); }
   const root = resolve(options['--instance']), made = await routeBrief({ teamRoot: join(root, 'kit'), instanceRoot: root, reviewer: options['--reviewer'], tickets: options['--ticket'], dispatch });
-  for (const line of [made.notice, made.unclaimed, made.fallback]) if (line) console.error(line);
+  for (const line of [made.notice, made.unclaimed, made.fallback, made.entry]) if (line) console.error(line);
   // An external first answer is judged here: its verdict is printed as review prints one. A brief kept unclaimed prints nothing to dispatch.
   if (made.errors) print(made); else if (made.verdict) { print(made.verdict); if (made.verdict.outcome !== 'accepted') process.exitCode = 2; }
   else if (made.prompt) await new Promise(done => process.stdout.write(made.prompt, done)); else process.exitCode = 2;

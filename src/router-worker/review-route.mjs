@@ -162,6 +162,14 @@ async function openClaim(context, dispatch) {
   return send(context, latest, null);
 }
 
+// The entry agents/lifecycle.template.md (Review entries) asks for this call, by the attempt its verdict has or will get. A brief
+// that launched nothing needs none.
+function withEntry({ instance, batch, reviewer }, made) {
+  if (!made.verdict && !made.prompt) return made;
+  const attempt = made.verdict?.attempt ?? verdictsOf(instance, batch.runId).filter(entry => entry.reviewer === reviewer).length + 1, call = `${batch.runId} ${reviewer} attempt ${attempt}`;
+  return { ...made, entry: `This reviewer call needs a lifecycle entry of its own, with the line "- Review: ${call}"; the kit does not write it. Once reconcile-run.mjs has written the entries of the batch, open it with: node kit/scripts/lifecycle-entry.mjs open --instance <instance-root> --role ${reviewer} --name "<display name>" --brief "<scope>" --method none --estimate <tokens> --sub-decisions <n> --review "${call}"` };
+}
+
 export async function routeBrief({ teamRoot, instanceRoot, reviewer, tickets = [], dispatch = false, testOnly = {} }) {
   let instance = null, opened = null;
   try { instance = instanceOf(resolve(teamRoot), instanceRoot); opened = openBatch(teamRoot, instanceRoot); } catch { /* reviewBrief says why */ }
@@ -170,7 +178,7 @@ export async function routeBrief({ teamRoot, instanceRoot, reviewer, tickets = [
   if (!setting) return dispatch ? refuse(new Refusal('--dispatch sends a brief kept unclaimed by the external reviewer\'s routing, which is off for this batch: review-brief prints every brief to dispatch')) : reviewBrief({ teamRoot, instanceRoot, reviewer, tickets, opened });
   const context = { teamRoot, instanceRoot, instance, batch, reviewer, setting, testOnly, product: batch.productRoot };
   try {
-    return await leased(context, async () => {
+    return withEntry(context, await leased(context, async () => {
       // Decision 18: no call runs while the lease is held, so a recorded call with no result was stopped. Settled first, its
       // failure decides every route below.
       settleStopped(instance, batch.runId);
@@ -180,7 +188,7 @@ export async function routeBrief({ teamRoot, instanceRoot, reviewer, tickets = [
       if (made.errors) return made;
       if (made.notice) return { notice: made.notice, unclaimed: `Nothing launched: ${reviewer}'s brief ${made.record.attempt} is kept unclaimed. Brief again with: rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root>, or send it as it stands with: rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root> --dispatch` };
       return send(context, made.record, made.made);
-    });
+    }));
   } catch (error) { return refuse(error); }
 }
 const refuse = error => ({ errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The review could not be routed: ${error?.code ?? error?.message}` }] });

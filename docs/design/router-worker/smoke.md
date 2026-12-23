@@ -34,6 +34,9 @@ The sensitive paths come from the newest archived batch, or `--sensitive`.
 not the top of a Git repository, the product's default branch and an empty
 `allowedCommands`, and says what to do.
 
+An open or due periodic review does not hold the smoke, and the smoke does not
+end or change it. An open outside review or deepening scan does hold it.
+
 Then follow the steps it prints: `before SMOKE-BATCH.json --receipt`, the
 Workflow tool by the receipt's `scriptPath`, `after`, `reconcile-run.mjs`,
 `review-brief` and `review` for each reviewer, `resolve`, `commit`,

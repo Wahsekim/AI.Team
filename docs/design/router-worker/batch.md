@@ -279,7 +279,7 @@ usage cannot be measured (its transcripts are gone) is marked with
 ## Periodic review
 
 When `before` refuses with `PERIODIC_REVIEW_DUE`, a reviewer's count of
-committed tickets reached the interval set in the charter. Between batches,
+committed tickets reached the charter's interval. Between batches,
 for that reviewer R:
 
 1. `periodic-brief --reviewer R` prints the dispatch prompt, or records
@@ -287,10 +287,10 @@ for that reviewer R:
 2. Dispatch R's wrapper with it, as in a batch review.
 3. `periodic --reviewer R --transcript <path> --meter METER.json`.
 4. A refused report is briefed once more and dispatched to a new agent;
-   `periodic --no-answer "<reason>"` for a dispatch with no transcript.
+   `periodic --no-answer "<reason>"` when no transcript holds a report.
 
-It holds no commit. Each RED or AMBER ticket of an accepted report is a
-finding for the PM to file as a ticket. Detail:
+It holds no commit and no smoke batch. Each RED or AMBER ticket of an
+accepted report is a finding for the PM to file. Detail:
 [Periodic review](batch-reference.md#periodic-review).
 
 **Commits made outside a batch** (attended work, a receipt's
