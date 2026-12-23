@@ -12,7 +12,7 @@ import { periodicBrief, judgePeriodic, recordPeriodicNoAnswer, hardeningInterval
 import { proposeRearm, rearmBoundary } from '../src/router-worker/rearm.mjs';
 import { readBoundary, decideCall } from '../src/router-worker/write-boundary.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, reportOf, failing, changed, briefReads, flaggedReads } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, reportOf, failing, changed, briefReads, flaggedReads, codePassed, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 // A live team whose charter sets the interval to `interval` committed tickets.
 function team(t, interval = 2) {
@@ -25,18 +25,18 @@ function team(t, interval = 2) {
     periodicLines: () => f.lines('reviews/periodic.jsonl') };
 }
 const settled = (f, runId) => assert.equal(markNotMetered({ ...f.common, reason: 'fixture', runId }).errors, undefined);
-// A batch run, reviewed and passed by Security when flagged, committed and marked as not metered.
+// A batch run, reviewed and passed by each reviewer it is flagged for, committed and marked as not metered.
 async function committed(f, tickets) {
   const { open, after } = await runBatch(f, tickets, edits(tickets.flatMap(entry => entry.paths)));
   const flagged = ['security', 'architect'].filter(reviewer => after.reviews?.[reviewer]);
   for (const reviewer of flagged) assert.equal(f.judge(reviewer, transcriptOf(f, f.brief(reviewer))).outcome, 'accepted');
-  if (flagged.length) assert.equal(f.resolve().errors, undefined);
+  codePassed(f); assert.equal(f.resolve().errors, undefined);
   const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   settled(f, open.runId);
   return done;
 }
 const next = f => f.before(batchOf(ticket('US-99', ['src/next.js'])));
-// Two committed tickets: US-01 flagged for Security by the kit's sensitive-word trigger and passed, US-02 flagged by none.
+// Two committed tickets: US-01 flagged for Security by the kit's sensitive-word trigger and passed, US-02 flagged for the code reviewer only.
 async function due(t) {
   const f = team(t);
   const done = await committed(f, [ticket('US-01', ['src/authz.js']), ticket('US-02', ['src/list/view.js'])]);
@@ -76,7 +76,7 @@ test('tickets the kit committed before a failed commit and abort are counted, on
   const f = team(t, 1);
   writeFileSync(join(f.product, '.git/hooks/pre-commit'), `#!/bin/sh\ngit diff --cached --name-only | grep -q two.js && exit 1\nexit 0\n`); chmodSync(join(f.product, '.git/hooks/pre-commit'), 0o755);
   const { open } = await runBatch(f, [ticket('US-01', ['src/one.js']), ticket('US-02', ['src/two.js'])], edits(['src/one.js', 'src/two.js']));
-  assert.ok(f.commit().errors, 'the hook stops the second commit');
+  codeReviewed(f); assert.ok(f.commit().errors, 'the hook stops the second commit');
   const left = abortBatch(f.common); assert.equal(left.commitsMade.length, 1, JSON.stringify(left));
   settled(f, open.runId);
   const sha = git(f.product, 'rev-parse', 'HEAD').trim();
@@ -122,6 +122,7 @@ test('the committed ticket that reaches the interval makes before refuse, naming
   const f = team(t);
   await committed(f, [ticket('US-01', ['src/one.js'])]);
   const second = await runBatch(f, [ticket('US-02', ['src/two.js'])], edits(['src/two.js']));
+  codeReviewed(f);
   assert.match(refusal(f.periodicBrief('security')).reason, /batch is open/);
   assert.equal(f.commit().errors, undefined); settled(f, second.open.runId);
   const refused = refusal(await next(f));

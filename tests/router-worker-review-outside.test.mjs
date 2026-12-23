@@ -2,14 +2,14 @@
 // with its diff, for the reviewers their paths trigger, judged like a periodic review, and count toward the periodic interval.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { outsideNow } from '../src/router-worker/batch.mjs';
 import { outsideBrief, judgeOutside, recordOutsideNoAnswer, periodicBrief, periodicDue } from '../src/router-worker/review-periodic.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, reportOf, failing, changed, briefReads, flaggedReads } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, reportOf, failing, changed, briefReads, flaggedReads, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 function team(t, interval = 25) {
   const f = live(t);
@@ -28,7 +28,7 @@ function byHand(f, path, text = `// ${path} by hand\n`) {
 }
 async function committed(f, tickets, fields) {
   const { open } = await runBatch(f, tickets, edits(tickets.flatMap(entry => entry.paths)), fields);
-  const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors));
+  codeReviewed(f); const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   assert.equal(markNotMetered({ ...f.common, reason: 'fixture', runId: open.runId }).errors, undefined);
   return done;
 }
@@ -36,9 +36,12 @@ const next = f => f.before(batchOf(ticket('US-99', ['src/next.js'])));
 // A reviewer dispatched with the short prompt: it Reads the brief from its file, `limit` lines a Read, then each flagged file.
 const byFile = (f, made, limit) => transcriptOf(f, made, { prompt: made.prompt, reads: [...briefReads(made, limit), ...flaggedReads(f, made)],
   handback: `Review done.\n\n\`\`\`json\n${JSON.stringify(reportOf(made), null, 2)}\n\`\`\`\n` });
+// The code reviewer's turn of an outside review, for a test about the other two: it is briefed and accepts.
+const codeOutside = f => assert.equal(f.outside('code', transcriptOf(f, f.outsideBrief('code'))).outcome, 'accepted');
+const every = path => ({ reviewer: 'code', trigger: 'kit.every-change', path });
 const projectTrigger = (f, id, glob) => writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [{ id, reviewers: ['security'], match: { glob: [glob] } }], rules: [], adrs: [] }));
 
-test('a commit made outside the kit after a batch is briefed with no flag, judged by both reviewers, and the review closes', async t => {
+test('a commit made outside the kit after a batch is briefed with no flag, judged by each reviewer, and the review closes', async t => {
   const f = team(t);
   await committed(f, [ticket('US-01', ['src/one.js'])]);
   const sha = byHand(f, 'migrations/hand.sql');
@@ -53,10 +56,11 @@ test('a commit made outside the kit after a batch is briefed with no flag, judge
   assert.match(refusal(await next(f)).reason, /An outside review \(outside-\S+\) is not over.*rw-batch\.mjs outside-brief/);
   assert.match(refusal(periodicBrief({ ...f.common, reviewer: 'security' })).reason, /An outside review .* is not over/);
   const judged = f.outside('security', transcriptOf(f, security));
-  assert.deepEqual([judged.outcome, judged.passed, judged.next], ['accepted', [sha], 'Still to review: architect; brief with: rw-batch.mjs outside-brief --reviewer <reviewer> --instance <instance-root>']);
+  assert.deepEqual([judged.outcome, judged.passed, judged.next], ['accepted', [sha], 'Still to review: architect, code; brief with: rw-batch.mjs outside-brief --reviewer <reviewer> --instance <instance-root>']);
   assert.equal(f.outside('architect', transcriptOf(f, f.outsideBrief('architect'))).outcome, 'accepted');
+  codeOutside(f);
   assert.equal(f.state(), 'closed', 'each reviewer has an outcome: the review state closes');
-  assert.deepEqual(f.outsideLines().map(line => [line.stage, line.reviewer, line.outcome, line.counted]), [['outside-review', 'security', 'accepted', [sha]], ['outside-review', 'architect', 'accepted', [sha]]]);
+  assert.deepEqual(f.outsideLines().map(line => [line.stage, line.reviewer, line.outcome, line.counted]), [['outside-review', 'security', 'accepted', [sha]], ['outside-review', 'architect', 'accepted', [sha]], ['outside-review', 'code', 'accepted', [sha]]]);
   assert.match(f.ledger(), /OUTSIDE REVIEW outside-\S+ security ACCEPTED \(attempt 1\): 1 commit\(s\) made outside the kit reviewed, no finding; nothing is held/);
   assert.match(refusal(f.outsideBrief('security')).reason, /No commit made outside the kit is left for security to review/, 'a judged commit is not briefed again');
   assert.equal((await next(f)).errors, undefined);
@@ -78,6 +82,7 @@ test('a commit made before the first batch is named with --commit; a kit commit,
   const record = JSON.parse(f.read('rw-outside-review-architect.json')).entries.at(-1), architect = { record, brief: f.read(`reviews/briefs/${record.id}/architect-1.md`) };
   assert.deepEqual(record.counted, [early]);
   assert.equal(f.outside('architect', transcriptOf(f, architect)).outcome, 'accepted');
+  codeOutside(f);
   const kit = (await committed(f, [ticket('US-01', ['src/one.js'])])).commits[0].sha;
   assert.match(refusal(f.outsideBrief('security', [kit])).reason, /was committed by the kit in a batch/);
 });
@@ -139,6 +144,7 @@ test('commits made outside the kit count toward the periodic review; one a revie
   const outside = f.outsideBrief('security');
   assert.equal(f.outside('security', transcriptOf(f, outside)).outcome, 'accepted');
   assert.equal(f.outside('architect', transcriptOf(f, f.outsideBrief('architect'))).outcome, 'accepted');
+  codeOutside(f);
   const security = periodicBrief({ ...f.common, reviewer: 'security' });
   assert.equal(security.errors, undefined, JSON.stringify(security.errors));
   assert.deepEqual(security.record.counted, [kit, sha], 'both commits are counted');
@@ -157,7 +163,8 @@ test('a failed rule in an outside review is a finding for the PM; no commit is t
   assert.equal(f.outside('architect', transcriptOf(f, architect, { reads: [] })).outcome, 'refused');
   assert.equal(f.outsideBrief('architect').record.attempt, 2);
   const second = f.silent('architect', 'the dispatch left no transcript');
-  assert.deepEqual([second.outcome, second.next], ['not-obtained', 'The outside review by architect was not obtained: report it to the owner. The outside review is over; the next batch may open']);
+  assert.deepEqual([second.outcome, second.next], ['not-obtained', 'The outside review by architect was not obtained: report it to the owner. Still to review: code; brief with: rw-batch.mjs outside-brief --reviewer <reviewer> --instance <instance-root>']);
+  codeOutside(f);
   assert.equal(f.state(), 'closed');
 });
 
@@ -191,8 +198,8 @@ test('each reviewer is briefed on the commits whose paths trigger it, as a ticke
   const security = f.outsideBrief('security');
   assert.equal(security.errors, undefined, JSON.stringify(security.errors));
   assert.deepEqual([security.record.tickets.map(item => item.shas), security.record.counted], [[[login]], [login, lint, notes]], 'security reads the commit that triggers it, and no other');
-  assert.deepEqual(security.record.triggers, [{ sha: login, required: ['security'], because: [{ reviewer: 'security', trigger: 'kit.sensitive-word', path: 'src/session/login.js' }] },
-    { sha: lint, required: ['architect'], because: [{ reviewer: 'architect', trigger: 'kit.lint-test-config', path: 'eslint.config.js' }] }, { sha: notes, required: [], because: [] }]);
+  assert.deepEqual(security.record.triggers, [{ sha: login, required: ['security', 'code'], because: [{ reviewer: 'security', trigger: 'kit.sensitive-word', path: 'src/session/login.js' }, every('src/session/login.js')] },
+    { sha: lint, required: ['architect', 'code'], because: [{ reviewer: 'architect', trigger: 'kit.lint-test-config', path: 'eslint.config.js' }, every('eslint.config.js')] }, { sha: notes, required: ['code'], because: [every('docs/notes.md')] }]);
   assert.match(security.brief, /^Review: required \(kit\.sensitive-word on src\/session\/login\.js\)$/m);
   assert.ok(!security.brief.includes(join(f.product, 'eslint.config.js')) && !security.brief.includes(join(f.product, 'docs/notes.md')), 'the other commits are not in its brief');
   assert.match(security.notice, new RegExp(`Not in this brief: .*${lint.slice(0, 8)} \\(eslint\\.config\\.js\\); ${notes.slice(0, 8)} \\(docs/notes\\.md\\)`));
@@ -204,6 +211,7 @@ test('each reviewer is briefed on the commits whose paths trigger it, as a ticke
   const record = JSON.parse(f.read('rw-outside-review-architect.json')).entries.at(-1), architect = { record, brief: f.read(`reviews/briefs/${record.id}/architect-1.md`) };
   assert.deepEqual(record.tickets.map(item => item.shas), [[lint]]);
   assert.equal(f.outside('architect', transcriptOf(f, architect)).outcome, 'accepted');
+  codeOutside(f);
   assert.equal(f.state(), 'closed');
   const periodic = periodicBrief({ ...f.common, reviewer: 'security' });
   assert.equal(periodic.errors, undefined, JSON.stringify(periodic.errors));
@@ -221,10 +229,10 @@ test('a reviewer no commit triggers gets no brief: the kit records the commits a
   const said = JSON.parse(cli.stdout);
   assert.deepEqual([said.outcome, said.counted, said.briefDigest, said.passed], ['not-triggered', [scan, rates, notes], null, []]);
   assert.deepEqual(said.triggers.map(entry => [entry.sha, entry.required, entry.because.map(item => item.trigger ?? item.declared)]),
-    [[scan, ['security'], ['scan-config']], [rates, ['security'], ['sensitivePath:billing']], [notes, [], []]], 'the project part of the list and the sensitive paths a batch froze decide as in a batch');
+    [[scan, ['security', 'code'], ['kit.every-change', 'scan-config']], [rates, ['security', 'code'], ['kit.every-change', 'sensitivePath:billing']], [notes, ['code'], ['kit.every-change']]], 'the project part of the list and the sensitive paths a batch froze decide as in a batch');
   assert.match(said.next, new RegExp(`^No brief was made for architect.*${scan.slice(0, 8)} \\(\\.scan\\.toml\\); ${rates.slice(0, 8)} \\(billing/rates\\.js\\); ${notes.slice(0, 8)} \\(docs/notes\\.md\\).*periodic review`));
   assert.equal(f.state(), 'closed', 'no review state is entered for a reviewer that is not asked');
-  assert.ok(!existsSync(join(f.root, 'rw-outside-review-architect.json')) && !existsSync(join(f.root, 'reviews/briefs')), 'no brief is made');
+  assert.ok(!existsSync(join(f.root, 'rw-outside-review-architect.json')) && !readdirSync(join(f.root, 'reviews/briefs')).some(name => name.startsWith('outside-')), 'no brief is made');
   assert.match(f.ledger(), new RegExp(`OUTSIDE REVIEW outside-\\S+ architect NOT TRIGGERED: .*${scan.slice(0, 8)}, ${rates.slice(0, 8)}, ${notes.slice(0, 8)}`));
   assert.match(refusal(f.outsideBrief('architect')).reason, /No commit made outside the kit is left for architect/, 'the recorded decision is not made again');
   const security = f.outsideBrief('security');
@@ -234,13 +242,14 @@ test('a reviewer no commit triggers gets no brief: the kit records the commits a
   assert.match(security.brief, /^Review: required \(declared sensitivePath:billing on billing\/rates\.js\)$/m);
   assert.equal(f.outside('security', transcriptOf(f, security)).outcome, 'accepted');
   assert.equal(f.outsideBrief('architect').outcome, 'nothing-to-review', 'the review security opened ends for architect with nothing left to read');
+  codeOutside(f);
   assert.equal(f.state(), 'closed');
   const more = byHand(f, 'docs/more.md');
   for (const reviewer of ['security', 'architect']) {
     const none = f.outsideBrief(reviewer);
-    assert.deepEqual([none.outcome, none.counted, none.triggers], ['not-triggered', [more], [{ sha: more, required: [], because: [] }]], `a commit that triggers neither reviewer is recorded as such for ${reviewer}`);
+    assert.deepEqual([none.outcome, none.counted, none.triggers], ['not-triggered', [more], [{ sha: more, required: ['code'], because: [every('docs/more.md')] }]], `a commit that triggers neither reviewer is recorded as such for ${reviewer}`);
   }
-  assert.deepEqual(f.outsideLines().map(line => [line.reviewer, line.outcome]), [['architect', 'not-triggered'], ['security', 'accepted'], ['architect', 'nothing-to-review'], ['security', 'not-triggered'], ['architect', 'not-triggered']]);
+  assert.deepEqual(f.outsideLines().map(line => [line.reviewer, line.outcome]), [['architect', 'not-triggered'], ['security', 'accepted'], ['architect', 'nothing-to-review'], ['code', 'accepted'], ['security', 'not-triggered'], ['architect', 'not-triggered']]);
   writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [], rules: [], adrs: [] }));
   byHand(f, '.scan.toml', 'changed\n');
   assert.equal(f.outsideBrief('security').outcome, 'not-triggered');
@@ -300,6 +309,7 @@ test('a brief whose diff holds lines like a brief\'s markers, lines too long to 
   const judged = f.outside('security', byFile(f, small, 25));
   assert.deepEqual([judged.outcome, judged.refusals], ['accepted', []], JSON.stringify(judged.refusals ?? judged.errors));
   assert.equal(f.outside('architect', transcriptOf(f, f.outsideBrief('architect'))).outcome, 'accepted', 'the same diff carried in the prompt is accepted too');
+  codeOutside(f);
   byHand(f, 'migrations/two.sql', 'drop table gone;\n');
   writeFileSync(join(f.product, 'migrations/one.sql'), rows('one')); writeFileSync(join(f.product, 'migrations/two.sql'), rows('two'));
   git(f.product, 'add', '-A'); git(f.product, 'commit', '-q', '-m', 'two large files');

@@ -9,7 +9,7 @@ import { digest } from '../src/loop/contracts.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { recordDelivery, deliveryOf } from '../src/router-worker/batch-deliver.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { live, ticket, refusal, runBatch, batchOf, edits, checker } from './fixtures/router-worker/review.mjs';
+import { live, ticket, refusal, runBatch, batchOf, edits, checker, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 // A team whose product has a remote, a bare repository standing for the forge, with main as its default branch.
 function remoted(t) {
@@ -20,7 +20,8 @@ function remoted(t) {
 }
 // One batch run, committed and settled, as the PM leaves it before delivering it.
 async function settled(f, agents, tickets = [ticket('US-01', ['src/list/a.js'])], files = edits(tickets.flatMap(entry => entry.paths))) {
-  const { open } = await runBatch(f, tickets, files, {}, agents);
+  const { open, after } = await runBatch(f, tickets, files, {}, agents);
+  if (after.commits.length) codeReviewed(f);
   const done = f.commit();
   assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
@@ -170,6 +171,7 @@ test('a batch settled before the kit recorded delivery does not block', async t 
 test('a product with no remote at settle has nothing to deliver to, even once a remote is added', async t => {
   const f = live(t);
   const { open } = await runBatch(f, [ticket('US-01', ['src/list/a.js'])], edits(['src/list/a.js']));
+  codeReviewed(f);
   assert.equal(f.commit().errors, undefined);
   assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
   assert.deepEqual(JSON.parse(readFileSync(join(f.root, 'batches', open.runId, 'settlement.json'), 'utf8')).delivery.remotes, []);

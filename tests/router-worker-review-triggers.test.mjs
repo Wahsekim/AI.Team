@@ -41,23 +41,23 @@ async function archive(f, open) {
   assert.equal(markNotMetered({ teamRoot: f.kit, instanceRoot: f.root, reason: 'test', runId: open.runId }).errors, undefined);
 }
 
-test('after flags a dependency manifest for both reviewers and a path naming auth for Security, and commits as before', async t => {
+test('after flags a dependency manifest for Security and the Architect, a path naming auth for Security, and every change for the code reviewer', async t => {
   const after = await closed(t, [ticket('US-01', ['package.json']), ticket('US-02', ['src/authz.js']), ticket('US-03', ['src/list/view.js'])],
     { 'package.json': '{"dependencies":{"x":"1"}}\n', 'src/authz.js': 'export const can = () => true;\n', 'src/list/view.js': 'view\n' });
   const [manifest, auth, plain] = after.tickets;
-  assert.deepEqual(manifest.review.required, ['security', 'architect']);
-  assert.deepEqual(manifest.review.because, [{ reviewer: 'security', trigger: 'kit.dependency-manifest', path: 'package.json' }, { reviewer: 'architect', trigger: 'kit.dependency-manifest', path: 'package.json' }]);
+  assert.deepEqual(manifest.review.required, ['security', 'architect', 'code']);
+  assert.deepEqual(manifest.review.because, [{ reviewer: 'security', trigger: 'kit.dependency-manifest', path: 'package.json' }, { reviewer: 'architect', trigger: 'kit.dependency-manifest', path: 'package.json' }, { reviewer: 'code', trigger: 'kit.every-change', path: 'package.json' }]);
   assert.deepEqual(manifest.review.flaggedFiles, ['package.json']); assert.match(manifest.content['package.json'], /^sha256:[a-f0-9]{64}$/);
-  assert.deepEqual(auth.review.required, ['security']); assert.deepEqual(auth.review.because, [{ reviewer: 'security', trigger: 'kit.sensitive-word', path: 'src/authz.js' }]);
-  assert.deepEqual(plain.review, { required: [], because: [], flaggedFiles: [] }); assert.match(plain.content['src/list/view.js'], /^sha256:/);
-  assert.deepEqual(after.reviews, { security: { tickets: ['US-01', 'US-02'] }, architect: { tickets: ['US-01'] } });
+  assert.deepEqual(auth.review.required, ['security', 'code']); assert.deepEqual(auth.review.because, [{ reviewer: 'security', trigger: 'kit.sensitive-word', path: 'src/authz.js' }, { reviewer: 'code', trigger: 'kit.every-change', path: 'src/authz.js' }]);
+  assert.deepEqual(plain.review, { required: ['code'], because: [{ reviewer: 'code', trigger: 'kit.every-change', path: 'src/list/view.js' }], flaggedFiles: ['src/list/view.js'] }); assert.match(plain.content['src/list/view.js'], /^sha256:/);
+  assert.deepEqual(after.reviews, { security: { tickets: ['US-01', 'US-02'] }, architect: { tickets: ['US-01'] }, code: { tickets: ['US-01', 'US-02', 'US-03'] } });
   assert.deepEqual(after.commits.map(commit => commit.ticket), ['US-01', 'US-02', 'US-03'], 'the flags do not gate a commit yet');
 });
 
-test('a batch whose changes match no trigger flags no reviewer; a ticket that changed nothing carries no review', async t => {
+test('a batch whose changes match no other trigger flags the code reviewer alone; a ticket that changed nothing carries no review', async t => {
   const after = await closed(t, [ticket('US-01', ['src/list/view.js']), ticket('US-02', ['src/api/tags.js'])], { 'src/list/view.js': 'view\n' });
-  assert.deepEqual(after.tickets[0].review.required, []); assert.equal(after.tickets[1].review, undefined);
-  assert.deepEqual(after.reviews, {}); assert.equal(after.status, 'clean');
+  assert.deepEqual(after.tickets[0].review.required, ['code']); assert.equal(after.tickets[1].review, undefined);
+  assert.deepEqual(after.reviews, { code: { tickets: ['US-01'] } }); assert.equal(after.status, 'review');
 });
 
 test('before freezes the merged trigger list and logs each trigger or rule added, and each removed for the owner\'s spot review', async t => {
@@ -67,7 +67,7 @@ test('before freezes the merged trigger list and logs each trigger or rule added
   const first = await f.before(one);
   assert.equal(first.errors, undefined, JSON.stringify(first.errors));
   assert.deepEqual(first.review.triggers.map(trigger => trigger.id).slice(-1), ['billing']); assert.ok(first.review.triggers.some(trigger => trigger.id === 'kit.dependency-manifest'));
-  assert.deepEqual(first.review.reviewers, ['security', 'architect']); assert.deepEqual(first.review.adrs, ['decisions/0003-auth.md']); assert.match(first.review.digest, /^sha256:/);
+  assert.deepEqual(first.review.reviewers, ['security', 'architect', 'code']); assert.deepEqual(first.review.adrs, ['decisions/0003-auth.md']); assert.match(first.review.digest, /^sha256:/);
   assert.deepEqual(JSON.parse(f.read(BATCH_FILE)).review, first.review, 'frozen in the batch record');
   assert.equal(first.triggerChanges.previous, null); assert.match(ledger(), /REVIEW TRIGGERS FROZEN.*no earlier list.*owner spot review/);
   await archive(f, first);
@@ -168,7 +168,8 @@ test('the kit triggers cover PHP, .NET, Python, Go and Rust manifests and analyz
 test('a declared-sensitive ticket is reviewed on what was authored, not on the files the team names as generated; a trigger still flags those', t => {
   const f = live(t);
   writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [], rules: [], adrs: [], generated: ['**/*.g.js', 'src/l10n/**'] }));
-  const review = loadReview({ instance: f.root }), flagged = (paths, declared) => flagPaths(review, paths, declared).flaggedFiles;
+  // What the reviewers other than the code reviewer read: that one reads every changed file, generated or not.
+  const review = loadReview({ instance: f.root }), flagged = (paths, declared) => [...new Set(flagPaths(review, paths, declared).because.filter(entry => entry.reviewer !== 'code').map(entry => entry.path))];
   assert.deepEqual(review.generated, ['**/*.g.js', 'src/l10n/**']);
   assert.deepEqual(flagged(['src/a.js', 'src/a.g.js', 'src/l10n/en.js'], ['riskFlag:payments']), ['src/a.js']);
   assert.deepEqual(flagged(['src/a.g.js'], ['riskFlag:payments']), ['src/a.g.js'], 'generated files alone are still reviewed');

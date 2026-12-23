@@ -1,6 +1,6 @@
 # Router/Worker batch review, external reviewer
 
-The protocol an external Security or Architect reviewer follows when the kit sends it a batch in review
+The protocol an external reviewer follows when the kit sends it a batch in review
 (ADR 0011, ADR 0012 Part B). It adds to the role named in the prompt; it replaces none of its obligations.
 
 1. Work from the prompt and the snapshot. The prompt holds the tickets' goals and acceptance, the diff, the

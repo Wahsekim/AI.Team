@@ -535,9 +535,9 @@ commands inside the engine run. A wrong result, a race, a swallowed error or a
 test that proves nothing could pass all of them. A fault found before the
 commit costs one ticket; found later, it also costs the work built on it.
 
-This record decides the review. The kit does not run it yet: until the list of
-reviewers in `config/router-worker/review.json` names `code`, every batch runs
-as before this amendment.
+This record decides the review. The kit runs it from the version whose list of
+reviewers in `config/router-worker/review.json` names `code`; with an earlier
+one, every batch runs as before this amendment.
 
 1. **A third reviewer, `code`.** Every batch that commits at least one ticket
    is reviewed by it before the commits, in one call over all those tickets.

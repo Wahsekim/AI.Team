@@ -11,19 +11,20 @@ import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { proposeLimits, changeLimits, DEFAULT_LIMITS } from '../src/router-worker/switch.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
-import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, codePassed, withRow } from './fixtures/router-worker/review.mjs';
 
 const ENGINE = [12000, 6000, 12000, 6000, 5000];
-// A batch whose first ticket Security reviews and passes; the review state is still open.
+// A batch whose first ticket Security reviews and passes, and whose two tickets the code reviewer passes; the review state is still open.
 async function reviewed(t) {
   const f = live(t), paths = ['src/authz.js', 'src/list/view.js'];
   const { open, guardianBrief } = await runBatch(f, paths.map((path, i) => ticket(`US-0${i + 1}`, [path])), edits(paths));
   const made = f.brief('security'), transcript = transcriptOf(f, made);
   assert.equal(f.judge('security', transcript).outcome, 'accepted');
+  const code = codePassed(f);
   const settle = (meter, extra = {}) => settleBatch({ ...f.common, meter, rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }), ...extra });
-  return { f, open, transcript, wrapper: made.record.wrapper, settle, engine: () => meterOf({ ...f, open, guardianBrief }, ENGINE) };
+  return { f, open, code, transcript, wrapper: made.record.wrapper, settle, engine: () => withRow(meterOf({ ...f, open, guardianBrief }, ENGINE), code) };
 }
-// The reviewer's row as scripts/measure-spawn.mjs writes it for an Agent-tool subagent of the main session.
+// Security's row as scripts/measure-spawn.mjs writes it for an Agent-tool subagent of the main session.
 const withReviewer = (meter, { transcript, wrapper }, tokens) => ({ ...meter, subagents: [...meter.subagents, { agentId: 'a-review', workflowRunId: null, agentType: wrapper, file: transcript, harnessEq: tokens, finished: true }] });
 
 test('a reviewer call over its authorization is recorded and puts the batch in review; the commits stand and the review cost is stated apart', async t => {
@@ -34,12 +35,13 @@ test('a reviewer call over its authorization is recorded and puts the batch in r
   const head = git(f.product, 'rev-parse', 'HEAD').trim();
   const settled = r.settle(meter, { runId: r.open.runId });
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
-  assert.deepEqual(settled.reviews, [{ reviewer: 'security', attempt: 1, transcript: realpathSync(r.transcript), spentTokens: 350000, authorizedTokens: DEFAULT_LIMITS.authorizationPerReviewerCall, overrun: true }]);
-  assert.equal(settled.reviewCost, 350000); assert.equal(settled.run.ticketTokens, 36040, 'the reviewer is not charged to a ticket');
+  assert.deepEqual(settled.reviews, [{ reviewer: 'security', attempt: 1, transcript: realpathSync(r.transcript), spentTokens: 350000, authorizedTokens: DEFAULT_LIMITS.authorizationPerReviewerCall, overrun: true },
+    { reviewer: 'code', attempt: 1, transcript: realpathSync(r.code.file), spentTokens: 40000, authorizedTokens: DEFAULT_LIMITS.authorizationPerReviewerCall, overrun: false }]);
+  assert.equal(settled.reviewCost, 390000); assert.equal(settled.run.ticketTokens, 36040, 'no reviewer is charged to a ticket');
   assert.deepEqual(settled.findings, []); assert.ok(settled.tickets.every(entry => entry.budgetGate === 'clear'));
   assert.equal(settled.status, 'review', 'the overrun alone puts the batch in review');
   assert.deepEqual(settled.limits, [{ limit: 'authorizationPerReviewerCall', observed: 350000, current: 300000, proposal: { authorizationPerReviewerCall: 438000 }, reviews: [{ reviewer: 'security', attempt: 1 }] }]);
-  assert.match(f.ledger(), /SETTLED \(review\): 36040 token\(s\) on 2 ticket\(s\) of 400000 authorized, Guardian 5010; review 350000 token\(s\) on 1 reviewer call\(s\) of 300000 authorized each, over: security attempt 1;/);
+  assert.match(f.ledger(), /SETTLED \(review\): 36040 token\(s\) on 2 ticket\(s\) of 400000 authorized, Guardian 5010; review 390000 token\(s\) on 2 reviewer call\(s\) of 300000 authorized each, over: security attempt 1;/);
   assert.deepEqual(settled.upkeep.coaching.triggers, [{ code: 'LIMIT_REACHED', detail: 'authorizationPerReviewerCall' }], 'a limit reached is a coaching trigger');
   assert.equal(git(f.product, 'rev-parse', 'HEAD').trim(), head, 'nothing is undone'); assert.deepEqual(committed.commits.map(commit => commit.ticket), ['US-01', 'US-02']);
 });
@@ -50,9 +52,9 @@ test('a judged reviewer call the meter does not hold is a finding, REVIEW_NOT_ME
   const settled = r.settle(r.engine());
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
   assert.deepEqual(settled.findings.map(finding => [finding.code, finding.reviewer, finding.attempt]), [['REVIEW_NOT_METERED', 'security', 1]]);
-  assert.deepEqual(settled.reviews.map(entry => [entry.reviewer, entry.spentTokens, entry.overrun]), [['security', null, null]]);
-  assert.equal(settled.reviewCost, 0); assert.equal(settled.status, 'review'); assert.deepEqual(settled.limits, []);
-  assert.match(f.ledger(), /SETTLED \(review\): .*; review 0 token\(s\) on 1 reviewer call\(s\) of 300000 authorized each; .*findings: REVIEW_NOT_METERED/);
+  assert.deepEqual(settled.reviews.map(entry => [entry.reviewer, entry.spentTokens, entry.overrun]), [['security', null, null], ['code', 40000, false]]);
+  assert.equal(settled.reviewCost, 40000); assert.equal(settled.status, 'review'); assert.deepEqual(settled.limits, []);
+  assert.match(f.ledger(), /SETTLED \(review\): .*; review 40000 token\(s\) on 2 reviewer call\(s\) of 300000 authorized each; .*findings: REVIEW_NOT_METERED/);
   assert.deepEqual(settled.upkeep.coaching.triggers, [{ code: 'BATCH_FINDINGS', detail: 'REVIEW_NOT_METERED' }]);
 });
 
@@ -82,12 +84,12 @@ test('a reviewer resumed across attempts keeps one transcript, and its usage is 
   f.judge('security', file);
   const again = f.brief('security');
   appendFileSync(file, JSON.stringify({ type: 'user', message: { role: 'user', content: again.brief } }) + '\n');
-  f.judge('security', file); f.resolve(); f.commit();
-  const base = meterOf({ ...f, open, guardianBrief }, [12000, 6000, 12000, 6000, 5000]);
+  f.judge('security', file); const code = codePassed(f); f.resolve(); f.commit();
+  const base = withRow(meterOf({ ...f, open, guardianBrief }, [12000, 6000, 12000, 6000, 5000]), code);
   const meter = { ...base, subagents: [...base.subagents, { agentId: 'a-review', workflowRunId: null, agentType: made.record.wrapper, file, harnessEq: 200000, finished: true }] };
   const settled = settleBatch({ ...f.common, meter, rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }), runId: open.runId });
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
-  assert.equal(settled.reviewCost, 200000, 'one transcript, one count');
+  assert.equal(settled.reviewCost, 240000, 'one transcript, one count');
   assert.deepEqual(settled.upkeep.coaching.triggers, [{ code: 'REVIEW_NOT_PASSED', detail: 'security attempt 1 refused; US-01 not-obtained by security' }], 'a refused report and a review not obtained are coaching triggers');
-  assert.deepEqual(settled.reviews.map(entry => [entry.attempt, entry.spentTokens, entry.overrun]), [[1, null, null], [2, 200000, false]]);
+  assert.deepEqual(settled.reviews.map(entry => [entry.reviewer, entry.attempt, entry.spentTokens, entry.overrun]), [['security', 1, null, null], ['security', 2, 200000, false], ['code', 1, 40000, false]]);
 });

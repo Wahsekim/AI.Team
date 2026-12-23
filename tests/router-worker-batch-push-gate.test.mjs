@@ -5,7 +5,7 @@ import { writeFileSync, mkdirSync, readFileSync, rmSync, existsSync, readdirSync
 import { spawnSync } from 'node:child_process';
 import { join, dirname, basename } from 'node:path';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { live, ticket, refusal, runBatch, changed, batchOf, transcriptOf } from './fixtures/router-worker/review.mjs';
+import { live, ticket, refusal, runBatch, changed, batchOf, transcriptOf, codePassed, codeReviewed } from './fixtures/router-worker/review.mjs';
 import { proposeLimits, changeLimits } from '../src/router-worker/switch.mjs';
 import { runGate } from '../src/router-worker/push-gate.mjs';
 import { acquireLease, releaseLease } from '../src/router-worker/lease.mjs';
@@ -30,16 +30,19 @@ function seeded(t) {
   write(f.product, 'ci/scan.sh', SCANNER); git(f.product, 'add', '-A'); git(f.product, 'commit', '-q', '-m', 'seed');
   return { ...f, head: () => git(f.product, 'rev-parse', 'HEAD').trim(), worktrees: () => worktreesOf(f.product).length };
 }
-async function gated(t, text) {
-  const f = seeded(t);
-  setLimits(f, { pushGateCheck: GATE, pushGatePaths: GATE_PATHS });
+// `afterReview`: the owner declares the check only once the batch is reviewed; one declared earlier refuses the review's brief first.
+async function gated(t, text, { afterReview = false } = {}) {
+  const f = seeded(t), declare = () => setLimits(f, { pushGateCheck: GATE, pushGatePaths: GATE_PATHS });
+  if (!afterReview) declare();
   const start = f.head(), { after } = await runBatch(f, [ticket('T-1', ['src/app.js'])], { 'src/app.js': text });
   assert.equal(after.commits.length, 1, JSON.stringify(after.findings));
+  codeReviewed(f);
+  if (afterReview) declare();
   return { ...f, start };
 }
 
 test('a finding in the planned commits holds the commit with its own code and one bounded tail, and HEAD does not move', async t => {
-  const f = await gated(t, 'token = "LEAK-MARKER"\n');
+  const f = await gated(t, 'token = "LEAK-MARKER"\n', { afterReview: true });
   const held = refusal(f.commit());
   assert.equal(held?.code, 'PUSH_GATE_FAILED', JSON.stringify(held));
   assert.equal(held.exit, 3);
@@ -76,6 +79,7 @@ test('a check frozen when the batch opened that the owner no longer confirms ref
 test('limits no ledger line binds refuse the commit though the batch froze no check', async t => {
   const f = seeded(t), start = f.head();
   await runBatch(f, [ticket('T-1', ['src/app.js'])], { 'src/app.js': 'x = 2\n' });
+  codeReviewed(f);
   const path = join(f.root, 'profiles/team-mode.json'), profile = JSON.parse(readFileSync(path, 'utf8'));
   profile.limits.pushGateCheck = GATE; profile.limits.pushGatePaths = GATE_PATHS; writeFileSync(path, JSON.stringify(profile, null, 2) + '\n');
   assert.match(refusal(f.commit())?.reason ?? '', /No line of pm-decisions\.md binds the limits/);
@@ -101,6 +105,7 @@ test('before refuses a ticket that could write the scanner\'s own files', async 
 test('a scanner file a batch changed holds the commit when the owner declared the check after before', async t => {
   const f = seeded(t), start = f.head();
   await runBatch(f, [ticket('T-1', ['ci/scan.sh'])], { 'ci/scan.sh': '#!/bin/sh\nexit 0\n' });
+  codeReviewed(f);
   setLimits(f, { pushGateCheck: GATE, pushGatePaths: GATE_PATHS });
   assert.match(refusal(f.commit())?.reason ?? '', /files the push-gate check reads \(T-1: ci\/scan\.sh/);
   assert.equal(f.head(), start);
@@ -236,6 +241,7 @@ test('commit runs the check again after a passing scan before review, and refuse
   const made = f.brief('security');
   assert.equal(made.record.pushGate?.exit, 0, JSON.stringify(made.errors));
   assert.equal(f.judge('security', transcriptOf(f, made)).outcome, 'accepted');
+  codePassed(f);
   assert.equal(f.resolve().errors, undefined);
   f.fails();
   const held = refusal(f.commit());

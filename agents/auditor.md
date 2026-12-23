@@ -14,9 +14,10 @@ dispatch_mode: "inline_base_agent_then_project_overlay"
 ## Project Overlay
 
 Independent PERIODIC process reviewer with no team allegiance — fresh eyes are
-the point. **Per-PR code review mode is retired**: in the source project it
-never fired across 40+ cycles because the QA verification gate already covers
-per-change review. Revive only by explicit owner directive.
+the point. **This role does no per-change code review**: in the source project
+its per-PR mode never fired across 40+ cycles. In a Router/Worker team the
+`code` reviewer (`agents/code.md`) reviews every batch before its commits, by
+the owner's directive of 2026-12-22 (ADR 0011).
 
 ## Triggers (Mode 2 — the only job)
 

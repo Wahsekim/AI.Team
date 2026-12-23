@@ -11,9 +11,9 @@ import { afterBatch } from '../src/router-worker/batch-close.mjs';
 import { AFTER_FILE, beforeBatch, abortBatch } from '../src/router-worker/batch.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { git, passing } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, live, changed, engineRun, batchOf, agentsOf, COMMANDS } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, live, changed, engineRun, batchOf, agentsOf, COMMANDS, codePassed, codeReviewed } from './fixtures/router-worker/review.mjs';
 
-// Neither ticket is flagged for review.
+// Only the code reviewer is required for either ticket.
 const TWO = [ticket('US-01', ['src/list/a.js']), ticket('US-03', ['src/list/b.js'])], EDITS = { 'src/list/a.js': '// a\n', 'src/list/b.js': '// b\n' };
 const outcome = (exit, timedOut = false) => ({ command }) => ({ command, exit: command === 'pwd' ? exit : 0, timedOut: command === 'pwd' && timedOut, outputDigest: 'sha256:run', tail: 'output' });
 const runner = (calls, each) => args => { calls.push(args); return args.commands.map(command => each({ command })); };
@@ -52,6 +52,7 @@ test('with the commands passing both tickets are planned and the after record ho
   assert.deepEqual(closed.commits.map(commit => [commit.ticket, commit.paths]), [['US-01', ['src/list/a.js']], ['US-03', ['src/list/b.js']]]);
   assert.equal(closed.tickets[0].content['src/list/a.js'], bytesDigest(Buffer.from('// formatted\n')), 'what is pinned is what the commands left');
   assert.deepEqual(closed.findings.find(finding => finding.code === 'WRITE_OUTSIDE_PATHS')?.paths, ['build.txt']); assert.deepEqual(closed.left, ['build.txt']); assert.equal(closed.holdAll, false);
+  codeReviewed(f);
   const done = f.commit(REASON);
   assert.equal(done.errors, undefined, JSON.stringify(done.errors)); assert.deepEqual(done.commits.map(commit => commit.ticket), ['US-01', 'US-03']); assert.deepEqual(done.left, ['build.txt']);
   // The formatter's rewrite ran a second pass on a tree that still held build.txt from the first: no pass judged the commits alone.
@@ -120,6 +121,7 @@ test('after sets aside the work of a ticket that did not pass as a patch, then r
   git(f.product, 'apply', join(f.root, patch));
   assert.equal(inTree(f, 'src/app.js'), LEFT_WORK['src/app.js'], 'the patch gives back the same bytes');
   git(f.product, 'apply', '-R', join(f.root, patch));
+  codeReviewed(f);
   const done = f.commit();
   assert.equal(done.errors, undefined, JSON.stringify(done.errors)); assert.deepEqual(done.commits.map(commit => commit.ticket), ['US-01']);
   assert.equal(git(f.product, 'log', '--format=%s', `${open.productHead}..HEAD`).trim(), 'US-01: Ticket US-01'); assert.deepEqual(changed(f), []);
@@ -134,6 +136,7 @@ test('after sets aside the work of a ticket that did not pass as a patch, then r
 test('abort of a closed batch leaves the patches after set aside and names them; left names them as after\'s', async t => {
   const f = live(t, { commands: [BROKEN] }), { open, result } = await engineRun(f, LEFT_TWO, LEFT_WORK, {}, secondFails([BROKEN]));
   assert.equal(afterBatch({ ...f.common, result }).errors, undefined);
+  codePassed(f);
   const patch = `left/${open.runId}/US-03.patch`, bytes = f.read(patch), aborted = abortBatch(f.common);
   assert.equal(aborted.errors, undefined, JSON.stringify(aborted.errors)); assert.match(aborted.next, new RegExp(`Set aside by after as patches, out of the work tree: US-03 ${patch}`));
   assert.match(f.ledger(), new RegExp(`ARCHIVED WITHOUT COMMIT.*Set aside by after as patches, out of the work tree: US-03 ${patch}`));
@@ -167,6 +170,7 @@ test('a path outside every ticket, or one changed before a batch started as is, 
   assert.deepEqual(first.commits.map(commit => commit.ticket), ['US-01', 'US-03']); assert.match(first.next.join('\n'), /did not verify the tree it will commit/);
   assert.match(first.next.join('\n'), /a command writes outside every ticket.*in every batch.*\.gitignore/, 'next names the cause that repeats and its remedy');
   // A checker's pass is not the kit's verification of the final tree: commit refuses it, and commits it only with the PM's reason, which the record and the ledger line keep.
+  codeReviewed(f);
   for (const reason of ['', '   ', ' padded ', 'two\nlines', 'x'.repeat(201)]) assert.match(refusal(f.commit(reason))?.reason, /^commit --not-verified takes a reason: one line, at most 200 characters/, JSON.stringify(reason));
   assert.match(refusal(f.commit())?.reason, /^The kit did not verify the tree this batch would commit \(the work tree also holds a path no planned commit holds\).*--not-verified/);
   assert.equal(git(f.product, 'rev-parse', 'HEAD').trim(), outside.open.productHead, 'the refused commit committed nothing');

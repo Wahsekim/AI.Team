@@ -10,7 +10,7 @@ import { BASELINE_FILE } from '../src/router-worker/baseline.mjs';
 import { proposeLimits, changeLimits } from '../src/router-worker/switch.mjs';
 import { runGate } from '../src/router-worker/push-gate.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { live, ticket, refusal, engineRun, batchOf, edits } from './fixtures/router-worker/review.mjs';
+import { live, ticket, refusal, engineRun, batchOf, edits, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 // A check that fails unless the declared variable is set, as a static analysis that needs a higher memory limit.
 const CHECK = 'test "$RW_FIXTURE_MEMORY" = 512M', ENV = { RW_FIXTURE_MEMORY: '512M' };
@@ -89,6 +89,7 @@ test('commit refuses VERIFICATION_ENV_CHANGED when the owner changed the environ
   setLimits(f, { verificationEnv: ENV });
   const after = await closed(f);
   assert.equal(after.errors, undefined, JSON.stringify(after.errors));
+  codeReviewed(f);
   setLimits(f, { verificationEnv: { RW_FIXTURE_MEMORY: '2G' } });
   const held = refusal(f.commit());
   assert.equal(held?.code, 'VERIFICATION_ENV_CHANGED', JSON.stringify(held));

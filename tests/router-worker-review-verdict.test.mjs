@@ -13,7 +13,7 @@ import { VERDICTS_FILE } from '../src/router-worker/review-judge.mjs';
 import { REVIEW_FILE } from '../src/router-worker/review-brief.mjs';
 import { proposeAcknowledge, acknowledgeEscalation, recordOutcomes, blockedTickets } from '../src/router-worker/escalations.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, batchOf, live, changed, runBatch, edits, reportOf, failing, transcriptOf } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, changed, runBatch, edits, reportOf, failing, transcriptOf, codePassed } from './fixtures/router-worker/review.mjs';
 
 // Security's review as before its first brief: no brief, no verdict, no dispatch.
 const fresh = f => { for (const path of [join(f.root, VERDICTS_FILE), join(f.root, REVIEW_FILE('security')), f.projectsRoot]) rmSync(path, { recursive: true, force: true }); };
@@ -25,6 +25,7 @@ test('a passed review lets the flagged ticket commit and resolve ends the review
   const f = live(t);
   await runBatch(f, [ticket('US-01', ['src/authz.js']), ticket('US-02', ['src/list/view.js'])], edits(['src/authz.js', 'src/list/view.js']));
   assert.match(refusal(f.commit()).reason, /review of this batch is not over.*security/);
+  codePassed(f);
   const made = f.brief('security'), path = transcriptOf(f, made), report = join(f.base, 'REPORT.json');
   writeFileSync(report, JSON.stringify(reportOf(made)));
   const cli = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'review', ...argv], { encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: f.base } });
@@ -49,6 +50,7 @@ test('a passed review lets the flagged ticket commit and resolve ends the review
 test('a failed rule rejects its ticket: it is held as a patch, the other tickets commit once the commands pass again, an AMBER concern does not reject', async t => {
   const f = live(t), paths = ['src/session.js', 'src/list/a.js', 'src/authz.js', 'src/list/b.js'];
   const { open } = await runBatch(f, paths.map((path, i) => ticket(`US-0${i + 1}`, [path])), edits(paths));
+  codePassed(f);
   const made = f.brief('security'), base = reportOf(made);
   const report = failing({ ...base, items: base.items.map(item => item.ticket === 'US-01' ? { ...item, verdict: 'AMBER', finding: 'the session lifetime is long', low: ['the session lifetime is long'] } : item) }, 'US-03', 'kit.sec.secret-in-code');
   const rejecting = transcriptOf(f, made, { report }), verdict = f.judge('security', rejecting);
@@ -344,6 +346,7 @@ test('a text file over 256 KB is judged from its diff and not read, a 100 KB one
 test('a report refused twice, or no answer, means review not obtained: the flagged ticket is held, the others commit', async t => {
   const f = live(t), paths = ['src/list/a.js', 'src/authz.js', 'src/list/b.js'];
   const { open } = await runBatch(f, paths.map((path, i) => ticket(`US-0${i + 1}`, [path])), edits(paths));
+  codePassed(f);
   const first = f.brief('security'), refused = f.judge('security', transcriptOf(f, first, { reads: [] }));
   assert.equal(refused.outcome, 'refused');
   // The reviewer is told the rule it is judged by, and the refusal says how to meet it.
@@ -369,6 +372,7 @@ test('an elective review binds: the commit waits for it and its failed rule reje
   const f = live(t);
   await runBatch(f, [ticket('US-01', ['src/authz.js']), ticket('US-02', ['src/list/view.js'])], edits(['src/authz.js', 'src/list/view.js']));
   const sec = f.brief('security'); assert.equal(f.judge('security', transcriptOf(f, sec)).outcome, 'accepted');
+  codePassed(f);
   const arch = f.brief('architect', ['US-02']);
   assert.match(refusal(f.commit()).reason, /not over.*architect/);
   const verdict = f.judge('architect', transcriptOf(f, arch, { report: failing(reportOf(arch), 'US-02', 'kit.arch.boundaries') }));
@@ -411,6 +415,7 @@ syncBuiltinESMExports();
   const results = await Promise.all(['security', 'architect'].map(judge));
   assert.deepEqual(results.map(result => result.outcome), ['accepted', 'accepted'], JSON.stringify(results));
   assert.deepEqual(JSON.parse(f.read(VERDICTS_FILE)).entries.map(entry => entry.reviewer).sort(), ['architect', 'security']);
+  codePassed(f);
   assert.equal(f.resolve().errors, undefined);
   assert.deepEqual(f.commit().commits.map(commit => commit.ticket), ['US-01']);
 });
@@ -426,10 +431,12 @@ test('a rejection whose verdict was lost is recovered by judging the same transc
   assert.equal(existsSync(lock), false, 'the judgment releases its claim');
   // Its finalization writes the line across batches, then stops before the verdicts; the verdicts are then lost.
   mkdirSync(join(f.root, 'reviews/findings.jsonl'), { recursive: true });
+  const code = codePassed(f);
   assert.ok(refusal(f.resolve()));
   rmSync(join(f.root, 'reviews/findings.jsonl'), { recursive: true }); rmSync(join(f.root, VERDICTS_FILE));
   assert.match(refusal(f.resolve()).reason, /US-01 \(rejected by security\).*Judge that reviewer's transcript again with: rw-batch\.mjs review --reviewer/);
   assert.equal(f.judge('security', path).outcome, 'accepted');
+  assert.equal(f.judge('code', code.file).outcome, 'accepted');
   const resolved = f.resolve();
   assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors)); assert.deepEqual(resolved.removed.map(entry => [entry.ticket, entry.reason]), [['US-01', 'rejected']]);
 });
@@ -438,6 +445,7 @@ test('a ticket rejected in a second batch is escalated: only a batch with it or 
   const f = live(t), discard = () => { git(f.product, 'checkout', '-q', '--', '.'); git(f.product, 'clean', '-fdq'); };
   const rejectOnce = async (extra = {}) => {
     const { open } = await runBatch(f, [ticket('US-02', ['src/authz.js'], extra)], edits(['src/authz.js']));
+    codePassed(f);
     const made = f.brief('security'), verdict = f.judge('security', transcriptOf(f, made, { report: failing(reportOf(made), 'US-02', 'kit.sec.secret-in-code') }));
     assert.equal(f.resolve().errors, undefined);
     const committed = f.commit();
@@ -485,6 +493,7 @@ test('a rejected ticket filed again under another id with its held patch as resu
   const f = live(t), discard = () => { git(f.product, 'checkout', '-q', '--', '.'); git(f.product, 'clean', '-fdq'); };
   const reject = async (item, text) => {
     const { open } = await runBatch(f, [item], { 'src/authz.js': text });
+    codePassed(f);
     const made = f.brief('security'), verdict = f.judge('security', transcriptOf(f, made, { report: failing(reportOf(made), item.id, 'kit.sec.secret-in-code') }));
     assert.equal(f.resolve().errors, undefined); assert.equal(f.commit().errors, undefined);
     discard(); assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);

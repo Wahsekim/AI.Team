@@ -25,9 +25,9 @@ const put = (root, text) => { mkdirSync(join(root, 'profiles'), { recursive: tru
 const settingOf = root => JSON.parse(readFileSync(join(root, SETTING_FILE), 'utf8'));
 const { maxPromptBytes: _, ...withoutBytes } = DEFAULT_SETTING;
 
-test('a missing file gives the defaults: on for both kit reviewers, with bounded numbers', t => {
+test('a missing file gives the defaults: on for the three kit reviewers, with bounded numbers', t => {
   assert.deepEqual(readSetting(temp(t)), { setting: DEFAULT_SETTING });
-  assert.deepEqual([DEFAULT_SETTING.schemaVersion, DEFAULT_SETTING.enabled, DEFAULT_SETTING.roles], [1, true, ['security', 'architect']]);
+  assert.deepEqual([DEFAULT_SETTING.schemaVersion, DEFAULT_SETTING.enabled, DEFAULT_SETTING.roles], [1, true, ['security', 'architect', 'code']]);
   assert.ok(DEFAULT_SETTING.timeoutSeconds >= TIMEOUT_SECONDS.min && DEFAULT_SETTING.timeoutSeconds <= TIMEOUT_SECONDS.max);
   assert.ok(DEFAULT_SETTING.maxPromptBytes >= PROMPT_BYTES.min && DEFAULT_SETTING.maxPromptBytes <= PROMPT_BYTES.max);
 });
@@ -46,7 +46,7 @@ const REFUSED = [
   ['roles not a list', JSON.stringify({ ...DEFAULT_SETTING, roles: 'security' }), /roles must be a list/],
   ['timeout not a number', JSON.stringify({ ...DEFAULT_SETTING, timeoutSeconds: '900' }), /timeoutSeconds must be a whole number/],
   ['bytes not whole', JSON.stringify({ ...DEFAULT_SETTING, maxPromptBytes: 400000.5 }), /maxPromptBytes must be a whole number/],
-  ['unknown role', JSON.stringify({ ...DEFAULT_SETTING, roles: ['security', 'auditor'] }), /auditor is not a reviewer of the kit \(security, architect\)/],
+  ['unknown role', JSON.stringify({ ...DEFAULT_SETTING, roles: ['security', 'auditor'] }), /auditor is not a reviewer of the kit \(security, architect, code\)/],
   ['duplicate role', JSON.stringify({ ...DEFAULT_SETTING, roles: ['security', 'security'] }), /security is listed twice/],
   ['timeout below the bounds', JSON.stringify({ ...DEFAULT_SETTING, timeoutSeconds: TIMEOUT_SECONDS.min - 1 }), new RegExp(`timeoutSeconds must be from ${TIMEOUT_SECONDS.min} to ${TIMEOUT_SECONDS.max}`)],
   ['timeout above the bounds', JSON.stringify({ ...DEFAULT_SETTING, timeoutSeconds: TIMEOUT_SECONDS.max + 1 }), /timeoutSeconds must be from/],

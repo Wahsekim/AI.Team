@@ -59,8 +59,8 @@ test('after puts a flagged batch in review: the lock is free, the workers write 
   assert.ok(JSON.parse(f.read('profiles/team-mode.json')).ownFiles.includes('agents/router-worker-review.md'), 'the switch installs the review protocol as a file of the mode, packed with it');
 });
 
-test('a batch with no flagged ticket closes as before', async t => {
-  const f = await closed(t, [ticket('US-01', ['src/list/view.js'])], { 'src/list/view.js': 'view\n' });
+test('a batch in which no ticket changed a file closes with no review', async t => {
+  const f = await closed(t, [ticket('US-01', ['src/list/view.js'])], {});
   assert.equal(f.after.status, 'clean'); assert.equal(f.state(), 'closed'); assert.equal(readBoundary(f.root).wrappers[SEC], undefined);
 });
 
@@ -80,7 +80,7 @@ test('in review a reviewer writes nothing in the product, the Architect writes o
   assert.equal(call(SEC, 'Read', { file_path: join(f.product, 'src/authz.js') }), 'allow', 'reads are not hooked');
 });
 
-test('before refuses a team whose two reviewers are not both staffed, and starts nothing', async t => {
+test('before refuses a team whose reviewers are not all staffed, and starts nothing', async t => {
   const f = live(t), one = batchOf(ticket('US-01', ['src/a.js'])), file = join(f.root, `.claude/agents/${SEC}.md`), text = readFileSync(file, 'utf8');
   const untouched = () => { assert.equal(readLease({ productRoot: f.product }).status, 'free'); assert.equal(f.state(), 'closed'); };
   rmSync(file);
@@ -229,7 +229,7 @@ test('a flagged symbolic link is shown with its target made plain, not as a dele
 });
 
 test('review-brief refuses with no batch in review, for a reviewer with no ticket, and when a flagged file changed since after', async t => {
-  const plain = await closed(t, [ticket('US-01', ['src/list/view.js'])], { 'src/list/view.js': 'view\n' });
+  const plain = await closed(t, [ticket('US-01', ['src/list/view.js'])], {});
   assert.match(refusal(plain.brief('security')).reason, /no batch is in review/i);
   const f = await closed(t, [ticket('US-01', ['src/authz.js']), ticket('US-02', ['src/list/view.js'])], { 'src/authz.js': 'a\n', 'src/list/view.js': 'view\n' });
   assert.match(refusal(f.brief('architect')).reason, /no ticket of this batch for architect/);
@@ -273,9 +273,9 @@ test('review-brief refuses a ticket with a changed path holding a control charac
   assert.equal(existsSync(join(f.root, REVIEW_FILE('security'))), false, 'nothing is recorded');
 });
 
-test('after pins every changed path of every passed ticket, and an elective brief refuses an unflagged file changed since after', async t => {
+test('after pins every changed path of every passed ticket, and an elective brief refuses a file its reviewer was not flagged for that changed since after', async t => {
   const f = await flagged(t);
-  assert.match(f.after.tickets[2].content['src/list/view.js'], /^sha256:[a-f0-9]{64}$/, 'an unflagged ticket is pinned too');
+  assert.match(f.after.tickets[2].content['src/list/view.js'], /^sha256:[a-f0-9]{64}$/, 'a ticket no path of which flags Security or the Architect is pinned too');
   writeFileSync(join(f.product, 'src/list/view.js'), 'changed after\n');
   assert.match(refusal(f.brief('architect', ['US-03'])).reason, /src\/list\/view\.js changed since after/);
   assert.equal(f.brief('security').errors, undefined, 'a brief that does not hold the path is still made');

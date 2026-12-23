@@ -13,7 +13,7 @@ import { earlierRuns } from '../src/router-worker/earlier-runs.mjs';
 import { leftAt } from '../src/router-worker/batch-left.mjs';
 import { beforeBatch, AFTER_FILE } from '../src/router-worker/batch.mjs';
 import { git, passing } from './fixtures/router-worker/standing-team.mjs';
-import { ticket, live, changed, engineRun, batchOf, runBatch, reportOf, failing, transcriptOf } from './fixtures/router-worker/review.mjs';
+import { ticket, live, changed, engineRun, batchOf, runBatch, reportOf, failing, transcriptOf, codePassed, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 const GUIDE = [
   '# Guide', '', 'See [setup](setup.md), [the list](/src/list/b.js "title"), ![a chart](./img/chart.png) and [later](setup.md#run).',
@@ -96,6 +96,7 @@ test('after fails a passed ticket whose planned file is missing or whose Markdow
   assert.match(closed.next.join('\n'), /check of the files of US-01 \(planned file docs\/setup\.md missing, link setup\.md in docs\/guide\.md names no path the commits leave in the product.*\) failed: they, and US-05, which build on them, did not pass and are not committed/);
   assert.match(f.ledger(), /CLOSED \(review\): 1 of 3 ticket\(s\) passed.*findings: TICKET_FILES_FAILED/);
   assert.deepEqual(changed(f), ['src/list/b.js']);
+  codeReviewed(f);
   const done = f.commit();
   assert.equal(done.errors, undefined, JSON.stringify(done.errors)); assert.deepEqual(done.commits.map(commit => commit.ticket), ['US-03']);
   const runsOf = earlierRuns(f.root, [{ id: open.runId, record: JSON.parse(f.read(`batches/${open.runId}/batch.json`)) }]);
@@ -178,6 +179,7 @@ test('a command that rewrites a valid link to another valid target commits as ve
   const closed = afterBatch({ ...f.common, result });
   assert.equal(closed.errors, undefined, JSON.stringify(closed.errors));
   assert.ok(!closed.findings.some(finding => ['TICKET_FILES_FAILED', 'TICKET_FILES_CHANGED_BY_COMMANDS'].includes(finding.code)), JSON.stringify(closed.findings));
+  codeReviewed(f);
   const done = commitBatch(f.common);
   assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   assert.equal(done.verification.committedTree, 'verified');
@@ -205,6 +207,7 @@ test('resolve holds a ticket whose link names a file of a ticket a review held, 
   await runBatch(f, tickets, { 'src/authz.js': '// a\n', 'docs/guide.md': '[authz](../src/authz.js)\n', 'src/list/c.js': '// c\n' });
   const brief = f.brief('security');
   assert.equal(f.judge('security', transcriptOf(f, brief, { report: failing(reportOf(brief), 'US-01', 'kit.sec.secret-in-code') })).outcome, 'accepted');
+  codePassed(f);
   const resolved = f.resolve();
   assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
   assert.deepEqual(resolved.removed.map(({ ticket: id, reason, brokenLinks }) => [id, reason, brokenLinks ?? null]), [['US-01', 'rejected', null], ['US-03', 'ticket-files-failed', [{ file: 'docs/guide.md', link: '../src/authz.js' }]]]);
@@ -220,6 +223,7 @@ test('resolve checks the files again after its commands held more tickets: a lin
   await runBatch(f, tickets, { 'docs/guide.md': '[c](../src/list/c.js)\n', 'src/authz.js': '// a\n', 'src/list/c.js': '// c\n' });
   const brief = f.brief('security');
   assert.equal(f.judge('security', transcriptOf(f, brief, { report: failing(reportOf(brief), 'US-01', 'kit.sec.secret-in-code') })).outcome, 'accepted');
+  codePassed(f);
   const resolved = f.resolve();
   assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
   assert.deepEqual(resolved.removed.map(({ ticket: id, reason }) => [id, reason]), [['US-01', 'rejected'], ['US-05', 'verification-failed-after-removal'], ['US-03', 'ticket-files-failed']]);
@@ -237,5 +241,6 @@ test('after passes a document ticket whose planned files exist and whose links r
   assert.equal(closed.errors, undefined, JSON.stringify(closed.errors));
   assert.ok(!closed.findings.some(finding => finding.code === 'TICKET_FILES_FAILED'), JSON.stringify(closed.findings));
   assert.deepEqual(closed.commits.map(commit => commit.ticket), ['US-01', 'US-03']);
+  codeReviewed(f);
   assert.deepEqual(f.commit().commits.map(commit => commit.ticket), ['US-01', 'US-03']); assert.deepEqual(changed(f), []);
 });

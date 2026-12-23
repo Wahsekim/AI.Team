@@ -11,10 +11,11 @@ import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { runWorkflow, makeAgentImpl, makeBudget } from '../scripts/lib/workflow-harness.mjs';
 import { readLease, acquireLease, releaseLease } from '../src/router-worker/lease.mjs';
 import { observeIsolation } from '../src/router-worker/isolation.mjs';
-import { readBoundary, decideCall, closeBoundary } from '../src/router-worker/write-boundary.mjs';
+import { readBoundary, decideCall, closeBoundary, reviewBoundary } from '../src/router-worker/write-boundary.mjs';
 import { DEFAULT_LIMITS, proposeLimits, changeLimits, boundLimits } from '../src/router-worker/switch.mjs';
 import { fixture, git, runUnderHook, runWithExits, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
+import { codeReviewed, nothingButCode, withRow } from './fixtures/router-worker/review.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 import { stayAwake, AS_SESSION } from './support/awake.mjs';
 import { afterReceipt } from '../src/router-worker/receipts.mjs';
@@ -27,7 +28,7 @@ const batchOf = (...tickets) => ({ tickets, verificationCommands: ['npm test'], 
 // A live Router/Worker team whose product is on a working branch.
 function live(t) {
   const f = fixture(t, { switched: ['npm test', 'npm run lint'] });
-  const before = (batch, extra = {}) => beforeBatch({ teamRoot: f.kit, instanceRoot: f.root, batch, runner: passing, ...extra });
+  const before = (batch, extra = {}) => beforeBatch({ teamRoot: f.kit, instanceRoot: f.root, testOnlyPlatform: 'linux', batch, runner: passing, ...extra });
   const untouched = () => { assert.equal(readLease({ productRoot: f.product }).status, 'free'); assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
     assert.ok(Object.values(readBoundary(f.root).wrappers).every(entry => entry.writePaths.length === 0), 'the boundary is closed'); };
   return { ...f, before, untouched };
@@ -336,7 +337,8 @@ test('CLI: before --receipt prints the run id, the digest, what the owner is tol
   assert.deepEqual([receipt.startedAsIs, receipt.preexisting], [true, ['notes.txt']]);
   const { previous, added, removed } = record.triggerChanges;
   assert.deepEqual([receipt.triggerChanges, receipt.outsideCommits, receipt.ceiling], [{ previous, addedCount: added.length, removedCount: removed.length, added, removed }, record.outsideCommits, record.ceiling]);
-  assert.deepEqual(receipt.reviewEstimate, { authorization: 300000, reviewers: [], warnings: [] }, 'no ticket is flagged for a reviewer');
+  assert.deepEqual(receipt.reviewEstimate, record.reviewEstimate, 'the estimate of the record');
+  assert.deepEqual([receipt.reviewEstimate.reviewers.map(entry => [entry.reviewer, entry.tickets]), receipt.reviewEstimate.warnings], [[['code', ['US-01']]], []], 'the ticket is estimated for the code reviewer');
   assert.match(receipt.smoke, /^none for kit \S+ on Claude Code \S+$/);
   assert.match(receipt.next, /Workflow tool with \{"scriptPath":.*rw-batch\.mjs after RESULT\.json/);
   const full = Buffer.byteLength(JSON.stringify(record, null, 2) + '\n'), short = Buffer.byteLength(done.stdout);
@@ -371,20 +373,21 @@ test('after matches the engine return, closes the boundary and frees the lock; c
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'export const x = 2;\n', 'src/list/view.js': 'view\n', 'src/api/tags.js': 'tags\n' } });
   assert.match(refusal(f.commit()).reason, /has not been closed/);
   const closed = f.after();
-  assert.equal(closed.errors, undefined, JSON.stringify(closed.errors)); assert.equal(closed.stage, 'batch-closed'); assert.equal(closed.status, 'clean', JSON.stringify(closed.findings) + JSON.stringify(closed.account.blockers));
+  assert.equal(closed.errors, undefined, JSON.stringify(closed.errors)); assert.equal(closed.stage, 'batch-closed'); nothingButCode(closed);
   assert.deepEqual(closed.tickets.map(entry => [entry.id, entry.status, entry.changedPaths]), [['US-01', 'passed', ['src/app.js', 'src/list/view.js']], ['US-02', 'passed', ['src/api/tags.js']]]);
   assert.deepEqual(closed.commits.map(entry => [entry.ticket, entry.message]), [['US-01', 'US-01: Ticket US-01'], ['US-02', 'feat(api): tags endpoint']]); assert.deepEqual(closed.left, []);
   assert.deepEqual(closed.limits, [], 'no limit stopped the work');
   assert.equal(readLease({ productRoot: f.product }).status, 'free'); assert.ok(Object.values(readBoundary(f.root).wrappers).every(entry => entry.writePaths.length === 0), 'no worker may write any more');
   assert.match(refusal(f.after()).reason, /already closed/); assert.match(refusal(await f.before(batchOf(ticket('US-09', ['src/z.js'])))).reason, /already open/);
   assert.equal(git(f.product, 'rev-parse', 'HEAD').trim(), f.open.productHead, 'after commits nothing');
+  codeReviewed(f);
   const done = f.commit();
   assert.equal(done.errors, undefined, JSON.stringify(done.errors)); assert.equal(done.stage, 'batch-committed'); assert.equal(done.pushed, false);
   assert.deepEqual(f.log(), ['US-01: Ticket US-01', 'feat(api): tags endpoint']); assert.equal(f.status(), '', 'the product is clean again');
   assert.deepEqual(git(f.product, 'show', '--name-only', '--format=', 'HEAD~1').trim().split('\n').sort(), ['src/app.js', 'src/list/view.js'], 'each commit holds its ticket\'s files only');
   assert.equal(git(f.product, 'symbolic-ref', '--short', 'HEAD').trim(), 'work');
-  assert.deepEqual(readdirSync(join(f.root, 'batches', f.open.runId)).sort(), ['after.json', 'batch.json', 'commit.json', 'commits.json', 'launch.js', 'return.json']); assert.equal(existsSync(join(f.root, BATCH_FILE)), false); assert.equal(existsSync(join(f.root, AFTER_FILE)), false);
-  assert.match(f.read('pm-decisions.md'), /BATCH \S+ CLOSED \(clean\): 2 of 2 ticket\(s\) passed; 2 to commit, 0 changed path\(s\) left/); assert.match(f.read('pm-decisions.md'), /BATCH \S+ COMMITTED on work: 2 commit\(s\).*Nothing was pushed/);
+  assert.deepEqual(readdirSync(join(f.root, 'batches', f.open.runId)).sort(), ['after.json', 'batch.json', 'commit.json', 'commits.json', 'launch.js', 'resolution.json', 'return.json', 'review-code.json', 'reviews.json']); assert.equal(existsSync(join(f.root, BATCH_FILE)), false); assert.equal(existsSync(join(f.root, AFTER_FILE)), false);
+  assert.match(f.read('pm-decisions.md'), /BATCH \S+ CLOSED \(review\): 2 of 2 ticket\(s\) passed; 2 to commit, 0 changed path\(s\) left/); assert.match(f.read('pm-decisions.md'), /BATCH \S+ COMMITTED on work: 2 commit\(s\).*Nothing was pushed/);
   f.unmetered(); const next = await f.before(batchOf(ticket('US-03', ['src/b.js'])));
   assert.equal(next.errors, undefined, JSON.stringify(next.errors)); assert.notEqual(next.runId, f.open.runId);
 });
@@ -401,6 +404,7 @@ test('a ticket that did not pass is not committed and is set aside as a patch; a
   assert.deepEqual(closed.setAside.map(entry => [entry.ticket, entry.state, entry.patch]), [['US-02', 'patch', `left/${f.open.runId}/US-02.patch`]]);
   assert.deepEqual(closed.findings.find(finding => finding.code === 'VERIFICATION_NOT_RUN')?.paths, ['package-lock.json'], 'the path of no ticket keeps the kit from verifying');
   assert.deepEqual(closed.commits.map(entry => entry.ticket), ['US-01']); assert.deepEqual(closed.left, ['package-lock.json']);
+  codeReviewed(f);
   const done = f.commit(REASON);
   assert.equal(done.errors, undefined, JSON.stringify(done.errors)); assert.deepEqual(f.log(), ['US-01: Ticket US-01']); assert.deepEqual(done.left, ['package-lock.json']);
   assert.match(f.read('pm-decisions.md'), /COMMITTED on work: 1 commit\(s\).*1 changed path\(s\) left uncommitted \(package-lock\.json\)/);
@@ -422,12 +426,13 @@ test('after refuses a return that is not this batch\'s and changes nothing; find
   assert.equal(readLease({ productRoot: f.product }).status, 'free', 'the lock does not outlive the batch');
   assert.match(refusal(f.commit()).reason, /Every commit of this batch is held \(PRODUCT_HEAD_MOVED\); nothing can be committed\. Archive it with: rw-batch\.mjs abort/);
   assert.match(closed.next.join(' '), /No ticket of this batch is committed by the kit.*rw-batch\.mjs abort/, 'the record says what to do');
-  // The way out of a closed batch the kit will not commit: its records are archived, the work stays in the tree.
+  // The way out of a closed batch the kit will not commit: its records are archived, and each passed ticket's work is saved as a patch.
   const out = abortBatch({ teamRoot: f.kit, instanceRoot: f.root });
   assert.equal(out.errors, undefined, JSON.stringify(out.errors)); assert.equal(out.stage, 'batch-archived-without-commit');
   assert.equal(out.lockReleased, 'already-free', 'after had released the lock; abort does not say it failed to');
   assert.deepEqual(readdirSync(join(f.root, 'batches', f.open.runId)).sort(), ['abandoned.json', 'after.json', 'batch.json', 'launch.js', 'return.json']); assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
-  assert.match(f.read('pm-decisions.md'), /ARCHIVED WITHOUT COMMIT by rw-batch\.mjs abort/); assert.ok(f.status().includes('src/app.js'), 'the work is still there');
+  assert.match(f.read('pm-decisions.md'), /ARCHIVED WITHOUT COMMIT by rw-batch\.mjs abort/); assert.ok(!f.status().includes('src/app.js'));
+  assert.match(readFileSync(join(f.root, out.held[0].patch), 'utf8'), /src\/app\.js/, 'the work is saved as a patch');
   f.unmetered(); assert.equal((await f.before(batchOf(ticket('US-07', ['src/q.js'])), { startAsIs: true })).errors, undefined, 'and the team can open its next batch');
   const noHook = await ran(t, { tickets: two, edits: { 'src/app.js': 'export const x = 2;\n' }, hook: false });
   assert.ok(noHook.after().findings.some(finding => finding.code === 'HOOK_SAW_NO_WORKER'), 'files changed and the hook logged no worker: the write limits were not enforced');
@@ -471,11 +476,12 @@ test('after reports, and does not change, each limit that stopped work: the outp
 test('commit refuses when the product changed after the batch was closed, keeps paths changed before the batch out of every commit, and resumes after a failure', async t => {
   const blocking = f => ({ 'pre-commit': `#!/bin/sh\n[ -e "${join(f.base, 'block')}" ] && git diff --cached --name-only | grep -q tags.js && exit 1\nexit 0\n` });
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'export const x = 2;\n', 'src/api/tags.js': 'tags\n' }, hooks: blocking }), closed = f.after();
-  assert.equal(closed.errors, undefined); assert.deepEqual(closed.reviews, {}, 'no ticket is flagged for review');
+  assert.equal(closed.errors, undefined); nothingButCode(closed);
+  codeReviewed(f);
   writeFileSync(join(f.product, 'src/app.js'), 'export const x = 3;\n'); writeFileSync(join(f.product, 'src/late.js'), 'late\n');
   assert.match(refusal(f.commit()).reason, /changed since the batch was closed/); assert.deepEqual(f.log(), []); assert.equal(readLease({ productRoot: f.product }).status, 'free');
   rmSync(join(f.product, 'src/late.js'));
-  // The same paths with other content are not what after saw, in a batch no review flagged too.
+  // The same paths with other content are not what after saw, whatever the review passed.
   assert.match(refusal(f.commit()).reason, /src\/app\.js changed since the batch was closed/); assert.deepEqual(f.log(), []);
   writeFileSync(join(f.product, 'src/app.js'), 'export const x = 2;\n');
   // A commit hook that refuses the second commit: the first stays, and a second run makes only what is missing.
@@ -492,6 +498,7 @@ test('commit refuses when the product changed after the batch was closed, keeps 
   const { result } = await runWorkflow({ scriptPath: join(dirty.root, '.claude/workflows/run-n-rounds.js'), args: open.args, agentImpl: makeAgentImpl({}) });
   writeFileSync(join(dirty.product, 'src/a.js'), 'a\n'); checksRan(dirty.root, open);
   assert.equal(afterBatch({ teamRoot: dirty.kit, instanceRoot: dirty.root, result }).errors, undefined);
+  codeReviewed(dirty);
   assert.equal(commitBatch({ teamRoot: dirty.kit, instanceRoot: dirty.root, notVerified: REASON }).errors, undefined);
   assert.deepEqual(git(dirty.product, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n'), ['src/a.js'], 'the staged path from before the batch is not in the commit');
   assert.equal(git(dirty.product, 'status', '--porcelain').trim(), 'A  notes.txt', 'and is still staged, as the owner left it');
@@ -506,6 +513,7 @@ test('CLI: after exits 2 in review and runs no command on a tree that holds a pa
   assert.equal(closed.status, 2, 'a batch in review'); assert.equal(JSON.parse(closed.stdout).status, 'review');
   assert.deepEqual(JSON.parse(closed.stdout).findings.find(finding => finding.code === 'VERIFICATION_NOT_RUN')?.paths, ['stray.txt'], 'the path in the way is named');
   assert.equal(JSON.parse(closed.stdout).verification.ran, false);
+  codeReviewed(f);
   const head = () => git(f.product, 'rev-parse', 'HEAD').trim(), start = head();
   for (const extra of [['--not-verified'], ['--verified-only'], ['--not-verified', REASON, '--not-verified', REASON]]) assert.equal(run('commit', '--instance', f.root, ...extra).status, 1, extra.join(' '));
   for (const reason of ['', '  ']) { const empty = run('commit', '--instance', f.root, '--not-verified', reason); assert.equal(empty.status, 2); assert.match(JSON.parse(empty.stderr).errors[0].reason, /^commit --not-verified takes a reason/); }
@@ -547,7 +555,8 @@ test('commit handles what a worker did through Git: a staged deletion, a staged 
   git(f.product, 'rm', '-q', 'lib/one.js'); git(f.product, 'mv', 'lib/mv.js', 'lib/moved.js');
   for (let i = 0; i < 300; i++) writeFileSync(join(f.product, 'lib', `gen ${i} é.js`), 'x\n');
   checksRan(f.root, open);
-  assert.equal(afterBatch({ teamRoot: f.kit, instanceRoot: f.root, result }).status, 'clean');
+  nothingButCode(afterBatch({ teamRoot: f.kit, instanceRoot: f.root, result }));
+  codeReviewed(f);
   const done = commitBatch({ teamRoot: f.kit, instanceRoot: f.root });
   assert.equal(done.errors, undefined, JSON.stringify(done.errors)); assert.equal(git(f.product, 'status', '--porcelain').trim(), '');
   const names = git(f.product, 'show', '--name-status', '--no-renames', '--format=', 'HEAD');
@@ -572,7 +581,7 @@ test('a commit hook written or moved during a batch holds it; a hook that stages
   assert.match(abortBatch({ teamRoot: written.kit, instanceRoot: written.root }).next, handFirst, 'abort says it too before it says to commit by hand');
   const moved = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); git(moved.product, 'config', 'core.hooksPath', 'hooks');
   assert.ok(moved.after().findings.some(finding => finding.code === 'HOOKS_CHANGED'));
-  const late = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); assert.equal(late.after().status, 'clean');
+  const late = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); nothingButCode(late.after()); codeReviewed(late);
   writeFileSync(join(late.product, '.git/hooks/pre-commit'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   assert.match(refusal(late.commit()).reason, /commit hooks were changed or moved/); assert.match(refusal(late.commit()).reason, handFirst); assert.deepEqual(late.log(), []);
   // Husky 9, and a worker's shell writing the script beside the stub folder, which no ticket granted.
@@ -586,11 +595,11 @@ test('a commit hook written or moved during a batch holds it; a hook that stages
   assert.ok(refusal(commitBatch({ teamRoot: stub.kit, instanceRoot: stub.root })) || true); assert.equal(existsSync(join(stub.base, 'ran-as-pm')), false, 'the script never ran');
   // A hook the repository already had that stages more than the ticket's paths: the commit is found out and the batch stops there.
   const greedy = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 'tags\n' }, hooks: () => ({ 'pre-commit': '#!/bin/sh\ngit add -A\n' }) });
-  assert.equal(greedy.after().errors, undefined);
+  assert.equal(greedy.after().errors, undefined); codeReviewed(greedy);
   assert.match(refusal(greedy.commit()).reason, /does not hold exactly that ticket's paths.*rw-batch\.mjs abort/);
   // An ambient GIT_DIR pointing elsewhere is ignored; an identity given in the environment is kept.
   const other = join(greedy.base, 'elsewhere'); mkdirSync(other); git(other, 'init', '-q'); git(other, 'commit', '-q', '--allow-empty', '-m', 'other');
-  const env = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); assert.equal(env.after().errors, undefined);
+  const env = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); assert.equal(env.after().errors, undefined); codeReviewed(env);
   Object.assign(process.env, { GIT_DIR: join(other, '.git'), GIT_AUTHOR_NAME: 'PM Session', GIT_AUTHOR_EMAIL: 'pm@example.invalid', GIT_COMMITTER_NAME: 'PM Session', GIT_COMMITTER_EMAIL: 'pm@example.invalid' });
   const clear = () => { for (const key of ['GIT_DIR', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']) delete process.env[key]; }; t.after(clear);
   const done = env.commit(); clear();
@@ -608,6 +617,7 @@ test('after reports a repository created inside the product and a path from befo
   const closed = afterBatch({ teamRoot: f.kit, instanceRoot: f.root, result });
   assert.deepEqual(closed.findings.find(finding => finding.code === 'NESTED_REPOSITORY').paths, ['lib/sub/']); assert.deepEqual(closed.findings.find(finding => finding.code === 'PREEXISTING_PATH_CHANGED').paths, ['notes.txt']);
   assert.deepEqual(closed.commits[0].paths, ['lib/a.js'], 'the nested repository is not in the commit'); assert.ok(closed.left.includes('lib/sub/'));
+  codeReviewed(f);
   assert.equal(commitBatch({ teamRoot: f.kit, instanceRoot: f.root, notVerified: REASON }).errors, undefined);
   assert.deepEqual(git(f.product, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n'), ['lib/a.js']);
 });
@@ -617,17 +627,17 @@ test('commit resumes by the commits it recorded, and refuses a branch that is no
   // A hook that rewrites the subject does not confuse the resume.
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 'tags\n' }, hooks: g => ({ 'prepare-commit-msg': '#!/bin/sh\nprintf "[auto] %s" "$(cat "$1")" > "$1"\n',
     'pre-commit': `#!/bin/sh\n[ -e "${join(g.base, 'block')}" ] && git diff --cached --name-only | grep -q tags.js && exit 1\nexit 0\n` }) });
-  assert.equal(f.after().errors, undefined); writeFileSync(join(f.base, 'block'), '');
+  assert.equal(f.after().errors, undefined); codeReviewed(f); writeFileSync(join(f.base, 'block'), '');
   assert.match(refusal(f.commit()).reason, /git commit failed for ticket US-02 \(1 of 2 made\)/);
   rmSync(join(f.base, 'block'));
   const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors)); assert.deepEqual(f.log(), ['[auto] US-01: Ticket US-01', '[auto] feat(api): tags endpoint']);
-  assert.deepEqual(readdirSync(join(f.root, 'batches', f.open.runId)).sort(), ['after.json', 'batch.json', 'commit.json', 'commits.json', 'launch.js', 'return.json']);
+  assert.deepEqual(readdirSync(join(f.root, 'batches', f.open.runId)).sort(), ['after.json', 'batch.json', 'commit.json', 'commits.json', 'launch.js', 'resolution.json', 'return.json', 'review-code.json', 'reviews.json']);
   // The branch rewound between after and commit.
   const rewound = live(t); git(rewound.product, 'commit', '-q', '--allow-empty', '-m', 'extra');
   const open = await rewound.before(batchOf(ticket('US-01', ['src/new.js'])));
   const { result } = await runWorkflow({ scriptPath: join(rewound.root, '.claude/workflows/run-n-rounds.js'), args: open.args, agentImpl: makeAgentImpl({}) });
   writeFileSync(join(rewound.product, 'src/new.js'), 'n\n'); checksRan(rewound.root, open);
-  assert.equal(afterBatch({ teamRoot: rewound.kit, instanceRoot: rewound.root, result }).errors, undefined);
+  assert.equal(afterBatch({ teamRoot: rewound.kit, instanceRoot: rewound.root, result }).errors, undefined); codeReviewed(rewound);
   git(rewound.product, 'reset', '-q', '--hard', 'HEAD~1'); writeFileSync(join(rewound.product, 'src/new.js'), 'n\n');
   assert.match(refusal(commitBatch({ teamRoot: rewound.kit, instanceRoot: rewound.root })).reason, /not the batch's start plus the commits/);
 });
@@ -635,7 +645,7 @@ test('commit resumes by the commits it recorded, and refuses a branch that is no
 test('a commit that died between its commits converges whatever the flag of the run again: --not-verified is needed exactly when the tree is not verified', async t => {
   const blocking = g => ({ 'pre-commit': `#!/bin/sh\n[ -e "${join(g.base, 'block')}" ] && git diff --cached --name-only | grep -q tags.js && exit 1\nexit 0\n` });
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 'tags\n', 'stray.txt': 's\n' }, hooks: blocking });
-  assert.equal(f.after().errors, undefined); writeFileSync(join(f.base, 'block'), '');
+  assert.equal(f.after().errors, undefined); codeReviewed(f); writeFileSync(join(f.base, 'block'), '');
   assert.match(refusal(f.commit(REASON)).reason, /git commit failed for ticket US-02 \(1 of 2 made\)/); rmSync(join(f.base, 'block'));
   assert.match(refusal(f.commit()).reason, /^The kit did not verify the tree this batch would commit/); assert.deepEqual(f.log(), ['US-01: Ticket US-01'], 'a run again without the flag moves nothing');
   const closedText = readFileSync(join(f.root, AFTER_FILE), 'utf8'), done = f.commit(REASON);
@@ -644,11 +654,11 @@ test('a commit that died between its commits converges whatever the flag of the 
   writeFileSync(join(f.root, AFTER_FILE), closedText);
   assert.deepEqual(f.commit(), done, 'one that archived and died is finished without the flag, and returns the record with its reason');
   const g = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 'tags\n' }, hooks: blocking });
-  assert.equal(g.after().errors, undefined); writeFileSync(join(g.base, 'block'), '');
+  assert.equal(g.after().errors, undefined); codeReviewed(g); writeFileSync(join(g.base, 'block'), '');
   assert.match(refusal(g.commit()).reason, /1 of 2 made/); rmSync(join(g.base, 'block'));
   assert.match(refusal(g.commit('x')).reason, /^The kit verified the tree this batch would commit/); assert.deepEqual(g.log(), ['US-01: Ticket US-01'], 'a verified batch refuses the flag on a run again too');
   const finished = g.commit();
-  assert.equal(finished.errors, undefined, JSON.stringify(finished.errors)); assert.deepEqual(finished.verification, { committedTree: 'verified', after: 'passed' });
+  assert.equal(finished.errors, undefined, JSON.stringify(finished.errors)); assert.deepEqual(finished.verification, { committedTree: 'verified', after: 'passed', resolve: 'not-run' });
 });
 
 test('after is taken up again after a death, refuses a second caller, and is not a refusal when only the ledger fails', async t => {
@@ -656,11 +666,11 @@ test('after is taken up again after a death, refuses a second caller, and is not
   // An after that claimed the batch a moment ago is running.
   writeFileSync(afterPath, JSON.stringify({ stage: 'batch-closing', runId: f.open.runId, claimedAt: new Date().toISOString() }));
   assert.match(refusal(f.after()).reason, /Another after is closing this batch/); assert.match(refusal(f.commit()).reason, /has not been closed/);
-  // One that died after it closed the boundary and released the lock: the next call finishes it, with no false alarm.
-  closeBoundary({ teamRoot: f.root }); releaseLease({ productRoot: f.product, lease: f.open.lease });
+  // One that died after it left the boundary to the reviewers and released the lock: the next call finishes it, with no false alarm.
+  reviewBoundary({ teamRoot: f.root, runId: f.open.runId, reviewers: f.open.reviewWrappers }); releaseLease({ productRoot: f.product, lease: f.open.lease });
   writeFileSync(afterPath, JSON.stringify({ stage: 'batch-closing', runId: f.open.runId, claimedAt: new Date(Date.now() - 120000).toISOString() }));
   const closed = f.after();
-  assert.equal(closed.errors, undefined, JSON.stringify(closed.errors)); assert.equal(closed.status, 'clean', JSON.stringify(closed.findings)); assert.equal(closed.commits.length, 1);
+  assert.equal(closed.errors, undefined, JSON.stringify(closed.errors)); nothingButCode(closed); assert.equal(closed.commits.length, 1);
   // The ledger cannot be written: the batch is closed all the same, and says so.
   const mute = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); chmodSync(join(mute.root, 'pm-decisions.md'), 0o444);
   const quiet = mute.after(); chmodSync(join(mute.root, 'pm-decisions.md'), 0o644);
@@ -673,7 +683,7 @@ test('after is taken up again after a death, refuses a second caller, and is not
 });
 
 test('a commit that died after archiving is finished by the next call; nothing in a record the PM can write reaches a path, the ledger or a commit unchecked', async t => {
-  const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); assert.equal(f.after().errors, undefined);
+  const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); assert.equal(f.after().errors, undefined); codeReviewed(f);
   // The records leave the root one after another, the batch record first: a death in between leaves the after record.
   const closedText = readFileSync(join(f.root, AFTER_FILE), 'utf8'), done = f.commit(); assert.equal(done.errors, undefined);
   writeFileSync(join(f.root, AFTER_FILE), closedText);
@@ -694,7 +704,7 @@ test('a commit that died after archiving is finished by the next call; nothing i
   writeFileSync(join(escaped.root, BATCH_FILE), JSON.stringify(sealAgain({ ...escaped.open, runId: '../../escaped' })));
   assert.match(refusal(escaped.after()).reason, /plain run id/); assert.equal(existsSync(join(escaped.base, 'escaped')), false);
   const stray = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'stray.txt': 's\n' } }), closed = stray.after();
-  writeFileSync(join(stray.root, AFTER_FILE), JSON.stringify(sealAgain({ ...closed, commits: [{ ...closed.commits[0], paths: ['src/app.js', 'stray.txt'] }], left: [] })));
+  writeFileSync(join(stray.root, AFTER_FILE), JSON.stringify(sealAgain({ ...closed, commits: [{ ...closed.commits[0], paths: ['src/app.js', 'stray.txt'] }], left: [], status: 'clean', reviews: {}, tickets: closed.tickets.map(({ review, ...entry }) => entry) })));
   assert.match(refusal(stray.commit()).reason, /plans a commit that is not a passed ticket's own paths/); assert.deepEqual(stray.log(), []);
 });
 
@@ -737,9 +747,9 @@ test('each finding that questions the run holds every commit; each check of comm
   const failed = await ran(t, { tickets: two, edits, agents: { verifier: () => ({ pass: false, staticPass: false, e2ePass: false, summary: 'no', commandsRun: [{ command: 'npm test', exitCode: 1 }], failures: ['x'] }) } });
   const first = failed.after().tickets[0]; assert.equal(first.status, 'not-passed'); assert.equal(first.verificationStatus, 'failed'); assert.equal(typeof first.workerStatus, 'string');
 
-  const onBranch = await ran(t, { tickets: two, edits }); assert.equal(onBranch.after().errors, undefined); git(onBranch.product, 'checkout', '-q', '-b', 'side');
+  const onBranch = await ran(t, { tickets: two, edits }); assert.equal(onBranch.after().errors, undefined); codeReviewed(onBranch); git(onBranch.product, 'checkout', '-q', '-b', 'side');
   assert.match(refusal(onBranch.commit()).reason, /no longer on the batch's branch/);
-  const busy = await ran(t, { tickets: two, edits }); assert.equal(busy.after().errors, undefined); writeFileSync(join(busy.product, '.git/MERGE_HEAD'), 'x\n');
+  const busy = await ran(t, { tickets: two, edits }); assert.equal(busy.after().errors, undefined); codeReviewed(busy); writeFileSync(join(busy.product, '.git/MERGE_HEAD'), 'x\n');
   assert.match(refusal(busy.commit()).reason, /Git operation is in progress/);
   const edited = await ran(t, { tickets: two, edits }), closed = edited.after();
   writeFileSync(join(edited.root, AFTER_FILE), JSON.stringify({ ...closed, holdAll: false, status: 'clean' }).replace('"review"', '"clean"').replace(closed.closedAt, '2020-01-01T00:00:00.000Z'));
@@ -750,7 +760,7 @@ test('the Guardian of a standing batch is told it has no observer and a ceiling 
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 't\n' } });
   assert.match(f.guardianBrief, /no observer watches the run, by design/); assert.match(f.guardianBrief, /ceiling is computed from the owner's limits/);
   const closed = f.after();
-  assert.equal(closed.status, 'clean', JSON.stringify(closed.findings) + JSON.stringify(closed.account.blockers));
+  nothingButCode(closed);
   assert.ok(!closed.findings.some(finding => finding.code.startsWith('GUARDIAN_'))); assert.deepEqual(closed.account.blockers, []); assert.equal(closed.holdAll, false);
   assert.equal(f.open.runFaultJudged, true, 'the batch says the code judges its run');
   assert.deepEqual(closed.runCheck, { fault: null, guardian: { runawayDetected: false, droppedFixRetest: false, missedHaltRisk: false } }, 'the code\'s reading beside the Guardian\'s flags');
@@ -810,8 +820,8 @@ test('a standing batch whose gate stopped the run at the stop line holds nothing
 test('a standing batch with a genuine gate trace closes clean and settles against the account it was closed with', async t => {
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 't\n' } });
   assert.equal(f.result.budgetStatus.gateTrace?.length, 4);
-  const closed = f.after(); assert.equal(closed.status, 'clean', JSON.stringify(closed.findings)); assert.deepEqual(closed.account.blockers, []);
-  const settled = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter: meterOf(f, [12000, 6000, 12000, 6000, 5000]), rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }) });
+  const closed = f.after(); nothingButCode(closed); assert.deepEqual(closed.account.blockers, []);
+  const settled = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter: withRow(meterOf(f, [12000, 6000, 12000, 6000, 5000]), codeReviewed(f)), rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }) });
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors)); assert.equal(settled.stage, 'batch-settled');
 });
 
@@ -833,11 +843,11 @@ test('every passed ticket needs a checker run of each of its verification comman
   assert.match(closed.next.join('\n'), /checker ran.*fewer times than the tickets that passed/);
   const full = await ran(t, { tickets: two, edits: edited, hook: false });
   assert.deepEqual(runUnderHook(full.root, CHECK, ['npm test', 'npm test']), ['approve', 'approve']);
-  const clean = full.after(); assert.equal(clean.status, 'clean', JSON.stringify(clean.findings)); assert.deepEqual(clean.commits.map(commit => commit.ticket), ['US-01', 'US-02']);
+  const clean = full.after(); nothingButCode(clean); assert.deepEqual(clean.commits.map(commit => commit.ticket), ['US-01', 'US-02']);
   // A ticket with its own list needs runs of that list only.
   const subset = await ran(t, { tickets: [two[0], { ...two[1], verificationCommands: ['npm test'] }], edits: edited, hook: false, fields: { verificationCommands: ['npm test', 'npm run lint'] } });
   assert.deepEqual(runUnderHook(subset.root, CHECK, ['npm test', 'npm run lint', 'npm test']), ['approve', 'approve', 'approve']);
-  const kept = subset.after(); assert.equal(kept.status, 'clean', JSON.stringify(kept.findings)); assert.deepEqual(kept.commits.map(commit => commit.ticket), ['US-01', 'US-02']);
+  const kept = subset.after(); nothingButCode(kept); assert.deepEqual(kept.commits.map(commit => commit.ticket), ['US-01', 'US-02']);
   // The count runs over the batch's list, so a command listed twice would be counted twice: before refuses such a list.
   assert.match(refusal(await live(t).before({ ...batchOf(...two), verificationCommands: ['npm test', 'npm test'] })).reason, /verificationCommands: Duplicate entries/);
 });
@@ -846,7 +856,7 @@ test('a batch opened by the earlier kit, whose hook did not log approved command
   const f = await ran(t, { tickets: two, edits: edited, hook: false });
   const { hookLogsCommands: _marker, ...earlier } = f.open; writeFileSync(join(f.root, BATCH_FILE), JSON.stringify(sealAgain(earlier)));
   assert.deepEqual(runUnderHook(f.root, EXEC, ['npm test']), ['approve']);
-  const closed = f.after(); assert.equal(closed.status, 'clean', JSON.stringify(closed.findings)); assert.deepEqual(closed.commits.map(commit => commit.ticket), ['US-01', 'US-02']);
+  const closed = f.after(); nothingButCode(closed); assert.deepEqual(closed.commits.map(commit => commit.ticket), ['US-01', 'US-02']);
 });
 
 test('a batch the earlier kit opened is still held when the hook logged no call of its workers, though its checker\'s runs are not counted', async t => {
@@ -863,20 +873,20 @@ test('the close record pairs each approved checker run with the exit the hook re
   assert.deepEqual(runWithExits(f.root, CHECK, [{ command: 'npm test', exit: 1 }, { command: 'npm test', exit: 0 }, { command: 'npm test', exit: null }], { agentId: 'wf_1-check0' }), ['approve', 'approve', 'approve']);
   // An exit without its approved call (the exec worker's) is no checker run and pairs with nothing.
   runWithExits(f.root, EXEC, [{ command: 'npm test', exit: 2 }]);
-  const closed = f.after(); assert.equal(closed.status, 'clean', JSON.stringify(closed.findings)); assert.deepEqual(closed.commits.map(commit => commit.ticket), ['US-01', 'US-02']);
+  const closed = f.after(); nothingButCode(closed); assert.deepEqual(closed.commits.map(commit => commit.ticket), ['US-01', 'US-02']);
   assert.deepEqual(closed.checkExits, { commands: [{ command: 'npm test', runs: [{ agentId: 'wf_1-check0', exit: 1 }, { agentId: 'wf_1-check0', exit: 0 }, { agentId: 'wf_1-check0', exit: null }] }] });
   assert.deepEqual(closed.checkRuns.commands, [{ command: 'npm test', needed: 2, seen: 3 }]);
   assert.equal(closed.hook.workerCalls, 4, 'exit lines are no hook decision: only the four PreToolUse calls count');
-  const settled = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter: meterOf(f, [12000, 6000, 12000, 6000, 5000]), rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }) });
+  const settled = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter: withRow(meterOf(f, [12000, 6000, 12000, 6000, 5000]), codeReviewed(f)), rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }) });
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors)); assert.deepEqual(settled.exitNotes, [], 'the last recorded exit was 0');
 });
 
 test('the settlement notes a passed ticket whose own checker last ran its command with an exit other than 0, as information only; another ticket\'s run is no note', async t => {
   const f = await ran(t, { tickets: two, edits: edited, hook: false });
   runWithExits(f.root, CHECK, [{ command: 'npm test', exit: 0 }], { agentId: 'wf_1-check0' }); runWithExits(f.root, CHECK, [{ command: 'npm test', exit: 2 }], { agentId: 'wf_1-check1' });
-  const closed = f.after(); assert.equal(closed.status, 'clean', JSON.stringify(closed.findings));
+  const closed = f.after(); nothingButCode(closed);
   assert.deepEqual(closed.checkExits.commands, [{ command: 'npm test', runs: [{ agentId: 'wf_1-check0', exit: 0 }, { agentId: 'wf_1-check1', exit: 2 }] }]);
-  const settled = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter: meterOf(f, [12000, 6000, 12000, 6000, 5000]), rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }) });
+  const settled = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter: withRow(meterOf(f, [12000, 6000, 12000, 6000, 5000]), codeReviewed(f)), rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }) });
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
   assert.deepEqual(settled.exitNotes.map(({ note: _note, ...rest }) => rest), [{ ticket: 'US-02', command: 'npm test', lastExit: 2 }]);
   assert.match(settled.exitNotes[0].note, /nothing is held on it/);
@@ -887,7 +897,7 @@ test('a batch the earlier kit opened records its checker\'s exits as not recorde
   const f = await ran(t, { tickets: two, edits: edited, hook: false });
   const { hookLogsExits: _marker, ...earlier } = f.open; writeFileSync(join(f.root, BATCH_FILE), JSON.stringify(sealAgain(earlier)));
   runWithExits(f.root, CHECK, [{ command: 'npm test', exit: 1 }, { command: 'npm test', exit: 1 }]);
-  const closed = f.after(); assert.equal(closed.status, 'clean', JSON.stringify(closed.findings));
+  const closed = f.after(); nothingButCode(closed);
   assert.deepEqual(closed.checkExits.commands.map(entry => entry.runs.map(run => run.exit)), [[null, null]], 'not recorded, never missing');
   const unseen = await ran(t, { tickets: two, edits: edited, hook: false });
   assert.deepEqual(runWithExits(unseen.root, CHECK, [{ command: 'npm test', exit: 0 }, { command: 'npm test', exit: 0 }], { pre: false }), [null, null]);
@@ -913,23 +923,23 @@ test('abort after a claimed or closed batch always frees the team; a forged arch
   const forged = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }), planted = { schemaVersion: 1, stage: 'batch-committed', runId: forged.open.runId, batchDigest: forged.open.digest, commits: [], left: [], pushed: false };
   mkdirSync(join(forged.root, 'batches', forged.open.runId), { recursive: true }); writeFileSync(join(forged.root, 'batches', forged.open.runId, 'commit.json'), JSON.stringify({ ...planted, digest: digest(planted) }));
   assert.match(refusal(forged.commit()).reason, /has not been closed/); assert.ok(existsSync(join(forged.root, BATCH_FILE))); assert.equal(readLease({ productRoot: forged.product }).status, 'held');
-  assert.equal(forged.after().errors, undefined); assert.match(refusal(forged.commit()).reason, /batches\/\S+ already exists/); assert.deepEqual(forged.log(), [], 'nothing is committed into a batch whose archive was started');
+  assert.equal(forged.after().errors, undefined); codeReviewed(forged); assert.match(refusal(forged.commit()).reason, /batches\/\S+ already exists/); assert.deepEqual(forged.log(), [], 'nothing is committed into a batch whose archive was started');
   // A commit made just before the command died is taken up; a recorded commit that is not the ticket's is refused; abort names the commits made.
-  const died = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 't\n' } }); assert.equal(died.after().errors, undefined);
+  const died = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 't\n' } }); assert.equal(died.after().errors, undefined); codeReviewed(died);
   git(died.product, 'add', 'src/app.js'); git(died.product, 'commit', '-q', '-m', 'US-01: Ticket US-01');
   const taken = died.commit(); assert.equal(taken.errors, undefined, JSON.stringify(taken.errors)); assert.equal(taken.commits.length, 2); assert.equal(died.log().length, 2);
   // Such a commit is taken up only when it holds what after saw: neither other content, nor other content with the work tree put back.
-  const edited = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 't\n' } }); assert.equal(edited.after().errors, undefined);
+  const edited = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 't\n' } }); assert.equal(edited.after().errors, undefined); codeReviewed(edited);
   writeFileSync(join(edited.product, 'src/app.js'), 'y\n'); git(edited.product, 'add', 'src/app.js'); git(edited.product, 'commit', '-q', '-m', 'US-01: Ticket US-01');
   assert.match(refusal(edited.commit()).reason, /found for ticket US-01 .*src\/app\.js/);
   writeFileSync(join(edited.product, 'src/app.js'), 'x\n');
   assert.match(refusal(edited.commit()).reason, /found for ticket US-01 .*src\/app\.js/); assert.equal(existsSync(join(edited.root, 'rw-batch-commits.json')), false, 'nothing is taken up');
-  const fake = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 't\n' } }); assert.equal(fake.after().errors, undefined);
+  const fake = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 't\n' } }); assert.equal(fake.after().errors, undefined); codeReviewed(fake);
   writeFileSync(join(fake.product, 'zzz.js'), 'z\n'); git(fake.product, 'add', 'zzz.js', 'src/app.js'); git(fake.product, 'commit', '-q', '-m', 'by hand');
   writeFileSync(join(fake.root, 'rw-batch-commits.json'), JSON.stringify({ commits: [{ ticket: 'US-01', sha: git(fake.product, 'rev-parse', 'HEAD').trim() }] }));
   assert.match(refusal(fake.commit()).reason, /does not hold its ticket's paths/);
   const partial = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 't\n' }, hooks: g => ({ 'pre-commit': `#!/bin/sh\n[ -e "${join(g.base, 'block')}" ] && git diff --cached --name-only | grep -q tags.js && exit 1\nexit 0\n` }) });
-  assert.equal(partial.after().errors, undefined); writeFileSync(join(partial.base, 'block'), ''); assert.ok(partial.commit().errors);
+  assert.equal(partial.after().errors, undefined); codeReviewed(partial); writeFileSync(join(partial.base, 'block'), ''); assert.ok(partial.commit().errors);
   const left = abortBatch({ teamRoot: partial.kit, instanceRoot: partial.root });
   assert.equal(left.commitsMade.length, 1); assert.match(left.next, /1 commit\(s\) were already made by the kit and stay on the branch/); assert.match(partial.read('pm-decisions.md'), /ARCHIVED WITHOUT COMMIT.*1 commit\(s\) were already made/);
 });
@@ -937,18 +947,19 @@ test('abort after a claimed or closed batch always frees the team; a forged arch
 const runaway = () => ({ verdict: 'runaway', findings: ['the worker looped'], summary: 'not clean' });
 const inTree = (f, path) => existsSync(join(f.product, path)) ? readFileSync(join(f.product, path), 'utf8') : null;
 
-test('abort of a batch a finding held saves each ticket flagged for review as a patch and takes it out of the work tree; the rest stays, and the patch resumes in a later batch', async t => {
+test('abort of a batch a finding held saves each passed ticket as a patch and takes it out of the work tree, and a patch resumes in a later batch', async t => {
   const flaggedEdits = { 'src/authz.js': 'export const token = "x";\n', 'src/app.js': 'export const x = 2;\n' };
   const f = await ran(t, { tickets: [ticket('US-01', ['src/authz.js', 'src/app.js']), ticket('US-02', ['src/api/tags.js'])], agents: { guardian: runaway }, edits: { ...flaggedEdits, 'src/api/tags.js': 'tags\n' } });
   const closed = f.after();
-  assert.equal(closed.holdAll, true); assert.deepEqual(closed.reviews, {}, 'a held batch is not put in review'); assert.deepEqual(closed.tickets.map(entry => entry.review?.required), [['security'], []]);
-  const out = abortBatch({ teamRoot: f.kit, instanceRoot: f.root }), patch = `reviews/held/${f.open.runId}/US-01.patch`;
+  assert.equal(closed.holdAll, true); assert.deepEqual(closed.reviews, {}, 'a held batch is not put in review'); assert.deepEqual(closed.tickets.map(entry => entry.review?.required), [['security', 'code'], ['code']]);
+  const out = abortBatch({ teamRoot: f.kit, instanceRoot: f.root }), patch = `reviews/held/${f.open.runId}/US-01.patch`, unflagged = `reviews/held/${f.open.runId}/US-02.patch`;
   assert.equal(out.errors, undefined, JSON.stringify(out.errors)); assert.equal(out.stage, 'batch-archived-without-commit');
-  assert.deepEqual(out.held, [{ ticket: 'US-01', reason: 'not-reviewed', state: 'patch', patch, by: 'abort' }]);
-  assert.deepEqual(['src/app.js', 'src/authz.js', 'src/api/tags.js'].map(path => inTree(f, path)), [git(f.product, 'show', 'HEAD:src/app.js'), null, 'tags\n'],
-    'the flagged ticket\'s paths hold what HEAD holds; the unflagged ticket\'s change is still there');
+  assert.deepEqual(out.held, [{ ticket: 'US-01', reason: 'not-reviewed', state: 'patch', patch, by: 'abort' }, { ticket: 'US-02', reason: 'not-reviewed', state: 'patch', patch: unflagged, by: 'abort' }]);
+  assert.deepEqual(['src/app.js', 'src/authz.js', 'src/api/tags.js'].map(path => inTree(f, path)), [git(f.product, 'show', 'HEAD:src/app.js'), null, null],
+    'the paths of both tickets hold what HEAD holds');
+  assert.match(f.read(unflagged), /^\+tags$/m, 'the work of the ticket no other reviewer takes is in its patch');
   assert.deepEqual(JSON.parse(f.read(`batches/${f.open.runId}/abandoned.json`)).held, out.held);
-  assert.match(f.read('pm-decisions.md'), new RegExp(`BATCH ${f.open.runId} ARCHIVED WITHOUT COMMIT .*Held as patches, out of the work tree: US-01 \\(not-reviewed\\) ${patch}\\.`));
+  assert.match(f.read('pm-decisions.md'), new RegExp(`BATCH ${f.open.runId} ARCHIVED WITHOUT COMMIT .*Held as patches, out of the work tree: US-01 \\(not-reviewed\\) ${patch}, US-02 \\(not-reviewed\\) ${unflagged}\\.`));
   assert.match(out.next, new RegExp(`US-01 \\(not-reviewed\\) ${patch}.*resume`));
   git(f.product, 'apply', join(f.root, patch));
   const flagged = ['src/app.js', 'src/authz.js'];
@@ -988,7 +999,7 @@ test('before names the commits made on the branch outside the kit since the newe
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }), one = batchOf(ticket('US-03', ['src/b.js'])), abort = () => assert.equal(abortBatch({ teamRoot: f.kit, instanceRoot: f.root }).errors, undefined);
   const lines = () => f.read('pm-decisions.md').split('\n').filter(line => line.includes('OUTSIDE THE KIT'));
   assert.equal(f.open.outsideCommits.commits, null); assert.equal(f.open.outsideCommits.since, null); assert.match(f.open.outsideCommits.reason, /No batch was archived on this branch/);
-  assert.equal(f.after().errors, undefined); const done = f.commit(); assert.equal(done.errors, undefined); f.unmetered();
+  assert.equal(f.after().errors, undefined); codeReviewed(f); const done = f.commit(); assert.equal(done.errors, undefined); f.unmetered();
   const tip = done.commits.at(-1).sha, clean = await f.before(one);
   assert.equal(clean.errors, undefined, JSON.stringify(clean.errors));
   assert.deepEqual(clean.outsideCommits, { since: { runId: f.open.runId, commit: tip }, commits: [], count: 0 }); assert.deepEqual(lines(), [], 'no line when the kit made every commit');
@@ -1037,7 +1048,7 @@ test('settle sets each ticket\'s measured usage against its authorization, befor
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 't\n' } }), rules = loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root });
   const settle = (meter, extra = {}) => settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter, rules, ...extra });
   assert.match(refusal(settle(meterOf(f, [1, 1, 1, 1, 1]))).reason, /No closed batch is waiting/);
-  assert.equal(f.after().errors, undefined);
+  assert.equal(f.after().errors, undefined); const row = codeReviewed(f);
   assert.match(refusal(settle({ subagents: [] })).reason, /meter/i, 'a meter that does not hold the run');
   const returnPath = join(f.root, 'rw-batch-return.json'), kept = readFileSync(returnPath, 'utf8'), edited = JSON.parse(kept);
   edited.results[1].verificationStatus = 'failed'; writeFileSync(returnPath, JSON.stringify(edited));
@@ -1075,7 +1086,7 @@ test('settle sets each ticket\'s measured usage against its authorization, befor
   // A call that used every turn its staffing allows stopped at that limit, which no limit of the team names.
   const execTurns = JSON.parse(f.read('profiles/team-mode.json')).staffing.exec.maxTurns;
   full.subagents.find(row => row.agentId === 'wf_1-exec1').uniqueMessages = execTurns;
-  const settled = settle(full); assert.ok(settled.calls?.every(call => call.agentId.startsWith('wf_1-')), JSON.stringify(settled.errors));
+  const settled = settle(withRow(full, row)); assert.ok(settled.calls?.every(call => call.agentId.startsWith('wf_1-')), JSON.stringify(settled.errors));
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors)); assert.equal(settled.stage, 'batch-settled');
   assert.deepEqual(settled.tickets.map(entry => [entry.ticket, entry.authorizedTokens, entry.spentTokens, entry.budgetGate]), [['US-01', 200000, 18020, 'clear'], ['US-02', 200000, 210020, 'blocked']]);
   assert.equal(settled.status, 'review', 'a ticket over its authorization puts the batch in review');
@@ -1090,7 +1101,7 @@ test('settle sets each ticket\'s measured usage against its authorization, befor
 
   // An archived batch is settled by its id; a transcript that does not carry the frozen brief is a finding.
   const late = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }), lateRules = loadRetryRules({ teamRoot: late.kit, instanceRoot: late.root });
-  assert.equal(late.after().errors, undefined);
+  assert.equal(late.after().errors, undefined); const lateRow = codeReviewed(late);
   // A commit that archived the batch and died before it cleared the root: the settlement goes to the archive.
   const root = Object.fromEntries(['rw-batch.json', 'rw-batch-after.json', 'rw-batch-return.json'].map(name => [name, readFileSync(join(late.root, name), 'utf8')]));
   assert.equal(late.commit().errors, undefined);
@@ -1100,8 +1111,8 @@ test('settle sets each ticket\'s measured usage against its authorization, befor
   meterOf(late, [9, 9, 9, 9, 9], { wf: 'wf_0', guardBrief: late.guardianBrief.replace(`runId=${late.open.runId},`, 'runId=rw-another-L1,') });
   const lateMeter = meterOf(late, [12000, 6000, 12000, 6000, 5000], { briefOf: brief => brief.replace('Ticket US-01', 'Another task') });
   const journal = join(late.base, 'projects/sess/subagents/workflows/wf_1/journal.jsonl'), order = readFileSync(journal, 'utf8'); rmSync(journal);
-  assert.match(refusal(settleLate(lateMeter)).reason, /workflow journal of the metered run/, 'the other run does not stand in for a run whose journal is gone'); writeFileSync(journal, order);
-  const archived = settleLate(lateMeter);
+  assert.match(refusal(settleLate(withRow(lateMeter, lateRow))).reason, /workflow journal of the metered run/, 'the other run does not stand in for a run whose journal is gone'); writeFileSync(journal, order);
+  const archived = settleLate(withRow(lateMeter, lateRow));
   assert.equal(archived.errors, undefined, JSON.stringify(archived.errors)); assert.ok(archived.findings.some(finding => finding.code === 'BRIEF_NOT_FOUND' && finding.ticket === 'US-01'));
   assert.ok(archived.calls.every(call => call.agentId.startsWith('wf_1-'))); assert.equal(archived.tickets[0].spentTokens, 18020);
   assert.ok(existsSync(join(late.root, 'batches', late.open.runId, 'settlement.json'))); assert.equal(existsSync(join(late.root, 'rw-batch-settlement.json')), false);
@@ -1122,16 +1133,17 @@ test('settle sets each ticket\'s measured usage against its authorization, befor
   const second = await late.before(batchOf(ticket('US-07', ['src/q.js']))); assert.equal(second.errors, undefined); assert.notEqual(second.runId, first.runId);
   assert.deepEqual(Object.values(RECORDS).slice(-3), ['rw-batch.json', 'rw-batch-after.json', 'rw-batch-commits.json']);
   // A commit that archives the batch while it is being settled: the settlement follows the batch into the archive.
-  const raced = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); assert.equal(raced.after().errors, undefined);
-  const during = meterOf(raced, [12000, 6000, 150000, 10000, 5000]), list = during.subagents; let seen = 0;
-  Object.defineProperty(during, 'subagents', { get() { if (!seen++) assert.equal(raced.commit().errors, undefined); return list; } });
+  const raced = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); assert.equal(raced.after().errors, undefined); const racedRow = codeReviewed(raced);
+  const during = withRow(meterOf(raced, [12000, 6000, 150000, 10000, 5000]), racedRow), list = during.subagents; let seen = 0;
+  // The commit comes once the verdicts are read: a settlement that finds them gone refuses, and is run again on the archive.
+  Object.defineProperty(during, 'subagents', { get() { if (new Error().stack.includes('reviewCalls') && !seen++) assert.equal(raced.commit().errors, undefined); return list; } });
   const moved = settleBatch({ teamRoot: raced.kit, instanceRoot: raced.root, meter: during, rules: loadRetryRules({ teamRoot: raced.kit, instanceRoot: raced.root }) });
   assert.equal(moved.errors, undefined, JSON.stringify(moved.errors)); assert.equal(existsSync(join(raced.root, 'rw-batch-settlement.json')), false);
   assert.deepEqual(moved.limits, [{ limit: 'authorizationPerTicket', observed: 160020, current: 200000, proposal: { authorizationPerTicket: 201000 }, tickets: ['US-02'] }], 'above 80% of the authorization is reported too');
   assert.equal(JSON.parse(readFileSync(join(raced.root, 'batches', raced.open.runId, 'settlement.json'), 'utf8')).digest, moved.digest);
   // CLI
-  const cli = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); assert.equal(cli.after().errors, undefined);
-  const meterFile = join(cli.base, 'meter.json'); writeFileSync(meterFile, JSON.stringify(meterOf(cli, [12000, 6000, 12000, 6000, 5000])));
+  const cli = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); assert.equal(cli.after().errors, undefined); const cliRow = codeReviewed(cli);
+  const meterFile = join(cli.base, 'meter.json'); writeFileSync(meterFile, JSON.stringify(withRow(meterOf(cli, [12000, 6000, 12000, 6000, 5000]), cliRow)));
   const run = (...argv) => spawnSync(process.execPath, [join(cli.kit, 'scripts/rw-batch.mjs'), ...argv], { encoding: 'utf8' });
   assert.equal(run('settle', meterFile).status, 1); assert.equal(run('settle', meterFile, '--instance', cli.root, '--run').status, 1);
   const unread = run('settle', join(cli.base, 'absent.json'), '--instance', cli.root);
@@ -1155,7 +1167,7 @@ test('CLI: after --receipt and settle --receipt print what the PM decides from a
   assert.deepEqual([receipt.runId, receipt.status, receipt.record, receipt.return], [record.runId, record.status, join(f.root, 'rw-batch-after.json'), join(f.root, 'rw-batch-return.json')]);
   for (const key of ['findings', 'next', 'holdAll', 'account', 'reviews', 'limits', 'setAside', 'left', 'boundaryClosed', 'leaseReleased', 'runCheck'])
     { assert.notEqual(record[key], undefined, key); assert.deepEqual(receipt[key], record[key], `${key} is the record's, whole`); }
-  assert.deepEqual(receipt.tickets, record.tickets.map(({ id, status, changedPaths }) => ({ id, status, changedPaths: changedPaths.length })));
+  assert.deepEqual(receipt.tickets, record.tickets.map(({ id, status, changedPaths }) => ({ id, status, changedPaths: changedPaths.length, review: ['code'] })));
   assert.deepEqual(record.tickets.map(entry => entry.changedPaths), [['src/app.js'], ['src/api/tags.js']]); assert.ok(record.tickets.every(entry => entry.content && entry.entries), 'the record keeps the digests of each ticket');
   assert.deepEqual(receipt.commits, record.commits.map(({ ticket, message, paths }) => ({ ticket, message, paths: paths.length }))); assert.equal(receipt.commits.length, 2);
   assert.deepEqual(receipt.run, { haltReason: f.result.haltReason, tickets: f.result.results.map(entry => ({ ticket: entry.ticket, worker: entry.workerStatus, check: entry.verificationStatus, done: entry.done })),
@@ -1177,7 +1189,7 @@ test('CLI: after --receipt and settle --receipt print what the PM decides from a
   assert.deepEqual(other.run, { haltReason: undefined, tickets: [], budget: { ceiling: undefined, loopSpent: undefined, tripped: undefined }, guardian: { status: undefined, verdict: undefined, findings: 0 } });
 
   // Settled before it is committed: the settlement is beside the batch.
-  const meterFile = join(f.base, 'meter.json'); writeFileSync(meterFile, JSON.stringify(meterOf(f, [12000, 6000, 12000, 6000, 5000])));
+  const meterFile = join(f.base, 'meter.json'); writeFileSync(meterFile, JSON.stringify(withRow(meterOf(f, [12000, 6000, 12000, 6000, 5000]), codeReviewed(f))));
   assert.equal(run('settle', meterFile, '--receipt', '--instance', f.root).status, 1); assert.equal(run('settle', meterFile, '--instance', f.root, '--receipt', '--receipt').status, 1);
   const done = run('settle', meterFile, '--instance', f.root, '--receipt');
   const kept = join(f.root, 'rw-batch-settlement.json'), settlement = JSON.parse(readFileSync(kept, 'utf8')), short = JSON.parse(done.stdout);
@@ -1192,7 +1204,7 @@ test('CLI: after --receipt and settle --receipt print what the PM decides from a
 
   // Marked not metered once it is archived: the mark is in the batch's archive folder.
   const g = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }), mark = (...argv) => spawnSync(process.execPath, [join(g.kit, 'scripts/rw-batch.mjs'), 'settle', '--not-metered', ...argv], { encoding: 'utf8' });
-  assert.equal(g.after().errors, undefined); assert.equal(g.commit().errors, undefined);
+  assert.equal(g.after().errors, undefined); codeReviewed(g); assert.equal(g.commit().errors, undefined);
   assert.equal(mark('no meter', '--receipt', '--instance', g.root).status, 1); assert.equal(mark('no meter', '--instance', g.root, '--run', g.open.runId, '--receipt', '--receipt').status, 1);
   const marked = mark('no meter', '--instance', g.root, '--run', g.open.runId, '--receipt'), archived = join(g.root, 'batches', g.open.runId, 'settlement.json');
   assert.equal(marked.status, 0, marked.stderr);
@@ -1202,8 +1214,8 @@ test('CLI: after --receipt and settle --receipt print what the PM decides from a
 
 test('settle proposes no higher authorization from a ticket whose worker call did not finish', async t => {
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); assert.equal(f.after().errors, undefined);
-  const rules = loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }), NOTE = /did not finish[^]*does not measure the ticket/;
-  const settled = (tokens, unfinished) => { const meter = meterOf(f, tokens); for (const id of unfinished) meter.subagents.find(row => row.agentId === id).finished = false;
+  const row = codeReviewed(f), rules = loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }), NOTE = /did not finish[^]*does not measure the ticket/;
+  const settled = (tokens, unfinished) => { const meter = withRow(meterOf(f, tokens), row); for (const id of unfinished) meter.subagents.find(row => row.agentId === id).finished = false;
     const record = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter, rules }); assert.equal(record.errors, undefined, JSON.stringify(record.errors)); rmSync(join(f.root, 'rw-batch-settlement.json')); return { limits: record.limits, reached: record.upkeep.coaching.triggers.filter(trigger => trigger.code === 'LIMIT_REACHED').map(trigger => trigger.detail) }; };
   // The host slept: the call re-sent its context and died. Its spend says nothing of what the ticket needs.
   const dead = settled([12000, 6000, 250000, 10000, 5000], ['wf_1-exec1']), [died, ...none] = dead.limits;
@@ -1220,7 +1232,7 @@ test('settle proposes no higher authorization from a ticket whose checker died b
   let checks = 0; const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' }, agents: { verifier: () => { if (++checks === 2) throw Error('checker died'); return passed; } } });
   assert.equal(f.after().errors, undefined); assert.deepEqual(f.result.results.map(entry => [entry.ticket, entry.verifierDispatched, entry.verificationStatus]), [['US-01', true, 'passed'], ['US-02', true, 'missing']]);
   // No completion record for the checker in the agent journal: the meter says unknown, not unfinished.
-  const meter = meterOf(f, [150000, 12000, 12000, 230000, 5000]), row = meter.subagents.find(entry => entry.agentId === 'wf_1-check1'); row.finished = null;
+  const meter = withRow(meterOf(f, [150000, 12000, 12000, 230000, 5000]), codeReviewed(f)), row = meter.subagents.find(entry => entry.agentId === 'wf_1-check1'); row.finished = null;
   const record = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter, rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }) }); assert.equal(record.errors, undefined, JSON.stringify(record.errors));
   const [measured, died, ...none] = record.limits;
   assert.deepEqual(measured, { limit: 'authorizationPerTicket', observed: 162020, current: 200000, proposal: { authorizationPerTicket: 203000 }, tickets: ['US-01'] });
@@ -1238,7 +1250,7 @@ test('a batch closed by the kit before the standing-batch argument settles after
   const returnPath = join(f.root, RETURN_FILE), { budgetStatus: { gateTrace: _trace, ...budgetStatus }, ...kept } = JSON.parse(readFileSync(returnPath, 'utf8')), earlier = { ...kept, budgetStatus };
   writeFileSync(returnPath, JSON.stringify(earlier));
   writeFileSync(afterPath, JSON.stringify(sealAgain({ ...closed, batchDigest: old.digest, returnDigest: digest(earlier), status: 'review', account: { ...closed.account, blockers: ['guardian-not-clean'] } })));
-  const settled = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter: meterOf(f, [12000, 6000, 12000, 6000, 5000]), rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }) });
+  const settled = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter: withRow(meterOf(f, [12000, 6000, 12000, 6000, 5000]), codeReviewed(f)), rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }) });
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors)); assert.equal(settled.stage, 'batch-settled');
 });
 
@@ -1260,11 +1272,11 @@ test('settle after a run that halted: only the ticket that ran is settled, by th
 
 test('settle records and prints the coaching triggers and the hardening count of the committed batch, and names them on its ledger line', async t => {
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 't\n' } });
-  assert.equal(f.after().status, 'clean'); assert.equal(f.commit().errors, undefined);
+  nothingButCode(f.after()); const row = codeReviewed(f); assert.equal(f.commit().errors, undefined);
   writeFileSync(join(f.root, 'profiles/project.md'), 'workflow_status:\n  WF-18: "enabled"\n');
   writeFileSync(join(f.root, 'memory/pm.md'), 'last_coaching_lifecycle_entry: none\nlast_hardening_reset_entry: none\n');
   writeFileSync(join(f.root, 'agents/lifecycle.md'), '# Lifecycle\n\nNext NNN to assign: 012\n');
-  const settled = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter: meterOf(f, [12000, 6000, 12000, 6000, 5000]), rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }), runId: f.open.runId });
+  const settled = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter: withRow(meterOf(f, [12000, 6000, 12000, 6000, 5000]), row), rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }), runId: f.open.runId });
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
   assert.deepEqual(settled.upkeep.hardening, { workflow: 'enabled', lastReset: 'none', committedTicketsSinceReset: 2, interval: 25, due: false }, 'one per committed ticket, not per dispatch close');
   assert.deepEqual(settled.upkeep.coaching, { due: true, lastCoaching: 'none', entriesSince: 11, triggers: [{ code: 'LIFECYCLE_ENTRIES', detail: '11 lifecycle entries since the last coaching (none)' }], queued: [] });
@@ -1283,7 +1295,7 @@ test('a batch marked not metered still seals its coaching triggers and the harde
   assert.deepEqual(marked.upkeep.coaching.notJudged, ['LIMIT_REACHED: the batch was not metered, so no usage was set against its authorizations']);
   assert.match(guard.read('pm-decisions.md'), /NOT METERED .*; coaching due \(BATCH_FINDINGS, SIGNALS\); hardening 0 of 25 committed ticket\(s\).*; signals 1 news of 1 open\.\n/);
   const clean = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n', 'src/api/tags.js': 't\n' } });
-  assert.equal(clean.after().errors, undefined); assert.equal(clean.commit().errors, undefined);
+  assert.equal(clean.after().errors, undefined); codeReviewed(clean); assert.equal(clean.commit().errors, undefined);
   writeFileSync(join(clean.root, 'profiles/project.md'), 'workflow_status:\n  WF-18: "enabled"\n');
   const counted = markNotMetered({ teamRoot: clean.kit, instanceRoot: clean.root, reason: 'no meter on this machine', runId: clean.open.runId });
   assert.equal(counted.upkeep.hardening.committedTicketsSinceReset, 2);
@@ -1294,7 +1306,7 @@ test('the next batch does not open until the last one is settled, or marked as n
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }), next = () => f.before(batchOf(ticket('US-07', ['src/q.js'])));
   const mark = (reason, extra = {}) => markNotMetered({ teamRoot: f.kit, instanceRoot: f.root, reason, ...extra });
   assert.match(refusal(mark('too early')).reason, /No closed batch is waiting/);
-  assert.equal(f.after().errors, undefined); assert.equal(f.commit().errors, undefined);
+  assert.equal(f.after().errors, undefined); codeReviewed(f); assert.equal(f.commit().errors, undefined);
   const stopped = refusal(await next());
   assert.match(stopped.reason, new RegExp(`The usage of batch ${f.open.runId} was not settled\\. Settle it first: rw-batch\\.mjs settle METER\\.json --instance <instance-root> --run ${f.open.runId}; if it cannot be measured: rw-batch\\.mjs settle --not-metered`));
   assert.equal(readLease({ productRoot: f.product }).status, 'free'); assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
@@ -1317,7 +1329,7 @@ test('the next batch does not open until the last one is settled, or marked as n
   assert.equal(abortBatch({ teamRoot: f.kit, instanceRoot: f.root }).errors, undefined);
 
   // Marked before the commit, the mark is archived with the batch; a batch abandoned after it ran must be settled or marked too.
-  const early = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); assert.equal(early.after().errors, undefined);
+  const early = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }); assert.equal(early.after().errors, undefined); codeReviewed(early);
   const first = markNotMetered({ teamRoot: early.kit, instanceRoot: early.root, reason: 'no meter on this machine' }); assert.equal(first.errors, undefined, JSON.stringify(first.errors));
   assert.equal(early.commit().errors, undefined); assert.equal(JSON.parse(readFileSync(join(early.root, 'batches', early.open.runId, 'settlement.json'), 'utf8')).stage, 'batch-not-metered');
   assert.equal((await early.before(batchOf(ticket('US-07', ['src/q.js'])))).errors, undefined);
@@ -1331,7 +1343,7 @@ test('the next batch does not open until the last one is settled, or marked as n
 test('the gate reads a settlement of that run, sealed; a mark is refused whole when its ledger line cannot be written', async t => {
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }), id = f.open.runId, next = () => f.before(batchOf(ticket('US-07', ['src/q.js'])));
   const mark = (reason, extra = {}) => markNotMetered({ teamRoot: f.kit, instanceRoot: f.root, reason, runId: id, ...extra }), held = new RegExp(`The usage of batch ${id} was not settled`);
-  assert.equal(f.after().errors, undefined); assert.equal(f.commit().errors, undefined);
+  assert.equal(f.after().errors, undefined); codeReviewed(f); assert.equal(f.commit().errors, undefined);
   // A file the PM left among the archives is not a batch.
   writeFileSync(join(f.root, 'batches', 'notes.txt'), 'x'); assert.match(refusal(await next()).reason, held);
   for (const bad of ['a\u009bb', 'a\u200eb', 'a\ufeffb', 'a b', 'a b', 'a\u0085b', 'a‮b', 'a⁦b']) assert.match(refusal(mark(bad)).reason, /with a reason: one line/, JSON.stringify(bad));
@@ -1349,7 +1361,7 @@ test('the gate reads a settlement of that run, sealed; a mark is refused whole w
 
 test('a mark of the closed batch is refused when its records do not agree on the run id', async t => {
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }), mark = () => markNotMetered({ teamRoot: f.kit, instanceRoot: f.root, reason: 'no meter' });
-  assert.equal(f.after().errors, undefined);
+  assert.equal(f.after().errors, undefined); codeReviewed(f);
   const afterPath = join(f.root, AFTER_FILE), original = readFileSync(afterPath, 'utf8'), closed = JSON.parse(original);
   writeFileSync(afterPath, JSON.stringify(sealAgain({ ...closed, runId: 'rw-other' })));
   assert.match(refusal(mark()).reason, /do not agree/); assert.equal(existsSync(join(f.root, 'rw-batch-settlement.json')), false);

@@ -134,12 +134,14 @@ node kit/scripts/install-code-reviewer.mjs .
   role first. `pin-kit.sh` prints the refusal and still records the pin; run
   the script again once the cause is fixed.
 - It never changes `profiles/external-reviewer.json`. When `roles` there does
-  not name `code`, its reviews run internally, and the script says so once the
-  kit lists the reviewer.
+  not name `code`, its reviews run internally, and the script says so.
 - A team packed under `holiday/router-worker` without this reviewer comes back
   without it: run the script after the switch.
-- The kit asks this reviewer for nothing until `config/router-worker/review.json`
-  lists it. Until then batches run with Security and the Architect as before.
+- `config/router-worker/review.json` lists this reviewer, so `before` refuses
+  every batch until it is staffed. It then reviews every batch that commits:
+  `after` exits 2 with `status: review` for each of them, and a script that
+  reads that exit as a fault must change. A batch opened under the earlier kit
+  keeps the reviewers it froze.
 
 ## Legacy single-root deployments
 

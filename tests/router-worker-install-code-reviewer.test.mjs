@@ -8,22 +8,21 @@ import { spawnSync } from 'node:child_process';
 import { digest } from '../src/loop/contracts.mjs';
 import { abortBatch } from '../src/router-worker/batch.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
-import { outsideBrief } from '../src/router-worker/review-periodic.mjs';
 import { fixture, git } from './fixtures/router-worker/standing-team.mjs';
-import { live, ticket, batchOf, runBatch, edits, transcriptOf } from './fixtures/router-worker/review.mjs';
+import { live, ticket, batchOf, runBatch, edits, transcriptOf, withoutCode } from './fixtures/router-worker/review.mjs';
 
 const WRAPPER = '.claude/agents/tag-list-fixture-code.md', MODE = 'profiles/team-mode.json', ROSTER = 'agents/roster.md', LIST = 'config/router-worker/review.json';
 const OWN = ['agents/code.md', WRAPPER, ROSTER, MODE];
 const readJSON = path => JSON.parse(readFileSync(path, 'utf8')), writeJSON = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2) + '\n');
 
-// A live team as a kit without the code reviewer installed it: no role file, wrapper, roster row or staffing for `code`.
+// A live team as a kit without the code reviewer installed it, with that kit's list of reviewers: no role file, wrapper, roster row or staffing for `code`.
 function twoReviewers(t) {
-  const f = live(t), fresh = Object.fromEntries(OWN.map(path => [path, f.read(path)])), mode = JSON.parse(fresh[MODE]);
+  const shipped = live(t), listed = shipped.read(`kit/${LIST}`), f = withoutCode(shipped), fresh = Object.fromEntries(OWN.map(path => [path, f.read(path)])), mode = JSON.parse(fresh[MODE]);
   const without = ({ code: _, ...rest }) => rest, spec = { ...mode.spec, governance: without(mode.spec.governance) };
   rmSync(join(f.root, 'agents/code.md')); rmSync(join(f.root, WRAPPER));
   writeFileSync(join(f.root, ROSTER), fresh[ROSTER].split('\n').filter(line => !line.startsWith('| code |')).join('\n'));
   writeJSON(join(f.root, MODE), { ...mode, staffing: without(mode.staffing), spec, specDigest: digest(spec), ownFiles: mode.ownFiles.filter(path => path !== WRAPPER) });
-  return { ...f, fresh, run: (...flags) => run(f.kit, f.root, ...flags) };
+  return { ...f, fresh, listed, run: (...flags) => run(f.kit, f.root, ...flags) };
 }
 function run(kit, root, ...flags) {
   const ran = spawnSync(process.execPath, [join(kit, 'scripts/install-code-reviewer.mjs'), ...flags, root], { encoding: 'utf8' });
@@ -31,12 +30,10 @@ function run(kit, root, ...flags) {
   return { code: ran.status, out: ran.stdout };
 }
 const validated = f => { const ran = spawnSync('bash', [join(f.kit, 'scripts/validate-team.sh'), '--mode', 'deployment', f.root], { encoding: 'utf8' }); assert.equal(ran.status, 0, ran.stdout.split('\n').filter(line => /^(FAIL|RESULT)/.test(line)).join('\n')); };
-// The kit of the instance with `code` in its list of reviewers, triggered by every path.
-function codeIsReviewer(f) {
-  const file = join(f.kit, LIST), list = readJSON(file);
-  writeJSON(file, { ...list, reviewers: [...list.reviewers, 'code'], triggers: [...list.triggers, { id: 'kit.every-change', reviewers: ['code'], match: { glob: ['**/*'] } }], rules: [...list.rules, { id: 'kit.code.sample', reviewer: 'code', text: 'The change does what it says.' }] });
-}
-const briefByKit = (f, ...more) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'outside-brief', '--reviewer', 'code', '--instance', f.root, ...more], { encoding: 'utf8' });
+// The kit of the instance at a version whose list of reviewers names `code`.
+const codeIsReviewer = f => writeFileSync(join(f.kit, LIST), f.listed);
+const briefFor = (f, reviewer, ...more) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'outside-brief', '--reviewer', reviewer, '--instance', f.root, ...more], { encoding: 'utf8' });
+const briefByKit = (f, ...more) => briefFor(f, 'code', ...more);
 const briefed = f => readJSON(join(f.root, 'rw-outside-review-code.json')).entries.at(-1).tickets.flatMap(item => item.shas);
 function byHand(f, path) {
   writeFileSync(join(f.product, path), `// ${path}\n`); git(f.product, 'add', '--', path); git(f.product, 'commit', '-q', '-m', `add ${path} by hand`);
@@ -102,7 +99,7 @@ test('the script refuses while a batch is open or in review, or a review between
   assert.equal(abortBatch(f.common).errors, undefined);
   git(f.product, 'checkout', '-q', '--', '.'); git(f.product, 'clean', '-qfd');
   const sha = byHand(f, 'token.js');
-  assert.equal(outsideBrief({ ...f.common, reviewer: 'security', commits: [sha] }).errors, undefined);
+  assert.equal(briefFor(f, 'security', '--commit', sha).status, 0);
   refused(f, /a review is open/);
 });
 
@@ -164,6 +161,7 @@ test('an external setting whose roles do not name the code reviewer is never cha
 
 test('pin-kit.sh installs the code reviewer, also when the pin is unchanged; a refusal is printed and the pin goes on', t => {
   const f = twoReviewers(t), pin = (...flags) => { const ran = spawnSync('bash', [join(f.kit, 'scripts/pin-kit.sh'), ...flags, f.root], { encoding: 'utf8' }); return { code: ran.status, out: ran.stdout + ran.stderr }; };
+  codeIsReviewer(f);
   git(f.kit, 'init', '-q'); git(f.kit, 'add', '-A'); git(f.kit, 'commit', '-q', '-m', 'kit');
   writeFileSync(join(f.root, 'agents/code.md'), '# Another role\n');
   const refusedPin = pin(); assert.equal(refusedPin.code, 0, refusedPin.out);

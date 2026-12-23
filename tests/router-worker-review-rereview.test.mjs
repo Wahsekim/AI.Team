@@ -9,7 +9,7 @@ import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { proposeAcknowledge, acknowledgeEscalation } from '../src/router-worker/escalations.mjs';
 import { objectReview } from '../src/router-worker/review-objection.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { live, ticket, runBatch, reportOf, failing, transcriptOf, refusal, checker } from './fixtures/router-worker/review.mjs';
+import { live, ticket, runBatch as openBatch, codePassed, reportOf, failing, transcriptOf, refusal, checker } from './fixtures/router-worker/review.mjs';
 import { contest, answerOf, continueWith, SECRET, BOUNDARIES } from './fixtures/router-worker/dialogue.mjs';
 
 // No trigger flags src/list/: a ticket there is reviewed only when it declares itself sensitive, or by decision 14.
@@ -17,6 +17,8 @@ const PATH = 'src/list/a.js', SENSITIVE = { riskFlags: ['payments'] };
 const replan = { cause: 'A reviewer held the work', feasible: 'The finding can be closed', change: 'The resumed work closes the finding' };
 const EARLIER = '## Your earlier findings on the work these tickets resume';
 
+// The code reviewer reads every change and passes it here: the tests are about the reviewers that decision 14 adds.
+async function runBatch(f, ...batch) { const ran = await openBatch(f, ...batch); codePassed(f); return ran; }
 const required = f => Object.fromEntries(JSON.parse(f.read(AFTER_FILE)).tickets.map(entry => [entry.id, entry.review?.required ?? []]));
 const reviewsOf = f => Object.fromEntries(Object.entries(JSON.parse(f.read(AFTER_FILE)).reviews).map(([name, entry]) => [name, entry.tickets]));
 const quoted = (brief, fields) => assert.ok(brief.split('\n').some(row => Object.entries(fields).every(([key, value]) => row.includes(`${JSON.stringify(key)}:${JSON.stringify(value)}`))), `the brief quotes ${JSON.stringify(fields)}`);
@@ -37,10 +39,10 @@ function close(f, runId) {
 }
 const acknowledge = f => { for (const { id } of f.lines('reviews/escalations.jsonl')) assert.equal(acknowledgeEscalation({ ...f.common, id, confirm: proposeAcknowledge({ ...f.common, id }).digest, atTerminal: true }).errors, undefined); };
 
-// Batch 1: US-01 is flagged for Security only; `review` seals each reviewer's answer. Returns its run and held patch.
+// Batch 1: US-01 is flagged for Security and the code reviewer only; `review` seals each reviewer's answer. Returns its run and held patch.
 async function heldOnce(f, review) {
   const { open } = await runBatch(f, [ticket('US-01', [PATH], SENSITIVE)], { [PATH]: '// first\n' });
-  assert.deepEqual(required(f), { 'US-01': ['security'] });
+  assert.deepEqual(required(f), { 'US-01': ['security', 'code'] });
   review();
   close(f, open.runId);
   const held = `reviews/held/${open.runId}/US-01.patch`;
@@ -53,8 +55,8 @@ const resumeIn = (f, id, held, plan = replan) => runBatch(f, [ticket(id, [PATH],
 test('a patch Security rejected is reviewed again by Security, with its finding in the brief, and nothing commits without its pass', async t => {
   const f = live(t), one = await heldOnce(f, () => sealFailing(f, 'security', 'US-01', SECRET));
   const { open } = await resumeIn(f, 'US-02', one.held);
-  assert.deepEqual(required(f), { 'US-02': ['security'] });
-  assert.deepEqual(reviewsOf(f), { security: ['US-02'] });
+  assert.deepEqual(required(f), { 'US-02': ['security', 'code'] });
+  assert.deepEqual(reviewsOf(f), { security: ['US-02'], code: ['US-02'] });
   const made = f.brief('security');
   assert.match(made.brief, new RegExp(`Review: required \\(held by security's review of US-01 in batch ${one.runId} on src/list/a\\.js\\)`));
   assert.ok(made.brief.includes(EARLIER));
@@ -71,7 +73,7 @@ test('a hold by a role that is not a reviewer of the batch is named by after, no
   const outcomes = join(f.root, 'reviews/tickets.jsonl');
   writeFileSync(outcomes, readFileSync(outcomes, 'utf8').replaceAll('"reviewer":"security"', '"reviewer":"auditor"'));
   const { after } = await resumeIn(f, 'US-02', one.held);
-  assert.deepEqual(required(f), { 'US-02': [] });
+  assert.deepEqual(required(f), { 'US-02': ['code'] });
   assert.ok(after.next.some(line => line.includes(`US-02 resumes work held by auditor's review of US-01 in batch ${one.runId}`)), JSON.stringify(after.next));
 });
 
@@ -85,7 +87,7 @@ test('a hold from a finding the reviewer kept is reviewed again by that reviewer
   });
   acknowledge(f);
   await resumeIn(f, 'US-02', one.held);
-  assert.deepEqual(required(f), { 'US-02': ['security'] });
+  assert.deepEqual(required(f), { 'US-02': ['security', 'code'] });
   quoted(f.brief('security').brief, { id: 'S-US-01-1', result: 'escalated', lastWord: 'the literal matches a live token format' });
 });
 
@@ -96,7 +98,7 @@ test('a resume through a second ticket id is reviewed again with the findings of
   close(f, two.runId);
   acknowledge(f);
   await resumeIn(f, 'US-03', `reviews/held/${two.runId}/US-02.patch`, { ...replan, change: 'The third attempt closes both findings' });
-  assert.deepEqual(required(f), { 'US-03': ['security'] });
+  assert.deepEqual(required(f), { 'US-03': ['security', 'code'] });
   const { brief } = f.brief('security');
   quoted(brief, { ticket: 'US-01', batch: one.runId, id: 'S-US-01-1' });
   quoted(brief, { ticket: 'US-02', batch: two.runId, id: 'S-US-02-1' });
@@ -105,7 +107,7 @@ test('a resume through a second ticket id is reviewed again with the findings of
 test('two roles that held the work are both required, each brief carrying only its own findings', async t => {
   const f = live(t), one = await heldOnce(f, () => { sealFailing(f, 'security', 'US-01', SECRET); sealFailing(f, 'architect', 'US-01', BOUNDARIES, ['US-01']); });
   await resumeIn(f, 'US-02', one.held);
-  assert.deepEqual(required(f), { 'US-02': ['security', 'architect'] });
+  assert.deepEqual(required(f), { 'US-02': ['security', 'architect', 'code'] });
   const security = f.brief('security').brief, architect = f.brief('architect').brief;
   quoted(security, { id: 'S-US-01-1' }); quoted(architect, { id: 'A-US-01-1', rule: BOUNDARIES });
   assert.ok(!security.includes('A-US-01-1') && !architect.includes('S-US-01-1'), 'a brief carries no other reviewer\'s finding');
@@ -121,15 +123,15 @@ test('a role whose finding was withdrawn is not required by the rule; the role w
     assert.deepEqual(f.judge('security', transcript).tickets.map(item => item.verdict), ['passed']);
   });
   await resumeIn(f, 'US-02', one.held);
-  assert.deepEqual(required(f), { 'US-02': ['architect'] });
-  assert.deepEqual(reviewsOf(f), { architect: ['US-02'] });
+  assert.deepEqual(required(f), { 'US-02': ['architect', 'code'] });
+  assert.deepEqual(reviewsOf(f), { architect: ['US-02'], code: ['US-02'] });
 });
 
 test('a legacy rejected line with no finding results requires its role, and the brief quotes its finding', async t => {
   const f = live(t), one = await heldOnce(f, () => sealFailing(f, 'security', 'US-01', SECRET));
   rmSync(join(f.root, 'reviews/findings.jsonl'));
   await resumeIn(f, 'US-02', one.held);
-  assert.deepEqual(required(f), { 'US-02': ['security'] });
+  assert.deepEqual(required(f), { 'US-02': ['security', 'code'] });
   quoted(f.brief('security').brief, { ticket: 'US-01', batch: one.runId, summary: 'a token is written in code', result: 'rejected' });
 });
 
@@ -137,8 +139,8 @@ test('a ticket that resumes nothing keeps the reviews its triggers give and a br
   const f = live(t);
   await heldOnce(f, () => sealFailing(f, 'security', 'US-01', SECRET));
   await runBatch(f, [ticket('US-05', ['src/list/b.js'], SENSITIVE), ticket('US-06', ['src/list/c.js'])], { 'src/list/b.js': '// b\n', 'src/list/c.js': '// c\n' });
-  assert.deepEqual(required(f), { 'US-05': ['security'], 'US-06': [] });
-  assert.deepEqual(reviewsOf(f), { security: ['US-05'] });
+  assert.deepEqual(required(f), { 'US-05': ['security', 'code'], 'US-06': ['code'] });
+  assert.deepEqual(reviewsOf(f), { security: ['US-05'], code: ['US-05', 'US-06'] });
   const { brief } = passWith(f, 'security');
   assert.match(brief, /Review: required \(declared riskFlag:payments on src\/list\/b\.js\)\n/);
   assert.ok(!brief.includes(EARLIER));
@@ -156,7 +158,7 @@ function abortOf(f, runId) {
 const third = { ...replan, change: 'The third attempt closes the finding' };
 // The resumed work is reviewed by Security with US-01's finding in the brief, and commits only once Security passed it.
 function securityAgain(f, runId, first) {
-  assert.deepEqual(required(f), { 'US-03': ['security'] });
+  assert.deepEqual(required(f), { 'US-03': ['security', 'code'] });
   const made = f.brief('security');
   quoted(made.brief, { ticket: 'US-01', batch: first, id: 'S-US-01-1' });
   assert.ok(refusal(f.commit()), 'no commit before Security judged it');
@@ -168,7 +170,7 @@ function securityAgain(f, runId, first) {
 test('a resume aborted before the role answered keeps the chain: the next resume is reviewed by that role with the first finding', async t => {
   const f = live(t), one = await heldOnce(f, () => sealFailing(f, 'security', 'US-01', SECRET));
   const { open: two } = await resumeIn(f, 'US-02', one.held);
-  assert.deepEqual(required(f), { 'US-02': ['security'] });
+  assert.deepEqual(required(f), { 'US-02': ['security', 'code'] });
   const saved = `reviews/held/${two.runId}/US-02.patch`;
   assert.deepEqual(abortOf(f, two.runId).held.map(entry => [entry.ticket, entry.reason, entry.patch]), [['US-02', 'not-reviewed', saved]]);
   const { open: three } = await resumeIn(f, 'US-03', saved, third);
@@ -181,6 +183,7 @@ test('a resume whose worker check failed keeps the chain: the work saved under l
   const { open: two, after } = await runBatch(f, [ticket('US-02', [PATH], { resume: one.held, replan }), ticket('US-09', ['src/list/z.js'])], { [PATH]: '// first\n// again\n', 'src/list/z.js': '// z\n' }, {}, checker(1));
   const saved = `left/${two.runId}/US-02.patch`;
   assert.deepEqual(after.setAside.map(entry => [entry.ticket, entry.patch]), [['US-02', saved]]);
+  assert.equal(f.resolve().errors, undefined);
   assert.deepEqual(f.commit().commits.map(commit => commit.ticket), ['US-09']);
   settle(f, two.runId);
   const { open: three } = await resumeIn(f, 'US-03', saved, third);
@@ -195,7 +198,7 @@ test('a role that passed the resumed work is not required for it again; the role
   close(f, two.runId);
   acknowledge(f);
   await resumeIn(f, 'US-03', `reviews/held/${two.runId}/US-02.patch`, third);
-  assert.deepEqual(required(f), { 'US-03': ['architect'] });
+  assert.deepEqual(required(f), { 'US-03': ['architect', 'code'] });
 });
 
 // US-01's only change is a file its follower US-02 commits; Security reviews both for US-01's declaration.
@@ -242,20 +245,20 @@ const rejects = (f, reviewer, rule) => id => { if (reviewer !== 'security') pass
 test('a copy of bytes saved under two tickets is reviewed by Security when it rejected the later-found one', async t => {
   const f = live(t), first = await savedBy(f, 'US-01', null), second = await savedBy(f, 'US-02', rejects(f, 'security', SECRET));
   await resumeIn(f, 'US-03', copyOfBoth(f, first, second));
-  assert.deepEqual(required(f), { 'US-03': ['security'] });
+  assert.deepEqual(required(f), { 'US-03': ['security', 'code'] });
   quoted(f.brief('security').brief, { ticket: 'US-02', id: 'S-US-02-1' });
 });
 
 test('a copy of bytes saved under two tickets is reviewed by Security when it rejected the first-found one', async t => {
   const f = live(t), first = await savedBy(f, 'US-01', rejects(f, 'security', SECRET)), second = await savedBy(f, 'US-02', null);
   await resumeIn(f, 'US-03', copyOfBoth(f, first, second));
-  assert.deepEqual(required(f), { 'US-03': ['security'] });
+  assert.deepEqual(required(f), { 'US-03': ['security', 'code'] });
 });
 
 test('a copy of bytes Security rejected under one ticket and Architect under the other is reviewed by both', async t => {
   const f = live(t), first = await savedBy(f, 'US-01', rejects(f, 'security', SECRET)), second = await savedBy(f, 'US-02', rejects(f, 'architect', BOUNDARIES));
   await resumeIn(f, 'US-03', copyOfBoth(f, first, second));
-  assert.deepEqual(required(f), { 'US-03': ['security', 'architect'] });
+  assert.deepEqual(required(f), { 'US-03': ['security', 'architect', 'code'] });
 });
 
 test('a hold whose reviewer gave no second answer quotes the PM\'s reason as such, not as the reviewer\'s last word', async t => {
@@ -279,7 +282,7 @@ test('a resume that names an unrejected saved patch by its place is reviewed by 
   const f = live(t), first = await savedBy(f, 'US-01', null), second = await savedBy(f, 'US-02', rejects(f, 'security', SECRET));
   sameBytes(f, first, second);
   await resumeIn(f, 'US-03', first);
-  assert.deepEqual(required(f), { 'US-03': ['security'] });
+  assert.deepEqual(required(f), { 'US-03': ['security', 'code'] });
   quoted(f.brief('security').brief, { ticket: 'US-02', id: 'S-US-02-1' });
 });
 
@@ -288,6 +291,7 @@ test('a resume that names an unrejected saved patch by its place is reviewed by 
   const again = { [PATH]: '// first\n// again\n' };
   const { open: two } = await runBatch(f, [ticket('US-02', [PATH], { resume: one.held, replan }), ticket('US-09', ['src/list/z.js'])], { ...again, 'src/list/z.js': '// z\n' }, {}, checker(1));
   const left = `left/${two.runId}/US-02.patch`;
+  assert.equal(f.resolve().errors, undefined);
   assert.deepEqual(f.commit().commits.map(commit => commit.ticket), ['US-09']);
   settle(f, two.runId);
   const { open: three } = await runBatch(f, [ticket('US-05', [PATH], SENSITIVE)], again);
@@ -304,6 +308,6 @@ test('a resume reached partway through the walk that names an unrejected saved p
   const { open: three } = await runBatch(f, [ticket('US-04', [PATH], { resume: first, replan, ...SENSITIVE })], { [PATH]: '// first\n// again\n' });
   abortOf(f, three.runId);
   await resumeIn(f, 'US-03', `reviews/held/${three.runId}/US-04.patch`, third);
-  assert.deepEqual(required(f), { 'US-03': ['security'] });
+  assert.deepEqual(required(f), { 'US-03': ['security', 'code'] });
   quoted(f.brief('security').brief, { ticket: 'US-02', id: 'S-US-02-1' });
 });

@@ -41,7 +41,7 @@ function byFile(f, made, { report = reportOf(made), version = '9.9.9' } = {}) {
 const withReviewers = (meter, rows) => ({ ...meter, subagents: [...meter.subagents, ...rows.map(([file, agentType], i) => ({ agentId: `a-review-${i}`, workflowRunId: null, agentType, file, harnessEq: 40000 + i, finished: true }))] });
 const settle = (f, meter, runId) => settleBatch({ ...f.common, meter, rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }), runId });
 
-// The whole smoke on the fixture team: plan, before, the engine on mock agents, after, both reviews by file with a hand-back,
+// The whole smoke on the fixture team: plan, before, the engine on mock agents, after, each review by file with a hand-back,
 // resolve, commit and settle. `architect`: the reports Architect returns, one per attempt.
 async function smokeRun(t, { architect = [null], markers = false } = {}) {
   const f = live(t), kitCommit = pinKit(f), planned = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'] });
@@ -51,7 +51,7 @@ async function smokeRun(t, { architect = [null], markers = false } = {}) {
   const note = `# ${markers ? MARK : 'Kit smoke'} note\n\nA kit smoke note.\n\nSee [${planned.link}](../../../${planned.link}).\n`;
   const { open, guardianBrief } = await runBatch(f, [smokeTicket], { [planned.path]: note }, { ...fields, ...(markers ? { runId: `${MARK}-run` } : {}) });
   const rows = [];
-  for (const reviewer of ['security', 'architect']) for (const given of reviewer === 'security' ? [null] : architect) {
+  for (const reviewer of ['security', 'architect', 'code']) for (const given of reviewer === 'architect' ? architect : [null]) {
     const made = f.brief(reviewer), file = byFile(f, made, given ? { report: given } : {});
     f.judge(reviewer, file); rows.push([file, made.record.wrapper]);
   }
@@ -82,10 +82,16 @@ const reseal = (path, change) => {
   writeFileSync(path, JSON.stringify({ ...body, digest: digest(body) }));
 };
 const failed = verified => verified.record.checks.filter(entry => !entry.pass).map(entry => entry.name);
+// The same without what the code reviewer, which came later, adds.
+const sansCode = ({ record, evidence }) => {
+  const checks = list => list.filter(entry => !/-code$/.test(entry.name ?? entry)).map(entry => (entry.reason ? { ...entry, reason: entry.reason.replaceAll('architect, code', 'architect') } : entry)), less = ({ code: _, ...rest }) => rest;
+  const shown = { ...evidence, checks: checks(evidence.checks), observations: less(evidence.observations), tokens: { ...evidence.tokens, reviewers: less(evidence.tokens.reviewers) } };
+  return { record: { ...record, checks: checks(record.checks), observations: less(record.observations), evidence: shown }, evidence: shown };
+};
 // The smoke record less verifiedAt, and the evidence, with what differs between two runs of the same fixture named instead:
 // folders, times, dates, commits and the wall clock.
 function normalized(f, { record: { verifiedAt, ...record }, evidence }) {
-  const text = JSON.stringify({ record, evidence });
+  const text = JSON.stringify(sansCode({ record, evidence }));
   return [[realpathSync(f.base), '<base>'], [f.base, '<base>']].reduce((out, [from, to]) => out.replaceAll(from, to), text)
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, '<time>').replace(/\d{4}-\d{2}-\d{2}/g, '<date>').replace(/\b[0-9a-f]{40}\b/g, '<sha>').replace(/(on kit |commit\(s\), )[0-9a-f]{7,8}\b/g, '$1<sha>').replace(/"wallClockSeconds":\d+/g, '"wallClockSeconds":"<n>"');
 }
@@ -97,7 +103,7 @@ test('plan writes one ticket whose new note every reviewer must review by the ki
   assert.equal(first.errors, undefined, JSON.stringify(first.errors));
   const batch = JSON.parse(f.read(SMOKE_FILE)), [only] = batch.tickets;
   assert.deepEqual([only.id, only.paths, batch.verificationCommands, batch.sensitivePaths, only.methods], ['SMOKE-1', ['docs/kit-smoke/migrations/session-note-20261202t100000.md'], [COMMANDS[0]], ['src/auth/**'], { check: 'pstack-blast-radius' }]);
-  assert.deepEqual(first.reviewers, ['security', 'architect']);
+  assert.deepEqual(first.reviewers, ['security', 'architect', 'code']);
   assert.ok(first.because.includes('architect by kit.migration') && first.because.includes('security by kit.migration') && first.because.includes('security by kit.sensitive-word'), first.because.join(', '));
   assert.equal(first.warning, undefined, 'a branch with no remote is taken as the scratch branch');
   assert.equal(first.link, 'src/app.js'); assert.ok(only.acceptance.some(line => line.includes('(../../../src/app.js)')));
@@ -136,11 +142,11 @@ test('a whole smoke verifies: every check passes, the runtime observations are r
   assert.equal(verified.errors, undefined, JSON.stringify(verified.errors));
   assert.deepEqual(failed(verified), [], JSON.stringify(verified.record.checks, null, 1));
   assert.deepEqual(verified.record.checks.map(entry => entry.name), ['kit-commit', 'launch-script', 'after-accepted', 'worker-rules', 'monitoring-attested', 'ticket-passed', 'checker-dispatched', 'guardian-verdict', 'verification-settled', 'document-check', 'reviewers-required',
-    'review-security', 'transcript-security', 'review-architect', 'transcript-architect', 'one-commit', 'settled-metered']);
+    'review-security', 'transcript-security', 'review-architect', 'transcript-architect', 'review-code', 'transcript-code', 'one-commit', 'settled-metered']);
   assert.equal(digest(normalized(f, verified)), WHOLE_SMOKE, 'the record and the evidence are what they were, less verifiedAt');
   const { evidence } = verified;
-  assert.deepEqual(evidence.observations, { security: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' }, architect: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' } });
-  assert.deepEqual([evidence.passed, evidence.runtimeVersion, evidence.tokens.reviewers, evidence.tokens.perDuty], [true, '9.9.9', { security: 40000, architect: 40001 }, { exec: 12010, check: 6010, guard: 5010 }]);
+  assert.deepEqual(evidence.observations, { security: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' }, architect: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' }, code: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' } });
+  assert.deepEqual([evidence.passed, evidence.runtimeVersion, evidence.tokens.reviewers, evidence.tokens.perDuty], [true, '9.9.9', { security: 40000, architect: 40001, code: 40002 }, { exec: 12010, check: 6010, guard: 5010 }]);
   assert.ok(Number.isSafeInteger(evidence.tokens.mainSession) && Number.isSafeInteger(evidence.wallClockSeconds));
   assert.match(evidence.engineDigest, /^sha256:[a-f0-9]{64}$/); assert.equal(evidence.kitCommit, kitCommit, 'the kit the batch opened on');
   assert.deepEqual(Object.keys(evidence).sort(), ['checks', 'date', 'engineDigest', 'kitCommit', 'observations', 'passed', 'runtimeVersion', 'schemaVersion', 'tokens', 'wallClockSeconds']);
@@ -226,7 +232,7 @@ test('verify refuses a batch that is not one SMOKE ticket, also by --run, and a 
   const { tickets: [smokeTicket], ...fields } = JSON.parse(f.read(SMOKE_FILE)), note = `# Kit smoke\n\nSee [${planned.link}](../../../${planned.link}).\n`;
   const other = { ...smokeTicket, id: 'US-02', title: 'Ticket US-02', goal: 'Goal of US-02', acceptance: ['US-02 acceptance holds'], paths: ['src/authz.js'] };
   const { open } = await runBatch(f, [smokeTicket, other], { [planned.path]: note, 'src/authz.js': 'export const token = "x";\n' }, fields);
-  for (const reviewer of ['security', 'architect']) {
+  for (const reviewer of ['security', 'architect', 'code']) {
     const made = f.brief(reviewer), report = reviewer === 'security' ? failing(reportOf(made), 'US-02', 'kit.sec.secret-in-code') : reportOf(made);
     assert.equal(f.judge(reviewer, byFile(f, made, { report })).outcome, 'accepted');
   }
@@ -249,6 +255,7 @@ test('verify fails review-architect when Architect\'s review was not obtained', 
 });
 
 const ROUTE_ANSWER = fileURLToPath(new URL('./support/route-answer.mjs', import.meta.url));
+const THIRD = '0199aaaa-0000-7000-8000-000000000003';
 const answered = (events = turn()) => ({ session: true, events, answer: { module: ROUTE_ANSWER, variant: 'pass' } });
 // The engine's worker and checker transcripts, rewritten with the runtime version on each entry, before settle reads them.
 function versioned(meter, version) {
@@ -258,7 +265,7 @@ function versioned(meter, version) {
 }
 // The whole smoke with the frozen setting routing `roles` to the stand-in for codex, whose calls are `calls`, in order. A review
 // the stand-in did not answer goes to an internal reviewer by file.
-async function externalSmoke(t, { calls = [answered(), answered(turn(OTHER))], roles = ['security', 'architect'] } = {}) {
+async function externalSmoke(t, { calls = [answered(), answered(turn(OTHER)), answered(turn(THIRD))], roles = ['security', 'architect', 'code'] } = {}) {
   const f = live(t), kitCommit = pinKit(f), planned = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'] });
   t.after(() => removeSnapshot(join(f.root, 'reviews/external')));
   const { tickets: [smokeTicket], ...fields } = JSON.parse(f.read(SMOKE_FILE)), note = `# Kit smoke note\n\nSee [${planned.link}](../../../${planned.link}).\n`;
@@ -273,7 +280,7 @@ async function externalSmoke(t, { calls = [answered(), answered(turn(OTHER))], r
   const { home } = setupPaths(f.root, base);
   mkdirSync(home, { recursive: true, mode: 0o700 }); writeFileSync(join(home, 'auth.json'), '{"synthetic":"login made by the owner"}\n', { mode: 0o600 });
   const rows = [];
-  for (const reviewer of ['security', 'architect']) {
+  for (const reviewer of ['security', 'architect', 'code']) {
     const made = await routeBrief({ ...f.common, reviewer, testOnly: { base, platform: 'darwin', identify: candidate => candidate.equals(bytes) } });
     assert.equal(made.errors, undefined, JSON.stringify(made.errors));
     if (made.verdict) continue;
@@ -296,9 +303,9 @@ test('A smoke whose reviews were external verifies with a codex observation, ext
   assert.deepEqual(verified.record.checks.map(entry => entry.name).filter(name => /security$/.test(name)), ['review-security', 'transcript-security', 'external-security', 'routed-security']);
   assert.ok(!existsSync(paths('security').snapshot) && existsSync(paths('security').first.stream), 'transcript-security passed after disposal, on the kept stream');
   const { evidence } = verified;
-  assert.deepEqual(evidence.observations, { security: { provider: 'codex', cliVersion: '0.175.0' }, architect: { provider: 'codex', cliVersion: '0.175.0' } });
+  assert.deepEqual(evidence.observations, { security: { provider: 'codex', cliVersion: '0.175.0' }, architect: { provider: 'codex', cliVersion: '0.175.0' }, code: { provider: 'codex', cliVersion: '0.175.0' } });
   assert.deepEqual(evidence.tokens.reviewers, {}, 'an external reviewer has no kit token row');
-  assert.deepEqual(evidence.tokens.external, { security: { unit: 'codex-tokens', input: 1200, output: 450 }, architect: { unit: 'codex-tokens', input: 1200, output: 450 } });
+  assert.deepEqual(evidence.tokens.external, { security: { unit: 'codex-tokens', input: 1200, output: 450 }, architect: { unit: 'codex-tokens', input: 1200, output: 450 }, code: { unit: 'codex-tokens', input: 1200, output: 450 } });
   assert.equal(evidence.runtimeVersion, '9.9.9', 'read from the settled worker and checker transcripts');
   const shown = JSON.stringify(evidence);
   for (const secret of [open.runId, 'SMOKE-1', f.base, f.root, f.product, 'kit-smoke', paths('security').first.stream]) assert.ok(!shown.includes(secret), `${secret} leaked into ${shown}`);
@@ -306,7 +313,7 @@ test('A smoke whose reviews were external verifies with a codex observation, ext
 
 test('A smoke whose routed review fell back fails routed-<r> and names the reason', async t => {
   const { verify } = await externalSmoke(t, { calls: [{ session: true, events: [], exit: 1 }] }), verified = verify();
-  assert.deepEqual(failed(verified), ['routed-security', 'routed-architect'], JSON.stringify(verified.record.checks, null, 1));
+  assert.deepEqual(failed(verified), ['routed-security', 'routed-architect', 'routed-code'], JSON.stringify(verified.record.checks, null, 1));
   assert.match(reasonOf(verified, 'routed-security'), /^fell back to the internal reviewer: [\w-]+ \(.+\)$/);
   assert.ok(!verified.record.checks.some(entry => entry.name.startsWith('external-')), 'no verdict names the provider');
   assert.deepEqual(verified.evidence.observations.security, { briefCarriage: 'file-read', reportSource: 'SubagentHandback' });
@@ -342,8 +349,8 @@ test('A smoke with Security external and Architect internal verifies each by its
   assert.deepEqual(failed(verified), [], JSON.stringify(verified.record.checks, null, 1));
   const names = verified.record.checks.map(entry => entry.name);
   assert.ok(names.includes('external-security') && names.includes('routed-security') && !names.some(name => /-architect$/.test(name) && /^(external|routed)-/.test(name)), names.join(', '));
-  assert.deepEqual(verified.evidence.observations, { security: { provider: 'codex', cliVersion: '0.175.0' }, architect: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' } });
-  assert.deepEqual(Object.keys(verified.evidence.tokens.reviewers), ['architect'], 'only the internal reviewer has a kit token row');
+  assert.deepEqual(verified.evidence.observations, { security: { provider: 'codex', cliVersion: '0.175.0' }, architect: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' }, code: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' } });
+  assert.deepEqual(Object.keys(verified.evidence.tokens.reviewers), ['architect', 'code'], 'only an internal reviewer has a kit token row');
   assert.ok(verified.evidence.tokens.reviewers.architect > 0);
   assert.deepEqual(verified.evidence.tokens.external, { security: { unit: 'codex-tokens', input: 1200, output: 450 } });
   assert.equal(verified.evidence.runtimeVersion, '9.9.9', 'read from the internal reviewer\'s transcript');

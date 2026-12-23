@@ -8,7 +8,7 @@ import { reviewBrief } from '../src/router-worker/review-brief.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
 import { runWorkflow, makeAgentImpl } from '../scripts/lib/workflow-harness.mjs';
 import { git, checksRan, afterBatch } from './fixtures/router-worker/standing-team.mjs';
-import { live, ticket, batchOf, refusal } from './fixtures/router-worker/review.mjs';
+import { live, ticket, batchOf, refusal, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 const taskData = brief => JSON.parse(brief.split('\n').find(line => line.startsWith('{"assignmentId"')));
 const write = (root, path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
@@ -57,6 +57,7 @@ test('the resumed work and what the worker adds are committed as the ticket\'s',
   const closed = afterBatch({ ...f.common, result });
   assert.equal(closed.errors, undefined, JSON.stringify(closed.errors));
   assert.deepEqual(closed.tickets[0].changedPaths, ['src/list/a.js', 'src/list/new.js']); assert.deepEqual(closed.left, []);
+  codeReviewed(f);
   const done = f.commit();
   assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   assert.equal(git(f.product, 'rev-list', '--count', `${start}..HEAD`).trim(), '1');

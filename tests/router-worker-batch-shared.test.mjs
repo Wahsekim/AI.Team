@@ -9,7 +9,7 @@ import { abortBatch } from '../src/router-worker/batch.mjs';
 import { verdictsOf } from '../src/router-worker/review-judge.mjs';
 import { RESOLUTION_FILE } from '../src/router-worker/review-resolve.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, batchOf, live, runBatch, reportOf, failing, transcriptOf, checker, changed } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, runBatch, reportOf, failing, transcriptOf, checker, changed, codePassed } from './fixtures/router-worker/review.mjs';
 
 // US-01 writes the seeder and owns db/seed.sql; US-02 removes a column and fixes the seeder that used it; US-03 is unrelated.
 const seeder = () => ticket('US-01', ['src/seed.js', 'db/seed.sql']);
@@ -44,9 +44,10 @@ test('the follower commits the shared file, after the owner\'s commit; the file 
   assert.deepEqual(after.commits.map(commit => [commit.ticket, commit.paths]), [['US-01', ['src/seed.js']], ['US-02', ['db/schema.sql', 'db/seed.sql']], ['US-03', ['src/other.js']]]);
   assert.deepEqual(after.shared, [{ path: 'db/seed.sql', owner: 'US-01', follower: 'US-02' }]);
   const owner = after.tickets[0];
-  assert.deepEqual(owner.review.flaggedFiles, ['db/seed.sql']); assert.deepEqual(owner.review.required, ['security', 'architect']);
+  assert.deepEqual([...new Set(owner.review.because.filter(entry => entry.reviewer !== 'code').map(entry => entry.path))], ['db/seed.sql']); assert.deepEqual(owner.review.required, ['security', 'architect', 'code']);
+  assert.deepEqual([...owner.review.flaggedFiles].sort(), ['db/seed.sql', 'src/seed.js'], 'the code reviewer reads the shared file for the owner too');
   assert.ok(Object.hasOwn(owner.content, 'db/seed.sql'), 'the owner\'s review reads the shared file as after saw it');
-  for (const reviewer of ['security', 'architect']) {
+  for (const reviewer of ['security', 'architect', 'code']) {
     const made = f.brief(reviewer);
     assert.equal(made.errors, undefined, JSON.stringify(made.errors));
     assert.equal(f.judge(reviewer, transcriptOf(f, made)).outcome, 'accepted');
@@ -76,6 +77,7 @@ test('resolve holds the owner with a follower a review rejected, since the share
   const security = f.brief('security'), architect = f.brief('architect');
   assert.equal(f.judge('security', transcriptOf(f, security, { report: failing(reportOf(security), 'US-02', 'kit.sec.secret-in-code') })).outcome, 'accepted');
   assert.equal(f.judge('architect', transcriptOf(f, architect)).outcome, 'accepted');
+  codePassed(f);
   const resolved = f.resolve();
   assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
   assert.deepEqual(resolved.removed.map(entry => [entry.ticket, entry.reason, entry.waitsOn]), [['US-02', 'rejected', undefined], ['US-01', 'dependency-held', ['US-02']]]);
@@ -98,6 +100,7 @@ test('an owner whose only change is the shared file is still reviewed, and the f
   assert.match(body, /Shared file src\/shared\.js: committed with US-02, which edited it after this ticket; its diff below carries US-02's edit too/);
   assert.match(body, /\+\+\+ b\/src\/shared\.js/, 'the owner\'s brief holds the shared file\'s diff');
   assert.equal(f.judge('security', transcriptOf(f, made)).outcome, 'accepted');
+  codePassed(f);
   assert.equal(f.resolve().errors, undefined);
   const done = f.commit();
   assert.equal(done.errors, undefined, JSON.stringify(done.errors));
@@ -106,6 +109,7 @@ test('an owner whose only change is the shared file is still reviewed, and the f
 
 test('a review that rejects an owner whose only change is the shared file holds the follower that commits it: the file is saved with the follower, and only the unrelated ticket commits', async t => {
   const f = live(t), { open } = await runBatch(f, sharedOnly(), sharedWork);
+  codePassed(f);
   rejectedBy(f, f.brief('security'), 'US-01');
   const resolved = f.resolve();
   assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
@@ -119,6 +123,7 @@ test('a review that rejects an owner whose only change is the shared file holds 
 
 test('a review that rejects the follower holds it with the shared file; the owner whose only change is that file commits nothing', async t => {
   const f = live(t), { open } = await runBatch(f, sharedOnly(), sharedWork);
+  codePassed(f);
   rejectedBy(f, f.brief('security'), 'US-02');
   const resolved = f.resolve();
   assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
@@ -130,6 +135,7 @@ test('a review that rejects the follower holds it with the shared file; the owne
 
 test('commit refuses a resolution that keeps the follower of an owner no review passed, as resolve made it before the owner held its follower', async t => {
   const f = live(t), { open, after } = await runBatch(f, sharedOnly(), sharedWork);
+  codePassed(f);
   rejectedBy(f, f.brief('security'), 'US-01');
   // The verdict is final only once resolve has run (ADR 0012, decision 5); its resolution is then replaced.
   assert.equal(f.resolve().errors, undefined);
@@ -142,6 +148,7 @@ test('commit refuses a resolution that keeps the follower of an owner no review 
 
 test('a command that failed when the review was briefed does not hold resolve when the review rejected an owner whose only change is the shared file: the tree then held its follower', async t => {
   const f = live(t, { commands: base => [`test ! -f "${base}/gate-fails"`] }), { open } = await runBatch(f, sharedOnly(), sharedWork);
+  codePassed(f);
   writeFileSync(join(f.base, 'gate-fails'), '');
   const made = f.brief('security');
   rmSync(join(f.base, 'gate-fails'));
@@ -155,6 +162,7 @@ test('a command that failed when the review was briefed does not hold resolve wh
 
 test('abort before resolve takes out the follower that holds the edit of an owner a review rejected, whose only change is the shared file', async t => {
   const f = live(t), { open } = await runBatch(f, sharedOnly(), sharedWork);
+  codePassed(f);
   rejectedBy(f, f.brief('security'), 'US-01');
   const aborted = abortBatch(f.common), patch = `reviews/held/${open.runId}/US-02.patch`;
   assert.equal(aborted.errors, undefined, JSON.stringify(aborted.errors));
@@ -168,6 +176,7 @@ test('abort before resolve takes out the follower of an owner a review rejected,
   const security = f.brief('security'), architect = f.brief('architect');
   rejectedBy(f, security, 'US-01');
   assert.equal(f.judge('architect', transcriptOf(f, architect)).outcome, 'accepted');
+  codePassed(f);
   const aborted = abortBatch(f.common), at = id => `reviews/held/${open.runId}/${id}.patch`;
   assert.equal(aborted.errors, undefined, JSON.stringify(aborted.errors));
   assert.deepEqual(aborted.held, [{ ticket: 'US-01', reason: 'rejected', state: 'patch', patch: at('US-01'), by: 'abort' }, { ticket: 'US-02', reason: 'dependency-held', state: 'patch', patch: at('US-02'), by: 'abort' }]);
