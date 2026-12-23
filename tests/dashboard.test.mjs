@@ -1620,13 +1620,15 @@ test('a broken findings.json makes only the system share unknown, with its reaso
   assert.match(tileOf(html, 'tokens'), />75</)
 })
 
-test('a run the measures cannot take is left out of the first screen and named in the list of batches', () => {
+test('an archive the measures cannot read makes the first screen say so, and the page still draws', () => {
   const inst = instance()
   writeArchive(inst, businessRuns())
   const damaged = join(inst, 'batches', 'rw-fs-3', 'batch.json')
   writeFileSync(damaged, readFileSync(damaged, 'utf8').replace(/\}$/, ',"n":1e400}'))
   const html = page(inst)
-  assert.match(firstScreenOf(html), /data-figure="tokens"/)
+  assert.match(firstScreenOf(html), /could not be computed: batches\/rw-fs-3 cannot be shown: /)
+  assert.doesNotMatch(firstScreenOf(html), /data-figure=/)
+  assert.match(html, /class="more"/, 'the rest of the page is drawn')
   assert.match(/data-history="rw-fs-3"[^]*?<\/li>/.exec(html)[0], /Batch records: unknown \([^<]*batches\/rw-fs-3 cannot be shown: /)
 })
 

@@ -9,6 +9,9 @@ export function contain(report, folder, build, instead) {
   }
 }
 
+// The list of batches with the reason added to the entry of the one that cannot be shown.
+export const withProblem = (history, folder, problem) => history.map(entry => (entry.folder === folder ? { ...entry, unread: [...entry.unread, problem] } : entry))
+
 export const unshownBatch = ({ runId, folder, unread }, problem) => ({
   runId, folder, phase: 'unknown', openedAt: null, halt: null, tickets: null, passed: null, commits: null, tokens: unavailable(null), status: { problem }, unread,
 })

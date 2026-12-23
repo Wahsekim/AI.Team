@@ -30,7 +30,7 @@ node scripts/dashboard.mjs --instance <instance-root> \
 | `--quota <file>` | no | Account quota snapshot (format below). Default: `<instance>/.claude/quota.json`, which `scripts/quota-statusline.mjs` writes. |
 | `--now <iso>` | no | Clock used for the durations the page is generated with. Default: the host clock. The open page counts on from the reader's clock ("Times that tick" below). |
 | `--out <file>` | no | Write the page to this file (through a temporary file and a rename) instead of stdout. |
-| `--watch <seconds>` | no | With `--out`: rewrite the file every `<seconds>` until stopped. It reads files only and calls no model, so it costs no tokens. A pass that fails (a record caught mid-write) keeps the last page and says so on stderr. Not with `--now`. |
+| `--watch <seconds>` | no | With `--out`: rewrite the file every `<seconds>` until stopped. It reads files only and calls no model, so it costs no tokens. A pass that cannot write the file keeps the last page and says so on stderr. Not with `--now`. |
 | `--refresh` | no | With `--watch`: the page reloads itself with the same period, so an open browser tab follows the file. What the reader chose rides in the URL fragment and survives the reload ("Layout" below). |
 
 Exit 2 on a missing or wrong `--instance`, an unknown flag, a bad `--now`, or
@@ -152,10 +152,10 @@ percent), so a smaller change reads as the same.
 never a zero: a period with no metered run, no finding recorded in a period, a
 to-do without the time it was raised, or a `findings.json` or
 `owner-todo.json` that cannot be read. A broken record makes only its own
-figure unknown. The trend is left out when either side is unknown. An archive
-the measures cannot read at all (a record that is not valid for its digest
-check) leaves the section with one line that says so; the rest of the page
-is drawn.
+figure unknown. The trend is left out when either side is unknown. A run
+that cannot be shown (a record that is not valid for its digest check) makes
+all the figures unavailable, and one line in their place names the run and the
+error; the rest of the page is drawn.
 
 ## Reviewer table
 
@@ -507,6 +507,7 @@ guessing it.
 | `src/dashboard/quota.mjs`, `scripts/quota-statusline.mjs` | Reads the quota sample or the owner's answer; the statusline command that writes the sample, with `install` and `decline`. |
 | `src/dashboard/batch-facts.mjs` | What the records of a batch prove: its phase, its commits, and why a fact is not known. Every other module takes these from here. Pure. |
 | `src/dashboard/ticket.mjs` | One ticket and its three steps, derived from the batch records. Pure. |
+| `src/dashboard/page.mjs` | Collects and draws one page, and gives the page that says the dashboard cannot be shown when either fails. |
 | `src/dashboard/contain.mjs` | Names a batch whose view or figures cannot be built or drawn, so that the page goes on without it. |
 | `src/dashboard/steps.mjs` | The three steps of the batch (review, closing commit, delivery) and the step the page opens on, read off the snapshot. Pure. |
 | `src/dashboard/todo.mjs`, `scripts/owner-todo.mjs` | The owner to-do record: its check, its reader, and the command the PM writes it with. |
@@ -549,10 +550,12 @@ no other record stands in for its time or its next step. An absent record
 still means its step was not reached. When the `batch.json` of the batch to show
 cannot be read, the reason takes the place of the batch view.
 
-A batch that cannot be shown is named with its folder and its error, its figures
-are left out, and the rest of the page renders. A hand-damaged field can still
+A batch that cannot be shown is named with its folder and its error, its own
+figures are unavailable, and the rest of the page renders. A hand-damaged field can still
 show a wrong value in its own batch. `scripts/dashboard.mjs` prints one line per
-such failure on standard error, with the folder and the stack.
+such failure on standard error, with the folder and the stack. When the failure
+belongs to no batch, the page says only that the dashboard cannot be shown, with
+the error.
 
 ## Fields
 

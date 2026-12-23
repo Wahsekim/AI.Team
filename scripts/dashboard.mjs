@@ -6,8 +6,7 @@
 // Reads only; nothing is written into the instance. Contract: docs/dashboard.md.
 import { existsSync, statSync, writeFileSync, renameSync, rmSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
-import { collect } from '../src/dashboard/collect.mjs'
-import { render } from '../src/dashboard/render.mjs'
+import { page } from '../src/dashboard/page.mjs'
 
 const USAGE = 'usage: node scripts/dashboard.mjs --instance <root> [--transcripts <session-dir>] [--quota <quota.json>] [--now <iso>] [--out <file> [--watch <seconds> [--refresh]]]'
 const FLAGS = { '--instance': 'instance', '--transcripts': 'transcripts', '--quota': 'quota', '--now': 'now', '--out': 'out', '--watch': 'watch' }
@@ -50,21 +49,21 @@ function parseArgs(argv) {
 }
 
 const { instance, out, watch, refresh, ...opts } = parseArgs(process.argv.slice(2))
-// One line per batch failure the page contains; --watch meets the same one on every pass.
+// One line per failure the page contains; --watch meets the same one on every pass.
 const told = new Set()
 function report(folder, error) {
   const line = `dashboard: ${folder} cannot be shown: ${String(error.stack).replace(/\s*\n\s*/g, ' | ')}`
   if (!told.has(line)) console.error(line)
   told.add(line)
 }
-const page = () => render(collect(instance, { ...opts, report }), { refresh: refresh ? watch : null, report })
+const drawn = () => page(instance, { ...opts, report }, { refresh: refresh ? watch : null })
 
 // A reader never sees a half-written page: write beside the target, then rename over it.
 // The pid keeps two writers of the same page off each other's temporary file.
 function write() {
   const tmp = `${out}.${process.pid}.tmp`
   try {
-    writeFileSync(tmp, page())
+    writeFileSync(tmp, drawn())
     renameSync(tmp, out)
   } catch (error) {
     rmSync(tmp, { force: true })
@@ -72,12 +71,12 @@ function write() {
   }
 }
 
-if (!out) process.stdout.write(page())
+if (!out) process.stdout.write(drawn())
 else if (!watch) {
   try { write() } catch (error) { die(`could not write ${out}: ${error.message}`) }
 }
 else {
-  // A record caught mid-write by the kit fails one pass; the last good page stays and the next pass retries.
+  // A page that cannot be written fails one pass; the last page stays and the next pass retries.
   const pass = () => {
     try { write() } catch (error) { console.error(`dashboard: pass skipped, the last page stays: ${error.message}`) }
   }

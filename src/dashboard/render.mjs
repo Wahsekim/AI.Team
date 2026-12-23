@@ -1,7 +1,7 @@
 // Snapshot (model.mjs) -> one self-contained HTML page. Every instance string
 // goes through esc(); the page loads nothing from the network.
 import { readFileSync } from 'node:fs'
-import { NODE_STATES, hasValue, unavailable, UNSETTLED } from './model.mjs'
+import { NODE_STATES, hasValue, notApplicable, unavailable, UNSETTLED } from './model.mjs'
 import { STRINGS as S } from './strings.mjs'
 import { icon } from './icons.mjs'
 import { batchSteps, focusStep } from './steps.mjs'
@@ -9,7 +9,7 @@ import { firstScreenSection } from './render-first-screen.mjs'
 import { esc } from './escape.mjs'
 import { USAGE_UNIT } from './external.mjs'
 import { duration, tickText, TICK_SCRIPT } from './tick.mjs'
-import { contain, unshownBatch } from './contain.mjs'
+import { contain, unshownBatch, withProblem } from './contain.mjs'
 
 const CSS = readFileSync(new URL('./style.css', import.meta.url), 'utf8')
 const CLIENT = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
@@ -458,7 +458,16 @@ function footer(snap, t, refresh) {
 // `refresh` (seconds) makes the page reload itself, for a file that --watch keeps rewriting. `report`: see contain.mjs.
 export function render(snap, { refresh = null, report } = {}) {
   const batch = snap.batch.value
-  return batch ? contain(report, batch.folder, () => pageOf(snap, refresh, report), problem => pageOf({ ...snap, batch: unavailable(problem) }, refresh, report)) : pageOf(snap, refresh, report)
+  return batch ? contain(report, batch.folder, () => pageOf(snap, refresh, report), problem => pageOf({ ...snap, batch: unavailable(problem), history: withProblem(snap.history, batch.folder, problem) }, refresh, report)) : pageOf(snap, refresh, report)
+}
+
+// The page when nothing of the instance can be shown: it takes the reason alone.
+export function unshownPage(problem, { now = new Date(), timezone = Intl.DateTimeFormat().resolvedOptions().timeZone, refresh = null }) {
+  const none = unavailable(problem)
+  return pageOf({
+    collectedAt: now.toISOString(), timezone, project: { name: none, mode: none }, quota: notApplicable(null), milestone: notApplicable(null),
+    history: [], firstScreen: { problem }, reviewYield: { rows: [], problems: [] }, attended: none, todos: none, escalations: none, batch: none, sources: [],
+  }, refresh)
 }
 
 function pageOf(snap, refresh, report) {

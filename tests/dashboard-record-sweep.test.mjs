@@ -2,11 +2,12 @@
 // The fields are walked from the fixture, so a new field is covered without an edit here. Synthetic records only.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { collect } from '../src/dashboard/collect.mjs'
+import { page } from '../src/dashboard/page.mjs'
 import { render } from '../src/dashboard/render.mjs'
 import { archived, seal, writeArchive } from './fixtures/router-worker/archive.mjs'
 
@@ -106,6 +107,34 @@ for (const [index, [state, absent]] of BESIDE.entries()) for (const file of RECO
   }
   t.diagnostic(`${ran} mutants`)
   assert.deepEqual([...wrong].map(([where, whats]) => `${where} (${whats.join(', ')})`), [])
+})
+
+// What no batch owns. A value that cannot be printed stops the whole page: then the page says so and holds nothing else.
+// The team mode is swept with the other values above.
+const UNPRINTABLE = ['no printable value', { toString: 0 }]
+const reviewLine = (name, stage) => seal({ schemaVersion: 1, stage, id: `${name}-1`, reviewer: 'code', outcome: 'accepted', attempt: 1, briefAttempt: 1, at: '2026-11-20T09:00:00.000Z', counted: [], findings: [{ verdict: 'RED' }], tokens: 5, transcript: { file: '/transcripts/agent-a1.jsonl' }, candidates: [{ id: 'C-1' }] })
+// An outside line has the fields of a periodic one.
+const LEDGERS = { 'reviews/periodic.jsonl': 'periodic-review', 'reviews/scan.jsonl': 'scan-review' }
+for (const file of [MODE, ...Object.keys(LEDGERS)]) test(`one wrong field of ${file} leaves a complete page, which shows every batch or says that it cannot be shown`, t => {
+  mkdirSync(join(inst, 'reviews'), { recursive: true })
+  t.after(() => rmSync(join(inst, 'reviews'), { recursive: true, force: true }))
+  for (const [name, stage] of Object.entries(LEDGERS)) writeFileSync(join(inst, name), `${JSON.stringify(reviewLine(name, stage))}\n`)
+  const path = join(inst, file), raw = readFileSync(path, 'utf8'), record = parse(raw), wrong = []
+  t.after(() => { if (file === MODE) writeFileSync(path, raw) })
+  const cards = html => [RUN, UNMETERED].map(runId => cardOf(html, runId)), before = cards(page(inst, OPTS))
+  assert.ok(before.every(Boolean))
+  let ran = 0
+  for (const at of pathsIn(record)) for (const [what, value] of file === MODE ? [UNPRINTABLE] : [...VALUES, UNPRINTABLE]) {
+    if (!at.length) continue
+    const mutant = mutated(record, at, value)
+    writeFileSync(path, `${JSON.stringify(isSealed(record) ? resealed(mutant) : mutant)}\n`)
+    ran += 1
+    const html = page(inst, OPTS), lost = html.includes('The dashboard cannot be shown: ') || (file === MODE && at[0] === 'mode')
+    if (!/<\/html>\s*$/.test(html) || (!lost && cards(html).some((card, i) => card !== before[i] && !card?.includes(`${DIR} cannot be shown: `)))) wrong.push(`${at.join('.')} (${what})`)
+    if (file !== MODE && lost) wrong.push(`${at.join('.')} (${what}) takes the whole page`)
+  }
+  t.diagnostic(`${ran} mutants`)
+  assert.deepEqual(wrong, [])
 })
 
 // `file` of the complete instance rewritten by `edit`, for one page.

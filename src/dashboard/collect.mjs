@@ -8,7 +8,7 @@ import { RECORDS, BATCH_FILE, ARCHIVE } from '../router-worker/batch.mjs'
 import { LOG_FILE } from '../router-worker/write-boundary.mjs'
 import { available, derived, counting, notApplicable, unavailable, hasValue, UNSETTLED } from './model.mjs'
 import { factsOf, kitRunOf } from './batch-facts.mjs'
-import { contain, unshownBatch } from './contain.mjs'
+import { contain, unshownBatch, withProblem } from './contain.mjs'
 import { deriveTicket } from './ticket.mjs'
 import { roundsFromLog, liveProgress, runningTokens } from './live.mjs'
 import { readQuota, QUOTA_FILE } from './quota.mjs'
@@ -358,9 +358,11 @@ function readReviewYield(inst, report) {
   let decided = null
   try { decided = decisionsOf(inst) } catch { /* named in problems */ }
   const runs = readArchive(inst).flatMap(run => reviewedRun(inst, run, report))
-  const between = linesByKind(inst).map(found => (found.problem ? found : contain(report, found.file, () => { drawnReviews([], found.lines, decided); return found }, problem => ({ file: found.file, problem }))))
+  const lines = []
+  // Tried together with the files before it: the table puts the lines of all of them in one order.
+  const between = linesByKind(inst).map(found => (found.problem ? found : contain(report, found.file, () => { drawnReviews([], [...lines, ...found.lines], decided); lines.push(...found.lines); return found }, problem => ({ file: found.file, problem }))))
   return {
-    rows: yieldRows({ runs: runs.filter(run => !run.problem), lines: between.flatMap(found => found.lines ?? []), decided }),
+    rows: yieldRows({ runs: runs.filter(run => !run.problem), lines, decided }),
     problems: [...runs.filter(run => run.problem).map(run => run.problem), ...between.filter(found => found.problem).map(found => found.file), ...(decided ? [] : [DECISIONS_FILE])],
   }
 }
@@ -372,9 +374,12 @@ function figuredRuns(inst, report) {
   return { runs, leftOut }
 }
 
+// A run left out is more likely one that failed, so figures without it would read better than the truth.
 // An archive whose only batches cannot be read is not one without a business run.
 function readFirstScreen(archived, leftOut, inputs) {
-  const screen = firstScreen(inputs), problem = archived.map(rec => rec['batch.json'].problem ?? leftOut.get(rec.folder)).find(Boolean)
+  const [unshown] = leftOut.values()
+  if (unshown) return { problem: unshown }
+  const screen = firstScreen(inputs), problem = archived.map(rec => rec['batch.json'].problem).find(Boolean)
   return screen.periods || !problem ? screen : { problem }
 }
 
@@ -394,11 +399,13 @@ export function collect(inst, opts = {}) {
   const openRec = mode === 'router-worker' && locs.open.length ? readBatch(inst, locs.open[0]) : null
   const rec = openRec ?? archived.at(-1) ?? null
 
+  let unshown = null
   const batch = modeProblem ? unavailable(modeProblem)
     : mode !== 'router-worker' ? unavailable('specialist mode: engine results are not kept in the instance (a lifecycle-only view is a later slice)')
     : rec?.['batch.json'].problem ? unavailable(rec['batch.json'].problem)
-    : rec ? contain(report, rec.folder, () => derived(collectBatch(inst, rec, ctx), rec['batch.json'].rel), problem => unavailable(problem)) : unavailable('no batch recorded in this instance')
+    : rec ? contain(report, rec.folder, () => derived(collectBatch(inst, rec, ctx), rec['batch.json'].rel), problem => { unshown = problem; return unavailable(problem) }) : unavailable('no batch recorded in this instance')
 
+  const history = historyOf([...archived, ...(openRec && present(openRec['batch.json']) ? [openRec] : [])], statuses, figured.leftOut ?? new Map(), report)
   return {
     schemaVersion: 1,
     collectedAt: now.toISOString(),
@@ -409,7 +416,7 @@ export function collect(inst, opts = {}) {
     },
     quota: readQuota(inst, opts.quota, now),
     milestone: notApplicable('the instance declares no milestone scope'),
-    history: historyOf([...archived, ...(openRec && present(openRec['batch.json']) ? [openRec] : [])], statuses, figured.leftOut ?? new Map(), report),
+    history: unshown ? withProblem(history, rec.folder, unshown) : history,
     instanceTokens: mode === 'router-worker' ? instanceTokens(settlements) : unavailable(modeProblem ?? 'specialist mode keeps no settled batch'),
     firstScreen: figured.problem ? figured : readOr(() => readFirstScreen(archived, figured.leftOut, { archive: figured.runs, findings: readOr(() => readFindings(inst), FINDINGS_FILE), todos: readOr(() => readRecord(inst), TODO_FILE) }), 'the archive'),
     reviewYield: mode === 'router-worker' ? readReviewYield(inst, report) : { rows: [], problems: [] },

@@ -1,6 +1,7 @@
 // One batch ticket, derived from the batch records (spec §2.3 and default 5).
 // Pure: every input is already parsed; `run` is built by collect.mjs.
 import { available, derived, counting, notApplicable, unavailable, hasValue } from './model.mjs'
+import { checkerCalled } from '../router-worker/run-args.mjs'
 import { answeredBy } from './external.mjs'
 
 const WORKER = {
@@ -122,13 +123,16 @@ const attemptIn = event => event.assignmentId.split('.').at(-1)
 const CLOSED = { exec: { blocked: 'blocked' }, check: { pass: 'done', fail: 'failed', blocked: 'unproven' } }
 
 // The state of both engine steps, from the first of these that speaks of them: the engine's return, the step's last journal event, the tool activity.
-function stepStates({ result, last, live, plan, problems, unsettled }) {
+// `called`: the steps with a settled call, which ran whatever else is lost.
+function stepStates({ result, last, live, plan, problems, unsettled, called }) {
   if (result) return returnedStates(result)
   const stateOf = duty => {
     const event = last[duty]
     if (problems.ret ?? unsettled) return 'unreadable'
-    if (event) return event.type === 'close' ? CLOSED[duty][event.outcome] ?? 'unreadable' : event.type === 'start' ? 'running' : 'pending'
-    return !live?.windows[duty] ? 'pending' : live.active && live.step === duty ? 'running' : 'returned'
+    if (event?.type === 'close') return CLOSED[duty][event.outcome] ?? 'unreadable'
+    if (event?.type === 'start') return 'running'
+    if (!event && live?.windows[duty]) return live.active && live.step === duty ? 'running' : 'returned'
+    return called[duty] ? 'unreadable' : 'pending'
   }
   const exec = plan.checkOnly === true ? 'notRun' : stateOf('exec')
   // The journal closes the check of a blocked worker with "fail" too: without the return it is not known whether it judged anything.
@@ -139,7 +143,7 @@ function returnedStates(result) {
   if (result.workerStatus === 'skipped') return { exec: 'notRun', check: 'notRun' }
   const exec = result.workerStatus === 'check_only' ? 'notRun' : WORKER[result.workerStatus] ?? 'failed', state = VERIFIER[result.verificationStatus]
   // A verifier that stopped on "no candidate" ran no command: grey, not a red verdict.
-  return { exec, check: exec === 'blocked' && state === 'failed' && !(result.verifier?.commandsRun ?? []).length ? 'stopped' : state ?? 'pending' }
+  return { exec, check: exec === 'blocked' && state === 'failed' && !(result.verifier?.commandsRun ?? []).length ? 'stopped' : state ?? (checkerCalled(result) ? 'unreadable' : 'pending') }
 }
 
 function commitState(status, committed, planned, run) {
@@ -258,8 +262,9 @@ function context(spec, run) {
   const commit = (run.commits?.commits ?? []).find(c => c.ticket === id && /^[a-f0-9]{40}$/.test(c.sha ?? '')) ?? null
   const events = journalOf(run.settlement, id)
   const plan = run.batch.args?.plan?.find(p => p.ticket === id) ?? {}
-  const last = { exec: lastEvent(events, id, 'exec'), check: lastEvent(events, id, 'check') }, journaled = run.problems.ret ? null : last.exec ?? last.check
-  const { exec, check } = stepStates({ result, last, live, plan, problems: run.problems, unsettled: run.settlement?.problem }), noResult = unavailable(run.problems.ret ?? 'no engine result yet')
+  const last = result ? {} : { exec: lastEvent(events, id, 'exec'), check: lastEvent(events, id, 'check') }, journaled = run.problems.ret ? null : last.exec ?? last.check
+  const checked = settledCalls(run.settlement, id, 'check').length > 0, called = { exec: checked || settledCalls(run.settlement, id, 'exec').length > 0, check: checked }
+  const { exec, check } = stepStates({ result, last, live, plan, problems: run.problems, unsettled: run.settlement?.problem, called }), noResult = unavailable(run.problems.ret ?? 'no engine result yet')
   const status = statusOf({ result, afterTicket, committed: Boolean(commit), phase: run.phase, exec, check })
   return {
     id, spec, run, result, afterTicket, commit, events, last, exec, check, live, running: run.running?.byTicket.get(id) ?? null,
