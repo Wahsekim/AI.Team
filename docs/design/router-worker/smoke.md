@@ -23,10 +23,16 @@ node kit/scripts/rw-smoke.mjs plan --instance . [--command "<cmd>"] [--method <i
 ```
 
 `plan` writes `SMOKE-BATCH.json`: one ticket, `SMOKE-<n>`, that writes a new
-note `docs/kit-smoke/migrations/session-note-<stamp>.md` holding a relative
-link to a file the product tracks. `plan` checks with the kit's own trigger
-matcher that the path requires every reviewer (`kit.migration` flags Architect
-and Security, `kit.sensitive-word` flags Security). The check method of the
+note `docs/kit-smoke/note-<stamp>.md` holding a relative link to a file the
+product tracks. `plan` checks with the kit's own trigger matcher that the path
+requires the `code` reviewer (`kit.every-change`), and refuses when it does
+not. No kit trigger gives the path to Security or Architect. The printed steps
+name the ticket with `--ticket` for each reviewer the path does not require, so
+that reviewer judges it as an elective review, which binds like a required one.
+A project trigger that matches the path makes the review required, and the step
+then names no ticket. An earlier kit wrote the note under
+`docs/kit-smoke/migrations/`; those tickets are still smoke tickets and do not
+count toward the periodic review. The check method of the
 catalog is on by default, so method injection runs live; `--method none` turns
 it off. The verification command is the first confirmed one, or `--command`.
 The sensitive paths come from the newest archived batch, or `--sensitive`.
@@ -36,7 +42,7 @@ not the top of a Git repository, the product's default branch and an empty
 
 Then follow the steps it prints: `before SMOKE-BATCH.json --receipt`, the
 Workflow tool by the receipt's `scriptPath`, `after`, `reconcile-run.mjs`,
-`review-brief` and `review` for each reviewer, `resolve`, `commit`,
+`review-brief` (with its `--ticket`) and `review` for each reviewer, `resolve`, `commit`,
 `measure-spawn.mjs` and `settle --run`, and last:
 
 ```sh
@@ -60,7 +66,7 @@ of reason on standard error; it exits 0 only when all pass.
 | `ticket-passed`, `checker-dispatched`, `guardian-verdict` | the ticket passed, its checker ran, the Guardian returned `clean` |
 | `verification-settled` | `after` ran the commands, they passed and changed nothing, the committed tree is `verified` |
 | `document-check` | no `TICKET_FILES_FAILED`, and the committed note holds a relative link that resolves in the commit |
-| `reviewers-required` | the note required every reviewer |
+| `reviewers-required` | the latest brief record of every reviewer in the archive (`review-<reviewer>.json`) is intact, names this run and holds the ticket, as a required or an elective review. The reason says which for each. `commit` does not wait for an elective review that was never briefed, so a forgotten one shows here |
 | `review-<reviewer>` | the reviewer has an accepted verdict that passed the ticket |
 | `transcript-<reviewer>` | the transcript the verdict was judged from is still there, unchanged. For an external review it is the first call's stream, kept by path and digest after disposal removes the snapshot, which it does only once the review is final in the archived `reviews.json` |
 | `external-<reviewer>` | only for a review whose verdict names the external reviewer (`provider`): the current claim of its brief in the archived `external.json` is external with a sealed manifest, its first call was answered, its stream is intact, the stream of its second answer is intact when its final verdict was judged from one (`answerTranscript`: the file still begins with the bytes the verdict names), a second answer names a stream (`answerTranscript`) and it is the one the archived `external.json` records for that reviewer's second call of the same brief (path, judged length and digest), and the first call recorded a usage. An archived `external.json` that names another run counts as none. The reason names which failed |

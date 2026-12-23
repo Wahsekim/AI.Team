@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The live smoke batch of a Router/Worker team (docs/design/router-worker/smoke.md).
 // plan --instance <instance-root> [--command "<cmd>"] [--method <id|none>] [--sensitive <path> ...]
-//   Writes SMOKE-BATCH.json in the instance root, one ticket that every reviewer must review, and prints the steps.
+//   Writes SMOKE-BATCH.json in the instance root, one ticket, and prints the steps, in which every reviewer reviews it.
 // verify --instance <instance-root> [--run <run id>]
 //   Judges the newest archived SMOKE- batch (or --run), writes smoke/<run id>.json and prints the sanitized evidence,
 //   which holds no path, name or product text and can be appended to the kit's config/router-worker/smoke-evidence.json.

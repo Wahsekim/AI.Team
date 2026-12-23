@@ -70,6 +70,13 @@ function externalTokens(external, reviewer) {
   const sum = name => usages.every(usage => count(usage?.[name]) !== null) ? usages.reduce((total, usage) => total + usage[name], 0) : UNAVAILABLE;
   return { unit: NO_USAGE.unit, input: sum('input'), output: sum('output') };
 }
+// How the latest brief of `reviewer` names the ticket: an elective review binds like a required one.
+function briefedAs(kept, runId, reviewer, ticketId) {
+  const brief = Array.isArray(kept?.entries) ? kept.entries.at(-1) : null;
+  if (!intact(brief, 'review-brief') || brief.runId !== runId || brief.reviewer !== reviewer) return null;
+  const named = brief.tickets.find(item => item.id === ticketId);
+  return named ? named.elective ? 'elective' : 'required' : null;
+}
 // The runtime versions the engine's settled worker and checker transcripts record, where Claude Code keeps an engine run's
 // agents: <projects>/<project>/<session>/subagents/workflows/<run>/agent-<id>.jsonl.
 const dirsIn = dir => { try { return readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => join(dir, entry.name)); } catch { return []; } };
@@ -126,8 +133,8 @@ export function verifySmoke({ instance, runId, projectsRoot = projectsOf() }) {
   const resolves = links.filter(link => gitRun(product, ['cat-file', '-e', `${sha}:${join(note, '..', link.replace(/[?#].*$/, ''))}`]).status === 0);
   const filesFailed = (after?.findings ?? []).some(finding => finding.code === 'TICKET_FILES_FAILED');
   check('document-check', note && !filesFailed && resolves.length > 0, !note ? 'the ticket changed no Markdown file' : filesFailed ? 'after found TICKET_FILES_FAILED' : resolves.length ? `the committed note links to ${resolves.length} path(s) the commit holds` : 'the committed note holds no relative link that resolves');
-  const reviewers = Array.isArray(batch.review?.reviewers) ? batch.review.reviewers : [], required = closed.review?.required ?? [];
-  check('reviewers-required', reviewers.length > 0 && reviewers.every(name => required.includes(name)), `required: ${required.join(', ') || 'none'} of ${reviewers.join(', ')}`);
+  const reviewers = Array.isArray(batch.review?.reviewers) ? batch.review.reviewers : [], briefed = reviewers.map(name => [name, briefedAs(at(`review-${name}.json`), batch.runId, name, ticket.id)]);
+  check('reviewers-required', briefed.length > 0 && briefed.every(([, how]) => how), briefed.map(([name, how]) => `${name} ${how ?? 'not briefed'}`).join(', ') || 'the batch names no reviewer');
   const verdicts = Array.isArray(kept?.entries) && kept.runId === batch.runId ? kept.entries.filter(entry => intact(entry, 'review-verdict') && entry.runId === batch.runId) : [];
   const observations = {}, archived = at('external.json'), external = archived?.runId === batch.runId ? archived : null, routed = routedSetting(batch.externalReviewer)?.roles ?? [], answeredOutside = new Set();
   for (const reviewer of reviewers) {

@@ -9,7 +9,7 @@
     { "id": "kit.sensitive-word", "reviewers": ["security"],
       "match": { "contains": ["auth", "session", "token", "crypto", "secret", "credential"] } },
     { "id": "kit.migration", "reviewers": ["architect", "security"],
-      "match": { "glob": ["**/migrations/**", "**/*.sql"] } },
+      "match": { "glob": ["**/migrations/**", "**/*.sql"], "not": ["**/*.md", "**/*.markdown"] } },
     { "id": "kit.ci-deploy", "reviewers": ["security"],
       "match": { "glob": ["**/.github/**", ".gitlab-ci.yml", "**/Dockerfile*", "**/docker-compose*", "**/deploy/**", "**/*.tf"] } },
     { "id": "kit.lint-test-config", "reviewers": ["architect"],

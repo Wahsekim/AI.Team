@@ -1542,14 +1542,17 @@ the removed triggers for the owner's spot review (`generated <pattern>`).
 ```
 
 A `glob` matches the whole path (`**/` any folders, `*` and `?` inside one);
-`contains` is a substring of the path. Both ignore case. Adding a reviewer is
+`contains` is a substring of the path. Both ignore case. A `match` may also
+hold `not`, a list of globs: a path one of them matches is left out of that
+trigger, and any other trigger still flags it. Adding a reviewer is
 one entry in the kit's `reviewers` plus its triggers. `periodic` names, once
 each, the reviewers that take the [periodic review](#periodic-review); a
 project part that holds the key is refused, and `before` logs a name it loses
 with the removed triggers. The kit's triggers: a
 dependency manifest, lock file or registry setting (Security and Architect), a
 path containing auth, session, token, crypto, secret or credential (Security), a
-database migration (Architect and Security), a CI or deployment file at any
+database migration (Architect and Security: every file under a `migrations`
+folder except Markdown, and every `.sql` file), a CI or deployment file at any
 depth (Security), lint and test configuration (Architect), and every changed
 path (`kit.every-change`, `code`). So every ticket that will be committed has a
 reviewer (amendment of 2026-12-22), and a `code` review not obtained holds
@@ -1563,8 +1566,10 @@ a narrower pattern would miss `oauth/` or `authz.js`.
   pattern, rule and ADR added or removed since the list frozen by the newest
   archived batch (by `openedAt`), and the ledger gets
   `REVIEW TRIGGERS ADDED: ...` and `REVIEW TRIGGERS REMOVED OR NARROWED (owner spot review): ...`.
-  A narrowed trigger shows as the patterns it lost; a rule whose text changed
-  is both removed and added. With no archived list, or one of the wrong
+  A narrowed trigger shows as the patterns it lost. A trigger that gains or
+  loses a `not` shows each of its patterns removed as it was and added as it
+  is (`glob:**/*.sql not:**/*.md`). A rule whose text changed is both removed
+  and added. With no archived list, or one of the wrong
   shape or digest, the whole list is logged as `FROZEN ... (owner spot
   review)`. A batch aborted before `after` is not archived, so the next batch
   is compared with the same archived list and logs the same changes again.

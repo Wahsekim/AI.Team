@@ -551,7 +551,11 @@ one, every batch runs as before this amendment.
    the periodic review, the outside review and the deepening scan stay.
 3. **Needless calls are cut at two wide triggers,** each in a later change of
    its own: `kit.migration` matches Markdown, and `kit.sensitive-word` matches
-   part of a word.
+   part of a word. Done on 2026-12-23 for `kit.migration`: a trigger's match
+   may hold `not`, a list of globs it leaves out, and this one leaves out
+   Markdown. Every other file under a `migrations` folder still calls Security
+   and Architect, whatever its extension. The next batch of a team logs the
+   change as a narrowed trigger for the owner's spot review.
 4. **A `code` review that cannot be obtained holds every ticket of the batch.**
    Decision 17 commits the unflagged tickets in that case. With this review no
    ticket that would commit is unflagged. The two attempts of decision 17 stay.
@@ -567,8 +571,9 @@ one, every batch runs as before this amendment.
    batch then goes to the external reviewer, where before only a flagged
    batch's did. A setting file that exists keeps its role list, edited or not:
    the kit cannot tell the two apart, and it does not widen what a team sends
-   out without the team's own act. There `code` is reviewed internally, and
-   the pin prints a note that names the key to change.
+   out without the team's own act. Where that list does not name `code`, its
+   reviews run internally, and the pin prints a note that names the key to
+   change.
 8. **A commit made by hand gets a `code` review only through the outside
    review.** `before` warns with the number of such commits and does not refuse.
 
@@ -590,6 +595,6 @@ Planned separately:
 - The script that staffs `code` in a team already installed. Without it such a
   team could open no batch once the review is on, because `before` refuses
   while a reviewer of the list is not staffed.
-- The two narrower triggers of point 3.
+- The narrower `kit.sensitive-word` of point 3.
 - A measured figure on the dashboard, tokens per upheld finding for each type
   of reviewer. Whether the periodic reviews change is decided from it.

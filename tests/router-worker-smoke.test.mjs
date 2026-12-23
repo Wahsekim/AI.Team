@@ -1,4 +1,4 @@
-// The live smoke batch (docs/design/router-worker/smoke.md): plan writes one ticket every reviewer must review, the batch
+// The live smoke batch (docs/design/router-worker/smoke.md): plan writes one ticket every reviewer reviews, the batch
 // runs through the normal commands, verify judges the archive, and the validator and the receipt say whether one is on record.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -41,18 +41,20 @@ function byFile(f, made, { report = reportOf(made), version = '9.9.9' } = {}) {
 const withReviewers = (meter, rows) => ({ ...meter, subagents: [...meter.subagents, ...rows.map(([file, agentType], i) => ({ agentId: `a-review-${i}`, workflowRunId: null, agentType, file, harnessEq: 40000 + i, finished: true }))] });
 const settle = (f, meter, runId) => settleBatch({ ...f.common, meter, rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }), runId });
 
+// The ticket a printed review-brief step names with --ticket, for a reviewer the note's path does not require.
+const electiveFor = (planned, reviewer) => planned.steps.map(step => new RegExp(`review-brief --reviewer ${reviewer} --ticket (\\S+) `).exec(step)?.[1]).filter(Boolean);
 // The whole smoke on the fixture team: plan, before, the engine on mock agents, after, each review by file with a hand-back,
-// resolve, commit and settle. `architect`: the reports Architect returns, one per attempt.
-async function smokeRun(t, { architect = [null], markers = false } = {}) {
+// resolve, commit and settle. `architect`: the reports Architect returns, one per attempt. `unbriefed`: reviewers the PM forgets.
+async function smokeRun(t, { architect = [null], markers = false, unbriefed = [] } = {}) {
   const f = live(t), kitCommit = pinKit(f), planned = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'] });
   assert.equal(planned.errors, undefined, JSON.stringify(planned.errors));
   const { tickets: [planTicket], ...fields } = JSON.parse(f.read(SMOKE_FILE));
   const smokeTicket = markers ? { ...planTicket, title: `${MARK} title`, goal: `${MARK} goal`, commitMessage: `${MARK} commit` } : planTicket;
-  const note = `# ${markers ? MARK : 'Kit smoke'} note\n\nA kit smoke note.\n\nSee [${planned.link}](../../../${planned.link}).\n`;
+  const note = `# ${markers ? MARK : 'Kit smoke'} note\n\nA kit smoke note.\n\nSee [${planned.link}](../../${planned.link}).\n`;
   const { open, guardianBrief } = await runBatch(f, [smokeTicket], { [planned.path]: note }, { ...fields, ...(markers ? { runId: `${MARK}-run` } : {}) });
   const rows = [];
-  for (const reviewer of ['security', 'architect', 'code']) for (const given of reviewer === 'architect' ? architect : [null]) {
-    const made = f.brief(reviewer), file = byFile(f, made, given ? { report: given } : {});
+  for (const reviewer of ['security', 'architect', 'code'].filter(name => !unbriefed.includes(name))) for (const given of reviewer === 'architect' ? architect : [null]) {
+    const made = f.brief(reviewer, electiveFor(planned, reviewer)), file = byFile(f, made, given ? { report: given } : {});
     f.judge(reviewer, file); rows.push([file, made.record.wrapper]);
   }
   assert.equal(f.resolve().errors, undefined);
@@ -82,9 +84,10 @@ const reseal = (path, change) => {
   writeFileSync(path, JSON.stringify({ ...body, digest: digest(body) }));
 };
 const failed = verified => verified.record.checks.filter(entry => !entry.pass).map(entry => entry.name);
-// The same without what the code reviewer, which came later, adds.
+// The same without what the code reviewer, which came later, adds, and with the reason of reviewers-required as it read before
+// elective reviews counted; the tests judge that reason on its own.
 const sansCode = ({ record, evidence }) => {
-  const checks = list => list.filter(entry => !/-code$/.test(entry.name ?? entry)).map(entry => (entry.reason ? { ...entry, reason: entry.reason.replaceAll('architect, code', 'architect') } : entry)), less = ({ code: _, ...rest }) => rest;
+  const checks = list => list.filter(entry => !/-code$/.test(entry.name ?? entry)).map(entry => (entry.name === 'reviewers-required' && entry.reason ? { ...entry, reason: 'required: security, architect of security, architect' } : entry)), less = ({ code: _, ...rest }) => rest;
   const shown = { ...evidence, checks: checks(evidence.checks), observations: less(evidence.observations), tokens: { ...evidence.tokens, reviewers: less(evidence.tokens.reviewers) } };
   return { record: { ...record, checks: checks(record.checks), observations: less(record.observations), evidence: shown }, evidence: shown };
 };
@@ -98,15 +101,16 @@ function normalized(f, { record: { verifiedAt, ...record }, evidence }) {
 // The normalized record and evidence of the whole smoke below, as the kit made them before external reviews were verified (captured twice).
 const WHOLE_SMOKE = 'sha256:98e8020b05ac72035e31bc9d380495995fc7e288860627ed30e0d8ad99051cb7';
 
-test('plan writes one ticket whose new note every reviewer must review by the kit\'s own triggers, with the confirmed command and the catalog\'s check method', t => {
+test('plan writes one ticket whose new note the code reviewer must review and the others review electively, with the confirmed command and the catalog\'s check method', t => {
   const f = live(t), first = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'], now: new Date('2026-12-02T10:00:00Z') });
   assert.equal(first.errors, undefined, JSON.stringify(first.errors));
   const batch = JSON.parse(f.read(SMOKE_FILE)), [only] = batch.tickets;
-  assert.deepEqual([only.id, only.paths, batch.verificationCommands, batch.sensitivePaths, only.methods], ['SMOKE-1', ['docs/kit-smoke/migrations/session-note-20261202t100000.md'], [COMMANDS[0]], ['src/auth/**'], { check: 'pstack-blast-radius' }]);
+  assert.deepEqual([only.id, only.paths, batch.verificationCommands, batch.sensitivePaths, only.methods], ['SMOKE-1', ['docs/kit-smoke/note-20261202t100000.md'], [COMMANDS[0]], ['src/auth/**'], { check: 'pstack-blast-radius' }]);
   assert.deepEqual(first.reviewers, ['security', 'architect', 'code']);
-  assert.ok(first.because.includes('architect by kit.migration') && first.because.includes('security by kit.migration') && first.because.includes('security by kit.sensitive-word'), first.because.join(', '));
+  assert.deepEqual([first.elective, first.because], [['security', 'architect'], ['code by kit.every-change']]);
+  assert.deepEqual(first.steps.filter(step => step.includes(' review-brief ')), ['security --ticket SMOKE-1', 'architect --ticket SMOKE-1', 'code'].map(named => `node kit/scripts/rw-batch.mjs review-brief --reviewer ${named} --instance .`));
   assert.equal(first.warning, undefined, 'a branch with no remote is taken as the scratch branch');
-  assert.equal(first.link, 'src/app.js'); assert.ok(only.acceptance.some(line => line.includes('(../../../src/app.js)')));
+  assert.equal(first.link, 'src/app.js'); assert.ok(only.acceptance.some(line => line.includes('(../../src/app.js)')));
   assert.ok(only.acceptance.every(line => line.includes(only.paths[0]) || line.includes('src/app.js')), 'every item can be proved by reading the note: the checker has no command that lists the changed files');
   assert.equal('nextLifecycleNumber' in batch, false, 'before takes the number from the ledger when it runs');
   assert.ok(only.estimate.outputTokens < 15000 && 5 * (only.estimate.outputTokens + 6000) < 4 * 21000, 'within the allowance and the stop line');
@@ -115,6 +119,18 @@ test('plan writes one ticket whose new note every reviewer must review by the ki
   assert.match(refused(planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'], command: 'rm -rf /' })), /not a command the owner confirmed/);
   assert.match(refused(planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'], method: 'other' })), /not a check method/);
   assert.match(refused(planSmoke({ testOnlyPlatform: 'linux', instance: f.root })), /--sensitive <path>/);
+});
+
+test('plan names no ticket for a reviewer the project\'s own trigger already requires, and refuses a path the code reviewer is not required on', t => {
+  const f = live(t), plan = () => planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'] });
+  writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [{ id: 'docs', reviewers: ['security'], match: { glob: ['docs/**'] } }], rules: [], adrs: [] }));
+  const planned = plan();
+  assert.deepEqual([planned.elective, electiveFor(planned, 'security'), electiveFor(planned, 'architect')], [['architect'], [], ['SMOKE-1']]);
+  rmSync(join(f.root, SMOKE_FILE));
+  const file = join(f.kit, 'config/router-worker/review.json'), list = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...list, triggers: list.triggers.filter(trigger => trigger.id !== 'kit.every-change') }));
+  assert.match(refused(plan()), /docs\/kit-smoke\/note-\S+\.md does not require code under the review triggers/);
+  assert.equal(existsSync(join(f.root, SMOKE_FILE)), false, 'nothing is planned');
 });
 
 test('plan warns, and still plans, when the product\'s branch tracks a remote branch', t => {
@@ -143,6 +159,7 @@ test('a whole smoke verifies: every check passes, the runtime observations are r
   assert.deepEqual(failed(verified), [], JSON.stringify(verified.record.checks, null, 1));
   assert.deepEqual(verified.record.checks.map(entry => entry.name), ['kit-commit', 'launch-script', 'after-accepted', 'worker-rules', 'monitoring-attested', 'ticket-passed', 'checker-dispatched', 'guardian-verdict', 'verification-settled', 'document-check', 'reviewers-required',
     'review-security', 'transcript-security', 'review-architect', 'transcript-architect', 'review-code', 'transcript-code', 'one-commit', 'settled-metered']);
+  assert.equal(reasonOf(verified, 'reviewers-required'), 'security elective, architect elective, code required');
   assert.equal(digest(normalized(f, verified)), WHOLE_SMOKE, 'the record and the evidence are what they were, less verifiedAt');
   const { evidence } = verified;
   assert.deepEqual(evidence.observations, { security: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' }, architect: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' }, code: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' } });
@@ -229,11 +246,11 @@ test('verify fails monitoring-attested without the PM\'s attestation, and one-co
 
 test('verify refuses a batch that is not one SMOKE ticket, also by --run, and a record that is not intact, writing nothing', async t => {
   const f = live(t), planned = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'] });
-  const { tickets: [smokeTicket], ...fields } = JSON.parse(f.read(SMOKE_FILE)), note = `# Kit smoke\n\nSee [${planned.link}](../../../${planned.link}).\n`;
+  const { tickets: [smokeTicket], ...fields } = JSON.parse(f.read(SMOKE_FILE)), note = `# Kit smoke\n\nSee [${planned.link}](../../${planned.link}).\n`;
   const other = { ...smokeTicket, id: 'US-02', title: 'Ticket US-02', goal: 'Goal of US-02', acceptance: ['US-02 acceptance holds'], paths: ['src/authz.js'] };
   const { open } = await runBatch(f, [smokeTicket, other], { [planned.path]: note, 'src/authz.js': 'export const token = "x";\n' }, fields);
   for (const reviewer of ['security', 'architect', 'code']) {
-    const made = f.brief(reviewer), report = reviewer === 'security' ? failing(reportOf(made), 'US-02', 'kit.sec.secret-in-code') : reportOf(made);
+    const made = f.brief(reviewer, electiveFor(planned, reviewer)), report = reviewer === 'security' ? failing(reportOf(made), 'US-02', 'kit.sec.secret-in-code') : reportOf(made);
     assert.equal(f.judge(reviewer, byFile(f, made, { report })).outcome, 'accepted');
   }
   assert.deepEqual(f.resolve().removed.map(entry => entry.ticket), ['US-02'], 'the second ticket is held');
@@ -254,6 +271,26 @@ test('verify fails review-architect when Architect\'s review was not obtained', 
   assert.match(verified.record.checks.find(entry => entry.name === 'review-architect').reason, /no accepted verdict \(refused, not-obtained\)/);
 });
 
+for (const reviewer of ['security', 'architect']) test(`verify fails when the elective review of ${reviewer} was never briefed, though the batch committed`, async t => {
+  const { f, open } = await smokeRun(t, { unbriefed: [reviewer] }), verified = verifySmoke({ instance: f.root });
+  assert.ok(existsSync(join(f.root, 'batches', open.runId, 'commit.json')));
+  assert.deepEqual(failed(verified), ['reviewers-required', `review-${reviewer}`, `transcript-${reviewer}`]);
+  assert.match(reasonOf(verified, 'reviewers-required'), new RegExp(`${reviewer} not briefed`));
+  assert.equal(verified.evidence.passed, false);
+});
+
+test('verify accepts a required review of each reviewer as it accepts an elective one, and no brief record that was changed', async t => {
+  const { f, open } = await smokeRun(t), file = join(f.root, 'batches', open.runId, 'review-security.json'), kept = JSON.parse(readFileSync(file, 'utf8'));
+  const [entry] = kept.entries, brief = body => { const { digest: _, ...rest } = body; return { ...rest, digest: digest(rest) }; };
+  writeFileSync(file, JSON.stringify({ ...kept, entries: [brief({ ...entry, tickets: entry.tickets.map(item => ({ ...item, elective: false })) })] }));
+  const required = verifySmoke({ instance: f.root });
+  assert.deepEqual(failed(required), []); assert.equal(reasonOf(required, 'reviewers-required'), 'security required, architect elective, code required');
+  for (const changed of [{ ...entry, briefDigest: `sha256:${'0'.repeat(64)}` }, brief({ ...entry, runId: 'another-run' }), brief({ ...entry, reviewer: 'architect' }), brief({ ...entry, tickets: [] })]) {
+    writeFileSync(file, JSON.stringify({ ...kept, entries: [changed] }));
+    assert.deepEqual(failed(verifySmoke({ instance: f.root })), ['reviewers-required']);
+  }
+});
+
 const ROUTE_ANSWER = fileURLToPath(new URL('./support/route-answer.mjs', import.meta.url));
 const THIRD = '0199aaaa-0000-7000-8000-000000000003';
 const answered = (events = turn()) => ({ session: true, events, answer: { module: ROUTE_ANSWER, variant: 'pass' } });
@@ -268,7 +305,7 @@ function versioned(meter, version) {
 async function externalSmoke(t, { calls = [answered(), answered(turn(OTHER)), answered(turn(THIRD))], roles = ['security', 'architect', 'code'] } = {}) {
   const f = live(t), kitCommit = pinKit(f), planned = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'] });
   t.after(() => removeSnapshot(join(f.root, 'reviews/external')));
-  const { tickets: [smokeTicket], ...fields } = JSON.parse(f.read(SMOKE_FILE)), note = `# Kit smoke note\n\nSee [${planned.link}](../../../${planned.link}).\n`;
+  const { tickets: [smokeTicket], ...fields } = JSON.parse(f.read(SMOKE_FILE)), note = `# Kit smoke note\n\nSee [${planned.link}](../../${planned.link}).\n`;
   const { open, result, guardianBrief } = await engineRun(f, [smokeTicket], { [planned.path]: note }, fields);
   // The setting as before freezes it on a kit whose release flag is on.
   const setting = { ...DEFAULT_SETTING, roles, timeoutSeconds: 60, released: true, profiled: true };
@@ -281,7 +318,7 @@ async function externalSmoke(t, { calls = [answered(), answered(turn(OTHER)), an
   mkdirSync(home, { recursive: true, mode: 0o700 }); writeFileSync(join(home, 'auth.json'), '{"synthetic":"login made by the owner"}\n', { mode: 0o600 });
   const rows = [];
   for (const reviewer of ['security', 'architect', 'code']) {
-    const made = await routeBrief({ ...f.common, reviewer, testOnly: { base, platform: 'darwin', identify: candidate => candidate.equals(bytes) } });
+    const made = await routeBrief({ ...f.common, reviewer, tickets: electiveFor(planned, reviewer), testOnly: { base, platform: 'darwin', identify: candidate => candidate.equals(bytes) } });
     assert.equal(made.errors, undefined, JSON.stringify(made.errors));
     if (made.verdict) continue;
     const file = byFile(f, made); assert.equal(f.judge(reviewer, file).outcome, 'accepted'); rows.push([file, made.record.wrapper]);

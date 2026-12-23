@@ -31,8 +31,8 @@ function checkPart(part, { kit, reviewers }) {
     need(shape(trigger, ['id', 'reviewers', 'match']) && own(trigger.id), `each trigger holds id, reviewers and match, and its id is a plain identifier that must ${named}`);
     need(known(trigger.reviewers), `trigger ${trigger.id}: reviewers must name, once each, a reviewer of the kit (${reviewers.join(', ')}); reviewer ${plainName(Array.isArray(trigger.reviewers) ? trigger.reviewers.find(name => !reviewers.includes(name)) : null)} is not one`);
     const kinds = trigger.match && typeof trigger.match === 'object' && !Array.isArray(trigger.match) ? Object.keys(trigger.match) : [];
-    need(kinds.length > 0 && kinds.every(kind => KINDS.includes(kind) && list(trigger.match[kind], pattern => relativePath(pattern)) && trigger.match[kind].length > 0),
-      `trigger ${trigger.id}: match holds glob or contains, each a non-empty list of relative patterns`);
+    need(kinds.some(kind => KINDS.includes(kind)) && kinds.every(kind => [...KINDS, 'not'].includes(kind) && list(trigger.match[kind], pattern => relativePath(pattern)) && trigger.match[kind].length > 0),
+      `trigger ${trigger.id}: match holds glob or contains, and optionally not, each a non-empty list of relative patterns`);
   }
   need(list(part.rules, rule => shape(rule, ['id', 'reviewer', 'text']) && own(rule.id) && reviewers.includes(rule.reviewer) && text(rule.text, 500)),
     `each rule holds an id that must ${named}, a reviewer of the kit (${reviewers.join(', ')}) and one line of text of at most 500 characters`);
@@ -63,9 +63,10 @@ export function loadReview({ instance, kit = ROOT, projectFile = join(instance, 
 export const kitReviewers = () => read(join(ROOT, KIT_REVIEW), `kit/${KIT_REVIEW}`, 'The kit checkout is broken; restore it from the pinned kit').reviewers;
 export const isReviewListError = error => error instanceof ReviewListError;
 
-// Each pattern, reviewer and rule as one line, so a narrowed trigger shows as the patterns it lost.
+// Each pattern, reviewer and rule as one line, so a narrowed trigger shows as the patterns it lost. A trigger's `not` is part of
+// each of its lines, so a trigger that gains one shows as narrowed.
 const atoms = review => [
-  ...review.triggers.flatMap(trigger => trigger.reviewers.flatMap(reviewer => KINDS.flatMap(kind => (trigger.match[kind] ?? []).map(pattern => ({ key: `trigger ${trigger.id} ${reviewer} ${kind}:${pattern}` }))))),
+  ...review.triggers.flatMap(trigger => trigger.reviewers.flatMap(reviewer => KINDS.flatMap(kind => (trigger.match[kind] ?? []).map(pattern => ({ key: `trigger ${trigger.id} ${reviewer} ${kind}:${pattern}${(trigger.match.not ?? []).map(left => ` not:${left}`).join('')}` }))))),
   ...review.rules.map(rule => ({ key: `rule ${rule.id} ${rule.reviewer}`, same: digest(rule) })),
   ...review.adrs.map(path => ({ key: `adr ${path}` })),
   // Before the kit's list named them, every reviewer took the periodic review.
@@ -75,7 +76,7 @@ const shown = keys => `${keys.slice(0, SHOWN).map(key => key.replace(/[\x00-\x1f
 
 const names = value => list(value, name => typeof name === 'string');
 const wellFormed = kept => Boolean(kept) && typeof kept === 'object' && typeof kept.digest === 'string' && names(kept.adrs) && names(kept.periodic ?? kept.reviewers)
-  && list(kept.triggers, trigger => Boolean(trigger) && typeof trigger.id === 'string' && names(trigger.reviewers) && Boolean(trigger.match) && typeof trigger.match === 'object' && KINDS.every(kind => trigger.match[kind] === undefined || names(trigger.match[kind])))
+  && list(kept.triggers, trigger => Boolean(trigger) && typeof trigger.id === 'string' && names(trigger.reviewers) && Boolean(trigger.match) && typeof trigger.match === 'object' && [...KINDS, 'not'].every(kind => trigger.match[kind] === undefined || names(trigger.match[kind])))
   && list(kept.rules, rule => Boolean(rule) && typeof rule.id === 'string' && typeof rule.reviewer === 'string') && (kept.generated === undefined || names(kept.generated));
 const sealed = kept => { if (!wellFormed(kept)) return false; const { digest: was, ...body } = kept; return was === digest(body); };
 
@@ -98,7 +99,8 @@ export function recordFrozen({ instance, review, changes, runId, at }) {
 // A glob matches the whole path: `**/` is any number of folders, `*` and `?` stay inside one. Case is ignored, as in `covers`.
 // A name can hold a line break, so the dot matches one too.
 export const globOf = pattern => new RegExp(`^${pattern.split(/(\*\*\/|\*\*|\*|\?)/).map(part => ({ '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]' })[part] ?? part.replace(/[.+^${}()|[\]\\]/g, '\\$&')).join('')}$`, 'is');
-const hits = (match, path) => (match.glob ?? []).some(pattern => globOf(pattern).test(path)) || (match.contains ?? []).some(word => path.toLowerCase().includes(word.toLowerCase()));
+const anyGlob = (globs, path) => (globs ?? []).some(pattern => globOf(pattern).test(path));
+const hits = (match, path) => !anyGlob(match.not, path) && (anyGlob(match.glob, path) || (match.contains ?? []).some(word => path.toLowerCase().includes(word.toLowerCase())));
 
 // The reviewers a ticket's changed paths require, in the kit's order, and why. A ticket that declared itself
 // sensitive (ADR 0011, decision 6) needs Security on every path it changed, whatever the triggers say, except
