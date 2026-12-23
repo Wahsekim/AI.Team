@@ -23,7 +23,7 @@ export function attestationLine(m, runId) {
   const events = [...m.q3Events.map(e => `Q3:${e}`), ...m.q4Events.map(e => `Q4:${e}`)];
   const judged = `- Monitoring attestation ${runId}: observer=${m.observer.trim()}; interval=${m.intervalStartUtc}/${m.intervalEndUtc}; coverage=${m.coverage}; q3Events=${m.q3Events.length}; q4Events=${m.q4Events.length}`
     + (events.length ? `; events: ${events.join(' | ')}` : '');
-  if (/#/.test(judged)) return { problem: "monitoring attestation: '#' is not allowed in the observer or an event (it would forge markdown headings in the ledger): write a ticket id that holds one in the notes" };
+  if (/#/.test(judged)) return { problem: "monitoring attestation: '#' is not allowed in the observer or an event: write a ticket id that holds one in the notes" };
   const line = judged + (m.notes ? `; notes: ${m.notes.trim()}` : '');
   if (namesCounter(line)) return { problem: "monitoring attestation: 'Next NNN to assign' is not allowed (the ledger would read it as a second counter line)" };
   return { line };
