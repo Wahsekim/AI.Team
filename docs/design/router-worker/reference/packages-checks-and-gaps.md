@@ -158,7 +158,7 @@ when the mode is `off`, the rule found no ticket to judge, or `read-first-missin
 per rule, over the batches whose record holds it, the batches where it applied, those with a finding and the findings:
 the evidence for moving a rule from `hint` to `refuse`.
 
-`plan-check` prints `{planChecks}` in the same shape. Its exit codes are a
+`plan-check` prints `{planChecks}` in the same shape, with `review` ("What `plan-check` reports"). Its exit codes are a
 contract: 0 no finding or hints only, 1 a rule in `refuse` mode found
 something or `before` would refuse the draft, 2 wrong arguments, a draft that cannot be read (not JSON, or a
 ticket without an id, a goal, acceptance or paths) or a malformed
@@ -185,6 +185,10 @@ which appends its sample last.
   the brief compiler refuses;
 - an `origin` of another shape, or more than three tickets of the draft from one
   scan;
+- a reviewer call estimated to reach `authorizationPerReviewerCall` with two
+  flagged tickets or more (`REVIEW_OVER_AUTHORIZATION`). The estimate is read from
+  the batches settled at the time `plan-check` runs. A batch settled between
+  `plan-check` and `before` can change it in either direction;
 - a ticket inside one package that does not name it, or one that does not fit
   the package it names;
 - a path that could write a file of `pushGatePaths`;
@@ -218,6 +222,17 @@ would refuse its limits (not valid, incomplete, or not the ones the owner last
 confirmed), only the form and the plan checks run, and the output says why in
 `notChecked`.
 
+The output also holds `review`, for a draft that passes and for one that is
+refused: `{authorization, reviewers, lines, warnings}`. `reviewers` has one entry
+per reviewer the draft flags, with the flagged `tickets`, the `estimate`, its
+two parts (`fixed`, `perTicket`), their `basis` and `fit`, how many flagged
+tickets fit in one batch for that reviewer (`0` when one flagged ticket alone is
+estimated at the authorization or past it; a batch that flags one ticket is not
+refused for it). `lines` says the same in one line per reviewer. `warnings` holds the lines `before` prints for an estimate at 80% of
+the authorization or more ("Reviewer call estimate" in [before.md](before.md)).
+`review` is left out when the draft has a problem of its form, with
+`notChecked`, and when `profiles/review.json` is not valid.
+
 Only `before` can know these, because they can change after `plan-check`:
 
 - the state of the team: the mode, the limits the ledger binds, the staffing of
@@ -230,8 +245,6 @@ Only `before` can know these, because they can change after `plan-check`:
 - the earlier runs of a ticket and its `replan`, and the scan decisions behind
   an `origin`, with the tickets earlier batches took from that scan;
 - the owner's confirmation of setup commands;
-- the reviewer call estimate (`REVIEW_OVER_AUTHORIZATION`), which is computed from
-  the settled reviewer calls of earlier batches;
 - the size of the frozen arguments with the workers' rules in them, the roster's
   wrappers, and the verification commands on the base tree.
 

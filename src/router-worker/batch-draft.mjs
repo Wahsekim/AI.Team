@@ -3,7 +3,8 @@ import { bytesDigest } from '../loop/contracts.mjs';
 import { quotable, searchScriptOf, UNQUOTABLE } from './write-boundary.mjs';
 import { loadReview, isReviewListError } from './review-triggers.mjs';
 import { loadPackages, isPackagesError, packagedTicket, packageOf } from './packages.mjs';
-import { readSetting } from './external-setting.mjs';
+import { readSetting, frozenSetting, routedSetting } from './external-setting.mjs';
+import { reviewHistory, estimateReport } from './review-estimate.mjs';
 import { unindexedLessons, LESSONS_FILE } from './lessons.mjs';
 import { originFormProblem, scanTicketsProblem } from './scan-decisions.mjs';
 import { checkOnlyResumeProblem } from './batch-check-only.mjs';
@@ -14,7 +15,7 @@ import { Refusal, need, gather, needNone, each } from './refusals.mjs';
 import { ARCHIVE, MODE_FILE, RUN_ID, exists, readJSON, plain } from './batch-files.mjs';
 import { overlap, guards } from './path-grants.mjs';
 import { methodChoices, gitCommandsOf, inputOf, verifiedMethods } from './batch-input.mjs';
-import { teamLimits, setupConfirmable, confirmedOnly, withinOutput, checkForm } from './batch-admission.mjs';
+import { teamLimits, setupConfirmable, confirmedOnly, withinOutput, checkForm, reviewOf, withinReview } from './batch-admission.mjs';
 import { archivesOf, recordsOf, ticketsOf } from './batch-archive.mjs';
 
 // What before refuses from the draft, the team's profiles and the kit alone. before runs each check at its place in its order;
@@ -73,6 +74,8 @@ export const DRAFT_CHECKS = {
   origin: ({ batch }) => { const problem = originFormProblem(batch.tickets); need(!problem, problem?.reason, problem?.code); },
   // In before, the last check of originProblem, which counts the archived tickets too.
   scanTickets: ({ batch }) => { const problem = scanTicketsProblem(batch.tickets); need(!problem, problem?.reason, problem?.code); },
+  // Reads the settled batches: one settled between plan-check and before can change its answer.
+  reviewCalls: ({ batch, review, limits, history, routed }) => withinReview(batch, review, limits.authorizationPerReviewerCall, history, routed),
   packages: given => {
     const { team, entries, problems } = packagedOf(given);
     needNone(problems);
@@ -119,20 +122,25 @@ function teamOf(instance) {
   try { return { profile, productRoot, limits: teamLimits(instance, profile) }; } catch (error) { if (!(error instanceof Refusal)) throw error; return { problem: error.message }; }
 }
 
-// For plan-check: `{ refusals }` of a draft, and `notChecked` when the team's profile leaves checks out. The checks after the form read a draft whose form holds.
+// For plan-check: `{ refusals }` of a draft, `review` with the estimate of each reviewer it flags, and `notChecked` when the team's profile leaves checks out. The checks after the form read a draft whose form holds.
 export async function draftRefusals(instance, batch) {
-  let bundle, choices;
-  const form = gather(() => { bundle = verifiedMethods(); choices = methodChoices(bundle); DRAFT_CHECKS.form({ batch, archived: ticketsOf(recordsOf(instance, archivesOf(instance))), choices }); });
+  let bundle, choices, records;
+  const form = gather(() => { bundle = verifiedMethods(); choices = methodChoices(bundle); records = recordsOf(instance, archivesOf(instance)); DRAFT_CHECKS.form({ batch, archived: ticketsOf(records), choices }); });
   if (form.length) return { refusals: form };
   const { problem, ...team } = teamOf(instance);
   if (problem) return { refusals: [], notChecked: `Only the form and the plan checks ran: ${problem}. before also refuses what the team's limits, packages and other profiles do not allow` };
-  const given = { instance, batch, bundle, choices, ...team, ...(batch.runId == null ? {} : { runId: batch.runId }) }, { form: done, compiles, run, ...rest } = DRAFT_CHECKS;
-  const refusals = gather(...Object.entries(rest).filter(([name]) => name !== 'runId' || Object.hasOwn(given, 'runId')).map(([, check]) => () => check(given)));
+  // A review list or a setting that cannot be read is reported by its own check below.
+  let review, routed;
+  gather(() => { review = DRAFT_CHECKS.reviewList({ instance }); }, () => { routed = routedSetting(frozenSetting(DRAFT_CHECKS.externalSetting({ instance }).setting))?.roles; });
+  const history = reviewHistory(instance, records.map(({ id }) => id));
+  // `routed` stays out of the checks: before refuses first without it, in a sentence that names no external reviewer.
+  const given = { instance, batch, bundle, choices, ...team, ...(review ? { review, history } : {}), ...(batch.runId == null ? {} : { runId: batch.runId }) }, NEEDS = { runId: 'runId', reviewCalls: 'review' }, { form: done, compiles, run, ...rest } = DRAFT_CHECKS;
+  const refusals = gather(...Object.entries(rest).filter(([name]) => !NEEDS[name] || Object.hasOwn(given, NEEDS[name])).map(([, check]) => () => check(given)));
   // The tickets whose package holds are compiled whatever the others lack; the packages check has reported those.
   let entries = [];
   gather(() => { entries = packagedOf(given).entries; });
   const frozen = { ...given, previews: previewsOf({ ...given, entries }) };
   refusals.push(...gather(() => compiles(frozen)));
   try { await run(frozen); } catch (error) { if (!(error instanceof Refusal)) throw error; refusals.push(...each(error)); }
-  return { refusals };
+  return { refusals, ...(review ? { review: estimateReport(reviewOf(batch, review, team.limits.authorizationPerReviewerCall, history, routed)) } : {}) };
 }

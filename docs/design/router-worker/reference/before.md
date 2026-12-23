@@ -243,7 +243,10 @@ a batch fit; raising the authorization is the owner's decision. An estimate at
 80% of the authorization or more opens with a line in `warnings`. The record
 and the receipt hold `reviewEstimate: {authorization, reviewers: [{reviewer,
 tickets, estimate, fixed, perTicket, basis, observations}], warnings}`, the
-reviewers with at least one flagged ticket. It is checked before the lock and
+reviewers with at least one flagged ticket. `plan-check` prints the same
+estimate for a draft
+([packages-checks-and-gaps.md](packages-checks-and-gaps.md), "What `plan-check`
+reports"). It is checked before the lock and
 again under it. Not counted: a changed file that neither the grants nor
 `expectedPaths` name, an elective review the PM names later, and periodic and
 outside reviews. The size of the brief would predict better, but it is built

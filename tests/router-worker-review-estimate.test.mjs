@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { digest } from '../src/loop/contracts.mjs';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { BATCH_FILE } from '../src/router-worker/batch-files.mjs';
-import { reviewEstimate, reviewHistory, RECENT_CALLS } from '../src/router-worker/review-estimate.mjs';
+import { reviewEstimate, reviewHistory, estimateReport, RECENT_CALLS } from '../src/router-worker/review-estimate.mjs';
 import { settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
@@ -102,3 +102,13 @@ test('the history is ordered by when each batch settled, not by archive name, so
   }
   assert.deepEqual(reviewHistory(root, ['rw-a', 'rw-b']).map(call => call.tokens), [100000, 200000]);
 });
+
+test('the report does not say one ticket fits when one alone is estimated at the authorization or past it', () => {
+  const one = [{ id: 'T-01', paths: ['src/auth1.js'], declared: [] }], history = [{ reviewer: 'security', tickets: 1, tokens: 350000 }];
+  const [over] = estimateReport(reviewEstimate({ review, tickets: one, authorization: 300000, history })).reviewers, [line] = estimateReport(reviewEstimate({ review, tickets: one, authorization: 300000, history })).lines;
+  assert.equal(over.fit, 0);
+  assert.match(line, /one flagged ticket alone is estimated at 350000, at or past the authorization per reviewer call of 300000; a batch that flags one ticket is not refused for it$/);
+  const [under] = estimateReport(reviewEstimate({ review, tickets: one, authorization: 300000, history: [] })).reviewers;
+  assert.equal(under.fit, 7);
+});
+
