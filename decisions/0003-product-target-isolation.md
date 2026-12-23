@@ -1,7 +1,7 @@
 # ADR 0003: Execution binds only the host-created product clone (R03b)
 
 Date: 2026-10-07
-Status: Accepted for implementation (PM sign-off; owner approved the state-directory behavior change 2026-10-07T13:32:25Z); ADR ratification by the owner pending
+Status: Accepted (owner, 2026-12-23, in session). PM sign-off; the owner approved the state-directory behavior change 2026-10-07T13:32:25Z
 
 ## Context
 
@@ -38,6 +38,6 @@ Status: Accepted for implementation (PM sign-off; owner approved the state-direc
 
 ## Follow-ups
 
-- [ ] Owner ratification.
+- [x] Owner ratification (2026-12-23).
 - [ ] R06: carry the policy and legacy limitation into the operating contract.
 - [ ] R14: live admission acquires with `target`.
