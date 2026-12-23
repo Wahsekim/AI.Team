@@ -619,7 +619,9 @@ still hold a smoke.
 of 2026-11-26 refuses it while a transcript carries the latest brief, so the PM
 cannot choose which report counts. A reviewer that was stopped left no report to
 choose. For a periodic review, an outside review and a deepening scan,
-`--no-answer` is accepted when each transcript that carries the brief ends with
-no report, as the kit reads it. A transcript that ends with a report, valid or
-not, still refuses it. The attempt is used. `review --no-answer` in a batch is
+`--no-answer` is accepted when each transcript that carries the brief holds
+no report, as the kit reads it. A transcript that holds a report, valid or
+not, still refuses it, also when the reviewer wrote other messages after the
+report. The judgment of a reviewer's first answer, in a batch too, reads the
+last message that holds a report. The attempt is used. `review --no-answer` in a batch is
 unchanged.

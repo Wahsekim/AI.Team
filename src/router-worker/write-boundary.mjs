@@ -121,17 +121,17 @@ const workersOf = boundary => Object.entries(boundary.wrappers).filter(([, entry
 const closedWorkers = boundary => workersOf(boundary).map(([name, entry]) => [name, { duty: entry.duty, writePaths: [], commands: [] }]);
 const reviewerEntries = reviewers => Object.entries(reviewers).map(([reviewer, name]) => [name, { duty: 'review', reviewer, writePaths: [], commands: [], teamWritePaths: REVIEW_TEAM_WRITES[reviewer] ?? [] }]);
 const reviewBody = ({ productRoot, teamRoot, runId, periodic, suspended, workers, reviewers }) => ({ schemaVersion: 1, state: 'review', runId, ...(periodic ? { periodic: true } : {}), ...(suspended ? { suspended } : {}), productRoot, teamRoot,
-  wrappers: Object.fromEntries([...workers, ...reviewerEntries({ ...suspended?.reviewers, ...reviewers })]) });
+  wrappers: Object.fromEntries([...workers, ...reviewerEntries(suspended?.reviewers ?? {}), ...reviewerEntries(reviewers)]) });
 // The review between batches a smoke batch runs beside: its id and reviewers stay in the boundary, which closeBoundary gives back to it.
 const suspendedOf = boundary => boundary.periodic ? { runId: boundary.runId, reviewers: Object.fromEntries(Object.entries(boundary.wrappers).filter(([, entry]) => entry.duty === 'review').map(([name, entry]) => [entry.reviewer, name])) } : boundary.suspended;
 
 // A batch opens in a standing team: the closed boundary becomes the batch's, with the exec worker's write
 // paths. The wrappers and the product are the ones the closed boundary already names; nothing else is trusted.
-// `execCommands`: the Git moves and deletions the tickets declare, for the exec worker only. `besideReview`: the batch may open
-// over a review between batches, whose reviewers stay judged.
-export function openBoundary({ teamRoot, productRoot, writePaths, commands = [], execCommands = [], besideReview = false }) {
+// `execCommands`: the Git moves and deletions the tickets declare, for the exec worker only. `besideReview`: the id of the one
+// review between batches the batch was approved to open over, whose reviewers stay judged.
+export function openBoundary({ teamRoot, productRoot, writePaths, commands = [], execCommands = [], besideReview = null }) {
   const closed = readBoundary(teamRoot);
-  need(closed && closed.productRoot === productRoot && (stateOf(closed) === 'closed' || (besideReview && closed.periodic === true)), 'The team has no closed write boundary for this product; a batch may be open or in review, or the boundary was changed');
+  need(closed && closed.productRoot === productRoot && (stateOf(closed) === 'closed' || (closed.periodic === true && closed.runId === besideReview)), 'The team has no closed write boundary for this product; a batch may be open or in review, or the boundary was changed');
   need(Array.isArray(writePaths) && writePaths.length > 0 && writePaths.every(path => typeof path === 'string' && path), 'A batch needs at least one write path');
   need([commands, execCommands].every(list => Array.isArray(list) && list.every(command => typeof command === 'string' && command)), 'The commands of a batch must be a list of commands');
   // The Guardian reads; the two workers that run the verification commands are approved for them.

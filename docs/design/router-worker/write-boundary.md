@@ -257,7 +257,9 @@ limits are refused in `review`.
 One exception: "before" of a smoke batch is accepted in the `review` state of a
 periodic review. The file then holds `suspended`, the id and the reviewers of
 that review, through the smoke's `batch` and `review` states, and those
-reviewers stay judged as in the `review` row. Each move to `closed` goes back to
+reviewers stay judged as in the `review` row, also under a wrapper the roster
+no longer names. Only the review "before" approved is suspended: another one
+open in its place refuses the smoke. Each move to `closed` goes back to
 the periodic review instead, with the same bytes. Only its last judgment, or an
 `abort` with no batch open, closes it.
 

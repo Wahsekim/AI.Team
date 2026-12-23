@@ -520,7 +520,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const gitCommands = batch.tickets.map(gitCommandsOf);
     const closed = readBoundary(instance);
     need(closed && closed.productRoot === productRoot, 'The write-boundary file is missing or was changed. Rebuild it with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>');
-    const besideReview = runsBeside(batch, closed);
+    const besideReview = runsBeside(batch, closed) ? closed.runId : null;
     need(besideReview || stateOf(closed) === 'closed', 'The write boundary is open: an earlier batch was not closed. Clear it with: rw-batch.mjs abort --instance <instance-root>');
     const hooks = hooksOf(productRoot), hooked = batch.tickets.flatMap(ticket => ticket.paths.filter(path => hooks.guarded.some(guard => overlap(path, guard) || overlap(path, `${guard}/**`))));
     need(!hooked.length, `The repository's commit hooks live in ${hooks.guarded.join(', ')}; no ticket writes there (${hooked.slice(0, 5).join(', ')}): a hook runs as the PM at the next commit`);

@@ -1924,11 +1924,12 @@ offline on transcript fixtures.
   report need not list them as read. The refusal names each file with the
   first line no `Read`
   covered, or as not opened. The report is the last fenced `json` block of the
-  last assistant message; a `REPORT.json` given must be equal to it.
+  last assistant message that holds one, so a message after the report does
+  not hide it; a `REPORT.json` given must be equal to it.
   When that message holds a `SubagentHandback` call (Claude Code 2.1.333
   returns a subagent's report as its `message` input), only that input is
   read, not the text beside it; otherwise its text blocks are, and
-  `REVIEW_NO_REPORT` names the blocks the message holds.
+  `REVIEW_NO_REPORT` names the blocks the last message holds.
 - **`--agent <id>` in the place of `--transcript`**, in `review`, `periodic`,
   `outside` and `scan`: the agent id the Agent tool returned names the file
   `<projects>/*/*/subagents/agent-<id>.jsonl`. Exactly one file must match;
@@ -2462,10 +2463,11 @@ one that named every reviewer of its list.
   tickets).
 - **No answer.** B3 differs here, and for an outside review and a deepening
   scan: `--no-answer` is also accepted when every transcript that carries the
-  latest brief ends with no report, as for a reviewer that was stopped. The kit
+  latest brief holds no report, as for a reviewer that was stopped. The kit
   reads the transcripts to decide; the PM's reason is only recorded. One
-  transcript that ends with a report, valid or not, refuses it and is named: it
-  is judged with `--transcript`. The line records the first such transcript,
+  transcript that holds a report, valid or not, refuses it and is named, also
+  when other messages follow the report. The refusal says which transcript to
+  judge with `--transcript`: the earliest dispatch that carries the brief. The line records the first such transcript,
   and the attempt is used.
 - **Holds nothing.** No commit is touched. Each RED or AMBER ticket of an
   accepted report is a finding, with its commits, failed rules, fix and proposed

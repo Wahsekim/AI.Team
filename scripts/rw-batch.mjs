@@ -69,7 +69,7 @@
 //   Judges the periodic report like a batch review and appends it to reviews/periodic.jsonl; holds nothing. Exit 0 when
 //   accepted, 2 when refused or not obtained. --meter (measure-spawn.mjs --json) records the call's tokens.
 // periodic --no-answer "<reason>" --reviewer <reviewer> --instance <instance-root>
-//   Records an attempt that brought no answer: no transcript carries the brief, or each that does ends with no report; the kit reads
+//   Records an attempt that brought no answer: no transcript carries the brief, or each that does holds no report; the kit reads
 //   them and refuses otherwise. Not obtained twice is reported to the owner and stops no batch.
 // outside-brief --reviewer <reviewer> --instance <instance-root> [--commit <sha> ...]
 //   Between batches (ADR 0011, amendments of 2026-12-01 and 2026-12-02): prints and records one brief, each commit's diff in it, over

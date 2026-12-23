@@ -441,7 +441,7 @@ function judgeOf(kind, { teamRoot, instanceRoot, reviewer, transcript, report: g
     need(!moved.length, `${moved.slice(0, 5).map(plain).join(', ')} changed since the brief; brief again with: rw-batch.mjs ${kind.name}-brief${by(kind, reviewer)} --instance <instance-root>`);
     const evidence = evidenceOf({ transcript, text, projectsRoot, wrapper: brief.wrapper, reviewer, heading: title, briefFile, brief, product });
     const refusals = [...evidence.refusals];
-    if (evidence.report && given !== undefined && digest(given) !== digest(evidence.report)) refusals.push({ code: 'REVIEW_REPORT_MISMATCH', detail: 'The report file given is not the report the transcript ends with' });
+    if (evidence.report && given !== undefined && digest(given) !== digest(evidence.report)) refusals.push({ code: 'REVIEW_REPORT_MISMATCH', detail: 'The report file given is not the last report the transcript holds' });
     const derived = evidence.report ? (kind.derive ?? derive)(evidence.report, brief, reviewer, product) : { refusals: [], tickets: [] };
     return record(kind, context, reviewer, { refusals: [...refusals, ...derived.refusals], tickets: derived.tickets, scan: derived.scan,
       transcript: { file: evidence.file, digest: fileDigest, agentType: evidence.agentType }, reportDigest: evidence.report ? digest(evidence.report) : null }, meter);
