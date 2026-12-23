@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { git, gitRun } from './lease.mjs';
-import { readBoundary, reviewBoundary, closeBoundary, stateOf } from './write-boundary.mjs';
+import { readBoundary, reviewBoundary, closeBoundary, stateOf, reviewersOf } from './write-boundary.mjs';
 import { BATCH_FILE, AFTER_FILE, ARCHIVE, contentOf, plain, outsideNow, guards, NO_BATCH_ON_BRANCH } from './batch.mjs';
 import { intact, Refusal } from './batch-close.mjs';
 import { loadReview, flagPaths, triggerChanges, KIT_REVIEW } from './review-triggers.mjs';
@@ -199,7 +199,7 @@ function periodOf({ teamRoot, instanceRoot, reviewer }, kind) {
   const id = state === 'review' ? boundary.runId : null, kept = linesOf(instance, kind), mine = id ? kept.filter(line => line.id === id && line.reviewer === reviewer) : [];
   const final = mine.find(line => FINAL.includes(line.outcome));
   need(!final, `${reviewer}'s ${kind.label} of ${id} is over (${final?.outcome})`);
-  return { instance, review, product: boundary.productRoot, wrappers: Object.fromEntries(staffed.map(([name, found]) => [name, found.name])), id, kept, mine };
+  return { instance, review, product: boundary.productRoot, wrappers: Object.fromEntries(staffed.map(([name, found]) => [name, found.name])), opened: id ? reviewersOf(boundary) : null, id, kept, mine };
 }
 function briefsOf(instance, kind, reviewer, id) {
   const kept = id ? readJSON(join(instance, BRIEF_FILE(kind, reviewer))) : null;
@@ -373,12 +373,15 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = []) {
     // since its dispatch could not be judged.
     need(!latest || period.mine.some(line => line.briefAttempt === latest.attempt) || changedSince(product, latest).length || madeBefore(latest),
       `${reviewer}'s ${kind.name} brief ${latest?.attempt} has no judged transcript and no recorded no-answer; judge it first with: rw-batch.mjs ${kind.name}${by(kind, reviewer)} --transcript <agent-*.jsonl> --instance <instance-root>, or ${kind.name} --no-answer "<reason>"${by(kind, reviewer)} --instance <instance-root> if the dispatch left no transcript`);
+    // The boundary holds the names the review was opened with, and the hook bounds no other.
+    const wrapper = period.wrappers[reviewer], held = period.opened?.[reviewer];
+    need(!period.id || held === wrapper, `The roster names ${reviewer}'s wrapper ${wrapper}, and the open review ${id} holds ${held ?? 'none'} for it: the write boundary would not bound ${wrapper}, so no brief was made. Restore ${held ? `the name ${held}` : 'the earlier staffing'} in the roster and its wrapper file, or end this review with: rw-batch.mjs abort --instance <instance-root>, and brief again, which opens a new review with the roster's names`);
     // A scan's report names lines of the product as it stood at its brief, which may lie outside the files the brief pins.
     const productHead = kind.recordsHead ? git(product, 'rev-parse', 'HEAD')?.trim() : null;
     need(!kind.recordsHead || SHA.test(productHead ?? ''), 'The commit the product is on cannot be read; no brief was made');
     const body = kind.render({ kind, instance, heading: heading(kind, reviewer, id, attempt), reviewer, id, attempt, interval, tickets, diff, product, productHead, rules, adrs: review.adrs.map(path => join(instance, path)),
-      protocol: protocolOf(instance), reading: wrapperReading(instance, period.wrappers[reviewer]), retryReason, kept, ...context }), briefDigest = digest(body);
-    const record = sealed({ schemaVersion: 1, stage: kind.briefStage, id, reviewer, wrapper: period.wrappers[reviewer], attempt, briefDigest, madeAt: at, interval, intervalSource, counted, ...(productHead ? { productHead } : {}),
+      protocol: protocolOf(instance), reading: wrapperReading(instance, wrapper), retryReason, kept, ...context }), briefDigest = digest(body);
+    const record = sealed({ schemaVersion: 1, stage: kind.briefStage, id, reviewer, wrapper, attempt, briefDigest, madeAt: at, interval, intervalSource, counted, ...(productHead ? { productHead } : {}),
       tickets: tickets.map(({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links }) => ({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links })),
       ruleIds: rules.map(rule => rule.id), adrs: review.adrs, ...decided, ...(retryReason ? { retryReason } : {}) });
     spotReview();

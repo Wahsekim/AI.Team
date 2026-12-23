@@ -1919,7 +1919,8 @@ offline on transcript fixtures.
   `REVIEW_BRIEF_NOT_FOUND`; and its `Read` tool calls of the absolute path of each flagged file
   that is text or media evidence it. A `Read` counts only when the
   `tool_result` with its `tool_use_id` is in the transcript and is not an
-  error. One such `Read` evidences a media file, a PDF read with `pages`
+  error, and both stand before the message that holds the report: a file, or the
+  brief, read only after it is not evidence for it. One such `Read` evidences a media file, a PDF read with `pages`
   included. The `Read`s of a text file, taken together, must cover every line
   of it: a `Read` covers the lines from its `offset` (1 when absent; 0 is read
   as 1) through `offset + limit - 1`, and 2,000 lines when it has no `limit`,
@@ -1932,8 +1933,8 @@ offline on transcript fixtures.
   report need not list them as read. The refusal names each file with the
   first line no `Read`
   covered, or as not opened. The report is the last fenced `json` block of the
-  last assistant message that holds one, so a message after the report does
-  not hide it; a `REPORT.json` given must be equal to it.
+  last assistant message where that block is a JSON object, so a message after
+  the report does not hide it; a `REPORT.json` given must be equal to it.
   When that message holds a `SubagentHandback` call (Claude Code 2.1.333
   returns a subagent's report as its `message` input), only that input is
   read, not the text beside it; otherwise its text blocks are, and
@@ -2446,8 +2447,15 @@ one that named every reviewer of its list.
   When the smoke closes, is aborted or could not start, the boundary is the
   review's again, byte for byte. The smoke's commit enters neither the count
   nor a brief. `periodic-brief` and `periodic` refuse while the smoke is open; a
-  reviewer dispatched before it is judged after it. An open outside review or
+  reviewer dispatched before it is judged after it. `before` refuses a `runId`
+  that is the review's id, in any case of its letters. An open outside review or
   deepening scan holds a smoke batch as it holds any other.
+- **A renamed wrapper.** The hook bounds the reviewers under the names the
+  review was opened with. `periodic-brief`, `outside-brief` and `scan-brief`
+  make no brief for a reviewer of the open review whose wrapper has another name
+  in the roster since. Restore the name in the roster and its wrapper file, or
+  end the review with `abort` and brief again: the new review holds the
+  roster's names. A dispatch made under the old name is still judged.
 - **Nothing to review.** When every counted ticket was passed by R's triggered
   reviews, `periodic-brief` records `nothing-to-review` at once and prints the
   line instead of a brief.
@@ -2473,8 +2481,9 @@ one that named every reviewer of its list.
   scan: `--no-answer` is also accepted when every transcript that carries the
   latest brief holds no report, as for a reviewer that was stopped. The kit
   reads the transcripts to decide; the PM's reason is only recorded. One
-  transcript that holds a report, valid or not, refuses it and is named, also
-  when other messages follow the report. The refusal says which transcript to
+  transcript with a closed fenced `json` block where the kit reads a report
+  refuses it and is named, also when the block is malformed or a list, and
+  when other messages follow it. The refusal says which transcript to
   judge with `--transcript`: the earliest dispatch that carries the brief. The line records the first such transcript,
   and the attempt is used.
 - **Holds nothing.** No commit is touched. Each RED or AMBER ticket of an

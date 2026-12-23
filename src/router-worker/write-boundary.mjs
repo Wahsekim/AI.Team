@@ -122,8 +122,10 @@ const closedWorkers = boundary => workersOf(boundary).map(([name, entry]) => [na
 const reviewerEntries = reviewers => Object.entries(reviewers).map(([reviewer, name]) => [name, { duty: 'review', reviewer, writePaths: [], commands: [], teamWritePaths: REVIEW_TEAM_WRITES[reviewer] ?? [] }]);
 const reviewBody = ({ productRoot, teamRoot, runId, periodic, suspended, workers, reviewers }) => ({ schemaVersion: 1, state: 'review', runId, ...(periodic ? { periodic: true } : {}), ...(suspended ? { suspended } : {}), productRoot, teamRoot,
   wrappers: Object.fromEntries([...workers, ...reviewerEntries(suspended?.reviewers ?? {}), ...reviewerEntries(reviewers)]) });
+// Each reviewer the boundary holds, with its wrapper.
+export const reviewersOf = boundary => Object.fromEntries(Object.entries(boundary.wrappers).filter(([, entry]) => entry.duty === 'review').map(([name, entry]) => [entry.reviewer, name]));
 // The review between batches a smoke batch runs beside: its id and reviewers stay in the boundary, which closeBoundary gives back to it.
-const suspendedOf = boundary => boundary.periodic ? { runId: boundary.runId, reviewers: Object.fromEntries(Object.entries(boundary.wrappers).filter(([, entry]) => entry.duty === 'review').map(([name, entry]) => [entry.reviewer, name])) } : boundary.suspended;
+const suspendedOf = boundary => boundary.periodic ? { runId: boundary.runId, reviewers: reviewersOf(boundary) } : boundary.suspended;
 
 // A batch opens in a standing team: the closed boundary becomes the batch's, with the exec worker's write
 // paths. The wrappers and the product are the ones the closed boundary already names; nothing else is trusted.

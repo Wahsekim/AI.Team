@@ -13,7 +13,7 @@ import { VERDICTS_FILE } from '../src/router-worker/review-judge.mjs';
 import { REVIEW_FILE } from '../src/router-worker/review-brief.mjs';
 import { proposeAcknowledge, acknowledgeEscalation, recordOutcomes, blockedTickets } from '../src/router-worker/escalations.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, batchOf, live, changed, runBatch, edits, reportOf, failing, transcriptOf, codePassed } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, changed, runBatch, edits, reportOf, failing, transcriptOf, codePassed, flaggedReads, briefReads, readLater } from './fixtures/router-worker/review.mjs';
 
 // Security's review as before its first brief: no brief, no verdict, no dispatch.
 const fresh = f => { for (const path of [join(f.root, VERDICTS_FILE), join(f.root, REVIEW_FILE('security')), f.projectsRoot]) rmSync(path, { recursive: true, force: true }); };
@@ -84,6 +84,8 @@ test('the kit refuses a report that does not show the work, and a transcript tha
   check('a rule row with the template placeholder as note', 'REVIEW_RULE_NO_EVIDENCE', made => [transcriptOf(f, made, { report: { ...reportOf(made), rules: reportOf(made).rules.map(row => ({ ...row, note: '<what was checked>' })) } })]);
   check('a rule of the frozen list missing', 'REVIEW_RULE_MISSING', made => [transcriptOf(f, made, { report: { ...reportOf(made), rules: reportOf(made).rules.slice(1) } })]);
   check('no Read of the flagged file in the transcript', 'REVIEW_TRANSCRIPT_NO_OPEN', made => [transcriptOf(f, made, { reads: [] })]);
+  check('the flagged file Read only after the report', 'REVIEW_TRANSCRIPT_NO_OPEN', made => [readLater(transcriptOf(f, made, { reads: [] }), flaggedReads(f, made))]);
+  check('the brief file Read only after the report', 'REVIEW_BRIEF_NOT_FOUND', made => [readLater(transcriptOf(f, made, { prompt: made.prompt }), briefReads(made))]);
   check('a relative Read does not count', 'REVIEW_TRANSCRIPT_NO_OPEN', made => [transcriptOf(f, made, { reads: ['src/authz.js'] })]);
   check('an engine workflow transcript', 'REVIEW_TRANSCRIPT_PLACE', made => [transcriptOf(f, made, { workflow: true })]);
   check('a transcript relayed by the workflow harness', 'REVIEW_WORKFLOW_AGENT', made => [transcriptOf(f, made, { prompt: `[Workflow harness — computed task] The task text follows:\n${made.brief}` })]);

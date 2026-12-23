@@ -1,7 +1,7 @@
 // A live Router/Worker team with a batch run by the real engine on mock agents, and reviewer transcripts as Claude Code
 // writes them, for the tests of the batch review (ADR 0011).
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, symlinkSync } from 'node:fs';
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { commitBatch } from '../../../src/router-worker/batch-close.mjs';
@@ -92,6 +92,16 @@ export const briefReads = (made, limit = 2000) => Array.from({ length: Math.ceil
 // The flagged files a transcript of `made` Reads by default.
 export const flaggedReads = (f, made) => made.record.tickets.flatMap(item => item.flaggedFiles.filter(path => item.content[path] !== null).map(path => join(f.product, path)));
 
+const readRows = (reads, id = 'msg_reads', call = 'toolu') => reads.map(read => typeof read === 'string' ? { path: read } : read).flatMap(({ path, input = {}, error = false, result = '1\tcode' }, i) => [
+  { type: 'assistant', message: { id, role: 'assistant', content: [{ type: 'tool_use', id: `${call}_${i}`, name: 'Read', input: { file_path: path, ...input } }] } },
+  { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `${call}_${i}`, content: error ? 'File does not exist.' : result, ...(error ? { is_error: true } : {}) }] } }]);
+// Reads the reviewer makes once its report is in the transcript, in the message `id`; `report`: a new report after them.
+export function readLater(file, reads, { id = 'msg_later', report } = {}) {
+  const rows = [...readRows(reads, id, 'toolu_later'), ...(report ? [{ type: 'assistant', message: { id: 'msg_again', role: 'assistant', content: [{ type: 'text', text: `\`\`\`json\n${JSON.stringify(report)}\n\`\`\`` }] } }] : [])];
+  appendFileSync(file, rows.map(row => `${JSON.stringify(row)}\n`).join(''));
+  return file;
+}
+
 let agentSeq = 0;
 // A reviewer's transcript as Claude Code writes it for an Agent-tool subagent: the brief as the prompt, one Read per
 // flagged file and its result, the report as the last fenced json block of the final message, and the meta file naming
@@ -103,9 +113,7 @@ export function transcriptOf(f, made, { report = reportOf(made), reads, agentTyp
   const opened = reads ?? flaggedReads(f, made);
   const rows = [{ type: 'user', isSidechain: true, timestamp: new Date(Date.now() + agentSeq).toISOString(), message: { role: 'user', content: prompt } },
     { type: 'attachment', attachment: {} },
-    ...opened.map(read => typeof read === 'string' ? { path: read } : read).flatMap(({ path, input = {}, error = false, result = '1\tcode' }, i) => [
-      { type: 'assistant', message: { id: 'msg_reads', role: 'assistant', content: [{ type: 'tool_use', id: `toolu_${i}`, name: 'Read', input: { file_path: path, ...input } }] } },
-      { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${i}`, content: error ? 'File does not exist.' : result, ...(error ? { is_error: true } : {}) }] } }]),
+    ...readRows(opened),
     ...(handback === undefined ? [{ type: 'assistant', message: { id: 'msg_report', role: 'assistant', content: [{ type: 'text', text: report === null ? 'Out of turns before the report.' : `Review done.\n\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n` }] } }] : [
       { type: 'assistant', message: { id: 'msg_report', role: 'assistant', content: [{ type: 'thinking', thinking: '', signature: 'sig' }] } },
       ...(beside === undefined ? [] : [{ type: 'assistant', message: { id: 'msg_report', role: 'assistant', content: [{ type: 'text', text: beside }] } }]),

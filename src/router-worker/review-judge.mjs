@@ -148,7 +148,7 @@ export function judgeFirst({ projectsRoot, wrapper, heading, briefFile, since, f
     let names; try { names = readdirSync(folder).filter(name => SUBAGENT.test(name)); } catch { return []; }
     return names.map(name => join(folder, name)).flatMap(path => { try { return statSync(path).mtimeMs >= from && agentTypeOf(path) === wrapper ? [dispatchOf(path, heading, briefFile)] : []; } catch { return []; } });
   }).filter(other => other.carries && (!own || (other.file !== own.file && earlier(other, own)))).sort((a, b) => earlier(a, b) ? -1 : 1);
-  const read = reportless ? found.map(item => { const text = readFileSync(item.file, 'utf8'); return { file: realpathSync(item.file), digest: bytesDigest(text), report: heldReportOf(assistantOf(entriesOf(text))).report }; }) : [];
+  const read = reportless ? found.map(item => { const text = readFileSync(item.file, 'utf8'); return { file: realpathSync(item.file), digest: bytesDigest(text), report: holdsReport(assistantOf(entriesOf(text))) }; }) : [];
   const waiting = reportless ? found.filter((_, i) => read[i].report) : found, them = waiting.length > 1 ? 'them' : 'it';
   need(!waiting.length, `${waiting.map(item => plain(item.file)).join(', ')} ${waiting.length > 1 ? 'carry' : 'carries'} ${reviewer}'s latest brief${own ? ' and began before this transcript' : given ? ', which the transcript given does not carry' : ''}${reportless ? ` and ${waiting.length > 1 ? 'hold' : 'holds'} a report` : ''}, and no record judged ${them}. Judge ${waiting[0] !== found[0] ? `${plain(found[0].file)}, dispatched before ${them},` : waiting.length > 1 ? 'the first' : 'it'} with: rw-batch.mjs ${command} --reviewer ${reviewer} --transcript <that file> --instance <instance-root>; that uses the attempt, and a reviewer that stopped without a report is judged REVIEW_NO_REPORT. --no-answer is for a dispatch that left no transcript${command === 'review' ? '' : ', or one that holds no report'}. Nothing was recorded`);
   return read.length ? { file: read[0].file, digest: read[0].digest } : null;
@@ -181,11 +181,13 @@ export function evidenceOf({ transcript, text, projectsRoot, wrapper, reviewer, 
   const entries = entriesOf(text);
   const prompt = textOf(entries.find(entry => entry.type === 'user')?.message?.content);
   if (prompt.trimStart().startsWith('[Workflow harness')) gap('REVIEW_WORKFLOW_AGENT', 'The transcript starts with a task relayed by the workflow harness: the reviewer was not dispatched by the PM');
-  const assistant = assistantOf(entries);
+  const assistant = assistantOf(entries), { report, said: none, id } = heldReportOf(assistant);
+  // What the transcript holds from the report's message on was not read when the report was written.
+  const before = report ? entries.slice(0, entries.findIndex(entry => entry.type === 'assistant' && entry.message?.id === id)) : entries;
   // A Read counts when its result is not an error: once for media, and together the Reads of a text file cover each of its lines.
-  const succeeded = new Map(entries.filter(entry => entry.type === 'user' && Array.isArray(entry.message?.content))
+  const succeeded = new Map(before.filter(entry => entry.type === 'user' && Array.isArray(entry.message?.content))
     .flatMap(entry => entry.message.content.filter(block => block?.type === 'tool_result' && block.is_error !== true).map(block => [block.tool_use_id, textOf(block.content)])));
-  const reads = assistant.flatMap(entry => entry.message.content.filter(block => block?.type === 'tool_use' && block.name === 'Read' && typeof block.input?.file_path === 'string' && succeeded.has(block.id))
+  const reads = assistantOf(before).flatMap(entry => entry.message.content.filter(block => block?.type === 'tool_use' && block.name === 'Read' && typeof block.input?.file_path === 'string' && succeeded.has(block.id))
     .map(block => ({ path: block.input.file_path, range: rangeOf(block.input), result: succeeded.get(block.id) })));
   // The brief is in the prompt as it was printed, or the prompt names its file and the Reads of that file return it as the kit
   // wrote it; either way its body has the digest the brief record holds. Read results are taken from the transcript, never the file.
@@ -197,25 +199,29 @@ export function evidenceOf({ transcript, text, projectsRoot, wrapper, reviewer, 
   const short = flaggedOf(brief, product).map(file => { const mine = reads.filter(read => read.path === file.absolute); return { ...file, from: file.kind === 'media' ? (mine.length ? null : 1) : uncovered(mine.map(read => read.range).filter(Boolean), file.lines) }; })
     .filter(file => file.from !== null);
   if (short.length) gap('REVIEW_TRANSCRIPT_NO_OPEN', `The Reads in the transcript do not cover ${short.map(file => file.kind === 'media' ? `${plain(file.absolute)}, which no Read opened` : `${plain(file.absolute)} from line ${file.from} of ${file.lines}`).join(', ')}. ${READ_RULE}`);
-  const { report, said: none } = heldReportOf(assistant);
   if (!report) gap('REVIEW_NO_REPORT', none);
   return { refusals, agentType, report, file: real ?? resolve(transcript) };
 }
 // A message streamed in several entries shares one id; the report is the last fenced json block of the last one.
+const lastMessageOf = assistant => { const lastId = assistant.at(-1)?.message.id; return assistant.filter(entry => lastId !== undefined && entry.message.id === lastId).flatMap(entry => entry.message.content); };
+const fencedIn = blocks => [...reportTextOf(blocks).matchAll(/(`{3,})json[ \t]*\n([\s\S]*?)\n\1[ \t]*(?=\n|$)/g)].map(match => match[2]);
 export function lastReportOf(assistant) {
-  const lastId = assistant.at(-1)?.message.id, final = assistant.filter(entry => lastId !== undefined && entry.message.id === lastId).flatMap(entry => entry.message.content), last = reportTextOf(final);
-  const blocks = [...last.matchAll(/(`{3,})json[ \t]*\n([\s\S]*?)\n\1[ \t]*(?=\n|$)/g)];
-  let report = null; try { report = blocks.length ? JSON.parse(blocks.at(-1)[2]) : null; } catch { /* named below */ }
+  const final = lastMessageOf(assistant), blocks = fencedIn(final);
+  let report = null; try { report = blocks.length ? JSON.parse(blocks.at(-1)) : null; } catch { /* named below */ }
   return report && typeof report === 'object' && !Array.isArray(report) ? { report } : { report: null, said: `The last message of the transcript holds no fenced json block that is a report. Its blocks: ${blocksOf(final)}. The kit reads the message input of a ${HANDBACK} call, or the text blocks when there is no such call; a runtime that returns the report another way needs a kit change in review-judge.mjs` };
 }
+// The messages of a transcript, the last first, each as its entries.
+const messagesOf = assistant => [...new Set(assistant.map(entry => entry.message.id).reverse())].map(id => ({ id, entries: assistant.filter(entry => entry.message.id === id) }));
 // The report of the last message that holds one: a message sent to the reviewer after its report does not take the report away.
 function heldReportOf(assistant) {
-  for (const id of new Set(assistant.map(entry => entry.message.id).reverse())) {
-    const read = lastReportOf(assistant.filter(entry => entry.message.id === id));
-    if (read.report) return read;
+  for (const { id, entries } of messagesOf(assistant)) {
+    const read = lastReportOf(entries);
+    if (read.report) return { ...read, id };
   }
   return lastReportOf(assistant);
 }
+// Whether a message holds a block lastReportOf would parse, valid or not: --no-answer may not drop one.
+const holdsReport = assistant => messagesOf(assistant).some(({ entries }) => fencedIn(lastMessageOf(entries)).length > 0);
 
 // ADR 0012, decision 2: each HIGH finding of a schema 2 report is whole, with an id unique in the report that names its ticket.
 export function checkFindings(report, reviewer, gap) {

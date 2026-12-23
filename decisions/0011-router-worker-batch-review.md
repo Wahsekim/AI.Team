@@ -615,15 +615,22 @@ the review's id and reviewers through the smoke and is then the review's again,
 unchanged; the smoke writes only its smoke note, by the same test that keeps its
 commit out of the count, and a pinned file that changed still refuses the judgment. A `SMOKE-` ticket
 that writes any other file is a business batch. A business batch still waits. An outside review and a deepening scan
-still hold a smoke.
+still hold a smoke. The smoke's run id is not the review's id, in any case of
+its letters, since the briefs of both lie under their ids. The boundary bounds
+the reviewers under the wrapper names the review was opened with. A reviewer
+whose wrapper has another name since gets no brief in that review: the PM
+restores the name, or ends the review with `abort` and briefs again in a new
+one. A dispatch made under the old name is still judged.
 
 **`--no-answer` between batches is decided by the transcript.** The amendment
 of 2026-11-26 refuses it while a transcript carries the latest brief, so the PM
 cannot choose which report counts. A reviewer that was stopped left no report to
 choose. For a periodic review, an outside review and a deepening scan,
 `--no-answer` is accepted when each transcript that carries the brief holds
-no report, as the kit reads it. A transcript that holds a report, valid or
-not, still refuses it, also when the reviewer wrote other messages after the
-report. The judgment of a reviewer's first answer, in a batch too, reads the
-last message that holds a report. The attempt is used. `review --no-answer` in a batch is
+no report. A message with a closed fenced `json` block where the kit reads a
+report counts as one, whether or not the block parses to a report. Such a transcript
+still refuses `--no-answer`, also when the reviewer wrote other messages after
+it. The judgment of a reviewer's first answer, in a batch too, reads the
+last message whose block parses to a report. The evidence for that report is what the
+transcript holds before that message: a later Read does not count for it. The attempt is used. `review --no-answer` in a batch is
 unchanged.

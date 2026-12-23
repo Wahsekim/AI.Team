@@ -536,6 +536,8 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
       : `The batch gives nextLifecycleNumber ${plain(first)} and ${LIFECYCLE} says the next entry is ${counter}: leave the field out and "before" takes the number the ledger holds`);
     const runId = batch.runId ?? `rw-${product.head.slice(0, 8)}-L${first}-${Date.now().toString(36)}`;
     need(typeof runId === 'string' && RUN_ID.test(runId) && !exists(join(instance, ARCHIVE, runId)), `The run id ${plain(runId)} is not a plain identifier, or a batch of that id was already closed; give another "runId"`);
+    // The briefs of a run and of a review between batches lie under their ids, and some file systems ignore case.
+    need(!besideReview || runId.toLowerCase() !== besideReview.toLowerCase(), `The run id ${plain(runId)} is the id of the open periodic review: this batch's briefs would replace that review's. Nothing was started; give another "runId", or leave it out`);
     // Decision 10: the ceiling is computed, never chosen. The engine stops dispatching at 80% of it.
     const ceiling = count * limits.outputAllowancePerTicket + limits.guardianOutputShare, allPaths = [...new Set(batch.tickets.flatMap(ticket => ticket.paths))].sort();
     const run = { rounds: count, date: batch.date ?? new Date().toISOString().slice(0, 10), nextLifecycleNumber: first, runId,
