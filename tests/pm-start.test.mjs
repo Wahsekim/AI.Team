@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { lifecycleSlice, lastLines, memorySlice, indexOf, startDigest } from '../src/pm-start/digest.mjs';
@@ -111,22 +111,25 @@ test('CLI: refuses an instance with a batch the dashboard could only show as una
   const specialist = run(); assert.equal(specialist.status, 0); assert.match(specialist.stdout, /^# Start state: .* \(specialist\), /);
 });
 
-test('CLI: lists the helper hand-backs that are not read, by id, date and first line', t => {
+test('CLI: lists the helper hand-backs that are not read, by id, date and size, and nothing of their text', t => {
   const inst = mkdtempSync(join(tmpdir(), 'pm-start-')); t.after(() => rmSync(inst, { recursive: true, force: true }));
   cpSync(FIXTURE, inst, { recursive: true });
   const run = () => spawnSync(process.execPath, [SCRIPT, '--instance', inst], { encoding: 'utf8' });
   const helper = (input, ...argv) => spawnSync(process.execPath, [HELPER, '--instance', inst, ...argv], { encoding: 'utf8', input });
   const handBack = text => helper(text, '--handback').stdout.trim().split(' ').at(-1);
   assert.doesNotMatch(run().stdout, /hand-back/, 'no hand-back, no section');
-  const read = handBack('Settled long ago.\n'), open = handBack(`\n  To-dos 3 and 4 are closed.\r\nThe rest of the page.\n`), long = handBack('y'.repeat(4000));
+  const read = handBack('Settled long ago.\n'), text = '\n\n  SENTINEL one\rSENTINEL two \u001b[31mSENTINEL three\r\nSENTINEL four\n', open = handBack(text), long = handBack('y'.repeat(4000));
   assert.equal(helper('', '--read-handback', read).status, 0);
-  writeFileSync(join(inst, 'helper-handbacks/.DS_Store'), 'x');
+  writeFileSync(join(inst, 'helper-handbacks/.DS_Store'), 'x'); writeFileSync(join(inst, 'elsewhere.md'), 'SENTINEL elsewhere');
+  symlinkSync(join(inst, 'elsewhere.md'), join(inst, 'helper-handbacks/abcdef.md')); symlinkSync(join(inst, 'absent.md'), join(inst, 'helper-handbacks/fedcba.md')); mkdirSync(join(inst, 'helper-handbacks/aaaaaa.md'));
   const said = run(); assert.equal(said.status, 0, said.stderr);
   assert.match(said.stdout, /## Helper hand-backs not read \(2\)\nDo not read or act on one before the owner names it in the PM session \("read helper hand-back <id>"\)\.\n/);
-  assert.match(said.stdout, new RegExp(`\n${open} \\d{4}-\\d{2}-\\d{2}: To-dos 3 and 4 are closed\\.\n`)); assert.doesNotMatch(said.stdout, /The rest of the page|Settled long ago|DS_Store/);
-  assert.match(said.stdout, new RegExp(`\n${long} \\S+: y{120}\\.\\.\\.\n`), 'a long first line is cut');
+  for (const [id, bytes] of [[open, Buffer.byteLength(text)], [long, 4000]]) assert.match(said.stdout, new RegExp(`\n${id} \\d{4}-\\d{2}-\\d{2}, ${bytes} bytes\n`));
+  assert.doesNotMatch(said.stdout, /SENTINEL|yyy|[\r\u001b]|Settled long ago|DS_Store/); assert.doesNotMatch(said.stdout, /abcdef|fedcba|aaaaaa/, 'a link and a folder are no hand-backs');
   for (const id of [open, long]) assert.equal(helper('', '--read-handback', id).status, 0);
   assert.doesNotMatch(run().stdout, /hand-back/, 'all read, no section');
-  rmSync(join(inst, 'helper-handbacks'), { recursive: true }); writeFileSync(join(inst, 'helper-handbacks'), 'not a folder');
+  rmSync(join(inst, 'helper-handbacks'), { recursive: true }); mkdirSync(join(inst, 'other')); symlinkSync(join(inst, 'other'), join(inst, 'helper-handbacks'));
+  const linked = run(); assert.deepEqual([linked.status, linked.stdout], [2, '']); assert.match(linked.stderr, /^pm-start: helper-handbacks cannot be read: .* is a symbolic link, which is not followed\n$/);
+  rmSync(join(inst, 'helper-handbacks')); writeFileSync(join(inst, 'helper-handbacks'), 'not a folder');
   const unread = run(); assert.deepEqual([unread.status, unread.stdout], [2, '']); assert.match(unread.stderr, /^pm-start: helper-handbacks cannot be read: .*\n$/);
 });

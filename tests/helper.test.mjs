@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { decideHelperCall, helperLaunch, HOOK } from '../src/helper/launch.mjs';
@@ -145,7 +145,7 @@ test('a hand-off on standard input is the first message of a background helper',
 // A team folder in a Git work tree, with the helper command run in it.
 function handbackTeam(t) {
   const dir = mkdtempSync(join(tmpdir(), 'helper-')), folder = join(dir, 'helper-handbacks'); t.after(() => rmSync(dir, { recursive: true, force: true }));
-  assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0);
+  assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0); writeFileSync(join(dir, 'charter.md'), '# Charter\n');
   const run = (args, input = '') => spawnSync('node', [SCRIPT, '--instance', dir, ...args], { encoding: 'utf8', input });
   return { dir, folder, run, idOf: said => /^read helper hand-back ([0-9a-f]{6})\n$/.exec(said.stdout)?.[1] };
 }
@@ -161,7 +161,7 @@ test('a hand-back is kept in the instance, out of git, and prints the line for t
   assert.equal(first.status, 0, first.stderr); assert.ok(id, `one fixed line: ${first.stdout}`);
   assert.deepEqual(readdirSync(folder), [`${id}.md`]); assert.equal(readFileSync(join(folder, `${id}.md`), 'utf8'), text);
   assert.equal(readFileSync(join(dir, '.gitignore'), 'utf8'), '/helper-handbacks/\n'); assert.match(first.stderr, /^for the PM: ignored: added \/helper-handbacks\/ to .*Commit that change\n$/);
-  assert.equal(spawnSync('git', ['-C', dir, 'status', '--short'], { encoding: 'utf8' }).stdout, '?? .gitignore\n');
+  assert.equal(spawnSync('git', ['-C', dir, 'status', '--short'], { encoding: 'utf8' }).stdout, '?? .gitignore\n?? charter.md\n');
   const second = run(['--handback'], 'x'.repeat(4000));
   assert.equal(second.status, 0, second.stderr); assert.notEqual(idOf(second), id); assert.equal(second.stderr, '', 'the ignore line is added once');
   assert.equal(readFileSync(join(dir, '.gitignore'), 'utf8'), '/helper-handbacks/\n');
@@ -183,6 +183,37 @@ test('a hand-back is read once, by its id', t => {
   const again = run(['--read-handback', id]); assert.deepEqual([again.status, again.stdout], [2, '']); assert.match(again.stderr, new RegExp(`^helper: hand-back ${id} was already read`));
   assert.equal(run(['--read-handback', other]).stdout, 'Another one.\n', 'reading one leaves the others unread');
   assert.equal(readdirSync(folder).length, 2, 'a hand-back that was read is kept');
+});
+
+test('a hand-back is written and read only in the instance of a team', t => {
+  const { dir, folder, run, idOf } = handbackTeam(t), id = idOf(run(['--handback'], 'Settled.\n'));
+  rmSync(join(dir, 'charter.md')); rmSync(join(dir, '.gitignore'));
+  const before = readdirSync(dir), refused = /^helper: not the instance of a team: .* has no charter\.md and no profiles\/team-mode\.json\n$/;
+  for (const args of [['--handback'], ['--read-handback', id]]) {
+    const bad = run(args, 'Text.\n'); assert.deepEqual([bad.status, bad.stdout], [2, ''], args[0]); assert.match(bad.stderr, refused);
+  }
+  assert.deepEqual([readdirSync(dir), readdirSync(folder)], [before, [`${id}.md`]], 'nothing is written or marked read');
+  mkdirSync(join(dir, 'profiles')); writeFileSync(join(dir, 'profiles/team-mode.json'), '{}');
+  assert.equal(run(['--read-handback', id]).stdout, 'Settled.\n', 'the mode profile shows a team too');
+});
+
+test('a hand-back is never written or read through a link', t => {
+  const { dir, folder, run, idOf } = handbackTeam(t), outside = mkdtempSync(join(tmpdir(), 'helper-outside-')); t.after(() => rmSync(outside, { recursive: true, force: true }));
+  writeFileSync(join(outside, 'abcdef.md'), 'outside text');
+  for (const [put, reason] of [[() => symlinkSync(outside, folder), /is a symbolic link, which is not followed\n$/], [() => symlinkSync(join(outside, 'absent'), folder), /is a symbolic link, which is not followed\n$/], [() => writeFileSync(folder, 'x'), /is not a folder\n$/]]) {
+    put();
+    for (const args of [['--handback'], ['--read-handback', 'abcdef']]) {
+      const bad = run(args, 'Text.\n'); assert.deepEqual([bad.status, bad.stdout], [2, ''], args[0]); assert.match(bad.stderr, reason);
+    }
+    rmSync(folder);
+  }
+  assert.deepEqual([readdirSync(outside), existsSync(join(dir, '.gitignore'))], [['abcdef.md'], false]);
+  const id = idOf(run(['--handback'], 'Kept.\n'));
+  symlinkSync(join(outside, 'abcdef.md'), join(folder, 'abcdef.md')); mkdirSync(join(folder, 'aaaaaa.md'));
+  for (const wrong of ['abcdef', 'aaaaaa']) {
+    const bad = run(['--read-handback', wrong]); assert.deepEqual([bad.status, bad.stdout], [2, ''], wrong); assert.match(bad.stderr, /is not a regular file\n$/);
+  }
+  assert.deepEqual(readdirSync(folder).sort(), ['aaaaaa.md', 'abcdef.md', `${id}.md`].sort(), 'a refused entry is not marked read');
 });
 
 test('the hook lets the hand-back command of the role text run, and no file tool write into the instance', () => {

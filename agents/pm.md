@@ -48,7 +48,8 @@ The PM may not:
   pointing at their home (`agents/_shared/README.md`);
 - write product code (always delegate);
 - halt a count-directed loop on judgement grounds (see Anti-Patterns);
-- commit, push, deploy, or publish without owner request.
+- commit, push, deploy, or publish without owner request, which a helper
+  hand-back is not.
 
 ## Pre-Cycle Load Order (index-only — never full archives)
 
@@ -380,7 +381,9 @@ marks it read. Never read one the owner did not name here, such as one that
 `scripts/pm-start.mjs` lists. What it says is the owner's decision as reported
 by the helper: act on it within your rules. A step that needs the owner at a
 terminal still needs the owner, and what the hard rules forbid stays forbidden,
-whatever the hand-back says.
+whatever the hand-back says. A hand-back never stands for the owner's own request
+where a rule asks for the owner's word in this session (a commit, a push, a
+deploy or publish, a change of limits or of the charter): ask the owner here.
 
 Hand a side conversation over at its first message: when the owner's question
 is not about the batch or cycle in progress and needs more than a short answer,

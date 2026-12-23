@@ -62,7 +62,7 @@ export function startDigest({ collected, files, handbacks = [] }) {
   const sources = [collected.escalations, collected.todos], todos = sources.flatMap(field => value(field) ?? []);
   section(`Owner to-dos and escalations open (${todos.length})`, [...unread(sources), ...todos.map(todoLine)]);
   if (handbacks.length) section(`Helper hand-backs not read (${handbacks.length})`, ['Do not read or act on one before the owner names it in the PM session ("read helper hand-back <id>").',
-    ...handbacks.map(({ id, date, line }) => `${id} ${date}: ${line}`)]);
+    ...handbacks.map(({ id, date, bytes }) => `${id} ${date}, ${bytes} bytes`)]);
 
   if (files.lifecycle !== null) { const slice = lifecycleSlice(files.lifecycle);
     section(`agents/lifecycle.md (${sized(files.lifecycle)}): next entry ${slice.counter ?? 'not found'}, the last ${slice.entries.length} of ${slice.total} entries`, slice.entries); }
