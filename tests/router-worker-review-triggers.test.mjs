@@ -228,6 +228,33 @@ test('kit.sensitive-word leaves out each excepted word, and still flags a path t
   }
 });
 
+test('kit.sensitive-word ignores a sensitive stem only where it lies wholly inside one excepted word', t => {
+  const f = live(t), review = loadReview({ instance: f.root }), flagged = path => flagPaths(review, [path]).required.includes('security');
+  for (const [path, hit] of [['src/CrypTokenizer.js', true], ['src/authorsEssion.js', true], ['src/SecreTokenizer.js', true], ['src/tokenizerSecret.js', true], ['src/authorToken.js', true], ['src/authorizeToken/tokenizer.js', true],
+    ['docs/authors.md', false], ['src/tokenizer.js', false], ['lib/Tokenizer/index.js', false], ['AUTHORS', false], ['src/tokenizer/tokenizer.js', false], ['docs/authors/authors-tokenizer.md', false], ['docs/\u0130/authors.md', false], ['src/\u0130/CrypTokenizer.js', true]])
+    assert.equal(flagged(path), hit, path);
+});
+
+test('a stem that ends where an excepted word ends but starts before it still matches', t => {
+  const f = live(t); f.project({ schemaVersion: 1, triggers: [{ id: 'billing', reviewers: ['architect'], match: { contains: ['repay'], exceptWord: ['pay'] } }], rules: [], adrs: [] });
+  assert.deepEqual(flagPaths(loadReview({ instance: f.root }), ['src/rePay.js']).required, ['architect', 'code']);
+});
+
+test('over generated paths, kit.sensitive-word loses against the plain substring rule only stems inside excepted words', t => {
+  const f = live(t), review = loadReview({ instance: f.root }), flagged = path => flagPaths(review, [path]).required.includes('security');
+  const cuts = path => [...Array(path.length + 1).keys()].filter(i => i === 0 || i === path.length || /[^A-Za-z0-9]/.test(path.slice(i - 1, i + 1)) || /[a-z0-9][A-Z]/.test(path.slice(i - 1, i + 1)) || /^[A-Z][A-Z][a-z]/.test(path.slice(i - 1, i + 2)));
+  const outside = path => {
+    const at = cuts(path), spans = at.slice(1).map((end, i) => [at[i], end]).filter(([start, end]) => EXCEPTED.includes(path.slice(start, end).toLowerCase()));
+    return STEMS.flatMap(stem => [...path.toLowerCase().matchAll(new RegExp(`(?=${stem})`, 'g'))].map(({ index }) => [index, index + stem.length])).filter(([start, end]) => !spans.some(([from, to]) => from <= start && end <= to));
+  };
+  const cases = [word => word, word => word[0].toUpperCase() + word.slice(1), word => word.toUpperCase()], pieces = [...STEMS, 'author', 'authors', 'tokenizer', 'cryp', 'secre', 'ession', 'list'];
+  const paths = pieces.flatMap(a => pieces.flatMap(b => cases.flatMap(one => cases.flatMap(two => ['', '-', '/'].map(gap => `src/${one(a)}${gap}${two(b)}.js`)))));
+  const plain = new RegExp(STEMS.join('|'), 'i'), dropped = paths.filter(path => plain.test(path) && !flagged(path));
+  assert.ok(dropped.length > 100, String(dropped.length));
+  assert.deepEqual(dropped.filter(path => outside(path).length), []);
+  assert.deepEqual(paths.filter(path => flagged(path) && !outside(path).length), [], 'a path whose stems all lie inside excepted words is left out');
+});
+
 test('exceptWord narrows the contains of its own match alone: a glob beside it and a contains without it match as before', t => {
   const f = live(t), required = (match, path) => { f.project({ schemaVersion: 1, triggers: [{ id: 'billing', reviewers: ['architect'], match }], rules: [], adrs: [] }); return flagPaths(loadReview({ instance: f.root }), [path]).required.includes('architect'); };
   const paths = ['src/pay.js', 'src/payload.js', 'src/PayLoad.js', 'src/repay.js', 'src/payload/pay.js', 'src/billing/payload.js'];
@@ -244,6 +271,12 @@ test('an exceptWord without contains, or an entry that is not one plain lower-ca
   for (const exceptWord of [[], 'author', null]) assert.throws(() => load({ contains: ['auth'], exceptWord }), /trigger billing: exceptWord must be a non-empty list of words; list at least one, or remove exceptWord/, JSON.stringify(exceptWord));
   for (const bad of ['Author', 'co-author', 'an author', 'src/author', '*author*', '', 'caf\u00e9', 'author\n', 5, null])
     assert.throws(() => load({ contains: ['auth'], exceptWord: ['authors', bad] }), error => error.message.includes(`trigger billing: exceptWord ${JSON.stringify(bad)} is not one plain lower-case word; write each word alone, in a-z and 0-9 only, such as author`), JSON.stringify(bad));
+});
+
+test('an exceptWord word over the length limit is refused with the limit', t => {
+  const f = live(t), load = word => { f.project({ schemaVersion: 1, triggers: [{ id: 'billing', reviewers: ['architect'], match: { contains: ['pay'], exceptWord: [word] } }], rules: [], adrs: [] }); return loadReview({ instance: f.root }); };
+  assert.doesNotThrow(() => load('a'.repeat(200)));
+  assert.throws(() => load('a'.repeat(201)), /trigger billing: an exceptWord word holds 201 characters; shorten it to at most 200/);
 });
 
 test('an exceptWord entry gained is logged as a narrowing, and one lost as withdrawn', () => {

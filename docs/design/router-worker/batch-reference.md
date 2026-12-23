@@ -1546,8 +1546,8 @@ A `glob` matches the whole path (`**/` any folders, `*` and `?` inside one);
 hold `not`, a list of globs: a path one of them matches is left out of that
 trigger, and any other trigger still flags it. Beside `contains`, a `match` may
 hold `exceptWord`, a list of words in a-z and 0-9: the path is cut into words at
-every other character and at each camelCase boundary, the listed words are taken
-out, and `contains` is tested on the rest. Adding a reviewer is
+every other character and at each camelCase boundary, and a `contains` match is
+ignored only when it lies wholly inside one listed word. Adding a reviewer is
 one entry in the kit's `reviewers` plus its triggers. `periodic` names, once
 each, the reviewers that take the [periodic review](#periodic-review); a
 project part that holds the key is refused, and `before` logs a name it loses
