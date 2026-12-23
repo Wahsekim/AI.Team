@@ -62,7 +62,15 @@ function readOr(read, file) {
   try { return read() } catch (error) { return { problem: `${file} is not readable: ${error.message}` } }
 }
 
-const readSettlement = (inst, rel) => readOr(() => readJSON(join(inst, rel)), rel)
+const recordsOrNone = list => list === undefined || (Array.isArray(list) && list.every(entry => entry !== null && typeof entry === 'object'))
+
+function checkedSettlement(settlement) {
+  for (const key of ['tickets', 'calls', 'ticketRecords']) if (!recordsOrNone(settlement?.[key])) throw new Error(`${key} is not a list of records`)
+  if (!(settlement?.ticketRecords ?? []).every(entry => recordsOrNone(entry.journal?.events))) throw new Error('journal.events is not a list of records')
+  return settlement
+}
+
+const readSettlement = (inst, rel) => readOr(() => checkedSettlement(readJSON(join(inst, rel))), rel)
 
 function readBatch(inst, loc) {
   const rec = {}

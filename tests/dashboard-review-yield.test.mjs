@@ -158,6 +158,40 @@ test('an unmeasured attempt on a shared transcript is covered by a later measure
   assert.deepEqual(rowsOf(earlier), [row('code', 'outside', { calls: 2, tokens: 40000, unmeasured: 1 })])
 })
 
+const onOne = (inst, name, hour, tokens, more = {}) => addLine(inst, name, `${name}-review`, { reviewer: 'architect', outcome: 'accepted', tokens, at: `2026-10-20T${hour}:00:00.000Z`, transcript: { file: file('a1') }, ...more })
+
+test('a transcript shared by two kinds of review is counted in the order the reviews were recorded', () => {
+  const inst = instance()
+  onOne(inst, 'scan', '09', 40000)
+  onOne(inst, 'periodic', '10', 70000)
+  assert.deepEqual(rowsOf(inst), [row('architect', 'periodic', { tokens: 30000 }), row('architect', 'scan', { tokens: 40000 })])
+})
+
+test('a later unmeasured review of another kind stays not measured, and an earlier one is covered', () => {
+  const later = instance(), earlier = instance()
+  onOne(later, 'scan', '09', 40000)
+  onOne(later, 'periodic', '10', null)
+  onOne(earlier, 'scan', '10', 40000)
+  onOne(earlier, 'periodic', '09', null)
+  assert.deepEqual(rowsOf(later), [row('architect', 'periodic', { unmeasured: 1 }), row('architect', 'scan', { tokens: 40000 })])
+  assert.deepEqual(rowsOf(earlier), [row('architect', 'periodic', { tokens: 0 }), row('architect', 'scan', { tokens: 40000 })])
+})
+
+test('a reading lower than an earlier one on the same transcript is not measured, and the ratio says at least', () => {
+  const inst = instance()
+  onOne(inst, 'scan', '09', 70000, { candidates: [{ id: 'C-1' }] })
+  onOne(inst, 'scan', '10', 40000, { attempt: 2, briefAttempt: 2, candidates: [] })
+  addLine(inst, 'scan-decisions', 'scan-decision', { scan: 'scan-1', candidate: 'C-1', outcome: 'queued' })
+  assert.deepEqual(rowsOf(inst), [row('architect', 'scan', { calls: 2, tokens: 70000, unmeasured: 1, raised: 1, upheld: 1, perUpheld: 70000 })])
+  assert.deepEqual(cellsOf(page(inst)), [['Architect', 'Deepening scan', '2', '70,000, 1 call not measured', '1', '1', 'at least 70,000']])
+})
+
+test('a reading lower than an earlier one does not cover an unmeasured attempt before it', () => {
+  const inst = instance()
+  for (const [i, tokens] of [70000, null, 40000].entries()) onOne(inst, 'outside', `0${i + 1}`, tokens, { attempt: i + 1, briefAttempt: i + 1 })
+  assert.deepEqual(rowsOf(inst), [row('architect', 'outside', { calls: 3, tokens: 70000, unmeasured: 2 })])
+})
+
 test('a deepening scan upholds the candidates the PM queued, by the latest decision', () => {
   const inst = instance(), decide = (candidate, outcome) => addLine(inst, 'scan-decisions', 'scan-decision', { scan: 'scan-1', candidate, outcome })
   addLine(inst, 'scan', 'scan-review', { reviewer: 'architect', outcome: 'accepted', tokens: 60000, candidates: ['C-1', 'C-2', 'C-3'].map(id => ({ id })) })
@@ -194,6 +228,21 @@ for (const [how, broken] of [['changed', text => text.replace('20000', '10')], [
   const html = page(inst)
   assert.deepEqual(rowsOf(inst), [row('code', 'batch', { calls: 2, tokens: 10000, unmeasured: 1, raised: 1, upheld: 1, perUpheld: 10000 })])
   assert.match(tableOf(html), /Not counted:[^<]*batches\/rw-y-2\/settlement\.json/)
+  assert.match(html, /<\/html>\s*$/)
+})
+
+for (const [what, change] of [
+  ['calls are no list', { calls: {} }], ['calls hold no record', { calls: [null] }], ['tickets are no list', { tickets: {} }], ['ticket records are no list', { ticketRecords: {} }],
+  ['journal events are no list', { ticketRecords: [{ ticketId: 'T-1', journal: { events: {} } }] }],
+]) test(`a settlement whose ${what} is named like one that cannot be read, and the page is drawn`, () => {
+  const inst = instance()
+  addRun(inst, 'rw-y-1', { openedAt: '2026-12-01T09:00:00.000Z', reviewCalls: [metered('code', 1, 20000)], entries: reviewed('code', 1, [item('T-1')]) })
+  const path = join(inst, 'batches', 'rw-y-1', 'settlement.json')
+  writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), ...change }))
+  const { batch, reviewYield } = collect(inst, OPTS), html = page(inst)
+  assert.deepEqual(reviewYield.rows, [row('code', 'batch', { unmeasured: 1 })])
+  assert.match(batch.value.tokens.reason, /settlement\.json is not readable/)
+  assert.match(tableOf(html), /Not counted:[^<]*batches\/rw-y-1\/settlement\.json/)
   assert.match(html, /<\/html>\s*$/)
 })
 

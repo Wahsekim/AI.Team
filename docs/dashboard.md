@@ -173,7 +173,7 @@ their own.
 | Column | Read from |
 |---|---|
 | Calls | the entries of `batches/<run id>/reviews.json` without the finalizations; the lines of `reviews/periodic.jsonl`, `outside.jsonl` and `scan.jsonl` that had a brief. Each attempt is a call, a refused one too. "Not obtained" is the outcome of the second failed attempt, or an external call that gave no verdict |
-| Tokens | input + cache write: `reviews[].spentTokens` of `settlement.json`, and `tokens` of a line between batches. Attempts on one transcript (a resumed reviewer) are counted once: the recorded figure is the whole transcript so far. An external row adds input and output of `external.calls[].usage` in `settlement.json`, the provider's own unit |
+| Tokens | input + cache write: `reviews[].spentTokens` of `settlement.json`, and `tokens` of a line between batches. Attempts on one transcript (a resumed reviewer) are counted once, in the order they were recorded: the recorded figure is the whole transcript so far. An external row adds input and output of `external.calls[].usage` in `settlement.json`, the provider's own unit |
 | Findings | blocking findings: each HIGH finding of a batch report, each RED ticket of a periodic or outside review, each candidate of a scan. LOW and AMBER findings are counted beside them |
 | Upheld | see below |
 | Tokens per upheld finding | tokens divided by upheld findings; a dash with no upheld finding. It reads "at least" when a call was not measured |
@@ -190,7 +190,8 @@ decision on it is `queued`.
 **Not recorded.** No record says what became of a periodic or outside finding,
 RED or AMBER, or of a LOW one. A periodic or outside row with findings says "not recorded" and has no figure per upheld
 finding. A call without measured tokens (a batch not metered or not settled, a
-dispatch that left no transcript) is counted as not measured. A record that was
+dispatch that left no transcript, a figure lower than an earlier one on the same
+transcript) is counted as not measured. A record that was
 changed or cannot be read is left out and named under the table. When that
 record is a `settlement.json`, the run's calls and findings still count and its
 calls are not measured.

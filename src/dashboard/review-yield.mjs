@@ -56,8 +56,10 @@ function batchCalls({ entries, settlement }) {
 // A line's `tokens` is the whole usage of its transcript so far, so a resumed reviewer adds only what its earlier attempts did not count.
 function lineTokens(line, i, lines) {
   const measured = list => list.filter(other => line.transcript && other.transcript?.file === line.transcript.file && Number.isSafeInteger(other.tokens)).map(other => other.tokens)
-  if (!Number.isSafeInteger(line.tokens)) return measured(lines.slice(i + 1)).length ? 0 : null
-  return Math.max(0, line.tokens - Math.max(0, ...measured(lines.slice(0, i))))
+  const before = Math.max(0, ...measured(lines.slice(0, i)))
+  // A transcript only grows, so a reading below an earlier one is no measurement.
+  if (Number.isSafeInteger(line.tokens) && line.tokens >= before) return line.tokens - before
+  return measured(lines.slice(i + 1)).some(tokens => tokens >= before) ? 0 : null
 }
 
 function lineCall(line, decided, tokens) {
@@ -82,7 +84,10 @@ function rowOf(calls) {
 // decisions on scan candidates (decisionsOf), or null when they cannot be read.
 export function yieldRows({ runs, lines, decided }) {
   // A line with no brief (nothing to review, not triggered) dispatched no reviewer.
-  const calls = [...runs.flatMap(batchCalls), ...lines.filter(line => line.briefAttempt !== null).map((line, i, all) => lineCall(line, decided, lineTokens(line, i, all)))]
+  const dispatched = lines.filter(line => line.briefAttempt !== null)
+  // One transcript can be in several ledgers, so file order is not time order; lines with the same or no `at` keep it.
+  const inTime = dispatched.toSorted((a, b) => (a.at ?? '').localeCompare(b.at ?? ''))
+  const calls = [...runs.flatMap(batchCalls), ...inTime.map((line, i) => lineCall(line, decided, lineTokens(line, i, inTime)))]
   const groups = Map.groupBy(calls, call => `${KINDS.indexOf(call.kind)} ${call.reviewer} ${Number(call.external)}`)
   return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([, group]) => rowOf(group))
 }
