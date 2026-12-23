@@ -43,6 +43,13 @@ const uncounted = f => { const path = join(f.root, 'agents/lifecycle.md'); write
 const estimate = extra => ({ execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000, ...extra });
 const setup = (id, from) => ticket(id, [`src/${id}.js`], { setupCommands: Array.from({ length: 6 }, (_, i) => `npm run prepare-${from + i}`) });
 const one = extra => batchOf(ticket('T-01', ['src/a.js'], extra));
+// The kit's sensitive-word trigger flags each path for Security; the code reviewer takes every ticket.
+const flagged = n => batchOf(...Array.from({ length: n }, (_, i) => ticket(`T-0${i + 1}`, [`src/auth${i + 1}.js`])));
+const settledCall = (f, tokens) => {
+  const sealed = body => ({ ...body, digest: digest(body) }), id = 'rw-settled';
+  put(f.root, `batches/${id}/settlement.json`, JSON.stringify(sealed({ stage: 'batch-settled', runId: id, settledAt: '2030-01-01T00:00:00.000Z', reviews: [{ reviewer: 'security', attempt: 1, spentTokens: tokens }] })));
+  put(f.root, `batches/${id}/reviews.json`, JSON.stringify({ entries: [sealed({ stage: 'review-verdict', reviewer: 'security', attempt: 1, tickets: [{ id: 'T-90' }] })] }));
+};
 
 // One draft per check before shares with plan-check: `check` is its name in DRAFT_CHECKS, `says` how before's sentence begins.
 const CASES = {
@@ -54,6 +61,8 @@ const CASES = {
   'a batch over the stop line': { check: 'output', batch: () => batchOf(...['T-01', 'T-02', 'T-03'].map(id => ticket(id, [`src/${id}.js`], { estimate: estimate({ outputTokens: 14000 }) }))), says: /^BATCH_OUTPUT_OVER_STOP_LINE The tickets are estimated at 42000/ },
   'a review list that is not valid': { check: 'reviewList', arrange: f => put(f.root, 'profiles/review.json', '{'), batch: () => one(), says: /^BATCH_REFUSED profiles\/review\.json is not valid/ },
   'an origin of another shape': { check: 'origin', batch: () => one({ origin: 'C-1' }), says: /^ORIGIN_INVALID Ticket T-01: origin must carry exactly/ },
+  'a reviewer call estimated to reach its authorization': { check: 'reviewCalls', batch: () => flagged(8), says: /^REVIEW_OVER_AUTHORIZATION security: 8 flagged ticket\(s\) .*the kit default.*at most 7 of them fit in one batch for security; code: 8 flagged/ },
+  'a reviewer call estimated from a settled call to reach its authorization': { check: 'reviewCalls', arrange: f => settledCall(f, 200000), batch: () => flagged(5), says: /^REVIEW_OVER_AUTHORIZATION security: 5 flagged ticket\(s\) .*estimated at 320000 tokens .*from the last 1 settled reviewer call\(s\) of this team.*at most 4 of them fit in one batch for security\. Nothing was started/ },
   'a ticket inside one package that names none': { check: 'packages', arrange: packaged, batch: () => batchOf(ticket('T-01', ['quarry/a.js'])), says: /^BATCH_REFUSED Ticket T-01 writes only inside the folder of package quarry .*"package": "quarry"/ },
   'a package the team does not have': { check: 'packages', batch: () => one({ package: 'web' }), says: /^BATCH_REFUSED Ticket T-01 names package web, but the team has no packages file/ },
   'a packages file that is not valid': { check: 'packages', arrange: f => put(f.root, 'profiles/packages.json', '{'), batch: () => one(), says: /^BATCH_REFUSED profiles\/packages\.json is not valid/ },
@@ -192,6 +201,44 @@ test('without the team\'s limits plan-check says which checks it left out', t =>
   const { status, stdout } = planCheck(f, draft);
   assert.equal(status, 0);
   assert.match(JSON.parse(stdout).notChecked, /profiles\/team-mode\.json/);
+});
+
+test('plan-check prints the estimate of each flagged reviewer, its parts, their basis and how many tickets fit, for a draft that opens', async t => {
+  const f = live(t), { status, lines, stdout } = planCheck(f, flagged(2)), { review } = JSON.parse(stdout);
+  assert.deepEqual([status, lines], [0, []]);
+  assert.deepEqual(review.reviewers.map(({ provider, ...entry }) => entry), ['security', 'code'].map(reviewer => ({ reviewer, tickets: ['T-01', 'T-02'], estimate: 120000, fixed: 60000, perTicket: 30000, basis: 'default', observations: 0, fit: 7 })));
+  assert.deepEqual([review.authorization, review.warnings, review.lines.length], [300000, [], 2]);
+  assert.match(review.lines[0], /^security.*: 2 flagged ticket\(s\) \(T-01, T-02\) are estimated at 120000 tokens \(60000 \+ 30000 per ticket, the kit default: .*\); at most 7 flagged ticket\(s\) fit in one batch$/);
+  const opened = await f.before(flagged(2), { testOnlyPlatform: process.platform });
+  assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));
+  assert.deepEqual(review.reviewers.map(({ fit, ...entry }) => entry), opened.reviewEstimate.reviewers, 'the figures before records');
+});
+
+test('plan-check prints the warning of before for a reviewer call at 80% of its authorization, and passes the draft', async t => {
+  const f = live(t), { status, lines, stdout } = planCheck(f, flagged(6)), { review } = JSON.parse(stdout);
+  assert.deepEqual([status, lines, review.warnings.length], [0, [], 2]);
+  assert.match(review.warnings[0], /^security.*240000 tokens.*, 80% or more of the authorization per reviewer call of 300000/);
+  assert.deepEqual(review.warnings, (await f.before(flagged(6), { testOnlyPlatform: process.platform })).reviewEstimate.warnings);
+});
+
+test('plan-check prints the estimate of a refused draft too, and none when the review list cannot be read', t => {
+  const f = live(t), refused = planCheck(f, flagged(8));
+  assert.equal(refused.status, 1);
+  assert.deepEqual(JSON.parse(refused.stdout).review.reviewers.map(entry => [entry.reviewer, entry.estimate, entry.fit]), [['security', 300000, 7], ['code', 300000, 7]]);
+  put(f.root, 'profiles/review.json', '{');
+  const unread = planCheck(f, flagged(8));
+  assert.equal(unread.lines.length, 1);
+  assert.match(unread.lines[0], /^BATCH_REFUSED profiles\/review\.json is not valid/);
+  assert.equal(JSON.parse(unread.stdout).review, undefined);
+});
+
+test('an external setting that cannot be read is refused once, and the estimate is still printed', t => {
+  const f = live(t);
+  put(f.root, 'profiles/external-reviewer.json', '{');
+  const { lines, stdout } = planCheck(f, flagged(2));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^EXTERNAL_SETTING_REFUSED /);
+  assert.deepEqual(JSON.parse(stdout).review.reviewers.map(entry => entry.estimate), [120000, 120000]);
 });
 
 test('every check before shares with plan-check has a draft here that triggers it', async () => {
