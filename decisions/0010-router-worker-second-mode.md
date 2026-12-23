@@ -246,7 +246,7 @@ limits later".
 
 ### 2026-11-24: a worker moves and deletes the files its ticket declares
 
-Status: Proposed.
+Status: Accepted (owner, 2026-12-23, in session).
 
 A ticket may declare `moves` and `deletes` of tracked files inside its
 `paths`. `before` checks each path and derives one exact Git command per move
@@ -260,7 +260,7 @@ of a standing batch does not open with the offline-preview line. Detail:
 
 ### 2026-11-25: a ticket resumes the work an earlier batch left
 
-Status: Proposed.
+Status: Accepted (owner, 2026-12-23, in session).
 
 A ticket may name a `resume` patch in the team's folder that holds work an
 earlier batch left. `before` applies it to the work tree, and from then on it
@@ -271,7 +271,7 @@ digest and paths in the batch record. It grants no write beyond the ticket's
 
 ### 2026-11-25: what of the Guardian's verdict holds a batch
 
-Status: Proposed.
+Status: Accepted (owner, 2026-12-23, in session).
 
 A batch's commits are all held for the Guardian (`GUARDIAN_NOT_CLEAN`) when
 it did not answer, asked to halt and investigate, or reports a problem in the
@@ -284,7 +284,7 @@ only when their own check passed and their review, if any, passed. Detail:
 
 ### 2026-11-25: a ticket names the verification commands its workers run
 
-Status: Proposed.
+Status: Accepted (owner, 2026-12-23, in session).
 
 A ticket may name `verificationCommands`, one or more of the batch's; its
 briefs list only those. The hook and the review's re-verification keep the

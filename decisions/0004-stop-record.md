@@ -1,7 +1,7 @@
 # ADR 0004: Durable stop record in the control store (R04a)
 
 Date: 2026-10-07
-Status: Accepted for implementation (PM sign-off 2026-10-07T14:11:53Z; independently reviewed); owner ratification pending
+Status: Accepted (owner, 2026-12-23, in session). PM sign-off 2026-10-07T14:11:53Z; independently reviewed
 
 ## Context
 
@@ -38,7 +38,7 @@ Status: Accepted for implementation (PM sign-off 2026-10-07T14:11:53Z; independe
 
 ## Follow-ups
 
-- [ ] PM sign-off; owner ratification.
+- [x] PM sign-off; owner ratification (2026-12-23).
 - [x] R04b: observation loop and R-1 driver handling against this rule (implemented in R04b).
 - [x] R04b (implemented in R04b; kept projection: `keptByStop`; dropped row: `DROPPED`), PM decision 2026-10-07: graceful stop during a pending/started closing projection records the stop only, keeps FINALIZING and the projection, and ends at the projection's outcome. Hard stop: RECOVERY_REQUIRED (today's rule). A graceful→hard escalation while a projection is kept applies the hard rule. In all cases mark the dropped/kept projection's outbox row explicitly.
 - [ ] Follow-up cards: F4 (keep an existing failure reason on stop), F5 (R05 recovery rules).
