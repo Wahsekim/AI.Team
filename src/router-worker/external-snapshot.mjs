@@ -7,15 +7,17 @@ import { fold } from './batch-form.mjs';
 
 // ADR 0012 decision 19: the read-only snapshot of the product, the only project content the external reviewer can read.
 // Its file set is the workers' search set; the link rule, .git, the team root, the client's discovery folders and the files
-// decision 20's check flags are its own. `leftOut` names each discovery or flagged path, by path and reason, never content.
+// decision 20's check flags are its own. `leftOut` names each discovery or flagged path, by path and reason, never content;
+// `unheld`, each other path Git listed that it does not hold, with the cause.
 export const CONTROL = /[\x00-\x1f\x7f]/;
 // Names are compared as `fold` gives them: the product may sit on a volume that finds `.Codex` as `.codex`, and a composed
 // name as its decomposed form.
 const discoveryName = path => { const [first, second] = fold(path).split('/'); return first === '.codex' || (first === '.agents' && second === 'skills'); };
 const teamPrefixOf = (product, team) => { const rel = relative(product, team); return rel.startsWith('..') || isAbsolute(rel) ? null : rel.split(sep).join('/'); };
 const underTeam = (prefix, path) => prefix !== null && (prefix === '' || path === prefix || path.startsWith(`${prefix}/`));
-const ownExcluded = (prefix, path) => secretName(path) || CONTROL.test(path) || path.split('/').includes('.git') || underTeam(prefix, path);
-const nameExcluded = (prefix, path) => ownExcluded(prefix, path) || discoveryName(path);
+const NAME_RULES = [['secret-name', (prefix, path) => secretName(path)], ['control-character', (prefix, path) => CONTROL.test(path)],
+  ['git-folder', (prefix, path) => path.split('/').includes('.git')], ['team-folder', underTeam]];
+const excludedBy = (prefix, path) => NAME_RULES.find(([, excludes]) => excludes(prefix, path))?.[0] ?? null;
 
 const kindOf = path => { try { return lstatSync(path, { throwIfNoEntry: false }); } catch { return undefined; } };
 
@@ -33,6 +35,10 @@ function insideBytes(product, path) {
   } catch { return null; } finally { if (fd !== undefined) closeSync(fd); }
 }
 
+// Each kind the disclosure check found in a file: its first lines and how many lines hold it, a bounded record.
+const LINES_KEPT = 5;
+const kindsOf = findings => [...new Set(findings.map(item => item.kind))].map(kind => { const lines = findings.filter(item => item.kind === kind).map(item => item.line); return { kind, lines: lines.slice(0, LINES_KEPT), count: lines.length }; });
+
 function chmodTree(dir, mode) {
   for (const name of readdirSync(dir)) { const path = join(dir, name); if (lstatSync(path).isDirectory()) chmodTree(path, mode); }
   chmodSync(dir, mode);
@@ -43,17 +49,21 @@ export function makeSnapshot({ productRoot, teamRoot, dir, scanner = null }) {
   const product = realpathSync.native(productRoot), prefix = teamPrefixOf(product, realpathSync.native(teamRoot));
   mkdirSync(dir, { recursive: true });
   if (readdirSync(dir).length) throw new Error(`The snapshot directory ${dir} is not empty`);
-  const candidates = searchable(product).filter(path => !ownExcluded(prefix, path));
+  const candidates = searchable(product).filter(path => !excludedBy(prefix, path));
   const kinds = new Map(candidates.map(path => [path, kindOf(join(product, path))]));
   const leftOut = candidates.filter(path => discoveryName(path) && kinds.get(path)).map(path => ({ path, reason: 'discovery' }));
-  const listed = candidates.filter(path => !discoveryName(path)), files = new Set(), entries = [], scanErrors = [], flagged = [];
+  const listed = candidates.filter(path => !discoveryName(path)), files = new Set(), entries = [], scanErrors = [], flagged = [], unheld = [];
+  for (const path of listed) { const kind = kinds.get(path); if (!kind) unheld.push({ path, cause: 'absent' }); else if (!kind.isFile() && !kind.isSymbolicLink()) unheld.push({ path, cause: 'not-regular' }); }
   for (const path of listed.filter(item => kinds.get(item)?.isFile())) {
     // One read gives the bytes checked, copied and digested, so none of them can differ.
     const bytes = insideBytes(product, path);
-    if (!bytes) continue;
+    if (!bytes) { unheld.push({ path, cause: 'unread' }); continue; }
     const checked = checkBytes(bytes, { scanner });
-    if (checked.scanner.result === 'error') { scanErrors.push({ path, detail: checked.scanner.detail }); continue; }
-    if (!checked.clean) { leftOut.push({ path, reason: 'flagged', digest: bytesDigest(bytes) }); flagged.push(...matchedTexts(bytes)); continue; }
+    if (checked.scanner.result === 'error') { const { detail } = checked.scanner; scanErrors.push({ path, detail }); unheld.push({ path, cause: 'scan-error', detail }); continue; }
+    if (!checked.clean) {
+      leftOut.push({ path, reason: 'flagged', digest: bytesDigest(bytes), findings: kindsOf(checked.findings), ...(checked.scanner.result === 'finding' ? { scanner: true } : {}) });
+      flagged.push(...textsOf(path, bytes)); continue;
+    }
     const at = join(dir, path);
     mkdirSync(dirname(at), { recursive: true }); writeFileSync(at, bytes, { mode: 0o444 });
     entries.push({ path, digest: bytesDigest(bytes) }); files.add(path);
@@ -63,22 +73,23 @@ export function makeSnapshot({ productRoot, teamRoot, dir, scanner = null }) {
   };
   for (const path of listed.filter(item => kinds.get(item)?.isSymbolicLink())) {
     const target = linkTarget(path), at = join(dir, path);
-    if (!target) continue;
+    if (!target) { unheld.push({ path, cause: 'link-target' }); continue; }
     mkdirSync(dirname(at), { recursive: true }); symlinkSync(relative(dirname(at), join(dir, target)), at);
     entries.push({ path, link: target });
   }
   chmodTree(dir, 0o555);
-  return sealed(dir, product, prefix, entries, { leftOut, scanErrors, values: { texts: flagged, lost: [] } });
+  return sealed(dir, product, prefix, entries, { leftOut, scanErrors, unheld, values: { texts: flagged, lost: [] } });
 }
 
-// Beside each snapshot, never on it, so no record made from it holds them: the texts matched in its flagged files, and
-// the flagged files whose texts could not be found again.
+// Beside each snapshot, never on it, so no record made from it holds them: the texts matched in its flagged files, each
+// with its file, and the flagged files whose texts could not be found again.
+const textsOf = (path, bytes) => matchedTexts(bytes).map(text => ({ text, from: path }));
 const flaggedOf = new WeakMap();
 export const flaggedValues = snapshot => flaggedOf.get(snapshot) ?? { texts: [], lost: snapshot.leftOut.filter(entry => entry.reason === 'flagged').map(entry => entry.path) };
 
-function sealed(dir, product, prefix, entries, { leftOut = [], scanErrors = [], values }) {
-  const byPath = (a, b) => (a.path < b.path ? -1 : 1), sorted = entries.sort(byPath), frozen = list => Object.freeze(list.map(entry => Object.freeze({ ...entry })));
-  const snapshot = Object.freeze({ dir, productRoot: product, teamPrefix: prefix, files: frozen(sorted), leftOut: frozen([...leftOut].sort(byPath)), scanErrors: frozen(scanErrors),
+function sealed(dir, product, prefix, entries, { leftOut = [], scanErrors = [], unheld = [], values }) {
+  const byPath = (a, b) => (a.path < b.path ? -1 : 1), sorted = entries.sort(byPath), frozen = list => Object.freeze(list.map(entry => Object.freeze({ ...entry, ...(entry.findings ? { findings: frozen(entry.findings) } : {}) })));
+  const snapshot = Object.freeze({ dir, productRoot: product, teamPrefix: prefix, files: frozen(sorted), leftOut: frozen([...leftOut].sort(byPath)), scanErrors: frozen(scanErrors), unheld: unheld && frozen([...unheld].sort(byPath)),
     digest: digest({ files: sorted.map(entry => [entry.path, entry.digest ?? `link:${entry.link}`]) }) });
   flaggedOf.set(snapshot, values);
   return snapshot;
@@ -89,14 +100,14 @@ function valuesAgain(product, leftOut) {
   const texts = [], lost = [];
   for (const { path, reason, digest: checked } of leftOut.filter(entry => entry.reason === 'flagged')) {
     const bytes = canonical(path) ? insideBytes(product, path) : null;
-    if (bytes && bytesDigest(bytes) === checked) texts.push(...matchedTexts(bytes)); else lost.push(path);
+    if (bytes && bytesDigest(bytes) === checked) texts.push(...textsOf(path, bytes)); else lost.push(path);
   }
   return { texts, lost };
 }
 
-// The snapshot as its folder holds it now: each file's digest and each link's target, read from `dir`; `leftOut`, as the
-// sealed manifest lists it.
-export function readSnapshot({ dir, productRoot, teamRoot, leftOut = [] }) {
+// The snapshot as its folder holds it now: each file's digest and each link's target, read from `dir`; `leftOut` and
+// `unheld`, as the sealed manifest lists them (`unheld` null: an earlier kit sealed it without).
+export function readSnapshot({ dir, productRoot, teamRoot, leftOut = [], unheld = [] }) {
   const product = realpathSync.native(productRoot), entries = [];
   const walk = folder => {
     for (const name of readdirSync(folder)) {
@@ -111,7 +122,7 @@ export function readSnapshot({ dir, productRoot, teamRoot, leftOut = [] }) {
     }
   };
   walk(dir);
-  return sealed(dir, product, teamPrefixOf(product, realpathSync.native(teamRoot)), entries, { leftOut, values: valuesAgain(product, leftOut) });
+  return sealed(dir, product, teamPrefixOf(product, realpathSync.native(teamRoot)), entries, { leftOut, unheld, values: valuesAgain(product, leftOut) });
 }
 
 export function removeSnapshot(dir) {
@@ -124,13 +135,41 @@ const isLeftOut = (snapshot, path) => discoveryName(path) || snapshot.leftOut.so
 // One spelling per path, so Git and the file system cannot read a path the comparisons above do not see.
 const canonical = path => typeof path === 'string' && !isAbsolute(path) && path.split('/').every(part => part && part !== '.' && part !== '..');
 
-// Whether a product path may give the prompt evidence: its name is canonical and was not left out, and the snapshot holds
-// it or it is gone from the product and its name is not one the snapshot excludes.
-export function eligible(snapshot, path) {
-  if (!canonical(path) || isLeftOut(snapshot, path)) return false;
-  if (snapshot.files.some(entry => entry.path === path)) return true;
-  return !lstatSync(join(snapshot.productRoot, path), { throwIfNoEntry: false }) && !nameExcluded(snapshot.teamPrefix, path);
+// Why a product path may not give the prompt evidence, or null when it may: its name is canonical and was not left out, and
+// the snapshot holds it or it is gone from the product and its name is not one the snapshot excludes.
+function outsideCause(snapshot, path) {
+  if (!canonical(path)) return { cause: 'not-canonical' };
+  if (discoveryName(path)) return { cause: 'discovery' };
+  if (isLeftOut(snapshot, path)) { const entry = snapshot.leftOut.find(item => item.path === path) ?? snapshot.leftOut.find(item => fold(item.path) === fold(path)); return { ...entry, cause: entry.reason, respelled: entry.path !== path }; }
+  if (snapshot.files.some(entry => entry.path === path)) return null;
+  const present = lstatSync(join(snapshot.productRoot, path), { throwIfNoEntry: false }), rule = excludedBy(snapshot.teamPrefix, path);
+  if (rule) return { cause: rule };
+  if (!present) return null;
+  return snapshot.unheld ? snapshot.unheld.find(entry => entry.path === path) ?? { cause: 'not-listed' } : { cause: 'not-recorded' };
 }
+export const eligible = (snapshot, path) => outsideCause(snapshot, path) === null;
+
+const linesSaid = ({ kind, lines, count }) => `${kind} (line${count > 1 ? 's' : ''} ${lines.join(', ')}${count > lines.length ? ` and ${count - lines.length} more` : ''})`;
+// What flagged a file left out: each kind with its lines in that file, never the text.
+export const flaggedFor = ({ findings = [], scanner }) => [...findings.map(linesSaid), ...(scanner ? ['the team\'s scanner flagged it, which gives no kind or line'] : [])].join(', ') || 'no kind or line was recorded';
+const CAUSES = {
+  'not-canonical': () => 'the path is not written in its one canonical form, relative to the product root',
+  discovery: () => 'it is in a configuration folder of the reviewer\'s client (.codex or .agents/skills at the product root)',
+  flagged: entry => `${entry.respelled ? 'the same name in another case or Unicode form was left out, and ' : ''}the disclosure check flagged it: ${flaggedFor(entry)}`,
+  'secret-name': () => 'its name looks like a secret (an environment file, a key or a credentials file)',
+  'control-character': () => 'its name holds a control character',
+  'git-folder': () => 'it is in a .git folder',
+  'team-folder': () => 'it is in the team folder',
+  absent: () => 'it was not in the product when the snapshot was made',
+  'not-regular': () => 'it is not a regular file or a link',
+  unread: () => 'it could not be read as a regular file of the product when the snapshot was made',
+  'scan-error': ({ detail }) => `the team's scanner could not check it: ${detail}`,
+  'link-target': () => 'it is a link whose target is not a file of the snapshot',
+  'not-listed': () => 'the product\'s file listing (tracked files, and untracked ones Git does not ignore) did not give this name when the snapshot was made',
+  'not-recorded': () => 'the snapshot holds no record of why',
+};
+export function whyOutside(snapshot, path) { const found = outsideCause(snapshot, path); return found && CAUSES[found.cause](found); }
+export const withCauses = (snapshot, paths, mask) => paths.map(path => `${mask(path)} (${whyOutside(snapshot, path)})`).join(', ');
 
 // The paths a ticket of the batch changed (old and new names of a rename included) that the snapshot left out, by `fold`.
 export const leftOutChanged = (snapshot, changedPaths) => [...new Set(changedPaths.filter(path => typeof path === 'string' && isLeftOut(snapshot, path)))];

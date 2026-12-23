@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { bytesDigest } from '../loop/contracts.mjs';
 import { readingOf } from './read-coverage.mjs';
 import { fenced, cutContext, cappedDiff, DIFF_CAP } from './review-brief.mjs';
-import { eligible } from './external-snapshot.mjs';
+import { eligible, whyOutside, withCauses } from './external-snapshot.mjs';
 
 // ADR 0012 decisions 20 and 21: which paths an external review requires, what evidence of each the prompt carries, and
 // when the review must stay internal because a required path cannot be given.
@@ -62,8 +62,9 @@ export const linkDigest = (product, path) => { try { return bytesDigest(readlink
 const DESCRIBED = { binary: 'a binary file: named, not shown', link: target => `a symbolic link to ${target}: named, its target is its content`, deleted: 'deleted by the ticket: nothing to show' };
 
 // One required product path: its manifest entry and the prompt's evidence of it, or the reason it cannot be given.
-function productEvidence({ snapshot, content, omitted, productRoot }, path, reason) {
-  if (!eligible(snapshot, path)) return { refusal: [CODES.REQUIRED_EXCLUDED, `${path} is required but outside the snapshot`] };
+function productEvidence({ snapshot, content, omitted, productRoot, mask }, path, reason) {
+  const outside = whyOutside(snapshot, path);
+  if (outside) return { refusal: [CODES.REQUIRED_EXCLUDED, `${mask(path)} is required but outside the snapshot: ${outside}`] };
   if (!Object.hasOwn(content, path)) return { refusal: [CODES.CONTENT_CHANGED, `${path} has no frozen content digest`] };
   const frozen = content[path], held = snapshot.files.find(item => item.path === path), changed = [CODES.CONTENT_CHANGED, `${path} changed since it was frozen`];
   const entry = (kind, evidence) => ({ path, source: 'product', reason, kind, frozenDigest: frozen, evidence });
@@ -83,15 +84,16 @@ function productEvidence({ snapshot, content, omitted, productRoot }, path, reas
   return { entry: entry(kind, 'whole'), whole: path };
 }
 
-// Every required path of the review, its manifest entry and its evidence; `refusals` when any cannot be given.
-export function evidenceOf(input, omitted) {
+// Every required path of the review, its manifest entry and its evidence; `refusals` when any cannot be given, their paths
+// outside the snapshot written by `mask`.
+export function evidenceOf(input, omitted, mask) {
   const { snapshot, content, tickets, adrs, earlierFindings = [], reviewer, productRoot } = input;
   const refusals = [], entries = [], whole = [], named = [], patches = [];
   const product = new Map();
   for (const [path, reason] of [...tickets.flatMap(ticket => ticket.flaggedFiles.map(item => [item, 'flagged'])), ...omitted.map(item => [item, 'diff-omits-added-lines'])])
     if (!product.has(path)) product.set(path, reason);
   for (const [path, reason] of product) {
-    const found = productEvidence({ snapshot, content, omitted, productRoot }, path, reason);
+    const found = productEvidence({ snapshot, content, omitted, productRoot, mask }, path, reason);
     if (found.refusal) { refusals.push(found.refusal); continue; }
     entries.push(found.entry);
     if (found.whole) whole.push(found.whole); else named.push(found.named);
@@ -102,7 +104,7 @@ export function evidenceOf(input, omitted) {
     if (names === null) { refusals.push([CODES.UNCERTAIN, `${path} has a file header the kit cannot parse`]); continue; }
     // The paths Git applied when the batch froze the resume, besides the headers parsed: a traditional patch has no Git header.
     const outside = [...new Set([...frozen, ...names])].filter(name => !eligible(snapshot, name));
-    if (outside.length) { refusals.push([CODES.REQUIRED_EXCLUDED, `${path} changes ${outside.join(', ')}, outside the snapshot`]); continue; }
+    if (outside.length) { refusals.push([CODES.REQUIRED_EXCLUDED, `${path} changes paths outside the snapshot: ${withCauses(snapshot, outside, mask)}`]); continue; }
     entries.push({ path, source: 'held-patch', reason: 'held-patch', kind: 'text', frozenDigest: bytesDigest(Buffer.from(patch)), evidence: 'whole' });
     patches.push({ path, text: patch });
   }
@@ -110,6 +112,6 @@ export function evidenceOf(input, omitted) {
   const foreign = earlierFindings.filter(finding => finding?.reviewer !== reviewer);
   if (foreign.length) refusals.push([CODES.FOREIGN_FINDINGS, `${foreign.length} earlier finding(s) are not ${reviewer}'s`]);
   const quoted = earlierFindings.filter(finding => typeof finding?.file === 'string' && !eligible(snapshot, finding.file));
-  if (quoted.length) refusals.push([CODES.REQUIRED_EXCLUDED, `an earlier finding names ${quoted.map(finding => finding.file).join(', ')}, outside the snapshot`]);
+  if (quoted.length) refusals.push([CODES.REQUIRED_EXCLUDED, `an earlier finding names paths outside the snapshot: ${withCauses(snapshot, quoted.map(finding => finding.file), mask)}`]);
   return { refusals, entries, whole, named, patches };
 }

@@ -382,7 +382,7 @@ test('an objection quoting a path left out by another spelling, once the file is
     rmSync(join(r.f.product, file));
     const objected = await r.object(objectionOf(ids(1), alias));
     assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
-    unresolved(r, objected.verdict, ids(1), /^not obtained: .*outside the snapshot/);
+    unresolved(r, objected.verdict, ids(1), /^not obtained: .*outside the snapshot: .*canonical form/);
     assert.equal(r.s.callsOf().length, 1, alias);
   }
 });

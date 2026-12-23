@@ -204,7 +204,7 @@ test('a flagged file no ticket changed is left out of the snapshot: the review s
   await r.route('security');
   const claim = r.claims('security').at(-1);
   assert.equal(claim.route, 'external', JSON.stringify(claim.reason));
-  assert.deepEqual(r.state().claims['security-1'][0].manifest.leftOut, [{ path: 'notes/scratch.txt', reason: 'flagged', digest: bytesDigest(readFileSync(notes)) }]);
+  assert.deepEqual(r.state().claims['security-1'][0].manifest.leftOut, [{ path: 'notes/scratch.txt', reason: 'flagged', digest: bytesDigest(readFileSync(notes)), findings: [{ kind: 'access-token', lines: [1], count: 1 }] }]);
   assert.equal(r.s.callsOf().length, 1);
 });
 
@@ -214,6 +214,8 @@ test('a disclosure finding launches nothing and leaves the next role external', 
   const done = await r.route('security');
   internalBrief(done);
   assert.equal(r.claims('security').at(-1).reason.code, 'DISCLOSURE_FINDING');
+  assert.match(r.claims('security').at(-1).reason.detail, /the list of paths left out: email/);
+  assert.equal(done.fallback.includes(SYNTHETIC.email), false, 'the sentence printed and stored holds no matched text');
   assert.equal(r.s.callsOf().length, 0); assert.equal(r.state().failure, null);
   rmSync(join(r.f.product, 'notes'), { recursive: true });
   assert.equal((await r.route('architect', { tickets: ['US-01'] })).verdict.outcome, 'accepted');
