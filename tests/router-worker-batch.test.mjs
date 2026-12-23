@@ -928,6 +928,10 @@ test('a batch with no search records none, never "not recorded"; a search the ru
   writeFileSync(path, readFileSync(path, 'utf8').replaceAll(`"agentId":"agent-${EXEC}",`, ''));
   assert.deepEqual(untied.after().hook.searches, [{ duty: 'exec', agentId: null, count: 1 }]);
   assert.deepEqual(settledOf(untied).map(([, , searches]) => searches), [null, 0, null, 0, undefined]);
+  const stray = await ran(t, { tickets: two, edits: edited });
+  searched(stray)(EXEC, 'wf_1-gone', 'files');
+  assert.deepEqual(stray.after().hook.searches, [{ duty: 'exec', agentId: 'wf_1-gone', count: 1 }]);
+  assert.deepEqual(settledOf(stray).map(([, , searches]) => searches), [null, 0, null, 0, undefined], 'the search of an agent that settled no call may be any exec call\'s');
 });
 
 test('searches are not recorded, never 0, for a batch the earlier kit opened and for one whose hook logged no worker call', async t => {
