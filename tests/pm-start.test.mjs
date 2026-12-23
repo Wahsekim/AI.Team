@@ -91,6 +91,10 @@ test('CLI: prints the batches, open owner to-dos and the slices of each log, and
   assert.match(full.stdout, /- second\n## 2026-11-03 - cycle 003/); assert.doesNotMatch(full.stdout, /cycle 001/);
   assert.match(full.stdout, /## agents\/lessons\.md \(\d+ bytes, \d+ lines\): the index\nL01 \| check the base tree first\nL02 \| name the file\n/); assert.doesNotMatch(full.stdout, /How to read it/);
 
+  const record = JSON.parse(readFileSync(join(inst, 'owner-todo.json'), 'utf8')), [first, second] = record.items;
+  writeFileSync(join(inst, 'owner-todo.json'), JSON.stringify({ ...record, items: [{ ...first, origin: 'x' }, second] }));
+  assert.match(run('--instance', inst).stdout, /## Owner to-dos and escalations open \(1\)\nnot read: owner-todo\.json items\[0\]: the to-do has an unknown key: origin .*\n2 environment: To-do 1 /);
+
   // What cannot be read is one line and exit 2, never a stack.
   writeFileSync(join(inst, 'owner-todo.json'), '{"schemaVersion":2}');
   assert.match(run('--instance', inst).stdout, /## Owner to-dos and escalations open \(0\)\nnot read: owner-todo\.json is not readable: /);

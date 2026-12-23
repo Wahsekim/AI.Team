@@ -24,7 +24,7 @@
 //   firstScreen: FirstScreen          five figures over the archived business runs (first-screen.mjs)
 //   reviewYield: { rows: YieldRow[], problems: path[] }   what each reviewer costs (review-yield.mjs); problems: records left out
 //   attended: Field<{ afterBatch: boolean, entries: [{ number, title, ticket, status }] }>   lifecycle entries after the last BATCH block
-//   todos:    Field<Todo[]>             open owner to-dos, oldest first (todo.mjs)
+//   todos:    Field<Todo[]>             open owner to-dos, oldest first (todo.mjs); with leftOut: string[] when items could not be read, why for each
 //   escalations: Field<Todo[]>          open escalations as owner to-dos, oldest first (escalated.mjs)
 //   batch:    Field<Batch>
 //   sources:  [{ name, path, found }]     completeness, instance-relative paths

@@ -48,7 +48,7 @@ export function startDigest({ collected, files, handbacks = [] }) {
   const out = [], section = (title, lines) => out.push(`## ${title}`, ...(lines.length ? lines : ['none']), '');
   const value = field => field?.value ?? null;
   // What could not be read is said, never shown as an empty list.
-  const unread = fields => fields.filter(field => field.state === 'unavailable').map(field => `not read: ${field.reason}`);
+  const unread = fields => fields.flatMap(field => (field.state === 'unavailable' ? [field.reason] : field.leftOut ?? [])).map(reason => `not read: ${reason}`);
   out.push(`# Start state: ${value(collected.project.name) ?? 'unnamed team'} (${value(collected.project.mode)}), ${collected.collectedAt}`, '');
   if (files.missing.length) section('Missing files (bootstrap incomplete)', files.missing);
 

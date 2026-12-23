@@ -452,6 +452,35 @@ test('--watch rewrites the page from the instance, and --refresh adds the reload
   }
 })
 
+test('--watch says when the kit changed since it started, keeps writing the page, and a new start no longer says so', async () => {
+  const inst = instance(), dir = mkdtempSync(join(tmpdir(), 'dashboard-kit-')), out = join(dir, 'dash.html'), kit = join(dir, 'kit')
+  for (const part of ['src', 'scripts', 'config']) cpSync(fileURLToPath(new URL(`../${part}`, import.meta.url)), join(kit, part), { recursive: true })
+  const watch = () => spawn(process.execPath, [join(kit, 'scripts/dashboard.mjs'), '--instance', inst, '--out', out, '--watch', '1'], { stdio: 'ignore' })
+  const written = () => (existsSync(out) ? readFileSync(out, 'utf8') : ''), said = () => written().includes('data-kit-changed')
+  const retitle = title => editJSON(batchFile(inst, 'batch.json'), b => ({ ...b, tickets: b.tickets.map(t => ({ ...t, title })) }))
+  const module = join(kit, 'src/router-worker/measures.mjs'), source = readFileSync(module, 'utf8')
+  let child = watch()
+  try {
+    retitle('Before the update')
+    assert.ok(await until(() => written().includes('Before the update')))
+    assert.ok(!said(), 'an unchanged kit shows no line')
+    writeFileSync(module, `${source}\n`)
+    assert.ok(await until(said), 'the changed kit is named')
+    assert.match(written(), /<main class="main"><div class="pm-banner" role="status" data-kit-changed><strong>The kit changed since this dashboard started\.<\/strong> Restart the dashboard command\.<\/div>/)
+    rmSync(module)
+    retitle('After the update')
+    assert.ok(await until(() => written().includes('After the update')), 'the page is still rewritten')
+    assert.ok(said(), 'a kit file that is gone is a change')
+    assert.equal(child.exitCode, null)
+    child.kill()
+    writeFileSync(module, `${source}\n`)
+    rmSync(out)
+    child = watch()
+    assert.ok(await until(() => written().includes('</html>')))
+    assert.ok(!said())
+  } finally { child.kill() }
+})
+
 // A clean, committed batch next to the halted fixture one: the second run of T-1.
 const RUN2 = 'rw-3c9e1a42-L105-p7r2m1xw'
 function secondRun(inst, { sha = 'b'.repeat(40) } = {}) {
@@ -1185,16 +1214,45 @@ test('the snapshot holds the open to-dos only, and says so when the record canno
   const snap = collect(inst, OPTS)
   assert.deepEqual([snap.todos.state, snap.todos.value.map(todo => todo.title)], ['available', ['Second']])
   assert.ok(snap.sources.find(source => source.name === 'owner to-do').found)
-  writeFileSync(join(inst, 'owner-todo.json'), JSON.stringify({ schemaVersion: 1, items: [{ id: 1, kind: 'environment', title: 'No steps', why: 'x', blocks: [{ note: 'x' }], askedAt: NOW.toISOString() }] }))
-  const broken = collect(inst, OPTS)
-  assert.deepEqual([broken.todos.state, broken.todos.reason], ['unavailable', 'owner-todo.json is not readable: items[0]: steps must be a list with at least one entry'])
-  assert.match(render(broken), /data-todo-state="unavailable"[^]*steps must be a list with at least one entry/)
   const entry = { id: 1, ...TODO, askedAt: NOW.toISOString(), doneAt: null }
-  for (const [items, wrong] of [[[entry, entry], /two to-dos have the number 1/], [[{ ...entry, askedAt: '1' }], /askedAt and doneAt must be ISO times/]]) {
-    writeFileSync(join(inst, 'owner-todo.json'), JSON.stringify({ schemaVersion: 1, items }))
-    assert.match(collect(inst, OPTS).todos.reason, wrong)
+  for (const [bytes, wrong] of [['{', /not readable/], [JSON.stringify({ schemaVersion: 1 }), /no items list/], [JSON.stringify({ schemaVersion: 1, items: [entry, entry] }), /two to-dos have the number 1/]]) {
+    writeFileSync(join(inst, 'owner-todo.json'), bytes)
+    const broken = collect(inst, OPTS)
+    assert.deepEqual([broken.todos.state, broken.todos.value], ['unavailable', null])
+    assert.match(broken.todos.reason, wrong)
+    assert.match(render(broken), /data-todo-state="unavailable"[^]*owner-todo\.json is not readable/)
     assert.equal(todoCLI(inst, ['done', '1']).status, 2, 'the script does not write over a record it cannot read')
   }
+})
+
+test('an item the page cannot read is named with its reason and the others stay; the script still refuses the whole record', () => {
+  const inst = instance(), path = join(inst, 'owner-todo.json')
+  const entry = (id, more) => ({ id, ...TODO, title: `To-do ${id}`, askedAt: NOW.toISOString(), doneAt: null, ...more })
+  const write = items => writeFileSync(path, JSON.stringify({ schemaVersion: 1, items }))
+  const leftOut = html => /<div data-todo-left-out>[^]*?<\/div>/.exec(html)?.[0] ?? ''
+  write([entry(1), entry(2, { '<b>origin': 'x' }), entry(3), entry(4, { askedAt: '1', doneAt: NOW.toISOString() }), null])
+  const html = page(inst), before = readFileSync(path, 'utf8')
+  assert.deepEqual([...html.matchAll(/data-todo-item="(\d+)"/g)].map(found => found[1]), ['1', '3'])
+  assert.match(leftOut(html), /3 items of the owner to-do record could not be read/)
+  assert.match(leftOut(html), /owner-todo\.json items\[1\]: the to-do has an unknown key: &lt;b&gt;origin \(allowed: /)
+  assert.match(leftOut(html), /owner-todo\.json items\[3\]: askedAt and doneAt must be ISO times/)
+  assert.match(leftOut(html), /owner-todo\.json items\[4\]: id must be a whole number/)
+  for (const part of [todoButton(html), todoHead(html)]) assert.match(part, /<span class="count" title="3 items of the owner to-do record could not be read[^"]*">2\+<\/span>/)
+  for (const r of [addTodo(inst), todoCLI(inst, ['done', '1']), todoCLI(inst, ['list'])]) {
+    assert.equal(r.status, 2)
+    assert.match(r.stderr, /items\[1\]: the to-do has an unknown key/)
+  }
+  assert.equal(readFileSync(path, 'utf8'), before)
+
+  write([entry(1, { steps: [] })])
+  const alone = page(inst)
+  assert.match(leftOut(alone), /1 item of the owner to-do record could not be read[^]*items\[0\]: steps must be a list/)
+  assert.match(todoButton(alone), /<span class="count"[^>]*>\?<\/span>/)
+  assert.doesNotMatch(alone, /data-todo-empty/, 'the panel does not say that nothing waits')
+
+  write([entry(1)])
+  assert.equal(leftOut(page(inst)), '')
+  assert.match(todoButton(page(inst)), /<span class="count">1<\/span>/)
 })
 
 test('a record of another version is shown as unavailable, and the script does not rewrite it as version 1', () => {
@@ -1403,7 +1461,8 @@ test('stored outcomes are checked when the record is read, and old records witho
   ]
   for (const [entry, message] of wrong) {
     write(entry.id === 1 ? [entry, done] : [old, entry])
-    assert.match(collect(inst, OPTS).todos.reason ?? '', message)
+    assert.match(collect(inst, OPTS).todos.leftOut.join(), message)
+    assert.match(todoCLI(inst, ['list']).stderr, message)
   }
   write([old, { ...done, outcomes: [done.outcomes[0], { ...done.outcomes[1], answer: 'bulk writes only', from: 'owner' }, done.outcomes[2]] }])
   assert.equal(collect(inst, OPTS).todos.state, 'available', 'free text is kept for an item with options')
