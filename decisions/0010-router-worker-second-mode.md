@@ -195,7 +195,8 @@ Git history. "Detail" names a section of
 [batch-reference.md](../docs/design/router-worker/batch-reference.md), which
 holds the rules in full, unless it names another file. The amendments of
 2026-11-18 to 2026-11-25 are ratified by merging the pull request that adds
-each. The owner decided those of 2026-11-18 and 2026-11-20 in session, and
+each, unless an amendment gives its own Status line. The owner decided
+those of 2026-11-18 and 2026-11-20 in session, and
 those of 2026-11-26 in session by accepting the recommendation of that day's
 review of the kit. The owner decided those of 2026-12-10 in session.
 
@@ -246,7 +247,7 @@ limits later".
 
 ### 2026-11-24: a worker moves and deletes the files its ticket declares
 
-Status: Proposed.
+Status: Accepted (owner, 2026-12-23, in session).
 
 A ticket may declare `moves` and `deletes` of tracked files inside its
 `paths`. `before` checks each path and derives one exact Git command per move
@@ -260,7 +261,7 @@ of a standing batch does not open with the offline-preview line. Detail:
 
 ### 2026-11-25: a ticket resumes the work an earlier batch left
 
-Status: Proposed.
+Status: Accepted (owner, 2026-12-23, in session).
 
 A ticket may name a `resume` patch in the team's folder that holds work an
 earlier batch left. `before` applies it to the work tree, and from then on it
@@ -271,7 +272,7 @@ digest and paths in the batch record. It grants no write beyond the ticket's
 
 ### 2026-11-25: what of the Guardian's verdict holds a batch
 
-Status: Proposed.
+Status: Accepted (owner, 2026-12-23, in session).
 
 A batch's commits are all held for the Guardian (`GUARDIAN_NOT_CLEAN`) when
 it did not answer, asked to halt and investigate, or reports a problem in the
@@ -284,7 +285,7 @@ only when their own check passed and their review, if any, passed. Detail:
 
 ### 2026-11-25: a ticket names the verification commands its workers run
 
-Status: Proposed.
+Status: Accepted (owner, 2026-12-23, in session).
 
 A ticket may name `verificationCommands`, one or more of the batch's; its
 briefs list only those. The hook and the review's re-verification keep the
@@ -439,7 +440,7 @@ bytes of one dispatch under ceilings. Detail: "What "before" does, in order";
 
 ### 2026-12-01: setup tickets
 
-Status: Proposed (merging the pull request that adds it ratifies it).
+Status: Accepted (owner, 2026-12-23, in session).
 
 A real instance's first day of batches had no place for setup work: a worker
 runs only the commands the owner confirmed for the team, so the project
@@ -462,7 +463,7 @@ files the team names in `generated`, as today. Detail: "The workers' shell";
 
 ### 2026-12-03: commit runs the product's push-gate check
 
-Status: Proposed (merging the pull request that adds it ratifies it).
+Status: Accepted (owner, 2026-12-23, in session).
 
 On a deployed instance the product's pipeline scanned every pushed commit for
 secrets, and the kit committed without that scan: findings appeared at the
@@ -479,7 +480,7 @@ Detail: "The push-gate check".
 
 ### 2026-12-03: a failed check skips only its dependents
 
-Status: Proposed (merging the pull request that adds it ratifies it).
+Status: Accepted (owner, 2026-12-23, in session).
 
 On a deployed instance the sixth ticket of a batch failed on an environment
 fault and the engine halted, so the seventh, in another package with no
@@ -502,7 +503,7 @@ batch. Detail: "A failed check skips its dependents".
 
 ### 2026-12-09: resumed work that already passed is checked again without an exec call
 
-Status: Proposed (merging the pull request that adds it ratifies it).
+Status: Accepted (owner, 2026-12-23, in session).
 
 On a deployed instance a batch was held whole after two of its three tickets
 had passed their checks. The next batch resumed both on the same product HEAD

@@ -190,7 +190,7 @@ risk flag or plans to edit a sensitive path is refused at the start of a batch
 
 ## Amendment of 2026-11-25: generated files of a declared-sensitive ticket
 
-Status: Proposed.
+Status: Accepted (owner, 2026-12-23, in session).
 
 On 2026-11-25 a ticket declared sensitive changed 47 files, among them
 generated code and translation tables, and Security had to read every one: its
@@ -199,8 +199,6 @@ of the trigger list may now name `generated` patterns. Decision 6 then flags a
 declared-sensitive ticket on its other changed paths, or on all of them when
 it changed generated files only; triggers are unchanged. Adding a pattern is
 logged for the owner's spot review, as a removed trigger is.
-
-Merging the pull request that adds this amendment ratifies it.
 
 ## Amendment of 2026-11-26: abort holds flagged tickets, and before names hand commits
 
@@ -337,8 +335,7 @@ leaves those uncommitted and names them. A path of a ticket to commit whose
 content changed is still refused.
 ## Amendment of 2026-11-27: a ticket held in review holds the tickets that depend on it
 
-Status: Proposed (the owner has not confirmed it; merging the pull request
-that adds this amendment ratifies it).
+Status: Accepted (owner, 2026-12-23, in session).
 
 Decision 15 commits the tickets after a rejected one when the verification
 commands still pass without it. An outside review of main showed what that
@@ -368,8 +365,7 @@ the field's row in the reference says it holds nothing.
 
 ## Amendment of 2026-12-01: commits made outside a batch are reviewed
 
-Status: Proposed (the owner has not confirmed it; merging the pull request
-that adds this amendment ratifies it).
+Status: Accepted (owner, 2026-12-23, in session).
 
 A real instance's first day of batches began with attended commits by the PM
 (a project skeleton, dependency additions), made outside any batch. Neither
@@ -406,8 +402,7 @@ known commit made outside the kit has no outside review of each reviewer.
 
 ## Amendment of 2026-12-02: an outside review holds the diff and asks the triggered reviewers
 
-Status: Proposed (the owner has not confirmed it; merging the pull request
-that adds this amendment ratifies it).
+Status: Accepted (owner, 2026-12-23, in session).
 
 On a deployed instance, five small commits on two configuration files (1 to
 30 changed lines each) took ten reviewer dispatches and about 396,000 metered
@@ -603,8 +598,7 @@ Planned separately:
 
 ## Amendment of 2026-12-22: a smoke beside an open periodic review, and no answer from a reviewer that stopped
 
-Status: Proposed. The owner has not confirmed it. It is the kit's behaviour
-from the change that adds it, until the owner confirms or changes it.
+Status: Accepted (owner, 2026-12-23, in session).
 
 **A smoke batch may run while a periodic review is open.** The open review
 protects four things. Its reviewers, who may be at work, write nothing in the

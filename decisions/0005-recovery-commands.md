@@ -1,7 +1,7 @@
 # ADR 0005: Conservative recovery commands (R05b)
 
 Date: 2026-10-07
-Status: Accepted for implementation (PM sign-off 2026-10-07T19:39:18Z; independently reviewed); owner ratification pending
+Status: Accepted (owner, 2026-12-23, in session). PM sign-off 2026-10-07T19:39:18Z; independently reviewed
 
 ## Context
 
@@ -35,7 +35,7 @@ Status: Accepted for implementation (PM sign-off 2026-10-07T19:39:18Z; independe
 
 ## Follow-ups
 
-- [ ] PM sign-off; owner ratification.
+- [x] PM sign-off; owner ratification (2026-12-23).
 - [ ] R07: version `operator_audit`, `executions` and the abandon payload (`receiptsNotIngested` added in attempt 2); explicit close action.
 - [ ] R07 (review O1): the reducer lets `interrupted` follow `abandon` (no status precondition beyond terminal); reachable only through the F2 path, now refused.
 - [x] Review F3: abandon with a non-empty receipt list is tested (E3).

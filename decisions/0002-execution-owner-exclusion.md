@@ -1,7 +1,7 @@
 # ADR 0002: One local execution owner per state directory (R03a)
 
 Date: 2026-10-07
-Status: Accepted for implementation (PM sign-off 2026-10-07T07:01:49Z: Q1 yes library-only, Q2 yes bounded process.execPath probe, Q3 yes, Q4 yes, Q5 yes with R07 limitation; CLI exit code 4 = execution exclusion); owner ratification pending
+Status: Accepted (owner, 2026-12-23, in session). PM sign-off 2026-10-07T07:01:49Z: Q1 yes library-only, Q2 yes bounded process.execPath probe, Q3 yes, Q4 yes, Q5 yes with R07 limitation; CLI exit code 4 = execution exclusion
 
 ## Context
 
@@ -96,7 +96,7 @@ Never: takeover on a dead PID, expiry by time or timeout, a force flag, deleting
 
 ## Follow-ups
 
-- [x] PM sign-off on Q1–Q5 (2026-10-07T07:01:49Z); owner ratification of this ADR pending.
+- [x] PM sign-off on Q1–Q5 (2026-10-07T07:01:49Z); owner ratification 2026-12-23.
 - [ ] R05a/R05b: read the marker read-only; CLI operator close with a recorded note.
 - [ ] R07: version the `executions` table and refuse marker-unaware binaries.
 - [ ] R03b: target exclusion on the same primitive; switch the remaining `realpathSync` identity uses to `.native`.
