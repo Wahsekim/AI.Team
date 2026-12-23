@@ -1626,9 +1626,10 @@ test('an archive the measures cannot read makes the first screen say so, and the
   const damaged = join(inst, 'batches', 'rw-fs-3', 'batch.json')
   writeFileSync(damaged, readFileSync(damaged, 'utf8').replace(/\}$/, ',"n":1e400}'))
   const html = page(inst)
-  assert.match(firstScreenOf(html), /could not be computed/)
+  assert.match(firstScreenOf(html), /could not be computed: batches\/rw-fs-3 cannot be shown: /)
   assert.doesNotMatch(firstScreenOf(html), /data-figure=/)
   assert.match(html, /class="more"/, 'the rest of the page is drawn')
+  assert.match(/data-history="rw-fs-3"[^]*?<\/li>/.exec(html)[0], /Batch records: unknown \([^<]*batches\/rw-fs-3 cannot be shown: /)
 })
 
 test('an unknown exception count still shows what it was, and an unknown baseline carries its reason', () => {

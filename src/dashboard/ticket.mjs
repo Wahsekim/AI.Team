@@ -1,6 +1,7 @@
 // One batch ticket, derived from the batch records (spec §2.3 and default 5).
 // Pure: every input is already parsed; `run` is built by collect.mjs.
 import { available, derived, counting, notApplicable, unavailable, hasValue } from './model.mjs'
+import { checkerCalled } from '../router-worker/run-args.mjs'
 import { answeredBy } from './external.mjs'
 
 const WORKER = {
@@ -33,10 +34,10 @@ function settledCalls(settlement, id, duty) {
 const heldFor = afterTicket => (afterTicket?.waitsOn?.length ? 'waitsOn' : afterTicket?.ticketFiles === 'failed' ? 'files' : null)
 
 // What each status rests on besides the records it was read from: with one of these unknown, so is the status.
-const STATUS_NEEDS = { accepted: ['after', 'outcome', 'commits'], held: ['outcome', 'commits'], running: ['after'], checking: ['after'], queued: ['ret'], unrecorded: ['ret'] }
+const STATUS_NEEDS = { accepted: ['after', 'outcome', 'commits'], held: ['outcome', 'commits'], running: ['after'], checking: ['after'] }
 const shownStatus = (status, problems) => (STATUS_NEEDS[status]?.some(fact => problems[fact]) ? 'unreadable' : status)
 
-function statusOf({ result, afterTicket, committed, phase, live }) {
+function statusOf({ result, afterTicket, committed, phase, exec, check }) {
   if (committed) return 'committed'
   if (result?.workerStatus === 'skipped') return 'skipped'
   // The close record has the last word: it holds a ticket that passed its own check when one it is delivered with did not.
@@ -47,8 +48,11 @@ function statusOf({ result, afterTicket, committed, phase, live }) {
   if (result?.verificationStatus === 'unproven') return 'unproven'
   if (afterTicket && result) return 'held'
   if (result) return result.verificationStatus === 'running' ? 'checking' : 'running'
-  if (live) return live.active ? (live.step === 'check' ? 'checking' : 'running') : live.ran ? 'ran' : 'queued'
-  return phase === 'open' ? 'unrecorded' : 'queued'
+  if (check === 'running') return 'checking'
+  if (['running', 'blocked'].includes(exec)) return exec
+  if (['failed', 'unproven'].includes(check)) return check
+  if (check === 'done' || [exec, check].includes('unreadable')) return 'unreadable'
+  return [exec, check].includes('returned') ? 'ran' : phase === 'open' ? 'unrecorded' : 'queued'
 }
 
 // Why a ticket that did not fail its own check is not committed, as the engine return and the close record give it.
@@ -112,25 +116,34 @@ function modelOf(teamMode, duty, splitField) {
   return unavailable('no staffing entry in profiles/team-mode.json')
 }
 
-function execState(result, events, id, live, plan, problems, unsettled) {
-  if (result?.workerStatus === 'skipped' || result?.workerStatus === 'check_only' || (!result && plan.checkOnly === true)) return 'notRun'
-  if (result) return WORKER[result.workerStatus] ?? 'failed'
-  if (problems.ret) return 'unreadable'
-  if (live?.windows.exec) return live.active && live.step === 'exec' ? 'running' : 'returned'
-  if (unsettled) return 'unreadable'
-  const own = events.filter(e => e.assignmentId?.startsWith(`${id}.exec.`))
-  return own.some(e => e.type === 'start') ? 'running' : 'pending'
+const JOURNAL_SRC = 'settlement.json ticketRecords[].journal'
+const lastEvent = (events, id, duty) => events.findLast(e => e.assignmentId?.startsWith(`${id}.${duty}.`))
+const attemptIn = event => event.assignmentId.split('.').at(-1)
+// A worker's close "candidate" says only that it did not report itself blocked.
+const CLOSED = { exec: { blocked: 'blocked' }, check: { pass: 'done', fail: 'failed', blocked: 'unproven' } }
+
+// The state of both engine steps, from the first of these that speaks of them: the engine's return, the step's last journal event, a settled call, the tool activity.
+// `called`: the steps with a settled call, which ran whatever else is lost.
+function stepStates({ result, last, live, plan, problems, unsettled, called }) {
+  if (result) return returnedStates(result)
+  const stateOf = duty => {
+    const event = last[duty]
+    if (problems.ret ?? unsettled) return 'unreadable'
+    if (event?.type === 'close') return CLOSED[duty][event.outcome] ?? 'unreadable'
+    if (event?.type === 'start') return 'running'
+    if (called[duty]) return 'unreadable'
+    return live?.windows[duty] ? (live.active && live.step === duty ? 'running' : 'returned') : 'pending'
+  }
+  const exec = plan.checkOnly === true ? 'notRun' : stateOf('exec')
+  // The journal closes the check of a blocked worker with "fail" too: without the return it is not known whether it judged anything.
+  return { exec, check: exec === 'blocked' && last.check?.outcome === 'fail' ? 'unreadable' : stateOf('check') }
 }
 
-function checkState(result, exec, live, problems) {
-  if (problems.ret) return 'unreadable'
-  if (!result && live?.windows.check) return live.active ? 'running' : 'returned'
-  if (!result) return 'pending'
-  if (result.workerStatus === 'skipped') return 'notRun'
-  const state = VERIFIER[result.verificationStatus]
+function returnedStates(result) {
+  if (result.workerStatus === 'skipped') return { exec: 'notRun', check: 'notRun' }
+  const exec = result.workerStatus === 'check_only' ? 'notRun' : WORKER[result.workerStatus] ?? 'failed', state = VERIFIER[result.verificationStatus]
   // A verifier that stopped on "no candidate" ran no command: grey, not a red verdict.
-  if (exec === 'blocked' && state === 'failed' && !(result.verifier?.commandsRun ?? []).length) return 'stopped'
-  return state ?? 'pending'
+  return { exec, check: exec === 'blocked' && state === 'failed' && !(result.verifier?.commandsRun ?? []).length ? 'stopped' : state ?? (checkerCalled(result) ? 'unreadable' : 'pending') }
 }
 
 function commitState(status, committed, planned, run) {
@@ -163,7 +176,7 @@ function engineStep(c, duty, wrapper, wrapperKey, outputKey) {
   return {
     wrapper: wrapper ? available(wrapper, `batch.json args.plan[].${wrapperKey}`) : unavailable('no plan entry'),
     model: modelOf(c.run.teamMode, duty, split),
-    event: { text: c.run.settlement?.problem ? 'Unavailable' : eventText(c.events, `${c.id}.${duty}.${c.result?.attempts ?? 1}`), at: activity.at, atKind: 'first-tool-call' },
+    event: { text: c.run.settlement?.problem ? 'Unavailable' : eventText(c.events, `${c.id}.${duty}.${c.result?.attempts ?? (c.last[duty] ? attemptIn(c.last[duty]) : 1)}`), at: activity.at, atKind: 'first-tool-call' },
     elapsedMs: activity.elapsedMs,
     runningSince: c.live && c[duty] === 'running' && c.run.phase === 'open' ? activity.at : notApplicable('the step is not running'),
     tokens: tokensOf(calls, c.run.settlement, SETTLE_SRC, c.running?.[duty], c.run.running),
@@ -179,7 +192,7 @@ function execNode(c) {
     state: c.exec,
     attempt: c.attempt,
     activity: result?.worker?.outcome ? available(result.worker.outcome, 'return.json results[].worker.outcome')
-      : c.exec === 'running' ? derived(LIVE_TEXT.running, c.live.source) : c.exec === 'returned' ? derived(LIVE_TEXT.returned, c.live.source)
+      : c.exec === 'running' ? derived(LIVE_TEXT.running, c.last.exec ? JOURNAL_SRC : c.live.source) : c.exec === 'returned' ? derived(LIVE_TEXT.returned, c.live.source)
       : c.exec === 'notRun' ? notApplicable(c.plan.checkOnly === true || result?.workerStatus === 'check_only' ? CHECK_ONLY : NOT_RUN) : unavailable(c.run.problems.ret ?? 'no worker result yet'),
     detail: result?.worker?.notes ? available(result.worker.notes, 'return.json results[].worker.notes') : unavailable(c.run.problems.ret ?? 'no worker notes'),
     files: result ? available(result.worker?.filesTouched ?? [], 'return.json results[].worker.filesTouched') : unavailable(c.run.problems.ret ?? 'no worker result yet'),
@@ -200,7 +213,7 @@ function checkNode(c) {
     state: c.check,
     attempt: c.check === 'unreadable' || (c.check !== 'pending' && hasValue(c.attempt)) ? c.attempt : unavailable('not dispatched'),
     activity: verifier?.summary ? available(verifier.summary, 'return.json results[].verifier.summary')
-      : c.check === 'running' ? derived(LIVE_TEXT.checking, c.live.source) : c.check === 'returned' ? derived(LIVE_TEXT.returned, c.live.source)
+      : c.check === 'running' ? derived(LIVE_TEXT.checking, c.last.check ? JOURNAL_SRC : c.live.source) : c.check === 'returned' ? derived(LIVE_TEXT.returned, c.live.source)
       : c.check === 'notRun' ? notApplicable(NOT_RUN) : unavailable(c.run.problems.ret ?? 'no verifier result yet'),
     detail: verifier ? available(commands || 'No verification command was run.', 'return.json results[].verifier.commandsRun') : unavailable(c.run.problems.ret ?? 'no verifier result yet'),
     failures: verifier?.failures ?? [],
@@ -234,10 +247,11 @@ function commitNode(c) {
 }
 
 // Before the engine returns, the write-boundary log says which ticket's agents worked (live.mjs).
+const ENDED = ['closed', 'committed', 'archived']
 function liveOf(run, id, result) {
   const windows = !result && run.progress?.windows.get(id)
   if (!windows) return null
-  return { active: run.progress.activeId === id, ran: run.progress.activeId !== id, step: run.progress.step, windows, source: run.progress.source }
+  return { active: run.progress.activeId === id && !ENDED.includes(run.phase), step: run.progress.step, windows, source: run.progress.source }
 }
 
 function context(spec, run) {
@@ -248,17 +262,19 @@ function context(spec, run) {
   const commit = (run.commits?.commits ?? []).find(c => c.ticket === id && /^[a-f0-9]{40}$/.test(c.sha ?? '')) ?? null
   const events = journalOf(run.settlement, id)
   const plan = run.batch.args?.plan?.find(p => p.ticket === id) ?? {}
-  const exec = execState(result, events, id, live, plan, run.problems, run.settlement?.problem), noResult = unavailable(run.problems.ret ?? 'no engine result yet')
-  const status = statusOf({ result, afterTicket, committed: Boolean(commit), phase: run.phase, live })
+  const last = result ? {} : { exec: lastEvent(events, id, 'exec'), check: lastEvent(events, id, 'check') }, journaled = run.problems.ret ? null : last.exec ?? last.check
+  const checked = settledCalls(run.settlement, id, 'check').length > 0, called = { exec: checked || settledCalls(run.settlement, id, 'exec').length > 0, check: checked }
+  const { exec, check } = stepStates({ result, last, live, plan, problems: run.problems, unsettled: run.settlement?.problem, called }), noResult = unavailable(run.problems.ret ?? 'no engine result yet')
+  const status = statusOf({ result, afterTicket, committed: Boolean(commit), phase: run.phase, exec, check })
   return {
-    id, spec, run, result, afterTicket, commit, events, exec, live, running: run.running?.byTicket.get(id) ?? null,
-    check: checkState(result, exec, live, run.problems),
+    id, spec, run, result, afterTicket, commit, events, last, exec, check, live, running: run.running?.byTicket.get(id) ?? null,
     noResult, notClosed: unavailable(run.problems.after ?? 'batch not closed yet'),
     planned: (run.after?.commits ?? []).some(c => c.ticket === id),
     status: shownStatus(status, run.problems), closeNote: closeNoteOf(status, result, afterTicket),
     commitProblem: commit ? undefined : run.problems.outcome ?? run.problems.commits,
     plan,
     attempt: result ? available(result.attempts, 'return.json results[].attempts')
+      : journaled ? derived(attemptIn(journaled), JOURNAL_SRC)
       : live ? derived(1, 'batch.json args.maxAttemptsPerTicket is 1') : noResult,
   }
 }

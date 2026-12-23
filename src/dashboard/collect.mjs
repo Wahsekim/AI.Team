@@ -8,6 +8,7 @@ import { RECORDS, BATCH_FILE, ARCHIVE } from '../router-worker/batch.mjs'
 import { LOG_FILE } from '../router-worker/write-boundary.mjs'
 import { available, derived, counting, notApplicable, unavailable, hasValue, UNSETTLED } from './model.mjs'
 import { factsOf, kitRunOf } from './batch-facts.mjs'
+import { contain, unshownBatch, withProblem } from './contain.mjs'
 import { deriveTicket } from './ticket.mjs'
 import { roundsFromLog, liveProgress, runningTokens } from './live.mjs'
 import { readQuota, QUOTA_FILE } from './quota.mjs'
@@ -22,6 +23,8 @@ import { FINDINGS_FILE, readFindings } from '../findings/record.mjs'
 import { firstScreen } from './first-screen.mjs'
 import { externalOfBatch } from './external.mjs'
 import { yieldRows } from './review-yield.mjs'
+import { firstScreenSection } from './render-first-screen.mjs'
+import { reviewYieldBlock } from './render-review-yield.mjs'
 
 const MODE_FILE = 'profiles/team-mode.json'
 const PROJECT_FILE = 'profiles/project.md'
@@ -29,11 +32,6 @@ const LIFECYCLE_FILE = 'agents/lifecycle.md'
 const MEASURE_SPAWN = fileURLToPath(new URL('../../scripts/measure-spawn.mjs', import.meta.url))
 const SETTLED_WHEN = 'figure exists at settlement, after the batch closes'
 const ARTIFACTS = ['batch.json', 'return.json', 'after.json', 'settlement.json', 'commits.json', 'commit.json', 'reviews.json', 'abandoned.json']
-
-function readJSON(path) {
-  if (!existsSync(path)) return null
-  return JSON.parse(readFileSync(path, 'utf8'))
-}
 
 // Only first and last tool-call times are read, so a replayed line changes nothing.
 function readLog(path) {
@@ -44,7 +42,7 @@ function readLog(path) {
 }
 
 // The open batch lives at the root under rw-batch*.json; archived ones under batches/<runId>/.
-// "Latest" is by closedAt (fallback openedAt), never by file mtime.
+// "Latest" is by closedAt (fallback openedAt, then placeOf), never by file mtime.
 function batchLocations(inst) {
   const archive = join(inst, ARCHIVE)
   const archived = existsSync(archive)
@@ -66,16 +64,23 @@ function readOr(read, file) {
 const recordsOrNone = list => list === undefined || (Array.isArray(list) && list.every(entry => entry !== null && typeof entry === 'object'))
 
 function checkedSettlement(settlement) {
-  for (const key of ['tickets', 'calls', 'ticketRecords']) if (!recordsOrNone(settlement?.[key])) throw new Error(`${key} is not a list of records`)
-  if (!(settlement?.ticketRecords ?? []).every(entry => recordsOrNone(entry.journal?.events))) throw new Error('journal.events is not a list of records')
+  for (const key of ['tickets', 'calls', 'ticketRecords']) if (!recordsOrNone(settlement[key])) throw new Error(`${key} is not a list of records`)
+  if (!(settlement.ticketRecords ?? []).every(entry => recordsOrNone(entry.journal?.events))) throw new Error('journal.events is not a list of records')
   return settlement
 }
 
-// Every batch record is read here: { rel, data }, data null when it is absent; one that cannot be read has a problem and no data.
-function readRecordOf(inst, loc, name) {
-  const rel = loc.file(name) ?? null, checked = name === 'settlement.json' ? checkedSettlement : record => record
-  return { rel, data: null, ...(rel ? readOr(() => ({ data: checked(readJSON(join(inst, rel))) }), rel) : {}) }
+function parsedRecord(text) {
+  const record = JSON.parse(text)
+  if (record === null || typeof record !== 'object' || Array.isArray(record)) throw new Error('not a JSON object')
+  return record
 }
+
+// The team mode and every batch record are read here: { rel, data }, data null when it is absent; one that cannot be read has a problem and no data.
+function readRecordAt(inst, rel, checked = record => record) {
+  const path = rel && join(inst, rel)
+  return { rel, data: null, ...(path && existsSync(path) ? readOr(() => ({ data: checked(parsedRecord(readFileSync(path, 'utf8'))) }), rel) : {}) }
+}
+const readRecordOf = (inst, loc, name) => readRecordAt(inst, loc.file(name) ?? null, name === 'settlement.json' ? checkedSettlement : undefined)
 const present = record => Boolean(record.data || record.problem)
 const settlementOf = record => (record.problem ? { problem: record.problem } : record.data)
 
@@ -83,12 +88,23 @@ function readBatch(inst, loc) {
   const rec = Object.fromEntries(ARTIFACTS.map(name => [name, readRecordOf(inst, loc, name)]))
   // A close that died leaves its claim in after.json (batch-close.mjs): the batch has no close record yet.
   if (rec['after.json'].data?.stage === 'batch-closing') rec['after.json'].data = null
+  rec.open = loc.kind === 'open'
+  rec.folder = rec.open ? BATCH_FILE : loc.dir
   rec.externalPath = loc.file('external.json')
-  rec.runId = rec['batch.json'].data?.runId ?? loc.runId ?? BATCH_FILE
+  rec.runId = [rec['batch.json'].data?.runId, loc.runId].find(runId => typeof runId === 'string') ?? BATCH_FILE
   return rec
 }
 
-const stamp = rec => rec['after.json'].data?.closedAt ?? rec['batch.json'].data?.openedAt ?? ''
+// The kit ends a run id with the time it opened the batch, in base 36 (batch.mjs).
+function openedInName(runId) {
+  const at = /^rw-[a-f0-9]+-L\d+-([a-z0-9]{8})$/.exec(runId)?.[1]
+  return at && new Date(parseInt(at, 36)).toISOString()
+}
+const isTime = value => typeof value === 'string' && !Number.isNaN(Date.parse(value))
+const firstTime = (...values) => values.find(isTime)
+// Where a batch whose own times cannot be read stands among the others; the open batch is the latest.
+const placeOf = rec => rec.open ? '9999' : openedInName(rec.runId) ?? firstTime(rec['abandoned.json'].data?.archivedAt, rec['commit.json'].data?.committedAt, rec['settlement.json'].data?.settledAt) ?? ''
+const stamp = rec => firstTime(rec['after.json'].data?.closedAt, rec['batch.json'].data?.openedAt) ?? placeOf(rec)
 // A batch with no time to place it by may be a later one than the batch shown.
 const unplaced = recs => recs.filter(rec => !stamp(rec)).map(rec => rec['batch.json'].problem ?? rec['after.json'].problem).find(Boolean)
 
@@ -103,29 +119,36 @@ const unreadOf = rec => ARTIFACTS.filter(name => name !== 'settlement.json' && r
 // A batch settled with settle --not-metered has a settlement but no figure in it.
 const settledFigure = (value, source, problem = 'not metered') => (Number.isFinite(value) ? available(value, source) : unavailable(problem, source))
 
+const folderOf = runId => `${ARCHIVE}/${runId}`
+
 // What rw-batch.mjs status reads of each batch from its sealed records, by runId. The archived run wins over the records a close leaves in the root.
-function statusesOf(inst) {
+function statusesOf(inst, report) {
   const runs = [readOpenBatch(inst), ...readArchive(inst)].filter(Boolean)
-  return new Map(runs.map(run => [run.runId, readOr(() => batchStatus(run), `the sealed records of ${run.runId}`)]))
+  return new Map(runs.map(run => [run.runId, contain(report, run.open ? BATCH_FILE : folderOf(run.runId), () => batchStatus(run), problem => ({ problem }))]))
 }
 const statusOf = (statuses, runId) => statuses.problem ? statuses : statuses.get(runId) ?? { problem: 'rw-batch.mjs status finds no sealed batch of this run' }
 
 // Every batch of the instance, oldest first, one per runId, so a halted one stays visible after the next opens.
-function historyOf(recs, statuses) {
-  const byRun = new Map(recs.map(rec => [rec.runId, rec])), stamp = rec => rec['batch.json'].data?.openedAt ?? rec['after.json'].data?.closedAt ?? ''
+function historyOf(recs, statuses, leftOut, report) {
+  const byRun = new Map(recs.map(rec => [rec.runId, rec])), stamp = rec => firstTime(rec['batch.json'].data?.openedAt, rec['after.json'].data?.closedAt) ?? placeOf(rec)
   return [...byRun.values()].sort((a, b) => stamp(a).localeCompare(stamp(b))).map(rec => {
-    const batch = rec['batch.json'].data, ret = rec['return.json'].data, after = rec['after.json'].data, s = settlementOf(rec['settlement.json'])
-    const { phase, made, problems } = factsOf(rec)
-    const halt = ret?.haltReason && ret.haltReason !== 'count-complete' ? ret.haltReason.split(':')[0] : null
-    return {
-      runId: rec.runId, phase, openedAt: batch?.openedAt ?? null, halt, haltProblem: problems.ret,
-      tickets: batch ? (batch.tickets ?? []).length : null,
-      passed: after ? after.tickets.filter(t => t.status === 'passed').length : null,
-      commits: problems.commits ? null : made.length,
-      tokens: s ? settledFigure(s.run?.totalTokens, `${rec['settlement.json'].rel} run.totalTokens`, s.problem) : counting('settlement.json', 'not settled yet'),
-      status: statusOf(statuses, rec.runId), unread: unreadOf(rec),
-    }
+    const { runId, folder } = rec, unread = [...unreadOf(rec), ...(leftOut.has(folder) ? [leftOut.get(folder)] : [])]
+    return contain(report, folder, () => ({ ...listedBatch(rec, statuses), unread }), problem => unshownBatch({ runId, folder, unread }, problem))
   })
+}
+
+function listedBatch(rec, statuses) {
+  const batch = rec['batch.json'].data, ret = rec['return.json'].data, after = rec['after.json'].data, s = settlementOf(rec['settlement.json'])
+  const { phase, made, problems } = factsOf(rec)
+  const halt = ret?.haltReason && ret.haltReason !== 'count-complete' ? ret.haltReason.split(':')[0] : null
+  return {
+    runId: rec.runId, folder: rec.folder, phase, openedAt: batch?.openedAt ?? null, halt, haltProblem: problems.ret,
+    tickets: batch ? (batch.tickets ?? []).length : null,
+    passed: after ? after.tickets.filter(t => t.status === 'passed').length : null,
+    commits: problems.commits ? null : made.length,
+    tokens: s ? settledFigure(s.run?.totalTokens, `${rec['settlement.json'].rel} run.totalTokens`, s.problem) : counting('settlement.json', 'not settled yet'),
+    status: statusOf(statuses, rec.runId),
+  }
 }
 
 // Settled tokens per ticket over every batch it ran in, one figure per runId.
@@ -208,7 +231,7 @@ function collectBatch(inst, rec, ctx) {
     : notClosed
   const activeTicketId = ret ? haltTicket(ret) : progress?.activeId ?? null
   return {
-    runId: batch.runId,
+    runId: batch.runId, folder: rec.folder,
     phase,
     branch: batch.branch ? available(batch.branch, 'batch.json branch') : unavailable('no branch recorded'),
     openedAt: available(batch.openedAt, 'batch.json openedAt'),
@@ -249,7 +272,7 @@ function collectBatch(inst, rec, ctx) {
     blockers: after ? available(after.account?.blockers ?? [], 'after.json account.blockers') : notClosed,
     next: next.problem ? unavailable(next.problem) : next.lines ? available(next.lines, next.from) : notApplicable('no record gives a next step yet'),
     verification: Array.isArray(after?.verification?.commands) && after.verification.commands.length
-      ? available(after.verification.commands.map(c => ({ command: c.command, exit: c.again?.exit ?? c.exit, timedOut: Boolean(c.again?.timedOut ?? c.timedOut) })), 'after.json verification.commands (the kit, on the tree it commits)')
+      ? available(after.verification.commands.map(c => ({ command: c.command, exit: (c.again ?? c).exit, timedOut: Boolean((c.again ?? c).timedOut) })), 'after.json verification.commands (the kit, on the tree it commits)')
       : after ? notApplicable(after.verification?.reason ?? 'the kit ran no verification for this batch') : notClosed,
     checkRuns: after?.checkRuns ? available(after.checkRuns.commands, 'after.json checkRuns (whole batch: the log does not say which ticket a run was for)')
       : problems.after ? notClosed : notApplicable('no checker run count in after.json'),
@@ -313,79 +336,102 @@ function attendedWork(inst) {
   return derived({ afterBatch: last !== -1, entries }, `${LIFECYCLE_FILE}: ## [NNN] entries after the last ### BATCH header`)
 }
 
+const drawnReviews = (runs, lines, decided) => reviewYieldBlock({ rows: yieldRows({ runs, lines, decided }), problems: [] })
+
 // One archived run's reviews; none for a run without any, and for a smoke, which tests the kit.
-function reviewedRun(inst, archived) {
-  const file = `${ARCHIVE}/${archived.runId}/reviews.json`
+function reviewedRun(inst, archived, report) {
+  const file = `${folderOf(archived.runId)}/reviews.json`
   if (!existsSync(join(inst, file))) return []
-  try {
-    const run = trusted(archived), { data: kept } = readRecordOf(inst, { file: name => `${ARCHIVE}/${archived.runId}/${name}` }, 'reviews.json')
+  return contain(report, folderOf(archived.runId), () => {
+    const run = trusted(archived), { data: kept } = readRecordOf(inst, { file: name => `${folderOf(archived.runId)}/${name}` }, 'reviews.json')
     if (run.kind === 'smoke') return []
-    if (run.kind !== 'business') return [{ problem: `${ARCHIVE}/${archived.runId}/batch.json` }]
+    if (run.kind !== 'business') return [{ problem: `${folderOf(archived.runId)}/batch.json` }]
     const sealed = kept?.runId === archived.runId && kept.entries.every(entry => intact(entry, 'review-verdict') && entry.runId === archived.runId)
-    const settlement = run.damaged.includes('settlement.json') ? [{ problem: `${ARCHIVE}/${archived.runId}/settlement.json` }] : []
-    return [sealed ? { entries: kept.entries, settlement: run.settlement } : { problem: file }, ...settlement]
-  } catch { return [{ problem: file }] }
+    const settlement = run.damaged.includes('settlement.json') ? [{ problem: `${folderOf(archived.runId)}/settlement.json` }] : []
+    const reviews = { entries: kept?.entries, settlement: run.settlement }
+    if (sealed) drawnReviews([reviews], [], null)
+    return [sealed ? reviews : { problem: file }, ...settlement]
+  }, () => [{ problem: file }])
 }
 
-function readReviewYield(inst) {
-  const runs = readArchive(inst).flatMap(run => reviewedRun(inst, run)), between = linesByKind(inst)
+function readReviewYield(inst, report) {
   let decided = null
   try { decided = decisionsOf(inst) } catch { /* named in problems */ }
+  const runs = readArchive(inst).flatMap(run => reviewedRun(inst, run, report))
+  const lines = []
+  // Tried together with the files before it: the table puts the lines of all of them in one order.
+  const between = linesByKind(inst).map(found => (found.problem ? found : contain(report, found.file, () => { drawnReviews([], [...lines, ...found.lines], decided); lines.push(...found.lines); return found }, problem => ({ file: found.file, problem }))))
   return {
-    rows: yieldRows({ runs: runs.filter(run => !run.problem), lines: between.flatMap(found => found.lines ?? []), decided }),
+    rows: yieldRows({ runs: runs.filter(run => !run.problem), lines, decided }),
     problems: [...runs.filter(run => run.problem).map(run => run.problem), ...between.filter(found => found.problem).map(found => found.file), ...(decided ? [] : [DECISIONS_FILE])],
   }
 }
 
+// The archived runs whose figures can be drawn, and by folder why each other run is left out of them.
+function figuredRuns(inst, report) {
+  const leftOut = new Map(), none = { items: [] }
+  const runs = readArchive(inst).filter(run => contain(report, folderOf(run.runId), () => firstScreenSection(firstScreen({ archive: [run], findings: none, todos: none }), { rows: [], problems: [] }), problem => { leftOut.set(folderOf(run.runId), problem); return '' }))
+  return { runs, leftOut }
+}
+
+// A run left out is more likely one that failed, so figures without it would read better than the truth.
 // An archive whose only batches cannot be read is not one without a business run.
-function readFirstScreen(archived, inputs) {
+function readFirstScreen(archived, leftOut, inputs) {
+  const [unshown] = leftOut.values()
+  if (unshown) return { problem: unshown }
   const screen = firstScreen(inputs), problem = archived.map(rec => rec['batch.json'].problem).find(Boolean)
   return screen.periods || !problem ? screen : { problem }
 }
 
 export function collect(inst, opts = {}) {
-  const now = opts.now ?? new Date()
-  const teamMode = readJSON(join(inst, MODE_FILE))
-  const mode = teamMode?.mode ?? 'specialist'
+  const now = opts.now ?? new Date(), { report } = opts
+  const { data: teamMode, problem: modeProblem } = readRecordAt(inst, MODE_FILE)
+  const mode = modeProblem ? null : teamMode?.mode ?? 'specialist'
   const locs = batchLocations(inst)
   const settlements = mode === 'router-worker' ? settlementsOf(inst, locs) : []
   const archived = mode === 'router-worker' ? archivedBatches(inst, locs.archived) : []
-  const statuses = readOr(() => statusesOf(inst), 'the archive')
+  const statuses = readOr(() => statusesOf(inst, report), 'the archive')
+  const figured = readOr(() => figuredRuns(inst, report), 'the archive')
   const ctx = {
-    teamMode, now, log: readLog(join(inst, LOG_FILE)), split: readSplit(opts.transcripts),
+    teamMode, now, log: readLog(join(inst, LOG_FILE)).filter(line => isTime(line?.at)), split: readSplit(opts.transcripts),
     totals: settlements.find(s => s.problem) ?? ticketTotals(settlements), statuses, latestProblem: locs.open.length ? undefined : unplaced(archived),
   }
   const openRec = mode === 'router-worker' && locs.open.length ? readBatch(inst, locs.open[0]) : null
   const rec = openRec ?? archived.at(-1) ?? null
 
-  const batch = mode !== 'router-worker'
-    ? unavailable('specialist mode: engine results are not kept in the instance (a lifecycle-only view is a later slice)')
+  let unshown = null
+  const batch = modeProblem ? unavailable(modeProblem)
+    : mode !== 'router-worker' ? unavailable('specialist mode: engine results are not kept in the instance (a lifecycle-only view is a later slice)')
     : rec?.['batch.json'].problem ? unavailable(rec['batch.json'].problem)
-    : rec ? derived(collectBatch(inst, rec, ctx), rec['batch.json'].rel) : unavailable('no batch recorded in this instance')
+    : rec ? contain(report, rec.folder, () => derived(collectBatch(inst, rec, ctx), rec['batch.json'].rel), problem => { unshown = problem; return unavailable(problem) }) : unavailable('no batch recorded in this instance')
 
+  const history = historyOf([...archived, ...(openRec && present(openRec['batch.json']) ? [openRec] : [])], statuses, figured.leftOut ?? new Map(), report)
   return {
     schemaVersion: 1,
     collectedAt: now.toISOString(),
     timezone: opts.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     project: {
       ...projectName(inst, teamMode),
-      mode: teamMode ? available(`${mode}${teamMode.status ? ` · ${teamMode.status}` : ''}`, `${MODE_FILE} mode, status`) : derived('specialist', `no ${MODE_FILE}`),
+      mode: modeProblem ? unavailable(modeProblem) : teamMode ? available(`${mode}${teamMode.status ? ` · ${teamMode.status}` : ''}`, `${MODE_FILE} mode, status`) : derived('specialist', `no ${MODE_FILE}`),
     },
     quota: readQuota(inst, opts.quota, now),
     milestone: notApplicable('the instance declares no milestone scope'),
-    history: historyOf([...archived, ...(openRec && present(openRec['batch.json']) ? [openRec] : [])], statuses),
-    instanceTokens: mode === 'router-worker' ? instanceTokens(settlements) : unavailable('specialist mode keeps no settled batch'),
-    firstScreen: readOr(() => readFirstScreen(archived, { archive: readArchive(inst), findings: readOr(() => readFindings(inst), FINDINGS_FILE), todos: readOr(() => readRecord(inst), TODO_FILE) }), 'the archive'),
-    reviewYield: mode === 'router-worker' ? readReviewYield(inst) : { rows: [], problems: [] },
+    history: unshown ? withProblem(history, rec.folder, unshown) : history,
+    instanceTokens: mode === 'router-worker' ? instanceTokens(settlements) : unavailable(modeProblem ?? 'specialist mode keeps no settled batch'),
+    firstScreen: figured.problem ? figured : readOr(() => readFirstScreen(archived, figured.leftOut, { archive: figured.runs, findings: readOr(() => readFindings(inst), FINDINGS_FILE), todos: readOr(() => readRecord(inst), TODO_FILE) }), 'the archive'),
+    reviewYield: mode === 'router-worker' ? readReviewYield(inst, report) : { rows: [], problems: [] },
     attended: attendedWork(inst),
     todos: readTodos(inst),
     escalations: escalationTodos(inst),
     batch,
     sources: [
-      { name: 'team mode', path: MODE_FILE, found: Boolean(teamMode) },
+      { name: 'team mode', path: MODE_FILE, found: Boolean(teamMode ?? modeProblem) },
       { name: 'lifecycle', path: LIFECYCLE_FILE, found: existsSync(join(inst, LIFECYCLE_FILE)) },
-      { name: 'batch records', path: rec ? rec['batch.json'].rel : `${ARCHIVE}/`, found: Boolean(rec) },
-      { name: 'settlement', path: rec?.['settlement.json'].rel ?? 'settlement.json', found: Boolean(rec && present(rec['settlement.json'])) },
+      // Without the mode no batch is looked for, so none is missing.
+      ...(modeProblem ? [] : [
+        { name: 'batch records', path: rec ? rec['batch.json'].rel : `${ARCHIVE}/`, found: Boolean(rec) },
+        { name: 'settlement', path: rec?.['settlement.json'].rel ?? 'settlement.json', found: Boolean(rec && present(rec['settlement.json'])) },
+      ]),
       { name: 'tool-activity log', path: LOG_FILE, found: ctx.log.length > 0 },
       { name: 'quota', path: opts.quota ? 'quota file (--quota)' : QUOTA_FILE, found: Boolean(opts.quota) || existsSync(join(inst, QUOTA_FILE)) },
       { name: 'transcripts', path: opts.transcripts ? 'session dir (--transcripts)' : 'not given', found: Boolean(ctx.split?.rows) },

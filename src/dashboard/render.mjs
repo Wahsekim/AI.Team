@@ -1,7 +1,7 @@
 // Snapshot (model.mjs) -> one self-contained HTML page. Every instance string
 // goes through esc(); the page loads nothing from the network.
 import { readFileSync } from 'node:fs'
-import { NODE_STATES, hasValue, UNSETTLED } from './model.mjs'
+import { NODE_STATES, hasValue, notApplicable, unavailable, UNSETTLED } from './model.mjs'
 import { STRINGS as S } from './strings.mjs'
 import { icon } from './icons.mjs'
 import { batchSteps, focusStep } from './steps.mjs'
@@ -9,6 +9,7 @@ import { firstScreenSection } from './render-first-screen.mjs'
 import { esc } from './escape.mjs'
 import { USAGE_UNIT } from './external.mjs'
 import { duration, tickText, TICK_SCRIPT } from './tick.mjs'
+import { contain, unshownBatch, withProblem } from './contain.mjs'
 
 const CSS = readFileSync(new URL('./style.css', import.meta.url), 'utf8')
 const CLIENT = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
@@ -174,18 +175,18 @@ const NOTES = {
 }
 // The parts of a batch's status a reader must know, as [label, html]; a verified, metered batch has none.
 function recordNotes({ status, unread }) {
-  const problems = [...(status.problem ? [status.problem] : []), ...unread], records = problems.length ? [[S.record.records, S.record.unknown(esc(problems.join('; ')))]] : []
+  const problems = [...new Set([...(status.problem ? [status.problem] : []), ...unread])], records = problems.length ? [[S.record.records, S.record.unknown(esc(problems.join('; ')))]] : []
   return status.problem ? records : [...records, ...Object.entries(NOTES).flatMap(([part, said]) => (said[status[part].state] ? [[S.record[part], said[status[part].state](status[part])]] : []))]
 }
 
-function historyList(history, currentId, t) {
+function historyList(history, currentId, t, report) {
   const item = h => {
     const outcome = h.phase === 'open' ? 'open' : h.haltProblem ? S.unavailable : h.halt ? `halted · ${esc(h.halt)}` : `${h.passed ?? '?'} of ${h.tickets ?? '?'} passed`
     const made = abortedCommitted(h.status), commits = made ? `committed ${S.record.ofTickets(made.n, made.of)}` : `${h.commits ?? '?'} commit${h.commits === 1 ? '' : 's'}`
     const notes = recordNotes(h).map(([label, text]) => `<span>${label}: ${text}</span>`).join('')
     return `<li class="${h.runId === currentId ? 'current' : ''}" data-history="${esc(h.runId)}" data-phase="${h.phase}"><span class="history-run">${esc(h.runId)}</span><span class="muted">${h.openedAt ? esc(t.date.format(new Date(h.openedAt))) : '?'} · ${esc(made ? S.record.archivedPhase : S.batchPhase[h.phase === 'archived' && h.commits === null ? 'unknown' : h.phase])}</span><span>${outcome} · ${commits}</span>${notes}<span class="num">${field(h.tokens, int, { reason: true })}</span></li>`
   }
-  return `<ol class="history">${[...history].reverse().map(item).join('')}</ol>`
+  return `<ol class="history">${[...history].reverse().map(h => contain(report, h.folder, () => item(h), problem => item(unshownBatch(h, problem)))).join('')}</ol>`
 }
 
 const tone = state => NODE_STATES[state].tone
@@ -231,7 +232,7 @@ function lane(tk, at, selected, waits, t) {
     waits: waits.get(`${tk.id}.${n.key}`),
   }))
   const { back, note } = rework(tk)
-  return `<div class="lane" data-ticket="${esc(tk.id)}"><div class="lane-head"><span class="lane-id">${esc(tk.id)}</span><span class="lane-title">· ${esc(tk.title)}</span></div>
+  return `<div class="lane" data-ticket="${esc(tk.id)}"><div class="lane-head"><span class="lane-id">${esc(tk.id)}</span>${tk.title ? `<span class="lane-title">· ${esc(tk.title)}</span>` : ''}</div>
 <div class="lane-nodes">${cards[0]}<span class="link"><span class="arrow" aria-hidden="true"></span>${back}</span>${cards[1]}</div>
 <div class="lane-foot"><span class="status-chip ${statusTone(tk.status)}" data-status="${tk.status}">${S.ticketStatus[tk.status]}</span>${tk.closeNote ? `<span class="rework-note" data-close-note>${esc(S.closeNote[tk.closeNote.kind](tk.closeNote.tickets.join(', ')))}</span>` : ''}${note}</div></div>`
 }
@@ -305,7 +306,7 @@ function stepPanel(tk, n, id, hidden, t) {
   ])
   const body = `<div class="section-label">Current activity</div><p class="activity">${field(n.activity, String, { reason: true })}</p>${detailBlock(n)}
 ${eventRow(n.event, t)}${goalBlock(tk)}${artifacts(n.artifacts)}`
-  return panel({ id, hidden, key: n.key, context: `${esc(tk.id)} · ${esc(tk.title)}`, state: n.state, body, facts })
+  return panel({ id, hidden, key: n.key, context: esc(tk.title ? `${tk.id} · ${tk.title}` : tk.id), state: n.state, body, facts })
 }
 
 const answeredBy = v => (v.provider ? ` (${esc(v.provider)})` : v.fallback ? ` (internal after fallback: ${esc(v.fallback.code)})` : '')
@@ -376,23 +377,23 @@ function ticketEvidence(tk) {
     : `<p>${field(r.checkerCommands, String, { reason: true })}</p>`
   const reviewers = known(r.reviewers) ? `<dt>Reviewers</dt><dd>${verdicts(tk)}</dd>` : ''
   const commits = `<dt>Commit</dt><dd>${r.commits.length ? r.commits.map(sha => `<code>${esc(sha.slice(0, 12))}</code>`).join(', ') : r.commitProblem ? S.unavailable : 'none'}</dd>`
-  return `<section class="review" data-ticket="${esc(tk.id)}"><div class="inspect-head"><div class="flex wrap">${icon('shield-check')}<h2 class="inspect-title">${esc(tk.id)}</h2><span class="muted">${esc(tk.title)}</span></div><span class="muted num">ticket tokens ${field(tk.tokens, int, { reason: true })} · ${S.tokensUnit} · output ${field(tk.outputTokens, int)} · engine meter${allRuns(tk)}</span></div>
+  return `<section class="review" data-ticket="${esc(tk.id)}"><div class="inspect-head"><div class="flex wrap">${icon('shield-check')}<h2 class="inspect-title">${esc(tk.id)}</h2>${tk.title ? `<span class="muted">${esc(tk.title)}</span>` : ''}</div><span class="muted num">ticket tokens ${field(tk.tokens, int, { reason: true })} · ${S.tokensUnit} · output ${field(tk.outputTokens, int)} · engine meter${allRuns(tk)}</span></div>
 <div class="review-body"><dl class="review-facts">${estimate}${authorized}${methods}${reviewers}${commits}</dl><div><div class="section-label">Checker commands</div>${checker}</div></div></section>`
 }
 
 function reviewEvidence(batch) {
   const runs = batch.checkRuns.value ? `<p class="muted">Checker runs the hook logged, whole batch: ${batch.checkRuns.value.map(c => `${esc(c.command)} ${int(c.seen)} of ${int(c.needed)}`).join(' · ')}</p>` : ''
-  const kit = known(batch.verification) ? `<div class="section-label">${S.record[batch.kitRun]}</div>${batch.verification.value ? commandList(batch.verification.value, c => (c.timedOut ? 'timed out' : `exit ${c.exit}`)) : `<p>${field(batch.verification, String, { reason: true })}</p>`}` : ''
+  const kit = known(batch.verification) ? `<div class="section-label">${S.record[batch.kitRun]}</div>${batch.verification.value ? commandList(batch.verification.value, c => (c.timedOut ? 'timed out' : `exit ${c.exit ?? 'unknown'}`)) : `<p>${field(batch.verification, String, { reason: true })}</p>`}` : ''
   return `${batch.tickets.map(ticketEvidence).join('')}<div class="evidence-batch">${runs}${kit}<p class="muted">${S.noLinks}</p></div>`
 }
 
-function more(snap, t) {
+function more(snap, t, report) {
   const batch = snap.batch.value, a = snap.attended.value
   const panels = [
     batch && ['review', S.more.review, reviewEvidence(batch)],
     batch && ['batch', S.more.batch, batchDetails(snap, batch, t)],
     a && ['attended', `${S.more.attended} · ${int(a.entries.length)}`, attendedList(a)],
-    snap.history.length > (batch ? 1 : 0) && ['history', `${S.more.history} · ${int(snap.history.length)}`, historyList(snap.history, batch?.runId, t)],
+    snap.history.length > (batch ? 1 : 0) && ['history', `${S.more.history} · ${int(snap.history.length)}`, historyList(snap.history, batch?.runId, t, report)],
     known(snap.quota) && ['quota', S.more.quota, quotaDetail(snap, t)],
   ].filter(Boolean)
   const button = ([key, label]) => `<button class="more-button" data-more="${key}" aria-expanded="false" aria-controls="more-${key}">${icon('chevron-right')}${label}</button>`
@@ -454,8 +455,22 @@ function footer(snap, t, refresh) {
   return `<footer class="footer"><span><strong>${S.collected} ${ticking('up', snap.collectedAt, t)} ${S.ago}</strong> · ${esc(t.date.format(new Date(snap.collectedAt)))} · ${esc(snap.timezone)} · ${mode}</span><span>Sources found: ${esc(found.join(', ') || 'none')} · missing: ${esc(missing.join(', ') || 'none')}</span></footer>`
 }
 
-// `refresh` (seconds) makes the page reload itself, for a file that --watch keeps rewriting.
-export function render(snap, { refresh = null } = {}) {
+// `refresh` (seconds) makes the page reload itself, for a file that --watch keeps rewriting. `report`: see contain.mjs.
+export function render(snap, { refresh = null, report } = {}) {
+  const batch = snap.batch.value
+  return batch ? contain(report, batch.folder, () => pageOf(snap, refresh, report), problem => pageOf({ ...snap, batch: unavailable(problem), history: withProblem(snap.history, batch.folder, problem) }, refresh, report)) : pageOf(snap, refresh, report)
+}
+
+// The page when nothing of the instance can be shown: it takes the reason alone.
+export function unshownPage(problem, { now = new Date(), timezone = Intl.DateTimeFormat().resolvedOptions().timeZone, refresh = null }) {
+  const none = unavailable(problem)
+  return pageOf({
+    collectedAt: now.toISOString(), timezone, project: { name: none, mode: none }, quota: notApplicable(null), milestone: notApplicable(null),
+    history: [], firstScreen: { problem }, reviewYield: { rows: [], problems: [] }, attended: none, todos: none, escalations: none, batch: none, sources: [],
+  }, refresh)
+}
+
+function pageOf(snap, refresh, report) {
   const t = { now: Date.parse(snap.collectedAt), clock: timeFormat(snap.timezone, 'clock'), date: timeFormat(snap.timezone, 'date'), short: timeFormat(snap.timezone, 'short') }
   const title = snap.project.name.value ? `AI.Team · ${snap.project.name.value}` : 'AI.Team dashboard'
   const batch = snap.batch.value, steps = batch ? batchSteps(batch) : []
@@ -464,6 +479,6 @@ export function render(snap, { refresh = null } = {}) {
   return `<!doctype html>
 <html lang="en"${refresh ? ` data-refresh="${Number(refresh)}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${CSP}"><title>${esc(title)}</title><style>${CSS}</style><script>${TICK_SCRIPT}${CLIENT}</script></head>
 <body><div class="dash" data-run="${esc(batch?.runId ?? '')}"><div class="top">${appbar(snap, t)}${projectLine(snap, t)}</div>
-<div class="panes"><div class="page" data-scroll="y"><div class="page-inner"><main class="main">${firstScreenSection(snap.firstScreen, snap.reviewYield)}${view}${more(snap, t)}</main>${footer(snap, t, refresh)}</div></div>${todoPanel(snap, waits.now, t)}</div></div></body></html>
+<div class="panes"><div class="page" data-scroll="y"><div class="page-inner"><main class="main">${firstScreenSection(snap.firstScreen, snap.reviewYield)}${view}${more(snap, t, report)}</main>${footer(snap, t, refresh)}</div></div>${todoPanel(snap, waits.now, t)}</div></div></body></html>
 `
 }
