@@ -402,6 +402,18 @@ function withinOutput(batch, limits) {
   need(5 * (total + share) < 4 * ceiling, `The tickets are estimated at ${total} output tokens; with the Guardian's share of ${share} that is ${total + share}, which reaches the engine's stop line of ${stopLine} (80% of the ceiling of ${ceiling}), where it stops dispatching and a check of written work is refused. Move tickets to a later batch, or split them into smaller tickets with "dependsOn" to keep their order. ${owner}`, 'BATCH_OUTPUT_OVER_STOP_LINE');
 }
 
+function archivesOf(instance) {
+  try { return readdirSync(join(instance, ARCHIVE), { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name); } catch (error) { need(error.code === 'ENOENT', `${ARCHIVE}/ cannot be listed (${error.code}): no archived batch could be checked. Nothing was started`); return []; }
+}
+const recordsOf = (instance, archives) => archives.filter(id => !id.startsWith('.')).map(id => ({ id, record: readJSON(join(instance, ARCHIVE, id, 'batch.json')) }));
+const ticketsOf = records => records.flatMap(({ record }) => Array.isArray(record?.tickets) ? record.tickets : []).filter(entry => typeof entry?.id === 'string');
+function verifiedMethods() {
+  try { return loadMethods(); } catch (error) { if (error instanceof MethodError) need(false, `The kit's method catalog cannot be verified (${error.message}); nothing was started. Restore the kit's pinned config/router-worker/catalog.json and agents/skill-packs/ files`); throw error; }
+}
+const checkForm = (batch, archived, choices) => checkBatch(batch, new Set(archived.map(entry => entry.id.toLowerCase())), choices);
+
+export const formRefusals = (instance, batch) => gather(() => checkForm(batch, ticketsOf(recordsOf(instance, archivesOf(instance))), methodChoices(verifiedMethods())));
+
 // A reviewer call past its authorization is only found at settle, after the work: a batch whose flagged tickets are estimated
 // to reach it is split before it runs. No review is lowered or skipped to make a batch fit.
 function withinReview(batch, review, authorization, history, routed) {
@@ -424,21 +436,19 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(beside || !standing?.periodic, betweenOpen(standing?.runId, smokeBatch(batch)));
     need(beside || !standing || stateOf(standing) !== 'review', `Batch ${plain(standing?.runId ?? '(unnamed)')} is in review: no batch opens until its review is over. Brief each reviewer with: rw-batch.mjs review-brief --reviewer <reviewer> --instance <instance-root>; or abort it with: rw-batch.mjs abort --instance <instance-root>`);
     // ADR 0010, amendment of 2026-11-18: a batch that ran is settled, or marked as not metered, before the next one opens.
-    let archives; try { archives = readdirSync(join(instance, ARCHIVE), { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name); } catch (error) { need(error.code === 'ENOENT', `${ARCHIVE}/ cannot be listed (${error.code}): no archived batch could be checked. Nothing was started`); archives = []; }
+    const archives = archivesOf(instance);
     // ADR 0012, decision 5: reviews an abort could not finalize are finalized here first; what is still owed holds only the tickets they cover.
     const owed = settleAborted(instance, archives.filter(id => !id.startsWith('.')));
     const disposal = archives.filter(id => !id.startsWith('.')).flatMap(id => disposeRun(instance, id, testOnlyBase));
     const unsettled = archives.filter(id => !id.startsWith('.') && exists(join(instance, ARCHIVE, id, 'after.json')) && !settles(readJSON(join(instance, ARCHIVE, id, 'settlement.json')), id)).sort();
     need(!unsettled.length, `The usage of ${unsettled.length === 1 ? 'batch' : 'batches'} ${unsettled.slice(0, 5).map(plain).join(', ')} was not settled. Settle it first: rw-batch.mjs settle METER.json --instance <instance-root> --run ${plain(unsettled[0])}; if it cannot be measured: rw-batch.mjs settle --not-metered "<reason>" --instance <instance-root> --run ${plain(unsettled[0])}`);
     // Each archive's batch record is read once here; one that cannot be read is kept, as null, for the commits made outside the kit.
-    const archivedAll = archives.filter(id => !id.startsWith('.')).map(id => ({ id, record: readJSON(join(instance, ARCHIVE, id, 'batch.json')) })), archivedRecords = archivedAll.filter(({ record }) => record && typeof record === 'object');
+    const archivedAll = recordsOf(instance, archives), archivedRecords = archivedAll.filter(({ record }) => record && typeof record === 'object');
     const pending = undelivered(instance, archivedAll);
     need(!pending, pending, 'PREVIOUS_BATCH_UNDELIVERED');
-    const archived = archivedRecords.flatMap(({ record }) => Array.isArray(record.tickets) ? record.tickets : []).filter(entry => typeof entry?.id === 'string');
-    let bundle;
-    try { bundle = loadMethods(); } catch (error) { if (error instanceof MethodError) need(false, `The kit's method catalog cannot be verified (${error.message}); nothing was started. Restore the kit's pinned config/router-worker/catalog.json and agents/skill-packs/ files`); throw error; }
-    const choices = methodChoices(bundle);
-    checkBatch(batch, new Set(archived.map(entry => entry.id.toLowerCase())), choices);
+    const archived = ticketsOf(archivedRecords);
+    const bundle = verifiedMethods(), choices = methodChoices(bundle);
+    checkForm(batch, archived, choices);
     const plan = planChecksOf({ instance, tickets: batch.tickets, productRoot });
     if (plan.refusal?.code === PLAN_REFUSED) problems.push(new Refusal(plan.refusal.reason, plan.refusal.code)); else need(!plan.refusal, plan.refusal?.reason);
     const unindexed = unindexedLessons(instance, batch.tickets);

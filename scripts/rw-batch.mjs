@@ -93,9 +93,9 @@
 //   replaces it. queued also prints the ticket content to complete: title, goal, acceptance and `origin`. A ticket with an origin
 //   is reviewed by the Architect on every path it changes; before refuses one whose candidate is not queued, and a fourth ticket of a scan.
 // plan-check DRAFT.json --instance <instance-root>   (the draft may also come last)
-//   Runs only the plan checks of profiles/plan-checks.json on a draft batch (batch-reference.md, "Plan checks") and prints each
+//   Runs before's check of the form of a draft batch and the plan checks of profiles/plan-checks.json (batch-reference.md, "Plan checks"), and prints each
 //   rule's mode, whether it applied and its findings. Writes nothing. Its own exit codes, a contract: 0 no finding or hints
-//   only, 1 a rule in refuse mode found something (each on stderr as "PLAN_CHECK_REFUSED <rule> <ticket>: ..."), 2 wrong arguments, a draft that cannot be read or a malformed configuration.
+//   only, 1 a rule in refuse mode found something (each on stderr as "PLAN_CHECK_REFUSED <rule> <ticket>: ...") or before would refuse the form (each as "BATCH_REFUSED ..."), 2 wrong arguments, a draft that cannot be read or a malformed configuration.
 // attest ATTESTATION.json --instance <instance-root> --observer "<who>" --coverage <attended|partial|unknown> [--q3 "<event>" ...] [--q4 "<event>" ...] [--notes "<text>"] [--run <run id>]
 //   Writes the PM's attestation of the run for reconcile-run.mjs --monitoring: the run id and the interval, from before to after, from
 //   the batch's records (the open batch once after closed it, or the archived batch --run names); the rest is the PM's word. Refuses,
@@ -113,7 +113,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beforeBatch, abortBatch, BATCH_FILE, LAUNCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, ARCHIVE } from '../src/router-worker/batch.mjs';
+import { beforeBatch, abortBatch, formRefusals, BATCH_FILE, LAUNCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, ARCHIVE } from '../src/router-worker/batch.mjs';
 import { afterBatch, commitBatch } from '../src/router-worker/batch-close.mjs';
 import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { afterReceipt, settleReceipt } from '../src/router-worker/receipts.mjs';
@@ -164,6 +164,8 @@ if (process.argv[2] === 'plan-check') {
   const fail = reason => { console.error(reason); process.exit(2); };
   if (!file || !root || root.startsWith('--') || extra.length) fail(usage());
   let draft; try { draft = JSON.parse(readFileSync(file, 'utf8')); } catch { fail(`${file} is not readable JSON`); }
+  const form = formRefusals(resolve(root), draft);
+  for (const refusal of form) console.error(`${refusal.code} ${refusal.message}`);
   if (!draftReadable(draft)) fail(`${file} is not a batch draft: tickets, each with an id, a goal, acceptance, paths and optionally dependsOn`);
   const loaded = loadPlanChecks(resolve(root));
   if (loaded.problem) fail(loaded.problem);
@@ -172,7 +174,7 @@ if (process.argv[2] === 'plan-check') {
   const checks = runPlanChecks(draft.tickets, loaded.config, typeof productRoot === 'string' ? productRoot : undefined);
   print({ planChecks: checks });
   for (const line of refusedLines(checks)) console.error(`${REFUSED} ${line}`);
-  await leave(refusedLines(checks).length ? 1 : 0);
+  await leave(form.length || refusedLines(checks).length ? 1 : 0);
 }
 if (process.argv[2] === 'attest') {
   const argv = process.argv.slice(3), FLAGS = ['--instance', '--observer', '--coverage', '--q3', '--q4', '--notes', '--run'], options = { '--q3': [], '--q4': [] }, files = [];
