@@ -50,7 +50,14 @@ function parseArgs(argv) {
 }
 
 const { instance, out, watch, refresh, ...opts } = parseArgs(process.argv.slice(2))
-const page = () => render(collect(instance, opts), { refresh: refresh ? watch : null })
+// One line per batch failure the page contains; --watch meets the same one on every pass.
+const told = new Set()
+function report(folder, error) {
+  const line = `dashboard: ${folder} cannot be shown: ${String(error.stack).replace(/\s*\n\s*/g, ' | ')}`
+  if (!told.has(line)) console.error(line)
+  told.add(line)
+}
+const page = () => render(collect(instance, { ...opts, report }), { refresh: refresh ? watch : null, report })
 
 // A reader never sees a half-written page: write beside the target, then rename over it.
 // The pid keeps two writers of the same page off each other's temporary file.

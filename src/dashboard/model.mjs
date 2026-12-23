@@ -16,10 +16,10 @@
 //   project:  { name: Field<string>, slug: Field<string>, mode: Field<'router-worker'|'specialist'> }
 //   quota:    Field<{ accountId, sampledAt, windows: [{ key: '5h'|'7d', usedPercentage, resetsAt }] }>
 //   milestone: Field<never>
-//   history: [{ runId, phase, openedAt, halt, haltProblem, tickets, passed, commits, tokens: Field<number>, status, unread }]   every batch, oldest first;
+//   history: [{ runId, folder, phase, openedAt, halt, haltProblem, tickets, passed, commits, tokens: Field<number>, status, unread }]   every batch, oldest first;
 //     status is batchStatus (router-worker/batch-status.mjs) of the run, or { problem }; unread: why each record that cannot be read was left out;
 //     haltProblem: why it is not known whether the engine stopped before its count;
-//     openedAt, tickets, passed, commits are null when the record that holds them cannot be read
+//     openedAt, tickets, passed, commits are null when the record that holds them cannot be read, or the batch cannot be shown (contain.mjs)
 //   instanceTokens: Field<number>        settled input+cache_creation over every batch, one per runId
 //   firstScreen: FirstScreen          five figures over the archived business runs (first-screen.mjs)
 //   reviewYield: { rows: YieldRow[], problems: path[] }   what each reviewer costs (review-yield.mjs); problems: records left out
@@ -40,7 +40,7 @@
 //   perUpheld: number | null            null without tokens or an upheld finding
 // }
 // Batch {
-//   runId, phase: BATCH_PHASES, branch: Field<string>
+//   runId, folder, phase: BATCH_PHASES, branch: Field<string>
 //   openedAt, closedAt, archivedAt: Field<ISO>
 //   delivery: Field<string>              the last state deliver recorded, with its ref
 //   roundCurrent, roundCeiling, ticketTotal, acceptedCount: Field<number>

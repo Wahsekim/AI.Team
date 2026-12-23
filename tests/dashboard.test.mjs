@@ -417,10 +417,10 @@ function secondRun(inst, { sha = 'b'.repeat(40) } = {}) {
     verification: { ran: true, failed: false, commands: [{ command: 'npm test', exit: 0, timedOut: false }], dropped: [], changed: [] } }))
   edit('settlement.json', s => ({ ...s, runId: RUN2, tickets: s.tickets.map(t => ({ ...t, spentTokens: 101531 })), run: { ...s.run, totalTokens: 119120 } }))
   writeFileSync(join(dir, 'reviews.json'), JSON.stringify({ schemaVersion: 1, runId: RUN2, entries: [
-    { reviewer: 'security', attempt: 1, briefAttempt: 1, outcome: 'refused', tickets: [] },
-    { reviewer: 'security', attempt: 2, briefAttempt: 1, outcome: 'accepted', tickets: [{ id: 'T-1', verdict: 'passed' }] },
+    { reviewer: 'security', attempt: 1, outcome: 'refused', tickets: [] },
+    { reviewer: 'security', attempt: 2, outcome: 'accepted', tickets: [{ id: 'T-1', verdict: 'passed' }] },
   ] }))
-  writeFileSync(join(dir, 'commit.json'), JSON.stringify({ schemaVersion: 1, stage: 'batch-committed', committedAt: '2026-11-24T17:45:00.000Z', commits: [{ ticket: 'T-1', sha }] }))
+  writeFileSync(join(dir, 'commit.json'), JSON.stringify({ schemaVersion: 1, stage: 'batch-committed', commits: [{ ticket: 'T-1', sha }] }))
   return inst
 }
 
@@ -1349,12 +1349,12 @@ test('review, closing commit and delivery are steps of the batch, each with its 
   assert.match(stepPanel(html, 'review'), /T-1: security: passed · architect: awaiting verdict/)
   assert.match(stepPanel(html, 'commit'), /T-1: <span class="field" data-state="available">Committed bbbbbbbb<[^]*<dt>Commits<\/dt><dd>1 of 1 tickets<\/dd>/)
   assert.match(stepPanel(html, 'delivery'), /no delivery recorded yet: rw-batch\.mjs deliver/)
-  const verdict = (reviewer, value) => ({ reviewer, attempt: 3, briefAttempt: 1, outcome: 'accepted', tickets: [{ id: 'T-1', verdict: value }] })
+  const verdict = (reviewer, value) => ({ reviewer, attempt: 3, outcome: 'accepted', tickets: [{ id: 'T-1', verdict: value }] })
   editJSON(join(inst, 'batches', RUN2, 'reviews.json'), r => ({ ...r, entries: [...r.entries, verdict('architect', 'passed')] }))
   writeFileSync(join(inst, 'batches', RUN2, 'delivery.jsonl'), `${JSON.stringify({ state: 'pushed', ref: 'origin/work' })}\n`)
   assert.deepEqual(steps(page(inst)), { review: 'done', commit: 'done', delivery: 'running' })
   assert.match(page(inst), /data-select-node="delivery"[^]*?<span class="node-state">pushed<\/span>/, 'the node says the state deliver recorded')
-  editJSON(join(inst, 'batches', RUN2, 'reviews.json'), r => ({ ...r, entries: [...r.entries, { reviewer: 'architect', attempt: 4, briefAttempt: 1, outcome: 'refused', tickets: [] }] }))
+  editJSON(join(inst, 'batches', RUN2, 'reviews.json'), r => ({ ...r, entries: [...r.entries, { reviewer: 'architect', attempt: 4, outcome: 'refused', tickets: [] }] }))
   assert.equal(steps(page(inst)).review, 'waiting', 'a refused attempt can be retried: the verdict is still awaited')
   for (const final of ['rejected', 'not-obtained']) {
     editJSON(join(inst, 'batches', RUN2, 'reviews.json'), r => ({ ...r, entries: [...r.entries, verdict('architect', final)] }))
@@ -1620,15 +1620,14 @@ test('a broken findings.json makes only the system share unknown, with its reaso
   assert.match(tileOf(html, 'tokens'), />75</)
 })
 
-test('an archive the measures cannot read makes the first screen say so, and the page still draws', () => {
+test('a run the measures cannot take is left out of the first screen and named in the list of batches', () => {
   const inst = instance()
   writeArchive(inst, businessRuns())
   const damaged = join(inst, 'batches', 'rw-fs-3', 'batch.json')
   writeFileSync(damaged, readFileSync(damaged, 'utf8').replace(/\}$/, ',"n":1e400}'))
   const html = page(inst)
-  assert.match(firstScreenOf(html), /could not be computed/)
-  assert.doesNotMatch(firstScreenOf(html), /data-figure=/)
-  assert.match(html, /class="more"/, 'the rest of the page is drawn')
+  assert.match(firstScreenOf(html), /data-figure="tokens"/)
+  assert.match(/data-history="rw-fs-3"[^]*?<\/li>/.exec(html)[0], /Batch records: unknown \([^<]*batches\/rw-fs-3 cannot be shown: /)
 })
 
 test('an unknown exception count still shows what it was, and an unknown baseline carries its reason', () => {

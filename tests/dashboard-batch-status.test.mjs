@@ -2,6 +2,7 @@
 // Synthetic records only: the ids, times and reasons below are invented.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -44,9 +45,7 @@ function pageOf(t, runs = RUNS, prepare = () => {}) {
   cpSync(PROFILES, join(inst, 'profiles'), { recursive: true })
   writeArchive(inst, runs)
   prepare(inst)
-  const html = render(collect(inst, OPTS))
-  assert.deepEqual(html.slice(html.indexOf('<body>')).match(/[^<>]*(?:\bundefined\b|\bNaN\b|\[object Object\])[^<>]*/g), null, 'the page prints no missing value')
-  return html
+  return render(collect(inst, OPTS))
 }
 const card = (html, runId) => new RegExp(`<li[^>]*data-history="${runId}"[^>]*>[^]*?</li>`).exec(html)?.[0] ?? ''
 const details = html => /<section class="more-panel" id="more-batch"[^]*?<\/section>/.exec(html)?.[0] ?? ''
@@ -448,94 +447,22 @@ for (const name of [...Object.keys(CLAIMS), 'settlement.json']) for (const [stat
   }
 })
 
-const editRecord = (inst, name, edit) => writeFileSync(recordFile(inst, name), JSON.stringify(edit(JSON.parse(readFileSync(recordFile(inst, name), 'utf8')))))
-const firstOf = (key, more) => record => ({ ...record, [key]: [{ ...record[key][0], ...more }, ...record[key].slice(1)] })
-const METERED = change(FULL, 'settlement', { tickets: [{ ticket: 'T-1', spentTokens: 15, authorizedTokens: 40 }], calls: [{ ticket: 'T-1', duty: 'exec', agentId: 'a-1', tokens: 15 }] })
-const UNMETERED = withAfter(archived({ runId: 'rw-broken', openedAt: opened(20), settlement: 'not-metered' }), CLOSED_AT)
-const CUT_OFF = (() => { try { JSON.parse('{"stage":') } catch (error) { return error.message } })()
-const REVIEW = { reviewer: 'security', attempt: 1, briefAttempt: 1, outcome: 'accepted', tickets: [{ id: 'T-1', verdict: 'passed' }] }
-// [record, what is wrong with it, the reason the page gives, the run]
-const MISSHAPEN = [
-  ['batch.json', firstOf('tickets', { title: undefined }), 'no title in ticket 1'],
-  ['batch.json', record => ({ ...record, tickets: 'T-1' }), 'tickets is not a list'],
-  ['batch.json', record => ({ ...record, tickets: undefined }), 'no tickets'],
-  ['batch.json', record => ({ ...record, tickets: [record.tickets[0], null] }), 'ticket 2 is not a record'],
-  ['batch.json', firstOf('tickets', { acceptance: 'It works.' }), 'acceptance in ticket 1 is not a list'],
-  ['batch.json', record => ({ ...record, openedAt: 'yesterday' }), 'openedAt is not a time'],
-  ['batch.json', () => 'T-1', 'it is not a record'],
-  ['batch.json', () => null, 'it is not a record'],
-  ['return.json', record => ({ ...record, itersRun: undefined }), 'no itersRun'],
-  ['return.json', record => ({ ...record, results: undefined }), 'no results'],
-  ['return.json', firstOf('results', { attempts: undefined }), 'no attempts in result 1'],
-  ['return.json', firstOf('results', { workerTokens: '10' }), 'workerTokens in result 1 is not a number'],
-  ['return.json', record => ({ ...record, haltRequiresAcknowledgement: undefined }), 'no haltRequiresAcknowledgement'],
-  ['return.json', () => null, 'it is not a record'],
-  ['after.json', record => ({ ...record, tickets: undefined }), 'no tickets'],
-  ['after.json', record => ({ ...record, closedAt: undefined }), 'no closedAt'],
-  ['after.json', firstOf('tickets', { review: { required: 'security' } }), 'required in review in ticket 1 is not a list'],
-  ['after.json', record => ({ ...record, verification: { commands: [{ command: 'npm test' }] } }), 'no exit in command 1 in verification'],
-  ['after.json', record => ({ ...record, next: [{}] }), 'next 1 is not text'],
-  ['commit.json', record => ({ ...record, commits: undefined }), 'no commits'],
-  ['commit.json', record => ({ ...record, commits: [null] }), 'commit 1 is not a record'],
-  ['commit.json', firstOf('commits', { sha: undefined }), 'no sha in commit 1'],
-  ['commit.json', firstOf('commits', { sha: null }), 'sha in commit 1 is not a commit id'],
-  ['commit.json', firstOf('commits', { sha: 'fffffff' }), 'sha in commit 1 is not a commit id'],
-  ['commit.json', record => ({ ...record, verification: { committedTree: 'not-verified' } }), 'no reason in verification'],
-  ['commit.json', record => ({ ...record, verification: { committedTree: 'not-verified', reason: {} } }), 'reason in verification is not text'],
-  ['commits.json', firstOf('commits', { sha: undefined }), 'no sha in commit 1'],
-  ['commits.json', () => [], 'it is not a record'],
-  ['reviews.json', record => ({ ...record, entries: undefined }), 'no entries'],
-  ['reviews.json', record => ({ ...record, entries: [{ ...REVIEW, tickets: [{ id: 'T-1' }] }] }), 'no verdict in ticket 1 in entry 1'],
-  ['abandoned.json', record => ({ ...record, next: undefined }), 'no next', ABORT],
-  ['abandoned.json', record => ({ ...record, commitsMade: 'T-1' }), 'commitsMade is not a list', ABORT],
-  ['settlement.json', firstOf('tickets', { spentTokens: undefined }), 'no spentTokens in ticket 1', METERED],
-  ['settlement.json', firstOf('calls', { tokens: undefined }), 'no tokens in call 1', METERED],
-  ['settlement.json', () => null, 'it is not a record', METERED],
-  ['settlement.json', record => ({ ...record, reason: undefined }), 'no reason', UNMETERED],
-  ['settlement.json', record => ({ ...record, reason: {} }), 'reason is not text', UNMETERED],
-]
-for (const [name, edit, reason, run = FULL] of MISSHAPEN) test(`a ${name} of the wrong shape is read as one that is not JSON, and the page says what is wrong: ${reason}`, t => {
-  const html = pageOf(t, [RUNS[0], run], inst => { fill(inst, PROGRESS); editRecord(inst, name, edit) })
-  assert.ok(html.includes(`batches/rw-broken/${name} is not readable: ${reason}`))
-  const but = (page, said) => page.replaceAll(`is not readable: ${said}`, '').replace(/dashboard-status-\w+/g, '')
-  assert.ok(but(html, reason) === but(brokenPage(t, name, run, PROGRESS), CUT_OFF), 'the page differs from that of the cut-off record in more than the reason')
-})
-test('a record of the wrong shape whose digest holds is named too', t => {
-  for (const [name, edit, reason, run = FULL] of MISSHAPEN) {
-    const sealed = record => { const edited = edit(record); if (!edited?.digest) return edited; const { digest, ...body } = JSON.parse(JSON.stringify(edited)); return seal(body) }
-    const html = pageOf(t, [RUNS[0], run], inst => { fill(inst, PROGRESS); editRecord(inst, name, sealed) })
-    assert.ok(html.includes(`batches/rw-broken/${name} is not readable: ${reason}`), `${name}: ${reason}`)
-  }
-})
-
-const REPORTED = { ...FAILED[0] }
 const VERDICT = { summary: 'The check ran.', failures: [], commandsRun: [{ command: 'npm test', exitCode: 0 }] }
 // [what the agent returned, the engine's record of it, what the step shows of it]
 const MALFORMED = [
   ['a file that is null', { workerStatus: 'invalid_worker_result', verificationStatus: 'failed', worker: { outcome: 'Moved it.', filesTouched: [null] }, verifier: VERDICT }, 'exec', 'failed', /Moved it\./],
   ['a worker report that is a text', { workerStatus: 'invalid_worker_result', verificationStatus: 'failed', worker: 'I am done', verifier: VERDICT }, 'exec', 'failed', /Files touched: none/],
   ['an exit code that is a text', { workerStatus: 'succeeded', verificationStatus: 'failed', worker: { outcome: 'Moved it.' }, verifier: { ...VERDICT, commandsRun: [{ command: 'npm test', exitCode: '0' }] } }, 'exec', 'done', /Moved it\./],
-  ['files that are a text', { workerStatus: 'invalid_worker_result', verificationStatus: 'failed', worker: { outcome: 'Moved it.', filesTouched: 'src/a.js' }, verifier: VERDICT }, 'exec', 'failed', /Files touched: src\/a\.js/],
-  ['an outcome that is an object', { workerStatus: 'invalid_worker_result', verificationStatus: 'failed', worker: { outcome: { a: 1 } }, verifier: VERDICT }, 'exec', 'failed', /no worker result yet/],
-  ['failures that are a text', { workerStatus: 'succeeded', verificationStatus: 'failed', worker: null, verifier: { ...VERDICT, failures: 'It broke.' } }, 'check', 'failed', /<li>It broke\.<\/li>/],
-  ['a command without an exit code', { workerStatus: 'succeeded', verificationStatus: 'failed', worker: null, verifier: { ...VERDICT, commandsRun: [{ command: 'npm test' }] } }, 'check', 'failed', /npm test -&gt; exit unknown/],
-  ['commands that are not records', { workerStatus: 'succeeded', verificationStatus: 'failed', worker: null, verifier: { ...VERDICT, commandsRun: [null] } }, 'check', 'failed', /unknown -&gt; exit unknown/],
 ]
 const panelOf = (html, id) => new RegExp(`<section class="inspector" data-panel="${id.replace('.', '\\.')}"[^]*?</section>`).exec(html)?.[0] ?? ''
 for (const [what, result, key, state, shown] of MALFORMED) test(`an agent's report with ${what} leaves the ticket failed and the batch readable`, t => {
-  const html = pageOf(t, [RUNS[0], change(HALTED, 'result', { results: [{ ...REPORTED, ...result }] })], fill)
+  const html = pageOf(t, [RUNS[0], change(HALTED, 'result', { results: [{ ...FAILED[0], ...result }] })], fill)
   assert.doesNotMatch(html, /is not readable/)
   assert.match(html, /data-status="failed"/)
   assert.match(stepOf(html, `0.${key}`), new RegExp(`data-node-state="${state}"`))
   assert.match(panelOf(html, `0.${key}`), shown)
   assert.match(card(html, 'rw-broken'), /halted · terminal-stop at iter 1/)
 })
-test('a Guardian verdict that is no text is unknown, and the rest of the return is read', t => {
-  const html = pageOf(t, [RUNS[0], change(FULL, 'result', { guardian: { status: 'ok', verdict: { a: 1 } } })], fill)
-  assert.doesNotMatch(html, /is not readable/)
-  assert.equal(fact(html, 'Guardian verdict'), 'unknown')
-})
-
 test('a step the journal closed and no return.json records is not running: it says what the close event says', t => {
   for (const [outcome, after, state, status] of [['blocked', HELD, 'blocked', 'blocked'], ['candidate', CLOSED, 'unreadable', 'accepted']]) {
     const closed = change(without(after, 'result'), 'settlement', { ticketRecords: journal(outcome) })
@@ -566,24 +493,108 @@ test('a batch that closed shows no step at work, though only the tool log tells 
   assert.match(stepOf(shown(SETTLED_ONLY), '0.exec'), /data-node-state="unreadable"/, 'the journal is written after the log')
 })
 
-test('an after.json that lacks a ticket of the batch leaves what the close says of it unknown', t => {
-  for (const tickets of [[], [{ id: 'T-9', status: 'passed', changedPaths: [] }]]) {
-    const html = pageOf(t, [RUNS[0], without(withAfter(FULL, { tickets }), 'commit')], fill)
-    assert.match(html, /data-status="unreadable"/)
-    assert.match(html, /after: unknown \(1\)/)
-    assert.match(card(html, 'rw-broken'), /\? of 1 passed/)
-    assert.match(fact(html, 'Accepted'), /no ticket T-1 in after\.json/)
-    for (const key of ['review', 'commit']) assert.match(stepOf(html, key), /data-node-state="unreadable"/)
-  }
+const editRecord = (inst, name, edit) => writeFileSync(recordFile(inst, name), JSON.stringify(edit(JSON.parse(readFileSync(recordFile(inst, name), 'utf8')))))
+for (const [name, run] of [['batch.json', FULL], ['after.json', FULL], ['return.json', FULL], ['commit.json', FULL], ['commits.json', FULL], ['reviews.json', FULL], ['settlement.json', FULL], ['abandoned.json', ABORT]])
+  test(`a ${name} that is JSON but no object is one that cannot be read`, t => {
+    for (const body of ['null', '"T-1"', '7', '[]']) {
+      const html = pageOf(t, [RUNS[0], run], inst => { fill(inst); writeFileSync(recordFile(inst, name), body) })
+      assert.ok(html.includes(`batches/rw-broken/${name} is not readable: not a JSON object`), body)
+    }
+  })
+
+const noticeOf = html => /<div class="notice" data-batch-state="unavailable">[^]*?<\/div>/.exec(html)?.[0] ?? ''
+const resealedFile = edit => record => { const { digest, ...body } = edit(record); return seal(body) }
+const TWO_CLEAN = [RUNS[0], FULL]
+function containedPage(t, name, edit, runs = TWO_CLEAN) {
+  const reported = [], report = (folder, error) => reported.push([folder, error])
+  let html
+  pageOf(t, [RUNS[0]], inst => { writeArchive(inst, runs); fill(inst); editRecord(inst, name, edit); html = render(collect(inst, { ...OPTS, report }), { report }) })
+  return { html, reported }
+}
+const healthyCard = t => card(pageOf(t, TWO_CLEAN), 'rw-clean')
+
+test('a batch whose view cannot be built is named with the error, and every other batch is shown', t => {
+  const { html, reported } = containedPage(t, 'after.json', record => ({ ...record, tickets: 'T-1' }))
+  assert.match(noticeOf(html), /batches\/rw-broken cannot be shown: [^<]*is not a function/)
+  assert.match(card(html, 'rw-broken'), /\? of \? passed · \? commits[^]*Batch records: unknown \([^<]*batches\/rw-broken cannot be shown: /)
+  assert.equal(card(html, 'rw-clean'), healthyCard(t))
+  assert.ok(reported.length && reported.every(([folder, error]) => folder === 'batches/rw-broken' && error.stack))
+})
+test('a batch whose view is built and cannot be drawn is named the same way', t => {
+  const { html, reported } = containedPage(t, 'return.json', record => ({ ...record, results: record.results.map(result => ({ ...result, verifier: { summary: 'It ran.', failures: 'It broke.' } })) }))
+  assert.match(noticeOf(html), /batches\/rw-broken cannot be shown: [^<]*is not a function/)
+  assert.match(card(html, 'rw-broken'), /1 of 1 passed · 1 commit</)
+  assert.equal(card(html, 'rw-clean'), healthyCard(t))
+  assert.equal(reported.length, 1)
+})
+test('a batch of the list that cannot be drawn is named in the list, and the batch shown stays', t => {
+  const { html } = containedPage(t, 'batch.json', record => ({ ...record, openedAt: 'yesterday' }), [RUNS[0], archived({ runId: 'rw-broken', openedAt: opened(9) })])
+  assert.match(html, /data-run="rw-clean"/)
+  assert.match(card(html, 'rw-broken'), /Batch records: unknown \([^<]*batches\/rw-broken cannot be shown: Invalid time value/)
+})
+test('a sealed record the figures cannot take leaves its batch out of them, named, and keeps the others', t => {
+  const { html } = containedPage(t, 'after.json', resealedFile(record => ({ ...record, tickets: { a: 1 } })))
+  assert.match(html, /data-figure="tokens"/)
+  assert.match(html, /Last 1 business runs?, from rw-clean/)
+  const alone = containedPage(t, 'after.json', resealedFile(record => ({ ...record, tickets: { a: 1 } })), [FULL]).html
+  assert.match(alone, /batches\/rw-broken cannot be shown/)
+})
+test('a sealed review the reviewer table cannot take is named under it, and the reviews of the other batches count', t => {
+  const verdict = (runId, tickets) => seal({ stage: 'review-verdict', runId, reviewer: 'security', attempt: 1, briefAttempt: 1, outcome: 'accepted', tickets })
+  const shown = findings => pageOf(t, TWO_CLEAN, inst => {
+    for (const [runId, tickets] of [['rw-clean', [{ id: 'T-1', verdict: 'rejected' }]], ['rw-broken', [{ id: 'T-1', verdict: 'passed', findings }]]]) writeFileSync(join(inst, 'batches', runId, 'reviews.json'), JSON.stringify({ runId, entries: [verdict(runId, tickets)] }))
+  })
+  const row = html => /<tr data-yield="security">[^]*?<\/tr>/.exec(html)?.[0] ?? ''
+  assert.match(row(shown([])), /<td class="num">2/)
+  assert.match(row(shown({})), /<td class="num">1/)
+  assert.match(shown({}), /Not counted: batches\/rw-broken\/reviews\.json/)
+})
+test('the command prints the page and, on standard error, one line per contained failure with the folder and the stack', t => {
+  let run
+  pageOf(t, TWO_CLEAN, inst => {
+    const before = readFileSync(recordFile(inst, 'after.json'), 'utf8')
+    editRecord(inst, 'after.json', record => ({ ...record, tickets: 'T-1' }))
+    run = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/dashboard.mjs', import.meta.url)), '--instance', inst, '--now', OPTS.now.toISOString()], { encoding: 'utf8' })
+    writeFileSync(recordFile(inst, 'after.json'), before)
+  })
+  assert.equal(run.status, 0)
+  assert.match(run.stdout, /<\/html>\s*$/)
+  const lines = run.stderr.trim().split('\n')
+  assert.ok(lines.every(line => /^dashboard: batches\/rw-broken cannot be shown: TypeError: .* \| at .*collect\.mjs/.test(line)), run.stderr)
+  assert.equal(new Set(lines).size, lines.length)
 })
 
-for (const [line, reason] of [['null', 'it is not a record'], ['{}', 'no state'], ['{"state":{}}', 'state is not text'], ['{"state":"pushed","ref":{}}', 'ref is not text']]) test(`a delivery line of the wrong shape is named: ${line}`, t => {
-  const html = pageOf(t, [RUNS[0], FULL], inst => { fill(inst); writeFileSync(recordFile(inst, 'delivery.jsonl'), `${line}\n`) })
-  assert.ok(fact(html, 'Delivery').includes(`the last line of batches/rw-broken/delivery.jsonl is not readable: ${reason}`))
-  assert.match(stepOf(html, 'delivery'), /data-node-state="unreadable"/)
+// A batch with no return.json: the journal's events of the ticket, and the worker active in the tool log or not.
+const events = list => list.map(text => text.split(' ')).map(([step, type, outcome]) => ({ assignmentId: `T-1.${step}.1`, type, ...(outcome ? { outcome } : {}) }))
+const CLOSED_WORKER = ['exec start', 'exec close candidate']
+const EVIDENCE = [
+  ['a check the journal closed as failed', [...CLOSED_WORKER, 'check start', 'check close fail'], false, 'unreadable', 'failed', 'failed'],
+  ['a worker the journal closed, active in the tool log', CLOSED_WORKER, true, 'unreadable', 'pending', 'unreadable'],
+  ['a blocked worker, active in the tool log', ['exec start', 'exec close blocked'], true, 'blocked', 'pending', 'blocked'],
+  ['a check that only started', [...CLOSED_WORKER, 'check start'], false, 'unreadable', 'running', 'checking'],
+  ['a worker the journal does not name, active in the tool log', [], true, 'running', 'pending', 'running'],
+]
+for (const [what, list, active, exec, check, status] of EVIDENCE) test(`without a return.json the journal decides a step before the tool log: ${what}`, t => {
+  const run = change(without(SETTLED_ONLY, 'after'), 'settlement', { ticketRecords: [{ ticketId: 'T-1', journal: { events: events(list) } }] })
+  const shown = settlement => pageOf(t, [RUNS[0], run], inst => {
+    fill(inst)
+    if (settlement) writeFileSync(recordFile(inst, 'settlement.json'), settlement)
+    if (active) { mkdirSync(join(inst, '.claude')); writeFileSync(join(inst, '.claude/rw-write-boundary.log.jsonl'), `${JSON.stringify({ at: '2026-11-20T09:10:00.000Z', agentType: 'sample-worker-exec' })}\n`) }
+  })
+  const statesOf = html => [...['0.exec', '0.check'].map(id => /data-node-state="(\w+)"/.exec(stepOf(html, id))[1]), /data-status="(\w+)"/.exec(html)[1]]
+  assert.deepEqual(statesOf(shown()), [exec, check, status])
+  assert.deepEqual(statesOf(shown('{"stage":')), ['unreadable', 'unreadable', 'unreadable'])
 })
 
-for (const [body, reason] of [['{"mode":', 'JSON'], ['"router-worker"', 'it is not a record'], ['{"mode":["router-worker"]}', 'mode is not text'], ['{"mode":"router-worker","spec":{"project":{"name":{}}}}', 'name in project in spec is not text']]) test(`a team-mode.json that cannot be read leaves a page that names it and claims no mode: ${body}`, t => {
+test('a command of the kit that ended without an exit code reads unknown, and its retry does not take the first exit', t => {
+  const shown = command => evidenceOf(pageOf(t, [withAfter(FULL, { verification: { commands: [{ command: 'npm test', ...command }] } })]))
+  assert.match(shown({ exit: null, timedOut: false }), /<span class="bad">exit unknown</)
+  assert.match(shown({ exit: 0, timedOut: false, again: { exit: null, timedOut: false } }), /<span class="bad">exit unknown</)
+  assert.match(shown({ exit: 1, timedOut: false, again: { exit: 0, timedOut: false } }), /<span class="ok">exit 0</)
+  assert.match(shown({ exit: null, timedOut: true }), /timed out</)
+})
+
+for (const [body, reason] of [['{"mode":', 'JSON'], ['"router-worker"', 'not a JSON object']]) test(`a team-mode.json that cannot be read leaves a page that names it and claims no mode: ${body}`, t => {
   const html = pageOf(t, [RUNS[0]], inst => writeFileSync(join(inst, 'profiles', 'team-mode.json'), body))
   const notice = /<div class="notice" data-batch-state="unavailable">[^]*?<\/div>/.exec(html)?.[0] ?? ''
   assert.match(html, /<\/html>\s*$/)

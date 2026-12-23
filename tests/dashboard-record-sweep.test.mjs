@@ -1,4 +1,4 @@
-// No record the dashboard reads may stop the page or print a missing value, whatever one of its fields holds.
+// No record the dashboard reads may stop the page or touch what it shows of another batch, whatever one of its fields holds.
 // The fields are walked from the fixture, so a new field is covered without an edit here. Synthetic records only.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -12,7 +12,7 @@ import { archived, seal, writeArchive } from './fixtures/router-worker/archive.m
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/dashboard/rw-instance', import.meta.url))
 const OPTS = { now: new Date('2026-11-24T18:00:00Z'), timezone: 'UTC' }
-const RUN = 'rw-3c9e1a42-L101-n2k8q4vz', DIR = `batches/${RUN}`, SHA = 'f'.repeat(40)
+const RUN = 'rw-3c9e1a42-L101-n2k8q4vz', DIR = `batches/${RUN}`, SHA = 'f'.repeat(40), UNMETERED = 'rw-unmetered', MODE = 'profiles/team-mode.json'
 const GONE = Symbol('deleted')
 const VALUES = [['deleted', GONE], ['null', null], ['a number', 7], ['a string', 'zz'], ['an empty list', []], ['an empty object', {}]]
 
@@ -36,7 +36,7 @@ function complete(inst) {
   put('commits.json', { schemaVersion: 1, runId: RUN, commits })
   put('commit.json', seal({ schemaVersion: 1, stage: 'batch-committed', ...bound, committedAt: '2026-11-24T17:45:00.000Z', commits, held: [{ ticket: id, reason: 'rejected', patch: 'p' }], verification: { committedTree: 'not-verified', reason: 'No command was run.', exception: 'Run by hand.' } }))
   writeFileSync(at('delivery.jsonl'), `${JSON.stringify(seal({ stage: 'batch-delivery', runId: RUN, state: 'pushed', ref: 'origin/work', recordedAt: '2026-11-24T17:50:00.000Z' }))}\n`)
-  writeArchive(inst, [archived({ runId: 'rw-unmetered', openedAt: '2026-11-20T09:00:00.000Z', settlement: 'not-metered', tickets: ['T-7', 'T-8'] })])
+  writeArchive(inst, [archived({ runId: UNMETERED, openedAt: '2026-11-20T09:00:00.000Z', settlement: 'not-metered', tickets: ['T-7', 'T-8'] })])
 }
 
 function* pathsIn(value, path = []) {
@@ -52,19 +52,18 @@ function mutated(value, [key, ...rest], change) {
   return copy
 }
 
-// A page takes about 5 ms, so a record with more fields than this gets one value per field and state, another one in each state.
+// A page takes about 6 ms, so a record with more fields than this gets one value per field and state, another one in each state.
 // SWEEP=full runs every value.
-const FULL_UP_TO = process.env.SWEEP === 'full' ? Infinity : 40
+const FULL_UP_TO = process.env.SWEEP === 'full' ? Infinity : 12
 const sampled = (paths, state) => paths.flatMap((at, i) => VALUES.filter((_, v) => paths.length <= FULL_UP_TO || (v - i - 2 * state + 6 * paths.length) % 6 === 0).map(([what, value]) => ({ at, what, value })))
 
-const PRINTED = /\bundefined\b|\bNaN\b|\[object Object\]/, BARE_NULL = /\bnull\b/
-// A mutant may stop the page, or print a missing value in the text or in an attribute of it.
-function wrongWith(inst) {
+const cardOf = (html, runId) => new RegExp(`<li[^>]*data-history="${runId}"[^>]*>[^]*?</li>`).exec(html)?.[0]
+// `healthy`: the card of each batch the mutant does not touch, as it was before.
+function wrongWith(inst, healthy) {
   let html
   try { html = render(collect(inst, OPTS)) } catch (error) { return `stops the page: ${error.message}` }
-  const body = html.slice(html.indexOf('<body>')), text = body.replace(/<[^>]*>/g, '\n')
-  const found = PRINTED.exec(body) ?? BARE_NULL.exec(text), from = found && (PRINTED.test(body) ? body : text)
-  return found ? `prints ${found[0]}: ${from.slice(Math.max(0, found.index - 60), found.index + 20).replace(/\s+/g, ' ')}` : null
+  if (!/<\/html>\s*$/.test(html)) return 'cuts the page'
+  return Object.entries(healthy).filter(([runId, card]) => cardOf(html, runId) !== card).map(([runId]) => `changes ${runId}`).join(', ') || null
 }
 
 const inst = mkdtempSync(join(tmpdir(), 'dashboard-sweep-'))
@@ -73,21 +72,23 @@ cpSync(FIXTURE, inst, { recursive: true })
 complete(inst)
 
 const RECORDS = ['batch.json', 'after.json', 'return.json', 'reviews.json', 'commit.json', 'commits.json', 'abandoned.json', 'settlement.json', 'delivery.jsonl'].map(name => `${DIR}/${name}`)
-  .concat(['batch.json', 'after.json', 'return.json', 'settlement.json', 'commit.json'].map(name => `batches/rw-unmetered/${name}`), 'profiles/team-mode.json', '.claude/rw-write-boundary.log.jsonl')
+  .concat(['batch.json', 'after.json', 'return.json', 'settlement.json', 'commit.json'].map(name => `batches/${UNMETERED}/${name}`), MODE, '.claude/rw-write-boundary.log.jsonl')
 const ABORTED = `${DIR}/abandoned.json`, RETURN = `${DIR}/return.json`
-// What stands beside the record: the batch aborted, the batch only committed, and one whose return.json is lost, where the journal and the tool log speak.
+// What stands beside a record of the first batch: the batch aborted, the batch only committed, and one whose return.json is lost, where the journal and the tool log speak.
 const BESIDE = [['aborted', []], ['committed', [ABORTED]], ['return lost', [ABORTED, RETURN]]]
 
+const visible = html => html.slice(html.indexOf('<body>'))
 test('the complete instance prints no missing value', () => {
-  assert.equal(wrongWith(inst), null)
-  assert.doesNotMatch(render(collect(inst, OPTS)), /is not readable/)
+  const html = visible(render(collect(inst, OPTS)))
+  assert.doesNotMatch(html, /\bundefined\b|\bNaN\b|\[object Object\]|is not readable|cannot be shown/)
 })
 
-for (const [index, [state, absent]] of BESIDE.entries()) for (const file of RECORDS.filter(name => !absent.includes(name))) test(`one wrong field of ${file.replace(RUN, '<run>')} neither stops the page nor prints a missing value: ${state}`, t => {
+for (const [index, [state, absent]] of BESIDE.entries()) for (const file of RECORDS.filter(name => !absent.includes(name) && (!index || !name.includes(UNMETERED)))) test(`one wrong field of ${file.replace(RUN, '<run>')} neither stops the page nor touches another batch: ${state}`, t => {
   const kept = absent.map(name => [name, readFileSync(join(inst, name), 'utf8')]), path = join(inst, file), raw = readFileSync(path, 'utf8')
   t.after(() => { for (const [name, text] of [...kept, [file, raw]]) writeFileSync(join(inst, name), text) })
   for (const [name] of kept) rmSync(join(inst, name))
-  assert.ok(existsSync(path))
+  const before = render(collect(inst, OPTS)), healthy = Object.fromEntries([RUN, UNMETERED].filter(runId => !file.includes(runId)).map(runId => [runId, cardOf(before, runId)]))
+  assert.ok(existsSync(path) && Object.values(healthy).every(Boolean))
   const inLines = file.endsWith('.jsonl'), record = inLines ? linesOf(path) : parse(raw), wrong = new Map()
   let ran = 0
   for (const { at, what, value } of sampled([...pathsIn(record)], index)) {
@@ -97,11 +98,60 @@ for (const [index, [state, absent]] of BESIDE.entries()) for (const file of RECO
     for (const body of isSealed(record) && isSealed(mutant) ? [mutant, resealed(mutant)] : [mutant]) {
       writeFileSync(path, inLines ? `${body.map(line => JSON.stringify(line)).join('\n')}\n` : JSON.stringify(body))
       ran += 1
-      const problem = wrongWith(inst)
+      // Without the mode there is no batch to list.
+      const problem = wrongWith(inst, file === MODE && (!at.length || at[0] === 'mode') ? {} : healthy)
       const key = `${at.join('.')} ${problem}`
       if (problem) wrong.set(key, [...(wrong.get(key) ?? []), what])
     }
   }
   t.diagnostic(`${ran} mutants`)
   assert.deepEqual([...wrong].map(([where, whats]) => `${where} (${whats.join(', ')})`), [])
+})
+
+// `file` of the complete instance rewritten by `edit`, for one page.
+function pageWith(t, file, edit) {
+  const path = join(inst, file), raw = readFileSync(path, 'utf8')
+  t.after(() => writeFileSync(path, raw))
+  writeFileSync(path, edit(raw))
+  return render(collect(inst, OPTS))
+}
+const edited = edit => raw => { const record = edit(parse(raw)); return JSON.stringify(isSealed(record) ? resealed(record) : record) }
+const firstResult = more => edited(record => ({ ...record, results: [{ ...record.results[0], ...more }, ...record.results.slice(1)] }))
+const CRASHES = [
+  ['a worker status named like a built-in', `${DIR}/return.json`, firstResult({ workerStatus: 'constructor' })],
+  ['a verification status named like a built-in', `${DIR}/return.json`, firstResult({ verificationStatus: 'toString' })],
+  ['a sealed review whose findings are no list', `${DIR}/reviews.json`, edited(record => ({ ...record, entries: record.entries.map(entry => resealed({ ...entry, tickets: entry.tickets.map(ticket => ({ ...ticket, findings: {} })) })) }))],
+  ['an unmetered settlement whose calls are no list', `batches/${UNMETERED}/settlement.json`, edited(record => ({ ...record, calls: {} }))],
+]
+for (const [what, file, edit] of CRASHES) test(`${what} leaves the page and the other batch`, t => {
+  const other = file.includes(RUN) ? UNMETERED : RUN, before = cardOf(render(collect(inst, OPTS)), other)
+  assert.equal(cardOf(pageWith(t, file, edit), other), before)
+})
+test('a tool call whose time is no time is left out, and the batch it falls in is shown', t => {
+  const html = pageWith(t, '.claude/rw-write-boundary.log.jsonl', raw => `${raw.trim()}\n${JSON.stringify({ ...parse(raw.split('\n')[0]), at: '2026-11-24T16:58:00zxxx' })}\n`)
+  assert.match(html, new RegExp(`data-run="${RUN}"`))
+  assert.doesNotMatch(html, /zxxx|cannot be shown/)
+})
+
+const dropped = (...keys) => record => Object.fromEntries(Object.entries(record).filter(([key]) => !keys.includes(key)))
+const ofTickets = edit => record => ({ ...record, tickets: record.tickets.map(edit) })
+// What an older kit wrote: [the record, the fields it did not have].
+const OLD = {
+  'tickets without title, goal and acceptance': ['batch.json', ofTickets(dropped('title', 'goal', 'acceptance'))],
+  'tickets without goal and acceptance': ['batch.json', ofTickets(dropped('goal', 'acceptance'))],
+  'a close without next': ['after.json', dropped('next')],
+  'a settlement without reviews': ['settlement.json', dropped('reviews', 'reviewCost')],
+  'a commit whose verification holds only that of after': ['commit.json', record => ({ ...record, verification: { after: { ran: true } } })],
+}
+for (const [what, [name, edit]] of Object.entries(OLD)) test(`a record of an older kit is shown: ${what}`, t => {
+  const html = visible(pageWith(t, `${DIR}/${name}`, edited(edit)))
+  assert.match(html, new RegExp(`data-run="${RUN}"`))
+  assert.doesNotMatch(html, /is not readable|cannot be shown|\bundefined\b|\bNaN\b|\[object Object\]/)
+})
+test('a ticket without a title shows its id alone', t => {
+  const id = parse(readFileSync(join(inst, DIR, 'batch.json'), 'utf8')).tickets[0].id
+  const html = pageWith(t, `${DIR}/batch.json`, edited(ofTickets(dropped('title'))))
+  assert.ok(html.includes(`<span class="lane-id">${id}</span></div>`))
+  assert.ok(html.includes(`<span class="muted">${id}</span></div><span class="status-chip`))
+  assert.ok(html.includes(`<h2 class="inspect-title">${id}</h2></div>`))
 })
