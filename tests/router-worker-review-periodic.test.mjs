@@ -233,7 +233,7 @@ test('a failed rule in a periodic review is a finding with its control; no commi
 
 // A smoke batch as rw-smoke.mjs plans it: one SMOKE-<n> ticket writing one note under docs/kit-smoke/. An earlier kit wrote it one
 // folder deeper.
-const smoke = n => ticket(`SMOKE-${n}`, [`docs/kit-smoke/note-${n}.md`]), earlierSmoke = n => ticket(`SMOKE-${n}`, [`docs/kit-smoke/migrations/session-note-${n}.md`]);
+const smoke = n => ticket(`SMOKE-${n}`, [`docs/kit-smoke/note-20261202t10000${n}.md`]), earlierSmoke = n => ticket(`SMOKE-${n}`, [`docs/kit-smoke/migrations/session-note-20261202t10000${n}.md`]);
 
 test('a smoke batch\'s commit is not counted toward the periodic review and does not enter its brief', async t => {
   const f = team(t);
@@ -275,4 +275,11 @@ test('a SMOKE- ticket that writes outside docs/kit-smoke/ is a business batch: c
   await committed(f, [ticket('US-01', ['src/one.js'])]); await committed(f, [ticket('SMOKE-1', ['src/two.js'])]);
   assert.equal(periodicDue({ instance: f.root, reviewers: ['security'], kit: f.kit }).due.length, 1);
   assert.equal(refusal(await f.before(batchOf(ticket('SMOKE-2', ['src/three.js'])))).code, 'PERIODIC_REVIEW_DUE');
+});
+
+for (const path of ['docs/kit-smoke/user-guide.js', 'docs/kit-smoke/note-guide.md', 'docs/kit-smoke/migrations/001.sql']) test(`a SMOKE- ticket that writes ${path}, which is no smoke note, is a business batch: counted and gated`, async t => {
+  const f = team(t);
+  await committed(f, [ticket('US-01', ['src/one.js'])]); await committed(f, [ticket('SMOKE-1', [path])]);
+  assert.equal(periodicDue({ instance: f.root, reviewers: ['security'], kit: f.kit }).due.length, 1);
+  assert.equal(refusal(await f.before(batchOf(ticket('SMOKE-2', [path])))).code, 'PERIODIC_REVIEW_DUE');
 });

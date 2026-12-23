@@ -63,15 +63,17 @@ export function loadReview({ instance, kit = ROOT, projectFile = join(instance, 
 export const kitReviewers = () => read(join(ROOT, KIT_REVIEW), `kit/${KIT_REVIEW}`, 'The kit checkout is broken; restore it from the pinned kit').reviewers;
 export const isReviewListError = error => error instanceof ReviewListError;
 
-// Each pattern, reviewer and rule as one line, so a narrowed trigger shows as the patterns it lost. A trigger's `not` is part of
-// each of its lines, so a trigger that gains one shows as narrowed.
+// Each pattern, reviewer and rule as one line, so a narrowed trigger shows as the patterns it lost.
 const atoms = review => [
-  ...review.triggers.flatMap(trigger => trigger.reviewers.flatMap(reviewer => KINDS.flatMap(kind => (trigger.match[kind] ?? []).map(pattern => ({ key: `trigger ${trigger.id} ${reviewer} ${kind}:${pattern}${(trigger.match.not ?? []).map(left => ` not:${left}`).join('')}` }))))),
+  ...review.triggers.flatMap(trigger => trigger.reviewers.flatMap(reviewer => KINDS.flatMap(kind => (trigger.match[kind] ?? []).map(pattern => ({ key: `trigger ${trigger.id} ${reviewer} ${kind}:${pattern}` }))))),
   ...review.rules.map(rule => ({ key: `rule ${rule.id} ${rule.reviewer}`, same: digest(rule) })),
   ...review.adrs.map(path => ({ key: `adr ${path}` })),
   // Before the kit's list named them, every reviewer took the periodic review.
   ...(review.periodic ?? review.reviewers).map(reviewer => ({ key: `periodic ${reviewer}` }))];
 const minus = (a, b) => a.filter(atom => !b.some(other => other.key === atom.key && other.same === atom.same)).map(atom => atom.key);
+// Each `not` glob of the triggers of `review` that `other` holds too, by id, or of those it does not.
+const exclusions = (review, other, shared) => review.triggers.filter(trigger => other.triggers.some(({ id }) => id === trigger.id) === shared)
+  .flatMap(trigger => (trigger.match.not ?? []).map(glob => ({ key: `trigger ${trigger.id} not:${glob}` })));
 const shown = keys => `${keys.slice(0, SHOWN).map(key => key.replace(/[\x00-\x1f\x7f]/g, '?')).join(', ')}${keys.length > SHOWN ? `, ... (${keys.length} in all)` : ''}`;
 
 const names = value => list(value, name => typeof name === 'string');
@@ -81,12 +83,13 @@ const wellFormed = kept => Boolean(kept) && typeof kept === 'object' && typeof k
 const sealed = kept => { if (!wellFormed(kept)) return false; const { digest: was, ...body } = kept; return was === digest(body); };
 
 // What changed since `previous`, the list the newest archived batch froze. A rule whose text changed is both removed and added.
-// A generated pattern narrows what Security reviews, so adding one is reported with the removals, for the owner's spot review.
+// A generated pattern narrows what Security reviews, and a `not` what its trigger matches, so adding one is reported with the removals, for the owner's spot review.
 export function triggerChanges(previous, review) {
   if (!sealed(previous)) return { previous: null, added: [], removed: [] };
   const was = previous.generated ?? [], now = review.generated ?? [];
-  return { previous: previous.digest, added: [...minus(atoms(review), atoms(previous)), ...was.filter(glob => !now.includes(glob)).map(glob => `generated ${glob} withdrawn`)],
-    removed: [...minus(atoms(previous), atoms(review)), ...now.filter(glob => !was.includes(glob)).map(glob => `generated ${glob}`)] };
+  const had = exclusions(previous, review, true), has = exclusions(review, previous, true), keys = entries => entries.map(atom => atom.key);
+  return { previous: previous.digest, added: [...minus(atoms(review), atoms(previous)), ...keys(exclusions(review, previous, false)), ...minus(had, has).map(key => `${key} withdrawn`), ...was.filter(glob => !now.includes(glob)).map(glob => `generated ${glob} withdrawn`)],
+    removed: [...minus(atoms(previous), atoms(review)), ...keys(exclusions(previous, review, false)), ...minus(has, had), ...now.filter(glob => !was.includes(glob)).map(glob => `generated ${glob}`)] };
 }
 // Called before the batch record is written. With no earlier list kept, the whole list goes to the owner's spot review.
 export function recordFrozen({ instance, review, changes, runId, at }) {

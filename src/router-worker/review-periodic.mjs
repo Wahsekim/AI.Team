@@ -15,7 +15,7 @@ import { linksOf } from './read-coverage.mjs';
 import { renderScan, deriveScan, scanSaid } from './scan.mjs';
 import { decisionsOf } from './scan-decisions.mjs';
 import { isSmoke } from './smoke-verify.mjs';
-import { FOLDER } from './smoke-plan.mjs';
+import { isSmokeNote } from './smoke-plan.mjs';
 import { deliveryOf } from './batch-deliver.mjs';
 
 // ADR 0011, decision 7: every HARDENING_INTERVAL committed tickets, Security once and Architect once read what was
@@ -153,8 +153,8 @@ function linesOf(instance, kind) {
   return kept;
 }
 // Owner decision of 2026-12-18: a smoke batch tests the kit, not the product; its commits are never counted, and its before is
-// not held by a due periodic review. A smoke writes only under the kit's smoke folder.
-export const smokeBatch = record => isSmoke(record) && Array.isArray(record.tickets[0].paths) && record.tickets[0].paths.every(path => typeof path === 'string' && path.startsWith(`${FOLDER}/`));
+// not held by a due periodic review. A smoke writes only smoke notes.
+export const smokeBatch = record => isSmoke(record) && Array.isArray(record.tickets[0].paths) && record.tickets[0].paths.every(isSmokeNote);
 // The committed tickets the periodic review and the deepening scan count: not a smoke batch's, nor a batch's whose delivery was recorded abandoned.
 function countedOf(instance) {
   const skipped = new Set(archivesOf(instance).filter(id => {

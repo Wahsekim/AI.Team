@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, readdirSync, lstatSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { git, isRepositoryRoot } from './lease.mjs';
-import { BATCH_FILE, AFTER_FILE, ARCHIVE, defaultBranches } from './batch.mjs';
+import { BATCH_FILE, AFTER_FILE, ARCHIVE, defaultBranches, declaredOf } from './batch.mjs';
 import { nextLifecycleNumber, LIFECYCLE } from './lifecycle-counter.mjs';
 import { loadReview, flagPaths, isReviewListError } from './review-triggers.mjs';
 import { readSetting, frozenSetting, routedSetting } from './external-setting.mjs';
@@ -9,8 +9,9 @@ import { setupStatus } from './external-setup.mjs';
 
 // The live smoke batch (docs/design/router-worker/smoke.md): one ticket that writes one Markdown note, which the kit's
 // own triggers give to the code reviewer; the steps name the others with --ticket. A relative link is there for after's document
-// check. The batch then runs as any other. An earlier kit wrote the note in FOLDER's migrations/.
-export const SMOKE_FILE = 'SMOKE-BATCH.json', SMOKE_ID = /^SMOKE-(\d+)$/, FOLDER = 'docs/kit-smoke', BASE_REVIEWER = 'code';
+// check. The batch then runs as any other.
+export const SMOKE_FILE = 'SMOKE-BATCH.json', SMOKE_ID = /^SMOKE-(\d+)$/;
+const FOLDER = 'docs/kit-smoke', BASE_REVIEWER = 'code', NOTE = `${FOLDER}/note-`, EARLIER_NOTE = `${FOLDER}/migrations/session-note-`;
 const MODE_FILE = 'profiles/team-mode.json', CATALOG = 'config/router-worker/catalog.json';
 class Refusal extends Error {}
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
@@ -38,6 +39,7 @@ function linkTarget(productRoot) {
   return target;
 }
 const stampOf = at => at.toISOString().replace(/[-:]/g, '').slice(0, 15).toLowerCase();
+export const isSmokeNote = path => typeof path === 'string' && [NOTE, EARLIER_NOTE].some(start => path.startsWith(start) && /^\d{8}t\d{6}\.md$/.test(path.slice(start.length)));
 
 // The smoke reaches every reviewer: with the external reviewer on, its instance setup is checked as status checks it (existence only).
 function externalReady(instance, base, identify, platform) {
@@ -70,10 +72,10 @@ export function planSmoke({ instance, command, method, sensitive = [], now = new
     const catalog = readJSON(join(instance, 'kit', CATALOG)), checks = (catalog?.methods ?? []).filter(entry => entry.allowedDuties?.includes('check') && entry.allowedModes?.includes('router-worker')).map(entry => entry.id);
     const chosen = method ?? checks[0] ?? 'none';
     need(chosen === 'none' || checks.includes(chosen), `${JSON.stringify(chosen)} is not a check method of the kit's catalog (${[...checks, 'none'].join(', ')})`);
-    // The path is judged by the kit's own trigger matcher, as after will judge it: a reviewer it does not require reviews electively.
-    const path = `${FOLDER}/note-${stampOf(now)}.md`;
+    // The path is judged by the kit's own trigger matcher with the declared sensitive paths, as after will judge it: a reviewer it does not require reviews electively.
+    const path = `${NOTE}${stampOf(now)}.md`;
     let review; try { review = loadReview({ instance, kit: join(instance, 'kit') }); } catch (error) { if (isReviewListError(error)) need(false, error.message); throw error; }
-    const flagged = flagPaths(review, [path]), elective = review.reviewers.filter(name => !flagged.required.includes(name));
+    const flagged = flagPaths(review, [path], declaredOf({ paths: [path] }, sensitivePaths)), elective = review.reviewers.filter(name => !flagged.required.includes(name));
     need(flagged.required.includes(BASE_REVIEWER), `${path} does not require ${BASE_REVIEWER} under the review triggers; the smoke must exercise the review every batch gets. Restore kit.every-change in the kit's review list`);
     const used = archived.flatMap(({ record }) => (record.tickets ?? []).map(entry => SMOKE_ID.exec(entry?.id ?? '')?.[1])).filter(Boolean).map(Number);
     const id = `SMOKE-${Math.max(0, ...used) + 1}`, target = linkTarget(productRoot), link = posix.relative(posix.dirname(path), target), lifecycle = nextLifecycleNumber(instance);
@@ -84,7 +86,7 @@ export function planSmoke({ instance, command, method, sensitive = [], now = new
       paths: [path], estimate: estimateOf(limits), methods: { check: chosen } }],
     verificationCommands: [verify], sensitivePaths };
     writeFileSync(join(instance, SMOKE_FILE), JSON.stringify(batch, null, 2) + '\n');
-    return { file: join(instance, SMOKE_FILE), ticket: id, path, link: target, branch, reviewers: review.reviewers, elective, because: flagged.because.map(entry => `${entry.reviewer} by ${entry.trigger}`),
+    return { file: join(instance, SMOKE_FILE), ticket: id, path, link: target, branch, reviewers: review.reviewers, elective, because: flagged.because.map(entry => `${entry.reviewer} by ${entry.trigger ?? entry.declared}`),
       method: chosen, verificationCommand: verify,
       ...(upstream ? { warning: `The product is on ${branch}, which tracks ${upstream}: the smoke commits a file on it. Unless the owner named this branch for the smoke, cut a scratch branch from the default branch (git -C <product> switch --no-track -c chore/kit-smoke-<date> <default branch>) and plan again` } : {}),
       ...(lifecycle === null ? { notice: `${LIFECYCLE} has no "Next NNN to assign" line: fill nextLifecycleNumber in ${SMOKE_FILE} before step 1` } : {}),
