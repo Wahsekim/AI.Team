@@ -160,6 +160,15 @@ test('a batch that committed nothing needs no delivery', async t => {
   assert.equal((await f.next()).errors, undefined);
 });
 
+test('the deliver command exits 2 on a refusal, records nothing, and says what follows a batch that committed nothing', async t => {
+  const f = remoted(t), runId = await settled(f, checker(1)), ledger = f.ledger();
+  const deliver = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'deliver', '--instance', f.root, ...argv], { encoding: 'utf8' });
+  const refusals = [['--run', runId, '--state', 'abandoned', '--note', 'x'], ['--run', runId, '--state', 'abandoned'], ['--run', runId, '--state', 'shipped'], ['--run', 'run-unknown-01', '--state', 'merged']].map(argv => deliver(...argv));
+  for (const run of refusals) assert.deepEqual([run.status, run.stdout, JSON.parse(run.stderr).errors[0].code], [2, '', 'DELIVERY_REFUSED']);
+  assert.equal(f.ledger(), ledger); assert.deepEqual(deliveryOf(f.root, runId).lines, []);
+  assert.match(JSON.parse(refusals[0].stderr).errors[0].reason, /committed nothing; it needs no delivery.*Record no state for it.*next batch does not wait for it/);
+});
+
 test('a batch settled before the kit recorded delivery does not block', async t => {
   const f = remoted(t), runId = await settled(f), path = join(f.root, 'batches', runId, 'settlement.json');
   const { digest: _, delivery, ...body } = JSON.parse(readFileSync(path, 'utf8'));

@@ -143,7 +143,7 @@ export function recordDelivery({ teamRoot, instanceRoot, runId, state, ref, note
     need(intact(record, 'batch-open') && record.runId === runId, `The batch record of ${runId} is missing or was changed`);
     need(typeof product === 'string', 'The mode profile does not name the product repository');
     const shas = (archivedCommits(instance, runId)?.commits ?? []).map(commit => commit.sha);
-    need(shas.length, `Batch ${runId} committed nothing; it needs no delivery`);
+    need(shas.length, `Batch ${runId} committed nothing; it needs no delivery. Record no state for it, abandoned included: once the batch is settled, the next batch does not wait for it`);
     const { last, broken } = deliveryOf(instance, runId);
     need(!broken, `${ARCHIVE}/${runId}/${DELIVERY_FILE} was changed; restore it from the team's history`);
     need(!FINAL.includes(last?.state), `Batch ${runId} already has its final delivery state (${last?.state})`);

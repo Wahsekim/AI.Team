@@ -82,6 +82,18 @@ test('a refused attest leaves an earlier valid attestation as it was, and the re
   assert.equal(reconciled.status, 0, reconciled.stderr + reconciled.stdout);
 });
 
+test('every refusal of attest leaves an earlier valid attestation byte for byte', async t => {
+  const { f } = await closed(t), file = join(f.base, 'ATTESTATION.json'), record = join(f.root, 'rw-batch-after.json');
+  assert.equal(attest(f, file, '--instance', f.root, ...judgment).status, 0);
+  const earlier = readFileSync(file, 'utf8');
+  const refusedWith = (status, ...argv) => { const run = attest(f, file, '--instance', f.root, ...argv); assert.equal(run.status, status, run.stdout + run.stderr); assert.equal(readFileSync(file, 'utf8'), earlier, argv.join(' ')); };
+  refusedWith(1, ...judgment, '--watcher', 'Pia'); refusedWith(1, '--observer', 'Pia');
+  for (const argv of [['--observer', ' ', '--coverage', 'attended'], ['--observer', 'Pia', '--coverage', 'watched'], [...judgment, '--q3', ''], [...judgment, '--notes', 'two\nlines'], [...judgment, '--notes', 'n'.repeat(501)],
+    [...judgment, '--notes', 'Next NNN to assign 9'], [...judgment, '--run', '../x'], [...judgment, '--run', 'run-unknown-01']]) refusedWith(2, ...argv);
+  writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, 'utf8')), closedAt: '2026-01-01T00:00:00Z' }));
+  refusedWith(2, ...judgment);
+});
+
 test('a refused attest over the attestation of another run says that file is unchanged', async t => {
   const { f } = await closed(t), file = join(f.base, 'ATTESTATION.json');
   assert.equal(attest(f, file, '--instance', f.root, ...judgment).status, 0);
