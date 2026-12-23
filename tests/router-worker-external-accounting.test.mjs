@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, realpathSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, rmSync, renameSync, symlinkSync, lstatSync, statSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { digest, bytesDigest } from '../src/loop/contracts.mjs';
 import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.mjs';
@@ -15,6 +15,7 @@ import { EXTERNAL_FILE, BATCH_FILE, AFTER_FILE } from '../src/router-worker/batc
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { deliveryOf } from '../src/router-worker/measures.mjs';
 import { reviewEstimate } from '../src/router-worker/review-estimate.mjs';
+import { reviewRoutes } from '../src/router-worker/receipts.mjs';
 import { reviewEntryReport } from '../src/router-worker/review-entries.mjs';
 import { routeBrief } from '../src/router-worker/review-route.mjs';
 import { objectExternal, judgeExternalSecond } from '../src/router-worker/review-external.mjs';
@@ -156,6 +157,38 @@ test('A review that fell back names its reason in its settlement row; a role not
   assert.equal(claims['architect-1'].at(-1).reason.code, 'role');
   assert.equal(Object.hasOwn(settled.reviews.find(row => row.reviewer === 'architect'), 'fallback'), false);
   assert.equal(settled.external.calls[0].outcome, 'internal'); assert.equal(settled.external.failure.reviewer, 'security');
+});
+
+// `settle` as the PM runs it, on an archived batch.
+function printedBy(r, meter, ...last) {
+  const file = join(r.f.base, 'meter.json'); writeFileSync(file, JSON.stringify(meter));
+  const run = spawnSync(process.execPath, [join(r.f.kit, 'scripts/rw-batch.mjs'), 'settle', file, '--instance', r.f.root, '--run', r.open.runId, ...last], { encoding: 'utf8' });
+  assert.equal(run.stderr, ''); return JSON.parse(run.stdout);
+}
+
+test('settle prints the route each review took, with the recorded cause of a fallback', async t => {
+  const r = await externalBatch(t, { calls: [{ session: true, events: [], exit: 1 }], roles: ['security', 'code'] });
+  const security = await r.route('security'), architect = await r.route('architect', { tickets: ['US-01'] });
+  const files = [[security, 'security'], [architect, 'architect']].map(([made, reviewer]) => { const file = transcriptOf(r.f, made); assert.equal(r.f.judge(reviewer, file).outcome, 'accepted'); return file; });
+  await r.commit();
+  const printed = printedBy(r, withReviewer(withReviewer(r.engine(), files[0], security.record.wrapper, 1000, 'a-sec'), files[1], architect.record.wrapper, 1000, 'a-arch'), '--receipt');
+  const row = r.archived('external.json').claims['security-1'].at(-1).reason.row;
+  assert.deepEqual(printed.reviewRoutes, [`security attempt 1: internal reviewer, in place of the external reviewer (${row})`, 'architect attempt 1: internal reviewer', `code attempt 1: internal reviewer, in place of the external reviewer (${row}, in an earlier review of the batch)`]);
+  assert.equal(Object.hasOwn(r.archived('settlement.json'), 'reviewRoutes'), false, 'printed beside the sealed record, whose review rows hold the route');
+});
+
+test('settle prints the external route of a review the external reviewer answered, and says when the cause of an internal one cannot be read', async t => {
+  const r = await committedExternal(t), printed = printedBy(r, r.engine());
+  assert.deepEqual(printed.reviewRoutes, ['security attempt 1: external reviewer', 'code attempt 1: internal reviewer']);
+  const broken = await committedExternal(t); writeFileSync(archivedAt(broken), 'not json');
+  assert.deepEqual(printedBy(broken, broken.engine()).reviewRoutes, ['security attempt 1: external reviewer', 'code attempt 1: internal reviewer (whether it replaced the external reviewer is not known: the external records were not read)']);
+  const incomplete = await committedExternal(t); rewrite(incomplete, state => ({ ...state, calls: {} }));
+  assert.deepEqual(printedBy(incomplete, incomplete.engine()).reviewRoutes, ['security attempt 1: external reviewer', 'code attempt 1: internal reviewer (whether it replaced the external reviewer is not known: the external records were read and hold no answered call for a verdict of the external reviewer)']);
+});
+
+test('settle prints no route for a batch with no review', () => {
+  assert.deepEqual(reviewRoutes({ reviews: [] }), {});
+  assert.deepEqual(reviewRoutes({ stage: 'batch-not-metered' }), {});
 });
 
 test('A fallback claim whose reason is not an object with a string code gives the row no fallback fields', async t => {

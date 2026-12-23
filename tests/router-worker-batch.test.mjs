@@ -1244,8 +1244,8 @@ test('CLI: after --receipt and settle --receipt print what the PM decides from a
   const kept = join(f.root, 'rw-batch-settlement.json'), settlement = JSON.parse(readFileSync(kept, 'utf8')), short = JSON.parse(done.stdout);
   assert.equal(done.status, settlement.status === 'clear' ? 0 : 2, done.stderr);
   assert.equal(short.record, kept); assert.equal(short.ticketRecords, undefined); assert.ok(settlement.ticketRecords.length);
-  const { ticketRecords, ...rest } = settlement, { record: _, monitoring, ...printed } = short;
-  assert.deepEqual(printed, rest, 'every other field is the record\'s, whole'); assert.ok(monitoring.status);
+  const { ticketRecords, ...rest } = settlement, { record: _, monitoring, reviewRoutes, ...printed } = short;
+  assert.deepEqual(printed, rest, 'every other field is the record\'s, whole'); assert.deepEqual(reviewRoutes, ['code attempt 1: internal reviewer']); assert.ok(monitoring.status);
   t.diagnostic(`settle prints ${Buffer.byteLength(JSON.stringify(settlement, null, 2))} bytes as the record, ${Buffer.byteLength(done.stdout)} as the receipt`);
   assert.ok(Buffer.byteLength(done.stdout) < Buffer.byteLength(JSON.stringify(settlement, null, 2)) / 2, 'fewer bytes');
   const again = run('settle', meterFile, '--instance', f.root, '--receipt');
