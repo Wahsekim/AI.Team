@@ -1080,7 +1080,7 @@ test('ADR 0011: the deployment fails on a project review trigger list the kit co
   const project = review => ({ ...TWO_ROOT, ...kit, 'profiles/review.json': JSON.stringify(review) })
   await withFixture(project({ schemaVersion: 1, triggers: [{ id: 'billing', reviewers: ['security'], match: { glob: ['src/billing/**'] } }], rules: [], adrs: [] }), async root => {
     const { code, out } = await runValidator(root, '--mode', 'deployment')
-    assert.equal(code, 0, out); assert.match(out, /PASS - review-triggers: kit and project lists valid: 6 trigger\(s\)/)
+    assert.equal(code, 0, out); assert.match(out, /PASS - review-triggers: kit and project lists valid: 7 trigger\(s\)/)
   })
   await withFixture(project({ schemaVersion: 1, triggers: [{ id: 'billing', reviewers: ['coach'], match: { glob: ['src/billing/**'] } }], rules: [], adrs: [] }), async root => {
     const { code, out } = await runValidator(root, '--mode', 'deployment')
