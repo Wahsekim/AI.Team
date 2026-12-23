@@ -35,7 +35,7 @@ import { hooksOf, contentOf, entriesOf } from './product-state.mjs';
 import { checkProduct, productListings, checkSpelling, hiddenFromGit, checkFilesInProduct } from './batch-product.mjs';
 import { methodChoices, gitCommandsOf, inputOf, workerRules, verifiedMethods } from './batch-input.mjs';
 import { liveTeam, checkRunsAgain, setupConfirmation, withinReview } from './batch-admission.mjs';
-import { DRAFT_CHECKS, compiled } from './batch-draft.mjs';
+import { DRAFT_CHECKS, compiled, runOf } from './batch-draft.mjs';
 import { outsideCommits } from './outside-commits.mjs';
 import { boundaryRebuild, toldOwner } from './owner-step.mjs';
 import { archivesOf, recordsOf, ticketsOf } from './batch-archive.mjs';
@@ -111,7 +111,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(!taken.errors, `The lock on the product repository could not be taken: ${taken.errors?.[0]?.reason}`);
     lease = taken.lease.digest;
     // With the lock held, no switch and no change of limits can run: what is read now is what the batch uses.
-    const { profile, limits } = liveTeam(teamRoot, instanceRoot), product = checkProduct(productRoot, startAsIs === true), count = batch.tickets.length, rules = workerRules(instance), readings = readingsAtOpen(instance);
+    const { profile, limits } = liveTeam(teamRoot, instanceRoot), product = checkProduct(productRoot, startAsIs === true), rules = workerRules(instance), readings = readingsAtOpen(instance);
     const external = DRAFT_CHECKS.externalSetting({ instance });
     // In a batch a worker's shell runs the commands the owner confirmed for the team, and no other, from the product root.
     DRAFT_CHECKS.productRoot({ productRoot });
@@ -153,9 +153,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     // The briefs of a run and of a review between batches lie under their ids, and some file systems ignore case.
     need(!besideReview || runId.toLowerCase() !== besideReview.toLowerCase(), `The run id ${plain(runId)} is the id of the open periodic review: this batch's briefs would replace that review's. Nothing was started; give another "runId", or leave it out`);
     // Decision 10: the ceiling is computed, never chosen. The engine stops dispatching at 80% of it.
-    const ceiling = count * limits.outputAllowancePerTicket + limits.guardianOutputShare, allPaths = [...new Set(batch.tickets.flatMap(ticket => ticket.paths))].sort();
-    const run = { rounds: count, date: batch.date ?? new Date().toISOString().slice(0, 10), nextLifecycleNumber: first, runId,
-      budgetCeilingTokens: ceiling, estimatedOutputTokens: Math.floor(ceiling / 2), guardianEstimateTokens: limits.authorizationPerTicket, maxAttemptsPerTicket: limits.attemptsPerTicket };
+    const run = runOf({ batch, limits, first, runId }), ceiling = run.budgetCeilingTokens, allPaths = [...new Set(batch.tickets.flatMap(ticket => ticket.paths))].sort();
     const inputs = batch.tickets.map((ticket, i) => inputOf(ticket, { batch, profile, wrappers, product, productRoot, searchScript: searchScriptOf(resolve(teamRoot)), limits, allPaths, gitCommands: gitCommands[i], resumedPaths: plans[i]?.paths,
       ranBefore: ran[i].count ? { runs: ran[i].runs, count: ran[i].count, replan: ticket.replan } : null, pkg: packages[i], bundle, choices, rules }));
     // A ticket's text as the batch seals it: what a later batch compares to tell the same ticket (batch-check-only.mjs).

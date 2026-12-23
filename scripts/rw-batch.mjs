@@ -170,7 +170,7 @@ if (process.argv[2] === 'plan-check') {
   const fail = async reason => { console.error(reason); await leave(2); };
   if (!file || !root || root.startsWith('--') || extra.length) await fail(usage());
   let draft; try { draft = JSON.parse(readFileSync(file, 'utf8')); } catch { await fail(`${file} is not readable JSON`); }
-  const { refusals, notChecked } = draftRefusals(resolve(root), draft);
+  const { refusals, notChecked } = await draftRefusals(resolve(root), draft);
   for (const refusal of refusals) console.error(`${refusal.code} ${refusal.message}`);
   if (!draftReadable(draft)) await fail(`${file} is not a batch draft: tickets, each with an id, a goal, acceptance, paths and optionally dependsOn`);
   const loaded = loadPlanChecks(resolve(root));

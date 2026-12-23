@@ -8,6 +8,8 @@ import { spawnSync } from 'node:child_process';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { proposeLimits, changeLimits } from '../src/router-worker/switch.mjs';
+import { decideCandidate } from '../src/router-worker/scan-decisions.mjs';
+import { digest } from '../src/loop/contracts.mjs';
 import { ticket, live, batchOf, runBatch, codePassed } from './fixtures/router-worker/review.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 
@@ -29,6 +31,15 @@ const gated = f => {
   const limits = { pushGateCheck: 'sh ci/scan.sh', pushGatePaths: ['ci/scan.sh'] }, proposal = proposeLimits({ ...f.common, limits });
   assert.equal(changeLimits({ ...f.common, limits, confirm: proposal.digest, atTerminal: true }).errors, undefined);
 };
+const SCAN = 'scan-2030-01-01T00-00-00-000Z', fromScan = { origin: { scan: SCAN, candidate: 'C-1' } };
+const scanned = f => {
+  const item = { id: 'C-1', title: 'One module', problem: 'The same rule is written twice.', change: 'Gather it in one module.', benefit: 'Locality', blastRadius: 'src/ only', risk: 'Low', acceptance: 'One module holds the rule.', files: ['src/shared.js'], location: 'src/shared.js:1', cost: 'S' };
+  const line = { schemaVersion: 1, stage: 'scan-review', id: SCAN, reviewer: 'architect', attempt: 1, outcome: 'accepted', counted: [], tokens: null, result: 'candidates', candidates: [item], at: '2030-01-01T00:00:00.000Z' };
+  put(f.root, 'reviews/scan.jsonl', JSON.stringify({ ...line, digest: digest(line) }) + '\n');
+  assert.equal(decideCandidate({ ...f.common, scan: SCAN, candidate: 'C-1', outcome: 'queued', reason: 'worth doing' }).errors, undefined);
+};
+const handmade = f => put(f.root, 'handmade.patch', 'diff --git a/src/made.js b/src/made.js\nnew file mode 100644\n--- /dev/null\n+++ b/src/made.js\n@@ -0,0 +1 @@\n+// made\n');
+const uncounted = f => { const path = join(f.root, 'agents/lifecycle.md'); writeFileSync(path, readFileSync(path, 'utf8').replaceAll('Next NNN to assign', 'Next entry')); };
 const estimate = extra => ({ execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000, ...extra });
 const setup = (id, from) => ticket(id, [`src/${id}.js`], { setupCommands: Array.from({ length: 6 }, (_, i) => `npm run prepare-${from + i}`) });
 const one = extra => batchOf(ticket('T-01', ['src/a.js'], extra));
@@ -51,6 +62,13 @@ const CASES = {
   'a run id that is no plain identifier': { check: 'runId', batch: () => ({ ...one(), runId: 'run one' }), says: /^BATCH_REFUSED The run id run one is not a plain identifier/ },
   'an estimate over the authorization per ticket': { check: 'compiles', batch: () => one({ estimate: estimate({ execTokens: 500000 }) }), says: /^BATCH_REFUSED The batch cannot be frozen: proposal\.estimate: Execution, check and rework estimates exceed ticket authorization$/ },
   'a sensitive path that is a pattern': { check: 'compiles', batch: () => ({ ...one(), sensitivePaths: ['src/*.js'] }), says: /^BATCH_REFUSED The batch cannot be frozen: policy\.sensitivePaths\[0\]: / },
+  'a sensitive path that is a pattern, once for all the tickets': { check: 'compiles', batch: () => ({ ...batchOf(ticket('T-01', ['src/a.js']), ticket('T-02', ['src/b.js'])), sensitivePaths: ['src/*.js'] }), says: /^BATCH_REFUSED The batch cannot be frozen: policy\.sensitivePaths\[0\]: / },
+  'four tickets from one scan': { check: 'scanTickets', arrange: scanned, batch: () => batchOf(...['T-01', 'T-02', 'T-03', 'T-04'].map(id => ticket(id, [`src/${id}.js`], fromScan))), says: /^SCAN_TICKETS_OVER 4 tickets name scan-\S+ as origin \(T-01, T-02, T-03, T-04\): at most 3/ },
+  'checkOnly on a patch the kit did not save': { check: 'checkOnlyResume', arrange: handmade, batch: () => batchOf(ticket('T-01', ['src/made.js'], { resume: 'handmade.patch', checkOnly: true })), says: /^BATCH_REFUSED Ticket T-01 cannot run check-only: its resume is not the patch the kit saved for it/ },
+  'a date that is no text': { check: 'run', batch: () => ({ ...one(), date: 123 }), says: /^BATCH_REFUSED The batch cannot be frozen: run: run fields have the wrong type$/ },
+  'a date the calendar does not have': { check: 'run', batch: () => ({ ...one(), date: '2026-02-30' }), says: /^BATCH_REFUSED The batch cannot be frozen: run: The engine validator rejected the arguments: date must be a real/ },
+  'a lifecycle number over the cap of the engine': { check: 'run', arrange: uncounted, batch: () => ({ ...one(), nextLifecycleNumber: 1000001 }), says: /^BATCH_REFUSED The batch cannot be frozen: run: The engine validator rejected the arguments: nextLifecycleNumber exceeds the engine cap/ },
+  'a lifecycle number that is no whole number': { check: 'run', arrange: uncounted, batch: () => ({ ...one(), nextLifecycleNumber: '7' }), says: /^BATCH_REFUSED The batch cannot be frozen: run: run fields have the wrong type$/ },
 };
 for (const [name, { arrange, batch, says }] of Object.entries(CASES)) test(`plan-check reports ${name} with the words of before`, async t => {
   const f = live(t);
@@ -83,6 +101,54 @@ test('plan-check reports two tickets that share a file with checkOnly on one of 
   const refused = refusals(await f.before(draft()));
   assert.match(refused[0], /^BATCH_REFUSED Tickets T-01 and T-02 share src\/shared\.js: they run check-only together or not at all/);
   assert.deepEqual(planCheck(f, draft()).lines, refused);
+});
+
+const OVER = 'BATCH_REFUSED The batch cannot be frozen: proposal.estimate: Execution, check and rework estimates exceed ticket authorization';
+test('plan-check names each ticket whose brief cannot be frozen, also beside a package problem and a date no calendar has', t => {
+  const f = live(t), heavy = { estimate: estimate({ execTokens: 500000 }) };
+  packaged(f);
+  const { status, lines } = planCheck(f, { ...batchOf(ticket('T-01', ['quarry/a.js']), ticket('T-02', ['src/b.js'], heavy), ticket('T-03', ['src/c.js'], heavy)), date: '2026-02-30' });
+  assert.equal(status, 1);
+  assert.match(lines[0], /^BATCH_REFUSED Ticket T-01 writes only inside the folder of package quarry/);
+  assert.deepEqual(lines.slice(1, 3), [`${OVER} (ticket T-02)`, `${OVER} (ticket T-03)`]);
+  assert.match(lines[3], /date must be a real/);
+  assert.equal(lines.length, 4);
+  const none = planCheck(f, { ...batchOf(ticket('T-01', ['quarry/a.js'])), date: '2026-02-30' }).lines;
+  assert.deepEqual(none, [lines[0], lines[3]], 'the date is judged when no brief can be compiled');
+});
+
+test('plan-check reports tickets whose briefs alone pass the bound of the engine arguments', async t => {
+  const f = live(t), acceptance = Array.from({ length: 8 }, (_, i) => `Criterion ${i}: ${'the list keeps its order. '.repeat(40)}`), limits = { authorizationPerReviewerCall: 9000000 };
+  assert.equal(changeLimits({ ...f.common, limits, confirm: proposeLimits({ ...f.common, limits }).digest, atTerminal: true }).errors, undefined);
+  const draft = batchOf(...Array.from({ length: 70 }, (_, i) => ticket(`T-${10 + i}`, [`src/t${i}.js`], { acceptance }))), said = /^ARGS_TOO_LARGE The batch cannot be frozen: run: The frozen arguments are \d+ bytes, over the 1048576 .*: 70 ticket\(s\)/;
+  assert.match(refusals(await f.before(draft))[0], said);
+  const { status, lines } = planCheck(f, draft);
+  assert.equal(status, 1);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], said);
+});
+
+test('plan-check judges with the limits before would use, and says so when before would use none', async t => {
+  const f = live(t), path = join(f.root, 'profiles/team-mode.json'), kept = readFileSync(path, 'utf8'), draft = { ...one(), verificationCommands: ['make test'] };
+  const edit = change => { const mode = JSON.parse(kept); change(mode); writeFileSync(path, JSON.stringify(mode)); };
+  for (const [change, says] of [
+    [mode => { delete mode.limits; }, /does not hold the limits of this team/],
+    [mode => { delete mode.limits.authorizationPerReviewerCall; }, /does not hold authorizationPerReviewerCall/],
+    [mode => { mode.limits.allowedCommands.push('make test'); }, /are not the limits the owner last confirmed/],
+    [mode => { mode.limits.attemptsPerTicket = 0; }, /The limits in profiles\/team-mode\.json are not valid/],
+  ]) {
+    edit(change);
+    assert.match(refusals(await f.before(draft))[0], says);
+    const { status, lines, stdout } = planCheck(f, draft);
+    assert.deepEqual([status, lines], [0, []]);
+    assert.match(JSON.parse(stdout).notChecked, says);
+  }
+  for (const change of [mode => { delete mode.confirmedProposal; delete mode.specDigest; }, mode => { delete mode.spec.project.slug; }, mode => { delete mode.staffing.exec.tools; }]) {
+    edit(change);
+    const { status, lines, stdout } = planCheck(f, draft);
+    assert.deepEqual([status, lines], [0, []]);
+    assert.match(JSON.parse(stdout).notChecked, /profiles\/team-mode\.json is not the profile of a Router\/Worker team/);
+  }
 });
 
 test('plan-check reports the problems of several checks in one answer, in the order of before, and writes nothing', async t => {
@@ -120,4 +186,11 @@ test('without the team\'s limits plan-check says which checks it left out', t =>
 test('every check before shares with plan-check has a draft here that triggers it', async () => {
   const { DRAFT_CHECKS } = await import('../src/router-worker/batch-draft.mjs');
   assert.deepEqual([...new Set([...Object.values(CASES).map(entry => entry.check), 'productRoot', 'checkOnlyPairs'])].sort(), Object.keys(DRAFT_CHECKS).sort());
+});
+
+// The call sites that can refuse a batch, per file of before's path. A new one is sorted before its number is raised.
+const SITES = { 'src/router-worker/batch.mjs': 37, 'src/router-worker/run-args.mjs': 16 };
+for (const [file, recorded] of Object.entries(SITES)) test(`every refusal written in ${file} was sorted as one only before can know`, () => {
+  const found = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8').match(/\b(?:need|needNone|refuse)\(|\bnew Refusals?\(/g).length;
+  assert.equal(found, recorded, `${file} holds ${found} refusal call sites and ${recorded} were sorted. A refusal that the draft, the team's profiles and the kit alone show belongs in DRAFT_CHECKS of src/router-worker/batch-draft.mjs, where plan-check runs it too. For one that only before can know, set the number here to ${found}`);
 });

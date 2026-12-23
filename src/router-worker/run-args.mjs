@@ -53,6 +53,38 @@ function validateRun(run, count) {
   need(run.rounds === count, 'COUNT_MISMATCH', `the owner count ${run.rounds} must equal the ${count} frozen ticket(s); re-freeze a shorter or longer board`);
 }
 
+// The arguments of the engine for one run. The key order is part of the launch script (launchScript).
+const argsOf = ({ run, standingBatch, workerRules, guard, allowed, plan }) => ({ rounds: run.rounds, date: run.date, nextLifecycleNumber: run.nextLifecycleNumber, runId: run.runId,
+  // ADR 0010, amendment of 2026-12-03: in a standing batch a failed check skips its dependents only; after verifies the passed tickets alone.
+  executionMode: 'wrappers', failurePolicy: standingBatch === true ? 'skip-dependents' : 'halt-on-failure', maxAttemptsPerTicket: run.maxAttemptsPerTicket ?? DEFAULT_ATTEMPTS[run.dispatch ?? 'engine'],
+  budgetCeilingTokens: run.budgetCeilingTokens,
+  ...(run.launchManifestDigest === undefined ? {} : { launchManifestDigest: run.launchManifestDigest }),
+  // The workers' rules ride once per batch; the engine appends each duty's section to every prompt of that duty.
+  ...(standingBatch === true ? { standingBatch: true, workerRules: { exec: rulesSection(workerRules, 'exec'), check: rulesSection(workerRules, 'check') }, guardRules: rulesSection(workerRules, 'guard') } : {}),
+  guardianAgentType: guard, allowedAgentTypes: allowed, plan });
+
+async function engineAccepts({ args, count, standingBatch, teamRoot }) {
+  // The dry run reads the arguments as bounded JSON, and the launch script embeds them: a batch past that bound is refused by its size.
+  const size = Buffer.byteLength(canonical(args)), rules = standingBatch === true ? Buffer.byteLength(canonical([args.workerRules, args.guardRules])) : 0;
+  need(size <= MAX_ARGS_BYTES, 'ARGS_TOO_LARGE', `The frozen arguments are ${size} bytes, over the ${MAX_ARGS_BYTES} the engine's arguments may hold: ${count} ticket(s), whose briefs take ${size - rules} bytes, and the workers' rules ${rules} bytes. Move tickets to a later batch, or shorten the rules files`);
+  // The real validator judges the arguments; the aborting agent keeps the dry run at zero dispatch.
+  const dry = await runWorkflow({ scriptPath: join(teamRoot, ENGINE), args: parseJSON(canonical(args), MAX_ARGS_BYTES),
+    agentImpl: () => { throw Error('freeze-abort: no dispatch while freezing') } });
+  need(dry.result?.errorCode !== 'invalid-args', 'ENGINE_REJECTED',
+    `The engine validator rejected the arguments: ${(dry.result?.validationErrors ?? []).join('; ').slice(0, 600)}`);
+}
+const refusalOf = error => ({ errors: [error instanceof Refusal ? { code: error.code, field: 'run', reason: error.message } : { code: 'INVALID_RUN', field: 'run', reason: 'Expected bounded, canonical JSON inputs' }] });
+
+// For plan-check: what a freeze refuses of the run's own fields and of the size, with the compiled items at hand; {} when nothing.
+export async function draftRun({ run, count, plan, workerRules, wrappers, teamRoot }) {
+  try {
+    validateRun(run, count);
+    readRegular(teamRoot, ENGINE);
+    await engineAccepts({ args: argsOf({ run, standingBatch: true, workerRules, guard: wrappers.guard, allowed: Object.values(wrappers).sort(), plan }), count, standingBatch: true, teamRoot });
+    return {};
+  } catch (error) { return refusalOf(error); }
+}
+
 // `dependsOn`: standing batch only, per input the ids of earlier tickets of this run it builds on.
 // `checkOnly`: standing batch only, per input whether the engine dispatches the checker alone (the kit decides it, batch.mjs).
 export async function freezeRun({ inputs, run, teamRoot, methodBundle, standingBatch, dependsOn, checkOnly }) {
@@ -85,24 +117,10 @@ export async function freezeRun({ inputs, run, teamRoot, methodBundle, standingB
     need(run.budgetCeilingTokens <= 3 * run.estimatedOutputTokens, 'BUDGET_CEILING_TOO_LOOSE',
       'The ceiling is more than three times the output estimate; it would not stop a runaway');
 
-    const args = { rounds: run.rounds, date: run.date, nextLifecycleNumber: run.nextLifecycleNumber, runId: run.runId,
-      // ADR 0010, amendment of 2026-12-03: in a standing batch a failed check skips its dependents only; after verifies the passed tickets alone.
-      executionMode: 'wrappers', failurePolicy: standingBatch === true ? 'skip-dependents' : 'halt-on-failure', maxAttemptsPerTicket: run.maxAttemptsPerTicket ?? DEFAULT_ATTEMPTS[run.dispatch ?? 'engine'],
-      budgetCeilingTokens: run.budgetCeilingTokens,
-      ...(run.launchManifestDigest === undefined ? {} : { launchManifestDigest: run.launchManifestDigest }),
-      // The workers' rules ride once per batch; the engine appends each duty's section to every prompt of that duty.
-      ...(standingBatch === true ? { standingBatch: true, workerRules: { exec: rulesSection(policy.workerRules, 'exec'), check: rulesSection(policy.workerRules, 'check') }, guardRules: rulesSection(policy.workerRules, 'guard') } : {}),
-      guardianAgentType: policy.profiles.guard.wrapper, allowedAgentTypes: Object.values(staffed).sort(),
-      plan: previews.map((preview, i) => ({ ...preview.enginePlanItem, ...(dependsOn?.[i]?.length ? { dependsOn: dependsOn[i] } : {}), ...(checkOnly?.[i] ? { checkOnly: true } : {}) })) };
+    const args = argsOf({ run, standingBatch, workerRules: policy.workerRules, guard: policy.profiles.guard.wrapper, allowed: Object.values(staffed).sort(),
+      plan: previews.map((preview, i) => ({ ...preview.enginePlanItem, ...(dependsOn?.[i]?.length ? { dependsOn: dependsOn[i] } : {}), ...(checkOnly?.[i] ? { checkOnly: true } : {}) })) });
     const engine = readRegular(teamRoot, ENGINE);
-    // The dry run reads the arguments as bounded JSON, and the launch script embeds them: a batch past that bound is refused by its size.
-    const size = Buffer.byteLength(canonical(args)), rules = standingBatch === true ? Buffer.byteLength(canonical([args.workerRules, args.guardRules])) : 0;
-    need(size <= MAX_ARGS_BYTES, 'ARGS_TOO_LARGE', `The frozen arguments are ${size} bytes, over the ${MAX_ARGS_BYTES} the engine's arguments may hold: ${frozen.length} ticket(s), whose briefs take ${size - rules} bytes, and the workers' rules ${rules} bytes. Move tickets to a later batch, or shorten the rules files`);
-    // The real validator judges the arguments; the aborting agent keeps the dry run at zero dispatch.
-    const dry = await runWorkflow({ scriptPath: join(teamRoot, ENGINE), args: parseJSON(canonical(args), MAX_ARGS_BYTES),
-      agentImpl: () => { throw Error('freeze-abort: no dispatch while freezing') } });
-    need(dry.result?.errorCode !== 'invalid-args', 'ENGINE_REJECTED',
-      `The engine validator rejected the arguments: ${(dry.result?.validationErrors ?? []).join('; ').slice(0, 600)}`);
+    await engineAccepts({ args, count: frozen.length, standingBatch, teamRoot });
 
     const body = { schemaVersion: 1, stage: 'run-args-frozen-offline', launchable: false, argsDigest: digest(args), dispatch: run.dispatch ?? 'engine', maxAttemptsPerTicket: args.maxAttemptsPerTicket,
       engineDigest: bytesDigest(engine), rosterDigest: bytesDigest(roster), policyDigest,
@@ -114,8 +132,7 @@ export async function freezeRun({ inputs, run, teamRoot, methodBundle, standingB
       guardian: { unit: 'input+cache_creation', estimated: run.guardianEstimateTokens }, unresolved: UNRESOLVED };
     return { args, record: { ...body, digest: digest(body) } };
   } catch (error) {
-    if (error instanceof Refusal) return { errors: [{ code: error.code, field: 'run', reason: error.message }] };
-    return { errors: [{ code: 'INVALID_RUN', field: 'run', reason: 'Expected bounded, canonical JSON inputs' }] };
+    return refusalOf(error);
   }
 }
 

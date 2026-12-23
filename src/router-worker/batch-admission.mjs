@@ -28,6 +28,11 @@ function liveTeam(teamRoot, instanceRoot) {
   need(!exists(join(instance, JOURNAL)), 'A mode switch was interrupted; roll it back first with: team-mode.mjs switch recover --instance <instance-root>');
   const productRoot = profile.spec?.project?.productRoot;
   need(typeof productRoot === 'string', 'The mode profile does not name the product repository');
+  return { instance, profile, productRoot, limits: teamLimits(instance, profile) };
+}
+
+// The limits a batch of this team runs with, or a refusal.
+function teamLimits(instance, profile) {
   let limits;
   try { limits = limitsOf({ limits: profile.limits }); } catch (error) { need(false, `The limits in ${MODE_FILE} are not valid (${error.message}); set them with: team-mode.mjs limits`); }
   const missing = COUNT_LIMITS.filter(key => !Object.hasOwn(profile.limits ?? {}, key));
@@ -35,7 +40,7 @@ function liveTeam(teamRoot, instanceRoot) {
   // Every batch may need a review, so every batch needs the authorization of a reviewer call.
   need(!missing.length, `${MODE_FILE} does not hold ${missing.join(', ')}, added to the kit after this team went live. Only the owner decides the limits; nothing was started. The owner adds it at an interactive terminal with: team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {} adds it at its default, or the value to set)`, 'LIMITS_NOT_BOUND', () => limitsNotConfirmed(instance));
   need(boundLimits(instance) === digest(profile.limits), `The limits in ${MODE_FILE} are not the limits the owner last confirmed: no line of ${LEDGER} binds them. They were edited by hand, or the team went live before limits were bound. Only the owner decides the limits; nothing was started. The owner confirms them at an interactive terminal with: team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {} re-confirms them as they stand, or the limits to change)`, 'LIMITS_NOT_BOUND', () => limitsNotConfirmed(instance));
-  return { instance, profile, productRoot, limits };
+  return limits;
 }
 
 // Where the PM reads why a ticket's earlier run was not committed.
@@ -101,4 +106,4 @@ function withinReview(batch, review, authorization, history, routed) {
   return estimate;
 }
 
-export { liveTeam, checkRunsAgain, setupConfirmation, setupConfirmable, confirmedOnly, withinOutput, checkForm, withinReview };
+export { liveTeam, teamLimits, checkRunsAgain, setupConfirmation, setupConfirmable, confirmedOnly, withinOutput, checkForm, withinReview };

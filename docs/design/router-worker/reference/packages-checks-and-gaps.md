@@ -183,38 +183,49 @@ which appends its sample last.
 - an output estimate over the allowance per ticket or at the stop line;
 - an input estimate over `authorizationPerTicket`, and any other text or path
   the brief compiler refuses;
-- an `origin` of another shape;
+- an `origin` of another shape, or more than three tickets of the draft from one
+  scan;
 - a ticket inside one package that does not name it, or one that does not fit
   the package it names;
 - a path that could write a file of `pushGatePaths`;
 - a `runId` that is not a plain identifier or that a closed batch holds;
-- `checkOnly` on one of two tickets that share a file;
+- `checkOnly` on one of two tickets that share a file, or with a `resume` that is
+  not a path the kit saves the ticket's work at;
+- a `date` that is not a real calendar date, and a `nextLifecycleNumber` that is
+  not a whole number or is over the engine's cap;
+- tickets whose briefs alone pass the bound of the engine's arguments
+  (`ARGS_TOO_LARGE`). The sizes it prints are the least `before` would find,
+  since `before` adds the workers' rules;
 - a `profiles/review.json`, `profiles/packages.json` or
   `profiles/external-reviewer.json` that is not valid, and a product path that a
   quoted shell command cannot hold.
 
 A draft with a problem of its form gets the form problems and the plan checks
 alone. The other checks read a draft whose form holds, so run `plan-check` again
-once the form is corrected. When `profiles/team-mode.json` cannot be read or its
-limits are not valid, only the form and the plan checks run, and the output says
-so in `notChecked`.
+once the form is corrected. `before` names the first ticket the brief compiler
+refuses. `plan-check` names every one, and in a draft of several tickets it adds
+the ticket's id to the sentence. `plan-check` judges with the limits `before`
+would use. When `profiles/team-mode.json` is not a complete profile, or `before`
+would refuse its limits (not valid, incomplete, or not the ones the owner last
+confirmed), only the form and the plan checks run, and the output says why in
+`notChecked`.
 
 Only `before` can know these, because they can change after `plan-check`:
 
 - the state of the team: the mode, the limits the ledger binds, the staffing of
-  the reviewers and workers, the workers' rules files, the write boundary, the
-  lifecycle numbers;
+  the reviewers and workers, the workers' rules files, the write boundary, and
+  whether `nextLifecycleNumber` is the one the ledger holds;
 - an open, unsettled or undelivered batch, a review in progress or due, an
   escalation, and the lock;
 - the product's work tree, branch, HEAD, hooks and files, with every `moves`,
   `deletes` and `resume` that is judged against them;
 - the earlier runs of a ticket and its `replan`, and the scan decisions behind
-  an `origin`;
+  an `origin`, with the tickets earlier batches took from that scan;
 - the owner's confirmation of setup commands;
 - the reviewer call estimate (`REVIEW_OVER_AUTHORIZATION`), which is computed from
   the settled reviewer calls of earlier batches;
-- the size of the frozen arguments, the engine's own check of them, and the
-  verification commands on the base tree.
+- the size of the frozen arguments with the workers' rules in them, the roster's
+  wrappers, and the verification commands on the base tree.
 
 ## Refusals (`BATCH_REFUSED`)
 

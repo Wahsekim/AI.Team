@@ -78,6 +78,13 @@ export function originFormProblem(tickets) {
   return bad ? { reason: `Ticket ${bad.id}: origin must carry exactly scan and candidate, as scan-decide printed them ({"scan": "scan-<time>", "candidate": "C-<n>"}), or be left out`, code: 'ORIGIN_INVALID' } : null;
 }
 
+// The refusal of the first scan that gives more tickets than it may, { reason, code }, or null. `archived`: the tickets earlier batches ran, counted too; an id counts once.
+export function scanTicketsProblem(tickets, archived = []) {
+  const from = scan => [...new Map([...archived, ...tickets].filter(ticket => ticket.origin?.scan === scan).map(ticket => [ticket.id.toLowerCase(), ticket.id])).values()];
+  const over = [...new Set(tickets.filter(ticket => wellFormed(ticket.origin)).map(ticket => ticket.origin.scan))].map(scan => ({ scan, ids: from(scan) })).find(({ ids }) => ids.length > TICKETS_PER_SCAN);
+  return over ? { reason: `${over.ids.length} tickets name ${over.scan} as origin (${over.ids.slice(0, SHOWN).join(', ')}): at most ${TICKETS_PER_SCAN} come from one scan, a ticket split in two counting twice, a ticket run again once. Leave the others out, or reject or shelve their candidates`, code: 'SCAN_TICKETS_OVER' } : null;
+}
+
 // The refusal of a batch whose tickets name a scan candidate as origin, { reason, code }, or null. `archives`: [{ id, record }],
 // the archives' batch records as before read them; a ticket id counts once per scan, however often it ran.
 export function originProblem({ instance, tickets, archives }) {
@@ -97,11 +104,7 @@ export function originProblem({ instance, tickets, archives }) {
       const now = decisionOf(decided, scan, candidate)?.outcome ?? 'undecided';
       need(now === 'queued', `Ticket ${id}: ${candidate} of ${scan} is ${now}, not queued. Queue it first with: rw-batch.mjs scan-decide --instance <instance-root> --scan ${scan} --candidate ${candidate} --outcome queued --reason "<why>"`, 'ORIGIN_NOT_QUEUED');
     }
-    for (const scan of new Set(named.map(ticket => ticket.origin.scan))) {
-      const from = [...new Map([...archived, ...tickets].filter(ticket => ticket.origin?.scan === scan).map(ticket => [ticket.id.toLowerCase(), ticket.id])).values()];
-      need(from.length <= TICKETS_PER_SCAN, `${from.length} tickets name ${scan} as origin (${from.slice(0, SHOWN).join(', ')}): at most ${TICKETS_PER_SCAN} come from one scan, a ticket split in two counting twice, a ticket run again once. Leave the others out, or reject or shelve their candidates`, 'SCAN_TICKETS_OVER');
-    }
-    return null;
+    return scanTicketsProblem(tickets, archived);
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;
     return { reason: error.message, code: error.detail.code ?? 'BATCH_REFUSED' };
