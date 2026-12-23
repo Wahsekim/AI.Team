@@ -1,4 +1,4 @@
-// The PM's attestation of a run, written by rw-batch.mjs attest from the batch's own records (batch-reference.md,
+// The PM's attestation of a run, written by rw-batch.mjs attest from the batch's own records (reference/settle-and-commit.md,
 // "The PM's attestation of the run"). Synthetic teams only: ids, names and texts are invented.
 import test from 'node:test';
 import assert from 'node:assert/strict';

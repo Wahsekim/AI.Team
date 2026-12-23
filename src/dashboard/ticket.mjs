@@ -78,9 +78,9 @@ export const searchesUnrecorded = source => unavailable(SEARCHES_NOT_RECORDED, s
 function searchesOf(calls, run) {
   const source = 'settlement.json calls[].searches'
   if (run.settlement?.problem) return unavailable(run.settlement.problem, source)
-  if (!run.settlement) return run.batch.hookLogsSearches === true ? counting(source, SETTLED_WHEN) : searchesUnrecorded(source)
+  if (!run.settlement) return run.batch.hookLogsSearches === true && (!run.after || run.after.hook?.searches) ? counting(source, SETTLED_WHEN) : searchesUnrecorded(source)
   if (!calls.length) return unavailable('no settled call for this step', source)
-  if (calls.some(c => !Number.isSafeInteger(c.searches))) return run.after?.hook?.searches ? unavailable('not recorded: a search in the log names no agent', source) : searchesUnrecorded(source)
+  if (calls.some(c => !Number.isSafeInteger(c.searches))) return run.after?.hook?.searches ? unavailable('not recorded: a search in the log names no agent of a settled call', source) : searchesUnrecorded(source)
   return available(calls.reduce((sum, c) => sum + c.searches, 0), source)
 }
 
