@@ -75,7 +75,7 @@ repository pinned by `kit.lock`. Run everything from the instance root.
 | `.ignore`, the read rule in `.claude/settings.json` | Missing lines and the rule added by `pin-kit.sh`; nothing else in either file changes |
 | The owner-todo hook in `.claude/settings.json` (live Router/Worker team) | Added by `pin-kit.sh` when missing; other hooks kept |
 | The code reviewer (live Router/Worker team) | Staffed once by `pin-kit.sh` when missing: `agents/code.md`, its wrapper, its roster row, its entries in `profiles/team-mode.json`, one line in `reviews/outside.jsonl` |
-| Samples of `agents/lessons-enforced.json` whose check is `rw-batch.mjs plan-check` | Unchanged. `plan-check` now refuses a draft whose form `before` refuses, so a `passes` sample that is an abbreviated draft fails validator check 13 until the draft is completed |
+| Samples of `agents/lessons-enforced.json` whose check is `rw-batch.mjs plan-check` | Unchanged. `plan-check` now refuses a draft that `before` refuses for its form, or for the team's limits, packages and other profiles. A `passes` sample that is an abbreviated draft, or that names a verification command or a package the team does not have, fails validator check 13 until the sample is corrected |
 | Other parts of `charter.md`, profiles, roster, role files, ledgers, `CLAUDE.md` | Unchanged; ported by hand from the `REVIEW` list |
 | `agents/pm.local.md` (the team's band rows and PM rules) | Never overwritten; an instance without it copies `kit/agents/pm.local.template.md` once, as `pin-kit.sh` notes |
 | Dashboard quota band | Unchanged; in an instance that never answered, the PM asks the owner once, then runs `kit/scripts/quota-statusline.mjs install` or `decline` (`docs/dashboard.md`, "Quota") |

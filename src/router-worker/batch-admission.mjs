@@ -7,12 +7,10 @@ import { heldAt } from './review-resolve.mjs';
 import { leftAt } from './batch-left.mjs';
 import { unusedSetup, setupDigest, setupProblem, OWNER_COMMAND as SETUP_COMMAND } from './setup.mjs';
 import { reviewEstimate } from './review-estimate.mjs';
-import { Refusal, need, gather, needNone } from './refusals.mjs';
+import { Refusal, need, needNone } from './refusals.mjs';
 import { checkBatch, REPLAN } from './batch-form.mjs';
 import { ARCHIVE, MODE_FILE, JOURNAL, LEDGER, exists, readJSON, plain } from './batch-files.mjs';
 import { declaredOf } from './declared-reasons.mjs';
-import { methodChoices, verifiedMethods } from './batch-input.mjs';
-import { archivesOf, recordsOf, ticketsOf } from './batch-archive.mjs';
 import { limitsNotConfirmed, commandsNotConfirmed, setupNotConfirmed } from './owner-step.mjs';
 
 // What before checks of the team, the tickets' form, the confirmations and the estimates.
@@ -68,9 +66,16 @@ const additionProblem = (limits, commands) => { try { limitsOf({ limits: { ...li
 function setupConfirmation(instance, batch) {
   const setup = batch.tickets.filter(ticket => ticket.setupCommands);
   if (!setup.length) return null;
-  const commands = setup.flatMap(ticket => ticket.setupCommands), proposal = unusedSetup(instance, commands), problem = setupProblem(commands);
-  need(proposal, `The setup commands of ${setup.map(ticket => ticket.id).join(', ')} (${[...new Set(commands)].map(plain).join(' | ')}) have no confirmation by the owner that a batch has not used: a confirmation covers exactly its commands, for one batch. Nothing was started. ${problem ? `${asDrafted(problem)}, over all the tickets of the batch` : `The owner confirms them at an interactive terminal with: ${SETUP_COMMAND}`}`, 'SETUP_NOT_CONFIRMED', problem ? null : () => setupNotConfirmed(instance, commands));
+  const commands = setup.flatMap(ticket => ticket.setupCommands), proposal = unusedSetup(instance, commands);
+  if (!proposal) setupConfirmable(batch);
+  need(proposal, `${unconfirmedSetup(setup)} The owner confirms them at an interactive terminal with: ${SETUP_COMMAND}`, 'SETUP_NOT_CONFIRMED', () => setupNotConfirmed(instance, commands));
   return { proposal, commandsDigest: setupDigest(commands), tickets: setup.map(ticket => ticket.id) };
+}
+const unconfirmedSetup = setup => `The setup commands of ${setup.map(ticket => ticket.id).join(', ')} (${[...new Set(setup.flatMap(ticket => ticket.setupCommands))].map(plain).join(' | ')}) have no confirmation by the owner that a batch has not used: a confirmation covers exactly its commands, for one batch. Nothing was started.`;
+// Commands the owner's confirmation would refuse, whatever the ledger holds.
+function setupConfirmable(batch) {
+  const setup = batch.tickets.filter(ticket => ticket.setupCommands), problem = setup.length ? setupProblem(setup.flatMap(ticket => ticket.setupCommands)) : null;
+  need(!problem, `${unconfirmedSetup(setup)} ${asDrafted(problem)}, over all the tickets of the batch`, 'SETUP_NOT_CONFIRMED');
 }
 
 // In a batch a worker's shell runs the commands the owner confirmed for the team, and no other.
@@ -88,8 +93,6 @@ function withinOutput(batch, limits) {
 }
 const checkForm = (batch, archived, choices) => checkBatch(batch, new Set(archived.map(entry => entry.id.toLowerCase())), choices);
 
-export const formRefusals = (instance, batch) => gather(() => checkForm(batch, ticketsOf(recordsOf(instance, archivesOf(instance))), methodChoices(verifiedMethods())));
-
 // A reviewer call past its authorization is only found at settle, after the work: a batch whose flagged tickets are estimated
 // to reach it is split before it runs. No review is lowered or skipped to make a batch fit.
 function withinReview(batch, review, authorization, history, routed) {
@@ -98,4 +101,4 @@ function withinReview(batch, review, authorization, history, routed) {
   return estimate;
 }
 
-export { liveTeam, checkRunsAgain, setupConfirmation, confirmedOnly, withinOutput, checkForm, withinReview };
+export { liveTeam, checkRunsAgain, setupConfirmation, setupConfirmable, confirmedOnly, withinOutput, checkForm, withinReview };

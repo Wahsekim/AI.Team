@@ -103,7 +103,8 @@ Limits:
 
 `before` runs these checks of the tickets, right after their fields are
 checked; `rw-batch.mjs plan-check DRAFT.json --instance <instance-root>` runs
-the same field checks and plan checks on a draft and writes nothing.
+them on a draft, with every other check of `before` that needs only the draft
+and the team's profiles ("What `plan-check` reports"), and writes nothing.
 
 - `suite-order`: a suite-wide ticket comes after every ticket of the batch
   that is neither suite-wide nor depends on it (`dependsOn`, directly or
@@ -159,17 +160,61 @@ the evidence for moving a rule from `hint` to `refuse`.
 
 `plan-check` prints `{planChecks}` in the same shape. Its exit codes are a
 contract: 0 no finding or hints only, 1 a rule in `refuse` mode found
-something or `before` would refuse the fields of the draft, 2 wrong arguments, a draft that cannot be read (not JSON, or a
+something or `before` would refuse the draft, 2 wrong arguments, a draft that cannot be read (not JSON, or a
 ticket without an id, a goal, acceptance or paths) or a malformed
 configuration. With exit 1 it prints one line per finding on stderr,
 `PLAN_CHECK_REFUSED <rule> <ticket>: <text>`, which no other outcome prints,
-and one line per field problem, `BATCH_REFUSED <the reason before gives>`,
-also for a ticket the rules cannot read (exit 2).
+and one line per other refusal, `<the code before gives> <the reason before gives>`
+(most are `BATCH_REFUSED`), also for a ticket the rules cannot read (exit 2).
 A draft that passes is complete: a readable sample with only some of the fields exits 1.
-Checks that need the product, the lock or the owner's confirmations stay with `before`.
 The draft may come before or after `--instance <instance-root>`, so the
 command serves as the check of a lesson clause (`docs/lessons-enforced.md`),
 which appends its sample last.
+
+### What `plan-check` reports
+
+`before` and `plan-check` run the same code for these refusals
+(`src/router-worker/batch-draft.mjs`). `plan-check` prints all of them:
+
+- the form of the batch and of each ticket;
+- a lesson the index does not hold;
+- a verification command the limits do not list;
+- setup commands the owner could not confirm as they are drafted;
+- an output estimate over the allowance per ticket or at the stop line;
+- an input estimate over `authorizationPerTicket`, and any other text or path
+  the brief compiler refuses;
+- an `origin` of another shape;
+- a ticket inside one package that does not name it, or one that does not fit
+  the package it names;
+- a path that could write a file of `pushGatePaths`;
+- a `runId` that is not a plain identifier or that a closed batch holds;
+- `checkOnly` on one of two tickets that share a file;
+- a `profiles/review.json`, `profiles/packages.json` or
+  `profiles/external-reviewer.json` that is not valid, and a product path that a
+  quoted shell command cannot hold.
+
+A draft with a problem of its form gets the form problems and the plan checks
+alone. The other checks read a draft whose form holds, so run `plan-check` again
+once the form is corrected. When `profiles/team-mode.json` cannot be read or its
+limits are not valid, only the form and the plan checks run, and the output says
+so in `notChecked`.
+
+Only `before` can know these, because they can change after `plan-check`:
+
+- the state of the team: the mode, the limits the ledger binds, the staffing of
+  the reviewers and workers, the workers' rules files, the write boundary, the
+  lifecycle numbers;
+- an open, unsettled or undelivered batch, a review in progress or due, an
+  escalation, and the lock;
+- the product's work tree, branch, HEAD, hooks and files, with every `moves`,
+  `deletes` and `resume` that is judged against them;
+- the earlier runs of a ticket and its `replan`, and the scan decisions behind
+  an `origin`;
+- the owner's confirmation of setup commands;
+- the reviewer call estimate (`REVIEW_OVER_AUTHORIZATION`), which is computed from
+  the settled reviewer calls of earlier batches;
+- the size of the frozen arguments, the engine's own check of them, and the
+  verification commands on the base tree.
 
 ## Refusals (`BATCH_REFUSED`)
 

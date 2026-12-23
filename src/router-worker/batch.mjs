@@ -3,39 +3,39 @@ import { join, resolve } from 'node:path';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { acquireLease, releaseLease, readLease } from './lease.mjs';
 import { freezeRun, launchScript, ENGINE } from './run-args.mjs';
-import { openBoundary, closeBoundary, readBoundary, quotable, stateOf, searchScriptOf, UNQUOTABLE } from './write-boundary.mjs';
+import { openBoundary, closeBoundary, readBoundary, stateOf, searchScriptOf } from './write-boundary.mjs';
 import { observeIsolation } from './isolation.mjs';
 import { rosterWrapper } from './switch.mjs';
-import { loadReview, isReviewListError, triggerChanges, recordFrozen } from './review-triggers.mjs';
+import { triggerChanges, recordFrozen } from './review-triggers.mjs';
 import { blockedTickets } from './escalations.mjs';
 import { periodicDue, periodicDueReason, betweenOpen, smokeBatch, runsBeside } from './review-periodic.mjs';
 import { resumePlan, applyResume, revertResume } from './batch-resume.mjs';
 import { checkOnlySource } from './batch-check-only.mjs';
 import { settleAborted } from './review-resolve.mjs';
 import { earlierRuns } from './earlier-runs.mjs';
-import { loadPackages, isPackagesError, packagedTicket, packageOf, PACKAGES } from './packages.mjs';
+import { PACKAGES } from './packages.mjs';
 import { checkBase } from './baseline.mjs';
-import { readSetting, frozenSetting, routedSetting } from './external-setting.mjs';
+import { frozenSetting, routedSetting } from './external-setting.mjs';
 import { disposeRun } from './external-call-state.mjs';
 import { methodCatalog, selectMethods } from './methods.mjs';
 import { usedLine } from './setup.mjs';
 import { pinnedKit } from './smoke-evidence.mjs';
 import { reviewHistory } from './review-estimate.mjs';
 import { undelivered } from './batch-deliver.mjs';
-import { unindexedLessons, LESSONS_FILE } from './lessons.mjs';
 import { readingsAtOpen } from './dispatch-reading.mjs';
 import { lifecycleCounters, LIFECYCLE } from './lifecycle-counter.mjs';
 import { originProblem, originDropped } from './scan-decisions.mjs';
 import { planChecksOf, REFUSED as PLAN_REFUSED } from './plan-checks.mjs';
 import { Refusal, need, gather, needNone, each } from './refusals.mjs';
-import { BATCH_FILE, LAUNCH_FILE, AFTER_FILE, PROGRESS_FILE, RETURN_FILE, SETTLE_FILE, ARCHIVE, REVIEW_FILE, VERDICTS_FILE, RUN_ID, LEDGER, refuse, exists, readJSON, plain } from './batch-files.mjs';
+import { BATCH_FILE, LAUNCH_FILE, AFTER_FILE, PROGRESS_FILE, RETURN_FILE, SETTLE_FILE, ARCHIVE, REVIEW_FILE, VERDICTS_FILE, LEDGER, refuse, exists, readJSON, plain } from './batch-files.mjs';
 import { settles } from './batch-record.mjs';
-import { covers, overlap, guards } from './path-grants.mjs';
+import { covers, overlap } from './path-grants.mjs';
 import { declaredOf } from './declared-reasons.mjs';
 import { hooksOf, contentOf, entriesOf } from './product-state.mjs';
 import { checkProduct, productListings, checkSpelling, hiddenFromGit, checkFilesInProduct } from './batch-product.mjs';
 import { methodChoices, gitCommandsOf, inputOf, workerRules, verifiedMethods } from './batch-input.mjs';
-import { liveTeam, checkRunsAgain, setupConfirmation, confirmedOnly, withinOutput, checkForm, withinReview } from './batch-admission.mjs';
+import { liveTeam, checkRunsAgain, setupConfirmation, withinReview } from './batch-admission.mjs';
+import { DRAFT_CHECKS, compiled } from './batch-draft.mjs';
 import { outsideCommits } from './outside-commits.mjs';
 import { boundaryRebuild, toldOwner } from './owner-step.mjs';
 import { archivesOf, recordsOf, ticketsOf } from './batch-archive.mjs';
@@ -72,14 +72,13 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(!pending, pending, 'PREVIOUS_BATCH_UNDELIVERED');
     const archived = ticketsOf(archivedRecords);
     const bundle = verifiedMethods(), choices = methodChoices(bundle);
-    checkForm(batch, archived, choices);
+    DRAFT_CHECKS.form({ batch, archived, choices });
     const plan = planChecksOf({ instance, tickets: batch.tickets, productRoot });
     if (plan.refusal?.code === PLAN_REFUSED) problems.push(new Refusal(plan.refusal.reason, plan.refusal.code)); else need(!plan.refusal, plan.refusal?.reason);
-    const unindexed = unindexedLessons(instance, batch.tickets);
-    need(!unindexed.length, `These lessons are not in the index ${LESSONS_FILE}: ${unindexed.join('; ')}. A ticket names only lessons the index holds: drop the id, or have the Coach add the lesson first. Nothing was started`);
+    DRAFT_CHECKS.lessons({ instance, batch });
     // Read again under the lock below; checked now as well, since it needs nothing from the product.
-    problems.push(...gather(() => confirmedOnly(instance, batch, early))); setupConfirmation(instance, batch);
-    withinOutput(batch, early);
+    problems.push(...gather(() => DRAFT_CHECKS.commands({ instance, batch, limits: early }))); setupConfirmation(instance, batch);
+    DRAFT_CHECKS.output({ batch, limits: early });
     // Owner rule of 2026-11-20: an escalated ticket blocks only itself and the tickets related to it; the rest of the plan goes on.
     const unnamed = owed.find(entry => !entry.tickets.length);
     need(!unnamed, `Batch ${plain(unnamed?.id)} holds reviews an abort could not finalize (${unnamed?.reason}), and its archived records name no ticket: no batch opens until that cause is removed. Then run before again: it finalizes those reviews first`, 'REVIEW_NOT_FINALIZED');
@@ -89,24 +88,17 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(!blocked.length, `These tickets are blocked by an escalation the owner has not acknowledged: ${blocked.slice(0, 10).map(entry => `${plain(entry.ticket)} (${plain(entry.escalation)})`).join(', ')}. A ticket is blocked when it is the escalated ticket, its paths overlap that ticket's paths, it depends on a blocked ticket, or it resumes the saved work of one. Report the escalation to the owner and replan: a batch without these tickets opens. The owner lifts an escalation at an interactive terminal with: team-mode.mjs acknowledge <escalation id> --instance <instance-root>`, 'TICKET_ESCALATED');
     // Removals are judged against the archive, which a commit's record points to; a batch aborted before after is not archived.
     const lastFrozen = archivedRecords.map(({ record }) => record).filter(record => typeof record.openedAt === 'string').sort((a, b) => a.openedAt.localeCompare(b.openedAt)).at(-1)?.review;
-    // ADR 0011, decision 10: the trigger list is frozen into the batch; a change since the last batch is logged once it opens.
-    let review;
-    try { review = loadReview({ instance }); } catch (error) { if (isReviewListError(error)) need(false, `${error.message}. Nothing was started`); throw error; }
+    const review = DRAFT_CHECKS.reviewList({ instance });
     // Owner decision of 2026-11-20: every reviewer of the kit is staffed before a batch can need it.
-    // A declared-sensitive ticket is flagged for Security by name (ADR 0011, decision 6).
-    need(review.reviewers.includes('security'), 'The kit\'s review list names no security reviewer; a declared-sensitive ticket would go unreviewed. Nothing was started');
     const staffed = review.reviewers.map(reviewer => [reviewer, rosterWrapper(instance, reviewer)]), unstaffed = staffed.find(([, found]) => !found.name);
     need(!unstaffed, `The reviewer ${unstaffed?.[0]} is not staffed (${unstaffed?.[1].gap}); every reviewer (${review.reviewers.join(', ')}) is needed before a batch opens. A team installed before the kit had the code reviewer gets it with: node kit/scripts/install-code-reviewer.mjs <instance-root>. Any other is staffed in the Router/Worker team's governance, then switch again. Nothing was started`);
     const reviewWrappers = Object.fromEntries(staffed.map(([reviewer, found]) => [reviewer, found.name])), origin = originProblem({ instance, tickets: batch.tickets, archives: archivedAll });
     need(!origin, origin?.reason, origin?.code);
     const reviewedBefore = reviewHistory(instance, archivedAll.map(({ id }) => id));
     withinReview(batch, review, early.authorizationPerReviewerCall, reviewedBefore);
-    let team;
-    try { team = loadPackages({ instance, productRoot }); } catch (error) { if (isPackagesError(error)) need(false, `${error.message}. Nothing was started`); throw error; }
-    const scoped = batch.tickets.map(ticket => { try { return packagedTicket(batch, team, ticket); } catch (error) { if (!(error instanceof Refusal)) throw error; problems.push(...each(error)); return ticket; } });
+    const { team, tickets: scoped, packages } = DRAFT_CHECKS.packages({ instance, productRoot, batch });
     needNone(problems);
     batch = { ...batch, tickets: scoped };
-    const packages = batch.tickets.map(ticket => packageOf(team, ticket));
     // ADR 0011, decision 7: a due periodic review is recorded before the next batch; one not obtained counts as recorded.
     const periodic = periodicDue({ instance, reviewers: review.periodic });
     need(smokeBatch(batch) || !periodic.due.length, periodicDueReason(periodic), 'PERIODIC_REVIEW_DUE');
@@ -120,12 +112,11 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     lease = taken.lease.digest;
     // With the lock held, no switch and no change of limits can run: what is read now is what the batch uses.
     const { profile, limits } = liveTeam(teamRoot, instanceRoot), product = checkProduct(productRoot, startAsIs === true), count = batch.tickets.length, rules = workerRules(instance), readings = readingsAtOpen(instance);
-    const external = readSetting(instance);
-    need(!external.refusal, `${external.refusal}. Nothing was started`, 'EXTERNAL_SETTING_REFUSED');
+    const external = DRAFT_CHECKS.externalSetting({ instance });
     // In a batch a worker's shell runs the commands the owner confirmed for the team, and no other, from the product root.
-    need(quotable(productRoot), UNQUOTABLE);
-    confirmedOnly(instance, batch, limits);
-    withinOutput(batch, limits);
+    DRAFT_CHECKS.productRoot({ productRoot });
+    DRAFT_CHECKS.commands({ instance, batch, limits });
+    DRAFT_CHECKS.output({ batch, limits });
     const estimated = withinReview(batch, review, limits.authorizationPerReviewerCall, reviewedBefore, routedSetting(frozenSetting(external.setting, testOnlyPlatform))?.roles);
     const setup = setupConfirmation(instance, batch);
     // Decision 11: paths already changed are kept out of the tickets' commits, so none may lie where a ticket writes.
@@ -148,8 +139,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(besideReview || stateOf(closed) === 'closed', 'The write boundary is open: an earlier batch was not closed. Clear it with: rw-batch.mjs abort --instance <instance-root>');
     const hooks = hooksOf(productRoot), hooked = batch.tickets.flatMap(ticket => ticket.paths.filter(path => hooks.guarded.some(guard => overlap(path, guard) || overlap(path, `${guard}/**`))));
     need(!hooked.length, `The repository's commit hooks live in ${hooks.guarded.join(', ')}; no ticket writes there (${hooked.slice(0, 5).join(', ')}): a hook runs as the PM at the next commit`);
-    const scanned = batch.tickets.flatMap(ticket => ticket.paths.filter(path => (limits.pushGatePaths ?? []).some(guarded => guards(guarded, path))).map(path => `${ticket.id} ${plain(path)}`));
-    need(!scanned.length, `These tickets could write a file the push-gate check reads (${scanned.slice(0, 5).join(', ')}; pushGatePaths: ${limits.pushGatePaths?.map(plain).join(', ')}): the check runs from the commits it judges, so a ticket could change what judges it. Nothing was started. Leave those paths out of the tickets; the scanner's files change through an owner-reviewed commit outside the batch`);
+    DRAFT_CHECKS.pushGate({ batch, limits });
     const wrappers = Object.fromEntries(Object.entries(closed.wrappers).filter(([, entry]) => entry.duty !== 'review').map(([name, entry]) => [entry.duty, name]));
     const outside = outsideCommits(instance, archivedAll, productRoot, product.branch);
 
@@ -159,7 +149,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(first !== null && (counter === null || first === counter), counter === null ? `${LIFECYCLE} has no "Next NNN to assign" line: give "nextLifecycleNumber" in the batch`
       : `The batch gives nextLifecycleNumber ${plain(first)} and ${LIFECYCLE} says the next entry is ${counter}: leave the field out and "before" takes the number the ledger holds`);
     const runId = batch.runId ?? `rw-${product.head.slice(0, 8)}-L${first}-${Date.now().toString(36)}`;
-    need(typeof runId === 'string' && RUN_ID.test(runId) && !exists(join(instance, ARCHIVE, runId)), `The run id ${plain(runId)} is not a plain identifier, or a batch of that id was already closed; give another "runId"`);
+    DRAFT_CHECKS.runId({ instance, runId });
     // The briefs of a run and of a review between batches lie under their ids, and some file systems ignore case.
     need(!besideReview || runId.toLowerCase() !== besideReview.toLowerCase(), `The run id ${plain(runId)} is the id of the open periodic review: this batch's briefs would replace that review's. Nothing was started; give another "runId", or leave it out`);
     // Decision 10: the ceiling is computed, never chosen. The engine stops dispatching at 80% of it.
@@ -175,17 +165,12 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
       ...(packages[i] ? { package: { name: packages[i].name, dir: packages[i].dir, interfaces: packages[i].interfaces, ...(packages[i].conventions ? { conventions: { path: packages[i].conventions.path, digest: packages[i].conventions.digest } } : {}) } } : {}) }));
     const checks = batch.tickets.map((ticket, i) => (ticket.checkOnly ? checkOnlySource({ instance, head: product.head, ticket, plan: plans[i], sealed: sealed[i], commands: batch.verificationCommands, runs: ran[i].every }) : null));
     for (const check of checks) need(!check?.problem, check?.problem);
-    // An owner's exec worker could rewrite a shared file after its follower's work passed, and a follower's patch holds its owner's edit of it.
-    for (const ticket of batch.tickets) for (const path of ticket.sharedPaths ?? []) {
-      const owner = batch.tickets.find(other => other !== ticket && other.paths.some(entry => overlap(entry, path)));
-      need(Boolean(ticket.checkOnly) === Boolean(owner.checkOnly), `Tickets ${owner.id} and ${ticket.id} share ${path}: they run check-only together or not at all. Give checkOnly to both, or leave it out of both`);
-    }
+    DRAFT_CHECKS.checkOnlyPairs({ batch });
     // The engine skips the dependents of a ticket whose check failed: it gets the dependencies inside this batch, by each ticket's own id.
     const dependsOn = batch.tickets.map(ticket => (ticket.dependsOn ?? []).map(id => batch.tickets.find(other => other.id.toLowerCase() === id.toLowerCase())?.id).filter(Boolean));
-    // A board past the bound of the arguments keeps its own code: the PM answers it by moving tickets, not by changing one.
     const freeze = async given => {
-      const frozen = await freezeRun({ inputs, run: given, teamRoot: instance, methodBundle: bundle, standingBatch: true, dependsOn, checkOnly: checks.map(Boolean) }), [refused] = frozen.errors ?? [];
-      need(!refused, `The batch cannot be frozen: ${refused?.field}: ${refused?.reason}`, refused?.code === 'ARGS_TOO_LARGE' ? 'ARGS_TOO_LARGE' : undefined);
+      const frozen = await freezeRun({ inputs, run: given, teamRoot: instance, methodBundle: bundle, standingBatch: true, dependsOn, checkOnly: checks.map(Boolean) });
+      compiled(frozen.errors);
       return frozen;
     };
     let frozen = await freeze(run);
