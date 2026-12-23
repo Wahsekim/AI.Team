@@ -7,7 +7,7 @@ import { digest } from '../loop/contracts.mjs';
 // changes require. The kit ships a general part and names the reviewers; the team's folder holds the project's part.
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const KIT_REVIEW = 'config/router-worker/review.json', PROJECT_REVIEW = 'profiles/review.json';
-const SEED = 'kit/profiles/review.template.json', LEDGER = 'pm-decisions.md', ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, KINDS = ['glob', 'contains'], SHOWN = 20;
+const SEED = 'kit/profiles/review.template.json', LEDGER = 'pm-decisions.md', ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, KINDS = ['glob', 'contains'], NARROWS = ['not', 'exceptWord'], WORD = /^[a-z0-9]+$/, SHOWN = 20;
 
 class ReviewListError extends Error {}
 const need = (condition, reason) => { if (!condition) throw new ReviewListError(reason); };
@@ -31,8 +31,15 @@ function checkPart(part, { kit, reviewers }) {
     need(shape(trigger, ['id', 'reviewers', 'match']) && own(trigger.id), `each trigger holds id, reviewers and match, and its id is a plain identifier that must ${named}`);
     need(known(trigger.reviewers), `trigger ${trigger.id}: reviewers must name, once each, a reviewer of the kit (${reviewers.join(', ')}); reviewer ${plainName(Array.isArray(trigger.reviewers) ? trigger.reviewers.find(name => !reviewers.includes(name)) : null)} is not one`);
     const kinds = trigger.match && typeof trigger.match === 'object' && !Array.isArray(trigger.match) ? Object.keys(trigger.match) : [];
-    need(kinds.some(kind => KINDS.includes(kind)) && kinds.every(kind => [...KINDS, 'not'].includes(kind) && list(trigger.match[kind], pattern => relativePath(pattern)) && trigger.match[kind].length > 0),
-      `trigger ${trigger.id}: match holds glob or contains, and optionally not, each a non-empty list of relative patterns`);
+    if (kinds.includes('exceptWord')) {
+      const { contains, exceptWord } = trigger.match;
+      need(contains !== undefined, `trigger ${trigger.id}: exceptWord narrows contains only; add contains to the same match, or remove exceptWord`);
+      need(Array.isArray(exceptWord) && exceptWord.length > 0, `trigger ${trigger.id}: exceptWord must be a non-empty list of words; list at least one, or remove exceptWord`);
+      const odd = exceptWord.findIndex(word => typeof word !== 'string' || !WORD.test(word));
+      need(odd < 0, `trigger ${trigger.id}: exceptWord ${JSON.stringify(exceptWord[odd])} is not one plain lower-case word; write each word alone, in a-z and 0-9 only, such as author`);
+    }
+    need(kinds.some(kind => KINDS.includes(kind)) && kinds.every(kind => [...KINDS, ...NARROWS].includes(kind) && list(trigger.match[kind], pattern => relativePath(pattern)) && trigger.match[kind].length > 0),
+      `trigger ${trigger.id}: match holds glob or contains, and optionally not, each a non-empty list of relative patterns; exceptWord may stand beside contains`);
   }
   need(list(part.rules, rule => shape(rule, ['id', 'reviewer', 'text']) && own(rule.id) && reviewers.includes(rule.reviewer) && text(rule.text, 500)),
     `each rule holds an id that must ${named}, a reviewer of the kit (${reviewers.join(', ')}) and one line of text of at most 500 characters`);
@@ -71,19 +78,19 @@ const atoms = review => [
   // Before the kit's list named them, every reviewer took the periodic review.
   ...(review.periodic ?? review.reviewers).map(reviewer => ({ key: `periodic ${reviewer}` }))];
 const minus = (a, b) => a.filter(atom => !b.some(other => other.key === atom.key && other.same === atom.same)).map(atom => atom.key);
-// Each `not` glob of the triggers of `review` that `other` holds too, by id, or of those it does not.
+// Each `not` glob and `exceptWord` word of the triggers of `review` that `other` holds too, by id, or of those it does not.
 const exclusions = (review, other, shared) => review.triggers.filter(trigger => other.triggers.some(({ id }) => id === trigger.id) === shared)
-  .flatMap(trigger => (trigger.match.not ?? []).map(glob => ({ key: `trigger ${trigger.id} not:${glob}` })));
+  .flatMap(trigger => NARROWS.flatMap(kind => (trigger.match[kind] ?? []).map(entry => ({ key: `trigger ${trigger.id} ${kind}:${entry}` }))));
 const shown = keys => `${keys.slice(0, SHOWN).map(key => key.replace(/[\x00-\x1f\x7f]/g, '?')).join(', ')}${keys.length > SHOWN ? `, ... (${keys.length} in all)` : ''}`;
 
 const names = value => list(value, name => typeof name === 'string');
 const wellFormed = kept => Boolean(kept) && typeof kept === 'object' && typeof kept.digest === 'string' && names(kept.adrs) && names(kept.periodic ?? kept.reviewers)
-  && list(kept.triggers, trigger => Boolean(trigger) && typeof trigger.id === 'string' && names(trigger.reviewers) && Boolean(trigger.match) && typeof trigger.match === 'object' && [...KINDS, 'not'].every(kind => trigger.match[kind] === undefined || names(trigger.match[kind])))
+  && list(kept.triggers, trigger => Boolean(trigger) && typeof trigger.id === 'string' && names(trigger.reviewers) && Boolean(trigger.match) && typeof trigger.match === 'object' && [...KINDS, ...NARROWS].every(kind => trigger.match[kind] === undefined || names(trigger.match[kind])))
   && list(kept.rules, rule => Boolean(rule) && typeof rule.id === 'string' && typeof rule.reviewer === 'string') && (kept.generated === undefined || names(kept.generated));
 const sealed = kept => { if (!wellFormed(kept)) return false; const { digest: was, ...body } = kept; return was === digest(body); };
 
 // What changed since `previous`, the list the newest archived batch froze. A rule whose text changed is both removed and added.
-// A generated pattern narrows what Security reviews, and a `not` what its trigger matches, so adding one is reported with the removals, for the owner's spot review.
+// A generated pattern narrows what Security reviews, and a `not` or an `exceptWord` what its trigger matches, so adding one is reported with the removals, for the owner's spot review.
 export function triggerChanges(previous, review) {
   if (!sealed(previous)) return { previous: null, added: [], removed: [] };
   const was = previous.generated ?? [], now = review.generated ?? [];
@@ -103,7 +110,11 @@ export function recordFrozen({ instance, review, changes, runId, at }) {
 // A name can hold a line break, so the dot matches one too.
 export const globOf = pattern => new RegExp(`^${pattern.split(/(\*\*\/|\*\*|\*|\?)/).map(part => ({ '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]' })[part] ?? part.replace(/[.+^${}()|[\]\\]/g, '\\$&')).join('')}$`, 'is');
 const anyGlob = (globs, path) => (globs ?? []).some(pattern => globOf(pattern).test(path));
-const hits = (match, path) => !anyGlob(match.not, path) && (anyGlob(match.glob, path) || (match.contains ?? []).some(word => path.toLowerCase().includes(word.toLowerCase())));
+const CUT = /(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?<=[^A-Za-z0-9])|(?=[^A-Za-z0-9])/;
+// Only the excepted words are taken out, so `AUTHclient`, cut as AUT and Hclient, still holds auth. No pattern can hold the line break left in their place.
+const without = (words, path) => words ? path.split(CUT).map(word => words.includes(word.toLowerCase()) ? '\n' : word).join('') : path;
+const holds = ({ contains = [], exceptWord }, path) => { const rest = without(exceptWord, path).toLowerCase(); return contains.some(word => rest.includes(word.toLowerCase())); };
+const hits = (match, path) => !anyGlob(match.not, path) && (anyGlob(match.glob, path) || holds(match, path));
 
 // The reviewers a ticket's changed paths require, in the kit's order, and why. A ticket that declared itself
 // sensitive (ADR 0011, decision 6) needs Security on every path it changed, whatever the triggers say, except
