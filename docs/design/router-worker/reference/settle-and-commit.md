@@ -212,12 +212,15 @@ above it.
 - **`coaching.leftOut`**: the codes that only a resume caused, and the reason.
   They stay in the findings and are not counted in `BATCH_FINDINGS`. It is
   there only when the engine's return gives `budgetStatus.unmeasured.cause` as
-  `resumed-run` and the rest of the evidence agrees. In the return, the calls
-  whose figure is `null` are as many as `unmeasured.calls`, each gave a report,
-  and they all come before the first measured call. In the meter, each of them
-  finished, and no call was cut after the first measured one. When one of these
-  does not hold, nothing is left out. `CALL_ABANDONED` is left out when they
-  hold. `GUARDIAN_ATTENTION` is left
+  `resumed-run` and the rest of the evidence agrees. The return must agree with
+  itself in every figure the engine derives from the calls and in what follows
+  from them (the gate decisions, the totals, the halt reason, the queues, the
+  counts, the log lines). All of them must show the same resume: the replayed
+  calls come first, and at least one call was measured. In the meter, each
+  replayed call finished, and no call was cut after the first measured one.
+  When one of these does not hold, or a figure is missing, nothing is left out,
+  and the batch settles as it would have. `CALL_ABANDONED` is left out when
+  they hold. `GUARDIAN_ATTENTION` is left
   out only when the unverified budget gate is its sole ground: every other flag
   is `false`, there is no new pattern candidate, and `guardian.findings` holds
   exactly the texts the engine itself writes about the gate, each once. Any other

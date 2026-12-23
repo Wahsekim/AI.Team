@@ -8,12 +8,15 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { afterBatch } from '../src/router-worker/batch-close.mjs';
-import { RETURN_FILE } from '../src/router-worker/batch-files.mjs';
+import { RETURN_FILE, AFTER_FILE, BATCH_FILE, SETTLE_FILE } from '../src/router-worker/batch-files.mjs';
 import { proposeLimits, changeLimits } from '../src/router-worker/switch.mjs';
 import { loadRetryRules, inspectRetryJournal } from '../src/router-worker/retries.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
-import { makeAgentImpl, makeBudget } from '../scripts/lib/workflow-harness.mjs';
-import { refusal, ticket, live, engineRun, edits, codeReviewed, withRow, agentsOf } from './fixtures/router-worker/review.mjs';
+import { makeAgentImpl, makeBudget, runWorkflow } from '../scripts/lib/workflow-harness.mjs';
+import { brokenRelations } from '../src/router-worker/resume-evidence.mjs';
+import { accountRun } from '../src/router-worker/run-args.mjs';
+import { digest } from '../src/loop/contracts.mjs';
+import { refusal, ticket, live, batchOf, engineRun, edits, codeReviewed, withRow, agentsOf } from './fixtures/router-worker/review.mjs';
 
 // Exec and check of three tickets, then the Guardian: a figure of its own per call, so a row charged to another call shows.
 const ENGINE = [11000, 6000, 12000, 7000, 13000, 8000, 5000];
@@ -35,7 +38,7 @@ async function closed(t, spends = () => true, agents = {}, change = result => re
   const { open, result, guardianBrief } = await engineRun(f, paths.map((path, i) => ticket(`TK-${i + 1}`, [path])), edits(paths), {}, { worker: counted, verifier: counted, guardian: counted }, budget), after = afterBatch({ ...f.common, result: change(result) });
   assert.equal(after.errors, undefined, JSON.stringify(after.errors));
   const code = codeReviewed(f);
-  return { rules, after, returnFile: join(f.root, RETURN_FILE), notMetered: () => markNotMetered({ ...f.common, reason: 'the transcripts are gone' }), stopLine: open.ceiling.stopLine, ledger: f.ledger, meter: options => withRow(meterOf({ ...f, open, guardianBrief }, ENGINE, options), code), settle: meter => settleBatch({ ...f.common, meter, rules }) };
+  return { rules, after, root: f.root, returnFile: join(f.root, RETURN_FILE), notMetered: () => markNotMetered({ ...f.common, reason: 'the transcripts are gone' }), stopLine: open.ceiling.stopLine, ledger: f.ledger, meter: options => withRow(meterOf({ ...f, open, guardianBrief }, ENGINE, options), code), settle: meter => settleBatch({ ...f.common, meter, rules }) };
 }
 const figures = settled => ({ tickets: settled.tickets.map(entry => [entry.ticket, entry.spentTokens]), ticketTokens: settled.run.ticketTokens, guardianTokens: settled.run.guardianTokens, totalTokens: settled.run.totalTokens });
 const callsOf = settled => settled.calls.map(call => [call.ticket, call.duty, call.attempt, call.agentId]);
@@ -270,4 +273,99 @@ test('a kept return whose digest cannot be computed does not stop --not-metered,
   assert.notEqual(damaged, text); writeFileSync(b.returnFile, damaged);
   const marked = b.notMetered();
   nothingLeftOut(marked, 'GUARDIAN_ATTENTION'); assert.equal(marked.stage, 'batch-not-metered'); assert.match(b.ledger(), /NOT METERED/);
+});
+
+const statusOf = change => result => ({ ...result, budgetStatus: { ...result.budgetStatus, ...change(result.budgetStatus) } });
+const gateOf = (at, change) => statusOf(({ gateTrace }) => ({ gateTrace: gateTrace.map((entry, i) => i === at ? change(entry) : entry) }));
+const todoOf = change => result => ({ ...result, mainSessionTodo: { ...result.mainSessionTodo, ...change(result.mainSessionTodo) } });
+// The return with another halt reason, in every place that repeats it.
+const haltedBy = haltReason => result => ({ ...todoOf(({ lifecycleEntries: [header, ...rest], messagesLogBlock }) => ({
+  lifecycleEntries: [header.replace(result.haltReason, haltReason), ...rest], messagesLogBlock: messagesLogBlock.replaceAll(result.haltReason, haltReason) }))(result), haltReason, haltRequiresAcknowledgement: true });
+const OBSERVED = { id: 'x:iter1:worker', kind: 'worker', estimatedTokens: 100, measuredTokens: 100, variancePct: 0 };
+
+// One closed batch settled again and again, metered and not, on returns made from its own: each is recorded as the return it was
+// closed with. Gives the names of the cases in which a code was left out, and asserts the relations each case breaks.
+async function leftOutOf(t, spends, guardian, cases) {
+  const b = await closed(t, spends, { guardian }), at = name => join(b.root, name), read = name => JSON.parse(readFileSync(at(name), 'utf8')), write = (name, value) => writeFileSync(at(name), JSON.stringify(value));
+  const original = read(RETURN_FILE), { args, runRecord } = read(BATCH_FILE), { digest: _, ...closing } = read(AFTER_FILE), left = [];
+  for (const [broken, name, change] of cases) {
+    write(RETURN_FILE, change(original));
+    const result = read(RETURN_FILE), after = { ...closing, returnDigest: digest(result), account: accountRun({ args, record: runRecord, result }) };
+    if (broken) assert.deepEqual(brokenRelations(result), broken, name);
+    write(AFTER_FILE, { ...after, digest: digest(after) });
+    for (const [way, settled] of [['settle', () => b.settle(b.meter())], ['notMetered', b.notMetered]]) {
+      const record = settled(); assert.equal(record.errors, undefined, `${name}: ${JSON.stringify(record.errors)}`); rmSync(at(SETTLE_FILE));
+      if ('leftOut' in record.upkeep.coaching || batchFindings(record) !== 'GUARDIAN_ATTENTION') left.push(`${name}, ${way}`);
+    }
+  }
+  return left;
+}
+
+test('a return as the engine wrote it leaves the code out in both ways when it is settled again', async t => {
+  assert.deepEqual(await leftOutOf(t, REPLAYED, audit(), [[[], 'unchanged', result => result]]), ['unchanged, settle', 'unchanged, notMetered']);
+});
+
+test('a measured run with one figure taken away and a matching resume claim leaves nothing out: its gates and its spend still show the call', async t => {
+  assert.deepEqual(await leftOutOf(t, undefined, audit(), [[null, 'the first figure is null', result => firstTicket({ workerTokens: null })(claiming({ calls: 1, cause: 'resumed-run' })(result))]]), []);
+});
+
+test('only the value the engine writes is a consistency failure', async t => {
+  const cases = [false, true, '', 'demoted', undefined].map(value => [['guardianConsistencyFailure'], `guardianConsistencyFailure ${JSON.stringify(value)}`, result => ({ ...result, guardianConsistencyFailure: value })]);
+  const left = { alone: await leftOutOf(t, REPLAYED, audit(), cases), 'beside the demotion text': await leftOutOf(t, REPLAYED, audit({ verdict: 'clean' }), cases) };
+  assert.deepEqual(left, { alone: [], 'beside the demotion text': [] });
+});
+
+test('a return that breaks one relation alone keeps every trigger, metered or not', async t => {
+  assert.deepEqual(await leftOutOf(t, REPLAYED, audit(), [
+    [['figures'], 'a replayed call that gave no report', firstTicket({ worker: null })],
+    [['unmeasured'], 'a claim of fewer calls', claiming({ calls: 5, cause: 'resumed-run' })],
+    [['loopSpent'], 'a spend no call shows', statusOf(() => ({ loopSpent: 200 }))],
+    [['loopSpent', 'overshootTokens'], 'no spend', statusOf(() => ({ loopSpent: undefined }))],
+    [['overshootTokens'], 'an overshoot below the ceiling', statusOf(() => ({ overshootTokens: 1 }))],
+    [['tripped'], 'a trip below the stop line', result => ({ ...statusOf(() => ({ tripped: true }))(result), budgetGateTripped: true })],
+    [['gateTrace'], 'spend before the first measured call', gateOf(5, entry => ({ ...entry, loopSpent: 100 }))],
+    [['gateTrace'], 'a gate with one replayed call fewer', gateOf(3, entry => ({ ...entry, unmeasuredCalls: 2 }))],
+    [['gateTrace'], 'a gate too few', statusOf(({ gateTrace }) => ({ gateTrace: gateTrace.slice(1) }))],
+    [['gateTrace'], 'no trace', statusOf(() => ({ gateTrace: undefined }))],
+    [['estimates'], 'an estimate of a call not measured', result => ({ ...firstTicket({ estimates: { worker: OBSERVED, verifier: null } })(result), coaching: { ...result.coaching, observations: [{ ...OBSERVED, beyondThreshold: false }] } })],
+    [['coaching'], 'an observation no estimate made', result => ({ ...result, coaching: { ...result.coaching, beyondThresholdCount: 1 } })],
+    [['haltReason'], 'a budget halt below the stop line', haltedBy('token-burnout Q5: loop-spent 0 (session baseline 0 excluded) >= 80% of 1')],
+    [['haltAndQueues'], 'a ticket marked for a retest it does not need', firstTicket({ needsFixRetest: true })],
+    [['counts'], 'a ticket done too few', result => ({ ...result, doneCount: 2 })],
+    [['flags'], 'safe to continue without a clean Guardian', result => ({ ...result, safeToContinue: true })],
+    [['logs'], 'a log line with a figure for a replayed call', todoOf(({ lifecycleEntries }) => ({ lifecycleEntries: lifecycleEntries.map((line, i) => i === 1 ? line.replace('tokens not measured (worker)', '~100 tok worker') : line) }))],
+    [['guardianError'], 'an error of a Guardian that reported', result => ({ ...result, guardianError: { code: 'guardian-null-result', message: 'x' } })],
+    [['budgetFinding'], 'no text of the engine about the gate', result => ({ ...result, guardian: { ...result.guardian, findings: [] } })]]), []);
+});
+
+test('every return the engine itself makes of a resumed run satisfies every relation, however the run ended', async t => {
+  const f = live(t), open = await f.before({ ...batchOf(...['src/a.js', 'src/b.js', 'src/c.js'].map((path, i) => ticket(`TK-${i + 1}`, [path]))), verificationCommands: f.commands });
+  assert.equal(open.errors, undefined, JSON.stringify(open.errors));
+  const good = agentsOf(f.commands), fails = summary => ({ ...good.verifier(), pass: false, summary, failures: ['a test fails'] });
+  const nth = (n, other, usual) => { let calls = 0; return () => ++calls === n ? other() : usual(); }, planOf = change => ({ plan: open.args.plan.map(change) });
+  const ends = {
+    whole: [], clean: [{}, () => ({ guardian: audit({ verdict: 'clean' }) })],
+    estimated: [planOf(item => ({ ...item, estimatedTokens: 60, verifierEstimatedTokens: 90 }))],
+    retried: [{ maxAttemptsPerTicket: 2 }, () => ({ verifier: nth(1, () => fails('broken'), good.verifier) })],
+    'retry stopped by the budget': [{ maxAttemptsPerTicket: 2, budgetCeilingTokens: 250 }, () => ({ verifier: nth(2, () => fails('broken'), good.verifier) })],
+    'stopped by the budget': [{ budgetCeilingTokens: 125 }], 'stopped later by the budget': [{ budgetCeilingTokens: 250 }],
+    'stopped before a check-only ticket': [{ budgetCeilingTokens: 125, ...planOf((item, i) => i ? { ...item, checkOnly: true } : item) }],
+    'check only': [planOf((item, i) => i ? item : { ...item, checkOnly: true })],
+    'a dependent skipped': [{ failurePolicy: 'skip-dependents', maxAttemptsPerTicket: 1, ...planOf((item, i) => i === 1 ? { ...item, dependsOn: ['TK-1'] } : item) }, () => ({ verifier: nth(1, () => fails('broken'), good.verifier) })],
+    'a worker that threw': [{}, () => ({ worker: nth(2, () => { throw Error('turn limit'); }, good.worker) })],
+    'a worker with no report': [{}, () => ({ worker: nth(3, () => null, good.worker) })],
+    'a checker with no report': [{}, () => ({ verifier: nth(2, () => null, good.verifier) })],
+    'a stop asked for': [{}, () => ({ worker: nth(2, () => ({ ...good.worker(), terminalStop: true }), good.worker) })],
+    'a Guardian with no report': [{}, () => ({ guardian: () => null })] };
+  const refused = new Set();
+  for (const [name, [args = {}, agents = () => ({})]] of Object.entries(ends)) for (const replayed of [1, 2, 3]) {
+    const budget = makeBudget({ initialSpent: 40 }), mock = makeAgentImpl({ ...good, guardian: audit(), ...agents() }); let calls = 0;
+    const { result } = await runWorkflow({ scriptPath: join(f.root, '.claude/workflows/run-n-rounds.js'), args: { ...open.args, ...args }, budgetImpl: budget,
+      agentImpl: (prompt, opts, index) => { if (++calls > replayed) budget.bump(100); return mock(prompt, opts, index); } });
+    assert.equal(result.errorCode, undefined, `${name}: ${JSON.stringify(result.validationErrors)}`);
+    assert.equal(result.budgetStatus.unmeasured?.cause, 'resumed-run', name);
+    assert.deepEqual(brokenRelations(JSON.parse(JSON.stringify(result))), [], `${name}, ${replayed} replayed: ${result.haltReason}`);
+    for (const gate of result.budgetStatus.gateTrace.filter(entry => !entry.dispatched)) refused.add(`${gate.spawn} of ${gate.attempt === 1 && gate.iter > result.results.length ? 'the next ticket' : `attempt ${gate.attempt}`}`);
+  }
+  assert.deepEqual([...refused].sort(), ['verifier of attempt 1', 'verifier of attempt 2', 'verifier of the next ticket', 'worker of attempt 2', 'worker of the next ticket'], 'the budget stopped a run at each kind of gate');
 });

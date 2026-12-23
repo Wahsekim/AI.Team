@@ -16,6 +16,7 @@ import { DELIVER_COMMAND, remotesOf } from './batch-deliver.mjs';
 import { exitNotes } from './command-exit.mjs';
 import { withSearches } from './search-count.mjs';
 import { registerAtSettle } from './settle-findings.mjs';
+import { resumeCaused } from './resume-evidence.mjs';
 
 // ADR 0010, decision 12: usage settled per ticket. The agents the runtime metered are matched to the calls
 // of the batch, each call's transcript is checked for its frozen brief, and each ticket's measured usage is
@@ -111,37 +112,6 @@ const externalSaid = external => (!external ? '' : external.problem ? `; externa
 // How many of the batch's tickets were frozen with a kit method, from the choice before recorded for each; the owner adjusts method use from it.
 const methodsSelected = tickets => tickets.some(entry => entry?.methods) ? `methods selected: ${tickets.filter(entry => Object.values(entry?.methods ?? {}).some(choice => choice !== 'none')).length} of ${tickets.length} tickets`
   : 'methods selected: not recorded (the batch opened before the kit recorded them)';
-const listOf = value => Array.isArray(value) ? value : [];
-const figureOf = (ticket, duty, attempt, tokens, made, reported) => ({ ticket, duty, attempt, tokens, made, reported: made && reported });
-// The figure the engine wrote for each call, in the order it made them: null for a call that reported at no spend, never 0.
-const figuresOf = ({ results, guardian, guardianTokens }) => [...listOf(results).flatMap(entry => [
-  ...listOf(entry?.priorAttempts).flatMap(prior => [figureOf(entry.ticket, 'exec', prior?.attempt, prior?.workerTokens, true, true), figureOf(entry.ticket, 'check', prior?.attempt, prior?.verifierTokens, true, true)]),
-  figureOf(entry?.ticket, 'exec', entry?.attempts, entry?.workerTokens, !['check_only', 'skipped'].includes(entry?.workerStatus), Boolean(entry?.worker)),
-  figureOf(entry?.ticket, 'check', entry?.attempts, entry?.verifierTokens, entry?.verifierDispatched === true, Boolean(entry?.verifier))]),
-figureOf(null, 'guard', null, guardianTokens, true, guardian?.status === 'ok')];
-const asWritten = ({ tokens, made, reported }) => tokens === null ? reported : Number.isSafeInteger(tokens) && (reported ? tokens > 0 : made ? tokens >= 0 : tokens === 0);
-// A resume replays the first calls of the run and none after a call that ran live. `calls` is what the meter showed, absent without one:
-// a replayed call had finished, and a call was cut at the first live call or before it.
-function resumeShown({ result, findings, calls }) {
-  const unmeasured = result?.budgetStatus?.unmeasured;
-  if (unmeasured?.cause !== 'resumed-run' || !Number.isSafeInteger(unmeasured.calls) || unmeasured.calls < 1) return false;
-  const all = figuresOf(result), made = all.filter(figure => figure.made), live = made.findIndex(figure => figure.tokens > 0);
-  const replayed = made.filter(figure => figure.tokens === null), same = (a, b) => a.ticket === b.ticket && a.duty === b.duty && a.attempt === b.attempt;
-  if (!all.every(asWritten) || replayed.length !== unmeasured.calls || live < 0 || made.findLastIndex(figure => figure.tokens === null) > live) return false;
-  return !calls || (calls.length === made.length && calls.every((call, i) => same(call, made[i]) && (made[i].tokens !== null || call.finished === true))
-    && findings.filter(finding => finding.code === 'CALL_ABANDONED').every(cut => made.findIndex(figure => same(cut, figure)) <= live));
-}
-// The engine's own findings, word for word as run-n-rounds.js writes them: any other list may hold a ground of the Guardian's own.
-const INCONSISTENT = "guardian verdict 'clean' without all four flags explicitly at passing values (runaway=false, missedHalt=false, budgetGate=true, droppedFixRetest=false) — demoted to main-session-action-required (fail-closed)";
-const engineFindings = result => [...(result.guardianConsistencyFailure == null ? [] : [INCONSISTENT]),
-  `budget-gate-unverified:resumed-run: ${result.budgetStatus.unmeasured.calls} call(s) not measured (the run was resumed and took these results from its log); loopSpent is a lower bound, and the whole spend is known only from the transcripts`];
-const onlyTheGate = ({ guardian, ...result }) => guardian?.budgetGateCorrect === false && guardian.verdict === 'main-session-action-required' && ['runawayDetected', 'missedHaltRisk', 'droppedFixRetest'].every(flag => guardian[flag] === false)
-  && Array.isArray(guardian.newPatternCandidates) && !guardian.newPatternCandidates.length && JSON.stringify(guardian.findings) === JSON.stringify(engineFindings(result));
-// The output is not measured whole for the cut agents alone: any other reading, and a missing one, stays a ground of its own.
-const onlyTheCut = findings => { const cut = findings.filter(finding => finding.code === 'CALL_ABANDONED').map(finding => finding.agentId), unread = findings.filter(finding => finding.code === 'OUTPUT_NOT_MEASURED');
-  return unread.length > 0 && unread.every(finding => Array.isArray(finding.readings) && finding.readings.every(entry => entry.reading === 'partial' && cut.includes(entry.agentId))); };
-const resumeCaused = ({ result, findings, calls }) => resumeShown({ result, findings, calls })
-  ? ['CALL_ABANDONED', ...(onlyTheGate(result) ? ['GUARDIAN_ATTENTION'] : []), ...(onlyTheCut(findings) ? ['OUTPUT_NOT_MEASURED'] : [])] : [];
 // The batch's own coaching triggers (agents/pm.md step 14). The settlement holds no estimate, so a limit reached stands for variance.
 function coachingTriggers({ after, limits, findings, kept, result, calls }) {
   const all = [...new Set([...(after.findings ?? []), ...findings].map(finding => finding.code))], resumed = resumeCaused({ result, findings, calls });
