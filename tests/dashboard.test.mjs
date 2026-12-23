@@ -165,6 +165,16 @@ test('output the engine did not count is shown as unavailable, never as 0; the b
   assert.equal(collect(inst, OPTS).batch.value.outputTokens.value, 24000)
 })
 
+test('output shows the figure the settlement judged, although the engine reported no missed call; a part of the output is shown as at least', () => {
+  const inst = instance(), settledAs = wholeOutput => editJSON(batchFile(inst, 'settlement.json'), s => ({ ...s, run: { ...s.run, wholeOutput } }))
+  settledAs({ unit: 'output', spentTokens: 61000, stopLine: 48000, reached: true })
+  assert.equal(collect(inst, OPTS).batch.value.outputTokens.value, 61000)
+  assert.doesNotMatch(page(inst), /at least <[^>]*>61,000/)
+  settledAs({ unit: 'output', spentTokens: null, measuredTokens: 52000, stopLine: 48000, reached: true })
+  assert.equal(collect(inst, OPTS).batch.value.outputTokens.value, 52000)
+  assert.match(page(inst), /at least (<[^>]*>)*52,000/)
+})
+
 test('rework distinguishes return suggested from re-dispatched (A4)', () => {
   const inst = instance()
   assert.match(page(inst), /data-rework="suggested"/)

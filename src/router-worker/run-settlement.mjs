@@ -12,8 +12,8 @@ const selfDigested = value => {
 };
 const count = value => Number.isSafeInteger(value) && value >= 0;
 
-// `output`: the whole output of a run the engine's gate did not measure whole, read from the transcripts (null where the meter does not
-// say), set against the gate's own stop line. Left out for a run the engine measured.
+// `output`: for a run the engine's gate did not measure whole, the output read from the transcripts ({tokens, complete}), set against the
+// gate's own stop line. Tokens that are not complete are a lower bound: they can reach the line and never clear it. Left out for a run the engine measured.
 export function settleRun({ record, account, tickets, guardian, output }) {
   expect(selfDigested(record) && record.stage === 'run-args-frozen-offline' && record.tickets?.unit === UNIT && record.guardian?.unit === UNIT
     && Array.isArray(record.items), 'A frozen run record with its own digest is required');
@@ -34,7 +34,8 @@ export function settleRun({ record, account, tickets, guardian, output }) {
   expect(guarded || guardian === null, 'A main-session run has no Guardian call to settle');
   const estimate = record.guardian.estimated, guardianTokens = guardian?.harnessEq ?? null;
   const stopLine = record.budget?.stopLine ?? null, wholeOutput = output === undefined ? null
-    : { unit: 'output', spentTokens: output, stopLine, reached: output === null || stopLine === null ? null : output >= stopLine };
+    : { unit: 'output', spentTokens: output.complete ? output.tokens : null, ...(output.complete ? {} : { measuredTokens: output.tokens }), stopLine,
+      reached: stopLine === null ? null : output.tokens >= stopLine ? true : output.complete ? false : null };
   const blocked = [...tickets.filter(entry => entry.budgetGate === 'blocked').map(entry => `ticket-gate-blocked:${entry.ticketId}`),
     guardian?.finished === true && guardianTokens > estimate ? 'guardian-over-estimate' : null, wholeOutput?.reached === true ? 'output-stop-line-reached' : null].filter(Boolean);
   const unknown = [...planned.filter(id => !settled.includes(id)).map(id => `ticket-unsettled:${id}`),

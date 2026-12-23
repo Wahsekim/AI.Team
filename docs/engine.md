@@ -417,8 +417,8 @@ in lifecycle headers).
     resumed. Any other order, or a meter that counted no call at all, is
     `unknown`.
   - The Guardian is told so and asked for `budgetGateCorrect: false`. When it
-    does not answer `true`, the engine adds a finding of its own to
-    `guardian.findings` that starts with `budget-gate-unverified:resumed-run:`
+    does not answer `true`, or gives no answer at all (it threw or returned
+    nothing), the engine adds a finding of its own to `guardian.findings` that starts with `budget-gate-unverified:resumed-run:`
     or `budget-gate-unverified:unknown:`. The verdict is left as it is.
   - For a Router/Worker batch, `settle` sets the whole output, read from the
     transcripts, against the stop line

@@ -1027,7 +1027,7 @@ if (guardian.status === 'ok' && guardian.verdict === 'clean'
 }
 const guardianTokens = measureCall(guardianTokensPre, guardianReported)
 const unmeasured = unmeasuredCalls ? { calls: unmeasuredCalls, cause: unmeasuredCause() } : null
-if (unmeasured && guardian.status === 'ok' && guardian.budgetGateCorrect !== true) {
+if (unmeasured && guardian.budgetGateCorrect !== true) {
   const why = unmeasured.cause === 'resumed-run' ? 'the run was resumed and took these results from its log' : 'the meter did not count them, and the pattern is not that of a resumed run'
   guardian = { ...guardian, findings: [...guardian.findings, `budget-gate-unverified:${unmeasured.cause}: ${unmeasured.calls} call(s) not measured (${why}); loopSpent is a lower bound, and the whole spend is known only from the transcripts`] }
 }

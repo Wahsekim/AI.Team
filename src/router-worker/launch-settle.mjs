@@ -62,8 +62,11 @@ function meteredRun(meter, wrappers, guardType, runId) {
       .map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(entry => entry?.type === 'started').map(entry => entry.agentId);
   } catch { order = null; }
   need(order && own.every(row => order.includes(row.agentId)), 'The workflow journal of the metered run does not list its agents');
-  return [...own].sort((a, b) => order.indexOf(a.agentId) - order.indexOf(b.agentId));
+  // An agent the journal started and the meter does not hold spent tokens that no row tells.
+  return { metered: [...own].sort((a, b) => order.indexOf(a.agentId) - order.indexOf(b.agentId)), missing: [...new Set(order)].filter(id => !own.some(row => row.agentId === id)) };
 }
+// The whole output of an agent is known once it finished; one that ran always wrote some, so 0 is a transcript with no assistant entry.
+const outputWhole = row => row.finished === true && known(row.output) && row.output > 0;
 
 // A ref id keeps the loop's plain alphabet; one journal holds one ticket, so the name only has to read.
 const refName = ticket => ticket.replaceAll('#', '_');
@@ -167,7 +170,7 @@ export function settleEngineRun({ launch, close, result, meter, rules }) {
   need(account.status === 'accounted' && digest(account) === digest(close.account), 'The engine return is not the return this run was closed with');
 
   const plan = launch.args.plan, guardType = launch.args.guardianAgentType;
-  const metered = meteredRun(meter, [...new Set([guardType, ...plan.flatMap(item => [item.agentType, item.verifierAgentType])])].filter(Boolean), guardType, result.runId);
+  const { metered, missing } = meteredRun(meter, [...new Set([guardType, ...plan.flatMap(item => [item.agentType, item.verifierAgentType])])].filter(Boolean), guardType, result.runId);
   const expected = [];
   for (let i = 0; i < account.calls.tickets; i++) for (let k = 1; k <= account.attempts[i]; k++) {
     if (result.results[i].workerStatus !== 'check_only') expected.push({ index: i, attempt: k, duty: 'exec', agentType: plan[i].agentType });
@@ -189,10 +192,15 @@ export function settleEngineRun({ launch, close, result, meter, rules }) {
   const ticketRecords = launch.runRecord.items.slice(0, account.calls.tickets).flatMap((item, index) => account.attempts[index] === 0 ? [] : [settleTicket({ item, planItem: plan[index], outcome: result.results[index],
     attempts: Array.from({ length: account.attempts[index] }, (_, at) => ({ exec: row(index, at + 1, 'exec'), check: row(index, at + 1, 'check') })), launch, close, rules, findings })]);
   // The engine's gate counts one turn: across a resume it saw only the calls made after it, so the stop line is judged here, on every agent of the run.
-  const partial = Boolean(result.budgetStatus?.unmeasured) || abandoned.length > 0;
-  const output = !partial ? undefined : metered.every(entry => known(entry.output)) ? metered.reduce((total, entry) => total + entry.output, 0) : null;
+  const partial = Boolean(result.budgetStatus?.unmeasured) || abandoned.length > 0 || missing.length > 0;
+  const readings = [...metered.filter(entry => !outputWhole(entry)).map(entry => ({ agentId: entry.agentId, reading: 'partial' })), ...missing.map(agentId => ({ agentId, reading: 'missing' }))];
+  const output = partial ? { tokens: metered.reduce((total, entry) => total + (known(entry.output) ? entry.output : 0), 0), complete: !readings.length } : undefined;
   const guard = rows.at(-1), run = settleRun({ record: launch.runRecord, account, tickets: ticketRecords.map(entry => entry.settlement), guardian: guard, output });
-  if (run.wholeOutput?.reached) findings.push({ code: 'OUTPUT_STOP_LINE_REACHED', unit: 'output', spentTokens: run.wholeOutput.spentTokens, stopLine: run.wholeOutput.stopLine });
+  if (run.wholeOutput) {
+    const { reached, ...figures } = run.wholeOutput;
+    if (reached) findings.push({ code: 'OUTPUT_STOP_LINE_REACHED', ...figures });
+    if (readings.length) findings.push({ code: 'OUTPUT_NOT_MEASURED', ...figures, readings });
+  }
   return { status: run.runGate === 'clear' && !findings.length ? 'clear' : 'review',
     calls: expected.map((call, i) => ({ ticket: call.index === null ? null : plan[call.index].ticket, duty: call.duty, attempt: call.attempt, agentId: rows[i].agentId, tokens: rows[i].harnessEq, finished: rows[i].finished, ...meterRead(rows[i]) })),
     findings, run, ticketRecords };

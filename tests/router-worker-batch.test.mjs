@@ -475,6 +475,10 @@ test('after reports, and does not change, each limit that stopped work: the outp
   const { guardianTokens, ...unsplit } = tripped;
   assert.deepEqual(closeAgain(unsplit), { limit: 'outputAllowancePerTicket', observed: 30000, current: 15000, proposal: { outputAllowancePerTicket: 38000 },
     note: 'The engine return does not give the Guardian\'s spend apart: the figure per ticket includes it' });
+  // A resumed run: the spend on record is only a part, so no allowance is computed from it.
+  assert.deepEqual(closeAgain({ ...tripped, budgetStatus: { ...tripped.budgetStatus, unmeasured: { calls: 1, cause: 'resumed-run' } } }), { limit: 'outputAllowancePerTicket', observed: null, current: 15000, proposal: null,
+    note: 'the engine did not measure 1 call(s) of the run (resumed-run), so its spend is only a part; nothing is proposed from it' });
+  assert.deepEqual(JSON.parse(f.read(LIMITS_PROPOSAL)), { attemptsPerTicket: 2 }, 'only the proposal that is not computed from spend');
 });
 
 test('commit refuses when the product changed after the batch was closed, keeps paths changed before the batch out of every commit, and resumes after a failure', async t => {

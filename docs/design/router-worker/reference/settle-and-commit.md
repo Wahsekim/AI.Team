@@ -43,14 +43,22 @@ settlement: in the batch's archive folder once the batch is archived.
 4. A call whose transcript does not carry the brief frozen for it is a
    finding (`BRIEF_NOT_FOUND`).
 5. When the engine's gate did not measure the whole run (`budgetStatus.unmeasured`
-   in the return, or a `CALL_ABANDONED`), the output tokens of every agent of the
+   in the return, a `CALL_ABANDONED`, or an agent that the workflow journal
+   started and the meter does not hold), the output tokens of every agent of the
    run, the stopped ones included, are added up from the transcripts and set
    against the frozen stop line. `run.wholeOutput` holds `unit`, `spentTokens`,
    `stopLine` and `reached`. At or over the stop line the run gate is `blocked`
    (`output-stop-line-reached`) and the finding `OUTPUT_STOP_LINE_REACHED` gives
-   both figures. When the meter does not give the output of a call,
-   `spentTokens` and `reached` are `null` and the run gate is `unknown`
-   (`output-not-measured`). Commits already made are not undone, so settle a
+   both figures. The gate is clear only when every agent's reading is whole.
+   A reading is `partial` when the agent did not finish, its transcript has no
+   assistant entry, or the meter does not give its output. It is `missing` when
+   the meter holds no row for an agent the journal started. With either,
+   `spentTokens` is `null` and `measuredTokens` holds the part that was read, a
+   lower bound. The finding `OUTPUT_NOT_MEASURED` lists those agents in
+   `readings` (`agentId`, `reading`). The run gate is still `blocked` when that
+   part alone reaches the stop line. Otherwise `reached` is `null` and the run
+   gate is `unknown` (`output-not-measured`). So a run with a `CALL_ABANDONED`
+   never settles with a clear gate. Commits already made are not undone, so settle a
    resumed batch before `commit` when the whole spend is to be known first.
 6. Per ticket: tokens spent, tokens authorized, and a gate that is `blocked`
    when the authorization is used up. The Guardian's usage is compared with its

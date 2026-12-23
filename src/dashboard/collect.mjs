@@ -251,9 +251,10 @@ function collectBatch(inst, rec, ctx) {
     tokens: settlement ? settledFigure(settlement.run?.totalTokens, 'settlement.json run.totalTokens (input+cache_creation)', settlement.problem)
       : running ? derived(running.total, `measure-spawn.mjs --json: ${running.agents} agent(s) of this batch not settled yet ${running.label}`)
       : counting('settlement.json', SETTLED_WHEN),
-    outputTokens: ret?.budgetStatus?.unmeasured ? wholeOutput(settlement)
+    outputTokens: ret?.budgetStatus?.unmeasured || settlement?.run?.wholeOutput ? wholeOutput(settlement?.run?.wholeOutput)
       : ret?.budgetStatus ? available(ret.budgetStatus.loopSpent, 'return.json budgetStatus.loopSpent (engine output meter)')
       : problems.ret ? noResult : counting('return.json', 'the engine keeps its output meter in the Claude Code session until it returns'),
+    outputIsLowerBound: Number.isFinite(settlement?.run?.wholeOutput?.measuredTokens),
     outputCeiling: outputCeiling(batch, ret),
     mainSession: settlement ? settledFigure(settlement.mainSessionTokens, 'settlement.json mainSessionTokens: the whole PM session up to settlement', settlement.problem)
       : Number.isFinite(ctx.split?.session) ? derived(ctx.split.session, 'measure-spawn.mjs --json main session file: the whole PM session so far (approx.)')
@@ -290,8 +291,9 @@ function collectBatch(inst, rec, ctx) {
   }
 }
 
-// The engine's meter missed calls of this run, so its loopSpent is a lower bound: the settlement's reading of the transcripts stands for it.
-const wholeOutput = settlement => Number.isFinite(settlement?.run?.wholeOutput?.spentTokens) ? available(settlement.run.wholeOutput.spentTokens, 'settlement.json run.wholeOutput.spentTokens (transcripts)')
+// The engine's meter missed calls of this run, so its loopSpent is a lower bound: the figure the settlement judged stands for it.
+const wholeOutput = judged => Number.isFinite(judged?.spentTokens) ? available(judged.spentTokens, 'settlement.json run.wholeOutput.spentTokens (transcripts)')
+  : Number.isFinite(judged?.measuredTokens) ? available(judged.measuredTokens, 'settlement.json run.wholeOutput.measuredTokens (transcripts, not every agent read whole)')
   : unavailable("the engine's meter did not count every call of this run; settlement.json holds no whole output", 'return.json budgetStatus.unmeasured')
 
 // The 80% stop line is the engine's Q5 gate; older batch records carry only the ceiling.

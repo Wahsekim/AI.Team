@@ -45,7 +45,8 @@
 //   delivery: Field<string>              the last state deliver recorded, with its ref
 //   roundCurrent, roundCeiling, ticketTotal, acceptedCount: Field<number>
 //   roundIsLowerBound: boolean           open batch with retries (worker runs can exceed rounds), or whose log cannot tell checkers apart
-//   tokens: Field<number> (input+cache_creation, settled or running); outputTokens: Field<number> (engine meter)
+//   tokens: Field<number> (input+cache_creation, settled or running); outputTokens: Field<number> (engine meter, or the whole output the settlement judged)
+//   outputIsLowerBound: boolean          the settlement could not read every agent's output whole
 //   outputCeiling: Field<{ ceiling, stopLine }>   engine output meter limits
 //   mainSession: Field<number>           the whole PM session, not this batch alone
 //   unattributed: { guardian, reviews: Field<number> }

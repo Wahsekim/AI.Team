@@ -176,7 +176,9 @@ test('a whole smoke verifies: every check passes, the runtime observations are r
   assert.deepEqual(evidence.observations, { security: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' }, architect: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' }, code: { briefCarriage: 'file-read', reportSource: 'SubagentHandback' } });
   assert.deepEqual([evidence.passed, evidence.runtimeVersion, evidence.tokens.reviewers, evidence.tokens.perDuty], [true, '9.9.9', { security: 40000, architect: 40001, code: 40002 }, { exec: 12010, check: 6010, guard: 5010 }]);
   assert.ok(Number.isSafeInteger(evidence.tokens.mainSession) && Number.isSafeInteger(evidence.wallClockSeconds));
-  assert.match(evidence.engineDigest, /^sha256:[a-f0-9]{64}$/); assert.equal(evidence.kitCommit, kitCommit, 'the kit the batch opened on');
+  assert.match(evidence.engineDigest, /^sha256:[a-f0-9]{64}$/);
+  assert.equal(evidence.engineDigest, bytesDigest(readFileSync(join(f.kit, '.claude/workflows/run-n-rounds.js'))), 'the engine file of the kit that ran');
+  assert.equal(evidence.kitCommit, kitCommit, 'the kit the batch opened on');
   assert.deepEqual(Object.keys(evidence).sort(), ['checks', 'date', 'engineDigest', 'kitCommit', 'observations', 'passed', 'runtimeVersion', 'schemaVersion', 'tokens', 'wallClockSeconds']);
   const shown = JSON.stringify(evidence);
   for (const secret of [MARK, open.runId, 'SMOKE-1', f.base, f.root, f.product, 'kit-smoke', 'migrations', ...rows.map(([file, wrapper]) => wrapper), ...rows.map(([file]) => file)]) assert.ok(!shown.includes(secret), `${secret} leaked into ${shown}`);

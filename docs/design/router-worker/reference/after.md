@@ -194,7 +194,8 @@ change.
    is left or held. `limits` lists each limit that stopped work, for the owner
    (see "What decides the limits"): the engine halted on its output ceiling
    (`outputAllowancePerTicket`, observed as the output metered per ticket
-   dispatched); a ticket whose clean execution failed its check on the last
+   dispatched; when the engine did not measure every call, `observed` and
+   `proposal` are `null` and `note` says why); a ticket whose clean execution failed its check on the last
    attempt allowed (`attemptsPerTicket`, with the tickets); a worker's shell
    command the hook refused during the batch (`allowedCommands`, observed as the
    command's text, at most 20). Empty when none applies.

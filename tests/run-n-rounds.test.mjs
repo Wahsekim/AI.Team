@@ -589,6 +589,14 @@ test('resumed run: the Guardian\'s unverified budget gate names the resume, also
   }
 })
 
+test('resumed run: a Guardian that throws or returns nothing leaves the gate unverified, and the finding names the resume', async () => {
+  for (const guardian of [() => null, () => { throw new Error('guardian exploded') }]) {
+    const { result } = await resuming(twoChecked(), 3, 1000, { guardian })
+    assert.deepEqual([result.guardian.status, result.guardian.budgetGateCorrect, result.nextInvocationBlocked], ['unavailable', null, true])
+    assert.match(result.guardian.findings.at(-1), /^budget-gate-unverified:resumed-run: 3 /)
+  }
+})
+
 test('a meter that counts nothing, or stops counting, is not called a resume; a gate found wrong with every call measured gets no cause', async () => {
   const dead = await resuming(twoChecked(), 5, 1000, gateUnverified)
   assert.deepEqual(dead.result.budgetStatus.unmeasured, { calls: 5, cause: 'unknown' }, 'the Guardian call included')
