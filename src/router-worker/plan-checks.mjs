@@ -68,17 +68,24 @@ const noOtherFile = tickets => tickets.flatMap(ticket => nothingElseItems(ticket
 const PROOF = '(?:(?:tests?|suites?)(?: (?:suites?|commands?|files?))?|controls?(?! (?:loop|plane|flow))|verification commands?)', OUTCOME = '(?:results?|outcomes?|outputs?|exit codes?)';
 const THE = '(?:the |its |their |each |every |this |that |both )?', WITHIN = '(?:(?![.;]\\s)[^]){0,100}?';
 const ELSEWHERE = '(?! (?:back )?to (?!the (?:PM|checker|reviewer|owner)\\b))';
+// The hand-back of the worker under its other names: a product may print a summary of its own, so one counts only as the subject of what it says or as the last words of a clause.
+const HAND_BACK = '(?:(?:final|closing|written) )?(?:report|summary|hand-?back)', SAYS = '(?:(?:must|should|will|also) )?(?:lists?|names?|states?|says?|gives?|explains?|describes?|mentions?)\\b';
 const WORKER_SHOWS = [
   `\\b(?:${PROOF}|negative control\\b${WITHIN}),? ?\\(?(?:is |are |was |were |be )?(?:re-?)?run (?:\\w+ ){0,3}by the worker\\b`,
   `\\b(?:${PROOF}|${OUTCOME}),? ?\\(?(?:is |are |was |were |be |as )?reported by the worker\\b${ELSEWHERE}`,
   `\\bthe worker (?:(?:must|should|will|has) )?report(?:s|ed)? (?:that )?${THE}(?:${OUTCOME}|(?:\\w+ )?${PROOF})\\b${ELSEWHERE}`,
   `\\bthe worker['\u2019]s report\\b`,
+  `\\bthe worker['\u2019]s ${HAND_BACK}(?: ${SAYS}|[.;,]?$)`,
+  `\\b${HAND_BACK} (?:of|from|by) the worker ${SAYS}`,
+  `\\bthe worker ${SAYS}${WITHIN}\\bin (?:its ${HAND_BACK}|the hand-?back)\\b`,
+  `\\bthe hand-?back ${SAYS}`,
   `\\bpass(?:es|ed)?\\b${WITHIN}\\b(?:runs of the worker|the worker['\u2019]s (?:\\w+ ){0,2}runs)\\b`,
   `\\bthe worker\\b${WITHIN}\\b(?:re-?)?(?:runs?|ran) ${THE}(?:\\w+ )?${PROOF}\\b`,
 ].map(source => new RegExp(source, 'i'));
 const workerShownItems = ticket => (Array.isArray(ticket.acceptance) ? ticket.acceptance : []).flatMap((item, i) => typeof item === 'string' && WORKER_SHOWS.some(pattern => pattern.test(item)) ? [i + 1] : []);
+const shown = item => { const letters = [...item]; return letters.length > 120 ? `${letters.slice(0, 120).join('')}...` : item; };
 const workerReport = tickets => tickets.flatMap(ticket => workerShownItems(ticket).map(number => ({ ticket: ticket.id,
-  text: `acceptance item ${number} rests on the worker's own runs or report: neither the checker nor a reviewer receives the worker's report, so nothing downstream can show it and the item would hold the ticket as unproven or fail its review: write it as a verification command of the ticket whose exit shows it, or drop it` })));
+  text: `acceptance item ${number} ("${shown(ticket.acceptance[number - 1])}") rests on the worker's own runs or report: the checker proves an item by a command it ran or by file and line of the product, and neither it nor a reviewer receives the worker's report, so nothing downstream can show it and the item would hold the ticket as unproven or fail its review: write it as a verification command of the ticket whose exit shows it, or drop it` })));
 
 // `fallback`: the mode when the file names none. `applies`: whether the batch holds a ticket the rule judges. `when`: whether the
 // rule is in the record at all, so that a batch without the field it reads seals the record it sealed before the rule existed.

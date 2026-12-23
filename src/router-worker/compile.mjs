@@ -9,7 +9,7 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const HASH = /^sha256:[a-f0-9]{64}$/;
 const CONTROL = /[\x00-\x1f\x7f]/;
 const DUTIES = ['exec', 'check', 'guard'];
-export const MAX_CONVENTIONS_BYTES = 8192;
+export const MAX_CONVENTIONS_BYTES = 8192, BRIEF_LIMIT_EXCEEDED = 'BRIEF_LIMIT_EXCEEDED';
 // A path inside double quotes that the shell takes as written: none of " $ ` \ ! and no control character.
 const CHAR = String.raw`[^"$\x60\\!\x00-\x1f\x7f]`, QUOTED = `"${CHAR}+"`, NAME = String.raw`[^"$\x60\\!\x00-\x1f\x7f/]+`;
 // A move into a folder makes exactly that folder first; a move to the top of the product needs none.
@@ -250,14 +250,19 @@ const PATHS = 'A team-relative path named here or in a role file (agents/..., do
 // Claude Code on macOS and Linux gives a subagent that holds Bash no Grep and no Glob: the kit's search (search.mjs) stands in.
 const REFUSED = 'The host refuses any other command (ls, cat, wc, find, grep, git status, a bare cd): read files with Read; to search, run a search line, your pattern and globs in single quotes, not Grep or Glob; the diff line shows what this batch changed.';
 const EXIT = 'Run each command in the foreground with a timeout long enough for it (up to 600000 ms). Only a command that takes longer goes to the background; then wait for its completion notice instead of checking on it, since each check costs a turn and sleep is refused. The Bash tool reports each command\'s exit code: append nothing to a command (no `; echo $?`, pipe or redirect); the host refuses any other form.';
-const RESUMED = 'resumedPaths hold an earlier attempt at this ticket, which the host applied before you started: read them first, keep what is right, finish the rest and verify. Do not start over.';
+export const RESUMED = 'resumedPaths hold an earlier attempt at this ticket, which the host applied before you started: read them first, keep what is right, finish the rest and verify. Do not start over.';
 const RAN_BEFORE = 'ranBefore names the earlier runs of this ticket that were not committed, and the PM\'s replan: why the latest was not committed, why the ticket can be done as written, and what is different this time. What failed before must not fail again.';
+const ranBeforeData = ranBefore => ({ ranBefore, ranBeforeNote: RAN_BEFORE });
+// The characters the shortest ranBefore adds to a brief: its members, with the comma that joins them, without their braces.
+export const LEAST_RAN_BEFORE = canonical(ranBeforeData({ runs: [{ runId: 'r', ticket: 'T', status: 'passed' }], count: 1, replan: { cause: '-', feasible: '-', change: '-' } })).length - 1;
 const PACKAGE = 'package names the folder of the product this ticket belongs to: work inside package.dir; outside it read only the files package.interfaces name; the package conventions below, when there are any, are this package\'s own and replace the per-stack parts of profiles/stack.md; do not read another package\'s conventions or code.';
 const READ_FIRST = 'readFirst names the files of the product to read before anything else; it grants no write.';
 const SHELL = `Run only the verificationCommands and this ticket's own gitCommands and setupCommands listed here, each exactly as written, from the product root; run no other command, Git included. ${REFUSED} setupCommands are one-off commands the owner confirmed for this batch only: run each once. The host also accepts the moves and deletions the other tickets of this batch declare: they are not yours to run. Move or delete a tracked file only with these gitCommands. ${EXIT}`;
 
 function render(input, duty, methods, standingBatch) {
   const { ticket: t, mandate: m, proposal: p, policy, baseline } = input;
+  // resumedPaths are read first too: a file in both lists is named once.
+  const readFirst = (t.readFirst ?? []).filter(path => !m.resumedPaths?.includes(path));
   const taskData = {
     assignmentId: duty === 'exec' ? p.assignmentId : p.checkAssignmentId,
     ticket: { id: t.id, title: t.title, goal: t.goal, acceptance: t.acceptance, acceptanceRef: t.acceptanceRef },
@@ -265,8 +270,8 @@ function render(input, duty, methods, standingBatch) {
     ...(duty === 'exec' ? { writePaths: m.allowedWritePaths } : {}),
     ...(duty === 'exec' && standingBatch ? { gitCommands: m.gitCommands ?? [], setupCommands: m.setupCommands ?? [], shell: SHELL } : {}),
     ...(duty === 'exec' && m.resumedPaths ? { resumedPaths: m.resumedPaths, resumed: RESUMED } : {}),
-    ...(m.ranBefore ? { ranBefore: m.ranBefore, ranBeforeNote: RAN_BEFORE } : {}),
-    ...(duty === 'exec' && t.readFirst ? { readFirst: t.readFirst, readFirstNote: READ_FIRST } : {}),
+    ...(m.ranBefore ? ranBeforeData(m.ranBefore) : {}),
+    ...(duty === 'exec' && readFirst.length ? { readFirst, readFirstNote: READ_FIRST } : {}),
     ...(m.package ? { package: { name: m.package.name, dir: m.package.dir, interfaces: m.package.interfaces }, packageNote: PACKAGE } : {}),
     // The exact text the hook accepts, from any folder: the worker's shell does not start at the product root.
     // The search the hook approves: grep prints path:line:text, files prints paths, diff the batch's change; Grep and Glob are missing beside Bash.
@@ -311,8 +316,10 @@ export function compile(input, { methodBundle, standingBatch } = {}) {
         ? selectMethods(methodBundle, frozenInput.catalog, p.checkMethodIds, 'check', policy.methodAllowlist.check) : [],
     };
     const renderedBriefs = { exec: render(frozenInput, 'exec', methods.exec, standingBatch === true), check: render(frozenInput, 'check', methods.check, standingBatch === true) };
-    for (const [duty, brief] of Object.entries(renderedBriefs)) requireValue(brief.length <= policy.maxBriefChars,
-      `renderedBriefs.${duty}`, 'Brief exceeds policy; re-scope without truncating mandatory rules', 'BRIEF_LIMIT_EXCEEDED');
+    const briefChars = { exec: renderedBriefs.exec.length, check: renderedBriefs.check.length };
+    const over = Object.keys(briefChars).find(duty => briefChars[duty] > policy.maxBriefChars);
+    if (over) return { errors: [{ code: BRIEF_LIMIT_EXCEEDED, field: `renderedBriefs.${over}`,
+      reason: `Brief exceeds policy: the ${over} brief of ticket ${t.id} is ${briefChars[over]} characters and maxBriefChars is ${policy.maxBriefChars}; re-scope without truncating mandatory rules`, briefChars }] };
     const assignment = {
       id: p.assignmentId, checkAssignmentId: p.checkAssignmentId, ticketId: t.id,
       duty: 'exec', attempt: 1, sessionRef: null, continuationOf: null,
