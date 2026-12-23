@@ -137,8 +137,9 @@ node scripts/helper.mjs --read-handback <id>     # the PM, once you said that li
 
 The text is refused when it is empty or over 4,000 bytes. Both commands refuse
 a folder that is not a team's instance (no `charter.md` and no
-`profiles/team-mode.json`), a `helper-handbacks` that is a symbolic link or not
-a folder, and an entry that is not a regular file. The text is kept in
+`profiles/team-mode.json`) and a `helper-handbacks` that is a symbolic link or
+not a folder. The read command also refuses an entry that is not a regular file.
+The text is kept in
 `helper-handbacks/` in the team's folder, as `<id>.md` until it is read and as
 `<id>.read.md` after that. The first hand-back adds the folder to the team's
 `.gitignore` when no rule covers it. Nothing deletes a hand-back; you can.
