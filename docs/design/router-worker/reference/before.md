@@ -222,14 +222,7 @@ ticket. The parts come from the team's own settled reviewer calls: every
 archived `settlement.json` entry with metered `spentTokens`, paired with the
 number of tickets in that attempt's verdict in `reviews.json` (an attempt the
 judge refused holds no tickets, so its tokens are left out). Only the
-reviewer's last 10 calls by `settledAt` are fitted (`RECENT_CALLS`). A call the
-external reviewer answered takes one of those 10 places and is not fitted, as it
-has no token figure. So a heavy call of the internal reviewer on a fallback ages
-out while the external reviewer answers. An attempt whose verdict holds no
-tickets takes no place, on either route. A team can see its estimate rise as
-well as fall this way: a light call can leave the window while a heavy one
-stays, and after ten external answers in a row the parts are the kit's defaults
-whatever the internal reviewer cost before. The part
+reviewer's last 10 calls by `settledAt` are fitted (`RECENT_CALLS`). The part
 per ticket is the least-squares slope of those calls when they span two ticket
 counts or more, and never below the default; the fixed part is the least that
 puts each of those calls on or under the line, so the estimate never falls
@@ -241,7 +234,7 @@ can also lie under the default at ticket counts above those observed, as the
 part per ticket is only held to the default. With no settled call the kit's
 default applies: 60000 + 30000 per ticket, from a real instance's first
 reviews (a first ticket 45000 to 110000 tokens, each further one 20000 to
-30000). It also applies when none of the last 10 calls was metered. An estimate that reaches the authorization with two
+30000). An estimate that reaches the authorization with two
 flagged tickets or more refuses the batch, `REVIEW_OVER_AUTHORIZATION`, naming
 the reviewer, the tickets, the estimate, its basis, the authorization and how
 many flagged tickets fit: move the others to a later batch. One flagged ticket
@@ -250,9 +243,8 @@ a batch fit; raising the authorization is the owner's decision. An estimate at
 80% of the authorization or more opens with a line in `warnings`. The record
 and the receipt hold `reviewEstimate: {authorization, reviewers: [{reviewer,
 tickets, estimate, fixed, perTicket, basis, observations}], warnings}`, the
-reviewers with at least one flagged ticket. `observations` counts the metered
-calls; `recent` is added when the external reviewer answered some of the last
-calls, and counts them all. `plan-check` prints the same estimate for a draft
+reviewers with at least one flagged ticket. `plan-check` prints the same
+estimate for a draft
 ([packages-checks-and-gaps.md](packages-checks-and-gaps.md), "What `plan-check`
 reports"). It is checked before the lock and
 again under it. Not counted: a changed file that neither the grants nor

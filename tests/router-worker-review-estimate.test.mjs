@@ -103,54 +103,6 @@ test('the history is ordered by when each batch settled, not by archive name, so
   assert.deepEqual(reviewHistory(root, ['rw-a', 'rw-b']).map(call => call.tokens), [100000, 200000]);
 });
 
-// One archived batch per row, settled in the order given: `tokens` for a metered call, `external` for one the external reviewer answered.
-const historyOf = (t, rows) => {
-  const root = mkdtempSync(join(tmpdir(), 'rw-review-window-')), sealed = body => ({ ...body, digest: digest(body) });
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const ids = rows.map(({ n = 1, tokens = null, external = false, outcome = 'accepted', ...extra }, i) => {
-    const id = `rw-${String(i).padStart(2, '0')}`, provider = external ? { provider: 'codex' } : {}, flaggedIds = outcome === 'refused' ? [] : Array.from({ length: n }, (_, k) => ({ id: `T-${k + 1}` }));
-    mkdirSync(join(root, 'batches', id), { recursive: true });
-    writeFileSync(join(root, 'batches', id, 'settlement.json'), JSON.stringify(sealed({ stage: 'batch-settled', runId: id, settledAt: new Date(Date.UTC(2030, 0, 1 + i)).toISOString(), reviews: [{ reviewer: 'security', attempt: 1, ...provider, spentTokens: tokens, ...extra }] })));
-    writeFileSync(join(root, 'batches', id, 'reviews.json'), JSON.stringify({ entries: [sealed({ stage: 'review-verdict', reviewer: 'security', attempt: 1, outcome, ...provider, tickets: flaggedIds })] }));
-    return id;
-  });
-  return reviewHistory(root, ids);
-};
-const times = (n, row) => Array.from({ length: n }, () => row);
-const HEAVY = { tokens: 290000 }, ANSWERED = { external: true };
-const saidOf = history => reviewEstimate({ review, tickets: [{ id: 'T-01', paths: ['src/auth1.js'], declared: [] }, { id: 'T-02', paths: ['src/auth2.js'], declared: [] }], authorization: 100000, history }).over[0].said;
-
-test('ten calls the external reviewer answered after one heavy fallback bring the estimate back to the defaults, nine do not', t => {
-  const nine = estimateOf(historyOf(t, [HEAVY, ...times(9, ANSWERED)]));
-  assert.deepEqual([...parts(nine), nine.basis, nine.observations], [260000, 30000, 'history', 1]);
-  const ten = estimateOf(historyOf(t, [HEAVY, ...times(10, ANSWERED)]));
-  assert.deepEqual([...parts(ten), ten.basis, ten.observations], [60000, 30000, 'default', 0]);
-});
-
-test('the metered calls inside the window are fitted and the externally answered ones only take their places', t => {
-  const mixed = estimateOf(historyOf(t, [HEAVY, ...times(4, ANSWERED), { n: 1, tokens: 80000 }, ...times(4, ANSWERED), { n: 2, tokens: 130000 }]));
-  assert.deepEqual([...parts(mixed), mixed.basis, mixed.observations], [30000, 50000, 'history', 2]);
-});
-
-test('a call that was neither metered nor answered by the external reviewer takes no place in the window', t => {
-  for (const row of [{ countedWith: 2 }, {}, { external: true, outcome: 'refused' }, { tokens: 50000, outcome: 'refused' }]) {
-    const entry = estimateOf(historyOf(t, [HEAVY, ...times(10, row)]));
-    assert.deepEqual([...parts(entry), entry.observations], [260000, 30000, 1], JSON.stringify(row));
-  }
-});
-
-test('the history of an internal reviewer gives the parts and the sentence of its last ten metered calls', t => {
-  const history = historyOf(t, [HEAVY, ...times(5, { n: 1, tokens: 70000 }), ...times(5, { n: 3, tokens: 170000 })]), entry = estimateOf(history);
-  assert.deepEqual(entry, { reviewer: 'security', tickets: ['US-01', 'US-02'], estimate: 120000, fixed: 20000, perTicket: 50000, basis: 'history', observations: 10 });
-  assert.match(saidOf(history), /, from the last 10 settled reviewer call\(s\) of this team\)$/);
-});
-
-test('the sentence of the estimate says how many calls the window held and how many were metered when they differ', t => {
-  assert.match(saidOf(historyOf(t, [HEAVY, ...times(3, ANSWERED)])), /, from the 1 metered of the last 4 settled reviewer call\(s\) of this team\)$/);
-  assert.match(saidOf(historyOf(t, times(12, ANSWERED))), /, the kit default: none of the last 10 settled reviewer call\(s\) of this team was metered\)$/);
-  assert.match(saidOf([]), /, the kit default: no settled reviewer call of this team\)$/);
-});
-
 test('the report does not say one ticket fits when one alone is estimated at the authorization or past it', () => {
   const one = [{ id: 'T-01', paths: ['src/auth1.js'], declared: [] }], history = [{ reviewer: 'security', tickets: 1, tokens: 350000 }];
   const [over] = estimateReport(reviewEstimate({ review, tickets: one, authorization: 300000, history })).reviewers, [line] = estimateReport(reviewEstimate({ review, tickets: one, authorization: 300000, history })).lines;
