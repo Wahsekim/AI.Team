@@ -132,6 +132,7 @@ function stepStates({ result, last, live, plan, problems, unsettled, called }) {
     if (event?.type === 'close') return CLOSED[duty][event.outcome] ?? 'unreadable'
     if (event?.type === 'start') return 'running'
     if (called[duty]) return 'unreadable'
+    if (event) return 'pending'
     return live?.windows[duty] ? (live.active && live.step === duty ? 'running' : 'returned') : 'pending'
   }
   const exec = plan.checkOnly === true ? 'notRun' : stateOf('exec')

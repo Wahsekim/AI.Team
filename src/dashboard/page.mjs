@@ -5,5 +5,8 @@ import { contain } from './contain.mjs'
 
 export function page(inst, opts = {}, { refresh = null } = {}) {
   const { report } = opts
-  return contain(report, 'The dashboard', () => render(collect(inst, opts), { refresh, report }), problem => unshownPage(problem, { ...opts, refresh }))
+  return contain(report, 'The dashboard', () => render(collect(inst, opts), { refresh, report }), problem => {
+    // The option itself may be what cannot be used: then the page takes the defaults.
+    try { return unshownPage(problem, { ...opts, refresh }) } catch { return unshownPage(problem, { refresh }) }
+  })
 }
