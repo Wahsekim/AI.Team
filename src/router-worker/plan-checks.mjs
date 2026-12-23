@@ -63,6 +63,23 @@ const nothingElseItems = ticket => (Array.isArray(ticket.acceptance) ? ticket.ac
 const noOtherFile = tickets => tickets.flatMap(ticket => nothingElseItems(ticket).map(number => ({ ticket: ticket.id,
   text: `acceptance item ${number} says only that no other file changes: the kit proves that itself (a write outside the ticket's paths is not committed) and the checker cannot, so the item would hold the ticket as unproven: drop it` })));
 
+// An acceptance item that rests on the worker's own runs or report, which no brief after the worker's holds. A product may have a
+// worker of its own, so a run counts only next to a test or a control, and a report only with a result as its object.
+const PROOF = '(?:(?:tests?|suites?)(?: (?:suites?|commands?|files?))?|controls?(?! (?:loop|plane|flow))|verification commands?)', OUTCOME = '(?:results?|outcomes?|outputs?|exit codes?)';
+const THE = '(?:the |its |their |each |every |this |that |both )?', WITHIN = '(?:(?![.;]\\s)[^]){0,100}?';
+const ELSEWHERE = '(?! (?:back )?to (?!the (?:PM|checker|reviewer|owner)\\b))';
+const WORKER_SHOWS = [
+  `\\b(?:${PROOF}|negative control\\b${WITHIN}),? ?\\(?(?:is |are |was |were |be )?(?:re-?)?run (?:\\w+ ){0,3}by the worker\\b`,
+  `\\b(?:${PROOF}|${OUTCOME}),? ?\\(?(?:is |are |was |were |be |as )?reported by the worker\\b${ELSEWHERE}`,
+  `\\bthe worker (?:(?:must|should|will|has) )?report(?:s|ed)? (?:that )?${THE}(?:${OUTCOME}|(?:\\w+ )?${PROOF})\\b${ELSEWHERE}`,
+  `\\bthe worker['\u2019]s report\\b`,
+  `\\bpass(?:es|ed)?\\b${WITHIN}\\b(?:runs of the worker|the worker['\u2019]s (?:\\w+ ){0,2}runs)\\b`,
+  `\\bthe worker\\b${WITHIN}\\b(?:re-?)?(?:runs?|ran) ${THE}(?:\\w+ )?${PROOF}\\b`,
+].map(source => new RegExp(source, 'i'));
+const workerShownItems = ticket => (Array.isArray(ticket.acceptance) ? ticket.acceptance : []).flatMap((item, i) => typeof item === 'string' && WORKER_SHOWS.some(pattern => pattern.test(item)) ? [i + 1] : []);
+const workerReport = tickets => tickets.flatMap(ticket => workerShownItems(ticket).map(number => ({ ticket: ticket.id,
+  text: `acceptance item ${number} rests on the worker's own runs or report: neither the checker nor a reviewer receives the worker's report, so nothing downstream can show it and the item would hold the ticket as unproven or fail its review: write it as a verification command of the ticket whose exit shows it, or drop it` })));
+
 // `fallback`: the mode when the file names none. `applies`: whether the batch holds a ticket the rule judges. `when`: whether the
 // rule is in the record at all, so that a batch without the field it reads seals the record it sealed before the rule existed.
 const RULES = {
@@ -70,6 +87,7 @@ const RULES = {
   'unnamed-reference': { modes: ['off', 'hint'], fallback: () => 'hint', applies: tickets => tickets.length > 0, find: unnamedReference },
   'read-first-missing': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => reads(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: readFirstMissing },
   'no-other-file': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => nothingElseItems(ticket).length), applies: () => true, find: noOtherFile },
+  'worker-report': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => workerShownItems(ticket).length), applies: () => true, find: workerReport },
 };
 export const RULE_NAMES = Object.keys(RULES);
 
