@@ -13,6 +13,7 @@ import { ARCHIVE, MODE_FILE, JOURNAL, LEDGER, exists, readJSON, plain } from './
 import { declaredOf } from './declared-reasons.mjs';
 import { methodChoices, verifiedMethods } from './batch-input.mjs';
 import { archivesOf, recordsOf, ticketsOf } from './batch-archive.mjs';
+import { limitsNotConfirmed, commandsNotConfirmed, setupNotConfirmed } from './owner-step.mjs';
 
 // What before checks of the team, the tickets' form, the confirmations and the estimates.
 
@@ -34,8 +35,8 @@ function liveTeam(teamRoot, instanceRoot) {
   const missing = COUNT_LIMITS.filter(key => !Object.hasOwn(profile.limits ?? {}, key));
   need(missing.every(key => LATER_LIMITS.includes(key)), `${MODE_FILE} does not hold the limits of this team`);
   // Every batch may need a review, so every batch needs the authorization of a reviewer call.
-  need(!missing.length, `${MODE_FILE} does not hold ${missing.join(', ')}, added to the kit after this team went live. Only the owner decides the limits; nothing was started. The owner adds it at an interactive terminal with: team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {} adds it at its default, or the value to set)`, 'LIMITS_NOT_BOUND');
-  need(boundLimits(instance) === digest(profile.limits), `The limits in ${MODE_FILE} are not the limits the owner last confirmed: no line of ${LEDGER} binds them. They were edited by hand, or the team went live before limits were bound. Only the owner decides the limits; nothing was started. The owner confirms them at an interactive terminal with: team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {} re-confirms them as they stand, or the limits to change)`, 'LIMITS_NOT_BOUND');
+  need(!missing.length, `${MODE_FILE} does not hold ${missing.join(', ')}, added to the kit after this team went live. Only the owner decides the limits; nothing was started. The owner adds it at an interactive terminal with: team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {} adds it at its default, or the value to set)`, 'LIMITS_NOT_BOUND', () => limitsNotConfirmed(instance));
+  need(boundLimits(instance) === digest(profile.limits), `The limits in ${MODE_FILE} are not the limits the owner last confirmed: no line of ${LEDGER} binds them. They were edited by hand, or the team went live before limits were bound. Only the owner decides the limits; nothing was started. The owner confirms them at an interactive terminal with: team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {} re-confirms them as they stand, or the limits to change)`, 'LIMITS_NOT_BOUND', () => limitsNotConfirmed(instance));
   return { instance, profile, productRoot, limits };
 }
 
@@ -64,14 +65,14 @@ function setupConfirmation(instance, batch) {
   const setup = batch.tickets.filter(ticket => ticket.setupCommands);
   if (!setup.length) return null;
   const commands = setup.flatMap(ticket => ticket.setupCommands), proposal = unusedSetup(instance, commands);
-  need(proposal, `The setup commands of ${setup.map(ticket => ticket.id).join(', ')} (${[...new Set(commands)].map(plain).join(' | ')}) have no confirmation by the owner that a batch has not used: a confirmation covers exactly its commands, for one batch. Nothing was started. The owner confirms them at an interactive terminal with: ${SETUP_COMMAND}`, 'SETUP_NOT_CONFIRMED');
+  need(proposal, `The setup commands of ${setup.map(ticket => ticket.id).join(', ')} (${[...new Set(commands)].map(plain).join(' | ')}) have no confirmation by the owner that a batch has not used: a confirmation covers exactly its commands, for one batch. Nothing was started. The owner confirms them at an interactive terminal with: ${SETUP_COMMAND}`, 'SETUP_NOT_CONFIRMED', () => setupNotConfirmed(instance, commands));
   return { proposal, commandsDigest: setupDigest(commands), tickets: setup.map(ticket => ticket.id) };
 }
 
 // In a batch a worker's shell runs the commands the owner confirmed for the team, and no other.
-function confirmedOnly(batch, limits) {
+function confirmedOnly(instance, batch, limits) {
   const unconfirmed = batch.verificationCommands.filter(command => !limits.allowedCommands.includes(command));
-  need(!unconfirmed.length, `These verification commands are not among the commands the owner confirmed for this team (${unconfirmed.slice(0, 5).map(plain).join(' | ')}); the workers could not run them. The owner adds them at an interactive terminal with: node kit/scripts/team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {"allowedCommands": [...]}, the whole list)`);
+  need(!unconfirmed.length, `These verification commands are not among the commands the owner confirmed for this team (${unconfirmed.slice(0, 5).map(plain).join(' | ')}); the workers could not run them. The owner adds them at an interactive terminal with: node kit/scripts/team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {"allowedCommands": [...]}, the whole list)`, undefined, () => commandsNotConfirmed(instance, unconfirmed, limits.allowedCommands));
 }
 
 // A batch planned past the engine's stop line spends a run and leaves written work unchecked behind the gate.

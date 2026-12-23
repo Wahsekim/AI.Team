@@ -209,6 +209,11 @@ push-gate check with `PUSH_GATE_FAILED` ("The push-gate check"), and `after` and
 verification environment changed since `before` with `VERIFICATION_ENV_CHANGED`
 ("The verification environment").
 
+A refusal for limits, verification commands or setup commands the owner did not
+confirm, or for a write boundary the owner must rebuild, records an owner to-do,
+once per cause, and its reason ends with the to-do's number
+(`docs/dashboard.md`, "To-dos the kit records").
+
 ## Not covered
 
 - **Resuming an open batch across kit versions is not supported.** A batch or

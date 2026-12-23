@@ -16,6 +16,7 @@ import { DELIVER_COMMAND, remotesOf } from './batch-deliver.mjs';
 import { exitNotes } from './command-exit.mjs';
 import { withSearches } from './search-count.mjs';
 import { registerAtSettle } from './settle-findings.mjs';
+import { limitsProposed, recordOwnerStep } from './owner-step.mjs';
 
 // ADR 0010, decision 12: usage settled per ticket. The agents the runtime metered are matched to the calls
 // of the batch, each call's transcript is checked for its frozen brief, and each ticket's measured usage is
@@ -203,7 +204,9 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
     const authorized = tickets.reduce((total, entry) => total + entry.authorizedTokens, 0), kit = reviews.filter(entry => !entry.provider);
     try { appendFileSync(join(instance, LEDGER), `${body.settledAt.slice(0, 10)} BATCH ${batch.runId} SETTLED (${record.status}): ${settled.run.ticketTokens} token(s) on ${tickets.length} ticket(s) of ${authorized} authorized, Guardian ${settled.run.guardianTokens ?? 'not metered'}; ${kit.length ? `review ${reviewCost} token(s) on ${kit.length} reviewer call(s) of ${kit[0].authorizedTokens} authorized each${over.length ? `, over: ${over.map(entry => `${entry.reviewer} attempt ${entry.attempt}`).join(', ')}` : ''}` : reviews.length ? 'no kit reviewer call' : 'no review'}${externalSaid(external)}; run gate ${settled.run.runGate}; ${body.methods}${findings.length ? `; findings: ${findings.map(finding => finding.code).join(', ')}` : ''}${registerSaid(register)}; ${upkeepSaid({ upkeep, news })}.\n`); }
     catch { /* the record is written; the line is the PM's to add */ }
-    return record;
+    // Told beside the sealed record, once it is kept: a settle that was refused records nothing.
+    const proposal = Object.assign({}, ...limits.map(entry => entry.proposal ?? {}));
+    return Object.keys(proposal).length ? { ...record, ownerTodo: `A change of limits is proposed in limits; the owner decides. ${recordOwnerStep(() => limitsProposed({ instance, runId: batch.runId, proposal, limits: batch.limits }))}` } : record;
   } catch (error) { return refused(error); }
 }
 

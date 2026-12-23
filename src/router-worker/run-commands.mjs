@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
 import { boundLimits } from './switch.mjs';
+import { limitsNotConfirmed } from './owner-step.mjs';
 
 // ADR 0011, decision 11: the kit, not a reviewer, runs the verification commands, and only one that the batch
 // froze and the owner still confirms for the team. Each runs as the PM's user, from the product root.
@@ -28,7 +29,7 @@ export const envSaid = env => Object.keys(env).length ? Object.entries(env).map(
 export function declaredEnv(instance, batch) {
   const frozen = batch.limits?.verificationEnv ?? {}, limits = confirmedLimits(instance), confirmed = limits ? limits.verificationEnv ?? {} : {};
   if (digest(confirmed) === digest(frozen)) return { env: frozen };
-  return { reason: `The verification environment frozen when the batch opened (${envSaid(frozen)}) is not the one the owner confirms for this team now (${limits ? envSaid(confirmed) : 'no ledger line binds the limits in profiles/team-mode.json'}); the kit runs no verification command under another. If the limits were edited by hand, the owner re-confirms them at an interactive terminal with: node kit/scripts/team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {} re-confirms them as they stand); if the owner changed the environment, the next batch runs under it` };
+  return { ownerStep: limits ? null : () => limitsNotConfirmed(instance), reason: `The verification environment frozen when the batch opened (${envSaid(frozen)}) is not the one the owner confirms for this team now (${limits ? envSaid(confirmed) : 'no ledger line binds the limits in profiles/team-mode.json'}); the kit runs no verification command under another. If the limits were edited by hand, the owner re-confirms them at an interactive terminal with: node kit/scripts/team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {} re-confirms them as they stand); if the owner changed the environment, the next batch runs under it` };
 }
 // Only variables the kit and the owner add to `env`: the record of a run names `declared`, never the rest of the environment.
 export const envField = env => Object.keys(env).length ? { env } : {};

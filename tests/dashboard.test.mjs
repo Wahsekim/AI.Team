@@ -1195,6 +1195,23 @@ test('a record of another version is shown as unavailable, and the script does n
   assert.match(addTodo(inst).stdout, /Owner to-do 2 recorded/)
 })
 
+test('a to-do whose source an open to-do has is not recorded again; once that one is closed it is', () => {
+  const inst = instance(), kitMade = { ...TODO, source: { kind: 'limits-proposed', id: 'a1' } }, count = () => readJSON(join(inst, 'owner-todo.json')).items.length
+  assert.match(addTodo(inst, kitMade).stdout, /Owner to-do 1 recorded/)
+  const again = addTodo(inst, { ...kitMade, title: 'Said another way' })
+  assert.equal(again.status, 0); assert.match(again.stdout, /Owner to-do 1 is open for the same source: nothing was recorded/); assert.equal(count(), 1)
+  assert.match(addTodo(inst, { ...kitMade, source: { kind: 'limits-proposed', id: 'b2' } }).stdout, /Owner to-do 2 recorded/)
+  addTodo(inst); assert.match(addTodo(inst).stdout, /Owner to-do 4 recorded/, 'a to-do without a source is always recorded')
+  todoCLI(inst, ['done', '1']); assert.match(addTodo(inst, kitMade).stdout, /Owner to-do 5 recorded/)
+  assert.equal(collect(inst, OPTS).todos.state, 'available')
+  for (const [source, wrong] of [['a1', /source must be an object/], [{ kind: 'x' }, /source\.id must be text/], [{ kind: 'x', id: 'y', run: 'z' }, /source has an unknown key: run/]]) {
+    const refused = addTodo(inst, { ...TODO, source }); assert.equal(refused.status, 2); assert.match(refused.stderr, wrong)
+  }
+  const decision = { ...DECISION, source: { kind: 'limits-proposed', id: 'c3' } }; addTodo(inst, decision)
+  todoCLI(inst, ['done', '6', '--quote', 'wait with the first', '--accept', '--answer', '1=wait'])
+  assert.match(addTodo(inst, decision).stdout, /Owner to-do 7 is open for the same source/, 'an item that waits keeps its source')
+})
+
 test('the page lists each to-do with its commands in order, and marks the step that waits for the owner', () => {
   const inst = instance(), evil = '<img src=x onerror=alert(1)>'
   addTodo(inst, { ...TODO, title: evil, steps: [{ text: 'Run it.', command: `echo "${evil}" && true` }] })

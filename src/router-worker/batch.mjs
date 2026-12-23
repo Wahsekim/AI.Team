@@ -37,6 +37,7 @@ import { checkProduct, productListings, checkSpelling, hiddenFromGit, checkFiles
 import { methodChoices, gitCommandsOf, inputOf, workerRules, verifiedMethods } from './batch-input.mjs';
 import { liveTeam, checkRunsAgain, setupConfirmation, confirmedOnly, withinOutput, checkForm, withinReview } from './batch-admission.mjs';
 import { outsideCommits } from './outside-commits.mjs';
+import { boundaryRebuild, refusalText } from './owner-step.mjs';
 import { archivesOf, recordsOf, ticketsOf } from './batch-archive.mjs';
 
 // ADR 0010, decisions 8 to 12: the one command a PM runs before a batch in a standing Router/Worker team.
@@ -77,7 +78,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const unindexed = unindexedLessons(instance, batch.tickets);
     need(!unindexed.length, `These lessons are not in the index ${LESSONS_FILE}: ${unindexed.join('; ')}. A ticket names only lessons the index holds: drop the id, or have the Coach add the lesson first. Nothing was started`);
     // Read again under the lock below; checked now as well, since it needs nothing from the product.
-    problems.push(...gather(() => confirmedOnly(batch, early))); setupConfirmation(instance, batch);
+    problems.push(...gather(() => confirmedOnly(instance, batch, early))); setupConfirmation(instance, batch);
     withinOutput(batch, early);
     // Owner rule of 2026-11-20: an escalated ticket blocks only itself and the tickets related to it; the rest of the plan goes on.
     const unnamed = owed.find(entry => !entry.tickets.length);
@@ -123,7 +124,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(!external.refusal, `${external.refusal}. Nothing was started`, 'EXTERNAL_SETTING_REFUSED');
     // In a batch a worker's shell runs the commands the owner confirmed for the team, and no other, from the product root.
     need(quotable(productRoot), UNQUOTABLE);
-    confirmedOnly(batch, limits);
+    confirmedOnly(instance, batch, limits);
     withinOutput(batch, limits);
     const estimated = withinReview(batch, review, limits.authorizationPerReviewerCall, reviewedBefore, routedSetting(frozenSetting(external.setting, testOnlyPlatform))?.roles);
     const setup = setupConfirmation(instance, batch);
@@ -142,7 +143,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(!unseen.length, `A resumed patch changes ${plain(unseen[0])}, which Git is told not to look at (assume-unchanged or skip-worktree): what the work tree holds there is not what Git reports. Clear it with: git update-index --no-assume-unchanged --no-skip-worktree -- <path>`);
     const gitCommands = batch.tickets.map(gitCommandsOf);
     const closed = readBoundary(instance);
-    need(closed && closed.productRoot === productRoot, 'The write-boundary file is missing or was changed. Rebuild it with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>');
+    need(closed && closed.productRoot === productRoot, 'The write-boundary file is missing or was changed. Rebuild it with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>', undefined, () => boundaryRebuild(instance));
     const besideReview = runsBeside(batch, closed) ? closed.runId : null;
     need(besideReview || stateOf(closed) === 'closed', 'The write boundary is open: an earlier batch was not closed. Clear it with: rw-batch.mjs abort --instance <instance-root>');
     const hooks = hooksOf(productRoot), hooked = batch.tickets.flatMap(ticket => ticket.paths.filter(path => hooks.guarded.some(guard => overlap(path, guard) || overlap(path, `${guard}/**`))));
@@ -252,7 +253,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const note = stuck.length ? ` The patch ${stuck.join(', ')} was applied and could not be taken back out of the product work tree; discard what it changed before the next batch.` : '';
     if (error instanceof Refusal) {
       const all = [...new Set([...problems, ...each(error)])];
-      return { errors: all.map((problem, i) => ({ code: problem.code, field: 'batch', reason: problem.message + (i ? '' : note) })) };
+      return { errors: all.map((problem, i) => ({ code: problem.code, field: 'batch', reason: refusalText(problem) + (i ? '' : note) })) };
     }
     return refuse((['BOUNDARY_REFUSED', 'RESUME_NOT_APPLIED'].includes(error?.code) ? error.message : `The batch could not be prepared: ${error?.code ?? error?.message}`) + note);
   } finally {

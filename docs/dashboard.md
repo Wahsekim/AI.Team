@@ -236,6 +236,7 @@ one to-do as JSON on stdin:
 | `steps` | yes, one or more; optional for `decision` | In order. `text` says what to do; `command` is copied with one click; `expect` is the output that shows it worked and needs a `command`. |
 | `message` | no | The PM's own message, shown on demand. |
 | `decisions` | `decision` only, one or more | One item per decision; no other kind has it. See below. |
+| `source` | no | The cause of a to-do the kit recorded itself, `{ "kind", "id" }`, both text. While a to-do with the same `source` is open, a second one is not recorded. The PM leaves it out. |
 
 A key the script does not know, a wrong value or a missing field is refused
 with exit 2 and the name of the field, and nothing is written. **A to-do holds
@@ -262,6 +263,25 @@ own: `todo <number>: done`, or for a decision `todo <number>: accept` and
 `todo <number>: 1=yes 2=change 3=wait` (see "Decisions"). An escalated ticket
 has no such line: it leaves the page by itself. The to-do leaves the panel at
 the next pass of `--watch`.
+
+### To-dos the kit records
+
+Where a batch command of `rw-batch.mjs` prints one of these steps, it records
+the to-do itself and says its number in the same output:
+
+| `source.kind` | Recorded by | `source.id` |
+|---|---|---|
+| `limits-proposed` (a `decision`) | `after` and `settle`, when they propose a change of limits | digest of the proposal |
+| `limits-not-confirmed` | `before` (`LIMITS_NOT_BOUND`); `after`, `review-brief`, `resolve` and `commit` when no ledger line binds the limits | digest of the limits in the profile |
+| `commands-not-confirmed` | `before`, for verification commands the owner did not confirm | digest of those commands |
+| `setup-not-confirmed` | `before` (`SETUP_NOT_CONFIRMED`) | digest of the setup commands |
+| `boundary-rebuild` | `before`, `after` and `abort`, when the write-boundary file is missing or was changed | `write-boundary` |
+
+A refusal the PM can resolve alone records nothing, and an escalated ticket
+is listed by itself. When the record cannot be written, the command ends as
+it would have, and its output says to add the to-do by hand. The kit closes
+none of them: when the cause goes away in another way, the PM closes the to-do
+with `owner-todo.mjs done`.
 
 ### The owner-todo hook
 

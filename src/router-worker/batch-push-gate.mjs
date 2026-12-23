@@ -8,6 +8,7 @@ import { treeEntriesOf } from './product-state.mjs';
 import { plain } from './batch-files.mjs';
 import { LEDGER, ABANDON, Refusal, need } from './batch-record.mjs';
 import { ending } from './batch-verify.mjs';
+import { limitsNotConfirmed } from './owner-step.mjs';
 
 // The push gate on the commits that a batch would make.
 
@@ -26,7 +27,7 @@ export const AT_BRIEF = { none: 'no brief was made', frozen: 'no brief is made w
 // starts at the batch's start, so a resumed commit judges the commits already made too. Null when the team declares none.
 export function checkPushGate(instance, batch, after, todo, tip, declared, { words = AT_COMMIT, locked = run => run() } = {}) {
   const frozen = batch.limits?.pushGateCheck ?? null, confirmed = confirmedGate(instance), unlike = unlikeOf(batch.productRoot, after);
-  need(confirmed, `No line of ${LEDGER} binds the limits in profiles/team-mode.json, so the kit cannot tell which push-gate check the owner confirms for this team; ${words.none}. If the limits were edited by hand, the owner re-confirms them at an interactive terminal with: node kit/scripts/team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {} re-confirms them as they stand)`);
+  need(confirmed, `No line of ${LEDGER} binds the limits in profiles/team-mode.json, so the kit cannot tell which push-gate check the owner confirms for this team; ${words.none}. If the limits were edited by hand, the owner re-confirms them at an interactive terminal with: node kit/scripts/team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {} re-confirms them as they stand)`, undefined, () => limitsNotConfirmed(instance));
   need(!frozen || confirmed.command === frozen, `The push-gate check frozen when the batch opened (${plain(frozen)}) is not the one the owner confirms for this team now; ${words.frozen}. If the owner changed the check, ${ABANDON}`);
   const command = frozen ?? confirmed.command, scanner = [...new Set([...batch.limits?.pushGatePaths ?? [], ...confirmed.paths])];
   if (!command) return null;

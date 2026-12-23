@@ -129,8 +129,8 @@ export function commitBatch({ teamRoot, instanceRoot, notVerified, testOnlyBase 
     need(digest(pending) === digest(expected), `The product repository changed since the batch was closed. ${ABANDON}`);
     const moved = drift(todo);
     need(!moved.length, `${moved.slice(0, 5).map(plain).join(', ')} changed since the batch was closed; what would be committed is not what after saw${reviewed ? ' and the review read' : ''}. ${ABANDON}`);
-    const { env, reason: envChanged } = declaredEnv(instance, batch);
-    if (envChanged) throw new Refusal(`${envChanged}; nothing was committed. ${ABANDON}`, { code: ENV_CHANGED });
+    const { env, reason: envChanged, ownerStep } = declaredEnv(instance, batch);
+    if (envChanged) throw new Refusal(`${envChanged}; nothing was committed. ${ABANDON}`, { code: ENV_CHANGED }, ownerStep);
     const pushGate = todo.length ? checkPushGate(instance, batch, after, todo, head(), env) : null;
 
     for (const commit of todo) {
