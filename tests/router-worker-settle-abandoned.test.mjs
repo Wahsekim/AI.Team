@@ -338,6 +338,13 @@ test('a return that breaks one relation alone keeps every trigger, metered or no
     [['budgetFinding'], 'no text of the engine about the gate', result => ({ ...result, guardian: { ...result.guardian, findings: [] } })]]), []);
 });
 
+test('an estimate a hair above its measure holds after the return went through JSON, where the engine\'s negative zero became zero', () => {
+  const kept = JSON.parse(JSON.stringify({ variancePct: Math.round(((999997 - 1000000) / 1000000) * 100000) / 1000 }));
+  const result = { runId: 'x', results: [{ iter: 1, workerStatus: 'ok', workerTokens: 999997, verifierDispatched: false,
+    estimates: { worker: { id: 'x:iter1:worker', kind: 'worker', estimatedTokens: 1000000, measuredTokens: 999997, ...kept }, verifier: null } }] };
+  assert.ok(!brokenRelations(result).includes('estimates'));
+});
+
 test('every return the engine itself makes of a resumed run satisfies every relation, however the run ended', async t => {
   const f = live(t), open = await f.before({ ...batchOf(...['src/a.js', 'src/b.js', 'src/c.js'].map((path, i) => ticket(`TK-${i + 1}`, [path]))), verificationCommands: f.commands });
   assert.equal(open.errors, undefined, JSON.stringify(open.errors));

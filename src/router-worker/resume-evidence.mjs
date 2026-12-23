@@ -2,7 +2,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { runFaultOf } from './run-args.mjs';
 
 // Whether the return of a batch, and the meter when there is one, show the resume the return names. Every value the engine
-// (.claude/workflows/run-n-rounds.js) derives from the calls of the run has its relation in RELATIONS; a field the engine adds goes there.
+// (.claude/workflows/run-n-rounds.js) derives from the spend of the calls, from the resume or for the Guardian's gate has its
+// relation in RELATIONS; such a field the engine adds goes there. What an agent reported of a ticket's own work is not judged here.
 const listOf = value => Array.isArray(value) ? value : [];
 const sumOf = figures => figures.reduce((total, { tokens }) => total + tokens, 0);
 const past = (spent, ceiling) => spent >= 0.8 * ceiling;
@@ -52,7 +53,7 @@ function gatesHold(result) {
 function estimateHolds(estimate, { id, kind, tokens, made }) {
   if (estimate === null) return true;
   const { estimatedTokens } = estimate;
-  return made && tokens !== null && isDeepStrictEqual(estimate, { id, kind, estimatedTokens, measuredTokens: tokens, variancePct: Math.round(((tokens - estimatedTokens) / estimatedTokens) * 100000) / 1000 });
+  return made && tokens !== null && isDeepStrictEqual(estimate, { id, kind, estimatedTokens, measuredTokens: tokens, variancePct: Math.round(((tokens - estimatedTokens) / estimatedTokens) * 100000) / 1000 + 0 });
 }
 const estimatesHold = result => result.results.every(entry => { const id = kind => `${result.runId}:iter${entry.iter}:${kind}`;
   return estimateHolds(entry.estimates.worker, { id: id('worker'), kind: 'worker', tokens: entry.workerTokens, made: !['check_only', 'skipped'].includes(entry.workerStatus) })

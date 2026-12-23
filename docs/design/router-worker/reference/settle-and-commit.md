@@ -219,7 +219,11 @@ above it.
   calls come first, and at least one call was measured. In the meter, each
   replayed call finished, and no call was cut after the first measured one.
   When one of these does not hold, or a figure is missing, nothing is left out,
-  and the batch settles as it would have. `CALL_ABANDONED` is left out when
+  and the batch settles as it would have. What an agent reported of a ticket's
+  own work (its statuses, its verification) is not part of this judgement. A
+  return altered so that every one of these figures still agrees is not told
+  from a real one, with the meter or without it: this rule only decides whether
+  the Coach is called, and no status, gate or exit code reads it. `CALL_ABANDONED` is left out when
   they hold. `GUARDIAN_ATTENTION` is left
   out only when the unverified budget gate is its sole ground: every other flag
   is `false`, there is no new pattern candidate, and `guardian.findings` holds
