@@ -128,6 +128,17 @@ test('plan-check reports tickets whose briefs alone pass the bound of the engine
   assert.match(lines[0], said);
 });
 
+test('plan-check counts what a ticket depends on in the size of the engine arguments, as before does', async t => {
+  const f = live(t), acceptance = Array.from({ length: 8 }, (_, i) => `Criterion ${i}: ${'the list keeps its order. '.repeat(40)}`), limits = { authorizationPerReviewerCall: 9000000 };
+  assert.equal(changeLimits({ ...f.common, limits, confirm: proposeLimits({ ...f.common, limits }).digest, atTerminal: true }).errors, undefined);
+  const ids = Array.from({ length: 45 }, (_, i) => `T-DEPENDS-ON-EARLIER-${10 + i}`), drafted = chained => batchOf(...ids.map((id, i) => ticket(id, [`src/t${i}.js`], { acceptance, ...(chained ? { dependsOn: ids.slice(0, i) } : {}) })));
+  const briefs = line => Number(/^ARGS_TOO_LARGE .* whose briefs take (\d+) bytes/.exec(line)?.[1]);
+  const added = async said => briefs(await said(drafted(true))) - briefs(await said(drafted(false)));
+  const inPlanCheck = await added(draft => planCheck(f, draft).lines[0]), inBefore = await added(async draft => refusals(await f.before(draft))[0]);
+  assert.ok(inBefore > 0, `${inBefore} bytes`);
+  assert.equal(inPlanCheck, inBefore);
+});
+
 test('plan-check judges with the limits before would use, and says so when before would use none', async t => {
   const f = live(t), path = join(f.root, 'profiles/team-mode.json'), kept = readFileSync(path, 'utf8'), draft = { ...one(), verificationCommands: ['make test'] };
   const edit = change => { const mode = JSON.parse(kept); change(mode); writeFileSync(path, JSON.stringify(mode)); };

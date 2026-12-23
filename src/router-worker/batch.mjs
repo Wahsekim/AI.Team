@@ -35,7 +35,7 @@ import { hooksOf, contentOf, entriesOf } from './product-state.mjs';
 import { checkProduct, productListings, checkSpelling, hiddenFromGit, checkFilesInProduct } from './batch-product.mjs';
 import { methodChoices, gitCommandsOf, inputOf, workerRules, verifiedMethods } from './batch-input.mjs';
 import { liveTeam, checkRunsAgain, setupConfirmation, withinReview } from './batch-admission.mjs';
-import { DRAFT_CHECKS, compiled, runOf } from './batch-draft.mjs';
+import { DRAFT_CHECKS, compiled, dependsOnOf, runOf } from './batch-draft.mjs';
 import { outsideCommits } from './outside-commits.mjs';
 import { boundaryRebuild, toldOwner } from './owner-step.mjs';
 import { archivesOf, recordsOf, ticketsOf } from './batch-archive.mjs';
@@ -165,7 +165,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     for (const check of checks) need(!check?.problem, check?.problem);
     DRAFT_CHECKS.checkOnlyPairs({ batch });
     // The engine skips the dependents of a ticket whose check failed: it gets the dependencies inside this batch, by each ticket's own id.
-    const dependsOn = batch.tickets.map(ticket => (ticket.dependsOn ?? []).map(id => batch.tickets.find(other => other.id.toLowerCase() === id.toLowerCase())?.id).filter(Boolean));
+    const dependsOn = batch.tickets.map(ticket => dependsOnOf(batch.tickets, ticket));
     const freeze = async given => {
       const frozen = await freezeRun({ inputs, run: given, teamRoot: instance, methodBundle: bundle, standingBatch: true, dependsOn, checkOnly: checks.map(Boolean) });
       compiled(frozen.errors);

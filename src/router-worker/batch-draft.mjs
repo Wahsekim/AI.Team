@@ -8,7 +8,7 @@ import { unindexedLessons, LESSONS_FILE } from './lessons.mjs';
 import { originFormProblem, scanTicketsProblem } from './scan-decisions.mjs';
 import { checkOnlyResumeProblem } from './batch-check-only.mjs';
 import { compile } from './compile.mjs';
-import { draftRun } from './run-args.mjs';
+import { draftRun, planOf } from './run-args.mjs';
 import { RULE_FILES } from './worker-rules.mjs';
 import { Refusal, need, gather, needNone, each } from './refusals.mjs';
 import { ARCHIVE, MODE_FILE, RUN_ID, exists, readJSON, plain } from './batch-files.mjs';
@@ -46,6 +46,7 @@ const previewsOf = ({ instance, batch, entries, ...given }) => {
   const shared = { ...given, batch, rules: RULES, wrappers: WRAPPERS, product: { head: '0'.repeat(40) }, searchScript: searchScriptOf(join(instance, 'kit')), allPaths: [...new Set(batch.tickets.flatMap(ticket => ticket.paths))].sort() };
   return entries.filter(Boolean).map(({ ticket, pkg }) => ({ ticket, preview: compile(inputOf(ticket, { ...shared, gitCommands: gitCommandsOf(ticket), pkg }), { methodBundle: given.bundle, standingBatch: true }) }));
 };
+export const dependsOnOf = (tickets, ticket) => (ticket.dependsOn ?? []).map(id => tickets.find(other => other.id.toLowerCase() === id.toLowerCase())?.id).filter(Boolean);
 // Compiled for no ticket: the item the engine judges the run's fields with when no brief compiles.
 const NO_ITEM = { ticket: '-', agentType: WRAPPERS.exec, brief: '-', isCodeShipping: false };
 // The compiler reads these from the batch and the team, so a refusal of one is the same for every ticket.
@@ -104,7 +105,9 @@ export const DRAFT_CHECKS = {
   },
   // In before, the checks of freezeRun after the compile. A run id that is not plain is refused by its own check.
   run: async ({ instance, batch, limits, runId, previews }) => {
-    const plan = previews.filter(({ preview }) => !preview.errors).map(({ preview }) => preview.enginePlanItem);
+    const held = previews.filter(({ preview }) => !preview.errors), ids = held.map(({ ticket }) => ticket.id);
+    // A dependency on a ticket that did not compile is left out, as its item is: the size is never more than the real one.
+    const plan = planOf(held.map(({ preview }) => preview.enginePlanItem), held.map(({ ticket }) => dependsOnOf(batch.tickets, ticket).filter(id => ids.includes(id))), held.map(({ ticket }) => Boolean(ticket.checkOnly)));
     compiled((await draftRun({ run: runOf({ batch, limits, first: batch.nextLifecycleNumber ?? 1, runId: typeof runId === 'string' && RUN_ID.test(runId) ? runId : 'r' }),
       count: batch.tickets.length, plan: plan.length ? plan : [NO_ITEM], workerRules: RULES, wrappers: WRAPPERS, teamRoot: instance })).errors);
   },

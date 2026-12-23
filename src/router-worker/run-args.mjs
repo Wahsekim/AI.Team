@@ -75,6 +75,8 @@ async function engineAccepts({ args, count, standingBatch, teamRoot }) {
 }
 const refusalOf = error => ({ errors: [error instanceof Refusal ? { code: error.code, field: 'run', reason: error.message } : { code: 'INVALID_RUN', field: 'run', reason: 'Expected bounded, canonical JSON inputs' }] });
 
+export const planOf = (items, dependsOn, checkOnly) => items.map((item, i) => ({ ...item, ...(dependsOn?.[i]?.length ? { dependsOn: dependsOn[i] } : {}), ...(checkOnly?.[i] ? { checkOnly: true } : {}) }));
+
 // For plan-check: what a freeze refuses of the run's own fields and of the size, with the compiled items at hand; {} when nothing.
 export async function draftRun({ run, count, plan, workerRules, wrappers, teamRoot }) {
   try {
@@ -118,7 +120,7 @@ export async function freezeRun({ inputs, run, teamRoot, methodBundle, standingB
       'The ceiling is more than three times the output estimate; it would not stop a runaway');
 
     const args = argsOf({ run, standingBatch, workerRules: policy.workerRules, guard: policy.profiles.guard.wrapper, allowed: Object.values(staffed).sort(),
-      plan: previews.map((preview, i) => ({ ...preview.enginePlanItem, ...(dependsOn?.[i]?.length ? { dependsOn: dependsOn[i] } : {}), ...(checkOnly?.[i] ? { checkOnly: true } : {}) })) });
+      plan: planOf(previews.map(preview => preview.enginePlanItem), dependsOn, checkOnly) });
     const engine = readRegular(teamRoot, ENGINE);
     await engineAccepts({ args, count: frozen.length, standingBatch, teamRoot });
 

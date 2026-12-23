@@ -202,9 +202,13 @@ which appends its sample last.
 
 A draft with a problem of its form gets the form problems and the plan checks
 alone. The other checks read a draft whose form holds, so run `plan-check` again
-once the form is corrected. `before` names the first ticket the brief compiler
-refuses. `plan-check` names every one, and in a draft of several tickets it adds
-the ticket's id to the sentence. `plan-check` judges with the limits `before`
+once the form is corrected. `before` stops at the first ticket the brief
+compiler refuses, and its sentence names no ticket. `plan-check` reports each
+ticket the compiler refuses. In a draft of several tickets it puts the ticket's
+id in brackets after the compiler's sentence, so its line begins with the
+sentence of `before` and is longer by that id. The size it gives for the
+engine's arguments counts what each ticket depends on and its check-only mark,
+as `before` counts them. `plan-check` judges with the limits `before`
 would use. When `profiles/team-mode.json` is not a complete profile, or `before`
 would refuse its limits (not valid, incomplete, or not the ones the owner last
 confirmed), only the form and the plan checks run, and the output says why in
