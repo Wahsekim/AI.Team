@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
-import { BATCH_FILE } from '../src/router-worker/batch.mjs';
+import { BATCH_FILE } from '../src/router-worker/batch-files.mjs';
 import { live, ticket, batchOf, refusal, runBatch, edits, codeReviewed, withRow } from './fixtures/router-worker/review.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 

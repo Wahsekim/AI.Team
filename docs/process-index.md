@@ -74,6 +74,7 @@ Conflicts resolve upward in the order `CLAUDE.md` gives.
 | `scripts/lifecycle-entry.mjs` | opens an attended lifecycle entry with the counter's number, closes it by number (close fields, variance) | PM |
 | `scripts/now-utc.sh` | the only sanctioned ledger timestamp source (host UTC) | PM |
 | `scripts/check-test-platform.mjs` | Fast check: no test file opens a batch on the platform of the host, unless its import says why (`// follows-host: <reason>`) | owner |
+| `scripts/check-module-size.mjs` | Fast check: no module of `src/` is over the ceiling in bytes, since a reader that needs one function loads the whole file | owner |
 | `scripts/check-public-data.sh` | CI gate: no tracker ids or denylisted client names in the tracked tree (names in the `PUBLIC_DATA_DENYLIST` secret) | owner |
 | `scripts/owner-todo.mjs` | owner to-do list the dashboard shows: steps only the owner can run (`docs/dashboard.md`, "Owner to-do") | PM |
 | `scripts/finding.mjs` + `docs/findings.md` | findings register (`findings.json`, tracked): confirmed problems, whether the owner or the system found each first, and the signal that detects each owner finding or why none can | PM |

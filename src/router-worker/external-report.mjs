@@ -1,7 +1,7 @@
 import { BATCH_REPORT } from './review-brief.mjs';
 import { derive } from './review-judge.mjs';
 import { invalidities } from './review-answer.mjs';
-import { plain } from './batch.mjs';
+import { plain } from './batch-files.mjs';
 
 // ADR 0012 decisions 2, 8 and 18: the report an external reviewer returns, the JSON Schemas its two answers are held to,
 // and the validators the call passes each final message through before the kit accepts it.

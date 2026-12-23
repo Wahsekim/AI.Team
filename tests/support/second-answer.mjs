@@ -2,7 +2,7 @@
 // snapshot folder: for each contested id in order, the answer `answers` names, and with `fresh` a HIGH finding first raised now.
 import { readFileSync } from 'node:fs';
 import { join, basename, dirname } from 'node:path';
-import { REVIEW_FILE, VERDICTS_FILE } from '../../src/router-worker/batch.mjs';
+import { REVIEW_FILE, VERDICTS_FILE } from '../../src/router-worker/batch-files.mjs';
 import { reportOf, findingOf } from '../fixtures/router-worker/review.mjs';
 
 export const FRESH = 9;

@@ -1,8 +1,8 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
-import { ARCHIVE } from './batch.mjs';
-import { intact } from './batch-close.mjs';
+import { ARCHIVE } from './batch-files.mjs';
+import { intact } from './batch-record.mjs';
 import { isSmoke } from './smoke-verify.mjs';
 import { SCAN_FILE } from './review-periodic.mjs';
 import { MAX_CANDIDATES } from './scan.mjs';

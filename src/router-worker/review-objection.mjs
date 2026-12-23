@@ -1,8 +1,8 @@
 import { readFileSync, writeFileSync, renameSync, mkdirSync, appendFileSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
-import { plain } from './batch.mjs';
-import { Refusal } from './batch-close.mjs';
+import { plain } from './batch-files.mjs';
+import { Refusal } from './batch-record.mjs';
 import { gitRun } from './lease.mjs';
 import { underReview, briefsOf, briefFileOf } from './review-judge.mjs';
 import { writeKept, entered } from './review-dialogue.mjs';

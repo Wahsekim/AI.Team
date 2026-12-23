@@ -5,7 +5,7 @@ import { instanceOf } from './roots.mjs';
 import { readLease, acquireLease, releaseLease } from './lease.mjs';
 import { boundaryGap, readBoundary, stateOf } from './write-boundary.mjs';
 import { byPerson, AT_TERMINAL, JOURNAL, standTeam, workerWrappers } from './switch.mjs';
-import { BATCH_FILE, AFTER_FILE } from './batch.mjs';
+import { BATCH_FILE, AFTER_FILE } from './batch-files.mjs';
 
 // A live Router/Worker team whose write boundary does not hold (the file is missing or was changed, or its hook is no longer
 // registered) gets the closed boundary of a standing team again, as the switch wrote it (ADR 0010, decision 12). It arms a

@@ -14,7 +14,7 @@ import { EXTERNAL_FILE, reviewPaths } from '../src/router-worker/external-call-s
 import { DEFAULT_SETTING } from '../src/router-worker/external-setting.mjs';
 import { setupPaths, recordExecutable } from '../src/router-worker/external-setup.mjs';
 import { removeSnapshot } from '../src/router-worker/external-snapshot.mjs';
-import { VERDICTS_FILE } from '../src/router-worker/batch.mjs';
+import { VERDICTS_FILE } from '../src/router-worker/batch-files.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { live, ticket, runBatch } from './fixtures/router-worker/review.mjs';
 import { contest } from './fixtures/router-worker/dialogue.mjs';

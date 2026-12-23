@@ -7,7 +7,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { abortBatch, BATCH_FILE, AFTER_FILE } from '../src/router-worker/batch.mjs';
+import { abortBatch } from '../src/router-worker/batch-abort.mjs';
+import { BATCH_FILE, AFTER_FILE } from '../src/router-worker/batch-files.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { readLease, acquireLease, releaseLease } from '../src/router-worker/lease.mjs';
 import { git, fixture, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
@@ -33,7 +34,7 @@ const TWO = [ticket('US-01', ['src/list/a.js']), ticket('US-03', ['src/list/b.js
 
 test('a commit killed between two commits leaves its lock; the next commit takes it over, makes only the commit still missing and archives the batch', async t => {
   const f = live(t), { open } = await runBatch(f, TWO, edits(['src/list/a.js', 'src/list/b.js']));
-  codeReviewed(f); const died = killedAt('batch-close.mjs', `commitBatch(${JSON.stringify(f.common)})`, PROGRESS);
+  codeReviewed(f); const died = killedAt('batch-commit.mjs', `commitBatch(${JSON.stringify(f.common)})`, PROGRESS);
   assert.equal(died.signal, 'SIGKILL', died.stderr);
   assert.deepEqual(JSON.parse(f.read(PROGRESS)).commits.map(commit => commit.ticket), ['US-01'], 'the first commit was made and recorded');
   assert.equal(readLease({ productRoot: f.product }).lease.commandPid, died.pid, 'the killed commit still holds the lock');

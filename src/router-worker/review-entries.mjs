@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
-import { ARCHIVE, RUN_ID } from './batch.mjs';
-import { intact } from './batch-close.mjs';
+import { ARCHIVE, RUN_ID } from './batch-files.mjs';
+import { intact } from './batch-record.mjs';
 import { linesByKind } from './review-periodic.mjs';
 
 // The validator's match of the reviewer calls the kit sealed against the lifecycle log (agents/lifecycle.template.md, Review

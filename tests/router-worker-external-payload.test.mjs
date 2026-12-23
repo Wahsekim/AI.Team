@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { externalPayload, objectionPayload } from '../src/router-worker/external-payload.mjs';
 import { makeSnapshot, readSnapshot, removeSnapshot } from '../src/router-worker/external-snapshot.mjs';
-import { contentOf } from '../src/router-worker/batch.mjs';
+import { contentOf } from '../src/router-worker/product-state.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 import { SYNTHETIC, at } from './support/external-synthetic.mjs';
 

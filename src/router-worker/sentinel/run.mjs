@@ -7,7 +7,7 @@ import { reviewPaths, callOf } from '../external-call-state.mjs';
 import { setupPaths, setupBase, readPin, loginCommand } from '../external-setup.mjs';
 import { makeSnapshot } from '../external-snapshot.mjs';
 import { DEFAULT_SETTING } from '../external-setting.mjs';
-import { RUN_ID, BATCH_FILE, ARCHIVE } from '../batch.mjs';
+import { RUN_ID, BATCH_FILE, ARCHIVE } from '../batch-files.mjs';
 import { git } from '../lease.mjs';
 import { PROBE, SECOND_PROMPT, attemptsOf, probeScript, toolsBlock, firstPrompt, payloadOf } from './probe.mjs';
 import { MACHINE, undoList, ownTree, ownPlace, plantWorld, plantProductCopy, plantedRollout, plantedIn, linkProblem } from './world.mjs';

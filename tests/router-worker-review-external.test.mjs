@@ -15,7 +15,7 @@ import { DEFAULT_SETTING } from '../src/router-worker/external-setting.mjs';
 import { setupPaths, recordExecutable } from '../src/router-worker/external-setup.mjs';
 import { removeSnapshot } from '../src/router-worker/external-snapshot.mjs';
 import { briefsOf, verdictsOf } from '../src/router-worker/review-judge.mjs';
-import { VERDICTS_FILE } from '../src/router-worker/batch.mjs';
+import { VERDICTS_FILE } from '../src/router-worker/batch-files.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { live, ticket, runBatch, refusal } from './fixtures/router-worker/review.mjs';
 import { sealedReview, contest } from './fixtures/router-worker/dialogue.mjs';

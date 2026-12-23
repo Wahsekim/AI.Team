@@ -2,7 +2,7 @@ import { readFileSync, lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { bytesDigest } from '../loop/contracts.mjs';
 import { relativePath, globOf } from './review-triggers.mjs';
-import { overlap } from './batch.mjs';
+import { overlap } from './path-grants.mjs';
 import { MAX_CONVENTIONS_BYTES } from './compile.mjs';
 import { need as refuse, gather, needNone } from './refusals.mjs';
 

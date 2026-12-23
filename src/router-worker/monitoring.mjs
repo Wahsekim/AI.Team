@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { ARCHIVE, RUN_ID } from './batch.mjs';
+import { ARCHIVE, RUN_ID } from './batch-files.mjs';
 
 // The PM's attestation of who watched a run for owner and hardware stops (reconcile-run.mjs --monitoring), read back by
 // run id from agents/lifecycle.md and its rotated archives. Nothing is refused on it: it is reported.

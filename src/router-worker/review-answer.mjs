@@ -1,7 +1,7 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { bytesDigest, digest } from '../loop/contracts.mjs';
-import { plain } from './batch.mjs';
-import { Refusal } from './batch-close.mjs';
+import { plain } from './batch-files.mjs';
+import { Refusal } from './batch-record.mjs';
 import { entriesOf, textOf, lastReportOf, checkFindings, said } from './review-judge.mjs';
 import { finalize, firstOf } from './review-dialogue.mjs';
 import { objectionHeading } from './review-objection.mjs';

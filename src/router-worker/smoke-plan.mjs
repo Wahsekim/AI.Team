@@ -1,7 +1,9 @@
 import { readFileSync, writeFileSync, readdirSync, lstatSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { git, isRepositoryRoot } from './lease.mjs';
-import { BATCH_FILE, AFTER_FILE, ARCHIVE, defaultBranches, declaredOf } from './batch.mjs';
+import { BATCH_FILE, AFTER_FILE, ARCHIVE } from './batch-files.mjs';
+import { defaultBranches } from './product-state.mjs';
+import { declaredOf } from './declared-reasons.mjs';
 import { nextLifecycleNumber, LIFECYCLE } from './lifecycle-counter.mjs';
 import { loadReview, flagPaths, isReviewListError } from './review-triggers.mjs';
 import { readSetting, frozenSetting, routedSetting } from './external-setting.mjs';

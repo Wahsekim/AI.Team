@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { ARCHIVE, RUN_ID } from './batch.mjs';
-import { intact } from './batch-close.mjs';
+import { ARCHIVE, RUN_ID } from './batch-files.mjs';
+import { intact } from './batch-record.mjs';
 import { archivedCommits } from './review-periodic.mjs';
 
 // The lessons a ticket names are planning data: they cite the index, as a lifecycle `- Lessons:` line does, and grant nothing.

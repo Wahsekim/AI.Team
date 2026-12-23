@@ -7,7 +7,8 @@ import { setupProblem } from './setup.mjs';
 import { lessonsWellFormed, LESSONS_FILE, MAX_LESSONS } from './lessons.mjs';
 import { readFirstProblem } from './read-first.mjs';
 import { MAX_TITLE, MAX_TEXT, MAX_LIST, isText, isPath, isIdentifier } from './compile.mjs';
-import { oneLine, plain, covers, overlap, UNSAFE } from './batch.mjs';
+import { oneLine, plain, UNSAFE } from './batch-files.mjs';
+import { covers, overlap } from './path-grants.mjs';
 import { need, gather, needNone } from './refusals.mjs';
 
 // The form of a batch draft, as the PM wrote it: every problem of each ticket's own, then the checks across tickets.

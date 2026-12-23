@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_SETTING, RELEASED, SETTING_FILE, TIMEOUT_SECONDS, PROMPT_BYTES, readSetting, effectiveSetting, frozenSetting, routedSetting, platformProblem, PROFILED_PLATFORMS, installSetting, settingLine } from '../src/router-worker/external-setting.mjs';
-import { BATCH_FILE } from '../src/router-worker/batch.mjs';
+import { BATCH_FILE } from '../src/router-worker/batch-files.mjs';
 import { readStatus } from '../src/router-worker/batch-status.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 import { ticket, live, batchOf } from './fixtures/router-worker/review.mjs';

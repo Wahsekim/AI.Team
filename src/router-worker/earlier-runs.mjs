@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { bytesDigest } from '../loop/contracts.mjs';
-import { ARCHIVE, RUN_ID, TICKET_ID } from './batch.mjs';
+import { ARCHIVE, RUN_ID, TICKET_ID } from './batch-files.mjs';
 import { HELD } from './review-resolve.mjs';
 import { LEFT } from './batch-left.mjs';
 

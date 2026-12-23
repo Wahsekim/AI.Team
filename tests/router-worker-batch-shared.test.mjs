@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest } from '../src/loop/contracts.mjs';
-import { abortBatch } from '../src/router-worker/batch.mjs';
+import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { verdictsOf } from '../src/router-worker/review-judge.mjs';
 import { RESOLUTION_FILE } from '../src/router-worker/review-resolve.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';

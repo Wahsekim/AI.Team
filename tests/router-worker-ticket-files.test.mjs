@@ -5,13 +5,14 @@ import assert from 'node:assert/strict';
 import { writeFileSync, mkdtempSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { afterBatch, commitBatch } from '../src/router-worker/batch-close.mjs';
+import { commitBatch } from '../src/router-worker/batch-commit.mjs';
+import { afterBatch } from '../src/router-worker/batch-close.mjs';
 import { runCommands } from '../src/router-worker/run-commands.mjs';
 import { ticketFiles, linksOf, READ_LIMIT } from '../src/router-worker/ticket-files.mjs';
 import { runSaid } from '../src/router-worker/escalations.mjs';
 import { earlierRuns } from '../src/router-worker/earlier-runs.mjs';
 import { leftAt } from '../src/router-worker/batch-left.mjs';
-import { AFTER_FILE } from '../src/router-worker/batch.mjs';
+import { AFTER_FILE } from '../src/router-worker/batch-files.mjs';
 import { git, passing, beforeBatch } from './fixtures/router-worker/standing-team.mjs';
 import { ticket, live, changed, engineRun, batchOf, runBatch, reportOf, failing, transcriptOf, codePassed, codeReviewed } from './fixtures/router-worker/review.mjs';
 

@@ -4,7 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { abortBatch, BATCH_FILE } from '../src/router-worker/batch.mjs';
+import { abortBatch } from '../src/router-worker/batch-abort.mjs';
+import { BATCH_FILE } from '../src/router-worker/batch-files.mjs';
 import { proposeLimits } from '../src/router-worker/switch.mjs';
 import { fixture, git, beforeBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 

@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BATCH_FILE, LAUNCH_FILE } from '../src/router-worker/batch.mjs';
+import { BATCH_FILE, LAUNCH_FILE } from '../src/router-worker/batch-files.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
 import { readBoundary } from '../src/router-worker/write-boundary.mjs';
 import { ticket, live, batchOf } from './fixtures/router-worker/review.mjs';

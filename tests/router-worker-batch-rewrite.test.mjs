@@ -7,8 +7,9 @@ import { writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { digest } from '../src/loop/contracts.mjs';
-import { afterBatch, commitBatch } from '../src/router-worker/batch-close.mjs';
-import { AFTER_FILE } from '../src/router-worker/batch.mjs';
+import { commitBatch } from '../src/router-worker/batch-commit.mjs';
+import { afterBatch } from '../src/router-worker/batch-close.mjs';
+import { AFTER_FILE } from '../src/router-worker/batch-files.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { live, ticket, engineRun, codeReviewed } from './fixtures/router-worker/review.mjs';
 

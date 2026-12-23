@@ -15,7 +15,7 @@ import { removeSnapshot } from '../src/router-worker/external-snapshot.mjs';
 import { acquireLease, releaseLease } from '../src/router-worker/lease.mjs';
 import { briefsOf, verdictsOf } from '../src/router-worker/review-judge.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
-import { VERDICTS_FILE, BATCH_FILE, AFTER_FILE, REVIEW_FILE } from '../src/router-worker/batch.mjs';
+import { VERDICTS_FILE, BATCH_FILE, AFTER_FILE, REVIEW_FILE } from '../src/router-worker/batch-files.mjs';
 import { git, afterBatch } from './fixtures/router-worker/standing-team.mjs';
 import { live, ticket, runBatch, engineRun, transcriptOf, reportOf, failing, refusal, checker, codePassed } from './fixtures/router-worker/review.mjs';
 import { SECRET } from './fixtures/router-worker/dialogue.mjs';

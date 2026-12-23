@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ARCHIVE, BATCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, plain } from './batch.mjs';
+import { ARCHIVE, BATCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, plain } from './batch-files.mjs';
 import { readArchive, trusted, committedOf, committedUnverified } from './measures.mjs';
 import { deliveryOf, DELIVERY_FILE, STATES } from './batch-deliver.mjs';
 

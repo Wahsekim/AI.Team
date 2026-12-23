@@ -6,7 +6,8 @@ import { readFileSync, existsSync, writeFileSync, mkdtempSync, rmSync, chmodSync
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { BATCH_FILE, abortBatch } from '../src/router-worker/batch.mjs';
+import { BATCH_FILE } from '../src/router-worker/batch-files.mjs';
+import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { BASELINE_FILE, checkBase } from '../src/router-worker/baseline.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
 import { git, beforeBatch } from './fixtures/router-worker/standing-team.mjs';
