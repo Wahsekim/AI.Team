@@ -11,7 +11,8 @@ function review(batch) {
   const fields = batch.tickets.map(tk => tk.review.reviewers)
   const verdicts = fields.flatMap(f => f.value ?? [])
   const names = [...new Set(verdicts.map(v => v.name))]
-  const state = fields.every(f => f.state === 'unavailable') ? 'pending'
+  const state = fields.some(f => f.state === 'unavailable') && (batch.problems.after || batch.problems.reviews) ? 'unreadable'
+    : fields.every(f => f.state === 'unavailable') ? 'pending'
     : !verdicts.length ? 'skipped'
     : verdicts.some(v => v.provisional || AWAITED.includes(v.verdict)) ? 'waiting'
     : verdicts.every(v => v.verdict === 'passed') ? 'done' : 'failed'
@@ -20,14 +21,14 @@ function review(batch) {
 
 function commit(batch) {
   const states = batch.tickets.map(tk => tk.nodes[2].state), done = states.filter(s => s === 'done').length
-  const state = ['waiting', 'done', 'archived'].find(s => states.includes(s)) ?? 'pending'
+  const state = ['waiting', 'done', 'archived', 'unreadable'].find(s => states.includes(s)) ?? 'pending'
   return { key: 'commit', state, label: null, who: null, count: done ? `${done} of ${states.length} tickets` : null }
 }
 
 // The node says the state deliver recorded, in its own word: "pushed" is not "Running".
 function delivery(batch) {
   const recorded = batch.delivery.value?.split(' · ')[0] ?? null
-  return { key: 'delivery', state: recorded ? DELIVERY[recorded] ?? 'running' : 'pending', label: recorded, who: null, count: null }
+  return { key: 'delivery', state: recorded ? DELIVERY[recorded] ?? 'running' : batch.problems.commits ? 'unreadable' : 'pending', label: recorded, who: null, count: null }
 }
 
 export const batchSteps = batch => [review(batch), commit(batch), delivery(batch)]

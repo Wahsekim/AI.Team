@@ -133,14 +133,14 @@ const guardianText = batch => (batch.guardian.value ? `${esc(batch.guardian.valu
 
 function batchDetails(snap, batch, t) {
   const at = f => field(f, v => t.date.format(new Date(v)))
-  const status = snap.history.find(h => h.runId === batch.runId)?.status, made = madeOf(snap, batch)
+  const listed = snap.history.find(h => h.runId === batch.runId), made = madeOf(snap, batch)
   const facts = rows([
     ['Run', esc(batch.runId)],
     ['Branch', field(batch.branch)],
     ['Opened', at(batch.openedAt)],
     ['Closed', at(batch.closedAt)],
     ['Delivery', field(batch.delivery, String, { reason: true }), batch.delivery],
-    ...(status ? recordNotes(status) : []),
+    ...(listed ? recordNotes(listed) : []),
     ...(made ? [[S.record.committed, S.record.ofTickets(made.n, made.of)]] : []),
     ...(batch.phase === 'archived' ? [['Archived', at(batch.archivedAt)]] : []),
     ['Run time', elapsed(batch.runSince, batch.runElapsedMs, t)],
@@ -173,17 +173,17 @@ const NOTES = {
   metering: { 'not-metered': p => S.record.notMetered(esc(p.reason)), unknown: p => S.record.unknown(esc(p.reason)) },
 }
 // The parts of a batch's status a reader must know, as [label, html]; a verified, metered batch has none.
-function recordNotes(status) {
-  if (status.problem) return [[S.record.records, S.record.unknown(esc(status.problem))]]
-  return Object.entries(NOTES).flatMap(([part, said]) => (said[status[part].state] ? [[S.record[part], said[status[part].state](status[part])]] : []))
+function recordNotes({ status, unread }) {
+  const problems = [...(status.problem ? [status.problem] : []), ...unread], records = problems.length ? [[S.record.records, S.record.unknown(esc(problems.join('; ')))]] : []
+  return status.problem ? records : [...records, ...Object.entries(NOTES).flatMap(([part, said]) => (said[status[part].state] ? [[S.record[part], said[status[part].state](status[part])]] : []))]
 }
 
 function historyList(history, currentId, t) {
   const item = h => {
-    const outcome = h.phase === 'open' ? 'open' : h.halt ? `halted · ${esc(h.halt)}` : `${h.passed ?? '?'} of ${h.tickets} passed`
-    const made = abortedCommitted(h.status), commits = made ? `committed ${S.record.ofTickets(made.n, made.of)}` : `${h.commits} commit${h.commits === 1 ? '' : 's'}`
-    const notes = recordNotes(h.status).map(([label, text]) => `<span>${label}: ${text}</span>`).join('')
-    return `<li class="${h.runId === currentId ? 'current' : ''}" data-history="${esc(h.runId)}" data-phase="${h.phase}"><span class="history-run">${esc(h.runId)}</span><span class="muted">${esc(t.date.format(new Date(h.openedAt)))} · ${esc(made ? S.record.archivedPhase : S.batchPhase[h.phase])}</span><span>${outcome} · ${commits}</span>${notes}<span class="num">${field(h.tokens, int, { reason: true })}</span></li>`
+    const outcome = h.phase === 'open' ? 'open' : h.halt ? `halted · ${esc(h.halt)}` : `${h.passed ?? '?'} of ${h.tickets ?? '?'} passed`
+    const made = abortedCommitted(h.status), commits = made ? `committed ${S.record.ofTickets(made.n, made.of)}` : `${h.commits ?? '?'} commit${h.commits === 1 ? '' : 's'}`
+    const notes = recordNotes(h).map(([label, text]) => `<span>${label}: ${text}</span>`).join('')
+    return `<li class="${h.runId === currentId ? 'current' : ''}" data-history="${esc(h.runId)}" data-phase="${h.phase}"><span class="history-run">${esc(h.runId)}</span><span class="muted">${h.openedAt ? esc(t.date.format(new Date(h.openedAt))) : '?'} · ${esc(made ? S.record.archivedPhase : S.batchPhase[h.phase])}</span><span>${outcome} · ${commits}</span>${notes}<span class="num">${field(h.tokens, int, { reason: true })}</span></li>`
   }
   return `<ol class="history">${[...history].reverse().map(item).join('')}</ol>`
 }
@@ -227,7 +227,7 @@ function lane(tk, at, selected, waits, t) {
     label: S.nodeState[n.state],
     timer: hasValue(n.runningSince) ? ` · ${ticking('up', n.runningSince.value, t)}` : '',
     role: `${S.nodeRole[n.key]}${n.model.value ? ` · ${esc(n.model.value)}` : ''}`,
-    right: n.attempt.value ? `Attempt ${esc(n.attempt.value)}` : S.notDispatched,
+    right: n.attempt.value ? `Attempt ${esc(n.attempt.value)}` : n.state === 'unreadable' ? '' : S.notDispatched,
     waits: waits.get(`${tk.id}.${n.key}`),
   }))
   const { back, note } = rework(tk)
@@ -331,7 +331,7 @@ function batchPanels(batch, steps, selected, t, made) {
     panel({
       id: 'commit', hidden: selected !== 'commit', key: 'commit', state: commit.state, label: esc(commit.label ?? S.nodeState[commit.state]),
       body: `<div class="section-label">Current activity</div>${perTicket((tk, n) => field(n.activity, String, { reason: true }))}${paths}${closed}${last[0] ? artifacts(last[0].artifacts) : ''}`,
-      facts: rows([['Executor', S.nodeRole.commit], ['Commits', esc(commit.count ?? 'none')]]),
+      facts: rows([['Executor', S.nodeRole.commit], ['Commits', esc(commit.count ?? (commit.state === 'unreadable' ? S.unavailable : 'none'))]]),
     }),
     panel({
       id: 'delivery', hidden: selected !== 'delivery', key: 'delivery', state: delivery.state, label: esc(delivery.label ?? S.nodeState[delivery.state]),
@@ -374,7 +374,7 @@ function ticketEvidence(tk) {
     ? (r.checkerCommands.value.length ? commandList(r.checkerCommands.value, c => `exit ${c.exit}`) : '<p class="muted">The checker ran no command.</p>')
     : `<p>${field(r.checkerCommands, String, { reason: true })}</p>`
   const reviewers = known(r.reviewers) ? `<dt>Reviewers</dt><dd>${verdicts(tk)}</dd>` : ''
-  const commits = `<dt>Commit</dt><dd>${r.commits.length ? r.commits.map(sha => `<code>${esc(sha.slice(0, 12))}</code>`).join(', ') : 'none'}</dd>`
+  const commits = `<dt>Commit</dt><dd>${r.commits.length ? r.commits.map(sha => `<code>${esc(sha.slice(0, 12))}</code>`).join(', ') : tk.nodes[2].state === 'unreadable' ? S.unavailable : 'none'}</dd>`
   return `<section class="review" data-ticket="${esc(tk.id)}"><div class="inspect-head"><div class="flex wrap">${icon('shield-check')}<h2 class="inspect-title">${esc(tk.id)}</h2><span class="muted">${esc(tk.title)}</span></div><span class="muted num">ticket tokens ${field(tk.tokens, int, { reason: true })} · ${S.tokensUnit} · output ${field(tk.outputTokens, int)} · engine meter${allRuns(tk)}</span></div>
 <div class="review-body"><dl class="review-facts">${estimate}${authorized}${methods}${reviewers}${commits}</dl><div><div class="section-label">Checker commands</div>${checker}</div></div></section>`
 }

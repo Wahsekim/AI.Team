@@ -48,6 +48,7 @@ export const STRINGS = {
     pending: 'Not started',
     skipped: 'None required',
     notRun: 'Not run',
+    unreadable: 'Unavailable',
   },
   closeNote: {
     waitsOn: ids => `It waits on ${ids}, which did not pass.`,

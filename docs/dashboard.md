@@ -194,7 +194,11 @@ dispatch that left no transcript, a figure lower than an earlier one on the same
 transcript) is counted as not measured. When calls of
 different rows share a transcript and one has no measured tokens, the next
 figure can hold the tokens of both rows. Every call in such a figure is counted
-as not measured. A record that was
+as not measured. When a later valid
+reading on the same transcript covers a call with a missing or falling figure
+and every call it covers belongs to one row, the measured call gets the
+difference from the last valid reading and the earlier calls it covers count 0.
+A record that was
 changed or cannot be read is left out and named under the table. When that
 record is a `settlement.json`, the run's calls and findings still count and its
 calls are not measured.
@@ -531,6 +535,12 @@ Otherwise the archived batch in `batches/` with the latest `after.json`
 `closedAt` (fallback `batch.json` `openedAt`) is shown. File modification
 times are never used. Only an instance whose `profiles/team-mode.json` says
 `router-worker` gets the batch view.
+
+A batch record that is not valid JSON is named under Batch records, in Batch
+details and in the Batches list. The figures that need it are unavailable, a
+count that needs it is `?`, and a step that needs it reads "Unavailable". When
+the `batch.json` of the batch to show cannot be read, the reason takes the place
+of the batch view.
 
 ## Fields
 

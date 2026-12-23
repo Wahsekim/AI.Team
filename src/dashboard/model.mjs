@@ -16,8 +16,9 @@
 //   project:  { name: Field<string>, slug: Field<string>, mode: Field<'router-worker'|'specialist'> }
 //   quota:    Field<{ accountId, sampledAt, windows: [{ key: '5h'|'7d', usedPercentage, resetsAt }] }>
 //   milestone: Field<never>
-//   history: [{ runId, phase, openedAt, halt, tickets, passed, commits, tokens: Field<number>, status }]   every batch, oldest first;
-//     status is batchStatus (router-worker/batch-status.mjs) of the run, or { problem }
+//   history: [{ runId, phase, openedAt, halt, tickets, passed, commits, tokens: Field<number>, status, unread }]   every batch, oldest first;
+//     status is batchStatus (router-worker/batch-status.mjs) of the run, or { problem }; unread: why each record that cannot be read was left out;
+//     openedAt, tickets, passed, commits are null when the record that holds them cannot be read
 //   instanceTokens: Field<number>        settled input+cache_creation over every batch, one per runId
 //   firstScreen: FirstScreen          five figures over the archived business runs (first-screen.mjs)
 //   reviewYield: { rows: YieldRow[], problems: path[] }   what each reviewer costs (review-yield.mjs); problems: records left out
@@ -54,6 +55,7 @@
 //   checkRuns: Field<[{ command, needed, seen }]>         checker runs the hook logged, whole batch
 //   guardian: Field<{ verdict, findings: string[] }>
 //   activeTicketId: string | null, activeKind: 'running'|'last-executed'|null
+//   problems: { ret, after, reviews, commits: string | undefined }   why a record of that kind cannot be read
 //   tickets: Ticket[], artifacts: Artifact[]
 // }
 // Ticket {
@@ -104,6 +106,7 @@ export const NODE_STATES = {
   pending: { tone: 'grey', symbol: null },
   skipped: { tone: 'grey', symbol: null },
   notRun: { tone: 'grey', symbol: null },
+  unreadable: { tone: 'grey', symbol: null },
 }
 
 const make = (state, value, source, reason) => ({ state, value, source, reason })
