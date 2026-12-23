@@ -96,7 +96,8 @@ export function recordFrozen({ instance, review, changes, runId, at }) {
 }
 
 // A glob matches the whole path: `**/` is any number of folders, `*` and `?` stay inside one. Case is ignored, as in `covers`.
-export const globOf = pattern => new RegExp(`^${pattern.split(/(\*\*\/|\*\*|\*|\?)/).map(part => ({ '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]' })[part] ?? part.replace(/[.+^${}()|[\]\\]/g, '\\$&')).join('')}$`, 'i');
+// A name can hold a line break, so the dot matches one too.
+export const globOf = pattern => new RegExp(`^${pattern.split(/(\*\*\/|\*\*|\*|\?)/).map(part => ({ '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]' })[part] ?? part.replace(/[.+^${}()|[\]\\]/g, '\\$&')).join('')}$`, 'is');
 const hits = (match, path) => (match.glob ?? []).some(pattern => globOf(pattern).test(path)) || (match.contains ?? []).some(word => path.toLowerCase().includes(word.toLowerCase()));
 
 // The reviewers a ticket's changed paths require, in the kit's order, and why. A ticket that declared itself

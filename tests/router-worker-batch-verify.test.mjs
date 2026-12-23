@@ -176,7 +176,7 @@ test('a path outside every ticket, or one changed before a batch started as is, 
   assert.equal(git(f.product, 'rev-parse', 'HEAD').trim(), outside.open.productHead, 'the refused commit committed nothing');
   assert.ok(existsSync(join(f.root, 'rw-batch.json')) && !existsSync(join(f.root, 'batches', outside.open.runId)), 'and archived nothing');
   const excepted = f.commit(REASON);
-  assert.deepEqual(excepted.verification, { committedTree: 'not-verified', reason: 'the work tree also holds a path no planned commit holds', exception: REASON, after: 'not-run' });
+  assert.deepEqual(excepted.verification, { committedTree: 'not-verified', reason: 'the work tree also holds a path no planned commit holds', exception: REASON, after: 'not-run', resolve: 'not-run' });
   assert.match(f.ledger(), /COMMITTED on \S+: 2 commit\(s\).*; the kit did not verify the committed tree \(--not-verified: ran the commands on the planned commits: all passed\)\. Nothing was pushed\./);
   const g = live(t);
   writeFileSync(join(g.product, 'stray.txt'), 'pre-existing\n');

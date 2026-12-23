@@ -382,11 +382,11 @@ test('a failing command that writes an untracked file still holds resolve', asyn
 test('brief records made before they were numbered are ordered by madeAt, and the latest one still holds', async t => {
   const f = live(t, { commands: GATE });
   await runBatch(f, [ticket('US-01', ['src/authz.js'])], { 'src/authz.js': 'export const x = 2;\n' });
-  codePassed(f);
-  const first = f.brief('security');
+  const code = f.brief('code'), first = f.brief('security');
   writeFileSync(join(f.base, 'gate-fails'), '');
   const last = f.brief('architect', ['US-01']);
   const unnumbered = (reviewer, made) => rewritten(f, reviewer, made, ({ seq: _seq, ...body }) => body);
+  assert.equal(f.judge('code', transcriptOf(f, unnumbered('code', code))).outcome, 'accepted');
   assert.equal(f.judge('security', transcriptOf(f, unnumbered('security', first))).outcome, 'accepted');
   assert.equal(f.judge('architect', transcriptOf(f, unnumbered('architect', last))).outcome, 'accepted');
   assert.match(refusal(f.resolve()).reason, /failed when the review was briefed.*architect's brief 1: exit 1/);

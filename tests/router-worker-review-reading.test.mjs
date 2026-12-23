@@ -6,7 +6,7 @@ import { writeFileSync, appendFileSync, readFileSync, existsSync } from 'node:fs
 import { join } from 'node:path';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { periodicBrief, judgePeriodic } from '../src/router-worker/review-periodic.mjs';
-import { live, ticket, runBatch, edits, transcriptOf } from './fixtures/router-worker/review.mjs';
+import { live, ticket, runBatch, edits, transcriptOf, codePassed } from './fixtures/router-worker/review.mjs';
 
 const NAMED = [['charter.md', 'charter.md'], ['profiles/project.md', 'profiles/project.md'], ['agents/_shared/meta-rules.md', 'kit/agents/_shared/meta-rules.md']];
 const holdsWhole = (f, made) => {
@@ -35,6 +35,7 @@ test('a periodic brief holds the wrapper\'s reading list whole too', async t => 
   writeFileSync(join(f.root, 'charter.md'), f.read('charter.md').replace(/At counter = `[^`]*`/, 'At counter = `2`'));
   const paths = ['src/authz.js', 'src/list/view.js'], { open } = await runBatch(f, paths.map((path, i) => ticket(`US-0${i + 1}`, [path])), edits(paths));
   assert.equal(f.judge('security', transcriptOf(f, f.brief('security'))).outcome, 'accepted');
+  codePassed(f);
   assert.equal(f.resolve().errors, undefined); assert.equal(f.commit().errors, undefined);
   assert.equal(markNotMetered({ ...f.common, reason: 'fixture', runId: open.runId }).errors, undefined);
   const made = periodicBrief({ ...f.common, reviewer: 'security' });

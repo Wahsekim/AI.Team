@@ -103,22 +103,26 @@ test('an outside commit that does not trigger a reviewer outside the periodic li
   }
 });
 
-test('a batch frozen before the periodic list existed closes and commits, and the next one logs no change of the list', async t => {
-  const { live, ticket, batchOf, runBatch, edits, codeReviewed } = await from('tests/fixtures/router-worker/review.mjs');
+test('a batch frozen before the periodic list and the code reviewer existed closes and commits, and the next one logs the code reviewer added and no periodic reviewer lost', async t => {
+  const { live, ticket, batchOf, runBatch, edits, withoutCode } = await from('tests/fixtures/router-worker/review.mjs');
   const { markNotMetered } = await from('src/router-worker/batch-settle.mjs'), { digest } = await from('src/loop/contracts.mjs');
   const shipped = readFileSync(join(ROOT, LIST), 'utf8'), added = readFileSync(join(kit, LIST), 'utf8');
   writeFileSync(join(kit, LIST), shipped); t.after(() => writeFileSync(join(kit, LIST), added));
   const f = live(t), seal = ({ digest: _, ...body }) => ({ ...body, digest: digest(body) }), file = join(f.root, 'rw-batch.json');
+  writeFileSync(join(f.kit, LIST), shipped); const bare = withoutCode(f);
   const old = { ...f, before: async batch => {
-    const open = await f.before(batch), { periodic, ...review } = readJSON(file).review;
+    const open = await bare.before(batch); assert.equal(open.errors, undefined, JSON.stringify(open.errors));
+    const { periodic, ...review } = readJSON(file).review;
     assert.deepEqual(periodic, ['security', 'architect'], 'the batch freezes the list');
     writeFileSync(file, JSON.stringify(seal({ ...readJSON(file), review: seal(review) }), null, 2) + '\n');
     return open;
   } };
   const { open } = await runBatch(old, [ticket('T-01', ['src/one.js'])], edits(['src/one.js']));
-  codeReviewed(f); const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors));
+  const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   assert.equal(markNotMetered({ ...f.common, reason: 'fixture', runId: open.runId }).errors, undefined);
+  writeFileSync(join(f.kit, LIST), shipped);
   const before = f.ledger();
   assert.equal((await f.before(batchOf(ticket('T-02', ['src/two.js'])))).errors, undefined);
-  assert.doesNotMatch(f.ledger().slice(before.length), /REVIEW TRIGGERS/);
+  const logged = f.ledger().slice(before.length);
+  assert.match(logged, /REVIEW TRIGGERS ADDED: [^\n]*kit\.every-change code/); assert.doesNotMatch(logged, /REMOVED OR NARROWED|periodic/);
 });

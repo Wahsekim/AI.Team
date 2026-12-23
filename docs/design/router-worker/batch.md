@@ -209,9 +209,8 @@ may then be committed by hand. After `HOOKS_CHANGED` or `HOOKS_WRITTEN`, inspect
 folder Git runs hooks from and remove every hook the batch added or changed
 before any commit by hand.
 
-**Not held**: review, `resolve`, then `commit`.
-Paths left uncommitted are dealt with by `left` once the batch is committed
-or archived.
+**Not held**: review and `resolve` if any, then `commit`.
+`left` deals with uncommitted paths once the batch is committed or archived.
 
 What each finding means: the findings table of
 [After](batch-reference.md#after).

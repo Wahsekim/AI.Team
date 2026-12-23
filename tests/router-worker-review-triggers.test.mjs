@@ -142,6 +142,16 @@ test('an archived list of the wrong shape counts as none kept: the whole list go
   assert.match(f.read('pm-decisions.md').split('\n').slice(lines - 1).join('\n'), /REVIEW TRIGGERS FROZEN.*owner spot review/);
 });
 
+test('a folder or file name with a line break is still under every trigger its path matches, the code reviewer\'s first', t => {
+  const f = live(t), review = loadReview({ instance: f.root });
+  for (const path of ['src/a\nb/file.js', 'src/a\u2028b/file.js', 'a\rb.js', 'src/auth/a\nb.js']) {
+    const { required, because } = flagPaths(review, [path]);
+    assert.ok(required.includes('code'), JSON.stringify(path));
+    assert.ok(because.some(entry => entry.trigger === 'kit.every-change'), JSON.stringify(path));
+  }
+  assert.ok(flagPaths(review, ['.github/workflows/a\nb.yml']).because.some(entry => entry.trigger === 'kit.ci-deploy'));
+});
+
 test('the kit triggers cover lock files, build manifests, credentials and nested CI and deploy folders', t => {
   const f = live(t), review = loadReview({ instance: f.root }), flagged = path => flagPaths(review, [path]).because.map(entry => entry.trigger);
   for (const path of ['pnpm-lock.yaml', 'yarn.lock', 'pom.xml', 'app/build.gradle', 'build.gradle.kts', '.npmrc', 'Gemfile', 'Gemfile.lock', 'pubspec.yaml', 'pubspec.lock', 'ios/Podfile', 'Package.swift', 'Package.resolved'])

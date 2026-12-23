@@ -85,7 +85,7 @@ test('commands that leave the tree as they found it run once; commit verifies, a
   assert.equal(head(f), start);
   const done = commitBatch(f.common);
   assert.equal(done.errors, undefined, JSON.stringify(done));
-  assert.deepEqual(done.verification, { committedTree: 'verified', after: 'passed' }, 'a verified tree carries no exception');
+  assert.deepEqual(done.verification, { committedTree: 'verified', after: 'passed', resolve: 'not-run' }, 'a verified tree carries no exception');
 });
 
 test('a batch closed by an earlier kit, which recorded no check of the tree after the commands, is not verified', async t => {

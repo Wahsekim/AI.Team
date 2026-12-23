@@ -14,7 +14,7 @@ import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { boundLimits } from '../src/router-worker/switch.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
-import { refusal, ticket, live, changed, runBatch, reportOf, failing, transcriptOf, codePassed, codeReviewed, withRow } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, live, changed, runBatch, reportOf, failing, transcriptOf, codePassed, codeReviewed, withRow, nothingButCode } from './fixtures/router-worker/review.mjs';
 
 // US-02 is flagged for Security by the CI trigger and passes; US-03 for Security by the word "auth" and is rejected;
 // US-04 for the Architect only, by the lint and test configuration trigger, and its review is not obtained.
@@ -142,7 +142,7 @@ async function batchTwo(f) {
   const tickets = [ticket('US-06', ['src/list/c.js'])], denied = await f.before({ tickets, verificationCommands: ['echo not-confirmed'], sensitivePaths: ['src/auth/**'] });
   assert.match(refusal(denied).reason, /echo not-confirmed/, 'a command the owner did not confirm is refused');
   const { open, after, guardianBrief } = await runBatch(f, tickets, { 'src/list/c.js': '// c\n' });
-  assert.deepEqual([after.status, Object.keys(after.reviews)], ['review', ['code']]); assert.deepEqual(open.limits, JSON.parse(f.read('profiles/team-mode.json')).limits, 'the batch freezes the bound limits');
+  nothingButCode(after); assert.deepEqual(open.limits, JSON.parse(f.read('profiles/team-mode.json')).limits, 'the batch freezes the bound limits');
   const code = codeReviewed(f);
   const committed = f.commit();
   assert.equal(committed.errors, undefined, JSON.stringify(committed.errors)); assert.deepEqual(committed.commits.map(commit => commit.ticket), ['US-06']);

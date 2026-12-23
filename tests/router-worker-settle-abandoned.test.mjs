@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules, inspectRetryJournal } from '../src/router-worker/retries.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
-import { refusal, ticket, live, runBatch, edits } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, live, runBatch, edits, codeReviewed, withRow } from './fixtures/router-worker/review.mjs';
 
 // Exec and check of three tickets, then the Guardian: a figure of its own per call, so a row charged to another call shows.
 const ENGINE = [11000, 6000, 12000, 7000, 13000, 8000, 5000];
@@ -19,7 +19,8 @@ const NOT_THE_CALLS = /^The metered agents are not the calls of this run, in ord
 async function closed(t) {
   const f = live(t), paths = ['src/a.js', 'src/b.js', 'src/c.js'], rules = loadRetryRules(f.common);
   const { open, guardianBrief } = await runBatch(f, paths.map((path, i) => ticket(`TK-${i + 1}`, [path])), edits(paths));
-  return { rules, ledger: f.ledger, meter: options => meterOf({ ...f, open, guardianBrief }, ENGINE, options), settle: meter => settleBatch({ ...f.common, meter, rules }) };
+  const code = codeReviewed(f);
+  return { rules, ledger: f.ledger, meter: options => withRow(meterOf({ ...f, open, guardianBrief }, ENGINE, options), code), settle: meter => settleBatch({ ...f.common, meter, rules }) };
 }
 const figures = settled => ({ tickets: settled.tickets.map(entry => [entry.ticket, entry.spentTokens]), ticketTokens: settled.run.ticketTokens, guardianTokens: settled.run.guardianTokens, totalTokens: settled.run.totalTokens });
 const callsOf = settled => settled.calls.map(call => [call.ticket, call.duty, call.attempt, call.agentId]);
