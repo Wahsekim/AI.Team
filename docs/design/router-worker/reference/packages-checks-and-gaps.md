@@ -226,8 +226,9 @@ The output also holds `review`, for a draft that passes and for one that is
 refused: `{authorization, reviewers, lines, warnings}`. `reviewers` has one entry
 per reviewer the draft flags, with the flagged `tickets`, the `estimate`, its
 two parts (`fixed`, `perTicket`), their `basis` and `fit`, how many flagged
-tickets fit in one batch for that reviewer. `lines` says the same in one line per
-reviewer. `warnings` holds the lines `before` prints for an estimate at 80% of
+tickets fit in one batch for that reviewer (`0` when one flagged ticket alone is
+estimated at the authorization or past it; a batch that flags one ticket is not
+refused for it). `lines` says the same in one line per reviewer. `warnings` holds the lines `before` prints for an estimate at 80% of
 the authorization or more ("Reviewer call estimate" in [before.md](before.md)).
 `review` is left out when the draft has a problem of its form, with
 `notChecked`, and when `profiles/review.json` is not valid.

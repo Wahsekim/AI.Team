@@ -65,6 +65,9 @@ export function reviewEstimate({ review, tickets, authorization, history, routed
 
 // For plan-check: the estimate with how many flagged tickets fit in one batch for each reviewer, and one line per reviewer.
 export function estimateReport({ authorization, reviewers, warnings }) {
-  const fitted = reviewers.map(entry => ({ ...entry, fit: fitOf(entry, authorization) }));
-  return { authorization, reviewers: fitted, lines: fitted.map(entry => `${said(entry)}; at most ${entry.fit} flagged ticket(s) fit in one batch`), warnings };
+  // `fitOf` is never below 1, as a batch that flags one ticket is not refused: here 0 says that one alone reaches the authorization.
+  const fitted = reviewers.map(entry => ({ ...entry, fit: entry.fixed + entry.perTicket >= authorization ? 0 : fitOf(entry, authorization) }));
+  const fits = entry => (entry.fit ? `at most ${entry.fit} flagged ticket(s) fit in one batch`
+    : `one flagged ticket alone is estimated at ${entry.fixed + entry.perTicket}, at or past the authorization per reviewer call of ${authorization}; a batch that flags one ticket is not refused for it`);
+  return { authorization, reviewers: fitted, lines: fitted.map(entry => `${said(entry)}; ${fits(entry)}`), warnings };
 }

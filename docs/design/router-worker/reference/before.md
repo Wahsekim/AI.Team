@@ -225,8 +225,11 @@ judge refused holds no tickets, so its tokens are left out). Only the
 reviewer's last 10 calls by `settledAt` are fitted (`RECENT_CALLS`). A call the
 external reviewer answered takes one of those 10 places and is not fitted, as it
 has no token figure. So a heavy call of the internal reviewer on a fallback ages
-out while the external reviewer answers. An external attempt the judge refused
-takes no place. The part
+out while the external reviewer answers. An attempt whose verdict holds no
+tickets takes no place, on either route. A team can see its estimate rise as
+well as fall this way: a light call can leave the window while a heavy one
+stays, and after ten external answers in a row the parts are the kit's defaults
+whatever the internal reviewer cost before. The part
 per ticket is the least-squares slope of those calls when they span two ticket
 counts or more, and never below the default; the fixed part is the least that
 puts each of those calls on or under the line, so the estimate never falls
