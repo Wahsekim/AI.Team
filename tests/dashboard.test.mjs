@@ -70,6 +70,36 @@ test('output tokens and input+cache-creation tokens stay separate meters, never 
   assert.match(html, /engine meter/)
 })
 
+const SEARCHES = 'Approved searches'
+const searchFacts = inst => [...page(inst).matchAll(new RegExp(`<dt>${SEARCHES}</dt><dd>(.*?)</dd>`, 'g'))].map(m => m[1].replace(/<[^>]+>/g, ''))
+
+test('approved searches show as a count, as 0 when none was made, and as not recorded for a batch whose log predates them', () => {
+  const inst = instance()
+  const predates = searchFacts(inst)
+  assert.equal(predates.length, 3, 'both worker steps and the batch')
+  for (const fact of predates) assert.match(fact, /not recorded/)
+  assert.deepEqual(collect(inst, OPTS).batch.value.searches.value, null)
+
+  const record = (exec, check) => {
+    editJSON(batchFile(inst, 'batch.json'), b => ({ ...b, hookLogsSearches: true }))
+    editJSON(batchFile(inst, 'after.json'), a => ({ ...a, hook: { ...a.hook, searches: [{ duty: 'exec', agentId: 'ae89b9cc56da94e64', count: exec }, { duty: 'check', agentId: 'aafacd941c9e4135a', count: check }].filter(s => s.count) } }))
+    editJSON(batchFile(inst, 'settlement.json'), s => ({ ...s, calls: s.calls.map(c => (c.duty === 'guard' ? c : { ...c, searches: c.duty === 'exec' ? exec : check })) }))
+  }
+  record(12, 0)
+  assert.deepEqual(searchFacts(inst), ['12', '0', '12'])
+  record(0, 0)
+  assert.deepEqual(searchFacts(inst), ['0', '0', '0'])
+})
+
+test('approved searches of a batch not settled yet are counted per batch at the close and still counting per step', () => {
+  const inst = instance()
+  editJSON(batchFile(inst, 'batch.json'), b => ({ ...b, hookLogsSearches: true }))
+  editJSON(batchFile(inst, 'after.json'), a => ({ ...a, hook: { ...a.hook, searches: [{ duty: 'exec', agentId: null, count: 4 }] } }))
+  rmSync(batchFile(inst, 'settlement.json'))
+  const batch = collect(inst, OPTS).batch.value
+  assert.deepEqual([batch.searches.value, ...batch.tickets[0].nodes.slice(0, 2).map(n => n.searches.state)], [4, 'counting', 'counting'])
+})
+
 test('no prototype sample value appears in the page', () => {
   const inst = instance()
   editJSON(join(inst, 'profiles/team-mode.json'), mode => ({ ...mode, staffing: {} }))
@@ -1654,7 +1684,7 @@ test('an instance with no archived business run shows the first screen with one 
 })
 
 // The page of a batch with no externalReviewer record and no external file. Record it again for another change of the page only when a diff of the two pages shows nothing of the external reviewer.
-const NO_EXTERNAL_PAGE = 'sha256:66f65c2d4e8d135904210c3bd593b156d0b0bd5b73e850111946ea8828508f97'
+const NO_EXTERNAL_PAGE = 'sha256:a9dcec7ef5a73b019da07fd68d773d2da416be0895a0898a4dc19c519b629f68'
 const KIT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
 const cliPage = inst => [[inst, '<instance>'], [realpathSync(inst), '<instance>'], [KIT, '<kit>'], [realpathSync(KIT), '<kit>']].reduce((html, [dir, mark]) => html.split(dir).join(mark),
   execFileSync(process.execPath, [SCRIPT, '--instance', inst, '--now', NOW.toISOString()], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }))

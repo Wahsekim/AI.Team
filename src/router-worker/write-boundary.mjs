@@ -231,15 +231,18 @@ export const redacted = command => command
 
 // One log line per hook call: who called which tool and what was decided. A worker's shell command is kept: the checker's
 // approved one as the verification command it matched (`command`), which "after" counts, and not the exec worker's, whose
-// moves and deletions name product paths; a refused one as its text, so that "after" can report it to the owner.
-export function logEntry({ input, boundary, decision, command: matched, at }) {
+// moves and deletions name product paths; a refused one as its text, so that "after" can report it to the owner. An approved
+// search is kept as its first word: its pattern and globs name product text and paths.
+const SEARCH_WORD = new RegExp(`^(?:cd (?:"[^"]+"|${BARE}) && )?node "[^"]*" (grep|files|diff)(?: |$)`);
+export function logEntry({ input, boundary, decision, command: matched, search, at }) {
   const tool = typeof input?.tool_name === 'string' ? input.tool_name : null, agentType = typeof input?.agent_type === 'string' ? input.agent_type : null;
   const entry = boundary && agentType !== null && Object.hasOwn(boundary.wrappers, agentType) ? boundary.wrappers[agentType] : null;
   const judged = agentType !== null && (WRITE_TOOLS.includes(tool) ? !boundary || entry !== null : tool === 'Bash' && judgesShell(boundary, agentType));
   const shell = tool === 'Bash' && Array.isArray(entry?.commands);
   const command = shell && decision === 'approve' && entry.duty === 'check' && entry.commands.includes(matched) ? matched
     : shell && decision === 'deny' && typeof input.tool_input?.command === 'string' ? redacted(input.tool_input.command.trim()).slice(0, 300) : null;
-  return { at, tool, agentType, ...callIds(input), judged, decision, ...(command ? { command } : {}) };
+  const word = search === true && decision === 'approve' ? SEARCH_WORD.exec(input.tool_input.command.trim())?.[1] : undefined;
+  return { at, tool, agentType, ...callIds(input), judged, decision, ...(command ? { command } : {}), ...(word ? { search: word } : {}) };
 }
 // Whether the shell of this agent is judged: any subagent's with no readable boundary, otherwise a wrapper's that carries a command list.
 export const judgesShell = (boundary, agentType) => typeof agentType === 'string'

@@ -13,6 +13,7 @@ import { signalsTrigger } from './signals.mjs';
 import { signalsAtSettle } from './settle-signals.mjs';
 import { DELIVER_COMMAND, remotesOf } from './batch-deliver.mjs';
 import { exitNotes } from './command-exit.mjs';
+import { withSearches } from './search-count.mjs';
 import { registerAtSettle } from './settle-findings.mjs';
 
 // ADR 0010, decision 12: usage settled per ticket. The agents the runtime metered are matched to the calls
@@ -189,7 +190,7 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
     // Information for the owner, outside the status: a ticket that passed while its checker last saw one of its commands exit other than 0.
     const exits = exitNotes({ batch, after, calls: settled.calls });
     const draft = { schemaVersion: 1, stage: 'batch-settled', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, settledAt: new Date().toISOString(), status: settled.status === 'clear' && !findings.length && !over.length && !external?.problem ? 'clear' : 'review',
-      tickets, limits, calls: settled.calls, reviews, reviewCost, ...(external ? { external } : {}), mainSessionTokens: Number.isSafeInteger(meter?.session?.harnessEq) ? meter.session.harnessEq : null,
+      tickets, limits, calls: withSearches({ after, calls: settled.calls }), reviews, reviewCost, ...(external ? { external } : {}), mainSessionTokens: Number.isSafeInteger(meter?.session?.harnessEq) ? meter.session.harnessEq : null,
       findings, run: settled.run, ticketRecords: settled.ticketRecords, journalSource: 'reconstructed-after-run', methods: methodsSelected(batch.tickets), ...(exits ? { exitNotes: exits } : {}) };
     const { upkeep, news } = upkeepAt({ instance, runId: batch.runId, triggers: coachingTriggers({ after, limits: limits.filter(entry => !unmeasured.includes(entry)), findings, kept }),
       records: { batch, after, result, settlement: { ...draft, digest: digest(draft) } } });

@@ -16,6 +16,7 @@ import { leftAt, resumeOf, patchAdvice } from './batch-left.mjs';
 import { interfaceChanges } from './packages.mjs';
 import { ticketFiles, READ_LIMIT } from './ticket-files.mjs';
 import { checkExitsOf } from './command-exit.mjs';
+import { searchesOf } from './search-count.mjs';
 import { recordsFor } from './external-call-state.mjs';
 import { BATCH_FILE, LAUNCH_FILE, AFTER_FILE, PROGRESS_FILE, RETURN_FILE, RESOLUTION_FILE, ARCHIVE, RUN_ID, TICKET_ID, oneLine, changedPaths, contentOf, entriesOf, treeEntriesOf, hooksOf, archiveBatch, plain, proposedTokens, HOOKS_FIRST, HOOKS_MOVED } from './batch.mjs';
 
@@ -68,7 +69,8 @@ export function openBatch(teamRoot, instanceRoot) {
 // the session never loaded the hook, so the write limits were not enforced, or the hook could not append to its log.
 // `checkRuns`: the batch's commands the hook approved for the checker, one entry per run, with the ids of the call and of its agent.
 // `exits`: the checker's exit lines (scripts/hooks/rw-command-exit.mjs). They are no hook decision, so no count above includes them.
-function hookSeen(instance, wrappers, checker, since) {
+// `searches` is left out where none could be recorded: an earlier kit's batch, or a log with no worker call.
+function hookSeen(instance, wrappers, checker, since, logsSearches) {
   let text = '';
   try { text = readFileSync(join(instance, LOG_FILE), 'utf8'); } catch { /* the hook never ran */ }
   const lines = text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(call => call && typeof call.at === 'string' && call.at >= since);
@@ -76,7 +78,8 @@ function hookSeen(instance, wrappers, checker, since) {
   const workers = calls.filter(call => wrappers.includes(call.agentType));
   const refused = [...new Set(workers.filter(call => call.tool === 'Bash' && call.decision === 'deny' && typeof call.command === 'string' && call.command).map(call => call.command))].slice(0, 20);
   const checkRuns = workers.filter(call => call.agentType === checker && call.tool === 'Bash' && call.decision === 'approve' && typeof call.command === 'string').map(call => ({ command: call.command, toolUseId: call.toolUseId, agentId: call.agentId }));
-  return { calls: calls.length, workerCalls: workers.length, denied: workers.filter(call => call.decision === 'deny').length, refused, checkRuns, exits };
+  const searches = logsSearches && workers.length ? { searches: searchesOf(workers, agentType => agentType === checker ? 'check' : 'exec') } : {};
+  return { calls: calls.length, workerCalls: workers.length, denied: workers.filter(call => call.decision === 'deny').length, ...searches, refused, checkRuns, exits };
 }
 
 // The output ceiling is the tickets' allowances plus the Guardian's share: the proposal is for the share used most against its limit.
@@ -283,7 +286,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     const takenBy = new Map(batch.tickets.flatMap((ticket, i) => ran(i) ? (ticket.sharedPaths ?? []).map(path => [path, ticket.id]) : []));
     const claims = (ticket, path) => within(path, ticket.paths) && (takenBy.has(path) ? takenBy.get(path) === ticket.id : !(ticket.sharedPaths ?? []).includes(path));
     const ownedShared = (ticket, paths) => paths.filter(path => takenBy.has(path) && takenBy.get(path) !== ticket.id && within(path, ticket.paths));
-    const { refused, checkRuns, exits, ...hook } = hookSeen(instance, workers, batch.args.plan[0].verifierAgentType, batch.openedAt);
+    const { refused, checkRuns, exits, ...hook } = hookSeen(instance, workers, batch.args.plan[0].verifierAgentType, batch.openedAt, batch.hookLogsSearches === true);
     // A resumed path that still holds what "before" applied was written by the PM, not by a worker.
     const applied = Object.assign({}, ...batch.tickets.map(ticket => ticket.resume?.content ?? {})), now = contentOf(product, Object.keys(applied));
     if (worked.some(path => !Object.hasOwn(applied, path) || applied[path] !== now[path]) && hook.workerCalls === 0) findings.push({ code: 'HOOK_SAW_NO_WORKER' });

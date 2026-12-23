@@ -64,6 +64,7 @@ export const STRINGS = {
   mainSession: 'PM session',
   mainSessionUnit: 'whole session',
   outputMeter: 'Output (engine)',
+  searches: 'Approved searches',
   batchPhase: { open: 'open', returned: 'returned', closed: 'closed, not committed', committed: 'committed', archived: 'archived without commit', unknown: 'Unavailable' },
   noLinks: 'No links to the forge or tracker: the profile gives no URL pattern for them.',
   rework: {

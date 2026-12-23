@@ -156,6 +156,7 @@ function batchDetails(snap, batch, t) {
     ['External reviewer', field(batch.external.setting), batch.external.setting],
     [`External reviewer usage · ${USAGE_UNIT}`, field(batch.external.usage, u => `in ${count(u.input)} · out ${count(u.output)}`, { reason: true }), batch.external.usage],
     [S.outputMeter, outputFact(batch)],
+    [S.searches, field(batch.searches, int, { reason: true })],
     [S.instanceTokens, field(snap.instanceTokens, int)],
   ], html => `<div>${html}</div>`)
   return `<dl class="batch-facts num">${facts}</dl><p class="muted">Guardian and reviews tokens are not attributed to a ticket (${S.tokensUnit}); output is a separate meter.</p>`
@@ -302,6 +303,7 @@ function stepPanel(tk, n, id, hidden, t) {
     [`Tokens · ${S.tokensUnit}`, field(n.tokens, int), n.tokens],
     ['Output tokens · engine', field(n.outputTokens, int), n.outputTokens],
     ['Token split', split(n.split), n.split],
+    [S.searches, field(n.searches, int, { reason: true }), n.searches],
     [`Ticket tokens · ${S.tokensUnit}`, field(tk.tokens, int, { reason: true })],
   ])
   const body = `<div class="section-label">Current activity</div><p class="activity">${field(n.activity, String, { reason: true })}</p>${detailBlock(n)}

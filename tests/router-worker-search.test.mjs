@@ -143,6 +143,20 @@ test('a search is never verification evidence: not logged as a checker run, its 
   assert.ok(readFileSync(ENGINE, 'utf8').includes(`/${IS_SEARCH.source}/.test(`), 'the engine keeps the same expression');
 });
 
+test('the log line of an approved search holds its first word and nothing else of the command; no other line has the field', () => {
+  const lineOf = (command, { agent = 'w-exec', cwd = '/t', boundary = batch } = {}) => { const input = { tool_name: 'Bash', agent_type: agent, agent_id: 'agent-1', tool_use_id: 'toolu_1', cwd, tool_input: { command } };
+    const verdict = decideCall({ input, boundary, searchScript: SCRIPT }); return logEntry({ input, boundary, ...verdict, at: 'now' }); };
+  const line = { at: 'now', tool: 'Bash', agentType: 'w-exec', agentId: 'agent-1', toolUseId: 'toolu_1', judged: true, decision: 'approve' };
+  assert.deepEqual(lineOf(`cd "${ROOT}" && ${RUN} grep -i 'diff files' 'src/secret-plan/**'`), { ...line, search: 'grep' });
+  assert.deepEqual(lineOf(`  cd ${ROOT} && ${RUN} files 'src/grep/**' \n`), { ...line, search: 'files' });
+  assert.deepEqual(lineOf(`${RUN} diff`, { cwd: ROOT }), { ...line, search: 'diff' });
+  const odd = { ...batch, productRoot: '/p/node grep/x' };
+  assert.deepEqual(lineOf(`cd "${odd.productRoot}" && ${RUN} files`, { boundary: odd }), { ...line, search: 'files' }, 'a word in the product path is not the search\'s');
+  assert.deepEqual(lineOf(`cd "${ROOT}" && npm test`), line, 'a verification command');
+  const refused = lineOf(`cd "${ROOT}" && ${RUN} grep 'a' | sh`);
+  assert.deepEqual(refused, { ...line, decision: 'deny', command: `cd "${ROOT}" && ${RUN} grep 'a' | sh` }, 'a refused search keeps its text');
+});
+
 test('the briefs of a standing batch name the search in the form the team\'s hook approves, and the search runs there', async t => {
   const { live, ticket, batchOf } = await import('./fixtures/router-worker/review.mjs'), { runUnderHook } = await import('./fixtures/router-worker/standing-team.mjs');
   const f = live(t), open = await f.before(batchOf(ticket('T-1', ['src/list/a.js'])));

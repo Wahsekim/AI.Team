@@ -783,6 +783,12 @@ record (`hookLogsExits`); for a batch an earlier kit opened every exit is
 held or refused on `checkExits`: no finding comes of it, and
 `CHECK_RUNS_MISSING` counts the approved runs as before.
 
+`after` also counts the approved searches of the batch's workers, as
+`hook.searches` (`duty`, `agentId`, `count`). The field is absent, which means
+**not recorded**, for a batch without the mark `hookLogsSearches` or a log with
+no worker call. `settle` gives each exec and check entry of `calls` its own
+`searches`: a count, or `null` where it was not recorded.
+
 ### The workers' rules
 
 Nothing checks that a worker reads the files its wrapper names, so the rules
