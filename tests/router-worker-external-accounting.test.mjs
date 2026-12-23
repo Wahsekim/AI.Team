@@ -44,7 +44,9 @@ function leftBy(f, runId) {
   const text = JSON.stringify({ settlement, ledger: f.ledger().split('\n').filter(line => line.includes(' SETTLED ')), files: readdirSync(archive).sort(),
     estimate: JSON.parse(f.read(`batches/${runId}/batch.json`)).reviewEstimate });
   return [[realpathSync(f.base), '<base>'], [f.base, '<base>'], [runId, '<run>']].reduce((out, [from, to]) => out.replaceAll(from, to), text)
-    .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, '<time>').replace(/\d{4}-\d{2}-\d{2}/g, '<date>').replace(/sha256:[0-9a-f]{64}/g, '<digest>').replace(/\b[0-9a-f]{40}\b/g, '<sha>');
+    .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, '<time>').replace(/\d{4}-\d{2}-\d{2}/g, '<date>').replace(/sha256:[0-9a-f]{64}/g, '<digest>').replace(/\b[0-9a-f]{40}\b/g, '<sha>')
+    // BEFORE holds no searches of the worker calls; everything else must still match it.
+    .replace(/,"searches":\d+/g, '');
 }
 // The normalized records of the fixture of router-worker-review-cost.test.mjs, as the kit made them before this change and before
 // its list named the code reviewer (captured twice).

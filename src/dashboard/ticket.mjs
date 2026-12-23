@@ -72,6 +72,18 @@ function tokensOf(calls, settlement, source, running, meter) {
   return available(calls.reduce((sum, c) => sum + c.tokens, 0), source)
 }
 
+const SEARCHES_NOT_RECORDED = 'not recorded: the hook log of this batch does not count searches'
+export const searchesUnrecorded = source => unavailable(SEARCHES_NOT_RECORDED, source)
+
+function searchesOf(calls, run) {
+  const source = 'settlement.json calls[].searches'
+  if (run.settlement?.problem) return unavailable(run.settlement.problem, source)
+  if (!run.settlement) return run.batch.hookLogsSearches === true && (!run.after || run.after.hook?.searches) ? counting(source, SETTLED_WHEN) : searchesUnrecorded(source)
+  if (!calls.length) return unavailable('no settled call for this step', source)
+  if (calls.some(c => !Number.isSafeInteger(c.searches))) return run.after?.hook?.searches ? unavailable('not recorded: a search in the log names no agent of a settled call', source) : searchesUnrecorded(source)
+  return available(calls.reduce((sum, c) => sum + c.searches, 0), source)
+}
+
 function splitOf(calls, split, problem) {
   if (!split) return notApplicable('no session transcripts given')
   if (split.error) return unavailable(`measure-spawn could not read the transcripts: ${split.error}`)
@@ -163,7 +175,7 @@ function focusOf(nodes) {
 }
 
 function node(key, fields) {
-  return { key, failures: [], unproven: [], files: notApplicable('no file list for this step'), split: notApplicable('kit step'), runningSince: notApplicable('kit step'), ...fields }
+  return { key, failures: [], unproven: [], files: notApplicable('no file list for this step'), split: notApplicable('kit step'), runningSince: notApplicable('kit step'), searches: notApplicable('kit step'), ...fields }
 }
 
 // A step of a live ticket that has not started has no calls of its own, though its wrapper served earlier tickets.
@@ -182,6 +194,7 @@ function engineStep(c, duty, wrapper, wrapperKey, outputKey) {
     runningSince: c.live && c[duty] === 'running' && c.run.phase === 'open' ? activity.at : notApplicable('the step is not running'),
     tokens: tokensOf(calls, c.run.settlement, SETTLE_SRC, c.running?.[duty], c.run.running),
     outputTokens: c.result ? available(c.result[outputKey], `return.json results[].${outputKey} (engine output meter)`) : c.noResult,
+    searches: searchesOf(calls, c.run),
     split,
   }
 }

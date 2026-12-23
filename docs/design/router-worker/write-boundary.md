@@ -57,7 +57,8 @@ command only in two cases: the checker's approved call carries the verification
 command it matched, as the batch froze it, which `after` counts; a refused call
 carries its own text, redacted and at most 300 characters, which `after`
 reports to the owner. The exec worker's approved call carries none, since its
-moves and deletions name product paths. In a disposable copy Bash is matched only so that
+moves and deletions name product paths. An approved search carries `search`,
+its first word (`grep`, `files` or `diff`), and never its pattern or globs. In a disposable copy Bash is matched only so that
 its calls are logged, and is not judged while the boundary file is intact. In a standing team the workers'
 shell is judged against the commands of the open batch
 ([details](batch-reference.md#the-workers-shell)): the decision logged is then `approve`

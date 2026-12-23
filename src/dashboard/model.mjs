@@ -54,6 +54,7 @@
 //   halt: Field<{ reason, requiresAck }>; blockers: Field<string[]>; next: Field<string[]>
 //   verification: Field<[{ command, exit, timedOut }]>   the kit's own run on the tree it commits
 //   checkRuns: Field<[{ command, needed, seen }]>         checker runs the hook logged, whole batch
+//   searches: Field<number>              approved searches of the batch's workers; unavailable where the log did not record them
 //   guardian: Field<{ verdict, findings: string[] | null (not known) }>
 //   activeTicketId: string | null, activeKind: 'running'|'last-executed'|null
 //   kitRun: 'ranOnCommitted'|'ranBeforeCommit'|'ranUnknown'   which tree the kit's own run is known to hold for
@@ -78,6 +79,7 @@
 //   event: { text, at: Field<ISO>, atKind: 'first-tool-call'|'record' }, elapsedMs: Field<number>
 //   runningSince: Field<ISO>             from when a running step counts; no value for any other step
 //   tokens, outputTokens: Field<number>, split: Field<{ input, output, cacheCreate, cacheRead, model }>
+//   searches: Field<number>              approved searches of the step's calls; unavailable where the log did not record them
 //   artifacts: Artifact[]
 // }
 // Artifact { name, path (instance-relative), href (file URL) | null, version: string | null, available }

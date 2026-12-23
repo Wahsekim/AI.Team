@@ -905,6 +905,45 @@ test('a batch the earlier kit opened records its checker\'s exits as not recorde
   assert.deepEqual(blind.checkExits.commands, [{ command: 'npm test', runs: [] }], 'no approved run, so nothing to pair');
 });
 
+const searched = f => (agentType, agentId, ...words) => assert.deepEqual(runWithExits(f.root, agentType, words.map(word => ({ command: `node "${f.kit}/scripts/rw-search.mjs" ${word}`, exit: 0 })), { agentId }), words.map(() => 'approve'));
+const settledOf = f => { const settled = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter: withRow(meterOf(f, [12000, 6000, 12000, 6000, 5000]), codeReviewed(f)), rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }) });
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors)); return settled.calls.map(call => [call.ticket, call.duty, call.searches]); };
+
+test('the close record counts the approved searches of each worker call, and the settlement gives each call of a ticket its own; a call without one has 0', async t => {
+  const f = await ran(t, { tickets: two, edits: edited }), search = searched(f);
+  assert.equal(f.open.hookLogsSearches, true, 'the batch says its hook records searches');
+  search(EXEC, 'wf_1-exec0', `grep 'x' 'src/**'`, 'files', 'diff'); search(CHECK, 'wf_1-check0', 'diff'); search(EXEC, 'wf_1-exec1', 'files');
+  assert.deepEqual(runWithExits(f.root, CHECK, [{ command: 'grep -r x .', exit: null }], { agentId: 'wf_1-check1' }), ['deny'], 'a refused search is no approved one');
+  const closed = f.after(); nothingButCode(closed);
+  assert.deepEqual(closed.hook.searches, [{ duty: 'exec', agentId: 'wf_1-exec0', count: 3 }, { duty: 'check', agentId: 'wf_1-check0', count: 1 }, { duty: 'exec', agentId: 'wf_1-exec1', count: 1 }]);
+  assert.deepEqual(settledOf(f), [['US-01', 'exec', 3], ['US-01', 'check', 1], ['US-02', 'exec', 1], ['US-02', 'check', 0], [null, 'guard', undefined]]);
+});
+
+test('a batch with no search records none, never "not recorded"; a search the runtime tied to no agent leaves the calls of its duty not recorded', async t => {
+  const none = await ran(t, { tickets: two, edits: edited });
+  assert.deepEqual(none.after().hook.searches, []);
+  assert.deepEqual(settledOf(none).map(([, , searches]) => searches), [0, 0, 0, 0, undefined]);
+  const untied = await ran(t, { tickets: two, edits: edited });
+  searched(untied)(EXEC, undefined, 'files'); const path = join(untied.root, '.claude/rw-write-boundary.log.jsonl');
+  writeFileSync(path, readFileSync(path, 'utf8').replaceAll(`"agentId":"agent-${EXEC}",`, ''));
+  assert.deepEqual(untied.after().hook.searches, [{ duty: 'exec', agentId: null, count: 1 }]);
+  assert.deepEqual(settledOf(untied).map(([, , searches]) => searches), [null, 0, null, 0, undefined]);
+  const stray = await ran(t, { tickets: two, edits: edited });
+  const search = searched(stray); search(EXEC, 'wf_1-gone', 'files'); search(EXEC, 'wf_1-exec0', 'files', 'diff'); search(CHECK, 'wf_1-check1', 'diff'); search(CHECK, 'wf_1-lost', 'diff');
+  assert.deepEqual(stray.after().hook.searches, [{ duty: 'exec', agentId: 'wf_1-gone', count: 1 }, { duty: 'exec', agentId: 'wf_1-exec0', count: 2 },
+    { duty: 'check', agentId: 'wf_1-check1', count: 1 }, { duty: 'check', agentId: 'wf_1-lost', count: 1 }]);
+  assert.deepEqual(settledOf(stray).map(([, , searches]) => searches), [2, null, null, 1, undefined], 'the search of an agent that settled no call may be any unmatched call\'s of its duty; a matched call keeps its count');
+});
+
+test('searches are not recorded, never 0, for a batch the earlier kit opened and for one whose hook logged no worker call', async t => {
+  const f = await ran(t, { tickets: two, edits: edited });
+  const { hookLogsSearches: _marker, ...earlier } = f.open; writeFileSync(join(f.root, BATCH_FILE), JSON.stringify(sealAgain(earlier)));
+  const closed = f.after(); nothingButCode(closed); assert.equal('searches' in closed.hook, false);
+  assert.deepEqual(settledOf(f).map(([, , searches]) => searches), [null, null, null, null, undefined]);
+  const blind = await ran(t, { tickets: two, edits: edited, hook: false });
+  assert.equal('searches' in blind.after().hook, false);
+});
+
 test('abort after a claimed or closed batch always frees the team; a forged archive never stands in for a commit', async t => {
   // An after that died right after its claim, whatever the claim says about its time.
   for (const claimedAt of [new Date().toISOString(), undefined, '2999-01-01T00:00:00.000Z']) {

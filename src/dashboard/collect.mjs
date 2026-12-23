@@ -9,7 +9,7 @@ import { LOG_FILE } from '../router-worker/write-boundary.mjs'
 import { available, derived, counting, notApplicable, unavailable, hasValue, UNSETTLED } from './model.mjs'
 import { factsOf, kitRunOf } from './batch-facts.mjs'
 import { contain, unshownBatch, withProblem } from './contain.mjs'
-import { deriveTicket } from './ticket.mjs'
+import { deriveTicket, searchesUnrecorded } from './ticket.mjs'
 import { roundsFromLog, liveProgress, runningTokens } from './live.mjs'
 import { readQuota, QUOTA_FILE } from './quota.mjs'
 import { readTodos, readRecord, TODO_FILE } from './todo.mjs'
@@ -276,6 +276,8 @@ function collectBatch(inst, rec, ctx) {
       : after ? notApplicable(after.verification?.reason ?? 'the kit ran no verification for this batch') : notClosed,
     checkRuns: after?.checkRuns ? available(after.checkRuns.commands, 'after.json checkRuns (whole batch: the log does not say which ticket a run was for)')
       : problems.after ? notClosed : notApplicable('no checker run count in after.json'),
+    searches: Array.isArray(after?.hook?.searches) ? available(after.hook.searches.reduce((sum, s) => sum + s.count, 0), 'after.json hook.searches[].count')
+      : batch.hookLogsSearches === true && !after ? notClosed : searchesUnrecorded('after.json hook.searches'),
     kitRun: kitRunOf(statusOf(ctx.statuses, rec.runId), unreadOf(rec)),
     guardian: ret?.guardian ? available({ verdict: ret.guardian.verdict, findings: problems.after ? null : (after?.findings ?? []).map(f => f.code) }, 'return.json guardian.verdict, after.json findings[].code')
       : unavailable(problems.ret ?? 'no guardian result yet'),
