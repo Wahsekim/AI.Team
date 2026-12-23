@@ -571,8 +571,9 @@ one, every batch runs as before this amendment.
    batch then goes to the external reviewer, where before only a flagged
    batch's did. A setting file that exists keeps its role list, edited or not:
    the kit cannot tell the two apart, and it does not widen what a team sends
-   out without the team's own act. There `code` is reviewed internally, and
-   the pin prints a note that names the key to change.
+   out without the team's own act. Where that list does not name `code`, its
+   reviews run internally, and the pin prints a note that names the key to
+   change.
 8. **A commit made by hand gets a `code` review only through the outside
    review.** `before` warns with the number of such commits and does not refuse.
 
