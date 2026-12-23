@@ -200,8 +200,6 @@ declared-sensitive ticket on its other changed paths, or on all of them when
 it changed generated files only; triggers are unchanged. Adding a pattern is
 logged for the owner's spot review, as a removed trigger is.
 
-Merging the pull request that adds this amendment ratifies it.
-
 ## Amendment of 2026-11-26: abort holds flagged tickets, and before names hand commits
 
 Status: Accepted. The owner decided in session on 2026-11-26, accepting the
