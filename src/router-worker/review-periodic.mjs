@@ -224,10 +224,15 @@ function render({ kind, reviewer, id, attempt, interval, tickets, diff, product,
     fenced(JSON.stringify(REPORT(reviewer, '<the briefDigest below>'), null, 2), 'json')]);
 }
 
+// A ledger edited by hand can end without a line end; the new line must not join its last one.
+function appendLine(path, line) {
+  const before = exists(path) ? readFileSync(path, 'utf8') : '';
+  appendFileSync(path, `${before && !before.endsWith('\n') ? '\n' : ''}${line}\n`);
+}
 function append(instance, kind, line, words) {
   mkdirSync(join(instance, 'reviews'), { recursive: true });
-  appendFileSync(join(instance, kind.file), JSON.stringify(line) + '\n');
-  appendFileSync(join(instance, LEDGER), `${line.at.slice(0, 10)} ${kind.word} ${line.id} ${line.reviewer} ${words}.\n`);
+  appendLine(join(instance, kind.file), JSON.stringify(line));
+  appendLine(join(instance, LEDGER), `${line.at.slice(0, 10)} ${kind.word} ${line.id} ${line.reviewer} ${words}.`);
 }
 // The reviewers this review still waits for; with none, it is over and the boundary closes. A periodic review waits for each
 // reviewer still due, an outside review for each reviewer with no outcome under its id.

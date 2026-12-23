@@ -7,12 +7,12 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { beforeBatch, abortBatch } from '../src/router-worker/batch.mjs';
+import { abortBatch } from '../src/router-worker/batch.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { earlierRuns } from '../src/router-worker/earlier-runs.mjs';
 import { acquireLease, releaseLease } from '../src/router-worker/lease.mjs';
 import { reviewBoundary, closeBoundary } from '../src/router-worker/write-boundary.mjs';
-import { git, passing } from './fixtures/router-worker/standing-team.mjs';
+import { git, passing, beforeBatch } from './fixtures/router-worker/standing-team.mjs';
 import { ticket, live, changed, runBatch, batchOf, agentsOf, edits, checker, COMMANDS, codePassed, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 const inTree = (f, path) => existsSync(join(f.product, path)) ? readFileSync(join(f.product, path), 'utf8') : null;

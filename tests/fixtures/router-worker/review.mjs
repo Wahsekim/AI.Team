@@ -4,14 +4,13 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { beforeBatch } from '../../../src/router-worker/batch.mjs';
 import { commitBatch } from '../../../src/router-worker/batch-close.mjs';
 import { reviewBrief } from '../../../src/router-worker/review-brief.mjs';
 import { judgeReview, recordNoAnswer } from '../../../src/router-worker/review-judge.mjs';
 import { resolveBatch } from '../../../src/router-worker/review-resolve.mjs';
 import { readBoundary } from '../../../src/router-worker/write-boundary.mjs';
 import { runWorkflow, makeAgentImpl } from '../../../scripts/lib/workflow-harness.mjs';
-import { fixture, git, checksRan, afterBatch, passing } from './standing-team.mjs';
+import { fixture, git, checksRan, beforeBatch, afterBatch, passing } from './standing-team.mjs';
 
 export const refusal = result => result.errors?.[0];
 export const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Goal of ${id}`, acceptance: [`${id} acceptance holds`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, methods: { check: 'none' }, ...extra });
@@ -30,8 +29,7 @@ export function live(t, { commands = COMMANDS, blank = false } = {}) {
   const common = { teamRoot: f.kit, instanceRoot: f.root }, projectsRoot = join(f.base, 'projects');
   return { ...f, common, projectsRoot, commands: confirmed,
     // The commands' run on the base tree is tested on its own, with the real runner (router-worker-batch-baseline.test.mjs).
-    // Frozen as on a platform with no reviewer profile, so that no review routes unless a test reseals the record or passes darwin.
-    before: (batch, extra = {}) => beforeBatch({ ...common, batch, runner: passing, testOnlyPlatform: 'linux', ...extra }),
+    before: (batch, extra = {}) => beforeBatch({ ...common, batch, runner: passing, ...extra }),
     brief: (reviewer, tickets) => reviewBrief({ ...common, reviewer, ...(tickets ? { tickets } : {}) }),
     judge: (reviewer, transcript, report, accept) => judgeReview({ ...common, reviewer, transcript, projectsRoot, ...(report ? { report } : {}), ...(accept ? { accept } : {}) }),
     noAnswer: (reviewer, reason) => recordNoAnswer({ ...common, reviewer, reason, projectsRoot }),

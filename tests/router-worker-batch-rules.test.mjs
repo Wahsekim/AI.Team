@@ -3,12 +3,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, renameSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { beforeBatch, BATCH_FILE } from '../src/router-worker/batch.mjs';
+import { BATCH_FILE } from '../src/router-worker/batch.mjs';
 import { lackingRules, RULE_FILES, RULES_NOTE, MAX_RULE_BYTES } from '../src/router-worker/worker-rules.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
 import { readBoundary } from '../src/router-worker/write-boundary.mjs';
 import { bytesDigest } from '../src/loop/contracts.mjs';
-import { fixture, passing } from './fixtures/router-worker/standing-team.mjs';
+import { fixture, beforeBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 
 const ticket = (id, paths, more = {}) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, methods: { check: 'none' }, ...more });
 const batchOf = (...tickets) => ({ tickets, verificationCommands: ['npm test'], sensitivePaths: ['src/auth/**'], nextLifecycleNumber: 1 });

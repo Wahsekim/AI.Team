@@ -5,11 +5,11 @@ import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { beforeBatch, abortBatch } from '../src/router-worker/batch.mjs';
+import { abortBatch } from '../src/router-worker/batch.mjs';
 import { markNotMetered, settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { digest } from '../src/loop/contracts.mjs';
-import { git, passing, afterBatch } from './fixtures/router-worker/standing-team.mjs';
+import { git, passing, afterBatch, beforeBatch } from './fixtures/router-worker/standing-team.mjs';
 import { ticket, live, changed, runBatch, engineRun, batchOf, checker, refusal, codePassed, codeReviewed, withRow } from './fixtures/router-worker/review.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 

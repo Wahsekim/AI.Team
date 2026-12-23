@@ -522,10 +522,10 @@ with the periodic review.
 
 ## Amendment of 2026-12-22: a base code review of every batch
 
-Status: Accepted for points 1 to 3. The owner decided them in session on
-2026-12-22. Points 4 to 8 are Proposed: the owner has not confirmed them in
-so many words. They are the kit's defaults from the change that turns the
-review on, until the owner confirms or changes them.
+Status: Accepted. The owner decided points 1 to 3 in session on 2026-12-22.
+Points 4 to 8 were set by the PM session on 2026-12-23, under the owner's
+delegation of this change; the owner has not read them one by one and may
+change any of them.
 
 A batch with no flagged ticket reached the commit with no reviewer: decision 4
 dispatches none. No reviewer had general code correctness as its job either.

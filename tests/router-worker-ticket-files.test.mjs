@@ -11,8 +11,8 @@ import { ticketFiles, linksOf, READ_LIMIT } from '../src/router-worker/ticket-fi
 import { runSaid } from '../src/router-worker/escalations.mjs';
 import { earlierRuns } from '../src/router-worker/earlier-runs.mjs';
 import { leftAt } from '../src/router-worker/batch-left.mjs';
-import { beforeBatch, AFTER_FILE } from '../src/router-worker/batch.mjs';
-import { git, passing } from './fixtures/router-worker/standing-team.mjs';
+import { AFTER_FILE } from '../src/router-worker/batch.mjs';
+import { git, passing, beforeBatch } from './fixtures/router-worker/standing-team.mjs';
 import { ticket, live, changed, engineRun, batchOf, runBatch, reportOf, failing, transcriptOf, codePassed, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 const GUIDE = [

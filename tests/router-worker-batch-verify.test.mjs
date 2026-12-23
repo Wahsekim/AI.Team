@@ -8,9 +8,9 @@ import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { bytesDigest } from '../src/loop/contracts.mjs';
 import { afterBatch } from '../src/router-worker/batch-close.mjs';
-import { AFTER_FILE, beforeBatch, abortBatch } from '../src/router-worker/batch.mjs';
+import { AFTER_FILE, abortBatch } from '../src/router-worker/batch.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
-import { git, passing } from './fixtures/router-worker/standing-team.mjs';
+import { git, passing, beforeBatch } from './fixtures/router-worker/standing-team.mjs';
 import { refusal, ticket, live, changed, engineRun, batchOf, agentsOf, COMMANDS, codePassed, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 // Only the code reviewer is required for either ticket.

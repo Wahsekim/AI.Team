@@ -1,5 +1,5 @@
 // The code reviewer of ADR 0011 (amendment of 2026-12-22) for a Router/Worker team that went live before the kit had one.
-import { readFileSync, writeFileSync, renameSync, mkdirSync, lstatSync, realpathSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, linkSync, rmSync, mkdirSync, lstatSync, realpathSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { digest } from '../loop/contracts.mjs';
@@ -69,13 +69,16 @@ function plan(instance, profile, kit) {
   const nextSpec = { ...spec, governance: { ...spec.governance, [ROLE]: staffed } };
   const mode = { ...profile, staffing: { ...staffing, [ROLE]: staffed }, spec: nextSpec, specDigest: digest(nextSpec), ownFiles: [...new Set([...profile.ownFiles, path])].sort() };
   return { baseline: planOutsideBaseline({ instance, product: spec.project.productRoot, reviewer: ROLE }),
-    files: [...missing, ...(roster === null ? [] : [[ROSTER, roster]]), [MODE_FILE, JSON.stringify(mode, null, 2) + '\n']] };
+    files: [...missing.map(([file, wanted]) => [file, wanted, true]), ...(roster === null ? [] : [[ROSTER, roster]]), [MODE_FILE, JSON.stringify(mode, null, 2) + '\n']] };
 }
 
-function put(instance, path, text) {
+export function put(instance, path, text, created) {
   const target = join(instance, path), temporary = `${target}.code-reviewer-tmp.${process.pid}`;
   mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(temporary, text); renameSync(temporary, target);
+  writeFileSync(temporary, text);
+  if (!created) return renameSync(temporary, target);
+  // A link refuses a file that appeared since the plan, where a rename would replace it.
+  try { linkSync(temporary, target); } catch (error) { need(error.code !== 'EEXIST', `${path} appeared while this ran and was left as it is`); throw error; } finally { rmSync(temporary); }
 }
 
 function routeNote(instance) {
@@ -110,7 +113,7 @@ export function installCodeReviewer(given, { check = false, kit = KIT } = {}) {
       const planned = plan(instance, readJSON(join(instance, MODE_FILE)), kit);
       writing = true;
       planned.baseline?.write();
-      for (const [path, text] of planned.files) put(instance, path, text);
+      for (const [path, text, created] of planned.files) put(instance, path, text, created);
       return { code: 0, lines: [...said('DONE', planned), ...routeNote(instance)] };
     } finally { releaseLease({ productRoot, lease: lock.lease.digest }); }
   } catch (error) { return { code: 1, lines: [`FAIL - code reviewer: ${error.message}. ${writing ? 'The installation is incomplete; run it again to complete it' : 'Nothing was written'}`] }; }

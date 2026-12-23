@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync, existsSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { beforeBatch, abortBatch } from '../src/router-worker/batch.mjs';
+import { abortBatch } from '../src/router-worker/batch.mjs';
 import { commitBatch } from '../src/router-worker/batch-close.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { reviewBrief, REVIEW_FILE } from '../src/router-worker/review-brief.mjs';
@@ -16,7 +16,7 @@ import { readBoundary, decideCall } from '../src/router-worker/write-boundary.mj
 import { proposeLimits, changeLimits } from '../src/router-worker/switch.mjs';
 import { runWorkflow, makeAgentImpl } from '../scripts/lib/workflow-harness.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
-import { fixture, git, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
+import { fixture, git, checksRan, beforeBatch, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 
 const refusal = result => result.errors?.[0];
 const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Goal of ${id}`, acceptance: [`${id} acceptance holds`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, methods: { check: 'none' }, ...extra });
@@ -30,8 +30,7 @@ function live(t) {
   const f = fixture(t, { switched: COMMANDS });
   writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [], rules: [{ id: 'no-raw-sql', reviewer: 'security', text: 'Queries go through the repository layer.' }], adrs: ['decisions/0003-auth.md'] }));
   const common = { teamRoot: f.kit, instanceRoot: f.root };
-  // Frozen with no routing on any host, as the shared fixture does: these briefs are made without review-brief's claim.
-  return { ...f, common, before: batch => beforeBatch({ runner: passing, testOnlyPlatform: 'linux', ...common, batch }), abort: () => abortBatch(common), brief: (reviewer, tickets) => reviewBrief({ ...common, reviewer, ...(tickets ? { tickets } : {}) }),
+  return { ...f, common, before: batch => beforeBatch({ runner: passing, ...common, batch }), abort: () => abortBatch(common), brief: (reviewer, tickets) => reviewBrief({ ...common, reviewer, ...(tickets ? { tickets } : {}) }),
     state: () => readBoundary(f.root)?.state };
 }
 // A batch run by the real engine with mock agents; `edits` is what the workers leave in the product.
