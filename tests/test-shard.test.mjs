@@ -2,9 +2,10 @@
 // stay close in size whatever file is added.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { shardsOf } from '../scripts/test-shard.mjs';
 
@@ -44,4 +45,15 @@ test('a shard that would hold no file fails: node --test without a file would go
 test('files of one size are ordered by their bytes, not by the machine\'s language', () => {
   const files = ['b', 'B', 'a', 'ä'].map(path => ({ path, size: 1 }));
   assert.deepEqual(shardsOf(files, 1)[0].map(file => file.path), ['B', 'a', 'b', 'ä']);
+});
+
+test('the command works through a symlink, and an import of the script runs nothing', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'test-shard-')), link = join(dir, 'link.mjs'), script = join(KIT, 'scripts/test-shard.mjs'); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  symlinkSync(script, link);
+  const linked = spawnSync(process.execPath, [link, '1', '2'], { encoding: 'utf8' });
+  assert.deepEqual([linked.status, linked.stdout], [0, run('1', '2').stdout], linked.stderr);
+  for (const args of [[], ['no-such-file']]) {
+    const imported = spawnSync(process.execPath, ['--input-type=module', '-e', `import ${JSON.stringify(pathToFileURL(script).href)};`, ...args], { encoding: 'utf8' });
+    assert.deepEqual([imported.status, imported.stdout, imported.stderr], [0, '', '']);
+  }
 });

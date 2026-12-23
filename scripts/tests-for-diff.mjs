@@ -5,10 +5,12 @@
 //
 // The change is everything in the work tree since the merge base with <base ref> (default main), untracked
 // files included. A code file reaches each file or folder whose path it names, from the root or from its own
-// folder. A path that is put together at run time is not seen, so CI still runs the whole suite.
+// folder, except a folder at the root. A test that calls `git ls-files` on the kit itself is listed for every
+// change. Not seen: a path that is put together at run time, any other scan or copy of the tree, and a copy made
+// by a shared helper, which many tests use and which is named on stderr. So CI still runs the whole suite.
 // Exit 2 = wrong arguments or an unknown base ref.
 import { spawnSync } from 'node:child_process';
-import { lstatSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -16,7 +18,8 @@ const KIT = fileURLToPath(new URL('../', import.meta.url));
 const CODE = /\.(mjs|cjs|js|sh|py)$/, TEST = /^tests\/[^/]+\.test\.mjs$/, REACHES_ALL = /^(package\.json$|\.github\/)/;
 const COMMENT_LINE = /^\s*(\/\/|#).*$/gm, PATH = /[\w.@-]+(?:\/[\w.@-]+)*/g;
 // Outside tests/ only a string that is a path and nothing else counts: messages quote commands of most scripts.
-const MODULE = /^(?!tests\/).*\.(mjs|cjs|js)$/, PATH_STRING = /(?<=(['"`])(?:\$\{[^}]*\}\/)?)[\w.@-]+(?:\/[\w.@-]+)*(?=\1)/g;
+const MODULE = /^(?!tests\/).*\.(mjs|cjs|js)$/, PATH_STRING = /(?<=(['"`])(?:\$\{[^}]*\}\/|\/)?)[\w.@-]+(?:\/[\w.@-]+)*(?=\1)/g;
+const LISTS_KIT = /^const (\w+) = .*\bimport\.meta\.url\b[^]*'-C', \1, 'ls-files'/m;
 
 const foldersOf = path => path.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'));
 
@@ -29,6 +32,8 @@ function pathsNamedIn(path, text) {
     return [...tails, ...[name, ...tails].map(tail => posix.join(posix.dirname(path), tail))];
   });
 }
+
+const listingKit = files => [...files].filter(([path, text]) => path.startsWith('tests/') && CODE.test(path) && LISTS_KIT.test(text.replace(COMMENT_LINE, ''))).map(([path]) => path);
 
 export function testsForDiff(files, changed) {
   const all = [...files.keys()].filter(path => TEST.test(path)).sort();
@@ -49,7 +54,7 @@ export function testsForDiff(files, changed) {
   };
   const reached = changed.map(path => ({ path, tests: testsReaching(path) }));
   return {
-    tests: [...new Set(reached.flatMap(each => each.tests))].sort(),
+    tests: [...new Set([...(changed.length ? listingKit(files).filter(path => TEST.test(path)) : []), ...reached.flatMap(each => each.tests)])].sort(),
     unreached: reached.filter(each => !each.tests.length).map(each => each.path),
     everythingFor,
   };
@@ -70,14 +75,16 @@ function mergeBase(ref) {
   try { return git('merge-base', ref, 'HEAD').trim(); } catch { return undefined; }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (existsSync(process.argv[1] ?? '') && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const args = process.argv.slice(2), [ref = 'main'] = args;
   if (args.length > 1 || ref.startsWith('-')) { console.error('Usage: tests-for-diff.mjs [<base ref>]'); process.exit(2); }
   const base = mergeBase(ref);
   if (!base) { console.error(`No merge base with "${ref}": name an existing branch or commit, or run git fetch first`); process.exit(2); }
   const changed = [...new Set([...gitPaths('diff', '--name-only', '--no-renames', base), ...gitPaths('ls-files', '--others', '--exclude-standard')])].sort();
-  const { tests, unreached, everythingFor } = testsForDiff(kitFiles(), changed);
+  const files = kitFiles(), { tests, unreached, everythingFor } = testsForDiff(files, changed);
+  const helpers = changed.length && !everythingFor ? listingKit(files).filter(path => !TEST.test(path)) : [];
   if (everythingFor) console.error(`every test is listed: ${everythingFor} can affect any of them`);
-  for (const path of unreached) console.error(`no test reaches ${path}`);
+  for (const path of unreached) console.error(`no test found that names ${path}`);
+  if (helpers.length) console.error(`not listed unless they name the change: the tests that copy the kit through ${helpers.join(', ')}`);
   if (tests.length) console.log(tests.join('\n'));
 }
