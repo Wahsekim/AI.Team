@@ -21,7 +21,7 @@ export function writeAttestation({ instanceRoot, runId, file, observer, coverage
   if (!intact(after, 'batch-closed') || after.batchDigest !== batch.digest) return refused(`${afterPath} cannot be read, was changed, or belongs to another batch`);
   const attestation = { runId: batch.runId, observer, intervalStartUtc: batch.openedAt, intervalEndUtc: after.closedAt, coverage, q3Events, q4Events, ...(notes === undefined ? {} : { notes }) };
   const checked = attestationLine(attestation, batch.runId);
-  if (checked.problem) return refused(`${checked.problem}. reconcile-run.mjs would refuse it; nothing was written`);
+  if (checked.problem) return refused(`${checked.problem}. reconcile-run.mjs would refuse it; nothing was written${existsSync(file) ? `, and ${file} is unchanged` : ''}. Correct the value and run attest again before reconciling`);
   writeFileSync(file, `${JSON.stringify(attestation, null, 2)}\n`);
   return { file, attestation, line: checked.line, next: `node kit/scripts/reconcile-run.mjs RESULT.json . --monitoring ${file}` };
 }
