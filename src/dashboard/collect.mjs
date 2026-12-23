@@ -12,11 +12,15 @@ import { roundsFromLog, liveProgress, runningTokens } from './live.mjs'
 import { readQuota, QUOTA_FILE } from './quota.mjs'
 import { readTodos, readRecord, TODO_FILE } from './todo.mjs'
 import { escalationTodos } from './escalated.mjs'
-import { readArchive } from '../router-worker/measures.mjs'
+import { readArchive, trusted } from '../router-worker/measures.mjs'
+import { intact } from '../router-worker/batch-close.mjs'
+import { linesByKind } from '../router-worker/review-periodic.mjs'
+import { decisionsOf, DECISIONS_FILE } from '../router-worker/scan-decisions.mjs'
 import { batchStatus, readOpenBatch } from '../router-worker/batch-status.mjs'
 import { FINDINGS_FILE, readFindings } from '../findings/record.mjs'
 import { firstScreen } from './first-screen.mjs'
 import { externalOfBatch } from './external.mjs'
+import { yieldRows } from './review-yield.mjs'
 
 const MODE_FILE = 'profiles/team-mode.json'
 const PROJECT_FILE = 'profiles/project.md'
@@ -58,11 +62,21 @@ function readOr(read, file) {
   try { return read() } catch (error) { return { problem: `${file} is not readable: ${error.message}` } }
 }
 
+const recordsOrNone = list => list === undefined || (Array.isArray(list) && list.every(entry => entry !== null && typeof entry === 'object'))
+
+function checkedSettlement(settlement) {
+  for (const key of ['tickets', 'calls', 'ticketRecords']) if (!recordsOrNone(settlement?.[key])) throw new Error(`${key} is not a list of records`)
+  if (!(settlement?.ticketRecords ?? []).every(entry => recordsOrNone(entry.journal?.events))) throw new Error('journal.events is not a list of records')
+  return settlement
+}
+
+const readSettlement = (inst, rel) => readOr(() => checkedSettlement(readJSON(join(inst, rel))), rel)
+
 function readBatch(inst, loc) {
   const rec = {}
   for (const name of ARTIFACTS) {
     const rel = loc.file(name)
-    rec[name] = rel ? { rel, data: readJSON(join(inst, rel)) } : { rel: null, data: null }
+    rec[name] = rel ? { rel, data: name === 'settlement.json' ? readSettlement(inst, rel) : readJSON(join(inst, rel)) } : { rel: null, data: null }
   }
   // A close that died leaves its claim in after.json (batch-close.mjs): the batch has no close record yet.
   if (rec['after.json'].data?.stage === 'batch-closing') rec['after.json'].data = null
@@ -80,7 +94,7 @@ const phaseOf = rec => (rec['abandoned.json'].data ? 'archived' : rec['commit.js
   : rec['after.json'].data ? 'closed' : rec['return.json'].data ? 'returned' : 'open')
 
 // A batch settled with settle --not-metered has a settlement but no figure in it.
-const settledFigure = (value, source) => (Number.isFinite(value) ? available(value, source) : unavailable('not metered', source))
+const settledFigure = (value, source, problem = 'not metered') => (Number.isFinite(value) ? available(value, source) : unavailable(problem, source))
 
 // What rw-batch.mjs status reads of each batch from its sealed records, by runId. The archived run wins over the records a close leaves in the root.
 function statusesOf(inst) {
@@ -101,7 +115,7 @@ function historyOf(recs, statuses) {
       tickets: (batch.tickets ?? []).length,
       passed: after ? after.tickets.filter(t => t.status === 'passed').length : null,
       commits: commits.filter(c => /^[a-f0-9]{40}$/.test(c.sha ?? '')).length,
-      tokens: s ? settledFigure(s.run?.totalTokens, `${rec['settlement.json'].rel} run.totalTokens`) : counting('settlement.json', 'not settled yet'),
+      tokens: s ? settledFigure(s.run?.totalTokens, `${rec['settlement.json'].rel} run.totalTokens`, s.problem) : counting('settlement.json', 'not settled yet'),
       status: statusOf(statuses, batch.runId),
     }
   }).sort((a, b) => a.openedAt.localeCompare(b.openedAt))
@@ -175,7 +189,7 @@ function collectBatch(inst, rec, ctx) {
   }
   const tickets = (batch.tickets ?? []).map(spec => deriveTicket(spec, run))
   const guardCalls = new Map((settlement?.calls ?? []).filter(c => c.ticket === null).map(c => [c.agentId, c]))
-  const settledOr = (value, source) => (settlement ? settledFigure(value, source) : counting('settlement.json', SETTLED_WHEN))
+  const settledOr = (value, source) => (settlement ? settledFigure(value, source, settlement.problem) : counting('settlement.json', SETTLED_WHEN))
   const waitingMs = !ret?.haltRequiresAcknowledgement ? notApplicable('no halt waits for the PM')
     : abandoned ? unavailable('batch archived; no record says when the halt was acknowledged')
     : end ? derived(ctx.now - Date.parse(end), 'now - after.json closedAt')
@@ -199,13 +213,13 @@ function collectBatch(inst, rec, ctx) {
     acceptedCount: after ? available(after.tickets.filter(t => t.status === 'passed').length, 'after.json tickets[].status == passed')
       : ret ? derived(ret.results.filter(r => r.verificationStatus === 'passed').length, 'return.json results[].verificationStatus')
       : unavailable('no engine result yet'),
-    tokens: settlement ? settledFigure(settlement.run?.totalTokens, 'settlement.json run.totalTokens (input+cache_creation)')
+    tokens: settlement ? settledFigure(settlement.run?.totalTokens, 'settlement.json run.totalTokens (input+cache_creation)', settlement.problem)
       : running ? derived(running.total, `measure-spawn.mjs --json: ${running.agents} agent(s) of this batch not settled yet ${running.label}`)
       : counting('settlement.json', SETTLED_WHEN),
     outputTokens: ret?.budgetStatus ? available(ret.budgetStatus.loopSpent, 'return.json budgetStatus.loopSpent (engine output meter)')
       : counting('return.json', 'the engine keeps its output meter in the Claude Code session until it returns'),
     outputCeiling: outputCeiling(batch, ret),
-    mainSession: settlement ? settledFigure(settlement.mainSessionTokens, 'settlement.json mainSessionTokens: the whole PM session up to settlement')
+    mainSession: settlement ? settledFigure(settlement.mainSessionTokens, 'settlement.json mainSessionTokens: the whole PM session up to settlement', settlement.problem)
       : Number.isFinite(ctx.split?.session) ? derived(ctx.split.session, 'measure-spawn.mjs --json main session file: the whole PM session so far (approx.)')
       : counting('settlement.json', SETTLED_WHEN),
     unattributed: {
@@ -243,7 +257,7 @@ function outputCeiling(batch, ret) {
   return Number.isFinite(ceiling) ? derived({ ceiling, stopLine: Math.floor(ceiling * 0.8) }, 'return.json budgetStatus.ceiling, stop line at 80%') : unavailable('no output ceiling recorded')
 }
 
-const settlementsOf = (inst, locs) => [...locs.archived, ...locs.open].map(loc => readJSON(join(inst, loc.file('settlement.json')))).filter(Boolean)
+const settlementsOf = (inst, locs) => [...locs.archived, ...locs.open].map(loc => readSettlement(inst, loc.file('settlement.json'))).filter(Boolean)
 
 // Settled totals over every batch of the instance, one per runId, so a copied
 // or replayed batch folder is not counted twice.
@@ -283,6 +297,30 @@ function attendedWork(inst) {
   return derived({ afterBatch: last !== -1, entries }, `${LIFECYCLE_FILE}: ## [NNN] entries after the last ### BATCH header`)
 }
 
+// One archived run's reviews; none for a run without any, and for a smoke, which tests the kit.
+function reviewedRun(inst, archived) {
+  const file = `${ARCHIVE}/${archived.runId}/reviews.json`
+  if (!existsSync(join(inst, file))) return []
+  try {
+    const run = trusted(archived), kept = readJSON(join(inst, file))
+    if (run.kind === 'smoke') return []
+    if (run.kind !== 'business') return [{ problem: `${ARCHIVE}/${archived.runId}/batch.json` }]
+    const sealed = kept.runId === archived.runId && kept.entries.every(entry => intact(entry, 'review-verdict') && entry.runId === archived.runId)
+    const settlement = run.damaged.includes('settlement.json') ? [{ problem: `${ARCHIVE}/${archived.runId}/settlement.json` }] : []
+    return [sealed ? { entries: kept.entries, settlement: run.settlement } : { problem: file }, ...settlement]
+  } catch { return [{ problem: file }] }
+}
+
+function readReviewYield(inst) {
+  const runs = readArchive(inst).flatMap(run => reviewedRun(inst, run)), between = linesByKind(inst)
+  let decided = null
+  try { decided = decisionsOf(inst) } catch { /* named in problems */ }
+  return {
+    rows: yieldRows({ runs: runs.filter(run => !run.problem), lines: between.flatMap(found => found.lines ?? []), decided }),
+    problems: [...runs.filter(run => run.problem).map(run => run.problem), ...between.filter(found => found.problem).map(found => found.file), ...(decided ? [] : [DECISIONS_FILE])],
+  }
+}
+
 export function collect(inst, opts = {}) {
   const now = opts.now ?? new Date()
   const teamMode = readJSON(join(inst, MODE_FILE))
@@ -314,6 +352,7 @@ export function collect(inst, opts = {}) {
     history: historyOf([...archived, ...(openRec?.['batch.json'].data ? [openRec] : [])], readOr(() => statusesOf(inst), 'the archive')),
     instanceTokens: mode === 'router-worker' ? instanceTokens(settlements) : unavailable('specialist mode keeps no settled batch'),
     firstScreen: readOr(() => firstScreen({ archive: readArchive(inst), findings: readOr(() => readFindings(inst), FINDINGS_FILE), todos: readOr(() => readRecord(inst), TODO_FILE) }), 'the archive'),
+    reviewYield: mode === 'router-worker' ? readReviewYield(inst) : { rows: [], problems: [] },
     attended: attendedWork(inst),
     todos: readTodos(inst),
     escalations: escalationTodos(inst),

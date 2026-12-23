@@ -253,7 +253,7 @@ function tokenFields(c) {
   const running = c.running && (c.running.exec ?? 0) + (c.running.check ?? 0)
   return {
     tokens: settled ? available(settled.spentTokens, 'settlement.json tickets[].spentTokens')
-      : c.run.settlement ? unavailable('ticket not in settlement')
+      : c.run.settlement ? unavailable(c.run.settlement.problem ?? 'ticket not in settlement')
       : running ? derived(running, runningSrc(c.run.running)) : counting('settlement.json', SETTLED_WHEN),
     authorizedTokens: settled ? available(settled.authorizedTokens, 'settlement.json tickets[].authorizedTokens') : unavailable('settlement not written yet'),
     outputTokens: c.result ? available(c.result.workerTokens + c.result.verifierTokens, 'return.json results[] workerTokens + verifierTokens (engine output meter)') : unavailable('no engine result yet'),

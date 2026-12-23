@@ -463,6 +463,6 @@ export function render(snap, { refresh = null } = {}) {
   return `<!doctype html>
 <html lang="en"${refresh ? ` data-refresh="${Number(refresh)}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${CSP}"><title>${esc(title)}</title><style>${CSS}</style><script>${TICK_SCRIPT}${CLIENT}</script></head>
 <body><div class="dash" data-run="${esc(batch?.runId ?? '')}"><div class="top">${appbar(snap, t)}${projectLine(snap, t)}</div>
-<div class="panes"><div class="page" data-scroll="y"><div class="page-inner"><main class="main">${firstScreenSection(snap.firstScreen)}${view}${more(snap, t)}</main>${footer(snap, t, refresh)}</div></div>${todoPanel(snap, waits.now, t)}</div></div></body></html>
+<div class="panes"><div class="page" data-scroll="y"><div class="page-inner"><main class="main">${firstScreenSection(snap.firstScreen, snap.reviewYield)}${view}${more(snap, t)}</main>${footer(snap, t, refresh)}</div></div>${todoPanel(snap, waits.now, t)}</div></div></body></html>
 `
 }

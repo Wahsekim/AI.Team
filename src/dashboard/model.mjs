@@ -20,11 +20,22 @@
 //     status is batchStatus (router-worker/batch-status.mjs) of the run, or { problem }
 //   instanceTokens: Field<number>        settled input+cache_creation over every batch, one per runId
 //   firstScreen: FirstScreen          five figures over the archived business runs (first-screen.mjs)
+//   reviewYield: { rows: YieldRow[], problems: path[] }   what each reviewer costs (review-yield.mjs); problems: records left out
 //   attended: Field<{ afterBatch: boolean, entries: [{ number, title, ticket, status }] }>   lifecycle entries after the last BATCH block
 //   todos:    Field<Todo[]>             open owner to-dos, oldest first (todo.mjs)
 //   escalations: Field<Todo[]>          open escalations as owner to-dos, oldest first (escalated.mjs)
 //   batch:    Field<Batch>
 //   sources:  [{ name, path, found }]     completeness, instance-relative paths
+// }
+// ReviewCall { reviewer, kind: 'batch'|'periodic'|'outside'|'scan', external: boolean, outcome,
+//   tokens: number | null (not measured), findings: ('upheld'|'cleared'|'pending'|'not-recorded')[] (blocking ones), low: number }
+// YieldRow {                             one per reviewer, kind and external
+//   reviewer, kind, external
+//   calls, notObtained, unmeasured: number
+//   tokens: number | null               input+cache_creation of the measured calls; an external row, the provider's input+output
+//   raised, low, pending: number        pending: no final answer recorded
+//   upheld: number | null               null: the records do not say what became of the findings
+//   perUpheld: number | null            null without tokens or an upheld finding
 // }
 // Batch {
 //   runId, phase: BATCH_PHASES, branch: Field<string>
