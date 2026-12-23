@@ -37,3 +37,9 @@ test('a module at the ceiling and large files that are not modules of src pass',
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /RESULT: CLEAN: 1 module\(s\)/)
 })
+
+test('a module whose name Git would quote is measured too', t => {
+  const r = check(t, { 'src/caf\u00e9.mjs': 'x'.repeat(CEILING + 1) })
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.match(r.stdout, /src\/caf\u00e9\.mjs is 52001 bytes/)
+})
