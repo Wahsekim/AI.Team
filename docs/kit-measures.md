@@ -52,7 +52,7 @@ how many business runs it could be read from, of all business runs.
 | Flagged tickets by cause | each flagged ticket counted once for each cause in its `review.because`: a trigger id, or `declared <reason>` |
 | Unverified tree committed | runs whose `commit.json` committed at least one ticket with `committedTree` `not-verified`, apart by whether it holds the PM's `exception` reason. Over the runs with a `commit.json` and the aborted runs that made no commit: a run aborted after some of its commits has no record of the tree's verification |
 | Runs settled as not metered | business runs whose settlement is `batch-not-metered` |
-| First-pass rate | tickets a worker ran whose first attempt passed: one attempt, the engine's verification `passed` and after's status `passed`. Check-only and not-run tickets are left out and counted under `excluded`. The others are counted by outcome: `<workerStatus>/<verificationStatus>`, `passed on attempt <n>`, or `after: <status>` |
+| First-pass rate | tickets a worker ran whose first attempt passed: one attempt, the engine's verification `passed` and after's status `passed`. Check-only and not-run tickets are left out and counted under `excluded`. The others are counted by outcome: `<workerStatus>/<verificationStatus>`, `passed on attempt <n>`, or `after: <status>` (`unknown` when after's record lacks the ticket) |
 | Runs the engine halted | runs whose `return.json` `haltReason` is not `count-complete`, counted by the kind of halt its reason starts with |
 | Runs archived without commit | runs with an `abandoned.json` |
 

@@ -184,7 +184,7 @@ export function firstPassOf(entry, status) {
   if (!Number.isSafeInteger(entry?.attempts) || entry.attempts < 1) return { excluded: 'not-run' };
   if (entry.attempts === 1 && entry.verificationStatus === 'passed' && status === 'passed') return { first: true };
   if (entry.verificationStatus !== 'passed') return { reason: `${entry.workerStatus}/${entry.verificationStatus}` };
-  return { reason: status === 'passed' ? `passed on attempt ${entry.attempts}` : `after: ${status}` };
+  return { reason: status === 'passed' ? `passed on attempt ${entry.attempts}` : `after: ${status ?? 'unknown'}` };
 }
 
 function runMeasures(business) {

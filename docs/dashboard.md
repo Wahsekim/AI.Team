@@ -507,6 +507,7 @@ guessing it.
 | `src/dashboard/quota.mjs`, `scripts/quota-statusline.mjs` | Reads the quota sample or the owner's answer; the statusline command that writes the sample, with `install` and `decline`. |
 | `src/dashboard/batch-facts.mjs` | What the records of a batch prove: its phase, its commits, and why a fact is not known. Every other module takes these from here. Pure. |
 | `src/dashboard/ticket.mjs` | One ticket and its three steps, derived from the batch records. Pure. |
+| `src/dashboard/agent-report.mjs` | What a worker, a checker or the Guardian returned, as the page can state it. Pure. |
 | `src/dashboard/steps.mjs` | The three steps of the batch (review, closing commit, delivery) and the step the page opens on, read off the snapshot. Pure. |
 | `src/dashboard/todo.mjs`, `scripts/owner-todo.mjs` | The owner to-do record: its check, its reader, and the command the PM writes it with. |
 | `src/dashboard/escalated.mjs` | Open escalations as owner to-dos, read from `reviews/escalations.jsonl` less `reviews/acknowledged.jsonl`. |
@@ -551,6 +552,12 @@ the reason says what is wrong ("no title in ticket 2"). The fields are listed in
 `src/dashboard/record-shapes.mjs`. When the `batch.json` of the batch to show
 cannot be read, the reason takes the place of the batch view.
 
+What an agent returned is not checked there: the engine keeps a malformed
+report as it came, and its ticket shows what the engine made of it. A part of
+the report the page cannot state is left empty or reads "unknown". When
+`after.json` lacks a ticket of the batch, what the close says of that ticket
+and the count of passed tickets are unknown.
+
 ## Fields
 
 Paths are relative to the batch folder unless they start with `profiles/` or `.claude/`.
@@ -583,7 +590,7 @@ The Panel column names where the field shows: the top (app bar, project line), t
 | Ticket | Attempt and ceiling | available | `return.json` `results[].attempts`; `batch.json` `limits.attemptsPerTicket` | No engine result yet ("Not dispatched"). |
 | Ticket | Ticket tokens | available / derived / counting | `settlement.json` `tickets[].spentTokens`; before settlement, with `--transcripts`, the running sum of the ticket's agents | Counting until settlement. |
 | Ticket | Output tokens | available | `return.json` `workerTokens + verifierTokens` | No engine result yet. |
-| Step | State | derived | `return.json` `workerStatus`, `verificationStatus` | Pending until a result exists. |
+| Step | State | derived | `return.json` `workerStatus`, `verificationStatus`; without a `return.json`, the step's last journal event in `settlement.json`, then the tool activity | Pending until one of them exists. "Unavailable" when the worker's close event says only `candidate`. |
 | Batch step | Review | derived | Every ticket's reviewers and verdicts (Review evidence below): none required, a verdict awaited (a refused attempt that can be retried, or a provisional first answer, counts as awaited), all passed, or one rejected or not obtained | Not started until the batch closes. |
 | Batch step | Closing commit | derived | Per ticket: a sha in `commits.json` or `commit.json`; `abandoned.json`; a commit `after.json` plans. The card counts the committed tickets | Not started until a ticket is accepted. |
 | Batch step | Delivery | available | The last state in `delivery.jsonl`, in deliver's own word (`pushed`, `pipeline-passed`, `pipeline-failed`, `merged`, `abandoned`) | Not started while nothing is recorded; the detail says whether there is a commit to deliver. |
@@ -708,6 +715,8 @@ specialist lifecycle view and the merge check. Main-session dispatch
 
 ## Tests
 
-`node --test tests/dashboard.test.mjs`, `tests/dashboard-tick.test.mjs` and `tests/dashboard-first-screen.test.mjs`. The fixture
+`node --test tests/dashboard.test.mjs`, `tests/dashboard-tick.test.mjs` and `tests/dashboard-first-screen.test.mjs`.
+`tests/dashboard-record-sweep.test.mjs` gives every field of every record a wrong value and checks that the page is still drawn
+(`SWEEP=full` tries every value on every field). The fixture
 `tests/fixtures/dashboard/rw-instance/` is a synthetic batch shaped like a real one, with
 host paths written as `<instance>`, `<product-root>` and `<home>`.

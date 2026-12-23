@@ -10,6 +10,7 @@ import { available, derived, counting, notApplicable, unavailable, hasValue, UNS
 import { factsOf, kitRunOf } from './batch-facts.mjs'
 import { checkedRecord } from './record-shapes.mjs'
 import { deriveTicket } from './ticket.mjs'
+import { verdictSaid } from './agent-report.mjs'
 import { roundsFromLog, liveProgress, runningTokens } from './live.mjs'
 import { readQuota, QUOTA_FILE } from './quota.mjs'
 import { readTodos, readRecord, TODO_FILE } from './todo.mjs'
@@ -122,7 +123,7 @@ function historyOf(recs, statuses) {
     return {
       runId: rec.runId, phase, openedAt: batch?.openedAt ?? null, halt, haltProblem: problems.ret,
       tickets: batch ? (batch.tickets ?? []).length : null,
-      passed: after ? after.tickets.filter(t => t.status === 'passed').length : null,
+      passed: after && !unjudged(batch, after) ? after.tickets.filter(t => t.status === 'passed').length : null,
       commits: problems.commits ? null : made.length,
       tokens: s ? settledFigure(s.run?.totalTokens, `${rec['settlement.json'].rel} run.totalTokens`, s.problem) : counting('settlement.json', 'not settled yet'),
       status: statusOf(statuses, rec.runId), unread: unreadOf(rec),
@@ -141,6 +142,9 @@ function ticketTotals(settlements) {
   }
   return totals
 }
+
+// The close judges every ticket of its batch: one it does not name leaves the count unknown.
+const unjudged = (batch, after) => batch?.tickets.find(ticket => !after.tickets.some(entry => entry.id === ticket.id))
 
 function artifactsOf(inst, rec) {
   const after = rec['after.json'].data
@@ -175,8 +179,10 @@ function readSplit(transcripts) {
 function deliveryOf(inst, runId, commits, problem) {
   if (problem) return unavailable(problem)
   if (!commits?.commits?.length) return notApplicable('no commit to deliver')
-  const last = readLog(join(inst, ARCHIVE, runId, 'delivery.jsonl')).at(-1)
-  return last ? available(`${last.state}${last.ref ? ` · ${last.ref}` : ''}`, `${ARCHIVE}/${runId}/delivery.jsonl`) : unavailable('no delivery recorded yet: rw-batch.mjs deliver')
+  const file = `${ARCHIVE}/${runId}/delivery.jsonl`, lines = readLog(join(inst, file))
+  if (!lines.length) return unavailable('no delivery recorded yet: rw-batch.mjs deliver')
+  const last = readOr(() => checkedRecord('delivery.jsonl', lines.at(-1)), `the last line of ${file}`)
+  return last.problem ? unavailable(last.problem, file) : available(`${last.state}${last.ref ? ` · ${last.ref}` : ''}`, file)
 }
 
 function collectBatch(inst, rec, ctx) {
@@ -224,7 +230,8 @@ function collectBatch(inst, rec, ctx) {
     roundIsLowerBound: Boolean(rounds?.length) && (maxAttempts > 1 || rounds.at(-1).unsure === true),
     roundCeiling: Number.isInteger(batch.args?.rounds) ? available(batch.args.rounds, 'batch.json args.rounds') : unavailable('no round count in batch.json args'),
     ticketTotal: available(tickets.length, 'batch.json tickets[]'),
-    acceptedCount: after ? available(after.tickets.filter(t => t.status === 'passed').length, 'after.json tickets[].status == passed')
+    acceptedCount: after && unjudged(batch, after) ? unavailable(`no ticket ${unjudged(batch, after).id} in after.json`)
+      : after ? available(after.tickets.filter(t => t.status === 'passed').length, 'after.json tickets[].status == passed')
       : problems.after ? notClosed
       : ret ? derived(ret.results.filter(r => r.verificationStatus === 'passed').length, 'return.json results[].verificationStatus') : noResult,
     tokens: settlement ? settledFigure(settlement.run?.totalTokens, 'settlement.json run.totalTokens (input+cache_creation)', settlement.problem)
@@ -256,7 +263,7 @@ function collectBatch(inst, rec, ctx) {
     checkRuns: after?.checkRuns ? available(after.checkRuns.commands, 'after.json checkRuns (whole batch: the log does not say which ticket a run was for)')
       : problems.after ? notClosed : notApplicable('no checker run count in after.json'),
     kitRun: kitRunOf(statusOf(ctx.statuses, rec.runId), unreadOf(rec)),
-    guardian: ret?.guardian ? available({ verdict: ret.guardian.verdict, findings: problems.after ? null : (after?.findings ?? []).map(f => f.code) }, 'return.json guardian.verdict, after.json findings[].code')
+    guardian: ret?.guardian ? available({ verdict: verdictSaid(ret.guardian), findings: problems.after ? null : (after?.findings ?? []).map(f => f.code) }, 'return.json guardian.verdict, after.json findings[].code')
       : unavailable(problems.ret ?? 'no guardian result yet'),
     activeTicketId,
     activeKind: activeTicketId ? (phase === 'open' ? 'running' : 'last-executed') : null,
@@ -354,7 +361,7 @@ export function collect(inst, opts = {}) {
   const archived = mode === 'router-worker' ? archivedBatches(inst, locs.archived) : []
   const statuses = readOr(() => statusesOf(inst), 'the archive')
   const ctx = {
-    teamMode, now, log: readLog(join(inst, LOG_FILE)), split: readSplit(opts.transcripts),
+    teamMode, now, log: readLog(join(inst, LOG_FILE)).filter(Boolean), split: readSplit(opts.transcripts),
     totals: settlements.find(s => s.problem) ?? ticketTotals(settlements), statuses, latestProblem: locs.open.length ? undefined : unplaced(archived),
   }
   const openRec = mode === 'router-worker' && locs.open.length ? readBatch(inst, locs.open[0]) : null

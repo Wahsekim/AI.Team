@@ -21,51 +21,55 @@ const record = fields => (value, name, where) => { isRecord(value, name, where);
 const texts = item => list(item, text)
 const method = (value, name, where) => { if (value !== 'none') record({ id: text })(value, name, where) }
 const methods = (value, name, where) => { isRecord(value, name, where); for (const [duty, choice] of Object.entries(value)) method(choice, duty, ` in ${name}${where}`) }
-const event = (value, name, where) => record({ assignmentId: maybe(text), ...(value?.type === 'close' ? { outcome: text } : {}) })(value, name, where)
-const commits = { commits: list('commit', record({ ticket: text, sha: maybe(text) })) }
+const flag = scalar('true or false', value => typeof value === 'boolean')
+const commitId = scalar('a commit id', value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value))
+const event = (value, name, where) => record({ type: text, assignmentId: text, ...(value?.type === 'close' ? { outcome: text } : {}) })(value, name, where)
+const committed = list('commit', record({ ticket: text, sha: commitId }))
+const committedTree = (value, name, where) => record({ committedTree: text, exception: maybe(text), ...(value?.committedTree === 'not-verified' ? { reason: text } : {}) })(value, name, where)
 const staffed = maybe(record({ model: maybe(text), effort: maybe(text) }))
 
+// `maybe` marks what the kit writes only sometimes, or did not write yet when batches were already archived.
+const SETTLED = {
+  runId: text, settledAt: time, reviewCost: maybe(number), reviews: list('review', record({ reviewer: text, attempt: number, spentTokens: nullable(number) })), mainSessionTokens: nullable(number), run: record({ totalTokens: number }),
+  tickets: list('ticket', record({ ticket: text, spentTokens: number, authorizedTokens: number })), calls: list('call', record({ ticket: nullable(text), duty: text, agentId: text, tokens: number })),
+  ticketRecords: list('ticket record', record({ ticketId: text, journal: record({ events: list('event', event) }) })),
+}
 const SHAPES = {
   'team-mode.json': {
-    mode: maybe(text), status: maybe(text),
+    mode: text, status: maybe(text),
     spec: maybe(record({ project: maybe(record({ name: maybe(text), slug: maybe(text) })) })), staffing: maybe(record({ exec: staffed, check: staffed })),
   },
   'batch.json': {
-    runId: text, openedAt: time, branch: maybe(text),
-    tickets: list('ticket', record({ id: text, title: text, goal: maybe(text), acceptance: maybe(texts('item')), methods: maybe(methods) })),
-    args: maybe(record({ rounds: maybe(number), maxAttemptsPerTicket: maybe(number), plan: maybe(list('entry', record({ ticket: text, agentType: maybe(text), verifierAgentType: maybe(text), brief: maybe(text) }))) })),
-    limits: maybe(record({ attemptsPerTicket: maybe(number) })), ceiling: maybe(record({ outputTokens: number, stopLine: number })),
+    runId: text, openedAt: time, branch: text,
+    tickets: list('ticket', record({ id: text, title: text, goal: text, acceptance: texts('item'), methods: maybe(methods) })),
+    args: record({ rounds: number, maxAttemptsPerTicket: number, plan: list('entry', record({ ticket: text, agentType: text, verifierAgentType: text, brief: text, checkOnly: maybe(flag) })) }),
+    limits: record({ attemptsPerTicket: number }), ceiling: maybe(record({ outputTokens: number, stopLine: number })),
   },
   'return.json': {
-    itersRun: number, haltReason: text,
+    itersRun: number, haltReason: text, haltRequiresAcknowledgement: flag, budgetStatus: record({ loopSpent: number }), guardian: isRecord,
     results: list('result', record({
-      ticket: text, attempts: number, workerStatus: text, verificationStatus: text, workerTokens: number, verifierTokens: number,
-      worker: maybe(record({ outcome: maybe(text), notes: maybe(text), filesTouched: maybe(texts('file')) })),
-      verifier: maybe(record({ summary: maybe(text), failures: maybe(texts('failure')), commandsRun: maybe(list('command', record({ command: text, exitCode: number }))) })),
-      priorAttempts: maybe(list('attempt', isRecord)), skippedBecauseOf: maybe(texts('ticket')),
+      iter: number, ticket: text, attempts: number, workerStatus: text, verificationStatus: text, workerTokens: number, verifierTokens: number,
+      needsFixRetest: flag, priorAttempts: list('attempt', isRecord), skippedBecauseOf: maybe(texts('ticket')),
     })),
-    fixRetestQueue: maybe(list('entry', isRecord)), budgetStatus: maybe(record({ loopSpent: number })), guardian: maybe(record({ verdict: text })),
+    fixRetestQueue: list('entry', record({ ticket: text })),
   },
   'after.json': {
-    closedAt: time, returnDigest: maybe(text),
+    closedAt: time, returnDigest: maybe(text), holdAll: flag, next: texts('next'), account: record({ blockers: texts('blocker') }),
     tickets: list('ticket', record({
-      id: text, status: text, changedPaths: maybe(texts('path')), review: maybe(record({ required: maybe(texts('reviewer')) })),
-      waitsOn: maybe(texts('ticket')), skippedBecauseOf: maybe(texts('ticket')),
+      id: text, status: text, changedPaths: texts('path'), review: maybe(record({ required: texts('reviewer') })),
+      waitsOn: maybe(texts('ticket')), skippedBecauseOf: maybe(texts('ticket')), ticketFiles: maybe(text),
     })),
-    commits: maybe(list('commit', isRecord)), next: maybe(texts('next')), account: maybe(record({ blockers: maybe(texts('blocker')) })),
-    findings: maybe(list('finding', record({ code: text }))), checkRuns: maybe(record({ commands: list('command', record({ command: text, seen: number, needed: number })) })),
-    verification: maybe(record({ reason: maybe(text), commands: maybe(list('command', record({ command: text, exit: nullable(number), again: maybe(record({ exit: nullable(number) })) }))) })),
+    commits: list('commit', record({ ticket: text })), findings: list('finding', record({ code: text })),
+    checkRuns: maybe(record({ commands: list('command', record({ command: text, seen: number, needed: number })) })),
+    verification: maybe(record({ reason: maybe(text), commands: list('command', record({ command: text, exit: nullable(number), again: maybe(record({ exit: nullable(number) })) })) })),
   },
-  'reviews.json': { entries: list('entry', record({ reviewer: text, outcome: text, tickets: maybe(list('ticket', record({ id: text, verdict: text }))) })) },
-  'commit.json': { ...commits, committedAt: maybe(time) },
-  'commits.json': commits,
+  'reviews.json': { entries: list('entry', record({ reviewer: text, outcome: text, attempt: number, briefAttempt: number, provisional: maybe(flag), tickets: list('ticket', record({ id: text, verdict: text })) })) },
+  'commit.json': { commits: committed, committedAt: time, verification: maybe(committedTree) },
+  'commits.json': { commits: committed },
   'abandoned.json': { archivedAt: time, next: text, commitsMade: maybe(texts('commit')) },
-  'settlement.json': {
-    settledAt: maybe(time),
-    tickets: maybe(list('ticket', record({ ticket: text, spentTokens: number, authorizedTokens: number }))), calls: maybe(list('call', record({ tokens: number }))),
-    ticketRecords: maybe(list('ticket record', record({ journal: maybe(record({ events: maybe(list('event', event)) })) }))),
-  },
+  'delivery.jsonl': { state: text, ref: maybe(text) },
 }
+const shapeOf = (name, value) => name !== 'settlement.json' ? SHAPES[name] : value.stage === 'batch-not-metered' ? { runId: text, reason: text } : SETTLED
 
 // A close that has only claimed the batch wrote no close record yet (batch-close.mjs).
 const claimed = (name, value) => name === 'after.json' && value?.stage === 'batch-closing'
@@ -74,6 +78,6 @@ const claimed = (name, value) => name === 'after.json' && value?.stage === 'batc
 export function checkedRecord(name, value) {
   if (claimed(name, value)) return value
   isRecord(value, 'it', '')
-  fieldsOf({ digest: maybe(text), ...SHAPES[name] }, value, '')
+  fieldsOf({ digest: maybe(text), ...shapeOf(name, value) }, value, '')
   return value
 }
