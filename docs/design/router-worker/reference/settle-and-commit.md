@@ -496,7 +496,10 @@ them. A merge the kit cannot match (conflicts resolved in the merge request,
 several batches squashed into one commit, or older than the scan) is recorded
 with `evidence.verified: false` and the branches searched. `merged` and
 `abandoned` are final: no line follows them. A batch that committed nothing
-needs no delivery, and `deliver` refuses it.
+needs no delivery, and `deliver` refuses every state for it, `abandoned`
+included. The PM records nothing: once that batch is settled, the next `before`
+does not wait for it. A refused `deliver` prints `errors` on stderr and
+exits 2.
 
 **`before` waits for it.** The newest settled batch that committed (by
 `openedAt`) must have a final state, or `before` refuses with
