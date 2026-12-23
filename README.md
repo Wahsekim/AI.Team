@@ -177,6 +177,8 @@ gives both procedures.
   README over 200 lines.
 - **Run the checks before a change lands.** From the repository root:
   `scripts/fast-checks.sh --all` (seconds) and `node --test tests/*.test.mjs`.
+  While you work, `node scripts/tests-for-diff.mjs` lists the test files that
+  your change since `main` reaches.
 - **Decisions.** Architecture decisions are ADRs in [decisions/](decisions/README.md),
   which lists the status of each. An ADR takes effect when the owner ratifies it.
 - **Language.** Documentation is written in English.

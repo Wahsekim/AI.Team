@@ -30,7 +30,7 @@ node scripts/dashboard.mjs --instance <instance-root> \
 | `--quota <file>` | no | Account quota snapshot (format below). Default: `<instance>/.claude/quota.json`, which `scripts/quota-statusline.mjs` writes. |
 | `--now <iso>` | no | Clock used for the durations the page is generated with. Default: the host clock. The open page counts on from the reader's clock ("Times that tick" below). |
 | `--out <file>` | no | Write the page to this file (through a temporary file and a rename) instead of stdout. |
-| `--watch <seconds>` | no | With `--out`: rewrite the file every `<seconds>` until stopped. It reads files only and calls no model, so it costs no tokens. A pass that fails (a record caught mid-write) keeps the last page and says so on stderr. Not with `--now`. |
+| `--watch <seconds>` | no | With `--out`: rewrite the file every `<seconds>` until stopped. It reads files only and calls no model, so it costs no tokens. A pass that cannot write the file keeps the last page and says so on stderr. Not with `--now`. |
 | `--refresh` | no | With `--watch`: the page reloads itself with the same period, so an open browser tab follows the file. What the reader chose rides in the URL fragment and survives the reload ("Layout" below). |
 
 Exit 2 on a missing or wrong `--instance`, an unknown flag, a bad `--now`, or
@@ -152,10 +152,10 @@ percent), so a smaller change reads as the same.
 never a zero: a period with no metered run, no finding recorded in a period, a
 to-do without the time it was raised, or a `findings.json` or
 `owner-todo.json` that cannot be read. A broken record makes only its own
-figure unknown. The trend is left out when either side is unknown. An archive
-the measures cannot read at all (a record that is not valid for its digest
-check) leaves the section with one line that says so; the rest of the page
-is drawn.
+figure unknown. The trend is left out when either side is unknown. A run
+that cannot be shown (a record that is not valid for its digest check) makes
+all the figures unavailable, and one line in their place names the run and the
+error; the rest of the page is drawn.
 
 ## Reviewer table
 
@@ -507,6 +507,8 @@ guessing it.
 | `src/dashboard/quota.mjs`, `scripts/quota-statusline.mjs` | Reads the quota sample or the owner's answer; the statusline command that writes the sample, with `install` and `decline`. |
 | `src/dashboard/batch-facts.mjs` | What the records of a batch prove: its phase, its commits, and why a fact is not known. Every other module takes these from here. Pure. |
 | `src/dashboard/ticket.mjs` | One ticket and its three steps, derived from the batch records. Pure. |
+| `src/dashboard/page.mjs` | Collects and draws one page, and gives the page that says the dashboard cannot be shown when either fails. |
+| `src/dashboard/contain.mjs` | Names a batch whose view or figures cannot be built or drawn, so that the page goes on without it. |
 | `src/dashboard/steps.mjs` | The three steps of the batch (review, closing commit, delivery) and the step the page opens on, read off the snapshot. Pure. |
 | `src/dashboard/todo.mjs`, `scripts/owner-todo.mjs` | The owner to-do record: its check, its reader, and the command the PM writes it with. |
 | `src/dashboard/escalated.mjs` | Open escalations as owner to-dos, read from `reviews/escalations.jsonl` less `reviews/acknowledged.jsonl`. |
@@ -533,17 +535,27 @@ The renderer marks every Field with `data-state`, which the tests read.
 
 If `<instance>/rw-batch.json` exists, the open batch at the root is shown.
 Otherwise the archived batch in `batches/` with the latest `after.json`
-`closedAt` (fallback `batch.json` `openedAt`) is shown. File modification
-times are never used. Only an instance whose `profiles/team-mode.json` says
-`router-worker` gets the batch view.
+`closedAt` (fallback `batch.json` `openedAt`) is shown. A batch whose own
+times cannot be read is placed by the opening time at the end of its run id,
+then by the time in `abandoned.json`, `commit.json` or `settlement.json`. File
+modification times are never used. Only an instance whose `profiles/team-mode.json` says
+`router-worker` gets the batch view. When that file cannot be read, the page
+names it and the error in place of the batch view, and claims no mode.
 
-A batch record that is not valid JSON is named under Batch records, in Batch
+A batch record that is not a valid JSON object is named under Batch records, in Batch
 details and in the Batches list. The figures that need it are unavailable, a
 count that needs it is `?`, and a phase, a ticket status or a step that needs it
 reads "Unavailable". No clock runs on a state the record might have ended, and
 no other record stands in for its time or its next step. An absent record
 still means its step was not reached. When the `batch.json` of the batch to show
 cannot be read, the reason takes the place of the batch view.
+
+A batch that cannot be shown is named with its folder and its error, its own
+figures are unavailable, and the rest of the page renders. A hand-damaged field can still
+show a wrong value in its own batch. `scripts/dashboard.mjs` prints one line per
+such failure on standard error, with the folder and the stack. When the failure
+belongs to no batch, the page says only that the dashboard cannot be shown, with
+the error.
 
 ## Fields
 
@@ -553,7 +565,7 @@ The Panel column names where the field shows: the top (app bar, project line), t
 | Panel | Field | State when present | Source | When unavailable |
 |---|---|---|---|---|
 | App bar | Project name, slug | available | `profiles/team-mode.json` `spec.project`; specialist: `profiles/project.md` | No name in either file. |
-| Project line | Mode | available / derived | `team-mode.json` `mode`, `status`; no file means specialist | Never. |
+| Project line | Mode | available / derived | `team-mode.json` `mode`, `status`; no file means specialist | When the file cannot be read. |
 | App bar, Subscription detail | 5-hour limit and weekly limit (all models): used % in the app bar, with the time left until the 5-hour limit resets (its reset time once that has passed); every reset time and the sampling time in the section | available / stale | `.claude/quota.json` or `--quota` | Not set up (the app bar says "unavailable" and opens the section, whose reason names `install` and `decline`), wired with no sample yet, unreadable file, no valid window. Left out when the owner declined. The weekly limit per model is not shown: Claude Code does not pass it to the statusline. |
 | App bar, to-do panel | Open owner to-dos | available / derived | `owner-todo.json` entries without `doneAt` ("Owner to-do" above); no file is an empty list | The file is not valid JSON or an entry fails the script's check. |
 | App bar, to-do panel | Open escalations | available / derived | `reviews/escalations.jsonl` lines the owner has not lifted in `reviews/acknowledged.jsonl` ("Escalations" above); no file is an empty list | The kit cannot compare a line with its acknowledgement (a hand-written line its digest refuses). A line that is not JSON, or whose id or ticket is not a word or a number, is left out; the kit writes none. |
@@ -577,7 +589,7 @@ The Panel column names where the field shows: the top (app bar, project line), t
 | Ticket | Attempt and ceiling | available | `return.json` `results[].attempts`; `batch.json` `limits.attemptsPerTicket` | No engine result yet ("Not dispatched"). |
 | Ticket | Ticket tokens | available / derived / counting | `settlement.json` `tickets[].spentTokens`; before settlement, with `--transcripts`, the running sum of the ticket's agents | Counting until settlement. |
 | Ticket | Output tokens | available | `return.json` `workerTokens + verifierTokens` | No engine result yet. |
-| Step | State | derived | `return.json` `workerStatus`, `verificationStatus` | Pending until a result exists. |
+| Step | State | derived | `return.json` `workerStatus`, `verificationStatus`; without a `return.json`, the step's last journal event in `settlement.json`, then the tool activity | Pending until one of them exists. "Unavailable" when `settlement.json` cannot be read, or when the worker's close event says only `candidate`. |
 | Batch step | Review | derived | Every ticket's reviewers and verdicts (Review evidence below): none required, a verdict awaited (a refused attempt that can be retried, or a provisional first answer, counts as awaited), all passed, or one rejected or not obtained | Not started until the batch closes. |
 | Batch step | Closing commit | derived | Per ticket: a sha in `commits.json` or `commit.json`; `abandoned.json`; a commit `after.json` plans. The card counts the committed tickets | Not started until a ticket is accepted. |
 | Batch step | Delivery | available | The last state in `delivery.jsonl`, in deliver's own word (`pushed`, `pipeline-passed`, `pipeline-failed`, `merged`, `abandoned`) | Not started while nothing is recorded; the detail says whether there is a commit to deliver. |
@@ -702,6 +714,8 @@ specialist lifecycle view and the merge check. Main-session dispatch
 
 ## Tests
 
-`node --test tests/dashboard.test.mjs`, `tests/dashboard-tick.test.mjs` and `tests/dashboard-first-screen.test.mjs`. The fixture
+`node --test tests/dashboard.test.mjs`, `tests/dashboard-tick.test.mjs` and `tests/dashboard-first-screen.test.mjs`.
+`tests/dashboard-record-sweep.test.mjs` gives the fields of every record a wrong value and checks that the page is still drawn
+and shows the other batches as before (`SWEEP=full` tries every value on every field). The fixture
 `tests/fixtures/dashboard/rw-instance/` is a synthetic batch shaped like a real one, with
 host paths written as `<instance>`, `<product-root>` and `<home>`.

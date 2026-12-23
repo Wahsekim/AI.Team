@@ -1094,8 +1094,10 @@ record `before` wrote and `closedAt` of the one `after` wrote, of the open
 batch or of the archived batch `--run` names; a batch `after` has not closed is
 refused. The PM gives only what it saw. It runs the reconciler's own checks
 first and writes nothing they refuse: an unknown flag (it lists the flags), a
-coverage other than the three, or a `#` anywhere in the line, which the
-reconciler refuses in every field.
+coverage other than the three, or a `#` in the observer or an event. The notes
+take a `#`, so a ticket id such as `TRK#12` goes there. A refused `attest` leaves
+an earlier file at that path unchanged: correct the value and run `attest` again
+before reconciling.
 
 ### Coaching and hardening after settle
 

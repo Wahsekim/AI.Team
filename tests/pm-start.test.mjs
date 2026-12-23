@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { cpSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { lifecycleSlice, lastLines, memorySlice, indexOf, startDigest } from '../src/pm-start/digest.mjs';
@@ -97,4 +97,15 @@ test('CLI: prints the batches, open owner to-dos and the slices of each log, and
   const unread = run('--instance', inst); assert.deepEqual([unread.status, unread.stdout], [2, '']); assert.match(unread.stderr, /^pm-start: pm-decisions\.md cannot be read: .*\n$/);
   rmSync(join(inst, 'pm-decisions.md'), { recursive: true }); writeFileSync(join(inst, 'profiles/team-mode.json'), '{bad');
   const broken = run('--instance', inst); assert.deepEqual([broken.status, broken.stdout], [2, '']); assert.match(broken.stderr, /^pm-start: the records of the instance cannot be read: .*\n$/);
+});
+
+test('CLI: refuses an instance with a batch the dashboard could only show as unavailable, and takes one without a team mode file', t => {
+  const inst = mkdtempSync(join(tmpdir(), 'pm-start-')); t.after(() => rmSync(inst, { recursive: true, force: true }));
+  cpSync(FIXTURE, inst, { recursive: true });
+  const run = () => spawnSync(process.execPath, [SCRIPT, '--instance', inst], { encoding: 'utf8' });
+  const after = join(inst, 'batches/rw-3c9e1a42-L101-n2k8q4vz/after.json'), kept = readFileSync(after, 'utf8');
+  writeFileSync(after, JSON.stringify({ ...JSON.parse(kept), tickets: {} })); rmSync(join(inst, 'batches/rw-3c9e1a42-L101-n2k8q4vz/settlement.json'), { force: true });
+  const refused = run(); assert.deepEqual([refused.status, refused.stdout], [2, '']); assert.match(refused.stderr, /^pm-start: the records of the instance cannot be read: batches\/rw-3c9e1a42-L101-n2k8q4vz: /);
+  cpSync(FIXTURE, inst, { recursive: true }); rmSync(join(inst, 'profiles/team-mode.json'));
+  const specialist = run(); assert.equal(specialist.status, 0); assert.match(specialist.stdout, /^# Start state: .* \(specialist\), /);
 });
