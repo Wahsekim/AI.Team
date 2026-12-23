@@ -5,6 +5,8 @@ import { decisionOf } from '../router-worker/scan-decisions.mjs'
 
 const KINDS = ['batch', 'periodic', 'outside', 'scan']
 const KIND_OF_LINE = { 'periodic-review': 'periodic', 'outside-review': 'outside', 'scan-review': 'scan' }
+// No record says what became of a finding of these reviews, whatever its colour.
+const UNTRACKED = ['periodic', 'outside']
 const FATE = { 'accepted-by-author': 'upheld', withdrawn: 'cleared', lowered: 'cleared', escalated: 'pending' }
 const FATE_OF_CANDIDATE = { queued: 'upheld', rejected: 'cleared', shelved: 'cleared' }
 
@@ -25,6 +27,13 @@ function externalTokens(calls) {
   return counts.length && counts.every(Number.isSafeInteger) ? sum(counts, count => count) : null
 }
 
+// A call counted with a later attempt has no tokens of its own, as long as that attempt was measured.
+function settledTokens(reviews, row) {
+  if (row?.countedWith === undefined) return row?.spentTokens ?? null
+  const last = reviews.find(review => review.reviewer === row.reviewer && review.attempt === row.countedWith)
+  return Number.isSafeInteger(last?.spentTokens) ? 0 : null
+}
+
 function batchCalls({ entries, settlement }) {
   const outside = Array.isArray(settlement?.external?.calls) ? settlement.external.calls : []
   const ownOf = (reviewer, attempt) => outside.filter(call => call?.reviewer === reviewer && call.attempt === attempt)
@@ -34,7 +43,7 @@ function batchCalls({ entries, settlement }) {
     const final = entries.find(other => other.finalizes && other.reviewer === entry.reviewer && other.attempt === entry.attempt)
     return {
       reviewer: entry.reviewer, kind: 'batch', external, outcome: entry.outcome,
-      tokens: external ? externalTokens(ownOf(entry.reviewer, entry.briefAttempt)) : row?.countedWith !== undefined ? 0 : row?.spentTokens ?? null,
+      tokens: external ? externalTokens(ownOf(entry.reviewer, entry.briefAttempt)) : settledTokens(settlement?.reviews, row),
       ...batchFindings(final ?? entry),
     }
   })
@@ -44,17 +53,24 @@ function batchCalls({ entries, settlement }) {
   return [...calls, ...unanswered]
 }
 
-function lineCall(line, decided) {
+// A line's `tokens` is the whole usage of its transcript so far, so a resumed reviewer adds only what its earlier attempts did not count.
+function lineTokens(line, i, lines) {
+  const measured = list => list.filter(other => line.transcript && other.transcript?.file === line.transcript.file && Number.isSafeInteger(other.tokens)).map(other => other.tokens)
+  if (!Number.isSafeInteger(line.tokens)) return measured(lines.slice(i + 1)).length ? 0 : null
+  return Math.max(0, line.tokens - Math.max(0, ...measured(lines.slice(0, i))))
+}
+
+function lineCall(line, decided, tokens) {
   const kind = KIND_OF_LINE[line.stage]
   const findings = kind === 'scan'
     ? (line.candidates ?? []).map(({ id }) => (decided ? FATE_OF_CANDIDATE[decisionOf(decided, line.id, id)?.outcome] ?? 'pending' : 'not-recorded'))
     : line.findings.filter(finding => finding.verdict !== 'AMBER').map(() => 'not-recorded')
-  return { reviewer: line.reviewer, kind, external: false, outcome: line.outcome, tokens: line.tokens ?? null, findings, low: line.findings.filter(finding => finding.verdict === 'AMBER').length }
+  return { reviewer: line.reviewer, kind, external: false, outcome: line.outcome, tokens, findings, low: line.findings.filter(finding => finding.verdict === 'AMBER').length }
 }
 
 function rowOf(calls) {
   const { reviewer, kind, external } = calls[0], measured = calls.filter(call => call.tokens !== null), findings = calls.flatMap(call => call.findings)
-  const tokens = measured.length ? sum(measured, call => call.tokens) : null, upheld = findings.includes('not-recorded') ? null : how(findings, 'upheld')
+  const tokens = measured.length ? sum(measured, call => call.tokens) : null, upheld = findings.includes('not-recorded') || (UNTRACKED.includes(kind) && calls.some(call => call.low)) ? null : how(findings, 'upheld')
   return {
     reviewer, kind, external, calls: calls.length, notObtained: calls.filter(call => call.outcome === 'not-obtained').length,
     tokens, unmeasured: calls.length - measured.length, raised: findings.length, low: sum(calls, call => call.low), upheld, pending: how(findings, 'pending'),
@@ -66,7 +82,7 @@ function rowOf(calls) {
 // decisions on scan candidates (decisionsOf), or null when they cannot be read.
 export function yieldRows({ runs, lines, decided }) {
   // A line with no brief (nothing to review, not triggered) dispatched no reviewer.
-  const calls = [...runs.flatMap(batchCalls), ...lines.filter(line => line.briefAttempt !== null).map(line => lineCall(line, decided))]
+  const calls = [...runs.flatMap(batchCalls), ...lines.filter(line => line.briefAttempt !== null).map((line, i, all) => lineCall(line, decided, lineTokens(line, i, all)))]
   const groups = Map.groupBy(calls, call => `${KINDS.indexOf(call.kind)} ${call.reviewer} ${Number(call.external)}`)
   return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([, group]) => rowOf(group))
 }

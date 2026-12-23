@@ -133,7 +133,7 @@ export const STRINGS = {
       pending: { batch: n => `${n} sent to the owner`, scan: n => `${n} undecided` },
       notRecorded: 'not recorded',
       atLeast: 'at least',
-      upheld: 'Upheld: a blocking finding the PM accepted or that rejected its ticket, or a scan candidate the PM queued.',
+      upheld: 'Upheld: a blocking finding the PM accepted or that rejected its ticket, or a scan candidate the PM queued. A finding sent to the owner has an unknown outcome and is left out of the ratio, so a reviewer with contested findings can look more expensive than it is.',
       externalUnit: 'External rows count the provider\'s own tokens, input + output. They do not compare with the other rows.',
       problems: files => `Not counted: ${files} (changed, or not readable).`,
     },

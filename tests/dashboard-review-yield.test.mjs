@@ -80,6 +80,12 @@ test('a resumed reviewer whose usage is counted with its last attempt is measure
   assert.deepEqual(rowsOf(inst), [row('security', 'batch', { calls: 2, tokens: 70000 })])
 })
 
+test('a resumed reviewer whose last attempt was not measured has no measured call', () => {
+  const inst = instance()
+  addRun(inst, 'rw-y-1', { reviewCalls: [metered('security', 1, null, { countedWith: 2 }), metered('security', 2, null)], entries: [verdict('security', 1, 'refused'), ...reviewed('security', 2, [item('T-1', ['accepted-by-author'])])] })
+  assert.deepEqual(rowsOf(inst), [row('security', 'batch', { calls: 2, unmeasured: 2, raised: 1, upheld: 1 })])
+})
+
 test('a report from before findings had results counts one finding for each rejected ticket, upheld because it held the ticket', () => {
   const inst = instance(), old = (id, verdictOf, colour) => ({ id, verdict: verdictOf, item: colour, fails: verdictOf === 'rejected' ? ['SEC-1', 'SEC-2'] : [], finding: 'x' })
   addRun(inst, 'rw-y-1', { tickets: ['T-1', 'T-2', 'T-3'], reviewCalls: [metered('security', 1, 80000)],
@@ -116,6 +122,42 @@ test('periodic and outside findings have no recorded fate, so their upheld count
   ])
 })
 
+test('a periodic or outside review with only AMBER findings has no recorded fate either', () => {
+  const inst = instance(), amber = [{ ticket: 'T-1', verdict: 'AMBER' }]
+  addLine(inst, 'periodic', 'periodic-review', { reviewer: 'architect', outcome: 'accepted', tokens: 90000, findings: amber })
+  addLine(inst, 'outside', 'outside-review', { reviewer: 'code', outcome: 'accepted', tokens: 25000, findings: amber })
+  assert.deepEqual(rowsOf(inst), [
+    row('architect', 'periodic', { tokens: 90000, low: 1, upheld: null }),
+    row('code', 'outside', { tokens: 25000, low: 1, upheld: null }),
+  ])
+})
+
+for (const [name, stage] of [['periodic', 'periodic-review'], ['outside', 'outside-review'], ['scan', 'scan-review']]) {
+  const attempts = (inst, ...calls) => calls.forEach(([agent, tokens], i) => addLine(inst, name, stage, { reviewer: 'architect', attempt: i + 1, briefAttempt: i + 1, outcome: i ? 'not-obtained' : 'refused', tokens,
+    transcript: { file: file(agent), digest: `sha256:${i}`, agentType: 'kit-architect' }, ...(name === 'scan' ? { result: null, candidates: [] } : {}) }))
+
+  test(`two ${name} attempts on one transcript count its cumulative usage once`, () => {
+    const inst = instance()
+    attempts(inst, ['a1', 40000], ['a1', 70000])
+    assert.deepEqual(rowsOf(inst), [row('architect', name, { calls: 2, notObtained: 1, tokens: 70000 })])
+  })
+
+  test(`two ${name} attempts on transcripts of their own are added`, () => {
+    const inst = instance()
+    attempts(inst, ['a1', 40000], ['a2', 70000])
+    assert.deepEqual(rowsOf(inst), [row('architect', name, { calls: 2, notObtained: 1, tokens: 110000 })])
+  })
+}
+
+test('an unmeasured attempt on a shared transcript is covered by a later measured one, never by an earlier one', () => {
+  const line = (attempt, tokens) => ({ reviewer: 'code', outcome: 'refused', attempt, briefAttempt: attempt, tokens, transcript: { file: file('a1') } })
+  const later = instance(), earlier = instance()
+  for (const [attempt, tokens] of [[1, null], [2, 70000]]) addLine(later, 'outside', 'outside-review', line(attempt, tokens))
+  for (const [attempt, tokens] of [[1, 40000], [2, null]]) addLine(earlier, 'outside', 'outside-review', line(attempt, tokens))
+  assert.deepEqual(rowsOf(later), [row('code', 'outside', { calls: 2, tokens: 70000 })])
+  assert.deepEqual(rowsOf(earlier), [row('code', 'outside', { calls: 2, tokens: 40000, unmeasured: 1 })])
+})
+
 test('a deepening scan upholds the candidates the PM queued, by the latest decision', () => {
   const inst = instance(), decide = (candidate, outcome) => addLine(inst, 'scan-decisions', 'scan-decision', { scan: 'scan-1', candidate, outcome })
   addLine(inst, 'scan', 'scan-review', { reviewer: 'architect', outcome: 'accepted', tokens: 60000, candidates: ['C-1', 'C-2', 'C-3'].map(id => ({ id })) })
@@ -140,6 +182,35 @@ test('a changed record is named and left out, and the other reviews still count'
   assert.deepEqual(rowsOf(inst), [row('code', 'batch', { tokens: 10000 })])
   const html = tableOf(page(inst))
   assert.match(html, /Not counted:[^<]*batches\/rw-y-2\/reviews\.json[^<]*reviews\/periodic\.jsonl/)
+})
+
+for (const [how, broken] of [['changed', text => text.replace('20000', '10')], ['unreadable', () => '{"stage":']]) test(`a settlement that is ${how} is named, its calls are not measured, and the page is drawn`, () => {
+  const inst = instance()
+  addRun(inst, 'rw-y-1', { reviewCalls: [metered('code', 1, 10000)], entries: reviewed('code', 1, [item('T-1')]) })
+  addRun(inst, 'rw-y-2', { reviewCalls: [metered('code', 1, 20000)], entries: reviewed('code', 1, [item('T-1', ['accepted-by-author'])]) })
+  const path = join(inst, 'batches', 'rw-y-2', 'settlement.json'), text = readFileSync(path, 'utf8')
+  assert.notEqual(broken(text), text)
+  writeFileSync(path, broken(text))
+  const html = page(inst)
+  assert.deepEqual(rowsOf(inst), [row('code', 'batch', { calls: 2, tokens: 10000, unmeasured: 1, raised: 1, upheld: 1, perUpheld: 10000 })])
+  assert.match(tableOf(html), /Not counted:[^<]*batches\/rw-y-2\/settlement\.json/)
+  assert.match(html, /<\/html>\s*$/)
+})
+
+test('each figure of a settlement that cannot be read gives that as its reason', () => {
+  const inst = instance()
+  addRun(inst, 'rw-y-1', { openedAt: '2026-12-01T09:00:00.000Z' })
+  writeFileSync(join(inst, 'batches', 'rw-y-1', 'settlement.json'), '{"stage":')
+  const { history, batch } = collect(inst, OPTS), { tokens, external } = batch.value, ticket = batch.value.tickets[0]
+  assert.equal(batch.value.runId, 'rw-y-1')
+  for (const field of [history.find(entry => entry.runId === 'rw-y-1').tokens, tokens, external.usage, ticket.tokens])
+    assert.match(field.reason ?? JSON.stringify(field), /settlement\.json is not readable/)
+})
+
+test('the text under the table says a finding sent to the owner is left out of the ratio', () => {
+  const inst = instance()
+  addRun(inst, 'rw-y-1', { reviewCalls: [metered('security', 1, 90000)], entries: reviewed('security', 1, [item('T-1', ['accepted-by-author', 'escalated'])]) })
+  assert.match(tableOf(page(inst)), /sent to the owner has an unknown outcome and is left out of the ratio[^<]*more expensive than it is/)
 })
 
 test('the page shows one table row per reviewer and kind, inside the section on how the team is doing', () => {
