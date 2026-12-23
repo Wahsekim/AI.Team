@@ -127,7 +127,7 @@ function attendedList(a) {
 function outputFact(batch) {
   const limit = batch.outputCeiling.value
   const ceiling = limit ? `<span class="muted small" data-ceiling>of ${int(limit.ceiling)} · stop line ${int(limit.stopLine)} (80%)</span>` : ''
-  return `${field(batch.outputTokens, int)}${ceiling ? `<br>${ceiling}` : ''}`
+  return `${batch.outputIsLowerBound ? 'at least ' : ''}${field(batch.outputTokens, int)}${ceiling ? `<br>${ceiling}` : ''}`
 }
 
 const guardianText = batch => (batch.guardian.value ? `${esc(batch.guardian.value.verdict)}${batch.guardian.value.findings === null ? ` · ${S.guardianFindings}` : batch.guardian.value.findings.length ? ` · ${batch.guardian.value.findings.map(esc).join(', ')}` : ''}` : field(batch.guardian))

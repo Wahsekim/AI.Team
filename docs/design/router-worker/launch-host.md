@@ -169,7 +169,10 @@ the launch was closed with. It runs once.
    the authorization frozen for that ticket (`items[].authorizedTokens` in the
    run record).
 4. **Run.** The [run settlement](settlement.md): tickets plus the Guardian
-   against its estimate.
+   against its estimate. When a call was stopped and run again, or the engine
+   did not measure every call, the output of all agents is also set against the
+   stop line (step 5 of `settle` in
+   [settle-and-commit.md](reference/settle-and-commit.md)).
 
 `<copy>/rw-settlement.json` carries `status` (`clear` only when the run gate is
 clear and there is no finding), the `calls` with agent id, tokens and finished
