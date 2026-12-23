@@ -11,11 +11,12 @@ export function searchesOf(workerCalls, dutyOf) {
 }
 
 // For the settlement: each worker call with the searches of its agent. null is not recorded: the close record has no searches,
-// or a search of that duty names no agent of a settled call and may be this call's.
+// or the call has none of its own while a search of its duty names no agent of a settled call and may be this call's.
 export function withSearches({ after, calls }) {
   const recorded = Array.isArray(after.hook?.searches) ? after.hook.searches : null;
   const settled = duty => calls.filter(call => call.duty === duty).map(call => call.agentId);
-  const of = ({ duty, agentId }) => !recorded || recorded.some(entry => entry.duty === duty && !settled(duty).includes(entry.agentId)) ? null
-    : recorded.find(entry => entry.duty === duty && entry.agentId === agentId)?.count ?? 0;
+  const stray = duty => recorded.some(entry => entry.duty === duty && !settled(duty).includes(entry.agentId));
+  const of = ({ duty, agentId }) => !recorded ? null
+    : recorded.find(entry => entry.duty === duty && entry.agentId === agentId)?.count ?? (stray(duty) ? null : 0);
   return calls.map(call => ['exec', 'check'].includes(call.duty) ? { ...call, searches: of(call) } : call);
 }

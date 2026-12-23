@@ -929,9 +929,10 @@ test('a batch with no search records none, never "not recorded"; a search the ru
   assert.deepEqual(untied.after().hook.searches, [{ duty: 'exec', agentId: null, count: 1 }]);
   assert.deepEqual(settledOf(untied).map(([, , searches]) => searches), [null, 0, null, 0, undefined]);
   const stray = await ran(t, { tickets: two, edits: edited });
-  searched(stray)(EXEC, 'wf_1-gone', 'files');
-  assert.deepEqual(stray.after().hook.searches, [{ duty: 'exec', agentId: 'wf_1-gone', count: 1 }]);
-  assert.deepEqual(settledOf(stray).map(([, , searches]) => searches), [null, 0, null, 0, undefined], 'the search of an agent that settled no call may be any exec call\'s');
+  const search = searched(stray); search(EXEC, 'wf_1-gone', 'files'); search(EXEC, 'wf_1-exec0', 'files', 'diff'); search(CHECK, 'wf_1-check1', 'diff'); search(CHECK, 'wf_1-lost', 'diff');
+  assert.deepEqual(stray.after().hook.searches, [{ duty: 'exec', agentId: 'wf_1-gone', count: 1 }, { duty: 'exec', agentId: 'wf_1-exec0', count: 2 },
+    { duty: 'check', agentId: 'wf_1-check1', count: 1 }, { duty: 'check', agentId: 'wf_1-lost', count: 1 }]);
+  assert.deepEqual(settledOf(stray).map(([, , searches]) => searches), [2, null, null, 1, undefined], 'the search of an agent that settled no call may be any unmatched call\'s of its duty; a matched call keeps its count');
 });
 
 test('searches are not recorded, never 0, for a batch the earlier kit opened and for one whose hook logged no worker call', async t => {
