@@ -118,7 +118,7 @@ function historyOf(recs, statuses) {
     const { phase, made, problems } = factsOf(rec)
     const halt = ret?.haltReason && ret.haltReason !== 'count-complete' ? ret.haltReason.split(':')[0] : null
     return {
-      runId: rec.runId, phase, openedAt: batch?.openedAt ?? null, halt,
+      runId: rec.runId, phase, openedAt: batch?.openedAt ?? null, halt, haltProblem: problems.ret,
       tickets: batch ? (batch.tickets ?? []).length : null,
       passed: after ? after.tickets.filter(t => t.status === 'passed').length : null,
       commits: problems.commits ? null : made.length,
@@ -180,18 +180,18 @@ function deliveryOf(inst, runId, commits, problem) {
 function collectBatch(inst, rec, ctx) {
   const batch = rec['batch.json'].data, ret = rec['return.json'].data, after = rec['after.json'].data
   const settlement = settlementOf(rec['settlement.json']), abandoned = rec['abandoned.json'].data
-  const { phase, list, problems } = factsOf(rec)
+  const { phase, list, problems, end, next } = factsOf(rec)
   const notClosed = unavailable(problems.after ?? 'batch not closed yet'), noResult = unavailable(problems.ret ?? 'no engine result yet')
-  const end = after?.closedAt ?? null, archivedAt = abandoned?.archivedAt ?? null
+  const closedAt = after?.closedAt ?? null
   // Without a readable end, neither the clocks nor the tool calls up to it can be told.
-  const noEnd = end || archivedAt ? undefined : problems.after ?? problems.outcome, stopped = noEnd ?? (end || archivedAt ? undefined : problems.ret)
-  const window = { from: batch.openedAt, to: end ?? archivedAt ?? ctx.now.toISOString(), problem: noEnd }
+  const stopped = end.problem ?? (end.at ? undefined : problems.ret)
+  const window = { from: batch.openedAt, to: end.at ?? ctx.now.toISOString(), problem: end.problem }
   const external = externalOfBatch(inst, { batch, settlement, path: rec.externalPath })
   const artifacts = artifactsOf(inst, rec)
   const plan = batch.args?.plan ?? [], maxAttempts = batch.args?.maxAttemptsPerTicket ?? 1
   const rounds = ret || problems.ret ? null : roundsFromLog(ctx.log, plan, window)
   const progress = rounds && liveProgress(rounds, plan, maxAttempts)
-  const measured = settlement || noEnd ? null : runningTokens(ctx.split, batch, window)
+  const measured = settlement || end.problem ? null : runningTokens(ctx.split, batch, window)
   const running = measured && { ...measured, label: phase === 'open' ? '(running, approx.)' : UNSETTLED }
   const run = {
     batch, ret, after, settlement, abandoned, commits: list, phase, progress, running, problems,
@@ -204,7 +204,7 @@ function collectBatch(inst, rec, ctx) {
   const waitingMs = problems.ret ? noResult : !ret?.haltRequiresAcknowledgement ? notApplicable('no halt waits for the PM')
     : abandoned ? unavailable('batch archived; no record says when the halt was acknowledged')
     : problems.outcome ? unavailable(problems.outcome)
-    : end ? derived(ctx.now - Date.parse(end), 'now - after.json closedAt')
+    : closedAt ? derived(ctx.now - Date.parse(closedAt), 'now - after.json closedAt')
     : notClosed
   const activeTicketId = ret ? haltTicket(ret) : progress?.activeId ?? null
   return {
@@ -212,7 +212,7 @@ function collectBatch(inst, rec, ctx) {
     phase,
     branch: batch.branch ? available(batch.branch, 'batch.json branch') : unavailable('no branch recorded'),
     openedAt: available(batch.openedAt, 'batch.json openedAt'),
-    closedAt: end ? available(end, 'after.json closedAt') : notClosed,
+    closedAt: closedAt ? available(closedAt, 'after.json closedAt') : notClosed,
     delivery: deliveryOf(inst, batch.runId, run.commits, problems.commits),
     archivedAt: abandoned ? available(abandoned.archivedAt, 'abandoned.json archivedAt') : problems.archive ? unavailable(problems.archive) : notApplicable('not archived without commit'),
     roundCurrent: ret ? available(ret.itersRun, 'return.json itersRun')
@@ -239,16 +239,15 @@ function collectBatch(inst, rec, ctx) {
       reviews: settledOr(settlement?.reviewCost, 'settlement.json reviewCost'),
     },
     external: { setting: external.setting, usage: external.usage },
-    runElapsedMs: end ? derived(Date.parse(end) - Date.parse(batch.openedAt), 'after.json closedAt - batch.json openedAt')
-      : archivedAt ? derived(Date.parse(archivedAt) - Date.parse(batch.openedAt), 'abandoned.json archivedAt - batch.json openedAt (archived before it closed)')
+    runElapsedMs: end.at ? derived(Date.parse(end.at) - Date.parse(batch.openedAt), `${end.from} - batch.json openedAt`)
       : stopped ? unavailable(stopped)
       : derived(ctx.now - Date.parse(batch.openedAt), 'now - batch.json openedAt (still open)'),
-    runSince: end || archivedAt ? notApplicable('the batch has ended') : stopped ? unavailable(stopped) : available(batch.openedAt, 'batch.json openedAt'),
+    runSince: end.at ? notApplicable('the batch has ended') : stopped ? unavailable(stopped) : available(batch.openedAt, 'batch.json openedAt'),
     waitingMs,
-    waitingSince: hasValue(waitingMs) ? available(end, 'after.json closedAt') : notApplicable('no wait is counted'),
+    waitingSince: hasValue(waitingMs) ? available(closedAt, 'after.json closedAt') : notApplicable('no wait is counted'),
     halt: ret ? available({ reason: ret.haltReason, requiresAck: Boolean(ret.haltRequiresAcknowledgement) }, 'return.json haltReason') : noResult,
     blockers: after ? available(after.account?.blockers ?? [], 'after.json account.blockers') : notClosed,
-    next: abandoned ? [abandoned.next] : after?.next ?? [],
+    next: next.problem ? unavailable(next.problem) : next.lines ? available(next.lines, next.from) : notApplicable('no record gives a next step yet'),
     verification: Array.isArray(after?.verification?.commands) && after.verification.commands.length
       ? available(after.verification.commands.map(c => ({ command: c.command, exit: c.again?.exit ?? c.exit, timedOut: Boolean(c.again?.timedOut ?? c.timedOut) })), 'after.json verification.commands (the kit, on the tree it commits)')
       : after ? notApplicable(after.verification?.reason ?? 'the kit ran no verification for this batch') : notClosed,

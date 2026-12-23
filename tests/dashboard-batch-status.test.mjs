@@ -231,6 +231,13 @@ const HALTED_THEN_ARCHIVED = { ...HALTED, records: { ...HALTED.records, abandone
 const ABORT_AFTER_ONE = abandonedAt(archived({ runId: 'rw-broken', openedAt: opened(20), aborted: true, made: ['T-1'] }), opened(20))
 const RETURNED = without(without(CLOSED, 'after'), 'settlement'), OPENED = without(RETURNED, 'result')
 
+// Two planned tickets, the first committed so far.
+const HALFWAY = without(withAfter(archived({ runId: 'rw-broken', openedAt: opened(20), args: FULL.records.batch.value.args, tickets: ['T-1', 'T-2'] }), { ...CLOSED_AT, commits: [{ ticket: 'T-1' }, { ticket: 'T-2' }] }), 'commit')
+const BOTH = { 'commits.json': { commits: ['T-1', 'T-2'].map(ticket => ({ ticket, sha: 'f'.repeat(40) })) } }
+const TO_ABORT = withAfter({ ...HALTED, records: { ...HALTED.records, settlement: FULL.records.settlement, commit: FULL.records.commit } }, { next: ['Abort the sample batch.'] })
+const HALTED_TO_ABORT = without(without(TO_ABORT, 'commit'), 'settlement')
+const ABORTED_AS_TOLD = { ...HALTED_TO_ABORT, records: { ...HALTED_TO_ABORT.records, abandoned: resealed(ABORT.records.abandoned, { archivedAt: '2026-11-20T11:00:00.000Z', next: 'Open the sample batch again.' }) } }
+
 // What the page says of the broken batch alone, without the footer, whose age always counts.
 const saidOf = html => html.slice(html.indexOf('<body>')).replace(card(html, 'rw-clean'), '').replace(/<footer[^]*?<\/footer>/, '')
 const evidenceOf = html => /id="more-review"[^]*?id="more-batch"/.exec(html)?.[0] ?? ''
@@ -281,6 +288,28 @@ test('a commit.json that is not JSON does not call the kit run a re-run on the c
   assert.match(evidenceOf(absentPage(t, 'commit.json', COMMITTED)), /Kit re-run on the committed tree/)
 })
 
+test('a closing commit with a ticket whose close cannot be read is not done, and keeps the count it knows', t => {
+  const readable = pageOf(t, [RUNS[0], HALFWAY], inst => fill(inst, PROGRESS))
+  assert.match(stepOf(readable, 'commit'), /data-node-state="waiting"[^]*1 of 2 tickets/)
+  assert.match(stepOf(brokenPage(t, 'after.json', HALFWAY, PROGRESS), 'commit'), /data-node-state="unreadable"[^]*1 of 2 tickets/)
+  assert.match(stepOf(brokenPage(t, 'after.json', HALFWAY, BOTH), 'commit'), /data-node-state="done"[^]*2 of 2 tickets/)
+})
+
+test('a batch whose close record cannot be read gives no run time, though it was archived later', t => {
+  assert.match(fact(pageOf(t, [RUNS[0], ABORTED_AS_TOLD]), 'Run time'), />1 h 0 min</)
+  assert.match(fact(brokenPage(t, 'after.json', ABORTED_AS_TOLD), 'Run time'), notReadable('after.json'))
+  assert.match(fact(absentPage(t, 'after.json', ABORTED_AS_TOLD), 'Run time'), />2 h 0 min</, 'a batch archived before it closed ends at its archive')
+})
+
+test('the next step of the close is not given when it is unreadable whether the batch was archived since', t => {
+  const banner = html => /<div class="pm-banner"[^]*?<\/div>/.exec(html)?.[0] ?? ''
+  assert.match(banner(pageOf(t, [RUNS[0], ABORTED_AS_TOLD])), /Next: Open the sample batch again\./)
+  const broken = brokenPage(t, 'abandoned.json', ABORTED_AS_TOLD)
+  assert.ok(!broken.includes('Abort the sample batch.'))
+  assert.match(banner(broken), new RegExp(`Next: [^]*${S.unavailable}[^]*${notReadable('abandoned.json').source}`))
+  assert.match(banner(absentPage(t, 'abandoned.json', ABORTED_AS_TOLD)), /Next: Abort the sample batch\./)
+})
+
 test('the reviews of a smoke batch are left out of the reviewer table, readable or not', t => {
   const smoke = archived({ runId: 'rw-broken', openedAt: opened(20), tickets: ['SMOKE-1'] })
   assert.deepEqual(yieldProblems(t, smoke), [])
@@ -308,6 +337,13 @@ test('a batch that cannot be placed in time leaves it unknown which batch ran la
 test('a settlement that is not JSON does not say the journal holds no event', t => {
   assert.doesNotMatch(brokenPage(t, 'settlement.json'), /No journal event/)
   assert.match(absentPage(t, 'settlement.json'), /No journal event/)
+})
+
+test('a settlement that is not JSON does not say a step had no settled call, nor that it did not start', t => {
+  const html = brokenPage(t, 'settlement.json', without({ ...RETURNED, records: { ...RETURNED.records, after: FULL.records.after, settlement: FULL.records.settlement } }, 'result'))
+  assert.doesNotMatch(html, /no settled call/)
+  assert.match(stepOf(html, '0.exec'), /data-node-state="unreadable"/)
+  assert.match(stepOf(absentPage(t, 'settlement.json', without(CLOSED, 'result')), '0.exec'), /data-node-state="pending"/)
 })
 
 test('an instance total over a settlement that is not JSON is unavailable', t => {
@@ -339,6 +375,7 @@ const REVIEWED = { 'reviews.json': { runId: 'rw-broken', entries: [{ reviewer: '
 const SIBLINGS = {
   committed: [COMMITTED], 'committed and reviewed': [COMMITTED, REVIEWED], closed: [CLOSED], 'closed, a commit in progress': [CLOSED, PROGRESS], 'closed, none in progress': [CLOSED, NO_PROGRESS],
   'committed, a commit in progress': [COMMITTED, PROGRESS], held: [HELD], halted: [HALTED], 'halted, then archived': [HALTED_THEN_ARCHIVED], aborted: [ABORT], 'aborted after a commit': [ABORT_AFTER_ONE], 'aborted, a commit in progress': [ABORT, PROGRESS],
+  'halfway committed': [HALFWAY, PROGRESS], 'halted, to abort': [HALTED_TO_ABORT], 'aborted as told': [ABORTED_AS_TOLD],
   returned: [RETURNED], opened: [OPENED], 'no review required': [withAfter(oneOf({ status: 'passed' }), CLOSED_AT)],
 }
 // A claim another readable record makes by itself: a verified commit.json, or an archive that lists no commit made.
@@ -361,4 +398,40 @@ test('a readable commit.json settles the commits beside a commits.json that is n
   const html = brokenPage(t, 'commits.json', COMMITTED)
   assert.ok(card(html, 'rw-broken').includes(phase('committed')) && card(html, 'rw-broken').includes('· 1 commit<'))
   assert.ok(html.includes(S.ticketStatus.committed) && evidenceOf(html).includes(S.record.ranOnCommitted))
+})
+
+// What the page states of the batch: a labelled step, a labelled figure, or a run of text. The figures over all batches have their own coverage note.
+function statementsOf(html) {
+  const text = part => part.replace(/<[^>]*>/g, '\u0000').split('\u0000').map(run => run.trim()).filter(Boolean)
+  const shown = html.includes('data-run="rw-broken"') ? saidOf(html).slice(saidOf(html).indexOf('<div class="projectline">')) : card(html, 'rw-broken')
+  const body = shown.replace(/<section class="first[^]*?<\/section>/, '').replace(/<section class="more-panel" id="more-quota"[^]*/, '').replace(/<(a|span) class="artifact[^]*?<\/\1>/g, '')
+  const facts = [...body.matchAll(/<dt>([^]*?)<\/dt><dd[^>]*>([^]*?)<\/dd>/g)].map(([, label, value]) => `${label}: ${text(value).join(' ')}`)
+  const steps = [...body.matchAll(/<button class="node[^>]*data-select-node="([^"]*)"[^>]*aria-label="([^"]*)"/g)].map(([, id, label]) => `${id} ${label}`)
+  return new Set([...facts, ...steps, ...text(body.replace(/<dl[^]*?<\/dl>/g, ''))])
+}
+const UNKNOWN = new RegExp(`${S.unavailable}|is not readable|\\?|unknown|:$`)
+// What the unreadable record may hold where the state gives it none: the bodies the kit could have written beside the others.
+function readableBodies(name, { records }) {
+  const passed = (records.after.value?.tickets ?? records.result.value?.results ?? []).filter(item => [item.status, item.verificationStatus].includes('passed')).map(item => item.id ?? item.ticket)
+  const list = tickets => ({ commits: tickets.map(ticket => ({ ticket, sha: 'f'.repeat(40) })) }), aborted = records.abandoned.value
+  return { 'after.json': [COMMITTED.records.after.value], 'return.json': [FULL.records.result.value], 'commit.json': aborted ? [] : [{ ...COMMITTED.records.commit.value, ...list(passed) }],
+    'commits.json': aborted ? [list(aborted.commitsMade?.length ? ['T-1'] : [])] : [list(passed), ...(records.commit.value ? [] : [list([])])], 'abandoned.json': [ABORTED_AS_TOLD.records.abandoned.value] }[name] ?? []
+}
+const RECORD_KEYS = { 'batch.json': 'batch', 'after.json': 'after', 'return.json': 'result', 'commit.json': 'commit', 'abandoned.json': 'abandoned', 'settlement.json': 'settlement' }
+// Said less exactly, or by another record: the role in place of the reviewers' names, the commits an archive lists without the ticket count, its next step, and the tree a commit.json verified.
+const saidBeside = (name, { records: { commit, abandoned } }) => [
+  ...(['after.json', 'reviews.json'].includes(name) ? [S.nodeRole.review, `Executor: ${S.nodeRole.review}`] : []),
+  ...(name === 'after.json' && abandoned.value?.commitsMade.length ? ['1 ticket', 'Commits: 1 ticket', 'Committed: 1 ticket', S.record.archivedAfter(1, null)] : []),
+  ...(name !== 'commit.json' && commit.value ? [S.record.ranOnCommitted] : []),
+  ...(name === 'commits.json' && abandoned.value ? [`Next: ${abandoned.value.next}`] : []),
+]
+for (const name of [...Object.keys(CLAIMS), 'settlement.json']) for (const [state, [run, more]] of Object.entries(SIBLINGS)) test(`a page with an unreadable ${name} states nothing its readable page does not: ${state}`, t => {
+  // An archive says itself what was committed, so the list beside it is one that agrees with it.
+  const own = name === 'reviews.json' || (more?.[name] && !run.records.abandoned.value) || run.records[RECORD_KEYS[name]]?.state === 'read'
+  const said = [...statementsOf(brokenPage(t, name, run, more))].filter(line => !UNKNOWN.test(line) && !saidBeside(name, run).includes(line))
+  for (const body of own ? [null] : readableBodies(name, run)) {
+    const readable = statementsOf(pageOf(t, [RUNS[0], run], inst => fill(inst, { ...more, ...(body ? { [name]: body } : {}) })))
+    assert.ok(readable.size > 5 && (name === 'batch.json' || said.length > 5))
+    assert.deepEqual(said.filter(line => !readable.has(line)), [])
+  }
 })

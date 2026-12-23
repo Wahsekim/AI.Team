@@ -540,9 +540,10 @@ times are never used. Only an instance whose `profiles/team-mode.json` says
 A batch record that is not valid JSON is named under Batch records, in Batch
 details and in the Batches list. The figures that need it are unavailable, a
 count that needs it is `?`, and a phase, a ticket status or a step that needs it
-reads "Unavailable". No clock runs on a state the record might have ended. An
-absent record still means its step was not reached. When the `batch.json` of the
-batch to show cannot be read, the reason takes the place of the batch view.
+reads "Unavailable". No clock runs on a state the record might have ended, and
+no other record stands in for its time or its next step. An absent record
+still means its step was not reached. When the `batch.json` of the batch to show
+cannot be read, the reason takes the place of the batch view.
 
 ## Fields
 
@@ -565,7 +566,7 @@ The Panel column names where the field shows: the top (app bar, project line), t
 | Batch details | Ticket total | available | `batch.json` `tickets[]` | Never for a batch. |
 | Batch details | Accepted count | available / derived | `after.json` `tickets[].status == passed`; before close `return.json` `verificationStatus` | No engine result yet. |
 | Batch details | Run, branch, opened, closed, archived | available | `batch.json`, `after.json`, `abandoned.json` | Closed/archived until they happen. |
-| Batch details | Run time | derived | `closedAt - openedAt`; for a batch archived before it closed `archivedAt - openedAt`; now minus `openedAt` while open | Never. |
+| Batch details | Run time | derived | `closedAt - openedAt`; for a batch archived before it closed `archivedAt - openedAt`; now minus `openedAt` while open | When a record that would say when the batch ended cannot be read. |
 | Batch details | Waiting for PM | derived / not-applicable | now minus `closedAt` while a halt waits for acknowledgement | An archived batch: no record says when the halt was acknowledged. |
 | Batch details | Guardian verdict; guardian and reviews tokens (unattributed) | available / counting | `settlement.json` `calls[]` with `ticket: null`, `reviewCost` | Counting until settlement. Unavailable, "not metered", when the settlement holds no guardian call or no review cost (`settle --not-metered`). Reviews tokens are kit tokens only: the external reviewer's usage is never added to them. |
 | Batch details | External reviewer | available / unavailable | `batch.json` `externalReviewer`: the setting line frozen with the batch (ADR 0012, decision 16) | Left out when the batch has no `externalReviewer` record. Unavailable when the record says enabled and released but does not match its digest or holds no `roles` list. |

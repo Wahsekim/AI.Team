@@ -16,8 +16,9 @@
 //   project:  { name: Field<string>, slug: Field<string>, mode: Field<'router-worker'|'specialist'> }
 //   quota:    Field<{ accountId, sampledAt, windows: [{ key: '5h'|'7d', usedPercentage, resetsAt }] }>
 //   milestone: Field<never>
-//   history: [{ runId, phase, openedAt, halt, tickets, passed, commits, tokens: Field<number>, status, unread }]   every batch, oldest first;
+//   history: [{ runId, phase, openedAt, halt, haltProblem, tickets, passed, commits, tokens: Field<number>, status, unread }]   every batch, oldest first;
 //     status is batchStatus (router-worker/batch-status.mjs) of the run, or { problem }; unread: why each record that cannot be read was left out;
+//     haltProblem: why it is not known whether the engine stopped before its count;
 //     openedAt, tickets, passed, commits are null when the record that holds them cannot be read
 //   instanceTokens: Field<number>        settled input+cache_creation over every batch, one per runId
 //   firstScreen: FirstScreen          five figures over the archived business runs (first-screen.mjs)
@@ -50,7 +51,7 @@
 //   unattributed: { guardian, reviews: Field<number> }
 //   runElapsedMs, waitingMs: Field<number>
 //   runSince, waitingSince: Field<ISO>   from when each still counts; no value once it has ended
-//   halt: Field<{ reason, requiresAck }>; blockers: Field<string[]>; next: string[]
+//   halt: Field<{ reason, requiresAck }>; blockers: Field<string[]>; next: Field<string[]>
 //   verification: Field<[{ command, exit, timedOut }]>   the kit's own run on the tree it commits
 //   checkRuns: Field<[{ command, needed, seen }]>         checker runs the hook logged, whole batch
 //   guardian: Field<{ verdict, findings: string[] | null (not known) }>

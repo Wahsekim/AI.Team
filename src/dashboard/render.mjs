@@ -180,7 +180,7 @@ function recordNotes({ status, unread }) {
 
 function historyList(history, currentId, t) {
   const item = h => {
-    const outcome = h.phase === 'open' ? 'open' : h.halt ? `halted · ${esc(h.halt)}` : `${h.passed ?? '?'} of ${h.tickets ?? '?'} passed`
+    const outcome = h.phase === 'open' ? 'open' : h.haltProblem ? S.unavailable : h.halt ? `halted · ${esc(h.halt)}` : `${h.passed ?? '?'} of ${h.tickets ?? '?'} passed`
     const made = abortedCommitted(h.status), commits = made ? `committed ${S.record.ofTickets(made.n, made.of)}` : `${h.commits ?? '?'} commit${h.commits === 1 ? '' : 's'}`
     const notes = recordNotes(h).map(([label, text]) => `<span>${label}: ${text}</span>`).join('')
     return `<li class="${h.runId === currentId ? 'current' : ''}" data-history="${esc(h.runId)}" data-phase="${h.phase}"><span class="history-run">${esc(h.runId)}</span><span class="muted">${h.openedAt ? esc(t.date.format(new Date(h.openedAt))) : '?'} · ${esc(made ? S.record.archivedPhase : S.batchPhase[h.phase === 'archived' && h.commits === null ? 'unknown' : h.phase])}</span><span>${outcome} · ${commits}</span>${notes}<span class="num">${field(h.tokens, int, { reason: true })}</span></li>`
@@ -320,7 +320,7 @@ function batchPanels(batch, steps, selected, t, made) {
   const [review, commit, delivery] = steps, last = batch.tickets.map(tk => tk.nodes[2])
   const perTicket = html => `<ul class="plain">${batch.tickets.map((tk, i) => `<li>${esc(tk.id)}: ${html(tk, last[i])}</li>`).join('')}</ul>`
   const closed = batch.phase === 'archived' ? eventRow({ atKind: 'record', text: batchArchived(made, batch.problems), at: batch.archivedAt }, t)
-    : hasValue(batch.closedAt) ? eventRow({ atKind: 'record', text: 'Batch closed', at: batch.closedAt }, t) : ''
+    : hasValue(batch.closedAt) && !batch.problems.archive ? eventRow({ atKind: 'record', text: 'Batch closed', at: batch.closedAt }, t) : ''
   const paths = last.map((n, i) => (n.detail.value ? `<details class="detail"><summary>${esc(batch.tickets[i].id)} · changed paths</summary><pre>${esc(n.detail.value)}</pre></details>` : '')).join('')
   return [
     panel({
@@ -347,7 +347,8 @@ function pmBanner(batch, made) {
   const lines = [
     ...(pending.length && batch.halt.value ? [`Halt: ${esc(batch.halt.value.reason)}`] : []),
     ...(batch.blockers.value?.length ? [`Blockers: ${batch.blockers.value.map(esc).join(', ')}`] : []),
-    ...batch.next.map(n => `Next: ${esc(n)}`),
+    ...(batch.next.value ?? []).map(n => `Next: ${esc(n)}`),
+    ...(batch.next.state === 'unavailable' ? [`Next: ${field(batch.next, String, { reason: true })}`] : []),
   ]
   const title = pending.length ? `${S.pmPending} · ${pending.map(tk => esc(tk.id)).join(', ')}` : batchArchived(made, batch.problems)
   return `<div class="pm-banner" role="status"><strong>${title}</strong>${pending.length && archived ? ` · ${batchArchived(made, batch.problems)}` : ''}<ul>${lines.map(l => `<li>${l}</li>`).join('')}</ul></div>`

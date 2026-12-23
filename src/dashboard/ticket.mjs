@@ -36,7 +36,7 @@ const heldFor = afterTicket => (afterTicket?.waitsOn?.length ? 'waitsOn' : after
 const STATUS_NEEDS = { accepted: ['after', 'outcome', 'commits'], held: ['outcome', 'commits'], running: ['after'], checking: ['after'], queued: ['ret'], unrecorded: ['ret'] }
 const shownStatus = (status, problems) => (STATUS_NEEDS[status]?.some(fact => problems[fact]) ? 'unreadable' : status)
 
-function statusOf({ result, afterTicket, committed, phase, live, problems }) {
+function statusOf({ result, afterTicket, committed, phase, live }) {
   if (committed) return 'committed'
   if (result?.workerStatus === 'skipped') return 'skipped'
   // The close record has the last word: it holds a ticket that passed its own check when one it is delivered with did not.
@@ -45,7 +45,7 @@ function statusOf({ result, afterTicket, committed, phase, live, problems }) {
   if (WORKER[result?.workerStatus] === 'blocked') return 'blocked'
   if (result?.verificationStatus === 'failed' || (WORKER[result?.workerStatus] === 'failed' && result.verificationStatus !== 'passed')) return 'failed'
   if (result?.verificationStatus === 'unproven') return 'unproven'
-  if (afterTicket && (result || problems.ret)) return 'held'
+  if (afterTicket && result) return 'held'
   if (result) return result.verificationStatus === 'running' ? 'checking' : 'running'
   if (live) return live.active ? (live.step === 'check' ? 'checking' : 'running') : live.ran ? 'ran' : 'queued'
   return phase === 'open' ? 'unrecorded' : 'queued'
@@ -61,16 +61,17 @@ function closeNoteOf(status, result, afterTicket) {
 const SETTLED_WHEN = 'figure exists at settlement, after the batch closes'
 const runningSrc = meter => `measure-spawn.mjs --json, agents of this ticket not settled yet ${meter.label}`
 
-function tokensOf(calls, settled, source, running, meter) {
-  if (!settled) return Number.isFinite(running) ? derived(running, runningSrc(meter)) : counting(source, SETTLED_WHEN)
+function tokensOf(calls, settlement, source, running, meter) {
+  if (settlement?.problem) return unavailable(settlement.problem, source)
+  if (!settlement) return Number.isFinite(running) ? derived(running, runningSrc(meter)) : counting(source, SETTLED_WHEN)
   if (!calls.length) return unavailable('no settled call for this step', source)
   return available(calls.reduce((sum, c) => sum + c.tokens, 0), source)
 }
 
-function splitOf(calls, split) {
+function splitOf(calls, split, problem) {
   if (!split) return notApplicable('no session transcripts given')
   if (split.error) return unavailable(`measure-spawn could not read the transcripts: ${split.error}`)
-  if (!calls.length) return unavailable('no settled call to look up')
+  if (!calls.length) return unavailable(problem ?? 'no settled call to look up')
   const rows = calls.map(c => split.rows.get(c.agentId))
   if (rows.some(r => !r)) return unavailable('agent transcript not found in --transcripts')
   const sum = key => rows.reduce((acc, r) => acc + r[key], 0)
@@ -111,11 +112,12 @@ function modelOf(teamMode, duty, splitField) {
   return unavailable('no staffing entry in profiles/team-mode.json')
 }
 
-function execState(result, events, id, live, plan, problems) {
+function execState(result, events, id, live, plan, problems, unsettled) {
   if (result?.workerStatus === 'skipped' || result?.workerStatus === 'check_only' || (!result && plan.checkOnly === true)) return 'notRun'
   if (result) return WORKER[result.workerStatus] ?? 'failed'
   if (problems.ret) return 'unreadable'
   if (live?.windows.exec) return live.active && live.step === 'exec' ? 'running' : 'returned'
+  if (unsettled) return 'unreadable'
   const own = events.filter(e => e.assignmentId?.startsWith(`${id}.exec.`))
   return own.some(e => e.type === 'start') ? 'running' : 'pending'
 }
@@ -156,7 +158,7 @@ const SETTLE_SRC = 'settlement.json calls[] (input+cache_creation)'
 
 function engineStep(c, duty, wrapper, wrapperKey, outputKey) {
   const calls = settledCalls(c.run.settlement, c.id, duty)
-  const split = splitOf(calls, c.run.split)
+  const split = splitOf(calls, c.run.split, c.run.settlement?.problem)
   const activity = activityOf(c.run.log, wrapper, c.live ? c.live.windows[duty] ?? NO_WINDOW : c.run.window)
   return {
     wrapper: wrapper ? available(wrapper, `batch.json args.plan[].${wrapperKey}`) : unavailable('no plan entry'),
@@ -164,7 +166,7 @@ function engineStep(c, duty, wrapper, wrapperKey, outputKey) {
     event: { text: c.run.settlement?.problem ? 'Unavailable' : eventText(c.events, `${c.id}.${duty}.${c.result?.attempts ?? 1}`), at: activity.at, atKind: 'first-tool-call' },
     elapsedMs: activity.elapsedMs,
     runningSince: c.live && c[duty] === 'running' && c.run.phase === 'open' ? activity.at : notApplicable('the step is not running'),
-    tokens: tokensOf(calls, Boolean(c.run.settlement), SETTLE_SRC, c.running?.[duty], c.run.running),
+    tokens: tokensOf(calls, c.run.settlement, SETTLE_SRC, c.running?.[duty], c.run.running),
     outputTokens: c.result ? available(c.result[outputKey], `return.json results[].${outputKey} (engine output meter)`) : c.noResult,
     split,
   }
@@ -246,8 +248,8 @@ function context(spec, run) {
   const commit = (run.commits?.commits ?? []).find(c => c.ticket === id && /^[a-f0-9]{40}$/.test(c.sha ?? '')) ?? null
   const events = journalOf(run.settlement, id)
   const plan = run.batch.args?.plan?.find(p => p.ticket === id) ?? {}
-  const exec = execState(result, events, id, live, plan, run.problems), noResult = unavailable(run.problems.ret ?? 'no engine result yet')
-  const status = statusOf({ result, afterTicket, committed: Boolean(commit), phase: run.phase, live, problems: run.problems })
+  const exec = execState(result, events, id, live, plan, run.problems, run.settlement?.problem), noResult = unavailable(run.problems.ret ?? 'no engine result yet')
+  const status = statusOf({ result, afterTicket, committed: Boolean(commit), phase: run.phase, live })
   return {
     id, spec, run, result, afterTicket, commit, events, exec, live, running: run.running?.byTicket.get(id) ?? null,
     check: checkState(result, exec, live, run.problems),
