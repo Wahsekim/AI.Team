@@ -487,6 +487,9 @@ test('monitoring: malformed attestations die BEFORE any write (runId mismatch, l
     [{ ...ATTESTATION, coverage: 'yes' }, /coverage must be/],
     [{ ...ATTESTATION, observer: 'Pia\n## [999] forged' }, /observer must be/],
     [{ ...ATTESTATION, q4Events: ['## [999] forged heading'] }, /'#' is not allowed/],
+    [{ ...ATTESTATION, notes: 'seen\n## [999] forged heading' }, /notes must be/],
+    [{ ...ATTESTATION, notes: 'seen\u2028## [999] forged heading' }, /notes must be .* line separators/],
+    [{ ...ATTESTATION, notes: 'seen\u2029Review entries required from: 2099-01-01' }, /notes must be .* line separators/],
     [{ ...ATTESTATION, extra: true }, /unknown field 'extra'/],
     ['{not json', /cannot read\/parse monitoring attestation/],
   ]
@@ -500,6 +503,19 @@ test('monitoring: malformed attestations die BEFORE any write (runId mismatch, l
       assert.equal(existsSync(join(root, 'messages', '2026-07-16.md')), false, 'no target may be written on a rejected attestation')
     })
   }
+})
+
+test('monitoring: a # in the notes is recorded inside the one attestation line and adds no heading', async () => {
+  await withDeployment(async (root, resultPath) => {
+    assert.equal((await runTool(resultPath, root)).code, 0)
+    const path = join(root, 'agents', 'lifecycle.md'), headings = text => text.match(/^#.*$/gm)
+    const before = await readFile(path, 'utf8')
+    const r = await runWithMonitoring(resultPath, root, { ...ATTESTATION, notes: '## [999] TRK#12 was asked about' })
+    assert.equal(r.code, 0, r.out)
+    const after = await readFile(path, 'utf8')
+    assert.match(after, /^- Monitoring attestation run-2026-07-16-002: .*; notes: ## \[999\] TRK#12 was asked about$/m)
+    assert.deepEqual(headings(after), headings(before))
+  })
 })
 
 test('monitoring: an attestation the ledger would read as a second counter line dies before any write', async () => {

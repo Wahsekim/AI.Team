@@ -49,12 +49,50 @@ test('a coverage the reconciler does not know is refused with the ones it takes,
   assert.equal(existsSync(file), false);
 });
 
-test('a # in the notes is refused before anything is written, with the reason the reconciler gives', async t => {
+const reconcile = (f, file) => spawnSync(process.execPath, [join(f.kit, 'scripts/reconcile-run.mjs'), join(f.root, 'rw-batch-return.json'), f.root, '--monitoring', file], { encoding: 'utf8' });
+
+test('a ticket id with a # in the notes reaches the ledger as written, and a replay finds it there', async t => {
+  const { f, open } = await closed(t), file = join(f.base, 'ATTESTATION.json');
+  const run = attest(f, file, '--instance', f.root, ...judgment, '--notes', 'the owner asked about TRK#12');
+  assert.equal(run.status, 0, run.stderr);
+  const reconciled = reconcile(f, file);
+  assert.equal(reconciled.status, 0, reconciled.stderr + reconciled.stdout);
+  assert.match(f.read('agents/lifecycle.md'), new RegExp(`^- Monitoring attestation ${open.runId}: .*; notes: the owner asked about TRK#12$`, 'm'));
+  const replay = reconcile(f, file);
+  assert.equal(replay.status, 0, replay.stderr); assert.match(replay.stdout, /ALREADY-RECONCILED/);
+});
+
+test('a # outside the notes is refused before anything is written, and the refusal names the notes', async t => {
   const { f } = await closed(t), file = join(f.base, 'ATTESTATION.json');
-  const run = attest(f, file, '--instance', f.root, ...judgment, '--notes', 'see ticket #12');
-  assert.equal(run.status, 2);
-  assert.match(run.stderr, /'#' is not allowed/);
-  assert.equal(existsSync(file), false);
+  for (const judged of [[...judgment, '--q4', 'asked about TRK#12'], [...judgment, '--q3', 'TRK#12 stopped'], ['--observer', 'Pia #2', '--coverage', 'attended']]) {
+    const run = attest(f, file, '--instance', f.root, ...judged);
+    assert.equal(run.status, 2, run.stdout);
+    assert.match(run.stderr, /'#' is not allowed in the observer or an event.*in the notes.*run attest again/);
+    assert.equal(existsSync(file), false);
+  }
+});
+
+test('a refused attest leaves an earlier valid attestation as it was, and the reconciler still accepts it', async t => {
+  const { f } = await closed(t), file = join(f.base, 'ATTESTATION.json');
+  assert.equal(attest(f, file, '--instance', f.root, ...judgment).status, 0);
+  const earlier = readFileSync(file, 'utf8');
+  assert.equal(attest(f, file, '--instance', f.root, ...judgment, '--q4', 'asked about TRK#12').status, 2);
+  assert.equal(readFileSync(file, 'utf8'), earlier);
+  const reconciled = reconcile(f, file);
+  assert.equal(reconciled.status, 0, reconciled.stderr + reconciled.stdout);
+});
+
+test('a refused attest over the attestation of another run says that file is unchanged', async t => {
+  const { f } = await closed(t), file = join(f.base, 'ATTESTATION.json');
+  assert.equal(attest(f, file, '--instance', f.root, ...judgment).status, 0);
+  const other = JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), runId: 'run-earlier-01' });
+  writeFileSync(file, other);
+  const before = reconcile(f, file);
+  const run = attest(f, file, '--instance', f.root, ...judgment, '--q4', 'asked about TRK#12');
+  assert.equal(run.status, 2); assert.match(run.stderr, /ATTESTATION\.json is unchanged/);
+  assert.equal(readFileSync(file, 'utf8'), other);
+  const after = reconcile(f, file);
+  assert.deepEqual([after.status, after.stderr], [before.status, before.stderr]);
 });
 
 test('a batch that after has not closed has no interval to attest: refused, nothing written', async t => {
