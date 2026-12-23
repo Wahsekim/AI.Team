@@ -167,14 +167,53 @@ test('a transcript shared by two kinds of review is counted in the order the rev
   assert.deepEqual(rowsOf(inst), [row('architect', 'periodic', { tokens: 30000 }), row('architect', 'scan', { tokens: 40000 })])
 })
 
-test('a later unmeasured review of another kind stays not measured, and an earlier one is covered', () => {
+test('an unmeasured review stays not measured beside a measured one of another kind, and a later reading that holds both is not measured either', () => {
   const later = instance(), earlier = instance()
   onOne(later, 'scan', '09', 40000)
   onOne(later, 'periodic', '10', null)
   onOne(earlier, 'scan', '10', 40000)
   onOne(earlier, 'periodic', '09', null)
   assert.deepEqual(rowsOf(later), [row('architect', 'periodic', { unmeasured: 1 }), row('architect', 'scan', { tokens: 40000 })])
-  assert.deepEqual(rowsOf(earlier), [row('architect', 'periodic', { tokens: 0 }), row('architect', 'scan', { tokens: 40000 })])
+  assert.deepEqual(rowsOf(earlier), [row('architect', 'periodic', { unmeasured: 1 }), row('architect', 'scan', { unmeasured: 1 })])
+})
+
+test('an unmeasured scan before a measured periodic review on its transcript shows no tokens per upheld finding', () => {
+  const inst = instance()
+  onOne(inst, 'scan', '09', null, { candidates: [{ id: 'C-1' }] })
+  onOne(inst, 'periodic', '10', 70000)
+  addLine(inst, 'scan-decisions', 'scan-decision', { scan: 'scan-1', candidate: 'C-1', outcome: 'queued' })
+  assert.deepEqual(rowsOf(inst), [row('architect', 'periodic', { unmeasured: 1 }), row('architect', 'scan', { unmeasured: 1, raised: 1, upheld: 1 })])
+  assert.deepEqual(cellsOf(page(inst)).map(cells => [cells[3], cells[6]]), [['–, 1 call not measured', '–'], ['–, 1 call not measured', '–']])
+})
+
+// Each case: the readings of one transcript in time order, then [tokens, calls not measured] of each row.
+for (const [name, readings, expected] of [
+  ['a reading of the same row covers the unmeasured one before it', [['scan', null], ['scan', 70000]], { scan: [70000, 0] }],
+  ['a falling reading with nothing after it is not measured', [['scan', 70000], ['scan', 40000]], { scan: [70000, 1] }],
+  ['a falling reading is covered when its row recovers', [['scan', 70000], ['scan', 40000], ['scan', 90000]], { scan: [90000, 0] }],
+  ['a falling reading that recovers in another row leaves both not measured', [['scan', 70000], ['scan', 40000], ['periodic', 90000]], { scan: [70000, 1], periodic: [null, 1] }],
+  ['two measured rows each get what they added', [['scan', 40000], ['periodic', 70000]], { scan: [40000, 0], periodic: [30000, 0] }],
+  ['an unmeasured row between two attempts of another leaves all three not measured', [['scan', null], ['periodic', null], ['scan', 90000]], { scan: [null, 2], periodic: [null, 1] }],
+  ['an attempt is not covered by a reading that also holds an earlier row', [['periodic', null], ['scan', null], ['scan', 90000]], { scan: [null, 2], periodic: [null, 1] }],
+  ['a reading after a shared one is measured again', [['scan', null], ['periodic', 70000], ['scan', 90000]], { scan: [20000, 1], periodic: [null, 1] }],
+]) test(`on one transcript, ${name}`, () => {
+  const inst = instance()
+  for (const [i, [kind, tokens]] of readings.entries()) onOne(inst, kind, `0${i + 1}`, tokens, { attempt: i + 1, briefAttempt: i + 1 })
+  assert.deepEqual(Object.fromEntries(rowsOf(inst).map(entry => [entry.kind, [entry.tokens, entry.unmeasured]])), expected)
+})
+
+test('another reviewer on the transcript is another row, whatever the kind', () => {
+  const inst = instance()
+  onOne(inst, 'periodic', '09', null, { reviewer: 'security' })
+  onOne(inst, 'periodic', '10', 70000)
+  assert.deepEqual(rowsOf(inst), [row('architect', 'periodic', { unmeasured: 1 }), row('security', 'periodic', { unmeasured: 1 })])
+})
+
+test('lines with no transcript are each measured on their own', () => {
+  const inst = instance()
+  for (const [i, tokens] of [null, 70000, 40000].entries()) onOne(inst, 'scan', `0${i + 1}`, tokens, { attempt: i + 1, briefAttempt: i + 1, transcript: null })
+  onOne(inst, 'periodic', '04', 50000, { transcript: null })
+  assert.deepEqual(rowsOf(inst), [row('architect', 'periodic', { tokens: 50000 }), row('architect', 'scan', { calls: 3, tokens: 110000, unmeasured: 1 })])
 })
 
 test('a reading lower than an earlier one on the same transcript is not measured, and the ratio says at least', () => {

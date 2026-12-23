@@ -191,7 +191,10 @@ decision on it is `queued`.
 RED or AMBER, or of a LOW one. A periodic or outside row with findings says "not recorded" and has no figure per upheld
 finding. A call without measured tokens (a batch not metered or not settled, a
 dispatch that left no transcript, a figure lower than an earlier one on the same
-transcript) is counted as not measured. A record that was
+transcript) is counted as not measured. When calls of
+different rows share a transcript and one has no measured tokens, the next
+figure can hold the tokens of both rows. Every call in such a figure is counted
+as not measured. A record that was
 changed or cannot be read is left out and named under the table. When that
 record is a `settlement.json`, the run's calls and findings still count and its
 calls are not measured.

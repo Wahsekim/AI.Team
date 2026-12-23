@@ -53,21 +53,31 @@ function batchCalls({ entries, settlement }) {
   return [...calls, ...unanswered]
 }
 
-// A line's `tokens` is the whole usage of its transcript so far, so a resumed reviewer adds only what its earlier attempts did not count.
-function lineTokens(line, i, lines) {
-  const measured = list => list.filter(other => line.transcript && other.transcript?.file === line.transcript.file && Number.isSafeInteger(other.tokens)).map(other => other.tokens)
-  const before = Math.max(0, ...measured(lines.slice(0, i)))
-  // A transcript only grows, so a reading below an earlier one is no measurement.
-  if (Number.isSafeInteger(line.tokens) && line.tokens >= before) return line.tokens - before
-  return measured(lines.slice(i + 1)).some(tokens => tokens >= before) ? 0 : null
+const rowKey = ({ reviewer, kind, external }) => `${KINDS.indexOf(kind)} ${reviewer} ${Number(external)}`
+
+// `calls`: those of one transcript in time order, where `tokens` is the whole usage of the transcript so far -> the tokens each call added.
+function addedTokens(calls) {
+  const added = []
+  let counted = 0, open = []
+  for (const call of calls) {
+    open.push(call)
+    // A transcript only grows, so a reading below an earlier one is no measurement.
+    if (!Number.isSafeInteger(call.tokens) || call.tokens < counted) continue
+    // A reading holds every call since the last one, and no record splits it between rows.
+    const oneRow = open.every(other => rowKey(other) === rowKey(call)), spent = call.tokens - counted
+    added.push(...open.map(other => (oneRow ? (other === call ? spent : 0) : null)))
+    counted = call.tokens
+    open = []
+  }
+  return [...added, ...open.map(() => null)]
 }
 
-function lineCall(line, decided, tokens) {
+function lineCall(line, decided) {
   const kind = KIND_OF_LINE[line.stage]
   const findings = kind === 'scan'
     ? (line.candidates ?? []).map(({ id }) => (decided ? FATE_OF_CANDIDATE[decisionOf(decided, line.id, id)?.outcome] ?? 'pending' : 'not-recorded'))
     : line.findings.filter(finding => finding.verdict !== 'AMBER').map(() => 'not-recorded')
-  return { reviewer: line.reviewer, kind, external: false, outcome: line.outcome, tokens, findings, low: line.findings.filter(finding => finding.verdict === 'AMBER').length }
+  return { reviewer: line.reviewer, kind, external: false, outcome: line.outcome, tokens: line.tokens, findings, low: line.findings.filter(finding => finding.verdict === 'AMBER').length }
 }
 
 function rowOf(calls) {
@@ -87,7 +97,11 @@ export function yieldRows({ runs, lines, decided }) {
   const dispatched = lines.filter(line => line.briefAttempt !== null)
   // One transcript can be in several ledgers, so file order is not time order; lines with the same or no `at` keep it.
   const inTime = dispatched.toSorted((a, b) => (a.at ?? '').localeCompare(b.at ?? ''))
-  const calls = [...runs.flatMap(batchCalls), ...inTime.map((line, i) => lineCall(line, decided, lineTokens(line, i, inTime)))]
-  const groups = Map.groupBy(calls, call => `${KINDS.indexOf(call.kind)} ${call.reviewer} ${Number(call.external)}`)
+  // A line with no transcript shares its reading with no other line.
+  const lineCalls = [...Map.groupBy(inTime, line => line.transcript?.file ?? line).values()].flatMap(shared => {
+    const read = shared.map(line => lineCall(line, decided)), added = addedTokens(read)
+    return read.map((call, i) => ({ ...call, tokens: added[i] }))
+  })
+  const groups = Map.groupBy([...runs.flatMap(batchCalls), ...lineCalls], rowKey)
   return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([, group]) => rowOf(group))
 }
