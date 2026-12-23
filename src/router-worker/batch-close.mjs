@@ -84,7 +84,8 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     // accountRun applies the same rule to arguments frozen with standingBatch, so its blockers name the Guardian exactly when this holds the commits.
     const guardian = result.guardian ?? {}, hold = guardianHold(result, batch.args.standingBatch === true);
     if (hold) findings.push({ code: 'GUARDIAN_NOT_CLEAN', status: plain(guardian.status ?? 'none'), verdict: plain(guardian.verdict ?? 'none'), ...(hold.gateFault ? { budgetGate: 'inconsistent' } : {}) });
-    else if (guardian.verdict !== 'clean') findings.push({ code: 'GUARDIAN_ATTENTION', verdict: plain(guardian.verdict ?? 'none'), missedHaltRisk: guardian.missedHaltRisk === true, budgetGateCorrect: guardian.budgetGateCorrect === true });
+    else if (guardian.verdict !== 'clean') findings.push({ code: 'GUARDIAN_ATTENTION', verdict: plain(guardian.verdict ?? 'none'), missedHaltRisk: guardian.missedHaltRisk === true, budgetGateCorrect: guardian.budgetGateCorrect === true,
+      ...(result.budgetStatus?.unmeasured ? { budgetGateUnverified: plain(result.budgetStatus.unmeasured.cause ?? 'unknown') } : {}) });
     // ADR 0010, amendment of 2026-12-10: the code's reading of the run beside the Guardian's flags, which still hold as above. A batch an earlier kit opened is closed by the earlier rule.
     const runCheck = batch.runFaultJudged === true ? { fault: runFaultOf(result, batch.args.standingBatch === true),
       guardian: Object.fromEntries(['runawayDetected', 'droppedFixRetest', 'missedHaltRisk'].map(flag => [flag, typeof guardian[flag] === 'boolean' ? guardian[flag] : null])) } : null;

@@ -111,14 +111,25 @@ const externalSaid = external => (!external ? '' : external.problem ? `; externa
 // How many of the batch's tickets were frozen with a kit method, from the choice before recorded for each; the owner adjusts method use from it.
 const methodsSelected = tickets => tickets.some(entry => entry?.methods) ? `methods selected: ${tickets.filter(entry => Object.values(entry?.methods ?? {}).some(choice => choice !== 'none')).length} of ${tickets.length} tickets`
   : 'methods selected: not recorded (the batch opened before the kit recorded them)';
+// The two findings the engine itself writes about a gate it could not verify: any other entry may be a ground of the Guardian's own.
+const GATE_FINDINGS = [/^budget-gate-unverified:resumed-run: /, /^guardian verdict 'clean' without all four flags /];
+const onlyTheGate = guardian => guardian?.budgetGateCorrect === false && ['runawayDetected', 'missedHaltRisk', 'droppedFixRetest'].every(flag => guardian[flag] === false)
+  && [guardian.findings, guardian.newPatternCandidates].every(Array.isArray) && !guardian.newPatternCandidates.length && guardian.findings.every(finding => GATE_FINDINGS.some(own => own.test(finding)));
+// The output is not measured whole for the cut agents alone: any other reading, and a missing one, stays a ground of its own.
+const onlyTheCut = findings => { const cut = findings.filter(finding => finding.code === 'CALL_ABANDONED').map(finding => finding.agentId), unread = findings.filter(finding => finding.code === 'OUTPUT_NOT_MEASURED');
+  return unread.length > 0 && unread.every(finding => Array.isArray(finding.readings) && finding.readings.every(entry => entry.reading === 'partial' && cut.includes(entry.agentId))); };
+const resumeCaused = (result, findings) => result?.budgetStatus?.unmeasured?.cause === 'resumed-run'
+  ? ['CALL_ABANDONED', ...(onlyTheGate(result.guardian) ? ['GUARDIAN_ATTENTION'] : []), ...(onlyTheCut(findings) ? ['OUTPUT_NOT_MEASURED'] : [])] : [];
 // The batch's own coaching triggers (agents/pm.md step 14). The settlement holds no estimate, so a limit reached stands for variance.
-function coachingTriggers({ after, limits, findings, kept }) {
-  const codes = [...new Set([...(after.findings ?? []), ...findings].map(finding => finding.code))];
+function coachingTriggers({ after, limits, findings, kept, result }) {
+  const all = [...new Set([...(after.findings ?? []), ...findings].map(finding => finding.code))], resumed = resumeCaused(result, findings);
+  const codes = all.filter(code => !resumed.includes(code)), leftOut = all.filter(code => resumed.includes(code));
   const reviews = (kept?.entries ?? []).flatMap(entry => [...(entry.outcome === 'refused' ? [`${entry.reviewer} attempt ${entry.attempt} refused`] : []),
     ...(entry.provisional ? [] : entry.tickets ?? []).filter(item => item.verdict !== 'passed').map(item => `${item.id} ${item.verdict} by ${entry.reviewer}`)]);
-  return [limits.length ? { code: 'LIMIT_REACHED', detail: limits.map(entry => entry.limit).join(', ') } : null,
+  const triggers = [limits.length ? { code: 'LIMIT_REACHED', detail: limits.map(entry => entry.limit).join(', ') } : null,
     codes.length ? { code: 'BATCH_FINDINGS', detail: codes.join(', ') } : null,
     reviews.length ? { code: 'REVIEW_NOT_PASSED', detail: reviews.join('; ') } : null].filter(Boolean);
+  return { triggers, ...(leftOut.length ? { leftOut: { codes: leftOut, reason: 'the run was resumed after a stop, and these findings have no other cause: they are no lesson for the team' } } : {}) };
 }
 const OPEN = ['new', 'worse', 'same'];
 const signalsSaid = ({ signals, signalsProblem }, news) => signals ? `signals ${news} news of ${signals.filter(signal => OPEN.includes(signal.state)).length} open` : `signals not computed: ${plain(signalsProblem)}`;
@@ -129,11 +140,11 @@ const registerSaid = register => (register.added === null ? `; findings register
 const upkeepSaid = ({ upkeep: { coaching, hardening, ignored, ...rest }, news }) => `coaching ${coaching.due ? `due (${[...coaching.triggers.map(item => item.code), ...coaching.queued.map(item => `queued from ${item.runId}`)].join(', ')})` : 'not due'}; hardening ${hardening.committedTicketsSinceReset} of ${hardening.interval} committed ticket(s)${hardening.due ? ', due' : ''}${/^enabled\b/.test(hardening.workflow) ? '' : ` (WF-18 ${plain(hardening.workflow)})`}${ignored ? `; ignored ${ignored.join(', ')} in memory/pm.md` : ''}; ${signalsSaid(rest, news)}${effectsSaid(rest)}`;
 // The upkeep of a settlement, with the signals and the effects as of its batch computed from `records` (signalsAtSettle). Neither ever
 // costs a team its settlement: what cannot be computed has its problem recorded in its place.
-function upkeepAt({ instance, runId, triggers, records }) {
+function upkeepAt({ instance, runId, own: { triggers, leftOut }, records }) {
   let found;
   try { found = signalsAtSettle({ instance, runId, records }); } catch (error) { const problem = String(error?.message ?? error); found = { signals: null, news: [], problem, effects: { effects: null, problem } }; }
   const upkeep = upkeepOf({ instance, runId, triggers: [...triggers, signalsTrigger(found.news)].filter(Boolean) }), { effects } = found;
-  return { upkeep: { ...upkeep, signals: found.signals, ...(found.problem ? { signalsProblem: found.problem } : {}), effects: effects.effects, ...(effects.problem ? { effectsProblem: effects.problem } : {}) }, news: found.news.length };
+  return { upkeep: { ...upkeep, ...(leftOut ? { coaching: { ...upkeep.coaching, leftOut } } : {}), signals: found.signals, ...(found.problem ? { signalsProblem: found.problem } : {}), effects: effects.effects, ...(effects.problem ? { effectsProblem: effects.problem } : {}) }, news: found.news.length };
 }
 // A batch marked not metered still fires its coaching triggers from its records; only a limit reached needs the meter.
 function unmeteredUpkeep({ instance, folder, names, id, draft }) {
@@ -142,7 +153,7 @@ function unmeteredUpkeep({ instance, folder, names, id, draft }) {
     && (!kept || (kept.runId === batch.runId && Array.isArray(kept.entries) && kept.entries.every(entry => intact(entry, 'review-verdict') && entry.runId === batch.runId)));
   const notJudged = ['LIMIT_REACHED: the batch was not metered, so no usage was set against its authorizations',
     ...(readable ? [] : ['BATCH_FINDINGS and REVIEW_NOT_PASSED: the records of after or of the review were missing or changed'])];
-  const { upkeep, news } = upkeepAt({ instance, runId: id, triggers: readable ? coachingTriggers({ after, limits: [], findings: [], kept }) : [],
+  const { upkeep, news } = upkeepAt({ instance, runId: id, own: readable ? coachingTriggers({ after, limits: [], findings: [], kept, result: result && digest(result) === after.returnDigest ? result : null }) : { triggers: [] },
     records: { batch, after, result, settlement: { ...draft, digest: digest(draft) } } });
   return { upkeep: { ...upkeep, coaching: { ...upkeep.coaching, notJudged } }, news, register: registerAtSettle({ instance, runId: id, batch: readable ? batch : null, after: readable ? after : null }) };
 }
@@ -193,7 +204,7 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
     const draft = { schemaVersion: 1, stage: 'batch-settled', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, settledAt: new Date().toISOString(), status: settled.status === 'clear' && !findings.length && !over.length && !external?.problem ? 'clear' : 'review',
       tickets, limits, calls: withSearches({ after, calls: settled.calls }), reviews, reviewCost, ...(external ? { external } : {}), mainSessionTokens: Number.isSafeInteger(meter?.session?.harnessEq) ? meter.session.harnessEq : null,
       findings, run: settled.run, ticketRecords: settled.ticketRecords, journalSource: 'reconstructed-after-run', methods: methodsSelected(batch.tickets), ...(exits ? { exitNotes: exits } : {}) };
-    const { upkeep, news } = upkeepAt({ instance, runId: batch.runId, triggers: coachingTriggers({ after, limits: limits.filter(entry => !unmeasured.includes(entry)), findings, kept }),
+    const { upkeep, news } = upkeepAt({ instance, runId: batch.runId, own: coachingTriggers({ after, limits: limits.filter(entry => !unmeasured.includes(entry)), findings, kept, result }),
       records: { batch, after, result, settlement: { ...draft, digest: digest(draft) } } });
     const register = registerAtSettle({ instance, runId: batch.runId, batch, after });
     const body = { ...draft, upkeep, register, delivery: deliveryOf(instance) };

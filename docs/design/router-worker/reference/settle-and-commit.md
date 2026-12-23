@@ -37,7 +37,9 @@ settlement: in the batch's archive folder once the batch is archived.
    agent that did not finish (`finished: false`) and is followed by an agent
    of the same wrapper is set aside as the finding `CALL_ABANDONED`: the
    ticket (`null` for the Guardian), duty and attempt of the call run again,
-   the stopped agent's `agentId` and its `tokens`. Those tokens are in no
+   the stopped agent's `agentId` and its `tokens`, and `rerun`: `completed`
+   when the agent that ran the call again finished, `not-completed` when it did
+   not, `unknown` when the meter does not say. Those tokens are in no
    ticket's usage and no `input+cache_creation` total of the run. Any other
    difference is refused.
 4. A call whose transcript does not carry the brief frozen for it is a
@@ -59,7 +61,9 @@ settlement: in the batch's archive folder once the batch is archived.
    part alone reaches the stop line. Otherwise `reached` is `null` and the run
    gate is `unknown` (`output-not-measured`). So a run with a `CALL_ABANDONED`
    never settles with a clear gate. Commits already made are not undone, so settle a
-   resumed batch before `commit` when the whole spend is to be known first.
+   resumed batch before `commit` when the whole spend is to be known first. What
+   the PM does next: "A batch in review after a resumed run" in
+   [stopping-and-resuming.md](stopping-and-resuming.md).
 6. Per ticket: tokens spent, tokens authorized, and a gate that is `blocked`
    when the authorization is used up. The Guardian's usage is compared with its
    own figure.
@@ -110,6 +114,13 @@ during the call. A judged call the meter does not hold is a finding,
 missing is refused. A call the external reviewer answered is no kit call: its
 row has `provider`, and its usage is in `external` (see "Routing of a batch
 review", Accounting).
+
+`settle` prints `reviewRoutes` beside the record, one line per entry of
+`reviews`: whether the external or the internal reviewer made it, and, for an
+internal review in place of the external one, the recorded cause. The PM gives
+these lines to the owner with the result of the batch. A batch with no entry
+in `reviews` prints none. The lines are not sealed: the record holds the same facts in
+`reviews[].provider` and `reviews[].fallback`.
 
 `settle` takes no lock. With `--run` it settles an archived batch, committed
 or abandoned; without it, a batch whose archive already exists is settled in
@@ -197,6 +208,18 @@ above it.
   `last_coaching_lifecycle_entry` to the Coach's entry and
   `coaching_triggers_queued` to 0. That drains the queue: the next
   settle lists no batch opened before it.
+- **`coaching.leftOut`**: the codes that only a resume caused, and the reason.
+  They stay in the findings and are not counted in `BATCH_FINDINGS`. It is
+  there only when the engine's return gives `budgetStatus.unmeasured.cause` as
+  `resumed-run`. `CALL_ABANDONED` is then left out. `GUARDIAN_ATTENTION` is left
+  out only when the unverified budget gate is its sole ground: every other flag
+  is `false`, there is no new pattern candidate, and each entry of
+  `guardian.findings` is one the engine wrote about the gate. A finding in the
+  Guardian's own words keeps the code in the trigger. `OUTPUT_NOT_MEASURED`
+  comes with every `CALL_ABANDONED`; it is left out only when each of its
+  readings is `partial` and belongs to an agent a `CALL_ABANDONED` names. A
+  missing reading, or a reading of any other agent, keeps it in the trigger.
+  Every other code counts.
 - **`signals`**: the kit's signals as of this batch
   ([At settle](../../../kit-signals.md#at-settle)); an empty list for a smoke
   batch or one not in the history. When they cannot be computed, `signals` is

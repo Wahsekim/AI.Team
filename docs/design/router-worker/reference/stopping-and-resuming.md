@@ -259,6 +259,44 @@ operation in progress. The paths are recorded in the batch record
 (`preexisting`) and one line is appended to `pm-decisions.md`. They are to be
 kept out of the tickets' commits by the "after" command.
 
+## A batch in review after a resumed run
+
+An engine run that was stopped in a call and resumed (`resumeFromRunId`) runs
+that call again with a new agent. `settle` then records `CALL_ABANDONED` for
+the agent that was stopped, and ends with status `review` and exit 2. The spend
+of the stopped agent is never known whole, so no command turns this status into
+`clear`, and a batch is settled once.
+
+The status holds nothing. `commit`, `deliver` and the next `before` do not read
+it: `before` asks only that the batch is settled. The kit asks no decision of
+the owner for it. The PM reads the finding's `rerun`:
+
+- **`completed`.** The call ran to its end the second time. The work is judged
+  as in any batch, and only the spend of the stopped agent is unknown. The PM
+  tells the owner that the settled spend is a lower bound, does what
+  `upkeep.next` says, and goes on: `commit` if it was not run yet, then
+  `deliver`.
+- **`not-completed`.** The second agent did not finish either, so the meter does
+  not show that the duty ran to its end. The PM reads the ticket's status in the
+  record of `after`. A ticket that did not pass is not committed: its work is a
+  patch, or `left` saves it, and a later batch takes it up with `resume` and
+  `replan` (see "Resuming left work"). When the Guardian gave no answer, `after`
+  already held every commit (`GUARDIAN_NOT_CLEAN`), and `abort` archives the batch.
+- **`unknown`.** The meter does not say whether the second agent finished. The PM
+  does as for `not-completed`.
+
+A call that was cut and never run again gets no `CALL_ABANDONED`. When the
+engine recorded it as a call with no result, it is an entry of `calls` with
+`finished: false`, the run gate is `unknown` (`ticket-gate-unknown:<ticket>`)
+and the status is `review`. The path is that of `not-completed`. When the
+return does not hold the call, `settle` refuses the meter ("The metered agents are not
+the calls of this run, in order") and writes nothing. The batch is then marked with
+`settle --not-metered "<reason>"`, and the next `before` accepts that mark.
+
+With `OUTPUT_STOP_LINE_REACHED` beside the finding, the part that was read
+already reached the stop line. The commits still stand. The owner decides
+whether the limits change (see "What decides the limits").
+
 ## Resuming left work
 
 A worker can end without a verdict and leave its work in the product's work

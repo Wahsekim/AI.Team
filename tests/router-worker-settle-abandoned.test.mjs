@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { settleBatch } from '../src/router-worker/batch-settle.mjs';
+import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules, inspectRetryJournal } from '../src/router-worker/retries.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { makeAgentImpl, makeBudget } from '../scripts/lib/workflow-harness.mjs';
@@ -21,14 +21,14 @@ const read = create => ({ cacheReadTokens: 0, turns: 1, firstTurn: { input: 10, 
 const notMeasured = (b, measuredTokens, readings) => ({ code: 'OUTPUT_NOT_MEASURED', unit: 'output', spentTokens: null, measuredTokens, stopLine: b.stopLine, readings });
 const NOT_THE_CALLS = /^The metered agents are not the calls of this run, in order$/;
 
-// `spends`: whether the engine's meter counts the nth call of the run.
-async function closed(t, spends = () => true) {
+// `spends`: whether the engine's meter counts the nth call of the run. `agents`: mock agents in the place of the default ones.
+async function closed(t, spends = () => true, agents = {}) {
   const f = live(t), paths = ['src/a.js', 'src/b.js', 'src/c.js'], rules = loadRetryRules(f.common);
-  const budget = makeBudget(), mock = makeAgentImpl(agentsOf(f.commands)); let calls = 0;
+  const budget = makeBudget(), mock = makeAgentImpl({ ...agentsOf(f.commands), ...agents }); let calls = 0;
   const counted = (prompt, opts) => { if (spends(++calls)) budget.bump(100); return mock(prompt, opts); };
-  const { open, guardianBrief } = await runBatch(f, paths.map((path, i) => ticket(`TK-${i + 1}`, [path])), edits(paths), {}, { worker: counted, verifier: counted, guardian: counted }, budget);
+  const { open, after, guardianBrief } = await runBatch(f, paths.map((path, i) => ticket(`TK-${i + 1}`, [path])), edits(paths), {}, { worker: counted, verifier: counted, guardian: counted }, budget);
   const code = codeReviewed(f);
-  return { rules, stopLine: open.ceiling.stopLine, ledger: f.ledger, meter: options => withRow(meterOf({ ...f, open, guardianBrief }, ENGINE, options), code), settle: meter => settleBatch({ ...f.common, meter, rules }) };
+  return { rules, after, notMetered: () => markNotMetered({ ...f.common, reason: 'the transcripts are gone' }), stopLine: open.ceiling.stopLine, ledger: f.ledger, meter: options => withRow(meterOf({ ...f, open, guardianBrief }, ENGINE, options), code), settle: meter => settleBatch({ ...f.common, meter, rules }) };
 }
 const figures = settled => ({ tickets: settled.tickets.map(entry => [entry.ticket, entry.spentTokens]), ticketTokens: settled.run.ticketTokens, guardianTokens: settled.run.guardianTokens, totalTokens: settled.run.totalTokens });
 const callsOf = settled => settled.calls.map(call => [call.ticket, call.duty, call.attempt, call.agentId]);
@@ -40,7 +40,7 @@ test('a run stopped in the third ticket\'s exec call and resumed settles on its 
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
   assert.deepEqual(figures(settled), SETTLED, 'each ticket, the Guardian and the run settle as the same run without the stopped agent');
   assert.deepEqual(callsOf(settled), CALLS);
-  assert.deepEqual(settled.findings, [{ code: 'CALL_ABANDONED', ticket: 'TK-3', duty: 'exec', attempt: 1, agentId: 'wf_1-killed0', tokens: 4010, ...read(4000) },
+  assert.deepEqual(settled.findings, [{ code: 'CALL_ABANDONED', ticket: 'TK-3', duty: 'exec', attempt: 1, agentId: 'wf_1-killed0', tokens: 4010, ...read(4000), rerun: 'completed' },
     notMeasured(b, 800, [{ agentId: 'wf_1-killed0', reading: 'partial' }])]);
   assert.equal(settled.status, 'review', 'tokens spent outside any ticket\'s ledger are for the PM to see');
   const third = inspectRetryJournal({ journal: settled.ticketRecords[2].journal, rules: b.rules });
@@ -55,8 +55,8 @@ test('a stopped check call and a stopped Guardian call, each run again, settle t
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
   assert.deepEqual(figures(settled), SETTLED); assert.deepEqual(callsOf(settled), CALLS);
   assert.deepEqual([settled.run.runGate, settled.run.reasons], ['unknown', ['output-not-measured']], 'the Guardian settled is the one that finished; what the stopped agents spent is not known whole');
-  assert.deepEqual(settled.findings, [{ code: 'CALL_ABANDONED', ticket: 'TK-3', duty: 'check', attempt: 1, agentId: 'wf_1-killed0', tokens: 3010, ...read(3000) },
-    { code: 'CALL_ABANDONED', ticket: null, duty: 'guard', attempt: null, agentId: 'wf_1-killed1', tokens: 2010, ...read(2000) },
+  assert.deepEqual(settled.findings, [{ code: 'CALL_ABANDONED', ticket: 'TK-3', duty: 'check', attempt: 1, agentId: 'wf_1-killed0', tokens: 3010, ...read(3000), rerun: 'completed' },
+    { code: 'CALL_ABANDONED', ticket: null, duty: 'guard', attempt: null, agentId: 'wf_1-killed1', tokens: 2010, ...read(2000), rerun: 'completed' },
     notMeasured(b, 900, [{ agentId: 'wf_1-killed0', reading: 'partial' }, { agentId: 'wf_1-killed1', reading: 'partial' }])]);
   assert.equal(settled.status, 'review');
 });
@@ -131,4 +131,67 @@ test('a resumed run with a call whose output the meter does not give is not clea
   assert.deepEqual([settled.run.runGate, settled.run.reasons, settled.status], ['unknown', ['output-not-measured'], 'review']);
   const whole = await closed(t), plain = whole.settle(whole.meter());
   assert.equal('wholeOutput' in plain.run, false);
+});
+
+const unfinished = (meter, agentId) => ({ ...meter, subagents: meter.subagents.map(row => row.agentId === agentId ? { ...row, finished: false } : row) });
+
+test('a stopped call whose second run did not finish either says so, and the batch stays in review', async t => {
+  const b = await closed(t), settled = b.settle(unfinished(b.meter({ killed: [[5, 5, 3000]] }), 'wf_1-check2'));
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  const cut = settled.findings.filter(finding => finding.code === 'CALL_ABANDONED');
+  assert.deepEqual(cut.map(({ ticket, duty, attempt, agentId, rerun }) => ({ ticket, duty, attempt, agentId, rerun })), [{ ticket: 'TK-3', duty: 'check', attempt: 1, agentId: 'wf_1-killed0', rerun: 'not-completed' }]);
+  assert.deepEqual([settled.status, settled.run.runGate], ['review', 'unknown']);
+});
+
+test('a call that was cut and never run again is a call of the run with no CALL_ABANDONED: its ticket did not pass, its spend is unknown and the batch is in review', async t => {
+  let checks = 0; const pass = agentsOf(['echo verified-by-kit', 'pwd']).verifier;
+  const b = await closed(t, undefined, { verifier: () => ++checks === 3 ? null : pass() }), settled = b.settle(unfinished(b.meter(), 'wf_1-check2'));
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  assert.deepEqual(b.after.tickets.map(entry => entry.status), ['passed', 'passed', 'not-passed']);
+  assert.deepEqual(settled.findings, []);
+  assert.deepEqual([settled.status, settled.run.runGate, settled.run.reasons], ['review', 'unknown', ['ticket-gate-unknown:TK-3']]);
+  assert.equal(settled.calls.find(call => call.agentId === 'wf_1-check2').finished, false);
+});
+
+const audit = (over = {}) => () => ({ runawayDetected: false, missedHaltRisk: false, budgetGateCorrect: false, droppedFixRetest: false, verdict: 'main-session-action-required', findings: [], newPatternCandidates: [], ...over });
+const attentionOf = after => after.findings.find(finding => finding.code === 'GUARDIAN_ATTENTION');
+
+test('after names the cause the engine gave for a budget gate it could not verify, and a run it measured whole has the finding it had', async t => {
+  const resumed = await closed(t, REPLAYED, { guardian: audit() });
+  assert.deepEqual(attentionOf(resumed.after), { code: 'GUARDIAN_ATTENTION', verdict: 'main-session-action-required', missedHaltRisk: false, budgetGateCorrect: false, budgetGateUnverified: 'resumed-run' });
+  const odd = await closed(t, call => call !== 3, { guardian: audit() });
+  assert.equal(attentionOf(odd.after).budgetGateUnverified, 'unknown');
+  const whole = await closed(t, undefined, { guardian: audit() });
+  assert.equal(JSON.stringify(attentionOf(whole.after)), JSON.stringify({ code: 'GUARDIAN_ATTENTION', verdict: 'main-session-action-required', missedHaltRisk: false, budgetGateCorrect: false }));
+});
+
+const batchFindings = settled => settled.upkeep.coaching.triggers.find(item => item.code === 'BATCH_FINDINGS')?.detail;
+test('findings a resume alone caused stay in the settlement and make no coaching trigger; the upkeep names the codes left out', async t => {
+  for (const guardian of [audit(), audit({ verdict: 'clean' })]) {
+    const b = await closed(t, REPLAYED, { guardian }), settled = b.settle(b.meter());
+    assert.equal(attentionOf(b.after).code, 'GUARDIAN_ATTENTION');
+    assert.deepEqual([settled.upkeep.coaching.due, settled.upkeep.coaching.triggers], [false, []]);
+    assert.deepEqual(settled.upkeep.coaching.leftOut.codes, ['GUARDIAN_ATTENTION']); assert.match(settled.upkeep.coaching.leftOut.reason, /resumed/);
+  }
+  const cut = await closed(t, REPLAYED, { guardian: audit() }), settled = cut.settle(cut.meter({ killed: [[6, 6, 2000]] }));
+  assert.deepEqual(settled.findings.map(finding => finding.code), ['CALL_ABANDONED', 'OUTPUT_NOT_MEASURED']);
+  assert.equal(batchFindings(settled), undefined, 'the only reading that is not whole is the cut agent');
+  assert.deepEqual(settled.upkeep.coaching.leftOut.codes, ['GUARDIAN_ATTENTION', 'CALL_ABANDONED', 'OUTPUT_NOT_MEASURED']);
+  const other = await closed(t, REPLAYED, { guardian: audit() }), mixed = other.settle(unfinished(other.meter({ killed: [[6, 6, 2000]] }), 'wf_1-check1'));
+  assert.equal(batchFindings(mixed), 'OUTPUT_NOT_MEASURED', 'a reading of an agent that was not cut still counts');
+  assert.deepEqual(mixed.upkeep.coaching.leftOut.codes, ['GUARDIAN_ATTENTION', 'CALL_ABANDONED']);
+});
+
+test('a Guardian with any other ground, and a cause that is not a resume, still call the coach', async t => {
+  for (const [spends, over] of [[REPLAYED, { missedHaltRisk: true }], [REPLAYED, { findings: ['the second ticket was dispatched twice'] }], [REPLAYED, { newPatternCandidates: ['a new pattern'] }],
+    [REPLAYED, { budgetGateCorrect: true }], [call => call !== 3, {}], [undefined, {}]]) {
+    const b = await closed(t, spends, { guardian: audit(over) }), settled = b.settle(b.meter());
+    assert.equal(batchFindings(settled), 'GUARDIAN_ATTENTION', JSON.stringify(over)); assert.equal('leftOut' in settled.upkeep.coaching, false);
+  }
+});
+
+test('a resumed batch marked not metered leaves the same codes out of its coaching trigger', async t => {
+  const marked = (await closed(t, REPLAYED, { guardian: audit() })).notMetered();
+  assert.equal(marked.errors, undefined, JSON.stringify(marked.errors));
+  assert.equal(batchFindings(marked), undefined); assert.deepEqual(marked.upkeep.coaching.leftOut.codes, ['GUARDIAN_ATTENTION']);
 });
