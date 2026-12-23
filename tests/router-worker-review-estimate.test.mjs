@@ -11,9 +11,9 @@ import { reviewEstimate, reviewHistory, RECENT_CALLS } from '../src/router-worke
 import { settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
-import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, codePassed, withRow } from './fixtures/router-worker/review.mjs';
 
-// Each ticket changes a path the kit's sensitive-word trigger flags for Security, and no other reviewer.
+// Each ticket changes a path the kit's sensitive-word trigger flags for Security; the code reviewer takes every ticket, so its estimate is the same.
 const flagged = (n, from = 1) => Array.from({ length: n }, (_, i) => ticket(`US-${String(from + i).padStart(2, '0')}`, [`src/auth${from + i}.js`]));
 const security = record => record.reviewEstimate.reviewers.find(entry => entry.reviewer === 'security');
 
@@ -30,8 +30,9 @@ test('6 flagged tickets, at 240000 or 80% of the authorization, open with a warn
   assert.equal(warned.errors, undefined, JSON.stringify(warned.errors));
   assert.deepEqual(security(warned), { reviewer: 'security', tickets: ['US-01', 'US-02', 'US-03', 'US-04', 'US-05', 'US-06'], estimate: 240000, fixed: 60000, perTicket: 30000, basis: 'default', observations: 0 });
   assert.equal(warned.reviewEstimate.authorization, 300000);
-  assert.equal(warned.reviewEstimate.warnings.length, 1);
+  assert.equal(warned.reviewEstimate.warnings.length, 2);
   assert.match(warned.reviewEstimate.warnings[0], /security.*6 flagged ticket\(s\).*240000 tokens.*, 80% or more of the authorization per reviewer call of 300000/);
+  assert.match(warned.reviewEstimate.warnings[1], /code.*6 flagged ticket\(s\).*240000 tokens/);
   assert.equal(abortBatch(f.common).errors, undefined);
   const quiet = await f.before(batchOf(...flagged(2)));
   assert.equal(quiet.errors, undefined, JSON.stringify(quiet.errors));
@@ -50,8 +51,9 @@ test('the estimate follows the team\'s settled reviews: a Security call of 15000
   const { open, guardianBrief } = await runBatch(f, paths.map((path, i) => ticket(`US-0${i + 1}`, [path])), edits(paths));
   const made = f.brief('security'), transcript = transcriptOf(f, made);
   assert.equal(f.judge('security', transcript).outcome, 'accepted');
+  const code = codePassed(f);
   assert.equal(f.resolve().errors, undefined); assert.equal(f.commit().errors, undefined);
-  const base = meterOf({ ...f, open, guardianBrief }, [12000, 6000, 12000, 6000, 5000]);
+  const base = withRow(meterOf({ ...f, open, guardianBrief }, [12000, 6000, 12000, 6000, 5000]), code);
   const meter = { ...base, subagents: [...base.subagents, { agentId: 'a-review', workflowRunId: null, agentType: made.record.wrapper, file: transcript, harnessEq: 150000, finished: true }] };
   const settled = settleBatch({ ...f.common, meter, rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }), runId: open.runId });
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));

@@ -1,9 +1,8 @@
 // The external-reviewer setting of a Router/Worker team (ADR 0012, decisions 15 and 16).
 import { readFileSync, writeFileSync, mkdirSync, existsSync, lstatSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { digest } from '../loop/contracts.mjs';
-import { KIT_REVIEW } from './review-triggers.mjs';
+import { kitReviewers } from './review-triggers.mjs';
 import { PROFILED_PLATFORMS } from './codex-home.mjs';
 
 export { PROFILED_PLATFORMS };
@@ -11,12 +10,11 @@ export { PROFILED_PLATFORMS };
 export const SETTING_FILE = 'profiles/external-reviewer.json';
 // Provisional until the fixtures of decision 24 set them.
 export const TIMEOUT_SECONDS = { min: 60, max: 3600 }, PROMPT_BYTES = { min: 100000, max: 1200000 };
-export const DEFAULT_SETTING = Object.freeze({ schemaVersion: 1, enabled: true, roles: Object.freeze(['security', 'architect']), timeoutSeconds: 900, maxPromptBytes: 400000 });
+export const DEFAULT_SETTING = Object.freeze({ schemaVersion: 1, enabled: true, roles: Object.freeze(['security', 'architect', 'code']), timeoutSeconds: 900, maxPromptBytes: 400000 });
 // Decision 16. Released by the owner before the evidence of decision 24, which is collected after the release.
 export const RELEASED = true;
 
 const KEYS = Object.keys(DEFAULT_SETTING);
-const kitReviewers = () => JSON.parse(readFileSync(fileURLToPath(new URL(`../../${KIT_REVIEW}`, import.meta.url)), 'utf8')).reviewers;
 const whole = (value, { min, max }, key) => !Number.isInteger(value) ? `${key} must be a whole number` : value < min || value > max ? `${key} must be from ${min} to ${max}` : null;
 
 function problemOf(value) {
@@ -62,7 +60,7 @@ export function settingLine(setting, released = RELEASED, profiled = profiledOn(
   if (!setting.enabled) return `external reviewer off (enabled is false in ${SETTING_FILE}): all reviews internal`;
   const why = [...(released ? [] : ['not released in this kit']), ...(profiled ? [] : ['no reviewer permission profile for this platform (only macOS has one)'])];
   if (why.length) return `external reviewer on, ${why.join(', and ')}: all reviews internal`;
-  return `external reviewer on: the product snapshot may go to the external reviewer's service for the ${setting.roles.join(' and ')} reviews of a batch; to turn it off, set enabled to false in ${SETTING_FILE}`;
+  return `external reviewer on: the product snapshot may go to the external reviewer's service for the ${[setting.roles.slice(0, -1).join(', '), ...setting.roles.slice(-1)].filter(Boolean).join(' and ')} reviews of a batch; to turn it off, set enabled to false in ${SETTING_FILE}`;
 }
 
 const liveRouterWorker = instance => { try { const mode = JSON.parse(readFileSync(join(instance, 'profiles/team-mode.json'), 'utf8')); return mode?.mode === 'router-worker' && mode.status === 'live'; } catch { return false; } };

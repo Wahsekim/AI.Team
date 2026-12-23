@@ -6,7 +6,7 @@ import { rmSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { VERDICTS_FILE } from '../src/router-worker/review-judge.mjs';
 import { REVIEW_FILE } from '../src/router-worker/review-brief.mjs';
-import { ticket, live, runBatch, edits, reportOf, failing, findingOf, transcriptOf } from './fixtures/router-worker/review.mjs';
+import { ticket, live, runBatch, edits, reportOf, failing, findingOf, transcriptOf, codePassed } from './fixtures/router-worker/review.mjs';
 
 const fresh = f => { for (const path of [join(f.root, VERDICTS_FILE), join(f.root, REVIEW_FILE('security')), f.projectsRoot]) rmSync(path, { recursive: true, force: true }); };
 const SECRET = 'kit.sec.secret-in-code', ACCESS = 'kit.sec.access-check';
@@ -27,8 +27,9 @@ test('a HIGH finding of an accepted report is accepted by the author: its ticket
   assert.deepEqual(verdict.tickets[0].findings, sealed, 'the first answer is provisional: its findings have no result yet');
   assert.deepEqual(verdict.tickets[1].findings, []);
   assert.deepEqual(f.lines('reviews/tickets.jsonl'), []);
+  codePassed(f);
   assert.equal(f.resolve().errors, undefined);
-  const kept = JSON.parse(readFileSync(join(f.root, VERDICTS_FILE), 'utf8')).entries.at(-1);
+  const kept = JSON.parse(readFileSync(join(f.root, VERDICTS_FILE), 'utf8')).entries.findLast(entry => entry.reviewer === 'security');
   assert.deepEqual(kept.tickets[0].findings, sealed.map(finding => ({ ...finding, result: 'accepted-by-author' })), 'resolve keeps the results in the final verdict');
   assert.deepEqual(kept.tickets.map(item => item.low), [1, 2]);
   assert.deepEqual(f.lines('reviews/tickets.jsonl').map(line => [line.ticket, line.outcome]), [['US-01', 'rejected']]);

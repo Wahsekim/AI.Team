@@ -84,8 +84,9 @@ export async function firstCall(input) {
   const adapter = adapterOf(executable), argv = adapter.first({ dir: paths.snapshot, schema: files.schema, last: files.last });
   const judged = await launch({ input, paths, files, argv, adapter, executable, kind: 'first', entry: { briefDigest: input.briefDigest, executable: manifestOf(executable) } });
   const result = firstOf(judged, files, input.validate);
+  if (judged.unproved) return settle(result, { sealProblem: 'the end of the first call\'s process group was not established' });
   if (result.outcome !== 'answered') return settle(result);
-  return settle(result, judged.unproved ? { sealProblem: 'the end of the first call\'s process group was not established' } : sealAfter({ adapter, home, thread: result.session, ids }));
+  return settle(result, sealAfter({ adapter, home, thread: result.session, ids }));
 }
 
 function secondOf(judged, files, session, validate) {

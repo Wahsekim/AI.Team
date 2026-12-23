@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
-  "reviewers": ["security", "architect"],
+  "reviewers": ["security", "architect", "code"],
+  "periodic": ["security", "architect"],
   "triggers": [
     { "id": "kit.dependency-manifest", "reviewers": ["security", "architect"],
       "match": { "glob": ["**/package.json", "**/*.lock", "**/package-lock.json", "**/go.mod", "**/requirements*.txt", "**/pyproject.toml", "**/Cargo.toml", "**/*.csproj", "**/pnpm-lock.yaml", "**/pom.xml", "**/build.gradle", "**/build.gradle.kts", "**/.npmrc", "**/Gemfile", "**/pubspec.yaml", "**/Podfile", "**/Package.swift", "**/Package.resolved",
@@ -8,7 +9,7 @@
     { "id": "kit.sensitive-word", "reviewers": ["security"],
       "match": { "contains": ["auth", "session", "token", "crypto", "secret", "credential"] } },
     { "id": "kit.migration", "reviewers": ["architect", "security"],
-      "match": { "glob": ["**/migrations/**", "**/*.sql"] } },
+      "match": { "glob": ["**/migrations/**", "**/*.sql"], "not": ["**/*.md", "**/*.markdown"] } },
     { "id": "kit.ci-deploy", "reviewers": ["security"],
       "match": { "glob": ["**/.github/**", ".gitlab-ci.yml", "**/Dockerfile*", "**/docker-compose*", "**/deploy/**", "**/*.tf"] } },
     { "id": "kit.lint-test-config", "reviewers": ["architect"],
@@ -16,7 +17,8 @@
         "**/phpstan*.neon*", "**/pint.json", "**/.php-cs-fixer*", "**/psalm.xml*", "**/phpunit.xml*", "**/.editorconfig",
         "**/Directory.Build.props", "**/Directory.Build.targets", "**/.globalconfig", "**/*.ruleset", "**/stylecop.json", "**/*.runsettings",
         "**/ruff.toml", "**/.ruff.toml", "**/.flake8", "**/pytest.ini", "**/setup.cfg", "**/mypy.ini", "**/.mypy.ini", "**/tox.ini", "**/.pylintrc",
-        "**/.golangci.y*ml", "**/.golangci.toml", "**/.golangci.json", "**/rustfmt.toml", "**/.rustfmt.toml", "**/clippy.toml", "**/.clippy.toml"] } }
+        "**/.golangci.y*ml", "**/.golangci.toml", "**/.golangci.json", "**/rustfmt.toml", "**/.rustfmt.toml", "**/clippy.toml", "**/.clippy.toml"] } },
+    { "id": "kit.every-change", "reviewers": ["code"], "match": { "glob": ["**/*"] } }
   ],
   "rules": [
     { "id": "kit.sec.secret-in-code", "reviewer": "security", "text": "No secret, key, token or password is written in code, configuration or test data; secrets come from the environment or a secret store." },
@@ -26,7 +28,12 @@
     { "id": "kit.arch.adr", "reviewer": "architect", "text": "The change follows the ADRs of this checklist; a departure is named in the report with an ADR draft." },
     { "id": "kit.arch.boundaries", "reviewer": "architect", "text": "A module reaches another only through that module's public interface, and the change adds no dependency cycle between modules." },
     { "id": "kit.arch.migration", "reviewer": "architect", "text": "A database migration applies to the existing data and can be rolled back, or the ticket says why not." },
-    { "id": "kit.arch.control-kept", "reviewer": "architect", "text": "Lint, test and type-check configuration is not weakened: no rule disabled, threshold lowered or test skipped unless the ticket asks for it." }
+    { "id": "kit.arch.control-kept", "reviewer": "architect", "text": "Lint, test and type-check configuration is not weakened: no rule disabled, threshold lowered or test skipped unless the ticket asks for it." },
+    { "id": "kit.code.acceptance", "reviewer": "code", "text": "The change does what the ticket's goal and each acceptance clause say. A clause that nothing in the diff or the verification output supports fails." },
+    { "id": "kit.code.correctness", "reviewer": "code", "text": "The changed code gives the right result for boundary, empty and repeated input, and existing callers of what changed still work." },
+    { "id": "kit.code.concurrency", "reviewer": "code", "text": "State shared between tasks, processes or requests is not read and written in an order that can lose or duplicate work." },
+    { "id": "kit.code.error-paths", "reviewer": "code", "text": "A failure is handled or passed on. It is not swallowed, and it leaves no half-written state or open resource." },
+    { "id": "kit.code.tests", "reviewer": "code", "text": "Changed behaviour has a test that would fail if the behaviour broke, or the ticket says why there is none." }
   ],
   "adrs": []
 }

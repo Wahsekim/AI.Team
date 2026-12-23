@@ -6,7 +6,7 @@ import { writeFileSync, readFileSync, existsSync, mkdirSync, rmSync, appendFileS
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { proposeSwitch, switchMode, recoverSwitch, boundLimits } from '../src/router-worker/switch.mjs';
+import { proposeSwitch, switchMode, recoverSwitch, boundLimits, rosterWrapper } from '../src/router-worker/switch.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 import { fixture, CLI } from './fixtures/router-worker/standing-team.mjs';
 
@@ -142,6 +142,11 @@ test('CLI: the documented path, request then install from the instance root, lea
   assert.match(installed.stdout, /"from": "none"/); assert.match(installed.stdout, /"stage": "mode-switched"/);
   const validated = validate(f);
   assert.equal(validated.status, 0, 'the deployment is complete after the install');
+  for (const role of ['security', 'architect', 'code']) {
+    assert.deepEqual(rosterWrapper(f.root, role), { name: `tag-list-fixture-${role}` }, `${role} is staffed`);
+    assert.ok(f.read(`agents/${role}.md`).includes(`role_id: "${role}"`), `${role} has its role file`);
+  }
+  assert.match(f.read('.claude/agents/tag-list-fixture-code.md'), /^tools: Read, Grep, Glob$/m, 'the code reviewer is read-only');
   assert.doesNotMatch(validated.stdout, /team-mode: specialist mode is deprecated/, 'a Router/Worker team is not warned');
   assert.equal(bootstrap(f, '--mode', 'router-worker').status, 0);
   assert.equal(kitTree(f), kit, 'neither bootstrap nor install writes under kit/');

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, rmSync, cpSync, existsSync, readdirSync, appendFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { proposeSwitch, switchMode, recoverSwitch, proposeLimits, changeLimits, DEFAULT_LIMITS, AT_TERMINAL } from '../src/router-worker/switch.mjs';
+import { proposeSwitch, switchMode, recoverSwitch, proposeLimits, changeLimits, DEFAULT_LIMITS, AT_TERMINAL, rosterWrapper } from '../src/router-worker/switch.mjs';
 import { acquireLease, readLease } from '../src/router-worker/lease.mjs';
 import { readBoundary, decideCall, boundaryGap } from '../src/router-worker/write-boundary.mjs';
 import { bytesDigest, digest } from '../src/loop/contracts.mjs';
@@ -49,7 +49,7 @@ test('the switch packs the specialist team into holiday/ and makes the three wor
   assert.equal(result.stage, 'mode-switched'); assert.equal(result.mode, 'router-worker'); assert.match(result.validator, /^DEPLOYMENT-STRUCTURALLY-COMPLETE/);
   for (const path of OWN_SPECIALIST) assert.equal(bytesDigest(readFileSync(join(f.root, 'holiday/specialist', path))), packed[path], `${path} is on holiday, unchanged`);
   assert.equal(existsSync(join(f.root, 'agents/backend.md')), false, 'the delivery role is not live');
-  assert.deepEqual(f.wrappers(), ['architect', 'auditor', 'coach', 'security', 'worker-check', 'worker-exec', 'worker-guard'].map(role => `tag-list-fixture-${role}.md`).sort());
+  assert.deepEqual(f.wrappers(), ['architect', 'auditor', 'coach', 'code', 'security', 'worker-check', 'worker-exec', 'worker-guard'].map(role => `tag-list-fixture-${role}.md`).sort());
   assert.ok(!f.read('.claude/agents/tag-list-fixture-worker-exec.md').includes('Do not run from this draft'), 'the workers are live, not drafts');
   assert.match(f.read('agents/roster.md'), /\| worker-exec \|/);
   const routing = f.read('agents/router-worker-router.md');
@@ -83,6 +83,18 @@ test('switching back unpacks the specialist team exactly as it was, and Router/W
   const again = f.apply('router-worker', {});
   assert.equal(again.errors, undefined, JSON.stringify(again.errors)); assert.equal(again.mode, 'router-worker');
   assert.deepEqual(JSON.parse(f.read('profiles/team-mode.json')).staffing.exec, f.spec.profiles.exec, 'the staffing confirmed the first time is proposed again from the holiday record');
+});
+
+test('the three review roles stay staffed through a round trip of the mode switch', t => {
+  const f = fixture(t), reviewers = ['security', 'architect', 'code'];
+  const staffed = () => reviewers.map(role => [rosterWrapper(f.root, role).name, f.read(`agents/${role}.md`)]);
+  assert.equal(f.apply().errors, undefined); const before = staffed();
+  assert.deepEqual(before.map(([name]) => name), reviewers.map(role => `tag-list-fixture-${role}`));
+  assert.equal(f.apply('specialist', {}).errors, undefined);
+  assert.ok(f.read('agents/code.md'), 'the role file is shared, as the other governance role files are');
+  const again = f.apply('router-worker', {});
+  assert.equal(again.errors, undefined, JSON.stringify(again.errors)); assert.match(again.validator, /^DEPLOYMENT-STRUCTURALLY-COMPLETE/);
+  assert.deepEqual(staffed(), before);
 });
 
 test('a switch is refused, and nothing moves, when the product is dirty, a batch holds the lock, or a packed team was edited', t => {

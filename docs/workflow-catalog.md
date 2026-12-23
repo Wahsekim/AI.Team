@@ -226,8 +226,9 @@ not delete a portable workflow just because a project does not use it yet.
 ### WF-20 Auditor / Process Reviewer Loop (Mode 2 — periodic only)
 
 - Trigger: hardening counter threshold, owner request, major process ADR
-  cluster, or unresolved drift. Per-PR code review mode is RETIRED (the QA
-  verification gate covers per-change review); revive only by owner directive.
+  cluster, or unresolved drift. The Auditor does no per-change code review: in
+  a Router/Worker team the `code` reviewer does it for every batch (ADR 0011,
+  amendment of 2026-12-22).
 - Owner: Auditor.
 - Steps: review per the `agents/auditor.md` checklist — PM hygiene, handoffs,
   lifecycle quality, ADR coherence, tier-model integrity, backlog dynamics,

@@ -9,8 +9,8 @@ import { instanceOf, existsIn } from './roots.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const DUTIES = ['exec', 'check', 'guard'];
-const GOVERNANCE = ['architect', 'coach', 'auditor', 'security'];
-const READ_ONLY_GOVERNANCE = ['auditor', 'security'];
+export const GOVERNANCE = ['architect', 'coach', 'auditor', 'security', 'code'];
+const READ_ONLY_GOVERNANCE = ['auditor', 'security', 'code'];
 const WRITE_TOOLS = ['Write', 'Edit'];
 const SEEDS = [
   ['charter.template.md', 'charter.md'], ['profiles/project.template.md', 'profiles/project.md'],
@@ -19,7 +19,7 @@ const SEEDS = [
 ];
 const AUTHORITY = ['CLAUDE.md', 'agents/pm.md', 'agents/_shared/meta-rules.md', 'docs/staffing.md',
   'docs/workflow-catalog.md', 'docs/owner-contract.md', 'agents/coach.md', 'agents/auditor.md',
-  'agents/security.md', 'agents/chaos.md', 'agents/architect.md', 'agents/lessons.template.md',
+  'agents/security.md', 'agents/code.md', 'agents/chaos.md', 'agents/architect.md', 'agents/lessons.template.md',
   'decisions/0007-pm-only-commits.md', 'decisions/0008-router-worker-topology.md'];
 const REVIEW_PROTOCOL = 'config/router-worker/review-protocol.md';
 const INSTANCE_AUTHORITY = ['charter.md', 'kit.lock', 'profiles/project.md', 'profiles/stack.md'];
@@ -50,14 +50,14 @@ function validateSpec(spec) {
   }
   const governance = spec.governance ?? {};
   requireValue(Object.getPrototypeOf(governance) === Object.prototype && Object.keys(governance).every(role => GOVERNANCE.includes(role)),
-    'Governance staffing accepts only architect, coach, auditor and security');
+    'Governance staffing accepts only architect, coach, auditor, security and code');
   for (const [role, p] of Object.entries(governance)) {
     validateProfile(p);
-    requireValue(!READ_ONLY_GOVERNANCE.includes(role) || !p.tools.some(t => WRITE_TOOLS.includes(t)), 'Auditor and security are read-only roles');
+    requireValue(!READ_ONLY_GOVERNANCE.includes(role) || !p.tools.some(t => WRITE_TOOLS.includes(t)), 'Auditor, security and code are read-only roles');
   }
 }
 
-function validateProfile(p) {
+export function validateProfile(p) {
   fields(p, ['model', 'effort', 'maxTurns', 'tools']);
   requireValue(typeof p.model === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(p.model), 'Invalid roster model identifier');
   requireValue(['low', 'medium', 'high', 'max'].includes(p.effort) && Number.isSafeInteger(p.maxTurns)
@@ -110,7 +110,7 @@ function workerRole(duty) {
 const deniedTools = p => ['Agent', 'Task', ...(p.tools.some(t => WRITE_TOOLS.includes(t)) ? [] : ['Write', 'Edit', 'NotebookEdit'])];
 
 // role: a worker duty ('worker-exec') or a governance role id ('architect').
-function wrapper(spec, role, p, twoRoot) {
+export function wrapper(spec, role, p, twoRoot) {
   const name = `${spec.project.slug}-${role}`, duty = role.startsWith('worker-') ? role.slice('worker-'.length) : null;
   const label = duty ?? `governance ${role}`;
   const extra = duty === 'guard' ? '\nRead agents/chaos.md for the original guardian and halt-investigation obligations.\n'

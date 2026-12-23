@@ -62,9 +62,11 @@ budget per ticket. Those come from the team.
    committed merged or abandoned (see "Delivery after settle"), limits that are
    valid and are the ones the last ledger line binds (see "What decides the
    limits"), a valid review trigger list (see "Review triggers"), no batch in
-   review, and both reviewers staffed: the roster names a wrapper for
-   `security` and for `architect` whose file declares that same name (owner
-   decision of 2026-11-20). No ticket of the batch is blocked by an escalation
+   review, and every reviewer staffed: the roster names a wrapper for
+   `security`, for `architect` and for `code` whose file declares that same
+   name (owner decision of 2026-11-20). A team installed before the kit had
+   the `code` reviewer gets it with `node kit/scripts/install-code-reviewer.mjs
+   <instance-root>` ([upgrade.md](../../upgrade.md)). No ticket of the batch is blocked by an escalation
    the owner has not acknowledged (see "Review verdict, commit gate and
    escalation"; refused with `TICKET_ESCALATED`).
 
@@ -573,7 +575,9 @@ change.
    `replan` (see "A failed check skips its dependents").
 9. **The record** `rw-batch-after.json` and one line in `pm-decisions.md`.
    `status` is `clean` when there is no finding, the engine reports no
-   blocker and no ticket is flagged for a reviewer, otherwise `review`. `next` says what the PM must do when something
+   blocker and no ticket is flagged for a reviewer, otherwise `review`. Every
+   ticket to commit is flagged for `code`, so `review`, exit 2, is the normal
+   result of a batch that commits. `next` says what the PM must do when something
    is left or held. `limits` lists each limit that stopped work, for the owner
    (see "What decides the limits"): the engine halted on its output ceiling
    (`outputAllowancePerTicket`, observed as the output metered per ticket
@@ -1520,7 +1524,7 @@ The list has two parts of the same shape:
 
 | Part | File | Owner |
 |---|---|---|
-| General | `kit/config/router-worker/review.json`: the reviewers (`security`, `architect`) and the kit's triggers and rules, ids starting with `kit.` | the kit |
+| General | `kit/config/router-worker/review.json`: the reviewers (`security`, `architect`, `code`), those of them that take the periodic review (`periodic`), and the kit's triggers and rules, ids starting with `kit.` | the kit |
 | Project | `profiles/review.json` in the team's folder, instantiated by bootstrap from `kit/profiles/review.template.json` (empty); ids never start with `kit.` | Security and Architect propose, the owner confirms |
 
 The project part may also hold `generated`: glob patterns of files a tool
@@ -1538,12 +1542,21 @@ the removed triggers for the owner's spot review (`generated <pattern>`).
 ```
 
 A `glob` matches the whole path (`**/` any folders, `*` and `?` inside one);
-`contains` is a substring of the path. Both ignore case. Adding a reviewer is
-one entry in the kit's `reviewers` plus its triggers. The kit's triggers: a
+`contains` is a substring of the path. Both ignore case. A `match` may also
+hold `not`, a list of globs: a path one of them matches is left out of that
+trigger, and any other trigger still flags it. Adding a reviewer is
+one entry in the kit's `reviewers` plus its triggers. `periodic` names, once
+each, the reviewers that take the [periodic review](#periodic-review); a
+project part that holds the key is refused, and `before` logs a name it loses
+with the removed triggers. The kit's triggers: a
 dependency manifest, lock file or registry setting (Security and Architect), a
 path containing auth, session, token, crypto, secret or credential (Security), a
-database migration (Architect and Security), a CI or deployment file at any
-depth (Security), lint and test configuration (Architect). `auth` also flags
+database migration (Architect and Security: every file under a `migrations`
+folder except Markdown, and every `.sql` file), a CI or deployment file at any
+depth (Security), lint and test configuration (Architect), and every changed
+path (`kit.every-change`, `code`). So every ticket that will be committed has a
+reviewer (amendment of 2026-12-22), and a `code` review not obtained holds
+every ticket of the batch. `auth` also flags
 paths such as `author.md`: a substring over-flags, which costs a review, where
 a narrower pattern would miss `oauth/` or `authz.js`.
 
@@ -1553,8 +1566,10 @@ a narrower pattern would miss `oauth/` or `authz.js`.
   pattern, rule and ADR added or removed since the list frozen by the newest
   archived batch (by `openedAt`), and the ledger gets
   `REVIEW TRIGGERS ADDED: ...` and `REVIEW TRIGGERS REMOVED OR NARROWED (owner spot review): ...`.
-  A narrowed trigger shows as the patterns it lost; a rule whose text changed
-  is both removed and added. With no archived list, or one of the wrong
+  A narrowed trigger shows as the patterns it lost. A trigger that gains a
+  `not` glob shows that glob with the removals (`trigger kit.migration
+  not:**/*.md`); one it loses shows as added, `withdrawn`. A rule whose text changed is both removed
+  and added. With no archived list, or one of the wrong
   shape or digest, the whole list is logged as `FROZEN ... (owner spot
   review)`. A batch aborted before `after` is not archived, so the next batch
   is compared with the same archived list and logs the same changes again.
@@ -1578,7 +1593,8 @@ a narrower pattern would miss `oauth/` or `authz.js`.
 - **"before"** records the reviewers' wrappers in the batch record
   (`reviewWrappers`, reviewer to wrapper name), read from the roster like the
   workers'.
-- **"after"**, when any ticket is flagged, writes the write boundary in the
+- **"after"**, when any ticket is flagged, which is every batch with a ticket to
+  commit, writes the write boundary in the
   `review` state instead of closed (see
   [write-boundary.md](write-boundary.md#a-standing-team-adr-0010-decision-12)).
   The lock is still released. `status` is `review`, the ledger line names the
@@ -1786,7 +1802,8 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
 - **A second `review-brief`** completes what the latest brief's claim left
   and launches nothing: an internal claim prints its brief again; an
   external claim with no call is superseded as `UNCERTAIN`; a settled call
-  is judged or superseded. A brief killed before its claim is never
+  is judged or superseded. A `--ticket` that brief does not hold is refused,
+  also with `--dispatch`. A brief killed before its claim is never
   dispatched, so the next `review-brief` briefs again.
 - **Verification failed.** A brief whose verification command failed or
   timed out is kept unclaimed and nothing is printed to dispatch (exit 2).
@@ -2367,7 +2384,10 @@ each with `by: "resolve"`. To take a held ticket back, name its patch as the
 
 [ADR 0011](../../../decisions/0011-router-worker-batch-review.md), decision 7.
 What no trigger flags is read by Security once and Architect once every
-`HARDENING_INTERVAL` committed tickets.
+`HARDENING_INTERVAL` committed tickets. The kit's review list names these
+reviewers under `periodic`. A reviewer it does not name is never due, and
+`periodic-brief` refuses it. A batch frozen before the key existed reads as
+one that named every reviewer of its list.
 
 - **Interval.** The number in the instance's `charter.md` line "At counter =
   `N`", or the placeholder's default; before bootstrap, `charter.template.md`.
@@ -2405,14 +2425,15 @@ What no trigger flags is read by Security once and Architect once every
   rules, with the ADRs and the review protocol.
 - **Review state.** The first brief arms the review state of the write
   boundary with `periodic: true` and the period id (`periodic-<time>`) as its
-  run id; the hook bounds both reviewers as in a batch review. While it is open
+  run id; the hook bounds the reviewers as in a batch review. While it is open
   no batch but a smoke, no switch and no change of limits starts; `settle` of an
   archived batch still runs. It closes when no reviewer is due any more. `abort`
   ends it when no batch is open; the review is then still due.
 - **A smoke batch beside it.** A batch whose one ticket is `SMOKE-<n>` and
-  writes only under `docs/kit-smoke/migrations/` opens, runs and settles while
-  the periodic review is open. The boundary of the smoke keeps the review's id
-  and reviewers in `suspended`, and the hook bounds those reviewers all along.
+  writes only a smoke note ([smoke.md](smoke.md), "The steps") opens, runs and
+  settles while the periodic review is open. Any other batch waits. The
+  boundary of the smoke keeps the review's id and reviewers in `suspended`, and
+  the hook bounds those reviewers all along.
   When the smoke closes, is aborted or could not start, the boundary is the
   review's again, byte for byte. The smoke's commit enters neither the count
   nor a brief. `periodic-brief` and `periodic` refuse while the smoke is open; a
@@ -2614,6 +2635,13 @@ the rules of a [periodic review](#periodic-review), with these differences.
   nothing to read.
   When nothing is left to read, `nothing-to-review` is recorded, and such a
   line counts as judged for R.
+- **Commits before a reviewer was staffed.** `scripts/install-code-reviewer.mjs`
+  appends one line for the reviewer it staffs: `outcome: "before-reviewer"`,
+  `reviewed: false`, `productHead` (the commit the product was on), `counted`
+  (the commits made outside the kit it knew of) and an empty `passed`. It is
+  no judgment and no pass, and the ledger says `NOT REVIEWED`. The reviewer's
+  outside briefs leave out the commits it counts and every ancestor of
+  `productHead`; `--commit <sha>` still brings one in by name.
 - **Triggers.** A commit goes to R when its changed paths require R by the
   rule that flags a ticket in a batch ([Review triggers](#review-triggers)):
   the review list as it stands, the kit's part and `profiles/review.json`,

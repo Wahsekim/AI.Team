@@ -1,7 +1,8 @@
 import { readFileSync, renameSync, openSync, writeSync, fsyncSync, closeSync, rmSync, rmdirSync, lstatSync, realpathSync } from 'node:fs';
 import { join, basename, dirname, isAbsolute } from 'node:path';
 import { bytesDigest, digest } from '../loop/contracts.mjs';
-import { RUN_ID, EXTERNAL_FILE, ARCHIVE, RECORDS } from './batch.mjs';
+import { RUN_ID, EXTERNAL_FILE, ARCHIVE, RECORDS, REVIEW_FILE } from './batch.mjs';
+import { kitReviewers } from './review-triggers.mjs';
 import { STOPPED } from './external-call-shapes.mjs';
 import { routedSetting } from './external-setting.mjs';
 import { removeSnapshot } from './external-snapshot.mjs';
@@ -12,7 +13,8 @@ import { setupPaths, setupBase } from './external-setup.mjs';
 // external reviewer again.
 export { EXTERNAL_FILE };
 // The root records a batch archives: one frozen with routing off has no external state, so a root file of that name is not its record.
-export const recordsFor = batch => (routedSetting(batch?.externalReviewer) ? RECORDS : Object.fromEntries(Object.entries(RECORDS).filter(([name]) => name !== 'external.json')));
+export const recordsFor = batch => ({ ...Object.fromEntries(kitReviewers().map(reviewer => [`review-${reviewer}.json`, REVIEW_FILE(reviewer)])),
+  ...(routedSetting(batch?.externalReviewer) ? RECORDS : Object.fromEntries(Object.entries(RECORDS).filter(([name]) => name !== 'external.json'))) });
 const fresh = runId => ({ schemaVersion: 1, runId, failure: null, calls: {} });
 // Only a missing file is a fresh state: one that cannot be read or parsed refuses the call.
 export function storedAt(path, runId) {
@@ -143,12 +145,12 @@ const doneIn = (kept, runId, reviewer) => {
 const baseOf = claims => (Array.isArray(claims) ? claims.find(claim => claim?.route === 'external' && typeof claim.setupBase === 'string' && isAbsolute(claim.setupBase))?.setupBase ?? null : null);
 const removeEach = paths => { for (const path of paths) try { if (isDir(path)) removeSnapshot(path); else rmSync(path, { force: true }); } catch { /* left for the next before */ } };
 // The place loses its snapshot, HOME and TMPDIR, then itself and its run's folder once empty. A folder above it that is a
-// link, or a setup folder reached through one, leaves it whole.
-function disposePlace(paths, dir) {
+// link, or a setup folder reached through one, leaves it whole. `folders` are the ones removed once empty.
+export function disposePlace(paths, dir, folders = [paths.place, dirname(paths.place)]) {
   try { if (realpathSync(dir) !== dir) return; } catch { return; }
   if (![join(dir, 'reviews'), dirname(paths.place), paths.place].every(isDir)) return;
   removeEach([paths.snapshot, paths.userHome, paths.tmp]);
-  for (const path of [paths.place, dirname(paths.place)]) try { rmdirSync(path); } catch { /* not empty, or left for the next before */ }
+  for (const path of folders) try { rmdirSync(path); } catch { /* not empty, or left for the next before */ }
 }
 // Once the run is archived, a review done in its archived records does not continue. Each review with an external claim
 // loses its place and the schemas in its team folder; it keeps the streams, last messages and stderr the records name by

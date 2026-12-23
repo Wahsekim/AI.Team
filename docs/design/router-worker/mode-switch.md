@@ -109,7 +109,7 @@ project's name, slug and product repository, one status per workflow from its
 | check | same | medium | 40 | read, search, bash |
 | guard | same | high | 40 | read, search |
 | architect, coach | same | medium | 40 | read, search, write, edit |
-| auditor, security | same | medium | 40 | read, search |
+| auditor, security, code | same | medium | 40 | read, search |
 
 Limits: 1 attempt, 15,000 output tokens per ticket, 6,000 for the Guardian,
 200,000 authorized per ticket, 300,000 authorized per reviewer call. The governance rows are the kit's proposal; the

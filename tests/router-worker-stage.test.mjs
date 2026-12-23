@@ -86,10 +86,10 @@ test('stage reports the deployment validator verdict from the staging copy', t =
 test('stage lists every enabled workflow duty that the staged roster does not staff', t => {
   const f = instance(t), result = stageTeam(f.spec, f.draft, f.staging, f.roots);
   const enabled = f.draft.coverage.rows.filter(row => row.status === 'enabled');
-  const expected = enabled.flatMap(row => row.duties.filter(d => ['design', 'coach', 'audit', 'security'].includes(d)).map(d => `${row.id}:${d}`)).sort();
+  const expected = enabled.flatMap(row => row.duties.filter(d => ['design', 'coach', 'audit', 'security', 'code-review'].includes(d)).map(d => `${row.id}:${d}`)).sort();
   assert.ok(expected.length > 0, 'the fixture enables workflows with governance duties');
   assert.deepEqual(result.unstaffed.map(u => `${u.workflow}:${u.duty}`).sort(), expected);
-  assert.ok(result.unstaffed.every(u => ['architect', 'coach', 'auditor', 'security'].includes(u.role)));
+  assert.ok(result.unstaffed.every(u => ['architect', 'coach', 'auditor', 'security', 'code'].includes(u.role)));
   assert.ok(!result.unstaffed.some(u => ['pm', 'exec', 'check', 'guard'].includes(u.duty)), 'PM and the three workers are staffed');
 });
 
@@ -137,7 +137,7 @@ test('team-mode CLI: stage writes the staging copy and exits by validator verdic
 });
 
 // Rollout gate G-01: governance duties are staffed from the spec, not left dormant.
-const GOVERNANCE = ['architect', 'coach', 'auditor', 'security'];
+const GOVERNANCE = ['architect', 'coach', 'auditor', 'security', 'code'];
 const readOnly = { model: 'fixture-governance-model', effort: 'medium', maxTurns: 12, tools: ['Read', 'Grep', 'Glob'] };
 const writer = { ...readOnly, tools: ['Read', 'Grep', 'Glob', 'Write', 'Edit'] };
 const staffed = (roles = GOVERNANCE) => ({ ...draftSpecFixture(),
@@ -174,7 +174,7 @@ test('staging a fully staffed draft leaves no unstaffed duty and passes the depl
   assert.equal(result.errors, undefined, JSON.stringify(result.errors));
   assert.deepEqual(result.unstaffed, []);
   assert.equal(result.stage, 'staged-structurally-validated', JSON.stringify(result.validator));
-  assert.equal(readdirSync(join(f.staging, '.claude/agents')).length, 7);
+  assert.equal(readdirSync(join(f.staging, '.claude/agents')).length, 8);
   assert.equal(result.launchable, false);
 });
 
@@ -185,14 +185,14 @@ test('partially staffed governance stays reported; an instantiated role file is 
   assert.equal(errors, undefined, JSON.stringify(errors));
   assert.equal(draft.files['agents/architect.md'], undefined, 'the instance already owns its architect role file');
   assert.equal(rosterRow(draft, 'architect')[5], 'active');
-  for (const role of ['coach', 'auditor', 'security']) {
+  for (const role of ['coach', 'auditor', 'security', 'code']) {
     assert.equal(rosterRow(draft, role)[5], 'dormant');
     assert.equal(draft.files[`.claude/agents/tag-list-fixture-${role}.md`], undefined);
   }
   assert.ok(draft.unresolved.includes('enabled-governance-staffing'));
   const result = stageTeam(spec, draft, f.staging, f.roots);
   assert.equal(readFileSync(join(f.staging, 'agents/architect.md'), 'utf8'), own);
-  assert.deepEqual([...new Set(result.unstaffed.map(u => u.role))].sort(), ['auditor', 'coach', 'security']);
+  assert.deepEqual([...new Set(result.unstaffed.map(u => u.role))].sort(), ['auditor', 'coach', 'code', 'security']);
 });
 
 test('governance staffing rejects unknown roles, delegation tools and writable audit or security roles', t => {
@@ -201,6 +201,7 @@ test('governance staffing rejects unknown roles, delegation tools and writable a
   assert.ok(bad({ architect: { ...readOnly, tools: ['Read', 'Agent'] } }), 'delegation tool');
   assert.ok(bad({ auditor: writer }), 'auditor must be read-only');
   assert.ok(bad({ security: writer }), 'security must be read-only');
+  assert.ok(bad({ code: writer }), 'code must be read-only');
   assert.ok(bad({ coach: { ...readOnly, extra: 1 } }), 'unknown profile field');
   assert.ok(bad([]), 'governance must be an object');
   assert.equal(bad({}), undefined, 'an empty governance block staffs nothing');

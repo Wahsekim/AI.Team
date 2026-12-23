@@ -3,13 +3,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { beforeBatch, abortBatch, BATCH_FILE } from '../src/router-worker/batch.mjs';
+import { abortBatch, BATCH_FILE } from '../src/router-worker/batch.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { runWorkflow, makeAgentImpl } from '../scripts/lib/workflow-harness.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
 import { loadReview, flagPaths, triggerChanges } from '../src/router-worker/review-triggers.mjs';
 import { digest } from '../src/loop/contracts.mjs';
-import { fixture, checksRan, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
+import { fixture, checksRan, beforeBatch, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 
 const refusal = result => result.errors?.[0];
 const ticket = (id, paths, extra = {}) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, methods: { check: 'none' }, ...extra });
@@ -41,23 +41,23 @@ async function archive(f, open) {
   assert.equal(markNotMetered({ teamRoot: f.kit, instanceRoot: f.root, reason: 'test', runId: open.runId }).errors, undefined);
 }
 
-test('after flags a dependency manifest for both reviewers and a path naming auth for Security, and commits as before', async t => {
+test('after flags a dependency manifest for Security and the Architect, a path naming auth for Security, and every change for the code reviewer', async t => {
   const after = await closed(t, [ticket('US-01', ['package.json']), ticket('US-02', ['src/authz.js']), ticket('US-03', ['src/list/view.js'])],
     { 'package.json': '{"dependencies":{"x":"1"}}\n', 'src/authz.js': 'export const can = () => true;\n', 'src/list/view.js': 'view\n' });
   const [manifest, auth, plain] = after.tickets;
-  assert.deepEqual(manifest.review.required, ['security', 'architect']);
-  assert.deepEqual(manifest.review.because, [{ reviewer: 'security', trigger: 'kit.dependency-manifest', path: 'package.json' }, { reviewer: 'architect', trigger: 'kit.dependency-manifest', path: 'package.json' }]);
+  assert.deepEqual(manifest.review.required, ['security', 'architect', 'code']);
+  assert.deepEqual(manifest.review.because, [{ reviewer: 'security', trigger: 'kit.dependency-manifest', path: 'package.json' }, { reviewer: 'architect', trigger: 'kit.dependency-manifest', path: 'package.json' }, { reviewer: 'code', trigger: 'kit.every-change', path: 'package.json' }]);
   assert.deepEqual(manifest.review.flaggedFiles, ['package.json']); assert.match(manifest.content['package.json'], /^sha256:[a-f0-9]{64}$/);
-  assert.deepEqual(auth.review.required, ['security']); assert.deepEqual(auth.review.because, [{ reviewer: 'security', trigger: 'kit.sensitive-word', path: 'src/authz.js' }]);
-  assert.deepEqual(plain.review, { required: [], because: [], flaggedFiles: [] }); assert.match(plain.content['src/list/view.js'], /^sha256:/);
-  assert.deepEqual(after.reviews, { security: { tickets: ['US-01', 'US-02'] }, architect: { tickets: ['US-01'] } });
+  assert.deepEqual(auth.review.required, ['security', 'code']); assert.deepEqual(auth.review.because, [{ reviewer: 'security', trigger: 'kit.sensitive-word', path: 'src/authz.js' }, { reviewer: 'code', trigger: 'kit.every-change', path: 'src/authz.js' }]);
+  assert.deepEqual(plain.review, { required: ['code'], because: [{ reviewer: 'code', trigger: 'kit.every-change', path: 'src/list/view.js' }], flaggedFiles: ['src/list/view.js'] }); assert.match(plain.content['src/list/view.js'], /^sha256:/);
+  assert.deepEqual(after.reviews, { security: { tickets: ['US-01', 'US-02'] }, architect: { tickets: ['US-01'] }, code: { tickets: ['US-01', 'US-02', 'US-03'] } });
   assert.deepEqual(after.commits.map(commit => commit.ticket), ['US-01', 'US-02', 'US-03'], 'the flags do not gate a commit yet');
 });
 
-test('a batch whose changes match no trigger flags no reviewer; a ticket that changed nothing carries no review', async t => {
+test('a batch whose changes match no other trigger flags the code reviewer alone; a ticket that changed nothing carries no review', async t => {
   const after = await closed(t, [ticket('US-01', ['src/list/view.js']), ticket('US-02', ['src/api/tags.js'])], { 'src/list/view.js': 'view\n' });
-  assert.deepEqual(after.tickets[0].review.required, []); assert.equal(after.tickets[1].review, undefined);
-  assert.deepEqual(after.reviews, {}); assert.equal(after.status, 'clean');
+  assert.deepEqual(after.tickets[0].review.required, ['code']); assert.equal(after.tickets[1].review, undefined);
+  assert.deepEqual(after.reviews, { code: { tickets: ['US-01'] } }); assert.equal(after.status, 'review');
 });
 
 test('before freezes the merged trigger list and logs each trigger or rule added, and each removed for the owner\'s spot review', async t => {
@@ -67,7 +67,7 @@ test('before freezes the merged trigger list and logs each trigger or rule added
   const first = await f.before(one);
   assert.equal(first.errors, undefined, JSON.stringify(first.errors));
   assert.deepEqual(first.review.triggers.map(trigger => trigger.id).slice(-1), ['billing']); assert.ok(first.review.triggers.some(trigger => trigger.id === 'kit.dependency-manifest'));
-  assert.deepEqual(first.review.reviewers, ['security', 'architect']); assert.deepEqual(first.review.adrs, ['decisions/0003-auth.md']); assert.match(first.review.digest, /^sha256:/);
+  assert.deepEqual(first.review.reviewers, ['security', 'architect', 'code']); assert.deepEqual(first.review.adrs, ['decisions/0003-auth.md']); assert.match(first.review.digest, /^sha256:/);
   assert.deepEqual(JSON.parse(f.read(BATCH_FILE)).review, first.review, 'frozen in the batch record');
   assert.equal(first.triggerChanges.previous, null); assert.match(ledger(), /REVIEW TRIGGERS FROZEN.*no earlier list.*owner spot review/);
   await archive(f, first);
@@ -142,6 +142,16 @@ test('an archived list of the wrong shape counts as none kept: the whole list go
   assert.match(f.read('pm-decisions.md').split('\n').slice(lines - 1).join('\n'), /REVIEW TRIGGERS FROZEN.*owner spot review/);
 });
 
+test('a folder or file name with a line break is still under every trigger its path matches, the code reviewer\'s first', t => {
+  const f = live(t), review = loadReview({ instance: f.root });
+  for (const path of ['src/a\nb/file.js', 'src/a\u2028b/file.js', 'a\rb.js', 'src/auth/a\nb.js']) {
+    const { required, because } = flagPaths(review, [path]);
+    assert.ok(required.includes('code'), JSON.stringify(path));
+    assert.ok(because.some(entry => entry.trigger === 'kit.every-change'), JSON.stringify(path));
+  }
+  assert.ok(flagPaths(review, ['.github/workflows/a\nb.yml']).because.some(entry => entry.trigger === 'kit.ci-deploy'));
+});
+
 test('the kit triggers cover lock files, build manifests, credentials and nested CI and deploy folders', t => {
   const f = live(t), review = loadReview({ instance: f.root }), flagged = path => flagPaths(review, [path]).because.map(entry => entry.trigger);
   for (const path of ['pnpm-lock.yaml', 'yarn.lock', 'pom.xml', 'app/build.gradle', 'build.gradle.kts', '.npmrc', 'Gemfile', 'Gemfile.lock', 'pubspec.yaml', 'pubspec.lock', 'ios/Podfile', 'Package.swift', 'Package.resolved'])
@@ -149,6 +159,48 @@ test('the kit triggers cover lock files, build manifests, credentials and nested
   for (const path of ['analysis_options.yaml', 'packages/core/analysis_options.yaml']) assert.ok(flagged(path).includes('kit.lint-test-config'), path);
   for (const path of ['config/credentials.yml', 'src/author.md']) assert.ok(flagged(path).includes('kit.sensitive-word'), path);
   for (const path of ['.github/workflows/ci.yml', 'svc/.github/workflows/ci.yml', 'deploy/run.sh', 'svc/deploy/run.sh']) assert.ok(flagged(path).includes('kit.ci-deploy'), path);
+});
+
+test('a Markdown file under a migrations folder requires the code reviewer alone; every other file there, and SQL anywhere, requires all three', t => {
+  const f = live(t), review = loadReview({ instance: f.root }), required = path => flagPaths(review, [path]).required;
+  for (const path of ['db/migrations/README.md', 'migrations/0001-plan.md', 'src/Migrations/notes.MARKDOWN']) assert.deepEqual(required(path), ['code'], path);
+  for (const path of ['db/migrations/0001_init.sql', 'db/seed.sql', 'migrations/0002_users.py', 'src/Migrations/20260101_Init.cs', 'db/migrations/changelog.xml', 'db/migrations/up', 'db/migrations/README.md.sql'])
+    assert.deepEqual(required(path), ['security', 'architect', 'code'], path);
+  assert.ok(flagPaths(review, ['db/migrations/session.md']).required.includes('security'), 'another trigger still flags what this one leaves out');
+});
+
+test('a trigger\'s not leaves out paths its glob or contains matches; it needs one of those beside it and a non-empty list of relative patterns', t => {
+  const f = live(t), load = match => { f.project({ schemaVersion: 1, triggers: [{ id: 'billing', reviewers: ['security'], match }], rules: [], adrs: [] }); return loadReview({ instance: f.root }); };
+  const required = (match, path) => flagPaths(load(match), [path]).required.includes('security');
+  const match = { glob: ['src/billing/**'], contains: ['invoice'], not: ['**/*.txt'] };
+  assert.deepEqual(['src/billing/a.js', 'src/billing/a.txt', 'docs/invoice.js', 'docs/invoice.txt'].map(path => required(match, path)), [true, false, true, false]);
+  for (const bad of [{ not: ['**/*.txt'] }, { glob: ['src/**'], not: [] }, { glob: ['src/**'], not: '**/*.txt' }, { glob: ['src/**'], not: ['/abs/**'] }, { glob: ['src/**'], except: ['a'] }])
+    assert.throws(() => load(bad), /trigger billing: match holds glob or contains, and optionally not, each a non-empty list of relative patterns/, JSON.stringify(bad));
+});
+
+test('a not added to a trigger goes to the owner\'s spot review as a narrowing, and one withdrawn from it shows too', () => {
+  const list = match => ({ reviewers: ['security'], triggers: [{ id: 'kit.migration', reviewers: ['security'], match }], rules: [], adrs: [] }), seal = body => ({ ...body, digest: digest(body) });
+  const wide = list({ glob: ['**/migrations/**'] }), narrow = list({ glob: ['**/migrations/**'], not: ['**/*.md'] });
+  const markdown = 'trigger kit.migration not:**/*.md';
+  const changes = (from, to) => { const { previous, added, removed } = triggerChanges(seal(from), to); assert.ok(previous); return { added, removed }; };
+  assert.deepEqual(changes(wide, narrow), { added: [], removed: [markdown] });
+  assert.deepEqual(changes(narrow, wide), { added: [`${markdown} withdrawn`], removed: [] });
+  assert.deepEqual(changes(narrow, narrow), { added: [], removed: [] });
+  assert.equal(triggerChanges(seal(list({ glob: ['a'], not: 'b' })), narrow).previous, null, 'a kept list whose not is no list is of the wrong shape');
+  const one = list({ glob: ['**/migrations/**'], not: ['a not:b'] }), two = list({ glob: ['**/migrations/**'], not: ['a', 'b'] }), of = glob => `trigger kit.migration not:${glob}`;
+  assert.deepEqual(changes(one, two), { added: [`${of('a not:b')} withdrawn`], removed: [of('a'), of('b')] }, 'an exclusion holding " not:" is not two exclusions');
+  const none = { ...narrow, triggers: [] };
+  assert.deepEqual(changes(none, narrow), { added: ['trigger kit.migration security glob:**/migrations/**', markdown], removed: [] }, 'a new trigger narrows nothing');
+  assert.deepEqual(changes(narrow, none), { added: [], removed: ['trigger kit.migration security glob:**/migrations/**', markdown] });
+});
+
+test('the first batch after the kit narrowed kit.migration logs it as removed or narrowed, for the owner\'s spot review', async t => {
+  const f = live(t), first = await f.before(batchOf(ticket('US-01', ['src/a.js']))); await archive(f, first);
+  const path = join(f.root, 'batches', first.runId, 'batch.json'), record = JSON.parse(readFileSync(path, 'utf8')), wide = ({ not, ...match }) => match;
+  writeFileSync(path, JSON.stringify(sealed({ ...record, review: sealed({ ...record.review, triggers: record.review.triggers.map(trigger => ({ ...trigger, match: wide(trigger.match) })) }) })));
+  const second = await f.before(again(1)); assert.equal(second.errors, undefined, JSON.stringify(second.errors));
+  assert.deepEqual(second.triggerChanges.removed, ['trigger kit.migration not:**/*.md', 'trigger kit.migration not:**/*.markdown']);
+  assert.match(f.read('pm-decisions.md'), /REVIEW TRIGGERS REMOVED OR NARROWED \(owner spot review\): trigger kit\.migration not:\*\*\/\*\.md, trigger kit\.migration not:\*\*\/\*\.markdown\./);
 });
 
 // B8 of a real instance's first day of Router/Worker batches: the kit triggers knew only JavaScript tooling.
@@ -168,7 +220,8 @@ test('the kit triggers cover PHP, .NET, Python, Go and Rust manifests and analyz
 test('a declared-sensitive ticket is reviewed on what was authored, not on the files the team names as generated; a trigger still flags those', t => {
   const f = live(t);
   writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [], rules: [], adrs: [], generated: ['**/*.g.js', 'src/l10n/**'] }));
-  const review = loadReview({ instance: f.root }), flagged = (paths, declared) => flagPaths(review, paths, declared).flaggedFiles;
+  // What the reviewers other than the code reviewer read: that one reads every changed file, generated or not.
+  const review = loadReview({ instance: f.root }), flagged = (paths, declared) => [...new Set(flagPaths(review, paths, declared).because.filter(entry => entry.reviewer !== 'code').map(entry => entry.path))];
   assert.deepEqual(review.generated, ['**/*.g.js', 'src/l10n/**']);
   assert.deepEqual(flagged(['src/a.js', 'src/a.g.js', 'src/l10n/en.js'], ['riskFlag:payments']), ['src/a.js']);
   assert.deepEqual(flagged(['src/a.g.js'], ['riskFlag:payments']), ['src/a.g.js'], 'generated files alone are still reviewed');
@@ -182,4 +235,18 @@ test('adding a generated pattern goes to the owner\'s spot review, as a removed 
   const changes = triggerChanges(seal(base), { ...base, generated: ['**/*.g.js'] });
   assert.deepEqual([changes.added, changes.removed], [[], ['generated **/*.g.js']]);
   assert.deepEqual(triggerChanges(seal({ ...base, generated: ['**/*.g.js'] }), base).added, ['generated **/*.g.js withdrawn']);
+});
+
+test('the kit\'s list names who takes the periodic review: a stranger, a repeated name or an empty list is refused, a project cannot set it, and a name it loses is reported as a removal', t => {
+  const f = live(t), kitFile = join(f.kit, 'config/router-worker/review.json'), kitList = JSON.parse(readFileSync(kitFile, 'utf8')), write = periodic => writeFileSync(kitFile, JSON.stringify({ ...kitList, periodic }));
+  const load = () => loadReview({ instance: f.root, kit: f.kit });
+  const was = load(); assert.deepEqual(was.periodic, ['security', 'architect']);
+  for (const periodic of [['coach'], ['security', 'security'], [], 'security']) { write(periodic); assert.throws(load, /kit\/config\/router-worker\/review\.json is not valid: periodic must name, once each/, JSON.stringify(periodic)); }
+  write(['security']);
+  const { added, removed } = triggerChanges(was, load());
+  assert.deepEqual([added, removed], [[], ['periodic architect']]);
+  write(kitList.periodic);
+  const project = { schemaVersion: 1, triggers: [], rules: [], adrs: [], periodic: ['security'] };
+  writeFileSync(join(f.root, PROJECT), JSON.stringify(project));
+  assert.throws(load, /profiles\/review\.json is not valid: it must hold exactly schemaVersion 1, triggers, rules and adrs, and optionally generated/);
 });

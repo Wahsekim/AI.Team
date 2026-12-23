@@ -13,7 +13,7 @@ import { periodicBrief, judgePeriodic, recordPeriodicNoAnswer, hardeningInterval
 import { proposeRearm, rearmBoundary } from '../src/router-worker/rearm.mjs';
 import { readBoundary, decideCall } from '../src/router-worker/write-boundary.mjs';
 import { git, afterBatch } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, batchOf, live, runBatch, engineRun, edits, transcriptOf, reportOf, failing, changed, briefReads, flaggedReads } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, runBatch, engineRun, edits, transcriptOf, reportOf, failing, changed, briefReads, flaggedReads, codePassed, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 // A live team whose charter sets the interval to `interval` committed tickets.
 function team(t, interval = 2) {
@@ -26,18 +26,18 @@ function team(t, interval = 2) {
     periodicLines: () => f.lines('reviews/periodic.jsonl') };
 }
 const settled = (f, runId) => assert.equal(markNotMetered({ ...f.common, reason: 'fixture', runId }).errors, undefined);
-// A batch run, reviewed and passed by Security when flagged, committed and marked as not metered.
+// A batch run, reviewed and passed by each reviewer it is flagged for, committed and marked as not metered.
 async function committed(f, tickets) {
   const { open, after } = await runBatch(f, tickets, edits(tickets.flatMap(entry => entry.paths)));
   const flagged = ['security', 'architect'].filter(reviewer => after.reviews?.[reviewer]);
   for (const reviewer of flagged) assert.equal(f.judge(reviewer, transcriptOf(f, f.brief(reviewer))).outcome, 'accepted');
-  if (flagged.length) assert.equal(f.resolve().errors, undefined);
+  codePassed(f); assert.equal(f.resolve().errors, undefined);
   const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   settled(f, open.runId);
   return done;
 }
 const next = f => f.before(batchOf(ticket('US-99', ['src/next.js'])));
-// Two committed tickets: US-01 flagged for Security by the kit's sensitive-word trigger and passed, US-02 flagged by none.
+// Two committed tickets: US-01 flagged for Security by the kit's sensitive-word trigger and passed, US-02 flagged for the code reviewer only.
 async function due(t) {
   const f = team(t);
   const done = await committed(f, [ticket('US-01', ['src/authz.js']), ticket('US-02', ['src/list/view.js'])]);
@@ -77,7 +77,7 @@ test('tickets the kit committed before a failed commit and abort are counted, on
   const f = team(t, 1);
   writeFileSync(join(f.product, '.git/hooks/pre-commit'), `#!/bin/sh\ngit diff --cached --name-only | grep -q two.js && exit 1\nexit 0\n`); chmodSync(join(f.product, '.git/hooks/pre-commit'), 0o755);
   const { open } = await runBatch(f, [ticket('US-01', ['src/one.js']), ticket('US-02', ['src/two.js'])], edits(['src/one.js', 'src/two.js']));
-  assert.ok(f.commit().errors, 'the hook stops the second commit');
+  codeReviewed(f); assert.ok(f.commit().errors, 'the hook stops the second commit');
   const left = abortBatch(f.common); assert.equal(left.commitsMade.length, 1, JSON.stringify(left));
   settled(f, open.runId);
   const sha = git(f.product, 'rev-parse', 'HEAD').trim();
@@ -123,6 +123,7 @@ test('the committed ticket that reaches the interval makes before refuse, naming
   const f = team(t);
   await committed(f, [ticket('US-01', ['src/one.js'])]);
   const second = await runBatch(f, [ticket('US-02', ['src/two.js'])], edits(['src/two.js']));
+  codeReviewed(f);
   assert.match(refusal(f.periodicBrief('security')).reason, /batch is open/);
   assert.equal(f.commit().errors, undefined); settled(f, second.open.runId);
   const refused = refusal(await next(f));
@@ -251,18 +252,19 @@ test('a failed rule in a periodic review is a finding with its control; no commi
   assert.match(f.ledger(), /security ACCEPTED \(attempt 1\): 1 committed ticket\(s\) reviewed, 1 finding\(s\) for the PM to file as tickets: US-02 RED/);
 });
 
-// A smoke batch as rw-smoke.mjs plans it: one SMOKE-<n> ticket writing one note under docs/kit-smoke/.
-const smoke = n => ticket(`SMOKE-${n}`, [`docs/kit-smoke/migrations/session-note-${n}.md`]);
+// A smoke batch as rw-smoke.mjs plans it: one SMOKE-<n> ticket writing one note under docs/kit-smoke/. An earlier kit wrote it one
+// folder deeper.
+const smoke = n => ticket(`SMOKE-${n}`, [`docs/kit-smoke/note-20261202t10000${n}.md`]), earlierSmoke = n => ticket(`SMOKE-${n}`, [`docs/kit-smoke/migrations/session-note-20261202t10000${n}.md`]);
 
 test('a smoke batch\'s commit is not counted toward the periodic review and does not enter its brief', async t => {
   const f = team(t);
-  const business = await committed(f, [ticket('US-01', ['src/one.js'])]), smoked = await committed(f, [smoke(1)]);
+  const business = await committed(f, [ticket('US-01', ['src/one.js'])]), smoked = await committed(f, [earlierSmoke(1)]), later = await committed(f, [smoke(2)]);
   assert.deepEqual(periodicDue({ instance: f.root, reviewers: ['security', 'architect'], kit: f.kit }).due, []);
   const second = await committed(f, [ticket('US-02', ['src/two.js'])]), made = f.periodicBrief('security');
   assert.deepEqual(made.record.counted, [business.commits[0].sha, second.commits[0].sha]);
-  assert.ok(!made.record.counted.includes(smoked.commits[0].sha));
+  assert.ok(!made.record.counted.includes(smoked.commits[0].sha) && !made.record.counted.includes(later.commits[0].sha));
   assert.deepEqual(made.record.tickets.map(item => [item.id, item.shas]), [['US-01', [business.commits[0].sha]], ['US-02', [second.commits[0].sha]]]);
-  assert.ok(!made.brief.includes('SMOKE-1') && !made.brief.includes(smoked.commits[0].sha), 'the brief names no smoke');
+  assert.ok(!made.brief.includes('SMOKE-') && !made.brief.includes(smoked.commits[0].sha) && !made.brief.includes(later.commits[0].sha), 'the brief names no smoke');
 });
 
 test('a commit whose delivery was recorded abandoned is not counted toward the periodic review and does not enter its brief', async t => {
@@ -287,7 +289,10 @@ test('a smoke batch opens with the business count at the interval; a business ba
   assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));
 });
 
-const BOUNDARY = '.claude/rw-write-boundary.json', NOTE = 'docs/kit-smoke/migrations/session-note-1.md';
+const BOUNDARY = '.claude/rw-write-boundary.json', NOTE = 'docs/kit-smoke/note-20261202t100001.md';
+// The smoke's reviews as rw-smoke.mjs orders them: Security and Architect by --ticket, the code review as every batch's.
+const smokeReviewed = (f, id) => { for (const reviewer of ['security', 'architect']) assert.equal(f.judge(reviewer, transcriptOf(f, f.brief(reviewer, [id]))).outcome, 'accepted'); codePassed(f); };
+const DENIED = Array(3).fill(['deny', 'deny']);
 const reviewersHeld = f => { const boundary = readBoundary(f.root), names = Object.entries(boundary.wrappers).filter(([, entry]) => entry.duty === 'review').map(([name]) => name);
   const asked = (name, tool, input) => decideCall({ input: { tool_name: tool, agent_type: name, cwd: f.product, tool_input: input }, boundary, projectDir: f.root }).decision;
   return names.map(name => [asked(name, 'Write', { file_path: join(f.product, 'src/x.js') }), asked(name, 'Bash', { command: 'pwd' })]); };
@@ -297,10 +302,12 @@ test('a smoke batch opens, runs and settles while a periodic review is open, and
   const made = f.periodicBrief('security'), dispatched = transcriptOf(f, made), before = f.read(BOUNDARY);
   assert.equal(refusal(await next(f))?.code, 'BATCH_REFUSED', 'a business batch waits');
   const { open, after } = await runBatch(f, [smoke(1)], edits([NOTE]));
-  assert.deepEqual(Object.keys(after.reviews).sort(), ['architect', 'security'], 'the smoke has its own reviews');
-  for (const reviewer of ['security', 'architect']) assert.equal(f.judge(reviewer, transcriptOf(f, f.brief(reviewer))).outcome, 'accepted');
+  assert.deepEqual(Object.keys(after.reviews), ['code'], 'the smoke has its own review');
+  smokeReviewed(f, 'SMOKE-1');
   assert.match(refusal(f.periodic('security', dispatched)).reason, /A batch is open/, 'the periodic review is judged once the smoke is over');
+  assert.deepEqual([f.state(), readBoundary(f.root).runId, reviewersHeld(f)], ['review', open.runId, DENIED], 'the smoke is in review');
   assert.equal(f.resolve().errors, undefined);
+  assert.equal(f.read(BOUNDARY), before, 'the end of the smoke\'s reviews gives the boundary back');
   const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   settled(f, open.runId);
   assert.equal(f.read(BOUNDARY), before, 'the write boundary is the open review\'s again, unchanged');
@@ -321,9 +328,9 @@ test('the reviewers of an open periodic review write nothing in the product and 
   assert.equal(f.periodicBrief('security').errors, undefined);
   const { result } = await engineRun(f, [smoke(1)], edits([NOTE]));
   assert.equal(f.state(), 'batch');
-  assert.deepEqual(reviewersHeld(f), [['deny', 'deny'], ['deny', 'deny']]);
+  assert.deepEqual(reviewersHeld(f), DENIED);
   assert.equal(afterBatch({ ...f.common, result }).errors, undefined);
-  assert.deepEqual(reviewersHeld(f), [['deny', 'deny'], ['deny', 'deny']]);
+  assert.deepEqual(reviewersHeld(f), DENIED);
 });
 
 test('abort of a smoke batch leaves the periodic review it ran beside open; a second abort ends that review', async t => {
@@ -333,7 +340,7 @@ test('abort of a smoke batch leaves the periodic review it ran beside open; a se
   const cleared = abortBatch(f.common);
   assert.deepEqual([cleared.stage, cleared.boundary, f.read(BOUNDARY)], ['batch-aborted', 'periodic-review-open', before]);
   assert.match(cleared.next, new RegExp(`${made.record.id} is still open`));
-  await runBatch(f, [smoke(2)], edits(['docs/kit-smoke/migrations/session-note-2.md']));
+  await runBatch(f, [smoke(2)], edits(['docs/kit-smoke/note-20261202t100002.md']));
   const archived = abortBatch(f.common);
   assert.deepEqual([archived.stage, archived.boundary, f.read(BOUNDARY)], ['batch-archived-without-commit', 'periodic-review-open', before]);
   assert.equal(abortBatch(f.common).boundary, 'closed'); assert.equal(f.state(), 'closed');
@@ -344,7 +351,7 @@ test('a resolve taken up again after it closed the smoke\'s review finishes, and
   assert.equal(f.periodicBrief('security').errors, undefined);
   const before = f.read(BOUNDARY);
   await runBatch(f, [smoke(1)], edits([NOTE]));
-  for (const reviewer of ['security', 'architect']) assert.equal(f.judge(reviewer, transcriptOf(f, f.brief(reviewer))).outcome, 'accepted');
+  smokeReviewed(f, 'SMOKE-1');
   const { runId, batchDigest, afterDigest, reviewsDigest, errors } = f.resolve(); assert.equal(errors, undefined);
   writeFileSync(join(f.root, 'rw-batch-resolution.json'), JSON.stringify({ schemaVersion: 1, stage: 'batch-resolving', runId, batchDigest, afterDigest, reviewsDigest, pid: 1, removed: [], verification: null }));
   const again = f.resolve(); assert.equal(again.errors, undefined, JSON.stringify(again.errors));
@@ -367,4 +374,24 @@ test('a SMOKE- ticket that writes outside docs/kit-smoke/ is a business batch: c
   await committed(f, [ticket('US-01', ['src/one.js'])]); await committed(f, [ticket('SMOKE-1', ['src/two.js'])]);
   assert.equal(periodicDue({ instance: f.root, reviewers: ['security'], kit: f.kit }).due.length, 1);
   assert.equal(refusal(await f.before(batchOf(ticket('SMOKE-2', ['src/three.js'])))).code, 'PERIODIC_REVIEW_DUE');
+});
+
+for (const path of ['docs/kit-smoke/user-guide.js', 'docs/kit-smoke/note-guide.md', 'docs/kit-smoke/migrations/001.sql']) test(`a SMOKE- ticket that writes ${path}, which is no smoke note, is a business batch: counted and gated`, async t => {
+  const f = team(t);
+  await committed(f, [ticket('US-01', ['src/one.js'])]); await committed(f, [ticket('SMOKE-1', [path])]);
+  assert.equal(periodicDue({ instance: f.root, reviewers: ['security'], kit: f.kit }).due.length, 1);
+  assert.equal(refusal(await f.before(batchOf(ticket('SMOKE-2', [path])))).code, 'PERIODIC_REVIEW_DUE');
+});
+
+for (const path of ['src/three.js', 'docs/kit-smoke/note-guide.md', 'docs/kit-smoke/migrations/001.sql']) test(`a SMOKE- ticket that writes ${path}, which is no smoke note, does not open over an open periodic review`, async t => {
+  const { f } = await due(t), made = f.periodicBrief('security'), before = f.read(BOUNDARY);
+  const refused = refusal(await f.before(batchOf(ticket('SMOKE-1', [path]))));
+  assert.equal(refused?.code, 'BATCH_REFUSED'); assert.match(refused.reason, new RegExp(`${made.record.id}\\) is not over: no batch but a smoke opens`));
+  assert.equal(f.read(BOUNDARY), before);
+});
+
+test('a smoke note under the name an earlier kit gave it opens over an open periodic review', async t => {
+  const { f } = await due(t);
+  assert.equal(f.periodicBrief('security').errors, undefined);
+  assert.equal((await f.before(batchOf(earlierSmoke(1)))).errors, undefined);
 });

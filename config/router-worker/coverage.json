@@ -9,7 +9,8 @@
     "design": "architect",
     "coach": "coach",
     "audit": "auditor",
-    "security": "security"
+    "security": "security",
+    "code-review": "code"
   },
   "workflows": [
     {
@@ -102,6 +103,7 @@
       "id": "WF-09",
       "duties": [
         "check",
+        "code-review",
         "pm"
       ],
       "requirement": "Independent code-shipping verification.",

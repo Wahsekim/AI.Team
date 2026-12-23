@@ -138,7 +138,7 @@ function focusOf(nodes) {
 }
 
 function node(key, fields) {
-  return { key, failures: [], unproven: [], files: notApplicable('no file list for this step'), split: notApplicable('kit step'), ...fields }
+  return { key, failures: [], unproven: [], files: notApplicable('no file list for this step'), split: notApplicable('kit step'), runningSince: notApplicable('kit step'), ...fields }
 }
 
 // A step of a live ticket that has not started has no calls of its own, though its wrapper served earlier tickets.
@@ -148,12 +148,13 @@ const SETTLE_SRC = 'settlement.json calls[] (input+cache_creation)'
 function engineStep(c, duty, wrapper, wrapperKey, outputKey) {
   const calls = settledCalls(c.run.settlement, c.id, duty)
   const split = splitOf(calls, c.run.split)
-  const activity = activityOf(c.run.log, wrapper, c.live ? c.live.windows[duty] ?? NO_WINDOW : c.window)
+  const activity = activityOf(c.run.log, wrapper, c.live ? c.live.windows[duty] ?? NO_WINDOW : c.run.window)
   return {
     wrapper: wrapper ? available(wrapper, `batch.json args.plan[].${wrapperKey}`) : unavailable('no plan entry'),
     model: modelOf(c.run.teamMode, duty, split),
     event: { text: eventText(c.events, `${c.id}.${duty}.${c.result?.attempts ?? 1}`), at: activity.at, atKind: 'first-tool-call' },
     elapsedMs: activity.elapsedMs,
+    runningSince: c.live && c[duty] === 'running' && c.run.phase === 'open' ? activity.at : notApplicable('the step is not running'),
     tokens: tokensOf(calls, Boolean(c.run.settlement), SETTLE_SRC, c.running?.[duty], c.run.running),
     outputTokens: c.result ? available(c.result[outputKey], `return.json results[].${outputKey} (engine output meter)`) : unavailable('no engine result yet'),
     split,
@@ -242,7 +243,6 @@ function context(spec, run) {
     planned: (run.after?.commits ?? []).some(c => c.ticket === id),
     status: statusOf({ result, afterTicket, committed: Boolean(commit), phase: run.phase, live }),
     plan,
-    window: { from: run.batch.openedAt, to: run.after?.closedAt ?? run.now },
     attempt: result ? available(result.attempts, 'return.json results[].attempts')
       : live ? derived(1, 'batch.json args.maxAttemptsPerTicket is 1') : unavailable('no engine result yet'),
   }
@@ -253,7 +253,7 @@ function tokenFields(c) {
   const running = c.running && (c.running.exec ?? 0) + (c.running.check ?? 0)
   return {
     tokens: settled ? available(settled.spentTokens, 'settlement.json tickets[].spentTokens')
-      : c.run.settlement ? unavailable('ticket not in settlement')
+      : c.run.settlement ? unavailable(c.run.settlement.problem ?? 'ticket not in settlement')
       : running ? derived(running, runningSrc(c.run.running)) : counting('settlement.json', SETTLED_WHEN),
     authorizedTokens: settled ? available(settled.authorizedTokens, 'settlement.json tickets[].authorizedTokens') : unavailable('settlement not written yet'),
     outputTokens: c.result ? available(c.result.workerTokens + c.result.verifierTokens, 'return.json results[] workerTokens + verifierTokens (engine output meter)') : unavailable('no engine result yet'),

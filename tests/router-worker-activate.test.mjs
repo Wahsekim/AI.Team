@@ -22,7 +22,7 @@ const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const HOOK = fileURLToPath(new URL('../scripts/hooks/rw-write-boundary.mjs', import.meta.url));
 const snapshot = dir => execFileSync('bash', ['-c', 'cd "$1" && find . -type f -exec shasum -a 256 {} + | sort', 'sh', dir], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
 const git = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', ...args], { encoding: 'utf8' });
-const GOVERNANCE = ['architect', 'coach', 'auditor', 'security'];
+const GOVERNANCE = ['architect', 'coach', 'auditor', 'security', 'code'];
 const readOnly = { model: 'fixture-governance-model', effort: 'medium', maxTurns: 12, tools: ['Read', 'Grep', 'Glob'] };
 const staffedSpec = () => ({ ...draftSpecFixture(), governance: Object.fromEntries(GOVERNANCE.map(role =>
   [role, ['architect', 'coach'].includes(role) ? { ...readOnly, tools: [...readOnly.tools, 'Write', 'Edit'] } : readOnly])) });
@@ -63,7 +63,7 @@ test('an approved, fully staffed, validated draft is activated in a new copy; th
   assert.equal(snapshot(f.root), before, 'the instance and its kit are byte-identical');
   assert.deepEqual(leftovers(f.base), ['fixture.rw-active'], 'no staging directory is left behind');
   const wrappers = readdirSync(join(f.active, '.claude/agents'));
-  assert.equal(wrappers.length, 7);
+  assert.equal(wrappers.length, 8);
   for (const name of wrappers) {
     const text = readFileSync(join(f.active, '.claude/agents', name), 'utf8'), drafted = f.draft.files[`.claude/agents/${name}`];
     assert.ok(!/Do not run from this draft|Inactive|inactive/.test(text), `${name} carries no inactive marker`);

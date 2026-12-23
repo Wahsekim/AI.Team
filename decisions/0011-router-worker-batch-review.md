@@ -520,6 +520,85 @@ with the periodic review.
    origin stays the PM's declaration, as a risk flag is; the kit cannot tell
    a candidate's work that was never declared.
 
+## Amendment of 2026-12-22: a base code review of every batch
+
+Status: Accepted. The owner decided points 1 to 3 in session on 2026-12-22.
+Points 4 to 8 were set by the PM session on 2026-12-23, under the owner's
+delegation of this change; the owner has not read them one by one and may
+change any of them.
+
+A batch with no flagged ticket reached the commit with no reviewer: decision 4
+dispatches none. No reviewer had general code correctness as its job either.
+Security and Architect judge the rules of their own field, on the tickets a
+trigger flags. The Checker judges the acceptance criteria and runs the
+commands inside the engine run. A wrong result, a race, a swallowed error or a
+test that proves nothing could pass all of them. A fault found before the
+commit costs one ticket; found later, it also costs the work built on it.
+
+This record decides the review. The kit runs it from the version whose list of
+reviewers in `config/router-worker/review.json` names `code`; with an earlier
+one, every batch runs as before this amendment.
+
+1. **A third reviewer, `code`.** Every batch that commits at least one ticket
+   is reviewed by it before the commits, in one call over all those tickets.
+   It judges correctness against the ticket, concurrency, error paths and test
+   quality. It is added the way decision 1 foresaw, by a role and a trigger; the
+   trigger matches every path. Decision 1 now names three reviewers. In
+   decision 4, "at most one Security call and one Architect call" gains one
+   `code` call, and "a batch with no flagged ticket dispatches no reviewer" now
+   describes only a batch that commits nothing.
+2. **No reviewer is removed.** The triggered Security and Architect reviews,
+   the periodic review, the outside review and the deepening scan stay.
+3. **Needless calls are cut at two wide triggers,** each in a later change of
+   its own: `kit.migration` matches Markdown, and `kit.sensitive-word` matches
+   part of a word. Done on 2026-12-23 for `kit.migration`: a trigger's match
+   may hold `not`, a list of globs it leaves out, and this one leaves out
+   Markdown. Every other file under a `migrations` folder still calls Security
+   and Architect, whatever its extension. The next batch of a team logs the
+   change as a narrowed trigger for the owner's spot review.
+4. **A `code` review that cannot be obtained holds every ticket of the batch.**
+   Decision 17 commits the unflagged tickets in that case. With this review no
+   ticket that would commit is unflagged. The two attempts of decision 17 stay.
+5. **`code` takes no part in the periodic review of decision 7.** That review
+   is the backstop for the trigger list, and a trigger that matches every path
+   leaves no batch work unread. Decision 7 stays Security once and Architect
+   once.
+6. **The limit of decision 23 stays at 300,000 per reviewer call.** With the
+   kit's default estimate, `before` refuses a batch of eight or more tickets.
+   The PM splits it.
+7. **Where the external reviewer is on and the team has no setting file,
+   `code` is routed to it** with the other default roles. The snapshot of every
+   batch then goes to the external reviewer, where before only a flagged
+   batch's did. A setting file that exists keeps its role list, edited or not:
+   the kit cannot tell the two apart, and it does not widen what a team sends
+   out without the team's own act. Where that list does not name `code`, its
+   reviews run internally, and the pin prints a note that names the key to
+   change.
+8. **A commit made by hand gets a `code` review only through the outside
+   review.** `before` warns with the number of such commits and does not refuse.
+
+Cost, in the kit's unit (input plus cache creation; cache reads and output are
+not in it, so the full cost is higher). No `code` call has been measured. The
+kit's default estimate for a reviewer call is 60,000 plus 30,000 for each
+ticket: 90,000 for one ticket, 270,000 for seven, and 300,000 for eight, which
+reaches the limit.
+
+`agents/auditor.md` and WF-20 in `docs/workflow-catalog.md` say per-change code
+review is retired unless the owner directs otherwise. Point 1 is that
+direction. The Auditor stays periodic. Both texts are pointed at this review by
+the change that turns it on.
+
+Planned separately:
+
+- The change that turns the review on: the list entry, the trigger and the
+  rules of `code`.
+- The script that staffs `code` in a team already installed. Without it such a
+  team could open no batch once the review is on, because `before` refuses
+  while a reviewer of the list is not staffed.
+- The narrower `kit.sensitive-word` of point 3.
+- A measured figure on the dashboard, tokens per upheld finding for each type
+  of reviewer. Whether the periodic reviews change is decided from it.
+
 ## Amendment of 2026-12-22: a smoke beside an open periodic review, and no answer from a reviewer that stopped
 
 Status: Proposed. The owner has not confirmed it. It is the kit's behaviour
@@ -531,9 +610,9 @@ product and run no shell command. Its id and reviewers live in the write
 boundary. The files its briefs pin must not change before the judgment. Its
 scope is the counted commits. The smoke keeps each of them: the boundary holds
 the review's id and reviewers through the smoke and is then the review's again,
-unchanged; the smoke writes only its note under `docs/kit-smoke/migrations/`,
-and a pinned file that changed still refuses the judgment; its commit is not
-counted. A business batch still waits. An outside review and a deepening scan
+unchanged; the smoke writes only its smoke note, by the same test that keeps its
+commit out of the count, and a pinned file that changed still refuses the judgment. A `SMOKE-` ticket
+that writes any other file is a business batch. A business batch still waits. An outside review and a deepening scan
 still hold a smoke.
 
 **`--no-answer` between batches is decided by the transcript.** The amendment

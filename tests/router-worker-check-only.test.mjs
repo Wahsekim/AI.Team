@@ -5,12 +5,12 @@ import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { beforeBatch, abortBatch } from '../src/router-worker/batch.mjs';
+import { abortBatch } from '../src/router-worker/batch.mjs';
 import { markNotMetered, settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { digest } from '../src/loop/contracts.mjs';
-import { git, passing, afterBatch } from './fixtures/router-worker/standing-team.mjs';
-import { ticket, live, changed, runBatch, engineRun, batchOf, checker, refusal } from './fixtures/router-worker/review.mjs';
+import { git, passing, afterBatch, beforeBatch } from './fixtures/router-worker/standing-team.mjs';
+import { ticket, live, changed, runBatch, engineRun, batchOf, checker, refusal, codePassed, codeReviewed, withRow } from './fixtures/router-worker/review.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 
 const replan = { cause: 'The batch was held whole for a cause outside the ticket', feasible: 'The goal fits the paths as written', change: 'The saved work is checked again' };
@@ -18,11 +18,11 @@ const left = (f, ...run) => JSON.parse(spawnSync(process.execPath, [join(f.kit, 
 const put = (f, path, text) => { mkdirSync(dirname(join(f.root, path)), { recursive: true }); writeFileSync(join(f.root, path), text); };
 const TICKETS = { 'US-01': ['src/list/a.js'], 'US-03': ['src/authz.js'], 'US-02': ['src/app.js'] };
 const WORK = { 'src/list/a.js': '// a\n', 'src/authz.js': 'export const token = "x";\n', 'src/app.js': 'export const x = 2;\n' };
-// One batch: US-01 passes, US-03 passes and is flagged for Security, US-02 does not pass. It is aborted and its work saved.
+// One batch: US-01 passes its code review, US-03 passes and still needs Security, US-02 does not pass. It is aborted and its work saved.
 async function archived(t, extra = {}) {
   const f = live(t), { open, after } = await runBatch(f, Object.entries(TICKETS).map(([id, paths]) => ticket(id, paths, extra)), WORK, {}, checker(3));
   assert.deepEqual(after.tickets.map(entry => [entry.id, entry.status]), [['US-01', 'passed'], ['US-03', 'passed'], ['US-02', 'not-passed']]);
-  assert.equal(abortBatch(f.common).errors, undefined); const saved = left(f);
+  codePassed(f); assert.equal(abortBatch(f.common).errors, undefined); const saved = left(f);
   assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
   const again = (id, extra = {}) => ticket(id, TICKETS[id], { resume: saved.tickets.find(entry => entry.ticket === id).resume, replan, checkOnly: true, ...extra });
   const before = (...tickets) => beforeBatch({ runner: passing, ...f.common, batch: batchOf(...tickets) });
@@ -95,7 +95,7 @@ test('a check-only ticket runs its checker alone, and is closed, settled as one 
   assert.equal(after.errors, undefined, JSON.stringify(after.errors));
   assert.deepEqual(after.tickets.map(entry => [entry.id, entry.status, entry.changedPaths]), [['US-01', 'passed', ['src/list/a.js']], ['US-04', 'passed', ['src/extra.js']]]);
   assert.deepEqual(after.findings.map(finding => finding.code).filter(code => code !== 'GUARDIAN_ATTENTION'), [], 'resumed work no worker touched is not an unexplained write');
-  const settled = settleBatch({ ...f.common, meter: meterOf({ ...f, open: run.open, guardianBrief: run.guardianBrief }, [6000, 12000, 6000, 5000]), rules: loadRetryRules(f.common) });
+  const review = codeReviewed(f), settled = settleBatch({ ...f.common, meter: withRow(meterOf({ ...f, open: run.open, guardianBrief: run.guardianBrief }, [6000, 12000, 6000, 5000]), review), rules: loadRetryRules(f.common) });
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
   assert.deepEqual(settled.calls.map(call => [call.ticket, call.duty]), [['US-01', 'check'], ['US-04', 'exec'], ['US-04', 'check'], [null, 'guard']]);
   assert.deepEqual(settled.tickets.map(entry => [entry.ticket, entry.budgetGate]), [['US-01', 'clear'], ['US-04', 'clear']]); assert.equal(settled.status, 'clear', JSON.stringify(settled.findings));
@@ -109,7 +109,7 @@ test('a check call the meter reads as not finished, followed by the next ticket\
   const { f, again } = await archived(t), [first] = Object.keys(TICKETS);
   const run = await engineRun(f, [ticket('TK-9', ['src/extra.js']), again(first)], { 'src/extra.js': '// extra\n' });
   assert.equal(afterBatch({ ...f.common, result: run.result }).errors, undefined);
-  const meter = meterOf({ ...f, open: run.open, guardianBrief: run.guardianBrief }, [12000, 6000, 6000, 5000]);
+  const meter = withRow(meterOf({ ...f, open: run.open, guardianBrief: run.guardianBrief }, [12000, 6000, 6000, 5000]), codeReviewed(f));
   meter.subagents.find(row => row.agentId === 'wf_1-check0').finished = false;
   const settled = settleBatch({ ...f.common, meter, rules: loadRetryRules(f.common) });
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
@@ -167,7 +167,7 @@ test('work that failed its check since is not checked alone again from the older
 test('two tickets that share a file are checked alone together or not at all', async t => {
   const f = live(t), owner = (extra = {}) => ticket('US-01', ['src/a.js', 'src/shared.js'], extra), follower = (extra = {}) => ticket('US-02', ['src/b.js', 'src/shared.js'], { sharedPaths: ['src/shared.js'], dependsOn: ['US-01'], ...extra });
   const { open } = await runBatch(f, [owner(), follower()], { 'src/a.js': '// a\n', 'src/shared.js': '// shared\n', 'src/b.js': '// b\n' });
-  assert.equal(abortBatch(f.common).errors, undefined); const saved = left(f);
+  codePassed(f); assert.equal(abortBatch(f.common).errors, undefined); const saved = left(f);
   assert.deepEqual(saved.tickets.map(entry => [entry.ticket, entry.checkOnly]), [['US-01', true], ['US-02', true]]);
   assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
   const resume = id => ({ resume: saved.tickets.find(entry => entry.ticket === id).resume, replan }), before = (...tickets) => beforeBatch({ runner: passing, ...f.common, batch: batchOf(...tickets) });
@@ -182,6 +182,6 @@ test('two tickets that share a file are checked alone together or not at all', a
 test('left does not offer check-only to a ticket whose shared file is all its owner changed: the owner left no work to resume', async t => {
   const f = live(t);
   await runBatch(f, [ticket('US-01', ['src/shared.js']), ticket('US-02', ['src/b.js', 'src/shared.js'], { sharedPaths: ['src/shared.js'], dependsOn: ['US-01'] })], { 'src/shared.js': '// shared\n', 'src/b.js': '// b\n' });
-  assert.equal(abortBatch(f.common).errors, undefined); const saved = left(f);
+  codePassed(f); assert.equal(abortBatch(f.common).errors, undefined); const saved = left(f);
   assert.deepEqual(saved.tickets.map(entry => [entry.ticket, entry.checkOnly]), [['US-02', undefined]]); assert.doesNotMatch(saved.next, /checkOnly/);
 });

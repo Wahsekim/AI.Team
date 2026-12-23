@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
-import { ticket, live, runBatch, edits } from './fixtures/router-worker/review.mjs';
+import { ticket, live, runBatch, edits, codeReviewed, withRow } from './fixtures/router-worker/review.mjs';
 
 const ENGINE = [11000, 6000, 12000, 7000, 5000];
 // The calls' fields as settlements held them before this record, in their order, for each call of the run.
@@ -23,7 +23,7 @@ const figures = ({ tickets, run, ticketRecords }) => JSON.stringify({ tickets, r
 async function settled(t, change = meter => meter) {
   const f = live(t), paths = ['src/a.js', 'src/b.js'];
   const { open, guardianBrief } = await runBatch(f, paths.map((path, i) => ticket(`TK-${i + 1}`, [path])), edits(paths));
-  const record = settleBatch({ ...f.common, meter: change(meterOf({ ...f, open, guardianBrief }, ENGINE)), rules: loadRetryRules(f.common) });
+  const record = settleBatch({ ...f.common, meter: change(withRow(meterOf({ ...f, open, guardianBrief }, ENGINE), codeReviewed(f))), rules: loadRetryRules(f.common) });
   assert.equal(record.errors, undefined, JSON.stringify(record.errors));
   return record;
 }

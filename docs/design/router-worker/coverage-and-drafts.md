@@ -57,11 +57,11 @@ The spec contains:
   Only local tools are accepted. Delegation tools are excluded, check/guard
   cannot have Write/Edit, and this draft's guardian cannot have Bash. Check Bash
   still requires a future isolated runner; declaring it is not a sandbox.
-- optional `governance`: any of `architect`, `coach`, `auditor`, `security`, each
-  with the same four profile fields. A listed role gets an active roster row and
+- optional `governance`: any of `architect`, `coach`, `auditor`, `security`,
+  `code`, each with the same four profile fields. A listed role gets an active roster row and
   a wrapper `<slug>-<role>.md`; in an instance draft its kit role file is added
-  when the instance does not already own `agents/<role>.md`. Auditor and security
-  cannot have Write/Edit; no role can delegate. Roles left out stay dormant. When
+  when the instance does not already own `agents/<role>.md`. Auditor, security
+  and code cannot have Write/Edit; no role can delegate. Roles left out stay dormant. When
   every governance role required by an enabled workflow is listed, the draft no
   longer carries `enabled-governance-staffing` under `unresolved`. Staffing gives
   the role a wrapper; it does not wire its triggers into a running mode (G-05).

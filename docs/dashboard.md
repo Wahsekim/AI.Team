@@ -28,7 +28,7 @@ node scripts/dashboard.mjs --instance <instance-root> \
 | `--instance <root>` | yes | Instance root to read (the folder holding `profiles/`, `batches/`, `.claude/`). |
 | `--transcripts <session-dir>` | no | Claude Code session folder of the PM session that ran the batch. Adds the per-step token split (input, output, cache write, cache read) and the observed model, read through `scripts/measure-spawn.mjs --json`. |
 | `--quota <file>` | no | Account quota snapshot (format below). Default: `<instance>/.claude/quota.json`, which `scripts/quota-statusline.mjs` writes. |
-| `--now <iso>` | no | Clock used for "waiting" and "still open" durations. Default: the host clock. |
+| `--now <iso>` | no | Clock used for the durations the page is generated with. Default: the host clock. The open page counts on from the reader's clock ("Times that tick" below). |
 | `--out <file>` | no | Write the page to this file (through a temporary file and a rename) instead of stdout. |
 | `--watch <seconds>` | no | With `--out`: rewrite the file every `<seconds>` until stopped. It reads files only and calls no model, so it costs no tokens. A pass that fails (a record caught mid-write) keeps the last page and says so on stderr. Not with `--now`. |
 | `--refresh` | no | With `--watch`: the page reloads itself with the same period, so an open browser tab follows the file. What the reader chose rides in the URL fragment and survives the reload ("Layout" below). |
@@ -52,7 +52,9 @@ Under it two panes scroll on their own, the page and the to-do panel.
 The page holds:
 
 - **First screen**: five figures on how the team is doing over its archived
-  business runs ("First screen" below).
+  business runs ("First screen" below). It is closed at first: one compact
+  row. Its heading opens the full tiles. Opened, it also holds the
+  reviewer table ("Reviewer table" below).
 - **Awaiting PM**, only when a halt waits for the PM or the batch was archived
   without commit: the halt, the blockers and the next step.
 - **Execution path**: one lane per ticket with its two steps, Implement and
@@ -70,18 +72,55 @@ In a window too narrow for it the last three steps stack, first beside the
 lanes and then under them.
 
 The page follows the system's light or dark setting until the theme switch is
-used. The selected step, the opened sections, the to-do panel's state, the
-opened to-do, the theme and both scroll positions ride in the URL fragment, so
-a reload keeps them and a bookmark reopens the same view. The selected step
+used. The selected step, the opened sections, the opened first screen, the
+to-do panel's state, the opened to-do, the theme and both scroll positions
+ride in the URL fragment, so a reload keeps them and a bookmark reopens the
+same view. The selected step
 is kept for its own batch: when another batch is shown, the page opens on the
 step at work again. `--refresh` reloads through the page script, because a
 reload tag goes back to the address the page was opened with and drops the
 fragment.
 
+## Times that tick
+
+A time that still runs counts on in the open page, once a second, without a
+reload. The page holds the instant it counts from and the page script rewrites
+the text:
+
+```html
+<time data-tick="up" data-at="<epoch ms>">3 min 12 s</time>
+<time data-tick="down" data-at="<epoch ms>" data-passed="24 Nov, 18:41">in 41 min 3 s</time>
+```
+
+`up` shows the time since `data-at`. `down` shows the time until it, and the
+text of `data-passed` from that instant on, as a page generated then does. `src/dashboard/tick.mjs` holds the one formatter. The server prints
+with it, and the page gets the source of the same functions. A page without
+JavaScript shows the text of the moment it was generated.
+
+| Time | Ticks | Counts from |
+|---|---|---|
+| Running step: its card, and "Step time" in its detail | while the batch is open and the step runs | the step's first tool call (approx.) |
+| Run time | until the batch closes or is archived (a close that died partway is not a close) | `batch.json` `openedAt` |
+| Waiting for PM | while the page shows a wait | `after.json` `closedAt` |
+| Reset of the 5-hour limit, in the app bar | until the reset | the reset time, also in the `title` |
+| "Collected ... ago" in the footer | always | the moment the page was generated |
+
+A ticking time shows its seconds above one hour too: `2 h 5 min 7 s`. The
+duration of something that has ended is plain text without them: `2 h 5 min`.
+Dates and clock times are plain text. A step with no recorded tool call has no
+start to count from, so it shows no time.
+
+The page cannot know that a step ended after the page was generated: its time
+counts on until the page is generated again. The age in the footer says how
+old the picture is.
+
 ## First screen
 
 The top of the page shows five figures, each with its baseline, its current
-value and one word for the trend. `src/dashboard/first-screen.mjs` computes
+value and one word for the trend. Closed, it keeps each figure's label, value
+and trend word on one compact row; an unknown value has its reason in the
+`title`. Without JavaScript the page shows the full tiles.
+`src/dashboard/first-screen.mjs` computes
 them from the archive, `findings.json` and `owner-todo.json`;
 `render-first-screen.mjs` draws them.
 
@@ -117,6 +156,48 @@ figure unknown. The trend is left out when either side is unknown. An archive
 the measures cannot read at all (a record that is not valid for its digest
 check) leaves the section with one line that says so; the rest of the page
 is drawn.
+
+## Reviewer table
+
+The opened first screen ends with one table: what each reviewer spends per
+upheld finding, so that the owner can judge which reviews to keep.
+`src/dashboard/review-yield.mjs` computes it and
+`render-review-yield.mjs` draws it. It covers every archived business run and
+every line of the reviews between batches, with no period and no baseline. A
+smoke batch is not counted. With no recorded review there is no table.
+
+One row stands for one reviewer and one kind of review: batch, periodic,
+outside or deepening scan. Batch calls to the external reviewer have a row of
+their own.
+
+| Column | Read from |
+|---|---|
+| Calls | the entries of `batches/<run id>/reviews.json` without the finalizations; the lines of `reviews/periodic.jsonl`, `outside.jsonl` and `scan.jsonl` that had a brief. Each attempt is a call, a refused one too. "Not obtained" is the outcome of the second failed attempt, or an external call that gave no verdict |
+| Tokens | input + cache write: `reviews[].spentTokens` of `settlement.json`, and `tokens` of a line between batches. Attempts on one transcript (a resumed reviewer) are counted once, in the order they were recorded: the recorded figure is the whole transcript so far. An external row adds input and output of `external.calls[].usage` in `settlement.json`, the provider's own unit |
+| Findings | blocking findings: each HIGH finding of a batch report, each RED ticket of a periodic or outside review, each candidate of a scan. LOW and AMBER findings are counted beside them |
+| Upheld | see below |
+| Tokens per upheld finding | tokens divided by upheld findings; a dash with no upheld finding. It reads "at least" when a call was not measured |
+
+**Upheld.** A batch finding is upheld when its result is `accepted-by-author`:
+the PM did not contest it, and it rejected its ticket. A finding that was
+`withdrawn` or `lowered` is not. An `escalated` finding was contested and kept.
+It is shown as sent to the owner. Its outcome is unknown, because no record
+holds the owner's answer, so it is left out of the ratio. A reviewer with
+contested findings can therefore look more expensive than it is. In a report from before findings had results, each rejected
+ticket is one upheld finding. A scan candidate is upheld when the PM's latest
+decision on it is `queued`.
+
+**Not recorded.** No record says what became of a periodic or outside finding,
+RED or AMBER, or of a LOW one. A periodic or outside row with findings says "not recorded" and has no figure per upheld
+finding. A call without measured tokens (a batch not metered or not settled, a
+dispatch that left no transcript, a figure lower than an earlier one on the same
+transcript) is counted as not measured. When calls of
+different rows share a transcript and one has no measured tokens, the next
+figure can hold the tokens of both rows. Every call in such a figure is counted
+as not measured. A record that was
+changed or cannot be read is left out and named under the table. When that
+record is a `settlement.json`, the run's calls and findings still count and its
+calls are not measured.
 
 ## Owner to-do
 
@@ -425,7 +506,8 @@ guessing it.
 | `src/dashboard/todo.mjs`, `scripts/owner-todo.mjs` | The owner to-do record: its check, its reader, and the command the PM writes it with. |
 | `src/dashboard/escalated.mjs` | Open escalations as owner to-dos, read from `reviews/escalations.jsonl` less `reviews/acknowledged.jsonl`. |
 | `src/dashboard/render.mjs` | `render(snapshot) -> html`. Escapes every instance string. |
-| `src/dashboard/strings.mjs`, `style.css`, `client.js`, `icons.mjs` | UI copy, styles, the page script (selection, to-do panel, theme, what a reload keeps), inline icons. |
+| `src/dashboard/tick.mjs` | The text of a duration and of a ticking time, for the server and for the page script. Pure. |
+| `src/dashboard/strings.mjs`, `style.css`, `client.js`, `icons.mjs` | UI copy, styles, the page script (selection, first screen, to-do panel, theme, ticking times, what a reload keeps), inline icons. |
 | `scripts/dashboard.mjs` | Argument parsing and stdout. |
 
 Every value that could be mistaken for data is a Field
@@ -459,7 +541,7 @@ The Panel column names where the field shows: the top (app bar, project line), t
 |---|---|---|---|---|
 | App bar | Project name, slug | available | `profiles/team-mode.json` `spec.project`; specialist: `profiles/project.md` | No name in either file. |
 | Project line | Mode | available / derived | `team-mode.json` `mode`, `status`; no file means specialist | Never. |
-| App bar, Subscription detail | 5-hour limit and weekly limit (all models): used % in the app bar, with the reset time of the 5-hour limit; every reset time and the sampling time in the section | available / stale | `.claude/quota.json` or `--quota` | Not set up (the app bar says "unavailable" and opens the section, whose reason names `install` and `decline`), wired with no sample yet, unreadable file, no valid window. Left out when the owner declined. The weekly limit per model is not shown: Claude Code does not pass it to the statusline. |
+| App bar, Subscription detail | 5-hour limit and weekly limit (all models): used % in the app bar, with the time left until the 5-hour limit resets (its reset time once that has passed); every reset time and the sampling time in the section | available / stale | `.claude/quota.json` or `--quota` | Not set up (the app bar says "unavailable" and opens the section, whose reason names `install` and `decline`), wired with no sample yet, unreadable file, no valid window. Left out when the owner declined. The weekly limit per model is not shown: Claude Code does not pass it to the statusline. |
 | App bar, to-do panel | Open owner to-dos | available / derived | `owner-todo.json` entries without `doneAt` ("Owner to-do" above); no file is an empty list | The file is not valid JSON or an entry fails the script's check. |
 | App bar, to-do panel | Open escalations | available / derived | `reviews/escalations.jsonl` lines the owner has not lifted in `reviews/acknowledged.jsonl` ("Escalations" above); no file is an empty list | The kit cannot compare a line with its acknowledgement (a hand-written line its digest refuses). A line that is not JSON, or whose id or ticket is not a word or a number, is left out; the kit writes none. |
 | Project line | Milestone name and scope | none | none | Left out: no declared milestone exists in the instance; the tracker is PM-only. |
@@ -471,7 +553,7 @@ The Panel column names where the field shows: the top (app bar, project line), t
 | Batch details | Ticket total | available | `batch.json` `tickets[]` | Never for a batch. |
 | Batch details | Accepted count | available / derived | `after.json` `tickets[].status == passed`; before close `return.json` `verificationStatus` | No engine result yet. |
 | Batch details | Run, branch, opened, closed, archived | available | `batch.json`, `after.json`, `abandoned.json` | Closed/archived until they happen. |
-| Batch details | Run time | derived | `closedAt - openedAt`, or now minus `openedAt` while open | Never. |
+| Batch details | Run time | derived | `closedAt - openedAt`; for a batch archived before it closed `archivedAt - openedAt`; now minus `openedAt` while open | Never. |
 | Batch details | Waiting for PM | derived / not-applicable | now minus `closedAt` while a halt waits for acknowledgement | An archived batch: no record says when the halt was acknowledged. |
 | Batch details | Guardian verdict; guardian and reviews tokens (unattributed) | available / counting | `settlement.json` `calls[]` with `ticket: null`, `reviewCost` | Counting until settlement. Unavailable, "not metered", when the settlement holds no guardian call or no review cost (`settle --not-metered`). Reviews tokens are kit tokens only: the external reviewer's usage is never added to them. |
 | Batch details | External reviewer | available / unavailable | `batch.json` `externalReviewer`: the setting line frozen with the batch (ADR 0012, decision 16) | Left out when the batch has no `externalReviewer` record. Unavailable when the record says enabled and released but does not match its digest or holds no `roles` list. |
@@ -491,7 +573,7 @@ The Panel column names where the field shows: the top (app bar, project line), t
 | Step | Activity, notes, failures, commands | available | `return.json` `worker.outcome/notes`, `verifier.summary/failures/commandsRun`, the `unproven` entries of `verifier.clauses`; commit: `abandoned.json` / `after.json` `next` | No result yet. |
 | Step | Last journal event | derived | `settlement.json` `ticketRecords[].journal.events` | "No journal event" before settlement. |
 | Step | First tool call | derived (approx.) | `.claude/rw-write-boundary.log.jsonl`, lines of the step's wrapper inside the batch window | No tool call by that wrapper. |
-| Step | Step time | derived (approx.) | Span between the first and last tool call of the wrapper | Fewer than two tool calls: journal events carry no timestamps. |
+| Step | Step time | derived (approx.) | While the step runs, now minus the first tool call of the wrapper; after it, the span between the first and last | Not running and fewer than two tool calls: journal events carry no timestamps. |
 | Step | Tokens | available / derived / counting | `settlement.json` `calls[]` by ticket and duty, one per `agentId`; before settlement, as for the ticket | Counting until settlement. |
 | Step | Token split | derived | `measure-spawn.mjs --json` row per `agentId`, with the observed model | The agent's transcript is not in that folder. No `--transcripts`: the row is left out. |
 | Step | Artifacts | available | The batch record files, with their `digest` as version | A missing record shows as "not written". |
@@ -503,7 +585,7 @@ The Panel column names where the field shows: the top (app bar, project line), t
 | Review evidence | Kit re-run on the committed tree | available | `after.json` `verification.commands` (the second pass when there was one), whole batch | Until close; left out when the kit ran none. |
 | Review evidence | Reviewers and verdicts | available | `after.json` `tickets[].review.required`; the last entry per reviewer in `reviews.json` (`rw-batch-reviews.json` while open). A first answer with no finalization entry after it reads `<verdict> (provisional)`. A review the external reviewer answered reads `security (codex): passed`; one that fell back reads `security (internal after fallback: timeout): passed`, with the fallback's decision 18 row in the `title`; a fallback claim whose reason has no string `code` shows no fallback | Until close; left out when no trigger was recorded. |
 | Review evidence | Commit | available | `commits.json`, or `commit.json`, `commits[].sha` of the ticket | Never: "none". |
-| Footer | Collected at, timezone, sources found and missing | derived | Host clock and `Intl` timezone | Never. |
+| Footer | Collected at, timezone, sources found and missing | derived | Host clock and `Intl` timezone; the age counts from the collection | Never. |
 
 Ticket status, first match wins: a `commits.json` entry with a sha is
 Committed; a worker status `skipped` is Not run, with the tickets it depends
@@ -587,7 +669,7 @@ recommended default:
 6. Guardian and reviews: the guardian is not a step. Its verdict is in Batch details, and under the path when it has findings; guardian and review tokens are in the unattributed lines. Since the redesign of 2026-12-04 the review is a step of the batch.
 7. No open batch: the latest archived batch with the pill "Last executed" and the halt, blockers and next step in a PM banner.
 8. Specialist instances: a reduced view stating that the batch view is unavailable and why. The lifecycle-only view is a later slice.
-9. Step time: approximated from the write-boundary log and labelled "approx."; with one tool call it is unavailable.
+9. Step time: approximated from the write-boundary log and labelled "approx."; with one tool call it is unavailable once the step no longer runs.
 10. Token split: only with `--transcripts`; otherwise "unavailable" with the reason.
 11. Refresh: a static file regenerated on demand or by `--watch`; no server.
 12. Timezone: the host timezone from `Intl`, printed in the footer.
@@ -596,8 +678,8 @@ recommended default:
 
 One choice beyond the spec: every step panel, closed section and to-do is
 rendered on the server into hidden sections, and the inline script only
-toggles visibility. No instance text is built in the browser, so escaping
-happens in one place.
+toggles visibility and rewrites ticking times. No instance text is built in
+the browser, so escaping happens in one place.
 
 ## Not in this slice
 
@@ -607,6 +689,6 @@ specialist lifecycle view and the merge check. Main-session dispatch
 
 ## Tests
 
-`node --test tests/dashboard.test.mjs` and `tests/dashboard-first-screen.test.mjs`. The fixture
+`node --test tests/dashboard.test.mjs`, `tests/dashboard-tick.test.mjs` and `tests/dashboard-first-screen.test.mjs`. The fixture
 `tests/fixtures/dashboard/rw-instance/` is a synthetic batch shaped like a real one, with
 host paths written as `<instance>`, `<product-root>` and `<home>`.

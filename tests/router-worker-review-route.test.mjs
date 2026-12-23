@@ -17,7 +17,7 @@ import { briefsOf, verdictsOf } from '../src/router-worker/review-judge.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { VERDICTS_FILE, BATCH_FILE, AFTER_FILE, REVIEW_FILE } from '../src/router-worker/batch.mjs';
 import { git, afterBatch } from './fixtures/router-worker/standing-team.mjs';
-import { live, ticket, runBatch, engineRun, transcriptOf, reportOf, failing, refusal, checker } from './fixtures/router-worker/review.mjs';
+import { live, ticket, runBatch, engineRun, transcriptOf, reportOf, failing, refusal, checker, codePassed } from './fixtures/router-worker/review.mjs';
 import { SECRET } from './fixtures/router-worker/dialogue.mjs';
 import { setup, turn, until } from './support/codex-harness.mjs';
 import { SYNTHETIC, at } from './support/external-synthetic.mjs';
@@ -138,6 +138,30 @@ test('rw-batch.mjs review-brief prints the lifecycle entry on standard error, be
   assert.doesNotMatch(cli.stdout, /lifecycle-entry/, 'the prompt is dispatched unchanged');
 });
 
+test('a second review-brief naming a ticket the kept brief lacks is refused; the first command again prints the kept brief', async t => {
+  const r = await routed(t, { roles: ['security'] }), first = await r.route('architect', { tickets: ['US-01'] });
+  internalBrief(first);
+  for (const id of ['US-02', 'US-99'])
+    assert.match(refusal(await r.route('architect', { tickets: ['US-01', id] }))?.reason ?? 'not refused', new RegExp(`architect's brief 1 .*does not hold ${id};`));
+  assert.equal((await r.route('architect', { tickets: ['US-01'] })).prompt, first.prompt);
+  assert.equal(briefsOf(r.f.root, 'architect', r.open.runId).length, 1); assert.equal(r.claims('architect').length, 1);
+});
+
+test('the command line refuses a ticket the kept brief lacks with exit 2, also with --dispatch, and prints the kept brief for one it holds', async t => {
+  const r = await routed(t, { roles: ['security'] }), first = await r.route('architect', { tickets: ['US-01'] });
+  internalBrief(first); released(r.f);
+  const cli = (...more) => spawnSync(process.execPath, [join(r.f.kit, 'scripts/rw-batch.mjs'), 'review-brief', '--reviewer', 'architect', '--ticket', ...more], { encoding: 'utf8' });
+  for (const dispatch of [[], ['--dispatch']]) {
+    const refused = cli('US-02', '--instance', r.f.root, ...dispatch);
+    assert.equal(refused.status, 2, refused.stdout + refused.stderr); assert.equal(refused.stdout, '');
+    const [error] = JSON.parse(refused.stderr).errors;
+    assert.equal(error.code, 'REVIEW_REFUSED'); assert.match(error.reason, /^architect's brief 1 has no verdict yet and does not hold US-02;.*Nothing was launched/);
+  }
+  const held = cli('US-01', '--instance', r.f.root);
+  assert.equal(held.status, 0, held.stderr); assert.equal(held.stdout, first.prompt);
+  assert.equal(briefsOf(r.f.root, 'architect', r.open.runId).length, 1); assert.equal(r.claims('architect').length, 1);
+});
+
 test('a role not in roles is claimed internal and gets the internal brief', async t => {
   const r = await routed(t, { roles: ['architect'] }), done = await r.route('security');
   internalBrief(done);
@@ -213,6 +237,7 @@ test('a brief whose verification failed is unclaimed and launches nothing; --dis
   const kept = await r.route('security');
   assert.match(kept.notice, /failed or timed out when this brief was made/); assert.match(kept.unclaimed, /Nothing launched.*--dispatch/);
   assert.equal(kept.prompt, undefined); assert.equal(kept.entry, undefined, 'no call, no entry'); assert.deepEqual(r.claims('security'), []);
+  assert.match(refusal(await r.route('security', { tickets: ['US-02'], dispatch: true }))?.reason ?? 'not refused', /does not hold US-02;/); assert.deepEqual(r.claims('security'), []);
   const sent = await r.route('security', { dispatch: true });
   internalBrief(sent);
   assert.equal(r.claims('security').at(-1).reason.code, 'REQUIRED_UNDELIVERABLE');
@@ -254,6 +279,7 @@ test('the next batch tries external again after a failed batch', async t => {
   const failed = await r.route('security');
   internalBrief(failed); assert.ok(r.state().failure, 'the batch failure is set');
   assert.equal(r.f.judge('security', transcriptOf(r.f, failed)).outcome, 'accepted');
+  codePassed(r.f);
   assert.equal(r.f.resolve().errors, undefined); assert.equal(r.f.commit().errors, undefined);
   git(r.f.product, 'checkout', '-q', '--', '.'); git(r.f.product, 'clean', '-fdq');
   assert.equal(markNotMetered({ ...r.f.common, reason: 'not measured in this test', runId: r.open.runId }).errors, undefined);
@@ -281,6 +307,7 @@ function resumedBatch() {
     const { open: one } = await runBatch(f, [ticket('US-01', [PATH], SENSITIVE)], { [PATH]: `// ${MARK}\n` });
     const made = f.brief('security');
     assert.equal(f.judge('security', transcriptOf(f, made, { report: failing(reportOf(made), 'US-01', SECRET) })).outcome, 'accepted');
+    codePassed(f);
     assert.equal(f.resolve().errors, undefined); assert.equal(f.commit().errors, undefined);
     git(f.product, 'checkout', '-q', '--', '.'); git(f.product, 'clean', '-fdq');
     assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: one.runId }).errors, undefined);

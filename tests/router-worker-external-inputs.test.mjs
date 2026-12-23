@@ -16,7 +16,7 @@ import { externalPayload } from '../src/router-worker/external-payload.mjs';
 import { payloadInput } from '../src/router-worker/external-inputs.mjs';
 import { DEFAULT_SETTING } from '../src/router-worker/external-setting.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { live, ticket, runBatch, reportOf, failing, transcriptOf } from './fixtures/router-worker/review.mjs';
+import { live, ticket, runBatch, reportOf, failing, transcriptOf, codePassed } from './fixtures/router-worker/review.mjs';
 import { SECRET, BOUNDARIES } from './fixtures/router-worker/dialogue.mjs';
 
 const PATH = 'src/list/a.js', PLAIN = 'src/list/b.js', SENSITIVE = { riskFlags: ['payments'] };
@@ -30,6 +30,7 @@ const sealFailing = (f, reviewer, rule, tickets) => {
   assert.equal(f.judge(reviewer, transcriptOf(f, made, { report: failing(reportOf(made), 'US-01', rule) })).outcome, 'accepted');
 };
 function close(f, runId) {
+  codePassed(f);
   assert.equal(f.resolve().errors, undefined);
   assert.equal(f.commit().errors, undefined);
   git(f.product, 'checkout', '-q', '--', '.'); git(f.product, 'clean', '-fdq');

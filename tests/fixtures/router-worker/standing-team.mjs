@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { proposeSwitch, switchMode } from '../../../src/router-worker/switch.mjs';
+import { beforeBatch as openBatch } from '../../../src/router-worker/batch.mjs';
 import { afterBatch as closeBatch } from '../../../src/router-worker/batch-close.mjs';
 import { bytesDigest, digest } from '../../../src/loop/contracts.mjs';
 import { draftSpecFixture } from './draft-spec.mjs';
@@ -13,7 +14,7 @@ import { draftSpecFixture } from './draft-spec.mjs';
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 export const CLI = fileURLToPath(new URL('../../../scripts/team-mode.mjs', import.meta.url));
 export const git = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8' });
-const GOVERNANCE = ['architect', 'coach', 'auditor', 'security'];
+const GOVERNANCE = ['architect', 'coach', 'auditor', 'security', 'code'];
 const readOnly = { model: 'sonnet', effort: 'medium', maxTurns: 12, tools: ['Read', 'Grep', 'Glob'] };
 
 // Building a team takes seconds, so a test file builds each kind once and every test starts from a copy of it at the same
@@ -110,4 +111,6 @@ export function runWithExits(root, agentType, runs, { pre = true, agentId = `age
 export const checksRan = (root, record) => runUnderHook(root, record.args.plan[0].verifierAgentType, record.tickets.flatMap(entry => entry.verificationCommands ?? record.verificationCommands));
 // after runs the batch's commands on the product; a test about something else gets them passing, and no command is started.
 export const passing = ({ commands }) => commands.map(command => ({ command, exit: 0, timedOut: false, outputDigest: digest(''), tail: '' }));
+// Frozen as on a platform with no reviewer profile, so that no review routes on any host unless a test reseals the record or passes darwin.
+export const beforeBatch = args => openBatch({ testOnlyPlatform: 'linux', ...args });
 export const afterBatch = args => closeBatch({ run: passing, ...args });

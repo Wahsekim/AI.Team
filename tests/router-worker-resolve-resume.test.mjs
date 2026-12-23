@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { syncBuiltinESMExports } from 'node:module';
 import { commitBatch, afterBatch } from '../src/router-worker/batch-close.mjs';
 import { resolveBatch } from '../src/router-worker/review-resolve.mjs';
-import { live, ticket, runBatch, engineRun, reportOf, failing, transcriptOf } from './fixtures/router-worker/review.mjs';
+import { live, ticket, runBatch, engineRun, reportOf, failing, transcriptOf, codePassed } from './fixtures/router-worker/review.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 
 const DEP = 'src/list/b.js', RESOLUTION = 'rw-batch-resolution.json', REASON = 'ran the commands on the planned commits: all passed';
@@ -30,6 +30,7 @@ async function interrupted(t) {
   await runBatch(f, ITEMS, EDITS);
   const brief = f.brief('security');
   assert.equal(f.judge('security', transcriptOf(f, brief, { report: failing(reportOf(brief), 'US-01', 'kit.sec.secret-in-code') })).outcome, 'accepted');
+  codePassed(f);
   const restore = interruptWhen(f, journal => journal.removed?.some(entry => entry.ticket === 'US-02'));
   try { assert.match(f.resolve().errors[0].reason, /fixture: interrupt/); } finally { restore(); }
   assert.ok(fs.existsSync(join(f.product, DEP)), 'the interruption left the held work in the tree');
@@ -63,6 +64,7 @@ test('a removal done before a resolve died is not judged again: a command that w
   await runBatch(f, ITEMS, EDITS);
   const brief = f.brief('security');
   assert.equal(f.judge('security', transcriptOf(f, brief, { report: failing(reportOf(brief), 'US-01', 'kit.sec.secret-in-code') })).outcome, 'accepted');
+  codePassed(f);
   // The commands write into a removed ticket's path; resolve dies once their outcome is journaled.
   const restore = interruptWhen(f, journal => journal.verification?.ran === true);
   try { assert.match(resolveBatch({ ...f.common, run: recording([], root => fs.writeFileSync(join(root, 'src/authz.js'), '// written by a command\n')) }).errors[0].reason, /fixture: interrupt/); }
@@ -80,6 +82,7 @@ test('resolve\'s run of the commands that changes a tracked file outside the com
   await runBatch(f, ITEMS, EDITS);
   const brief = f.brief('security');
   assert.equal(f.judge('security', transcriptOf(f, brief, { report: failing(reportOf(brief), 'US-01', 'kit.sec.secret-in-code') })).outcome, 'accepted');
+  codePassed(f);
   const resolved = resolveBatch({ ...f.common, run: recording([], root => fs.writeFileSync(join(root, 'schema-version.txt'), '2')) });
   assert.equal(resolved.errors, undefined, JSON.stringify(resolved));
   assert.deepEqual([resolved.verification.ran, resolved.verification.failed, resolved.verification.outside, resolved.verification.outsideTracked], [true, false, ['schema-version.txt'], ['schema-version.txt']]);
@@ -99,6 +102,7 @@ async function editedBeforeResolve(t) {
   await runBatch(f, [ticket('US-01', ['src/authz.js']), ticket('US-02', ['src/item.js'])], { 'src/authz.js': '// a\n', 'src/item.js': '// b\n' });
   const brief = f.brief('security');
   assert.equal(f.judge('security', transcriptOf(f, brief, { report: failing(reportOf(brief), 'US-01', 'kit.sec.secret-in-code') })).outcome, 'accepted');
+  codePassed(f);
   fs.writeFileSync(join(f.product, 'compat.txt'), 'on');
   const resolved = f.resolve();
   assert.deepEqual([resolved.errors, resolved.commits.map(commit => commit.ticket), resolved.verification.failed], [undefined, ['US-02'], false]);
@@ -127,6 +131,7 @@ test('an untracked output that after\'s run of the commands left in the tree cou
   assert.equal(afterBatch({ ...f.common, result }).errors, undefined);
   const brief = f.brief('security');
   assert.equal(f.judge('security', transcriptOf(f, brief, { report: failing(reportOf(brief), 'US-01', 'kit.sec.secret-in-code') })).outcome, 'accepted');
+  codePassed(f);
   assert.equal(f.resolve().errors, undefined);
   assert.match(commitBatch(f.common).errors?.[0]?.reason ?? '', /judged a tree that already held report\.txt/);
   const done = commitBatch({ ...f.common, notVerified: REASON });

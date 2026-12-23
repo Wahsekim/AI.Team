@@ -13,7 +13,7 @@ import { RULES_NOTE } from '../src/router-worker/worker-rules.mjs';
 import { bytesDigest } from '../src/loop/contracts.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { inputFixture } from './fixtures/router-worker/input.mjs';
-import { ticket, live, runBatch, batchOf, edits, checker, refusal } from './fixtures/router-worker/review.mjs';
+import { ticket, live, runBatch, batchOf, edits, checker, refusal, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 const taskData = brief => JSON.parse(brief.split('\n').find(line => line.startsWith('{"assignmentId"')));
 const replan = n => ({ cause: `The checker failed run ${n}: a test fails`, feasible: 'The goal fits the paths as written', change: `Attempt ${n + 1}: the plan names the failing test first` });
@@ -21,6 +21,7 @@ const again = f => f.ledger().split('\n').filter(line => / RUNS \S+ AGAIN /.test
 // A batch run by the engine, closed by after and commit, the work it left saved by left, and its usage settled.
 async function ran(f, tickets, paths, failing = [1]) {
   const { open, after } = await runBatch(f, tickets, edits(paths), {}, checker(...failing));
+  if (f.state() === 'review') codeReviewed(f);
   assert.equal(f.commit().errors, undefined); assert.equal(saveLeftWork(f.common).errors, undefined);
   assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
   return { open, after };
@@ -108,6 +109,7 @@ test('a ticket the kit committed starts a new count when its id is filed again',
   const f = live(t);
   await ran(f, [ticket('US-01', ['src/list/a.js'])], ['src/list/a.js']);
   const done = await runBatch(f, [ticket('US-01', ['src/list/a.js'], { replan: replan(1) })], edits(['src/list/a.js']));
+  codeReviewed(f);
   assert.deepEqual(f.commit().commits?.map(commit => commit.ticket), ['US-01']);
   assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: done.open.runId }).errors, undefined);
   const fresh = await f.before(batchOf(ticket('US-01', ['src/list/a.js'])));
@@ -137,6 +139,7 @@ test('an id filed again without its continues carries the runs the archives link
   const g = live(t);
   await ran(g, [ticket('US-01', ['src/list/a.js'])], ['src/list/a.js']);
   const done = await runBatch(g, [ticket('US-02', ['src/list/a.js'], { continues: 'US-01', replan: replan(1) })], edits(['src/list/a.js']));
+  codeReviewed(g);
   assert.deepEqual(g.commit().commits?.map(commit => commit.ticket), ['US-02']);
   assert.equal(markNotMetered({ ...g.common, reason: 'not measured in this test', runId: done.open.runId }).errors, undefined);
   await ran(g, [ticket('US-01', ['src/list/a.js'], { replan: replan(1) })], ['src/list/a.js']);
@@ -152,6 +155,7 @@ test('one half of a split keeps its own runs when the kit commits the other half
   // The third batch runs the two halves: the kit commits the first, and the second does not pass.
   const split = await runBatch(f, [ticket('US-01', ['src/list/a.js'], { replan: replan(2) }), ticket('US-02', ['src/list/b.js'], { continues: 'US-01', replan: replan(2) })], edits(['src/list/a.js', 'src/list/b.js']), {}, checker(2));
   assert.deepEqual(split.after.tickets.map(entry => entry.status), ['passed', 'not-passed']);
+  codeReviewed(f);
   assert.deepEqual(f.commit().commits?.map(commit => commit.ticket), ['US-01']); assert.equal(saveLeftWork(f.common).errors, undefined);
   assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: split.open.runId }).errors, undefined);
   assert.match(refusal(await f.before(batchOf(ticket('US-02', ['src/list/b.js'], { continues: 'US-01' }))))?.reason, /US-02 ran before/);

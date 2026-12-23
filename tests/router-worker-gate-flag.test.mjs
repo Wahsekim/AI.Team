@@ -4,9 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { beforeBatch, abortBatch, BATCH_FILE } from '../src/router-worker/batch.mjs';
+import { abortBatch, BATCH_FILE } from '../src/router-worker/batch.mjs';
 import { proposeLimits } from '../src/router-worker/switch.mjs';
-import { fixture, git, passing } from './fixtures/router-worker/standing-team.mjs';
+import { fixture, git, beforeBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 
 const refusal = result => result.errors?.[0];
 const passes = () => ({ ok: true, verdict: 'DEPLOYMENT-STRUCTURALLY-COMPLETE (injected)' });

@@ -23,9 +23,10 @@ test('coverage inventories all 32 workflows, eight harness rules, six meta rules
   assert.equal(report.activationAllowed, false);
   assert.equal(report.blockers.length, 31);
   assert.equal(report.rows.find(r => r.id === 'WF-16').mappingStatus, 'trigger-preserved-not-active');
-  assert.deepEqual(report.requiredDuties, ['audit', 'check', 'coach', 'design', 'exec', 'guard', 'pm', 'security']);
+  assert.deepEqual(report.requiredDuties, ['audit', 'check', 'coach', 'code-review', 'design', 'exec', 'guard', 'pm', 'security']);
   assert.equal(report.rows.find(r => r.id === 'WF-22').duties[0], 'security');
   assert.equal(report.rows.find(r => r.id === 'WF-20').duties[0], 'audit');
+  assert.ok(report.rows.find(r => r.id === 'WF-09').duties.includes('code-review'));
   assert.equal(loaded.coverage.status, 'ratified-topology-deployment-pending');
   assert.equal(report.invariantSourceDigests.topologyDecision,
     bytesDigest(readFileSync(join(ROOT, 'decisions/0008-router-worker-topology.md'))));
@@ -58,7 +59,7 @@ test('draft is deterministic, keeps governance roles and never writes a registry
   assert.equal(result.draft.bootstrap.gateStatus, 'not-run-in-draft');
   assert.equal(result.draft.bootstrap.verdict, 'INSTANTIATED-PENDING-INTERVIEW');
   const roster = result.draft.files['agents/roster.md'];
-  for (const role of ['pm', 'worker-exec', 'worker-check', 'worker-guard', 'architect', 'coach', 'auditor', 'security'])
+  for (const role of ['pm', 'worker-exec', 'worker-check', 'worker-guard', 'architect', 'coach', 'auditor', 'security', 'code'])
     assert.ok(roster.includes(`| ${role} |`));
   assert.doesNotMatch(roster, /\| frontend \||\| backend \||\| qa \|/);
   assert.match(roster, /pending governance staffing/);

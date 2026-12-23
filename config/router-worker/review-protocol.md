@@ -1,6 +1,6 @@
 # Router/Worker batch review
 
-The protocol a Security or Architect reviewer follows when the kit briefs it on a batch in review (ADR 0011).
+The protocol a reviewer follows when the kit briefs it on a batch in review (ADR 0011).
 It adds to the reviewer's own role file; it replaces none of its obligations.
 
 1. Work from the brief only. It holds the tickets' goals and acceptance, the diff, the flagged files, the rules,

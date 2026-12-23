@@ -8,7 +8,7 @@ import { settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
 import { BATCH_FILE } from '../src/router-worker/batch.mjs';
-import { live, ticket, batchOf, refusal, runBatch, edits } from './fixtures/router-worker/review.mjs';
+import { live, ticket, batchOf, refusal, runBatch, edits, codeReviewed, withRow } from './fixtures/router-worker/review.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 
 const METHOD = 'pstack-blast-radius';
@@ -39,7 +39,7 @@ test('a selected method is rendered into the frozen checker brief and its receip
 
 test('settle counts the tickets frozen with a method, in its record and its ledger line', async t => {
   const f = live(t), { open, guardianBrief } = await runBatch(f, [ticket('US-01', ['src/a.js'], { methods: { check: METHOD } }), ticket('US-02', ['src/b.js'])], edits(['src/a.js', 'src/b.js']));
-  const settled = settleBatch({ ...f.common, meter: meterOf({ ...f, open, guardianBrief }, [12000, 6000, 12000, 6000, 5000]), rules: loadRetryRules(f.common) });
+  const settled = settleBatch({ ...f.common, meter: withRow(meterOf({ ...f, open, guardianBrief }, [12000, 6000, 12000, 6000, 5000]), codeReviewed(f)), rules: loadRetryRules(f.common) });
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
   assert.equal(settled.methods, 'methods selected: 1 of 2 tickets');
   assert.match(f.ledger(), /SETTLED \(clear\): .*; methods selected: 1 of 2 tickets; coaching (not due|due \([^)]*\)); hardening \d+ of \d+ committed ticket\(s\)[^.]*\.\n/);
