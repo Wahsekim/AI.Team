@@ -122,7 +122,7 @@ const attemptIn = event => event.assignmentId.split('.').at(-1)
 // A worker's close "candidate" says only that it did not report itself blocked.
 const CLOSED = { exec: { blocked: 'blocked' }, check: { pass: 'done', fail: 'failed', blocked: 'unproven' } }
 
-// The state of both engine steps, from the first of these that speaks of them: the engine's return, the step's last journal event, the tool activity.
+// The state of both engine steps, from the first of these that speaks of them: the engine's return, the step's last journal event, a settled call, the tool activity.
 // `called`: the steps with a settled call, which ran whatever else is lost.
 function stepStates({ result, last, live, plan, problems, unsettled, called }) {
   if (result) return returnedStates(result)
@@ -131,8 +131,8 @@ function stepStates({ result, last, live, plan, problems, unsettled, called }) {
     if (problems.ret ?? unsettled) return 'unreadable'
     if (event?.type === 'close') return CLOSED[duty][event.outcome] ?? 'unreadable'
     if (event?.type === 'start') return 'running'
-    if (!event && live?.windows[duty]) return live.active && live.step === duty ? 'running' : 'returned'
-    return called[duty] ? 'unreadable' : 'pending'
+    if (called[duty]) return 'unreadable'
+    return live?.windows[duty] ? (live.active && live.step === duty ? 'running' : 'returned') : 'pending'
   }
   const exec = plan.checkOnly === true ? 'notRun' : stateOf('exec')
   // The journal closes the check of a blocked worker with "fail" too: without the return it is not known whether it judged anything.

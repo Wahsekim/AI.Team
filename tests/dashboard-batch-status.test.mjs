@@ -603,6 +603,15 @@ for (const [calls, exec, check] of [[['exec'], 'unreadable', 'pending'], [['exec
   if (calls.length) assert.match(html, /data-status="unreadable"/)
   if (calls.length) assert.doesNotMatch(stepOf(html, '0.exec'), /Not dispatched|Not started/)
 })
+for (const agentType of ['sample-worker-exec', 'sample-worker-check']) test(`without a return.json or a journal, settled calls say a step ran even when the tool log shows ${agentType} active`, t => {
+  const html = pageOf(t, [RUNS[0], settledWith(without(without(CLOSED, 'result'), 'after'), ['exec', 'check'], null)], inst => {
+    fill(inst)
+    mkdirSync(join(inst, '.claude'), { recursive: true })
+    writeFileSync(join(inst, '.claude/rw-write-boundary.log.jsonl'), `${JSON.stringify({ at: '2026-11-20T09:10:00.000Z', agentType })}\n`)
+  })
+  for (const id of ['0.exec', '0.check']) assert.match(stepOf(html, id), /data-node-state="unreadable"/)
+  assert.match(html, /data-status="unreadable"/)
+})
 test('a checker that was called and gave no verdict is not one that was not dispatched', t => {
   const shown = more => pageOf(t, [RUNS[0], change(HALTED, 'result', { results: [{ ...FAILED[0], workerStatus: 'succeeded', verificationStatus: 'missing', verifier: null, ...more }] })], fill)
   // The second is what an engine from before verifierDispatched returned.
