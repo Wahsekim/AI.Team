@@ -258,7 +258,11 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   each by path and reason, up to 8 KB of lines and then a count, and the
   manifest's `leftOut` lists them all, a flagged one with its kinds and
   lines. Its `unheld` lists each other path Git listed that the snapshot does
-  not hold, with the cause. A path left out that the payload
+  not hold, with the cause. In both lists a name that holds a forbidden text
+  is masked, and `pathDigest` and `foldDigest` (the digests of the name, and of
+  its composed form without case) let the objection round know it again. A
+  manifest an earlier kit sealed holds the raw names and is read as it is. A
+  path left out that the payload
   requires, or that any ticket of the batch changed (either name of a
   rename, work set aside included, names compared in composed Unicode
   without case), keeps the review internal
@@ -286,11 +290,14 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   printed as `review` prints one.
 - **What a refusal of the payload says.** The reason is stored with the
   claim and printed by `review-brief`. It holds no matched text. A forbidden
-  text inside a path or a command it names is shown as its kind, such as
-  `[email]`.
+  text inside a path, a command, a ticket id or a system error it names is
+  shown as its kind, such as `[email]` or `[absolute-path]`. A credential in a
+  command is masked everywhere it stands in that command.
   - **A path outside the snapshot** is named with its cause
     (`REQUIRED_EXCLUDED`, or `REQUIRED_UNDELIVERABLE` when a ticket of the
-    batch changed a path left out).
+    batch changed a path left out). When the batch changed more than five
+    paths left out, the first five are named and the rest are counted by
+    cause.
     - *The disclosure check flagged it*, with each kind and its lines in that
       file, up to five per kind. Open the file at those lines. If the text is
       a real secret or personal data, remove it and have it rotated. If it is

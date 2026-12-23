@@ -14,7 +14,7 @@ import { setupPaths, readPin } from './external-setup.mjs';
 import { reviewPaths, currentClaim, callOf } from './external-call-state.mjs';
 import { requiredNow } from './external-inputs.mjs';
 import { readSnapshot } from './external-snapshot.mjs';
-import { objectionPayload, sealedLeftOut } from './external-payload.mjs';
+import { objectionPayload, sealedLeftOut, maskFor } from './external-payload.mjs';
 import { secondSchema, secondValidator } from './external-report.mjs';
 import { continueCall } from './codex-calls.mjs';
 
@@ -64,7 +64,8 @@ function unchanged({ instance, batch, ids }, brief) {
   need(claim?.route === 'external' && claim.manifest, `${ids.reviewer}'s brief ${ids.attempt} has no external claim with a sealed manifest; nothing was recorded`);
   const now = requiredNow({ instance, product: batch.productRoot, batch }, claim.manifest.required);
   const moved = [...new Set([...changedSince(batch.productRoot, brief), ...claim.manifest.required.filter((entry, i) => now[i] !== entry.frozenDigest).map(entry => entry.path)])];
-  need(!moved.length, `${moved.slice(0, 5).map(plain).join(', ')} changed since the brief; the second answer would not be judged on what was sent. Restore it, then judge again`);
+  const mask = maskFor({ productRoot: batch.productRoot, teamRoot: instance, env: brief.verificationEnv });
+  need(!moved.length, `${moved.slice(0, 5).map(path => plain(mask(path))).join(', ')} changed since the brief; the second answer would not be judged on what was sent. Restore it, then judge again`);
 }
 // The stream bytes the adapter judged when it settled the call, which must still begin the file.
 function judgedStream(reviewer, answer) {
@@ -93,8 +94,9 @@ async function continued({ instance, batch, ids, options, objection, objected, t
   if (claim?.route !== 'external' || !claim.manifest) return { reason: 'the review has no external claim with a sealed payload' };
   const leftOut = sealedLeftOut(claim.manifest);
   if (!leftOut) return { reason: 'the sealed manifest does not match its seal, or its list of paths left out is missing or does not match its count' };
+  const mask = maskFor({ productRoot: batch.productRoot, teamRoot: instance, env: context.brief.verificationEnv, scratch: paths.place });
   let snapshot;
-  try { snapshot = readSnapshot({ dir: paths.snapshot, productRoot: batch.productRoot, teamRoot: instance, leftOut, unheld: claim.manifest.unheld ?? null }); } catch (error) { return { reason: `the snapshot cannot be read (${error.code ?? error.message})` }; }
+  try { snapshot = readSnapshot({ dir: paths.snapshot, productRoot: batch.productRoot, teamRoot: instance, leftOut, unheld: claim.manifest.unheld ?? null }); } catch (error) { return { reason: `the snapshot cannot be read (${error.code ?? mask(error.message)})` }; }
   if (snapshot.digest !== claim.manifest.snapshot.digest) return { reason: 'the snapshot changed since the first answer' };
   const quotedPaths = objection.contested.flatMap(entry => entry.evidence.filter(piece => typeof piece.path === 'string').map(piece => piece.path));
   const payload = objectionPayload({ message: objected.message, quotedPaths, snapshot, productRoot: batch.productRoot, teamRoot: instance,

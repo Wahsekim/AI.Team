@@ -222,6 +222,19 @@ test('a disclosure finding launches nothing and leaves the next role external', 
   assert.equal(r.claims('architect')[0].route, 'external'); assert.equal(r.s.callsOf().length, 1);
 });
 
+test('the stored state of an external review holds no forbidden text of a name the snapshot does not hold, and a snapshot that cannot be made names no folder of the machine', async t => {
+  const r = await routed(t, { roles: ['security', 'architect'] });
+  symlinkSync('nowhere', join(r.f.product, SYNTHETIC.email));
+  await r.route('security');
+  assert.equal(r.claims('security').at(-1).route, 'external');
+  assert.equal(readFileSync(join(r.f.root, EXTERNAL_FILE), 'utf8').includes(SYNTHETIC.email), false);
+  const { snapshot } = reviewPaths({ instance: r.f.root, runId: r.open.runId, reviewer: 'architect', attempt: 1, base: r.base });
+  mkdirSync(snapshot, { recursive: true }); writeFileSync(join(snapshot, 'left.txt'), 'x\n');
+  const done = await r.route('architect', { tickets: ['US-01'] }), { reason } = r.claims('architect').at(-1);
+  assert.deepEqual([reason.code, reason.detail], ['UNCERTAIN', 'the snapshot could not be made: The snapshot directory [absolute-path]/snapshot is not empty']);
+  assert.equal(done.fallback.includes(r.base), false);
+});
+
 test('a report the validator refuses falls back internal with both internal attempts left', async t => {
   const r = await routed(t, { calls: [answered('refused')] }), done = await r.route('security');
   internalBrief(done); assert.equal(r.claims('security').at(-1).reason.code, 'final-message');

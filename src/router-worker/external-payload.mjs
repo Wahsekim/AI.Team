@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { digest } from '../loop/contracts.mjs';
 import { fenced, lines } from './review-brief.mjs';
 import { checkBytes, exposureOf, maskOf } from './external-disclosure.mjs';
-import { eligible, leftOutChanged, flaggedValues, flaggedFor, withCauses, CONTROL } from './external-snapshot.mjs';
+import { eligible, leftOutChanged, leftOutCauses, recordedName, flaggedValues, flaggedFor, withCauses, CONTROL } from './external-snapshot.mjs';
 import { CODES, reasonsOf, diffSection, evidenceOf } from './external-evidence.mjs';
 import { named, wholeFile, joined, placeOf } from './external-parts.mjs';
 
@@ -14,8 +14,19 @@ const KIT = fileURLToPath(new URL('../../', import.meta.url));
 export const EXTERNAL_PROTOCOL = 'config/router-worker/review-protocol-external.md';
 export const headingOf = (reviewer, runId, attempt) => `# External batch review: ${reviewer}, run ${runId}, brief attempt ${attempt}`;
 const internal = found => ({ route: 'internal', reasons: reasonsOf(found) });
-// Any throw while the message is made keeps the review internal, its cause kept.
-const failClosed = make => input => { try { return make(input); } catch (error) { return internal([[CODES.UNCERTAIN, `the message could not be made: ${error.message}`]]); } };
+
+// What no refusal may print, no record keep and no message hold. `snapshot` is absent where a caller has none yet.
+const rootsOf = ({ productRoot, teamRoot, snapshot, scratch }) => [...new Set([productRoot, teamRoot, snapshot?.productRoot, snapshot?.dir, scratch].filter(Boolean))];
+const forbiddenOf = input => ({ paths: rootsOf(input), values: Object.values(input.env ?? {}), flagged: input.snapshot ? flaggedValues(input.snapshot).texts : [] });
+// The one mask of every path, command, ticket and system error a review's sentence names.
+export const maskFor = input => maskOf(forbiddenOf(input));
+
+// `make` gets the forbidden texts and their mask. Any throw keeps the review internal, its cause kept.
+const failClosed = make => input => {
+  let mask = maskOf({});
+  try { const forbidden = forbiddenOf(input); mask = maskOf(forbidden); return make(input, { forbidden, mask }); }
+  catch (error) { return internal([[CODES.UNCERTAIN, `the message could not be made: ${mask(error.message)}`]]); }
+};
 
 function ticketText({ id, title, goal, acceptance, elective, changedPaths, flaggedFiles }, isEligible) {
   const outside = changedPaths.filter(path => !isEligible(path));
@@ -67,9 +78,6 @@ function render(input, diff, evidence, mask) {
   return { parts, text: joined(parts) };
 }
 
-// What no refusal may print and no message may hold.
-const forbiddenOf = ({ env = {}, snapshot }, roots) => ({ paths: roots, values: Object.values(env), flagged: flaggedValues(snapshot).texts });
-
 // The checks every outgoing message passes, on the buffer that would be sent; `parts` are what it was joined from.
 function outgoingChecks({ buffer, parts }, { maxPromptBytes, scanner, scratch, snapshot }, { forbidden, mask }) {
   const found = [], { lost } = flaggedValues(snapshot);
@@ -87,22 +95,21 @@ function outgoingChecks({ buffer, parts }, { maxPromptBytes, scanner, scratch, s
   if (checked.scanner.result === 'error') found.push([CODES.DISCLOSURE_ERROR, `the team scanner failed: ${checked.scanner.detail}`]);
   return { found, checked };
 }
-const rootsOf = ({ productRoot, teamRoot, snapshot, scratch }) => [...new Set([productRoot, teamRoot, snapshot.productRoot, snapshot.dir, scratch].filter(Boolean))];
 
 // Paths are rendered outside the fenced blocks, so one holding a control character could pose as prompt structure.
 const controlPaths = ({ tickets, diffs, adrs }) => [...tickets.flatMap(ticket => [...ticket.changedPaths, ...ticket.flaggedFiles]), ...diffs.map(item => item.path), ...adrs.map(adr => adr.path)]
   .filter(path => CONTROL.test(path));
 
-export const externalPayload = failClosed(input => {
-  const { tickets, diffs, snapshot } = input, forbidden = forbiddenOf(input, rootsOf(input)), mask = maskOf(forbidden);
+export const externalPayload = failClosed((input, { forbidden, mask }) => {
+  const { tickets, diffs, snapshot } = input;
   const controlled = controlPaths(input);
   if (controlled.length) return internal([[CODES.UNCERTAIN, `${controlled.length} path(s) hold a control character`]]);
   const resumed = tickets.filter(ticket => ticket.resume?.patch !== undefined).map(ticket => `${ticket.id} resumed earlier work: its held patch, held/${ticket.id}.patch, is below whole`);
   const diff = diffSection(diffs, path => eligible(snapshot, path), resumed);
-  if (diff.foreign) return internal([[CODES.UNCERTAIN, `the diff given for ${diff.foreign.join(', ')} names another path, or a header the kit cannot parse`]]);
+  if (diff.foreign) return internal([[CODES.UNCERTAIN, `the diff given for ${diff.foreign.map(mask).join(', ')} names another path, or a header the kit cannot parse`]]);
   if (!Array.isArray(input.batchChanged)) return internal([[CODES.UNCERTAIN, 'the batch\'s record of changed paths, work set aside included, is not a list of paths']]);
   const evidence = evidenceOf(input, diff.omitted, mask), touched = leftOutChanged(snapshot, input.batchChanged);
-  const refusals = [...evidence.refusals, ...(touched.length ? [[CODES.REQUIRED_UNDELIVERABLE, `a ticket of the batch changed ${touched.length} path(s) left out of the snapshot: ${withCauses(snapshot, touched.slice(0, 5), mask)}`]] : [])];
+  const refusals = [...evidence.refusals, ...(touched.length ? [[CODES.REQUIRED_UNDELIVERABLE, `a ticket of the batch changed ${touched.length} path(s) left out of the snapshot: ${leftOutCauses(snapshot, touched, mask)}`]] : [])];
   if (refusals.length) return internal(refusals);
   const { parts, text } = render(input, diff, evidence, mask), buffer = Buffer.from(text, 'utf8');
   const { found, checked } = outgoingChecks({ buffer, parts }, input, { forbidden, mask });
@@ -110,7 +117,7 @@ export const externalPayload = failClosed(input => {
   if (found.length) return internal(found);
   const body = { schemaVersion: 1, stage: 'external-payload', runId: input.runId, reviewer: input.reviewer, attempt: input.attempt,
     payload: { sha256: checked.sha256, bytes: checked.bytes }, snapshot: { digest: snapshot.digest, files: snapshot.files.length, leftOut: snapshot.leftOut.length },
-    checks: { builtIn: 'clean', scanner: checked.scanner.result, snapshot: 'clean' }, required: evidence.entries, leftOut: snapshot.leftOut.map(entry => ({ ...entry })), unheld: snapshot.unheld && snapshot.unheld.map(entry => ({ ...entry })) };
+    checks: { builtIn: 'clean', scanner: checked.scanner.result, snapshot: 'clean' }, required: evidence.entries, leftOut: snapshot.leftOut.map(entry => recordedName(entry, mask)), unheld: snapshot.unheld && snapshot.unheld.map(entry => recordedName(entry, mask)) };
   return { route: 'external', buffer, sha256: checked.sha256, bytes: checked.bytes, manifest: { ...body, digest: digest(body) } };
 });
 
@@ -122,8 +129,8 @@ export const sealedLeftOut = manifest => {
 
 // The kit's objection message (decision 6), checked as the bytes the second call would send: a quote of a path outside
 // the snapshot, an exposure or a finding keeps it from leaving.
-export const objectionPayload = failClosed(input => {
-  const { message, quotedPaths = [], snapshot } = input, forbidden = forbiddenOf(input, rootsOf(input)), mask = maskOf(forbidden);
+export const objectionPayload = failClosed((input, { forbidden, mask }) => {
+  const { message, quotedPaths = [], snapshot } = input;
   const outside = quotedPaths.filter(path => !eligible(snapshot, path));
   if (outside.length) return internal([[CODES.REQUIRED_EXCLUDED, `the objection quotes paths outside the snapshot: ${withCauses(snapshot, outside, mask)}`]]);
   const buffer = Buffer.from(message, 'utf8'), { found, checked } = outgoingChecks({ buffer, parts: [{ name: 'the objection message', first: 0, text: message }] }, input, { forbidden, mask });

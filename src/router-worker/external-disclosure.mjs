@@ -106,12 +106,15 @@ export function exposureOf(text, forbidden) {
   return [...new Map(found.map(item => [`${item.line}\0${item.kind}\0${item.from ?? ''}`, item])).values()].sort((a, b) => a.line - b.line);
 }
 
-// A name a refusal prints (a path, a command, a ticket), each text either check forbids in it replaced by its kind.
+// The texts `matchedTexts` gives for `name`, each with its kind.
+const ownNeedles = name => matchesOf(name).flatMap(match => [match.text, ...(ALONE[match.kind]?.(match, name) ?? [])].map(text => ({ kind: match.kind, text })));
+
+// What a refusal or a record names (a path, a command, a ticket, a system error), each text either check forbids in it
+// replaced by its kind wherever it stands, a credential also without its label.
 export function maskOf(forbidden) {
   const needles = needlesOf(forbidden);
   return name => {
-    const spans = [...matchesOf(name).map(({ kind, index, text }) => ({ kind, start: index, end: index + text.length })),
-      ...needles.flatMap(({ kind, text }) => hitsOf(name, text).map(start => ({ kind, start, end: start + text.length })))].sort((a, b) => a.start - b.start);
+    const spans = [...ownNeedles(name), ...needles].flatMap(({ kind, text }) => hitsOf(name, text).map(start => ({ kind, start, end: start + text.length }))).sort((a, b) => a.start - b.start || b.end - a.end);
     let masked = '', at = 0;
     for (const { kind, start, end } of spans) { if (start >= at) masked += `${name.slice(at, start)}[${kind}]`; at = Math.max(at, end); }
     return masked + name.slice(at);

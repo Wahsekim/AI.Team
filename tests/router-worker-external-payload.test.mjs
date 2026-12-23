@@ -8,6 +8,7 @@ import { tmpdir, homedir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { externalPayload, objectionPayload } from '../src/router-worker/external-payload.mjs';
+import { CODES } from '../src/router-worker/external-evidence.mjs';
 import { makeSnapshot, readSnapshot, removeSnapshot } from '../src/router-worker/external-snapshot.mjs';
 import { contentOf } from '../src/router-worker/product-state.mjs';
 import { digest } from '../src/loop/contracts.mjs';
@@ -532,4 +533,81 @@ test('an objection refused for a text of a flagged file names that file and the 
   const said = [made.snapshot, back].map(snapshot => detail(objectionPayload({ ...made, snapshot, message: `one\n${VALUE}\n`, quotedPaths: [] }), 'DISCLOSURE_FINDING'));
   assert.match(said[0], /the objection message line 2: left-out-value \(a text of src\/notes\.txt, left out as flagged: credential-assignment \(line 1\)/);
   assert.equal(said[1], said[0]);
+});
+
+// No forbidden text in what the kit prints or stores of a review.
+const RAW = SYNTHETIC.email, silent = (value, texts = [RAW]) => { for (const text of texts) assert.equal(JSON.stringify(value).includes(text), false, 'a forbidden text is held'); };
+const objecting = (made, snapshot, message, quotedPaths = []) => objectionPayload({ ...made, snapshot, message, quotedPaths });
+
+test('the sealed manifest holds no forbidden text of a path, and the snapshot read back from it answers for each path as the one just made', t => {
+  const many = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`.codex/prompts/${'deep-folder-name/'.repeat(3)}p-${i}.md`, 'p\n']));
+  const flagged = `zz/${RAW}`, link = `src/${RAW}`, fx = fixture(t, { 'src/a.js': 'a\n', ...many }, { 'src/a.js': 'b\n', [flagged]: `${ASSIGNED}\n` });
+  symlinkSync('nowhere', join(fx.root, link));
+  const made = input(t, fx, { changed: ['src/a.js'] }), result = externalPayload(made);
+  assert.equal(result.route, 'external', JSON.stringify(result.reasons));
+  silent(result.manifest, [RAW, VALUE]);
+  const { digest: seal, ...body } = result.manifest, stored = JSON.parse(JSON.stringify(result.manifest));
+  assert.equal(seal, digest(body));
+  assert.deepEqual([stored.leftOut.at(-1).path, stored.unheld[0].path, stored.leftOut.length], ['zz/[email]', 'src/[email]', 201]);
+  const back = lists => readSnapshot({ dir: made.snapshot.dir, productRoot: fx.root, teamRoot: fx.team, ...lists });
+  assert.deepEqual(back(stored), made.snapshot);
+  assert.deepEqual(back({ leftOut: made.snapshot.leftOut, unheld: made.snapshot.unheld }), made.snapshot, 'raw paths, as an earlier kit sealed them');
+  const asked = [['m', [flagged]], ['m', [flagged.toUpperCase()]], ['m', [link]], [VALUE, []], ['m', []]];
+  const answers = snapshot => asked.map(([message, paths]) => { const { route, reasons } = objecting(made, snapshot, message, paths); return { route, reasons }; });
+  assert.deepEqual(answers(back(stored)), answers(made.snapshot));
+  assert.deepEqual(answers(back(stored)).map(({ reasons }) => reasons?.[0].code), ['REQUIRED_EXCLUDED', 'REQUIRED_EXCLUDED', 'REQUIRED_EXCLUDED', 'DISCLOSURE_FINDING', undefined]);
+  rmSync(join(fx.root, flagged));
+  const gone = answers(back(stored));
+  assert.deepEqual(gone.map(({ reasons }) => reasons?.[0].code), ['REQUIRED_EXCLUDED', 'REQUIRED_EXCLUDED', 'REQUIRED_EXCLUDED', 'DISCLOSURE_ERROR', 'DISCLOSURE_ERROR']);
+  assert.match(gone[0].reasons[0].detail, /zz\/\[email\] \(the disclosure check flagged it/);
+  silent(gone);
+});
+
+test('a refusal before the message is made names no forbidden text: a media file, a diff header the kit cannot parse, a changed digest', t => {
+  const media = `img/${RAW}.png`, text = `src/${RAW}.txt`, fx = fixture(t, { 'src/a.js': 'a\n' }, { [media]: 'not an image\n', [text]: 'plain\n' });
+  const made = input(t, fx, { changed: [media, text], batchChanged: [] }), [ticket] = made.tickets;
+  const refusal = change => { const result = externalPayload({ ...made, ...change }); silent(result); return result.reasons[0]; };
+  assert.match(refusal({ tickets: [{ ...ticket, flaggedFiles: [media] }] }).detail, /^img\/\[email\] is required and cannot be given whole/);
+  assert.match(refusal({ diffs: [{ path: text, diff: `diff --git "a/${text}" "b/${text}"\n` }] }).detail, /^the diff given for src\/\[email\] names another path/);
+  const content = digests => refusal({ tickets: [{ ...ticket, flaggedFiles: [text] }], content: digests }).detail;
+  assert.match(content({ [text]: `sha256:${'0'.repeat(64)}` }), /^src\/\[email\] changed since it was frozen/);
+  assert.match(content({}), /^src\/\[email\] has no frozen content digest/);
+});
+
+test('a command is named with no value of its cookies, also where a value stands again without its header', t => {
+  const [one, two] = [at('q8Wz', 'r5Tn', 'v2Lk'), at('m3Xc', 'h7Bd')], fx = fixture(t, { 'src/a.js': 'a\n' }, { 'src/a.js': 'b\n' }), made = input(t, fx, { changed: ['src/a.js'] });
+  const command = `curl -H 'Cookie: sid=${one}; theme=${two}' https://app.example.test/${two}?s=${one}`;
+  const result = externalPayload({ ...made, verification: [{ command, exit: 0, timedOut: false, tail: 'ok\n' }] });
+  assert.deepEqual(codes(result), ['DISCLOSURE_FINDING']);
+  silent(result, [one, two]);
+  assert.match(result.reasons[0].detail, /curl -H '\[cookie-header\]; theme=\[cookie-header\]' https:\/\/app\.example\.test\/\[cookie-header\]\?s=\[cookie-header\]/);
+});
+
+test('changed paths left out beyond the first five are counted by cause', t => {
+  const flagged = Array.from({ length: 6 }, (_, i) => `lib/n${i}.txt`), paths = [...flagged, '.codex/a.md', '.codex/b.md'];
+  const refused = count => detail(touched(t, {}, Object.fromEntries(paths.slice(0, count).map(path => [path, `${SYNTHETIC['identity-number']}\n`])), paths.slice(0, count)), 'REQUIRED_UNDELIVERABLE');
+  const said = refused(8);
+  assert.match(said, /changed 8 path\(s\) left out/);
+  for (const path of flagged.slice(0, 5)) assert.equal(said.includes(`${path} (the disclosure check flagged it: identity-number (line 1))`), true, path);
+  assert.match(said, /, and 3 more: 1 flagged by the disclosure check, 2 in a configuration folder of the reviewer's client$/);
+  assert.equal(/ more: /.test(refused(5)), false);
+});
+
+test('no refusal of any code holds a forbidden text of the path, command, ticket or folder it names', t => {
+  const id = `T-${RAW}`, name = `src/${RAW}`, image = `img/${RAW}.png`, notes = `notes/${RAW}`, bad = `lib/${RAW}`;
+  const fx = fixture(t, { 'src/a.js': 'a\n' }, { 'src/a.js': 'b\n', [name]: 'plain\n', [image]: 'x\n', [notes]: `${ASSIGNED}\n`, [bad]: 'FLAG-ME\n' });
+  symlinkSync('a.js', join(fx.root, 'src/alias.js'));
+  const scan = scannerOf(t, "import { readFileSync } from 'node:fs';\nprocess.exit(readFileSync(process.argv[2], 'utf8').includes('FLAG-ME') ? 7 : 0);\n");
+  const base = input(t, fx, { changed: ['src/a.js', name], batchChanged: [] }), erring = input(t, fx, { changed: ['src/a.js'], snapshotScanner: scan });
+  const ticket = { ...base.tickets[0], id, flaggedFiles: ['src/a.js'] }, made = { ...base, tickets: [ticket] }, need = (path, change = {}) => externalPayload({ ...made, tickets: [{ ...ticket, flaggedFiles: [path] }], ...change });
+  const patched = resume => externalPayload({ ...made, tickets: [{ ...ticket, resume }] }), header = `diff --git "a/${name}" "b/${name}"\n`;
+  const finding = { reviewer: 'security', id: 'S-1', rule: 'S1', file: notes, line: 1, summary: 's' }, run = command => [{ command, exit: 0, timedOut: false, tail: `${VALUE} ${fx.team}\n` }];
+  const lost = readSnapshot({ dir: made.snapshot.dir, productRoot: fx.root, teamRoot: fx.team, leftOut: made.snapshot.leftOut.map(entry => ({ ...entry, digest: 'sha256:other' })), unheld: made.snapshot.unheld });
+  const results = [need(notes), need(image), need(name, { content: {} }), need(name, { content: { [name]: 'sha256:other' } }), need('src/alias.js', { content: { 'src/alias.js': 'sha256:other' } }),
+    patched({ patch: header, paths: [name] }), patched({ patch: header, paths: [] }), patched({ patch: TRADITIONAL(notes), paths: [notes] }),
+    externalPayload({ ...made, diffs: [{ path: name, diff: header }] }), externalPayload({ ...made, batchChanged: [notes] }),
+    externalPayload({ ...made, earlierFindings: [finding, { ...finding, reviewer: 'architect' }] }), externalPayload({ ...made, maxPromptBytes: 10, verification: run(`cat ${notes} ${fx.root}/x ${VALUE}`) }),
+    externalPayload({ ...made, snapshot: { ...made.snapshot, dir: join(made.snapshot.dir, RAW) } }), externalPayload(erring), objecting(made, lost, 'm'), objecting(made, made.snapshot, `m ${RAW} ${VALUE}`), objecting(made, made.snapshot, 'm', [notes, bad])];
+  for (const result of results) { assert.equal(result.route, 'internal'); silent(result, [RAW, VALUE, fx.root, fx.team, made.snapshot.dir]); }
+  assert.deepEqual([...new Set(results.flatMap(codes))].sort(), Object.keys(CODES).sort());
 });

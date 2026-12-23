@@ -65,8 +65,8 @@ const DESCRIBED = { binary: 'a binary file: named, not shown', link: target => `
 function productEvidence({ snapshot, content, omitted, productRoot, mask }, path, reason) {
   const outside = whyOutside(snapshot, path);
   if (outside) return { refusal: [CODES.REQUIRED_EXCLUDED, `${mask(path)} is required but outside the snapshot: ${outside}`] };
-  if (!Object.hasOwn(content, path)) return { refusal: [CODES.CONTENT_CHANGED, `${path} has no frozen content digest`] };
-  const frozen = content[path], held = snapshot.files.find(item => item.path === path), changed = [CODES.CONTENT_CHANGED, `${path} changed since it was frozen`];
+  if (!Object.hasOwn(content, path)) return { refusal: [CODES.CONTENT_CHANGED, `${mask(path)} has no frozen content digest`] };
+  const frozen = content[path], held = snapshot.files.find(item => item.path === path), changed = [CODES.CONTENT_CHANGED, `${mask(path)} changed since it was frozen`];
   const entry = (kind, evidence) => ({ path, source: 'product', reason, kind, frozenDigest: frozen, evidence });
   if (held?.link) {
     const target = frozen === null ? linkDigest(productRoot, path) : null;
@@ -75,7 +75,7 @@ function productEvidence({ snapshot, content, omitted, productRoot, mask }, path
   if (!held) return frozen === null ? { entry: entry('deleted', 'named'), named: `${path}: ${DESCRIBED.deleted}` } : { refusal: changed };
   if (held.digest !== frozen) return { refusal: changed };
   const { kind } = readingOf(snapshot.dir, { content, links: {} }, path);
-  if (kind === 'media' || kind === 'misnamed') return { refusal: [CODES.REQUIRED_UNDELIVERABLE, `${path} is required and cannot be given whole (${kind === 'media' ? 'an image, a PDF or a notebook' : 'named as media'})`] };
+  if (kind === 'media' || kind === 'misnamed') return { refusal: [CODES.REQUIRED_UNDELIVERABLE, `${mask(path)} is required and cannot be given whole (${kind === 'media' ? 'an image, a PDF or a notebook' : 'named as media'})`] };
   if (kind === 'binary') return { entry: entry(kind, 'named'), named: `${path}: ${DESCRIBED.binary}` };
   if (kind === 'large' && !omitted.includes(path)) return { entry: entry(kind, 'diff'), named: `${path}: over 256 KB, judged from its diff above, which holds all its added lines` };
   // Text that is not valid UTF-8 would reach the prompt altered, so it is named like a binary file (decision 21: byte-exact).
@@ -84,8 +84,8 @@ function productEvidence({ snapshot, content, omitted, productRoot, mask }, path
   return { entry: entry(kind, 'whole'), whole: path };
 }
 
-// Every required path of the review, its manifest entry and its evidence; `refusals` when any cannot be given, their paths
-// outside the snapshot written by `mask`.
+// Every required path of the review, its manifest entry and its evidence; `refusals` when any cannot be given, each path
+// written by `mask`.
 export function evidenceOf(input, omitted, mask) {
   const { snapshot, content, tickets, adrs, earlierFindings = [], reviewer, productRoot } = input;
   const refusals = [], entries = [], whole = [], named = [], patches = [];
@@ -100,11 +100,11 @@ export function evidenceOf(input, omitted, mask) {
   }
   for (const ticket of tickets.filter(item => item.resume?.patch !== undefined)) {
     const { patch, paths: frozen } = ticket.resume, path = `held/${ticket.id}.patch`, names = patchPaths(patch);
-    if (!Array.isArray(frozen) || !frozen.length) { refusals.push([CODES.REQUIRED_UNDELIVERABLE, `${path} has no paths frozen with it`]); continue; }
-    if (names === null) { refusals.push([CODES.UNCERTAIN, `${path} has a file header the kit cannot parse`]); continue; }
+    if (!Array.isArray(frozen) || !frozen.length) { refusals.push([CODES.REQUIRED_UNDELIVERABLE, `${mask(path)} has no paths frozen with it`]); continue; }
+    if (names === null) { refusals.push([CODES.UNCERTAIN, `${mask(path)} has a file header the kit cannot parse`]); continue; }
     // The paths Git applied when the batch froze the resume, besides the headers parsed: a traditional patch has no Git header.
     const outside = [...new Set([...frozen, ...names])].filter(name => !eligible(snapshot, name));
-    if (outside.length) { refusals.push([CODES.REQUIRED_EXCLUDED, `${path} changes paths outside the snapshot: ${withCauses(snapshot, outside, mask)}`]); continue; }
+    if (outside.length) { refusals.push([CODES.REQUIRED_EXCLUDED, `${mask(path)} changes paths outside the snapshot: ${withCauses(snapshot, outside, mask)}`]); continue; }
     entries.push({ path, source: 'held-patch', reason: 'held-patch', kind: 'text', frozenDigest: bytesDigest(Buffer.from(patch)), evidence: 'whole' });
     patches.push({ path, text: patch });
   }
