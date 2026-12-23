@@ -3,7 +3,8 @@ import { runFaultOf } from './run-args.mjs';
 
 // Whether the return of a batch, and the meter when there is one, show the resume the return names. Every value the engine
 // (.claude/workflows/run-n-rounds.js) derives from the spend of the calls, from the resume or for the Guardian's gate has its
-// relation in RELATIONS; such a field the engine adds goes there. What an agent reported of a ticket's own work is not judged here.
+// relation in RELATIONS; such a field the engine adds goes there. A ticket's statuses and verification enter the relations
+// as given: they are not checked against what its agents reported.
 const listOf = value => Array.isArray(value) ? value : [];
 const sumOf = figures => figures.reduce((total, { tokens }) => total + tokens, 0);
 const past = (spent, ceiling) => spent >= 0.8 * ceiling;
