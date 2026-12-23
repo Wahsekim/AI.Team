@@ -39,13 +39,13 @@ export function live(t, { commands = COMMANDS, blank = false } = {}) {
 }
 export const changed = f => git(f.product, 'status', '--porcelain', '--untracked-files=all').split('\n').filter(Boolean).map(line => line.slice(3)).sort();
 // A batch run by the real engine with mock agents and left for after; `edits` is what the workers leave in the product (a text,
-// a Buffer of bytes, or { link } for a symbolic link), `fields` other batch fields, `agents` mock agents in the place of the default ones.
-export async function engineRun(f, tickets, edits, fields = {}, agents = {}) {
+// a Buffer of bytes, or { link } for a symbolic link), `fields` other batch fields, `agents` mock agents in the place of the default ones, `budgetImpl` the engine's output meter.
+export async function engineRun(f, tickets, edits, fields = {}, agents = {}, budgetImpl) {
   const open = await f.before({ ...batchOf(...tickets), verificationCommands: f.commands, ...fields });
   assert.equal(open.errors, undefined, JSON.stringify(open.errors));
   // The Guardian's brief names the run; settle reads it from the Guardian's transcript.
   let guardianBrief = null; const mock = makeAgentImpl({ ...agentsOf(f.commands), ...agents }), agentImpl = (prompt, opts, index) => { if (opts?.schema?.required?.includes('runawayDetected')) guardianBrief = prompt; return mock(prompt, opts, index); };
-  const { result } = await runWorkflow({ scriptPath: join(f.root, '.claude/workflows/run-n-rounds.js'), args: open.args, agentImpl });
+  const { result } = await runWorkflow({ scriptPath: join(f.root, '.claude/workflows/run-n-rounds.js'), args: open.args, agentImpl, budgetImpl });
   for (const [path, text] of Object.entries(edits)) { mkdirSync(join(f.product, path, '..'), { recursive: true }); if (typeof text === 'string' || Buffer.isBuffer(text)) writeFileSync(join(f.product, path), text); else symlinkSync(text.link, join(f.product, path)); }
   checksRan(f.root, open);
   return { open, result, guardianBrief };

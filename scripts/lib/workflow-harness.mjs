@@ -66,7 +66,9 @@ export function validateAgainstSchema(value, schema, path = '$') {
 //   scriptPath    - path to the workflow .js file
 //   args          - the `args` global the script receives
 //   agentImpl     - (prompt, opts, callIndex) => result | Promise (throw/null to inject failures)
-//   budgetImpl    - optional { total, spent(), remaining() }
+//   budgetImpl    - optional { total, spent(), remaining() }; without one each call
+//                   spends 1 token, since the engine reads a report at no spend as
+//                   a call the meter did not count (a resumed run)
 //   enforceSchema - default true: non-null mock returns are validated against
 //                   opts.schema and a mismatch THROWS (approximating the real
 //                   runtime's enforcement). Set false only to exercise the
@@ -88,7 +90,7 @@ export async function runWorkflow({ scriptPath, args, agentImpl, budgetImpl, enf
     }
     return out
   }
-  const budget = budgetImpl ?? { total: null, spent: () => 0, remaining: () => Infinity }
+  const budget = budgetImpl ?? { total: null, spent: () => calls.length, remaining: () => Infinity }
   const log = m => logs.push(String(m))
   const phase = t => phases.push(t)
   const banned = name => () => { throw new Error(`${name} is unavailable in workflow scripts`) }

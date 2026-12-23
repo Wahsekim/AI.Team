@@ -399,7 +399,32 @@ in lifecycle headers).
   gate decision, in order, written where the gate is consulted (before each
   worker, retry and verifier dispatch, and the halt after an iteration, which
   declines the next ticket's worker). A dispatch that did not consult the gate
-  leaves no entry. All engine
+  leaves no entry.
+  - **A resumed run (`resumeFromRunId`) is measured only in part.** The
+    runtime returns the results of the calls that finished before the stop from
+    its log. `budget.spent()` counts the current turn, so it does not move for
+    them. The engine takes a report that came back at no spend as a call that was
+    not measured: its `workerTokens`, `verifierTokens` or `guardianTokens` is
+    `null`, never 0, and no variance is computed from it.
+  - `budgetStatus.unmeasured` is `{calls, cause}` and is there only when a call
+    was not measured. `loopSpent` and every `loopSpent` of the gate trace are
+    then a lower bound, and each trace entry after such a call carries
+    `unmeasuredCalls`, the count so far. The gate still trips on the part it
+    measured. It cannot trip on the part it did not see.
+  - `cause` is `resumed-run` when the calls that were not measured all came
+    before the first one that was. That is the order in which the log replays a
+    run. The engine infers it: the runtime does not tell a script that it was
+    resumed. Any other order, or a meter that counted no call at all, is
+    `unknown`.
+  - The Guardian is told so and asked for `budgetGateCorrect: false`. When it
+    does not answer `true`, the engine adds a finding of its own to
+    `guardian.findings` that starts with `budget-gate-unverified:resumed-run:`
+    or `budget-gate-unverified:unknown:`. The verdict is left as it is.
+  - For a Router/Worker batch, `settle` sets the whole output, read from the
+    transcripts, against the stop line
+    (`docs/design/router-worker/reference/settle-and-commit.md`).
+
+  All engine
   outputs (haltReason, ledger lines, guardian data) pass through a
   sanitizer that strips newlines/header tokens and redacts common secret
   shapes.
@@ -413,7 +438,8 @@ in lifecycle headers).
 - `results[i].verifierDispatched` is `true` when the ticket's last attempt
   called the verifier, even if that call failed (`verifier` is then `null`).
 - `results[i].workerTokens` / `results[i].verifierTokens` are the per-spawn
-  harness figures for lifecycle attribution and coaching KPIs;
+  harness figures for lifecycle attribution and coaching KPIs (`null`: not
+  measured, see `budgetStatus.unmeasured`);
   `selfReportTokens` is the distrusted M4 self-report (dual-record >30%
   divergence). It is optional in the worker report: a report without it is
   valid; when present it must be a non-negative integer. With retries they describe the LAST attempt of the ticket;

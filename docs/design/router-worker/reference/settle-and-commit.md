@@ -38,10 +38,21 @@ settlement: in the batch's archive folder once the batch is archived.
    of the same wrapper is set aside as the finding `CALL_ABANDONED`: the
    ticket (`null` for the Guardian), duty and attempt of the call run again,
    the stopped agent's `agentId` and its `tokens`. Those tokens are in no
-   ticket's usage and no total of the run. Any other difference is refused.
+   ticket's usage and no `input+cache_creation` total of the run. Any other
+   difference is refused.
 4. A call whose transcript does not carry the brief frozen for it is a
    finding (`BRIEF_NOT_FOUND`).
-5. Per ticket: tokens spent, tokens authorized, and a gate that is `blocked`
+5. When the engine's gate did not measure the whole run (`budgetStatus.unmeasured`
+   in the return, or a `CALL_ABANDONED`), the output tokens of every agent of the
+   run, the stopped ones included, are added up from the transcripts and set
+   against the frozen stop line. `run.wholeOutput` holds `unit`, `spentTokens`,
+   `stopLine` and `reached`. At or over the stop line the run gate is `blocked`
+   (`output-stop-line-reached`) and the finding `OUTPUT_STOP_LINE_REACHED` gives
+   both figures. When the meter does not give the output of a call,
+   `spentTokens` and `reached` are `null` and the run gate is `unknown`
+   (`output-not-measured`). Commits already made are not undone, so settle a
+   resumed batch before `commit` when the whole spend is to be known first.
+6. Per ticket: tokens spent, tokens authorized, and a gate that is `blocked`
    when the authorization is used up. The Guardian's usage is compared with its
    own figure.
 

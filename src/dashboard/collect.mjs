@@ -251,7 +251,8 @@ function collectBatch(inst, rec, ctx) {
     tokens: settlement ? settledFigure(settlement.run?.totalTokens, 'settlement.json run.totalTokens (input+cache_creation)', settlement.problem)
       : running ? derived(running.total, `measure-spawn.mjs --json: ${running.agents} agent(s) of this batch not settled yet ${running.label}`)
       : counting('settlement.json', SETTLED_WHEN),
-    outputTokens: ret?.budgetStatus ? available(ret.budgetStatus.loopSpent, 'return.json budgetStatus.loopSpent (engine output meter)')
+    outputTokens: ret?.budgetStatus?.unmeasured ? wholeOutput(settlement)
+      : ret?.budgetStatus ? available(ret.budgetStatus.loopSpent, 'return.json budgetStatus.loopSpent (engine output meter)')
       : problems.ret ? noResult : counting('return.json', 'the engine keeps its output meter in the Claude Code session until it returns'),
     outputCeiling: outputCeiling(batch, ret),
     mainSession: settlement ? settledFigure(settlement.mainSessionTokens, 'settlement.json mainSessionTokens: the whole PM session up to settlement', settlement.problem)
@@ -288,6 +289,10 @@ function collectBatch(inst, rec, ctx) {
     artifacts: Object.values(artifacts).filter(a => a?.available),
   }
 }
+
+// The engine's meter missed calls of this run, so its loopSpent is a lower bound: the settlement's reading of the transcripts stands for it.
+const wholeOutput = settlement => Number.isFinite(settlement?.run?.wholeOutput?.spentTokens) ? available(settlement.run.wholeOutput.spentTokens, 'settlement.json run.wholeOutput.spentTokens (transcripts)')
+  : unavailable("the engine's meter did not count every call of this run; settlement.json holds no whole output", 'return.json budgetStatus.unmeasured')
 
 // The 80% stop line is the engine's Q5 gate; older batch records carry only the ceiling.
 function outputCeiling(batch, ret) {

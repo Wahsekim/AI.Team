@@ -278,6 +278,23 @@ const ceiling = A.budgetCeilingTokens
 const spent0 = budget.spent()
 const spentInLoop = () => budget.spent() - spent0
 const budgetTripped = () => spentInLoop() >= 0.8 * ceiling
+// A resumed run (resumeFromRunId) takes the results of finished calls from its log: agent() returns the report and budget.spent(),
+// which counts this turn only, does not move. A call that ran always spends output, so a report at no spend was not measured: null, never 0.
+let unmeasuredCalls = 0
+let meterCounted = false
+let unmeasuredAfterCount = false
+const measureCall = (before, reported) => {
+  const tokens = spentInLoop() - before
+  if (tokens > 0) meterCounted = true
+  else if (reported) {
+    unmeasuredCalls++
+    if (meterCounted) unmeasuredAfterCount = true
+    return null
+  }
+  return tokens
+}
+// The log replays the first calls of a run and none after a call that ran live: only that order is named a resume.
+const unmeasuredCause = () => meterCounted && !unmeasuredAfterCount ? 'resumed-run' : 'unknown'
 const launchManifestDigest = A.launchManifestDigest || null
 
 // ---- BEGIN formatter (mirrored from src/loop/display.mjs — keep byte-identical; tests/loop-display.test.mjs checks parity) ----
@@ -418,7 +435,7 @@ const spentTrace = []            // per-iter cumulative LOOP-attributable spend 
 const gateTrace = []
 const gate = (spawn, iter, attempt) => {
   const tripped = budgetTripped()
-  if (A.standingBatch === true) gateTrace.push({ spawn, iter, attempt, loopSpent: spentInLoop(), dispatched: !tripped })
+  if (A.standingBatch === true) gateTrace.push({ spawn, iter, attempt, loopSpent: spentInLoop(), dispatched: !tripped, ...(unmeasuredCalls ? { unmeasuredCalls } : {}) })
   return tripped
 }
 const lifecycleEntries = []      // preformatted numbered entry lines for agents/lifecycle.md (main session pastes verbatim)
@@ -459,6 +476,7 @@ const redactDeep = v => typeof v === 'string' ? redact(v)
   : v
 const cleanLine = (s, max) => redact(s).replace(/\s+/g, ' ').replace(/\[(\d+)\]/g, '($1)').trim().slice(0, max || 200)
 const oneLine = s => cleanLine(s, 140)
+const tok = (tokens, kind) => tokens === null ? `tokens not measured${kind ? ` (${kind})` : ''}` : `~${tokens} tok${kind ? ` ${kind}` : ''}`
 const emitLogs = (r, verdict) => {
   const entryNo = NNN(A.nextLifecycleNumber + lifecycleEntries.length)
   const w = r.worker || {}
@@ -466,8 +484,8 @@ const emitLogs = (r, verdict) => {
     : oneLine(w.outcome || w.notes || '(no outcome reported)')
   // Per-spawn attribution: worker and verifier spend are SEPARATE harness deltas (never fused,
   // never aggregate/N) so lifecycle entries + coaching KPIs keep the per-spawn variance signal.
-  const earlier = r.priorAttempts.length ? ` (attempt ${r.attempts} of ${maxAttempts}; earlier attempts ${r.priorAttempts.map(a => `~${a.workerTokens} tok worker / ~${a.verifierTokens} tok verifier`).join(', ')})` : ''
-  const tok = `~${r.workerTokens} tok worker` + (r.verifier ? ` / ~${r.verifierTokens} tok verifier` : '') + earlier
+  const earlier = r.priorAttempts.length ? ` (attempt ${r.attempts} of ${maxAttempts}; earlier attempts ${r.priorAttempts.map(a => `${tok(a.workerTokens, 'worker')} / ${tok(a.verifierTokens, 'verifier')}`).join(', ')})` : ''
+  const spend = tok(r.workerTokens, 'worker') + (r.verifier ? ` / ${tok(r.verifierTokens, 'verifier')}` : '') + earlier
   // Title rides in the ledger for the reader (F-05); ticket stays the identity.
   const who = `${oneLine(r.ticket)}${r.display && r.display.title ? ` (${oneLine(r.display.title)})` : ''}`
   if (r.workerStatus === 'skipped') {
@@ -476,11 +494,11 @@ const emitLogs = (r, verdict) => {
     return
   }
   if (r.workerStatus === 'check_only') {
-    lifecycleEntries.push(`## [${entryNo}] ${oneLine(r.agentType) || 'worker'} ${who} — ${verdict}, check only: the worker was not dispatched, ~${r.verifierTokens} tok verifier`)
+    lifecycleEntries.push(`## [${entryNo}] ${oneLine(r.agentType) || 'worker'} ${who} — ${verdict}, check only: the worker was not dispatched, ${tok(r.verifierTokens, 'verifier')}`)
     msgBullets.push(`- [${entryNo}] iter${r.iter} ${who} (${oneLine(r.agentType) || 'worker'}): ${verdict} — check only: the worker was not dispatched`)
     return
   }
-  lifecycleEntries.push(`## [${entryNo}] ${oneLine(r.agentType) || 'worker'} ${who} — ${verdict}, ${tok}, ${summary}`)
+  lifecycleEntries.push(`## [${entryNo}] ${oneLine(r.agentType) || 'worker'} ${who} — ${verdict}, ${spend}, ${summary}`)
   msgBullets.push(`- [${entryNo}] iter${r.iter} ${who} (${oneLine(r.agentType) || 'worker'}): ${verdict} — ${summary}`)
 }
 let haltReason = null
@@ -615,7 +633,7 @@ for (let i = 0; i < iters; i++) {
       workerStatus = 'error'
       workerError = { code: 'worker-agent-error', message: cleanLine(String(e), 200) }
     }
-    const workerTokens = spentInLoop() - preWorker
+    const workerTokens = checkOnly ? 0 : measureCall(preWorker, worker !== null)
     // A worker that threw, vanished, or reported an invalid shape may ALREADY
     // have modified files — never assume otherwise.
     const sideEffects = checkOnly ? 'none'
@@ -750,7 +768,7 @@ for (let i = 0; i < iters; i++) {
         verificationStatus = verifierGroundingFailure ? 'failed' : verifier.pass === true ? 'passed' : clauses?.verdict === 'unproven' ? 'unproven' : 'failed'
       }
     }
-    const verifierTokens = spentInLoop() - preVerifier
+    const verifierTokens = verifierDispatched ? measureCall(preVerifier, verifier !== null) : 0
     return { worker, workerStatus, workerError, terminalStopRequested, workerTokens, sideEffects, ownershipViolation,
       verifier, verifierDispatched, verifierGroundingFailure, verificationStatus, budgetTrippedBeforeVerifier, scopeDrift, verifierTokens }
   }
@@ -812,7 +830,7 @@ for (let i = 0; i < iters; i++) {
   // Estimate observations (F-07): typed, per spawn, in ENGINE units (budget.spent()
   // deltas). Not provider billing — never converted here; the count of
   // beyond-threshold observations is derived mechanically in the return.
-  const observe = (kind, est, measured) => est === undefined ? null : {
+  const observe = (kind, est, measured) => est === undefined || measured === null ? null : {
     id: `${runId}:iter${i + 1}:${kind}`, kind, estimatedTokens: est, measuredTokens: measured,
     variancePct: Math.round(((measured - est) / est) * 100000) / 1000,
   }
@@ -916,6 +934,7 @@ phase('Guardian')
 // Worker-reported strings are UNTRUSTED data: they ride in a clearly-fenced JSON container,
 // never interpolated into the same layer as the guardian's instructions, and are redacted +
 // line-sanitized first.
+const sumMeasured = list => list.includes(null) ? null : list.reduce((total, n) => total + n, 0)
 const iterFacts = results.map(r => {
   const w = r.worker || {}
   return {
@@ -926,7 +945,7 @@ const iterFacts = results.map(r => {
     workerTokens: r.workerTokens, verifierTokens: r.verifierTokens,
     // With retries the two figures above are the LAST attempt only; the spend trace holds every attempt.
     priorAttempts: r.priorAttempts.map(a => ({ attempt: a.attempt, workerTokens: a.workerTokens, verifierTokens: a.verifierTokens })),
-    allAttemptsTokens: r.workerTokens + r.verifierTokens + r.priorAttempts.reduce((total, a) => total + a.workerTokens + a.verifierTokens, 0),
+    allAttemptsTokens: sumMeasured([r, ...r.priorAttempts].flatMap(a => [a.workerTokens, a.verifierTokens])),
     workerReportedNotes: cleanLine(w.notes, 200),
     workerReportedOutcome: cleanLine(w.outcome, 200),
     error: r.error ? r.error.message : null,
@@ -945,7 +964,7 @@ BEGIN UNTRUSTED WORKER-REPORTED DATA (JSON)
 ${JSON.stringify(iterFacts, null, 1)}
 END UNTRUSTED WORKER-REPORTED DATA
 
-${results.some(r => r.workerStatus === 'check_only') ? 'workerStatus=check_only means the kit resumed work that had already passed its check in an earlier batch and the engine dispatched the checker alone: no worker ran, by design. One attempt with progress=false and zero worker tokens are expected there and are neither no-progress nor a dropped dispatch; the checker\'s verdict is audited as any other.\n\n' : ''}${results.some(r => r.verificationStatus === 'unproven') ? 'verificationStatus=unproven means no acceptance clause failed and the verifier could not prove one either way. By design it is not retried and not in the fix-retest queue (needsFixRetest=false): it is in the recovery queue, not done, and the main session replans the clause. It is neither a dropped fix-retest nor runaway; its dependents are skipped as after a failed check.\n\n' : ''}${A.standingBatch === true ? `${A.guardRules}\n\n` : ''}Audit for:
+${results.some(r => r.workerStatus === 'check_only') ? 'workerStatus=check_only means the kit resumed work that had already passed its check in an earlier batch and the engine dispatched the checker alone: no worker ran, by design. One attempt with progress=false and zero worker tokens are expected there and are neither no-progress nor a dropped dispatch; the checker\'s verdict is audited as any other.\n\n' : ''}${results.some(r => r.verificationStatus === 'unproven') ? 'verificationStatus=unproven means no acceptance clause failed and the verifier could not prove one either way. By design it is not retried and not in the fix-retest queue (needsFixRetest=false): it is in the recovery queue, not done, and the main session replans the clause. It is neither a dropped fix-retest nor runaway; its dependents are skipped as after a failed check.\n\n' : ''}${unmeasuredCalls ? `${unmeasuredCalls} worker or verifier call(s) returned a report while the meter counted nothing: their tokens are null (not measured), and the spend trace is only what this run measured, a lower bound of the whole spend. ${meterCounted ? `This engine reads the cause: ${unmeasuredCause()}${unmeasuredCause() === 'resumed-run' ? ' (the run was resumed and took these results from its log)' : ' (the pattern is not that of a resumed run)'}.` : 'No call was counted so far: the run was resumed and took every result from its log, or the meter does not count. Your own call tells the engine which, and it records the cause.'} The budget gate cannot be verified from these figures: set budgetGateCorrect=false, say so in a finding, and do not read the zeros as spend. Judge the other questions as usual.\n\n` : ''}${A.standingBatch === true ? `${A.guardRules}\n\n` : ''}Audit for:
 1. RUNAWAY — did the loop keep dispatching past a point where it SHOULD have stopped? (same ticket failing the verifier every iter = ship-broken-N-times; no-progress iters piling up; identical failure repeated.)${failurePolicy === 'skip-dependents' ? ' Under failurePolicy=skip-dependents one isolated failed check is not runaway by itself: the tickets that depend on it are skipped (workerStatus skipped, skippedBecauseOf) and the others run; an identical failure repeated still is, and the engine halts on two consecutive same-way failures. Any other recovery case (worker error or unknown side effects, a write to a PM-only surface, scope drift, a blocked or no-progress worker whose check passed, a missing verdict) must have halted the loop at once.' : ''}
 ${GUARDIAN_ASK.missedHalt}
 ${GUARDIAN_ASK.budgetGate}
@@ -967,6 +986,7 @@ let guardian = {
   newPatternCandidates: [],
 }
 let guardianError = null
+let guardianReported = false
 const guardianTokensPre = spentInLoop()
 try {
   const g = await agent(guardianBrief, {
@@ -975,6 +995,7 @@ try {
     label: formatTaskLabel({ ticket: 'guardian', title: runId }, 'Audit'), phase: 'Guardian', schema: GUARDIAN_SCHEMA,
   })
   if (g) {
+    guardianReported = true
     // findings are model text — redact before they reach ledgers/return (R-03);
     // normalize array fields defensively (schema enforcement is a runtime
     // property, not a guarantee — a bare {verdict} object must not crash, F-02)
@@ -1004,7 +1025,12 @@ if (guardian.status === 'ok' && guardian.verdict === 'clean'
   guardian = { ...guardian, verdict: 'main-session-action-required', findings: [...guardian.findings, guardianConsistencyFailure] }
   log(`GUARDIAN INCONSISTENCY — ${guardianConsistencyFailure}`)
 }
-const guardianTokens = spentInLoop() - guardianTokensPre
+const guardianTokens = measureCall(guardianTokensPre, guardianReported)
+const unmeasured = unmeasuredCalls ? { calls: unmeasuredCalls, cause: unmeasuredCause() } : null
+if (unmeasured && guardian.status === 'ok' && guardian.budgetGateCorrect !== true) {
+  const why = unmeasured.cause === 'resumed-run' ? 'the run was resumed and took these results from its log' : 'the meter did not count them, and the pattern is not that of a resumed run'
+  guardian = { ...guardian, findings: [...guardian.findings, `budget-gate-unverified:${unmeasured.cause}: ${unmeasured.calls} call(s) not measured (${why}); loopSpent is a lower bound, and the whole spend is known only from the transcripts`] }
+}
 
 // ---- Single truth derivation. One source, no contradictions:
 //   allPassed          — batch QUALITY only: every worker effectively succeeded, every required
@@ -1057,7 +1083,7 @@ const safeToContinue = allPassed && !runIncomplete && !planShortfall && !budgetG
 
 // Guardian verdict gets its OWN numbered lifecycle entry (emitted here so the PM never hand-derives it).
 const guardianEntryNo = NNN(A.nextLifecycleNumber + lifecycleEntries.length)
-lifecycleEntries.push(`## [${guardianEntryNo}] guardian (chaos) — status: ${guardian.status}, verdict: ${guardian.verdict}, runaway=${guardian.runawayDetected}, missedHalt=${guardian.missedHaltRisk}, budgetGate=${guardian.budgetGateCorrect}, droppedFixRetest=${guardian.droppedFixRetest}, ~${guardianTokens} tok`)
+lifecycleEntries.push(`## [${guardianEntryNo}] guardian (chaos) — status: ${guardian.status}, verdict: ${guardian.verdict}, runaway=${guardian.runawayDetected}, missedHalt=${guardian.missedHaltRisk}, budgetGate=${guardian.budgetGateCorrect}, droppedFixRetest=${guardian.droppedFixRetest}, ${tok(guardianTokens)}`)
 // Paste-ready block: BATCH header + entries + guardian line, per agents/lifecycle.md engine-mode format.
 // runId in the header is the reconciliation idempotency key. PREFER applying this block with
 // scripts/reconcile-run.mjs (atomic, all targets, counter update) over manual pasting.
@@ -1094,6 +1120,7 @@ return {
     ceiling, loopSpent: spentInLoop(),                                    // a single oversized spawn can still overshoot — overshootTokens reports it
     overshootTokens: Math.max(0, spentInLoop() - ceiling),
     tripped: budgetGateTripped,                                           // final-state trip incl. last-iteration/guardian spend (R-04)
+    ...(unmeasured ? { unmeasured } : {}),                                // only when a call was not measured: {calls, cause: 'resumed-run'|'unknown'}; loopSpent is then a lower bound
     ...(A.standingBatch === true ? { gateTrace } : {}),                   // standing batch only: each gate decision {spawn, iter, attempt, loopSpent, dispatched}, in order
   },
   budgetGateTripped, haltRequiresAcknowledgement,                         // both force nextInvocationBlocked and kill safeToContinue

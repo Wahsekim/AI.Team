@@ -188,7 +188,11 @@ export function settleEngineRun({ launch, close, result, meter, rules }) {
   // A skipped ticket made no call: settleRun reports it as skipped, with no settlement.
   const ticketRecords = launch.runRecord.items.slice(0, account.calls.tickets).flatMap((item, index) => account.attempts[index] === 0 ? [] : [settleTicket({ item, planItem: plan[index], outcome: result.results[index],
     attempts: Array.from({ length: account.attempts[index] }, (_, at) => ({ exec: row(index, at + 1, 'exec'), check: row(index, at + 1, 'check') })), launch, close, rules, findings })]);
-  const guard = rows.at(-1), run = settleRun({ record: launch.runRecord, account, tickets: ticketRecords.map(entry => entry.settlement), guardian: guard });
+  // The engine's gate counts one turn: across a resume it saw only the calls made after it, so the stop line is judged here, on every agent of the run.
+  const partial = Boolean(result.budgetStatus?.unmeasured) || abandoned.length > 0;
+  const output = !partial ? undefined : metered.every(entry => known(entry.output)) ? metered.reduce((total, entry) => total + entry.output, 0) : null;
+  const guard = rows.at(-1), run = settleRun({ record: launch.runRecord, account, tickets: ticketRecords.map(entry => entry.settlement), guardian: guard, output });
+  if (run.wholeOutput?.reached) findings.push({ code: 'OUTPUT_STOP_LINE_REACHED', unit: 'output', spentTokens: run.wholeOutput.spentTokens, stopLine: run.wholeOutput.stopLine });
   return { status: run.runGate === 'clear' && !findings.length ? 'clear' : 'review',
     calls: expected.map((call, i) => ({ ticket: call.index === null ? null : plan[call.index].ticket, duty: call.duty, attempt: call.attempt, agentId: rows[i].agentId, tokens: rows[i].harnessEq, finished: rows[i].finished, ...meterRead(rows[i]) })),
     findings, run, ticketRecords };

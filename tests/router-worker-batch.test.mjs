@@ -351,7 +351,7 @@ test('CLI: before --receipt prints the run id, the digest, what the owner is tol
 });
 
 // A batch run by the real engine with mock agents; `edits` is what the workers leave in the product, `spend` the output tokens of each agent call.
-async function ran(t, { tickets, agents = {}, edits = {}, hook = true, extra = {}, hooks = () => ({}), fields = {}, spend = 0, seed = {} }) {
+async function ran(t, { tickets, agents = {}, edits = {}, hook = true, extra = {}, hooks = () => ({}), fields = {}, spend = 1, seed = {} }) {
   const f = live(t);
   // Files the product's history holds before the batch opens.
   for (const [path, text] of Object.entries(seed)) { writeFileSync(join(f.product, path), text); git(f.product, 'add', path); git(f.product, 'commit', '-q', '-m', `seed ${path}`); }
@@ -1230,6 +1230,8 @@ test('CLI: after --receipt and settle --receipt print what the PM decides from a
   assert.deepEqual(other.verification.rewrittenByFirstPass, { paths: ['a'], commands: [{ command: 'npm test', exit: 0, timedOut: false, tailBytes: 7 }] });
   assert.deepEqual(other.tickets.map(entry => entry.review), [['security'], undefined]); assert.deepEqual(other.left, { count: 6, first: ['a', 'b', 'c', 'd', 'e'], more: '...and 1 more in after.json' });
   assert.deepEqual(other.run, { haltReason: undefined, tickets: [], budget: { ceiling: undefined, loopSpent: undefined, tripped: undefined }, guardian: { status: undefined, verdict: undefined, findings: 0 } });
+  const unmeasured = { calls: 3, cause: 'resumed-run' }, resumed = afterReceipt(record, { result: { ...f.result, budgetStatus: { ...f.result.budgetStatus, unmeasured } }, recordFile: 'a', returnFile: 'b' });
+  assert.deepEqual(resumed.run.budget.unmeasured, unmeasured, 'the receipt names a resume the engine recorded');
 
   // Settled before it is committed: the settlement is beside the batch.
   const meterFile = join(f.base, 'meter.json'); writeFileSync(meterFile, JSON.stringify(withRow(meterOf(f, [12000, 6000, 12000, 6000, 5000]), codeReviewed(f))));

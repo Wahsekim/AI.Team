@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules, inspectRetryJournal } from '../src/router-worker/retries.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
-import { refusal, ticket, live, runBatch, edits, codeReviewed, withRow } from './fixtures/router-worker/review.mjs';
+import { makeAgentImpl, makeBudget } from '../scripts/lib/workflow-harness.mjs';
+import { refusal, ticket, live, runBatch, edits, codeReviewed, withRow, agentsOf } from './fixtures/router-worker/review.mjs';
 
 // Exec and check of three tickets, then the Guardian: a figure of its own per call, so a row charged to another call shows.
 const ENGINE = [11000, 6000, 12000, 7000, 13000, 8000, 5000];
@@ -16,11 +17,14 @@ const CALLS = [['TK-1', 'exec', 1, 'wf_1-exec0'], ['TK-1', 'check', 1, 'wf_1-che
 const read = create => ({ cacheReadTokens: 0, turns: 1, firstTurn: { input: 10, cacheCreate: create, cacheRead: 0, output: 100 } });
 const NOT_THE_CALLS = /^The metered agents are not the calls of this run, in order$/;
 
-async function closed(t) {
+// `spends`: whether the engine's meter counts the nth call of the run.
+async function closed(t, spends = () => true) {
   const f = live(t), paths = ['src/a.js', 'src/b.js', 'src/c.js'], rules = loadRetryRules(f.common);
-  const { open, guardianBrief } = await runBatch(f, paths.map((path, i) => ticket(`TK-${i + 1}`, [path])), edits(paths));
+  const budget = makeBudget(), mock = makeAgentImpl(agentsOf(f.commands)); let calls = 0;
+  const counted = (prompt, opts) => { if (spends(++calls)) budget.bump(100); return mock(prompt, opts); };
+  const { open, guardianBrief } = await runBatch(f, paths.map((path, i) => ticket(`TK-${i + 1}`, [path])), edits(paths), {}, { worker: counted, verifier: counted, guardian: counted }, budget);
   const code = codeReviewed(f);
-  return { rules, ledger: f.ledger, meter: options => withRow(meterOf({ ...f, open, guardianBrief }, ENGINE, options), code), settle: meter => settleBatch({ ...f.common, meter, rules }) };
+  return { rules, stopLine: open.ceiling.stopLine, ledger: f.ledger, meter: options => withRow(meterOf({ ...f, open, guardianBrief }, ENGINE, options), code), settle: meter => settleBatch({ ...f.common, meter, rules }) };
 }
 const figures = settled => ({ tickets: settled.tickets.map(entry => [entry.ticket, entry.spentTokens]), ticketTokens: settled.run.ticketTokens, guardianTokens: settled.run.guardianTokens, totalTokens: settled.run.totalTokens });
 const callsOf = settled => settled.calls.map(call => [call.ticket, call.duty, call.attempt, call.agentId]);
@@ -61,4 +65,35 @@ test('any other agent beyond the calls of the run is still refused, and the refu
   const settled = b.settle(b.meter({ session: 'clean' }));
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
   assert.deepEqual([figures(settled), callsOf(settled), settled.findings], [SETTLED, CALLS, []], 'a run with no stopped call settles as before');
+});
+
+// The engine counted the Guardian alone: the six calls before it came from the log of the run that was stopped.
+const REPLAYED = call => call > 6, spending = (meter, outputs) => ({ ...meter, subagents: meter.subagents.map((row, i) => row.workflowRunId ? { ...row, output: outputs(row, i) } : row) });
+
+test('a resumed run whose whole output, read from the transcripts, reached the stop line is blocked at settle, although the engine\'s gate never tripped', async t => {
+  const b = await closed(t, REPLAYED), settled = b.settle(spending(b.meter(), row => row.agentId === 'wf_1-exec0' ? b.stopLine - 600 : 100));
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  assert.deepEqual(settled.run.wholeOutput, { unit: 'output', spentTokens: b.stopLine, stopLine: b.stopLine, reached: true });
+  assert.deepEqual([settled.run.runGate, settled.run.reasons, settled.status], ['blocked', ['output-stop-line-reached'], 'review']);
+  assert.deepEqual(settled.findings, [{ code: 'OUTPUT_STOP_LINE_REACHED', unit: 'output', spentTokens: b.stopLine, stopLine: b.stopLine }]);
+  assert.match(b.ledger(), /run gate blocked; .*findings: OUTPUT_STOP_LINE_REACHED;/);
+});
+
+test('a resumed run below the stop line settles clear with its whole output on record', async t => {
+  const b = await closed(t, REPLAYED), settled = b.settle(b.meter());
+  assert.deepEqual(settled.run.wholeOutput, { unit: 'output', spentTokens: 700, stopLine: b.stopLine, reached: false });
+  assert.deepEqual([settled.run.runGate, settled.findings, settled.status], ['clear', [], 'clear']);
+});
+
+test('a call stopped before any result was logged counts in the whole output too', async t => {
+  const b = await closed(t), settled = b.settle(b.meter({ killed: [[0, 0, 4000]] }));
+  assert.equal(settled.run.wholeOutput.spentTokens, 800);
+});
+
+test('a resumed run with a call whose output the meter does not give is not cleared, and a run the engine measured whole has no second reading', async t => {
+  const b = await closed(t, REPLAYED), settled = b.settle(spending(b.meter(), row => row.agentId === 'wf_1-check1' ? undefined : 100));
+  assert.deepEqual(settled.run.wholeOutput, { unit: 'output', spentTokens: null, stopLine: b.stopLine, reached: null });
+  assert.deepEqual([settled.run.runGate, settled.run.reasons, settled.status], ['unknown', ['output-not-measured'], 'review']);
+  const whole = await closed(t), plain = whole.settle(whole.meter());
+  assert.equal('wholeOutput' in plain.run, false);
 });
