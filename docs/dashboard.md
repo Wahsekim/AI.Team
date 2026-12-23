@@ -194,7 +194,11 @@ dispatch that left no transcript, a figure lower than an earlier one on the same
 transcript) is counted as not measured. When calls of
 different rows share a transcript and one has no measured tokens, the next
 figure can hold the tokens of both rows. Every call in such a figure is counted
-as not measured. A record that was
+as not measured. When a later valid
+reading on the same transcript covers a call with a missing or falling figure
+and every call it covers belongs to one row, the measured call gets the
+difference from the last valid reading and the earlier calls it covers count 0.
+A record that was
 changed or cannot be read is left out and named under the table. When that
 record is a `settlement.json`, the run's calls and findings still count and its
 calls are not measured.
@@ -501,6 +505,7 @@ guessing it.
 | `src/dashboard/model.mjs` | The snapshot shape and the Field constructors. The only contract between collector and renderer. |
 | `src/dashboard/collect.mjs` | `collect(instanceRoot, opts) -> snapshot`. Read-only. Batch selection and batch-level fields. |
 | `src/dashboard/quota.mjs`, `scripts/quota-statusline.mjs` | Reads the quota sample or the owner's answer; the statusline command that writes the sample, with `install` and `decline`. |
+| `src/dashboard/batch-facts.mjs` | What the records of a batch prove: its phase, its commits, and why a fact is not known. Every other module takes these from here. Pure. |
 | `src/dashboard/ticket.mjs` | One ticket and its three steps, derived from the batch records. Pure. |
 | `src/dashboard/steps.mjs` | The three steps of the batch (review, closing commit, delivery) and the step the page opens on, read off the snapshot. Pure. |
 | `src/dashboard/todo.mjs`, `scripts/owner-todo.mjs` | The owner to-do record: its check, its reader, and the command the PM writes it with. |
@@ -532,6 +537,14 @@ Otherwise the archived batch in `batches/` with the latest `after.json`
 times are never used. Only an instance whose `profiles/team-mode.json` says
 `router-worker` gets the batch view.
 
+A batch record that is not valid JSON is named under Batch records, in Batch
+details and in the Batches list. The figures that need it are unavailable, a
+count that needs it is `?`, and a phase, a ticket status or a step that needs it
+reads "Unavailable". No clock runs on a state the record might have ended, and
+no other record stands in for its time or its next step. An absent record
+still means its step was not reached. When the `batch.json` of the batch to show
+cannot be read, the reason takes the place of the batch view.
+
 ## Fields
 
 Paths are relative to the batch folder unless they start with `profiles/` or `.claude/`.
@@ -548,12 +561,12 @@ The Panel column names where the field shows: the top (app bar, project line), t
 | Project line, Batch details | This batch tokens | available / derived / counting | `settlement.json` `run.totalTokens` (tickets + guardian, input + cache write). Before settlement, with `--transcripts`: the running sum of this batch's agents (below) | Counting until settlement; Batch details says the figure exists at settlement. Unavailable, "not metered", when the batch was settled with `settle --not-metered`. |
 | Project line, Batch details | PM session | available / derived / counting | `settlement.json` `mainSessionTokens`, which is the whole PM session up to settlement, not this batch alone. Before settlement, with `--transcripts`: the main session file so far | Counting until settlement without `--transcripts`. |
 | Project line | Batch blockers | available | `after.json` `account.blockers` | Until the batch closes. Labelled batch blockers, not project blockers. |
-| Batch details | Instance total | derived | Sum of `run.totalTokens` over every `settlement.json`, one per `runId` | No settled batch. |
+| Batch details | Instance total | derived | Sum of `run.totalTokens` over every `settlement.json`, one per `runId` | No settled batch, or a `settlement.json` that cannot be read. |
 | Project line | Round and ceiling | available / derived | `return.json` `itersRun`; before it, the worker runs in the write-boundary log (below); `batch.json` `args.rounds` | Never: an open batch with no worker call logged shows round 1. |
 | Batch details | Ticket total | available | `batch.json` `tickets[]` | Never for a batch. |
 | Batch details | Accepted count | available / derived | `after.json` `tickets[].status == passed`; before close `return.json` `verificationStatus` | No engine result yet. |
 | Batch details | Run, branch, opened, closed, archived | available | `batch.json`, `after.json`, `abandoned.json` | Closed/archived until they happen. |
-| Batch details | Run time | derived | `closedAt - openedAt`; for a batch archived before it closed `archivedAt - openedAt`; now minus `openedAt` while open | Never. |
+| Batch details | Run time | derived | `closedAt - openedAt`; for a batch archived before it closed `archivedAt - openedAt`; now minus `openedAt` while open | When a record that would say when the batch ended cannot be read. |
 | Batch details | Waiting for PM | derived / not-applicable | now minus `closedAt` while a halt waits for acknowledgement | An archived batch: no record says when the halt was acknowledged. |
 | Batch details | Guardian verdict; guardian and reviews tokens (unattributed) | available / counting | `settlement.json` `calls[]` with `ticket: null`, `reviewCost` | Counting until settlement. Unavailable, "not metered", when the settlement holds no guardian call or no review cost (`settle --not-metered`). Reviews tokens are kit tokens only: the external reviewer's usage is never added to them. |
 | Batch details | External reviewer | available / unavailable | `batch.json` `externalReviewer`: the setting line frozen with the batch (ADR 0012, decision 16) | Left out when the batch has no `externalReviewer` record. Unavailable when the record says enabled and released but does not match its digest or holds no `roles` list. |
@@ -577,12 +590,12 @@ The Panel column names where the field shows: the top (app bar, project line), t
 | Step | Tokens | available / derived / counting | `settlement.json` `calls[]` by ticket and duty, one per `agentId`; before settlement, as for the ticket | Counting until settlement. |
 | Step | Token split | derived | `measure-spawn.mjs --json` row per `agentId`, with the observed model | The agent's transcript is not in that folder. No `--transcripts`: the row is left out. |
 | Step | Artifacts | available | The batch record files, with their `digest` as version | A missing record shows as "not written". |
-| Batches | Batches | available / counting | Every batch folder and the open batch, one per `runId`, newest first: phase (`abandoned.json` archived without commit, `commit.json` or a commit in `commits.json` committed, `after.json` closed), halt reason when the engine stopped before its count, passed tickets, commits, settled tokens ("not metered" for a batch settled with `settle --not-metered`) | Shown from the second batch on. |
+| Batches | Batches | available / counting | Every batch folder and the open batch, one per `runId`, newest first: phase (`abandoned.json` archived without commit, `commit.json` or a commit in `commits.json` committed, `after.json` closed), halt reason when the engine stopped before its count, passed tickets, commits, settled tokens ("not metered" for a batch settled with `settle --not-metered`) | Shown from the second batch on, or when the only batch cannot be shown. |
 | Review evidence | All runs | derived | `settlement.json` `tickets[].spentTokens` for this ticket over every settled batch, one per `runId`, labelled "all N settled runs": a run in progress is not in it | Shown when the ticket ran in two settled batches or more. |
 | Review evidence | Estimate against settled, per step | available | The estimate in the task data of `batch.json` `args.plan[].brief` (`execTokens`, `checkTokens`, `reworkTokens`, input + cache write); settled or running tokens of each step; `authorizedTokens` | No task data in the brief. |
 | Review evidence | Checker commands and exits | available | `return.json` `results[].verifier.commandsRun` | No verifier result yet. |
 | Review evidence | Checker run count | available | `after.json` `checkRuns.commands` (`seen` of `needed`), for the whole batch: the log does not say which ticket a run was for | Left out when the record has none. |
-| Review evidence | Kit re-run on the committed tree | available | `after.json` `verification.commands` (the second pass when there was one), whole batch | Until close; left out when the kit ran none. |
+| Review evidence | Kit re-run on the committed tree | available | `after.json` `verification.commands` (the second pass when there was one), whole batch. The heading says so when the committed tree was not verified, or when a record that cannot be read leaves that unknown | Until close; left out when the kit ran none. |
 | Review evidence | Reviewers and verdicts | available | `after.json` `tickets[].review.required`; the last entry per reviewer in `reviews.json` (`rw-batch-reviews.json` while open). A first answer with no finalization entry after it reads `<verdict> (provisional)`. A review the external reviewer answered reads `security (codex): passed`; one that fell back reads `security (internal after fallback: timeout): passed`, with the fallback's decision 18 row in the `title`; a fallback claim whose reason has no string `code` shows no fallback | Until close; left out when no trigger was recorded. |
 | Review evidence | Commit | available | `commits.json`, or `commit.json`, `commits[].sha` of the ticket | Never: "none". |
 | Footer | Collected at, timezone, sources found and missing | derived | Host clock and `Intl` timezone; the age counts from the collection | Never. |
