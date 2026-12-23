@@ -26,7 +26,8 @@
 //   METER.json is `measure-spawn.mjs <session-dir> --json`. Sets each ticket's measured usage against its
 //   authorization, for the batch that after closed or for an archived one. Exit 2 when it is in review.
 //   The next "before" is refused until the batch is settled. Both forms print, beside the record, `monitoring`: the status
-//   of the PM's attestation of the run, as the monitoring command below gives it. --receipt prints the record
+//   of the PM's attestation of the run, as the monitoring command below gives it; this one also prints `reviewRoutes`, who
+//   answered each review. --receipt prints the record
 //   without each ticket's journal, ledger and settlement (`ticketRecords`), and the path of the record.
 // settle --not-metered "<reason>" --instance <instance-root> [--run <run id>] [--receipt]
 //   Marks a batch whose usage cannot be measured, with the reason, in the place of its settlement.
@@ -121,7 +122,7 @@ import { beforeBatch } from '../src/router-worker/batch.mjs';
 import { commitBatch } from '../src/router-worker/batch-commit.mjs';
 import { afterBatch } from '../src/router-worker/batch-close.mjs';
 import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.mjs';
-import { afterReceipt, settleReceipt } from '../src/router-worker/receipts.mjs';
+import { afterReceipt, settleReceipt, reviewRoutes } from '../src/router-worker/receipts.mjs';
 import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
 import { ownerStepsOf } from '../src/router-worker/owner-step.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
@@ -323,7 +324,7 @@ if (process.argv[2] === 'settle') {
   // The retry rules are the team's own charter, read through the kit that serves this command.
   try { rules = loadRetryRules({ instanceRoot: resolve(root) }); } catch (error) { print({ errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: `The retry rules of the team could not be read: ${error?.message}` }] }); process.exit(); }
   const settled = settleBatch({ teamRoot: join(resolve(root), 'kit'), instanceRoot: resolve(root), meter, rules, ...(runId ? { runId } : {}) });
-  print({ ...settledAs(attested(settled, root), root, short), ...ownerStepsOf(settled, resolve(root)) });
+  print({ ...settledAs(attested(settled, root), root, short), ...reviewRoutes(settled), ...ownerStepsOf(settled, resolve(root)) });
   if (!settled.errors && settled.status !== 'clear') process.exitCode = 2;
   await leave();
 }

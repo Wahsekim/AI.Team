@@ -41,7 +41,7 @@ function cli(f, command, ...args) {
   assert.ok(run.stdout, run.stderr); return { exit: run.status, printed: JSON.parse(run.stdout) };
 }
 const given = (f, name, value) => { const path = join(f.base, name); writeFileSync(path, JSON.stringify(value)); return path; };
-const body = ({ ownerTodo, monitoring, ...rest }) => rest;
+const body = ({ ownerTodo, monitoring, reviewRoutes, ...rest }) => rest;
 
 const PATHS = ['src/app.js', 'src/list/view.js'];
 async function tripped(t) {

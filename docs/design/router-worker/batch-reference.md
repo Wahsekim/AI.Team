@@ -41,6 +41,7 @@ the kit does not cover. The runbook sends you to a section here by its title.
 - <a id="abort"></a>[Abort](reference/stopping-and-resuming.md#abort)
 - <a id="what-decides-the-limits"></a>[What decides the limits](reference/stopping-and-resuming.md#what-decides-the-limits)
 - <a id="start-as-is"></a>[Start as is](reference/stopping-and-resuming.md#start-as-is)
+- <a id="a-batch-in-review-after-a-resumed-run"></a>[A batch in review after a resumed run](reference/stopping-and-resuming.md#a-batch-in-review-after-a-resumed-run)
 - <a id="resuming-left-work"></a>[Resuming left work](reference/stopping-and-resuming.md#resuming-left-work)
   - <a id="check-only-resume"></a>[Check-only resume](reference/stopping-and-resuming.md#check-only-resume)
 - <a id="packages-of-one-repository"></a>[Packages of one repository](reference/packages-checks-and-gaps.md#packages-of-one-repository)

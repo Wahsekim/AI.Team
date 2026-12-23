@@ -68,6 +68,9 @@ function meteredRun(meter, wrappers, guardType, runId) {
 // The whole output of an agent is known once it finished; one that ran always wrote some, so 0 is a transcript with no assistant entry.
 const outputWhole = row => row.finished === true && known(row.output) && row.output > 0;
 
+// Whether the agent that ran a stopped call next ran to its end, as the meter reads its transcript: after two cuts in a row, the first one's is the second cut agent.
+const rerunOf = row => row.finished === true ? 'completed' : row.finished === false ? 'not-completed' : 'unknown';
+
 // A ref id keeps the loop's plain alphabet; one journal holds one ticket, so the name only has to read.
 const refName = ticket => ticket.replaceAll('#', '_');
 
@@ -184,8 +187,8 @@ export function settleEngineRun({ launch, close, result, meter, rules }) {
   need(fits(rows), 'The metered agents are not the calls of this run, in order');
 
   const findings = abandoned.map(stopped => {
-    const call = expected[rows.indexOf(metered.slice(metered.indexOf(stopped)).find(next => !abandoned.includes(next)))];
-    return { code: 'CALL_ABANDONED', ticket: call.index === null ? null : plan[call.index].ticket, duty: call.duty, attempt: call.attempt, agentId: stopped.agentId, tokens: stopped.harnessEq, ...meterRead(stopped) };
+    const again = metered.slice(metered.indexOf(stopped)).find(next => !abandoned.includes(next)), call = expected[rows.indexOf(again)];
+    return { code: 'CALL_ABANDONED', ticket: call.index === null ? null : plan[call.index].ticket, duty: call.duty, attempt: call.attempt, agentId: stopped.agentId, tokens: stopped.harnessEq, ...meterRead(stopped), rerun: rerunOf(metered[metered.indexOf(stopped) + 1]) };
   });
   const row = (index, attempt, duty) => rows[expected.findIndex(call => call.index === index && call.attempt === attempt && call.duty === duty)] ?? null;
   // A skipped ticket made no call: settleRun reports it as skipped, with no settlement.
