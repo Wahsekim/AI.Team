@@ -359,8 +359,8 @@ function readReviewYield(inst, report) {
   try { decided = decisionsOf(inst) } catch { /* named in problems */ }
   const runs = readArchive(inst).flatMap(run => reviewedRun(inst, run, report))
   const lines = []
-  // Tried together with the files before it: the table puts the lines of all of them in one order.
-  const between = linesByKind(inst).map(found => (found.problem ? found : contain(report, found.file, () => { drawnReviews([], [...lines, ...found.lines], decided); lines.push(...found.lines); return found }, problem => ({ file: found.file, problem }))))
+  // Each line is tried against a time that sorts, so the file that holds a bad one is named; then all together, as the table takes them.
+  const between = linesByKind(inst).map(found => (found.problem ? found : contain(report, found.file, () => { for (const line of found.lines) drawnReviews([], [{ ...line, at: '' }, line], decided); drawnReviews([], [...lines, ...found.lines], decided); lines.push(...found.lines); return found }, problem => ({ file: found.file, problem }))))
   return {
     rows: yieldRows({ runs: runs.filter(run => !run.problem), lines, decided }),
     problems: [...runs.filter(run => run.problem).map(run => run.problem), ...between.filter(found => found.problem).map(found => found.file), ...(decided ? [] : [DECISIONS_FILE])],

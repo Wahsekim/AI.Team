@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { collect } from '../src/dashboard/collect.mjs'
+import { page } from '../src/dashboard/page.mjs'
 import { render } from '../src/dashboard/render.mjs'
 import { STRINGS as S } from '../src/dashboard/strings.mjs'
 import { archived, read, seal, writeArchive } from './fixtures/router-worker/archive.mjs'
@@ -581,6 +582,7 @@ const EVIDENCE = [
   ['a worker the journal closed, active in the tool log', CLOSED_WORKER, true, 'unreadable', 'pending', 'unreadable'],
   ['a blocked worker, active in the tool log', ['exec start', 'exec close blocked'], true, 'blocked', 'pending', 'blocked'],
   ['a check that only started', [...CLOSED_WORKER, 'check start'], false, 'unreadable', 'running', 'checking'],
+  ['a worker the journal only prepared, active in the tool log', ['exec prepare'], true, 'pending', 'pending', 'unrecorded'],
   ['a worker the journal does not name, active in the tool log', [], true, 'running', 'pending', 'running'],
 ]
 for (const [what, list, active, exec, check, status] of EVIDENCE) test(`without a return.json the journal decides a step before the tool log: ${what}`, t => {
@@ -603,11 +605,11 @@ for (const [calls, exec, check] of [[['exec'], 'unreadable', 'pending'], [['exec
   if (calls.length) assert.match(html, /data-status="unreadable"/)
   if (calls.length) assert.doesNotMatch(stepOf(html, '0.exec'), /Not dispatched|Not started/)
 })
-for (const agentType of ['sample-worker-exec', 'sample-worker-check']) test(`without a return.json or a journal, settled calls say a step ran even when the tool log shows ${agentType} active`, t => {
+for (const active of [['sample-worker-exec'], ['sample-worker-exec', 'sample-worker-check']]) test(`without a return.json or a journal, settled calls say a step ran even when the tool log shows ${active.at(-1)} active`, t => {
   const html = pageOf(t, [RUNS[0], settledWith(without(without(CLOSED, 'result'), 'after'), ['exec', 'check'], null)], inst => {
     fill(inst)
     mkdirSync(join(inst, '.claude'), { recursive: true })
-    writeFileSync(join(inst, '.claude/rw-write-boundary.log.jsonl'), `${JSON.stringify({ at: '2026-11-20T09:10:00.000Z', agentType })}\n`)
+    writeFileSync(join(inst, '.claude/rw-write-boundary.log.jsonl'), active.map((agentType, i) => `${JSON.stringify({ at: `2026-11-20T09:1${i}:00.000Z`, agentType })}\n`).join(''))
   })
   for (const id of ['0.exec', '0.check']) assert.match(stepOf(html, id), /data-node-state="unreadable"/)
   assert.match(html, /data-status="unreadable"/)
@@ -709,4 +711,21 @@ test('review ledgers whose lines cannot be put in one order cost the later file 
   assert.match(run.stdout, /<tr data-yield="code">/)
   assert.match(run.stdout, /Not counted: reviews\/outside\.jsonl/)
   assert.match(run.stderr, /^dashboard: reviews\/outside\.jsonl cannot be shown: TypeError/m)
+})
+test('a review ledger with a line that cannot be put in order is the one left out, and the other ledger counts', t => {
+  const run = commandOn(t, inst => {
+    mkdirSync(join(inst, 'reviews'))
+    writeFileSync(join(inst, 'reviews', 'periodic.jsonl'), `${reviewLine('periodic', 'periodic-review', UNPRINTABLE)}\n`)
+    writeFileSync(join(inst, 'reviews', 'outside.jsonl'), `${reviewLine('outside', 'outside-review', opened(12))}\n`)
+  })
+  assert.equal(run.status, 0, run.stderr)
+  assert.match(run.stdout, /<tr data-yield="code">[^]*?<td class="num">1</)
+  assert.match(run.stdout, /Not counted: reviews\/periodic\.jsonl/)
+  assert.doesNotMatch(run.stdout, /Not counted: [^<]*outside/)
+})
+for (const [what, bad] of [['timezone', { timezone: 'Nowhere/None' }], ['time', { now: new Date('never') }]]) test(`a ${what} option that cannot be used leaves a page that says the dashboard cannot be shown`, t => {
+  let html
+  pageOf(t, TWO_CLEAN, inst => { html = page(inst, { ...OPTS, ...bad }) })
+  assert.match(html, /<\/html>\s*$/)
+  assert.match(noticeOf(html), /The dashboard cannot be shown: Invalid time/)
 })
