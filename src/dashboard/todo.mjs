@@ -62,35 +62,57 @@ function closing({ quote, outcomes, ...rest }, doneAt) {
   return { ...item, quote, outcomes: checkOutcomes(outcomes, item.decisions) }
 }
 
+const isNumber = value => Number.isInteger(value) && value >= 1
 const isTime = value => typeof value === 'string' && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value
 
-export function readRecord(inst) {
+function readItem(item, i) {
+  const { id, askedAt, doneAt = null, ...rest } = item ?? {}
+  try {
+    if (!isNumber(id)) throw new Error('id must be a whole number, 1 or more')
+    if (!isTime(askedAt) || (doneAt !== null && !isTime(doneAt))) throw new Error('askedAt and doneAt must be ISO times, as the script writes them')
+    return { id, ...closing(rest, doneAt), askedAt, doneAt }
+  } catch (error) { throw new Error(`items[${i}]: ${error.message}`) }
+}
+
+// The items as they stand in the file, not checked one by one.
+function rawItems(inst) {
   const path = join(inst, TODO_FILE)
-  if (!existsSync(path)) return { schemaVersion: 1, items: [] }
+  if (!existsSync(path)) return []
   const record = JSON.parse(readFileSync(path, 'utf8'))
   if (record?.schemaVersion !== 1) throw new Error(`schemaVersion must be 1, found ${JSON.stringify(record?.schemaVersion)}`)
   if (!Array.isArray(record?.items)) throw new Error('no items list')
-  const twice = record.items.map(item => item?.id).find((id, i, ids) => ids.indexOf(id) !== i)
-  if (twice !== undefined) throw new Error(`two to-dos have the number ${twice}`)
-  return {
-    schemaVersion: 1,
-    items: record.items.map((item, i) => {
-      const { id, askedAt, doneAt = null, ...rest } = item ?? {}
-      try {
-        if (!Number.isInteger(id) || id < 1) throw new Error('id must be a whole number, 1 or more')
-        if (!isTime(askedAt) || (doneAt !== null && !isTime(doneAt))) throw new Error('askedAt and doneAt must be ISO times, as the script writes them')
-        return { id, ...closing(rest, doneAt), askedAt, doneAt }
-      } catch (error) { throw new Error(`items[${i}]: ${error.message}`) }
-    }),
-  }
+  return record.items
 }
 
-// Open to-dos, oldest first. A record the script did not write is shown as unavailable with what is wrong in it.
+export function readRecord(inst) {
+  const items = rawItems(inst), twice = items.map(item => item?.id).find((id, i, ids) => ids.indexOf(id) !== i)
+  if (twice !== undefined) throw new Error(`two to-dos have the number ${twice}`)
+  return { schemaVersion: 1, items: items.map(readItem) }
+}
+
+const MAX_REASON = 200
+// A reason quotes the file: one line of bounded length, whatever the file holds.
+function reasonLine(message) {
+  const line = [...message.replace(/[\s\p{C}]+/gu, ' ').trim()]
+  return line.length > MAX_REASON ? `${line.slice(0, MAX_REASON - 1).join('')}…` : line.join('')
+}
+
+// Open to-dos, oldest first, and in `leftOut` why each item that cannot be read is missing. For a page only: what writes the record takes readRecord, which refuses it whole.
 export function readTodos(inst) {
   if (!existsSync(join(inst, TODO_FILE))) return derived([], `no ${TODO_FILE}: the PM recorded no owner to-do`)
   try {
-    return available(readRecord(inst).items.filter(item => !item.doneAt).sort((a, b) => a.id - b.id), `${TODO_FILE} items[] without doneAt`)
+    const items = [], leftOut = [], places = new Map()
+    rawItems(inst).forEach((item, i) => {
+      const id = item?.id, first = places.get(id)
+      if (isNumber(id) && first === undefined) places.set(id, i)
+      try {
+        if (first !== undefined) throw new Error(`items[${i}]: the number ${id} is already that of items[${first}]`)
+        items.push(readItem(item, i))
+      } catch (error) { leftOut.push(reasonLine(`${TODO_FILE} ${error.message}`)) }
+    })
+    const open = available(items.filter(item => !item.doneAt).sort((a, b) => a.id - b.id), `${TODO_FILE} items[] without doneAt`)
+    return leftOut.length ? { ...open, leftOut } : open
   } catch (error) {
-    return unavailable(`${TODO_FILE} is not readable: ${error.message}`, TODO_FILE)
+    return unavailable(reasonLine(`${TODO_FILE} is not readable: ${error.message}`), TODO_FILE)
   }
 }

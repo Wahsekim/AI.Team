@@ -36,6 +36,14 @@ node scripts/dashboard.mjs --instance <instance-root> \
 Exit 2 on a missing or wrong `--instance`, an unknown flag, a bad `--now`, or
 `--watch` / `--refresh` without what they need. Open the file in a browser.
 
+A dashboard started with `--watch` keeps the code it started with. When
+`scripts/dashboard.mjs` or a file under `src/` of its kit has changed since,
+the page says so in one line at the top and asks for a restart of the command.
+It goes on rewriting the page and does not restart by itself. A dashboard
+started while an update is being written can take its start value from newer
+files than it loaded: the note of `scripts/pin-kit.sh` to restart a running
+dashboard covers that case.
+
 The page is self-contained: CSS, the page script and the 22 Lucide icons
 (ISC licence notice in `src/dashboard/icons.mjs`) are inline, and a
 Content-Security-Policy of `default-src 'none'` blocks any fetch. Artifact
@@ -263,6 +271,14 @@ own: `todo <number>: done`, or for a decision `todo <number>: accept` and
 `todo <number>: 1=yes 2=change 3=wait` (see "Decisions"). An escalated ticket
 has no such line: it leaves the page by itself. The to-do leaves the panel at
 the next pass of `--watch`.
+
+An item of the record that fails the script's check is left out of the page,
+and the others stay. The panel says how many items could not be read and gives
+the place and the reason of the first five, as `items[<n>]`, counted from 0. An
+item whose number an earlier item has is left out the same way. The count
+then reads `2+`, or `?` when no other to-do is open. An item left out may be
+open or closed. The script and the hook still refuse the whole record until
+the item is corrected.
 
 ### To-dos the kit records
 
@@ -537,6 +553,7 @@ guessing it.
 | `src/dashboard/batch-facts.mjs` | What the records of a batch prove: its phase, its commits, and why a fact is not known. Every other module takes these from here. Pure. |
 | `src/dashboard/ticket.mjs` | One ticket and its three steps, derived from the batch records. Pure. |
 | `src/dashboard/page.mjs` | Collects and draws one page, and gives the page that says the dashboard cannot be shown when either fails. |
+| `src/dashboard/kit-marker.mjs` | The digest of the kit's code, by which `--watch` sees that the kit changed since it started. |
 | `src/dashboard/contain.mjs` | Names a batch whose view or figures cannot be built or drawn, so that the page goes on without it. |
 | `src/dashboard/steps.mjs` | The three steps of the batch (review, closing commit, delivery) and the step the page opens on, read off the snapshot. Pure. |
 | `src/dashboard/todo.mjs`, `scripts/owner-todo.mjs` | The owner to-do record: its check, its reader, and the command the PM writes it with. |
@@ -596,7 +613,7 @@ The Panel column names where the field shows: the top (app bar, project line), t
 | App bar | Project name, slug | available | `profiles/team-mode.json` `spec.project`; specialist: `profiles/project.md` | No name in either file. |
 | Project line | Mode | available / derived | `team-mode.json` `mode`, `status`; no file means specialist | When the file cannot be read. |
 | App bar, Subscription detail | 5-hour limit and weekly limit (all models): used % in the app bar, with the time left until the 5-hour limit resets (its reset time once that has passed); every reset time and the sampling time in the section | available / stale | `.claude/quota.json` or `--quota` | Not set up (the app bar says "unavailable" and opens the section, whose reason names `install` and `decline`), wired with no sample yet, unreadable file, no valid window. Left out when the owner declined. The weekly limit per model is not shown: Claude Code does not pass it to the statusline. |
-| App bar, to-do panel | Open owner to-dos | available / derived | `owner-todo.json` entries without `doneAt` ("Owner to-do" above); no file is an empty list | The file is not valid JSON or an entry fails the script's check. |
+| App bar, to-do panel | Open owner to-dos | available / derived | `owner-todo.json` entries without `doneAt` ("Owner to-do" above); no file is an empty list | The file is not valid JSON, has another version or no items list. An entry that fails the script's check, or has the number of an earlier one, is left out and named ("Owner to-do" above). |
 | App bar, to-do panel | Open escalations | available / derived | `reviews/escalations.jsonl` lines the owner has not lifted in `reviews/acknowledged.jsonl` ("Escalations" above); no file is an empty list | The kit cannot compare a line with its acknowledgement (a hand-written line its digest refuses). A line that is not JSON, or whose id or ticket is not a word or a number, is left out; the kit writes none. |
 | Project line | Milestone name and scope | none | none | Left out: no declared milestone exists in the instance; the tracker is PM-only. |
 | Project line, Batch details | This batch tokens | available / derived / counting | `settlement.json` `run.totalTokens` (tickets + guardian, input + cache write). Before settlement, with `--transcripts`: the running sum of this batch's agents (below) | Counting until settlement; Batch details says the figure exists at settlement. Unavailable, "not metered", when the batch was settled with `settle --not-metered`. |
