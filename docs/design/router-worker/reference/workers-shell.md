@@ -16,7 +16,8 @@ the commands the owner confirmed for the team.
 - **One batch.** `before` looks for the latest confirmation of exactly the
   batch's setup commands (as a set) with no later `BATCH <run> RUNS SETUP
   COMMANDS ...` line naming its proposal. Without one it refuses
-  `SETUP_NOT_CONFIRMED` and names the owner's command. With one it writes that
+  `SETUP_NOT_CONFIRMED`, names the owner's command and records it as an owner
+  to-do. With one it writes that
   line among its ledger lines, which uses the confirmation up, even when the
   batch is later aborted.
 - **Record.** Each setup ticket's entry keeps `setupCommands`; the record

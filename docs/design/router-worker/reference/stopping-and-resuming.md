@@ -109,6 +109,8 @@ When the write-boundary file is missing or was changed, abort still releases
 the lock and removes the record, and says the boundary was not restored: every
 subagent write and shell command is then refused until the owner rebuilds it
 with `team-mode.mjs boundary` (mode-switch.md, "Rebuilding the write boundary").
+The command that says so records it as an owner to-do and prints that in
+`ownerTodo`, outside the sealed record.
 
 A "before" that finds this team's lock with no batch record, or a boundary
 that is not closed, refuses and names `abort`.
@@ -239,7 +241,10 @@ terminal. Four mechanisms hold that:
   figure includes the Guardian's spend. A return with calls the engine did not
   measure (`budgetStatus.unmeasured`) gets no proposal from its spend, and the
   `note` says why.
-  Nothing writes a limit from that list.
+  Nothing writes a limit from that list. A proposal is recorded as an owner
+  to-do by the command that makes it: `after` and `settle` say so in
+  `ownerTodo`, printed beside the sealed record (`docs/dashboard.md`, "To-dos
+  the kit records").
 
 A PM session that fakes a terminal (`script`, its own pseudo-terminal, or
 `process.stdin.isTTY` set by a program that imports the kit) or sets

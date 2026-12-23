@@ -1,6 +1,7 @@
 // The refusals of "before": one at once, or the problems of a draft gathered into one answer.
-export class Refusal extends Error { constructor(reason, code = 'BATCH_REFUSED') { super(reason); this.code = code; } }
-export const need = (condition, reason, code) => { if (!condition) throw new Refusal(reason, code); };
+// `ownerStep`: builds the step only the owner can run that the reason names (owner-step.mjs).
+export class Refusal extends Error { constructor(reason, code = 'BATCH_REFUSED', ownerStep = null) { super(reason); this.code = code; this.ownerStep = ownerStep; } }
+export const need = (condition, reason, code, ownerStep) => { if (!condition) throw new Refusal(reason, code, ownerStep); };
 
 // Several problems refused together; the first is the one a check that stops at its first problem reports.
 export class Refusals extends Refusal { constructor(all) { super(all[0].message, all[0].code); this.all = all; } }
