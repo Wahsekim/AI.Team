@@ -99,7 +99,7 @@ const isDir = (path, stat) => stat.isDirectory();
 const systemSkillsOnly = (path, stat) => stat.isDirectory() && readdirSync(path).join('/') === '.system'
   && lstatSync(join(path, '.system')).isDirectory();
 const CLI_STATE = Object.freeze([
-  [/^(auth\.json|auth\.json\.lock|auth\.lock|history\.jsonl|version\.json|models_cache\.json|installation_id)$/, isFile],
+  [/^(auth\.json|auth\.json\.lock|auth\.lock|\.sqlite-maintenance\.lock|history\.jsonl|version\.json|models_cache\.json|installation_id)$/, isFile],
   [/^(sessions|archived_sessions|tmp|log|thread-writer-locks)$/, isDir],
   [/^(state|logs|goals|memories|queue|thread_history|agent_message_board)_\d+\.sqlite(-wal|-shm)?$/, isFile],
   [/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.claim$/i, isFile], [/^skills$/, systemSkillsOnly],
