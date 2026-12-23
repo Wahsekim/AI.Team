@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { BATCH_FILE } from '../src/router-worker/batch.mjs';
 import { lackingRules, RULE_FILES, RULES_NOTE, MAX_RULE_BYTES } from '../src/router-worker/worker-rules.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
+import { proposeLimits, changeLimits } from '../src/router-worker/switch.mjs';
 import { readBoundary } from '../src/router-worker/write-boundary.mjs';
 import { bytesDigest } from '../src/loop/contracts.mjs';
 import { fixture, beforeBatch, passing } from './fixtures/router-worker/standing-team.mjs';
@@ -117,6 +118,9 @@ test('a rules file with a line that begins as the section\'s own marker lines do
 test('a board whose frozen arguments pass their bound refuses before with ARGS_TOO_LARGE, naming the sizes, and opens nothing', async t => {
   const f = live(t), acceptance = Array.from({ length: 8 }, (_, i) => `Criterion ${i}: ${'the list keeps its order. '.repeat(40)}`);
   for (const name of ['exec', 'check', 'guard', 'contract']) writeFileSync(join(f.root, FILES[name]), `# ${name}\n${'x'.repeat(MAX_RULE_BYTES - 20)}\n`);
+  // Sixty tickets in one code review pass the default authorization per reviewer call, which before refuses first.
+  const limits = { authorizationPerReviewerCall: 5000000 }, common = { teamRoot: f.kit, instanceRoot: f.root };
+  assert.equal(changeLimits({ ...common, limits, confirm: proposeLimits({ ...common, limits }).digest, atTerminal: true }).errors, undefined);
   const refused = (await f.before(batchOf(...Array.from({ length: 60 }, (_, i) => ticket(`US-${10 + i}`, [`src/t${i}.js`], { acceptance }))))).errors?.[0];
   assert.equal(refused?.code, 'ARGS_TOO_LARGE', JSON.stringify(refused));
   assert.match(refused.reason, /^The batch cannot be frozen: run: The frozen arguments are \d+ bytes, over the 1048576 the engine's arguments may hold: 60 ticket\(s\), .*Move tickets to a later batch/); untouched(f);
