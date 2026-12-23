@@ -1,5 +1,7 @@
 // The start state of a team, as the PM's load order names it (agents/pm.md, "Pre-Cycle Load Order"): the slices of
 // the append-only logs a cold session reads, never the logs whole. Pure: text and the dashboard's collection in, text out.
+import { listedReasons, openCount } from '../dashboard/model.mjs';
+
 export const LIFECYCLE_ENTRIES = 10, DECISION_LINES = 20, MEMORY_BLOCKS = 2, BATCHES = 3;
 // What shows a failure, an abort, a variance, a retry or an open need; a field that says "none" is left out.
 const KEPT = ['Ticket', 'Status', 'Tokens', 'Variance', 'Outcome', 'Progress', 'Handoffs', 'Retry-of', 'Diverged-from', 'Round-trip', 'Notes'];
@@ -48,7 +50,7 @@ export function startDigest({ collected, files, handbacks = [] }) {
   const out = [], section = (title, lines) => out.push(`## ${title}`, ...(lines.length ? lines : ['none']), '');
   const value = field => field?.value ?? null;
   // What could not be read is said, never shown as an empty list.
-  const unread = fields => fields.filter(field => field.state === 'unavailable').map(field => `not read: ${field.reason}`);
+  const unread = fields => fields.flatMap(field => (field.state === 'unavailable' ? [field.reason] : listedReasons(field.leftOut ?? []))).map(reason => `not read: ${reason}`);
   out.push(`# Start state: ${value(collected.project.name) ?? 'unnamed team'} (${value(collected.project.mode)}), ${collected.collectedAt}`, '');
   if (files.missing.length) section('Missing files (bootstrap incomplete)', files.missing);
 
@@ -60,7 +62,7 @@ export function startDigest({ collected, files, handbacks = [] }) {
   if (attended?.afterBatch) { const shown = attended.entries.slice(-LIFECYCLE_ENTRIES);
     section(`Attended work since the last batch (${attended.entries.length}${shown.length < attended.entries.length ? `, the last ${shown.length} shown` : ''})`, shown.map(entry => `[${entry.number}] ${entry.title} | ${entry.ticket ?? 'no ticket'} | ${entry.status ?? 'no status'}`)); }
   const sources = [collected.escalations, collected.todos], todos = sources.flatMap(field => value(field) ?? []);
-  section(`Owner to-dos and escalations open (${todos.length})`, [...unread(sources), ...todos.map(todoLine)]);
+  section(`Owner to-dos and escalations open (${openCount(sources).label})`, [...unread(sources), ...todos.map(todoLine)]);
   if (handbacks.length) section(`Helper hand-backs not read (${handbacks.length})`, ['Do not read or act on one before the owner names it in the PM session ("read helper hand-back <id>").',
     ...handbacks.map(({ id, date, bytes }) => `${id} ${date}, ${bytes} bytes`)]);
 

@@ -7,6 +7,7 @@
 import { existsSync, statSync, writeFileSync, renameSync, rmSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { page } from '../src/dashboard/page.mjs'
+import { kitWatch } from '../src/dashboard/kit-marker.mjs'
 
 const USAGE = 'usage: node scripts/dashboard.mjs --instance <root> [--transcripts <session-dir>] [--quota <quota.json>] [--now <iso>] [--out <file> [--watch <seconds> [--refresh]]]'
 const FLAGS = { '--instance': 'instance', '--transcripts': 'transcripts', '--quota': 'quota', '--now': 'now', '--out': 'out', '--watch': 'watch' }
@@ -56,7 +57,8 @@ function report(folder, error) {
   if (!told.has(line)) console.error(line)
   told.add(line)
 }
-const drawn = () => page(instance, { ...opts, report }, { refresh: refresh ? watch : null })
+const kitChanged = watch ? kitWatch() : () => false
+const drawn = () => page(instance, { ...opts, report }, { refresh: refresh ? watch : null, kitChanged: kitChanged() })
 
 // A reader never sees a half-written page: write beside the target, then rename over it.
 // The pid keeps two writers of the same page off each other's temporary file.
