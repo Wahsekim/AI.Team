@@ -19,6 +19,8 @@ for (const [name, path] of Object.entries(PATHS)) {
   if (!existsSync(join(instance, path))) { files[name] = null; files.missing.push(path); continue; }
   try { files[name] = readFileSync(join(instance, path), 'utf8').replaceAll('\r\n', '\n'); } catch (error) { refuse(`${path} cannot be read: ${error.message}`); }
 }
-let collected; try { collected = collect(instance); } catch (error) { refuse(`the records of the instance cannot be read: ${error.message}`); }
-const { mode } = collected.project; if (mode.state === 'unavailable') refuse(`the records of the instance cannot be read: ${mode.reason}`);
+const unread = problem => refuse(`the records of the instance cannot be read: ${problem}`);
+// What the dashboard contains and shows as unavailable, a start state must not print.
+let collected; try { collected = collect(instance, { report: (folder, error) => unread(`${folder}: ${error.message}`) }); } catch (error) { unread(error.message); }
+const { mode } = collected.project; if (mode.state === 'unavailable') unread(mode.reason);
 process.stdout.write(startDigest({ collected, files }) + '\n');
