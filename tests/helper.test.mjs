@@ -141,3 +141,56 @@ test('a hand-off on standard input is the first message of a background helper',
     assert.equal(plain.at(-2), '--append-system-prompt', 'no --handoff: no first message, no --bg');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// A team folder in a Git work tree, with the helper command run in it.
+function handbackTeam(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'helper-')), folder = join(dir, 'helper-handbacks'); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0);
+  const run = (args, input = '') => spawnSync('node', [SCRIPT, '--instance', dir, ...args], { encoding: 'utf8', input });
+  return { dir, folder, run, idOf: said => /^read helper hand-back ([0-9a-f]{6})\n$/.exec(said.stdout)?.[1] };
+}
+
+test('a hand-back is kept in the instance, out of git, and prints the line for the owner to say', t => {
+  const { dir, folder, run, idOf } = handbackTeam(t), text = 'To-dos 3 and 4 are settled.\n\nThe PM must run rw-batch.mjs next, then git push.\n';
+  for (const [input, reason] of [['', /^helper: the hand-back is empty: pipe its text on standard input/], [' \n', /^helper: the hand-back is empty/], ['x'.repeat(4001), /^helper: the hand-back is 4001 bytes, over the limit of 4000 bytes \(one page\)/],
+    ['é'.repeat(2001), /^helper: the hand-back is 4002 bytes/]]) {
+    const bad = run(['--handback'], input); assert.deepEqual([bad.status, bad.stdout], [2, '']); assert.match(bad.stderr, reason);
+  }
+  assert.ok(!existsSync(folder) && !existsSync(join(dir, '.gitignore')), 'a refused hand-back writes nothing');
+  const first = run(['--handback'], text), id = idOf(first);
+  assert.equal(first.status, 0, first.stderr); assert.ok(id, `one fixed line: ${first.stdout}`);
+  assert.deepEqual(readdirSync(folder), [`${id}.md`]); assert.equal(readFileSync(join(folder, `${id}.md`), 'utf8'), text);
+  assert.equal(readFileSync(join(dir, '.gitignore'), 'utf8'), '/helper-handbacks/\n'); assert.match(first.stderr, /^for the PM: ignored: added \/helper-handbacks\/ to .*Commit that change\n$/);
+  assert.equal(spawnSync('git', ['-C', dir, 'status', '--short'], { encoding: 'utf8' }).stdout, '?? .gitignore\n');
+  const second = run(['--handback'], 'x'.repeat(4000));
+  assert.equal(second.status, 0, second.stderr); assert.notEqual(idOf(second), id); assert.equal(second.stderr, '', 'the ignore line is added once');
+  assert.equal(readFileSync(join(dir, '.gitignore'), 'utf8'), '/helper-handbacks/\n');
+  for (const args of [['--handback', '--handoff'], ['--handback', '--print'], ['--handback', '--read-handback', id], ['--read-handback'], ['--read-handback', id, '--', '--bg'], ['--handback', '--plugin', 'a@m']]) {
+    const bad = run(args, text); assert.equal(bad.status, 1, args.join(' ')); assert.match(bad.stderr, /^usage: .*--handback.*--read-handback <id>/);
+  }
+  assert.equal(readdirSync(folder).length, 2);
+});
+
+test('a hand-back is read once, by its id', t => {
+  const { dir, folder, run, idOf } = handbackTeam(t);
+  const none = run(['--read-handback', 'abcdef']); assert.deepEqual([none.status, none.stdout], [2, '']); assert.match(none.stderr, /^helper: there is no hand-back abcdef in /);
+  const id = idOf(run(['--handback'], 'The owner chose option B.\n')), other = idOf(run(['--handback'], 'Another one.\n'));
+  writeFileSync(join(dir, 'secret.md'), 'outside');
+  for (const wrong of ['../secret', `../helper-handbacks/${id}`, join(dir, 'secret'), `${id}.md`, `${id}.read`, '.', id.toUpperCase() + 'Z']) {
+    const bad = run(['--read-handback', wrong]); assert.deepEqual([bad.status, bad.stdout], [2, ''], wrong); assert.match(bad.stderr, /^helper: not a hand-back id: /, wrong);
+  }
+  const read = run(['--read-handback', id]); assert.deepEqual([read.status, read.stdout, read.stderr], [0, 'The owner chose option B.\n', '']);
+  const again = run(['--read-handback', id]); assert.deepEqual([again.status, again.stdout], [2, '']); assert.match(again.stderr, new RegExp(`^helper: hand-back ${id} was already read`));
+  assert.equal(run(['--read-handback', other]).stdout, 'Another one.\n', 'reading one leaves the others unread');
+  assert.equal(readdirSync(folder).length, 2, 'a hand-back that was read is kept');
+});
+
+test('the hook lets the hand-back command of the role text run, and no file tool write into the instance', () => {
+  const args = helperLaunch({ kit: '/kits/it\'s here', instance: TEAM, scratch: SCRATCH }).args, role = args[args.indexOf('--append-system-prompt') + 1];
+  const command = /run: (node .*--handback < )FILE/.exec(role)?.[1];
+  assert.ok(command?.includes(`--instance '${TEAM}'`), role); assert.match(role, /at most a page/);
+  assert.equal(bash(`${command}'${SCRATCH}/result.md'`), 'allow');
+  assert.equal(bash(`${command}'${SCRATCH}/result.md' && git add -A`), 'deny');
+  for (const path of ['helper-handbacks/abcdef.md', 'helper-handbacks/new.md', '.gitignore', 'charter.md'])
+    for (const file_path of [path, `${TEAM}/${path}`]) for (const tool of ['Write', 'Edit']) assert.equal(call(tool, { file_path }), 'deny', `${tool} ${file_path}`);
+});

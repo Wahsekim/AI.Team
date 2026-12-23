@@ -44,7 +44,7 @@ const blocked = block => block.note ?? [block.ticket, block.step].filter(Boolean
 const batchLine = row => `${row.runId}: ${row.phase}${row.halt ? `, halted (${row.halt})` : ''}, ${row.passed ?? '?'} of ${row.tickets} ticket(s) passed, ${row.commits} commit(s), ${row.tokens.state === 'counting' ? 'not settled' : 'settled'}`;
 const todoLine = todo => `${todo.id} ${todo.kind}: ${todo.title}${todo.blocks?.length ? ` (blocks: ${todo.blocks.map(blocked).join('; ')})` : ''}`;
 
-export function startDigest({ collected, files }) {
+export function startDigest({ collected, files, handbacks = [] }) {
   const out = [], section = (title, lines) => out.push(`## ${title}`, ...(lines.length ? lines : ['none']), '');
   const value = field => field?.value ?? null;
   // What could not be read is said, never shown as an empty list.
@@ -61,6 +61,8 @@ export function startDigest({ collected, files }) {
     section(`Attended work since the last batch (${attended.entries.length}${shown.length < attended.entries.length ? `, the last ${shown.length} shown` : ''})`, shown.map(entry => `[${entry.number}] ${entry.title} | ${entry.ticket ?? 'no ticket'} | ${entry.status ?? 'no status'}`)); }
   const sources = [collected.escalations, collected.todos], todos = sources.flatMap(field => value(field) ?? []);
   section(`Owner to-dos and escalations open (${todos.length})`, [...unread(sources), ...todos.map(todoLine)]);
+  if (handbacks.length) section(`Helper hand-backs not read (${handbacks.length})`, ['Do not read or act on one before the owner names it in the PM session ("read helper hand-back <id>").',
+    ...handbacks.map(({ id, date, line }) => `${id} ${date}: ${line}`)]);
 
   if (files.lifecycle !== null) { const slice = lifecycleSlice(files.lifecycle);
     section(`agents/lifecycle.md (${sized(files.lifecycle)}): next entry ${slice.counter ?? 'not found'}, the last ${slice.entries.length} of ${slice.total} entries`, slice.entries); }

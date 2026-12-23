@@ -29,10 +29,11 @@ export function addTodo(record, item, now) {
 // The record holds the commands of one machine. In a Git work tree, adding a to-do puts it in the instance's .gitignore when no
 // rule covers it: check-ignore exits 1 for such a path, and 128 outside a work tree, where nothing is written.
 // Returns what to tell the PM; a .gitignore that cannot be written does not stop the to-do.
-export function keepOutOfGit(root) {
+// The helper's hand-back folder is kept out the same way; a folder's `local` ends with a slash.
+export function keepOutOfGit(root, local = TODO_FILE) {
   const git = (...args) => spawnSync('git', ['-C', root, ...args]).status
-  const path = join(root, '.gitignore'), rule = `/${TODO_FILE}`, said = []
-  if (git('check-ignore', '-q', '--no-index', TODO_FILE) === 1) {
+  const path = join(root, '.gitignore'), rule = `/${local}`, said = []
+  if (git('check-ignore', '-q', '--no-index', local) === 1) {
     const stat = lstatSync(path, { throwIfNoEntry: false })
     try {
       if (stat && !stat.isFile()) throw new Error(stat.isSymbolicLink() ? `${path} is a symbolic link, which is not followed` : `${path} is not a regular file`)
@@ -43,8 +44,8 @@ export function keepOutOfGit(root) {
       said.push(`not ignored: ${error.message}; add the line ${rule} to the .gitignore of the instance`)
     }
   }
-  if (git('ls-files', '--error-unmatch', '--', TODO_FILE) === 0)
-    said.push(`tracked: Git already tracks ${TODO_FILE}, and an ignore line does not apply to a tracked file. In the instance folder, run git rm --cached ${TODO_FILE}, then commit`)
+  if (git('ls-files', '--error-unmatch', '--', local) === 0)
+    said.push(`tracked: Git already tracks ${local}, and an ignore line does not apply to a tracked file. In the instance folder, run git rm ${local.endsWith('/') ? '-r ' : ''}--cached ${local}, then commit`)
   return said
 }
 

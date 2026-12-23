@@ -126,8 +126,26 @@ PM's context of a conversation already held there. For a short question about wh
 is doing, `/btw <question>` is answered from the PM's context without entering
 its history.
 
+When a conversation with the helper settled more than one sentence can carry,
+the helper writes a hand-back of at most a page and gives you one line to say
+to the PM:
+
+```sh
+node scripts/helper.mjs --handback < <file>      # the helper: keeps the text, prints "read helper hand-back <id>"
+node scripts/helper.mjs --read-handback <id>     # the PM, once you said that line: prints the text and marks it read
+```
+
+The text is refused when it is empty or over 4,000 bytes. It is kept in
+`helper-handbacks/` in the team's folder, as `<id>.md` until it is read and as
+`<id>.read.md` after that. The first hand-back adds the folder to the team's
+`.gitignore` when no rule covers it. Nothing deletes a hand-back; you can.
+Your line in the PM session is what gives the content its authority: the PM
+does not read a hand-back you did not name there. `scripts/pm-start.mjs` lists
+the unread ones by id, date and first line. A hand-back does not replace a step
+you must do at a terminal, and it does not lift a hard rule.
+
 The helper is a separate Claude Code session in the team's folder, with its own
-context: nothing it says reaches the PM. The launch sets two limits for that
+context: nothing it says reaches the PM by itself. The launch sets two limits for that
 session only (`src/helper/launch.mjs`):
 
 - no `Agent`, `Task` or `Workflow` tool, so it cannot dispatch a worker or run the engine;

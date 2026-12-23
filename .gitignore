@@ -18,6 +18,8 @@
 .claude/quota.json
 # Owner to-do record written by scripts/owner-todo.mjs: the commands of one machine
 /owner-todo.json
+# What the helper session hands back to the PM (scripts/helper.mjs --handback)
+/helper-handbacks/
 
 # Runtime artifacts from verifies / watchdog (may capture app state or PII)
 screenshots/
