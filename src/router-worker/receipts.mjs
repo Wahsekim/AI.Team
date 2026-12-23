@@ -8,7 +8,7 @@ const shown = ({ outputDigest, tail, again, ...run }) => ({ ...run, ...(run.exit
 const runOf = result => ({
   haltReason: result?.haltReason,
   tickets: (Array.isArray(result?.results) ? result.results : []).map(entry => ({ ticket: entry?.ticket, worker: entry?.workerStatus, check: entry?.verificationStatus, done: entry?.done })),
-  budget: { ceiling: result?.budgetStatus?.ceiling, loopSpent: result?.budgetStatus?.loopSpent, tripped: result?.budgetStatus?.tripped },
+  budget: { ceiling: result?.budgetStatus?.ceiling, loopSpent: result?.budgetStatus?.loopSpent, tripped: result?.budgetStatus?.tripped, ...(result?.budgetStatus?.unmeasured ? { unmeasured: result.budgetStatus.unmeasured } : {}) },
   guardian: { status: result?.guardian?.status, verdict: result?.guardian?.verdict, findings: Array.isArray(result?.guardian?.findings) ? result.guardian.findings.length : 0 },
 });
 

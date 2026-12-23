@@ -238,7 +238,9 @@ terminal. Four mechanisms hold that:
   most against its limit: `guardianOutputShare` from the engine's
   `guardianTokens`, or `outputAllowancePerTicket` from the rest per ticket. A
   return without `guardianTokens` gets the allowance, with a `note` that the
-  figure includes the Guardian's spend.
+  figure includes the Guardian's spend. A return with calls the engine did not
+  measure (`budgetStatus.unmeasured`) gets no proposal from its spend, and the
+  `note` says why.
   Nothing writes a limit from that list. A proposal is recorded as an owner
   to-do by the command that makes it: `after` and `settle` say so in
   `ownerTodo`, printed beside the sealed record (`docs/dashboard.md`, "To-dos

@@ -228,7 +228,9 @@ test('the CLI\'s own state in the home is allowed: sessions, tmp, logs, history,
 // The home of codex-cli 0.175.0 after nine real calls, measured 2026-12-18, less the kit's two files and the probe's own.
 const MEASURED_FILES = ['auth.json', 'auth.json.lock', 'auth.lock', 'goals_1.sqlite', 'installation_id', 'logs_2.sqlite', 'memories_1.sqlite',
   'models_cache.json', 'queue_1.sqlite', 'queue_1.sqlite-shm', 'queue_1.sqlite-wal', 'state_5.sqlite', 'state_5.sqlite-shm', 'state_5.sqlite-wal',
-  'thread_history_1.sqlite', 'thread_history_1.sqlite-shm', 'thread_history_1.sqlite-wal', 'thread-writer-locks/.coordination.lock'];
+  'thread_history_1.sqlite', 'thread_history_1.sqlite-shm', 'thread_history_1.sqlite-wal', 'thread-writer-locks/.coordination.lock',
+  // Left after a later real call (2026-12-23); the name is among the strings of the pinned executable.
+  '.sqlite-maintenance.lock'];
 const MEASURED_DIRS = ['log', 'sessions', 'skills', 'skills/.system', 'skills/.system/review-agent', 'thread-writer-locks', 'tmp'];
 
 test('a home as codex-cli 0.175.0 leaves it after real calls is usable: lock files, its databases, its lock folder and its system skills', async t => {
@@ -256,7 +258,7 @@ test('skills is allowed only as a real folder holding nothing but the real folde
 });
 
 test('the lock folder must be a real folder and the lock files regular files', async t => {
-  for (const [name, plant] of [['thread-writer-locks', path => writeFileSync(path, '')], ['auth.lock', path => mkdirSync(path)], ['auth.json.lock', path => mkdirSync(path)]]) {
+  for (const [name, plant] of [['thread-writer-locks', path => writeFileSync(path, '')], ['auth.lock', path => mkdirSync(path)], ['auth.json.lock', path => mkdirSync(path)], ['.sqlite-maintenance.lock', path => mkdirSync(path)]]) {
     const s = setup(t, [ok]);
     plant(join(s.home, name));
     const result = await s.first();

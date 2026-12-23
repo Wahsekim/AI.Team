@@ -555,6 +555,69 @@ test('standing batch: the return traces each gate decision, one dispatched entry
   assert.equal(guardianHold(retried.result, true), null, 'the kit counts a retried ticket\'s calls as the trace lists them')
 })
 
+// A run resumed with resumeFromRunId: the first `replayed` calls return at once and spend nothing; the later ones spend `per` each.
+const resuming = (args, replayed, per, agents = {}) => {
+  const budget = makeBudget({ total: 100_000_000 }), impl = makeAgentImpl(agents)
+  return runWorkflow({ scriptPath: SCRIPT, args, agentImpl: (p, o, i) => { if (i > replayed) budget.bump(per); return impl(p, o, i) }, budgetImpl: budget })
+}
+const twoChecked = () => mkArgs({ ...STANDING, rounds: 2, plan: mkPlan(2, { isCodeShipping: true }).map(item => ({ ...item, estimatedTokens: 1000, verifierEstimatedTokens: 1000 })) })
+const gateUnverified = { guardian: () => ({ runawayDetected: false, missedHaltRisk: false, budgetGateCorrect: false, droppedFixRetest: false,
+  verdict: 'main-session-action-required', findings: ['the trace shows no spend'], newPatternCandidates: [] }) }
+
+test('resumed run: a result taken from the log is recorded as not measured, and the return counts them and names the resume', async () => {
+  const { result, calls } = await resuming(twoChecked(), 3, 1000)
+  assert.deepEqual(result.budgetStatus.unmeasured, { calls: 3, cause: 'resumed-run' })
+  assert.equal(result.budgetStatus.loopSpent, 2000, 'what this run measured, and nothing invented for the rest')
+  assert.deepEqual(result.results.map(r => [r.workerTokens, r.verifierTokens]), [[null, null], [null, 1000]])
+  assert.deepEqual(result.budgetStatus.gateTrace, [entry('worker', 1, 1, 0), { ...entry('verifier', 1, 1, 0), unmeasuredCalls: 1 },
+    { ...entry('worker', 2, 1, 0), unmeasuredCalls: 2 }, { ...entry('verifier', 2, 1, 0), unmeasuredCalls: 3 }])
+  assert.equal(guardianHold(result, true), null)
+  assert.deepEqual(result.coaching.observations.map(o => o.id.split(':').slice(1).join(':')), ['iter2:verifier'], 'no variance is computed from a call that was not measured')
+  assert.match(result.mainSessionTodo.lifecycleEntries[1], /tokens not measured \(worker\) \/ tokens not measured \(verifier\)/)
+  assert.match(calls.at(-1).prompt, /3 worker or verifier call\(s\) returned a report while the meter counted nothing.*cause: resumed-run/s)
+})
+
+test('resumed run: the Guardian\'s unverified budget gate names the resume, also when every worker and verifier result came from the log', async () => {
+  for (const replayed of [3, 4]) {
+    const { result } = await resuming(twoChecked(), replayed, 1000, gateUnverified)
+    assert.deepEqual(result.budgetStatus.unmeasured, { calls: replayed, cause: 'resumed-run' })
+    assert.equal(result.guardian.verdict, 'main-session-action-required', 'the finding names the cause and clears nothing')
+    assert.equal(result.guardian.budgetGateCorrect, false)
+    assert.equal(result.nextInvocationBlocked, true)
+    assert.deepEqual(result.guardian.findings.slice(0, 1), ['the trace shows no spend'])
+    assert.match(result.guardian.findings[1], new RegExp(`^budget-gate-unverified:resumed-run: ${replayed} `))
+  }
+})
+
+test('resumed run: a Guardian that throws or returns nothing leaves the gate unverified, and the finding names the resume', async () => {
+  for (const guardian of [() => null, () => { throw new Error('guardian exploded') }]) {
+    const { result } = await resuming(twoChecked(), 3, 1000, { guardian })
+    assert.deepEqual([result.guardian.status, result.guardian.budgetGateCorrect, result.nextInvocationBlocked], ['unavailable', null, true])
+    assert.match(result.guardian.findings.at(-1), /^budget-gate-unverified:resumed-run: 3 /)
+  }
+})
+
+test('a meter that counts nothing, or stops counting, is not called a resume; a gate found wrong with every call measured gets no cause', async () => {
+  const dead = await resuming(twoChecked(), 5, 1000, gateUnverified)
+  assert.deepEqual(dead.result.budgetStatus.unmeasured, { calls: 5, cause: 'unknown' }, 'the Guardian call included')
+  assert.equal(dead.result.guardianTokens, null)
+  assert.match(dead.result.guardian.findings[1], /^budget-gate-unverified:unknown: /)
+  const budget = makeBudget({ total: 100_000_000 }), impl = makeAgentImpl(gateUnverified)
+  const stopped = await runWorkflow({ scriptPath: SCRIPT, args: twoChecked(), budgetImpl: budget, agentImpl: (p, o, i) => { if (i !== 3) budget.bump(1000); return impl(p, o, i) } })
+  assert.deepEqual(stopped.result.budgetStatus.unmeasured, { calls: 1, cause: 'unknown' })
+  const measured = await spending(twoChecked(), 1000, gateUnverified)
+  assert.equal('unmeasured' in measured.result.budgetStatus, false)
+  assert.deepEqual(measured.result.guardian.findings, ['the trace shows no spend'])
+  assert.doesNotMatch(measured.calls.at(-1).prompt, /counted nothing/)
+})
+
+test('resumed run: the measured part alone still trips the gate', async () => {
+  const { result } = await resuming(mkArgs({ ...STANDING, rounds: 5, plan: mkPlan(5), budgetCeilingTokens: 100_000 }), 1, 45_000)
+  assert.match(result.haltReason, /token-burnout/)
+  assert.equal(result.budgetStatus.tripped, true)
+  assert.equal(result.results.length, 3)
+})
+
 test('standing batch: a gate that stops the loop is traced as a declined entry at the spend that crossed the stop line', async () => {
   const workers = await spending(mkArgs({ ...STANDING, rounds: 5, plan: mkPlan(5), budgetCeilingTokens: 100_000 }), 45_000)
   assert.match(workers.result.haltReason, /token-burnout/)

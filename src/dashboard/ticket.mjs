@@ -182,6 +182,9 @@ function node(key, fields) {
 const NO_WINDOW = { from: '~', to: '' }
 const SETTLE_SRC = 'settlement.json calls[] (input+cache_creation)'
 
+// The engine records null for a call its meter did not count: a result a resumed run took from its log.
+const engineOutput = (figures, source) => figures.includes(null) ? unavailable("the engine's meter did not count every call", source) : available(figures.reduce((total, n) => total + n, 0), source)
+
 function engineStep(c, duty, wrapper, wrapperKey, outputKey) {
   const calls = settledCalls(c.run.settlement, c.id, duty)
   const split = splitOf(calls, c.run.split, c.run.settlement?.problem)
@@ -193,7 +196,7 @@ function engineStep(c, duty, wrapper, wrapperKey, outputKey) {
     elapsedMs: activity.elapsedMs,
     runningSince: c.live && c[duty] === 'running' && c.run.phase === 'open' ? activity.at : notApplicable('the step is not running'),
     tokens: tokensOf(calls, c.run.settlement, SETTLE_SRC, c.running?.[duty], c.run.running),
-    outputTokens: c.result ? available(c.result[outputKey], `return.json results[].${outputKey} (engine output meter)`) : c.noResult,
+    outputTokens: c.result ? engineOutput([c.result[outputKey]], `return.json results[].${outputKey} (engine output meter)`) : c.noResult,
     searches: searchesOf(calls, c.run),
     split,
   }
@@ -301,7 +304,7 @@ function tokenFields(c) {
       : c.run.settlement ? unavailable(c.run.settlement.problem ?? 'ticket not in settlement')
       : running ? derived(running, runningSrc(c.run.running)) : counting('settlement.json', SETTLED_WHEN),
     authorizedTokens: settled ? available(settled.authorizedTokens, 'settlement.json tickets[].authorizedTokens') : unavailable('settlement not written yet'),
-    outputTokens: c.result ? available(c.result.workerTokens + c.result.verifierTokens, 'return.json results[] workerTokens + verifierTokens (engine output meter)') : c.noResult,
+    outputTokens: c.result ? engineOutput([c.result.workerTokens, c.result.verifierTokens], 'return.json results[] workerTokens + verifierTokens (engine output meter)') : c.noResult,
   }
 }
 

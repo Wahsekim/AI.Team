@@ -156,6 +156,25 @@ test('round, ticket total and accepted count come from their own records, not fr
   assert.equal(batch.acceptedCount.value, 0)
 })
 
+test('output the engine did not count is shown as unavailable, never as 0; the batch shows the whole output once settled', () => {
+  const inst = instance()
+  editJSON(batchFile(inst, 'return.json'), r => ({ ...r, budgetStatus: { ...r.budgetStatus, unmeasured: { calls: 1, cause: 'resumed-run' } }, results: r.results.map(x => ({ ...x, workerTokens: null })) }))
+  const before = collect(inst, OPTS), t = ticket(before)
+  assert.deepEqual([before.batch.value.outputTokens.state, t.outputTokens.state, t.nodes[0].outputTokens.state, t.nodes[1].outputTokens.value], ['unavailable', 'unavailable', 'unavailable', 3593])
+  editJSON(batchFile(inst, 'settlement.json'), s => ({ ...s, run: { ...s.run, wholeOutput: { unit: 'output', spentTokens: 24000, stopLine: 48000, reached: false } } }))
+  assert.equal(collect(inst, OPTS).batch.value.outputTokens.value, 24000)
+})
+
+test('output shows the figure the settlement judged, although the engine reported no missed call; a part of the output is shown as at least', () => {
+  const inst = instance(), settledAs = wholeOutput => editJSON(batchFile(inst, 'settlement.json'), s => ({ ...s, run: { ...s.run, wholeOutput } }))
+  settledAs({ unit: 'output', spentTokens: 61000, stopLine: 48000, reached: true })
+  assert.equal(collect(inst, OPTS).batch.value.outputTokens.value, 61000)
+  assert.doesNotMatch(page(inst), /at least <[^>]*>61,000/)
+  settledAs({ unit: 'output', spentTokens: null, measuredTokens: 52000, stopLine: 48000, reached: true })
+  assert.equal(collect(inst, OPTS).batch.value.outputTokens.value, 52000)
+  assert.match(page(inst), /at least (<[^>]*>)*52,000/)
+})
+
 test('rework distinguishes return suggested from re-dispatched (A4)', () => {
   const inst = instance()
   assert.match(page(inst), /data-rework="suggested"/)
