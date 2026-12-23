@@ -6,7 +6,7 @@ import { writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { readBoundary, decideCall } from '../src/router-worker/write-boundary.mjs';
-import { abortBatch } from '../src/router-worker/batch.mjs';
+import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { proposeSetup, confirmSetup } from '../src/router-worker/setup.mjs';
 import { live, ticket, batchOf, refusal, runBatch, edits } from './fixtures/router-worker/review.mjs';
 

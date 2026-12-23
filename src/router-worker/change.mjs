@@ -2,7 +2,7 @@ import { readFileSync, lstatSync, realpathSync } from 'node:fs';
 import { join, posix, sep } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
 import { gitRun, readLease } from './lease.mjs';
-import { BATCH_FILE } from './batch.mjs';
+import { BATCH_FILE } from './batch-files.mjs';
 import { secretName, binary, scopeOf } from './search.mjs';
 import { relativePath } from './review-triggers.mjs';
 

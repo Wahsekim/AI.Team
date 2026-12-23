@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { effectsOf } from '../src/router-worker/effects.mjs';
 import { WINDOW, historyOf, seriesOf, signalsOf } from '../src/router-worker/signals.mjs';
 import { adoptionReading } from '../src/router-worker/dispatch-reading.mjs';
-import { BATCH_FILE } from '../src/router-worker/batch.mjs';
+import { BATCH_FILE } from '../src/router-worker/batch-files.mjs';
 import { archived, call } from './fixtures/router-worker/archive.mjs';
 import { live, ticket, batchOf } from './fixtures/router-worker/review.mjs';
 

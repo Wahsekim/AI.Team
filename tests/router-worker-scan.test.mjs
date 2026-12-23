@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
-import { abortBatch } from '../src/router-worker/batch.mjs';
+import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { scanBrief, judgeScan, recordScanNoAnswer, scanDue, SCAN_INTERVAL } from '../src/router-worker/review-periodic.mjs';
 import { renderScan } from '../src/router-worker/scan.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';

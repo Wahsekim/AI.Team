@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { LIFECYCLE, readLifecycle, lifecycleCounters, namesCounter, withCounter } from './lifecycle-counter.mjs';
-import { BATCH_FILE, oneLine, plain } from './batch.mjs';
+import { BATCH_FILE, oneLine, plain } from './batch-files.mjs';
 import { updateLocked } from '../record-file.mjs';
 import { FINDINGS_FILE, readFindings, adoptFinding } from '../findings/record.mjs';
 import { readArchive } from './measures.mjs';

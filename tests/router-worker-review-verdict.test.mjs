@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { digest, bytesDigest } from '../src/loop/contracts.mjs';
 import { spawnSync, spawn } from 'node:child_process';
-import { abortBatch } from '../src/router-worker/batch.mjs';
+import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { VERDICTS_FILE } from '../src/router-worker/review-judge.mjs';
 import { REVIEW_FILE } from '../src/router-worker/review-brief.mjs';

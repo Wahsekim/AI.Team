@@ -2,7 +2,8 @@ import { readFileSync, appendFileSync, mkdirSync, lstatSync, realpathSync } from
 import { join, resolve, isAbsolute, sep } from 'node:path';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
-import { overlap, plain } from './batch.mjs';
+import { overlap } from './path-grants.mjs';
+import { plain } from './batch-files.mjs';
 import { byPerson, AT_TERMINAL } from './switch.mjs';
 import { savedOriginsIn } from './earlier-runs.mjs';
 

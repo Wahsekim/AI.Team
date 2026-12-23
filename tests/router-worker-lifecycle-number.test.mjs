@@ -4,7 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { abortBatch, BATCH_FILE } from '../src/router-worker/batch.mjs';
+import { abortBatch } from '../src/router-worker/batch-abort.mjs';
+import { BATCH_FILE } from '../src/router-worker/batch-files.mjs';
 import { ticket, live, batchOf, refusal } from './fixtures/router-worker/review.mjs';
 
 const LEDGER = 'agents/lifecycle.md';

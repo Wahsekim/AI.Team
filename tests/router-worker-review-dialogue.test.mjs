@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { abortBatch } from '../src/router-worker/batch.mjs';
+import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { proposeAcknowledge, acknowledgeEscalation } from '../src/router-worker/escalations.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';

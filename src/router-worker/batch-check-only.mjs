@@ -3,8 +3,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
-import { ARCHIVE, RUN_ID, plain } from './batch.mjs';
-import { intact, DEPENDENCY_HELD } from './batch-close.mjs';
+import { ARCHIVE, RUN_ID, plain } from './batch-files.mjs';
+import { intact } from './batch-record.mjs';
+import { DEPENDENCY_HELD } from './held-reasons.mjs';
 import { attributable, heldAt, HELD } from './review-resolve.mjs';
 import { leftAt, LEFT } from './batch-left.mjs';
 

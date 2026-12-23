@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { BATCH_FILE, AFTER_FILE, ARCHIVE, RUN_ID, plain } from './batch.mjs';
-import { intact } from './batch-close.mjs';
+import { BATCH_FILE, AFTER_FILE, ARCHIVE, RUN_ID, plain } from './batch-files.mjs';
+import { intact } from './batch-record.mjs';
 import { attestationLine } from '../loop/monitoring-attestation.mjs';
 
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };

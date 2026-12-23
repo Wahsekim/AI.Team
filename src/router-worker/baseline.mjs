@@ -2,7 +2,8 @@ import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { runCommands } from './run-commands.mjs';
 import { digest } from '../loop/contracts.mjs';
-import { changedPaths, contentOf, entriesOf, hooksOf, plain } from './batch.mjs';
+import { changedPaths, contentOf, entriesOf, hooksOf } from './product-state.mjs';
+import { plain } from './batch-files.mjs';
 
 // "before" runs each verification command of the batch on the base tree, as "after" runs it, so that no batch is planned
 // on a command that cannot pass there. A pass is kept by command and the product's HEAD, for a clean start only: a batch

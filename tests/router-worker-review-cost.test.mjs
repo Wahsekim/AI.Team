@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync, appendFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest } from '../src/loop/contracts.mjs';
-import { abortBatch } from '../src/router-worker/batch.mjs';
+import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { proposeLimits, changeLimits, DEFAULT_LIMITS } from '../src/router-worker/switch.mjs';

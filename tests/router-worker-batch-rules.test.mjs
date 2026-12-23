@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, renameSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { BATCH_FILE } from '../src/router-worker/batch.mjs';
+import { BATCH_FILE } from '../src/router-worker/batch-files.mjs';
 import { lackingRules, RULE_FILES, RULES_NOTE, MAX_RULE_BYTES } from '../src/router-worker/worker-rules.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
 import { proposeLimits, changeLimits } from '../src/router-worker/switch.mjs';

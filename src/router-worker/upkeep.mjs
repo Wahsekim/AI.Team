@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { ARCHIVE } from './batch.mjs';
-import { intact } from './batch-close.mjs';
+import { ARCHIVE } from './batch-files.mjs';
+import { intact } from './batch-record.mjs';
 import { hardeningInterval, archivedCommits, placeholderDefault, scanDue } from './review-periodic.mjs';
 import { nextLifecycleNumber } from './lifecycle-counter.mjs';
 import { undecidedStep } from './scan-decisions.mjs';

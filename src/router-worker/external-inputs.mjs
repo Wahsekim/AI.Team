@@ -1,7 +1,7 @@
 import { readFileSync, openSync, fstatSync, statSync, closeSync, realpathSync, constants } from 'node:fs';
 import { join, sep } from 'node:path';
 import { bytesDigest } from '../loop/contracts.mjs';
-import { contentOf } from './batch.mjs';
+import { contentOf } from './product-state.mjs';
 import { EXTERNAL_REPORT } from './external-report.mjs';
 import { linkDigest } from './external-evidence.mjs';
 

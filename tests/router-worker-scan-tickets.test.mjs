@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { digest } from '../src/loop/contracts.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
-import { abortBatch } from '../src/router-worker/batch.mjs';
+import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { scanBrief } from '../src/router-worker/review-periodic.mjs';
 import { decideCandidate, originDropped, DECISIONS_FILE, ACCEPTANCE } from '../src/router-worker/scan-decisions.mjs';
 import { measuresOf, readScanLog } from '../src/router-worker/measures.mjs';

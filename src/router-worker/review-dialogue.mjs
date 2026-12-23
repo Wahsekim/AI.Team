@@ -1,8 +1,9 @@
 import { readFileSync, writeFileSync, renameSync, appendFileSync, mkdirSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
-import { VERDICTS_FILE, plain, overlap } from './batch.mjs';
-import { intact, Refusal } from './batch-close.mjs';
+import { VERDICTS_FILE, plain } from './batch-files.mjs';
+import { overlap } from './path-grants.mjs';
+import { intact, Refusal } from './batch-record.mjs';
 import { recordOutcomes, escalationId } from './escalations.mjs';
 import { acquireLease, releaseLease } from './lease.mjs';
 import { lockedIn } from './review-judge.mjs';

@@ -6,7 +6,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
-import { SETTLE_FILE } from '../src/router-worker/batch.mjs';
+import { SETTLE_FILE } from '../src/router-worker/batch-files.mjs';
 import { WINDOW } from '../src/router-worker/signals.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { ticket, live, runBatch, edits, codeReviewed, withRow } from './fixtures/router-worker/review.mjs';

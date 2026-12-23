@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { EXTERNAL_REPORT, reportSchema, secondSchema, firstValidator, secondValidator } from '../src/router-worker/external-report.mjs';
 import { BATCH_REPORT } from '../src/router-worker/review-brief.mjs';
-import { REVIEW_FILE, VERDICTS_FILE } from '../src/router-worker/batch.mjs';
+import { REVIEW_FILE, VERDICTS_FILE } from '../src/router-worker/batch-files.mjs';
 import answer, { VARIANTS } from './support/route-answer.mjs';
 import secondAnswer from './support/second-answer.mjs';
 

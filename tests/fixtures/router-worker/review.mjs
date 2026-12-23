@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { commitBatch } from '../../../src/router-worker/batch-close.mjs';
+import { commitBatch } from '../../../src/router-worker/batch-commit.mjs';
 import { reviewBrief } from '../../../src/router-worker/review-brief.mjs';
 import { judgeReview, recordNoAnswer } from '../../../src/router-worker/review-judge.mjs';
 import { resolveBatch } from '../../../src/router-worker/review-resolve.mjs';

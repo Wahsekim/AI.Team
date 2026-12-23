@@ -3,7 +3,7 @@ import { updateLocked } from '../record-file.mjs';
 import { FINDINGS_FILE, readFindings, addFinding, findingSeenAt } from '../findings/record.mjs';
 import { TICKETS, linesOf } from './escalations.mjs';
 import { FINDINGS } from './review-dialogue.mjs';
-import { plain } from './batch.mjs';
+import { plain } from './batch-files.mjs';
 
 // The batch's own problems, as settle writes them to the findings register (docs/findings.md, "Written by settle").
 // Each is keyed on its source by firstSeen.ref, so a settle that runs again adds nothing twice.

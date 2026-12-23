@@ -4,8 +4,9 @@ import { join, resolve } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { git, gitRun } from './lease.mjs';
-import { ARCHIVE, RUN_ID, oneLine, plain, settles } from './batch.mjs';
-import { intact } from './batch-close.mjs';
+import { ARCHIVE, RUN_ID, oneLine, plain } from './batch-files.mjs';
+import { settles } from './batch-record.mjs';
+import { intact } from './batch-record.mjs';
 import { archivedCommits } from './review-periodic.mjs';
 
 // What happens to a batch's commits after settle: pushed, the pipeline's result, merged, or abandoned. The kit checks pushed and

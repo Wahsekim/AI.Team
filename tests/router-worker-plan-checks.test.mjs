@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { BATCH_FILE } from '../src/router-worker/batch.mjs';
+import { BATCH_FILE } from '../src/router-worker/batch-files.mjs';
 import { measuresOf } from '../src/router-worker/measures.mjs';
 import { runPlanChecks } from '../src/router-worker/plan-checks.mjs';
 import { live, ticket, batchOf, refusal } from './fixtures/router-worker/review.mjs';

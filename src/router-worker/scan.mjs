@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { git } from './lease.mjs';
-import { plain } from './batch.mjs';
+import { plain } from './batch-files.mjs';
 import { said } from './review-judge.mjs';
 import { fenced, lines, bounded } from './review-brief.mjs';
 import { decisionOf } from './scan-decisions.mjs';

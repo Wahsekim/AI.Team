@@ -2,8 +2,8 @@ import { readFileSync, readdirSync, writeFileSync, mkdirSync, renameSync } from 
 import { join } from 'node:path';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { gitRun } from './lease.mjs';
-import { ARCHIVE, RUN_ID } from './batch.mjs';
-import { intact } from './batch-close.mjs';
+import { ARCHIVE, RUN_ID } from './batch-files.mjs';
+import { intact } from './batch-record.mjs';
 import { launchedAs, checkerCalled } from './run-args.mjs';
 import { headingOf, briefFileOf, finalOf, projectsOf } from './review-judge.mjs';
 import { linksOf } from './ticket-files.mjs';

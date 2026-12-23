@@ -9,7 +9,7 @@ import { spawnSync, execFileSync } from 'node:child_process';
 import { digest } from '../src/loop/contracts.mjs';
 import { REVIEW_FILE, reviewBrief, protocolOf, wrapperReading, fenced, cutContext, DIFF_CAP } from '../src/router-worker/review-brief.mjs';
 import { briefFileOf } from '../src/router-worker/review-judge.mjs';
-import { openBatch } from '../src/router-worker/batch-close.mjs';
+import { openBatch } from '../src/router-worker/batch-record.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { makeSnapshot, readSnapshot, removeSnapshot } from '../src/router-worker/external-snapshot.mjs';
 import { externalPayload } from '../src/router-worker/external-payload.mjs';

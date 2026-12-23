@@ -6,7 +6,7 @@ import { digest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { acquireLease, releaseLease, readLease } from './lease.mjs';
 import { readBoundary, stateOf } from './write-boundary.mjs';
-import { BATCH_FILE, AFTER_FILE } from './batch.mjs';
+import { BATCH_FILE, AFTER_FILE } from './batch-files.mjs';
 import { wrapper, validateProfile } from './draft.mjs';
 import { liveText } from './activate.mjs';
 import { rosterWrapper, JOURNAL } from './switch.mjs';

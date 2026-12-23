@@ -34,7 +34,7 @@ function staffAdded(f) {
 
 test('a reviewer added to the kit\'s list has its objection accepted on its own run, and its record archived and cleared', async t => {
   const { live, ticket, runBatch, edits, reportOf, failing, transcriptOf } = await from('tests/fixtures/router-worker/review.mjs');
-  const { objectReview } = await from('src/router-worker/review-objection.mjs'), { abortBatch } = await from('src/router-worker/batch.mjs');
+  const { objectReview } = await from('src/router-worker/review-objection.mjs'), { abortBatch } = await from('src/router-worker/batch-abort.mjs');
   const f = live(t); staffAdded(f);
   const { open } = await runBatch(f, [ticket('T-01', ['src/plain.js'])], edits(['src/plain.js']));
   const made = f.brief(ADDED); assert.equal(made.errors, undefined, JSON.stringify(made.errors));

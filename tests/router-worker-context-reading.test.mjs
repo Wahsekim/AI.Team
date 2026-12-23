@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { contextReading } from '../src/router-worker/context-reading.mjs';
-import { BATCH_FILE } from '../src/router-worker/batch.mjs';
+import { BATCH_FILE } from '../src/router-worker/batch-files.mjs';
 import { live, ticket, batchOf } from './fixtures/router-worker/review.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));

@@ -2,7 +2,7 @@
 // and is never committed without a passed Security verdict.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { abortBatch } from '../src/router-worker/batch.mjs';
+import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { refusal, ticket, batchOf, live, changed, runBatch, edits, reportOf, failing, transcriptOf, codePassed } from './fixtures/router-worker/review.mjs';
 
 test('a risk flag or a grant on a sensitive path no longer refuses the ticket; what it declares is frozen in the batch record', async t => {

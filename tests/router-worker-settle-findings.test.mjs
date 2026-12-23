@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterBatch } from '../src/router-worker/batch-close.mjs';
 import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
-import { SETTLE_FILE } from '../src/router-worker/batch.mjs';
+import { SETTLE_FILE } from '../src/router-worker/batch-files.mjs';
 import { readFindings, updateFindings, addFinding } from '../src/findings/store.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { ticket, live, engineRun, edits, codeReviewed, withRow } from './fixtures/router-worker/review.mjs';

@@ -1,7 +1,7 @@
 import { readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { projectsOf } from './review-judge.mjs';
-import { plain } from './batch.mjs';
+import { plain } from './batch-files.mjs';
 
 const AGENT_ID = /^[A-Za-z0-9_-]+$/;
 const foldersOf = dir => { try { return readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => join(dir, entry.name)); } catch { return []; } };

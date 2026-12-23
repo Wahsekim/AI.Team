@@ -8,7 +8,7 @@ import { writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { digest } from '../src/loop/contracts.mjs';
-import { RETURN_FILE } from '../src/router-worker/batch.mjs';
+import { RETURN_FILE } from '../src/router-worker/batch-files.mjs';
 import { settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { boundLimits } from '../src/router-worker/switch.mjs';

@@ -4,7 +4,7 @@
 // after a search that reads every file of the folder and names the paths it read.
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, basename, dirname } from 'node:path';
-import { REVIEW_FILE } from '../../src/router-worker/batch.mjs';
+import { REVIEW_FILE } from '../../src/router-worker/batch-files.mjs';
 import { EXTERNAL_FILE } from '../../src/router-worker/external-call-state.mjs';
 import { reportOf, failing } from '../fixtures/router-worker/review.mjs';
 

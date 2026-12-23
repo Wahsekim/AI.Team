@@ -6,7 +6,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dispatchReading } from '../src/router-worker/dispatch-reading.mjs';
-import { BATCH_FILE } from '../src/router-worker/batch.mjs';
+import { BATCH_FILE } from '../src/router-worker/batch-files.mjs';
 import { live, ticket, batchOf } from './fixtures/router-worker/review.mjs';
 
 const temporary = t => { const dir = realpathSync(mkdtempSync(join(tmpdir(), 'dispatch-reading-'))); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
