@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { BATCH_FILE } from '../src/router-worker/batch-files.mjs';
 import { measuresOf } from '../src/router-worker/measures.mjs';
-import { runPlanChecks } from '../src/router-worker/plan-checks.mjs';
+import { loadPlanChecks, runPlanChecks } from '../src/router-worker/plan-checks.mjs';
 import { live, ticket, batchOf, refusal } from './fixtures/router-worker/review.mjs';
 import { archived, instanceWith } from './fixtures/router-worker/archive.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
@@ -380,6 +380,8 @@ for (const item of [
   'The worker process restarts after a crash.',
   'The worker reports its progress to the queue.',
   'The worker reports the result to the queue.',
+  'The worker reports the result back to the queue.',
+  'The result is reported by the worker to the queue.',
   'The nightly job is run by the worker.',
   'The status reported by the worker is stored.',
   'The worker runs every minute and deletes expired rows.',
@@ -397,18 +399,13 @@ test('worker-report costs no more than the length of a long item', () => {
   assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
 });
 
-test('CLI: before --receipt and plan-check print the worker-report hint, and in refuse mode both refuse the batch', async t => {
+test('CLI: before --receipt and plan-check print the worker-report hint; the rule reads prose, so no team can set it to refuse', async t => {
   const f = live(t), file = join(f.base, 'batch.json'), line = `worker-report T-01: ${WORKER_SHOWS(1)}`;
   const batch = () => batchOf(ticket('T-01', ['src/a.js'], { acceptance: [REPEATED] }));
   writeFileSync(file, JSON.stringify(batch()));
   const run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv, '--instance', f.root], { ...AS_SESSION, encoding: 'utf8' });
   configure(f, { rules: { 'worker-report': 'refuse' } });
-  const checked = run('plan-check', file);
-  assert.equal(checked.status, 1, checked.stderr);
-  assert.equal(checked.stderr.trim(), `PLAN_CHECK_REFUSED ${line}`);
-  const refused = refusal(await f.before(batch()));
-  assert.equal(refused.code, 'PLAN_CHECK_REFUSED');
-  assert.ok(refused.reason.includes(line), refused.reason);
+  assert.match(loadPlanChecks(f.root).problem, /worker-report takes off or hint/);
   configure(f, {});
   const hinted = run('plan-check', file);
   assert.equal(hinted.status, 0, hinted.stderr);

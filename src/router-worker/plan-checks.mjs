@@ -67,10 +67,11 @@ const noOtherFile = tickets => tickets.flatMap(ticket => nothingElseItems(ticket
 // worker of its own, so a run counts only next to a test or a control, and a report only with a result as its object.
 const PROOF = '(?:(?:tests?|suites?)(?: (?:suites?|commands?|files?))?|controls?(?! (?:loop|plane|flow))|verification commands?)', OUTCOME = '(?:results?|outcomes?|outputs?|exit codes?)';
 const THE = '(?:the |its |their |each |every |this |that |both )?', WITHIN = '(?:(?![.;]\\s)[^]){0,100}?';
+const ELSEWHERE = '(?! (?:back )?to (?!the (?:PM|checker|reviewer|owner)\\b))';
 const WORKER_SHOWS = [
   `\\b(?:${PROOF}|negative control\\b${WITHIN}),? ?\\(?(?:is |are |was |were |be )?(?:re-?)?run (?:\\w+ ){0,3}by the worker\\b`,
-  `\\b(?:${PROOF}|${OUTCOME}),? ?\\(?(?:is |are |was |were |be |as )?reported by the worker\\b`,
-  `\\bthe worker (?:(?:must|should|will|has) )?report(?:s|ed)? (?:that )?${THE}(?:${OUTCOME}|(?:\\w+ )?${PROOF})\\b(?! to (?!the (?:PM|checker|reviewer|owner)\\b))`,
+  `\\b(?:${PROOF}|${OUTCOME}),? ?\\(?(?:is |are |was |were |be |as )?reported by the worker\\b${ELSEWHERE}`,
+  `\\bthe worker (?:(?:must|should|will|has) )?report(?:s|ed)? (?:that )?${THE}(?:${OUTCOME}|(?:\\w+ )?${PROOF})\\b${ELSEWHERE}`,
   `\\bthe worker['\u2019]s report\\b`,
   `\\bpass(?:es|ed)?\\b${WITHIN}\\b(?:runs of the worker|the worker['\u2019]s (?:\\w+ ){0,2}runs)\\b`,
   `\\bthe worker\\b${WITHIN}\\b(?:re-?)?(?:runs?|ran) ${THE}(?:\\w+ )?${PROOF}\\b`,
@@ -86,7 +87,7 @@ const RULES = {
   'unnamed-reference': { modes: ['off', 'hint'], fallback: () => 'hint', applies: tickets => tickets.length > 0, find: unnamedReference },
   'read-first-missing': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => reads(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: readFirstMissing },
   'no-other-file': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => nothingElseItems(ticket).length), applies: () => true, find: noOtherFile },
-  'worker-report': { modes: MODES, fallback: () => 'hint', when: tickets => tickets.some(ticket => workerShownItems(ticket).length), applies: () => true, find: workerReport },
+  'worker-report': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => workerShownItems(ticket).length), applies: () => true, find: workerReport },
 };
 export const RULE_NAMES = Object.keys(RULES);
 

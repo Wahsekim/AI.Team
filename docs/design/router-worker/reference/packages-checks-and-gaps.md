@@ -138,14 +138,14 @@ the same field checks and plan checks on a draft and writes nothing.
   result", "passes in five runs of the worker"), named by ticket and item
   number. Neither the checker nor a reviewer receives the worker's report, so
   the item would hold the ticket as unproven or fail its review: write it as a
-  verification command of the ticket, or drop it. A product's own worker ("the
-  worker process restarts") does not match. It is in the record only when a
-  ticket has such an item.
+  verification command of the ticket, or drop it. The rule reads prose, so it
+  is a hint only: a product with a worker of its own may get a hint that does
+  not apply. It is in the record only when a ticket has such an item.
 
 The team's `profiles/plan-checks.json`, optional:
 `{"schemaVersion": 1, "suiteWide": {"paths": [...], "words": [...]}, "rules":
 {"suite-order": "refuse", "unnamed-reference": "hint"}}`. A mode is `off`,
-`hint` or `refuse`; `unnamed-reference`, `read-first-missing` and `no-other-file` take `off` or
+`hint` or `refuse`; `unnamed-reference`, `read-first-missing`, `no-other-file` and `worker-report` take `off` or
 `hint`. Without the file or the key, `suite-order` is `hint` when `suiteWide`
 is given and `off` otherwise, and the others are `hint`. A file that is not valid JSON or
 not this shape refuses the batch (`BATCH_REFUSED`), naming the file and the fix.
