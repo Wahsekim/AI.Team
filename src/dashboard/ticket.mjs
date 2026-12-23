@@ -36,7 +36,7 @@ const heldFor = afterTicket => (afterTicket?.waitsOn?.length ? 'waitsOn' : after
 const STATUS_NEEDS = { accepted: ['after', 'outcome', 'commits'], held: ['outcome', 'commits'], running: ['after'], checking: ['after'], queued: ['ret'], unrecorded: ['ret'] }
 const shownStatus = (status, problems) => (STATUS_NEEDS[status]?.some(fact => problems[fact]) ? 'unreadable' : status)
 
-function statusOf({ result, afterTicket, committed, phase, live }) {
+function statusOf({ result, afterTicket, committed, phase, live, exec }) {
   if (committed) return 'committed'
   if (result?.workerStatus === 'skipped') return 'skipped'
   // The close record has the last word: it holds a ticket that passed its own check when one it is delivered with did not.
@@ -48,6 +48,7 @@ function statusOf({ result, afterTicket, committed, phase, live }) {
   if (afterTicket && result) return 'held'
   if (result) return result.verificationStatus === 'running' ? 'checking' : 'running'
   if (live) return live.active ? (live.step === 'check' ? 'checking' : 'running') : live.ran ? 'ran' : 'queued'
+  if (exec === 'running') return 'running'
   return phase === 'open' ? 'unrecorded' : 'queued'
 }
 
@@ -112,14 +113,16 @@ function modelOf(teamMode, duty, splitField) {
   return unavailable('no staffing entry in profiles/team-mode.json')
 }
 
+const JOURNAL_SRC = 'settlement.json ticketRecords[].journal'
+const startsOf = (events, id) => events.filter(e => e.type === 'start' && e.assignmentId?.startsWith(`${id}.exec.`))
+
 function execState(result, events, id, live, plan, problems, unsettled) {
   if (result?.workerStatus === 'skipped' || result?.workerStatus === 'check_only' || (!result && plan.checkOnly === true)) return 'notRun'
   if (result) return WORKER[result.workerStatus] ?? 'failed'
   if (problems.ret) return 'unreadable'
   if (live?.windows.exec) return live.active && live.step === 'exec' ? 'running' : 'returned'
   if (unsettled) return 'unreadable'
-  const own = events.filter(e => e.assignmentId?.startsWith(`${id}.exec.`))
-  return own.some(e => e.type === 'start') ? 'running' : 'pending'
+  return startsOf(events, id).length ? 'running' : 'pending'
 }
 
 function checkState(result, exec, live, problems) {
@@ -179,7 +182,7 @@ function execNode(c) {
     state: c.exec,
     attempt: c.attempt,
     activity: result?.worker?.outcome ? available(result.worker.outcome, 'return.json results[].worker.outcome')
-      : c.exec === 'running' ? derived(LIVE_TEXT.running, c.live.source) : c.exec === 'returned' ? derived(LIVE_TEXT.returned, c.live.source)
+      : c.exec === 'running' ? derived(LIVE_TEXT.running, c.live?.source ?? JOURNAL_SRC) : c.exec === 'returned' ? derived(LIVE_TEXT.returned, c.live.source)
       : c.exec === 'notRun' ? notApplicable(c.plan.checkOnly === true || result?.workerStatus === 'check_only' ? CHECK_ONLY : NOT_RUN) : unavailable(c.run.problems.ret ?? 'no worker result yet'),
     detail: result?.worker?.notes ? available(result.worker.notes, 'return.json results[].worker.notes') : unavailable(c.run.problems.ret ?? 'no worker notes'),
     files: result ? available(result.worker?.filesTouched ?? [], 'return.json results[].worker.filesTouched') : unavailable(c.run.problems.ret ?? 'no worker result yet'),
@@ -249,7 +252,7 @@ function context(spec, run) {
   const events = journalOf(run.settlement, id)
   const plan = run.batch.args?.plan?.find(p => p.ticket === id) ?? {}
   const exec = execState(result, events, id, live, plan, run.problems, run.settlement?.problem), noResult = unavailable(run.problems.ret ?? 'no engine result yet')
-  const status = statusOf({ result, afterTicket, committed: Boolean(commit), phase: run.phase, live })
+  const status = statusOf({ result, afterTicket, committed: Boolean(commit), phase: run.phase, live, exec })
   return {
     id, spec, run, result, afterTicket, commit, events, exec, live, running: run.running?.byTicket.get(id) ?? null,
     check: checkState(result, exec, live, run.problems),
@@ -259,7 +262,8 @@ function context(spec, run) {
     commitProblem: commit ? undefined : run.problems.outcome ?? run.problems.commits,
     plan,
     attempt: result ? available(result.attempts, 'return.json results[].attempts')
-      : live ? derived(1, 'batch.json args.maxAttemptsPerTicket is 1') : noResult,
+      : live ? derived(1, 'batch.json args.maxAttemptsPerTicket is 1')
+      : exec === 'running' ? derived(startsOf(events, id).at(-1).assignmentId.slice(`${id}.exec.`.length), JOURNAL_SRC) : noResult,
   }
 }
 

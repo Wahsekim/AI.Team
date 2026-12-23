@@ -533,16 +533,22 @@ The renderer marks every Field with `data-state`, which the tests read.
 
 If `<instance>/rw-batch.json` exists, the open batch at the root is shown.
 Otherwise the archived batch in `batches/` with the latest `after.json`
-`closedAt` (fallback `batch.json` `openedAt`) is shown. File modification
-times are never used. Only an instance whose `profiles/team-mode.json` says
-`router-worker` gets the batch view.
+`closedAt` (fallback `batch.json` `openedAt`) is shown. A batch whose own
+times cannot be read is placed by the opening time at the end of its run id,
+then by the time in `abandoned.json`, `commit.json` or `settlement.json`. File
+modification times are never used. Only an instance whose `profiles/team-mode.json` says
+`router-worker` gets the batch view. When that file cannot be read, the page
+names it and the error in place of the batch view, and claims no mode.
 
 A batch record that is not valid JSON is named under Batch records, in Batch
 details and in the Batches list. The figures that need it are unavailable, a
 count that needs it is `?`, and a phase, a ticket status or a step that needs it
 reads "Unavailable". No clock runs on a state the record might have ended, and
 no other record stands in for its time or its next step. An absent record
-still means its step was not reached. When the `batch.json` of the batch to show
+still means its step was not reached. A record that is valid JSON but lacks a
+field the page reads, or holds one of another type, is treated the same way, and
+the reason says what is wrong ("no title in ticket 2"). The fields are listed in
+`src/dashboard/record-shapes.mjs`. When the `batch.json` of the batch to show
 cannot be read, the reason takes the place of the batch view.
 
 ## Fields
@@ -553,7 +559,7 @@ The Panel column names where the field shows: the top (app bar, project line), t
 | Panel | Field | State when present | Source | When unavailable |
 |---|---|---|---|---|
 | App bar | Project name, slug | available | `profiles/team-mode.json` `spec.project`; specialist: `profiles/project.md` | No name in either file. |
-| Project line | Mode | available / derived | `team-mode.json` `mode`, `status`; no file means specialist | Never. |
+| Project line | Mode | available / derived | `team-mode.json` `mode`, `status`; no file means specialist | When the file cannot be read. |
 | App bar, Subscription detail | 5-hour limit and weekly limit (all models): used % in the app bar, with the time left until the 5-hour limit resets (its reset time once that has passed); every reset time and the sampling time in the section | available / stale | `.claude/quota.json` or `--quota` | Not set up (the app bar says "unavailable" and opens the section, whose reason names `install` and `decline`), wired with no sample yet, unreadable file, no valid window. Left out when the owner declined. The weekly limit per model is not shown: Claude Code does not pass it to the statusline. |
 | App bar, to-do panel | Open owner to-dos | available / derived | `owner-todo.json` entries without `doneAt` ("Owner to-do" above); no file is an empty list | The file is not valid JSON or an entry fails the script's check. |
 | App bar, to-do panel | Open escalations | available / derived | `reviews/escalations.jsonl` lines the owner has not lifted in `reviews/acknowledged.jsonl` ("Escalations" above); no file is an empty list | The kit cannot compare a line with its acknowledgement (a hand-written line its digest refuses). A line that is not JSON, or whose id or ticket is not a word or a number, is left out; the kit writes none. |
