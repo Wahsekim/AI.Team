@@ -13,7 +13,6 @@ import { Refusal, need } from './refusals.mjs';
 import { BATCH_FILE, LAUNCH_FILE, AFTER_FILE, PROGRESS_FILE, ARCHIVE, RUN_ID, MODE_FILE, JOURNAL, LEDGER, refuse, exists, readJSON, plain } from './batch-files.mjs';
 import { HOOKS_MOVED, hooksOf } from './product-state.mjs';
 import { archiveBatch } from './batch-archive.mjs';
-import { boundaryRebuild, recordOwnerStep } from './owner-step.mjs';
 
 // The abort command: it archives a batch that cannot be committed.
 
@@ -64,7 +63,7 @@ export function abortBatch({ teamRoot, instanceRoot, testOnlyBase }) {
         gone.length ? `Flagged for review, not passed, and no longer in the work tree: ${gone.map(entry => `${entry.ticket} (${entry.reason})`).join(', ')}` : '',
         found.length ? `Already saved as patches for this batch, and taken out of the work tree or being taken out: ${found.join(', ')}; that work is not saved again by hand` : ''].filter(Boolean).map(text => ` ${text}.`).join('');
       const stamp = new Date().toISOString(), note = { schemaVersion: 1, stage: 'batch-archived-without-commit', runId: id, archivedAt: stamp, commitsMade: made, held: holds, ...(unsettled ? { unsettled } : {}), boundary: beside ? 'periodic-review-open' : boundary ? 'closed' : 'not-restored', lockReleased,
-        next: `${hooksMoved}${work}: ${traced ? `save the work each ticket left as a patch, out of the work tree, with: ${LEFT_COMMAND}, then commit by hand on the working branch, or discard, only what belongs to no ticket${stuck.length ? '; a ticket left in the work tree that no review passed is never committed by hand: once the cause named below is gone, left saves it, unless abort already saved its patch' : ''}` : unknown}.${named}${out.length || stuck.length || aside.length ? ' A held patch comes back as the resume of a ticket of a later batch, where it is checked and reviewed as that ticket\'s work.' : ''}${boundary ? '' : ' The write-boundary file is missing or was changed: the owner rebuilds it with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>. ' + recordOwnerStep(() => boundaryRebuild(instance))}${beside ? ` ${stillOpen(beside)}` : ''}` };
+        next: `${hooksMoved}${work}: ${traced ? `save the work each ticket left as a patch, out of the work tree, with: ${LEFT_COMMAND}, then commit by hand on the working branch, or discard, only what belongs to no ticket${stuck.length ? '; a ticket left in the work tree that no review passed is never committed by hand: once the cause named below is gone, left saves it, unless abort already saved its patch' : ''}` : unknown}.${named}${out.length || stuck.length || aside.length ? ' A held patch comes back as the resume of a ticket of a later batch, where it is checked and reviewed as that ticket\'s work.' : ''}${boundary ? '' : ' The write-boundary file is missing or was changed: the owner rebuilds it with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>'}${beside ? ` ${stillOpen(beside)}` : ''}` };
       appendFileSync(join(instance, LEDGER), `${stamp.slice(0, 10)} BATCH ${id} ARCHIVED WITHOUT COMMIT by rw-batch.mjs abort: the batch was not finished by the kit. ${work}${traced ? '' : `: ${unknown}`}.${named}\n`);
       const disposal = archiveBatch(instance, id, { 'abandoned.json': { ...note, digest: digest(note) } }, recordsFor(record), testOnlyBase);
       return { ...note, digest: digest(note), ...(disposal.length ? { disposal } : {}) };
@@ -81,7 +80,7 @@ export function abortBatch({ teamRoot, instanceRoot, testOnlyBase }) {
     rmSync(join(instance, LAUNCH_FILE), { force: true });
     rmSync(join(instance, BATCH_FILE), { recursive: true, force: true });
     const body = { schemaVersion: 1, stage: 'batch-aborted', runId, boundary: beside ? 'periodic-review-open' : boundary ? 'closed' : 'not-restored', lockReleased, abortedAt: at,
-      ...(boundary && !hooksMoved && !beside ? {} : { next: `${hooksMoved}${beside ? stillOpen(beside) : ''}${boundary ? '' : 'The write boundary is missing or was changed: every subagent write and shell command is refused until the owner rebuilds it with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>. ' + recordOwnerStep(() => boundaryRebuild(instance))}`.trim() }) };
+      ...(boundary && !hooksMoved && !beside ? {} : { next: `${hooksMoved}${beside ? stillOpen(beside) : ''}${boundary ? '' : 'The write boundary is missing or was changed: every subagent write and shell command is refused until the owner rebuilds it with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>'}`.trim() }) };
     return { ...body, digest: digest(body) };
   } catch (error) {
     return refuse(error instanceof Refusal || error?.code === 'BOUNDARY_REFUSED' ? error.message : `The batch could not be aborted: ${error?.code ?? error?.message}`);

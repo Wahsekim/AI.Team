@@ -219,8 +219,9 @@ verification environment changed since `before` with `VERIFICATION_ENV_CHANGED`
 
 A refusal for limits, verification commands or setup commands the owner did not
 confirm, or for a write boundary the owner must rebuild, records an owner to-do,
-once per cause, and its reason ends with the to-do's number
-(`docs/dashboard.md`, "To-dos the kit records").
+once per cause, and `ownerTodo` beside `errors` gives the to-do's number
+(`docs/dashboard.md`, "To-dos the kit records"). Commands the confirmation would
+refuse as drafted record none: the PM corrects the draft.
 
 ## Not covered
 

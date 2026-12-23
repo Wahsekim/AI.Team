@@ -267,7 +267,8 @@ the next pass of `--watch`.
 ### To-dos the kit records
 
 Where a batch command of `rw-batch.mjs` prints one of these steps, it records
-the to-do itself and says its number in the same output:
+the to-do itself and says its number in `ownerTodo`, a list of sentences beside
+what it prints. No sealed record and no digest holds that list:
 
 | `source.kind` | Recorded by | `source.id` |
 |---|---|---|
@@ -277,8 +278,14 @@ the to-do itself and says its number in the same output:
 | `setup-not-confirmed` | `before` (`SETUP_NOT_CONFIRMED`) | digest of the setup commands |
 | `boundary-rebuild` | `before`, `after` and `abort`, when the write-boundary file is missing or was changed | `write-boundary` |
 
-A refusal the PM can resolve alone records nothing, and an escalated ticket
-is listed by itself. When the record cannot be written, the command ends as
+The command of a to-do carries its own values in a temporary file outside the
+instance, so a later batch cannot change what it applies. The one for
+verification commands reads the confirmed list when the owner runs it and adds
+only the commands of the to-do.
+
+A refusal the PM can resolve alone records nothing. That includes a draft whose
+commands the owner's confirmation would refuse: the refusal says to correct the
+draft. An escalated ticket is listed by itself. When the record cannot be written, the command ends as
 it would have, and its output says to add the to-do by hand. The kit closes
 none of them: when the cause goes away in another way, the PM closes the to-do
 with `owner-todo.mjs done`.

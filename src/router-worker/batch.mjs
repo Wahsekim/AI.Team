@@ -37,7 +37,7 @@ import { checkProduct, productListings, checkSpelling, hiddenFromGit, checkFiles
 import { methodChoices, gitCommandsOf, inputOf, workerRules, verifiedMethods } from './batch-input.mjs';
 import { liveTeam, checkRunsAgain, setupConfirmation, confirmedOnly, withinOutput, checkForm, withinReview } from './batch-admission.mjs';
 import { outsideCommits } from './outside-commits.mjs';
-import { boundaryRebuild, refusalText } from './owner-step.mjs';
+import { boundaryRebuild, toldOwner } from './owner-step.mjs';
 import { archivesOf, recordsOf, ticketsOf } from './batch-archive.mjs';
 
 // ADR 0010, decisions 8 to 12: the one command a PM runs before a batch in a standing Router/Worker team.
@@ -253,7 +253,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const note = stuck.length ? ` The patch ${stuck.join(', ')} was applied and could not be taken back out of the product work tree; discard what it changed before the next batch.` : '';
     if (error instanceof Refusal) {
       const all = [...new Set([...problems, ...each(error)])];
-      return { errors: all.map((problem, i) => ({ code: problem.code, field: 'batch', reason: refusalText(problem) + (i ? '' : note) })) };
+      return { errors: all.map((problem, i) => ({ code: problem.code, field: 'batch', reason: problem.message + (i ? '' : note) })), ...toldOwner(all.map(problem => problem.ownerStep)) };
     }
     return refuse((['BOUNDARY_REFUSED', 'RESUME_NOT_APPLIED'].includes(error?.code) ? error.message : `The batch could not be prepared: ${error?.code ?? error?.message}`) + note);
   } finally {

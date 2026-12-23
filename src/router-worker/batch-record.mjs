@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, renameSync, lstatSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { instanceOf } from './roots.mjs';
 import { alive } from './lease.mjs';
-import { refusalText } from './owner-step.mjs';
+import { toldOwner } from './owner-step.mjs';
 import { BATCH_FILE, RUN_ID, TICKET_ID, oneLine } from './batch-files.mjs';
 
 // The open batch's record: how a command reads it, seals what it adds and refuses. A settlement is sealed the same way.
@@ -18,7 +18,7 @@ export const ABANDON = `If the batch cannot be committed by the kit, archive it 
 // `detail`: the code and fields of a refusal that is not BATCH_REFUSED. `ownerStep`: as in refusals.mjs.
 export class Refusal extends Error { constructor(reason, detail = {}, ownerStep = null) { super(reason); this.detail = detail; this.ownerStep = ownerStep; } }
 const need = (condition, reason, detail, ownerStep) => { if (!condition) throw new Refusal(reason, detail, ownerStep); };
-const refuse = error => ({ errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: error instanceof Refusal ? refusalText(error) : `The batch could not be closed: ${error?.code ?? error?.message}`, ...(error instanceof Refusal ? error.detail : {}) }] });
+const refuse = error => ({ errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: error instanceof Refusal ? error.message : `The batch could not be closed: ${error?.code ?? error?.message}`, ...(error instanceof Refusal ? error.detail : {}) }], ...toldOwner([error?.ownerStep]) });
 const exists = path => Boolean(lstatSync(path, { throwIfNoEntry: false }));
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 export const intact = (value, stage) => { if (!value || typeof value !== 'object') return false; const { digest: recorded, ...body } = value; return recorded === digest(body) && value.stage === stage; };

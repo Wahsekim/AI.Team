@@ -16,7 +16,7 @@ import { keptOf, reviewStateOf } from './review-dialogue.mjs';
 import { READ_RULE, readingOf, linksOf, linesOf, limitOf, offsetsOf } from './read-coverage.mjs';
 import { readingListOf } from './reading-list.mjs';
 import { earlierFindings } from './held-work.mjs';
-import { refusalText } from './owner-step.mjs';
+import { toldOwner } from './owner-step.mjs';
 export { REVIEW_FILE };
 
 // ADR 0011, decisions 11 and 12: the brief a reviewer of a batch in review works from. The kit builds it from what
@@ -303,6 +303,6 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
         elective: chosenElectively, changedPaths: ticket.changedPaths, flaggedFiles, ...(frozen.resume && diff.files ? { resume: frozen.resume } : {}) })) };
     return { ...kept, record, made, ...(notice ? { notice } : {}) };
   } catch (error) {
-    return { errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? refusalText(error) : `The brief could not be made: ${error?.code ?? error?.message}`, ...(error instanceof Refusal ? error.detail : {}) }] };
+    return { errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The brief could not be made: ${error?.code ?? error?.message}`, ...(error instanceof Refusal ? error.detail : {}) }], ...toldOwner([error?.ownerStep]) };
   }
 }

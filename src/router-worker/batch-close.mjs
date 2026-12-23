@@ -18,7 +18,6 @@ import { LIMITS_PROPOSAL, shellWord, limitsReached } from './batch-limits.mjs';
 import { HOLD_ALL, hookSeen, outcomeOf, setAsideUnpassed, inTheWay } from './batch-outcomes.mjs';
 import { failedRuns, lastRun, ending, verifyTree, retriedOf, secondPassOutside, strictReason, notRunWhy } from './batch-verify.mjs';
 import { waitingOn } from './held-reasons.mjs';
-import { boundaryRebuild, limitsProposed, recordOwnerStep } from './owner-step.mjs';
 
 // ADR 0010, decisions 12 and 13: what a PM runs when a batch ends in a standing Router/Worker team.
 // after: the engine's return is matched against what was frozen, the product is compared with the tickets'
@@ -214,7 +213,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
       .map(ticket => ({ ticket: ticket.id, message: batch.tickets.find(entry => entry.id === ticket.id).commitMessage, paths: ticket.changedPaths }));
     const committed = new Set(commits.flatMap(commit => commit.paths)), at = new Date().toISOString(), passed = tickets.filter(ticket => ticket.status === 'passed').length;
     const left = changed.filter(path => !committed.has(path)), next = [];
-    if (!boundaryClosed) next.push('The write-boundary file is missing or was changed: every subagent write and shell command is refused until the owner rebuilds it, once this batch is committed or aborted, with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>', recordOwnerStep(() => boundaryRebuild(instance)));
+    if (!boundaryClosed) next.push('The write-boundary file is missing or was changed: every subagent write and shell command is refused until the owner rebuilds it, once this batch is committed or aborted, with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>');
     const hooksTouched = findings.some(finding => ['HOOKS_CHANGED', 'HOOKS_WRITTEN'].includes(finding.code));
     if (holdAll) next.push(`No ticket of this batch is committed by the kit. ${hooksTouched ? `${HOOKS_FIRST}. ` : ''}${ABANDON}`);
     if (runCheck?.fault) next.push(`The engine's return breaks the engine's own rule ${runCheck.fault}: read the results, haltReason and queues of the engine's return kept with the batch (${RETURN_FILE}) before anything of it is committed by hand`);
@@ -260,8 +259,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     const limits = limitsReached(batch.limits, result, refused), proposed = Object.assign({}, ...limits.map(entry => entry.proposal ?? {}));
     if (Object.keys(proposed).length) try {
       replace(join(instance, LIMITS_PROPOSAL), proposed);
-      next.push(`A change of limits is proposed in ${LIMITS_PROPOSAL}. The owner decides; to apply it, type in a separate interactive terminal (a ! command inside Claude Code is not one): cd ${shellWord(instance)} && node kit/scripts/team-mode.mjs limits ${LIMITS_PROPOSAL} --instance .`,
-        recordOwnerStep(() => limitsProposed({ instance, runId: batch.runId, proposal: proposed, limits: batch.limits, file: LIMITS_PROPOSAL })));
+      next.push(`A change of limits is proposed in ${LIMITS_PROPOSAL}. The owner decides; to apply it, type in a separate interactive terminal (a ! command inside Claude Code is not one): cd ${shellWord(instance)} && node kit/scripts/team-mode.mjs limits ${LIMITS_PROPOSAL} --instance .`);
     } catch { next.push(`The proposed change of limits could not be written to ${LIMITS_PROPOSAL}; it is ${JSON.stringify(proposed)}`); }
     const reviewers = Object.keys(reviews);
     if (unstaffed.length) next.push(`Not reviewed, as the role is not a reviewer of the batch (${batch.review.reviewers.join(', ')}): ${unstaffed.join('; ')}`);

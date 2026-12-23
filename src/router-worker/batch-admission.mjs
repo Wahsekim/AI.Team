@@ -5,7 +5,7 @@ import { limitsOf, COUNT_LIMITS, LATER_LIMITS, boundLimits, GATE_PATH_OFF } from
 import { exhaustion, runSaid } from './escalations.mjs';
 import { heldAt } from './review-resolve.mjs';
 import { leftAt } from './batch-left.mjs';
-import { unusedSetup, setupDigest, OWNER_COMMAND as SETUP_COMMAND } from './setup.mjs';
+import { unusedSetup, setupDigest, setupProblem, OWNER_COMMAND as SETUP_COMMAND } from './setup.mjs';
 import { reviewEstimate } from './review-estimate.mjs';
 import { Refusal, need, gather, needNone } from './refusals.mjs';
 import { checkBatch, REPLAN } from './batch-form.mjs';
@@ -59,20 +59,24 @@ function checkRunsAgain(instance, tickets, ran) {
   });
 }
 
+const asDrafted = problem => `The owner cannot confirm them as they are drafted, so correct the draft: ${plain(problem)}`;
+// Why the owner's confirmation would refuse these commands added to the list, or null.
+const additionProblem = (limits, commands) => { try { limitsOf({ limits: { ...limits, allowedCommands: [...limits.allowedCommands, ...commands] } }); return null; } catch (error) { return error.message; } };
+
 // ADR 0010, amendment of 2026-12-01: the setup commands of a batch run only on the owner's confirmation of exactly those
 // commands, typed at a terminal and not yet used by a batch.
 function setupConfirmation(instance, batch) {
   const setup = batch.tickets.filter(ticket => ticket.setupCommands);
   if (!setup.length) return null;
-  const commands = setup.flatMap(ticket => ticket.setupCommands), proposal = unusedSetup(instance, commands);
-  need(proposal, `The setup commands of ${setup.map(ticket => ticket.id).join(', ')} (${[...new Set(commands)].map(plain).join(' | ')}) have no confirmation by the owner that a batch has not used: a confirmation covers exactly its commands, for one batch. Nothing was started. The owner confirms them at an interactive terminal with: ${SETUP_COMMAND}`, 'SETUP_NOT_CONFIRMED', () => setupNotConfirmed(instance, commands));
+  const commands = setup.flatMap(ticket => ticket.setupCommands), proposal = unusedSetup(instance, commands), problem = setupProblem(commands);
+  need(proposal, `The setup commands of ${setup.map(ticket => ticket.id).join(', ')} (${[...new Set(commands)].map(plain).join(' | ')}) have no confirmation by the owner that a batch has not used: a confirmation covers exactly its commands, for one batch. Nothing was started. ${problem ? `${asDrafted(problem)}, over all the tickets of the batch` : `The owner confirms them at an interactive terminal with: ${SETUP_COMMAND}`}`, 'SETUP_NOT_CONFIRMED', problem ? null : () => setupNotConfirmed(instance, commands));
   return { proposal, commandsDigest: setupDigest(commands), tickets: setup.map(ticket => ticket.id) };
 }
 
 // In a batch a worker's shell runs the commands the owner confirmed for the team, and no other.
 function confirmedOnly(instance, batch, limits) {
-  const unconfirmed = batch.verificationCommands.filter(command => !limits.allowedCommands.includes(command));
-  need(!unconfirmed.length, `These verification commands are not among the commands the owner confirmed for this team (${unconfirmed.slice(0, 5).map(plain).join(' | ')}); the workers could not run them. The owner adds them at an interactive terminal with: node kit/scripts/team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {"allowedCommands": [...]}, the whole list)`, undefined, () => commandsNotConfirmed(instance, unconfirmed, limits.allowedCommands));
+  const unconfirmed = batch.verificationCommands.filter(command => !limits.allowedCommands.includes(command)), problem = unconfirmed.length ? additionProblem(limits, unconfirmed) : null;
+  need(!unconfirmed.length, `These verification commands are not among the commands the owner confirmed for this team (${unconfirmed.slice(0, 5).map(plain).join(' | ')}); the workers could not run them. ${problem ? asDrafted(problem) : 'The owner adds them at an interactive terminal with: node kit/scripts/team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {"allowedCommands": [...]}, the whole list)'}`, undefined, problem ? null : () => commandsNotConfirmed(instance, unconfirmed));
 }
 
 // A batch planned past the engine's stop line spends a run and leaves written work unchecked behind the gate.

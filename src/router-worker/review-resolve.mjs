@@ -14,7 +14,7 @@ import { treeOf, writesOutside } from './batch-verify.mjs';
 import { ticketFiles } from './ticket-files.mjs';
 import { reviewGate, requireJudged, verdictsOf, briefsOf, finalOf } from './review-judge.mjs';
 import { settleOpen } from './review-dialogue.mjs';
-import { refusalText } from './owner-step.mjs';
+import { toldOwner } from './owner-step.mjs';
 
 // ADR 0011, decisions 14 and 15, with the owner's answer of 2026-11-20: once the reviews are over, each ticket a review
 // rejected or could not obtain is saved as a patch and taken out of the work tree; when a later ticket is still to be
@@ -311,6 +311,6 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
     replace(path, record);
     return record;
   } catch (error) {
-    return { errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: error instanceof Refusal ? refusalText(error) : `The batch could not be resolved: ${error?.code ?? error?.message}` }] };
+    return { errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: error instanceof Refusal ? error.message : `The batch could not be resolved: ${error?.code ?? error?.message}` }], ...toldOwner([error?.ownerStep]) };
   } finally { if (lease) releaseLease({ productRoot: product, lease }); }
 }
