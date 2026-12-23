@@ -3267,7 +3267,7 @@ Limits:
 
 `before` runs three checks of the tickets, right after their fields are
 checked; `rw-batch.mjs plan-check DRAFT.json --instance <instance-root>` runs
-only these on a draft and writes nothing.
+the same field checks and these on a draft and writes nothing.
 
 - `suite-order`: a suite-wide ticket comes after every ticket of the batch
   that is neither suite-wide nor depends on it (`dependsOn`, directly or
@@ -3315,10 +3315,14 @@ the evidence for moving a rule from `hint` to `refuse`.
 
 `plan-check` prints `{planChecks}` in the same shape. Its exit codes are a
 contract: 0 no finding or hints only, 1 a rule in `refuse` mode found
-something, 2 wrong arguments, a draft that cannot be read (not JSON, or a
+something or `before` would refuse the fields of the draft, 2 wrong arguments, a draft that cannot be read (not JSON, or a
 ticket without an id, a goal, acceptance or paths) or a malformed
 configuration. With exit 1 it prints one line per finding on stderr,
-`PLAN_CHECK_REFUSED <rule> <ticket>: <text>`, which no other outcome prints.
+`PLAN_CHECK_REFUSED <rule> <ticket>: <text>`, which no other outcome prints,
+and one line per field problem, `BATCH_REFUSED <the reason before gives>`,
+also for a ticket the rules cannot read (exit 2).
+A draft that passes is complete: a sample with only some of the fields exits 1.
+Checks that need the product, the lock or the owner's confirmations stay with `before`.
 The draft may come before or after `--instance <instance-root>`, so the
 command serves as the check of a lesson clause (`docs/lessons-enforced.md`),
 which appends its sample last.

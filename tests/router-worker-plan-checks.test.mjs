@@ -184,6 +184,45 @@ test('CLI: plan-check exits 0 with no finding or hints only, 1 when a refuse rul
   configure(f, '{ not json'); assert.equal(check(misordered()).status, 2);
 });
 
+const FORM_DEFECTS = {
+  'an empty riskFlags': [() => batchOf(ticket('US-01', ['src/a.js'], { riskFlags: [] })), /^BATCH_REFUSED Ticket US-01: riskFlags must list 1 to 10 plain names/m],
+  'an estimate without outputTokens': [() => batchOf(ticket('US-01', ['src/a.js'], { estimate: { execTokens: 1, checkTokens: 1, reworkTokens: 1 } })), /^BATCH_REFUSED Ticket US-01: the estimate must carry exactly .*outputTokens$/m],
+  'a method the kit does not have': [() => batchOf(ticket('US-01', ['src/a.js'], { methods: { check: 'invented' } })), /^BATCH_REFUSED Ticket US-01: methods must name/m],
+  'a file two tickets claim': [() => batchOf(ticket('US-01', ['src/a.js']), ticket('US-02', ['src/a.js'])), /^BATCH_REFUSED Tickets US-01 and US-02 claim the same file/m],
+  'two tickets with a defect each': [() => batchOf(ticket('US-01', ['src/a.js'], { riskFlags: [] }), ticket('US-02', ['src/b.js'], { title: ' Two' })), /^BATCH_REFUSED Ticket US-02: title must be one line/m],
+};
+for (const [name, [draftOf, line]] of Object.entries(FORM_DEFECTS)) test(`CLI: plan-check refuses ${name} with the words of before, and exits 1`, async t => {
+  const f = live(t), draft = join(f.base, 'draft.json');
+  writeFileSync(draft, JSON.stringify(draftOf()));
+  const run = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'plan-check', draft, '--instance', f.root], { encoding: 'utf8' });
+  assert.equal(run.status, 1, run.stderr);
+  assert.match(run.stderr, line);
+  assert.deepEqual(run.stderr.trim().split('\n'), (await f.before(draftOf())).errors.map(error => `${error.code} ${error.reason}`));
+});
+
+test('CLI: plan-check names the ticket and the field of a draft its rules cannot read, and exits 2', t => {
+  const f = live(t), draft = join(f.base, 'draft.json');
+  for (const [extra, line] of [[{ goal: undefined, acceptance: undefined }, /^BATCH_REFUSED Ticket US-01 is incomplete: goal, acceptance missing$/m], [{ dependsOn: 'US-02' }, /^BATCH_REFUSED Ticket US-01: dependsOn must be a list of ticket ids/m], [{ goal: 42 }, /^BATCH_REFUSED Ticket US-01: goal must be text/m]]) {
+    writeFileSync(draft, JSON.stringify(batchOf(ticket('US-01', ['src/a.js'], extra))));
+    const run = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'plan-check', draft, '--instance', f.root], { encoding: 'utf8' });
+    assert.match(run.stderr, line);
+    assert.equal(run.status, 2, run.stderr);
+  }
+});
+
+test('CLI: plan-check takes a dependsOn on a ticket of an archived batch, and refuses one on a ticket no batch holds', t => {
+  const f = live(t), draft = join(f.base, 'draft.json');
+  const run = () => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'plan-check', draft, '--instance', f.root], { encoding: 'utf8' });
+  writeFileSync(draft, JSON.stringify(batchOf(ticket('US-02', ['src/b.js'], { dependsOn: ['us-01'] }))));
+  const unknown = run();
+  assert.equal(unknown.status, 1, unknown.stderr);
+  assert.match(unknown.stderr, /^BATCH_REFUSED Ticket US-02 depends on us-01, which is not a ticket of this batch or of an archived batch$/m);
+  mkdirSync(join(f.root, 'batches/run-1'), { recursive: true });
+  writeFileSync(join(f.root, 'batches/run-1/batch.json'), JSON.stringify({ runId: 'run-1', tickets: [{ id: 'US-01' }] }));
+  const kept = run();
+  assert.equal(kept.status, 0, kept.stderr);
+});
+
 test('the measure counts, per rule, over the batches whose record holds it, the batches where it applied, those with a finding, and the findings', t => {
   const checks = (order, unnamed) => ({ 'suite-order': order, 'unnamed-reference': unnamed });
   const finding = ticket => ({ ticket, text: 'changes what the whole test suite loads; place it after T-9' });
