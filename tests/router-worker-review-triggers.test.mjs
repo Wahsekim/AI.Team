@@ -157,7 +157,7 @@ test('the kit triggers cover lock files, build manifests, credentials and nested
   for (const path of ['pnpm-lock.yaml', 'yarn.lock', 'pom.xml', 'app/build.gradle', 'build.gradle.kts', '.npmrc', 'Gemfile', 'Gemfile.lock', 'pubspec.yaml', 'pubspec.lock', 'ios/Podfile', 'Package.swift', 'Package.resolved'])
     assert.ok(flagged(path).includes('kit.dependency-manifest'), path);
   for (const path of ['analysis_options.yaml', 'packages/core/analysis_options.yaml']) assert.ok(flagged(path).includes('kit.lint-test-config'), path);
-  for (const path of ['config/credentials.yml', 'src/author.md']) assert.ok(flagged(path).includes('kit.sensitive-word'), path);
+  for (const path of ['config/credentials.yml', 'src/auth/index.js']) assert.ok(flagged(path).includes('kit.sensitive-word'), path);
   for (const path of ['.github/workflows/ci.yml', 'svc/.github/workflows/ci.yml', 'deploy/run.sh', 'svc/deploy/run.sh']) assert.ok(flagged(path).includes('kit.ci-deploy'), path);
 });
 
@@ -201,6 +201,104 @@ test('the first batch after the kit narrowed kit.migration logs it as removed or
   const second = await f.before(again(1)); assert.equal(second.errors, undefined, JSON.stringify(second.errors));
   assert.deepEqual(second.triggerChanges.removed, ['trigger kit.migration not:**/*.md', 'trigger kit.migration not:**/*.markdown']);
   assert.match(f.read('pm-decisions.md'), /REVIEW TRIGGERS REMOVED OR NARROWED \(owner spot review\): trigger kit\.migration not:\*\*\/\*\.md, trigger kit\.migration not:\*\*\/\*\.markdown\./);
+});
+
+const STEMS = ['auth', 'session', 'token', 'crypto', 'secret', 'credential'];
+const EXCEPTED = ['author', 'authors', 'authored', 'authoring', 'authorship', 'coauthor', 'coauthors', 'tokenize', 'tokenizes', 'tokenized', 'tokenizer', 'tokenizers', 'tokenizing', 'tokenization', 'tokenizations', 'tokenise', 'tokenised', 'tokeniser', 'tokenisers', 'tokenising', 'tokenisation'];
+const COMPOUNDS = ['localauthentication', 'basicauthentication', 'tlsauthentication', 'gitcredentials', 'accesstoken', 'csrftoken', 'ptrauth', 'authzid', 'auth3', 'oauth2', 'webauthn', 'authguard', 'authmiddleware', 'oauthbearer',
+  'unauthorized', 'authorisation', 'authority', 'reauth', 'sessionstore', 'subsession', 'session5', 'encryptor', 'libcrypto', 'clientsecret', 'authorlist', 'tokenizerengine'];
+
+test('kit.sensitive-word flags a path word that holds a sensitive stem, as a folder, a file name or a part of a name, in any case', t => {
+  const f = live(t), review = loadReview({ instance: f.root }), flagged = path => flagPaths(review, [path]).because.some(entry => entry.trigger === 'kit.sensitive-word');
+  for (const word of [...STEMS, ...COMPOUNDS]) {
+    const Word = word[0].toUpperCase() + word.slice(1);
+    for (const path of [`src/${word}/index.js`, `lib/${word}.rb`, `src/user${Word}Store.js`, `src/HTTP${Word}.java`, `app/user_${word}_check.py`, `src/new-${word}-form.ts`, `config/${word}s.yml`, `config/MY_${word.toUpperCase()}.ini`, `src/${word.toUpperCase()}client.c`])
+      assert.ok(flagged(path), path);
+  }
+  for (const path of ['src/OAuthClient.cs', 'src/OAuth2Client.cs', 'src/JWTToken.java', 'src/XSRFtoken.js', 'src/userIDToken.ts', 'src/sha256Token.js', 'src/AuthN.cs', 'docs/token-usage.md', 'docs/\u8ba4\u8bc1token\u8bf4\u660e.md', 'src/auth\nb.js'])
+    assert.ok(flagged(path), JSON.stringify(path));
+});
+
+test('kit.sensitive-word leaves out each excepted word, and still flags a path that holds a sensitive word beside it', t => {
+  const f = live(t), review = loadReview({ instance: f.root }), required = path => flagPaths(review, [path]).required;
+  for (const word of EXCEPTED) {
+    const Word = word[0].toUpperCase() + word.slice(1);
+    for (const path of [`docs/${word}.md`, `src/${word}/index.js`, `src/${word}-list.js`, `src/${word}List.js`, `src/JSON${Word}.java`, `app/my_${word}_page.py`, `docs/${word.toUpperCase()}`]) assert.deepEqual(required(path), ['code'], path);
+    for (const path of [`src/auth/${word}.js`, `src/${word}Token.js`, `src/${word}_session.py`, `src/${word}/${word}list.js`]) assert.deepEqual(required(path), ['security', 'code'], path);
+  }
+});
+
+test('kit.sensitive-word ignores a sensitive stem only where it lies wholly inside one excepted word', t => {
+  const f = live(t), review = loadReview({ instance: f.root }), flagged = path => flagPaths(review, [path]).required.includes('security');
+  for (const [path, hit] of [['src/CrypTokenizer.js', true], ['src/authorsEssion.js', true], ['src/SecreTokenizer.js', true], ['src/tokenizerSecret.js', true], ['src/authorToken.js', true], ['src/authorizeToken/tokenizer.js', true],
+    ['docs/authors.md', false], ['src/tokenizer.js', false], ['lib/Tokenizer/index.js', false], ['AUTHORS', false], ['src/tokenizer/tokenizer.js', false], ['docs/authors/authors-tokenizer.md', false], ['docs/\u0130/authors.md', false], ['src/\u0130/CrypTokenizer.js', true]])
+    assert.equal(flagged(path), hit, path);
+});
+
+test('a stem that ends where an excepted word ends but starts before it still matches', t => {
+  const f = live(t); f.project({ schemaVersion: 1, triggers: [{ id: 'billing', reviewers: ['architect'], match: { contains: ['repay'], exceptWord: ['pay'] } }], rules: [], adrs: [] });
+  assert.deepEqual(flagPaths(loadReview({ instance: f.root }), ['src/rePay.js']).required, ['architect', 'code']);
+});
+
+test('over generated paths, kit.sensitive-word loses against the plain substring rule only stems inside excepted words', t => {
+  const f = live(t), review = loadReview({ instance: f.root }), flagged = path => flagPaths(review, [path]).required.includes('security');
+  const cuts = path => [...Array(path.length + 1).keys()].filter(i => i === 0 || i === path.length || /[^A-Za-z0-9]/.test(path.slice(i - 1, i + 1)) || /[a-z0-9][A-Z]/.test(path.slice(i - 1, i + 1)) || /^[A-Z][A-Z][a-z]/.test(path.slice(i - 1, i + 2)));
+  const outside = path => {
+    const at = cuts(path), spans = at.slice(1).map((end, i) => [at[i], end]).filter(([start, end]) => EXCEPTED.includes(path.slice(start, end).toLowerCase()));
+    return STEMS.flatMap(stem => [...path.toLowerCase().matchAll(new RegExp(`(?=${stem})`, 'g'))].map(({ index }) => [index, index + stem.length])).filter(([start, end]) => !spans.some(([from, to]) => from <= start && end <= to));
+  };
+  const cases = [word => word, word => word[0].toUpperCase() + word.slice(1), word => word.toUpperCase()], pieces = [...STEMS, 'author', 'authors', 'tokenizer', 'cryp', 'secre', 'ession', 'list'];
+  const paths = pieces.flatMap(a => pieces.flatMap(b => cases.flatMap(one => cases.flatMap(two => ['', '-', '/'].map(gap => `src/${one(a)}${gap}${two(b)}.js`)))));
+  const plain = new RegExp(STEMS.join('|'), 'i'), dropped = paths.filter(path => plain.test(path) && !flagged(path));
+  assert.ok(dropped.length > 100, String(dropped.length));
+  assert.deepEqual(dropped.filter(path => outside(path).length), []);
+  assert.deepEqual(paths.filter(path => flagged(path) && !outside(path).length), [], 'a path whose stems all lie inside excepted words is left out');
+});
+
+test('exceptWord narrows the contains of its own match alone: a glob beside it and a contains without it match as before', t => {
+  const f = live(t), required = (match, path) => { f.project({ schemaVersion: 1, triggers: [{ id: 'billing', reviewers: ['architect'], match }], rules: [], adrs: [] }); return flagPaths(loadReview({ instance: f.root }), [path]).required.includes('architect'); };
+  const paths = ['src/pay.js', 'src/payload.js', 'src/PayLoad.js', 'src/repay.js', 'src/payload/pay.js', 'src/billing/payload.js'];
+  assert.deepEqual(paths.map(path => required({ contains: ['pay'] }, path)), [true, true, true, true, true, true]);
+  assert.deepEqual(paths.map(path => required({ contains: ['pay'], exceptWord: ['payload'] }, path)), [true, false, true, true, true, false]);
+  assert.deepEqual(paths.map(path => required({ contains: ['pay'], exceptWord: ['payload'], glob: ['src/billing/**'] }, path)), [true, false, true, true, true, true]);
+  assert.equal(required({ contains: ['src/pay'], exceptWord: ['payload'] }, 'src/pay.js'), true, 'a contains that spans two words still matches');
+});
+
+test('an exceptWord without contains, or an entry that is not one plain lower-case word, is refused, and the refusal names the fix', t => {
+  const f = live(t), load = match => { f.project({ schemaVersion: 1, triggers: [{ id: 'billing', reviewers: ['security'], match }], rules: [], adrs: [] }); return loadReview({ instance: f.root }); };
+  for (const match of [{ exceptWord: ['author'] }, { glob: ['src/**'], exceptWord: ['author'] }])
+    assert.throws(() => load(match), /trigger billing: exceptWord narrows contains only; add contains to the same match, or remove exceptWord/, JSON.stringify(match));
+  for (const exceptWord of [[], 'author', null]) assert.throws(() => load({ contains: ['auth'], exceptWord }), /trigger billing: exceptWord must be a non-empty list of words; list at least one, or remove exceptWord/, JSON.stringify(exceptWord));
+  for (const bad of ['Author', 'co-author', 'an author', 'src/author', '*author*', '', 'caf\u00e9', 'author\n', 5, null])
+    assert.throws(() => load({ contains: ['auth'], exceptWord: ['authors', bad] }), error => error.message.includes(`trigger billing: exceptWord ${JSON.stringify(bad)} is not one plain lower-case word; write each word alone, in a-z and 0-9 only, such as author`), JSON.stringify(bad));
+});
+
+test('an exceptWord word over the length limit is refused with the limit', t => {
+  const f = live(t), load = word => { f.project({ schemaVersion: 1, triggers: [{ id: 'billing', reviewers: ['architect'], match: { contains: ['pay'], exceptWord: [word] } }], rules: [], adrs: [] }); return loadReview({ instance: f.root }); };
+  assert.doesNotThrow(() => load('a'.repeat(200)));
+  assert.throws(() => load('a'.repeat(201)), /trigger billing: an exceptWord word holds 201 characters; shorten it to at most 200/);
+});
+
+test('an exceptWord entry gained is logged as a narrowing, and one lost as withdrawn', () => {
+  const list = match => ({ reviewers: ['security'], triggers: [{ id: 'kit.sensitive-word', reviewers: ['security'], match }], rules: [], adrs: [] }), seal = body => ({ ...body, digest: digest(body) });
+  const changes = (from, to) => { const { previous, added, removed } = triggerChanges(seal(from), to); assert.ok(previous); return { added, removed }; }, of = word => `trigger kit.sensitive-word exceptWord:${word}`;
+  const wide = list({ contains: ['auth'] }), one = list({ contains: ['auth'], exceptWord: ['author'] }), two = list({ contains: ['auth'], exceptWord: ['author', 'authors'] });
+  assert.deepEqual(changes(wide, one), { added: [], removed: [of('author')] });
+  assert.deepEqual(changes(one, two), { added: [], removed: [of('authors')] });
+  assert.deepEqual(changes(two, one), { added: [`${of('authors')} withdrawn`], removed: [] });
+  assert.deepEqual(changes(two, two), { added: [], removed: [] });
+  assert.equal(triggerChanges(seal(list({ contains: ['auth'], exceptWord: 'author' })), one).previous, null, 'a kept list whose exceptWord is no list is of the wrong shape');
+});
+
+test('the first batch after the kit narrowed kit.sensitive-word logs the excepted words for the owner\'s spot review; a list frozen before still matches every substring', async t => {
+  const f = live(t), first = await f.before(batchOf(ticket('US-01', ['src/a.js']))); await archive(f, first);
+  const path = join(f.root, 'batches', first.runId, 'batch.json'), record = JSON.parse(readFileSync(path, 'utf8'));
+  const earlier = sealed({ ...record.review, triggers: record.review.triggers.map(trigger => trigger.id === 'kit.sensitive-word' ? { ...trigger, match: { contains: STEMS } } : trigger) });
+  assert.deepEqual(flagPaths(earlier, ['docs/authors.md']).required, ['security', 'code']);
+  writeFileSync(path, JSON.stringify(sealed({ ...record, review: earlier })));
+  const second = await f.before(again(1)); assert.equal(second.errors, undefined, JSON.stringify(second.errors));
+  assert.deepEqual([second.triggerChanges.added, second.triggerChanges.removed], [[], EXCEPTED.map(word => `trigger kit.sensitive-word exceptWord:${word}`)]);
+  assert.match(f.read('pm-decisions.md'), /REVIEW TRIGGERS REMOVED OR NARROWED \(owner spot review\): trigger kit\.sensitive-word exceptWord:author, trigger kit\.sensitive-word exceptWord:authors, .*\(21 in all\)\./);
 });
 
 // B8 of a real instance's first day of Router/Worker batches: the kit triggers knew only JavaScript tooling.

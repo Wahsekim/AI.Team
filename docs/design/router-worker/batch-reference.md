@@ -1544,7 +1544,10 @@ the removed triggers for the owner's spot review (`generated <pattern>`).
 A `glob` matches the whole path (`**/` any folders, `*` and `?` inside one);
 `contains` is a substring of the path. Both ignore case. A `match` may also
 hold `not`, a list of globs: a path one of them matches is left out of that
-trigger, and any other trigger still flags it. Adding a reviewer is
+trigger, and any other trigger still flags it. Beside `contains`, a `match` may
+hold `exceptWord`, a list of words in a-z and 0-9: the path is cut into words at
+every other character and at each camelCase boundary, and a `contains` match is
+ignored only when it lies wholly inside one listed word. Adding a reviewer is
 one entry in the kit's `reviewers` plus its triggers. `periodic` names, once
 each, the reviewers that take the [periodic review](#periodic-review); a
 project part that holds the key is refused, and `before` logs a name it loses
@@ -1556,9 +1559,13 @@ folder except Markdown, and every `.sql` file), a CI or deployment file at any
 depth (Security), lint and test configuration (Architect), and every changed
 path (`kit.every-change`, `code`). So every ticket that will be committed has a
 reviewer (amendment of 2026-12-22), and a `code` review not obtained holds
-every ticket of the batch. `auth` also flags
-paths such as `author.md`: a substring over-flags, which costs a review, where
-a narrower pattern would miss `oauth/` or `authz.js`.
+every ticket of the batch. `kit.sensitive-word`
+leaves out `author`, `tokenizer` and their forms by `exceptWord`. Any other word
+that holds a sensitive one is flagged, so an unknown compound still brings the
+review. `tokenization` is left out because in file paths it is mostly
+text processing: a team that handles payment tokens declares those paths in
+`sensitivePaths`. A team uses `exceptWord` in its own triggers for its own
+harmless words; it cannot add one to a kit trigger.
 
 - **"before"** refuses a batch when `profiles/review.json` is missing or not
   valid, and says how to fix it. It freezes the merged list with its digest
@@ -1568,7 +1575,8 @@ a narrower pattern would miss `oauth/` or `authz.js`.
   `REVIEW TRIGGERS ADDED: ...` and `REVIEW TRIGGERS REMOVED OR NARROWED (owner spot review): ...`.
   A narrowed trigger shows as the patterns it lost. A trigger that gains a
   `not` glob shows that glob with the removals (`trigger kit.migration
-  not:**/*.md`); one it loses shows as added, `withdrawn`. A rule whose text changed is both removed
+  not:**/*.md`); one it loses shows as added, `withdrawn`. An `exceptWord` word is
+  logged the same way. A rule whose text changed is both removed
   and added. With no archived list, or one of the wrong
   shape or digest, the whole list is logged as `FROZEN ... (owner spot
   review)`. A batch aborted before `after` is not archived, so the next batch

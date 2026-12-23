@@ -555,7 +555,10 @@ one, every batch runs as before this amendment.
    may hold `not`, a list of globs it leaves out, and this one leaves out
    Markdown. Every other file under a `migrations` folder still calls Security
    and Architect, whatever its extension. The next batch of a team logs the
-   change as a narrowed trigger for the owner's spot review.
+   change as a narrowed trigger for the owner's spot review. Done on 2026-12-23
+   for `kit.sensitive-word` too: a match may hold `exceptWord`, a list of
+   harmless words its `contains` leaves out, and this one lists `author`,
+   `tokenizer` and their forms. A word the list lacks still calls Security.
 4. **A `code` review that cannot be obtained holds every ticket of the batch.**
    Decision 17 commits the unflagged tickets in that case. With this review no
    ticket that would commit is unflagged. The two attempts of decision 17 stay.
@@ -595,7 +598,6 @@ Planned separately:
 - The script that staffs `code` in a team already installed. Without it such a
   team could open no batch once the review is on, because `before` refuses
   while a reviewer of the list is not staffed.
-- The narrower `kit.sensitive-word` of point 3.
 - A measured figure on the dashboard, tokens per upheld finding for each type
   of reviewer. Whether the periodic reviews change is decided from it.
 

@@ -40,11 +40,13 @@ import { live, ticket, batchOf, runBatch } from './fixtures/router-worker/review
 // exec, check and args are as they were.
 // 2026-12-23: the record freezes what kit.migration leaves out, its `not` with two Markdown globs (+83 bytes on record, measured on
 // each fixture). Each record ceiling raised by that amount. No worker receives it: exec, check and args are as they were.
+// 2026-12-23: the record freezes the words kit.sensitive-word leaves out, its `exceptWord` with 21 words (+569 bytes on record, measured
+// on each fixture). Each record ceiling raised by that amount. No worker receives them: exec, check and args are as they were.
 const CEILINGS = {
-  bare: { exec: 16577, check: 16287, args: 47972, record: 61269 },
-  package: { exec: 17227, check: 16987, args: 49372, record: 63269 },
-  resumed: { exec: 16827, check: 16287, args: 48272, record: 62069 },
-  reviewed: { exec: 16577, check: 16287, args: 47972, record: 61509, reviewer: 42600 },
+  bare: { exec: 16577, check: 16287, args: 47972, record: 61838 },
+  package: { exec: 17227, check: 16987, args: 49372, record: 63838 },
+  resumed: { exec: 16827, check: 16287, args: 48272, record: 62638 },
+  reviewed: { exec: 16577, check: 16287, args: 47972, record: 62078, reviewer: 42600 },
 };
 const ROLES = ['exec', 'check', 'args', 'record', 'reviewer'];
 const write = (root, path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
