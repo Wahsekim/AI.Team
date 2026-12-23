@@ -32,6 +32,10 @@ function settledCalls(settlement, id, duty) {
 
 const heldFor = afterTicket => (afterTicket?.waitsOn?.length ? 'waitsOn' : afterTicket?.ticketFiles === 'failed' ? 'files' : null)
 
+// What each status rests on besides the records it was read from: with one of these unknown, so is the status.
+const STATUS_NEEDS = { accepted: ['after', 'outcome', 'commits'], held: ['outcome', 'commits'], running: ['after'], checking: ['after'], queued: ['ret'], unrecorded: ['ret'] }
+const shownStatus = (status, problems) => (STATUS_NEEDS[status]?.some(fact => problems[fact]) ? 'unreadable' : status)
+
 function statusOf({ result, afterTicket, committed, phase, live }) {
   if (committed) return 'committed'
   if (result?.workerStatus === 'skipped') return 'skipped'
@@ -57,16 +61,17 @@ function closeNoteOf(status, result, afterTicket) {
 const SETTLED_WHEN = 'figure exists at settlement, after the batch closes'
 const runningSrc = meter => `measure-spawn.mjs --json, agents of this ticket not settled yet ${meter.label}`
 
-function tokensOf(calls, settled, source, running, meter) {
-  if (!settled) return Number.isFinite(running) ? derived(running, runningSrc(meter)) : counting(source, SETTLED_WHEN)
+function tokensOf(calls, settlement, source, running, meter) {
+  if (settlement?.problem) return unavailable(settlement.problem, source)
+  if (!settlement) return Number.isFinite(running) ? derived(running, runningSrc(meter)) : counting(source, SETTLED_WHEN)
   if (!calls.length) return unavailable('no settled call for this step', source)
   return available(calls.reduce((sum, c) => sum + c.tokens, 0), source)
 }
 
-function splitOf(calls, split) {
+function splitOf(calls, split, problem) {
   if (!split) return notApplicable('no session transcripts given')
   if (split.error) return unavailable(`measure-spawn could not read the transcripts: ${split.error}`)
-  if (!calls.length) return unavailable('no settled call to look up')
+  if (!calls.length) return unavailable(problem ?? 'no settled call to look up')
   const rows = calls.map(c => split.rows.get(c.agentId))
   if (rows.some(r => !r)) return unavailable('agent transcript not found in --transcripts')
   const sum = key => rows.reduce((acc, r) => acc + r[key], 0)
@@ -78,6 +83,7 @@ function splitOf(calls, split) {
 // Step start/end is not recorded (journal events carry no time); the write-boundary
 // log gives tool-call times per wrapper inside the batch window.
 function activityOf(log, wrapper, window) {
+  if (window.problem) return { at: unavailable(window.problem), elapsedMs: unavailable(window.problem) }
   const times = log.filter(l => l.agentType === wrapper && l.at >= window.from && l.at <= window.to).map(l => l.at).sort()
   const first = times[0] ?? null, last = times.at(-1) ?? null
   const source = '.claude/rw-write-boundary.log.jsonl (approx. from tool activity)'
@@ -106,15 +112,18 @@ function modelOf(teamMode, duty, splitField) {
   return unavailable('no staffing entry in profiles/team-mode.json')
 }
 
-function execState(result, events, id, live, plan) {
+function execState(result, events, id, live, plan, problems, unsettled) {
   if (result?.workerStatus === 'skipped' || result?.workerStatus === 'check_only' || (!result && plan.checkOnly === true)) return 'notRun'
   if (result) return WORKER[result.workerStatus] ?? 'failed'
+  if (problems.ret) return 'unreadable'
   if (live?.windows.exec) return live.active && live.step === 'exec' ? 'running' : 'returned'
+  if (unsettled) return 'unreadable'
   const own = events.filter(e => e.assignmentId?.startsWith(`${id}.exec.`))
   return own.some(e => e.type === 'start') ? 'running' : 'pending'
 }
 
-function checkState(result, exec, live) {
+function checkState(result, exec, live, problems) {
+  if (problems.ret) return 'unreadable'
   if (!result && live?.windows.check) return live.active ? 'running' : 'returned'
   if (!result) return 'pending'
   if (result.workerStatus === 'skipped') return 'notRun'
@@ -126,7 +135,9 @@ function checkState(result, exec, live) {
 
 function commitState(status, committed, planned, run) {
   if (committed) return 'done'
+  if (run.problems.outcome || run.problems.commits) return 'unreadable'
   if (run.abandoned) return 'archived'
+  if (run.problems.after) return 'unreadable'
   if (status === 'accepted' && (run.after?.holdAll || planned)) return 'waiting'
   return 'pending'
 }
@@ -134,7 +145,7 @@ function commitState(status, committed, planned, run) {
 function focusOf(nodes) {
   const live = nodes.findIndex(n => ['running', 'failed', 'unproven', 'blocked'].includes(n.state))
   if (live >= 0) return live
-  return Math.max(0, nodes.findLastIndex(n => !['pending', 'notRun'].includes(n.state)))
+  return Math.max(0, nodes.findLastIndex(n => !['pending', 'notRun', 'unreadable'].includes(n.state)))
 }
 
 function node(key, fields) {
@@ -147,16 +158,16 @@ const SETTLE_SRC = 'settlement.json calls[] (input+cache_creation)'
 
 function engineStep(c, duty, wrapper, wrapperKey, outputKey) {
   const calls = settledCalls(c.run.settlement, c.id, duty)
-  const split = splitOf(calls, c.run.split)
+  const split = splitOf(calls, c.run.split, c.run.settlement?.problem)
   const activity = activityOf(c.run.log, wrapper, c.live ? c.live.windows[duty] ?? NO_WINDOW : c.run.window)
   return {
     wrapper: wrapper ? available(wrapper, `batch.json args.plan[].${wrapperKey}`) : unavailable('no plan entry'),
     model: modelOf(c.run.teamMode, duty, split),
-    event: { text: eventText(c.events, `${c.id}.${duty}.${c.result?.attempts ?? 1}`), at: activity.at, atKind: 'first-tool-call' },
+    event: { text: c.run.settlement?.problem ? 'Unavailable' : eventText(c.events, `${c.id}.${duty}.${c.result?.attempts ?? 1}`), at: activity.at, atKind: 'first-tool-call' },
     elapsedMs: activity.elapsedMs,
     runningSince: c.live && c[duty] === 'running' && c.run.phase === 'open' ? activity.at : notApplicable('the step is not running'),
-    tokens: tokensOf(calls, Boolean(c.run.settlement), SETTLE_SRC, c.running?.[duty], c.run.running),
-    outputTokens: c.result ? available(c.result[outputKey], `return.json results[].${outputKey} (engine output meter)`) : unavailable('no engine result yet'),
+    tokens: tokensOf(calls, c.run.settlement, SETTLE_SRC, c.running?.[duty], c.run.running),
+    outputTokens: c.result ? available(c.result[outputKey], `return.json results[].${outputKey} (engine output meter)`) : c.noResult,
     split,
   }
 }
@@ -169,9 +180,9 @@ function execNode(c) {
     attempt: c.attempt,
     activity: result?.worker?.outcome ? available(result.worker.outcome, 'return.json results[].worker.outcome')
       : c.exec === 'running' ? derived(LIVE_TEXT.running, c.live.source) : c.exec === 'returned' ? derived(LIVE_TEXT.returned, c.live.source)
-      : c.exec === 'notRun' ? notApplicable(c.plan.checkOnly === true || result?.workerStatus === 'check_only' ? CHECK_ONLY : NOT_RUN) : unavailable('no worker result yet'),
-    detail: result?.worker?.notes ? available(result.worker.notes, 'return.json results[].worker.notes') : unavailable('no worker notes'),
-    files: result ? available(result.worker?.filesTouched ?? [], 'return.json results[].worker.filesTouched') : unavailable('no worker result yet'),
+      : c.exec === 'notRun' ? notApplicable(c.plan.checkOnly === true || result?.workerStatus === 'check_only' ? CHECK_ONLY : NOT_RUN) : unavailable(c.run.problems.ret ?? 'no worker result yet'),
+    detail: result?.worker?.notes ? available(result.worker.notes, 'return.json results[].worker.notes') : unavailable(c.run.problems.ret ?? 'no worker notes'),
+    files: result ? available(result.worker?.filesTouched ?? [], 'return.json results[].worker.filesTouched') : unavailable(c.run.problems.ret ?? 'no worker result yet'),
     artifacts: [c.run.artifacts.return, c.run.artifacts.batch].filter(Boolean),
   })
 }
@@ -187,11 +198,11 @@ function checkNode(c) {
   return node('check', {
     ...engineStep(c, 'check', c.plan.verifierAgentType, 'verifierAgentType', 'verifierTokens'),
     state: c.check,
-    attempt: c.check !== 'pending' && hasValue(c.attempt) ? c.attempt : unavailable('not dispatched'),
+    attempt: c.check === 'unreadable' || (c.check !== 'pending' && hasValue(c.attempt)) ? c.attempt : unavailable('not dispatched'),
     activity: verifier?.summary ? available(verifier.summary, 'return.json results[].verifier.summary')
       : c.check === 'running' ? derived(LIVE_TEXT.checking, c.live.source) : c.check === 'returned' ? derived(LIVE_TEXT.returned, c.live.source)
-      : c.check === 'notRun' ? notApplicable(NOT_RUN) : unavailable('no verifier result yet'),
-    detail: verifier ? available(commands || 'No verification command was run.', 'return.json results[].verifier.commandsRun') : unavailable('no verifier result yet'),
+      : c.check === 'notRun' ? notApplicable(NOT_RUN) : unavailable(c.run.problems.ret ?? 'no verifier result yet'),
+    detail: verifier ? available(commands || 'No verification command was run.', 'return.json results[].verifier.commandsRun') : unavailable(c.run.problems.ret ?? 'no verifier result yet'),
     failures: verifier?.failures ?? [],
     unproven: unprovenOf(verifier, c.spec.acceptance ?? []),
     artifacts: [c.run.artifacts.return].filter(Boolean),
@@ -207,13 +218,14 @@ function commitNode(c) {
     attempt: notApplicable('kit step'),
     activity: commit ? available(`Committed ${commit.sha.slice(0, 8)}`, 'commits.json')
       : run.abandoned ? available(run.abandoned.next, 'abandoned.json next')
+      : c.commitProblem ? unavailable(c.commitProblem)
       : run.after ? available((run.after.next ?? []).join(' ') || 'No next step recorded.', 'after.json next[]')
-      : unavailable('batch not closed yet'),
-    detail: afterTicket ? available(`Changed paths: ${afterTicket.changedPaths?.length ? afterTicket.changedPaths.join(', ') : 'none'}`, 'after.json tickets[].changedPaths') : unavailable('batch not closed yet'),
+      : c.notClosed,
+    detail: afterTicket ? available(`Changed paths: ${afterTicket.changedPaths?.length ? afterTicket.changedPaths.join(', ') : 'none'}`, 'after.json tickets[].changedPaths') : c.notClosed,
     event: {
       atKind: 'record',
-      text: commit ? 'Committed' : run.abandoned ? 'Batch archived without commit' : run.after ? 'Batch closed' : 'No event',
-      at: run.abandoned ? available(run.abandoned.archivedAt, 'abandoned.json archivedAt') : run.after ? available(run.after.closedAt, 'after.json closedAt') : unavailable('batch not closed yet'),
+      text: commit ? 'Committed' : run.abandoned ? 'Batch archived' : c.commitProblem ? 'Unavailable' : run.after ? 'Batch closed' : 'No event',
+      at: run.abandoned ? available(run.abandoned.archivedAt, 'abandoned.json archivedAt') : run.after ? available(run.after.closedAt, 'after.json closedAt') : c.notClosed,
     },
     elapsedMs: notApplicable('kit step'),
     tokens: notApplicable('kit step, no model call'), outputTokens: notApplicable('kit step, no model call'),
@@ -236,15 +248,18 @@ function context(spec, run) {
   const commit = (run.commits?.commits ?? []).find(c => c.ticket === id && /^[a-f0-9]{40}$/.test(c.sha ?? '')) ?? null
   const events = journalOf(run.settlement, id)
   const plan = run.batch.args?.plan?.find(p => p.ticket === id) ?? {}
-  const exec = execState(result, events, id, live, plan)
+  const exec = execState(result, events, id, live, plan, run.problems, run.settlement?.problem), noResult = unavailable(run.problems.ret ?? 'no engine result yet')
+  const status = statusOf({ result, afterTicket, committed: Boolean(commit), phase: run.phase, live })
   return {
     id, spec, run, result, afterTicket, commit, events, exec, live, running: run.running?.byTicket.get(id) ?? null,
-    check: checkState(result, exec, live),
+    check: checkState(result, exec, live, run.problems),
+    noResult, notClosed: unavailable(run.problems.after ?? 'batch not closed yet'),
     planned: (run.after?.commits ?? []).some(c => c.ticket === id),
-    status: statusOf({ result, afterTicket, committed: Boolean(commit), phase: run.phase, live }),
+    status: shownStatus(status, run.problems), closeNote: closeNoteOf(status, result, afterTicket),
+    commitProblem: commit ? undefined : run.problems.outcome ?? run.problems.commits,
     plan,
     attempt: result ? available(result.attempts, 'return.json results[].attempts')
-      : live ? derived(1, 'batch.json args.maxAttemptsPerTicket is 1') : unavailable('no engine result yet'),
+      : live ? derived(1, 'batch.json args.maxAttemptsPerTicket is 1') : noResult,
   }
 }
 
@@ -256,7 +271,7 @@ function tokenFields(c) {
       : c.run.settlement ? unavailable(c.run.settlement.problem ?? 'ticket not in settlement')
       : running ? derived(running, runningSrc(c.run.running)) : counting('settlement.json', SETTLED_WHEN),
     authorizedTokens: settled ? available(settled.authorizedTokens, 'settlement.json tickets[].authorizedTokens') : unavailable('settlement not written yet'),
-    outputTokens: c.result ? available(c.result.workerTokens + c.result.verifierTokens, 'return.json results[] workerTokens + verifierTokens (engine output meter)') : unavailable('no engine result yet'),
+    outputTokens: c.result ? available(c.result.workerTokens + c.result.verifierTokens, 'return.json results[] workerTokens + verifierTokens (engine output meter)') : c.noResult,
   }
 }
 
@@ -290,15 +305,16 @@ function reviewOf(c) {
   const required = c.afterTicket?.review?.required ?? null
   const last = new Map(run.verdicts.map(entry => [entry.reviewer, entry]))
   const commands = c.result?.verifier?.commandsRun
-  const total = run.totals.get(id)
+  const total = run.totals.problem ? null : run.totals.get(id)
   return {
     estimate: estimateOf(c.plan),
     methods: methodsOf(c.spec),
-    checkerCommands: commands ? available(commands.map(cmd => ({ command: cmd.command, exit: cmd.exitCode })), 'return.json results[].verifier.commandsRun') : unavailable('no verifier result yet'),
-    reviewers: !run.after ? unavailable('batch not closed yet') : !required ? notApplicable('no reviewer trigger recorded for this ticket')
+    checkerCommands: commands ? available(commands.map(cmd => ({ command: cmd.command, exit: cmd.exitCode })), 'return.json results[].verifier.commandsRun') : unavailable(c.run.problems.ret ?? 'no verifier result yet'),
+    reviewers: !run.after ? c.notClosed : !required ? notApplicable('no reviewer trigger recorded for this ticket')
+      : run.problems.reviews ? unavailable(run.problems.reviews)
       : available(required.map(name => reviewerItem(name, last.get(name), id, run)), 'after.json tickets[].review.required, reviews.json entries[]'),
-    commits: (run.commits?.commits ?? []).filter(cm => cm.ticket === id && /^[a-f0-9]{40}$/.test(cm.sha ?? '')).map(cm => cm.sha),
-    allRuns: total ? derived(total, 'settlement.json tickets[].spentTokens over every settled batch, one per runId') : unavailable('no settled run of this ticket yet'),
+    commits: (run.commits?.commits ?? []).filter(cm => cm.ticket === id && /^[a-f0-9]{40}$/.test(cm.sha ?? '')).map(cm => cm.sha), commitProblem: c.commitProblem,
+    allRuns: total ? derived(total, 'settlement.json tickets[].spentTokens over every settled batch, one per runId') : unavailable(run.totals.problem ?? 'no settled run of this ticket yet'),
   }
 }
 
@@ -308,15 +324,14 @@ export function deriveTicket(spec, run) {
   const redispatched = (c.result?.priorAttempts ?? []).length > 0 || c.events.some(e => e.type === 'prepare' && e.continuationOf)
   const suggested = Boolean(c.result?.needsFixRetest) || (run.ret?.fixRetestQueue ?? []).some(q => q.ticket === c.id)
   const limit = run.batch.limits?.attemptsPerTicket
-  const closeNote = closeNoteOf(c.status, c.result, c.afterTicket)
   return {
     id: c.id,
     title: spec.title,
     goal: spec.goal ? available(spec.goal, 'batch.json tickets[].goal') : unavailable('no goal in the batch record'),
     acceptance: spec.acceptance ?? [],
     status: c.status,
-    closeNote,
-    pmPending: Boolean(run.ret?.haltRequiresAcknowledgement) && (['blocked', 'failed', 'unproven'].includes(c.status) || closeNote?.kind === 'held'),
+    closeNote: c.closeNote,
+    pmPending: Boolean(run.ret?.haltRequiresAcknowledgement) && (['blocked', 'failed', 'unproven'].includes(c.status) || c.closeNote?.kind === 'held'),
     archivedWithoutCommit: Boolean(run.abandoned) && !c.commit,
     attempt: c.attempt,
     attemptCeiling: limit ? available(limit, 'batch.json limits.attemptsPerTicket') : unavailable('no attempt limit recorded'),

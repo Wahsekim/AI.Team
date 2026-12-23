@@ -16,8 +16,10 @@
 //   project:  { name: Field<string>, slug: Field<string>, mode: Field<'router-worker'|'specialist'> }
 //   quota:    Field<{ accountId, sampledAt, windows: [{ key: '5h'|'7d', usedPercentage, resetsAt }] }>
 //   milestone: Field<never>
-//   history: [{ runId, phase, openedAt, halt, tickets, passed, commits, tokens: Field<number>, status }]   every batch, oldest first;
-//     status is batchStatus (router-worker/batch-status.mjs) of the run, or { problem }
+//   history: [{ runId, phase, openedAt, halt, haltProblem, tickets, passed, commits, tokens: Field<number>, status, unread }]   every batch, oldest first;
+//     status is batchStatus (router-worker/batch-status.mjs) of the run, or { problem }; unread: why each record that cannot be read was left out;
+//     haltProblem: why it is not known whether the engine stopped before its count;
+//     openedAt, tickets, passed, commits are null when the record that holds them cannot be read
 //   instanceTokens: Field<number>        settled input+cache_creation over every batch, one per runId
 //   firstScreen: FirstScreen          five figures over the archived business runs (first-screen.mjs)
 //   reviewYield: { rows: YieldRow[], problems: path[] }   what each reviewer costs (review-yield.mjs); problems: records left out
@@ -49,11 +51,14 @@
 //   unattributed: { guardian, reviews: Field<number> }
 //   runElapsedMs, waitingMs: Field<number>
 //   runSince, waitingSince: Field<ISO>   from when each still counts; no value once it has ended
-//   halt: Field<{ reason, requiresAck }>; blockers: Field<string[]>; next: string[]
+//   halt: Field<{ reason, requiresAck }>; blockers: Field<string[]>; next: Field<string[]>
 //   verification: Field<[{ command, exit, timedOut }]>   the kit's own run on the tree it commits
 //   checkRuns: Field<[{ command, needed, seen }]>         checker runs the hook logged, whole batch
-//   guardian: Field<{ verdict, findings: string[] }>
+//   guardian: Field<{ verdict, findings: string[] | null (not known) }>
 //   activeTicketId: string | null, activeKind: 'running'|'last-executed'|null
+//   kitRun: 'ranOnCommitted'|'ranBeforeCommit'|'ranUnknown'   which tree the kit's own run is known to hold for
+//   problems: { archive, outcome, commits, after, ret, reviews: string | undefined }   why each fact is not known (batch-facts.mjs)
+//   latestProblem: string | undefined    why it is not known that no later batch ran
 //   tickets: Ticket[], artifacts: Artifact[]
 // }
 // Ticket {
@@ -63,7 +68,7 @@
 //   tokens, authorizedTokens, outputTokens: Field<number>
 //   rework: 'none'|'suggested'|'redispatched'
 //   review: { estimate: Field<{ exec, check, rework }>, methods: Field<[{ duty, id | 'none' }]>, checkerCommands: Field<[{ command, exit }]>,
-//             reviewers: Field<[{ name, verdict }]>, commits: sha[], allRuns: Field<{ tokens, runs }> }
+//             reviewers: Field<[{ name, verdict }]>, commits: sha[], commitProblem: string | undefined, allRuns: Field<{ tokens, runs }> }
 //   nodes: [Node exec, Node check, Node commit], focusNode: 0|1|2
 // }
 // Node {
@@ -86,9 +91,9 @@
 
 export const FIELD_STATES = ['available', 'derived', 'counting', 'stale', 'not-applicable', 'unavailable']
 
-export const BATCH_PHASES = ['open', 'returned', 'closed', 'committed', 'archived']
+export const BATCH_PHASES = ['open', 'returned', 'closed', 'committed', 'archived', 'unknown']
 
-export const TICKET_STATUSES = ['committed', 'accepted', 'checking', 'running', 'ran', 'failed', 'unproven', 'blocked', 'held', 'skipped', 'queued', 'unrecorded']
+export const TICKET_STATUSES = ['committed', 'accepted', 'checking', 'running', 'ran', 'failed', 'unproven', 'blocked', 'held', 'skipped', 'queued', 'unrecorded', 'unreadable']
 
 // tone drives colour; the label always carries the state in text as well.
 export const NODE_STATES = {
@@ -104,6 +109,7 @@ export const NODE_STATES = {
   pending: { tone: 'grey', symbol: null },
   skipped: { tone: 'grey', symbol: null },
   notRun: { tone: 'grey', symbol: null },
+  unreadable: { tone: 'grey', symbol: null },
 }
 
 const make = (state, value, source, reason) => ({ state, value, source, reason })

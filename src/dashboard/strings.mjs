@@ -31,6 +31,7 @@ export const STRINGS = {
     skipped: 'Not run',
     queued: 'Not dispatched',
     unrecorded: 'In batch · progress not recorded in the instance',
+    unreadable: 'Unavailable',
   },
   nodeTitle: { exec: 'Implement', check: 'Independent verification', review: 'Review', commit: 'Closing commit', delivery: 'Delivery' },
   nodeRole: { exec: 'Worker', check: 'Checker', review: 'Reviewers', commit: 'PM', delivery: 'PM' },
@@ -48,6 +49,7 @@ export const STRINGS = {
     pending: 'Not started',
     skipped: 'None required',
     notRun: 'Not run',
+    unreadable: 'Unavailable',
   },
   closeNote: {
     waitsOn: ids => `It waits on ${ids}, which did not pass.`,
@@ -62,7 +64,7 @@ export const STRINGS = {
   mainSession: 'PM session',
   mainSessionUnit: 'whole session',
   outputMeter: 'Output (engine)',
-  batchPhase: { open: 'open', returned: 'returned', closed: 'closed, not committed', committed: 'committed', archived: 'archived without commit' },
+  batchPhase: { open: 'open', returned: 'returned', closed: 'closed, not committed', committed: 'committed', archived: 'archived without commit', unknown: 'Unavailable' },
   noLinks: 'No links to the forge or tracker: the profile gives no URL pattern for them.',
   rework: {
     suggested: 'Check not passed · rework request handed back to PM (return suggested, not re-dispatched)',
@@ -71,6 +73,7 @@ export const STRINGS = {
   },
   pmPending: 'Awaiting PM',
   archivedNote: 'Batch archived without commit',
+  guardianFindings: 'findings: Unavailable',
   record: {
     tree: 'Committed tree',
     metering: 'Metering',
@@ -83,7 +86,10 @@ export const STRINGS = {
     archivedAfter: (n, of) => (of === null ? `Batch archived after ${n} ticket${n === 1 ? ' was' : 's were'} committed` : `Batch archived after ${n} of ${of} tickets were committed`),
     archivedPhase: 'archived after commits',
     archivedStep: 'Archived after commits',
+    archivedUnknown: 'Batch archived; its commits: Unavailable',
+    ranOnCommitted: 'Kit re-run on the committed tree (whole batch)',
     ranBeforeCommit: 'Kit run before the commit (whole batch); the committed tree was not verified',
+    ranUnknown: 'Kit run (whole batch); whether the committed tree was verified: Unavailable',
   },
   collected: 'Collected',
   ago: 'ago',
