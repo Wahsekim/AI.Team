@@ -161,6 +161,48 @@ test('the kit triggers cover lock files, build manifests, credentials and nested
   for (const path of ['.github/workflows/ci.yml', 'svc/.github/workflows/ci.yml', 'deploy/run.sh', 'svc/deploy/run.sh']) assert.ok(flagged(path).includes('kit.ci-deploy'), path);
 });
 
+test('a Markdown file under a migrations folder requires the code reviewer alone; every other file there, and SQL anywhere, requires all three', t => {
+  const f = live(t), review = loadReview({ instance: f.root }), required = path => flagPaths(review, [path]).required;
+  for (const path of ['db/migrations/README.md', 'migrations/0001-plan.md', 'src/Migrations/notes.MARKDOWN']) assert.deepEqual(required(path), ['code'], path);
+  for (const path of ['db/migrations/0001_init.sql', 'db/seed.sql', 'migrations/0002_users.py', 'src/Migrations/20260101_Init.cs', 'db/migrations/changelog.xml', 'db/migrations/up', 'db/migrations/README.md.sql'])
+    assert.deepEqual(required(path), ['security', 'architect', 'code'], path);
+  assert.ok(flagPaths(review, ['db/migrations/session.md']).required.includes('security'), 'another trigger still flags what this one leaves out');
+});
+
+test('a trigger\'s not leaves out paths its glob or contains matches; it needs one of those beside it and a non-empty list of relative patterns', t => {
+  const f = live(t), load = match => { f.project({ schemaVersion: 1, triggers: [{ id: 'billing', reviewers: ['security'], match }], rules: [], adrs: [] }); return loadReview({ instance: f.root }); };
+  const required = (match, path) => flagPaths(load(match), [path]).required.includes('security');
+  const match = { glob: ['src/billing/**'], contains: ['invoice'], not: ['**/*.txt'] };
+  assert.deepEqual(['src/billing/a.js', 'src/billing/a.txt', 'docs/invoice.js', 'docs/invoice.txt'].map(path => required(match, path)), [true, false, true, false]);
+  for (const bad of [{ not: ['**/*.txt'] }, { glob: ['src/**'], not: [] }, { glob: ['src/**'], not: '**/*.txt' }, { glob: ['src/**'], not: ['/abs/**'] }, { glob: ['src/**'], except: ['a'] }])
+    assert.throws(() => load(bad), /trigger billing: match holds glob or contains, and optionally not, each a non-empty list of relative patterns/, JSON.stringify(bad));
+});
+
+test('a not added to a trigger goes to the owner\'s spot review as a narrowing, and one withdrawn from it shows too', () => {
+  const list = match => ({ reviewers: ['security'], triggers: [{ id: 'kit.migration', reviewers: ['security'], match }], rules: [], adrs: [] }), seal = body => ({ ...body, digest: digest(body) });
+  const wide = list({ glob: ['**/migrations/**'] }), narrow = list({ glob: ['**/migrations/**'], not: ['**/*.md'] });
+  const markdown = 'trigger kit.migration not:**/*.md';
+  const changes = (from, to) => { const { previous, added, removed } = triggerChanges(seal(from), to); assert.ok(previous); return { added, removed }; };
+  assert.deepEqual(changes(wide, narrow), { added: [], removed: [markdown] });
+  assert.deepEqual(changes(narrow, wide), { added: [`${markdown} withdrawn`], removed: [] });
+  assert.deepEqual(changes(narrow, narrow), { added: [], removed: [] });
+  assert.equal(triggerChanges(seal(list({ glob: ['a'], not: 'b' })), narrow).previous, null, 'a kept list whose not is no list is of the wrong shape');
+  const one = list({ glob: ['**/migrations/**'], not: ['a not:b'] }), two = list({ glob: ['**/migrations/**'], not: ['a', 'b'] }), of = glob => `trigger kit.migration not:${glob}`;
+  assert.deepEqual(changes(one, two), { added: [`${of('a not:b')} withdrawn`], removed: [of('a'), of('b')] }, 'an exclusion holding " not:" is not two exclusions');
+  const none = { ...narrow, triggers: [] };
+  assert.deepEqual(changes(none, narrow), { added: ['trigger kit.migration security glob:**/migrations/**', markdown], removed: [] }, 'a new trigger narrows nothing');
+  assert.deepEqual(changes(narrow, none), { added: [], removed: ['trigger kit.migration security glob:**/migrations/**', markdown] });
+});
+
+test('the first batch after the kit narrowed kit.migration logs it as removed or narrowed, for the owner\'s spot review', async t => {
+  const f = live(t), first = await f.before(batchOf(ticket('US-01', ['src/a.js']))); await archive(f, first);
+  const path = join(f.root, 'batches', first.runId, 'batch.json'), record = JSON.parse(readFileSync(path, 'utf8')), wide = ({ not, ...match }) => match;
+  writeFileSync(path, JSON.stringify(sealed({ ...record, review: sealed({ ...record.review, triggers: record.review.triggers.map(trigger => ({ ...trigger, match: wide(trigger.match) })) }) })));
+  const second = await f.before(again(1)); assert.equal(second.errors, undefined, JSON.stringify(second.errors));
+  assert.deepEqual(second.triggerChanges.removed, ['trigger kit.migration not:**/*.md', 'trigger kit.migration not:**/*.markdown']);
+  assert.match(f.read('pm-decisions.md'), /REVIEW TRIGGERS REMOVED OR NARROWED \(owner spot review\): trigger kit\.migration not:\*\*\/\*\.md, trigger kit\.migration not:\*\*\/\*\.markdown\./);
+});
+
 // B8 of a real instance's first day of Router/Worker batches: the kit triggers knew only JavaScript tooling.
 test('the kit triggers cover PHP, .NET, Python, Go and Rust manifests and analyzer and test configuration, at the root and nested', t => {
   const f = live(t), review = loadReview({ instance: f.root }), flagged = path => flagPaths(review, [path]).because.map(entry => entry.trigger);
