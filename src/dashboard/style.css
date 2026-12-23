@@ -256,10 +256,18 @@ body{margin:0;background:light-dark(#eef0f4,#0e1015)}
 .dash .figure-trend[data-trend=better]{color:var(--green)}
 .dash .figure-trend[data-trend=worse]{color:var(--red)}
 .dash .figures-toggle{display:flex;align-items:center;gap:6px;padding:0;text-align:left;background:transparent;border:0}
-.dash [data-figures=closed] :is(.figure-was,.figure-detail,.na-reason){display:none}
+.dash [data-figures=closed] :is(.figure-was,.figure-detail,.na-reason,.review-yield){display:none}
 .dash [data-figures=closed] .figures{display:flex;flex-wrap:wrap;gap:10px 22px;padding:10px 14px;background:var(--paper);border:1px solid var(--edge);border-radius:10px}
 .dash [data-figures=closed] .figure{display:block;max-width:225px;padding:0;background:transparent;border:0;border-radius:0}
 .dash [data-figures=closed] .stat-label{display:block}
 .dash [data-figures=closed] .figure-count{display:inline-flex}
 .dash [data-figures=closed] .figure>:is(.figure-value,.figure-count){margin-right:7px}
 .dash [data-figures=closed] .figure-value{font-size:15px;letter-spacing:0}
+.dash .review-yield{grid-column:1/-1;min-width:0;padding:12px 14px;background:var(--paper);border:1px solid var(--edge);border-radius:10px}
+.dash .first-screen>.review-yield{margin-top:10px}
+.dash .yield-scroll{overflow-x:auto;margin-bottom:8px}
+.dash .review-yield table{width:100%;border-collapse:collapse;text-align:left}
+.dash .review-yield :is(th,td){padding:6px 16px 6px 0;border-bottom:1px solid var(--edge);font-weight:400;vertical-align:baseline;white-space:nowrap}
+.dash .review-yield thead th{color:var(--muted);white-space:normal;overflow-wrap:normal;vertical-align:bottom}
+.dash .review-yield tbody th{font-weight:600}
+.dash .review-yield tbody th .muted{font-weight:400}

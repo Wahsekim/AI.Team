@@ -21,7 +21,7 @@ function settingField(record) {
 // A settled batch's usage is the settlement's; until then it is read from the batch's file, open or archived, only when the batch was frozen routed.
 export function externalOfBatch(inst, { batch, settlement, path }) {
   const { external: read, claims } = externalOf(join(inst, path), batch.runId, routedSetting(batch.externalReviewer))
-  const external = settlement ? settlement.external : read
+  const external = settlement?.problem ? settlement : settlement ? settlement.external : read
   const source = settlement ? 'settlement.json external' : path
   return {
     claims,
