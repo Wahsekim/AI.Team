@@ -20,4 +20,5 @@ for (const [name, path] of Object.entries(PATHS)) {
   try { files[name] = readFileSync(join(instance, path), 'utf8').replaceAll('\r\n', '\n'); } catch (error) { refuse(`${path} cannot be read: ${error.message}`); }
 }
 let collected; try { collected = collect(instance); } catch (error) { refuse(`the records of the instance cannot be read: ${error.message}`); }
+const { mode } = collected.project; if (mode.state === 'unavailable') refuse(`the records of the instance cannot be read: ${mode.reason}`);
 process.stdout.write(startDigest({ collected, files }) + '\n');
