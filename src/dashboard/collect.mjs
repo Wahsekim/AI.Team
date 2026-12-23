@@ -12,11 +12,15 @@ import { roundsFromLog, liveProgress, runningTokens } from './live.mjs'
 import { readQuota, QUOTA_FILE } from './quota.mjs'
 import { readTodos, readRecord, TODO_FILE } from './todo.mjs'
 import { escalationTodos } from './escalated.mjs'
-import { readArchive } from '../router-worker/measures.mjs'
+import { readArchive, trusted } from '../router-worker/measures.mjs'
+import { intact } from '../router-worker/batch-close.mjs'
+import { linesByKind } from '../router-worker/review-periodic.mjs'
+import { decisionsOf, DECISIONS_FILE } from '../router-worker/scan-decisions.mjs'
 import { batchStatus, readOpenBatch } from '../router-worker/batch-status.mjs'
 import { FINDINGS_FILE, readFindings } from '../findings/record.mjs'
 import { firstScreen } from './first-screen.mjs'
 import { externalOfBatch } from './external.mjs'
+import { yieldRows } from './review-yield.mjs'
 
 const MODE_FILE = 'profiles/team-mode.json'
 const PROJECT_FILE = 'profiles/project.md'
@@ -283,6 +287,29 @@ function attendedWork(inst) {
   return derived({ afterBatch: last !== -1, entries }, `${LIFECYCLE_FILE}: ## [NNN] entries after the last ### BATCH header`)
 }
 
+// One archived run's reviews; none for a run without any, and for a smoke, which tests the kit.
+function reviewedRun(inst, archived) {
+  const file = `${ARCHIVE}/${archived.runId}/reviews.json`
+  if (!existsSync(join(inst, file))) return []
+  try {
+    const run = trusted(archived), kept = readJSON(join(inst, file))
+    if (run.kind === 'smoke') return []
+    if (run.kind !== 'business') return [{ problem: `${ARCHIVE}/${archived.runId}/batch.json` }]
+    const sealed = kept.runId === archived.runId && kept.entries.every(entry => intact(entry, 'review-verdict') && entry.runId === archived.runId)
+    return [sealed ? { entries: kept.entries, settlement: run.settlement } : { problem: file }]
+  } catch { return [{ problem: file }] }
+}
+
+function readReviewYield(inst) {
+  const runs = readArchive(inst).flatMap(run => reviewedRun(inst, run)), between = linesByKind(inst)
+  let decided = null
+  try { decided = decisionsOf(inst) } catch { /* named in problems */ }
+  return {
+    rows: yieldRows({ runs: runs.filter(run => !run.problem), lines: between.flatMap(found => found.lines ?? []), decided }),
+    problems: [...runs.filter(run => run.problem).map(run => run.problem), ...between.filter(found => found.problem).map(found => found.file), ...(decided ? [] : [DECISIONS_FILE])],
+  }
+}
+
 export function collect(inst, opts = {}) {
   const now = opts.now ?? new Date()
   const teamMode = readJSON(join(inst, MODE_FILE))
@@ -314,6 +341,7 @@ export function collect(inst, opts = {}) {
     history: historyOf([...archived, ...(openRec?.['batch.json'].data ? [openRec] : [])], readOr(() => statusesOf(inst), 'the archive')),
     instanceTokens: mode === 'router-worker' ? instanceTokens(settlements) : unavailable('specialist mode keeps no settled batch'),
     firstScreen: readOr(() => firstScreen({ archive: readArchive(inst), findings: readOr(() => readFindings(inst), FINDINGS_FILE), todos: readOr(() => readRecord(inst), TODO_FILE) }), 'the archive'),
+    reviewYield: mode === 'router-worker' ? readReviewYield(inst) : { rows: [], problems: [] },
     attended: attendedWork(inst),
     todos: readTodos(inst),
     escalations: escalationTodos(inst),

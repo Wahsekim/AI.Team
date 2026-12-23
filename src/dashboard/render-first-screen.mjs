@@ -2,6 +2,7 @@
 import { STRINGS } from './strings.mjs'
 import { esc } from './escape.mjs'
 import { icon } from './icons.mjs'
+import { reviewYieldBlock } from './render-review-yield.mjs'
 
 const S = STRINGS.first
 const int = n => new Intl.NumberFormat('en-US').format(n)
@@ -51,11 +52,12 @@ function exceptionsTile(fig) {
 
 const tile = fig => `<div class="figure" data-figure="${fig.id}"><span class="stat-label">${S.figure[fig.id]}</span>${fig.id === 'exceptions' ? exceptionsTile(fig) : plainTile(fig)}</div>`
 
-export function firstScreenSection(screen) {
-  if (screen.problem) return `<section class="first-screen" aria-label="${S.title}"><h2 class="section-label">${S.title}</h2><p class="muted">${esc(S.failed(screen.problem))}</p></section>`
+export function firstScreenSection(screen, reviewYield) {
+  const reviewers = reviewYieldBlock(reviewYield)
+  if (screen.problem) return `<section class="first-screen" aria-label="${S.title}"><h2 class="section-label">${S.title}</h2><p class="muted">${esc(S.failed(screen.problem))}</p>${reviewers}</section>`
   const { periods } = screen
-  if (!periods) return `<section class="first-screen" aria-label="${S.title}"><h2 class="section-label">${S.title}</h2><p class="muted">${S.none}</p></section>`
+  if (!periods) return `<section class="first-screen" aria-label="${S.title}"><h2 class="section-label">${S.title}</h2><p class="muted">${S.none}</p>${reviewers}</section>`
   const head = `${S.title} · ${esc(S.period(int(periods.current.runs), periods.current.from, periods.baseline && int(periods.baseline.runs)))}`
   // Sent open, for a page without the script; client.js closes it, and data-figures alone says which (style.css).
-  return `<section class="first-screen" data-figures="open" aria-label="${S.title}"><h2 class="section-label"><button class="figures-toggle" data-figures-toggle aria-expanded="true" aria-controls="figures">${icon('chevron-right')}<span>${head}</span></button></h2><div class="figures" id="figures">${screen.figures.map(tile).join('')}</div></section>`
+  return `<section class="first-screen" data-figures="open" aria-label="${S.title}"><h2 class="section-label"><button class="figures-toggle" data-figures-toggle aria-expanded="true" aria-controls="figures">${icon('chevron-right')}<span>${head}</span></button></h2><div class="figures" id="figures">${screen.figures.map(tile).join('')}${reviewers}</div></section>`
 }
