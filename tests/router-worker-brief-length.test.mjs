@@ -30,13 +30,14 @@ const sized = (size, extra) => ticket('T-01', [FILE], { ...extra, acceptance: [.
 // Asked twice: the first answer can hold another number of items, whose separators count too.
 const sizeFor = (f, length, extra) => [0, 0].reduce(size => size + length - counted(planCheck(f, batchOf(sized(size, extra))).briefs.lines[0]).exec, 9500);
 // T-01 failed its check once and its work is saved.
-async function failedOnce(t) {
-  const f = live(t), { open } = await runBatch(f, [ticket('T-01', [FILE])], edits([FILE]), {}, checker(1));
+async function failed(f, extra) {
+  const { open } = await runBatch(f, [ticket('T-01', [FILE], extra)], edits([FILE]), {}, checker(1));
   if (f.state() === 'review') codeReviewed(f);
   assert.equal(f.commit().errors, undefined); assert.equal(saveLeftWork(f.common).errors, undefined);
   assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
-  return { f, again: { resume: `left/${open.runId}/T-01.patch`, replan: REPLAN } };
+  return { resume: `left/${open.runId}/T-01.patch`, replan: REPLAN };
 }
+async function failedOnce(t) { const f = live(t); return { f, again: await failed(f) }; }
 
 test('a brief over the limit is refused with the ticket, the duty, its length and the limit', () => {
   const input = inputFixture(), { exec, check } = compile(input).renderedBriefs;
@@ -104,6 +105,12 @@ test('plan-check counts a ticket when the saved patch of another ticket cannot b
   const { f, again } = await failedOnce(t), other = join(f.root, again.resume.replace('T-01.patch', 'T-02.patch'));
   writeFileSync(other, 'x', { mode: 0o000 }); t.after(() => chmodSync(other, 0o600));
   assert.match(planCheck(f, batchOf(ticket('T-01', [FILE], again))).briefs.lines[0], /^T-01: exec \d+, check \d+ .*; a run again, not counted: ranBefore, since EACCES on reading a saved patch$/);
+});
+
+test('plan-check does not take for a first run a ticket whose earlier runs it could not read', { skip: process.getuid?.() === 0 }, async t => {
+  const { f, again } = await failedOnce(t), { resume } = await failed(f, again), other = join(f.root, resume.replace('T-01.patch', 'T-02.patch'));
+  writeFileSync(other, 'x', { mode: 0o000 }); t.after(() => chmodSync(other, 0o600));
+  for (const extra of [{}, { replan: REPLAN }]) assert.match(planCheck(f, batchOf(ticket('T-01', [FILE], extra))).briefs.lines[0], /^T-01: exec \d+, check \d+ .*; a run again, not counted: ranBefore, since EACCES on reading a saved patch$/);
 });
 
 test('a file of readFirst the resumed patch changes is named once in the brief', async t => {

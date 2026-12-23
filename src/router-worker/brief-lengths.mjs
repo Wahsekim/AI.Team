@@ -17,7 +17,7 @@ export function runsAgain({ instance, productRoot, records }) {
     const { plan, problem } = ticket.resume === undefined ? {} : unread(() => resumePlan({ instance, productRoot, ticket }), ticket.resume);
     const { runs, count = 0, problem: unhashed } = unread(() => runsOf(ticket, plan ?? null), 'a saved patch'), ran = count > 0;
     const left = [...(problem ? [`resumedPaths, since ${problem}`] : []), ...(unhashed ? [`ranBefore, since ${unhashed}`] : []), ...(ran && !ticket.replan ? ['ranBefore, since the ticket carries no replan'] : [])];
-    return { again: ran || ticket.resume !== undefined, left, resumedPaths: plan?.paths, ranBefore: ran && ticket.replan ? { runs, count, replan: ticket.replan } : null };
+    return { again: ran || Boolean(unhashed) || ticket.resume !== undefined, left, resumedPaths: plan?.paths, ranBefore: ran && ticket.replan ? { runs, count, replan: ticket.replan } : null };
   };
 }
 
