@@ -7,11 +7,10 @@
 //   node <kit>/scripts/owner-todo.mjs list --instance <root>               the open to-dos
 // A to-do holds commands, never a password, token or key value: the owner types those at the prompt.
 // Record and fields: docs/dashboard.md, "Owner to-do".
-import { readFileSync, appendFileSync, existsSync, statSync, lstatSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { spawnSync } from 'node:child_process'
-import { TODO_FILE, checkItem } from '../src/dashboard/todo.mjs'
-import { loadRecord, updateRecord, closeTodo, openItems, nextId, waitingNote } from '../src/dashboard/todo-store.mjs'
+import { readFileSync, existsSync, statSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { checkItem } from '../src/dashboard/todo.mjs'
+import { loadRecord, updateRecord, addTodo, closeTodo, openItems, keepOutOfGit, waitingNote } from '../src/dashboard/todo-store.mjs'
 
 const USAGE = 'usage: node scripts/owner-todo.mjs add --instance <root> < todo.json | done <number> [--quote <text> --accept --answer <number>=<answer>] --instance <root> | list --instance <root>'
 
@@ -46,28 +45,6 @@ function parse(argv) {
   return { mode, root, id: mode === 'done' ? Number(others[0]) : null, asked: others[0], close: closing ? close : null }
 }
 
-// The record holds the commands of one machine. In a Git work tree, add puts it in the instance's .gitignore when no
-// rule covers it: check-ignore exits 1 for such a path, and 128 outside a work tree, where nothing is written.
-// Returns what to tell the PM; a .gitignore that cannot be written does not stop the to-do.
-function keepOutOfGit(root) {
-  const git = (...args) => spawnSync('git', ['-C', root, ...args]).status
-  const path = join(root, '.gitignore'), rule = `/${TODO_FILE}`, said = []
-  if (git('check-ignore', '-q', '--no-index', TODO_FILE) === 1) {
-    const stat = lstatSync(path, { throwIfNoEntry: false })
-    try {
-      if (stat && !stat.isFile()) throw new Error(stat.isSymbolicLink() ? `${path} is a symbolic link, which is not followed` : `${path} is not a regular file`)
-      const text = stat ? readFileSync(path, 'utf8') : ''
-      appendFileSync(path, `${text === '' || text.endsWith('\n') ? '' : '\n'}${rule}\n`)
-      said.push(`ignored: added ${rule} to ${path}, the record is local to this machine. Commit that change`)
-    } catch (error) {
-      said.push(`not ignored: ${error.message}; add the line ${rule} to the .gitignore of the instance`)
-    }
-  }
-  if (git('ls-files', '--error-unmatch', '--', TODO_FILE) === 0)
-    said.push(`tracked: Git already tracks ${TODO_FILE}, and an ignore line does not apply to a tracked file. In the instance folder, run git rm --cached ${TODO_FILE}, then commit`)
-  return said
-}
-
 const recorded = (next, item) => item.kind === 'decision'
   ? `Owner to-do ${next} recorded: ${item.title}. Tell the owner to send, as a message of its own in this session, "todo ${next}: accept", "todo ${next}: 1=yes 2=no" for each item, or "todo ${next}: accept 2=no" for the items that differ; in a Router/Worker team the owner-todo hook then closes it and says so. When no hook line says it closed, run: owner-todo.mjs done ${next} --quote "<the owner's words>" --accept and/or --answer <number>=<answer> --instance <root>`
   : `Owner to-do ${next} recorded: ${item.title}. Tell the owner to send "todo ${next}: done" as a message of its own in this session; in a Router/Worker team the owner-todo hook then closes it and says so. When no hook line says it closed, run: owner-todo.mjs done ${next} --instance <root>`
@@ -82,11 +59,8 @@ try {
     let item
     try { item = checkItem(JSON.parse(readFileSync(0, 'utf8'))) } catch (error) { throw new Error(`the to-do on stdin is not valid: ${error.message}`) }
     console.log(updateRecord(root, record => {
-      const next = nextId(record)
-      return {
-        record: { ...record, items: [...record.items, { id: next, ...item, askedAt: new Date().toISOString(), doneAt: null }] },
-        said: [recorded(next, item), ...keepOutOfGit(root)].join('\n'),
-      }
+      const { record: next, id: number, added } = addTodo(record, item, new Date().toISOString())
+      return { record: next, said: added ? [recorded(number, item), ...keepOutOfGit(root)].join('\n') : `Owner to-do ${number} is open for the same source: nothing was recorded.` }
     }))
   } else {
     console.log(updateRecord(root, record => {

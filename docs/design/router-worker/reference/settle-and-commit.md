@@ -446,7 +446,8 @@ refuses.
   line to `pm-decisions.md` saying no brief was made; the PM acts as on a
   failure at `commit`. A refused precondition (no ledger line binds the
   limits, a frozen check the owner no longer confirms, planned commits that
-  change a scanner file) also makes no brief. The run holds the lock on the
+  change a scanner file) also makes no brief. At `commit` and here, limits that no
+  ledger line binds are recorded as an owner to-do. The run holds the lock on the
   product, as `commit`'s does: while another command of the team holds it, no
   brief is made, so the PM briefs one reviewer at a time. Every brief runs the
   check again; no earlier result stands in for it. `commit` still runs it, on what

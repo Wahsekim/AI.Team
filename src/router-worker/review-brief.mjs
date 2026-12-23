@@ -16,6 +16,7 @@ import { keptOf, reviewStateOf } from './review-dialogue.mjs';
 import { READ_RULE, readingOf, linksOf, linesOf, limitOf, offsetsOf } from './read-coverage.mjs';
 import { readingListOf } from './reading-list.mjs';
 import { earlierFindings } from './held-work.mjs';
+import { toldOwner } from './owner-step.mjs';
 export { REVIEW_FILE };
 
 // ADR 0011, decisions 11 and 12: the brief a reviewer of a batch in review works from. The kit builds it from what
@@ -263,8 +264,8 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
         content: Object.fromEntries(flaggedFiles.map(path => [path, recorded[path]])), links: linksOf(product, flaggedFiles) };
     });
 
-    const { env, reason: envChanged } = declaredEnv(instance, batch);
-    need(!envChanged, `${envChanged}. No brief was made`);
+    const { env, reason: envChanged, ownerStep } = declaredEnv(instance, batch);
+    if (envChanged) throw new Refusal(`${envChanged}. No brief was made`, {}, ownerStep);
     // The check clears and adds a work tree of the product, so it runs under the lock commit holds for it.
     const locked = leaseHeld ? check => check() : check => {
       const taken = acquireLease({ teamRoot: instance, productRoot: product, command: true });
@@ -302,6 +303,6 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
         elective: chosenElectively, changedPaths: ticket.changedPaths, flaggedFiles, ...(frozen.resume && diff.files ? { resume: frozen.resume } : {}) })) };
     return { ...kept, record, made, ...(notice ? { notice } : {}) };
   } catch (error) {
-    return { errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The brief could not be made: ${error?.code ?? error?.message}`, ...(error instanceof Refusal ? error.detail : {}) }] };
+    return { errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The brief could not be made: ${error?.code ?? error?.message}`, ...(error instanceof Refusal ? error.detail : {}) }], ...toldOwner([error?.ownerStep]) };
   }
 }

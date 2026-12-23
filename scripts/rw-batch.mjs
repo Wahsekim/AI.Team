@@ -107,6 +107,7 @@
 //   Read only: a batch's run id and its status in four lines, from its sealed records: each ticket's outcome, whether the committed tree was
 //   verified, whether the batch is settled and metered, and what it committed with the last step of its delivery. The batch named, or the latest: the one still open,
 //   else the archived batch opened last. A part whose record is missing or damaged reads unknown, with the reason. --json prints the data.
+// Where a command names a step only the owner can run, it records an owner to-do and prints that as `ownerTodo`, outside every sealed record.
 // No model or network. Exit 0 done and clean, 2 refused or in review (a refusal prints `errors`), 1 usage; plan-check has its own codes, above.
 import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -122,6 +123,7 @@ import { afterBatch } from '../src/router-worker/batch-close.mjs';
 import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { afterReceipt, settleReceipt } from '../src/router-worker/receipts.mjs';
 import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
+import { ownerStepsOf } from '../src/router-worker/owner-step.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { kitReviewers } from '../src/router-worker/review-triggers.mjs';
 import { routeBrief } from '../src/router-worker/review-route.mjs';
@@ -159,7 +161,7 @@ if (['abort', 'commit', 'resolve'].includes(process.argv[2])) {
   const [flag, root, ...extra] = process.argv.slice(3), notVerified = process.argv[2] === 'commit' && extra.length === 2 && extra[0] === '--not-verified' ? extra[1] : undefined;
   if (flag !== '--instance' || !root || (extra.length && notVerified === undefined)) { console.error(usage()); process.exit(1); }
   const done = { abort: abortBatch, commit: commitBatch, resolve: resolveBatch }[process.argv[2]]({ teamRoot: join(resolve(root), 'kit'), instanceRoot: resolve(root), notVerified });
-  print(done);
+  print({ ...done, ...ownerStepsOf(done, resolve(root)) });
   if (!done.errors && done.removed?.length) process.exitCode = 2;
   await leave();
 }
@@ -321,7 +323,7 @@ if (process.argv[2] === 'settle') {
   // The retry rules are the team's own charter, read through the kit that serves this command.
   try { rules = loadRetryRules({ instanceRoot: resolve(root) }); } catch (error) { print({ errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: `The retry rules of the team could not be read: ${error?.message}` }] }); process.exit(); }
   const settled = settleBatch({ teamRoot: join(resolve(root), 'kit'), instanceRoot: resolve(root), meter, rules, ...(runId ? { runId } : {}) });
-  print(settledAs(attested(settled, root), root, short));
+  print({ ...settledAs(attested(settled, root), root, short), ...ownerStepsOf(settled, resolve(root)) });
   if (!settled.errors && settled.status !== 'clear') process.exitCode = 2;
   await leave();
 }
@@ -333,7 +335,7 @@ if (process.argv[2] === 'after') {
   if (unwrapped.refused) { print({ errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: unwrapped.refused }] }); process.exit(); }
   result = unwrapped.result;
   const closed = afterBatch({ teamRoot: join(resolve(root), 'kit'), instanceRoot: resolve(root), result });
-  print(short && !closed.errors ? afterReceipt(closed, { result, recordFile: join(resolve(root), AFTER_FILE), returnFile: join(resolve(root), RETURN_FILE) }) : closed);
+  print({ ...(short && !closed.errors ? afterReceipt(closed, { result, recordFile: join(resolve(root), AFTER_FILE), returnFile: join(resolve(root), RETURN_FILE) }) : closed), ...ownerStepsOf(closed, resolve(root)) });
   if (!closed.errors && closed.status !== 'clean') process.exitCode = 2;
   await leave();
 }

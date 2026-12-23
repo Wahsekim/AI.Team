@@ -26,9 +26,16 @@ function step(entry, where) {
   return { text: entry.text.trim(), ...(entry.command && { command: entry.command.trim() }), ...(entry.expect && { expect: entry.expect.trim() }) }
 }
 
+// The cause of a to-do the kit recorded itself: a second one of the same cause is not recorded while the first is open.
+function source(entry) {
+  only(entry, ['kind', 'id'], 'source')
+  for (const key of ['kind', 'id']) if (!text(entry[key])) throw new Error(`source.${key} must be text`)
+  return { kind: entry.kind.trim(), id: entry.id.trim() }
+}
+
 // What the PM gives for one to-do -> the stored fields. Throws with the field that is wrong.
 export function checkItem(input) {
-  only(input, ['kind', 'title', 'why', 'blocks', 'steps', 'message', 'decisions'], 'the to-do')
+  only(input, ['kind', 'title', 'why', 'blocks', 'steps', 'message', 'decisions', 'source'], 'the to-do')
   if (!KINDS.includes(input.kind)) throw new Error(`kind must be one of ${KINDS.join(', ')}`)
   for (const key of ['title', 'why']) if (!text(input[key])) throw new Error(`${key} must be text`)
   if (input.message !== undefined && !text(input.message)) throw new Error('message must be text when given')
@@ -42,6 +49,7 @@ export function checkItem(input) {
     ...(input.steps !== undefined && { steps: input.steps.map((entry, i) => step(entry, `steps[${i}]`)) }),
     ...(input.message && { message: input.message.trim() }),
     ...(decides && { decisions: checkDecisions(input.decisions) }),
+    ...(input.source !== undefined && { source: source(input.source) }),
   }
 }
 

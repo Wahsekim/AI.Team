@@ -42,8 +42,8 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     }
     need(Array.isArray(batch.review?.triggers) && Array.isArray(batch.review.reviewers) && batch.review.reviewers.every(reviewer => typeof batch.reviewWrappers?.[reviewer] === 'string'),
       `${BATCH_FILE} holds no frozen review trigger list or reviewer wrappers: an earlier kit opened it. ${ABANDON}`);
-    const { env, reason: envChanged } = declaredEnv(instance, batch);
-    if (envChanged) throw new Refusal(`${envChanged}. Nothing was changed. ${ABANDON}`, { code: ENV_CHANGED });
+    const { env, reason: envChanged, ownerStep } = declaredEnv(instance, batch);
+    if (envChanged) throw new Refusal(`${envChanged}. Nothing was changed. ${ABANDON}`, { code: ENV_CHANGED }, ownerStep);
     const earlier = readJSON(afterPath);
     need(!exists(afterPath) || earlier?.stage === 'batch-closing' || earlier?.stage !== 'batch-closed', 'This batch was already closed; finish it with: rw-batch.mjs commit --instance <instance-root>');
     // The lock is read before the close is claimed or anything is changed (review finding H2). Free (a resumed close whose earlier

@@ -1,5 +1,7 @@
-// Changes to the owner to-do record, shared by scripts/owner-todo.mjs and the owner-todo-answer hook. Contract: docs/dashboard.md.
+// Changes to the owner to-do record, shared by scripts/owner-todo.mjs, the batch commands and the owner-todo-answer hook. Contract: docs/dashboard.md.
+import { readFileSync, appendFileSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { TODO_FILE, readRecord } from './todo.mjs'
 import { parseAnswers, resolveOutcomes } from './decision.mjs'
 import { updateLocked } from '../record-file.mjs'
@@ -13,6 +15,38 @@ export function loadRecord(root) {
 
 export const updateRecord = (root, change) =>
   updateLocked({ path: join(root, TODO_FILE), load: () => loadRecord(root), caller: 'owner-todo' }, change)
+
+const sameSource = (a, b) => Boolean(a && b) && a.kind === b.kind && a.id === b.id
+
+// Adds a checked to-do -> { record, id, added }; one whose `source` an open to-do has leaves the record as it is, with that to-do's id.
+export function addTodo(record, item, now) {
+  const open = openItems(record).find(entry => sameSource(entry.source, item.source))
+  if (open) return { record, id: open.id, added: false }
+  const id = nextId(record)
+  return { record: { ...record, items: [...record.items, { id, ...item, askedAt: now, doneAt: null }] }, id, added: true }
+}
+
+// The record holds the commands of one machine. In a Git work tree, adding a to-do puts it in the instance's .gitignore when no
+// rule covers it: check-ignore exits 1 for such a path, and 128 outside a work tree, where nothing is written.
+// Returns what to tell the PM; a .gitignore that cannot be written does not stop the to-do.
+export function keepOutOfGit(root) {
+  const git = (...args) => spawnSync('git', ['-C', root, ...args]).status
+  const path = join(root, '.gitignore'), rule = `/${TODO_FILE}`, said = []
+  if (git('check-ignore', '-q', '--no-index', TODO_FILE) === 1) {
+    const stat = lstatSync(path, { throwIfNoEntry: false })
+    try {
+      if (stat && !stat.isFile()) throw new Error(stat.isSymbolicLink() ? `${path} is a symbolic link, which is not followed` : `${path} is not a regular file`)
+      const text = stat ? readFileSync(path, 'utf8') : ''
+      appendFileSync(path, `${text === '' || text.endsWith('\n') ? '' : '\n'}${rule}\n`)
+      said.push(`ignored: added ${rule} to ${path}, the record is local to this machine. Commit that change`)
+    } catch (error) {
+      said.push(`not ignored: ${error.message}; add the line ${rule} to the .gitignore of the instance`)
+    }
+  }
+  if (git('ls-files', '--error-unmatch', '--', TODO_FILE) === 0)
+    said.push(`tracked: Git already tracks ${TODO_FILE}, and an ignore line does not apply to a tracked file. In the instance folder, run git rm --cached ${TODO_FILE}, then commit`)
+  return said
+}
 
 // A decision is closed with the owner's words and an outcome per item; the items that wait come back as a new to-do.
 // `close`: null for any other kind, else { quote, accept, answers: ['<number>=<answer>', ...] }.
