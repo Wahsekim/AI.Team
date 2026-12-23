@@ -377,7 +377,7 @@ verification environment changed since `before` with `VERIFICATION_ENV_CHANGED`
   `init.defaultBranch`, `main`, `master`. A repository with no remote whose
   default branch has another name (`develop`) is not recognised.
 - **A faked terminal, a faked test context or a forged ledger line is not
-  detected** (above); nor is a forged acknowledgement line that carries the
+  detected** ([What decides the limits](stopping-and-resuming.md#what-decides-the-limits)); nor is a forged acknowledgement line that carries the
   escalation's digest.
 - **The estimated output** the engine is told is half the ceiling. It is a
   figure the kit sets so that the engine's own checks on the ceiling hold; it

@@ -56,7 +56,8 @@ offline on transcript fixtures.
   latest brief, so that the PM cannot choose which report counts and a healthy
   review is never refused for it:
   - **B1.** `review-brief` makes no new brief while the latest one has no
-    verdict, with the two exceptions above (previous section).
+    verdict, with the three exceptions of
+    [Review state and brief](review-routing.md#review-state-and-brief).
   - **B2.** Before a transcript T that carries the latest brief is judged,
     every other subagent transcript of R's wrapper that carries the same brief
     (the same heading, so the same run and attempt) and began before T must be
@@ -158,7 +159,7 @@ offline on transcript fixtures.
   needs has no final verdict. A ticket needs each reviewer a trigger required
   and each reviewer whose brief named it electively (an elective review binds).
   A ticket rejected, or whose review was not obtained, is held by `resolve`
-  (next section). `commit` of a flagged batch refuses without a finished
+  ([Resolve](#resolve)). `commit` of a flagged batch refuses without a finished
   resolution and commits `resolution.commits`. The commit record carries
   `held: [{ticket, reason, patch}]` and `escalations`, and the ledger line names
   both. `commit` also refuses when `reviews/tickets.jsonl` holds a

@@ -119,7 +119,8 @@ harmless words; it cannot add one to a kit trigger.
   same reviewer can lose one. The
   brief holds, for each ticket R must review: the goal and acceptance, the
   reason it was flagged, and the flagged files as absolute paths to open with
-  the Read tool, with the rule the judging applies (next section). Each flagged
+  the Read tool, with the rule the judging applies
+  ([the verdict](review-verdict.md#review-verdict-commit-gate-and-escalation)). Each flagged
   file has one kind, decided by `readingOf` in
   `src/router-worker/read-coverage.mjs` for the brief and the judging alike: a
   symbolic link (shown with its target, made plain as paths are in records,
@@ -203,7 +204,7 @@ harmless words; it cannot add one to a kit trigger.
   recorded, before or after the verification commands ran; a brief record that
   was edited; a new brief while R's latest brief has no verdict (a judged
   transcript or a recorded no-answer), since it may have been dispatched (rule
-  B1, next section). Three exceptions let the latest brief be made again: a
+  B1 of [the verdict](review-verdict.md#review-verdict-commit-gate-and-escalation)). Three exceptions let the latest brief be made again: a
   verification command of it failed or timed out, as its notice says; a
   path it pinned no longer holds what it pinned (a file's content, a link's
   target), since its dispatch could not then be judged; or the earlier kit
