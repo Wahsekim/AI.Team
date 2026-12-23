@@ -161,14 +161,14 @@ if (['abort', 'commit', 'resolve'].includes(process.argv[2])) {
 }
 if (process.argv[2] === 'plan-check') {
   const given = process.argv.slice(3), at = given.indexOf('--instance'), root = at < 0 ? undefined : given[at + 1], [file, ...extra] = given.filter((_, i) => i !== at && i !== at + 1);
-  const fail = reason => { console.error(reason); process.exit(2); };
-  if (!file || !root || root.startsWith('--') || extra.length) fail(usage());
-  let draft; try { draft = JSON.parse(readFileSync(file, 'utf8')); } catch { fail(`${file} is not readable JSON`); }
+  const fail = async reason => { console.error(reason); await leave(2); };
+  if (!file || !root || root.startsWith('--') || extra.length) await fail(usage());
+  let draft; try { draft = JSON.parse(readFileSync(file, 'utf8')); } catch { await fail(`${file} is not readable JSON`); }
   const form = formRefusals(resolve(root), draft);
   for (const refusal of form) console.error(`${refusal.code} ${refusal.message}`);
-  if (!draftReadable(draft)) fail(`${file} is not a batch draft: tickets, each with an id, a goal, acceptance, paths and optionally dependsOn`);
+  if (!draftReadable(draft)) await fail(`${file} is not a batch draft: tickets, each with an id, a goal, acceptance, paths and optionally dependsOn`);
   const loaded = loadPlanChecks(resolve(root));
-  if (loaded.problem) fail(loaded.problem);
+  if (loaded.problem) await fail(loaded.problem);
   // The product root, as before finds it; a profile that cannot be read leaves only the rules that need it out.
   let productRoot; try { productRoot = JSON.parse(readFileSync(join(resolve(root), 'profiles/team-mode.json'), 'utf8')).spec?.project?.productRoot; } catch { productRoot = undefined; }
   const checks = runPlanChecks(draft.tickets, loaded.config, typeof productRoot === 'string' ? productRoot : undefined);

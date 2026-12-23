@@ -3355,7 +3355,7 @@ configuration. With exit 1 it prints one line per finding on stderr,
 `PLAN_CHECK_REFUSED <rule> <ticket>: <text>`, which no other outcome prints,
 and one line per field problem, `BATCH_REFUSED <the reason before gives>`,
 also for a ticket the rules cannot read (exit 2).
-A draft that passes is complete: a sample with only some of the fields exits 1.
+A draft that passes is complete: a readable sample with only some of the fields exits 1.
 Checks that need the product, the lock or the owner's confirmations stay with `before`.
 The draft may come before or after `--instance <instance-root>`, so the
 command serves as the check of a lesson clause (`docs/lessons-enforced.md`),
