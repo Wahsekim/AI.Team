@@ -1,0 +1,298 @@
+# After
+
+## After
+
+`after RESULT.json` takes the engine's return.
+
+With `--receipt`, as its last word, `after` writes the same record and prints
+a receipt in its place: `runId`, `status`, `record` and `return` (the
+absolute paths of `rw-batch-after.json` and `rw-batch-return.json`), `run`
+(the engine's `haltReason`, each ticket's worker and check status, the
+budget's `ceiling`, `loopSpent` and `tripped`, the Guardian's `status`,
+`verdict` and its count of findings), then the record's own fields. Whole:
+`findings`, `next`, `holdAll`, `account`, `reviews`, `limits`, `setAside`,
+`runCheck`, and the rest not named here. Cut: a ticket loses its `content`
+and `entries`, its `changedPaths` become their count and its `review` the
+reviewers it needs; a planned commit's `paths` become their count; `left`
+beyond 5 paths becomes `{count, first, more}`; each run of a verification
+command (the second run `again` and those of `rewrittenByFirstPass` too)
+loses its `outputDigest`, and one that exited 0 in time gives `tailBytes` in
+the place of `tail`, while one that failed or timed out keeps its `tail`.
+Left out: `schemaVersion`, `stage`, `closedAt`, the record's digests, `hook`,
+`checkRuns`, `checkExits`. The exit status is that of the record, and a
+refusal is printed as without the flag. What a reviewer is given does not
+change.
+
+1. **Is it this batch's return?** The return is matched against the frozen
+   arguments: run id, rounds, ceiling, attempts, the plan's tickets and workers
+   in order, the Guardian's record, the lifecycle count. A return that does not
+   match is refused and **nothing changes**: the lock stays held and the write
+   boundary stays open. So is a launch script that is missing or not the
+   pinned engine with the frozen `args` (see "Launch script").
+
+   **Whose lock is it?** Then, before the close is claimed and before anything
+   changes, `after` reads the lock on the product. The batch's own lock is
+   released at step 7. A lock that is free (an earlier `after` of this batch
+   that died had released it, or an operator removed it), or a command's lock of
+   this team whose process is gone, is taken again as a command's lock for the
+   length of this `after` (see "The lock of a command") and released at step 7;
+   the record says so (`lockRetaken: true`). A lock held by another team, by a
+   command of this team that still runs, or that cannot be read is a refusal
+   that names why and says that nothing was changed: no claim, no work set
+   aside, no command run, the write boundary as it was. The PM waits for the
+   holder and runs `after` again, or archives the batch with `abort` if it
+   cannot be closed.
+2. **What the workers did.** The findings that need no command come first:
+   the boundary, the branch, the hooks, the Guardian, the run judged in code
+   (`RUN_FAULT`), the hook log
+   (`HOOK_SAW_NO_WORKER`, `CHECK_RUNS_MISSING`) and the paths the workers
+   changed outside every ticket (`WRITE_OUTSIDE_PATHS`). They describe the run,
+   so they are judged on the tree the workers left, before anything below
+   changes it. Then the kit checks the files of each ticket the engine passed
+   that changed a path (one that changed nothing is not committed),
+   with no command, so no confirmation is needed. Each of its `expectedPaths`
+   is in the tree the commits leave (the batch's commit, less what a committed
+   ticket deleted, plus what it wrote), or was deleted or moved away in the
+   batch: a planned file that does not exist yet must be created. Each
+   relative link (inline link, image, reference definition; code blocks and
+   spans are skipped) in a Markdown file (`.md`, `.markdown`) it changed
+   names a file or folder of that tree, a link that starts with `/` from the
+   product root; an untracked or ignored file, a path no ticket commits and a
+   path beyond a symbolic link are not in it. A link with a scheme, a
+   protocol-relative one and an anchor alone are not checked. A Markdown file
+   over 1 MiB is not read, and fails the ticket. A ticket that fails is not
+   committed, so the check runs again on what is left until none fails. The
+   verdict is kept in the claim before anything is set aside, and a resumed
+   `after` takes it from there. A ticket that fails is `TICKET_FILES_FAILED`: it,
+   and every ticket of the batch that depends on it directly or through
+   others, does not pass from here on (`status: "not-passed"`, with
+   `ticketFiles: "failed"` or `waitsOn`), as a failed verification would. The
+   checker's runs (`CHECK_RUNS_MISSING`) are still counted against the
+   tickets the engine passed. Once step 4 is done (its commands passed, or
+   did not run), the check runs again on the files of the tickets still
+   passed, as the tree now holds them: a command may have rewritten a file
+   the check passed (review R02-02), or an `after` that died after its run of
+   the commands left it so. A failure there is
+   `TICKET_FILES_CHANGED_BY_COMMANDS` and holds every commit, since the
+   commands judged a tree that held those files. That second verdict is not
+   kept in the claim: the first one still decides what is set aside, and a
+   resumed `after` runs the commands again and checks what they leave.
+3. **The work of each ticket that did not pass is set aside.** When none of
+   those findings holds every commit and at least one ticket passed, each
+   ticket that did not pass, or was not run, and whose paths show as changed is
+   saved as a binary patch at `left/<run id>/<ticket>.patch` in the team folder
+   and taken out of the product tree, with the step `left` uses (see "Resuming
+   left work"): nothing is removed before the patch is on disk, and a patch
+   already at that place is never written over. A failed ticket's code stays in
+   the tree while the engine runs the tickets that do not depend on it, and
+   would otherwise fail the commands of the passed ones. The record lists each in
+   `setAside`: `{ticket, state: "patch", patch, paths, resume, resumeProblem?}`,
+   where `paths` are the paths taken out, which `left` counts as that ticket's
+   once the PM has applied the patch back, and `resume` is the value a ticket
+   of a later batch names to take the work back, or null with `resumeProblem`
+   when `before` would refuse the patch as it stands; or `{ticket, state: "in-tree", paths, problem, patch?}` for a ticket
+   that could not be set aside (a Git operation in progress, a patch with other
+   bytes already there, a removal that failed), of which nothing was removed,
+   or, after a removal that failed part-way, whose saved patch is the complete
+   one. `next` names each patch and its `resume` value, and the ledger line
+   names each ticket set aside with its patch. An `after` that takes over from
+   one that died between two set-asides finds the patch the dead one saved for
+   a ticket no longer in the tree and lists that ticket the same way, its
+   `paths` read from the patch.
+4. **The kit verifies the tree it would commit.** Only when every changed path
+   in the tree is a path of a passed ticket (no path outside every ticket, no
+   path changed before the batch, no ticket left in the tree by a failed
+   set-aside, no nested repository) does `after` run the commands. It runs the
+   union of the passed tickets' own `verificationCommands` (a ticket without
+   its own list uses the batch's list), in the batch's order: a command every
+   passed ticket left out is one the PM said they do not need. It runs them on
+   the product as it stands, from the product root, under the lock the batch
+   still holds or that `after` took again, as `review-brief` runs its commands: only those that are both
+   frozen in the batch and still in the team's confirmed `allowedCommands`
+   (`/bin/sh -c`, 15 minutes each, output truncated and digested). A command
+   that failed or timed out is run once more, after the others: `after` cannot
+   be run again once it closed the batch, so one flaky run must not hold it for
+   good. The record keeps the run in `verification`: `{ran, failed, commands:
+   [{command, exit, timedOut, overflowed?, outputDigest, tail, again?}],
+   dropped, changed, outside, outsideTracked}`, where `again` is the second run of that command (`{exit,
+   timedOut, overflowed?, outputDigest, tail}`) and `overflowed` is true when
+   the output passed the runner's buffer limit (64 MiB), which also stops the
+   command. `outside` lists the paths outside the planned commits whose state
+   in Git (bytes, mode, type, absence) the commands changed, from before the
+   first pass to after the last; `outsideTracked` the part a commit would
+   carry in another state than the commands left it: a path of the batch's
+   start commit they modified or deleted, or a path already changed that
+   they changed. A file they created is in `outside` only (review R02-01). A command whose second run failed too, or no confirmed command
+   left to run, is the finding `VERIFICATION_FAILED`: the kit cannot tell which ticket broke the tree, so
+   it commits none. Then the hooks are judged again on the tree as the
+   commands left it: a command that writes into the folder Git runs hooks from
+   (`HOOKS_CHANGED`) or beside husky's stub folder (`HOOKS_WRITTEN`) holds every
+   commit, as a worker's write does. When something else is in the tree,
+   `after` runs no command: `verification` is `{ran: false, failed: false,
+   commands: [], dropped: [], reason, paths}`, with the paths in the way, the
+   finding `VERIFICATION_NOT_RUN` carries the same `reason` and `paths`, `next`
+   says that the kit did not verify the tree it will commit and why, and the
+   passed tickets are planned as before. A batch another finding holds, or one
+   with no ticket passed, sets nothing aside and runs no command
+   (`ran: false`, no `reason`). A batch an earlier kit opened is verified the
+   same way, from the commands its record froze.
+5. **What the batch changed**, read again after the commands ran, since they
+   may write files (a generator, a formatter): every path the work tree holds
+   now that was not already there when the batch opened. Each path belongs to
+   the ticket whose `paths` cover it, or to none. What `after` pins is what the
+   commands left, a path one of them wrote outside every ticket is added to
+   `WRITE_OUTSIDE_PATHS`, and `commit` compares the tree with that.
+6. **Findings**:
+
+   | Finding | Meaning | Commits |
+   |---|---|---|
+   | `WRITE_OUTSIDE_PATHS` | paths changed that no ticket covers, through a worker's shell (judged at step 2) or written by the kit's run of the commands (step 5) | the paths are left uncommitted; the tickets are still committed |
+   | `HOOK_SAW_NO_WORKER` | files changed and the hook logged no call of the batch's three workers since the batch opened (a call of another agent of the team does not count): the session did not load it, so the write limits were not enforced during the run, or the hook ran and could not append to its log. A resumed path that still holds what `before` applied is not such a change | all held |
+   | `VERIFICATION_FAILED` | the kit's own run of the passed tickets' verification commands on the tree of the planned commits (step 4) had a command that failed or timed out, and again when run a second time (`commands`: each with the second run's `exit`, `timedOut`, and `overflowed` when its output passed the buffer limit), or no confirmed command left to run (`commands` empty, `dropped` the ones the passed tickets need). `next` names the commands, then `abort` and `left` | all held |
+   | `VERIFICATION_CHANGED_TREE` | the kit's run of the commands passed, but changed what a commit would record of the planned commits (a formatter, a generator; a write outside every ticket, such as a report or a cache, decides nothing and is named by `WRITE_OUTSIDE_PATHS`), so the kit ran every command once more on the tree the first pass left, and that pass passed and changed `paths` again: no pass judged the bytes to be committed. The first pass is kept in `verification.rewrittenByFirstPass`. A pass after a rewrite runs once, never more. When the second pass leaves the tree as it was, it alone judges the tree and nothing is found; when it fails, `VERIFICATION_FAILED` holds every commit | not held; the committed tree is `not-verified` |
+   | `VERIFICATION_WROTE_OUTSIDE` | the kit's run of the commands passed, but it changed a tracked path outside the planned commits (`tracked`, from `verification.outsideTracked`), or a second complete pass ran on a tree that held files the first created outside them (`created`). The pass may rest on what no commit carries, so it says nothing of the commits. `next` names the paths: put such a file in a ticket's paths, ignore a generated output in `.gitignore`, or make the commands leave the tree as they found it. What the commands wrote stays in the work tree | not held; the committed tree is `not-verified` |
+   | `VERIFICATION_PASSED_ON_RETRY` | the kit's run of the commands passed, but `commands` passed only on their second run, in either complete pass. A retry can pass on a write Git does not show at the end (an ignored file, a file a command restored), so it does not show that the commit passes. `next` says to fix the command or its inputs, or to commit with `--not-verified` once the PM has run the commands on the commits | not held; the committed tree is `not-verified` |
+   | `TICKET_FILES_CHANGED_BY_COMMANDS` | the second file check (step 2), on the tree the commands left, failed for a ticket still passed: `tickets` as in `TICKET_FILES_FAILED`. `next` says to replan them | all held |
+   | `ENTRIES_NOT_READ` | Git refused to stage a changed path of a passed ticket (a repository with no commit where a file was, a path beyond a symbolic link, a line-ending rule), so the kit cannot pin what a commit would hold; `tickets` names them | all held |
+   | `VERIFICATION_NOT_RUN` | the kit did not run the commands, since the tree held more than the planned commits after step 3 (`reason`, and `paths`: each path in the way, changed before the batch, outside every planned commit, or of a ticket that could not be set aside). `next` says the kit did not verify the tree it will commit, and why | not held; the committed tree is `not-verified` |
+   | `WRITTEN_BESIDE_FAILED` | the kit did not run the commands, and a passed ticket ran after a ticket whose check failed, so it was written and checked beside that work (`tickets`: each with the failed tickets it ran `after`). `next` says to abort, save the work with `left`, and file the passed tickets again | all held |
+   | `CHECK_RUNS_MISSING` | for a verification command of the batch, the hook logged fewer approved runs of it by the checker since the batch opened than there are passed tickets that verify with it (a ticket without its own `verificationCommands` verifies with the batch's whole list). Lists each such command with `needed` and `seen`. A run by the exec worker does not count. The log does not say which ticket's checker skipped its run, so no ticket is told apart. Not checked for a batch an earlier kit opened, whose hook did not log approved commands | all held |
+   | `NESTED_REPOSITORY` | a worker created a Git repository inside the product; Git would commit a link to it, not its files | the folder is left uncommitted |
+   | `PREEXISTING_PATH_CHANGED` | a path that was already changed when the batch started as is was changed again | not held; the path is never committed |
+   | `TICKET_FILES_FAILED` | the kit's file check (step 2) failed for a ticket the engine passed: `tickets` lists each with `missing` (planned files the batch neither wrote nor deleted), `brokenLinks` (`{file, link}`) and, when any, `tooLarge` (Markdown files over 1 MiB, not read). `next` names them and the tickets that depend on them | those tickets, and the tickets that depend on them, are not committed; their work is set aside at step 3 |
+   | `LEDGER_NOT_WRITTEN` | `pm-decisions.md` could not be appended | not held |
+   | `HOOKS_CHANGED` | the folder Git runs commit hooks from was moved, or a file in it was added, removed or changed since the batch opened, judged before the kit's run of the commands and again after it. A commit by hand runs the hooks as the PM, so `next`, the refusal of `commit` and `abort` tell the PM to inspect that folder and remove every hook the batch added or changed before any commit by hand | all held |
+   | `HOOKS_WRITTEN` | a path was changed where the hooks live or beside husky's stub folder, through a worker's shell, or by the kit's run of the commands (judged again after it) | all held |
+   | `BOUNDARY_CHANGED` | the write-boundary file is not the one the batch opened | all held |
+   | `PRODUCT_HEAD_MOVED`, `PRODUCT_BRANCH_CHANGED` | someone committed or changed branch during the batch | all held |
+   | `GUARDIAN_NOT_CLEAN` | the Guardian did not answer, asked to halt and investigate, or found a runaway or a failed check at risk of being dropped; or the engine's own figures show a budget gate that did not behave (`budgetGate: inconsistent`): `tripped` does not match the final spend against 80% of the ceiling, or, for a standing batch, the engine's trace of its gate decisions (`budgetStatus.gateTrace`) is missing or malformed, shows a call dispatched at or above that line or one declined below it, or shows fewer or more dispatched exec and checker calls than the return reports. Only then do the engine's blockers name the Guardian (`guardian-unavailable` or `guardian-not-clean`) | all held |
+   | `GUARDIAN_ATTENTION` | the Guardian found no such problem but did not call the run clean (`missedHaltRisk`, or `budgetGateCorrect: false` with consistent engine figures). The engine tells the Guardian of a batch that no observer watches the run by design, that the PM attests an owner stop or a hardware halt after it (`reconcile-run.mjs --monitoring`), and that the ceiling comes from the owner's limits, so neither the missing observer nor a ceiling far above the spend is a finding, and a Guardian that finds nothing wrong answers `clean`. Its findings are in the engine's return for the PM to read; no blocker names the Guardian. A batch held by another finding is not put in review | not held |
+   | `RUN_FAULT` | ADR 0010, amendment of 2026-12-10. The kit's own reading of the engine's return, by the engine's rules (`runFaultOf` in run-args.md, "Call accounting"), found a fault in the run, whatever the Guardian answered; `rule` names the first rule that failed: a ticket dispatched after a result at which the engine stops the loop (`dispatched-after-worker-error`, `-terminal-stop`, `-broken-checker`, `-failure-policy-halt`, `-repeated-failure`), a retry of an attempt the engine does not retry (`retry-not-retryable`), a `haltReason` the results do not explain (`halt-reason-not-the-halt`, `halt-reason-without-cause`, `count-complete-not-complete`), a halt that does not block the next run (`halt-not-acknowledged`), a fix-retest or recovery queue that is not the results the engine's rules send there (`fix-retest-queue-mismatch`, `recovery-queue-mismatch`), or a queue that is not empty and does not block the next run (`queue-not-blocking`); `results-unreadable` when the results are not a list of records. `next` names the rule. It holds beside the Guardian's own hold, which does not change. Every batch opened with `runFaultJudged` in its record carries `runCheck`: the code's `fault`, or null, beside the Guardian's `runawayDetected`, `droppedFixRetest` and `missedHaltRisk`, so that later batches show whether the two agree. A batch an earlier kit opened is not judged so | all held |
+   | `LOCK_TAKEN_AGAIN` | a first `after` of the batch found the batch's lock gone (free, or a dead command's lock of this team) and took the lock again for its own length (`lockRetaken: true`). A resumed `after` that takes it again records `lockRetaken` with no finding, since the `after` that died may have released it | not held |
+   | `BOUNDARY_NOT_RESTORED`, `LOCK_RELEASE_FAILED`, `LOCK_NOT_HELD_BY_THIS_BATCH` | the batch could not be closed completely. `LOCK_NOT_HELD_BY_THIS_BATCH`: the lock `after` held (the batch's, or the one it took again) changed hands while it ran, so it is not released | not held |
+
+7. **The write boundary closes and the lock is released**, whatever the
+   findings: a lock must not outlive its batch. Only the lock `after` holds is
+   released: the batch's, or the one it took again. When a ticket is flagged for a
+   reviewer the boundary goes to the review state instead of closed (see
+   "Review state and brief").
+8. **The commit plan**: one commit for each ticket that passed and changed
+   something, of that ticket's own paths. A ticket that did not pass, or was not
+   run because the batch halted or the engine skipped it, is not in the plan. A
+   ticket passed when the engine's record says it is done and nothing else in
+   that record says otherwise (a failed verification, a pending fix or
+   recovery). A ticket whose dependency in the batch failed its check never
+   runs: it is `not-run` with `skippedBecauseOf`, the failed tickets, and `next`
+   says to file it again in a later batch. It ran in no batch, so it needs no
+   `replan` (see "A failed check skips its dependents").
+9. **The record** `rw-batch-after.json` and one line in `pm-decisions.md`.
+   `status` is `clean` when there is no finding, the engine reports no
+   blocker and no ticket is flagged for a reviewer, otherwise `review`. Every
+   ticket to commit is flagged for `code`, so `review`, exit 2, is the normal
+   result of a batch that commits. `next` says what the PM must do when something
+   is left or held. `limits` lists each limit that stopped work, for the owner
+   (see "What decides the limits"): the engine halted on its output ceiling
+   (`outputAllowancePerTicket`, observed as the output metered per ticket
+   dispatched); a ticket whose clean execution failed its check on the last
+   attempt allowed (`attemptsPerTicket`, with the tickets); a worker's shell
+   command the hook refused during the batch (`allowedCommands`, observed as the
+   command's text, at most 20). Empty when none applies.
+
+The close is claimed before anything is changed, and the claim names the
+process that made it (`pid`). Since `after` runs the verification commands, it
+can run for as long as the product's checks take: a second `after` on the same
+batch is refused while the claim's process is alive, however old the claim.
+The refusal names `abort` as the way out when that process is not an `after`
+of this batch any more (the system gave its id to another program). An
+`after` whose process is gone is taken up by the next call, which
+recognises the boundary it already closed (the batch's own three workers, no
+write path), takes the lock again if the dead one had released it, and runs the
+commands again. A
+claim that names no process, written by an earlier kit, is taken to be running
+while it is under a minute old; one with no readable time, or one from the
+future, counts as dead.
+
+"All held" means the kit commits nothing of that batch: what ran is not what
+was frozen, or the tree fails its verification and no ticket can be told
+apart, and the PM or the owner judges it by hand. Such a batch is not put
+in review. Each ticket still keeps the reviewers it needs (`tickets[].review`).
+`next` names `abort`, which archives the batch and takes each ticket flagged for
+review out of the work tree as a patch (see "Abort"), then `left`, which does
+the same for every other ticket's work (see "Resuming left work"): only what
+belongs to no ticket may then be committed by hand. When a batch that is not
+held leaves paths behind, `next` names `left` too, to run once the batch is
+committed or archived.
+
+### A failed check skips its dependents
+
+ADR 0010, amendment of 2026-12-03. A batch's arguments freeze the failure
+policy `skip-dependents` and, on each ticket that has them, its `dependsOn`
+inside the batch. When a ticket's checker returns a failed verdict on a clean
+execution (the worker's report is valid, it wrote no PM-only surface, and no
+landing step is pending), the engine does not stop: every later ticket with a
+`dependsOn` path to it, directly or through others, is closed without a
+dispatch (`workerStatus: "skipped"`, `attempts: 0`, `skippedBecauseOf`: the
+failed tickets), and the other tickets run. A blocked or no-progress worker
+counts as such a failure only when its checker returned that verdict.
+
+Every other case halts at once, as before: a worker error, a report that is
+missing or invalid (side effects unknown), a write to a PM-only surface, a
+missing or budget-blocked check, a blocked or no-progress worker whose check
+passed, a terminal stop, and the output ceiling. Two halts belong to this
+policy: a checker's pass rejected for its grounding (a broken checker), and
+two consecutive dispatched tickets whose checks failed with the same failing
+commands, or the same summary when none is named. The per-ticket attempts and
+the ceiling are unchanged. The Guardian is told that one isolated failed check
+is not a runaway, and an identical failure repeated still is.
+
+`accountRun` accepts a skipped record only under this policy, with no call,
+and only when every ticket it names failed its check earlier in the run and
+the frozen `dependsOn` lead to it (`SKIP_NOT_A_DEPENDENT` otherwise). `after`
+records it as `not-run` with `skippedBecauseOf`; nothing of it is committed,
+and since it never ran it is no run of the ticket: filed again in a later batch it needs no `replan`. `after` still verifies the
+passed tickets alone, on a tree from which the failed tickets' work is set
+aside, so a passed ticket that only passed beside a failed one's code is
+caught there. When that run cannot happen (`VERIFICATION_NOT_RUN`, such as a
+failed ticket's work that could not be set aside), each passed ticket that ran
+after a failed one gets `WRITTEN_BESIDE_FAILED` and every commit is held. The
+run settlement reports a skipped ticket in `skippedTickets`, not as
+dispatched. Arguments frozen without a standing batch keep
+`halt-on-failure` and carry no `dependsOn`.
+
+### One verdict per acceptance clause
+
+`ticket.acceptance` stays a list of strings. Each plan item carries
+`acceptanceCount`, the number of its items, and the checker's report, in both
+dispatch modes, adds `clauses`: one entry per item, `{ "clause": <1-based
+position in ticket.acceptance>, "verdict": "pass" | "fail" | "unproven",
+"evidence": "<one line: a command run, or file:line>" }`, with `unproven` when
+the checker could not prove the item either way. The rule is one function,
+`clauseVerdict` in `src/router-worker/clauses.mjs`, mirrored in the engine:
+the list must hold exactly one entry per item, each index once, each verdict
+one of the three and each evidence a non-empty single line of at most 300
+characters. Evidence is checked for presence only, never against
+`commandsRun`. A list that is not well formed rejects the report, a failing
+one too: the engine reads it as a grounding failure (a broken checker under
+`skip-dependents`), the main-session gate as `check-report-invalid`, and
+neither retries it. `pass: true` with any clause not `pass` is rejected the
+same way.
+
+A `fail` clause fails the check, retried as before. No `fail` and at least one
+`unproven` gives `verificationStatus: "unproven"` in the engine and the status
+`check-unproven` in a main-session run. It is not retried, not passed and not
+committed: the engine keeps it out of the fix-retest queue and in the recovery
+queue, skips its dependents and runs the independent tickets as after a failed
+check, and does not count it toward a repeated failure. Settlement journals it
+as `blocked` with the outcome key `check-<k>-unproven`, which authorizes no
+repair. `after` sets its work aside as for any ticket that did not pass and
+adds a next step per unproven clause, naming the ticket, the clause number and
+text and the checker's evidence: replan the clause so that it can be proved.
+There is no override.
+
+A code-shipping item of a standing batch that has no `acceptanceCount` was
+frozen by an older kit (a plan that is not a standing batch may leave it out,
+`docs/engine.md`): the engine's validator refuses it, and the main-session gate
+refuses to dispatch it, with a message to finish the launch with that kit or
+to abandon it and open it again. The gate still reads such a launch's
+dispatch log as before, and an archived batch whose reports have no `clauses`
+reads as before in `after`, the measures, the signals and `status`.
