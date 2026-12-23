@@ -1819,6 +1819,11 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   timed out is kept unclaimed and nothing is printed to dispatch (exit 2).
   Brief again, or send that brief as it stands with
   `review-brief --reviewer R --instance <root> --dispatch`.
+- **Lifecycle entry.** With the setting frozen on, a `review-brief` that made
+  a reviewer call, or prints an internal prompt, names on standard error the
+  `- Review:` line its lifecycle entry needs, by the attempt the verdict has or
+  will get, and the `lifecycle-entry.mjs open` command. The kit does not write
+  the entry. With the setting frozen off nothing is added.
 - **`review`.** `review --transcript` and `review --no-answer` refuse a brief
   whose current claim is external, and, while routing is on, one with no
   claim; after the fallback claim they work as before, with both internal
@@ -1916,7 +1921,8 @@ offline on transcript fixtures.
   `REVIEW_BRIEF_NOT_FOUND`; and its `Read` tool calls of the absolute path of each flagged file
   that is text or media evidence it. A `Read` counts only when the
   `tool_result` with its `tool_use_id` is in the transcript and is not an
-  error. One such `Read` evidences a media file, a PDF read with `pages`
+  error, and both stand before the message that holds the report: a file, or the
+  brief, read only after it is not evidence for it. One such `Read` evidences a media file, a PDF read with `pages`
   included. The `Read`s of a text file, taken together, must cover every line
   of it: a `Read` covers the lines from its `offset` (1 when absent; 0 is read
   as 1) through `offset + limit - 1`, and 2,000 lines when it has no `limit`,
@@ -1929,11 +1935,12 @@ offline on transcript fixtures.
   report need not list them as read. The refusal names each file with the
   first line no `Read`
   covered, or as not opened. The report is the last fenced `json` block of the
-  last assistant message; a `REPORT.json` given must be equal to it.
+  last assistant message where that block is a JSON object, so a message after
+  the report does not hide it; a `REPORT.json` given must be equal to it.
   When that message holds a `SubagentHandback` call (Claude Code 2.1.333
   returns a subagent's report as its `message` input), only that input is
   read, not the text beside it; otherwise its text blocks are, and
-  `REVIEW_NO_REPORT` names the blocks the message holds.
+  `REVIEW_NO_REPORT` names the blocks the last message holds.
 - **`--agent <id>` in the place of `--transcript`**, in `review`, `periodic`,
   `outside` and `scan`: the agent id the Agent tool returned names the file
   `<projects>/*/*/subagents/agent-<id>.jsonl`. Exactly one file must match;
@@ -2410,7 +2417,8 @@ one that named every reviewer of its list.
   counted once. A final line is `accepted`, `not-obtained` or
   `nothing-to-review`. A refused attempt counts nothing.
 - **Due.** `before` refuses with `PERIODIC_REVIEW_DUE` while any reviewer's count
-  is at the interval or above, and names the commands. It checks this after the
+  is at the interval or above, and names the commands. A smoke batch is exempt.
+  It checks this after the
   settlement of earlier batches, so a PM settles first.
 - **Scope.** `periodic-brief --reviewer R` runs only between batches (no
   `rw-batch.json` or `rw-batch-after.json`) and only when R is due. Its scope is
@@ -2430,9 +2438,26 @@ one that named every reviewer of its list.
 - **Review state.** The first brief arms the review state of the write
   boundary with `periodic: true` and the period id (`periodic-<time>`) as its
   run id; the hook bounds the reviewers as in a batch review. While it is open
-  no batch, switch or change of limits starts; `settle` of an archived batch
-  still runs. It closes when no reviewer is due any more. `abort` ends it; the
-  review is then still due.
+  no batch but a smoke, no switch and no change of limits starts; `settle` of an
+  archived batch still runs. It closes when no reviewer is due any more. `abort`
+  ends it when no batch is open; the review is then still due.
+- **A smoke batch beside it.** A batch whose one ticket is `SMOKE-<n>` and
+  writes only a smoke note ([smoke.md](smoke.md), "The steps") opens, runs and
+  settles while the periodic review is open. Any other batch waits. The
+  boundary of the smoke keeps the review's id and reviewers in `suspended`, and
+  the hook bounds those reviewers all along.
+  When the smoke closes, is aborted or could not start, the boundary is the
+  review's again, byte for byte. The smoke's commit enters neither the count
+  nor a brief. `periodic-brief` and `periodic` refuse while the smoke is open; a
+  reviewer dispatched before it is judged after it. `before` refuses a `runId`
+  that is the review's id, in any case of its letters. An open outside review or
+  deepening scan holds a smoke batch as it holds any other.
+- **A renamed wrapper.** The hook bounds the reviewers under the names the
+  review was opened with. `periodic-brief`, `outside-brief` and `scan-brief`
+  make no brief for a reviewer of the open review whose wrapper has another name
+  in the roster since. Restore the name in the roster and its wrapper file, or
+  end the review with `abort` and brief again: the new review holds the
+  roster's names. A dispatch made under the old name is still judged.
 - **Nothing to review.** When every counted ticket was passed by R's triggered
   reviews, `periodic-brief` records `nothing-to-review` at once and prints the
   line instead of a brief.
@@ -2441,7 +2466,7 @@ one that named every reviewer of its list.
   each text or media file, every rule per ticket, RED only with a failed rule,
   a fix and a control per failed rule). A refused report is briefed and
   dispatched once more, to a new agent as in a batch review; the second
-  failure, or `--no-answer` twice, is
+  failure, or `--no-answer` twice with a new brief between, is
   `not-obtained`. Attempts are counted per reviewer over the same pending
   commits, so an `abort` between them, which gives the review a new period id,
   does not reset the count.
@@ -2454,6 +2479,15 @@ one that named every reviewer of its list.
   judgment and says to brief again, and the new brief is then made with the
   files as they stand; or when the earlier kit made it (no `links` on its
   tickets).
+- **No answer.** B3 differs here, and for an outside review and a deepening
+  scan: `--no-answer` is also accepted when every transcript that carries the
+  latest brief holds no report, as for a reviewer that was stopped. The kit
+  reads the transcripts to decide; the PM's reason is only recorded. One
+  transcript with a closed fenced `json` block where the kit reads a report
+  refuses it and is named, also when the block is malformed or a list, and
+  when other messages follow it. The refusal says which transcript to
+  judge with `--transcript`: the earliest dispatch that carries the brief. The line records the first such transcript,
+  and the attempt is used.
 - **Holds nothing.** No commit is touched. Each RED or AMBER ticket of an
   accepted report is a finding, with its commits, failed rules, fix and proposed
   control, for the PM to file as a ticket. Owner answer of 2026-11-20: a review
@@ -2501,7 +2535,8 @@ periodic review does, with these differences.
   Architect's only (`--reviewer architect` is accepted, since the kit's
   shared messages may give it).
 - **Review state.** The brief arms the review state as a periodic brief does,
-  with the scan id (`scan-<time>`): while it is open no batch opens, until the
+  with the scan id (`scan-<time>`): while it is open no batch opens, a smoke
+  included, until the
   Architect has an outcome; `abort` ends it and the scan stays due.
 - **Brief.** Heading `# Deepening scan brief: architect, scan <id>, attempt
   <n>`, kept in `reviews/briefs/<scan id>/architect-<n>.md`. It holds the
@@ -2864,6 +2899,11 @@ with `team-mode.mjs boundary` (mode-switch.md, "Rebuilding the write boundary").
 
 A "before" that finds this team's lock with no batch record, or a boundary
 that is not closed, refuses and names `abort`.
+
+When the batch is a smoke that ran beside an open periodic review, `abort`
+gives the boundary back to that review: `boundary` is `periodic-review-open`
+and `next` says so. The same holds for a smoke's "before" that died. A second
+`abort`, with no batch open, ends the review.
 
 Its output's `lockReleased` is `true` when it released this team's lock,
 `"already-free"` when no lock was held (`after` releases it when it closes a
@@ -3336,7 +3376,7 @@ configuration. With exit 1 it prints one line per finding on stderr,
 `PLAN_CHECK_REFUSED <rule> <ticket>: <text>`, which no other outcome prints,
 and one line per field problem, `BATCH_REFUSED <the reason before gives>`,
 also for a ticket the rules cannot read (exit 2).
-A draft that passes is complete: a sample with only some of the fields exits 1.
+A draft that passes is complete: a readable sample with only some of the fields exits 1.
 Checks that need the product, the lock or the owner's confirmations stay with `before`.
 The draft may come before or after `--instance <instance-root>`, so the
 command serves as the check of a lesson clause (`docs/lessons-enforced.md`),

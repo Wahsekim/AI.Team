@@ -117,27 +117,42 @@ export function standBoundary({ teamRoot, productRoot, wrappers, hookPath, todoH
   writeFileSync(path, JSON.stringify(withPrintHook(withExitHook(withTodoHook(guarded, todoHookPath), exitHookPath), printHookPath), null, 2) + '\n');
 }
 
+const workersOf = boundary => Object.entries(boundary.wrappers).filter(([, entry]) => DUTIES.includes(entry.duty));
+const closedWorkers = boundary => workersOf(boundary).map(([name, entry]) => [name, { duty: entry.duty, writePaths: [], commands: [] }]);
+const reviewerEntries = reviewers => Object.entries(reviewers).map(([reviewer, name]) => [name, { duty: 'review', reviewer, writePaths: [], commands: [], teamWritePaths: REVIEW_TEAM_WRITES[reviewer] ?? [] }]);
+const reviewBody = ({ productRoot, teamRoot, runId, periodic, suspended, workers, reviewers }) => ({ schemaVersion: 1, state: 'review', runId, ...(periodic ? { periodic: true } : {}), ...(suspended ? { suspended } : {}), productRoot, teamRoot,
+  wrappers: Object.fromEntries([...workers, ...reviewerEntries(suspended?.reviewers ?? {}), ...reviewerEntries(reviewers)]) });
+// Each reviewer the boundary holds, with its wrapper.
+export const reviewersOf = boundary => Object.fromEntries(Object.entries(boundary.wrappers).filter(([, entry]) => entry.duty === 'review').map(([name, entry]) => [entry.reviewer, name]));
+// The review between batches a smoke batch runs beside: its id and reviewers stay in the boundary, which closeBoundary gives back to it.
+const suspendedOf = boundary => boundary.periodic ? { runId: boundary.runId, reviewers: reviewersOf(boundary) } : boundary.suspended;
+
 // A batch opens in a standing team: the closed boundary becomes the batch's, with the exec worker's write
 // paths. The wrappers and the product are the ones the closed boundary already names; nothing else is trusted.
-// `execCommands`: the Git moves and deletions the tickets declare, for the exec worker only.
-export function openBoundary({ teamRoot, productRoot, writePaths, commands = [], execCommands = [] }) {
+// `execCommands`: the Git moves and deletions the tickets declare, for the exec worker only. `besideReview`: the id of the one
+// review between batches the batch was approved to open over, whose reviewers stay judged.
+export function openBoundary({ teamRoot, productRoot, writePaths, commands = [], execCommands = [], besideReview = null }) {
   const closed = readBoundary(teamRoot);
-  need(closed && closed.productRoot === productRoot && stateOf(closed) === 'closed', 'The team has no closed write boundary for this product; a batch may be open or in review, or the boundary was changed');
+  need(closed && closed.productRoot === productRoot && (stateOf(closed) === 'closed' || (closed.periodic === true && closed.runId === besideReview)), 'The team has no closed write boundary for this product; a batch may be open or in review, or the boundary was changed');
   need(Array.isArray(writePaths) && writePaths.length > 0 && writePaths.every(path => typeof path === 'string' && path), 'A batch needs at least one write path');
   need([commands, execCommands].every(list => Array.isArray(list) && list.every(command => typeof command === 'string' && command)), 'The commands of a batch must be a list of commands');
   // The Guardian reads; the two workers that run the verification commands are approved for them.
   const runs = { exec: [...commands, ...execCommands], check: commands, guard: [] };
-  const body = { schemaVersion: 1, state: 'batch', productRoot, wrappers: Object.fromEntries(Object.entries(closed.wrappers).map(([name, entry]) => [name, { duty: entry.duty, writePaths: entry.duty === 'exec' ? [...new Set(writePaths)].sort() : [],
-    commands: [...new Set(runs[entry.duty])].sort() }])) };
+  const suspended = suspendedOf(closed);
+  const body = { schemaVersion: 1, state: 'batch', ...(suspended ? { suspended, teamRoot: closed.teamRoot } : {}), productRoot, wrappers: Object.fromEntries([...workersOf(closed).map(([name, entry]) => [name, { duty: entry.duty, writePaths: entry.duty === 'exec' ? [...new Set(writePaths)].sort() : [],
+    commands: [...new Set(runs[entry.duty])].sort() }]), ...reviewerEntries(suspended?.reviewers ?? {})]) };
   writeFileSync(join(teamRoot, BOUNDARY_FILE), JSON.stringify({ ...body, digest: digest(body) }, null, 2) + '\n');
-  return { digest: digest(body), wrappers: Object.fromEntries(Object.entries(body.wrappers).map(([name, entry]) => [entry.duty, name])) };
+  return { digest: digest(body), wrappers: Object.fromEntries(workersOf(body).map(([name, entry]) => [entry.duty, name])) };
 }
-// The batch or its review is over, or could not start: no worker may write again, and the reviewers leave the boundary.
-export function closeBoundary({ teamRoot }) {
+// The batch or its review is over, or could not start: no worker may write again, and the reviewers leave the boundary, but for
+// those of a review between batches it ran beside, which is open again. Only a caller that gives `periodic` ends such a review.
+export function closeBoundary({ teamRoot, periodic = false }) {
   const open = readBoundary(teamRoot);
   need(open, 'The write boundary is missing or was changed');
-  const body = { schemaVersion: 1, state: 'closed', productRoot: open.productRoot, wrappers: Object.fromEntries(Object.entries(open.wrappers).filter(([, entry]) => entry.duty !== 'review')
-    .map(([name, entry]) => [name, { duty: entry.duty, writePaths: [], commands: [] }])) };
+  if (open.periodic && !periodic) return;
+  const { productRoot, suspended } = open, workers = closedWorkers(open);
+  const body = suspended ? reviewBody({ productRoot, teamRoot: open.teamRoot, ...suspended, periodic: true, workers })
+    : { schemaVersion: 1, state: 'closed', productRoot, wrappers: Object.fromEntries(workers) };
   writeFileSync(join(teamRoot, BOUNDARY_FILE), JSON.stringify({ ...body, digest: digest(body) }, null, 2) + '\n');
 }
 // ADR 0011, decision 4: a batch whose changes need a review. The workers write and run nothing; each reviewer
@@ -146,12 +161,10 @@ export function closeBoundary({ teamRoot }) {
 export function reviewBoundary({ teamRoot, runId, reviewers, periodic = false }) {
   const open = readBoundary(teamRoot);
   need(open && (periodic ? ['closed', 'review'] : ['batch', 'review']).includes(stateOf(open)), periodic ? 'The write boundary is missing, was changed, or a batch is open' : 'The write boundary is missing, was changed, or no batch is open');
-  const workers = Object.entries(open.wrappers).filter(([, entry]) => DUTIES.includes(entry.duty));
+  const workers = closedWorkers(open);
   need(Object.values(reviewers).every(name => typeof name === 'string' && name && !workers.some(([worker]) => worker === name)) && new Set(Object.values(reviewers)).size === Object.keys(reviewers).length,
     'Each reviewer needs a wrapper of its own, which is not a worker\'s');
-  const body = { schemaVersion: 1, state: 'review', runId, ...(periodic ? { periodic: true } : {}), productRoot: open.productRoot, teamRoot: realpathSync(teamRoot), wrappers: Object.fromEntries([
-    ...workers.map(([name, entry]) => [name, { duty: entry.duty, writePaths: [], commands: [] }]),
-    ...Object.entries(reviewers).map(([reviewer, name]) => [name, { duty: 'review', reviewer, writePaths: [], commands: [], teamWritePaths: REVIEW_TEAM_WRITES[reviewer] ?? [] }])]) };
+  const body = reviewBody({ productRoot: open.productRoot, teamRoot: realpathSync(teamRoot), runId, periodic, suspended: periodic ? undefined : suspendedOf(open), workers, reviewers });
   writeFileSync(join(teamRoot, BOUNDARY_FILE), JSON.stringify({ ...body, digest: digest(body) }, null, 2) + '\n');
   return { digest: digest(body) };
 }
@@ -183,8 +196,9 @@ export function boundaryGap({ teamRoot, productRoot, wrappers }) {
   const boundary = readBoundary(teamRoot);
   if (!boundary) return 'no write boundary is armed, or it was changed after arming';
   if (boundary.productRoot !== productRoot) return 'the write boundary was armed for another product root';
-  const named = Object.fromEntries(Object.entries(boundary.wrappers).map(([name, entry]) => [entry?.duty, name]));
-  if (Object.keys(boundary.wrappers).length !== DUTIES.length || DUTIES.some(duty => named[duty] !== wrappers[duty])) return 'the write boundary names other wrappers than the roster';
+  // The reviewers of an open review between batches are in it beside the three workers.
+  const workers = Object.entries(boundary.wrappers).filter(([, entry]) => !(boundary.periodic && entry?.duty === 'review')), named = Object.fromEntries(workers.map(([name, entry]) => [entry?.duty, name]));
+  if (workers.length !== DUTIES.length || DUTIES.some(duty => named[duty] !== wrappers[duty])) return 'the write boundary names other wrappers than the roster';
   const settings = ['.claude/settings.json', '.claude/settings.local.json'].map(file => {
     try { return JSON.parse(readFileSync(join(teamRoot, file), 'utf8')); } catch { return null; }
   });

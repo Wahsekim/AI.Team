@@ -180,7 +180,7 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
     if (intact(kept, 'batch-resolved') && kept.afterDigest === after.digest) return kept;
     need(!kept || (kept.stage === 'batch-resolving' && kept.runId === batch.runId && kept.afterDigest === after.digest && Array.isArray(kept.removed)), `${RESOLUTION_FILE} cannot be read, or belongs to another batch. ${ABANDON}`);
     const boundary = readBoundary(instance);
-    need(boundary && ((stateOf(boundary) === 'review' && boundary.runId === batch.runId) || (kept && stateOf(boundary) === 'closed')), 'No batch is in review in this team: resolve follows the reviews of a flagged batch');
+    need(boundary && ((stateOf(boundary) === 'review' && boundary.runId === batch.runId) || (kept && (boundary.periodic || stateOf(boundary) === 'closed'))), 'No batch is in review in this team: resolve follows the reviews of a flagged batch');
     // ADR 0012, decision 5: resolve finalizes each provisional review, before the verdicts are read, and only once no reviewer
     // is still to judge: a refusal leaves the PM its objection to every provisional review.
     if (!kept) settleOpen({ instance, batch, after, cause: 'resolve', ready: () => requireJudged(instance, batch, after) });

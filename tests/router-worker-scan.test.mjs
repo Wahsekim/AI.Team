@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
+import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
 import { abortBatch } from '../src/router-worker/batch.mjs';
 import { scanBrief, judgeScan, recordScanNoAnswer, scanDue, SCAN_INTERVAL } from '../src/router-worker/review-periodic.mjs';
 import { renderScan } from '../src/router-worker/scan.mjs';
@@ -228,7 +229,7 @@ test('the excerpt names the pinned upstream files, and their digests match the l
   for (const [path, sha] of named) assert.equal(lock.files[path], sha, `${path} changed upstream since the excerpt was written: review config/router-worker/scan-method.md, then record the new digest`);
 });
 
-test('a smoke batch\'s commit is not counted toward the deepening scan', async t => {
+test('a smoke batch\'s commit is not counted toward the deepening scan and does not enter its brief', async t => {
   const f = team(t), { open } = await committed(f, [ticket('US-01', ['src/one.js'])]);
   assert.equal(settle(f, open.runId).errors, undefined);
   const before = f.pending(), smoke = [ticket('SMOKE-1', ['docs/kit-smoke/migrations/session-note-20261202t100001.md'])];
@@ -241,4 +242,34 @@ test('a smoke batch\'s commit is not counted toward the deepening scan', async t
   assert.equal(settle(f, smoked.runId).errors, undefined);
   assert.equal(done.commits.length, 1);
   assert.equal(f.pending(), before);
+  byHand(f, SCAN_INTERVAL - before, 0);
+  const made = f.scanBrief();
+  assert.equal(made.record.counted.length, SCAN_INTERVAL); assert.ok(!made.record.counted.includes(done.commits[0].sha));
+  assert.ok(!made.record.tickets.some(item => item.id === 'SMOKE-1' || item.changedPaths.includes(smoke[0].paths[0])));
+  assert.match(made.brief, /^- lib \(49 tickets\)/m); assert.doesNotMatch(made.brief, /^- docs \(|SMOKE-1|session-note/m);
+});
+
+test('a commit whose delivery was recorded abandoned is not counted toward the deepening scan and does not enter its brief', async t => {
+  const f = team(t), kept = await committed(f, [ticket('US-01', ['src/one.js'])]);
+  assert.equal(settle(f, kept.open.runId).errors, undefined);
+  const dropped = await committed(f, [ticket('US-02', ['dropped/two.js'])]);
+  assert.equal(settle(f, dropped.open.runId).errors, undefined);
+  assert.equal(f.pending(), 2);
+  assert.equal(recordDelivery({ ...f.common, runId: dropped.open.runId, state: 'abandoned', note: 'scratch branch deleted' }).errors, undefined);
+  assert.equal(f.pending(), 1);
+  byHand(f, SCAN_INTERVAL - 1, 0);
+  const made = f.scanBrief();
+  assert.equal(made.record.counted.length, SCAN_INTERVAL); assert.ok(!made.record.counted.includes(dropped.done.commits[0].sha));
+  assert.ok(!made.record.tickets.some(item => item.id === 'US-02' || item.changedPaths.includes('dropped/two.js')));
+  assert.match(made.brief, /^- src \(1 ticket\)/m); assert.doesNotMatch(made.brief, /^- dropped \(|dropped\/two\.js/m);
+});
+
+test('a smoke batch waits for an open deepening scan, and the refusal says that one no-answer does not end it', async t => {
+  const f = await counted(t);
+  assert.equal(f.scanBrief().errors, undefined);
+  const held = refusal(await f.before(batchOf(ticket('SMOKE-1', ['docs/kit-smoke/note-20261202t100001.md'])))).reason;
+  assert.match(held, /A smoke batch waits for it too/);
+  assert.match(held, /rw-batch\.mjs scan --no-answer "<reason>" --instance <instance-root> records one failed attempt.*brief again.*second failed attempt.*not obtained/);
+  assert.equal(f.silent('the dispatch left no transcript').outcome, 'refused');
+  assert.match(refusal(await f.before(batchOf(ticket('SMOKE-1', ['docs/kit-smoke/note-20261202t100001.md'])))).reason, /is not over/);
 });

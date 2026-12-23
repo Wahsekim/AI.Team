@@ -53,9 +53,9 @@ const internalBrief = (result, attempt = 1) => {
 };
 
 // The open batch frozen with the setting on and released, as a released kit freezes it; `after` names the resealed batch.
-function released(f) {
+function released(f, over = {}) {
   const reseal = (file, change) => { const { digest: _old, ...body } = change(JSON.parse(f.read(file))); writeFileSync(join(f.root, file), JSON.stringify({ ...body, digest: digest(body) }, null, 2) + '\n'); };
-  const setting = { ...DEFAULT_SETTING, released: true, profiled: true };
+  const setting = { ...DEFAULT_SETTING, released: true, profiled: true, ...over };
   reseal(BATCH_FILE, batch => ({ ...batch, externalReviewer: { setting, digest: digest(setting) } }));
   const batchDigest = JSON.parse(f.read(BATCH_FILE)).digest;
   reseal(AFTER_FILE, after => ({ ...after, batchDigest }));
@@ -110,6 +110,32 @@ test('a second review-brief for the same brief launches nothing', async t => {
   assert.equal(r.s.callsOf().length, 1);
   assert.equal(r.claims('security').length, 1); assert.equal(r.claims('architect').length, 1);
   assert.equal(briefsOf(r.f.root, 'security', r.open.runId).length, 1);
+});
+
+test('with the external reviewer on, review-brief names the lifecycle entry of the call, by the attempt the verdict has, and the command that opens it', async t => {
+  const r = await routed(t, { calls: [answered('refused')] }), first = await r.route('security');
+  internalBrief(first); assert.ok(first.entry.includes(`"${r.open.runId} security attempt 1"`), first.entry);
+  assert.equal(r.f.judge('security', transcriptOf(r.f, first, { report: { ...reportOf(first), items: [] } })).attempt, 1);
+  const second = await r.route('security');
+  assert.ok(second.entry.includes(`"${r.open.runId} security attempt 2"`), second.entry);
+  const external = await routed(t), done = await external.route('security');
+  assert.equal(done.verdict.provider, 'codex');
+  assert.ok(done.entry.includes(`"${external.open.runId} security attempt ${done.verdict.attempt}"`), done.entry);
+  // The entries the engine's block takes are written: the counter is past them.
+  writeFileSync(join(r.f.root, 'agents/lifecycle.md'), r.f.read('agents/lifecycle.md').replace(/(Next NNN to assign: \*\*)\d+/, '$1050'));
+  const command = /node kit\/scripts\/lifecycle-entry\.mjs open .*$/.exec(first.entry)[0].replace('<instance-root>', '.').replace('<tokens>', '90000').replace('<n>', '2');
+  const run = spawnSync('sh', ['-c', command], { cwd: r.f.root, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(r.f.read('agents/lifecycle.md'), new RegExp(`^- Review: ${r.open.runId} security attempt 1$`, 'm'));
+});
+
+test('rw-batch.mjs review-brief prints the lifecycle entry on standard error, beside the prompt', async t => {
+  const f = live(t), { open } = await twoTickets(f);
+  released(f, { roles: ['architect'] });
+  const cli = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'review-brief', '--reviewer', 'security', '--instance', f.root], { encoding: 'utf8' });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.stderr, new RegExp(`lifecycle-entry\\.mjs open .*--review "${open.runId} security attempt 1"`));
+  assert.doesNotMatch(cli.stdout, /lifecycle-entry/, 'the prompt is dispatched unchanged');
 });
 
 test('a second review-brief naming a ticket the kept brief lacks is refused; the first command again prints the kept brief', async t => {
@@ -210,7 +236,7 @@ test('a brief whose verification failed is unclaimed and launches nothing; --dis
   writeFileSync(join(r.f.base, 'gate-fails'), '');
   const kept = await r.route('security');
   assert.match(kept.notice, /failed or timed out when this brief was made/); assert.match(kept.unclaimed, /Nothing launched.*--dispatch/);
-  assert.equal(kept.prompt, undefined); assert.deepEqual(r.claims('security'), []);
+  assert.equal(kept.prompt, undefined); assert.equal(kept.entry, undefined, 'no call, no entry'); assert.deepEqual(r.claims('security'), []);
   assert.match(refusal(await r.route('security', { tickets: ['US-02'], dispatch: true }))?.reason ?? 'not refused', /does not hold US-02;/); assert.deepEqual(r.claims('security'), []);
   const sent = await r.route('security', { dispatch: true });
   internalBrief(sent);

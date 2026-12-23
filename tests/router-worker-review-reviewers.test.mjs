@@ -78,7 +78,7 @@ test('a reviewer the periodic list does not name is never due: before waits for 
   const { f, next, transcriptOf } = await twentyFive(t), { periodicBrief, judgePeriodic } = await from('src/router-worker/review-periodic.mjs');
   const refused = (await next()).errors?.[0];
   assert.equal(refused?.code, 'PERIODIC_REVIEW_DUE');
-  assert.match(refused.reason, /: security \(25 committed tickets since its last\), architect \(25 committed tickets since its last\)\. No batch opens/);
+  assert.match(refused.reason, /: security \(25 committed tickets since its last\), architect \(25 committed tickets since its last\)\. No batch but a smoke opens/);
   for (const reviewer of ['security', 'architect']) {
     const judged = judgePeriodic({ ...f.common, reviewer, transcript: transcriptOf(f, periodicBrief({ ...f.common, reviewer })), projectsRoot: f.projectsRoot });
     assert.equal(judged.outcome, 'accepted', JSON.stringify(judged));

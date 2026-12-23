@@ -43,6 +43,9 @@ The sensitive paths come from the newest archived batch, or `--sensitive`.
 not the top of a Git repository, the product's default branch and an empty
 `allowedCommands`, and says what to do.
 
+An open or due periodic review does not hold the smoke, and the smoke does not
+end or change it. An open outside review or deepening scan does hold it.
+
 Then follow the steps it prints: `before SMOKE-BATCH.json --receipt`, the
 Workflow tool by the receipt's `scriptPath`, `after`, `reconcile-run.mjs`,
 `review-brief` (with its `--ticket`) and `review` for each reviewer, `resolve`, `commit`,
@@ -58,7 +61,9 @@ the elective reviews, and `commit` does not wait for one that was never
 briefed. `verify` then fails `reviewers-required`.
 
 - Before `resolve`, the missing review can still be made: run its
-  `review-brief --ticket SMOKE-<n>` step and the steps after it.
+  `review-brief --ticket SMOKE-<n>` step and its dispatch and `review` steps.
+  Complete only the outstanding reviews, then continue with `resolve`: a brief
+  for a review already accepted is refused.
 - `resolve` closes the batch's reviews, so after it only another smoke gives
   the evidence. Finish this one first: `commit`, then `settle`. If the product
   has a remote at `settle`, record the final delivery of its commit before the
