@@ -62,9 +62,11 @@ budget per ticket. Those come from the team.
    committed merged or abandoned (see "Delivery after settle"), limits that are
    valid and are the ones the last ledger line binds (see "What decides the
    limits"), a valid review trigger list (see "Review triggers"), no batch in
-   review, and both reviewers staffed: the roster names a wrapper for
-   `security` and for `architect` whose file declares that same name (owner
-   decision of 2026-11-20). No ticket of the batch is blocked by an escalation
+   review, and every reviewer staffed: the roster names a wrapper for
+   `security`, for `architect` and for `code` whose file declares that same
+   name (owner decision of 2026-11-20). A team installed before the kit had
+   the `code` reviewer gets it with `node kit/scripts/install-code-reviewer.mjs
+   <instance-root>` ([upgrade.md](../../upgrade.md)). No ticket of the batch is blocked by an escalation
    the owner has not acknowledged (see "Review verdict, commit gate and
    escalation"; refused with `TICKET_ESCALATED`).
 
@@ -573,7 +575,9 @@ change.
    `replan` (see "A failed check skips its dependents").
 9. **The record** `rw-batch-after.json` and one line in `pm-decisions.md`.
    `status` is `clean` when there is no finding, the engine reports no
-   blocker and no ticket is flagged for a reviewer, otherwise `review`. `next` says what the PM must do when something
+   blocker and no ticket is flagged for a reviewer, otherwise `review`. Every
+   ticket to commit is flagged for `code`, so `review`, exit 2, is the normal
+   result of a batch that commits. `next` says what the PM must do when something
    is left or held. `limits` lists each limit that stopped work, for the owner
    (see "What decides the limits"): the engine halted on its output ceiling
    (`outputAllowancePerTicket`, observed as the output metered per ticket
@@ -1520,7 +1524,7 @@ The list has two parts of the same shape:
 
 | Part | File | Owner |
 |---|---|---|
-| General | `kit/config/router-worker/review.json`: the reviewers (`security`, `architect`), those of them that take the periodic review (`periodic`), and the kit's triggers and rules, ids starting with `kit.` | the kit |
+| General | `kit/config/router-worker/review.json`: the reviewers (`security`, `architect`, `code`), those of them that take the periodic review (`periodic`), and the kit's triggers and rules, ids starting with `kit.` | the kit |
 | Project | `profiles/review.json` in the team's folder, instantiated by bootstrap from `kit/profiles/review.template.json` (empty); ids never start with `kit.` | Security and Architect propose, the owner confirms |
 
 The project part may also hold `generated`: glob patterns of files a tool
@@ -1546,7 +1550,10 @@ with the removed triggers. The kit's triggers: a
 dependency manifest, lock file or registry setting (Security and Architect), a
 path containing auth, session, token, crypto, secret or credential (Security), a
 database migration (Architect and Security), a CI or deployment file at any
-depth (Security), lint and test configuration (Architect). `auth` also flags
+depth (Security), lint and test configuration (Architect), and every changed
+path (`kit.every-change`, `code`). So every ticket that will be committed has a
+reviewer (amendment of 2026-12-22), and a `code` review not obtained holds
+every ticket of the batch. `auth` also flags
 paths such as `author.md`: a substring over-flags, which costs a review, where
 a narrower pattern would miss `oauth/` or `authz.js`.
 
@@ -1581,7 +1588,8 @@ a narrower pattern would miss `oauth/` or `authz.js`.
 - **"before"** records the reviewers' wrappers in the batch record
   (`reviewWrappers`, reviewer to wrapper name), read from the roster like the
   workers'.
-- **"after"**, when any ticket is flagged, writes the write boundary in the
+- **"after"**, when any ticket is flagged, which is every batch with a ticket to
+  commit, writes the write boundary in the
   `review` state instead of closed (see
   [write-boundary.md](write-boundary.md#a-standing-team-adr-0010-decision-12)).
   The lock is still released. `status` is `review`, the ledger line names the
@@ -2406,7 +2414,7 @@ one that named every reviewer of its list.
   rules, with the ADRs and the review protocol.
 - **Review state.** The first brief arms the review state of the write
   boundary with `periodic: true` and the period id (`periodic-<time>`) as its
-  run id; the hook bounds both reviewers as in a batch review. While it is open
+  run id; the hook bounds the reviewers as in a batch review. While it is open
   no batch, switch or change of limits starts; `settle` of an archived batch
   still runs. It closes when no reviewer is due any more. `abort` ends it; the
   review is then still due.

@@ -17,7 +17,7 @@ import { briefsOf, verdictsOf } from '../src/router-worker/review-judge.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { VERDICTS_FILE, BATCH_FILE, AFTER_FILE, REVIEW_FILE } from '../src/router-worker/batch.mjs';
 import { git, afterBatch } from './fixtures/router-worker/standing-team.mjs';
-import { live, ticket, runBatch, engineRun, transcriptOf, reportOf, failing, refusal, checker } from './fixtures/router-worker/review.mjs';
+import { live, ticket, runBatch, engineRun, transcriptOf, reportOf, failing, refusal, checker, codePassed } from './fixtures/router-worker/review.mjs';
 import { SECRET } from './fixtures/router-worker/dialogue.mjs';
 import { setup, turn, until } from './support/codex-harness.mjs';
 import { SYNTHETIC, at } from './support/external-synthetic.mjs';
@@ -253,6 +253,7 @@ test('the next batch tries external again after a failed batch', async t => {
   const failed = await r.route('security');
   internalBrief(failed); assert.ok(r.state().failure, 'the batch failure is set');
   assert.equal(r.f.judge('security', transcriptOf(r.f, failed)).outcome, 'accepted');
+  codePassed(r.f);
   assert.equal(r.f.resolve().errors, undefined); assert.equal(r.f.commit().errors, undefined);
   git(r.f.product, 'checkout', '-q', '--', '.'); git(r.f.product, 'clean', '-fdq');
   assert.equal(markNotMetered({ ...r.f.common, reason: 'not measured in this test', runId: r.open.runId }).errors, undefined);
@@ -280,6 +281,7 @@ function resumedBatch() {
     const { open: one } = await runBatch(f, [ticket('US-01', [PATH], SENSITIVE)], { [PATH]: `// ${MARK}\n` });
     const made = f.brief('security');
     assert.equal(f.judge('security', transcriptOf(f, made, { report: failing(reportOf(made), 'US-01', SECRET) })).outcome, 'accepted');
+    codePassed(f);
     assert.equal(f.resolve().errors, undefined); assert.equal(f.commit().errors, undefined);
     git(f.product, 'checkout', '-q', '--', '.'); git(f.product, 'clean', '-fdq');
     assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: one.runId }).errors, undefined);

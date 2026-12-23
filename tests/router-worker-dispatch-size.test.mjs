@@ -35,11 +35,14 @@ import { live, ticket, batchOf, runBatch } from './fixtures/router-worker/review
 // 2026-12-23: a team is staffed with the code reviewer, so the args name one more wrapper of the team (+24 bytes, measured), and
 // the record's frozen review list names the periodic reviewers (+92 on record with the wrapper's name, measured). Each args and
 // record ceiling raised by that amount. No worker receives either: exec and check are as they were.
+// 2026-12-23: the review of every batch is on, so the record freezes the code reviewer's trigger, its five rules and its
+// estimate (+1590 bytes on record, measured as a total). Each record ceiling raised by that amount. No worker receives them:
+// exec, check and args are as they were.
 const CEILINGS = {
-  bare: { exec: 16577, check: 16287, args: 47972, record: 59596 },
-  package: { exec: 17227, check: 16987, args: 49372, record: 61596 },
-  resumed: { exec: 16827, check: 16287, args: 48272, record: 60396 },
-  reviewed: { exec: 16577, check: 16287, args: 47972, record: 59836, reviewer: 42600 },
+  bare: { exec: 16577, check: 16287, args: 47972, record: 61186 },
+  package: { exec: 17227, check: 16987, args: 49372, record: 63186 },
+  resumed: { exec: 16827, check: 16287, args: 48272, record: 61986 },
+  reviewed: { exec: 16577, check: 16287, args: 47972, record: 61426, reviewer: 42600 },
 };
 const ROLES = ['exec', 'check', 'args', 'record', 'reviewer'];
 const write = (root, path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };

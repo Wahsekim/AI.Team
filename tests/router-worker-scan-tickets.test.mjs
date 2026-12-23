@@ -14,7 +14,7 @@ import { scanBrief } from '../src/router-worker/review-periodic.mjs';
 import { decideCandidate, originDropped, DECISIONS_FILE, ACCEPTANCE } from '../src/router-worker/scan-decisions.mjs';
 import { measuresOf, readScanLog } from '../src/router-worker/measures.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, batchOf, live, runBatch, edits } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, runBatch, edits, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 const KIT = fileURLToPath(new URL('../', import.meta.url));
 const SCAN = 'scan-2030-01-01T00-00-00-000Z';
@@ -132,13 +132,14 @@ test('a ticket with an origin is reviewed by the Architect on every path it chan
   const f = live(t); scanLine(f); decide(f, 'C-1', 'queued');
   const { open, after } = await runBatch(f, [ticket('US-01', ['src/list/view.js', 'src/list/model.js'], origin(1)), ticket('US-02', ['src/pay.js'], { riskFlags: ['payments'] })],
     edits(['src/list/view.js', 'src/list/model.js', 'src/pay.js']));
-  assert.deepEqual(open.reviewEstimate.reviewers.map(entry => [entry.reviewer, entry.tickets]), [['security', ['US-02']], ['architect', ['US-01']]]);
+  assert.deepEqual(open.reviewEstimate.reviewers.map(entry => [entry.reviewer, entry.tickets]), [['security', ['US-02']], ['architect', ['US-01']], ['code', ['US-01', 'US-02']]]);
+  const every = path => ({ reviewer: 'code', trigger: 'kit.every-change', path });
   const review = id => after.tickets.find(entry => entry.id === id).review;
   const declared = `origin:${SCAN}/C-1`;
-  assert.deepEqual(review('US-01'), { required: ['architect'], because: [{ reviewer: 'architect', declared, path: 'src/list/model.js' }, { reviewer: 'architect', declared, path: 'src/list/view.js' }],
+  assert.deepEqual(review('US-01'), { required: ['architect', 'code'], because: [every('src/list/model.js'), every('src/list/view.js'), { reviewer: 'architect', declared, path: 'src/list/model.js' }, { reviewer: 'architect', declared, path: 'src/list/view.js' }],
     flaggedFiles: ['src/list/model.js', 'src/list/view.js'] });
-  assert.deepEqual(review('US-02'), { required: ['security'], because: [{ reviewer: 'security', declared: 'riskFlag:payments', path: 'src/pay.js' }], flaggedFiles: ['src/pay.js'] });
-  assert.deepEqual(after.reviews, { security: { tickets: ['US-02'] }, architect: { tickets: ['US-01'] } });
+  assert.deepEqual(review('US-02'), { required: ['security', 'code'], because: [every('src/pay.js'), { reviewer: 'security', declared: 'riskFlag:payments', path: 'src/pay.js' }], flaggedFiles: ['src/pay.js'] });
+  assert.deepEqual(after.reviews, { security: { tickets: ['US-02'] }, architect: { tickets: ['US-01'] }, code: { tickets: ['US-01', 'US-02'] } });
   assert.match(f.brief('architect').brief, new RegExp(`required \\(declared ${declared} on src/list/model\\.js, declared ${declared} on src/list/view\\.js\\)`));
 });
 
@@ -151,6 +152,7 @@ test('before refuses a ticket with an origin when no Architect is staffed', asyn
 // One committed ticket and `count - 1` commits by hand, so that a scan is due.
 async function scanDueTeam(f, count = 50) {
   const { open } = await runBatch(f, [ticket('US-01', ['src/one.js'])], edits(['src/one.js']));
+  codeReviewed(f);
   assert.equal(f.commit().errors, undefined);
   assert.equal(settle(f, open.runId).errors, undefined);
   for (let i = 1; i < count; i++) {
@@ -174,6 +176,7 @@ test('the next brief shows each earlier candidate with its current decision', as
 test('settle lists the undecided candidates of accepted scans with the command to decide them', async t => {
   const f = live(t); scanLine(f); decide(f, 'C-1', 'queued');
   const { open } = await runBatch(f, [ticket('US-01', ['src/one.js'])], edits(['src/one.js']));
+  codeReviewed(f);
   assert.equal(f.commit().errors, undefined);
   const settled = settle(f, open.runId);
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
@@ -258,6 +261,7 @@ test('a decisions line holding a number that cannot be sealed is a changed file,
   const f = live(t); scanLine(f); decide(f, 'C-1', 'queued');
   appendFileSync(join(f.root, DECISIONS_FILE), '{"schemaVersion":1,"stage":"scan-decision","n":1e999}\n');
   const { open } = await runBatch(f, [ticket('US-01', ['src/one.js'])], edits(['src/one.js']));
+  codeReviewed(f);
   assert.equal(f.commit().errors, undefined);
   const settled = settle(f, open.runId);
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
@@ -291,6 +295,7 @@ test('a scan line that cannot be sealed does not stop settle either', async t =>
   const f = live(t); scanLine(f);
   appendFileSync(join(f.root, 'reviews/scan.jsonl'), '{"stage":"scan-review","n":1e999}\n');
   const { open } = await runBatch(f, [ticket('US-01', ['src/one.js'])], edits(['src/one.js']));
+  codeReviewed(f);
   assert.equal(f.commit().errors, undefined);
   const settled = settle(f, open.runId);
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));

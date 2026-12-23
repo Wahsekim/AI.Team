@@ -12,7 +12,7 @@ import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { objectReview } from '../src/router-worker/review-objection.mjs';
 import { proposeAcknowledge, acknowledgeEscalation, recordOutcomes, blockedTickets } from '../src/router-worker/escalations.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, batchOf, live, runBatch, reportOf, failing, transcriptOf } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, runBatch, reportOf, failing, transcriptOf, codePassed } from './fixtures/router-worker/review.mjs';
 import { sealedReview, contest, SECRET, BOUNDARIES } from './fixtures/router-worker/dialogue.mjs';
 
 const ESCALATIONS = 'reviews/escalations.jsonl';
@@ -53,6 +53,7 @@ test('a repeated hold of an owner whose edit its follower carries blocks a ticke
     if (first) ack(f, first.id);
     const tickets = [ticket('US-01', ['src/shared.js'], { riskFlags: ['auth'] }), ticket('US-02', ['src/b.js', 'src/shared.js'], { sharedPaths: ['src/shared.js'], dependsOn: ['US-01'] }), ticket('US-03', ['src/other.js'])];
     const { open } = await runBatch(f, tickets, { 'src/shared.js': '// shared\n', 'src/b.js': '// b\n', 'src/other.js': '// other\n' });
+    codePassed(f);
     const made = f.brief('security');
     assert.equal(f.judge('security', transcriptOf(f, made, { report: failing(reportOf(made), 'US-01', SECRET) })).outcome, 'accepted');
     const s = { f, object: (objection, reviewer) => objectReview({ ...f.common, reviewer, objection }) };
@@ -144,7 +145,7 @@ test('an abort whose finalization fails leaves it to the next before, which fini
 });
 
 test('a review the next before finalizes holds none of its tickets there when another reviewer\'s finalization still fails', async t => {
-  const s = await sealedReview(t), runId = s.open.runId, arch = s.f.brief('architect', ['US-02']);
+  const s = await sealedReview(t, { code: false }), runId = s.open.runId, arch = s.f.brief('architect', ['US-02']);
   assert.equal(s.f.judge('architect', transcriptOf(s.f, arch, { report: failing(reportOf(arch), 'US-02', BOUNDARIES) })).outcome, 'accepted');
   assert.equal(s.object({ contested: [contest('A-US-02-1', { evidence: [{ path: 'src/session.js', lines: [1, 1] }] })] }, 'architect').errors, undefined);
   // Both finalizations fail at abort; at the next before only the architect's, whose kept finding writes an owner to-do, still does.

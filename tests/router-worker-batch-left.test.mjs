@@ -12,8 +12,8 @@ import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { earlierRuns } from '../src/router-worker/earlier-runs.mjs';
 import { acquireLease, releaseLease } from '../src/router-worker/lease.mjs';
 import { reviewBoundary, closeBoundary } from '../src/router-worker/write-boundary.mjs';
-import { git, beforeBatch, passing } from './fixtures/router-worker/standing-team.mjs';
-import { ticket, live, changed, runBatch, batchOf, agentsOf, edits, checker, COMMANDS } from './fixtures/router-worker/review.mjs';
+import { git, passing, beforeBatch } from './fixtures/router-worker/standing-team.mjs';
+import { ticket, live, changed, runBatch, batchOf, agentsOf, edits, checker, COMMANDS, codePassed, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 const inTree = (f, path) => existsSync(join(f.product, path)) ? readFileSync(join(f.product, path), 'utf8') : null;
 const left = (f, ...args) => {
@@ -28,7 +28,7 @@ test('the work of a ticket that after set aside, applied back by the PM, is that
   const { open, after } = await runBatch(f, [ticket('US-01', ['src/list/a.js']), ticket('US-02', ['src/app.js'])], { 'src/list/a.js': '// a\n', 'src/app.js': 'export const x = 2;\n' }, {}, checker(2));
   const at = `left/${open.runId}/US-02.patch`;
   assert.deepEqual(after.setAside.map(entry => [entry.ticket, entry.patch, entry.paths]), [['US-02', at, ['src/app.js']]]);
-  assert.equal(f.commit().errors, undefined);
+  codeReviewed(f); assert.equal(f.commit().errors, undefined);
   git(f.product, 'apply', join(f.root, at));
   const saved = left(f);
   assert.equal(saved.status, 0, JSON.stringify(saved.refused));
@@ -39,7 +39,7 @@ test('the work of a ticket that after set aside, applied back by the PM, is that
 
 test('left saves the work each ticket of an archived batch left in the work tree as a patch, takes it out, and prints its resume; a second run changes nothing', async t => {
   const f = live(t);
-  // US-01 passes and is not flagged, US-03 passes and is flagged for Security, US-02 does not pass. notes.txt is no ticket's.
+  // US-01 passes and needs the code reviewer alone, who passes it; US-03 passes and needs Security too; US-02 does not pass. notes.txt is no ticket's.
   const tickets = [ticket('US-01', ['src/list/a.js']), ticket('US-03', ['src/authz.js']), ticket('US-02', ['src/app.js', 'src/list/new/**'], { expectedPaths: ['src/app.js'] })];
   const work = { 'src/list/a.js': '// a\n', 'src/authz.js': 'export const token = "x";\n', 'src/app.js': 'export const x = 2;\n', 'src/list/new/c.js': '// c\n', 'notes.txt': 'scratch\n' };
   const { open, after } = await runBatch(f, tickets, work, {}, checker(3));
@@ -50,7 +50,7 @@ test('left saves the work each ticket of an archived batch left in the work tree
   const tree = changed(f), early = left(f);
   assert.equal(early.status, 2); assert.match(early.refused.reason, /A batch is open/); assert.deepEqual(changed(f), tree, 'nothing is touched while the batch is open');
 
-  const aborted = abortBatch(f.common), held = `reviews/held/${open.runId}/US-03.patch`;
+  codePassed(f); const aborted = abortBatch(f.common), held = `reviews/held/${open.runId}/US-03.patch`;
   assert.equal(aborted.errors, undefined, JSON.stringify(aborted.errors)); assert.deepEqual(aborted.held.map(entry => [entry.ticket, entry.patch]), [['US-03', held]]);
   assert.match(aborted.next, /rw-batch\.mjs left --instance/, 'abort names the command for the rest of the work');
   const saved = left(f);
@@ -82,7 +82,7 @@ test('left saves the work each ticket of an archived batch left in the work tree
 test('left keeps in the work tree, whole, a ticket it cannot save or take out, names it, and takes it out once the cause is gone; it refuses off the batch\'s branch or during a Git operation', async t => {
   const f = live(t);
   const { open } = await runBatch(f, [ticket('US-04', ['src/gen/**'], { expectedPaths: ['src/gen/x.js'] }), ticket('US-05', ['src/list/e.js'])], { 'src/gen/x.js': '// x\n', 'src/list/e.js': '// e\n' });
-  assert.equal(abortBatch(f.common).errors, undefined);
+  codePassed(f); assert.equal(abortBatch(f.common).errors, undefined);
   const at = id => `left/${open.runId}/${id}.patch`;
   // A file already where US-05's patch goes is never written over; US-04's new file lies in a folder nothing can be deleted from.
   mkdirSync(join(f.root, at('US-05'), '..'), { recursive: true }); writeFileSync(join(f.root, at('US-05')), 'another patch\n');
@@ -126,7 +126,7 @@ test('left names a patch before would refuse as a resume, and says the ticket mu
   const f = live(t), worker = agentsOf(COMMANDS).worker;
   // The worker deletes a tracked file its ticket did not declare in deletes.
   const { open } = await runBatch(f, [ticket('US-06', ['src/app.js', 'src/list/f.js'])], { 'src/list/f.js': '// f\n' }, {}, { worker: () => { rmSync(join(f.product, 'src/app.js'), { force: true }); return worker(); } });
-  assert.equal(abortBatch(f.common).errors, undefined);
+  codePassed(f); assert.equal(abortBatch(f.common).errors, undefined);
   const out = left(f), patch = `left/${open.runId}/US-06.patch`;
   assert.equal(out.status, 0, JSON.stringify(out.refused));
   assert.deepEqual(out.out.tickets.map(entry => [entry.ticket, entry.state, entry.patch, entry.resume]), [['US-06', 'patch', patch, null]]);
@@ -140,7 +140,7 @@ test('before freezes and logs the earlier runs of a ticket the kit did not commi
   const lines = () => f.ledger().split('\n').filter(line => / RUNS \S+ AGAIN \(owner spot review\)/.test(line));
   // Batch 1: US-02 passes and is committed; US-01 does not pass.
   const one = await runBatch(f, [ticket('US-02', ['src/list/b.js']), ticket('US-01', ['src/list/a.js'])], edits(['src/list/b.js', 'src/list/a.js']), {}, checker(2));
-  assert.equal(f.commit().errors, undefined); discard(); settled(f, one.open.runId);
+  codeReviewed(f); assert.equal(f.commit().errors, undefined); discard(); settled(f, one.open.runId);
   // Batch 2: US-01 does not pass again, and the engine skips US-04, which depends on it.
   const two = await runBatch(f, [ticket('US-01', ['src/list/a.js'], { replan }), ticket('US-04', ['src/list/d.js'], { dependsOn: ['US-01'] })], edits(['src/list/a.js']), {}, checker(1));
   assert.deepEqual(two.after.tickets.map(entry => entry.status), ['not-passed', 'not-run']);
@@ -164,7 +164,7 @@ test('before freezes and logs the earlier runs of a ticket the kit did not commi
 test('a ticket whose removal failed part-way is named with the patch left saved, the complete one, on every later run, until what is left of it is discarded', async t => {
   const f = live(t), work = { 'src/app.js': 'export const x = 3;\n', 'src/gen/b.js': '// b\n' };
   const { open } = await runBatch(f, [ticket('US-08', ['src/app.js', 'src/gen/**'], { expectedPaths: ['src/app.js', 'src/gen/b.js'] })], work);
-  assert.equal(abortBatch(f.common).errors, undefined);
+  codePassed(f); assert.equal(abortBatch(f.common).errors, undefined);
   const patch = `left/${open.runId}/US-08.patch`, whole = new RegExp(`US-08 .*its saved patch ${patch} is the complete one: discard what is left of that ticket`);
   // The edit is restored first; the new file lies in a folder nothing can be deleted from.
   chmodSync(join(f.product, 'src/gen'), 0o555);
@@ -212,7 +212,7 @@ test('left names the paths an older archived batch left as that batch\'s work, w
   const f = live(t);
   const x = await runBatch(f, [ticket('US-01', ['src/list/a.js'])], { 'src/list/a.js': '// a\n' }, {}, checker(1));
   assert.equal(abortBatch(f.common).errors, undefined); settled(f, x.open.runId);
-  const asIs = { ...f, before: batch => beforeBatch({ runner: passing, ...f.common, batch, startAsIs: true }) };
+  const asIs = { ...f, before: batch => f.before(batch, { startAsIs: true }) };
   const y = await runBatch(asIs, [ticket('US-02', ['src/list/b.js'])], { 'src/list/b.js': '// b\n' });
   assert.equal(abortBatch(f.common).errors, undefined);
   const newest = left(f);
@@ -246,7 +246,7 @@ test('a patch left saves gives back, byte for byte, an edit, a new binary file, 
   git(f.product, 'add', '-A'); git(f.product, 'commit', '-q', '-m', 'more files');
   const { open } = await runBatch(f, [ticket('US-10', ['src/app.js', 'src/img.bin', 'src/old.js', 'src/run.sh'])], { 'src/app.js': 'export const x = 4;\r\n', 'src/img.bin': Buffer.from([0, 1, 2, 255, 254, 0, 10, 13, 128]) },
     {}, { worker: () => { rmSync(join(f.product, 'src/old.js')); chmodSync(join(f.product, 'src/run.sh'), 0o755); return worker(); } });
-  assert.equal(abortBatch(f.common).errors, undefined);
+  codePassed(f); assert.equal(abortBatch(f.common).errors, undefined);
   const paths = ['src/app.js', 'src/img.bin', 'src/old.js', 'src/run.sh'], patch = `left/${open.runId}/US-10.patch`;
   const state = () => paths.map(path => existsSync(join(f.product, path)) ? [readFileSync(join(f.product, path)), statSync(join(f.product, path)).mode & 0o777] : null);
   const worked = state(), out = left(f);
@@ -259,7 +259,7 @@ test('a patch left saves gives back, byte for byte, an edit, a new binary file, 
 test('left refuses during a review, while another command holds the lock, and for a run no archive holds; it touches nothing', async t => {
   const f = live(t);
   await runBatch(f, [ticket('US-05', ['src/list/e.js'])], { 'src/list/e.js': '// e\n' });
-  assert.equal(abortBatch(f.common).errors, undefined);
+  codePassed(f); assert.equal(abortBatch(f.common).errors, undefined);
   reviewBoundary({ teamRoot: f.root, runId: 'periodic-1', reviewers: { security: 'fixture-security-reviewer' }, periodic: true });
   assert.match(left(f).refused.reason, /write boundary is in the review state/); closeBoundary({ teamRoot: f.root });
   const lease = acquireLease({ teamRoot: f.root, productRoot: f.product });
@@ -269,17 +269,17 @@ test('left refuses during a review, while another command holds the lock, and fo
 });
 
 test('a resume whose bytes left saves in the same run links to that saved patch, not to a later run\'s copy, and checkOnly is still offered', async t => {
-  const f = live(t), asIs = { ...f, before: batch => beforeBatch({ runner: passing, ...f.common, batch, startAsIs: true }) };
+  const f = live(t), asIs = { ...f, before: batch => f.before(batch, { startAsIs: true }) };
   // Batch rw-0: US-02's work, saved by left and moved out of left/ as the handoff patch it resumes next.
   await runBatch(f, [ticket('US-02', ['src/list/b.js'])], { 'src/list/b.js': '// b\n' }, { runId: 'rw-0' });
-  assert.equal(abortBatch(f.common).errors, undefined); assert.equal(left(f).status, 0); settled(f, 'rw-0');
+  codePassed(f); assert.equal(abortBatch(f.common).errors, undefined); assert.equal(left(f).status, 0); settled(f, 'rw-0');
   mkdirSync(join(f.root, 'handoff')); renameSync(join(f.root, 'left/rw-0/US-02.patch'), join(f.root, 'handoff/P.patch'));
   // Batch rw-a: US-01, then US-02 resuming the handoff patch and leaving the same work; both pass and abort leaves them in the tree.
   await runBatch(f, [ticket('US-01', ['src/list/a.js']), ticket('US-02', ['src/list/b.js'], { resume: 'handoff/P.patch', replan })], { 'src/list/a.js': '// a\n', 'src/list/b.js': '// b\n' }, { runId: 'rw-a' });
-  assert.equal(abortBatch(f.common).errors, undefined); settled(f, 'rw-a');
+  codePassed(f); assert.equal(abortBatch(f.common).errors, undefined); settled(f, 'rw-a');
   // Batch rw-z, later: US-03 runs, and the bytes of the handoff patch are saved as its left patch.
   await runBatch(asIs, [ticket('US-03', ['src/list/c.js'])], { 'src/list/c.js': '// c\n' }, { runId: 'rw-z' });
-  assert.equal(abortBatch(f.common).errors, undefined); assert.equal(left(f, '--run', 'rw-z').status, 0);
+  codePassed(f); assert.equal(abortBatch(f.common).errors, undefined); assert.equal(left(f, '--run', 'rw-z').status, 0);
   copyFileSync(join(f.root, 'handoff/P.patch'), join(f.root, 'left/rw-z/US-03.patch'));
   assert.deepEqual(changed(f), ['src/list/a.js', 'src/list/b.js']);
   const saved = left(f, '--run', 'rw-a');

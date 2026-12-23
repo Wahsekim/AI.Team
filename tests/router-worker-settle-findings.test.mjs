@@ -10,7 +10,7 @@ import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { SETTLE_FILE } from '../src/router-worker/batch.mjs';
 import { readFindings, updateFindings, addFinding } from '../src/findings/store.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
-import { ticket, live, engineRun, edits } from './fixtures/router-worker/review.mjs';
+import { ticket, live, engineRun, edits, codeReviewed, withRow } from './fixtures/router-worker/review.mjs';
 
 // Exec and check of the two tickets, then the Guardian.
 const ENGINE = [11000, 6000, 12000, 7000, 5000];
@@ -26,7 +26,8 @@ async function closed(t, { guardian, run } = {}) {
   const { open, result, guardianBrief } = await engineRun(f, PATHS.map((path, i) => ticket(`TK-${i + 1}`, [path])), edits(PATHS), {}, guardian ? { guardian } : {});
   const after = afterBatch({ ...f.common, result, ...(run ? { run } : {}) });
   assert.equal(after.errors, undefined, JSON.stringify(after.errors));
-  const meter = meterOf({ ...f, open, guardianBrief }, ENGINE);
+  // A batch a finding held is not reviewed.
+  const meter = withRow(meterOf({ ...f, open, guardianBrief }, ENGINE), ...(after.holdAll ? [] : [codeReviewed(f)]));
   const done = record => { assert.equal(record.errors, undefined, JSON.stringify(record.errors)); return record; };
   const jsonl = (name, rows) => { mkdirSync(join(f.root, 'reviews'), { recursive: true }); appendFileSync(join(f.root, 'reviews', name), rows.map(row => JSON.stringify(row) + '\n').join('')); };
   return { f, open, jsonl, register: () => readFindings(f.root).items,

@@ -9,7 +9,7 @@ import { runWorkflow, makeAgentImpl } from '../scripts/lib/workflow-harness.mjs'
 import { digest } from '../src/loop/contracts.mjs';
 import { git, checksRan, afterBatch } from './fixtures/router-worker/standing-team.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
-import { live, ticket, batchOf, refusal, engineRun } from './fixtures/router-worker/review.mjs';
+import { live, ticket, batchOf, refusal, engineRun, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 const write = (root, path, text, mode) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text, mode ? { mode } : undefined); };
 
@@ -25,6 +25,7 @@ async function closedWith(t, hook) {
   checksRan(f.root, open);
   const closed = afterBatch({ ...f.common, result });
   assert.equal(closed.errors, undefined, JSON.stringify(closed.errors)); assert.equal(closed.commits.length, 1);
+  codeReviewed(f);
   return f;
 }
 
@@ -54,7 +55,7 @@ test('a batch whose commits are all held is not put in review: no verdict could 
 
 // Review finding F2: what a commit records for a path is its Git entry (mode, type, blob), or its absence, as after saw it.
 // `work` is what the workers did besides `edits`, before after closes the batch.
-async function closedOn(t, seed, tickets, edits, { fileMode = true, hook, work = () => {} } = {}) {
+async function closedOn(t, seed, tickets, edits, { fileMode = true, hook, work = () => {}, record = () => {} } = {}) {
   const f = live(t);
   for (const [path, text] of Object.entries(seed)) write(f.product, path, text);
   if (!fileMode) git(f.product, 'config', 'core.fileMode', 'false');
@@ -64,6 +65,7 @@ async function closedOn(t, seed, tickets, edits, { fileMode = true, hook, work =
   work(f.product);
   const after = afterBatch({ ...f.common, result });
   assert.equal(after.errors, undefined, JSON.stringify(after.errors)); assert.equal(after.commits.length, tickets.length, JSON.stringify(after.findings));
+  record(f, after); codeReviewed(f);
   return { ...f, open, after, head: () => git(f.product, 'rev-parse', 'HEAD').trim() };
 }
 const commitsNot = (f, pattern) => { const head = f.head(); assert.match(refusal(f.commit())?.reason ?? '', pattern); assert.equal(f.head(), head, 'nothing is committed'); };
@@ -116,9 +118,10 @@ test('an edit, an executable file a ticket made, a deletion and a move still com
 });
 
 test('an after record of an earlier kit, with no Git entries, is bound by the bytes of its files as before', async t => {
-  const f = await closedOn(t, { 'src/app.js': 'x = 1\n' }, [ticket('T-1', ['src/app.js'])], { 'src/app.js': 'x = 2\n' });
-  const { digest: _, ...body } = f.after, earlier = { ...body, tickets: body.tickets.map(({ entries, ...rest }) => rest) };
-  writeFileSync(join(f.root, 'rw-batch-after.json'), JSON.stringify({ ...earlier, digest: digest(earlier) }));
+  const f = await closedOn(t, { 'src/app.js': 'x = 1\n' }, [ticket('T-1', ['src/app.js'])], { 'src/app.js': 'x = 2\n' }, { record: (g, { digest: _, ...body }) => {
+    const earlier = { ...body, tickets: body.tickets.map(({ entries, ...rest }) => rest) };
+    writeFileSync(join(g.root, 'rw-batch-after.json'), JSON.stringify({ ...earlier, digest: digest(earlier) }));
+  } });
   writeFileSync(join(f.product, 'src/app.js'), 'x = 3\n');
   commitsNot(f, /src\/app\.js changed since the batch was closed/);
   writeFileSync(join(f.product, 'src/app.js'), 'x = 2\n');

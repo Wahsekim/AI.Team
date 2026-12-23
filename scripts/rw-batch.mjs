@@ -16,7 +16,8 @@
 //   under left/<run id>/, takes it out of the tree and prints the resume of each. Exit 2 when refused or a ticket is left.
 // after RESULT.json --instance <instance-root> [--receipt]
 //   RESULT.json is the engine's return, or the harness's task output file that holds it under `result`. Matches it against the frozen batch, compares the product with the
-//   tickets' paths, closes the write boundary, releases the lock and plans the commits. Exit 2 when in review.
+//   tickets' paths, closes the write boundary, releases the lock and plans the commits. Exit 2 when in review, the result of
+//   every batch with a ticket to commit: the code reviewer judges each. Go on with review-brief for each reviewer `next` names.
 //   --receipt prints what the PM decides from, with the paths of the record and of the return, in fewer bytes: the
 //   engine's halt, budget and Guardian verdict, every finding and `next`, each ticket's status and reviewers, the
 //   commits planned and the verification, without digests and with paths counted.
@@ -103,7 +104,7 @@
 //   Read only: a batch's run id and its status in four lines, from its sealed records: each ticket's outcome, whether the committed tree was
 //   verified, whether the batch is settled and metered, and what it committed with the last step of its delivery. The batch named, or the latest: the one still open,
 //   else the archived batch opened last. A part whose record is missing or damaged reads unknown, with the reason. --json prints the data.
-// No model or network. Exit 0 done and clean, 2 refused or in review, 1 usage; plan-check has its own codes, above.
+// No model or network. Exit 0 done and clean, 2 refused or in review (a refusal prints `errors`), 1 usage; plan-check has its own codes, above.
 import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';

@@ -1,8 +1,9 @@
 // A live Router/Worker team with a batch run by the real engine on mock agents, and reviewer transcripts as Claude Code
 // writes them, for the tests of the batch review (ADR 0011).
 import assert from 'node:assert/strict';
-import { writeFileSync, existsSync, mkdirSync, symlinkSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { commitBatch } from '../../../src/router-worker/batch-close.mjs';
 import { reviewBrief } from '../../../src/router-worker/review-brief.mjs';
 import { judgeReview, recordNoAnswer } from '../../../src/router-worker/review-judge.mjs';
@@ -114,4 +115,27 @@ export function transcriptOf(f, made, { report = reportOf(made), reads, agentTyp
   writeFileSync(join(folder, `${id}.jsonl`), rows.map(row => JSON.stringify(row)).join('\n') + '\n');
   writeFileSync(join(folder, `${id}.meta.json`), JSON.stringify({ agentType, description: 'review' }));
   return join(folder, `${id}.jsonl`);
+}
+
+// The base code review of a batch in review, for a test about something else: every ticket it covers passes. No verification
+// command is started again (`passing`). Returns the reviewer's row as scripts/measure-spawn.mjs writes it.
+export function codePassed(f, tokens = 40000) {
+  const projectsRoot = f.projectsRoot ?? join(f.base, 'projects'), common = { teamRoot: f.kit, instanceRoot: f.root, reviewer: 'code' };
+  const made = reviewBrief({ ...common, run: passing }); assert.equal(made.errors, undefined, JSON.stringify(made.errors));
+  const file = transcriptOf({ ...f, projectsRoot }, made), judged = judgeReview({ ...common, transcript: file, projectsRoot }); assert.equal(judged.outcome, 'accepted', JSON.stringify(judged));
+  return { agentId: 'a-code-review', workflowRunId: null, agentType: made.record.wrapper, file, harnessEq: tokens, finished: true };
+}
+// The same, resolved: the batch is ready for commit when no other reviewer is required.
+export function codeReviewed(f, tokens) {
+  const row = codePassed(f, tokens), resolved = resolveBatch({ teamRoot: f.kit, instanceRoot: f.root, run: passing }); assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
+  return row;
+}
+export const withRow = (meter, ...rows) => ({ ...meter, subagents: [...meter.subagents, ...rows] });
+// What a `clean` batch with no ticket to commit shows, for one that commits: the code review is all that is asked of the PM.
+export const nothingButCode = after => assert.deepEqual([after.status, after.findings, after.account?.blockers, Object.keys(after.reviews ?? {})], ['review', [], [], ['code']], JSON.stringify(after.errors ?? after.findings));
+// The kit of the team as it was before its list named the code reviewer; its own `before` opens the batches.
+export function withoutCode(f) {
+  const file = join(f.kit, 'config/router-worker/review.json'), list = JSON.parse(readFileSync(file, 'utf8')), kept = item => !(item.reviewers ?? [item.reviewer]).includes('code');
+  writeFileSync(file, JSON.stringify({ ...list, reviewers: list.reviewers.filter(name => name !== 'code'), triggers: list.triggers.filter(kept), rules: list.rules.filter(kept) }, null, 2) + '\n');
+  return { ...f, before: async (batch, extra = {}) => (await import(pathToFileURL(join(f.kit, 'src/router-worker/batch.mjs')).href)).beforeBatch({ ...f.common, batch, runner: passing, testOnlyPlatform: 'linux', ...extra }) };
 }

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, existsSync, cpSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { ticket, live, runBatch, batchOf } from './fixtures/router-worker/review.mjs';
+import { ticket, live, runBatch, batchOf, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 const attest = (f, ...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'attest', ...argv], { encoding: 'utf8' });
 const judgment = ['--observer', 'Pia (PM, attended)', '--coverage', 'attended', '--q4', 'owner asked for a status at 14:30, answered'];
@@ -25,6 +25,7 @@ test('attest writes the run id and interval from the closed batch, and the recon
 
 test('attest --run takes an archived batch', async t => {
   const { f, open, after } = await closed(t), file = join(f.base, 'ATTESTATION.json');
+  codeReviewed(f);
   assert.equal(f.commit().errors, undefined);
   const run = attest(f, file, '--instance', f.root, '--run', open.runId, '--observer', 'Pia (PM, headless)', '--coverage', 'partial', '--notes', 'no owner channel existed');
   assert.equal(run.status, 0, run.stderr);
@@ -76,6 +77,7 @@ test('a value the ledger would read as a second counter line is refused, and not
 
 test('attest --run refuses a record whose own run id is another', async t => {
   const { f, open } = await closed(t), file = join(f.base, 'ATTESTATION.json');
+  codeReviewed(f);
   assert.equal(f.commit().errors, undefined);
   cpSync(join(f.root, 'batches', open.runId), join(f.root, 'batches', 'run-copied-01'), { recursive: true });
   const run = attest(f, file, '--instance', f.root, '--run', 'run-copied-01', ...judgment);

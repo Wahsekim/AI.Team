@@ -522,10 +522,10 @@ with the periodic review.
 
 ## Amendment of 2026-12-22: a base code review of every batch
 
-Status: Accepted for points 1 to 3. The owner decided them in session on
-2026-12-22. Points 4 to 8 are Proposed: the owner has not confirmed them in
-so many words. They are the kit's defaults from the change that turns the
-review on, until the owner confirms or changes them.
+Status: Accepted. The owner decided points 1 to 3 in session on 2026-12-22.
+Points 4 to 8 were set by the PM session on 2026-12-23, under the owner's
+delegation of this change; the owner has not read them one by one and may
+change any of them.
 
 A batch with no flagged ticket reached the commit with no reviewer: decision 4
 dispatches none. No reviewer had general code correctness as its job either.
@@ -535,9 +535,9 @@ commands inside the engine run. A wrong result, a race, a swallowed error or a
 test that proves nothing could pass all of them. A fault found before the
 commit costs one ticket; found later, it also costs the work built on it.
 
-This record decides the review. The kit does not run it yet: until the list of
-reviewers in `config/router-worker/review.json` names `code`, every batch runs
-as before this amendment.
+This record decides the review. The kit runs it from the version whose list of
+reviewers in `config/router-worker/review.json` names `code`; with an earlier
+one, every batch runs as before this amendment.
 
 1. **A third reviewer, `code`.** Every batch that commits at least one ticket
    is reviewed by it before the commits, in one call over all those tickets.
@@ -562,10 +562,13 @@ as before this amendment.
 6. **The limit of decision 23 stays at 300,000 per reviewer call.** With the
    kit's default estimate, `before` refuses a batch of eight or more tickets.
    The PM splits it.
-7. **Where the external reviewer is on with its default roles, `code` is
-   routed to it.** The snapshot of every batch then goes to the external
-   reviewer, where today only a flagged batch's does. A role list the team
-   edited is left alone.
+7. **Where the external reviewer is on and the team has no setting file,
+   `code` is routed to it** with the other default roles. The snapshot of every
+   batch then goes to the external reviewer, where before only a flagged
+   batch's did. A setting file that exists keeps its role list, edited or not:
+   the kit cannot tell the two apart, and it does not widen what a team sends
+   out without the team's own act. There `code` is reviewed internally, and
+   the pin prints a note that names the key to change.
 8. **A commit made by hand gets a `code` review only through the outside
    review.** `before` warns with the number of such commits and does not refuse.
 

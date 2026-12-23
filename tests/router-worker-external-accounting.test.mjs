@@ -23,7 +23,7 @@ import { setupPaths, recordExecutable } from '../src/router-worker/external-setu
 import { removeSnapshot } from '../src/router-worker/external-snapshot.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
-import { ticket, batchOf, live, runBatch, edits, transcriptOf, refusal } from './fixtures/router-worker/review.mjs';
+import { ticket, batchOf, live, runBatch, edits, transcriptOf, refusal, withRow, withoutCode } from './fixtures/router-worker/review.mjs';
 import { contest } from './fixtures/router-worker/dialogue.mjs';
 import { setup, turn, until, THREAD, OTHER } from './support/codex-harness.mjs';
 
@@ -31,7 +31,7 @@ const ROUTE = fileURLToPath(new URL('../src/router-worker/review-route.mjs', imp
 const ANSWER = fileURLToPath(new URL('./support/route-answer.mjs', import.meta.url));
 const SECOND_ANSWER = fileURLToPath(new URL('./support/second-answer.mjs', import.meta.url));
 const ENGINE = [12000, 6000, 12000, 6000, 5000];
-const PATH = 'src/list/a.js', OTHER_PATH = 'src/list/b.js', SENSITIVE = { riskFlags: ['payments'] };
+const CODE_TOKENS = 1000, PATH = 'src/list/a.js', OTHER_PATH = 'src/list/b.js', SENSITIVE = { riskFlags: ['payments'] };
 const answered = (variant = 'pass', events = turn()) => ({ session: true, events, answer: { module: ANSWER, variant } });
 const rulesOf = f => loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root });
 const withReviewer = (meter, transcript, wrapper, tokens, agentId = 'a-review') => ({ ...meter, subagents: [...meter.subagents, { agentId, workflowRunId: null, agentType: wrapper, file: transcript, harnessEq: tokens, finished: true }] });
@@ -46,11 +46,12 @@ function leftBy(f, runId) {
   return [[realpathSync(f.base), '<base>'], [f.base, '<base>'], [runId, '<run>']].reduce((out, [from, to]) => out.replaceAll(from, to), text)
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, '<time>').replace(/\d{4}-\d{2}-\d{2}/g, '<date>').replace(/sha256:[0-9a-f]{64}/g, '<digest>').replace(/\b[0-9a-f]{40}\b/g, '<sha>');
 }
-// The normalized records of the fixture of router-worker-review-cost.test.mjs, as the kit made them before this change (captured twice).
+// The normalized records of the fixture of router-worker-review-cost.test.mjs, as the kit made them before this change and before
+// its list named the code reviewer (captured twice).
 const BEFORE = 'sha256:0cd80ababcec3fca2524c0f1975db2212fc1168e8efb017e157da4bb11565ede';
 
 test('For a batch with no external review, the settlement record, the ledger line and the archive\'s file list are what they were', async t => {
-  const f = live(t), paths = ['src/authz.js', 'src/list/view.js'];
+  const f = withoutCode(live(t)), paths = ['src/authz.js', 'src/list/view.js'];
   const { open, guardianBrief } = await runBatch(f, paths.map((path, i) => ticket(`US-0${i + 1}`, [path])), edits(paths));
   const made = f.brief('security'), transcript = transcriptOf(f, made);
   assert.equal(f.judge('security', transcript).outcome, 'accepted');
@@ -82,11 +83,18 @@ async function externalBatch(t, { calls = [answered()], roles = ['security', 'ar
   frozenOn(f, setting);
   // Disposal takes the setup base from its caller: the batch commands of these tests name the test's base.
   const g = { ...f, common: { ...f.common, testOnlyBase: base }, commit: notVerified => f.commit(notVerified, { testOnlyBase: base }), before: batch => f.before(batch, { testOnlyBase: base }) };
-  return { f: g, s, base, home, open, setting,
-    route: (reviewer, over = {}) => routeBrief({ ...f.common, reviewer, ...over, testOnly }),
+  const route = (reviewer, over = {}) => routeBrief({ ...f.common, reviewer, ...over, testOnly }), read = [];
+  // The code reviewer passes every ticket, internally unless the setting routes it, and the batch is resolved and committed.
+  const readCode = async () => {
+    const made = ok(await route('code'));
+    if (made.verdict) return;
+    const file = transcriptOf(f, made); assert.equal(f.judge('code', file).outcome, 'accepted');
+    read.push({ agentId: 'a-code-review', workflowRunId: null, agentType: made.record.wrapper, file, harnessEq: CODE_TOKENS, finished: true });
+  };
+  return { f: g, s, base, route, readCode, commit: async () => { if (!read.length) await readCode(); ok(g.resolve()); return ok(g.commit()); }, home, open, setting,
     object: objection => objectExternal({ ...f.common, reviewer: 'security', objection, testOnly }),
     judge: () => judgeExternalSecond({ ...f.common, reviewer: 'security', accept: [] }),
-    engine: () => meterOf({ ...f, open, guardianBrief }, ENGINE),
+    engine: () => withRow(meterOf({ ...f, open, guardianBrief }, ENGINE), ...read),
     settle: meter => settleBatch({ ...f.common, meter, rules: rulesOf(f), runId: open.runId }),
     paths: reviewer => reviewPaths({ instance: f.root, runId: open.runId, reviewer, attempt: 1, base }),
     archived: name => JSON.parse(f.read(`batches/${open.runId}/${name}`)) };
@@ -95,19 +103,19 @@ async function externalBatch(t, { calls = [answered()], roles = ['security', 'ar
 async function committedExternal(t, options) {
   const r = await externalBatch(t, options), done = await r.route('security');
   assert.equal(done.verdict?.provider, 'codex', JSON.stringify(done.errors ?? done.fallback));
-  ok(r.f.resolve()); ok(r.f.commit());
+  await r.commit();
   return { ...r, verdict: done.verdict };
 }
 const usageOf = (input, output) => ({ input_tokens: input, cached_input_tokens: 300, output_tokens: output });
 
 test('A batch whose review was answered externally settles clear, with no REVIEW_NOT_METERED, a codex row and each call\'s usage in codex-tokens', async t => {
-  const r = await committedExternal(t), settled = ok(r.settle(r.engine()));
+  const r = await committedExternal(t, { calls: [answered(), answered('pass', turn(OTHER))], roles: ['security', 'architect', 'code'] }), settled = ok(r.settle(r.engine()));
   assert.equal(settled.status, 'clear', JSON.stringify(settled.findings));
   assert.deepEqual(settled.findings, []);
-  assert.deepEqual(settled.reviews, [{ reviewer: 'security', attempt: 1, transcript: r.paths('security').first.stream, provider: 'codex', spentTokens: null, overrun: null }]);
-  assert.deepEqual(settled.external, { failure: null, calls: [{ reviewer: 'security', attempt: 1, call: 'first', outcome: 'answered',
-    usage: { unit: 'codex-tokens', input: 1200, cachedInput: 300, cacheWriteInput: 'unavailable', output: 450, reasoningOutput: 'unavailable' } }] });
-  assert.match(r.f.ledger(), /SETTLED \(clear\): .*; no kit reviewer call; external reviewer 1 call\(s\): 1200 in, 450 out codex-tokens; run gate/);
+  assert.deepEqual(settled.reviews, ['security', 'code'].map(reviewer => ({ reviewer, attempt: 1, transcript: r.paths(reviewer).first.stream, provider: 'codex', spentTokens: null, overrun: null })));
+  assert.deepEqual(settled.external, { failure: null, calls: ['security', 'code'].map(reviewer => ({ reviewer, attempt: 1, call: 'first', outcome: 'answered',
+    usage: { unit: 'codex-tokens', input: 1200, cachedInput: 300, cacheWriteInput: 'unavailable', output: 450, reasoningOutput: 'unavailable' } })) });
+  assert.match(r.f.ledger(), /SETTLED \(clear\): .*; no kit reviewer call; external reviewer 2 call\(s\): 2400 in, 900 out codex-tokens; run gate/);
 });
 
 test('A usage the stream did not report is recorded as unavailable, never as zero, in the settlement and the ledger line', async t => {
@@ -123,13 +131,13 @@ test('External usage is not added to reviewCost and is not set against the autho
   assert.equal((await r.route('security')).verdict?.provider, 'codex');
   const made = await r.route('architect', { tickets: ['US-01'] }), transcript = transcriptOf(r.f, made);
   assert.equal(r.f.judge('architect', transcript).outcome, 'accepted');
-  ok(r.f.resolve()); ok(r.f.commit());
+  await r.commit();
   const settled = ok(r.settle(withReviewer(r.engine(), transcript, made.record.wrapper, 1000)));
-  assert.equal(settled.reviewCost, 1000, 'only the kit\'s reviewer call');
+  assert.equal(settled.reviewCost, 1000 + CODE_TOKENS, 'only the kit\'s reviewer calls');
   assert.deepEqual(settled.limits, []); assert.equal(settled.status, 'clear');
-  assert.deepEqual(settled.reviews.map(row => [row.reviewer, row.provider, row.spentTokens, row.overrun]), [['security', 'codex', null, null], ['architect', undefined, 1000, false]]);
+  assert.deepEqual(settled.reviews.map(row => [row.reviewer, row.provider, row.spentTokens, row.overrun]), [['security', 'codex', null, null], ['architect', undefined, 1000, false], ['code', undefined, CODE_TOKENS, false]]);
   assert.equal(settled.external.calls[0].usage.input, 900000);
-  assert.match(r.f.ledger(), /review 1000 token\(s\) on 1 reviewer call\(s\) of 300000 authorized each; external reviewer 1 call\(s\): 900000 in, 400000 out codex-tokens;/);
+  assert.match(r.f.ledger(), /review 2000 token\(s\) on 2 reviewer call\(s\) of 300000 authorized each; external reviewer 1 call\(s\): 900000 in, 400000 out codex-tokens;/);
 });
 
 test('A review that fell back names its reason in its settlement row; a role not listed names none', async t => {
@@ -137,7 +145,7 @@ test('A review that fell back names its reason in its settlement row; a role not
   const security = await r.route('security'), architect = await r.route('architect', { tickets: ['US-01'] });
   assert.match(security.fallback, /goes to the internal reviewer/);
   const files = [[security, 'security'], [architect, 'architect']].map(([made, reviewer]) => { const file = transcriptOf(r.f, made); assert.equal(r.f.judge(reviewer, file).outcome, 'accepted'); return file; });
-  ok(r.f.resolve()); ok(r.f.commit());
+  await r.commit();
   const meter = withReviewer(withReviewer(r.engine(), files[0], security.record.wrapper, 1000, 'a-sec'), files[1], architect.record.wrapper, 1000, 'a-arch');
   const settled = ok(r.settle(meter)), claims = r.archived('external.json').claims;
   const reason = claims['security-1'].at(-1).reason;
@@ -153,7 +161,7 @@ test('A fallback claim whose reason is not an object with a string code gives th
     const made = await r.route('security'), file = transcriptOf(r.f, made);
     assert.match(made.fallback, /goes to the internal reviewer/);
     assert.equal(r.f.judge('security', file).outcome, 'accepted');
-    ok(r.f.resolve()); ok(r.f.commit());
+    await r.commit();
     rewrite(r, state => ({ ...state, claims: { ...state.claims, 'security-1': state.claims['security-1'].map((claim, i, all) => (i === all.length - 1 ? { ...claim, reason } : claim)) } }));
     const settled = ok(r.settle(withReviewer(r.engine(), file, made.record.wrapper, 1000))), row = settled.reviews.find(entry => entry.reviewer === 'security');
     assert.equal(Object.hasOwn(row, 'fallback'), false, JSON.stringify(reason));
@@ -196,11 +204,12 @@ test('The lifecycle warning names a missing external call as codex and asks for 
 test('Commit archives the external state as external.json and removes snapshot, user home and tmp, and keeps the streams', async t => {
   const r = await externalBatch(t), done = await r.route('security'), paths = r.paths('security');
   assert.equal(done.verdict?.provider, 'codex');
+  await r.readCode();
   const state = r.f.read(EXTERNAL_FILE);
   assert.ok([paths.snapshot, paths.userHome, paths.tmp, paths.first.schema].every(existsSync), 'the review folder is whole while the batch is open');
   assert.ok(!paths.snapshot.startsWith(r.f.root) && paths.snapshot.startsWith(join(realpathSync(r.base), '.ai-team')), 'the snapshot lies in the kit\'s folder of the setup base');
   assert.equal(JSON.parse(state).claims['security-1'][0].setupBase, realpathSync(r.base), 'the external claim records the setup base its place lies under');
-  ok(r.f.resolve()); ok(r.f.commit());
+  await r.commit();
   assert.equal(r.f.read(`batches/${r.open.runId}/external.json`), state);
   assert.ok(!existsSync(join(r.f.root, EXTERNAL_FILE)), 'the root keeps no external state');
   assert.deepEqual([paths.snapshot, paths.userHome, paths.tmp, paths.first.schema, paths.place].filter(existsSync), [], 'the place itself goes once empty');
@@ -265,7 +274,7 @@ test('Disposal deletes nothing in the kit-owned Codex home: a rollout a first ca
   mkdirSync(dirname(rollout), { recursive: true }); writeFileSync(rollout, bytes);
   assert.equal((await r.route('security')).verdict?.provider, 'codex');
   assert.equal(JSON.parse(r.f.read(EXTERNAL_FILE)).calls['security-1-first'].seal?.rollout, rollout, 'the first call sealed a rollout it did not make');
-  ok(r.f.resolve()); ok(r.f.commit());
+  await r.commit();
   const home = listed(r.home);
   disposeRun(r.f.root, r.open.runId, r.base);
   assert.deepEqual(listed(r.home), home, 'the home is as it was');
@@ -329,7 +338,7 @@ test('A codex verdict of one reviewer without its call is named, beside the othe
   const r = await externalBatch(t, { calls: [answered(), answered('pass', turn(OTHER))] });
   assert.equal((await r.route('security')).verdict?.provider, 'codex');
   assert.equal((await r.route('architect', { tickets: ['US-01'] })).verdict?.provider, 'codex');
-  ok(r.f.resolve()); ok(r.f.commit());
+  await r.commit();
   rewrite(r, ({ calls: { 'architect-1-first': _gone, ...calls }, ...state }) => ({ ...state, calls }));
   const settled = ok(r.settle(r.engine()));
   assert.equal(settled.status, 'review');
@@ -338,7 +347,7 @@ test('A codex verdict of one reviewer without its call is named, beside the othe
 });
 
 test('With the setting frozen off, a malformed rw-batch-external.json is not part of the batch through commit and settle', async t => {
-  const f = live(t), paths = ['src/authz.js', 'src/list/view.js'];
+  const f = withoutCode(live(t)), paths = ['src/authz.js', 'src/list/view.js'];
   const { open, guardianBrief } = await runBatch(f, paths.map((path, i) => ticket(`US-0${i + 1}`, [path])), edits(paths));
   writeFileSync(join(f.root, EXTERNAL_FILE), 'not json\n');
   const made = f.brief('security'), transcript = transcriptOf(f, made);
@@ -375,7 +384,7 @@ test('A review folder whose reviewer has no state in the archived reviews.json i
     // What a call stopped before any verdict, or a brief aborted before judgment, leaves: an external claim and its place.
     claimBrief(r.f.root, { runId: r.open.runId, reviewer: 'architect', attempt: 1 }, { seq: 1, route: 'external', provider: 'codex', briefDigest: `sha256:${'a'.repeat(64)}`, claimedAt: new Date().toISOString(), setupBase: realpathSync(r.base) });
     for (const dir of [paths.snapshot, paths.userHome, paths.tmp]) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'left.txt'), 'left\n'); }
-    ok(r.f.resolve()); ok(r.f.commit());
+    await r.commit();
     assert.equal(r.archived('reviews.json').reviews.architect, undefined, 'Architect reached no state');
     if (readable) { assert.deepEqual([paths.snapshot, paths.userHome, paths.tmp].filter(existsSync), []); continue; }
     for (const dir of [paths.snapshot, paths.userHome, paths.tmp]) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'left.txt'), 'left\n'); }
@@ -412,7 +421,7 @@ test('A fallback\'s transcript counted with a later attempt keeps its reason on 
   const again = await r.route('security');
   appendFileSync(file, JSON.stringify({ type: 'user', message: { role: 'user', content: again.brief } }) + '\n');
   r.f.judge('security', file);
-  ok(r.f.resolve()); ok(r.f.commit());
+  await r.commit();
   const settled = ok(r.settle(withReviewer(r.engine(), file, made.record.wrapper, 1000))), claims = r.archived('external.json').claims;
   const [first, last] = settled.reviews, reasonOf = key => ({ code: claims[key].at(-1).reason.code, row: claims[key].at(-1).reason.row });
   assert.equal(first.countedWith, 2);
@@ -473,8 +482,7 @@ test('Disposal takes its setup base from its caller, never from the claim: a cla
   const tree = planted(r, other);
   const state = JSON.parse(r.f.read(EXTERNAL_FILE)), claims = state.claims;
   writeFileSync(join(r.f.root, EXTERNAL_FILE), JSON.stringify({ ...state, claims: { ...claims, 'security-1': claims['security-1'].map(claim => ({ ...claim, setupBase: realpathSync(other) })) } }, null, 2) + '\n');
-  ok(r.f.resolve());
-  const committed = ok(r.f.commit());
+  const committed = await r.commit();
   assert.deepEqual(listed(other), tree, 'the tree under the other base is untouched');
   assert.ok(existsSync(paths.snapshot), 'nothing is deleted for that claim');
   assert.match(committed.disposal?.join('\n') ?? '', /security-1.*another setup base/);

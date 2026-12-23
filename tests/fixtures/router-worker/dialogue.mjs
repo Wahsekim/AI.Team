@@ -3,16 +3,18 @@
 import { appendFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { objectReview } from '../../../src/router-worker/review-objection.mjs';
-import { live, ticket, runBatch, edits, reportOf, failing, transcriptOf } from './review.mjs';
+import { live, ticket, runBatch, edits, reportOf, failing, transcriptOf, codePassed } from './review.mjs';
 
 export const SECRET = 'kit.sec.secret-in-code', BOUNDARIES = 'kit.arch.boundaries';
 export const PATHS = ['src/authz.js', 'src/session.js'];
 
 // `high`: the HIGH findings of the first answer, as [ticket, rule] pairs; each is numbered on its ticket in order.
-export async function sealedReview(t, { high = [['US-01', SECRET]] } = {}) {
+// `code`: whether the code reviewer has passed the batch.
+export async function sealedReview(t, { high = [['US-01', SECRET]], code = true } = {}) {
   const f = live(t), { open } = await runBatch(f, PATHS.map((path, i) => ticket(`US-0${i + 1}`, [path])), edits(PATHS));
   const made = f.brief('security'), report = high.reduce((report, [id, rule]) => failing(report, id, rule), reportOf(made));
   const transcript = transcriptOf(f, made, { report }), first = f.judge('security', transcript);
+  if (code) codePassed(f);
   return { f, open, made, transcript, first,
     object: (objection, reviewer = 'security') => objectReview({ ...f.common, reviewer, objection }),
     answer: (accept, reviewer = 'security', file = transcript) => f.judge(reviewer, file, undefined, accept),

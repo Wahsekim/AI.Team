@@ -15,22 +15,23 @@ node kit/scripts/rw-batch.mjs before BATCH.json --instance . [--start-as-is] --r
 node kit/scripts/rw-batch.mjs after RESULT.json --instance . --receipt
 node kit/scripts/rw-batch.mjs settle METER.json --instance . [--run <run id>] --receipt
 node kit/scripts/rw-batch.mjs settle --not-metered "<reason>" --instance . [--run <run id>]
-node kit/scripts/rw-batch.mjs review-brief --reviewer <security|architect> --instance . [--ticket <id> ...]
-node kit/scripts/rw-batch.mjs review --reviewer <security|architect> --transcript <agent-*.jsonl> --instance . [REPORT.json]
-node kit/scripts/rw-batch.mjs review --no-answer "<reason>" --reviewer <security|architect> --instance .
+node kit/scripts/rw-batch.mjs review-brief --reviewer R --instance . [--ticket <id> ...]
+node kit/scripts/rw-batch.mjs review --reviewer R --transcript <agent-*.jsonl> --instance . [REPORT.json]
+node kit/scripts/rw-batch.mjs review --no-answer "<reason>" --reviewer R --instance .
 node kit/scripts/rw-batch.mjs resolve --instance .
 node kit/scripts/rw-batch.mjs commit --instance . [--not-verified "<reason>"]
 node kit/scripts/rw-batch.mjs abort --instance .
 node kit/scripts/rw-batch.mjs left --instance . [--run <run id>]
 node kit/scripts/rw-batch.mjs monitoring --instance .
-node kit/scripts/rw-batch.mjs periodic-brief --reviewer <security|architect> --instance .
-node kit/scripts/rw-batch.mjs periodic --reviewer <security|architect> --transcript <agent-*.jsonl> --instance . [--meter METER.json] [REPORT.json]
-node kit/scripts/rw-batch.mjs periodic --no-answer "<reason>" --reviewer <security|architect> --instance .
-node kit/scripts/rw-batch.mjs outside-brief --reviewer <security|architect> --instance . [--commit <sha> ...]
-node kit/scripts/rw-batch.mjs outside --reviewer <security|architect> --transcript <agent-*.jsonl> --instance . [--meter METER.json] [REPORT.json]
-node kit/scripts/rw-batch.mjs outside --no-answer "<reason>" --reviewer <security|architect> --instance .
+node kit/scripts/rw-batch.mjs periodic-brief --reviewer R --instance .
+node kit/scripts/rw-batch.mjs periodic --reviewer R --transcript <agent-*.jsonl> --instance . [--meter METER.json] [REPORT.json]
+node kit/scripts/rw-batch.mjs periodic --no-answer "<reason>" --reviewer R --instance .
+node kit/scripts/rw-batch.mjs outside-brief --reviewer R --instance . [--commit <sha> ...]
+node kit/scripts/rw-batch.mjs outside --reviewer R --transcript <agent-*.jsonl> --instance . [--meter METER.json] [REPORT.json]
+node kit/scripts/rw-batch.mjs outside --no-answer "<reason>" --reviewer R --instance .
 ```
 
+R is `security`, `architect` or `code`; no periodic review for `code`.
 Exit 0 done, 2 refused or (for `after` and `settle`) a batch in review, or (for
 `review`, `periodic` and `outside`) a report refused or a review not obtained, or (for
 `left`) a ticket's work still in the work tree, 1 usage. No model, no network.
@@ -43,7 +44,7 @@ Exit 0 done, 2 refused or (for `after` and `settle`) a batch in review, or (for
 | 2 | PM | calls the Workflow tool with `{"scriptPath": <the receipt's scriptPath>}` and no `args`, as the receipt's `next` prints it. Do not read the script or the record's `args`. `after` refuses a launch script that was changed. See "Launch script" |
 | 3 | PM | `after RESULT.json`, the Workflow's output file: the run is checked, the work of each ticket that did not pass is set aside as a patch, the kit runs the passed tickets' verification commands on a tree that holds only the planned commits, the write limits close, the lock is released. See "How long after takes". The completion notice cuts the return short: it is whole under `result` in the harness's task output file, which `after` takes as is; `after` keeps the bare return in `rw-batch-return.json`, the file for step 4 |
 | 4 | PM | `node kit/scripts/reconcile-run.mjs RESULT.json . --monitoring ATTESTATION.json`: lifecycle and message ledgers, as in specialist mode, and the PM's attestation of the run (`docs/engine.md`): who watched, over which interval, and each owner stop or hardware halt it saw. A headless PM attests `"coverage": "partial"` and says in `notes` that no owner channel existed. `settle` and `monitoring` show the run as `complete`, `partial` or `missing`; `missing` means no one attested it, not that no stop occurred |
-| 5 | PM | a flagged batch only: the review steps below, then `resolve` |
+| 5 | PM | every batch with a ticket to commit (`after` exits 2, as normal): the review steps below, then `resolve` |
 | 6 | PM | `commit`: one commit per ticket that passed, or per ticket the resolution kept; the batch is archived. `commit` refuses a batch whose commits are all held: archive it with `abort`. A batch in which no ticket passed and nothing is held is archived by `commit` with `commits: []`, exit 0. A failed [push-gate check](batch-reference.md#the-push-gate-check) refuses `PUSH_GATE_FAILED`. A tree the kit did not verify is refused without `--not-verified "<reason>"`: [Commit](batch-reference.md#commit) |
 | 7 | PM | `node kit/scripts/measure-spawn.mjs <session-dir> --json > METER.json`, then `settle METER.json --run <run id>`: usage per ticket. The next `before` is refused until this is done |
 | 8 | PM | when the batch left work in the product work tree: `left` (below); the next batch names each patch it prints as a ticket's `resume` |
@@ -58,7 +59,7 @@ specialist mode: no command of the batch writes that file, and the validator
 warns when it is older than 14 days.
 
 `abort` replaces steps 2 to 7 for a batch that will not be run. `settle`
-refuses while a batch is in review; an unflagged batch may settle before
+refuses while a batch is in review; one not in review may settle before
 `commit`, and an archived one settles with `--run <run id>`.
 
 **A PM with no owner present** runs a batch from a headless session started in
@@ -183,12 +184,12 @@ one died, run `after` again: it takes over and runs the commands again. Detail:
 
 ## What `after` found
 
-`status` is `clean` when nothing was found and no ticket is flagged for a
-reviewer: go on to `commit`. Otherwise it is `review`, and the record lists
-findings, the tickets flagged for a reviewer, and `next`.
+`status` is `review`, exit 2, for every batch with a ticket to commit: the
+`code` reviewer judges each one. Read the findings and `next`.
+`clean`: nothing found, no ticket changed anything: `commit`.
 `status` is also `review` when `account.blockers` is not empty: a ticket that
-did not pass gives `not-safe-to-continue`. Nothing is held for that alone, so
-go on to `commit`; the patch `next` names for that ticket is its `resume` in
+did not pass gives `not-safe-to-continue`. Nothing is held for that alone: go
+on; the patch `next` names for that ticket is its `resume` in
 a later batch.
 
 | Finding | Commits |
@@ -208,16 +209,16 @@ may then be committed by hand. After `HOOKS_CHANGED` or `HOOKS_WRITTEN`, inspect
 folder Git runs hooks from and remove every hook the batch added or changed
 before any commit by hand.
 
-**Not held**: review the flagged tickets if there are any, then `commit`.
-Paths left uncommitted are dealt with by `left` once the batch is committed
-or archived.
+**Not held**: review and `resolve` if any, then `commit`.
+`left` deals with uncommitted paths once the batch is committed or archived.
 
 What each finding means: the findings table of
 [After](batch-reference.md#after).
 
 ## The review
 
-A batch is in review when a ticket that passed is flagged for a reviewer:
+A batch is in review when a ticket that passed changed something: `code`
+judges each, Security and the Architect those a trigger flags:
 [Review triggers](batch-reference.md#review-triggers). Until the review is
 over no batch, mode switch or change of limits starts. For each reviewer R
 that `after` names:
@@ -242,7 +243,7 @@ that `after` names:
 5. After a refused report or a recorded no-answer, `review-brief --reviewer R`
    makes attempt 2 with the reasons. Dispatch it to a new agent, never by
    resuming or messaging the earlier one. A second failed attempt records the
-   review as not obtained.
+   review as not obtained; for `code`, that holds the batch.
 
 A failed rule rejects the ticket. `AMBER` does not: the ticket is committed
 and the PM decides what to do with the concern. `--ticket <id>` (quote

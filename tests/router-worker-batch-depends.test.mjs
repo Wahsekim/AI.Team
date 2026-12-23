@@ -7,7 +7,7 @@ import { join, dirname } from 'node:path';
 import { afterBatch } from '../src/router-worker/batch-close.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, live, engineRun, runBatch, reportOf, failing, transcriptOf, checker } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, live, engineRun, runBatch, reportOf, failing, transcriptOf, checker, codePassed, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 const RESOLUTION = 'rw-batch-resolution.json';
 
@@ -22,6 +22,7 @@ test('a ticket whose check failed skips the tickets that depend on it, transitiv
   assert.deepEqual(after.tickets.map(entry => [entry.id, entry.status, entry.skippedBecauseOf]), [['US-01', 'not-passed', undefined], ['US-02', 'not-run', ['US-01']], ['US-03', 'not-run', ['US-01']], ['US-04', 'passed', undefined]]);
   assert.deepEqual(after.commits.map(commit => commit.ticket), ['US-04']);
   assert.ok(after.next.some(line => line.startsWith('US-02 (depends on US-01), US-03 (depends on US-01) did not run, because a ticket it depends on failed its check')), after.next.join('\n'));
+  codeReviewed(f);
   const done = f.commit();
   assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   assert.deepEqual(log(f, open), ['US-04: Ticket US-04']);
@@ -40,6 +41,7 @@ test('an unproven clause holds its ticket alone: its dependents are skipped, the
   assert.ok(line, after.next.join('\n'));
   assert.match(line, /clause 1 \("US-01 acceptance holds"\)/); assert.match(line, /src\/list\/a\.js:1 \?\[31mno test\?\[0m reaches it/, 'the evidence is made safe for a terminal');
   assert.match(line, /[Rr]eplan the clause so that it can be proved/); assert.doesNotMatch(line, /\u001b/);
+  codeReviewed(f);
   const done = f.commit();
   assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   assert.deepEqual(log(f, open), ['US-04: Ticket US-04']);
@@ -76,6 +78,7 @@ async function reviewed(t, tickets, edits, commands) {
   const made = f.brief('security');
   assert.equal(made.errors, undefined, JSON.stringify(made.errors));
   assert.equal(f.judge('security', transcriptOf(f, made, { report: failing(reportOf(made), 'US-01', 'kit.sec.secret-in-code') })).outcome, 'accepted');
+  codePassed(f);
   return { f, ...ran };
 }
 

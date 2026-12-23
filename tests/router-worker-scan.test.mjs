@@ -11,7 +11,7 @@ import { abortBatch } from '../src/router-worker/batch.mjs';
 import { scanBrief, judgeScan, recordScanNoAnswer, scanDue, SCAN_INTERVAL } from '../src/router-worker/review-periodic.mjs';
 import { renderScan } from '../src/router-worker/scan.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 const KIT = fileURLToPath(new URL('../', import.meta.url));
 
@@ -27,7 +27,7 @@ function team(t) {
 }
 async function committed(f, tickets) {
   const { open } = await runBatch(f, tickets, edits(tickets.flatMap(entry => entry.paths)));
-  const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors));
+  codeReviewed(f); const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   return { open, done };
 }
 const settle = (f, runId) => markNotMetered({ ...f.common, reason: 'fixture', runId });
@@ -235,7 +235,7 @@ test('a smoke batch\'s commit is not counted toward the deepening scan', async t
   const { open: smoked, after } = await runBatch(f, smoke, edits(smoke[0].paths));
   const flagged = ['security', 'architect'].filter(name => after.reviews?.[name]);
   assert.ok(flagged.length, 'the smoke reaches the reviewers');
-  for (const reviewer of flagged) assert.equal(f.judge(reviewer, transcriptOf(f, f.brief(reviewer))).outcome, 'accepted');
+  for (const reviewer of [...flagged, 'code']) assert.equal(f.judge(reviewer, transcriptOf(f, f.brief(reviewer))).outcome, 'accepted');
   assert.equal(f.resolve().errors, undefined);
   const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   assert.equal(settle(f, smoked.runId).errors, undefined);

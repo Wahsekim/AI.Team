@@ -9,7 +9,7 @@ import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { SETTLE_FILE } from '../src/router-worker/batch.mjs';
 import { WINDOW } from '../src/router-worker/signals.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
-import { ticket, live, runBatch, edits } from './fixtures/router-worker/review.mjs';
+import { ticket, live, runBatch, edits, codeReviewed, withRow } from './fixtures/router-worker/review.mjs';
 import { archived, writeArchive } from './fixtures/router-worker/archive.mjs';
 
 // Exec and check of the one ticket, then the Guardian.
@@ -19,12 +19,12 @@ const day = n => new Date(Date.UTC(2020, 0, 1) + n * 3600e3).toISOString();
 const earlier = (n, options = {}) => archived({ runId: `rw-p${n}`, openedAt: day(n), ...options });
 const notMetered = { id: 'not-metered', state: 'new', value: 1, bound: 0, since: 'rw-p0', reported: 1, detail: 'rw-p0' };
 
-// One batch closed by after and left in the team's root, settled again and again over the earlier runs each case writes.
+// One batch closed by after, reviewed and left in the team's root, settled again and again over the earlier runs each case writes.
 async function closed(t, id = 'TK-1', findings) {
   const f = live(t), rules = loadRetryRules(f.common);
   if (findings !== undefined) writeFileSync(join(f.root, 'findings.json'), findings);
   const { open, guardianBrief } = await runBatch(f, [ticket(id, ['src/a.js'])], edits(['src/a.js']));
-  const meter = meterOf({ ...f, open, guardianBrief }, ENGINE);
+  const meter = withRow(meterOf({ ...f, open, guardianBrief }, ENGINE), codeReviewed(f));
   const history = runs => { rmSync(join(f.root, 'batches'), { recursive: true, force: true }); rmSync(join(f.root, SETTLE_FILE), { force: true }); writeArchive(f.root, runs); };
   const done = record => { assert.equal(record.errors, undefined, JSON.stringify(record.errors)); return record; };
   return { f, open, history,

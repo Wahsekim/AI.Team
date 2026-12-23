@@ -10,7 +10,7 @@ import { compile } from '../src/router-worker/compile.mjs';
 import { RULES_NOTE } from '../src/router-worker/worker-rules.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { inputFixture } from './fixtures/router-worker/input.mjs';
-import { ticket, live, runBatch, batchOf, edits, refusal } from './fixtures/router-worker/review.mjs';
+import { ticket, live, runBatch, batchOf, edits, refusal, codeReviewed, nothingButCode } from './fixtures/router-worker/review.mjs';
 
 const PACKAGES = 'profiles/packages.json';
 const taskData = brief => JSON.parse(brief.split('\n').find(line => line.startsWith('{"assignmentId"')));
@@ -149,7 +149,8 @@ test('after names each interface file a ticket changed and the packages that rea
   assert.ok(after.next.some(line => /T-01 changed quarry\/api\/types\.json, which lantern, tundra\.db read/.test(line) && /dependsOn/.test(line)), after.next.join('\n'));
   const lines = f.ledger().split('\n').filter(line => / CHANGED AN INTERFACE /.test(line));
   assert.deepEqual(lines, [`${after.closedAt.slice(0, 10)} BATCH ${open.runId} CHANGED AN INTERFACE (owner spot review): quarry/api/types.json by T-01; read by lantern, tundra.db: file a ticket for each package that must follow, with dependsOn, or record why none is needed.`]);
-  assert.equal(after.status, 'clean', 'it holds nothing');
+  nothingButCode(after);
+  codeReviewed(f);
   assert.equal(f.commit().errors, undefined);
 
   const g = live(t);

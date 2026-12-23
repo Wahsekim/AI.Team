@@ -11,7 +11,7 @@ import { abortBatch, BATCH_FILE, AFTER_FILE } from '../src/router-worker/batch.m
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { readLease, acquireLease, releaseLease } from '../src/router-worker/lease.mjs';
 import { git, fixture, afterBatch, passing } from './fixtures/router-worker/standing-team.mjs';
-import { ticket, live, changed, engineRun, runBatch, batchOf, edits, checker } from './fixtures/router-worker/review.mjs';
+import { ticket, live, changed, engineRun, runBatch, batchOf, edits, checker, codePassed, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 const PROGRESS = 'rw-batch-commits.json';
 const moduleOf = name => JSON.stringify(new URL(`../src/router-worker/${name}`, import.meta.url).href);
@@ -33,7 +33,7 @@ const TWO = [ticket('US-01', ['src/list/a.js']), ticket('US-03', ['src/list/b.js
 
 test('a commit killed between two commits leaves its lock; the next commit takes it over, makes only the commit still missing and archives the batch', async t => {
   const f = live(t), { open } = await runBatch(f, TWO, edits(['src/list/a.js', 'src/list/b.js']));
-  const died = killedAt('batch-close.mjs', `commitBatch(${JSON.stringify(f.common)})`, PROGRESS);
+  codeReviewed(f); const died = killedAt('batch-close.mjs', `commitBatch(${JSON.stringify(f.common)})`, PROGRESS);
   assert.equal(died.signal, 'SIGKILL', died.stderr);
   assert.deepEqual(JSON.parse(f.read(PROGRESS)).commits.map(commit => commit.ticket), ['US-01'], 'the first commit was made and recorded');
   assert.equal(readLease({ productRoot: f.product }).lease.commandPid, died.pid, 'the killed commit still holds the lock');
@@ -48,7 +48,7 @@ test('a commit killed between two commits leaves its lock; the next commit takes
 
 test('left killed after it saved a patch leaves its lock; the next left takes it over and finishes', async t => {
   const f = live(t), { open } = await runBatch(f, [ticket('US-01', ['src/list/a.js'])], edits(['src/list/a.js']));
-  assert.equal(abortBatch(f.common).errors, undefined);
+  codePassed(f); assert.equal(abortBatch(f.common).errors, undefined);
   const died = killedAt('batch-left.mjs', `saveLeftWork(${JSON.stringify(f.common)})`, '.patch');
   assert.equal(died.signal, 'SIGKILL', died.stderr);
   const patch = `left/${open.runId}/US-01.patch`;

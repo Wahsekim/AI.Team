@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { abortBatch } from '../src/router-worker/batch.mjs';
 import { settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
-import { live, ticket, batchOf, runBatch, edits, checker, refusal } from './fixtures/router-worker/review.mjs';
+import { live, ticket, batchOf, runBatch, edits, checker, refusal, codeReviewed, withRow } from './fixtures/router-worker/review.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 
@@ -16,7 +16,7 @@ test('a ticket id in the tracker form TRK#12 runs, commits, is set aside, settle
   assert.deepEqual(after.tickets.map(entry => [entry.id, entry.status]), [['TRK#12', 'passed'], ['TRK#13', 'not-passed']]);
   const patch = `left/${open.runId}/TRK#13.patch`;
   assert.deepEqual(after.setAside.map(entry => [entry.ticket, entry.patch]), [['TRK#13', patch]]); assert.ok(existsSync(join(f.root, patch)));
-  const settled = settleBatch({ ...f.common, meter: meterOf({ ...f, open, guardianBrief }, [100, 100, 100, 100, 100]), rules: loadRetryRules(f.common) });
+  const review = codeReviewed(f), settled = settleBatch({ ...f.common, meter: withRow(meterOf({ ...f, open, guardianBrief }, [100, 100, 100, 100, 100]), review), rules: loadRetryRules(f.common) });
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors)); assert.deepEqual(settled.tickets.map(entry => entry.ticket), ['TRK#12', 'TRK#13']);
   assert.equal(f.commit().errors, undefined);
   assert.equal(git(f.product, 'log', '-1', '--format=%s').trim(), 'TRK#12: Ticket TRK#12');
@@ -29,6 +29,7 @@ test('a ticket #12 is committed under its id even when the user\'s git config st
   const f = live(t);
   git(f.product, 'config', 'commit.cleanup', 'strip');
   await runBatch(f, [ticket('#12', ['src/app.js'])], edits(['src/app.js']));
+  codeReviewed(f);
   assert.equal(f.commit().errors, undefined);
   assert.equal(git(f.product, 'log', '-1', '--format=%s').trim(), '#12: Ticket #12');
 });

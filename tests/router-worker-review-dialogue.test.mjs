@@ -28,8 +28,9 @@ test('an accepted first answer is provisional: no outcome, escalation or held pa
   assert.equal(f.resolve().errors, undefined);
   assert.deepEqual(f.lines('reviews/tickets.jsonl').map(line => [line.ticket, line.outcome]), [['US-01', 'rejected']]);
   const kept = JSON.parse(f.read('rw-batch-reviews.json'));
-  assert.deepEqual(kept.entries.map(entry => [entry.outcome, entry.provisional ?? false, entry.finalizes ?? null]), [['accepted', true, null], ['accepted', false, 'resolve']]);
-  assert.deepEqual(kept.entries[1].tickets.map(item => [item.id, item.verdict]), [['US-01', 'rejected'], ['US-02', 'passed']]);
+  const security = kept.entries.filter(entry => entry.reviewer === 'security');
+  assert.deepEqual(security.map(entry => [entry.outcome, entry.provisional ?? false, entry.finalizes ?? null]), [['accepted', true, null], ['accepted', false, 'resolve']]);
+  assert.deepEqual(security[1].tickets.map(item => [item.id, item.verdict]), [['US-01', 'rejected'], ['US-02', 'passed']]);
   assert.deepEqual(f.lines('reviews/findings.jsonl').map(line => [line.id, line.ticket, line.rule, line.file, line.line, line.result]), [['S-US-01-1', 'US-01', SECRET, 'src/authz.js', 3, 'accepted-by-author']]);
   assert.match(f.ledger(), /REVIEW \S+ security FINAL \(resolve\): passed US-02; rejected US-01; held for the owner none; findings accepted by the author S-US-01-1/);
   assert.deepEqual(f.commit().held.map(entry => [entry.ticket, entry.reason]), [['US-01', 'rejected']]);
@@ -86,7 +87,7 @@ test('a finalization that died is finished by the next command, once; an objecti
   assert.deepEqual(f.lines('reviews/tickets.jsonl').map(line => line.outcome), ['rejected'], 'no outcome is written twice');
   assert.deepEqual(f.lines('reviews/findings.jsonl').map(line => line.result), ['accepted-by-author']);
   assert.equal(count(f.ledger(), 'security FINAL (resolve)'), 1);
-  assert.equal(JSON.parse(f.read('rw-batch-reviews.json')).entries.filter(entry => entry.finalizes).length, 1);
+  assert.equal(JSON.parse(f.read('rw-batch-reviews.json')).entries.filter(entry => entry.finalizes && entry.reviewer === 'security').length, 1);
 });
 
 test('a restart at each state goes on from it: briefed, provisional and objected are kept, and abort finalizes provisional as unobjected and objected as not obtained', async t => {
@@ -102,7 +103,7 @@ test('a restart at each state goes on from it: briefed, provisional and objected
   assert.deepEqual(findings.map(line => [line.id, line.result, line.rationale?.reason]), [['S-US-01-1', 'escalated', 'not obtained: the batch was aborted before the second answer was judged']]);
   assert.deepEqual(f.lines('reviews/tickets.jsonl').map(line => [line.ticket, line.outcome]), [['US-01', 'held-for-owner']]);
   const archived = JSON.parse(readFileSync(join(f.root, 'batches', open.runId, 'reviews.json'), 'utf8'));
-  assert.deepEqual(archived.entries.at(-1).tickets.map(item => [item.id, item.verdict]), [['US-01', 'held-for-owner'], ['US-02', 'passed']]);
+  assert.deepEqual(archived.entries.filter(entry => entry.reviewer === 'security').at(-1).tickets.map(item => [item.id, item.verdict]), [['US-01', 'held-for-owner'], ['US-02', 'passed']]);
   assert.ok(existsSync(join(f.root, 'reviews/held', open.runId, 'US-01.patch')), 'the held ticket is saved as a patch');
 });
 

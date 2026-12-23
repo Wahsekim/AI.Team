@@ -14,10 +14,10 @@ import { runWorkflow, makeAgentImpl } from '../scripts/lib/workflow-harness.mjs'
 import { reviewBrief } from '../src/router-worker/review-brief.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
 import { git, checksRan, afterBatch } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, live, changed, runBatch, reportOf, failing, transcriptOf, batchOf, agentsOf, briefReads, flaggedReads } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, live, changed, runBatch, reportOf, failing, transcriptOf, batchOf, agentsOf, briefReads, flaggedReads, codePassed } from './fixtures/router-worker/review.mjs';
 
 // The engine refuses a no-op verification command such as true, so pwd stands for a command that passes.
-// US-02 is flagged for Security (its path holds "auth") and edits a tracked file too; US-01 and US-03 are not flagged.
+// US-02 is flagged for Security (its path holds "auth") and edits a tracked file too; the others need only the code reviewer, which passes every ticket.
 const TICKETS = [ticket('US-01', ['src/list/a.js']), ticket('US-02', ['src/authz.js', 'src/app.js']), ticket('US-03', ['src/list/b.js'])];
 const EDITS = { 'src/list/a.js': '// a\n', 'src/authz.js': 'export const token = "x";\n', 'src/app.js': 'export const x = 2;\n', 'src/list/b.js': '// b\n' };
 const RESOLUTION = 'rw-batch-resolution.json', REASON = 'ran the commands on the planned commits: all passed';
@@ -25,6 +25,7 @@ const headOf = f => git(f.product, 'rev-parse', 'HEAD').trim();
 
 async function rejected(t, options, tickets = TICKETS) {
   const f = live(t, options), ran = await runBatch(f, tickets, Object.fromEntries(Object.entries(EDITS).filter(([path]) => tickets.some(entry => entry.paths.includes(path)))));
+  codePassed(f);
   const made = f.brief('security');
   assert.equal(made.errors, undefined, JSON.stringify(made.errors));
   assert.equal(f.judge('security', transcriptOf(f, made, { report: failing(reportOf(made), 'US-02', 'kit.sec.secret-in-code') })).outcome, 'accepted');
@@ -117,6 +118,7 @@ test('a command that changes a file still to be committed holds the rest; what e
 test('a ticket held because its review was not obtained runs the same re-verification', async t => {
   const f = live(t, { commands: ['false'] });
   await runBatch(f, TICKETS, EDITS);
+  codePassed(f);
   for (const attempt of [1, 2]) { assert.equal(f.brief('security').errors, undefined); f.noAnswer('security', `no answer ${attempt}`); }
   const resolved = f.resolve();
   assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
@@ -164,15 +166,16 @@ test('resolve refuses a product changed since after; abort after resolve re-appl
 
 test('abort of a batch in review takes out each flagged ticket no review passed, rejected or never reviewed, and keeps the one that passed', async t => {
   const f = live(t, { commands: ['pwd'] });
-  // US-01 and US-03 are flagged for Security, US-02 for Architect only; US-04 is not flagged.
+  // US-01 and US-03 are flagged for Security, US-02 for Architect; the code reviewer passes all four.
   const { open } = await runBatch(f, [ticket('US-01', ['src/authz.js']), ticket('US-02', ['tsconfig.json']), ticket('US-03', ['src/session.js']), ticket('US-04', ['src/list/a.js'])],
     { 'src/authz.js': 'export const token = "x";\n', 'tsconfig.json': '{}\n', 'src/session.js': '// s\n', 'src/list/a.js': '// a\n' });
+  codePassed(f);
   const made = f.brief('security');
   assert.equal(f.judge('security', transcriptOf(f, made, { report: failing(reportOf(made), 'US-01', 'kit.sec.secret-in-code') })).outcome, 'accepted');
   const aborted = abortBatch(f.common), at = id => `reviews/held/${open.runId}/${id}.patch`;
   assert.equal(aborted.errors, undefined, JSON.stringify(aborted.errors)); assert.equal(f.state(), 'closed');
   assert.deepEqual(aborted.held, [{ ticket: 'US-01', reason: 'rejected', state: 'patch', patch: at('US-01'), by: 'abort' }, { ticket: 'US-02', reason: 'not-reviewed', state: 'patch', patch: at('US-02'), by: 'abort' }]);
-  assert.deepEqual(changed(f), ['src/list/a.js', 'src/session.js'], 'the ticket the review passed and the unflagged one stay');
+  assert.deepEqual(changed(f), ['src/list/a.js', 'src/session.js'], 'the tickets every required review passed stay');
   for (const id of ['US-01', 'US-02']) git(f.product, 'apply', '--check', join(f.root, at(id)));
   assert.match(f.ledger(), new RegExp(`BATCH ${open.runId} ARCHIVED WITHOUT COMMIT .*US-01 \\(rejected\\) ${at('US-01')}, US-02 \\(not-reviewed\\) ${at('US-02')}`));
 });
@@ -188,10 +191,11 @@ test('abort that archives under another name still names the patch resolve saved
   assert.deepEqual(aborted.held, [{ ticket: 'US-02', reason: 'rejected', state: 'patch', patch, by: 'resolve' }]);
 });
 
-// US-01 is declared sensitive (src/auth/**) and flagged for Security; US-04 is not flagged. The batch is in review.
+// US-01 is declared sensitive (src/auth/**) and flagged for Security; US-04 is not. The code reviewer passed both, and the batch is in review.
 async function flaggedBatch(t) {
   const f = live(t, { commands: ['pwd'] });
   const { open } = await runBatch(f, [ticket('US-01', ['src/auth/x.js', 'src/auth/y.js']), ticket('US-04', ['src/list/a.js'])], { 'src/auth/x.js': '// x\n', 'src/auth/y.js': '// y\n', 'src/list/a.js': '// a\n' });
+  codePassed(f);
   assert.equal(f.state(), 'review');
   return { f, open };
 }
@@ -265,6 +269,7 @@ const GATE = base => [`test ! -f "${base}/gate-fails"`];
 test('a command that failed or timed out when the review was briefed holds resolve when the tree held only what would be committed; the verdict is left as the reviewer gave it', async t => {
   const f = live(t, { commands: GATE });
   await runBatch(f, [ticket('US-01', ['src/authz.js'])], { 'src/authz.js': 'export const x = 2;\n' });
+  codePassed(f);
   writeFileSync(join(f.base, 'gate-fails'), '');
   const made = f.brief('security');
   assert.equal(made.record.verification[0].exit, 1);
@@ -275,6 +280,7 @@ test('a command that failed or timed out when the review was briefed holds resol
   assert.match(refusal(f.commit()).reason, /resolve it first/); assert.deepEqual(changed(f), ['src/authz.js']);
   const g = live(t);
   await runBatch(g, [ticket('US-01', ['src/authz.js'])], { 'src/authz.js': 'export const x = 2;\n' });
+  codePassed(g);
   const slow = reviewBrief({ ...g.common, reviewer: 'security', run: ({ commands }) => commands.map(command => ({ command, exit: null, timedOut: true, outputDigest: 'none', tail: '' })) });
   assert.equal(g.judge('security', transcriptOf(g, slow)).outcome, 'accepted');
   assert.match(refusal(g.resolve()).reason, /security's brief 1: timed out/);
@@ -284,6 +290,7 @@ test('a command that failed when the review was briefed on a tree holding more t
   const f = live(t, { commands: GATE });
   const { open, after } = await runBatch(f, [ticket('US-01', ['src/authz.js'])], { 'src/authz.js': 'export const x = 2;\n', 'notes.txt': 'outside every ticket\n' });
   assert.deepEqual(after.left, ['notes.txt']);
+  codePassed(f);
   writeFileSync(join(f.base, 'gate-fails'), '');
   assert.equal(f.judge('security', transcriptOf(f, f.brief('security'))).outcome, 'accepted');
   const resolved = f.resolve();
@@ -297,6 +304,7 @@ test('a path that appeared after after closed the batch, outside every ticket to
   // A cache the commands write once the marker exists, as the brief runs them.
   const f = live(t, { commands: base => [`test ! -e "${base}/briefed" || echo cache > cache.txt`] });
   const { open } = await runBatch(f, [ticket('US-01', ['src/authz.js'])], { 'src/authz.js': 'export const x = 2;\n' });
+  codePassed(f);
   writeFileSync(join(f.base, 'briefed'), '');
   const made = f.brief('security');
   assert.equal(made.record.verification[0].exit, 0); assert.deepEqual(changed(f), ['cache.txt', 'src/authz.js']);
@@ -328,6 +336,7 @@ test('the most recent run of the commands decides, whichever reviewer it was bri
   assert.ok(cli.stdout.includes(file));
   assert.equal(f.judge('security', transcriptOf(f, kept, { prompt: cli.stdout, reads: [...briefReads(kept), ...flaggedReads(f, kept)] })).outcome, 'accepted');
   assert.equal(f.judge('architect', transcriptOf(f, passed)).outcome, 'accepted');
+  codePassed(f);
   const resolved = f.resolve();
   assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
   assert.deepEqual(resolved.failedAtBrief, [{ reviewer: 'security', attempt: 1, command: f.commands[0], exit: 1, timedOut: false }], 'the earlier failure is recorded');
@@ -346,6 +355,7 @@ function rewritten(f, reviewer, made, change) {
 test('a later failure after an earlier pass holds resolve, even when the clock stepped back between the briefs', async t => {
   const f = live(t, { commands: GATE });
   await runBatch(f, [ticket('US-01', ['src/authz.js'])], { 'src/authz.js': 'export const x = 2;\n' });
+  codePassed(f);
   const first = f.brief('security');
   writeFileSync(join(f.base, 'gate-fails'), '');
   const last = f.brief('architect', ['US-01']);
@@ -358,6 +368,7 @@ test('a later failure after an earlier pass holds resolve, even when the clock s
 test('a failing command that writes an untracked file still holds resolve', async t => {
   const f = live(t, { commands: base => [`test ! -f "${base}/gate-fails" || { echo log > out.log; exit 1; }`] });
   await runBatch(f, [ticket('US-01', ['src/authz.js'])], { 'src/authz.js': 'export const x = 2;\n' });
+  codePassed(f);
   writeFileSync(join(f.base, 'gate-fails'), '');
   const made = f.brief('security');
   assert.equal(made.record.verification[0].exit, 1); assert.ok(existsSync(join(f.product, 'out.log')), 'the failing command wrote its log');
@@ -371,10 +382,11 @@ test('a failing command that writes an untracked file still holds resolve', asyn
 test('brief records made before they were numbered are ordered by madeAt, and the latest one still holds', async t => {
   const f = live(t, { commands: GATE });
   await runBatch(f, [ticket('US-01', ['src/authz.js'])], { 'src/authz.js': 'export const x = 2;\n' });
-  const first = f.brief('security');
+  const code = f.brief('code'), first = f.brief('security');
   writeFileSync(join(f.base, 'gate-fails'), '');
   const last = f.brief('architect', ['US-01']);
   const unnumbered = (reviewer, made) => rewritten(f, reviewer, made, ({ seq: _seq, ...body }) => body);
+  assert.equal(f.judge('code', transcriptOf(f, unnumbered('code', code))).outcome, 'accepted');
   assert.equal(f.judge('security', transcriptOf(f, unnumbered('security', first))).outcome, 'accepted');
   assert.equal(f.judge('architect', transcriptOf(f, unnumbered('architect', last))).outcome, 'accepted');
   assert.match(refusal(f.resolve()).reason, /failed when the review was briefed.*architect's brief 1: exit 1/);
@@ -390,6 +402,7 @@ test('a batch started as is holds more than what would be committed: a failure w
   checksRan(f.root, open);
   const after = afterBatch({ ...f.common, result });
   assert.equal(after.errors, undefined, JSON.stringify(after.errors)); assert.deepEqual(after.left, [], 'a path changed before the batch is not left by after');
+  codePassed(f);
   writeFileSync(join(f.base, 'gate-fails'), '');
   assert.equal(f.judge('security', transcriptOf(f, f.brief('security'))).outcome, 'accepted');
   const resolved = f.resolve();
@@ -401,6 +414,7 @@ test('a batch started as is holds more than what would be committed: a failure w
 test('a brief that ran no command cannot clear an earlier failure', async t => {
   const f = live(t, { commands: base => [`test ! -f "${base}/gate-fails"`] });
   await runBatch(f, [ticket('US-01', ['src/authz.js'])], { 'src/authz.js': 'export const x = 2;\n' });
+  codePassed(f);
   writeFileSync(join(f.base, 'gate-fails'), '');
   const failed = f.brief('security');
   assert.equal(failed.record.verification[0].exit, 1);
@@ -420,6 +434,7 @@ test('a brief that ran no command cannot clear an earlier failure', async t => {
 test('a brief that dropped a frozen command cannot clear an earlier failure', async t => {
   const f = live(t, { commands: base => [`test ! -f "${base}/gate-fails"`, 'pwd'] });
   await runBatch(f, [ticket('US-01', ['src/authz.js'])], { 'src/authz.js': 'export const x = 2;\n' });
+  codePassed(f);
   writeFileSync(join(f.base, 'gate-fails'), '');
   const failed = f.brief('security');
   assert.equal(failed.record.verification[0].exit, 1);
@@ -435,6 +450,7 @@ test('a brief that dropped a frozen command cannot clear an earlier failure', as
 test('a later partial brief that failed still holds after an earlier complete pass', async t => {
   const f = live(t, { commands: base => [`test ! -f "${base}/gate-fails"`, 'pwd'] });
   await runBatch(f, [ticket('US-01', ['src/authz.js'])], { 'src/authz.js': 'export const x = 2;\n' });
+  codePassed(f);
   const passed = f.brief('security');
   assert.equal(passed.record.verification.length, 2);
   writeFileSync(join(f.base, 'gate-fails'), '');
