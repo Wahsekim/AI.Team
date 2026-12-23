@@ -194,8 +194,10 @@ which appends its sample last.
 - a `date` that is not a real calendar date, and a `nextLifecycleNumber` that is
   not a whole number or is over the engine's cap;
 - tickets whose briefs alone pass the bound of the engine's arguments
-  (`ARGS_TOO_LARGE`). The sizes it prints are the least `before` would find,
-  since `before` adds the workers' rules;
+  (`ARGS_TOO_LARGE`). The sizes it prints are the least `before` would find:
+  `before` adds the workers' rules, and to the brief of a resumed ticket what an
+  earlier run left for it, so a draft close to the bound can pass here and be
+  refused there;
 - a `profiles/review.json`, `profiles/packages.json` or
   `profiles/external-reviewer.json` that is not valid, and a product path that a
   quoted shell command cannot hold.
@@ -206,7 +208,9 @@ once the form is corrected. `before` stops at the first ticket the brief
 compiler refuses, and its sentence names no ticket. `plan-check` reports each
 ticket the compiler refuses. In a draft of several tickets it puts the ticket's
 id in brackets after the compiler's sentence, so its line begins with the
-sentence of `before` and is longer by that id. The size it gives for the
+sentence of `before` and is longer by that id. A refusal that reads the batch or
+the team (its policy, baseline or catalog) is the same for every ticket: it is
+reported once and carries no id. The size it gives for the
 engine's arguments counts what each ticket depends on and its check-only mark,
 as `before` counts them. `plan-check` judges with the limits `before`
 would use. When `profiles/team-mode.json` is not a complete profile, or `before`
