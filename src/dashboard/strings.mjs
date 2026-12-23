@@ -1,6 +1,7 @@
 // UI copy in one table (spec default 13: English now, a second language later).
 export const STRINGS = {
   crumb: 'Project monitoring',
+  kitChanged: { what: 'The kit changed since this dashboard started.', next: 'Restart the dashboard command.' },
   quotaTitle: 'Claude subscription',
   quotaScope: '/ account-wide',
   quotaNote: 'shared by all projects',
@@ -150,6 +151,7 @@ export const STRINGS = {
     title: 'Owner to-do',
     hint: 'Steps only the owner can run. Select one for its commands.',
     none: 'Nothing waits for the owner.',
+    leftOut: n => `${n} item${n === 1 ? '' : 's'} of the owner to-do record could not be read and ${n === 1 ? 'is' : 'are'} not in the count.`,
     kind: { environment: 'Environment', security: 'Security', password: 'Password', other: 'Other', decision: 'Decision', escalation: 'Escalation' },
     decisions: 'Decisions',
     decisionCount: n => (n === 1 ? '1 decision' : `${n} decisions`),

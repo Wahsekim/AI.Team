@@ -1,7 +1,7 @@
 // Snapshot (model.mjs) -> one self-contained HTML page. Every instance string
 // goes through esc(); the page loads nothing from the network.
 import { readFileSync } from 'node:fs'
-import { NODE_STATES, hasValue, notApplicable, unavailable, UNSETTLED } from './model.mjs'
+import { NODE_STATES, hasValue, listedReasons, notApplicable, openCount, unavailable, UNSETTLED } from './model.mjs'
 import { STRINGS as S } from './strings.mjs'
 import { icon } from './icons.mjs'
 import { batchSteps, focusStep } from './steps.mjs'
@@ -83,15 +83,16 @@ function quotaDetail(snap, t) {
 const ownerTodos = snap => [...(snap.escalations.value ?? []), ...(snap.todos.value ?? [])]
 
 const unreadTodos = snap => [snap.escalations, snap.todos].filter(source => !source.value)
-// While a source cannot be read the count is a lower bound, never "nothing": 2+ or ?.
+const leftOutTodos = snap => snap.todos.leftOut ?? []
+const partialTodos = snap => unreadTodos(snap).length + leftOutTodos(snap).length > 0
 function todoCount(snap) {
-  const n = ownerTodos(snap).length, unread = unreadTodos(snap).length
-  return n || unread ? `<span class="count">${unread ? (n ? `${int(n)}+` : '?') : int(n)}</span>` : ''
+  const { empty, label } = openCount([snap.escalations, snap.todos]), leftOut = leftOutTodos(snap).length
+  return empty ? '' : `<span class="count"${leftOut ? ` title="${S.todo.leftOut(leftOut)}"` : ''}>${label}</span>`
 }
 
 function todoButton(snap) {
   const count = todoCount(snap)
-  return `<button class="todo-button${count ? '' : ' empty'}"${unreadTodos(snap).length ? ' data-todo-unread' : ''} data-todo-toggle aria-expanded="false" aria-controls="todo">${icon('list-checks')}<span>${S.todo.button}</span>${count}</button>`
+  return `<button class="todo-button${count ? '' : ' empty'}"${partialTodos(snap) ? ' data-todo-unread' : ''} data-todo-toggle aria-expanded="false" aria-controls="todo">${icon('list-checks')}<span>${S.todo.button}</span>${count}</button>`
 }
 
 function appbar(snap, t) {
@@ -441,8 +442,9 @@ ${decides ? decisionList(todo.decisions) : ''}<div><div class="section-label">${
 }
 
 function todoPanel(snap, now, t) {
-  const todos = ownerTodos(snap)
+  const todos = ownerTodos(snap), leftOut = leftOutTodos(snap)
   const unread = unreadTodos(snap).map(source => `<p>${field(source, String, { reason: true })}</p>`).join('')
+    + (leftOut.length ? `<div data-todo-left-out><p>${S.todo.leftOut(leftOut.length)}</p>${listedReasons(leftOut).map(why => `<p>${esc(why)}</p>`).join('')}</div>` : '')
   const list = todos.length ? `<p class="muted todo-hint">${S.todo.hint}</p>${unread}<div class="todo-list" style="--n:${todos.length}">${todos.map(todo => todoItem(todo, now.has(todo.id), t)).join('')}</div>`
     : unread || `<p class="muted" data-todo-empty>${S.todo.none}</p>`
   const mode = (to, label) => `<button class="panel-button" data-todo-mode="${to}">${label}</button>`
@@ -457,22 +459,25 @@ function footer(snap, t, refresh) {
   return `<footer class="footer"><span><strong>${S.collected} ${ticking('up', snap.collectedAt, t)} ${S.ago}</strong> · ${esc(t.date.format(new Date(snap.collectedAt)))} · ${esc(snap.timezone)} · ${mode}</span><span>Sources found: ${esc(found.join(', ') || 'none')} · missing: ${esc(missing.join(', ') || 'none')}</span></footer>`
 }
 
-// `refresh` (seconds) makes the page reload itself, for a file that --watch keeps rewriting. `report`: see contain.mjs.
-export function render(snap, { refresh = null, report } = {}) {
+// `refresh` (seconds) makes the page reload itself, for a file that --watch keeps rewriting. `kitChanged`: see kit-marker.mjs. `report`: see contain.mjs.
+export function render(snap, { refresh = null, kitChanged = false, report } = {}) {
   const batch = snap.batch.value
-  return batch ? contain(report, batch.folder, () => pageOf(snap, refresh, report), problem => pageOf({ ...snap, batch: unavailable(problem), history: withProblem(snap.history, batch.folder, problem) }, refresh, report)) : pageOf(snap, refresh, report)
+  return batch ? contain(report, batch.folder, () => pageOf(snap, { refresh, kitChanged, report }), problem => pageOf({ ...snap, batch: unavailable(problem), history: withProblem(snap.history, batch.folder, problem) }, { refresh, kitChanged, report })) : pageOf(snap, { refresh, kitChanged, report })
 }
 
 // The page when nothing of the instance can be shown: it takes the reason alone.
-export function unshownPage(problem, { now = new Date(), timezone = Intl.DateTimeFormat().resolvedOptions().timeZone, refresh = null }) {
+export function unshownPage(problem, { now = new Date(), timezone = Intl.DateTimeFormat().resolvedOptions().timeZone, refresh = null, kitChanged = false }) {
   const none = unavailable(problem)
   return pageOf({
     collectedAt: now.toISOString(), timezone, project: { name: none, mode: none }, quota: notApplicable(null), milestone: notApplicable(null),
     history: [], firstScreen: { problem }, reviewYield: { rows: [], problems: [] }, attended: none, todos: none, escalations: none, batch: none, sources: [],
-  }, refresh)
+  }, { refresh, kitChanged })
 }
 
-function pageOf(snap, refresh, report) {
+// Above the panes: the to-do view and a narrow window hide the page pane.
+const KIT_CHANGED = `<div class="projectline"><div class="pm-banner" role="status" data-kit-changed><strong>${S.kitChanged.what}</strong> ${S.kitChanged.next}</div></div>`
+
+function pageOf(snap, { refresh, kitChanged, report }) {
   const t = { now: Date.parse(snap.collectedAt), clock: timeFormat(snap.timezone, 'clock'), date: timeFormat(snap.timezone, 'date'), short: timeFormat(snap.timezone, 'short') }
   const title = snap.project.name.value ? `AI.Team · ${snap.project.name.value}` : 'AI.Team dashboard'
   const batch = snap.batch.value, steps = batch ? batchSteps(batch) : []
@@ -480,7 +485,7 @@ function pageOf(snap, refresh, report) {
   const view = batch ? batchView(snap, batch, steps, waits.byStep, t) : `<div class="notice" data-batch-state="${snap.batch.state}"><h2>${S.specialist}</h2><p class="muted">${esc(snap.batch.reason)}</p></div>`
   return `<!doctype html>
 <html lang="en"${refresh ? ` data-refresh="${Number(refresh)}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${CSP}"><title>${esc(title)}</title><style>${CSS}</style><script>${TICK_SCRIPT}${CLIENT}</script></head>
-<body><div class="dash" data-run="${esc(batch?.runId ?? '')}"><div class="top">${appbar(snap, t)}${projectLine(snap, t)}</div>
+<body><div class="dash" data-run="${esc(batch?.runId ?? '')}"><div class="top">${appbar(snap, t)}${projectLine(snap, t)}${kitChanged ? KIT_CHANGED : ''}</div>
 <div class="panes"><div class="page" data-scroll="y"><div class="page-inner"><main class="main">${firstScreenSection(snap.firstScreen, snap.reviewYield)}${view}${more(snap, t, report)}</main>${footer(snap, t, refresh)}</div></div>${todoPanel(snap, waits.now, t)}</div></div></body></html>
 `
 }

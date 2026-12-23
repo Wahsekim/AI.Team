@@ -46,5 +46,6 @@ the kit does not cover. The runbook sends you to a section here by its title.
   - <a id="check-only-resume"></a>[Check-only resume](reference/stopping-and-resuming.md#check-only-resume)
 - <a id="packages-of-one-repository"></a>[Packages of one repository](reference/packages-checks-and-gaps.md#packages-of-one-repository)
 - <a id="plan-checks"></a>[Plan checks](reference/packages-checks-and-gaps.md#plan-checks)
+  - <a id="what-plan-check-reports"></a>[What `plan-check` reports](reference/packages-checks-and-gaps.md#what-plan-check-reports)
 - <a id="refusals-batch_refused"></a>[Refusals (`BATCH_REFUSED`)](reference/packages-checks-and-gaps.md#refusals-batch_refused)
 - <a id="not-covered"></a>[Not covered](reference/packages-checks-and-gaps.md#not-covered)

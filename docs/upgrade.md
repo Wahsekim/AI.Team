@@ -53,6 +53,8 @@ repository pinned by `kit.lock`. Run everything from the instance root.
    it only if the run that created it died. Do not delete
    `kit-upgrade-review.md`: the validator cannot tell a deleted record from an
    upgrade with nothing to port.
+   Then restart a dashboard that is running with `--watch`: it still runs the
+   old kit.
 5. Port each `REVIEW` item by hand. Instance files are never overwritten, so a
    change to `charter.template.md`, a ledger header, a role seed or the
    instance `CLAUDE.md` seed reaches the project only when the PM copies the
@@ -75,7 +77,7 @@ repository pinned by `kit.lock`. Run everything from the instance root.
 | `.ignore`, the read rule in `.claude/settings.json` | Missing lines and the rule added by `pin-kit.sh`; nothing else in either file changes |
 | The owner-todo hook in `.claude/settings.json` (live Router/Worker team) | Added by `pin-kit.sh` when missing; other hooks kept |
 | The code reviewer (live Router/Worker team) | Staffed once by `pin-kit.sh` when missing: `agents/code.md`, its wrapper, its roster row, its entries in `profiles/team-mode.json`, one line in `reviews/outside.jsonl` |
-| Samples of `agents/lessons-enforced.json` whose check is `rw-batch.mjs plan-check` | Unchanged. `plan-check` now refuses a draft whose form `before` refuses, so a `passes` sample that is an abbreviated draft fails validator check 13 until the draft is completed |
+| Samples of `agents/lessons-enforced.json` whose check is `rw-batch.mjs plan-check` | Unchanged. `plan-check` now refuses a draft that `before` refuses for its form, or for the team's limits, packages and other profiles. A `passes` sample that is an abbreviated draft, or that names a verification command or a package the team does not have, fails validator check 13 until the sample is corrected. A sample can also start to fail later with no change to it. It fails when its `runId` is one an archived batch now holds: leave `runId` out of the sample. It fails when a folder that `profiles/packages.json` names no longer exists: correct that file. It fails when the owner changed the limits and the sample no longer fits them: correct the sample's commands or estimates. Check 13 puts the retired clause back as text while its sample fails; run it again after the correction |
 | Other parts of `charter.md`, profiles, roster, role files, ledgers, `CLAUDE.md` | Unchanged; ported by hand from the `REVIEW` list |
 | `agents/pm.local.md` (the team's band rows and PM rules) | Never overwritten; an instance without it copies `kit/agents/pm.local.template.md` once, as `pin-kit.sh` notes |
 | Dashboard quota band | Unchanged; in an instance that never answered, the PM asks the owner once, then runs `kit/scripts/quota-statusline.mjs install` or `decline` (`docs/dashboard.md`, "Quota") |

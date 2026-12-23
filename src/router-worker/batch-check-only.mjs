@@ -24,19 +24,29 @@ export function checkOnlyFieldProblem(ticket) {
   return null;
 }
 
+// The run a kit-saved patch path names, { runId, held }; null when the path is not the one the kit saves this ticket's work at.
+function savedAt(ticketId, patch) {
+  const folder = [LEFT, HELD].find(name => patch.startsWith(`${name}/`)), runId = folder && patch.slice(folder.length + 1).split('/')[0];
+  return folder && RUN_ID.test(runId) && patch === (folder === LEFT ? leftAt : heldAt)(runId, ticketId) ? { runId, held: folder === HELD } : null;
+}
+const notSaved = ticketId => `its resume is not the patch the kit saved for it (${LEFT}/<run id>/${plain(ticketId)}.patch or ${HELD}/<run id>/${plain(ticketId)}.patch)`;
+const cannotRun = (ticket, why) => `Ticket ${ticket.id} cannot run check-only: ${why}. Leave checkOnly out and the exec worker takes up the resumed work`;
+// The refusal of a check-only ticket the draft alone shows, or null.
+export const checkOnlyResumeProblem = ticket => ticket.checkOnly && !savedAt(ticket.id, ticket.resume) ? cannotRun(ticket, notSaved(ticket.id)) : null;
+
 // The archived batch a kit-saved patch path names, with its sealed records; null when the path is not such a patch.
 function archiveOf(instance, ticketId, patch) {
-  const folder = [LEFT, HELD].find(name => patch.startsWith(`${name}/`)), runId = folder && patch.slice(folder.length + 1).split('/')[0];
-  if (!folder || !RUN_ID.test(runId) || patch !== (folder === LEFT ? leftAt : heldAt)(runId, ticketId)) return null;
-  const at = name => readJSON(join(instance, ARCHIVE, runId, name));
-  return { runId, held: folder === HELD, batch: at('batch.json'), after: at('after.json'), abandoned: at('abandoned.json') };
+  const saved = savedAt(ticketId, patch);
+  if (!saved) return null;
+  const { runId } = saved, at = name => readJSON(join(instance, ARCHIVE, runId, name));
+  return { ...saved, batch: at('batch.json'), after: at('after.json'), abandoned: at('abandoned.json') };
 }
 
 // Whether that batch gives the ticket's saved work as passed, judged by no reviewer and not run since: {problem} or
 // {runId, batch, after, frozen, earlier}. `runs`: the ticket's runs the kit did not commit, oldest first (earlier-runs.mjs).
 export function passedIn(instance, ticketId, patch, runs) {
   const archive = archiveOf(instance, ticketId, patch);
-  if (!archive) return { problem: `its resume is not the patch the kit saved for it (${LEFT}/<run id>/${plain(ticketId)}.patch or ${HELD}/<run id>/${plain(ticketId)}.patch)` };
+  if (!archive) return { problem: notSaved(ticketId) };
   const { runId, batch, after, abandoned } = archive;
   if (!attributable(batch, after) || batch.runId !== runId) return { problem: `the records of batch ${runId} are not the ones before and after wrote` };
   const earlier = after.tickets.find(entry => entry?.id === ticketId), frozen = batch.tickets.find(entry => entry?.id === ticketId);
@@ -54,7 +64,7 @@ export function passedIn(instance, ticketId, patch, runs) {
 
 // {problem} or {source, paths, entries}. `sealed`: the ticket as this batch seals it; `commands`: this batch's verification commands.
 export function checkOnlySource({ instance, head, ticket, plan, sealed, commands, runs }) {
-  const refuse = why => ({ problem: `Ticket ${ticket.id} cannot run check-only: ${why}. Leave checkOnly out and the exec worker takes up the resumed work` });
+  const refuse = why => ({ problem: cannotRun(ticket, why) });
   const found = passedIn(instance, ticket.id, ticket.resume, runs);
   if (found.problem) return refuse(found.problem);
   const { runId, batch, after, frozen, earlier } = found;

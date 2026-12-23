@@ -173,4 +173,5 @@ TMP="$ROOT/kit.lock.pin-tmp.$$"
 if ! { printf 'instance_schema=1\nkit_commit=%s\n' "$NEW" > "$TMP" && mv "$TMP" "$ROOT/kit.lock"; }; then
   rm -f "$TMP"; failpin "write: kit.lock failed"
 fi
+echo "NOTE - a dashboard that is running (dashboard.mjs --watch) still runs the old kit: restart its command"
 echo "RESULT: KIT-PINNED — $OLD -> $NEW; run kit/scripts/validate-team.sh --mode deployment $ROOT"
