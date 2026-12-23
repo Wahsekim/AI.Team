@@ -279,9 +279,11 @@ what it prints. No sealed record and no digest holds that list:
 | `boundary-rebuild` | `before`, `after` and `abort`, when the write-boundary file is missing or was changed | `write-boundary` |
 
 The command of a to-do carries its own values in a temporary file outside the
-instance, so a later batch cannot change what it applies. The one for
-verification commands reads the confirmed list when the owner runs it and adds
-only the commands of the to-do.
+instance, so a later batch cannot change what it applies. The command removes
+that file when it ends or is cancelled. The one for verification commands reads
+the limits in force when the owner runs it, as `team-mode.mjs limits` does, and
+adds only the commands of the to-do. A change of limits that was cut off after
+its ledger line counts as in force.
 
 A refusal the PM can resolve alone records nothing. That includes a draft whose
 commands the owner's confirmation would refuse: the refusal says to correct the

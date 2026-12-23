@@ -481,6 +481,11 @@ export function switchMode({ confirm, validate, atTerminal, ...options }) {
 // change confirmed at a terminal does either: a session can write the leftover and the ledger, and a proposal changes nothing.
 const LEFTOVER = `${MODE_FILE}.tmp`;
 const confirmedLeftover = (instance, profile, left) => Boolean(left?.limits) && boundLimits(instance) === digest(left.limits) && digest({ ...profile, limits: left.limits }) === digest(left);
+function inForce(instance, live) {
+  const left = exists(join(instance, LEFTOVER)) ? readJSON(join(instance, LEFTOVER)) : undefined, finishing = left !== undefined && confirmedLeftover(instance, live, left);
+  return { left, finishing, profile: finishing ? left : live };
+}
+export const limitsInForce = instance => inForce(instance, currentMode(instance).profile).profile.limits;
 function settleLeftover(instance) {
   const path = join(instance, LEFTOVER);
   if (!exists(path)) return null;
@@ -503,10 +508,10 @@ function planLimits({ teamRoot, instanceRoot, limits }) {
   if (live.name !== 'router-worker') no('The team is not in Router/Worker mode; limits are set with the switch');
   if (inReview(instance)) no(IN_REVIEW);
   // The plan is made from the limits in force once a leftover is settled, as the change will settle it.
-  const left = exists(join(instance, LEFTOVER)) ? readJSON(join(instance, LEFTOVER)) : undefined, finishing = left !== undefined && confirmedLeftover(instance, live.profile, left);
+  const { left, finishing, profile } = inForce(instance, live.profile);
   if (left !== undefined) leftover = finishing ? `${LEFTOVER} holds the change of limits the last LIMITS CHANGED line of ${LEDGER} confirmed: its limits are shown under "from", and its rename is finished when this change is confirmed at a terminal`
     : `${LEFTOVER}, left by a change of limits that did not finish and that no line of ${LEDGER} confirmed, is removed when this change is confirmed at a terminal; nothing of it is applied`;
-  const profile = finishing ? left : live.profile, stored = profile.limits;
+  const stored = profile.limits;
   if (!stored || typeof stored !== 'object' || COUNT_LIMITS.some(key => !LATER_LIMITS.includes(key) && !Object.hasOwn(stored, key))) no('profiles/team-mode.json does not hold the limits of this team');
   // What is stored, so that a limit it lacks is shown, and confirmed, as a change.
   checked(stored, 'The limits in profiles/team-mode.json are not valid');

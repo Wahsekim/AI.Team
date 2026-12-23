@@ -1,7 +1,8 @@
 // A step only the owner can run, printed by a batch command, is recorded by that command as an owner to-do, once per cause.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest } from '../src/loop/contracts.mjs';
@@ -26,7 +27,7 @@ const one = () => batchOf(ticket('T-1', ['src/a.js']));
 const profileOf = f => JSON.parse(f.read('profiles/team-mode.json'));
 const editLimits = (f, change) => { const profile = profileOf(f); writeFileSync(join(f.root, 'profiles/team-mode.json'), JSON.stringify({ ...profile, limits: change(profile.limits) }, null, 2) + '\n'); };
 // The command of a to-do as the owner would paste it, with no terminal: accepted as far as the code only a person types.
-const reachesTheCode = todo => { const run = spawnSync('sh', ['-c', todo.steps.at(-1).command], { encoding: 'utf8', input: '' });
+const reachesTheCode = (todo, shell = 'sh') => { const run = spawnSync(shell, ['-c', todo.steps.at(-1).command], { encoding: 'utf8', input: '' });
   assert.equal(run.status, 2, run.stderr); assert.match(run.stderr, /Nothing was changed\. This is confirmed by a person/); return JSON.parse(run.stdout); };
 
 // As the owner does who types the code the command asks for.
@@ -181,6 +182,43 @@ test('two pending commands confirmed in reverse order are both allowed', async t
   const f = live(t); await asking(f, 'npm test'); await asking(f, "node -e 'check()'");
   const [first, second] = items(f); confirm(f, second); confirm(f, first);
   assert.deepEqual(allowed(f), [...COMMANDS, "node -e 'check()'", 'npm test']);
+});
+
+const LEFTOVER = 'profiles/team-mode.json.tmp';
+test('confirming a command starts from the limits a cut-off change confirmed: a command that change revoked stays out', async t => {
+  const f = live(t), path = join(f.root, 'profiles/team-mode.json'), before = f.read('profiles/team-mode.json'); await asking(f, 'npm test');
+  setCommands(f, ['npm run new']); writeFileSync(join(f.root, LEFTOVER), f.read('profiles/team-mode.json')); writeFileSync(path, before);
+  assert.deepEqual(reachesTheCode(items(f)[0]).to.allowedCommands, ['npm run new', 'npm test']);
+  confirm(f, items(f)[0]); assert.deepEqual(allowed(f), ['npm run new', 'npm test']);
+});
+
+test('confirming a command takes nothing from a cut-off change no ledger line confirmed', async t => {
+  const f = live(t), profile = profileOf(f); await asking(f, 'npm test');
+  writeFileSync(join(f.root, LEFTOVER), JSON.stringify({ ...profile, limits: { ...profile.limits, allowedCommands: ['npm run new'] } }));
+  assert.deepEqual(reachesTheCode(items(f)[0]).to.allowedCommands, [...COMMANDS, 'npm test']);
+});
+
+const SHELLS = ['sh', 'zsh'].filter(shell => !spawnSync(shell, ['-c', ':']).error);
+test('a command to confirm reaches the proposal as the draft wrote it, whatever the shell makes of its first character', async t => {
+  const f = live(t), drafted = ['=node', '~', 'pwd2']; await asking(f, ...drafted); const [todo] = items(f);
+  assert.ok(todo.steps.at(-1).command.includes(" -- '=node' '~' 'pwd2'"), todo.steps.at(-1).command);
+  for (const shell of SHELLS) assert.deepEqual(reachesTheCode(todo, shell).to.allowedCommands, [...COMMANDS, ...drafted], shell);
+});
+
+// The confirmation itself is stood in for, since its success needs a terminal: it ends as told, with the values still there.
+const ENDS = { 'the owner confirmed': ['exit 0', 0], 'the owner cancelled': ['exit 2', 2], 'the owner pressed Ctrl-C': ['kill -INT 0; sleep 5', null] };
+for (const [name, [ending, status]] of Object.entries(ENDS)) test(`the command of a to-do leaves no temporary file once ${name}`, async t => {
+  const f = live(t), bin = join(f.base, 'bin'), kept = join(f.base, 'kept'), seen = join(f.base, 'seen'); await asking(f, 'npm test'); mkdirSync(bin); mkdirSync(kept);
+  const script = (file, text) => writeFileSync(join(bin, file), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
+  script('mktemp', `f='${kept}/values'; : > "$f"; echo "$f"`);
+  script('node', `case "$1" in kit/scripts/team-mode.mjs) cp "$3" '${seen}'; ${ending};; *) exec '${process.execPath}' "$@";; esac`);
+  for (const shell of SHELLS) {
+    rmSync(seen, { force: true });
+    const run = spawn(shell, ['-c', items(f)[0].steps.at(-1).command], { detached: true, stdio: 'ignore', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }), [code] = await once(run, 'exit');
+    if (status !== null) assert.equal(code, status, shell); else assert.notEqual(code, 0, shell);
+    assert.deepEqual(JSON.parse(readFileSync(seen, 'utf8')), { allowedCommands: [...COMMANDS, 'npm test'] }, shell);
+    assert.deepEqual(readdirSync(kept), [], shell);
+  }
 });
 
 test('each command to confirm is shown on its own', async t => {
