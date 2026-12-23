@@ -239,14 +239,21 @@ was counted:
   close to the limit. A replan of full length adds about 600 characters more.
 - `a run again, counted with what the earlier run left`: the count holds the
   paths of the resumed patch, the earlier runs and the `replan`.
-- `a run again, not counted: ...`: the patch cannot be used, or the ticket ran
-  before and carries no `replan`. `before` refuses the ticket for that, and the
-  length is the least it can be.
+- `a run again, not counted: ...`: the patch cannot be used or cannot be read
+  (the line then gives the system's error code), or the ticket ran before and
+  carries no `replan`. `before` refuses the ticket for that, and the length is
+  the least it can be.
 
 A ticket the compiler refuses for another reason has no lengths, and its line
 says so. The count of a run again reads the archive, the patch and the product's
 HEAD at the time `plan-check` runs. A batch closed, a patch changed or a commit
-made before `before` can change it. `briefs` is left out when the draft has a
+made before `before` can change it. For a ticket with `resume`, `plan-check`
+asks Git whether the patch applies (`git apply --numstat`, `--summary` and
+`--check`, and `git check-ignore`), as `before` does. Git changes no file for
+these, and a clean filter the product configures is run by them and can do what
+it is written to do. A path that is in `readFirst` and in the patch is named
+once in the brief, so resuming a patch can add less to exec than its note and
+its paths together. `briefs` is left out when the draft has a
 problem of its form and with `notChecked`.
 
 The output also holds `review`, for a draft that passes and for one that is

@@ -385,7 +385,13 @@ for (const item of [
   'The worker explains the choice in its summary.',
   'The worker must name each skipped file in the hand-back.',
   'The hand-back lists the files that were not changed.',
+  "The worker's report contains the list of changed files.",
+  "The worker's summary includes the reason for each skipped file.",
+  "The worker's hand-back must also list the commands it ran.",
 ]) test(`worker-report matches: ${item}`, () => assert.deepEqual(workerReport([item])?.findings, [{ ticket: 'T-01', text: WORKER_SHOWS(1, item) }]));
+test('worker-report quotes a clause without the characters a terminal or a reader could be misled by', () => {
+  assert.deepEqual(workerReport(["The worker's report lists \u202e the files\u009b."]).findings, [{ ticket: 'T-01', text: WORKER_SHOWS(1, "The worker's report lists ? the files?.") }]);
+});
 
 for (const item of [
   'The worker process restarts after a crash.',

@@ -2,7 +2,7 @@
 // (packages-checks-and-gaps.md, "What `plan-check` reports"). Synthetic teams only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { chmodSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
@@ -92,6 +92,12 @@ test('plan-check says what it left out of the count of a ticket that runs again'
   const { f, again } = await failedOnce(t), line = extra => planCheck(f, batchOf(ticket('T-01', [FILE], extra))).briefs.lines[0];
   assert.match(line({}), /; a run again, not counted: ranBefore, since the ticket carries no replan$/);
   assert.match(line({ ...again, resume: 'left/none.patch' }), /; a run again, not counted: resumedPaths, since Ticket T-01 resumes left\/none\.patch, which is not a file of the team root/);
+});
+
+test('plan-check counts what it can of a ticket whose patch cannot be read, and says so', { skip: process.getuid?.() === 0 }, async t => {
+  const { f, again } = await failedOnce(t), patch = join(f.root, again.resume);
+  chmodSync(patch, 0o000); t.after(() => chmodSync(patch, 0o600));
+  assert.match(planCheck(f, batchOf(ticket('T-01', [FILE], again))).briefs.lines[0], /; a run again, not counted: resumedPaths, since EACCES/);
 });
 
 test('a file of readFirst the resumed patch changes is named once in the brief', async t => {
