@@ -156,6 +156,7 @@ test('whether delivery is needed is decided at settle: removing the remote later
 test('a batch that committed nothing needs no delivery', async t => {
   const f = remoted(t), runId = await settled(f, checker(1));
   assert.match(refusal(f.deliver(runId, 'abandoned', { note: 'x' }))?.reason ?? '', /committed nothing; it needs no delivery/);
+  assert.match(refusal(f.deliver(runId, 'abandoned'))?.reason ?? '', /committed nothing; it needs no delivery/, 'said before a note is asked for');
   git(f.product, 'checkout', '-q', '--', '.'); git(f.product, 'clean', '-qfd');
   assert.equal((await f.next()).errors, undefined);
 });
