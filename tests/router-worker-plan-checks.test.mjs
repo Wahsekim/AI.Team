@@ -239,13 +239,14 @@ test('the measure counts, per rule, over the batches whose record holds it, the 
       'unnamed-reference': { applied: 2, withFindings: 1, findings: 2, unit: 'batches where the rule applied, batches with a finding, findings' },
       'read-first-missing': { applied: 1, withFindings: 1, findings: 1, unit: 'batches where the rule applied, batches with a finding, findings' },
       'no-other-file': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
+      'worker-report': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
     },
   });
   const root = instanceWith(runs);
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const table = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/kit-measures.mjs', import.meta.url)), '--instance', root], { encoding: 'utf8' });
   assert.equal(table.status, 0, table.stderr);
-  assert.match(table.stdout, /Plan checks recorded: 3 of 4 business batches\n  suite-order: applied in 2, a finding in 1, 1 findings\n  unnamed-reference: applied in 2, a finding in 1, 2 findings\n  read-first-missing: applied in 1, a finding in 1, 1 findings\n  no-other-file: applied in 0, a finding in 0, 0 findings\n$/);
+  assert.match(table.stdout, /Plan checks recorded: 3 of 4 business batches\n  suite-order: applied in 2, a finding in 1, 1 findings\n  unnamed-reference: applied in 2, a finding in 1, 2 findings\n  read-first-missing: applied in 1, a finding in 1, 1 findings\n  no-other-file: applied in 0, a finding in 0, 0 findings\n  worker-report: applied in 0, a finding in 0, 0 findings\n$/);
 });
 
 // A product work tree with src/old.js, and tickets that read first a file there, one an earlier ticket writes and one neither.
@@ -338,4 +339,81 @@ test('no-other-file hints at an acceptance item that says only that no other fil
     { ticket: 'US-01', text: ONLY_NOTHING_ELSE(2) }, { ticket: 'US-02', text: ONLY_NOTHING_ELSE(1) }, { ticket: 'US-02', text: ONLY_NOTHING_ELSE(2) }] });
   assert.equal(Object.hasOwn(runPlanChecks(tickets.slice(2), { schemaVersion: 1 }), 'no-other-file'), false, 'a batch without such an item seals the record it sealed before the rule existed');
   assert.deepEqual(runPlanChecks(tickets, { schemaVersion: 1, rules: { 'no-other-file': 'off' } })['no-other-file'], { mode: 'off', applied: false, findings: [] });
+});
+
+const WORKER_SHOWS = number => `acceptance item ${number} rests on the worker's own runs or report: neither the checker nor a reviewer receives the worker's report, so nothing downstream can show it and the item would hold the ticket as unproven or fail its review: write it as a verification command of the ticket whose exit shows it, or drop it`;
+const CONTROL = 'Negative control, run by the worker and undone after it: with the guard removed this test fails. The worker reports the result.';
+const REPEATED = 'The test command passes in five consecutive runs of the worker.';
+const workerReport = acceptance => runPlanChecks([{ id: 'T-01', goal: 'g', acceptance, paths: ['src/a.js'] }], { schemaVersion: 1 })['worker-report'];
+
+test('worker-report hints at an acceptance item only the worker could show, by ticket and item number', () => {
+  const tickets = [
+    { id: 'T-01', goal: 'g', acceptance: ['src/a.js sorts.', CONTROL], paths: ['src/a.js'] },
+    { id: 'T-02', goal: 'g', acceptance: [REPEATED, 'src/b.js sorts.'], paths: ['src/b.js'] },
+    { id: 'T-03', goal: 'The worker reports the result.', acceptance: ['src/c.js exists.'], paths: ['src/c.js'] }];
+  assert.deepEqual(runPlanChecks(tickets, { schemaVersion: 1 })['worker-report'], { mode: 'hint', applied: true, findings: [
+    { ticket: 'T-01', text: WORKER_SHOWS(2) }, { ticket: 'T-02', text: WORKER_SHOWS(1) }] });
+  assert.equal(Object.hasOwn(runPlanChecks(tickets.slice(2), { schemaVersion: 1 }), 'worker-report'), false, 'a batch without such an item seals the record it sealed before the rule existed');
+  assert.deepEqual(runPlanChecks(tickets, { schemaVersion: 1, rules: { 'worker-report': 'off' } })['worker-report'], { mode: 'off', applied: false, findings: [] });
+});
+
+for (const item of [
+  'Negative control, run by the worker: the test fails without the guard.',
+  'Negative control with the guard removed, run by the worker.',
+  'The test suite is run five times by the worker.',
+  'The worker reports the result.',
+  'The worker must report the exit code of the control.',
+  'The worker reports the result to the PM.',
+  'The worker reports that the new test fails without the guard.',
+  'The test result is reported by the worker.',
+  "The worker's report shows the failing run.",
+  'The worker\u2019s report names the failing test.',
+  'The suite passes in three runs of the worker.',
+  "The tests pass in five of the worker's runs.",
+  'The worker runs the test five times and each run passes.',
+  'The worker runs the verification command twice.',
+  'The worker removes the guard in src/a.js and runs the control.',
+  'The worker removes the guard, runs the test and puts the guard back.',
+]) test(`worker-report matches: ${item}`, () => assert.deepEqual(workerReport([item])?.findings, [{ ticket: 'T-01', text: WORKER_SHOWS(1) }]));
+
+for (const item of [
+  'The worker process restarts after a crash.',
+  'The worker reports its progress to the queue.',
+  'The worker reports the result to the queue.',
+  'The nightly job is run by the worker.',
+  'The status reported by the worker is stored.',
+  'The worker runs every minute and deletes expired rows.',
+  'The worker runs the control loop every second.',
+  'The worker runs verification of each uploaded file.',
+  'Two runs of the worker never take the same job.',
+  'A test shows that two runs of the worker do not overlap.',
+  "The worker's reporting interval is 30 seconds.",
+  'The test passes when the guard is present and fails without it.',
+]) test(`worker-report leaves alone: ${item}`, () => assert.equal(workerReport([item]), undefined));
+
+test('worker-report costs no more than the length of a long item', () => {
+  const started = Date.now();
+  assert.equal(workerReport(['the worker negative control pass '.repeat(6000)]), undefined);
+  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+});
+
+test('CLI: before --receipt and plan-check print the worker-report hint, and in refuse mode both refuse the batch', async t => {
+  const f = live(t), file = join(f.base, 'batch.json'), line = `worker-report T-01: ${WORKER_SHOWS(1)}`;
+  const batch = () => batchOf(ticket('T-01', ['src/a.js'], { acceptance: [REPEATED] }));
+  writeFileSync(file, JSON.stringify(batch()));
+  const run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv, '--instance', f.root], { ...AS_SESSION, encoding: 'utf8' });
+  configure(f, { rules: { 'worker-report': 'refuse' } });
+  const checked = run('plan-check', file);
+  assert.equal(checked.status, 1, checked.stderr);
+  assert.equal(checked.stderr.trim(), `PLAN_CHECK_REFUSED ${line}`);
+  const refused = refusal(await f.before(batch()));
+  assert.equal(refused.code, 'PLAN_CHECK_REFUSED');
+  assert.ok(refused.reason.includes(line), refused.reason);
+  configure(f, {});
+  const hinted = run('plan-check', file);
+  assert.equal(hinted.status, 0, hinted.stderr);
+  assert.deepEqual(JSON.parse(hinted.stdout).planChecks['worker-report'], { mode: 'hint', applied: true, findings: [{ ticket: 'T-01', text: WORKER_SHOWS(1) }] });
+  const opening = run('before', file, '--receipt');
+  assert.equal(opening.status, 0, opening.stdout + opening.stderr);
+  assert.deepEqual(JSON.parse(opening.stdout).planHints, [line]);
 });

@@ -101,9 +101,9 @@ Limits:
 
 ## Plan checks
 
-`before` runs three checks of the tickets, right after their fields are
+`before` runs these checks of the tickets, right after their fields are
 checked; `rw-batch.mjs plan-check DRAFT.json --instance <instance-root>` runs
-the same field checks and these on a draft and writes nothing.
+the same field checks and plan checks on a draft and writes nothing.
 
 - `suite-order`: a suite-wide ticket comes after every ticket of the batch
   that is neither suite-wide nor depends on it (`dependsOn`, directly or
@@ -133,6 +133,14 @@ the same field checks and these on a draft and writes nothing.
   that itself (a write outside the ticket's paths is not committed) and the
   checker cannot, so the item would hold the ticket as unproven: drop it. It
   is in the record only when a ticket has such an item. It only ever hints.
+- `worker-report`: an acceptance item that rests on the worker's own runs or
+  report ("negative control, run by the worker", "the worker reports the
+  result", "passes in five runs of the worker"), named by ticket and item
+  number. Neither the checker nor a reviewer receives the worker's report, so
+  the item would hold the ticket as unproven or fail its review: write it as a
+  verification command of the ticket, or drop it. A product's own worker ("the
+  worker process restarts") does not match. It is in the record only when a
+  ticket has such an item.
 
 The team's `profiles/plan-checks.json`, optional:
 `{"schemaVersion": 1, "suiteWide": {"paths": [...], "words": [...]}, "rules":
