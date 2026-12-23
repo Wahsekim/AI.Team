@@ -1,5 +1,5 @@
 // review, periodic, outside and scan find the reviewer's transcript from its agent id (--agent), as --transcript names it
-// (batch-reference.md, "review --reviewer R --transcript T"). Synthetic teams only: ids, paths and texts are invented.
+// (reference/review-verdict.md, "review --reviewer R --transcript T"). Synthetic teams only: ids, paths and texts are invented.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync, mkdirSync, copyFileSync, realpathSync } from 'node:fs';

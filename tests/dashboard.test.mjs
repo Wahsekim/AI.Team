@@ -98,6 +98,9 @@ test('approved searches of a batch not settled yet are counted per batch at the 
   rmSync(batchFile(inst, 'settlement.json'))
   const batch = collect(inst, OPTS).batch.value
   assert.deepEqual([batch.searches.value, ...batch.tickets[0].nodes.slice(0, 2).map(n => n.searches.state)], [4, 'counting', 'counting'])
+  editJSON(batchFile(inst, 'after.json'), a => { const { searches: _none, ...hook } = a.hook; return { ...a, hook } })
+  const blind = collect(inst, OPTS).batch.value
+  assert.deepEqual([blind.searches.state, ...blind.tickets[0].nodes.slice(0, 2).map(n => n.searches.state)], ['unavailable', 'unavailable', 'unavailable'], 'the hook logged no worker call: no figure will come at settlement')
 })
 
 test('no prototype sample value appears in the page', () => {
