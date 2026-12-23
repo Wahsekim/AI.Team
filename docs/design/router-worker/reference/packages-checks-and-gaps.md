@@ -239,9 +239,9 @@ was counted:
   close to the limit. A replan of full length adds about 600 characters more.
 - `a run again, counted with what the earlier run left`: the count holds the
   paths of the resumed patch, the earlier runs and the `replan`.
-- `a run again, not counted: ...`: the patch cannot be used or cannot be read
-  (the line then gives the system's error code), or the ticket ran before and
-  carries no `replan`. `before` refuses the ticket for that, and the length is
+- `a run again, not counted: ...`: the patch cannot be used, the patch or
+  another saved patch cannot be read (the line then gives the system's error
+  code), or the ticket ran before and carries no `replan`. `before` refuses the ticket for that, and the length is
   the least it can be.
 
 A ticket the compiler refuses for another reason has no lengths, and its line

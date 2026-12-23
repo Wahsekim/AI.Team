@@ -65,7 +65,7 @@ test('plan-check prints one line per ticket, also for one over the limit and one
   assert.equal(refused[0], over('T-01', 'exec', counted(briefs.lines[0]).exec));
   assert.equal(briefs.limit, LIMIT);
   assert.equal(briefs.lines.length, 3);
-  assert.match(briefs.lines[1], /^T-02: exec \d+, check \d+ of 20000 characters each \(\d+%\); first run: a run again adds at least \d+ to both/);
+  assert.match(briefs.lines[1], /^T-02: exec \d+, check \d+ of 20000 characters each \(\d+%\); first run: a run again adds at least \d+ to both .* a note of \d+ and its paths to exec, where a path of readFirst is then named once$/);
   assert.equal(briefs.lines[2], 'T-03: not counted, its brief cannot be compiled');
 });
 
@@ -98,6 +98,12 @@ test('plan-check counts what it can of a ticket whose patch cannot be read, and 
   const { f, again } = await failedOnce(t), patch = join(f.root, again.resume);
   chmodSync(patch, 0o000); t.after(() => chmodSync(patch, 0o600));
   assert.match(planCheck(f, batchOf(ticket('T-01', [FILE], again))).briefs.lines[0], /; a run again, not counted: resumedPaths, since EACCES/);
+});
+
+test('plan-check counts a ticket when the saved patch of another ticket cannot be read, and says so', { skip: process.getuid?.() === 0 }, async t => {
+  const { f, again } = await failedOnce(t), other = join(f.root, again.resume.replace('T-01.patch', 'T-02.patch'));
+  writeFileSync(other, 'x', { mode: 0o000 }); t.after(() => chmodSync(other, 0o600));
+  assert.match(planCheck(f, batchOf(ticket('T-01', [FILE], again))).briefs.lines[0], /^T-01: exec \d+, check \d+ .*; a run again, not counted: ranBefore, since EACCES on reading a saved patch$/);
 });
 
 test('a file of readFirst the resumed patch changes is named once in the brief', async t => {

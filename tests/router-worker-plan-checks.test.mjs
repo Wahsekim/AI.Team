@@ -385,7 +385,7 @@ for (const item of [
   'The worker explains the choice in its summary.',
   'The worker must name each skipped file in the hand-back.',
   'The hand-back lists the files that were not changed.',
-  "The worker's report contains the list of changed files.",
+  'The hand-back contains the list of changed files.',
   "The worker's summary includes the reason for each skipped file.",
   "The worker's hand-back must also list the commands it ran.",
 ]) test(`worker-report matches: ${item}`, () => assert.deepEqual(workerReport([item])?.findings, [{ ticket: 'T-01', text: WORKER_SHOWS(1, item) }]));

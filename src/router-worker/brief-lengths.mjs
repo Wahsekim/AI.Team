@@ -4,9 +4,9 @@ import { LEAST_RAN_BEFORE, RESUMED } from './compile.mjs';
 
 // The length of each brief of a draft against maxBriefChars, for plan-check.
 
-// A patch that cannot be read is a problem of the ticket here as it is for before; the system's message would name a path of the machine.
-function planOf(given) {
-  try { return resumePlan(given); } catch (error) { return { problem: `${error?.code ?? 'an error'} on reading ${given.ticket.resume}` }; }
+// A file the system refuses is a problem of the ticket here as it is for before; the system's message would name a path of the machine.
+function unread(read, what) {
+  try { return read(); } catch (error) { if (typeof error?.syscall !== 'string') throw error; return { problem: `${error.code} on reading ${what}` }; }
 }
 
 // What before adds to the briefs of a ticket that runs again, read from the archive and the patch as they are now; `left` names
@@ -14,9 +14,9 @@ function planOf(given) {
 export function runsAgain({ instance, productRoot, records }) {
   const runsOf = earlierRuns(instance, records.filter(({ record }) => record && typeof record === 'object'));
   return ticket => {
-    const { plan, problem } = ticket.resume === undefined ? {} : planOf({ instance, productRoot, ticket });
-    const { runs, count } = runsOf(ticket, plan ?? null), ran = count > 0;
-    const left = [...(problem ? [`resumedPaths, since ${problem}`] : []), ...(ran && !ticket.replan ? ['ranBefore, since the ticket carries no replan'] : [])];
+    const { plan, problem } = ticket.resume === undefined ? {} : unread(() => resumePlan({ instance, productRoot, ticket }), ticket.resume);
+    const { runs, count = 0, problem: unhashed } = unread(() => runsOf(ticket, plan ?? null), 'a saved patch'), ran = count > 0;
+    const left = [...(problem ? [`resumedPaths, since ${problem}`] : []), ...(unhashed ? [`ranBefore, since ${unhashed}`] : []), ...(ran && !ticket.replan ? ['ranBefore, since the ticket carries no replan'] : [])];
     return { again: ran || ticket.resume !== undefined, left, resumedPaths: plan?.paths, ranBefore: ran && ticket.replan ? { runs, count, replan: ticket.replan } : null };
   };
 }
