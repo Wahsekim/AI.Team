@@ -128,3 +128,12 @@ export const unavailable = (reason, source = null) => make('unavailable', null, 
 export const UNSETTLED = '(not settled yet, approx.)'
 
 export const hasValue = field => field.value !== null && field.value !== undefined
+
+// How many entries the lists of `sources` hold. While a list or an item of it cannot be read that is a lower bound, never "nothing": 2+ or ?.
+export function openCount(sources) {
+  const n = sources.reduce((sum, source) => sum + (source.value?.length ?? 0), 0), partial = sources.some(source => !source.value || source.leftOut?.length)
+  return { empty: !n && !partial, label: partial && !n ? '?' : `${new Intl.NumberFormat('en-US').format(n)}${partial ? '+' : ''}` }
+}
+
+const MAX_REASONS = 5
+export const listedReasons = reasons => (reasons.length > MAX_REASONS ? [...reasons.slice(0, MAX_REASONS), `and ${reasons.length - MAX_REASONS} more`] : reasons)

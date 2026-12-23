@@ -18,6 +18,7 @@ const entries = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => en
 const LIFECYCLE = `# Agent Lifecycle Log\n\n## Counter\n\nNext NNN to assign: **013**\n\n${entries(1, 12)}`;
 const DECISIONS = Array.from({ length: 25 }, (_, i) => `2026-11-${String(i + 1).padStart(2, '0')} decision ${i + 1}`).join('\n\n') + '\n';
 const MEMORY = '# PM Memory\n\n## Counters\n\n```yaml\nfeature_cycles_since_hardening: 3\n```\n\n**Counter rules:** kept.\n\n---\n\n## 2026-11-01 - cycle 001\n\n### State\n- first\n\n## 2026-11-02 - cycle 002\n\n### State\n- second\n\n## 2026-11-03 - cycle 003\n\n### State\n- third\n';
+const ESCALATION = { id: 'esc-1', ticket: 'T-7', kind: 'attempts-exhausted', runIds: ['rw-1', 'rw-2'] };
 const LESSONS = '# Lessons Index\n\nHow to read it.\n\n## Format\n\nL00 | pattern\n\n## Index\n\nL01 | check the base tree first\nL02 | name the file\n';
 
 test('the slices are the ones the load order names', () => {
@@ -52,7 +53,7 @@ test('what the dashboard collected is printed as it is: the last batches, an uns
   const said = startDigest({ collected, files: { missing: [], lifecycle: null, decisions: 'one\n', memory: '# PM Memory\n\nnotes\n', lessons: 'L01 | x\n' } });
   assert.match(said, /## Batches \(4 on record, the last 3 shown\)\nrw-2: committed, 2 of 2 ticket\(s\) passed, 2 commit\(s\), settled\nrw-3: .*\nrw-4: committed, 2 of 2 ticket\(s\) passed, 2 commit\(s\), not settled\ndelivery of rw-4: no delivery recorded yet: rw-batch\.mjs deliver\n/);
   assert.match(said, /## Attended work since the last batch \(12, the last 10 shown\)\n\[3\] W3 \| no ticket \| completed\n/); assert.doesNotMatch(said, /\[2\] W2/);
-  assert.match(said, /## Owner to-dos and escalations open \(1\)\nnot read: owner-todo\.json is not readable: bad\nE1 escalation: Title E1 \(blocks: T-1 exec; next batch\)\n/);
+  assert.match(said, /## Owner to-dos and escalations open \(1\+\)\nnot read: owner-todo\.json is not readable: bad\nE1 escalation: Title E1 \(blocks: T-1 exec; next batch\)\n/);
   assert.match(said, /## pm-decisions\.md \(4 bytes, 2 lines\): the last 1 lines that are not blank\none\n/);
   assert.match(said, /no "## Counters" block found\n\nno dated block found: a block starts with "## YYYY-MM-DD"\n/); assert.match(said, /no "## Index" section found/);
   assert.doesNotMatch(said, /undefined|\[object Object\]/);
@@ -92,12 +93,21 @@ test('CLI: prints the batches, open owner to-dos and the slices of each log, and
   assert.match(full.stdout, /## agents\/lessons\.md \(\d+ bytes, \d+ lines\): the index\nL01 \| check the base tree first\nL02 \| name the file\n/); assert.doesNotMatch(full.stdout, /How to read it/);
 
   const record = JSON.parse(readFileSync(join(inst, 'owner-todo.json'), 'utf8')), [first, second] = record.items;
-  writeFileSync(join(inst, 'owner-todo.json'), JSON.stringify({ ...record, items: [{ ...first, origin: 'x' }, second] }));
-  assert.match(run('--instance', inst).stdout, /## Owner to-dos and escalations open \(1\)\nnot read: owner-todo\.json items\[0\]: the to-do has an unknown key: origin .*\n2 environment: To-do 1 /);
+  const open = items => { writeFileSync(join(inst, 'owner-todo.json'), JSON.stringify({ ...record, items })); return /## Owner to-dos and escalations open [^]*?\n\n/.exec(run('--instance', inst).stdout)[0]; };
+  const bad = { ...second, id: 9, origin: 'x' }, notRead = i => `not read: owner-todo\\.json items\\[${i}\\]: the to-do has an unknown key: origin .*\\n`;
+  assert.match(open([bad, second, { ...second, id: 3 }]), new RegExp(`open \\(2\\+\\)\n${notRead(0)}2 environment: .*\n3 environment: `));
+  assert.match(open([bad]), new RegExp(`open \\(\\?\\)\n${notRead(0)}\n$`));
+  assert.match(open(Array.from({ length: 7 }, (_, i) => ({ ...bad, id: i + 1 }))), new RegExp(`open \\(\\?\\)\n${[0, 1, 2, 3, 4].map(notRead).join('')}not read: and 2 more\n\n$`));
+  assert.match(open([{ ...bad, [`a\n## b${'x'.repeat(50000)}`]: 1, origin: undefined }]), /open \(\?\)\nnot read: .{1,200}\n\n$/, 'a key of the file writes no line of its own');
+  // An item left out may be closed: the count stays a lower bound next to an open escalation.
+  mkdirSync(join(inst, 'reviews'), { recursive: true });
+  writeFileSync(join(inst, 'reviews/escalations.jsonl'), `${JSON.stringify(ESCALATION)}\n`);
+  assert.match(open([{ ...first, origin: 'x' }]), new RegExp(`open \\(1\\+\\)\n${notRead(0)}E1 escalation: `));
+  rmSync(join(inst, 'reviews/escalations.jsonl'));
 
   // What cannot be read is one line and exit 2, never a stack.
   writeFileSync(join(inst, 'owner-todo.json'), '{"schemaVersion":2}');
-  assert.match(run('--instance', inst).stdout, /## Owner to-dos and escalations open \(0\)\nnot read: owner-todo\.json is not readable: /);
+  assert.match(run('--instance', inst).stdout, /## Owner to-dos and escalations open \(\?\)\nnot read: owner-todo\.json is not readable: /);
   rmSync(join(inst, 'pm-decisions.md')); mkdirSync(join(inst, 'pm-decisions.md'));
   const unread = run('--instance', inst); assert.deepEqual([unread.status, unread.stdout], [2, '']); assert.match(unread.stderr, /^pm-start: pm-decisions\.md cannot be read: .*\n$/);
   rmSync(join(inst, 'pm-decisions.md'), { recursive: true }); writeFileSync(join(inst, 'profiles/team-mode.json'), '{bad');
