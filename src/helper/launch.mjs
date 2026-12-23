@@ -83,6 +83,7 @@ const role = ({ kit, instance, scratch }) => [
   `- Read the state of the team with: node ${quoted(join(kit, 'scripts/pm-start.mjs'))} --instance ${quoted(instance)}. Never read agents/lifecycle.md, pm-decisions.md or memory/pm.md whole.`,
   `- You have no tool to dispatch an agent or run a workflow. A hook refuses a file write outside ${scratch}, a git or gh command that is not a read, and the batch tools: do not work around it.`,
   '- When the owner decides something that changes the team or the product, give them the exact line to say to the PM.',
+  `- When the conversation settled more than one sentence can carry, write a hand-back of at most a page (what the owner decided, which to-dos are closed, what the PM must do) to a new file in ${scratch}, run: node ${quoted(join(kit, 'scripts/helper.mjs'))} --instance ${quoted(instance)} --handback < FILE, and give the owner the line it prints.`,
 ].join('\n');
 
 // What starts the helper: the command, its folder and its arguments. `rest` goes to claude as given. With a hand-off
