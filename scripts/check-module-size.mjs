@@ -10,7 +10,7 @@ import { join } from 'node:path';
 const CEILING_BYTES = 52000;
 
 const root = process.argv[2] ?? '.';
-const files = execFileSync('git', ['-C', root, 'ls-files', '-co', '--exclude-standard', '--', 'src'], { encoding: 'utf8' }).split('\n')
+const files = execFileSync('git', ['-C', root, 'ls-files', '-z', '-co', '--exclude-standard', '--', 'src'], { encoding: 'utf8' }).split('\0')
   .filter(file => file.endsWith('.mjs') && existsSync(join(root, file)));
 const over = files.map(file => ({ file, bytes: statSync(join(root, file)).size })).filter(({ bytes }) => bytes > CEILING_BYTES);
 
