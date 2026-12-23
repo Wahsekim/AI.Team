@@ -1,6 +1,8 @@
 // ADR 0012 decisions 17 and 18: review-brief routes a batch review. A routed role is claimed before anything is launched,
 // its one first call is recorded as a provisional verdict, and every fallback is a recorded claim that names its reason.
 import test from 'node:test';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, appendFileSync, rmSync, existsSync, copyFileSync, symlinkSync, readdirSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
@@ -316,19 +318,21 @@ test('a held lease refuses a concurrent review-brief', async t => {
 // Batch 1 holds US-01 on a Security finding; batch 2 runs US-02, which resumes that work and removes MARK, and US-03, a flagged
 // ticket whose large diff puts the Security brief over the diff cap, so that the brief names the held patch.
 const MARK = 'HELD-ROUTE-MARK-7Q', BIG = Array.from({ length: 2000 }, (_, i) => `// line ${i + 1} of a large synthetic module\n`).join('');
-function resumedBatch() {
+function resumedBatch({ first = 'US-01', again = 'US-02', adrs = [] } = {}) {
   const out = {};
   out.batch = async f => {
-    const { open: one } = await runBatch(f, [ticket('US-01', [PATH], SENSITIVE)], { [PATH]: `// ${MARK}\n` });
+    writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [], rules: [], adrs }));
+    for (const path of adrs) { mkdirSync(join(f.root, path, '..'), { recursive: true }); writeFileSync(join(f.root, path), '# ADR\n'); }
+    const { open: one } = await runBatch(f, [ticket(first, [PATH], SENSITIVE)], { [PATH]: `// ${MARK}\n` });
     const made = f.brief('security');
-    assert.equal(f.judge('security', transcriptOf(f, made, { report: failing(reportOf(made), 'US-01', SECRET) })).outcome, 'accepted');
+    assert.equal(f.judge('security', transcriptOf(f, made, { report: failing(reportOf(made), first, SECRET) })).outcome, 'accepted');
     codePassed(f);
     assert.equal(f.resolve().errors, undefined); assert.equal(f.commit().errors, undefined);
     git(f.product, 'checkout', '-q', '--', '.'); git(f.product, 'clean', '-fdq');
     assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: one.runId }).errors, undefined);
-    out.held = `reviews/held/${one.runId}/US-01.patch`;
+    out.held = `reviews/held/${one.runId}/${first}.patch`;
     const replan = { cause: 'A reviewer held the work', feasible: 'The finding can be closed', change: 'The resumed work closes the finding' };
-    return runBatch(f, [ticket('US-02', [PATH], { resume: out.held, replan }), ticket('US-03', [OTHER], SENSITIVE)], { [PATH]: '// again\n', [OTHER]: BIG });
+    return runBatch(f, [ticket(again, [PATH], { resume: out.held, replan }), ticket('US-03', [OTHER], SENSITIVE)], { [PATH]: '// again\n', [OTHER]: BIG });
   };
   return out;
 }
@@ -355,6 +359,51 @@ test('a held patch that is a link is not sent and the review stays internal', as
   assert.deepEqual(r.claims('security').map(({ route, supersedes, reason }) => [route, supersedes, reason?.code]), [['external', undefined, undefined], ['internal', 1, 'REQUIRED_UNDELIVERABLE']]);
   assert.match(r.claims('security').at(-1).reason.detail, /not deliverable/);
   assert.equal(r.s.callsOf().length, 0); assert.equal(r.state().failure, null);
+});
+
+// Refusals given before the message is made, each naming the value of a flagged file bare.
+const PLANTED = at('Zq7v', 'Rm2p', 'Kx9w', 'Tb4n');
+const flagging = async (t, options) => {
+  const resumed = resumedBatch(options), r = await routed(t, { batch: resumed.batch }), held = join(r.f.root, resumed.held);
+  mkdirSync(join(r.f.product, 'notes')); writeFileSync(join(r.f.product, 'notes/key.txt'), `${at('API_TOKEN', '=', PLANTED)}\n`);
+  const refused = async code => {
+    const done = await r.route('security'), { reason } = r.claims('security').at(-1);
+    assert.equal(reason.code, code, reason.detail);
+    for (const said of [done.fallback, r.f.read(EXTERNAL_FILE)]) assert.equal(said.includes(PLANTED), false, 'the value of the flagged file is held');
+    assert.equal(r.s.callsOf().length, 0);
+    return reason.detail;
+  };
+  return { r, held, refused };
+};
+
+test('a refusal for a missing ADR holds no value of a flagged file', async t => {
+  const adr = `decisions/0002-${PLANTED}.md`, { r, refused } = await flagging(t, { adrs: [adr] });
+  rmSync(join(r.f.root, adr));
+  assert.match(await refused('REQUIRED_UNDELIVERABLE'), /decisions\/0002-\[left-out-value\]\.md is not a regular file/);
+});
+
+test('a refusal for a held patch that changed holds no value of a flagged file in the ticket id', async t => {
+  const { held, refused } = await flagging(t, { again: PLANTED });
+  appendFileSync(held, '\n');
+  assert.match(await refused('CONTENT_CHANGED'), /the held patch of \[left-out-value\] changed/);
+});
+
+test('a refusal for a held patch that cannot be read holds no value of a flagged file', async t => {
+  const { held, refused } = await flagging(t, { first: PLANTED });
+  rmSync(held);
+  assert.match(await refused('REQUIRED_UNDELIVERABLE'), /\/\[left-out-value\]\.patch is not a regular file/);
+});
+
+test('a snapshot that a system error stops is refused by the error\'s code, without the name of the file', async t => {
+  const { r, refused } = await flagging(t), write = fs.writeFileSync;
+  writeFileSync(join(r.f.product, `${PLANTED}.js`), 'x\n');
+  fs.writeFileSync = (path, ...rest) => {
+    if (String(path).endsWith(`/snapshot/${PLANTED}.js`)) throw Object.assign(new Error(`ENOSPC: no space left on device, open '${path}'`), { code: 'ENOSPC', syscall: 'open', path });
+    return write(path, ...rest);
+  };
+  syncBuiltinESMExports();
+  t.after(() => { fs.writeFileSync = write; syncBuiltinESMExports(); });
+  assert.equal(await refused('UNCERTAIN'), 'the snapshot could not be made: ENOSPC');
 });
 
 // A kit process of its own running review-brief's routing of the Security review. With `file`, it is killed at the `nth` rename

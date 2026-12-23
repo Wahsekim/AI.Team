@@ -424,3 +424,14 @@ test('an objection whose sealed manifest lost its list of paths left out launche
   unresolved(r, objected.verdict, ids(1), /^not obtained: .*manifest/);
   assert.equal(r.s.callsOf().length, 1);
 });
+
+test('a flagged file that holds the credential of its own name and changes after the first answer escalates the objection, and no record of the review holds that value', async t => {
+  const notes = `notes/${VALUE}.txt`, filler = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`.codex/prompts/${'deep-folder-name/'.repeat(3)}p-${i}.md`, 'p\n']));
+  const r = await sealedExternal(t, { batch: committed({ ...filler, [notes]: `${ASSIGNED}\n` }) });
+  writeFileSync(join(r.f.product, notes), 'clean now\n');
+  const objected = await r.object(objectionOf(ids(1)));
+  assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
+  unresolved(r, objected.verdict, ids(1), /^not obtained: DISCLOSURE_ERROR: .*notes\/\[left-out-value\]\.txt \(its content changed/);
+  for (const held of [JSON.stringify(objected), r.f.read(EXTERNAL_FILE), r.f.read(VERDICTS_FILE), r.f.read('reviews/findings.jsonl'), r.f.read('reviews/escalations.jsonl')]) assert.equal(held.includes(VALUE), false);
+  assert.equal(r.s.callsOf().length, 1);
+});

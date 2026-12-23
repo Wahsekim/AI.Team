@@ -128,10 +128,11 @@ async function complete(route, brief, claim) {
 // The snapshot and the checked payload, or the reason the review stays internal; nothing is sent here.
 function payloadOf(route, brief, made) {
   const paths = reviewPaths({ instance: route.instance, ...idsOf(route, brief), base: route.testOnly.base });
-  const mask = maskFor({ productRoot: route.product, teamRoot: route.instance, env: made.env, scratch: paths.place });
+  const known = { productRoot: route.product, teamRoot: route.instance, env: made.env, scratch: paths.place };
   let snapshot, input;
   try { snapshot = makeSnapshot({ productRoot: route.product, teamRoot: route.instance, dir: paths.snapshot }); }
-  catch (error) { return { reason: contextReason(CODES.UNCERTAIN, `the snapshot could not be made: ${mask(error.message)}`) }; }
+  catch (error) { return { reason: contextReason(CODES.UNCERTAIN, `the snapshot could not be made: ${error.code ?? maskFor(known)(error.message)}`) }; }
+  const mask = maskFor({ ...known, snapshot });
   try { input = payloadInput(made, { instance: route.instance, snapshot, setting: route.setting, scratch: paths.root }); }
   catch (error) { return { reason: contextReason(CODES.REQUIRED_UNDELIVERABLE, `the evidence could not be read: ${error.code ?? mask(error.message)}`) }; }
   const changed = made.tickets.filter(ticket => ticket.resume && bytesDigest(Buffer.from(input.tickets.find(item => item.id === ticket.id).resume.patch, 'utf8')) !== ticket.resume.digest);

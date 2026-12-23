@@ -260,8 +260,9 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   lines. Its `unheld` lists each other path Git listed that the snapshot does
   not hold, with the cause. In both lists a name that holds a forbidden text
   is masked, and `pathDigest` and `foldDigest` (the digests of the name, and of
-  its composed form without case) let the objection round know it again. A
-  manifest an earlier kit sealed holds the raw names and is read as it is. A
+  its composed form without case) let the objection round know it again. The
+  digests serve only to find the file: a refusal prints the name as sealed. A
+  manifest an earlier kit sealed holds the raw names and is still read. A
   path left out that the payload
   requires, or that any ticket of the batch changed (either name of a
   rename, work set aside included, names compared in composed Unicode
@@ -292,7 +293,12 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   claim and printed by `review-brief`. It holds no matched text. A forbidden
   text inside a path, a command, a ticket id or a system error it names is
   shown as its kind, such as `[email]` or `[absolute-path]`. A credential in a
-  command is masked everywhere it stands in that command.
+  command is masked everywhere it stands in that command. A path the snapshot
+  has a record of is shown as recorded, also when it was given in another case
+  or Unicode form. Not closed: when no snapshot can be made, the kit knows the
+  built-in patterns and not yet the values of flagged files, so it gives a
+  system error by its code alone, and a bare value in any other error text is
+  not recognised.
   - **A path outside the snapshot** is named with its cause
     (`REQUIRED_EXCLUDED`, or `REQUIRED_UNDELIVERABLE` when a ticket of the
     batch changed a path left out). When the batch changed more than five
@@ -323,6 +329,13 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
       objection must quote the path as Git prints it.
     - *The snapshot holds no record of why*: an earlier kit sealed the
       manifest.
+  - **A flagged file that cannot be read again** as the snapshot checked it
+    (`DISCLOSURE_ERROR`, objection round only). The sentence says for each file
+    whether its content changed, it is gone or cannot be read, or the product's
+    file listing no longer gives its masked name (gone, renamed, or ignored by
+    Git now). Its texts are then unknown, so any other name a refusal would
+    print is shown as `[not shown]`: a quoted path the manifest does not list,
+    and every name of a manifest an earlier kit sealed raw.
   - **A text found in the message** (`DISCLOSURE_FINDING`, `EXPOSURE`) is
     named by the part of the message that holds it: a file with its line (a
     required file, an ADR, a held patch or the kit's review protocol), the

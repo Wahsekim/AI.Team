@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { digest } from '../loop/contracts.mjs';
 import { fenced, lines } from './review-brief.mjs';
 import { checkBytes, exposureOf, maskOf } from './external-disclosure.mjs';
-import { eligible, leftOutChanged, leftOutCauses, recordedName, flaggedValues, flaggedFor, withCauses, CONTROL } from './external-snapshot.mjs';
+import { eligible, leftOutChanged, leftOutCauses, recordedName, flaggedValues, flaggedSource, lostCauses, withCauses, CONTROL } from './external-snapshot.mjs';
 import { CODES, reasonsOf, diffSection, evidenceOf } from './external-evidence.mjs';
 import { named, wholeFile, joined, placeOf } from './external-parts.mjs';
 
@@ -17,7 +17,10 @@ const internal = found => ({ route: 'internal', reasons: reasonsOf(found) });
 
 // What no refusal may print, no record keep and no message hold. `snapshot` is absent where a caller has none yet.
 const rootsOf = ({ productRoot, teamRoot, snapshot, scratch }) => [...new Set([productRoot, teamRoot, snapshot?.productRoot, snapshot?.dir, scratch].filter(Boolean))];
-const forbiddenOf = input => ({ paths: rootsOf(input), values: Object.values(input.env ?? {}), flagged: input.snapshot ? flaggedValues(input.snapshot).texts : [] });
+function forbiddenOf(input) {
+  const { texts, lost } = input.snapshot ? flaggedValues(input.snapshot) : { texts: [], lost: [] };
+  return { paths: rootsOf(input), values: Object.values(input.env ?? {}), flagged: texts, incomplete: lost.length > 0 };
+}
 // The one mask of every path, command, ticket and system error a review's sentence names.
 export const maskFor = input => maskOf(forbiddenOf(input));
 
@@ -87,8 +90,8 @@ function outgoingChecks({ buffer, parts }, { maxPromptBytes, scanner, scratch, s
   const exposure = exposed.filter(item => item.kind !== 'left-out-value'), leftOutValues = exposed.filter(item => item.kind === 'left-out-value');
   if (exposure.length) found.push([CODES.EXPOSURE, where(exposure)]);
   for (const source of new Set(leftOutValues.map(item => item.from))) found.push([CODES.DISCLOSURE_FINDING,
-    `${where(leftOutValues.filter(item => item.from === source))} (a text of ${mask(source)}, left out as flagged: ${flaggedFor(snapshot.leftOut.find(entry => entry.path === source))})`]);
-  if (lost.length) found.push([CODES.DISCLOSURE_ERROR, `${lost.length} file(s) left out as flagged changed or went since the snapshot, so the message cannot be checked for their texts: ${lost.slice(0, 5).map(mask).join(', ')}`]);
+    `${where(leftOutValues.filter(item => item.from === source))} (a text of ${flaggedSource(snapshot, source, mask)})`]);
+  if (lost.length) found.push([CODES.DISCLOSURE_ERROR, `${lost.length} file(s) left out as flagged cannot be read again as the snapshot checked them, so the message cannot be checked for their texts: ${lostCauses(snapshot, mask)}`]);
   const checked = checkBytes(buffer, { scanner, scratch });
   if (checked.findings.length) found.push([CODES.DISCLOSURE_FINDING, where(checked.findings)]);
   if (checked.scanner.result === 'finding') found.push([CODES.DISCLOSURE_FINDING, 'the team scanner flagged the message']);

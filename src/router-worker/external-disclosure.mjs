@@ -110,8 +110,11 @@ export function exposureOf(text, forbidden) {
 const ownNeedles = name => matchesOf(name).flatMap(match => [match.text, ...(ALONE[match.kind]?.(match, name) ?? [])].map(text => ({ kind: match.kind, text })));
 
 // What a refusal or a record names (a path, a command, a ticket, a system error), each text either check forbids in it
-// replaced by its kind wherever it stands, a credential also without its label.
+// replaced by its kind wherever it stands, a credential also without its label. `incomplete`: a text to look for is no
+// longer known, so no name can be checked and none is shown.
+const NOT_SHOWN = '[not shown]';
 export function maskOf(forbidden) {
+  if (forbidden.incomplete) return () => NOT_SHOWN;
   const needles = needlesOf(forbidden);
   return name => {
     const spans = [...ownNeedles(name), ...needles].flatMap(({ kind, text }) => hitsOf(name, text).map(start => ({ kind, start, end: start + text.length }))).sort((a, b) => a.start - b.start || b.end - a.end);
