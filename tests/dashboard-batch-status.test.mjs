@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { collect } from '../src/dashboard/collect.mjs'
 import { render } from '../src/dashboard/render.mjs'
+import { STRINGS as S } from '../src/dashboard/strings.mjs'
 import { archived, read, seal, writeArchive } from './fixtures/router-worker/archive.mjs'
 
 const PROFILES = fileURLToPath(new URL('./fixtures/dashboard/rw-instance/profiles/', import.meta.url))
@@ -161,7 +162,7 @@ test('a batch whose batch.json is not JSON is listed without a ticket count, and
 
 test('a batch whose after.json is not JSON is not shown as still running, nor its close as not reached', t => {
   const html = brokenPage(t, 'after.json', without(without(FULL, 'commit'), 'settlement'))
-  assert.match(card(html, 'rw-broken'), /data-phase="closed"[^]*\? of 1 passed/)
+  assert.match(card(html, 'rw-broken'), /data-phase="unknown"[^]*\? of 1 passed/)
   assert.doesNotMatch(html, /Current execution|batch not closed yet/)
   assert.match(fact(html, 'Closed'), notReadable('after.json'))
   assert.match(fact(html, 'Run time'), notReadable('after.json'))
@@ -215,4 +216,149 @@ for (const [name, file] of Object.entries(ROOT_FILES)) test(`a ${file} that is n
   })
   assert.match(html, /<\/html>\s*$/)
   assert.match(html, new RegExp(`Batch records: unknown \\([^<]*${file.replace('.', '\\.')} is not readable: `))
+})
+
+const change = (run, key, body) => ({ ...run, records: { ...run.records, [key]: read({ ...run.records[key].value, ...body }) } })
+const oneOf = (body, more = {}) => archived({ runId: 'rw-broken', openedAt: opened(20), args: FULL.records.batch.value.args, ...more, afterTickets: [{ id: 'T-1', changedPaths: ['src/T-1.txt'], ...body }] })
+const CLOSED_AT = { closedAt: '2026-11-20T10:00:00.000Z' }
+const PROGRESS = { 'commits.json': { commits: [{ ticket: 'T-1', sha: 'f'.repeat(40) }] } }, NO_PROGRESS = { 'commits.json': { commits: [] } }
+const COMMITTED = withAfter(FULL, { verification: { commands: [{ command: 'npm test', exit: 0 }] } })
+const CLOSED = without(COMMITTED, 'commit')
+const HELD = without(withAfter(oneOf({ status: 'not-passed' }), CLOSED_AT), 'commit')
+const FAILED = [{ ticket: 'T-1', attempts: 1, workerStatus: 'terminal_stop', verificationStatus: 'failed', workerTokens: 10, verifierTokens: 5, priorAttempts: [] }]
+const HALTED = change(without(without(withAfter(oneOf({ status: 'not-passed' }, { results: FAILED, halt: 'terminal-stop at iter 1' }), CLOSED_AT), 'commit'), 'settlement'), 'result', { haltRequiresAcknowledgement: true })
+const HALTED_THEN_ARCHIVED = { ...HALTED, records: { ...HALTED.records, abandoned: ABORT.records.abandoned } }
+const ABORT_AFTER_ONE = abandonedAt(archived({ runId: 'rw-broken', openedAt: opened(20), aborted: true, made: ['T-1'] }), opened(20))
+const RETURNED = without(without(CLOSED, 'after'), 'settlement'), OPENED = without(RETURNED, 'result')
+
+// What the page says of the broken batch alone, without the footer, whose age always counts.
+const saidOf = html => html.slice(html.indexOf('<body>')).replace(card(html, 'rw-clean'), '').replace(/<footer[^]*?<\/footer>/, '')
+const evidenceOf = html => /id="more-review"[^]*?id="more-batch"/.exec(html)?.[0] ?? ''
+const TICKING = 'data-tick='
+const phase = key => ` · ${S.batchPhase[key]}</span>`, step = (key, state) => `aria-label="${S.nodeTitle[key]}: ${S.nodeState[state]}"`
+
+test('a ticket whose close record is not JSON is not shown as accepted, in the ticket or in the count', t => {
+  const html = brokenPage(t, 'after.json', CLOSED)
+  assert.ok(!html.includes(S.ticketStatus.accepted))
+  assert.match(html, new RegExp(`data-status="unreadable">${S.unavailable}<`))
+  assert.match(fact(html, 'Accepted'), notReadable('after.json'))
+  assert.match(fact(absentPage(t, 'after.json', CLOSED), 'Accepted'), />1</, 'before the close the engine result counts')
+  assert.ok(absentPage(t, 'after.json', CLOSED).includes(S.ticketStatus.accepted))
+})
+
+test('an abandoned.json that is not JSON stops the wait for the PM and leaves the outcome of the batch unknown', t => {
+  assert.match(fact(brokenPage(t, 'reviews.json', HALTED), 'Waiting for PM'), /data-tick/, 'the wait counts while the batch is not archived')
+  assert.match(fact(brokenPage(t, 'abandoned.json', HALTED), 'Waiting for PM'), notReadable('abandoned.json'))
+  const html = brokenPage(t, 'abandoned.json', ABORT, PROGRESS)
+  assert.match(card(html, 'rw-broken'), new RegExp(` · ${S.unavailable}</span>[^]*· 1 commit<`))
+  assert.doesNotMatch(saidOf(html), /without commit/i)
+  assert.match(stepOf(html, 'commit'), /data-node-state="unreadable"[^]*1 of 1 tickets/)
+})
+
+test('a commits.json that is not JSON is not a batch closed and not committed', t => {
+  const html = card(brokenPage(t, 'commits.json', CLOSED), 'rw-broken')
+  assert.match(html, new RegExp(` · ${S.unavailable}</span>[^]*\\? commits`))
+  assert.ok(card(absentPage(t, 'commits.json', CLOSED), 'rw-broken').includes(phase('closed')))
+})
+
+test('a batch archived with a commits.json that is not JSON says without commit only when the archive lists none made', t => {
+  const none = saidOf(brokenPage(t, 'commits.json', ABORT))
+  assert.ok(none.includes(phase('archived')) && none.includes('0 commits'))
+  const one = brokenPage(t, 'commits.json', ABORT_AFTER_ONE)
+  assert.doesNotMatch(saidOf(one), /without commit/i)
+  assert.match(evidenceOf(one), new RegExp(`<dt>Commit</dt><dd>${S.unavailable}<`))
+  const unlisted = saidOf(brokenPage(t, 'commits.json', change(ABORT, 'abandoned', { commitsMade: undefined })))
+  assert.match(unlisted, /\? commits/)
+  assert.doesNotMatch(unlisted, /without commit/i)
+})
+
+test('a commit.json that is not JSON does not call the kit run a re-run on the committed tree', t => {
+  for (const more of [{}, PROGRESS]) {
+    const html = evidenceOf(brokenPage(t, 'commit.json', COMMITTED, more))
+    assert.ok(html.includes(S.record.ranUnknown))
+    assert.doesNotMatch(html, /re-run on the committed tree/)
+  }
+  assert.match(evidenceOf(absentPage(t, 'commit.json', COMMITTED)), /Kit re-run on the committed tree/)
+})
+
+test('the reviews of a smoke batch are left out of the reviewer table, readable or not', t => {
+  const smoke = archived({ runId: 'rw-broken', openedAt: opened(20), tickets: ['SMOKE-1'] })
+  assert.deepEqual(yieldProblems(t, smoke), [])
+  assert.deepEqual(yieldProblems(t, FULL), ['batches/rw-broken/reviews.json'])
+})
+function yieldProblems(t, run) {
+  let found
+  pageOf(t, [run], inst => { writeFileSync(recordFile(inst, 'reviews.json'), '{"stage":'); found = collect(inst, OPTS).reviewYield.problems })
+  return found
+}
+
+test('a batch.json that is not JSON is named under Batch records when it is the only batch, and the archive is not called empty', t => {
+  const html = pageOf(t, [FULL], inst => writeFileSync(recordFile(inst, 'batch.json'), '{"stage":'))
+  assert.match(card(html, 'rw-broken'), new RegExp(`${S.record.records}: unknown \\([^<]*${notReadable('batch.json').source}`))
+  assert.ok(!html.includes(S.first.none))
+  assert.doesNotMatch(pageOf(t, [FULL]), /data-more="history"/, 'one readable batch needs no list')
+})
+
+test('a batch that cannot be placed in time leaves it unknown which batch ran last', t => {
+  const html = brokenPage(t, 'batch.json', without(FULL, 'after'))
+  assert.match(html, /data-run="rw-clean"/)
+  assert.ok(!html.includes(S.pill['last-executed']))
+})
+
+test('a settlement that is not JSON does not say the journal holds no event', t => {
+  assert.doesNotMatch(brokenPage(t, 'settlement.json'), /No journal event/)
+  assert.match(absentPage(t, 'settlement.json'), /No journal event/)
+})
+
+test('an instance total over a settlement that is not JSON is unavailable', t => {
+  const totalled = (run, totalTokens) => change(run, 'settlement', { run: { totalTokens } })
+  const total = prepare => fact(pageOf(t, [totalled(RUNS[0], 100), totalled(FULL, 20)], prepare), S.instanceTokens)
+  assert.match(total(), />120</)
+  assert.match(total(inst => writeFileSync(recordFile(inst, 'settlement.json'), '{"stage":')), new RegExp(S.unavailable))
+})
+
+test('a step in a record that is not JSON is not shown as waiting for the owner', t => {
+  const todo = { schemaVersion: 1, items: [{ id: 1, kind: 'other', title: 'Sample step', why: 'Sample reason', askedAt: opened(20), doneAt: null, blocks: [{ step: 'commit' }], steps: [{ text: 'Do it' }] }] }
+  const shown = name => pageOf(t, [CLOSED], inst => { fill(inst); writeFileSync(join(inst, 'owner-todo.json'), JSON.stringify(todo)); if (name) writeFileSync(recordFile(inst, name), '{"stage":') })
+  assert.match(stepOf(shown(null), 'commit'), new RegExp(S.awaitingOwner))
+  assert.match(stepOf(shown('commits.json'), 'commit'), new RegExp(S.unavailable))
+})
+
+// Per record: every claim it supports. The readable pages below show each one; no page with that record broken may.
+const CLAIMS = {
+  'batch.json': [phase('open'), S.pill['last-executed'], S.pill.running, S.ticketStatus.accepted],
+  'after.json': [phase('closed'), phase('open'), S.pill.running, S.ticketStatus.accepted, S.ticketStatus.held, S.closeNote.held(), S.record.ranOnCommitted, step('review', 'waiting'), step('review', 'pending'), step('review', 'skipped'), 'Batch closed', 'batch not closed yet', TICKING],
+  'return.json': [phase('returned'), phase('open'), S.pill.running, S.ticketStatus.blocked, S.ticketStatus.unrecorded, S.pmPending, step('exec', 'done'), step('exec', 'pending'), step('exec', 'blocked'), step('check', 'done'), step('check', 'pending'), S.notDispatched, 'no engine result yet', TICKING],
+  'reviews.json': [step('review', 'waiting'), step('review', 'done'), step('review', 'pending'), 'awaiting verdict'],
+  'commit.json': [phase('closed'), S.ticketStatus.accepted, S.ticketStatus.held, S.record.ranOnCommitted, step('commit', 'pending'), '· 0 commits', '<dt>Commits</dt><dd>none', '<dt>Commit</dt><dd>none', 'no commit to deliver', TICKING],
+  'commits.json': [phase('closed'), S.ticketStatus.accepted, S.ticketStatus.held, S.record.ranOnCommitted, step('commit', 'pending'), '· 0 commits', '<dt>Commits</dt><dd>none', '<dt>Commit</dt><dd>none', 'no commit to deliver', TICKING],
+  'abandoned.json': [phase('archived'), phase('closed'), phase('committed'), S.record.archivedPhase, S.archivedNote, S.record.archivedAfter(1, 1), step('commit', 'archived'), `aria-label="${S.nodeTitle.commit}: ${S.record.archivedStep}"`, step('commit', 'pending'), step('commit', 'done'), S.ticketStatus.accepted, S.ticketStatus.held, TICKING],
+}
+const REVIEWED = { 'reviews.json': { runId: 'rw-broken', entries: [{ reviewer: 'security', outcome: 'accepted', tickets: [{ id: 'T-1', verdict: 'passed' }] }] } }
+// [what stands beside the record, the run, more files]
+const SIBLINGS = {
+  committed: [COMMITTED], 'committed and reviewed': [COMMITTED, REVIEWED], closed: [CLOSED], 'closed, a commit in progress': [CLOSED, PROGRESS], 'closed, none in progress': [CLOSED, NO_PROGRESS],
+  'committed, a commit in progress': [COMMITTED, PROGRESS], held: [HELD], halted: [HALTED], 'halted, then archived': [HALTED_THEN_ARCHIVED], aborted: [ABORT], 'aborted after a commit': [ABORT_AFTER_ONE], 'aborted, a commit in progress': [ABORT, PROGRESS],
+  returned: [RETURNED], opened: [OPENED], 'no review required': [withAfter(oneOf({ status: 'passed' }), CLOSED_AT)],
+}
+// A claim another readable record makes by itself: a verified commit.json, or an archive that lists no commit made.
+const NONE_MADE = [S.ticketStatus.accepted, '· 0 commits', '<dt>Commits</dt><dd>none', '<dt>Commit</dt><dd>none', 'no commit to deliver']
+const provenBeside = (name, { records: { commit, abandoned } }) => [
+  ...(name !== 'commit.json' && commit.value ? [S.record.ranOnCommitted] : []),
+  ...(['commit.json', 'commits.json'].includes(name) && abandoned.value?.commitsMade.length === 0 ? NONE_MADE : []),
+]
+for (const [name, claims] of Object.entries(CLAIMS)) for (const [state, [run, more]] of Object.entries(SIBLINGS)) test(`a ${name} that is not JSON supports no claim: ${state}`, t => {
+  const said = saidOf(brokenPage(t, name, run, more)), proven = provenBeside(name, run)
+  assert.deepEqual(claims.filter(claim => said.includes(claim) && !proven.includes(claim)), [])
+})
+
+test('every claim in the table is one a page with readable records makes', t => {
+  const pages = Object.values(SIBLINGS).map(([run, more]) => saidOf(pageOf(t, [RUNS[0], run], inst => fill(inst, more))))
+  assert.deepEqual([...new Set(Object.values(CLAIMS).flat())].filter(claim => !pages.some(said => said.includes(claim))), [])
+})
+
+test('a readable commit.json settles the commits beside a commits.json that is not JSON', t => {
+  const html = brokenPage(t, 'commits.json', COMMITTED)
+  assert.ok(card(html, 'rw-broken').includes(phase('committed')) && card(html, 'rw-broken').includes('· 1 commit<'))
+  assert.ok(html.includes(S.ticketStatus.committed) && evidenceOf(html).includes(S.record.ranOnCommitted))
 })

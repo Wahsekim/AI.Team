@@ -21,7 +21,8 @@ function review(batch) {
 
 function commit(batch) {
   const states = batch.tickets.map(tk => tk.nodes[2].state), done = states.filter(s => s === 'done').length
-  const state = ['waiting', 'done', 'archived', 'unreadable'].find(s => states.includes(s)) ?? 'pending'
+  const unread = batch.problems.archive || (batch.problems.outcome && states.includes('unreadable'))
+  const state = unread ? 'unreadable' : ['waiting', 'done', 'archived', 'unreadable'].find(s => states.includes(s)) ?? 'pending'
   return { key: 'commit', state, label: null, who: null, count: done ? `${done} of ${states.length} tickets` : null }
 }
 

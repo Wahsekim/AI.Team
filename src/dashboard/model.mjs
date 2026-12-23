@@ -53,9 +53,11 @@
 //   halt: Field<{ reason, requiresAck }>; blockers: Field<string[]>; next: string[]
 //   verification: Field<[{ command, exit, timedOut }]>   the kit's own run on the tree it commits
 //   checkRuns: Field<[{ command, needed, seen }]>         checker runs the hook logged, whole batch
-//   guardian: Field<{ verdict, findings: string[] }>
+//   guardian: Field<{ verdict, findings: string[] | null (not known) }>
 //   activeTicketId: string | null, activeKind: 'running'|'last-executed'|null
-//   problems: { ret, after, reviews, commits: string | undefined }   why a record of that kind cannot be read
+//   kitRun: 'ranOnCommitted'|'ranBeforeCommit'|'ranUnknown'   which tree the kit's own run is known to hold for
+//   problems: { archive, outcome, commits, after, ret, reviews: string | undefined }   why each fact is not known (batch-facts.mjs)
+//   latestProblem: string | undefined    why it is not known that no later batch ran
 //   tickets: Ticket[], artifacts: Artifact[]
 // }
 // Ticket {
@@ -65,7 +67,7 @@
 //   tokens, authorizedTokens, outputTokens: Field<number>
 //   rework: 'none'|'suggested'|'redispatched'
 //   review: { estimate: Field<{ exec, check, rework }>, methods: Field<[{ duty, id | 'none' }]>, checkerCommands: Field<[{ command, exit }]>,
-//             reviewers: Field<[{ name, verdict }]>, commits: sha[], allRuns: Field<{ tokens, runs }> }
+//             reviewers: Field<[{ name, verdict }]>, commits: sha[], commitProblem: string | undefined, allRuns: Field<{ tokens, runs }> }
 //   nodes: [Node exec, Node check, Node commit], focusNode: 0|1|2
 // }
 // Node {
@@ -88,9 +90,9 @@
 
 export const FIELD_STATES = ['available', 'derived', 'counting', 'stale', 'not-applicable', 'unavailable']
 
-export const BATCH_PHASES = ['open', 'returned', 'closed', 'committed', 'archived']
+export const BATCH_PHASES = ['open', 'returned', 'closed', 'committed', 'archived', 'unknown']
 
-export const TICKET_STATUSES = ['committed', 'accepted', 'checking', 'running', 'ran', 'failed', 'unproven', 'blocked', 'held', 'skipped', 'queued', 'unrecorded']
+export const TICKET_STATUSES = ['committed', 'accepted', 'checking', 'running', 'ran', 'failed', 'unproven', 'blocked', 'held', 'skipped', 'queued', 'unrecorded', 'unreadable']
 
 // tone drives colour; the label always carries the state in text as well.
 export const NODE_STATES = {
