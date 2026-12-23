@@ -1566,9 +1566,9 @@ a narrower pattern would miss `oauth/` or `authz.js`.
   pattern, rule and ADR added or removed since the list frozen by the newest
   archived batch (by `openedAt`), and the ledger gets
   `REVIEW TRIGGERS ADDED: ...` and `REVIEW TRIGGERS REMOVED OR NARROWED (owner spot review): ...`.
-  A narrowed trigger shows as the patterns it lost. A trigger that gains or
-  loses a `not` shows each of its patterns removed as it was and added as it
-  is (`glob:**/*.sql not:**/*.md`). A rule whose text changed is both removed
+  A narrowed trigger shows as the patterns it lost. A trigger that gains a
+  `not` glob shows that glob with the removals (`trigger kit.migration
+  not:**/*.md`); one it loses shows as added, `withdrawn`. A rule whose text changed is both removed
   and added. With no archived list, or one of the wrong
   shape or digest, the whole list is logged as `FROZEN ... (owner spot
   review)`. A batch aborted before `after` is not archived, so the next batch

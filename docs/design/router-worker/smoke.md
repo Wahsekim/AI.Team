@@ -30,9 +30,12 @@ not. No kit trigger gives the path to Security or Architect. The printed steps
 name the ticket with `--ticket` for each reviewer the path does not require, so
 that reviewer judges it as an elective review, which binds like a required one.
 A project trigger that matches the path makes the review required, and the step
-then names no ticket. An earlier kit wrote the note under
-`docs/kit-smoke/migrations/`; those tickets are still smoke tickets and do not
-count toward the periodic review. The check method of the
+then names no ticket. A sensitive path of the batch that covers the note makes
+Security required in the same way. An earlier kit wrote the note as
+`docs/kit-smoke/migrations/session-note-<stamp>.md`. A `SMOKE-<n>` ticket that
+writes only a note of either name does not count toward the periodic review and
+is not held by a due one. A ticket that writes any other file counts as a
+business ticket, whatever its id. The check method of the
 catalog is on by default, so method injection runs live; `--method none` turns
 it off. The verification command is the first confirmed one, or `--command`.
 The sensitive paths come from the newest archived batch, or `--sensitive`.
@@ -48,6 +51,22 @@ Workflow tool by the receipt's `scriptPath`, `after`, `reconcile-run.mjs`,
 ```sh
 node kit/scripts/rw-smoke.mjs verify --instance . [--run <run id>]
 ```
+
+**Follow the steps `plan` printed. What `after` prints is not enough.** `after`
+lists only the reviews the triggers and the sensitive paths require. It omits
+the elective reviews, and `commit` does not wait for one that was never
+briefed. `verify` then fails `reviewers-required`.
+
+- Before `resolve`, the missing review can still be made: run its
+  `review-brief --ticket SMOKE-<n>` step and the steps after it.
+- `resolve` closes the batch's reviews, so after it only another smoke gives
+  the evidence. Finish this one first: `commit`, then `settle`. If the product
+  has a remote at `settle`, record the final delivery of its commit before the
+  next smoke, or `before` refuses with `PREVIOUS_BATCH_UNDELIVERED`:
+  `rw-batch.mjs deliver --instance . --run <run id> --state merged`, or
+  `--state abandoned --note "<why>"` when the commit will not be merged
+  ([Delivery after settle](batch-reference.md#delivery-after-settle)). Then
+  start again from `plan`.
 
 ## What verify checks
 
@@ -66,7 +85,7 @@ of reason on standard error; it exits 0 only when all pass.
 | `ticket-passed`, `checker-dispatched`, `guardian-verdict` | the ticket passed, its checker ran, the Guardian returned `clean` |
 | `verification-settled` | `after` ran the commands, they passed and changed nothing, the committed tree is `verified` |
 | `document-check` | no `TICKET_FILES_FAILED`, and the committed note holds a relative link that resolves in the commit |
-| `reviewers-required` | the latest brief record of every reviewer in the archive (`review-<reviewer>.json`) is intact, names this run and holds the ticket, as a required or an elective review. The reason says which for each. `commit` does not wait for an elective review that was never briefed, so a forgotten one shows here |
+| `reviewers-required` | the latest brief record of every reviewer in the archive (`review-<reviewer>.json`) is intact, names this run and holds the ticket, as a required or an elective review, and the reviewer's accepted verdict, when it has one, answers that brief (same `briefAttempt` and `briefDigest`). The reason says which for each, and names a verdict that answers an earlier brief. `commit` does not wait for an elective review that was never briefed, so a forgotten one shows here |
 | `review-<reviewer>` | the reviewer has an accepted verdict that passed the ticket |
 | `transcript-<reviewer>` | the transcript the verdict was judged from is still there, unchanged. For an external review it is the first call's stream, kept by path and digest after disposal removes the snapshot, which it does only once the review is final in the archived `reviews.json` |
 | `external-<reviewer>` | only for a review whose verdict names the external reviewer (`provider`): the current claim of its brief in the archived `external.json` is external with a sealed manifest, its first call was answered, its stream is intact, the stream of its second answer is intact when its final verdict was judged from one (`answerTranscript`: the file still begins with the bytes the verdict names), a second answer names a stream (`answerTranscript`) and it is the one the archived `external.json` records for that reviewer's second call of the same brief (path, judged length and digest), and the first call recorded a usage. An archived `external.json` that names another run counts as none. The reason names which failed |

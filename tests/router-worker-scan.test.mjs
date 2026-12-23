@@ -231,7 +231,7 @@ test('the excerpt names the pinned upstream files, and their digests match the l
 test('a smoke batch\'s commit is not counted toward the deepening scan', async t => {
   const f = team(t), { open } = await committed(f, [ticket('US-01', ['src/one.js'])]);
   assert.equal(settle(f, open.runId).errors, undefined);
-  const before = f.pending(), smoke = [ticket('SMOKE-1', ['docs/kit-smoke/migrations/session-note-1.md'])];
+  const before = f.pending(), smoke = [ticket('SMOKE-1', ['docs/kit-smoke/migrations/session-note-20261202t100001.md'])];
   const { open: smoked, after } = await runBatch(f, smoke, edits(smoke[0].paths));
   const flagged = ['security', 'architect'].filter(name => after.reviews?.[name]);
   assert.ok(flagged.length, 'the smoke reaches the reviewers');

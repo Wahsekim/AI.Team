@@ -133,6 +133,16 @@ test('plan names no ticket for a reviewer the project\'s own trigger already req
   assert.equal(existsSync(join(f.root, SMOKE_FILE)), false, 'nothing is planned');
 });
 
+test('plan requires Security when a declared sensitive path covers the note, as after does', async t => {
+  const f = live(t), planned = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['docs/**'] });
+  assert.equal(planned.errors, undefined, JSON.stringify(planned.errors));
+  assert.deepEqual([planned.elective, electiveFor(planned, 'security'), electiveFor(planned, 'architect')], [['architect'], [], ['SMOKE-1']]);
+  assert.deepEqual(planned.because, ['code by kit.every-change', 'security by sensitivePath:docs/**']);
+  const { tickets, ...fields } = JSON.parse(f.read(SMOKE_FILE)), note = `# Kit smoke\n\nSee [${planned.link}](../../${planned.link}).\n`;
+  const { after } = await runBatch(f, tickets, { [planned.path]: note }, fields);
+  assert.deepEqual(after.tickets[0].review.required, planned.reviewers.filter(name => !planned.elective.includes(name)));
+});
+
 test('plan warns, and still plans, when the product\'s branch tracks a remote branch', t => {
   const f = live(t), remote = join(f.base, 'remote.git'), branch = git(f.product, 'symbolic-ref', '--short', 'HEAD').trim();
   git(f.base, 'init', '-q', '--bare', remote); git(f.product, 'remote', 'add', 'origin', remote); git(f.product, 'push', '-q', '-u', 'origin', branch);
@@ -288,6 +298,17 @@ test('verify accepts a required review of each reviewer as it accepts an electiv
   for (const changed of [{ ...entry, briefDigest: `sha256:${'0'.repeat(64)}` }, brief({ ...entry, runId: 'another-run' }), brief({ ...entry, reviewer: 'architect' }), brief({ ...entry, tickets: [] })]) {
     writeFileSync(file, JSON.stringify({ ...kept, entries: [changed] }));
     assert.deepEqual(failed(verifySmoke({ instance: f.root })), ['reviewers-required']);
+  }
+});
+
+test('verify fails when the accepted verdict answers an earlier brief than the latest one', async t => {
+  const { f, open } = await smokeRun(t), file = join(f.root, 'batches', open.runId, 'review-security.json'), kept = JSON.parse(readFileSync(file, 'utf8'));
+  const [first] = kept.entries, brief = body => { const { digest: _, ...rest } = body; return { ...rest, digest: digest(rest) }; };
+  for (const [latest, why] of [[{ attempt: 2, briefDigest: `sha256:${'0'.repeat(64)}` }, /security elective, but its accepted verdict answers brief 1 and the latest is brief 2/],
+    [{ briefDigest: `sha256:${'0'.repeat(64)}` }, /security elective, but its accepted verdict answers brief 1 with another digest/]]) {
+    writeFileSync(file, JSON.stringify({ ...kept, entries: [first, brief({ ...first, ...latest })] }));
+    const stale = verifySmoke({ instance: f.root });
+    assert.deepEqual(failed(stale), ['reviewers-required']); assert.match(reasonOf(stale, 'reviewers-required'), why);
   }
 });
 

@@ -181,12 +181,17 @@ test('a trigger\'s not leaves out paths its glob or contains matches; it needs o
 test('a not added to a trigger goes to the owner\'s spot review as a narrowing, and one withdrawn from it shows too', () => {
   const list = match => ({ reviewers: ['security'], triggers: [{ id: 'kit.migration', reviewers: ['security'], match }], rules: [], adrs: [] }), seal = body => ({ ...body, digest: digest(body) });
   const wide = list({ glob: ['**/migrations/**'] }), narrow = list({ glob: ['**/migrations/**'], not: ['**/*.md'] });
-  const whole = 'trigger kit.migration security glob:**/migrations/**', less = `${whole} not:**/*.md`;
+  const markdown = 'trigger kit.migration not:**/*.md';
   const changes = (from, to) => { const { previous, added, removed } = triggerChanges(seal(from), to); assert.ok(previous); return { added, removed }; };
-  assert.deepEqual(changes(wide, narrow), { added: [less], removed: [whole] });
-  assert.deepEqual(changes(narrow, wide), { added: [whole], removed: [less] });
+  assert.deepEqual(changes(wide, narrow), { added: [], removed: [markdown] });
+  assert.deepEqual(changes(narrow, wide), { added: [`${markdown} withdrawn`], removed: [] });
   assert.deepEqual(changes(narrow, narrow), { added: [], removed: [] });
   assert.equal(triggerChanges(seal(list({ glob: ['a'], not: 'b' })), narrow).previous, null, 'a kept list whose not is no list is of the wrong shape');
+  const one = list({ glob: ['**/migrations/**'], not: ['a not:b'] }), two = list({ glob: ['**/migrations/**'], not: ['a', 'b'] }), of = glob => `trigger kit.migration not:${glob}`;
+  assert.deepEqual(changes(one, two), { added: [`${of('a not:b')} withdrawn`], removed: [of('a'), of('b')] }, 'an exclusion holding " not:" is not two exclusions');
+  const none = { ...narrow, triggers: [] };
+  assert.deepEqual(changes(none, narrow), { added: ['trigger kit.migration security glob:**/migrations/**', markdown], removed: [] }, 'a new trigger narrows nothing');
+  assert.deepEqual(changes(narrow, none), { added: [], removed: ['trigger kit.migration security glob:**/migrations/**', markdown] });
 });
 
 test('the first batch after the kit narrowed kit.migration logs it as removed or narrowed, for the owner\'s spot review', async t => {
@@ -194,8 +199,8 @@ test('the first batch after the kit narrowed kit.migration logs it as removed or
   const path = join(f.root, 'batches', first.runId, 'batch.json'), record = JSON.parse(readFileSync(path, 'utf8')), wide = ({ not, ...match }) => match;
   writeFileSync(path, JSON.stringify(sealed({ ...record, review: sealed({ ...record.review, triggers: record.review.triggers.map(trigger => ({ ...trigger, match: wide(trigger.match) })) }) })));
   const second = await f.before(again(1)); assert.equal(second.errors, undefined, JSON.stringify(second.errors));
-  assert.deepEqual(second.triggerChanges.removed, ['architect', 'security'].flatMap(name => ['**/migrations/**', '**/*.sql'].map(glob => `trigger kit.migration ${name} glob:${glob}`)));
-  assert.match(f.read('pm-decisions.md'), /REVIEW TRIGGERS REMOVED OR NARROWED \(owner spot review\): trigger kit\.migration architect glob:\*\*\/migrations\/\*\*, /);
+  assert.deepEqual(second.triggerChanges.removed, ['trigger kit.migration not:**/*.md', 'trigger kit.migration not:**/*.markdown']);
+  assert.match(f.read('pm-decisions.md'), /REVIEW TRIGGERS REMOVED OR NARROWED \(owner spot review\): trigger kit\.migration not:\*\*\/\*\.md, trigger kit\.migration not:\*\*\/\*\.markdown\./);
 });
 
 // B8 of a real instance's first day of Router/Worker batches: the kit triggers knew only JavaScript tooling.
