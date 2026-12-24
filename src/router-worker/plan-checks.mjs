@@ -91,15 +91,19 @@ const workerReport = tickets => tickets.flatMap(ticket => workerShownItems(ticke
 
 // A path the ticket's text deletes or moves and no field declares: only a declared one runs as a Git command, and a worker cannot delete a file.
 const listOfText = value => (Array.isArray(value) ? value.filter(item => typeof item === 'string') : []);
+// before refuses a brief over 20000 characters, so a longer text is not read: the patterns cost more than its length.
+const PROSE_MAX = 20000;
 function undeclaredGone(ticket) {
+  const prose = proseOf(ticket);
+  if (prose.reduce((sum, text) => sum + text.length, 0) > PROSE_MAX) return [];
   const paths = [...new Set([...listOfText(ticket.paths), ...listOfText(ticket.expectedPaths)])].filter(literal), nameOf = path => path.slice(path.lastIndexOf('/') + 1);
   const pathOf = word => {
     const path = word.replace(/^\.\//, ''), named = path.includes('.') ? paths.filter(entry => nameOf(entry) === path) : [];
     return literal(path) && writes(ticket, path) ? path : named.length === 1 ? named[0] : null;
   };
   const declared = [...listOfText(ticket.deletes), ...(Array.isArray(ticket.moves) ? ticket.moves : []).flatMap(move => [move?.from, move?.to])];
-  const gone = proseOf(ticket).flatMap(text => goneIn(text, pathOf)).filter(({ path }) => !declared.includes(path));
-  return gone.filter(({ path }, i) => gone.findIndex(other => other.path === path) === i);
+  const gone = prose.flatMap(text => goneIn(text, pathOf)).filter(({ path }) => !declared.includes(path)).reverse();
+  return [...new Map(gone.map(entry => [entry.path, entry])).values()].reverse();
 }
 const GONE = {
   deletes: { said: 'deleted', verb: 'delete', entry: path => JSON.stringify(path) },

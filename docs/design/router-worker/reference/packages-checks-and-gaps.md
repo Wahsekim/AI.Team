@@ -155,7 +155,7 @@ and the team's profiles, and the checks for blocked tickets ("What `plan-check` 
   speaks of the content of a file ("remove the import from src/a.js") or that
   puts the work elsewhere ("in a later ticket"). It knows few forms of a
   sentence, to keep false hints rare: "src/a.js is unused and must be deleted"
-  gives none. So a draft without this hint can still lack an entry. The rule is
+  gives none, and a ticket whose text is over 20000 characters is not read. So a draft without this hint can still lack an entry. The rule is
   in the record only when a text says so of a path no entry names, and like
   `read-first-missing` it needs the product root. It only ever hints.
 

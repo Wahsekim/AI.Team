@@ -27,7 +27,7 @@ const ELSEWHERE = / (?:later|another|separate|follow-up|autre) (?:ticket|change|
 const CONDITION = / (?:if|when|whenever|unless|while|until|before|si|quand|lorsque|avant)(?= [^,:(]*$|$)/u;
 
 // Quoted text of several words, and a command in code marks, is what the product shows or runs.
-const QUOTED = /"[^"\n]{0,300}"|“[^”\n]{0,300}”|«[^»\n]{0,300}»|`[^`\n]{0,300}`/gu, unquoted = span => (/\s/u.test(span.slice(1, -1).trim()) ? ' " ' : span);
+const QUOTED = /"[^"\n]{0,4000}"|“[^”\n]{0,4000}”|«[^»\n]{0,4000}»|`[^`\n]{0,4000}`/gu, unquoted = span => (/\s/u.test(span.slice(1, -1).trim()) ? ' " ' : span);
 // Names written like a path that are none.
 const NO_PATH = /^(?:(?:node|next|nuxt|vue|react|express|three|d3|nest|ember)\.js|async\/await|ci\/cd|and\/or|et\/ou|client\/server|i\/o|tcp\/ip)$/iu;
 const PATH_LIKE = /\/|\.[a-z]\w*$/iu, BULLET = /\n[ \t]{0,20}(?:[-*]|\d{1,3}[.)])[ \t]{1,20}(?=\S{1,300}[ \t]{0,20}(?:\n|$))/gu;

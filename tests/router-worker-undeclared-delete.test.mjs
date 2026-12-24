@@ -50,6 +50,7 @@ for (const [text, expected] of WARNS) test(`${RULE} warns: ${text}`, () => {
 });
 
 const QUIET = [
+  `Show this message: \u201c${'Read this. '.repeat(40)}Delete src/old/list.js. Then go on.\u201d`,
   'Move src/old/list.js to Node.js streams.',
   'Move src/old/list.js to async/await.',
   'Move src/old/list.js to CI/CD.',
@@ -116,20 +117,17 @@ test(`${RULE} reads a draft that is not validated yet without throwing`, () => {
   assert.deepEqual(said(checked([drafted('Delete src/old/list.js.', { expectedPaths: [7], deletes: [7], moves: {} })])), [DELETE(A)]);
 });
 
-test(`${RULE} costs no more than the length of a long text`, () => {
-  for (const part of ['delete the ', 'src/old/list.js, ', 'src/old/list.js and the ', 'and ', 'remove src/old/list.js , ']) {
-    const started = performance.now();
-    checked([drafted(part.repeat(2000))]);
-    assert.ok(performance.now() - started < 1500, `${part}: ${Math.round(performance.now() - started)} ms`);
+test(`${RULE} reads the longest text of a brief in a bounded time, and no longer one`, () => {
+  const parts = ['delete the ', 'src/old/list.js, ', 'src/old/list.js and the ', 'and ', 'remove src/old/list.js , ', 'if ', ', remove src/old/list.js, ', '\u201c', '\u00ab', '"', '`', '\n', '\n ', ' ', '- ', "l'", '(', 'a/', '1', '\u0301', '\u0323'];
+  for (const part of [...parts, null]) {
+    const text = part === null ? '\u0301'.repeat(9900) + '\u0323'.repeat(9900) : `${part.repeat(Math.floor(19900 / part.length))} src/old/list.js`, started = performance.now();
+    checked([drafted(text, { acceptance: ['It works.'] })]);
+    assert.ok(performance.now() - started < 1500, `${JSON.stringify(part)}: ${Math.round(performance.now() - started)} ms`);
   }
-  const text = 'if '.repeat(1600) + ', remove src/old/list.js, '.repeat(800), started = performance.now();
-  checked([drafted(text, { acceptance: [text, text] })]);
-  assert.ok(performance.now() - started < 1500, `conditions: ${Math.round(performance.now() - started)} ms`);
-  for (const part of ['\u201c', '\u00ab', '"', '`', '\n', '\n ', ' ', '- ', "l'", '(', 'a/', '1']) {
-    const from = performance.now();
-    checked([drafted(`${part.repeat(40000)} src/old/list.js`)]);
-    assert.ok(performance.now() - from < 1500, `${JSON.stringify(part)}: ${Math.round(performance.now() - from)} ms`);
-  }
+  const long = 'if '.repeat(1600) + ', remove src/old/list.js, '.repeat(500);
+  const from = performance.now(); checked([drafted(long, { acceptance: ['It works.'] })]); assert.ok(performance.now() - from < 1500, 'conditions before the paths');
+  const over = `Delete src/old/list.js. ${'It is tidy. '.repeat(1700)}`;
+  assert.deepEqual(said(checked([drafted(over)])), []); assert.equal(said(checked([drafted(over.slice(0, 15000))])).length, 1);
 });
 
 test('CLI: plan-check passes a draft with an undeclared deletion and prints the hint, and before opens it with the same hint', async t => {
