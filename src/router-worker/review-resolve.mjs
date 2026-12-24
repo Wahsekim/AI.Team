@@ -12,6 +12,7 @@ import { IN_PROGRESS } from './product-state.mjs';
 import { HELD_REASONS, HELD_FOR_OWNER, DEPENDENCY_HELD, FILES_FAILED, waitingOn } from './held-reasons.mjs';
 import { treeOf, writesOutside } from './batch-verify.mjs';
 import { ticketFiles } from './ticket-files.mjs';
+import { lockedIn } from './claim-lock.mjs';
 import { reviewGate, requireJudged, verdictsOf, briefsOf, finalOf } from './review-judge.mjs';
 import { settleOpen } from './review-dialogue.mjs';
 import { toldOwner } from './owner-step.mjs';
@@ -234,8 +235,6 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands, read }
     need(JSON.stringify(current) === JSON.stringify(kept), `${RESOLUTION_FILE} changed while this resolve waited for the lock; run resolve again`);
     // Every command that records a verdict needs this lock too, and it is held until the review state is closed: this comparison stands to the end.
     requireRead(read, verdictsOf(instance, batch.runId));
-    // A reviewer may have been briefed since reviewGate. From the journal saved below on, review-brief refuses.
-    requireJudged(instance, batch, after);
 
     need(git(product, 'rev-parse', 'HEAD')?.trim() === batch.productHead, `The product branch moved since the batch opened. ${ABANDON}`);
     need(git(product, 'symbolic-ref', '--short', '-q', 'HEAD')?.trim() === batch.branch, `The product repository is no longer on the batch's branch (${plain(batch.branch)}). ${ABANDON}`);
@@ -246,7 +245,8 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands, read }
     let journal = { schemaVersion: 1, stage: 'batch-resolving', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, reviewsDigest, pid: process.pid,
       removed: kept?.removed ?? [], verification: kept?.verification ?? null };
     const save = next => { journal = next; replace(path, journal); };
-    save(journal);
+    // A reviewer may have been briefed since reviewGate, and review-brief refuses once the journal is there: it records under this lock too.
+    lockedIn(instance, () => { requireJudged(instance, batch, after); save(journal); }, RESOLUTION_FILE);
     for (const entry of journal.removed) need(exists(join(instance, entry.patch)) && bytesDigest(readFileSync(join(instance, entry.patch))) === entry.patchDigest, `${plain(entry.patch)} is missing or was changed since resolve saved it. ${ABANDON}`);
 
     const commits = after.commits, pinned = id => after.tickets.find(ticket => ticket.id === id) ?? {};

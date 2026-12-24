@@ -35,6 +35,7 @@ if (process.argv[2] === ${JSON.stringify(command)}) {
   if (${JSON.stringify(at)} === 'start') hold();
   if (${JSON.stringify(at)} === 'final') for (const name of ['rmSync', 'rmdirSync']) { const remove = fs[name]; fs[name] = (path, options) => { remove(path, options); if (String(path).endsWith('${REVIEWS}.lock') && !fs.existsSync(${JSON.stringify(reached)})) hold(); }; }
   if (${JSON.stringify(at)} === 'writing') fs.writeFileSync = (path, ...more) => { if (!fs.existsSync(${JSON.stringify(reached)}) && /(?:lease|security)[^/]*\\.tmp$/.test(String(path))) hold(); return writeFileSync(path, ...more); };
+  if (${JSON.stringify(at)} === 'journal') { const { mkdirSync } = fs; fs.mkdirSync = (path, ...more) => { if (String(path).endsWith('${RESOLUTION}.lock') && !fs.existsSync(${JSON.stringify(reached)})) hold(); return mkdirSync(path, ...more); }; }
   if (${JSON.stringify(at)} === 'lease') fs.writeFileSync = (path, ...more) => { if (/lease[^/]*\\.tmp$/.test(String(path)) && ++leases === 2) hold(); return writeFileSync(path, ...more); };
   syncBuiltinESMExports();
 }
@@ -78,11 +79,13 @@ test('a verdict recorded once resolve made the others final does not resolve the
 });
 
 test('a reviewer briefed on more tickets after the last check of resolve keeps the review open', async t => {
-  const { f, runId } = await ready(t); judged(f);
-  const run = await held(f, resolveLine('--read', readIn(f, runId)), 'lease', () => well(rw(f, 'review-brief', '--reviewer', 'security', '--ticket', 'T-1', '--instance', '.')));
-  assert.equal(run.status, 2, said(run)); assert.match(run.stderr, /security has no verdict/); assert.equal(has(f, RESOLUTION), false);
-  well(rw(f, 'review', '--reviewer', 'security', '--agent', answered(f, undefined, { reviewer: 'security' }), '--instance', '.'));
-  const again = finish(f, runId); assert.equal(again.status, 0, said(again)); assert.match(again.stdout, /DONE/);
+  for (const at of ['lease', 'journal']) {
+    const { f, runId } = await ready(t); judged(f);
+    const run = await held(f, resolveLine('--read', readIn(f, runId)), at, () => well(rw(f, 'review-brief', '--reviewer', 'security', '--ticket', 'T-1', '--instance', '.')));
+    assert.equal(run.status, 2, said(run)); assert.match(run.stderr, /security has no verdict/); assert.equal(has(f, RESOLUTION), false);
+    well(rw(f, 'review', '--reviewer', 'security', '--agent', answered(f, undefined, { reviewer: 'security' }), '--instance', '.'));
+    const again = finish(f, runId); assert.equal(again.status, 0, said(again)); assert.match(again.stdout, /DONE/);
+  }
 });
 
 test('a brief under way when the batch is resolved records nothing', async t => {
