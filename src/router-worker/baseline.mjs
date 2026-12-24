@@ -47,12 +47,12 @@ export function checkBase({ instance, productRoot, head, preexisting, commands, 
     if (clean && passes.some(pass => pass.command === command && pass.tree === null && pass.env === env)) continue;
     const was = stateOf(productRoot, head), runs = run({ productRoot, commands: [command], frozen: commands, allowed, declared });
     if (runs.errors) return runs.errors[0].reason;
-    const [{ exit, timedOut, overflowed, outputDigest, tail }] = runs, is = stateOf(productRoot, head);
+    const [{ exit, timedOut, overflowed, groupLeft, outputDigest, tail }] = runs, is = stateOf(productRoot, head);
     if (exit !== 0 || timedOut) return `The verification command ${plain(command)} ${timedOut ? 'timed out' : `exited with ${exit}`} on the base tree (${head.slice(0, 8)}). ${NEXT}.${notYetMade(productRoot, command, tickets)} Its output ends with: ${plain(tail.slice(-1000).trim().replace(/\s*\n\s*/g, ' | '))}`;
     const wrote = [...new Set([...differing(was.paths, is.paths), ...(was.entries && is.entries ? differing(was.entries, is.entries) : [])])].sort();
     if (wrote.length || was.hooks !== is.hooks) return `The verification command ${plain(command)} passed on the base tree but ${wrote.length ? `wrote ${wrote.slice(0, 10).map(plain).join(', ')}${wrote.length > 10 ? ', ...' : ''}` : 'changed the repository\'s commit hooks'}, and the product is left so. "after" would find such a write in the way of its own run of the commands. Make Git ignore what the command writes, or change the command, discard the write, then run before again`;
     if (!clean) continue;
-    passes.push({ command, head, tree: null, ...(env ? { env } : {}), at: new Date().toISOString(), outputDigest, ...(overflowed ? { overflowed } : {}) });
+    passes.push({ command, head, tree: null, ...(env ? { env } : {}), at: new Date().toISOString(), outputDigest, ...(overflowed ? { overflowed } : {}), ...(groupLeft ? { groupLeft } : {}) });
     writePasses(instance, passes);
   }
   return null;

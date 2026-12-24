@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, lstatSync, realpathSync, appendFileSync, rmSync, readdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { readFileSync, lstatSync, realpathSync, appendFileSync, readdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { join, resolve, relative, dirname, basename, isAbsolute, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
@@ -14,11 +14,12 @@ import { judgeSecondAnswer, noSecondAnswer } from './review-answer.mjs';
 import { READ_RULE, rangeOf, uncovered, readingOf, linksOf } from './read-coverage.mjs';
 import { currentClaim } from './external-call-state.mjs';
 import { routedSetting } from './external-setting.mjs';
+import { lockedIn } from './claim-lock.mjs';
 
 // ADR 0011, decisions 13, 17 and 19: the kit judges a reviewer's report from the reviewer's own session transcript
 // and derives the verdict itself. Each judgment is appended, sealed, to rw-batch-reviews.json; commit reads it.
 // The kit checks where the transcript lies, its shape and that it carries the brief; it cannot prove who wrote it.
-export { VERDICTS_FILE };
+export { VERDICTS_FILE, lockedIn };
 const LEDGER = 'pm-decisions.md', ATTEMPTS = 2, FINAL = ['accepted', 'not-obtained'], RESULTS = ['pass', 'fail', 'not-checked'], VERDICTS = ['GREEN', 'AMBER', 'RED'];
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
 const exists = path => Boolean(lstatSync(path, { throwIfNoEntry: false }));
@@ -29,26 +30,14 @@ export const said = (text, max = 300) => typeof text === 'string' ? plain(text.t
 const filled = text => Boolean(said(text)) && !/^<.*>$/.test(text.trim()), FINDING_TEXT = ['risk', 'blastRadius', 'cost', 'gain', 'closure'];
 const refuse = error => ({ errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The review could not be judged: ${error?.code ?? error?.message}` }] });
 export const projectsOf = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects');
-const CLAIM_MS = 60000;
 export const AS_NEW = 'as a new agent, never by resuming or messaging the earlier one: a resumed reviewer\'s transcript begins with its first brief, so its report is refused REVIEW_BRIEF_NOT_FOUND';
-const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 // One judgment at a time in a team, from reading the verdicts to writing them back: two at once would each write back the
-// list they read, and one verdict would be lost. A claim older than a minute is one that died, and is taken over; its age
-// is the lock file's, since a claim being written has no content yet.
+// list they read, and one verdict would be lost.
 function judging({ teamRoot, instanceRoot }, judge) {
   let instance = null;
   try { instance = instanceOf(resolve(teamRoot), instanceRoot); } catch { /* inReview refuses */ }
   return instance ? lockedIn(instance, judge) : judge();
-}
-export function lockedIn(instance, judge, file = VERDICTS_FILE) {
-  const path = join(instance, `${file}.lock`), token = `${process.pid} ${Date.now()} ${Math.random()}`;
-  for (;;) {
-    try { writeFileSync(path, token, { flag: 'wx' }); break; } catch (error) { if (error?.code !== 'EEXIST') throw error; }
-    const age = Date.now() - (lstatSync(path, { throwIfNoEntry: false })?.mtimeMs ?? NaN);
-    if (Math.abs(age) <= CLAIM_MS) sleep(20); else if (!Number.isNaN(age)) rmSync(path, { force: true });
-  }
-  try { return judge(); } finally { try { if (readFileSync(path, 'utf8') === token) rmSync(path, { force: true }); } catch { /* taken over and released */ } }
 }
 
 // This reviewer's briefs for the run, each still as it was sealed.

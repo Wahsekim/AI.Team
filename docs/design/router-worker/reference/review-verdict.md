@@ -92,7 +92,12 @@ offline on transcript fixtures.
   usage once.
   Judgments of one team run one at a time: `review` and `review --no-answer`
   hold `rw-batch-reviews.json.lock` from reading the verdicts to writing them
-  back, a second one waits, and a lock older than a minute is taken over.
+  back, and a second one waits. The lock is a folder with one claim file for
+  each process, named `<pid>.<token>`. Only the claim of a process that is gone
+  is taken over, whatever its age. After five minutes behind one living process
+  the waiting command refuses and names the process and the file. A lock file
+  an earlier kit left is never removed by the kit: once its process is gone the
+  command refuses and says to remove it.
 - **The verdict is derived by the kit**, per ticket of the brief: every flagged
   file listed in `filesRead` with `read: true`; every rule of the frozen list
   reported `pass`, `fail` or `not-checked`; not every rule `not-checked`; a

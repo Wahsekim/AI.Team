@@ -142,7 +142,7 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
         findings.push({ code: 'VERIFICATION_NOT_RUN', reason: verification.reason, paths: blocking });
       } else {
         verification = verifyTree(instance, batch, passedTickets, run, env);
-        if (verification.failed) findings.push({ code: 'VERIFICATION_FAILED', commands: failedRuns(verification.commands.map(lastRun)).map(({ command, exit, timedOut, overflowed }) => ({ command, exit, timedOut, ...(overflowed ? { overflowed } : {}) })), dropped: verification.dropped });
+        if (verification.failed) findings.push({ code: 'VERIFICATION_FAILED', commands: failedRuns(verification.commands.map(lastRun)).map(({ command, exit, timedOut, overflowed, groupLeft }) => ({ command, exit, timedOut, ...(overflowed ? { overflowed } : {}), ...(groupLeft ? { groupLeft } : {}) })), dropped: verification.dropped });
         else if (verification.changed.length) findings.push({ code: 'VERIFICATION_CHANGED_TREE', paths: verification.changed });
         if (!verification.failed && (verification.outsideTracked.length || secondPassOutside(verification))) findings.push({ code: 'VERIFICATION_WROTE_OUTSIDE', tracked: verification.outsideTracked, created: verification.outside.filter(path => !verification.outsideTracked.includes(path)) });
         if (!verification.failed && retriedOf(verification).length) findings.push({ code: 'VERIFICATION_PASSED_ON_RETRY', commands: retriedOf(verification) });

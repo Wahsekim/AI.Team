@@ -157,7 +157,7 @@ export function recordDelivery({ teamRoot, instanceRoot, runId, state, ref, note
       need(!again, `${plain(ref)} holds the commit whose pipeline failed (${evidence?.tip?.slice(0, 8)}), so it is no new push, and nothing was recorded. Push the fix, then git fetch, then finish again`);
     };
     mayFollow();
-    // Git may take longer than a claim on the lock lasts, so the evidence is gathered before it.
+    // Git may take long, and other commands wait while the lock is held, so the evidence is gathered before it.
     const evidence = evidenceOf(product, state, ref, note, shas);
     const body = { schemaVersion: 1, stage: 'batch-delivery', runId, state, ...(ref ? { ref } : {}), ...(note ? { note } : {}), commits: shas.length, evidence, recordedAt: new Date().toISOString() }, line = { ...body, digest: digest(body) };
     lockedIn(instance, () => {
