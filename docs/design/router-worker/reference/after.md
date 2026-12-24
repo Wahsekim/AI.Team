@@ -444,7 +444,7 @@ the summary gives one `cd` line, and its other lines are run in the instance.
 
 At the end it names what is yours: the reviewer calls whose lifecycle entry is
 missing or open, the paths `left` deals with, the upkeep the settlement asks
-for, and the push with the `deliver` line that records it. A ticket escalated
+for, and the push with the `finish --pushed` line that records it. A ticket escalated
 to the owner is named there and where `resolve` holds it. When `commit` could
 not write its ledger line, or left a review place undisposed, the first line
 says `DONE with a warning of commit`, with exit 0. The dispatch of a reviewer,
@@ -467,6 +467,14 @@ and the printed line keeps the arguments. A pipeline result with no push on
 record is not recorded, with exit 0, and the summary says so.
 
 After a failed pipeline every `finish` stops with exit 2, whatever it is given,
-until a new push or a pass is recorded. A push is new when the remote branch
-has moved since the one on record. `--pipeline failed` after a recorded pass
-ends with exit 1: record that failure with `deliver` by hand.
+until a new push or a pass is recorded. A push is new when the branch you name
+holds another commit than the push on record. The same commit under another
+name, or a branch moved back to it, is not new. When Git cannot resolve the
+branch, `finish` refuses with exit 2: run `git fetch`. `--pipeline failed` after
+a recorded pass ends with exit 1, and the summary prints the `deliver` line that
+records the failure.
+
+A branch name Git does not accept is a usage error, exit 1, and nothing runs.
+When another command records a delivery step while `finish` runs, its own
+`deliver` refuses with exit 2. Run the same `finish` again: it skips what is on
+record.

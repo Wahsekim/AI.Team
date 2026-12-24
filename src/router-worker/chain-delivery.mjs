@@ -1,10 +1,14 @@
 import { oneLine } from './batch-files.mjs';
+import { REMOTE_BRANCH, remotesOf } from './batch-deliver.mjs';
 import { shellWord } from './batch-limits.mjs';
+import { productOf } from './chain-state.mjs';
 import { stepsOf } from './chain-steps.mjs';
+import { gitRun } from './lease.mjs';
 
 // What `finish` is told of the delivery (chain-steps.mjs records it), and what it asks for next.
-const REMOTE = /^[^\s/-][^\s/]*\/\S+$/, FLAGS = { '--pushed': 'pushed', '--pipeline': 'pipeline', '--merged': 'merged', '--note': 'note' };
-const FORMS = { pushed: value => oneLine(value) && REMOTE.test(value), pipeline: value => ['passed', 'failed'].includes(value), merged: value => value === true || oneLine(value), note: oneLine };
+const FLAGS = { '--pushed': 'pushed', '--pipeline': 'pipeline', '--merged': 'merged', '--note': 'note' };
+const isBranch = value => REMOTE_BRANCH.test(value) && gitRun(process.cwd(), ['check-ref-format', `refs/remotes/${value}`]).status === 0;
+const FORMS = { pushed: value => oneLine(value) && isBranch(value), pipeline: value => ['passed', 'failed'].includes(value), merged: value => value === true || (oneLine(value) && !value.startsWith('-')), note: oneLine };
 const NEXT = {
   pushed: { waits: 'the pipeline', say: 'wait for the pipeline, then the line below. With no pipeline, merge as merge_policy allows, git fetch, and give --merged in its place:', more: ' --pipeline "<passed|failed>"' },
   'pipeline-passed': { waits: 'your merge', say: 'merge if the merge policy allows it, git fetch, then:', more: ' --merged' },
@@ -23,10 +27,13 @@ export function deliveryIn(words) {
   return delivery.note !== undefined && delivery.merged === undefined ? null : { delivery, argv };
 }
 
+// Whether the ref of --merged names a branch, as `deliver` reads it, by a name no branch has. A merge request may hold a slash too.
+export const misnamed = (instance, ref) => typeof ref === 'string' && ref.includes('/') && !isBranch(ref) && (remotesOf(productOf(instance)) ?? []).includes(ref.split('/')[0]);
+
 const typed = (o, name) => name === 'merged' ? ['--merged', ...(o.merged === true ? [] : [o.merged]), ...(o.note === undefined ? [] : ['--note', o.note])] : [`--${name}`, o[name]];
 // What the line that goes on says of the delivery: the arguments not on record yet, or after a failed pipeline the push that must follow.
 export function moreOf(s, o) {
-  const steps = stepsOf(s).filter(step => Object.hasOwn(FORMS, step.name)), open = steps.filter(step => step.asked(o) && !step.done(s, o));
+  const steps = stepsOf(s).filter(step => Object.hasOwn(FORMS, step.name)), open = steps.filter(step => step.asked(o) && (!step.done(s, o) || step.conflict(s, o)));
   if (!open.some(step => step.name === 'pushed') && steps.some(step => step.stop(s) && !step.ended(s, o))) return ' --pushed "<remote>/<branch>"';
   return open.flatMap(step => typed(o, step.name)).map(word => ` ${shellWord(word)}`).join('');
 }

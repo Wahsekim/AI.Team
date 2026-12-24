@@ -192,6 +192,7 @@ test('a delivery state is recorded only from the states it may follow, and never
   assert.deepEqual(runs('pushed', { pipeline: 'passed' }), ['pipeline', 'merged']);
   assert.deepEqual(runs('pipeline-failed', { pipeline: 'passed' }), ['pushed', 'pipeline', 'merged']);
   assert.equal(at(f, 'pipeline').stop.why, 'pipeline-failed');
+  assert.match(stepIn(chainState(f.root, open.runId), 'merged').refuse(chainState(f.root, open.runId)), /failed pipeline/, 'recorded by another command after this chain went past the pipeline');
   assert.deepEqual(runs('pipeline-failed', { pipeline: 'failed' }), ['pushed', 'merged']);
   assert.deepEqual(runs('pipeline-passed', { pipeline: 'failed' }), ['merged']);
   for (const last of ['merged', 'abandoned']) assert.deepEqual(runs(last, { pipeline: 'passed' }), []);
@@ -281,7 +282,7 @@ test('a failed command of a brief stays a stop when the later brief did not run 
 });
 
 // What the PM types for a step, as the runbook spells it.
-const typed = step => { const [script, command] = step.argv({ runId: 'R', open: true }, { root: '.', agents: {} }); return script === 'rw-batch.mjs' ? command : script; };
+const typed = step => { const [script, command] = step.argv({ runId: 'R', open: true, delivery: { state: 'absent' } }, { root: '.', agents: {} }); return script === 'rw-batch.mjs' ? command : script; };
 const doc = path => readFileSync(new URL(`../docs/design/router-worker/${path}`, import.meta.url), 'utf8');
 const STEPS = stepsOf({ reviewers: ['code'] });
 

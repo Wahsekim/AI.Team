@@ -1,8 +1,9 @@
 // `rw-batch.mjs finish` once the PM has pushed, seen the pipeline or merged: it records what the PM names, and nothing else.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { cli, answered, finish, finishLine, pastsIn, said, bounded, ready, linesIn, pasted, HIGH } from './fixtures/router-worker/chain.mjs';
 
@@ -12,6 +13,22 @@ const records = (f, runId) => existsSync(fileOf(f, runId)) ? readFileSync(fileOf
 const states = (f, runId) => records(f, runId).map(record => record.state);
 const push = (f, to = 'work') => git(f.product, 'push', '-q', 'origin', `work:${to}`);
 const fixed = f => { git(f.product, 'commit', '-q', '--allow-empty', '-m', 'fix the pipeline'); push(f); };
+const digest8 = record => record.digest.replace('sha256:', '').slice(0, 8);
+const deliver = (f, runId, state, ...more) => cli(f, ['kit/scripts/rw-batch.mjs', 'deliver', '--instance', '.', '--run', runId, '--state', state, ...more]);
+// Two of the same finish started together.
+const together = (f, runId, words) => Promise.all([0, 1].map(() => new Promise(done => {
+  spawn(process.execPath, finishLine(f, runId, ...words), { cwd: f.root, stdio: 'ignore', env: { ...process.env, CLAUDE_CONFIG_DIR: f.base } }).on('close', done);
+})));
+// A `git` first in PATH that notes each lookup of a remote branch by `finish` itself, not by the commands it runs, and fails it while `broken` exists.
+function watched(f) {
+  const bin = join(f.base, 'bin'), log = join(f.base, 'lookups'), broken = join(f.base, 'broken'); mkdirSync(bin);
+  writeFileSync(join(bin, 'git'), `#!/bin/sh
+case "$*" in *rev-parse*refs/remotes/*) case "$(ps -o args= -p $PPID)" in *" finish "*) echo "$*" >> "${log}"; [ ! -e "${broken}" ] || exit 128;; esac;; esac
+PATH="\${PATH#*:}" exec git "$@"
+`, { mode: 0o755 });
+  const run = (runId, ...more) => { rmSync(log, { force: true }); return cli(f, finishLine(f, runId, ...more), { CLAUDE_CONFIG_DIR: f.base, PATH: `${bin}${delimiter}${process.env.PATH}` }); };
+  return { run, lookups: () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').length : 0, fail: on => on ? writeFileSync(broken, '') : rmSync(broken) };
+}
 const ended = (run, status, words) => { assert.equal(run.status, status, said(run)); assert.match(bounded(run), words); return run; };
 
 // A batch at its prompts, its product with a remote: a bare repository standing for the forge, main its default branch.
@@ -93,4 +110,56 @@ test('a delivery argument of a wrong form is a usage error, and nothing runs', a
 test('a delivery record that was changed is refused by deliver, and nothing is added', async t => {
   const { f, runId, run } = await settled(t); push(f); writeFileSync(fileOf(f, runId), '{"state":"pushed"}\n');
   assert.match(ended(run(...PUSHED), 2, /FAILED at pushed/).stderr, /was changed/); assert.equal(records(f, runId).length, 1);
+});
+
+test('after a failed pipeline only another commit is a new push, whatever name it is given by', async t => {
+  const { f, run, states } = await settled(t); push(f); ended(run(...PUSHED, ...FAILED), 2, /pipeline-failed/);
+  const failed = ['pushed', 'pipeline-failed'], unmoved = (...words) => { ended(run(...words), 2, /STOPPED at pipeline \(pipeline-failed\)/); assert.deepEqual(states(), failed, words.join(' ')); };
+  git(f.product, 'remote', 'set-head', 'origin', 'work'); unmoved('--pushed', 'origin/HEAD', '--merged');
+  fixed(f); git(f.product, 'push', '-q', '--force', 'origin', 'work~1:work'); unmoved(...PUSHED);
+  push(f); ended(run('--pushed', 'origin/HEAD'), 0, /pushed +done now: pushed \(origin\/HEAD\), verified/); assert.deepEqual(states(), [...failed, 'pushed']);
+});
+
+test('a branch Git cannot resolve is no new push, and only a --pushed after a failure is looked up', async t => {
+  const { f, runId, run, states } = await settled(t), git = watched(f); push(f); ended(run(...PUSHED, ...FAILED), 2, /pipeline-failed/);
+  git.fail(true); const refused = ended(git.run(runId, ...PUSHED, '--merged'), 2, /FAILED at pushed \(exit 2\)/);
+  assert.match(refused.stderr, /origin\/work cannot be resolved[\s\S]*git fetch/); assert.deepEqual(states(), ['pushed', 'pipeline-failed']);
+  git.fail(false); ended(git.run(runId, ...PUSHED), 2, /STOPPED at pipeline/); assert.equal(git.lookups(), 1);
+  ended(git.run(runId), 2, /STOPPED at pipeline/); assert.equal(git.lookups(), 0);
+});
+
+test('two of the same finish at once append one record', async t => {
+  const { f, runId, run, states } = await settled(t); push(f); ended(run(...PUSHED), 0, /done now/); const before = readFileSync(fileOf(f, runId));
+  for (let round = 0; round < 3; round++) { writeFileSync(fileOf(f, runId), before); assert.ok((await together(f, runId, PASSED)).includes(0)); assert.deepEqual(states(), ['pushed', 'pipeline-passed']); }
+  writeFileSync(fileOf(f, runId), before); ended(run(...FAILED), 2, /pipeline-failed/); fixed(f); const failed = readFileSync(fileOf(f, runId));
+  for (let round = 0; round < 3; round++) { writeFileSync(fileOf(f, runId), failed); assert.ok((await together(f, runId, PUSHED)).includes(0)); assert.deepEqual(states(), ['pushed', 'pipeline-failed', 'pushed']); }
+  assert.equal(existsSync(`${fileOf(f, runId)}.lock`), false);
+});
+
+test('deliver --after appends only behind the record it names', async t => {
+  const { f, runId, states } = await settled(t); push(f); push(f, 'main');
+  const refused = (words, state, ...more) => { const before = states(), run = deliver(f, runId, state, ...more); assert.equal(run.status, 2, said(run)); assert.match(run.stderr, words); assert.deepEqual(states(), before); };
+  const taken = (state, ...more) => { const run = deliver(f, runId, state, ...more); assert.equal(run.status, 0, said(run)); };
+  refused(/changed meanwhile[\s\S]*same finish again/, 'pushed', '--ref', 'origin/work', '--after', '00000000');
+  taken('pushed', '--ref', 'origin/work', '--after', 'none'); const seen = digest8(records(f, runId).at(-1));
+  taken('pipeline-failed', '--after', seen);
+  for (const stale of [seen, 'none']) refused(/changed meanwhile[\s\S]*same finish again/, 'merged', '--after', stale);
+  refused(/--after is/, 'merged', '--after', 'latest');
+  taken('merged', '--after', digest8(records(f, runId).at(-1))); refused(/changed meanwhile/, 'merged', '--after', seen); refused(/already has its final/, 'merged');
+});
+
+test('a malformed branch is a usage error, and a merge request that holds a slash is not one', async t => {
+  const { f, runId } = await remoted(t), tree = f.tree(), line = [...finishLine(f, runId), '--review', `code=${answered(f)}`], names = ['origin/topic..bad', 'origin//work', 'origin/work/', '-origin/work'];
+  for (const more of names.flatMap(name => [['--pushed', name], ['--merged', name], ['--merged', name, '--note', 'x']])) {
+    const run = cli(f, [...line, ...more], { CLAUDE_CONFIG_DIR: f.base }); assert.deepEqual([run.status, run.stdout], [1, ''], more.join(' ')); assert.match(run.stderr, /^usage:/); }
+  assert.equal(f.tree(), tree);
+  ended(cli(f, [...line, '--merged', 'https://forge.example/team/app/12', '--note', 'squashed'], { CLAUDE_CONFIG_DIR: f.base }), 0, /merged +done now/);
+});
+
+test('a failure given after a recorded pass prints lines that work as typed, none with --merged', async t => {
+  const { f, run, states } = await settled(t); push(f); ended(run(...PUSHED, ...PASSED), 0, /done now/);
+  const against = ended(run(...FAILED, '--merged'), 1, /FAILED at pipeline/); assert.deepEqual(states(), ['pushed', 'pipeline-passed']); assert.doesNotMatch(against.stdout, /--merged/);
+  const [record] = linesIn(against, ' deliver '), [on] = linesIn(against, ' finish '); ended(pasted(f, on), 0, /pipeline-passed is on record/);
+  const taken = pasted(f, record); assert.equal(taken.status, 0, said(taken)); assert.deepEqual(states(), ['pushed', 'pipeline-passed', 'pipeline-failed']);
+  ended(pasted(f, on), 2, /STOPPED at pipeline \(pipeline-failed\)/);
 });

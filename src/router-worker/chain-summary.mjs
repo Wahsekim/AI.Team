@@ -52,7 +52,7 @@ const SAID = {
   settle: ({ settlement: { record } }) => record.stage === 'batch-not-metered' ? `marked not metered: ${record.reason}`
     : `status ${record.status}; ${listed(record.tickets.map(item => `${item.ticket} ${item.spentTokens} of ${item.authorizedTokens}`))}`
       + `; review ${record.reviewCost} token(s); findings ${listed(record.findings.map(item => item.code))}`,
-  pushed: s => s.delivery.record.state === 'pipeline-failed' && s.delivery.unmoved ? `${s.delivery.unmoved} has not moved since the push that failed` : delivered(s),
+  pushed: (s, o) => s.delivery.record.state === 'pipeline-failed' ? `${o.pushed} holds no new commit since the push that failed` : delivered(s),
   pipeline: delivered, merged: delivered,
 };
 export const said = (step, s, o, ran) => {

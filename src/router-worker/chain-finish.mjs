@@ -4,8 +4,8 @@ import { readJSON } from './batch-files.mjs';
 import { shellWord } from './batch-limits.mjs';
 import { commandsOf } from './chain-child.mjs';
 import { orNamed, refusalOf, reporterOf } from './chain-report.mjs';
-import { chainState, reviewCallsOf } from './chain-state.mjs';
-import { awaitsPush, deliveryIn, moreOf, waitsFor, yoursNext } from './chain-delivery.mjs';
+import { chainState, reviewCallsOf, tipOf } from './chain-state.mjs';
+import { awaitsPush, deliveryIn, misnamed, moreOf, waitsFor, yoursNext } from './chain-delivery.mjs';
 import { fits, needed, undoneIn, withPast } from './chain-past.mjs';
 import { stepsOf, FROM_OUTPUT } from './chain-steps.mjs';
 import { clip, shown, typed, within } from './chain-summary.mjs';
@@ -29,7 +29,7 @@ function parse(words) {
     else if (Object.hasOwn(single, flag) && o[single[flag]] === undefined) o[single[flag]] = value;
     else return null;
   }
-  return o.run && o.root && o.session ? { ...o, ...delivery, root: resolve(o.root), session: resolve(o.session), as: { [resolve(o.session)]: o.session } } : null;
+  return o.run && o.root && o.session && !misnamed(resolve(o.root), delivery.merged) ? { ...o, ...delivery, root: resolve(o.root), session: resolve(o.session), as: { [resolve(o.session)]: o.session } } : null;
 }
 // Every line repeats the path of the instance: a long one is said once, and the lines are then those of a PM that stands in it.
 function nearer(o) {
@@ -87,7 +87,11 @@ const detailOf = (o, warned) => (step, s, { ran, stop }) => {
   return { marks: marks.map(line => `   ${line}`), ...more };
 };
 // commit says itself whether it takes a reason: the summary repeats the flag only then.
-const onFailure = (o, next) => ({ step, ran }) => {
+const onFailure = (o, next) => ({ s, step, ran, conflict }) => {
+  const bare = () => `  ${lineOf(s, o, o.past, '')}`;
+  if (conflict) return ['if the pipeline failed since, record that, then run the last line. If the pass stands, run only the last line:',
+    `  ${typed(['rw-batch.mjs', 'deliver', '--instance', o.root, '--run', s.runId, '--state', 'pipeline-failed'])}`, bare()];
+  if (step.name === 'merged' && step.refuse(s, o)) return ['read where the delivery stands now:', bare()];
   const words = ran?.words.join('\n') ?? '';
   if (step.name !== 'commit') return null;
   if (words.includes('--not-verified "<reason>"')) return [
@@ -110,8 +114,8 @@ function yoursOf(s, o, warned) {
 export async function runFinish(argv, usage) {
   const given = parse(argv), refuse = refusalOf('finish');
   if (!given) { console.error(usage()); return 1; }
-  const o = nearer(given);
-  let s;
+  const o = { ...nearer(given), tip: () => tip === undefined ? tip = tipOf(o.root, o.pushed) : tip };
+  let s, tip;
   const read = () => { s = chainState(o.root, o.run); if (s.problem) throw new KitError(s.problem); return s; };
   const next = (pasts = [], earlier = []) => s ? lineOf(s, o, [...earlier, ...pasts]) : 'the same finish command', commands = commandsOf(o.root, o.run), warned = [];
   const { enter, missing, concluded, faulted, report } = reporterOf({ name: 'finish', runId: o.run, o, commands, next, detail: detailOf(o, warned), onFailure: onFailure(o, next) });

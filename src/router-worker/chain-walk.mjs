@@ -50,7 +50,7 @@ export async function walk({ o, read, steps, commands, passes, enter, gathers = 
     if (conflict) return failed(conflict, 1, { conflict });
     let stop = over(step, s, o) ? null : pending(step, s);
     if (!stop && !step.done(s, o)) {
-      const refused = step.refuse(s);
+      const refused = step.refuse(s, o);
       if (refused) return failed(refused, 2);
       stop = wants(step, s);
       if (!stop) {
