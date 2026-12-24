@@ -419,6 +419,8 @@ A stop ends with your answer to it, never because a later step is done: a batch
 settled early, or delivered, still stops. Right before `resolve`, `finish` reads
 every verdict again, so it also stops at a reviewer briefed while it ran, and
 goes on when a verdict that was missing has come and needs nothing from you.
+A verdict recorded after that read makes `resolve` refuse, with exit 2: run the
+printed line, which reads it.
 
 `--past` is given once per stop, and the summary prints the line that holds
 them all, those you gave before included while they are needed. Each is

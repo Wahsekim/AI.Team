@@ -136,9 +136,11 @@ export function underLease(instance, productRoot, run) {
 
 // Finishes every finalization under way, then finalizes each provisional review as unobjected. `cause`: resolve refuses an
 // objection still waiting for its second answer before it finalizes any review; abort finalizes it as not obtained (decision 10).
+// `check`: run on the verdicts as kept, before anything is written.
 // `ready`: a check run once, when a review is to be finalized, before the first is. `keptAt`: as keptOf takes it.
-export function settleOpen({ instance, batch, after, cause, ready = () => {}, keptAt }) {
+export function settleOpen({ instance, batch, after, cause, check = () => {}, ready = () => {}, keptAt }) {
   return lockedIn(instance, () => underLease(instance, batch.productRoot, () => {
+    check(keptOf(instance, batch.runId, keptAt));
     const reviewers = batch.review.reviewers, done = reviewers.map(reviewer => completeOpen({ instance, batch, after, reviewer, keptAt })).filter(Boolean);
     const kept = keptOf(instance, batch.runId, keptAt), waiting = reviewers.find(reviewer => reviewStateOf(kept, reviewer) === 'objected');
     const judging = waiting && firstOf(kept, waiting)?.provider === 'codex' ? `rw-batch.mjs review --reviewer ${waiting} --instance <instance-root> [--accept <id> ...], where --accept takes a HIGH finding first raised in that answer`
