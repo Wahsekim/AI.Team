@@ -27,9 +27,17 @@ import { firstCall } from './codex-calls.mjs';
 // `identify` and `process` go to firstCall.
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
 const ROLE_ROW = 'Setting off or role not listed', DISCLOSURE_ROW = 'Disclosure check finds something or cannot run (decision 20)';
-const DISCLOSURE = [CODES.DISCLOSURE_FINDING, CODES.DISCLOSURE_ERROR, CODES.EXPOSURE];
-const contextReason = (code, detail) => ({ row: DISCLOSURE.includes(code) ? DISCLOSURE_ROW : FAILURES.context.row, code, detail });
-const failureReason = (failure, detail) => ({ row: FAILURES[failure].row, code: failure, detail });
+const EVIDENCE_ROW = 'Evidence not deliverable (decision 21)';
+// The one cause of decision 18's joint payload, context and evidence row, or the disclosure row, by a reason's code; `context` is the provider's refusal.
+const CAUSE_ROWS = Object.freeze({
+  [CODES.PAYLOAD_OVER_LIMIT]: 'Payload over `maxPromptBytes` (decision 21)',
+  [CODES.REQUIRED_EXCLUDED]: EVIDENCE_ROW, [CODES.REQUIRED_UNDELIVERABLE]: EVIDENCE_ROW, [CODES.CONTENT_CHANGED]: EVIDENCE_ROW, [CODES.FOREIGN_FINDINGS]: EVIDENCE_ROW,
+  [CODES.UNCERTAIN]: 'Context incomplete or uncertain, nothing sent (decision 21)',
+  context: 'Context refused (decision 21)',
+  [CODES.DISCLOSURE_FINDING]: DISCLOSURE_ROW, [CODES.DISCLOSURE_ERROR]: DISCLOSURE_ROW, [CODES.EXPOSURE]: DISCLOSURE_ROW,
+});
+const contextReason = (code, detail) => ({ row: CAUSE_ROWS[code] ?? FAILURES.context.row, code, detail });
+const failureReason = (failure, detail) => ({ row: CAUSE_ROWS[failure] ?? FAILURES[failure].row, code: failure, detail });
 
 const settingOf = (batch, testOnly) => {
   if (!testOnly.setting) return routedSetting(batch.externalReviewer);
