@@ -17,7 +17,7 @@ const FIELD = new RegExp(`^- (${FIELDS.join('|')}):(?: |$)`), HEADER = /^## \[(\
 
 const refused = reason => ({ errors: [{ code: 'LIFECYCLE_REFUSED', field: 'lifecycle', reason }] });
 const NNN = n => String(n).padStart(3, '0');
-const count = value => typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : null;
+const count = value => typeof value === 'string' && /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
 const stamp = now => now.toISOString().replace(/\.\d{3}Z$/, 'Z');
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 function write(instance, text) {

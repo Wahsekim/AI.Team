@@ -15,8 +15,8 @@ batch", with the normal commands. It adds no second code path for the batch.
 
 ## The steps
 
-The smoke commits one file, so it runs on a scratch branch of the product. The
-PM may cut it itself:
+On a scratch branch of the product that the owner names (the smoke commits one
+file). The PM cuts the branch the owner named, for example
 `git -C <product> switch --no-track -c chore/kit-smoke-<date> <default branch>`.
 Then, from the team's root:
 
@@ -301,6 +301,7 @@ the same as `smoke`, for the PM to tell the owner. Neither refuses a batch.
 - Whether to make the smoke blocking. The kit warns only, because Claude Code
   updates often; an owner can treat a `rw-smoke` WARN as a stop before the next
   batch.
-- Whether to keep or drop the smoke's commit and its scratch branch afterwards.
+- Which scratch branch the smoke commits on, and whether to keep or drop its
+  commit afterwards.
 - Whether a maintainer's evidence in the kit list is enough, or each instance
   runs its own.

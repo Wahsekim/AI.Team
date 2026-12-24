@@ -166,7 +166,7 @@ test('plan refuses, saying what to do, a team that is not live, an open batch, t
   writeFileSync(profilePath, JSON.stringify(profile));
   writeFileSync(join(f.root, BATCH_FILE), '{}'); assert.match(plan(), /A batch is open/); rmSync(join(f.root, BATCH_FILE));
   const main = git(f.product, 'branch', '--format=%(refname:short)').split('\n').find(name => ['main', 'master'].includes(name));
-  const cut = /the PM may cut a scratch branch.*git -C <product> switch --no-track -c chore\/kit-smoke-<date> <default branch>/;
+  const cut = /the owner names a scratch branch for it\. The PM cuts the branch the owner named.*git -C <product> switch --no-track -c chore\/kit-smoke-<date> <default branch>/;
   git(f.product, 'checkout', '-q', main); assert.match(plan(), /default branch/); assert.match(plan(), cut);
   git(f.product, 'checkout', '-q', '--detach'); assert.match(plan(), /not on a branch/); assert.match(plan(), cut);
   writeFileSync(profilePath, JSON.stringify({ ...profile, spec: { ...profile.spec, project: { ...profile.spec.project, productRoot: f.base } } }));

@@ -16,7 +16,7 @@ export const SMOKE_FILE = 'SMOKE-BATCH.json', SMOKE_ID = /^SMOKE-(\d+)$/;
 const FOLDER = 'docs/kit-smoke', BASE_REVIEWER = 'code', NOTE = `${FOLDER}/note-`, EARLIER_NOTE = `${FOLDER}/migrations/session-note-`;
 const MODE_FILE = 'profiles/team-mode.json', CATALOG = 'config/router-worker/catalog.json';
 const CUT_BRANCH = 'git -C <product> switch --no-track -c chore/kit-smoke-<date> <default branch>';
-const MAY_CUT = `the PM may cut a scratch branch for it itself (${CUT_BRANCH}), then plan again`;
+const OWNER_NAMES = `the owner names a scratch branch for it. The PM cuts the branch the owner named, for example ${CUT_BRANCH}, and plans again`;
 class Refusal extends Error {}
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
@@ -62,8 +62,8 @@ export function planSmoke({ instance, command, method, sensitive = [], now = new
     need(typeof productRoot === 'string', `${MODE_FILE} does not name the product repository`);
     need(isRepositoryRoot(productRoot), `The product root ${productRoot} is not the top of its own Git repository; productRoot in ${MODE_FILE} must name the top folder of the product's Git repository`);
     const branch = git(productRoot, 'symbolic-ref', '--short', '-q', 'HEAD')?.trim();
-    need(branch, `The product repository is not on a branch; the smoke commits a file: ${MAY_CUT}`);
-    need(!defaultBranches(productRoot).includes(branch), `The product repository is on its default branch (${branch}); the smoke commits a file: ${MAY_CUT}`);
+    need(branch, `The product repository is not on a branch; the smoke commits a file, so ${OWNER_NAMES}`);
+    need(!defaultBranches(productRoot).includes(branch), `The product repository is on its default branch (${branch}); the smoke commits a file, so ${OWNER_NAMES}`);
     // A branch that tracks another branch is shared work, not a scratch branch: the smoke's commit would land there.
     const upstream = git(productRoot, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', `${branch}@{upstream}`)?.trim();
     externalReady(instance, testOnlyBase, testOnlyIdentify, testOnlyPlatform);
