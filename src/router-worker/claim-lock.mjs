@@ -57,7 +57,7 @@ export function lockedIn(instance, judge, file = VERDICTS_FILE, { waitMs = WAIT_
   try {
     // The wait is counted in polls: a machine that slept held up the holder too.
     for (let waitedFor = null, waited = 0, other; (other = claimed(folder, mine));) {
-      if (other.earlier && leftBehind(other)) throw new Refusal(`The lock ${relative(instance, other.file)} of this team was left by an earlier kit, and its process is gone. When no kit command is running, remove that file under the instance root, then run this command again`);
+      if (other.earlier && leftBehind(other)) throw new Refusal(`The lock ${relative(instance, other.file)} of this team was left by an earlier kit${other.pid === null ? ' and names no process' : ', and its process is gone'}. When no kit command is running, remove that file under the instance root, then run this command again`);
       if (other.file !== waitedFor) { waitedFor = other.file; waited = 0; }
       if (waited >= waitMs) throw new Refusal(held(relative(instance, other.file), other.pid, waited));
       const poll = POLL_MS * (1 + Math.random());

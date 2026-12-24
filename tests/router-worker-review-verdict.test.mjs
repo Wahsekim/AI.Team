@@ -2,6 +2,7 @@
 // on the verdicts, and escalates a ticket that keeps failing review to the owner without stopping unrelated work.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { writeFileSync, readFileSync, mkdtempSync, mkdirSync, rmSync, appendFileSync, existsSync, utimesSync, realpathSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -426,9 +427,9 @@ test('a rejection whose verdict was lost is recovered by judging the same transc
   const f = live(t);
   await runBatch(f, [ticket('US-01', ['src/authz.js'])], edits(['src/authz.js']));
   const made = f.brief('security'), path = transcriptOf(f, made, { report: failing(reportOf(made), 'US-01', 'kit.sec.secret-in-code') });
-  // The claim of a judgment that died two minutes ago is taken over.
-  const lock = join(f.root, `${VERDICTS_FILE}.lock`), past = new Date(Date.now() - 120000);
-  writeFileSync(lock, 'died'); utimesSync(lock, past, past);
+  // The claim of a judgment whose process is gone is taken over.
+  const lock = join(f.root, `${VERDICTS_FILE}.lock`), gone = spawnSync(process.execPath, ['-e', '']).pid;
+  mkdirSync(lock); writeFileSync(join(lock, `${gone}.${randomUUID()}`), '');
   assert.equal(f.judge('security', path).outcome, 'accepted');
   assert.equal(existsSync(lock), false, 'the judgment releases its claim');
   // Its finalization writes the line across batches, then stops before the verdicts; the verdicts are then lost.
