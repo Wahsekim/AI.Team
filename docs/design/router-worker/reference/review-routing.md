@@ -227,7 +227,13 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   `provider` (`codex` or `internal`), `briefDigest`, `claimedAt`, and, on an
   external claim once its payload passed the checks, the payload's sealed
   `manifest`. A fallback is a new claim with `supersedes` and a `reason`
-  (`row` of the decision 18 table, `code`, `detail`). The last claim is the
+  (`row` of the decision 18 table, `code`, `detail`). Where that table joins
+  the payload, context and evidence causes in one row, `row` names the one
+  that applies: `` Payload over `maxPromptBytes` ``, `Context refused` (by the
+  provider), `Context incomplete or uncertain, nothing sent` or `Evidence not
+  deliverable`, each with `(decision 21)`. When several codes apply, `row` and
+  `code` are those of the first, and `detail` lists them all. A claim an
+  earlier kit recorded keeps the joined row. The last claim is the
   current one. `review-brief` holds the command lease from the reading of
   the claims to its last write, the brief and the call included, so a
   second `review-brief` meanwhile refuses at once. A brief's claims are

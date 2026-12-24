@@ -34,7 +34,7 @@ const twoTickets = f => runBatch(f, [ticket('US-01', [PATH], SENSITIVE), ticket(
 
 // A team with a batch in review, the fake codex pinned for it under a base folder of its own, and the kit-owned home with a
 // login file. `pin: false` and `login: false` leave either out.
-async function routed(t, { calls = [answered()], roles = ['security', 'architect'], timeoutSeconds = 60, commands, batch = twoTickets, pin = true, login = true, under } = {}) {
+async function routed(t, { calls = [answered()], roles = ['security', 'architect'], timeoutSeconds = 60, maxPromptBytes = DEFAULT_SETTING.maxPromptBytes, commands, batch = twoTickets, pin = true, login = true, under } = {}) {
   const f = live(t, commands ? { commands } : {});
   t.after(() => removeSnapshot(join(f.root, 'reviews/external')));
   const ran = await batch(f);
@@ -43,7 +43,7 @@ async function routed(t, { calls = [answered()], roles = ['security', 'architect
   if (pin) assert.equal(recordExecutable({ instance: f.root, candidate: s.pin.path, base, testOnlyIdentify: candidate => candidate.equals(bytes) }).refusal, undefined);
   const { home } = setupPaths(f.root, base);
   if (login) { mkdirSync(home, { recursive: true, mode: 0o700 }); writeFileSync(join(home, 'auth.json'), '{"synthetic":"login made by the owner"}\n', { mode: 0o600 }); }
-  const setting = { ...DEFAULT_SETTING, roles, timeoutSeconds, released: true, profiled: true };
+  const setting = { ...DEFAULT_SETTING, roles, timeoutSeconds, maxPromptBytes, released: true, profiled: true };
   const route = (reviewer, over = {}) => routeBrief({ ...f.common, reviewer, ...over, testOnly: { setting, base, platform: 'darwin', identify: candidate => candidate.equals(bytes) } });
   const claims = (reviewer, attempt = 1) => claimsOf(f.root, { runId: ran.open.runId, reviewer, attempt });
   const state = () => JSON.parse(f.read(EXTERNAL_FILE));
@@ -243,6 +243,42 @@ test('the stored state of an external review holds no forbidden text of a name t
   const done = await r.route('architect', { tickets: ['US-01'] }), { reason } = r.claims('architect').at(-1);
   assert.deepEqual([reason.code, reason.detail], ['UNCERTAIN', 'the snapshot could not be made: The snapshot directory [absolute-path]/snapshot is not empty']);
   assert.equal(done.fallback.includes(r.base), false);
+  assert.match(done.fallback, /goes to the internal reviewer: Context incomplete or uncertain, nothing sent \(decision 21\) \(UNCERTAIN\): /);
+});
+
+test('a required path outside the snapshot falls back with a line that names the evidence and no payload size', async t => {
+  const flagged = 'src/list/key.js';
+  const batch = f => runBatch(f, [ticket('US-01', [PATH, flagged], SENSITIVE)], { [PATH]: '// a\n', [flagged]: `// ${SYNTHETIC['access-token']}\n` });
+  const r = await routed(t, { batch }), done = await r.route('security');
+  internalBrief(done);
+  assert.match(done.fallback, /goes to the internal reviewer: Evidence not deliverable \(decision 21\) \(REQUIRED_EXCLUDED\): .*src\/list\/key\.js/);
+  assert.doesNotMatch(done.fallback, /Payload over/);
+  assert.equal(r.s.callsOf().length, 0);
+});
+
+test('a payload over the limit falls back with a line that names the payload and no missing evidence', async t => {
+  const r = await routed(t, { maxPromptBytes: 1000 }), done = await r.route('security');
+  internalBrief(done);
+  assert.match(done.fallback, /goes to the internal reviewer: Payload over `maxPromptBytes` \(decision 21\) \(PAYLOAD_OVER_LIMIT\): .* bytes, over maxPromptBytes 1000/);
+  assert.doesNotMatch(done.fallback, /[Ee]vidence/);
+  assert.equal(r.s.callsOf().length, 0);
+});
+
+test('a payload the provider refuses for its context window falls back with a line that names the refusal alone', async t => {
+  const r = await routed(t, { calls: [{ session: true, events: [], stderr: 'context_length_exceeded', exit: 1 }] }), done = await r.route('security');
+  internalBrief(done);
+  assert.match(done.fallback, /goes to the internal reviewer: Context refused \(decision 21\) \(context\): the provider refused the payload/);
+  assert.equal(r.state().failure, null);
+});
+
+test('an internal claim an earlier kit recorded with the whole row is printed as recorded', async t => {
+  const r = await routed(t), made = r.f.brief('security');
+  const row = 'Payload over `maxPromptBytes`, context refused, evidence not deliverable (decision 21)';
+  claimBrief(r.f.root, { runId: r.open.runId, reviewer: 'security', attempt: 1 }, { seq: 1, route: 'internal', provider: 'internal', briefDigest: made.record.briefDigest, claimedAt: new Date().toISOString(),
+    reason: { row, code: 'REQUIRED_EXCLUDED', detail: 'a synthetic cause' } });
+  const done = await r.route('security');
+  internalBrief(done);
+  assert.ok(done.fallback.endsWith(`goes to the internal reviewer: ${row} (REQUIRED_EXCLUDED): a synthetic cause`), done.fallback);
 });
 
 test('a report the validator refuses falls back internal with both internal attempts left', async t => {
