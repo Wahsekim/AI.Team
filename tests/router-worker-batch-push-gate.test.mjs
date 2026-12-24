@@ -10,6 +10,7 @@ import { leaseHolder, endsReview } from './fixtures/router-worker/lease-holder.m
 import { proposeLimits, changeLimits } from '../src/router-worker/switch.mjs';
 import { runGate } from '../src/router-worker/push-gate.mjs';
 import { acquireLease, releaseLease } from '../src/router-worker/lease.mjs';
+import { REVIEW_FILE } from '../src/router-worker/batch-files.mjs';
 
 const GATE = 'sh ci/scan.sh', GATE_PATHS = ['ci/scan.sh'];
 // A fake scanner of the commit range, as a pipeline runs one: it fails when a commit of BASE..HEAD adds the marker.
@@ -232,6 +233,15 @@ test('a brief that waited for the product lock runs no check when the review end
   assert.match(refusal(f.brief('security'))?.reason ?? 'not refused', /The batch was resolved, or is being resolved, since this brief was asked for/);
   await ended();
   assert.deepEqual(f.briefs(), []); assert.doesNotMatch(f.ledger(), /PUSH GATE/);
+});
+
+test('a brief that waited for the product lock does not write over one made for the same reviewer meanwhile', async t => {
+  const f = await inReview(t, 'export const can = () => true;\n'), first = f.brief('security'), list = join(f.root, REVIEW_FILE('security')), kept = [list, first.file].map(path => [path, readFileSync(path, 'utf8')]);
+  for (const [path] of kept) rmSync(path);
+  const ended = await leaseHolder(t, f, `for (const [path, text] of ${JSON.stringify(kept)}) (await import('node:fs')).writeFileSync(path, text);`);
+  assert.match(refusal(f.brief('security', ['T-1']))?.reason ?? 'not refused', /changed while this brief was made.*No brief was made/);
+  await ended();
+  for (const [path, text] of kept) assert.equal(readFileSync(path, 'utf8'), text);
 });
 
 test('limits edited by hand during the review refuse the brief, saying no brief was made', async t => {

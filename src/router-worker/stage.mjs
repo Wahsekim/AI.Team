@@ -19,13 +19,13 @@ const skipName = name => SKIP_NAMES.has(name) || name.startsWith('.env') || name
 // Local profile data may hold hosts, device ids or tokens; only the mode file belongs to the team.
 const localProfile = path => /^profiles\/[^/]+\.json$/.test(path) && path !== 'profiles/team-mode.json';
 
-const TIMEOUT_MS = 120000;
+const TIMEOUT_MS = 120000, MAX_OUTPUT = 16 * 1024 * 1024;
 
 function requireValue(condition, message) { if (!condition) throw Error(message); }
 const inside = (path, root) => path === root || path.startsWith(root + sep);
 
 function run(command, args, options = {}) {
-  const result = runLed([command, ...args], { timeout: TIMEOUT_MS, ...options });
+  const result = runLed([command, ...args], { timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT, ...options });
   requireValue(!result.error, `${command} could not run`);
   return result;
 }

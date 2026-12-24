@@ -137,13 +137,10 @@ export function underLease(instance, productRoot, run, { waitMs = HOLDER_WAIT_MS
 
 // Finishes every finalization under way, then finalizes each provisional review as unobjected. `cause`: resolve refuses an
 // objection still waiting for its second answer before it finalizes any review; abort finalizes it as not obtained (decision 10).
-// `check`: run on the verdicts as kept, before anything is written.
+// abort takes the lease here; resolve holds it already.
 // `ready`: a check run once, when a review is to be finalized, before the first is. `keptAt`: as keptOf takes it.
-export function settleOpen({ instance, batch, after, cause, check = () => {}, ready = () => {}, keptAt }) {
-  // abort and the next before do not wait: what they cannot finalize now, a later before does.
-  const waitMs = cause === 'abort' ? 0 : HOLDER_WAIT_MS;
-  return underLease(instance, batch.productRoot, () => lockedIn(instance, () => {
-    check(keptOf(instance, batch.runId, keptAt));
+export function settleOpen({ instance, batch, after, cause, ready = () => {}, keptAt }) {
+  const settle = () => lockedIn(instance, () => {
     const reviewers = batch.review.reviewers, done = reviewers.map(reviewer => completeOpen({ instance, batch, after, reviewer, keptAt })).filter(Boolean);
     const kept = keptOf(instance, batch.runId, keptAt), waiting = reviewers.find(reviewer => reviewStateOf(kept, reviewer) === 'objected');
     const judging = waiting && firstOf(kept, waiting)?.provider === 'codex' ? `rw-batch.mjs review --reviewer ${waiting} --instance <instance-root> [--accept <id> ...], where --accept takes a HIGH finding first raised in that answer`
@@ -154,7 +151,9 @@ export function settleOpen({ instance, batch, after, cause, check = () => {}, re
     for (const reviewer of open)
       done.push(finalize({ instance, batch, after, kept: keptOf(instance, batch.runId, keptAt), reviewer, keptAt, event: cause === 'abort' ? 'abort' : 'resolve', unavailable: 'not obtained: the batch was aborted before the second answer was judged' }));
     return done;
-  }), { waitMs });
+  });
+  // abort and the next before do not wait: what they cannot finalize now, a later before does.
+  return cause === 'abort' ? underLease(instance, batch.productRoot, settle, { waitMs: 0 }) : settle();
 }
 
 // Finishes a finalization under way for one reviewer; any command on that review runs it first.

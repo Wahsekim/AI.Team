@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, linkSync, unlinkSync, realpathSync, lstatS
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { resolve, join, isAbsolute, sep } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { digest } from '../loop/contracts.mjs';
 
 // Rollout gate G-02: exclusive ownership of a product. The lease is one file in
@@ -12,9 +13,10 @@ import { digest } from '../loop/contracts.mjs';
 const FILE = 'rw-ownership-lease.json';
 const KIND = 'router-worker-product-lease';
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
-// A tool may stop a command that says nothing for two minutes, and resolve may wait twice.
+// A tool may stop a command that says nothing for two minutes.
 export const HOLDER_WAIT_MS = 45000;
-const POLL_MS = 250;
+const POLL_MS = 250, RELEASE_WAIT_MS = 2000, RELEASE_POLL_MS = 20;
+const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 export function requireValue(condition, message) { if (!condition) throw Error(message); }
 export const alive = pid => { if (!Number.isSafeInteger(pid) || pid === process.pid) return false; try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
@@ -87,16 +89,17 @@ const byAnotherCommand = ({ status, lease }, team) => status === 'held' && lease
 // `waitMs`: how long to wait for another command of this team to release it. The caller holds no lock that others wait for,
 // and checks under the lease whatever that command may have changed.
 export function acquireLease({ waitMs = 0, ...request }) {
-  // The wait is counted in polls: a machine that slept held up the holder too.
-  for (let waited = 0; ; waited += POLL_MS) {
-    const { passing, ...taken } = takeLease(request);
+  const start = performance.now();
+  for (let again = false; ; again = true) {
+    const { passing, holder, ...taken } = takeLease(request), waited = performance.now() - start;
     if (!taken.errors) return taken;
-    if (waited < waitMs && (passing || (waited && taken.errors[0].code === 'LEASE_BUSY'))) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, POLL_MS); continue; }
-    return waited ? { errors: taken.errors.map(error => ({ ...error, reason: `${error.reason}; this command waited ${Math.round(waited / 1000)} s for it` })) } : taken;
+    const busy = again && taken.errors[0].code === 'LEASE_BUSY';
+    if (waited >= waitMs || !(passing || busy)) return again ? { errors: taken.errors.map(error => ({ ...error, reason: `${error.reason}; this command waited ${Math.round(waited / 1000)} s for it` })) } : taken;
+    if (busy || commandRunning(holder)) sleep(Math.min(POLL_MS, waitMs - waited));
   }
 }
 
-// `passing`, on a refusal: the lease is another command's of this team, or was given up since it was refused.
+// `passing`, on a refusal: the lease is another command's of this team, or was given up since it was refused. `holder`: the lease found then.
 function takeLease({ teamRoot, productRoot, command = false }) {
   let target, team;
   try {
@@ -108,7 +111,7 @@ function takeLease({ teamRoot, productRoot, command = false }) {
     target.lease = { ...body, digest: digest(body) }; target.temporary = `${target.path}.${nonce}.tmp`;
   } catch (error) { return fail('INVALID_LEASE', error.message); }
   const held = () => { const current = parse(target.path);
-    return { ...fail('LEASE_HELD', heldReason(current, team) ?? 'The product was locked by another command just now; run the command again'), passing: current.status === 'free' || byAnotherCommand(current, team) }; };
+    return { ...fail('LEASE_HELD', heldReason(current, team) ?? 'The product was locked by another command just now; run the command again'), passing: current.status === 'free' || byAnotherCommand(current, team), holder: current.lease }; };
   try {
     writeFileSync(target.temporary, JSON.stringify(target.lease, null, 2) + '\n', { flag: 'wx' });
     // A hard link either creates the complete record or fails because one exists.
@@ -136,9 +139,11 @@ export function releaseLease({ productRoot, lease }) {
   try {
     const { path } = leasePath(productRoot);
     // Only a release frees the path, so with releases serialized no other lease can appear between the check and the unlink.
-    try { writeFileSync(`${path}.release-lock`, `${process.pid}\n`, { flag: 'wx' }); lock = `${path}.release-lock`; } catch (error) {
+    // A lease is free for the next command before the release that freed it has taken its lock away: that command's own release waits for it.
+    for (const start = performance.now(); !lock;) try { writeFileSync(`${path}.release-lock`, `${process.pid}\n`, { flag: 'wx' }); lock = `${path}.release-lock`; } catch (error) {
       if (error.code !== 'EEXIST') throw error;
-      return fail('LEASE_BUSY', `Another release holds ${path}.release-lock; if that release was interrupted, the operator removes the lock file`);
+      if (performance.now() - start >= RELEASE_WAIT_MS) return fail('LEASE_BUSY', `Another release holds ${path}.release-lock; if that release was interrupted, the operator removes the lock file`);
+      sleep(RELEASE_POLL_MS);
     }
     const current = parse(path);
     if (current.status === 'free') return fail('LEASE_NOT_HELD', 'The product carries no ownership lease');

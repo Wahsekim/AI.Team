@@ -42,6 +42,44 @@ function resolutionOf(instance, batch, after) {
 const withPaths = (product, args, paths, timeout) => gitRun(product, ['--literal-pathspecs', ...args, '--pathspec-from-file=-', '--pathspec-file-nul'], { input: paths.join('\0'), timeout });
 const said = result => plain(`${result.error?.code ?? ''} ${result.stderr ?? ''} ${result.stdout ?? ''}`.trim().slice(0, 300));
 
+// What commit may do, from the records of the batch, its reviews and its resolution; refuses when it may commit nothing.
+function decided({ teamRoot, instanceRoot, notVerified }) {
+  const { instance, batch } = openBatch(teamRoot, instanceRoot), after = readJSON(join(instance, AFTER_FILE));
+  need(exists(join(instance, AFTER_FILE)) && after?.stage !== 'batch-closing', 'This batch has not been closed; run: rw-batch.mjs after RESULT.json --instance <instance-root>');
+  need(intact(after, 'batch-closed') && after.batchDigest === batch.digest, `${AFTER_FILE} was changed, or belongs to another batch. ${ABANDON}`);
+  // The plan is derived again from the tickets: a path is committed only inside the paths of a ticket that passed.
+  const planned = Array.isArray(after.commits) && after.commits.every(commit => {
+    const ticket = batch.tickets.find(entry => entry.id === commit?.ticket), outcome = after.tickets?.find(entry => entry.id === commit?.ticket);
+    return ticket && outcome?.status === 'passed' && commit.message === ticket.commitMessage && Array.isArray(commit.paths) && commit.paths.length > 0
+      && commit.paths.every(path => typeof path === 'string' && !path.endsWith('/') && within(path, ticket.paths) && !batch.preexisting.includes(path));
+  });
+  need(planned && (after.holdAll !== true || after.commits.length === 0), `${AFTER_FILE} plans a commit that is not a passed ticket's own paths. ${ABANDON}`);
+  // A held batch commits nothing: archiving it with commit would log it as committed.
+  need(after.holdAll !== true, `Every commit of this batch is held (${(after.findings ?? []).filter(finding => typeof finding?.code === 'string').map(finding => plain(finding.code)).join(', ')}); nothing can be committed. Archive it with: rw-batch.mjs abort --instance <instance-root>`);
+  // ADR 0011, decisions 14 and 15: a reviewed batch commits what its resolution kept; the tickets it held are patches.
+  const { plan, held, wrote, reviewed, rerun } = resolutionOf(instance, batch, after);
+  // What the kit itself ran on the tree it commits: a checker's pass is not that. A failed run of after's holds every commit, so one that
+  // ran passed; once resolve held a ticket, only its own run, passed and changing nothing, judged what is left.
+  // A run that changed the tree judged bytes other than those committed; an earlier kit's after did not look (review R30-01).
+  // A pass that may rest on a write outside the commits judged another tree than the one committed (review R02-01).
+  const ranAfter = after.verification?.ran === true, settled = Array.isArray(after.verification?.changed) && !after.verification.changed.length;
+  const outsideAfter = ranAfter && settled ? strictReason(after.verification, 'after\'s run of the commands') : null;
+  const reran = !held.length || (rerun.ran === true && !rerun.failed && !(rerun.changed ?? []).length), outsideRerun = held.length && reran ? startedOutside(rerun) ?? strictReason(rerun, 'resolve\'s run of the commands') : null;
+  const verified = ranAfter && settled && !outsideAfter && reran && !outsideRerun;
+  const verification = { committedTree: verified ? 'verified' : 'not-verified',
+    ...(verified ? {} : { reason: !ranAfter ? after.verification?.reason ?? 'no command was run'
+      : !settled ? (Array.isArray(after.verification?.changed) ? 'the verification commands changed the tree they judged, again on a second complete pass' : 'the batch was closed by an earlier kit that did not check whether the verification commands changed the tree')
+        : outsideAfter ?? (!reran ? 'tickets were held after the kit last ran the commands, which did not run again, or did not pass, on what is left' : outsideRerun),
+      ...(notVerified === undefined ? {} : { exception: notVerified }) }),
+    after: ranAfter ? 'passed' : 'not-run', ...(reviewed ? { resolve: rerun.ran ? (rerun.failed ? 'failed' : 'passed') : 'not-run' } : {}) };
+  // ADR 0010, amendment of 2026-12-15: a tree the kit did not verify is committed only with the PM's reason, and no other tree takes one.
+  const unverified = plan.length > 0 && !verified;
+  need(unverified === (notVerified !== undefined), unverified
+    ? `The kit did not verify the tree this batch would commit (${plain(verification.reason)}); nothing was committed. Run the tickets' verification commands yourself on a tree that holds only the planned commits, then commit with what you ran and what it showed as the reason: rw-batch.mjs commit --instance <instance-root> --not-verified "<reason>"; or archive the batch with: rw-batch.mjs abort --instance <instance-root>`
+    : `${plan.length ? 'The kit verified the tree this batch would commit' : 'This batch plans no commit'}, so --not-verified has nothing to except; nothing was committed. Run commit without it: rw-batch.mjs commit --instance <instance-root>`);
+  return { instance, batch, after, plan, held, wrote, reviewed, verified, verification };
+}
+
 export function commitBatch({ teamRoot, instanceRoot, notVerified, testOnlyBase }) {
   let lease = null, product;
   try {
@@ -55,43 +93,14 @@ export function commitBatch({ teamRoot, instanceRoot, notVerified, testOnlyBase 
       if ((!exists(join(root, BATCH_FILE)) || (intact(still, 'batch-open') && still.digest === archived?.batchDigest && closed)) && intact(archived, 'batch-committed') && intact(readJSON(join(folder, 'batch.json')), 'batch-open') && archived.batchDigest === readJSON(join(folder, 'batch.json')).digest
         && (!closed || closed.digest === archived.afterDigest)) { for (const file of Object.values(recordsFor(readJSON(join(folder, 'batch.json'))))) rmSync(join(root, file), { force: true }); return archived; }
     } catch { /* judged below */ }
-    const { instance, batch } = openBatch(teamRoot, instanceRoot), after = readJSON(join(instance, AFTER_FILE));
-    need(exists(join(instance, AFTER_FILE)) && after?.stage !== 'batch-closing', 'This batch has not been closed; run: rw-batch.mjs after RESULT.json --instance <instance-root>');
-    need(intact(after, 'batch-closed') && after.batchDigest === batch.digest, `${AFTER_FILE} was changed, or belongs to another batch. ${ABANDON}`);
-    // The plan is derived again from the tickets: a path is committed only inside the paths of a ticket that passed.
-    const planned = Array.isArray(after.commits) && after.commits.every(commit => {
-      const ticket = batch.tickets.find(entry => entry.id === commit?.ticket), outcome = after.tickets?.find(entry => entry.id === commit?.ticket);
-      return ticket && outcome?.status === 'passed' && commit.message === ticket.commitMessage && Array.isArray(commit.paths) && commit.paths.length > 0
-        && commit.paths.every(path => typeof path === 'string' && !path.endsWith('/') && within(path, ticket.paths) && !batch.preexisting.includes(path));
-    });
-    need(planned && (after.holdAll !== true || after.commits.length === 0), `${AFTER_FILE} plans a commit that is not a passed ticket's own paths. ${ABANDON}`);
-    // A held batch commits nothing: archiving it with commit would log it as committed.
-    need(after.holdAll !== true, `Every commit of this batch is held (${(after.findings ?? []).filter(finding => typeof finding?.code === 'string').map(finding => plain(finding.code)).join(', ')}); nothing can be committed. Archive it with: rw-batch.mjs abort --instance <instance-root>`);
-    // ADR 0011, decisions 14 and 15: a reviewed batch commits what its resolution kept; the tickets it held are patches.
-    const { plan, held, wrote, reviewed, rerun } = resolutionOf(instance, batch, after);
-    // What the kit itself ran on the tree it commits: a checker's pass is not that. A failed run of after's holds every commit, so one that
-    // ran passed; once resolve held a ticket, only its own run, passed and changing nothing, judged what is left.
-    // A run that changed the tree judged bytes other than those committed; an earlier kit's after did not look (review R30-01).
-    // A pass that may rest on a write outside the commits judged another tree than the one committed (review R02-01).
-    const ranAfter = after.verification?.ran === true, settled = Array.isArray(after.verification?.changed) && !after.verification.changed.length;
-    const outsideAfter = ranAfter && settled ? strictReason(after.verification, 'after\'s run of the commands') : null;
-    const reran = !held.length || (rerun.ran === true && !rerun.failed && !(rerun.changed ?? []).length), outsideRerun = held.length && reran ? startedOutside(rerun) ?? strictReason(rerun, 'resolve\'s run of the commands') : null;
-    const verified = ranAfter && settled && !outsideAfter && reran && !outsideRerun;
-    const verification = { committedTree: verified ? 'verified' : 'not-verified',
-      ...(verified ? {} : { reason: !ranAfter ? after.verification?.reason ?? 'no command was run'
-        : !settled ? (Array.isArray(after.verification?.changed) ? 'the verification commands changed the tree they judged, again on a second complete pass' : 'the batch was closed by an earlier kit that did not check whether the verification commands changed the tree')
-          : outsideAfter ?? (!reran ? 'tickets were held after the kit last ran the commands, which did not run again, or did not pass, on what is left' : outsideRerun),
-        ...(notVerified === undefined ? {} : { exception: notVerified }) }),
-      after: ranAfter ? 'passed' : 'not-run', ...(reviewed ? { resolve: rerun.ran ? (rerun.failed ? 'failed' : 'passed') : 'not-run' } : {}) };
-    // ADR 0010, amendment of 2026-12-15: a tree the kit did not verify is committed only with the PM's reason, and no other tree takes one.
-    const unverified = plan.length > 0 && !verified;
-    need(unverified === (notVerified !== undefined), unverified
-      ? `The kit did not verify the tree this batch would commit (${plain(verification.reason)}); nothing was committed. Run the tickets' verification commands yourself on a tree that holds only the planned commits, then commit with what you ran and what it showed as the reason: rw-batch.mjs commit --instance <instance-root> --not-verified "<reason>"; or archive the batch with: rw-batch.mjs abort --instance <instance-root>`
-      : `${plan.length ? 'The kit verified the tree this batch would commit' : 'This batch plans no commit'}, so --not-verified has nothing to except; nothing was committed. Run commit without it: rw-batch.mjs commit --instance <instance-root>`);
-    product = batch.productRoot;
-    const taken = acquireLease({ teamRoot: instance, productRoot: product, command: true, waitMs: HOLDER_WAIT_MS });
+    // Decided first for a refusal that needs no lease, then under the lease, which each command that changes these records holds.
+    const asked = decided({ teamRoot, instanceRoot, notVerified });
+    product = asked.batch.productRoot;
+    const taken = acquireLease({ teamRoot: asked.instance, productRoot: product, command: true, waitMs: HOLDER_WAIT_MS });
     need(!taken.errors, `The lock on the product repository could not be taken: ${taken.errors?.[0]?.reason}`);
     lease = taken.lease.digest;
+    const now = decided({ teamRoot, instanceRoot, notVerified }), { instance, batch, after, plan, held, wrote, reviewed, verified, verification } = now;
+    need(JSON.stringify(now) === JSON.stringify(asked), 'The batch, its reviews or its resolution changed while this commit waited for the lock on the product repository; nothing was committed. Run commit again');
 
     need(git(product, 'symbolic-ref', '--short', '-q', 'HEAD')?.trim() === batch.branch, `The product repository is no longer on the batch's branch (${plain(batch.branch)}). ${ABANDON}`);
     const gitDir = git(product, 'rev-parse', '--absolute-git-dir')?.trim(), busy = IN_PROGRESS.filter(name => gitDir && exists(join(gitDir, name)));

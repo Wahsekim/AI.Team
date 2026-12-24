@@ -81,6 +81,14 @@ test('a validator stopped at the time limit leaves no process it started behind,
   assert.equal(existsSync(f.staging), false);
 });
 
+test('a validator that writes more than 16 MiB, and one that cannot be started, are commands that could not run', t => {
+  const f = instance(t), path = process.env.PATH, empty = join(f.base, 'empty');
+  writeFileSync(join(f.kit, 'scripts/validate-team.sh'), 'head -c 17825792 /dev/zero | tr "\\0" x\necho; echo "RESULT: PASS"\n');
+  assert.match(stageTeam(f.spec, f.draft, f.staging, f.roots).errors?.[0].reason ?? 'staged', /^bash could not run$/);
+  mkdirSync(empty); process.env.PATH = empty; t.after(() => { process.env.PATH = path; });
+  assert.match(stageTeam(f.spec, f.draft, f.staging, f.roots).errors?.[0].reason ?? 'staged', /^bash could not run$/);
+});
+
 test('stage reports the deployment validator verdict from the staging copy', t => {
   const pending = instance(t), failed = stageTeam(pending.spec, pending.draft, pending.staging, pending.roots);
   assert.equal(failed.errors, undefined, JSON.stringify(failed.errors));

@@ -215,6 +215,37 @@ test('a command that may wait is refused at once by a batch, by another team\'s 
   assert.equal(result.status, 'held', JSON.stringify(result.errors)); assert.ok(ms < 10000, `taken after ${ms} ms`);
 });
 
+test('the wait is measured by the clock, the Git commands that look for the lease included', async t => {
+  const f = fixture(t), mine = { teamRoot: f.team, productRoot: f.product, command: true }, slow = join(f.base, 'slow'), path = process.env.PATH;
+  await living(t, mine);
+  fs.mkdirSync(slow); writeFileSync(join(slow, 'git'), `#!/bin/sh\nsleep 0.4\nPATH=${JSON.stringify(path)} exec git "$@"\n`, { mode: 0o755 });
+  process.env.PATH = `${slow}:${path}`; t.after(() => { process.env.PATH = path; });
+  const { result, ms } = timed(() => acquireLease({ ...mine, waitMs: 2000 })), said = Number(/this command waited (\d+) s for it$/.exec(result.errors?.[0].reason)?.[1]);
+  assert.ok(said >= 2 && Math.abs(ms / 1000 - said) <= 1, `said ${said} s after ${ms} ms`);
+});
+
+test('a holder that ends while a command looks at its lease is not waited for', async t => {
+  const f = fixture(t), mine = { teamRoot: f.team, productRoot: f.product, command: true }, kill = process.kill.bind(process), slept = t.mock.method(Atomics, 'wait');
+  for (const looks of [1, 2]) {
+    const { child, taken } = await living(t, mine); let seen = 0;
+    const killed = t.mock.method(process, 'kill', (pid, signal) => { if (pid === child.pid && signal === 0 && ++seen > looks) throw Object.assign(Error('gone'), { code: 'ESRCH' }); return kill(pid, signal); });
+    const next = acquireLease({ ...mine, waitMs: 20000 }); killed.mock.restore();
+    assert.equal(next.status, 'held', JSON.stringify(next.errors)); assert.notEqual(next.lease.digest, taken.lease.digest);
+    assert.equal(slept.mock.callCount(), 0, `gone after ${looks} look(s)`);
+    assert.equal(releaseLease({ productRoot: f.product, lease: next.lease.digest }).status, 'free');
+  }
+});
+
+test('a release that meets the end of another one still frees the lease', async t => {
+  const f = fixture(t), lock = join(f.product, '.git/rw-ownership-lease.json.release-lock');
+  const child = spawn(process.execPath, ['-e', `const fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(lock)}, ''); process.stdout.write('locked'); setTimeout(() => fs.unlinkSync(${JSON.stringify(lock)}), 300);`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise(done => child.stdout.once('data', done));
+  const held = acquireLease({ teamRoot: f.team, productRoot: f.product, command: true });
+  assert.equal(held.status, 'held', 'the lease is free for the next command while the release takes its lock away');
+  assert.deepEqual(releaseLease({ productRoot: f.product, lease: held.lease.digest }), { status: 'free', released: held.lease.digest });
+  assert.equal(readLease({ productRoot: f.product }).status, 'free');
+});
+
 test('a lease removed between the existence check and the read is free: the command that meets the gap takes the product', t => {
   const f = fixture(t), mine = { teamRoot: f.team, productRoot: f.product, command: true }, path = join(f.product, '.git/rw-ownership-lease.json');
   // The read that follows the existence check finds the file gone, as when another command takes a dead lease over.
