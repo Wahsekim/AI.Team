@@ -12,6 +12,7 @@ the kit does not cover. The runbook sends you to a section here by its title.
 - <a id="after"></a>[After](reference/after.md#after)
   - <a id="a-failed-check-skips-its-dependents"></a>[A failed check skips its dependents](reference/after.md#a-failed-check-skips-its-dependents)
   - <a id="one-verdict-per-acceptance-clause"></a>[One verdict per acceptance clause](reference/after.md#one-verdict-per-acceptance-clause)
+  - <a id="the-chained-commands"></a>[The chained commands](reference/after.md#the-chained-commands)
 - <a id="setup-tickets"></a>[Setup tickets](reference/workers-shell.md#setup-tickets)
 - <a id="joined-commands"></a>[Joined commands](reference/joined-commands.md#joined-commands)
 - <a id="the-workers-shell"></a>[The workers' shell](reference/workers-shell.md#the-workers-shell)

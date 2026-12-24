@@ -298,3 +298,56 @@ refuses to dispatch it, with a message to finish the launch with that kit or
 to abandon it and open it again. The gate still reads such a launch's
 dispatch log as before, and an archived batch whose reports have no `clauses`
 reads as before in `after`, the measures, the signals and `status`.
+
+### The chained commands
+
+```text
+node kit/scripts/rw-batch.mjs close RESULT.json --instance . --observer "<who>" --coverage <attended|partial|unknown>
+     [--q3 "<event>" ...] [--q4 "<event>" ...] [--notes "<text>"] [--past <step>:<digest8>]
+```
+
+`close` runs `after`, `attest`, `reconcile-run.mjs` and one `review-brief` for
+each reviewer `after` names. Each is the command you would type, with its own
+checks and refusals. `--observer`, `--coverage`, `--q3`, `--q4` and `--notes`
+are the words of your attestation, as `attest` takes them, and it cannot be
+replaced once recorded. Run `close` in the background: it takes as long as the
+verification commands of `after` and of each brief, and an external review.
+
+It ends with one summary and the prompts to dispatch, each printed as
+`review-brief` prints it. A brief the external reviewer answered has its
+verdict there instead. The lifecycle entry of each reviewer call stays yours;
+the summary gives its `--review` value.
+
+**Run it again** after any stop, failure or kill. It reads the records before
+each step and runs only what they do not show as done. A prompt made by an
+earlier run is printed with the time it was made: dispatch it only if you have
+not.
+
+| It stops at | What you do |
+|---|---|
+| `after`: `finding`, `limit` (a proposed limit), `stuck` (a ticket's work still in the tree) | read the record, then the printed line with `--past` |
+| `after`: `all-held` | the same; `close` then attests, reconciles and ends. Then `abort`, `left`, `settle` |
+| `brief-R`: `verification-failed` | deal with the cause and brief again by hand, or go on with the brief as it stands with `--past` |
+| `brief-R`: `refused`, `not-obtained` (an external answer) | open the lifecycle entry the summary quotes, then `close` again |
+| the end, with `before resolve, decide on review-R` | read the external verdict: object once, or accept it |
+
+`--past` names the step and the first 8 characters of the digest of the record
+that holds the stop. Another digest is refused, and `--past` never passes a
+refusal. A ticket that did not pass is no stop when its work was set aside.
+The summary prints the run's blockers: act on the cause of a halt.
+
+| Exit | Meaning |
+|---|---|
+| 0 | the planned end |
+| 1 | wrong arguments, nothing ran; or `reconcile-run.mjs` refused |
+| 2 | a stop, a refusal, or a verdict that needs you |
+| other | the code of the step that failed; 128 and the signal's number after a signal |
+
+The summary holds at most 40 lines and 6,000 characters, prompts not counted.
+A refusal is on standard error in the step's own words. The whole output of
+each step is in `.rw-chain/<run id>/`, which Git ignores. Those files are logs:
+no command reads them, except `ATTESTATION.json`, which `attest` writes there
+for `reconcile-run.mjs`. You can delete the folder.
+
+`review-brief` names no run. For an archived batch whose reviews cannot be
+read, `close` refuses to run it, and names the batch the root holds.

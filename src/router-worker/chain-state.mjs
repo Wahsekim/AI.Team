@@ -25,11 +25,13 @@ function resolutionOf(path, after) {
 
 // One reviewer's latest brief and verdict. `route`: who the brief is claimed for; a brief is dispatched to the internal reviewer
 // only with routing off or an internal claim (ADR 0012, decision 17).
-function reviewOf({ instance, batch, briefs, kept }, reviewer) {
+// `last`: no later brief of the batch, whose run of the commands is the one resolve reads. `calls`: the verdicts so far, by which attempts count.
+function reviewOf({ instance, batch, briefs, newest, kept }, reviewer) {
   if (!briefs || !kept) return UNKNOWN;
   const brief = briefs.at(-1) ?? null, ids = { runId: batch.runId, reviewer, attempt: brief?.attempt };
   return attempt(() => ({ state: 'read', brief, failedRuns: (brief?.verification ?? []).filter(run => run.exit !== 0 || run.timedOut),
     route: !brief ? null : !routedSetting(batch.externalReviewer) ? 'internal' : currentClaim(instance, ids, brief.briefDigest)?.route ?? 'unclaimed',
+    last: (brief?.seq ?? 0) === newest, calls: kept.entries.filter(entry => entry.reviewer === reviewer).length,
     verdict: finalOf(kept.entries, reviewer) ?? kept.entries.filter(entry => entry.reviewer === reviewer).at(-1) ?? null,
     dialogue: { state: reviewStateOf(kept, reviewer), digest: kept.reviews[reviewer]?.digest ?? null } }), UNKNOWN);
 }
@@ -39,7 +41,8 @@ function reviewsOf({ instance, run, batch, after, at }) {
   // briefsOf reads the root only: an archived batch is told by its verdicts.
   const briefs = Object.fromEntries(names.map(name => [name, run.open ? attempt(() => briefsOf(instance, name, run.runId), null) : []]));
   const needed = names.filter(name => after.reviews[name] || briefs[name] === null || briefs[name].length || kept?.entries.some(entry => entry.reviewer === name));
-  return Object.fromEntries(needed.map(name => [name, reviewOf({ instance, batch, briefs: briefs[name], kept }, name)]));
+  const newest = Math.max(0, ...Object.values(briefs).flatMap(list => list ?? []).map(brief => brief.seq ?? 0));
+  return Object.fromEntries(needed.map(name => [name, reviewOf({ instance, batch, briefs: briefs[name], newest, kept }, name)]));
 }
 
 // reconcile-run.mjs writes the lifecycle block and the attestation line in one rename, then the message block.
@@ -57,11 +60,12 @@ export function chainState(instance, runId) {
   // Every record is bound to the batch record: without it none can be trusted.
   const kept = sealed.batch ? sealed : {}, after = kept.after ?? null;
   const at = name => open ? join(instance, RECORDS[name]) : join(instance, ARCHIVE, run.runId, name);
-  const reviews = after ? attempt(() => reviewsOf({ instance, run, batch: kept.batch, after, at }), null) : null;
+  const reviews = after ? attempt(() => reviewsOf({ instance, run, batch: kept.batch, after, at }), Object.fromEntries(Object.keys(after.reviews).map(name => [name, UNKNOWN]))) : null;
+  const inRootFiles = [BATCH_FILE, AFTER_FILE, PROGRESS_FILE].map(file => readJSON(join(instance, file))?.runId);
   return {
     runId: run.runId, open, aborted: Boolean(kept.abandoned),
     // Commands that take no --run (review-brief, review, resolve, commit) act on the batch the root holds, whichever it is.
-    inRoot: open || [BATCH_FILE, AFTER_FILE, PROGRESS_FILE].some(file => readJSON(join(instance, file))?.runId === run.runId),
+    inRoot: open || inRootFiles.includes(run.runId), rootRun: inRootFiles.find(Boolean) ?? null,
     after: partOf(run.records.after, after, 'batch-closing'),
     reconciled: attempt(() => reconciledOf(instance, run.runId, kept.result), false),
     reviewers: Object.keys(reviews ?? {}), reviews: reviews ?? {}, flagged: reviews && Object.keys(reviews).length > 0,
