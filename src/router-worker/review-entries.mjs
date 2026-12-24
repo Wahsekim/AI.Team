@@ -36,9 +36,9 @@ const betweenCalls = instance => linesByKind(instance).map(found => found.proble
 // Each entry that names a call, the archives included: an entry is the text under one `## [NNN]` header, and its first Review line is its call.
 export function linkedEntries(instance) {
   let archives; try { archives = readdirSync(join(instance, LIFECYCLE_ARCHIVE)).filter(name => /^lifecycle-.*\.md$/.test(name)).map(name => join(LIFECYCLE_ARCHIVE, name)); } catch { archives = []; }
-  return [LIFECYCLE, ...archives].flatMap(path => readText(join(instance, path)).split(ENTRY).slice(1)).flatMap(text => {
+  return [LIFECYCLE, ...archives].flatMap(path => readText(join(instance, path)).split(ENTRY).slice(1).map(text => ({ path, text }))).flatMap(({ path, text }) => {
     const found = LINK.exec(text);
-    return found ? [{ id: found[1], reviewer: found[2], attempt: Number(found[3]), text }] : [];
+    return found ? [{ id: found[1], reviewer: found[2], attempt: Number(found[3]), path, text }] : [];
   });
 }
 function linkedCounts(instance) {
@@ -58,5 +58,5 @@ export function reviewEntryReport(instance) {
   const due = calls.filter(call => call.date >= from), before = calls.length - due.length, linked = linkedCounts(instance);
   const missing = due.filter(call => { const left = linked.get(keyOf(call)) ?? 0; linked.set(keyOf(call), left - 1); return left < 1; });
   if (!missing.length) return [...problems, `PASS each of the ${due.length} reviewer call(s) from ${from} on has its lifecycle entry${before ? ` (${before} recorded before)` : ''}`];
-  return [...problems, `WARN ${missing.length} of ${due.length} reviewer call(s) from ${from} on have no lifecycle entry: ${missing.slice(0, SHOWN).map(saidOf).join(', ')}${missing.length > SHOWN ? `, ... (${missing.length} in all)` : ''}; add one entry for each, with the line "- Review: <run or period id> <reviewer> attempt <n>", its estimate, the Agent-tool tokens (or measure-spawn.mjs harness_eq) and its outcome${missing.some(call => call.provider) ? '; for a call answered by the external reviewer (codex), its external usage from the settlement in place of the Agent-tool tokens' : ''}`];
+  return [...problems, `WARN ${missing.length} of ${due.length} reviewer call(s) from ${from} on have no lifecycle entry: ${missing.slice(0, SHOWN).map(saidOf).join(', ')}${missing.length > SHOWN ? `, ... (${missing.length} in all)` : ''}; add one entry for each, with the line "- Review: <run or period id> <reviewer> attempt <n>", its estimate, the Agent-tool tokens (or measure-spawn.mjs harness_eq) and its outcome${missing.some(call => call.provider) ? '; for each call answered by the external reviewer (codex) the kit writes the entry: node kit/scripts/lifecycle-entry.mjs external --instance . --review "<run id> <reviewer> attempt <n>"' : ''}`];
 }

@@ -8,23 +8,30 @@
 //      [--adoption '{"finding":"F-001","change":"<what, where>","signal":"<signal id>"}' ... | --no-adoption "<reason>"]
 //   Fills the close fields of that entry only, still spawned or running, with the variance from its estimate. The header is not touched.
 //   A Coach entry needs --adoption or --no-adoption; the kit writes each adoption to findings.json (docs/findings.md).
-// Prints the entry's number and fields as JSON. Exit 0 done, 2 refused (nothing written, also while .reconcile-lock exists), 1 usage.
-import { resolve, join } from 'node:path';
-import { existsSync } from 'node:fs';
-import { openEntry, closeEntry } from '../src/router-worker/lifecycle-entry.mjs';
+// external --instance <root> --review "<run id> <reviewer> attempt <n>"
+//   For a call the external reviewer answered: writes its entry opened and closed, from the records of the batch, open or archived, or closes
+//   the one the PM opened. rw-batch.mjs review-brief does this itself; run it when that said the entry was not written, or for an older
+//   call. Run again it writes nothing. open and close refuse such a call.
+// Prints the entry's number and fields as JSON. Exit 0 done, 2 refused (nothing written, also while another writer keeps the ledger's lock), 1 usage.
+import { resolve } from 'node:path';
+import { openEntry, closeEntry, writeExternalEntry } from '../src/router-worker/lifecycle-entry.mjs';
+import { underLedger } from '../src/router-worker/ledger-lock.mjs';
+import { Refusal } from '../src/router-worker/batch-record.mjs';
 
 const FLAGS = {
   open: { '--instance': 'instanceRoot', '--role': 'role', '--name': 'name', '--brief': 'brief', '--method': 'method', '--estimate': 'estimate', '--sub-decisions': 'subDecisions',
     '--ticket': 'ticket', '--review': 'review', '--model': 'model', '--reasoning': 'reasoning', '--spawned-by': 'spawnedBy' },
   close: { '--instance': 'instanceRoot', '--entry': 'entry', '--status': 'status', '--tokens': 'tokens', '--outcome': 'outcome', '--progress': 'progress',
-    '--handoff': 'handoffs', '--pm-overhead': 'pmOverhead', '--notes': 'notes', '--adoption': 'adoptions', '--no-adoption': 'noAdoption' } };
-const REQUIRED = { open: ['--instance', '--role', '--name', '--brief', '--method', '--estimate', '--sub-decisions'], close: ['--instance', '--entry', '--status', '--tokens', '--outcome', '--progress'] };
+    '--handoff': 'handoffs', '--pm-overhead': 'pmOverhead', '--notes': 'notes', '--adoption': 'adoptions', '--no-adoption': 'noAdoption' },
+  external: { '--instance': 'instanceRoot', '--review': 'review' } };
+const REQUIRED = { open: ['--instance', '--role', '--name', '--brief', '--method', '--estimate', '--sub-decisions'], close: ['--instance', '--entry', '--status', '--tokens', '--outcome', '--progress'], external: ['--instance', '--review'] };
 const USAGE = `usage: node scripts/lifecycle-entry.mjs open ${REQUIRED.open.map(flag => `${flag} <value>`).join(' ')} [--ticket] [--review] [--model] [--reasoning] [--spawned-by]
-       node scripts/lifecycle-entry.mjs close ${REQUIRED.close.map(flag => `${flag} <value>`).join(' ')} [--handoff ...] [--pm-overhead] [--notes] [--adoption ... | --no-adoption "<reason>"]`;
+       node scripts/lifecycle-entry.mjs close ${REQUIRED.close.map(flag => `${flag} <value>`).join(' ')} [--handoff ...] [--pm-overhead] [--notes] [--adoption ... | --no-adoption "<reason>"]
+       node scripts/lifecycle-entry.mjs external ${REQUIRED.external.map(flag => `${flag} <value>`).join(' ')}`;
 const usage = reason => { console.error(`${reason}\n${USAGE}`); process.exit(1); };
 
 const [command, ...argv] = process.argv.slice(2), flags = FLAGS[command];
-if (!flags) usage(`The command is open or close, not ${command ?? 'missing'}`);
+if (!flags) usage(`The command is open, close or external, not ${command ?? 'missing'}`);
 const options = { handoffs: [], adoptions: [] };
 for (let i = 0; i < argv.length; i += 2) {
   const key = flags[argv[i]];
@@ -36,8 +43,8 @@ for (let i = 0; i < argv.length; i += 2) {
 }
 const missing = REQUIRED[command].filter(flag => options[flags[flag]] === undefined);
 if (missing.length) usage(`${command} needs ${missing.join(', ')}`);
-const instanceRoot = resolve(options.instanceRoot), lock = join(instanceRoot, '.reconcile-lock');
-// reconcile-run.mjs holds this lock while it reads and rewrites the ledger.
-const done = existsSync(lock) ? { errors: [{ code: 'LIFECYCLE_REFUSED', field: 'lifecycle', reason: `${lock} exists: a reconcile is writing the ledger; run this after it ends. Nothing was written` }] }
-  : (command === 'open' ? openEntry : closeEntry)({ ...options, instanceRoot });
+const instanceRoot = resolve(options.instanceRoot);
+let done;
+try { done = underLedger(instanceRoot, () => ({ open: openEntry, close: closeEntry, external: writeExternalEntry })[command]({ ...options, instanceRoot })); }
+catch (error) { if (!(error instanceof Refusal)) throw error; done = { errors: [{ code: 'LIFECYCLE_REFUSED', field: 'lifecycle', reason: `${error.message}. Nothing was written` }] }; }
 if (done.errors) { console.error(JSON.stringify(done)); process.exitCode = 2; } else process.stdout.write(`${JSON.stringify(done, null, 2)}\n`);

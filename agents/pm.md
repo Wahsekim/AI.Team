@@ -164,7 +164,8 @@ points at a nonexistent artifact.
    that entry only and computes the variance. A Coach close passes on the
    Coach's `ADOPTED` lines as `--adoption` or `--no-adoption` (`docs/findings.md`).
 10. **Variance pre-flags:** scan the last 3 closes globally AND the last 3 for
-    the agent dispatched this cycle; 3 same-sign variances in either scan →
+    the agent dispatched this cycle, leaving out every call the external
+    reviewer answered (`Variance: none`); 3 same-sign variances in either scan →
     surface in the cycle report immediately ("calibration drift forming") —
     do not wait for the coaching threshold.
 11. **Verification gate.** Code-shipping ticket → transition to In Review and

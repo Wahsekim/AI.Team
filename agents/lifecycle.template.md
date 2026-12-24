@@ -21,7 +21,7 @@ Rotation: slim-active + archive — the standing rule in
 - Completed: {{UTC_TIMESTAMP}}
 - Tokens: {{INTEGER}}                     # harness-measured; dual-record self-report >30% divergence (M4)
 - Lessons: {{LNN, ... | none}}            # optional; lessons applied in this dispatch (scripts/lessons-stats.sh counts them)
-- Variance: {{+/-N%}}
+- Variance: {{+/-N%}}                    # `none (external call)` on a call the external reviewer answered: the variance scan leaves it out
 - PM overhead: ~{{INTEGER}} tok (est)
 - Outcome: {{ONE_LINE_RESULT}}
 - Progress: yes | no
@@ -56,9 +56,11 @@ line prints. `scripts/validate-team.sh` (check 14) matches the archived batch
 verdicts (`batches/<runId>/reviews.json`) and the lines of `reviews/*.jsonl`
 that had a brief, judged on or after this date (UTC), against those lines here and
 in `agents/archive/lifecycle-*.md`, and WARNs on each call with no entry. It
-never writes one. A call the external reviewer answered, named `(codex)`, has
-no Agent-tool tokens: its entry gives the settlement's `external.calls` usage
-in `codex-tokens`, never added to `Tokens:`. A ledger started before the check adds the line once, with
+never writes one. The kit itself writes the entry of a call the external
+reviewer answered, named `(codex)`: opened and closed at once, `Tokens:` and
+`Variance:` `none (external call)`, the usage in `codex-tokens` under `Notes:`.
+Do not open one by hand. When it is missing:
+`lifecycle-entry.mjs external --instance . --review "<run id> <reviewer> attempt <n>"`. A ledger started before the check adds the line once, with
 today's date. Grilling passes are not recorded by the kit and are not checked.
 
 ## Counter and header rules

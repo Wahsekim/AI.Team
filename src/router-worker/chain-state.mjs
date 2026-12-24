@@ -14,6 +14,7 @@ import { failuresAtBriefs, verdictsRead } from './review-resolve.mjs';
 import { linkedEntries } from './review-entries.mjs';
 import { numberedEscalations } from './escalations.mjs';
 import { monitoringOf, recordedAttestations } from './monitoring.mjs';
+import { typed } from './chain-summary.mjs';
 
 // What the records of one batch say, for the steps of chain-steps.mjs. Reads only.
 // A part is { state: 'read', ... }, { state: 'absent' } or { state: 'unknown' }, whose record was changed or cannot be read.
@@ -30,7 +31,7 @@ function resolutionOf(path, after) {
 // One reviewer's latest brief and verdict. `route`: who the brief is claimed for; a brief is dispatched to the internal reviewer
 // only with routing off or an internal claim (ADR 0012, decision 17).
 // `failedRuns`: the failed commands of its briefs that hold the batch, as resolve reads them. `calls`: the verdicts so far, by which attempts count.
-// `judged`: the attempts that were calls; a finalization is none.
+// `judged`: the attempts that were calls; a finalization is none. `external`: those of them the external reviewer answered.
 function reviewOf({ instance, batch, briefs, holding, kept }, reviewer) {
   if (!briefs || !kept) return UNKNOWN;
   const brief = briefs.at(-1) ?? null, ids = { runId: batch.runId, reviewer, attempt: brief?.attempt };
@@ -38,6 +39,7 @@ function reviewOf({ instance, batch, briefs, holding, kept }, reviewer) {
     route: !brief ? null : !routedSetting(batch.externalReviewer) ? 'internal' : currentClaim(instance, ids, brief.briefDigest)?.route ?? 'unclaimed',
     calls: kept.entries.filter(entry => entry.reviewer === reviewer).length,
     judged: kept.entries.filter(entry => entry.reviewer === reviewer && !entry.finalizes).map(entry => entry.attempt),
+    external: kept.entries.filter(entry => entry.reviewer === reviewer && !entry.finalizes && entry.provider === 'codex').map(entry => entry.attempt),
     verdict: finalOf(kept.entries, reviewer) ?? kept.entries.filter(entry => entry.reviewer === reviewer).at(-1) ?? null,
     dialogue: { state: reviewStateOf(kept, reviewer), digest: kept.reviews[reviewer]?.digest ?? null } }), UNKNOWN);
 }
@@ -65,9 +67,9 @@ export const tipOf = (instance, ref) => attempt(() => git(productOf(instance), '
 // Each reviewer call of the batch with its lifecycle entry: 'closed', 'open as [NNN]' or 'no entry'.
 export function reviewCallsOf(instance, s) {
   const entries = linkedEntries(instance).filter(entry => entry.id === s.runId);
-  return Object.entries(s.reviews).flatMap(([reviewer, { judged = [] }]) => judged.map(attempt => {
+  return Object.entries(s.reviews).flatMap(([reviewer, { judged = [], external = [] }]) => judged.map(attempt => {
     const text = entries.find(entry => entry.reviewer === reviewer && entry.attempt === attempt)?.text;
-    return { reviewer, attempt, entry: !text ? 'no entry' : /^- Status: (spawned|running)\b/m.test(text) ? `open as [${/^\d+/.exec(text)}]` : 'closed' };
+    return { reviewer, attempt, external: external.includes(attempt), entry: !text ? 'no entry' : /^- Status: (spawned|running)\b/m.test(text) ? `open as [${/^\d+/.exec(text)}]` : 'closed' };
   }));
 }
 
@@ -102,3 +104,6 @@ export function chainState(instance, runId) {
     delivery: log.unreadable || log.broken ? UNKNOWN : log.last ? { state: 'read', record: log.last, pushedTip: log.lines.findLast(line => line.state === 'pushed')?.evidence?.tip ?? null } : ABSENT,
   };
 }
+// The external answers of the batch with no closed entry, and the command that writes each: review-brief said why it did not.
+export const unwrittenLines = (calls, runId, root) => calls.filter(call => call.external && call.entry !== 'closed').map(({ reviewer, attempt, entry }) =>
+  `${reviewer} attempt ${attempt} (${entry}): ${typed(['lifecycle-entry.mjs', 'external', '--instance', root, '--review'])} "${runId} ${reviewer} attempt ${attempt}"`);

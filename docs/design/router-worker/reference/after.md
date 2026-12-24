@@ -322,7 +322,8 @@ verification commands of `after` and of each brief, and an external review.
 
 It ends with one summary and the prompts to dispatch, each printed as
 `review-brief` prints it. A brief the external reviewer answered has its
-verdict there instead. The lifecycle entry of each reviewer call stays yours;
+verdict there instead, and the kit wrote its lifecycle entry; the summary
+names one it could not write. The entry of each internal reviewer call stays yours;
 the summary gives its `--review` value and the estimate `before` recorded for it.
 
 **Run it again** after any stop, failure or kill. It reads the records before
@@ -335,7 +336,7 @@ not.
 | `after`: `finding`, `limit` (a proposed limit), `stuck` (a ticket's work still in the tree) | read the record, then the printed line with `--past` |
 | `after`: `all-held` | the same; `close` then attests, reconciles and ends. Then `abort`, `left`, `settle` |
 | `brief-R`: `verification-failed` | deal with the cause and brief again by hand, or go on with the brief as it stands with `--past`. After a verdict that accepts the report no other brief of R is made; after a refused report or a no-answer `close` makes the next one. If no later brief of the batch ran every command well, `resolve` refuses when the tree holds only what would be committed and no ticket is held: then only `abort` is left |
-| `brief-R`: `refused`, `not-obtained` (an external answer) | open the lifecycle entry the summary quotes, then `close` again |
+| `brief-R`: `refused`, `not-obtained` (an external answer) | `close` again; when the summary says the lifecycle entry was not written, run the command it gives first |
 | `brief-R` fails: the brief file is gone or is not the one sealed | no prompt is printed, and the summary names each other prompt that waits. Record the attempt with `review --no-answer`, then `close` again makes the next brief. When a command had failed at the lost brief, `review-brief` makes it again and spends no attempt |
 
 At the end it exits 2 for each verdict that needs you, with
