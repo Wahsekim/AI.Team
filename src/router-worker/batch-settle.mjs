@@ -40,17 +40,19 @@ const intact = (value, stage) => { if (!value || typeof value !== 'object') retu
 const ARCHIVED = { batch: 'batch.json', after: 'after.json', result: 'return.json', settlement: 'settlement.json', reviews: 'reviews.json', external: 'external.json' };
 // Why resolve would refuse for a reviewer with no verdict, in its own words; null when each has one or the records cannot say.
 const notJudged = (instance, batch, after) => { try { requireJudged(instance, batch, after); return null; } catch (error) { return error instanceof RecordRefusal ? error.message : null; } };
-// The step that archives the batch of this id when it is still the open one of the team; '' when it is not.
-function stillOpen(instance, runId) {
+// The step that archives the batch of this id when it is still the open one of the team; '' when it is not, or when its records
+// cannot be read: this sentence never replaces the refusal it is added to.
+function stillOpen(instance, runId) { try { return openStep(instance, runId); } catch { return ''; } }
+function openStep(instance, runId) {
   const batch = readJSON(join(instance, BATCH_FILE));
   if (typeof runId !== 'string' || batch?.runId !== runId) return '';
   const after = readJSON(join(instance, AFTER_FILE)), boundary = readBoundary(instance), command = name => `rw-batch.mjs ${name} --instance <instance-root>`;
   const inReview = Boolean(boundary) && stateOf(boundary) === 'review' && !boundary.periodic, waits = inReview ? notJudged(instance, batch, after) : null;
   const step = !intact(after, 'batch-closed') ? `after has not closed it: run ${command('after RESULT.json')}`
     : after.holdAll === true ? `Every commit of it is held: archive it with ${command('abort')}`
-      : inReview ? `${waits ? `${waits}. Once each has a verdict, end the review with` : 'Its review is not over: end it with'} ${command('resolve')}, then archive the batch with ${command('commit')}`
-        : `It is not committed: archive it with ${command('commit')}`;
-  return `: it is still open in this team. ${step}. Then settle it again`;
+      : inReview ? `${waits ? `Its review is not over, and resolve refuses for now: ${waits}` : `Its review is not over: the next step is ${command('resolve')} (it says what it still needs), then ${command('commit')}`}`
+        : `It is not committed: the next step is ${command('commit')} (it says what it still needs)`;
+  return `: it is still open in this team. ${step}. Settle it by this id once it is archived`;
 }
 function recordsOf(instance, runId) {
   // The folder's own name, letter for letter: a file system that ignores case does not make two ids one.

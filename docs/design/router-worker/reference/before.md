@@ -164,12 +164,12 @@ budget per ticket. Those come from the team.
    ticket's `paths` and does not exist in the product's work tree, the refusal
    names the path and the ticket, and the two ways out: the owner confirms a
    command that passes on the base tree, or the PM commits what the path names
-   outside the batch first and has each reviewer read that commit with
-   `outside-brief --reviewer <reviewer> --commit <sha>`. The commit is named
-   because the kit finds none made before the first batch by itself. While that
-   review is open, the refusal of `before` lists each reviewer's `outside-brief`
-   with the same `--commit <sha>`; run it as printed. A path the
-   kit cannot look up is not named. The command still ran, and it still refuses. So does a command that passes but changes what Git reports in the
+   outside the batch first and briefs each reviewer on that commit with
+   `outside-brief --reviewer <reviewer> --commit <sha>`; the reviewers its
+   triggers call for read it. While that review is open, the refusal of `before`
+   lists each reviewer's `outside-brief` with and without `--commit <sha>`. Name
+   the same commit for each reviewer, since the review was started with it. A
+   path the kit cannot look up is not named. The command still ran, and it still refuses. So does a command that passes but changes what Git reports in the
    work tree (bytes, or a mode, a type, a link's target), or the commit
    hooks: the refusal names the paths and leaves them, since `after` would
    find them in the way of its own run. On a clean start a pass is kept in

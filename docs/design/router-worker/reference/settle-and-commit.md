@@ -128,8 +128,8 @@ or abandoned; without it, a batch whose archive already exists is settled in
 its archive. An id that no archive has is refused. When it is the id of the
 batch still open in the team, the refusal says so and names the step that is
 missing: `after`, `resolve`, `commit`, or `abort` when every commit is held.
-While a reviewer has no verdict it names that reviewer and the commands that
-brief and judge, in the words of the refusal `resolve` would give.
+While `resolve` would refuse because a reviewer has no verdict or the record of
+verdicts was changed, the words of that refusal stand in place of the step.
 If `commit` or `abort` archives the batch while it is being settled, the
 settlement is moved into the archive. A record of an earlier
 batch still in the team's root when the next batch opens (commits made,

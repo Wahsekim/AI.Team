@@ -285,6 +285,8 @@ test('a rule text over the length limit is refused with the rule and the length 
   assert.doesNotThrow(() => load('a'.repeat(500)));
   assert.throws(() => load('a'.repeat(501)), /one line of text of at most 500 characters \(rule 1: 501 given\)/);
   assert.throws(() => load(' padded'), /one line of text of at most 500 characters\. /);
+  const several = n => { f.project({ schemaVersion: 1, triggers: [], rules: Array.from({ length: n }, (_, i) => ({ id: `rule-${i}`, reviewer: 'architect', text: 'a'.repeat(501 + i) })), adrs: [] }); return () => loadReview({ instance: f.root }); };
+  assert.throws(several(5), /\(rule 1: 501 given, .*rule 5: 505 given\)/); assert.throws(several(6), /\(rule 1: 501 given, .*rule 5: 505 given; \.\.\.\)/);
 });
 
 test('an exceptWord entry gained is logged as a narrowing, and one lost as withdrawn', () => {

@@ -72,6 +72,7 @@ test('a due scan does not block before; a briefed one blocks it until recorded',
   assert.equal(f.state(), 'review');
   const refused = refusal(await next(f));
   assert.match(refused.reason, /A deepening scan \(scan-\S+\) is not over.*rw-batch\.mjs scan-brief --instance <instance-root>.*rw-batch\.mjs scan --transcript/);
+  assert.ok(refused.reason.includes('. Still to review: architect (briefed, not judged): rw-batch.mjs scan --transcript <agent-*.jsonl> --instance <instance-root>. '), refused.reason);
   assert.equal(judged(f, made, { result: 'none', candidates: [] }).outcome, 'accepted');
   assert.equal(f.state(), 'closed');
   const after = await next(f);
