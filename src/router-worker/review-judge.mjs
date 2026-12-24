@@ -41,8 +41,8 @@ function judging({ teamRoot, instanceRoot }, judge) {
   try { instance = instanceOf(resolve(teamRoot), instanceRoot); } catch { /* inReview refuses */ }
   return instance ? lockedIn(instance, judge) : judge();
 }
-export function lockedIn(instance, judge) {
-  const path = join(instance, `${VERDICTS_FILE}.lock`), token = `${process.pid} ${Date.now()} ${Math.random()}`;
+export function lockedIn(instance, judge, file = VERDICTS_FILE) {
+  const path = join(instance, `${file}.lock`), token = `${process.pid} ${Date.now()} ${Math.random()}`;
   for (;;) {
     try { writeFileSync(path, token, { flag: 'wx' }); break; } catch (error) { if (error?.code !== 'EEXIST') throw error; }
     const age = Date.now() - (lstatSync(path, { throwIfNoEntry: false })?.mtimeMs ?? NaN);

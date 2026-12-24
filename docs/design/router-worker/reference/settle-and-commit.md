@@ -516,7 +516,7 @@ through in attended work, as the Git rules and `merge_policy` in
 `profiles/project.md` allow, and records each step on the archived batch:
 
 ```text
-rw-batch.mjs deliver --instance <instance-root> --run <run id> --state <state> [--ref <branch or merge request>] [--note "<text>"]
+rw-batch.mjs deliver --instance <instance-root> --run <run id> --state <state> [--ref <branch or merge request>] [--note "<text>"] [--after <digest8|none>]
 ```
 
 Each call appends one sealed line to `batches/<run id>/delivery.jsonl`
@@ -542,6 +542,13 @@ needs no delivery, and `deliver` refuses every state for it, `abandoned`
 included. The PM records nothing: once that batch is settled, the next `before`
 does not wait for it. A refused `deliver` prints `errors` on stderr and
 exits 2.
+
+`--after` names the last record the caller read: the first 8 characters of its
+digest, or `none` for an empty log. `deliver` reads the log again and appends
+under one lock, and refuses when another record is the last by then. With
+`--after`, a push after a failed pipeline must hold another commit than the
+push that failed, whatever name its branch has. `finish` always gives it. By
+hand it may be left out.
 
 **`before` waits for it.** The newest settled batch that committed (by
 `openedAt`) must have a final state, or `before` refuses with

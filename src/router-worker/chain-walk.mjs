@@ -7,7 +7,7 @@ import { flat, short, typed, wordsOf } from './chain-summary.mjs';
 // The walk both chains share: read the state, take the next step, look for its stop, run its command. It prints nothing.
 export const pastOf = (step, stop) => `${step.name}:${short(stop.digest)}`;
 export const reviewStop = (s, reviewer) => stepsOf(s).find(step => step.name === `review-${reviewer}`)?.stop(s) ?? null;
-export const over = ({ name }, s) => stepsOf(s).find(step => step.name === name).ended(s);
+export const over = ({ name }, s, o) => stepsOf(s).find(step => step.name === name).ended(s, o);
 
 // The agents a meter saw start and not finish. One with no word on that is a warning of measure-spawn.mjs only.
 function unfinishedIn(file) {
@@ -32,7 +32,7 @@ export async function walk({ o, read, steps, commands, passes, enter, gathers = 
   const pending = (step, s, ran) => { const stop = stopOf(step, s, ran); return stop && !(passes(stop.why) && o.past.includes(pastOf(step, stop))) ? stop : null; };
   // A verdict can come or change while the walk is elsewhere: every gathered stop is decided again on the state the next command starts from.
   const recheck = s => { for (const step of steps(s).filter(gathers)) {
-    const before = stops.get(step.name), stop = !step.applies(s) || over(step, s) ? null : pending(step, s) ?? (step.done(s, o) ? null : wants(step, s));
+    const before = stops.get(step.name), stop = !step.applies(s) || over(step, s, o) ? null : pending(step, s) ?? (step.done(s, o) ? null : wants(step, s));
     if (before?.stop.digest === stop?.digest) continue;
     // What the step's command said is of the record it left, which is not this one.
     if (stop) stops.set(step.name, { step, stop, ran: null }); else stops.delete(step.name);
@@ -48,9 +48,9 @@ export async function walk({ o, read, steps, commands, passes, enter, gathers = 
     if (!step.applies(s)) { enter(step, s, { skipped: true }); continue; }
     const conflict = step.conflict(s, o);
     if (conflict) return failed(conflict, 1, { conflict });
-    let stop = over(step, s) ? null : pending(step, s);
+    let stop = over(step, s, o) ? null : pending(step, s);
     if (!stop && !step.done(s, o)) {
-      const refused = step.refuse(s);
+      const refused = step.refuse(s, o);
       if (refused) return failed(refused, 2);
       stop = wants(step, s);
       if (!stop) {

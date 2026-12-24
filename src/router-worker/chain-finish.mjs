@@ -1,10 +1,11 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { readJSON } from './batch-files.mjs';
+import { plain, readJSON } from './batch-files.mjs';
 import { shellWord } from './batch-limits.mjs';
 import { commandsOf } from './chain-child.mjs';
 import { orNamed, refusalOf, reporterOf } from './chain-report.mjs';
-import { chainState, reviewCallsOf } from './chain-state.mjs';
+import { chainState, reviewCallsOf, tipOf } from './chain-state.mjs';
+import { awaitsPush, deliveryIn, misnamed, moreOf, waitsFor, yoursNext } from './chain-delivery.mjs';
 import { fits, needed, undoneIn, withPast } from './chain-past.mjs';
 import { stepsOf, FROM_OUTPUT } from './chain-steps.mjs';
 import { clip, shown, typed, within } from './chain-summary.mjs';
@@ -14,9 +15,11 @@ import { KitError } from './kit-error.mjs';
 
 // `finish`: the steps from the reviewers' answers to the settlement, each run as the command a PM types.
 const REVIEW = /^([a-z][a-z0-9-]*)=(\S+)$/;
-const DELIVERY = ['pushed', 'pipeline', 'merged'], LONG_ROOT = 100;
+const LONG_ROOT = 100;
 
-function parse(argv) {
+function parse(words) {
+  const { delivery, argv } = deliveryIn(words) ?? {};
+  if (!argv) return null;
   const single = { '--run': 'run', '--instance': 'root', '--session': 'session', '--not-verified': 'notVerified' }, o = { agents: {}, past: [] };
   for (let i = 0; i < argv.length; i += 2) {
     const flag = argv[i], value = argv[i + 1], [, review, agent] = REVIEW.exec(value) ?? [];
@@ -26,7 +29,7 @@ function parse(argv) {
     else if (Object.hasOwn(single, flag) && o[single[flag]] === undefined) o[single[flag]] = value;
     else return null;
   }
-  return o.run && o.root && o.session ? { ...o, root: resolve(o.root), session: resolve(o.session), as: { [resolve(o.session)]: o.session } } : null;
+  return o.run && o.root && o.session ? { ...o, ...delivery, root: resolve(o.root), session: resolve(o.session), as: { [resolve(o.session)]: o.session } } : null;
 }
 // Every line repeats the path of the instance: a long one is said once, and the lines are then those of a PM that stands in it.
 function nearer(o) {
@@ -36,8 +39,9 @@ function nearer(o) {
   return { ...o, root: process.cwd(), as: {}, moved: true };
 }
 
-const finishing = s => stepsOf(s).filter(step => step.command === 'finish' && !DELIVERY.includes(step.name));
-const pastsAt = (s, o) => ({ chain: 'finish', steps: finishing(s), o });
+// A step the PM did not ask for still stops the chain where its record does.
+const finishing = (s, o) => stepsOf(s).filter(step => step.command === 'finish' && (step.asked(o) || step.stop(s)));
+const pastsAt = (s, o) => ({ chain: 'finish', steps: finishing(s, o), o });
 
 function refusedAtStart(s, o) {
   const [undone] = undoneIn(s, o, stepsOf(s).filter(step => step.command === 'close')), unknown = Object.keys(o.agents).filter(name => !s.reviewers.includes(name));
@@ -49,14 +53,15 @@ function refusedAtStart(s, o) {
 
 // The command line that goes on from the records as they are: what is done is left out, and so is a stop that no longer stands.
 // A reason given with --not-verified is left out too: the PM gives it for the commits planned when `commit` asks.
-function lineOf(s, o, pasts) {
-  const steps = finishing(s), open = step => step.applies(s) && !step.done(s, o);
+// `more`: the words on the delivery, as they are typed.
+function lineOf(s, o, pasts, more = moreOf(s, o)) {
+  const steps = finishing(s, o), open = step => step.applies(s) && !step.done(s, o);
   const reviews = steps.filter(step => step.reviewer && !steps.find(entry => entry.name === 'resolve').done(s, o)).flatMap(step => {
     const again = s.reviews[step.reviewer].verdict?.outcome === 'refused' && step.done(s, o);
     return again || open(step) ? ['--review', `${step.reviewer}=${again ? '<agent id>' : o.agents[step.reviewer] ?? '<agent id>'}`] : []; });
   const kept = pasts.filter(past => needed(past, s, pastsAt(s, o)));
   const line = typed(['rw-batch.mjs', 'finish', '--run', s.runId, '--instance', o.root, '--session', o.session, ...reviews, ...kept.flatMap(past => ['--past', past])], o.as);
-  return orNamed(line, `the same finish command${o.moved ? ' from the folder you ran it in' : ''}, with ${kept.length ? kept.map(past => `--past ${past}`).join(' ') : 'no --past'}`);
+  return orNamed(line + more, `the same finish command${o.moved ? ' from the folder you ran it in' : ''}, with ${kept.length ? kept.map(past => `--past ${past}`).join(' ') : 'no --past'}${more && `, and for the delivery${more}`}`);
 }
 
 const someOf = (names, count, where) => `${names.slice(0, count).join(', ')}${names.length > count ? ` and ${names.length - count} more in ${where}` : ''}`;
@@ -82,7 +87,11 @@ const detailOf = (o, warned) => (step, s, { ran, stop }) => {
   return { marks: marks.map(line => `   ${line}`), ...more };
 };
 // commit says itself whether it takes a reason: the summary repeats the flag only then.
-const onFailure = (o, next) => ({ step, ran }) => {
+const onFailure = (o, next) => ({ s, step, ran, conflict }) => {
+  const bare = () => `  ${lineOf(s, o, o.past, '')}`;
+  if (conflict) return ['if the pipeline failed since, record that, then run the last line. If the pass stands, run only the last line:',
+    `  ${typed(['rw-batch.mjs', 'deliver', '--instance', o.root, '--run', s.runId, '--state', 'pipeline-failed'])}`, bare()];
+  if (step.name === 'merged' && step.refuse(s, o)) return ['read where the delivery stands now:', bare()];
   const words = ran?.words.join('\n') ?? '';
   if (step.name !== 'commit') return null;
   if (words.includes('--not-verified "<reason>"')) return [
@@ -90,25 +99,24 @@ const onFailure = (o, next) => ({ step, ran }) => {
   return null;
 };
 
-// The next `before` waits for the delivery only of a batch that committed, in a product with a remote.
-const awaitsPush = s => Boolean(s.commit.record?.commits.length && s.settlement.record.delivery?.remotes?.length && !s.delivery.record);
 function yoursOf(s, o, warned) {
   const root = shellWord(shown(o.root)), line = (command, rest) => `  ${typed(['rw-batch.mjs', command])} --instance ${root} --run ${s.runId}${rest}`;
   const commit = s.commit.record, { upkeep } = s.settlement.record, last = s.delivery.record?.state;
   const entries = reviewCallsOf(o.root, s).filter(call => call.entry !== 'closed').map(call => `${call.reviewer} attempt ${call.attempt} (${call.entry})`);
   const next = [upkeep?.next ?? []].flat().map(text => `  ${text}`);
-  const deliver = last ? [`delivery: ${last} is on record`] : !awaitsPush(s) ? []
-    : [`push ${commit.branch} if the owner approved it, git fetch, then:`, line('deliver', ' --state pushed --ref "<remote>/<branch>"')];
+  const deliver = last ? [`delivery: ${last} is on record`, ...yoursNext(s, more => lineOf(s, o, o.past, more))] : !awaitsPush(s) ? []
+    : [`push ${commit.branch} if the owner approved it, git fetch, then:`, `  ${lineOf(s, o, o.past, ' --pushed "<remote>/<branch>"')}`];
   return [...(warned.length ? ['what commit warned of:', ...warned.map(text => `  ${text}`)] : []), ...escalatedLine(s, o), ...(entries.length ? [`lifecycle entries of reviewer calls that are not closed (lifecycle-entry.mjs): ${entries.join(', ')}`] : []),
     ...(commit?.left.length ? [`${commit.left.length} path(s) are left in the work tree:`, line('left', '')] : s.aborted ? ['nothing was committed. Unless you have run it:', line('left', '')] : []),
     ...(next.length ? ['upkeep:', ...within(next, 6, 2000)] : []), ...deliver];
 }
 
 export async function runFinish(argv, usage) {
-  const given = parse(argv), refuse = refusalOf('finish');
-  if (!given) { console.error(usage()); return 1; }
-  const o = nearer(given);
-  let s;
+  const given = parse(argv), refuse = refusalOf('finish'), wrong = given && misnamed(given.root, given.merged);
+  if (!given || wrong === 'malformed') { console.error(usage()); return 1; }
+  if (wrong === 'unread') return refuse(`The remotes of the product could not be read, so nothing shows whether --merged ${plain(given.merged)} is a merge request or a malformed branch. Make git remote work in the product folder that profiles/team-mode.json names, then finish again`);
+  const o = { ...nearer(given), tip: () => tip === undefined ? tip = tipOf(o.root, o.pushed) : tip };
+  let s, tip;
   const read = () => { s = chainState(o.root, o.run); if (s.problem) throw new KitError(s.problem); return s; };
   const next = (pasts = [], earlier = []) => s ? lineOf(s, o, [...earlier, ...pasts]) : 'the same finish command', commands = commandsOf(o.root, o.run), warned = [];
   const { enter, missing, concluded, faulted, report } = reporterOf({ name: 'finish', runId: o.run, o, commands, next, detail: detailOf(o, warned), onFailure: onFailure(o, next) });
@@ -117,8 +125,8 @@ export async function runFinish(argv, usage) {
     const refused = refusedAtStart(read(), o);
     if (refused) return refuse(refused);
     const wants = step => step.reviewer && !o.agents[step.reviewer] ? { why: 'no-verdict', digest: '', show: {} } : null;
-    const result = await walk({ o, read, steps: finishing, commands, enter, wants, passes: why => passable('finish', why), gathers: step => Boolean(step.reviewer) });
+    const result = await walk({ o, read, steps: now => finishing(now, o), commands, enter, wants, passes: why => passable('finish', why), gathers: step => Boolean(step.reviewer) });
     if (result.end !== 'ended') return concluded(result);
-    return missing(s, finishing(s)) ?? report({ head: `DONE${warned.length ? ' with a warning of commit' : ''}${awaitsPush(s) ? ', up to your push' : ''}`, code: 0, yours: ['yours now:', ...yoursOf(s, o, warned)] });
+    return missing(s, finishing(s, o)) ?? report({ head: `DONE${warned.length ? ' with a warning of commit' : ''}${waitsFor(s)}`, code: 0, yours: ['yours now:', ...yoursOf(s, o, warned)] });
   } catch (error) { return faulted(error); }
 }

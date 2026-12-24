@@ -8,6 +8,7 @@ import { ARCHIVE, RUN_ID, oneLine, plain, given } from './batch-files.mjs';
 import { settles } from './batch-record.mjs';
 import { intact } from './batch-record.mjs';
 import { archivedCommits } from './review-periodic.mjs';
+import { lockedIn } from './review-judge.mjs';
 
 // What happens to a batch's commits after settle: pushed, the pipeline's result, merged, or abandoned. The kit checks pushed and
 // merged against the remote-tracking refs the PM fetched, read only; a pipeline's result, and a merge the kit cannot match, is the PM's statement.
@@ -17,7 +18,7 @@ export const DELIVER_COMMAND = 'rw-batch.mjs deliver --instance <instance-root> 
 const LEDGER = 'pm-decisions.md', MODE_FILE = 'profiles/team-mode.json', STATEMENT = "the PM's statement; the kit cannot see the pipeline or the forge";
 // How far back on the target branch a squashed merge is looked for.
 const SQUASH_SCAN = 500;
-const REMOTE_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._/#-]+$/;
+export const REMOTE_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._/#-]+$/;
 class Refusal extends Error {}
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
@@ -32,6 +33,8 @@ export function deliveryOf(instance, runId) {
   const broken = lines.some(line => !whole(line) || line.runId !== runId);
   return { lines, last: lines.at(-1) ?? null, broken };
 }
+// The word --after takes for the record a caller read last.
+export const afterOf = line => line ? line.digest.replace('sha256:', '').slice(0, 8) : 'none';
 const said = line => line ? `${line.state}${line.ref ? ` on ${plain(line.ref)}` : ''} at ${line.recordedAt}` : 'none recorded';
 const reachable = (product, shas, ref) => shas.every(sha => gitRun(product, ['merge-base', '--is-ancestor', sha, ref]).status === 0);
 // The product's remotes, as settle records them for the batch; null when Git cannot say, which before reads as a remote.
@@ -128,7 +131,7 @@ function evidenceOf(product, state, ref, note, shas) {
   return { verified: false, by: `the PM's statement; the kit found the batch's commits on none of ${targets.join(', ') || 'the remotes\' default branches'}`, searched: targets };
 }
 
-export function recordDelivery({ teamRoot, instanceRoot, runId, state, ref, note }) {
+export function recordDelivery({ teamRoot, instanceRoot, runId, state, ref, note, after }) {
   try {
     let instance;
     try { instance = instanceOf(resolve(teamRoot), instanceRoot); } catch (error) { need(false, `The two-root layout is required (${error.message})`); }
@@ -138,19 +141,30 @@ export function recordDelivery({ teamRoot, instanceRoot, runId, state, ref, note
     need(STATES.includes(state), `--state is one of ${STATES.join(', ')}`);
     need(ref === undefined || oneLine(ref), `--ref is one line of at most 200 characters${given(ref)}`);
     need(note === undefined || oneLine(note), `--note is one line of at most 200 characters${given(note)}`);
+    need(after === undefined || /^([0-9a-f]{8}|none)$/.test(after), '--after is the first 8 characters of the digest of the last record, or none');
     const record = readJSON(join(instance, ARCHIVE, runId, 'batch.json')), product = readJSON(join(instance, MODE_FILE))?.spec?.project?.productRoot;
     need(intact(record, 'batch-open') && record.runId === runId, `The batch record of ${runId} is missing or was changed`);
     need(typeof product === 'string', 'The mode profile does not name the product repository');
     const shas = (archivedCommits(instance, runId)?.commits ?? []).map(commit => commit.sha);
     need(shas.length, `Batch ${runId} committed nothing; it needs no delivery. Record no state for it, abandoned included: once the batch is settled, the next batch does not wait for it`);
     need(state !== 'abandoned' || note, 'abandoned is recorded with --note "<why the commits will not be delivered>"');
-    const { last, broken } = deliveryOf(instance, runId);
-    need(!broken, `${ARCHIVE}/${runId}/${DELIVERY_FILE} was changed; restore it from the team's history`);
-    need(!FINAL.includes(last?.state), `Batch ${runId} already has its final delivery state (${last?.state})`);
+    const mayFollow = evidence => {
+      const { lines, last, broken } = deliveryOf(instance, runId);
+      need(!broken, `${ARCHIVE}/${runId}/${DELIVERY_FILE} was changed; restore it from the team's history`);
+      need(after === undefined || after === afterOf(last), `The delivery of ${runId} changed meanwhile (last: ${said(last)}), and nothing was recorded. Run the same finish again: it skips what is on record`);
+      need(!FINAL.includes(last?.state), `Batch ${runId} already has its final delivery state (${last?.state})`);
+      const again = evidence && after !== undefined && state === 'pushed' && last?.state === 'pipeline-failed' && evidence.tip === lines.findLast(line => line.state === 'pushed')?.evidence.tip;
+      need(!again, `${plain(ref)} holds the commit whose pipeline failed (${evidence?.tip?.slice(0, 8)}), so it is no new push, and nothing was recorded. Push the fix, then git fetch, then finish again`);
+    };
+    mayFollow();
+    // Git may take longer than a claim on the lock lasts, so the evidence is gathered before it.
     const evidence = evidenceOf(product, state, ref, note, shas);
     const body = { schemaVersion: 1, stage: 'batch-delivery', runId, state, ...(ref ? { ref } : {}), ...(note ? { note } : {}), commits: shas.length, evidence, recordedAt: new Date().toISOString() }, line = { ...body, digest: digest(body) };
-    appendFileSync(join(instance, ARCHIVE, runId, DELIVERY_FILE), JSON.stringify(line) + '\n');
-    appendFileSync(join(instance, LEDGER), `${body.recordedAt.slice(0, 10)} BATCH ${runId} DELIVERY ${state}${ref ? ` (${plain(ref)})` : ''}: ${evidence.verified ? `verified (${evidence.method}), its ${shas.length} commit(s) are on ${evidence.remoteRef} at ${evidence.tip.slice(0, 8)}` : evidence.by}${note ? `; ${plain(note)}` : ''}.\n`);
+    lockedIn(instance, () => {
+      mayFollow(evidence);
+      appendFileSync(join(instance, ARCHIVE, runId, DELIVERY_FILE), JSON.stringify(line) + '\n');
+      appendFileSync(join(instance, LEDGER), `${body.recordedAt.slice(0, 10)} BATCH ${runId} DELIVERY ${state}${ref ? ` (${plain(ref)})` : ''}: ${evidence.verified ? `verified (${evidence.method}), its ${shas.length} commit(s) are on ${evidence.remoteRef} at ${evidence.tip.slice(0, 8)}` : evidence.by}${note ? `; ${plain(note)}` : ''}.\n`);
+    }, join(ARCHIVE, runId, DELIVERY_FILE));
     return line;
   } catch (error) {
     return { errors: [{ code: 'DELIVERY_REFUSED', field: 'delivery', reason: error instanceof Refusal ? error.message : `The delivery could not be recorded: ${error?.code ?? error?.message}` }] };

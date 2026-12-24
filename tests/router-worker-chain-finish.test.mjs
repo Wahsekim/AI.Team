@@ -65,7 +65,7 @@ test('finish runs nothing before every step of close is done, and names the one 
   entry(2); git(f.product, 'remote', 'add', 'origin', join(f.base, 'forge.git'));
   const silent = answered(f, report => report, { finished: null }), second = finish(f, runId, '--review', `code=${silent}`), after = () => finish(f, runId).stdout;
   assert.equal(second.status, 0, second.stderr + second.stdout); assert.match(second.stdout, /DONE, up to your push/); assert.match(second.stdout, new RegExp(`measure +done now.*\\n +measure warned: .*${silent}.*\\n settle`)); assert.match(second.stdout, /attempt 2/); assert.match(second.stdout, /code attempt 1 \(no entry\), code attempt 2 \(open as \[\d+\]\)/);
-  assert.match(second.stdout, new RegExp(`push work if the owner approved it[\\s\\S]*deliver --instance \\. --run ${runId} --state pushed --ref`));
+  assert.match(second.stdout, new RegExp(`push work if the owner approved it[\\s\\S]*finish --run ${runId} [^\\n]*--pushed "<remote>/<branch>"`));
   entry(1); const ledgerFile = join(f.root, 'agents/lifecycle.md'); writeFileSync(ledgerFile, f.read('agents/lifecycle.md').replaceAll('- Status: spawned', '- Status: completed')); assert.doesNotMatch(after(), /lifecycle entries/);
   const parts = f.read('agents/lifecycle.md').split(/^(?=## \[)/m), rotated = part => /^- Review: /m.test(part); mkdirSync(join(f.root, 'agents/archive'), { recursive: true });
   writeFileSync(join(f.root, 'agents/archive/lifecycle-2026-12.md'), parts.filter(rotated).join('')); writeFileSync(ledgerFile, parts.filter(part => !rotated(part)).join('')); assert.doesNotMatch(after(), /lifecycle entries/, 'a rotated entry is still an entry');
@@ -111,9 +111,9 @@ test('a refusal of each step reaches standard error in its own words, with its e
   assert.equal(finish(f, runId, ...code).status, 0);
 });
 
-test('wrong arguments, a delivery argument among them, start nothing', async t => {
+test('wrong arguments, a delivery argument of a wrong form among them, start nothing', async t => {
   const { f, runId } = await ready(t), tree = f.tree(), line = finishLine(f, runId).slice(2);
-  const wrong = [['--pushed', 'origin/work'], ['--pipeline', 'passed'], ['--merged'], ['--note', 'x'], ['RESULT.json'], ['--run', runId], ['--review', 'code'], ['--review', 'code=a', '--review', 'code=b'], ['--past', 'resolve'], ['--not-verified'], ['--past', 'resolve:00000000', '--past', 'resolve:11111111']];
+  const wrong = [['--pushed', 'work'], ['--pipeline', 'maybe'], ['--merged', ''], ['--note', 'x'], ['RESULT.json'], ['--run', runId], ['--review', 'code'], ['--review', 'code=a', '--review', 'code=b'], ['--past', 'resolve'], ['--not-verified'], ['--past', 'resolve:00000000', '--past', 'resolve:11111111']];
   for (const more of [...wrong.map(words => [...line, ...words]), line.slice(2), line.slice(0, 4)]) { const run = cli(f, [BATCH, 'finish', ...more]); assert.equal(run.status, 1, more.join(' ')); assert.match(run.stderr, /^usage:/); }
   for (const [more, reason] of [[['--review', 'architect=a1'], /architect/], [['--past', 'resolve:00000000'], /resolve:00000000/], [['--past', 'measure:00000000'], /measure:00000000/]]) {
     const run = finish(f, runId, ...more); assert.deepEqual([run.status, run.stdout], [2, ''], more.join(' ')); assert.match(run.stderr, reason); }

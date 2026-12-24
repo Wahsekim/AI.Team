@@ -73,6 +73,9 @@ run `resolve` in its own call and read its record, then go on in the same way.
 A `clean` batch starts at `commit`, and so does one with nothing to commit
 and nothing held.
 
+`finish --pushed`, `--pipeline` and `--merged` record the same states as the
+`deliver` commands below: [The chained commands](after.md#the-chained-commands).
+
 **After the push:**
 
 ```sh

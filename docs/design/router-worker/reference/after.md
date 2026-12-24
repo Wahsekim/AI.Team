@@ -381,6 +381,7 @@ read, `close` refuses to run it, and names the batch the root holds.
 ```text
 node kit/scripts/rw-batch.mjs finish --run <run id> --instance . --session <session-dir>
      [--review <reviewer>=<agent id> ...] [--not-verified "<reason>"] [--past <step>:<digest8> ...]
+     [--pushed <remote>/<branch>] [--pipeline passed|failed] [--merged [<ref>] [--note "<text>"]]
 ```
 
 `finish` runs `review` for each reviewer you name, then `resolve`, `commit`,
@@ -412,6 +413,7 @@ arguments, a fault, or `measure-spawn.mjs` that found no transcript.
 | `resolve`: `none-left` | every commit is held and `commit` is not run: `abort`, `left`, then `finish`, which measures and settles |
 | `measure`: `unfinished` | an agent of the session has not finished: wait and run `finish` again, or `--past` when it ended without a result or belongs to other work. When the summary cannot show every agent, the line with `--past` is only in the file it names, below the whole list |
 | `settle`: `review`, `limit` (a proposed limit) | read the settlement, then `--past`. A proposed limit is the owner's to decide, from the to-do `settle` recorded |
+| `pipeline`: `pipeline-failed` | fix the cause, push, `git fetch`, then `finish` with `--pushed`. When the pipeline passed on a second run of the same push, `--pipeline passed`. To give the batch up, `deliver --state abandoned --note` by hand |
 
 A stop ends with your answer to it, never because a later step is done: a batch
 settled early, or delivered, still stops. Right before `resolve`, `finish` reads
@@ -442,9 +444,37 @@ the summary gives one `cd` line, and its other lines are run in the instance.
 
 At the end it names what is yours: the reviewer calls whose lifecycle entry is
 missing or open, the paths `left` deals with, the upkeep the settlement asks
-for, and the push with the `deliver` line that follows it. A ticket escalated
+for, and the push with the `finish --pushed` line that records it. A ticket escalated
 to the owner is named there and where `resolve` holds it. When `commit` could
 not write its ledger line, or left a review place undisposed, the first line
 says `DONE with a warning of commit`, with exit 0. The dispatch of a reviewer,
-an objection, `abort`, `left`, the push and every `deliver` stay turns of
-yours.
+an objection, `abort`, `left`, the push and the merge stay turns of yours.
+
+**The delivery.** `finish` never pushes, waits for a pipeline or merges. Once
+you have done it, say so, and `finish` records it with
+[`deliver`](settle-and-commit.md#delivery-after-settle), which checks it:
+
+| Argument | When you give it |
+|---|---|
+| `--pushed <remote>/<branch>` | after your push and `git fetch` |
+| `--pipeline passed`, `--pipeline failed` | when you saw the result |
+| `--merged [<ref>]` | after the merge and `git fetch`. `<ref>` and `--note` are those of `deliver --state merged` |
+
+Give them one run at a time, or together when all have happened. The end of
+each run prints the next line. What is on record is skipped, so the same line
+twice records nothing new. While an earlier step stops, nothing is recorded,
+and the printed line keeps the arguments. A pipeline result with no push on
+record is not recorded, with exit 0, and the summary says so.
+
+After a failed pipeline every `finish` stops with exit 2, whatever it is given,
+until a new push or a pass is recorded. A push is new when the branch you name
+holds another commit than the push on record. The same commit under another
+name, or a branch moved back to it, is not new. When Git cannot resolve the
+branch, `finish` refuses with exit 2: run `git fetch`. `--pipeline failed` after
+a recorded pass ends with exit 1, and the summary prints the `deliver` line that
+records the failure.
+
+A branch name Git does not accept is a usage error, exit 1, and nothing runs.
+When another command records a delivery step while `finish` runs, its own
+`deliver` refuses with exit 2. Run the same `finish` again: it skips what is on
+record.
