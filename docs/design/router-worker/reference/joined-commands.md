@@ -6,14 +6,16 @@ Each Bash call is a turn that reads the PM's whole context again. The lines
 below join commands with `&&`: the first one that exits other than 0 stops the
 line. Read everything a line printed. After a stop, deal with its reason and
 go on from the command that stopped: those before it are done. Three commands
-are done although they stopped the line. `resolve` and `settle` have written
-their record when they exit 2: read it, and do not run them again. A
-`review-brief` routed external that exits 2 after a verdict has spent its
-attempt: open the lifecycle entry that standard error names before anything
-else, and take the attempt number from there.
+can be done although they stopped the line. `resolve` and `settle` exit 2 in
+two ways. With their record on standard output, the record is written: read
+it, and do not run them again. With `errors` on standard error, nothing is
+written: deal with the reason and run them again. A `review-brief` routed
+external that exits 2 after a verdict has spent its attempt: open the
+lifecycle entry that standard error names before anything else, and take the
+attempt number from there.
 
 **After reading what `after` found.** When every commit is held, the batch is
-`clean`, or no ticket passed, use the first two commands only:
+`clean`, or it has nothing to commit, use the first two commands only:
 
 ```sh
 node kit/scripts/rw-batch.mjs attest ATTESTATION.json --instance . --observer "<who>" --coverage <attended|partial|unknown> &&
@@ -31,9 +33,10 @@ a dispatched brief takes no further ticket until it is judged.
 `review-brief` runs the verification commands, so allow for their time. With
 the external route on, run the line in the background: the call alone can last
 `timeoutSeconds`, and a foreground command that is stopped loses the external
-review to the fallback. When a verification command failed, the internal route
-exits 0 with a notice on standard error: deal with the notice before the
-dispatch. The external route exits 2 then and launches nothing.
+review to the fallback. When a verification command failed, the command exits
+0 with a notice on standard error while the external route is off: deal with
+the notice before the dispatch. With the external route on it exits 2 then
+and launches nothing, also for a reviewer that route does not serve.
 
 **After reading every verdict**, when no ticket is rejected, you object to
 nothing, you have decided on each `AMBER`, and the latest brief of each
@@ -49,12 +52,13 @@ node kit/scripts/rw-batch.mjs settle METER.json --instance . --run <run id> --re
 ```
 
 One `close` for each reviewer's entry. `resolve` exits 2 when it holds a
-ticket, so nothing is committed before you have read which. It is done then:
-go on from `commit`, or with `abort` when every commit is held. `commit`
+ticket, so nothing is committed before you have read which. With its record
+printed it is done: go on from `commit`, or with `abort` when every commit is
+held. `commit`
 refuses a tree the kit did not verify. When the conditions above are not met,
 run `resolve` in its own call and read its record, then go on in the same way.
-A `clean` batch starts at `commit`, and so does one where no ticket passed and
-nothing is held.
+A `clean` batch starts at `commit`, and so does one with nothing to commit
+and nothing held.
 
 **After the push:**
 
