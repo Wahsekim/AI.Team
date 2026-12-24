@@ -71,7 +71,7 @@ Conflicts resolve upward in the order `CLAUDE.md` gives.
 | `scripts/migrate-to-instance.sh` | one-time move of a single-root deployment into an instance root | PM + owner |
 | `scripts/preflight-run.mjs` | static launch preflight (engine dry-validation, live-wrapper registry, session freshness, product candidate) + frozen launch-bundle digest | PM |
 | `scripts/reconcile-run.mjs` | atomic engine-run reconciliation (ledgers + counter, per-target idempotent; `--monitoring` Q3/Q4 attestation) | PM |
-| `scripts/lifecycle-entry.mjs` | opens an attended lifecycle entry with the counter's number, closes it by number (close fields, variance) | PM |
+| `scripts/lifecycle-entry.mjs` | opens an attended lifecycle entry with the counter's number, closes it by number (close fields, variance); `external` writes the entry of a call the external reviewer answered, which `review-brief` does itself | PM |
 | `scripts/now-utc.sh` | the only sanctioned ledger timestamp source (host UTC) | PM |
 | `scripts/check-test-platform.mjs` | Fast check: no test file opens a batch on the platform of the host, unless its import says why (`// follows-host: <reason>`) | owner |
 | `scripts/check-module-size.mjs` | Fast check: no module of `src/` is over the ceiling in bytes, since a reader that needs one function loads the whole file | owner |

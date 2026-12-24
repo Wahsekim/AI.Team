@@ -5,7 +5,7 @@ import { readJSON } from './batch-files.mjs';
 import { shellWord } from './batch-limits.mjs';
 import { commandsOf } from './chain-child.mjs';
 import { orNamed, refusalOf, reporterOf } from './chain-report.mjs';
-import { chainState } from './chain-state.mjs';
+import { chainState, reviewCallsOf, unwrittenLines } from './chain-state.mjs';
 import { stepsOf } from './chain-steps.mjs';
 import { COMMAND, clip, shown, typed } from './chain-summary.mjs';
 import { fits, needed, withPast } from './chain-past.mjs';
@@ -80,9 +80,8 @@ function lost({ name, brief, file }, prompts, { failed, next, instance }) {
 const estimateIn = (batch, reviewer) => { const { estimate, pointer } = recordedEstimate(batch, reviewer); return estimate ? ` --estimate ${estimate}` : `; ${pointer}`; };
 // What the PM does once every step of close is done, by what the reviews came to.
 function yoursOf({ s, o, runId, reviews, prompts, ways, instance }) {
-  // The external call's entry has the attempt of its verdict; one still to be judged, the next.
-  const calls = s.open ? reviews.filter(([, review]) => waits(review) || review.verdict?.provider === 'codex')
-    .map(([name, review]) => `  ${name}: --review "${runId} ${name} attempt ${waits(review) ? review.calls + 1 : review.verdict.attempt}"${estimateIn(s.batch, name)}`) : [];
+  const calls = s.open ? reviews.filter(([, review]) => waits(review)).map(([name, review]) => `  ${name}: --review "${runId} ${name} attempt ${review.calls + 1}"${estimateIn(s.batch, name)}`) : [];
+  const unwritten = s.open ? unwrittenLines(reviewCallsOf(o.root, s), runId, o.root) : [];
   const judge = `${typed(['rw-batch.mjs', 'review', '--reviewer'])} R --agent <agent id> --instance ${instance}`;
   const dispatch = prompts.length ? [`yours now: dispatch each wrapper named below as a new agent, with its prompt unchanged, then: ${judge}`]
     : !reviews.length || !s.open ? []
@@ -91,6 +90,7 @@ function yoursOf({ s, o, runId, reviews, prompts, ways, instance }) {
   const held = `every commit is held. Yours now: ${s.aborted ? '' : 'abort, then '}left, then settle METER.json --run ${runId}`;
   const unreviewed = reviews.length ? [] : s.after.record.holdAll ? [held] : s.open ? ['no ticket needs a review. Yours now: commit'] : [];
   return [...dispatch, ...(calls.length ? ['each reviewer call needs a lifecycle entry, unless it has one: lifecycle-entry.mjs open with', ...calls] : []),
+    ...(unwritten.length ? ['lifecycle entries of external answers the kit has not written:', ...unwritten.map(line => `  ${line}`)] : []),
     ...ways.flatMap(way => [`before resolve, decide on review-${way.name} (${way.why}):`, ...way.lines.map(line => `  ${line}`)]), ...unreviewed];
 }
 function ended({ s, made }, { o, runId, next, reporter }) {

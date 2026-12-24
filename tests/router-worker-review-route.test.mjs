@@ -123,15 +123,11 @@ test('with the external reviewer on, review-brief names the lifecycle entry of t
   assert.equal(r.f.judge('security', transcriptOf(r.f, first, { report: { ...reportOf(first), items: [] } })).attempt, 1);
   const second = await r.route('security');
   assert.ok(second.entry.includes(`"${r.open.runId} security attempt 2"`), second.entry);
-  const external = await routed(t), done = await external.route('security');
-  assert.equal(done.verdict.provider, 'codex');
-  assert.ok(done.entry.includes(`"${external.open.runId} security attempt ${done.verdict.attempt}"`), done.entry);
   const planned = (f, reviewer) => JSON.parse(f.read(BATCH_FILE)).reviewEstimate.reviewers.find(entry => entry.reviewer === reviewer)?.estimate;
   assert.ok(planned(r.f, 'security') > 0);
   assert.ok(first.entry.includes(` --estimate ${planned(r.f, 'security')} `), first.entry);
-  assert.ok(done.entry.includes(` --estimate ${planned(external.f, 'security')} `), done.entry);
-  assert.equal(planned(external.f, 'architect'), undefined);
-  const elective = await external.route('architect', { tickets: ['US-01'] });
+  assert.equal(planned(r.f, 'architect'), undefined);
+  const elective = await r.route('architect', { tickets: ['US-01'] });
   assert.match(elective.entry, /before made no estimate for architect.*spentTokens.*settlement\.json.*--estimate <tokens> /);
   // The entries the engine's block takes are written: the counter is past them.
   writeFileSync(join(r.f.root, 'agents/lifecycle.md'), r.f.read('agents/lifecycle.md').replace(/(Next NNN to assign: \*\*)\d+/, '$1050'));
@@ -139,6 +135,40 @@ test('with the external reviewer on, review-brief names the lifecycle entry of t
   const run = spawnSync('sh', ['-c', command], { cwd: r.f.root, encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
   assert.match(r.f.read('agents/lifecycle.md'), new RegExp(`^- Review: ${r.open.runId} security attempt 1$`, 'm'));
+});
+
+const LEDGER_FILE = 'agents/lifecycle.md';
+const reconciled = f => writeFileSync(join(f.root, LEDGER_FILE), f.read(LEDGER_FILE).replace(/(Next NNN to assign: \*\*)\d+/, '$1050'));
+const entriesFor = (r, call) => r.f.read(LEDGER_FILE).split('\n').filter(line => line === `- Review: ${r.open.runId} ${call}`).length;
+
+test('the entry of a call the external reviewer answered is written by review-brief, opened and closed, with the usage recorded for the call', async t => {
+  const r = await routed(t); reconciled(r.f);
+  const done = await r.route('security');
+  assert.equal(done.verdict.outcome, 'accepted');
+  assert.match(done.entry, /The kit wrote lifecycle entry \[050\]/); assert.doesNotMatch(done.entry, /lifecycle-entry\.mjs open/);
+  const text = r.f.read(LEDGER_FILE), { usage } = r.state().calls['security-1-first'].result;
+  assert.equal(entriesFor(r, 'security attempt 1'), 1);
+  assert.match(text, /^- Status: completed$/m); assert.match(text, /^- Variance: none \(external call\)$/m);
+  assert.ok(text.includes(`codex-tokens: input ${usage.input}, `), text);
+});
+
+for (const when of ['before', 'after']) test(`a kill ${when} the entry is written, once the verdict is recorded, leaves one entry after the next review-brief`, async t => {
+  const r = await routed(t); reconciled(r.f);
+  assert.equal(await killed(t, r, { file: LEDGER_FILE, when }).ended, 'SIGKILL');
+  assert.equal(verdictsOf(r.f.root, r.open.runId).length, 1); assert.equal(entriesFor(r, 'security attempt 1'), when === 'after' ? 1 : 0);
+  assert.match(refusal(await r.route('security')).reason, /first answer is sealed/);
+  assert.equal(entriesFor(r, 'security attempt 1'), 1); assert.equal(r.s.callsOf().length, 1);
+});
+
+test('an entry that cannot be written leaves the verdict as it is and names the command that writes it', async t => {
+  const r = await routed(t), done = await r.route('security');
+  assert.equal(done.errors, undefined); assert.equal(done.verdict.outcome, 'accepted');
+  assert.equal(verdictsOf(r.f.root, r.open.runId).length, 1); assert.equal(entriesFor(r, 'security attempt 1'), 0);
+  assert.match(done.entry, /was not written: .*reconcile-run\.mjs.*The verdict stands/);
+  reconciled(r.f);
+  const command = /node kit\/scripts\/lifecycle-entry\.mjs external .*$/.exec(done.entry)[0].replace('<instance-root>', '.');
+  const run = spawnSync('sh', ['-c', command], { cwd: r.f.root, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr); assert.equal(entriesFor(r, 'security attempt 1'), 1);
 });
 
 test('rw-batch.mjs review-brief prints the lifecycle entry on standard error, beside the prompt', async t => {

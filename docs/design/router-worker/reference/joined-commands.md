@@ -14,8 +14,8 @@ have made the verdicts final and taken a held ticket out of the tree; the next
 run takes that up. Two refusals stay whatever you run again: `settle` on a
 batch already settled, and `resolve` after a verification command failed at
 the latest brief, where only `abort` is left. A `review-brief` routed
-external that exits 2 after a verdict has spent its attempt: open the
-lifecycle entry that standard error names before anything else, and take the
+external that exits 2 after a verdict has spent its attempt. The kit wrote its
+lifecycle entry, or standard error gives the command that does. Take the
 attempt number from there.
 
 **`close` replaces the first line below**, and `after` before it:
@@ -35,7 +35,8 @@ node kit/scripts/lifecycle-entry.mjs open --instance . --role R --name "<name>" 
 Add each owner stop or hardware halt to `attest` (`--q4`, `--q3`), and the
 `--notes` the runbook asks of a PM with no owner channel: a recorded
 attestation cannot be replaced. Repeat the last two commands for each further
-reviewer `after` names. Name an elective ticket on its brief (`--ticket <id>`):
+reviewer `after` names. When the external reviewer answered, the last command
+refuses, as the kit has the entry: nothing is left to do there. Name an elective ticket on its brief (`--ticket <id>`):
 a dispatched brief takes no further ticket until it is judged.
 
 `review-brief` runs the verification commands, so allow for their time. With
@@ -48,7 +49,7 @@ and launches nothing, also for a reviewer that route does not serve.
 
 **`finish` replaces the next line**, and each `review` before it. It stops where
 a verdict needs you: [The chained commands](after.md#the-chained-commands). The
-lifecycle entry of each reviewer call stays yours to close. Use the line when
+lifecycle entry of each internal reviewer call stays yours to close. Use the line when
 you run the steps by hand.
 
 **After reading every verdict**, when no ticket is rejected, you object to

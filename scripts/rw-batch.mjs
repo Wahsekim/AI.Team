@@ -47,7 +47,8 @@
 // review-brief --reviewer <reviewer> --instance <instance-root> [--ticket <id> ...]
 //   For a batch in review: runs the confirmed verification commands, prints the reviewer's brief and records it,
 //   sealed, in rw-batch-review-<reviewer>.json. --ticket adds an elective review, which binds like a required one.
-//   With the external reviewer on for the batch, standard error names the lifecycle entry the call needs and the command that opens it.
+//   With the external reviewer on for the batch, it writes the lifecycle entry of a call that reviewer answered. For an internal
+//   call standard error names the entry the call needs and the command that opens it.
 // review --reviewer <reviewer> --transcript <agent-*.jsonl> | --agent <agent id> --instance <instance-root> [REPORT.json]
 //   Judges the reviewer's report from its own session transcript and records the verdict in rw-batch-reviews.json.
 //   --agent takes the agent id the Agent tool returned in the place of the file: <projects>/*/*/subagents/agent-<id>.jsonl, exactly one.

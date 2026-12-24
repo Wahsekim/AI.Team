@@ -4,7 +4,7 @@ import { plain, readJSON } from './batch-files.mjs';
 import { shellWord } from './batch-limits.mjs';
 import { commandsOf } from './chain-child.mjs';
 import { orNamed, refusalOf, reporterOf } from './chain-report.mjs';
-import { chainState, reviewCallsOf, tipOf } from './chain-state.mjs';
+import { chainState, reviewCallsOf, tipOf, unwrittenLines } from './chain-state.mjs';
 import { awaitsPush, deliveryIn, misnamed, moreOf, waitsFor, yoursNext } from './chain-delivery.mjs';
 import { fits, needed, undoneIn, withPast } from './chain-past.mjs';
 import { stepsOf, FROM_OUTPUT } from './chain-steps.mjs';
@@ -104,11 +104,12 @@ const onFailure = (o, next) => ({ s, step, ran, conflict }) => {
 function yoursOf(s, o, warned) {
   const root = shellWord(shown(o.root)), line = (command, rest) => `  ${typed(['rw-batch.mjs', command])} --instance ${root} --run ${s.runId}${rest}`;
   const commit = s.commit.record, { upkeep } = s.settlement.record, last = s.delivery.record?.state;
-  const entries = reviewCallsOf(o.root, s).filter(call => call.entry !== 'closed').map(call => `${call.reviewer} attempt ${call.attempt} (${call.entry})`);
+  const calls = reviewCallsOf(o.root, s), unwritten = unwrittenLines(calls, s.runId, o.root), entries = calls.filter(call => !call.external && call.entry !== 'closed').map(call => `${call.reviewer} attempt ${call.attempt} (${call.entry})`);
   const next = [upkeep?.next ?? []].flat().map(text => `  ${text}`);
   const deliver = last ? [`delivery: ${last} is on record`, ...yoursNext(s, more => lineOf(s, o, o.past, more))] : !awaitsPush(s) ? []
     : [`push ${commit.branch} if the owner approved it, git fetch, then:`, `  ${lineOf(s, o, o.past, ' --pushed "<remote>/<branch>"')}`];
   return [...(warned.length ? ['what commit warned of:', ...warned.map(text => `  ${text}`)] : []), ...escalatedLine(s, o), ...(entries.length ? [`lifecycle entries of reviewer calls that are not closed (lifecycle-entry.mjs): ${entries.join(', ')}`] : []),
+    ...(unwritten.length ? ['lifecycle entries of external answers the kit has not written:', ...unwritten.map(line => `  ${line}`)] : []),
     ...(commit?.left.length ? [`${commit.left.length} path(s) are left in the work tree:`, line('left', '')] : s.aborted ? ['nothing was committed. Unless you have run it:', line('left', '')] : []),
     ...(next.length ? ['upkeep:', ...within(next, 6, 2000)] : []), ...deliver];
 }

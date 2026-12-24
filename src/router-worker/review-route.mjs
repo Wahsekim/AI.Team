@@ -21,6 +21,7 @@ import { payloadInput, requiredNow } from './external-inputs.mjs';
 import { externalPayload, maskFor } from './external-payload.mjs';
 import { reportSchema, firstValidator } from './external-report.mjs';
 import { firstCall } from './codex-calls.mjs';
+import { writeExternalEntry, underLedger, externalCommand } from './lifecycle-entry.mjs';
 
 // ADR 0012 decisions 17 and 18: review-brief routes a batch review. Each brief gets a dispatch claim before either provider
 // is launched; a fallback is a claim that supersedes it and names its reason; a brief has one first call, also across a kill.
@@ -178,13 +179,28 @@ async function openClaim(context, dispatch, tickets) {
   return open ? complete(context, latest, claim) : send(context, latest, null);
 }
 
-// The entry agents/lifecycle.template.md (Review entries) asks for this call, by the attempt its verdict has or will get. A brief
-// that launched nothing needs none.
+const LEDGER_WAIT_MS = 5000;
+const callName = (runId, reviewer, attempt) => `${runId} ${reviewer} attempt ${attempt}`;
+// The verdict is recorded before this: whatever stops the entry is said, never thrown.
+function externalEntry(instance, call) {
+  let wrote;
+  try { wrote = underLedger(instance, () => writeExternalEntry({ instanceRoot: instance, review: call }), { waitMs: LEDGER_WAIT_MS }); }
+  catch (error) { wrote = { errors: [{ reason: causeOf(error) }] }; }
+  return wrote.errors ? `The lifecycle entry of ${call} was not written: ${wrote.errors[0].reason}. The verdict stands. Write the entry with: ${externalCommand(call)}`
+    : `The kit wrote lifecycle entry [${wrote.entry}] of ${call}`;
+}
+// The answers of this reviewer recorded by a command that ended before it wrote their entries.
+function finishEntries({ instance, batch, reviewer }) {
+  for (const { attempt } of verdictsOf(instance, batch.runId).filter(entry => entry.reviewer === reviewer && entry.provider === 'codex' && !entry.finalizes)) externalEntry(instance, callName(batch.runId, reviewer, attempt));
+}
+// The entry agents/lifecycle.template.md (Review entries) asks for this call, by the attempt its verdict has or will get: written
+// here for an external answer, the PM's to open for an internal one. A brief that launched nothing needs none.
 function withEntry({ instance, batch, reviewer }, made) {
-  if (!made.verdict && !made.prompt) return made;
-  const attempt = made.verdict?.attempt ?? verdictsOf(instance, batch.runId).filter(entry => entry.reviewer === reviewer).length + 1, call = `${batch.runId} ${reviewer} attempt ${attempt}`;
+  if (made.verdict) return { ...made, entry: externalEntry(instance, callName(batch.runId, reviewer, made.verdict.attempt)) };
+  if (!made.prompt) return made;
+  const call = callName(batch.runId, reviewer, verdictsOf(instance, batch.runId).filter(entry => entry.reviewer === reviewer).length + 1);
   const { estimate, pointer } = recordedEstimate(batch, reviewer);
-  const source = pointer ?? 'The estimate is the one before made for this review, and stands when the external reviewer answers it';
+  const source = pointer ?? 'The estimate is the one before made for this review';
   return { ...made, entry: `This reviewer call needs a lifecycle entry of its own, with the line "- Review: ${call}"; the kit does not write it. ${source}. Once reconcile-run.mjs has written the entries of the batch, open it with: node kit/scripts/lifecycle-entry.mjs open --instance <instance-root> --role ${reviewer} --name "<display name>" --brief "<scope>" --method none --estimate ${estimate ?? '<tokens>'} --sub-decisions <n> --review "${call}"` };
 }
 
@@ -202,6 +218,7 @@ export async function routeBrief({ teamRoot, instanceRoot, reviewer, tickets = [
       // Decision 18: no call runs while the lease is held, so a recorded call with no result was stopped. Settled first, its
       // failure decides every route below.
       settleStopped(instance, batch.runId);
+      finishEntries(context);
       const open = await openClaim(context, dispatch, tickets);
       if (open) return open;
       const made = reviewBrief({ teamRoot, instanceRoot, reviewer, tickets, routed: true, pathDiffs: true, leaseHeld: true, opened });

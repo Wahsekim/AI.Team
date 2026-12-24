@@ -362,13 +362,26 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   timed out is kept unclaimed and nothing is printed to dispatch (exit 2).
   Brief again, or send that brief as it stands with
   `review-brief --reviewer R --instance <root> --dispatch`.
-- **Lifecycle entry.** With the setting frozen on, a `review-brief` that made
-  a reviewer call, or prints an internal prompt, names on standard error the
-  `- Review:` line its lifecycle entry needs, by the attempt the verdict has or
-  will get, and the `lifecycle-entry.mjs open` command. The command holds the
-  estimate `before` made for the review, or says where to read one for an
-  elective review. The kit does not write the entry. With the setting frozen
-  off nothing is added.
+- **Lifecycle entry.** With the setting frozen on, a `review-brief` that
+  records an external answer, accepted or refused, then writes the call's
+  lifecycle entry, opened and closed in one write, and names its number on
+  standard error. `Tokens:` and `Variance:` are `none (external call)`, so the
+  variance scan leaves the entry out. `Notes:` holds the usage of the first
+  call in `codex-tokens`; the settlement holds the usage of every call. An
+  entry the PM opened for the call is closed in place, and a closed one is left
+  as it is. An entry that cannot be written changes nothing of the verdict:
+  standard error gives the reason and the command that writes it,
+  `lifecycle-entry.mjs external --instance <root> --review "<run id> R attempt
+  <n>"`. That command also works on an archived batch, and run again it writes
+  nothing. The next `review-brief` for the same reviewer writes an entry that
+  a stop left out, and `close` and `finish` list one that is missing.
+  `lifecycle-entry.mjs open` and `close` refuse such a call.
+  A `review-brief` that prints an internal prompt names on standard error the
+  `- Review:` line its entry needs, by the attempt the verdict will get, and
+  the `lifecycle-entry.mjs open` command. The command holds the estimate
+  `before` made for the review, or says where to read one for an elective
+  review. The kit does not write that entry. With the setting frozen off
+  nothing is added.
 - **`review`.** `review --transcript` and `review --no-answer` refuse a brief
   whose current claim is external, and, while routing is on, one with no
   claim; after the fallback claim they work as before, with both internal

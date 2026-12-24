@@ -222,7 +222,7 @@ test('The estimate names the external reviewer only for a role the frozen settin
   assert.deepEqual(reviewEstimate({ review, tickets, authorization: 140000, history: [] }), { ...routed, reviewers: routed.reviewers.map(({ provider: _codex, ...row }) => row), warnings: routed.warnings.map(line => line.replace(' (external reviewer codex; internal on fallback)', '')) });
 });
 
-test('The lifecycle warning names a missing external call as codex and asks for its external usage', t => {
+test('The lifecycle warning names a missing external call as codex and gives the command that writes its entry', t => {
   const root = mkdtempSync(join(tmpdir(), 'rw-entries-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
@@ -232,7 +232,7 @@ test('The lifecycle warning names a missing external call as codex and asks for 
   put('batches/rw-a/reviews.json', JSON.stringify({ schemaVersion: 1, runId: 'rw-a', entries: [verdict('security', { provider: 'codex' }), verdict('architect')] }));
   const [line] = reviewEntryReport(root);
   assert.match(line, /^WARN 2 of 2 reviewer call\(s\) .*: rw-a security attempt 1 \(codex\) \(2026-12-16\), rw-a architect attempt 1 \(2026-12-16\); /);
-  assert.match(line, /for a call answered by the external reviewer \(codex\), its external usage from the settlement in place of the Agent-tool tokens/);
+  assert.match(line, /for each call answered by the external reviewer \(codex\) the kit writes the entry: node kit\/scripts\/lifecycle-entry\.mjs external --instance \. --review /);
   put('batches/rw-a/reviews.json', JSON.stringify({ schemaVersion: 1, runId: 'rw-a', entries: [verdict('architect')] }));
   assert.doesNotMatch(reviewEntryReport(root)[0], /codex|external/, 'an internal call alone is named as before');
 });

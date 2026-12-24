@@ -140,13 +140,20 @@ export async function routeBrief(args) {
 `);
   const refused = close(f), entry = log('04-brief-code.err').trim();
   assert.equal(refused.status, 2, refused.stderr + refused.stdout);
-  assert.match(entry, new RegExp(`lifecycle entry.*--review "${runId} code attempt 1"`));
-  assert.ok(refused.stdout.includes(entry), `the entry the spent attempt needs, word for word: ${refused.stdout}${refused.stderr}`);
+  assert.match(entry, new RegExp(`^The kit wrote lifecycle entry \\[\\d+\\] of ${runId} code attempt 1$`));
+  assert.ok(refused.stdout.includes(entry), `the entry of the spent attempt, word for word: ${refused.stdout}${refused.stderr}`);
   const high = close(f);
   assert.equal(high.status, 2, high.stderr + high.stdout);
-  assert.match(high.stdout, /verdict accepted, attempt 2.*HIGH/); assert.match(high.stdout, /nothing to dispatch/); assert.match(high.stdout, /high-finding/); assert.ok(high.stdout.includes(`"${runId} code attempt 2"`));
+  assert.match(high.stdout, /verdict accepted, attempt 2.*HIGH/); assert.match(high.stdout, /nothing to dispatch/); assert.match(high.stdout, /high-finding/);
+  const ledger = f.read('agents/lifecycle.md');
+  for (const n of [1, 2]) assert.equal(ledger.split(`\n- Review: ${runId} code attempt ${n}\n`).length, 2, `one entry for attempt ${n}`);
+  assert.doesNotMatch(high.stdout, /lifecycle-entry\.mjs/, 'nothing is left to open or write');
   const before = f.tree(), again = close(f);
   assert.deepEqual([again.status, briefsMade(f), f.tree() === before], [2, 2, true]);
+  writeFileSync(join(f.root, 'agents/lifecycle.md'), ledger.replace(`- Review: ${runId} code attempt 2\n`, ''));
+  const lacking = close(f).stdout, command = /node \S*lifecycle-entry\.mjs external .*$/m.exec(lacking)?.[0];
+  assert.match(lacking, /code attempt 2 \(no entry\)/); assert.doesNotMatch(lacking, /code attempt 1 \(/);
+  assert.equal(spawnSync('sh', ['-c', command], { cwd: f.root }).status, 0, command); assert.doesNotMatch(close(f).stdout, /lifecycle-entry\.mjs/);
 });
 
 test('an archived batch whose record is damaged is refused while another is open, which keeps its one objection', async t => {

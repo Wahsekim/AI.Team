@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { LIFECYCLE, readLifecycle, lifecycleCounters, namesCounter, withCounter } from './lifecycle-counter.mjs';
 import { BATCH_FILE, oneLine, plain, given } from './batch-files.mjs';
@@ -6,6 +6,9 @@ import { updateLocked } from '../record-file.mjs';
 import { FINDINGS_FILE, readFindings, adoptFinding } from '../findings/record.mjs';
 import { readArchive } from './measures.mjs';
 import { historyOf } from './signals.mjs';
+import { linkedEntries } from './review-entries.mjs';
+import { externalAnswerOf } from './external-answer.mjs';
+import { USAGE_COUNTS } from './external-call-shapes.mjs';
 
 // An entry of agents/lifecycle.md as agents/lifecycle.template.md lays it out: its header, then its fields in this order,
 // a field's sub-bullets indented under it. The header never changes; a close fills the entry's own fields (rule 2).
@@ -39,26 +42,60 @@ const unfit = values => { const bad = Object.entries(values).find(([, value]) =>
 const METHOD = /^(none|[A-Za-z0-9][A-Za-z0-9._\/@-]*)[ \t]*(\(.*\))?[ \t]*(#.*)?$/;
 const COUNTER_TEXT = `a value would be read as the "Next NNN to assign" counter line: reword it; nothing was written`;
 
-// Appends the entry the counter numbers, with Status spawned, and advances the counter.
-export function openEntry({ instanceRoot, role, name, brief, method, estimate, subDecisions, ticket = 'none', review, model = 'per agents/roster.md', reasoning = 'per agents/roster.md', spawnedBy = 'PM', now = new Date() }) {
-  const bad = unfit({ role, name, brief, method, ticket, review, model, reasoning, spawnedBy });
-  if (bad) return refused(bad);
-  if (!count(estimate)) return refused(`--estimate is a whole number above zero, not ${plain(estimate)}: close computes the variance from it. For a reviewer call of a batch give the reviewer's estimate under reviewEstimate in ${BATCH_FILE}, also when the external reviewer answers it; for a call with none there, your own estimate. Nothing was written`);
-  if (count(subDecisions) === null) return refused('--sub-decisions is a whole number');
-  if (!METHOD.test(method)) return refused('--method is a method id or none, a reason may follow in parentheses (validate-team lifecycle-method: "- Method: <id> | none")');
+// reconcile-run.mjs holds this lock too, and names its process in the same way: every writer of the ledger reads and rewrites it whole.
+const LOCK = '.reconcile-lock', LOCK_POLL_MS = 20;
+const gone = pid => { try { process.kill(pid, 0); return false; } catch (error) { return error.code === 'ESRCH'; } };
+export function underLedger(instance, change, { waitMs = 0 } = {}) {
+  const lock = join(instance, LOCK), owner = join(lock, 'owner.json'), giveUp = Date.now() + waitMs;
+  for (;;) {
+    try { mkdirSync(lock); break; } catch (error) {
+      if (error.code !== 'EEXIST') return refused(`${lock} could not be made (${error.code}). Nothing was written`);
+      const pid = readJSON(owner)?.pid;
+      if (Number.isInteger(pid) && gone(pid)) { rmSync(lock, { recursive: true, force: true }); continue; }
+      if (Date.now() >= giveUp) return refused(`${lock} exists: a reconcile or another entry command is writing the ledger; run this after it ends. When none is running, remove that folder. Nothing was written`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK_POLL_MS);
+    }
+  }
+  try { writeFileSync(owner, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })); return change(); }
+  finally { rmSync(lock, { recursive: true, force: true }); }
+}
+
+// The ledger and the number its counter gives to the next entry, or why none can be appended.
+function placeIn(instanceRoot) {
   const text = readLifecycle(instanceRoot);
   if (text === null) return refused(`${LIFECYCLE} cannot be read`);
   const counters = lifecycleCounters(instanceRoot, text);
   if (counters.length !== 1) return refused(`${LIFECYCLE} has ${counters.length} "Next NNN to assign" lines: leave one, with the number of the next entry`);
-  const n = counters[0], lines = text.split('\n');
-  if (entriesOf(lines, n).length) return refused(`${LIFECYCLE} already has an entry [${NNN(n)}], the number its counter gives: set the counter to the entry after the last`);
+  const n = counters[0];
+  if (entriesOf(text.split('\n'), n).length) return refused(`${LIFECYCLE} already has an entry [${NNN(n)}], the number its counter gives: set the counter to the entry after the last`);
   const batch = readJSON(join(instanceRoot, BATCH_FILE));
   if (batch?.args?.nextLifecycleNumber === n) return refused(`The open batch ${plain(String(batch.runId))} holds the entries from [${NNN(n)}] until reconcile-run.mjs writes them: open this entry after that step`);
+  return { text, n };
+}
+const append = (instance, { text, n }, entry) => write(instance, withCounter(`${text.replace(/\n*$/, '\n\n')}${entry.join('\n')}\n`, n + 1));
+const fill = (instance, lines, block, status, close) => write(instance, [...lines.slice(0, block.start),
+  ...lines.slice(block.start, block.end + 1).map(line => line.startsWith('- Status:') ? `- Status: ${status}` : line), ...close, ...lines.slice(block.end + 1)].join('\n'));
+
+export const externalCommand = review => `node kit/scripts/lifecycle-entry.mjs external --instance <instance-root> --review "${review}"`;
+// Records that cannot be read do not keep the PM from an entry by hand.
+const answeredExternally = (instance, review) => { try { return externalAnswerOf(instance, review) !== null; } catch { return false; } };
+const kitWrites = review => refused(`The external reviewer answered ${plain(review)}: the kit writes its entry, from the records of the call, or closes the one that is open, with: ${externalCommand(review)}. Nothing was written`);
+
+// Appends the entry the counter numbers, with Status spawned, and advances the counter.
+export function openEntry({ instanceRoot, role, name, brief, method, estimate, subDecisions, ticket = 'none', review, model = 'per agents/roster.md', reasoning = 'per agents/roster.md', spawnedBy = 'PM', now = new Date() }) {
+  const bad = unfit({ role, name, brief, method, ticket, review, model, reasoning, spawnedBy });
+  if (bad) return refused(bad);
+  if (!count(estimate)) return refused(`--estimate is a whole number above zero, not ${plain(estimate)}: close computes the variance from it. For a reviewer call of a batch give the reviewer's estimate under reviewEstimate in ${BATCH_FILE}; for a call with none there, your own estimate. Nothing was written`);
+  if (count(subDecisions) === null) return refused('--sub-decisions is a whole number');
+  if (!METHOD.test(method)) return refused('--method is a method id or none, a reason may follow in parentheses (validate-team lifecycle-method: "- Method: <id> | none")');
+  if (answeredExternally(instanceRoot, review)) return kitWrites(review);
+  const place = placeIn(instanceRoot), { n } = place;
+  if (place.errors) return place;
   const entry = [`## [${NNN(n)}] ${name} (${role}) - ${stamp(now)}`, `- Ticket: ${ticket}`, `- Spawned by: ${spawnedBy}`, `- Brief: ${brief}`, `- Method: ${method}`,
     ...(review === undefined ? [] : [`- Review: ${review}`]), `- Model: ${model}`, `- Reasoning: ${reasoning}`, `- Estimated tokens: ${count(estimate)}`,
     `- Sub-decision count: ${count(subDecisions)}`, '- Status: spawned'];
   if (namesCounter(entry.join('\n'))) return refused(COUNTER_TEXT);
-  write(instanceRoot, withCounter(`${text.replace(/\n*$/, '\n\n')}${entry.join('\n')}\n`, n + 1));
+  append(instanceRoot, place, entry);
   return { entry: NNN(n), header: entry[0], next: NNN(n + 1) };
 }
 
@@ -99,6 +136,8 @@ export function closeEntry({ instanceRoot, entry, status, tokens, outcome, progr
   if (found.length !== 1) return refused(found.length ? `${LIFECYCLE} has ${found.length} entries [${NNN(n)}]: one header per entry, repair the ledger by hand` : `${LIFECYCLE} has no entry [${NNN(n)}]`);
   const block = found[0], was = fieldOf(lines, block, 'Status')?.split(/\s/)[0], estimate = count(fieldOf(lines, block, 'Estimated tokens'));
   if (!OPEN_STATUSES.includes(was)) return refused(`Entry [${NNN(n)}] is ${was === undefined ? 'without a Status line' : `already closed (Status: ${plain(was)})`}: nothing was written`);
+  const review = fieldOf(lines, block, 'Review')?.replace(/\s+#.*$/, '');
+  if (answeredExternally(instanceRoot, review)) return kitWrites(review);
   const filled = CLOSE_FIELDS.filter(name => fieldOf(lines, block, name) !== undefined);
   if (filled.length) return refused(`Entry [${NNN(n)}] already has ${filled.join(', ')}: close it by hand`);
   if (!estimate) return refused(`Entry [${NNN(n)}] has no Estimated tokens above zero to compute the variance from`);
@@ -114,8 +153,39 @@ export function closeEntry({ instanceRoot, entry, status, tokens, outcome, progr
   if (namesCounter(closeWith(wanted.map(() => 'A-000')).join('\n'))) return refused(COUNTER_TEXT);
   let ids = [];
   try { if (wanted.length) ids = adopt(instanceRoot, wanted, now.toISOString()); } catch (error) { return refused(`${FINDINGS_FILE}: ${plain(error?.message ?? error)}; nothing was written`); }
-  const close = closeWith(ids);
-  const body = lines.slice(block.start, block.end + 1).map(line => line.startsWith('- Status:') ? `- Status: ${status}` : line);
-  write(instanceRoot, [...lines.slice(0, block.start), ...body, ...close, ...lines.slice(block.end + 1)].join('\n'));
+  fill(instanceRoot, lines, block, status, closeWith(ids));
   return { entry: NNN(n), status, tokens: count(tokens), estimate, variance, ...(coach ? { adoptions: ids } : {}) };
+}
+
+// "none" keeps the call out of the variance scan (agents/pm.md step 10): its usage is in the provider's unit (ADR 0012, decision 23).
+const NOT_KIT_TOKENS = 'none (external call)';
+const isOpen = text => OPEN_STATUSES.includes(/^- Status: (\w+)/m.exec(text)?.[1]);
+function externalOutcome({ outcome, tickets, refusals }) {
+  if (outcome !== 'accepted') return `external report refused (${[...new Set(refusals.map(item => item.code))].join(', ')})`;
+  const passed = tickets.filter(item => item.verdict === 'passed').length;
+  return `external first answer accepted: ${passed} passed, ${tickets.length - passed} rejected`;
+}
+// The entry of a call the external reviewer answered, from the kit's records of it: closed when the PM opened one, left as it is
+// when it is closed, else appended opened and closed in one write, so that no stop leaves half of it.
+export function writeExternalEntry({ instanceRoot, review }) {
+  let answer; try { answer = externalAnswerOf(instanceRoot, review); } catch (error) { return refused(`The records of ${plain(review)} cannot be read: ${plain(error?.message ?? error)}. Nothing was written`); }
+  if (!answer) return refused(`There is no external answer on record for ${plain(review)}: --review is "<run id> <reviewer> attempt <n>", as its pm-decisions.md line names it. The entry of an internal reviewer's call is opened with open. Nothing was written`);
+  const { verdict, usage, startedAt } = answer, { runId, reviewer, attempt } = verdict, call = `${runId} ${reviewer} attempt ${attempt}`;
+  const linked = linkedEntries(instanceRoot).filter(entry => entry.id === runId && entry.reviewer === reviewer && entry.attempt === attempt), known = linked.find(entry => !isOpen(entry.text)) ?? linked[0];
+  if (known && !isOpen(known.text)) return { entry: /^\d+/.exec(known.text)[0], review: call, state: 'already closed' };
+  const status = verdict.outcome === 'accepted' ? 'completed' : 'failed';
+  const close = [`- Completed: ${stamp(new Date(verdict.judgedAt))}`, `- Tokens: ${NOT_KIT_TOKENS}`, `- Variance: ${NOT_KIT_TOKENS}`, `- Outcome: ${externalOutcome(verdict)}`, `- Progress: ${status === 'completed' ? 'yes' : 'no'}`,
+    '- Handoffs: none', `- Notes: first call in ${usage.unit}: ${USAGE_COUNTS.map(name => `${name} ${usage[name]}`).join(', ')}`];
+  if (known) {
+    const lines = (readLifecycle(instanceRoot) ?? '').split('\n'), number = /^\d+/.exec(known.text)[0], found = entriesOf(lines, Number(number));
+    const filled = found.length === 1 ? CLOSE_FIELDS.filter(name => fieldOf(lines, found[0], name) !== undefined) : [];
+    if (found.length !== 1 || filled.length) return refused(`Entry [${number}] of ${call} is open and ${filled.length ? `already has ${filled.join(', ')}` : `is not there once in ${LIFECYCLE}`}: repair it by hand. Nothing was written`);
+    fill(instanceRoot, lines, found[0], status, close);
+    return { entry: number, review: call, state: 'closed' };
+  }
+  const place = placeIn(instanceRoot);
+  if (place.errors) return place;
+  append(instanceRoot, place, [`## [${NNN(place.n)}] External reviewer (${reviewer}) - ${stamp(new Date(startedAt))}`, '- Ticket: none', '- Spawned by: rw-batch.mjs review-brief', `- Brief: batch review, brief ${verdict.briefAttempt}`,
+    '- Method: none', `- Review: ${call}`, '- Model: codex', `- Reasoning: ${NOT_KIT_TOKENS}`, `- Estimated tokens: ${NOT_KIT_TOKENS}`, '- Sub-decision count: 0', `- Status: ${status}`, ...close]);
+  return { entry: NNN(place.n), review: call, state: 'written' };
 }

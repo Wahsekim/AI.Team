@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { digest } from '../src/loop/contracts.mjs';
 import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { edits, engineRun } from './fixtures/router-worker/review.mjs';
@@ -69,6 +71,12 @@ test('finish runs nothing before every step of close is done, and names the one 
   entry(1); const ledgerFile = join(f.root, 'agents/lifecycle.md'); writeFileSync(ledgerFile, f.read('agents/lifecycle.md').replaceAll('- Status: spawned', '- Status: completed')); assert.doesNotMatch(after(), /lifecycle entries/);
   const parts = f.read('agents/lifecycle.md').split(/^(?=## \[)/m), rotated = part => /^- Review: /m.test(part); mkdirSync(join(f.root, 'agents/archive'), { recursive: true });
   writeFileSync(join(f.root, 'agents/archive/lifecycle-2026-12.md'), parts.filter(rotated).join('')); writeFileSync(ledgerFile, parts.filter(part => !rotated(part)).join('')); assert.doesNotMatch(after(), /lifecycle entries/, 'a rotated entry is still an entry');
+  // The archived answer of attempt 1 as one the external reviewer gave, with no entry.
+  const reviews = join(f.root, `batches/${runId}/reviews.json`), record = JSON.parse(readFileSync(reviews, 'utf8')), { digest: _was, ...body } = record.entries[0], external = { ...body, provider: 'codex' };
+  writeFileSync(reviews, JSON.stringify({ ...record, entries: [{ ...external, digest: digest(external) }, ...record.entries.slice(1)] }));
+  rmSync(join(f.root, 'agents/archive/lifecycle-2026-12.md')); writeFileSync(ledgerFile, parts.join('').replaceAll(`- Review: ${runId} `, '- Notes: ')); const lacking = after(), command = /node \S*lifecycle-entry\.mjs external .*$/m.exec(lacking)?.[0];
+  assert.match(lacking, /\(lifecycle-entry\.mjs\): code attempt 2 \(no entry\)\n/, 'the internal call alone is the PM\'s'); assert.match(lacking, /code attempt 1 \(no entry\): node /);
+  const wrote = spawnSync('sh', ['-c', command], { cwd: f.root, encoding: 'utf8' }); assert.equal(wrote.status, 0, wrote.stderr); assert.doesNotMatch(after(), /code attempt 1/);
   assert.equal(recordDelivery({ ...f.common, runId, state: 'abandoned', note: 'fixture' }).errors, undefined); assert.match(after(), /: DONE\n[\s\S]*abandoned is on record/);
 });
 
