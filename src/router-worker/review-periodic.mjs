@@ -60,21 +60,21 @@ const need = (condition, reason) => { if (!condition) throw new Refusal(reason);
 const exists = path => Boolean(lstatSync(path, { throwIfNoEntry: false }));
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const sealed = body => ({ ...body, digest: digest(body) });
-const refuse = (kind, error) => ({ errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The ${kind.label} could not be recorded: ${error?.code ?? error?.message}` }] });
+export const refuse = (kind, error) => ({ errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The ${kind.label} could not be recorded: ${error?.code ?? error?.message}` }] });
 const heading = (kind, reviewer, id, attempt) => `# ${kind.title}: ${reviewer}, ${kind.unit} ${id}, attempt ${attempt}`;
 const COMMANDS = commandsOf('periodic');
 // Why no batch opens while a review between batches is open.
 export const betweenOpen = (instance, id, smoke = false) => { const kind = kindOf(id); return `${kind.opener} (${plain(id)}) is not over: no batch${kind.besideSmoke ? ' but a smoke' : ''} opens until ${kind.waits} has an outcome. Brief it with: rw-batch.mjs ${kind.name}-brief${by(kind, '<reviewer>')} --instance <instance-root>, and judge it with: rw-batch.mjs ${kind.name}${by(kind, '<reviewer>')} --transcript <agent-*.jsonl> --instance <instance-root>${smoke ? ` A smoke batch waits for it too: it runs beside a periodic review only. rw-batch.mjs ${kind.name} --no-answer "<reason>"${by(kind, '<reviewer>')} --instance <instance-root> records one failed attempt and does not end the review: brief again after it, and a second failed attempt of the same reviewer is recorded as not obtained, which is an outcome.` : ''}${waitingOn(kind, instance, id, smoke)}`; };
+function waitsOf(kind, instance, id) {
+  const review = loadReview({ instance }), mine = linesOf(instance, kind).filter(line => line.id === id);
+  return stillOf(kind, instance, review, id).map(reviewer => {
+    const latest = briefsOf(instance, kind, reviewer, id).at(-1), briefed = latest && !mine.some(line => line.reviewer === reviewer && line.briefAttempt === latest.attempt);
+    return { reviewer, flag: by(kind, reviewer), briefed };
+  });
+}
 // Each reviewer the open review waits for, with its command. A record that cannot be read leaves the refusal without the list.
 function waitingOn(kind, instance, id, smoke) {
-  try {
-    const review = loadReview({ instance }), mine = linesOf(instance, kind).filter(line => line.id === id);
-    const waits = stillOf(kind, instance, review, id).map(reviewer => {
-      const latest = briefsOf(instance, kind, reviewer, id).at(-1), briefed = latest && !mine.some(line => line.reviewer === reviewer && line.briefAttempt === latest.attempt);
-      return { reviewer, flag: by(kind, reviewer), briefed };
-    });
-    return waitingText({ name: kind.name, still: kind.still, smoke, waits, byCommit: kind === KINDS.outside });
-  } catch { return ''; }
+  try { return waitingText({ name: kind.name, still: kind.still, smoke, waits: waitsOf(kind, instance, id), byCommit: kind === KINDS.outside }); } catch { return ''; }
 }
 
 // The default of a `{{NAME | default:X}}` placeholder that bootstrap left unfilled, or undefined when the value is not one.
@@ -324,7 +324,8 @@ export function scanDue(instance) {
   return { interval: SCAN_INTERVAL, pending, due: pending >= SCAN_INTERVAL };
 }
 
-function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = []) {
+// `recordOnly`: a needed brief is not written; its commits are returned, with those only --commit brings.
+function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordOnly = false) {
   try {
     const period = periodOf({ teamRoot, instanceRoot, reviewer }, kind), { instance, review, product, kept } = period;
     const { value: interval, source: intervalSource, note } = kind.intervalOf(instance);
@@ -367,6 +368,10 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = []) {
       if (!scope.length) { spotReview(); return noBrief('not-triggered', `NOT TRIGGERED: no brief; the review list gives ${reviewer} no path of ${spared.length} commit(s) made outside the kit (${some(spared.map(sha => sha.slice(0, 8)), ', ')}); ${later}`,
         decided, `No brief was made for ${reviewer}, and it is not to be dispatched: ${why}. The kit recorded it in ${kind.file}; ${later}. `); }
       if (spared.length) notice = `Not in this brief: ${why}. The kit records it with this review; ${later}.`;
+    }
+    if (recordOnly) {
+      const needed = scope.map(entry => entry.sha), found = outsideScope(instance, product, reviewer, []).map(entry => entry.sha);
+      return { needed, byName: needed.filter(sha => !found.includes(sha)) };
     }
     // One entry per ticket id; a ticket committed in two batches is read once, with both commits.
     const byTicket = new Map();
@@ -411,7 +416,12 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = []) {
 }
 export const periodicBrief = options => briefOf(KINDS.periodic, options);
 // `commits`: commit ids the PM names, such as those made before the first batch, which no batch record names.
-export const outsideBrief = ({ commits = [], ...options }) => briefOf(KINDS.outside, options, commits);
+export const outsideBrief = ({ commits = [], recordOnly = false, ...options }) => briefOf(KINDS.outside, options, commits, recordOnly);
+// Whom an open outside review waits for, and the commits it holds.
+export function outsideOpen(instance, id) {
+  const kind = KINDS.outside, kept = [...linesOf(instance, kind).filter(line => line.id === id), ...loadReview({ instance }).reviewers.flatMap(reviewer => briefsOf(instance, kind, reviewer, id))];
+  return { waits: waitsOf(kind, instance, id), commits: kept.flatMap(entry => entry.counted) };
+}
 export const scanBrief = options => briefOf(KINDS.scan, { ...options, reviewer: SCANNER });
 
 // The open review and this reviewer's latest brief, which no line has judged yet.

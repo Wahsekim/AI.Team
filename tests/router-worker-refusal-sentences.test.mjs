@@ -117,6 +117,56 @@ test('an outside review of commits the kit found goes on with the plain form, wh
   assert.equal(runListed(f, held, 'architect').outcome, 'nothing-to-review');
 });
 
+// The one call the refusal lists for every reviewer that has nothing to review, run word for word.
+function runRest(f, held) {
+  const form = /rw-batch\.mjs (outside-brief --instance) <instance-root>, with no reviewer/.exec(held);
+  assert.ok(form, held);
+  const cli = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...form[1].split(' '), f.root], { encoding: 'utf8' });
+  return { status: cli.status, stderr: cli.stderr, ...(cli.stdout ? JSON.parse(cli.stdout) : {}) };
+}
+const outcomesOf = f => f.lines('reviews/outside.jsonl').map(line => [line.reviewer, line.outcome]);
+
+test('one call records every reviewer with nothing to review, and the batch opens after the one review that was needed', async t => {
+  const f = live(t), common = { ...f.common, projectsRoot: f.projectsRoot }; await archivedOne(f); byHand(f, 'docs/notes.md');
+  const code = outsideBrief({ ...common, reviewer: 'code' }); assert.equal(code.errors, undefined);
+  const rest = runRest(f, await heldBy(f));
+  assert.equal(rest.status, 0, rest.stderr);
+  assert.deepEqual([rest.recorded, rest.toBrief], [[{ reviewer: 'security', outcome: 'not-triggered' }, { reviewer: 'architect', outcome: 'not-triggered' }], []]);
+  assert.match(rest.next, /^Still to review: code \(briefed, not judged\)/);
+  assert.deepEqual(outcomesOf(f), [['security', 'not-triggered'], ['architect', 'not-triggered']]);
+  assert.deepEqual(runRest({ ...f }, 'rw-batch.mjs outside-brief --instance <instance-root>, with no reviewer').recorded, [], 'a second call records nothing twice');
+  assert.equal(judgeOutside({ ...common, reviewer: 'code', transcript: transcriptOf(f, code) }).outcome, 'accepted');
+  assert.equal((await f.before(batchOf(ticket('US-99', ['src/next.js'])))).errors, undefined);
+});
+
+test('the one call records no reviewer that a commit requires, and gives the command that briefs it', async t => {
+  const f = live(t); await archivedOne(f); const sha = byHand(f, 'migrations/hand.sql');
+  assert.equal(outsideBrief({ ...f.common, reviewer: 'code' }).errors, undefined);
+  const rest = runRest(f, await heldBy(f));
+  assert.ok(!rest.recorded.some(entry => entry.reviewer === 'security'), JSON.stringify(rest));
+  assert.deepEqual(rest.toBrief.find(entry => entry.reviewer === 'security'), { reviewer: 'security', commits: [sha], command: outsideOf('outside-brief', 'security') });
+  assert.match(await heldBy(f), /security \(no brief waiting\)/, 'the batch still waits for it');
+});
+
+test('a commit named with --commit for one reviewer is not lost for another by the one call: its command names the commit', async t => {
+  const f = live(t), sha = byHand(f, 'migrations/early.sql'); await archivedOne(f);
+  assert.equal(outsideBrief({ ...f.common, reviewer: 'code', commits: [sha] }).errors, undefined);
+  const rest = runRest(f, await heldBy(f)), security = rest.toBrief.find(entry => entry.reviewer === 'security');
+  assert.deepEqual([security.commits, security.command, security.withoutThem], [[sha], outsideOf('outside-brief', 'security', sha), outsideOf('outside-brief', 'security')]);
+  assert.ok(!rest.recorded.some(entry => entry.reviewer === 'security'));
+});
+
+test('the one call records nothing when a commit of the review was amended away, and when no outside review is open', async t => {
+  const f = live(t); await archivedOne(f); byHand(f, 'migrations/hand.sql');
+  const early = runRest(f, 'rw-batch.mjs outside-brief --instance <instance-root>, with no reviewer');
+  assert.equal(early.status, 2); assert.match(JSON.stringify(early.errors ?? early.stderr), /No outside review is open.*outside-brief --reviewer <reviewer>/);
+  assert.equal(outsideBrief({ ...f.common, reviewer: 'code' }).errors, undefined);
+  const held = await heldBy(f); git(f.product, 'commit', '-q', '--amend', '-m', 'amended');
+  const rest = runRest(f, held);
+  assert.equal(rest.status, 2); assert.match(JSON.stringify(rest.errors ?? rest.stderr), /is not on the branch.*brief each reviewer by name/i);
+  assert.deepEqual(outcomesOf(f), []);
+});
+
 test('the refusal is no longer for an outside review of 50 commits than for one of a single commit', async t => {
   const lengthOf = async n => {
     const f = live(t), branch = git(f.product, 'symbolic-ref', 'HEAD').trim(), from = git(f.product, 'rev-parse', 'HEAD').trim();

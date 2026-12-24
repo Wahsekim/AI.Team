@@ -298,9 +298,9 @@ accepted report is a finding for the PM to file. Detail:
 
 **Commits made outside a batch** (attended work, a receipt's
 `outsideCommits`) are reviewed between batches, once, before the push, over
-all of them: `outside-brief --reviewer R` for each reviewer, then `outside`,
-as `periodic` above. One brief holds every commit that triggers R, each with
-its diff; when none does, the kit records `not-triggered`: dispatch nothing.
+all of them: `outside-brief --reviewer R` for one, `outside-brief` with no
+reviewer to record those with nothing to review, then `outside`, as `periodic`.
+One brief holds R's commits and diffs; with none, dispatch nothing.
 A commit made before the first batch is named with `--commit <sha>`. They
 count toward the periodic review. Detail:
 [Outside review](batch-reference.md#outside-review).

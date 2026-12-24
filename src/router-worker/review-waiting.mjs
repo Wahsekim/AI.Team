@@ -8,5 +8,6 @@ export function waitingText({ name, still, smoke, waits, byCommit }) {
     : `${reviewer} (no brief waiting): ${briefWith(flag)}${byCommit ? `, or ${briefWith(flag, ' --commit <sha>')}` : ''}`);
   const how = byCommit ? '. The plain form reads the commits the kit finds by itself, and records nothing-to-review as the outcome when it finds none. The form with --commit adds the commit it names. Each commit named with --commit in an earlier brief of this review is named again, by the id it has now, for every reviewer that is to read it'
     : '; a brief command that finds nothing to review records that as the outcome';
-  return `${smoke ? '' : '.'} Still ${still}: ${listed.join('; ')}. A reviewer with no brief waiting is briefed first${how}`;
+  const rest = byCommit && waits.some(entry => !entry.briefed) ? ` One call for every reviewer with no brief waiting: rw-batch.mjs ${name}-brief --instance <instance-root>, with no reviewer, records each one that has nothing to review and gives the command of each other one.` : '';
+  return `${smoke ? '' : '.'}${rest} Still ${still}: ${listed.join('; ')}. A reviewer with no brief waiting is briefed first${how}`;
 }
