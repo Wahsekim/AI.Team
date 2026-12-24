@@ -19,6 +19,7 @@ import { renderScan, deriveScan, scanSaid } from './scan.mjs';
 import { decisionsOf } from './scan-decisions.mjs';
 import { isSmoke } from './smoke-verify.mjs';
 import { isSmokeNote } from './smoke-plan.mjs';
+import { waitingText, onlyNamed } from './review-waiting.mjs';
 import { deliveryOf } from './batch-deliver.mjs';
 
 // ADR 0011, decision 7: every HARDENING_INTERVAL committed tickets, Security once and Architect once read what was
@@ -67,12 +68,21 @@ export const betweenOpen = (instance, id, smoke = false) => { const kind = kindO
 // Each reviewer the open review waits for, with its command. A record that cannot be read leaves the refusal without the list.
 function waitingOn(kind, instance, id, smoke) {
   try {
-    const mine = linesOf(instance, kind).filter(line => line.id === id), listed = stillOf(kind, instance, loadReview({ instance }), id).map(reviewer => {
+    const review = loadReview({ instance }), mine = linesOf(instance, kind).filter(line => line.id === id), named = kind === KINDS.outside ? namedIn(instance, review.reviewers, id, mine) : [];
+    const waits = stillOf(kind, instance, review, id).map(reviewer => {
       const latest = briefsOf(instance, kind, reviewer, id).at(-1), briefed = latest && !mine.some(line => line.reviewer === reviewer && line.briefAttempt === latest.attempt);
-      return `${reviewer} (${briefed ? 'briefed, not judged' : 'no brief waiting'}): rw-batch.mjs ${kind.name}${briefed ? '' : '-brief'}${by(kind, reviewer)}${briefed ? ' --transcript <agent-*.jsonl>' : ''} --instance <instance-root>`;
+      return { reviewer, flag: by(kind, reviewer), briefed, commits: named?.length ? named.filter(sha => !outsideJudged(instance, reviewer).judged.has(sha)) : [] };
     });
-    return listed.length ? `${smoke ? '' : '.'} Still ${kind.still}: ${listed.join('; ')}. A reviewer with no brief waiting is briefed first; a brief command that finds nothing to review records that as the outcome` : '';
+    return waitingText({ name: kind.name, still: kind.still, smoke, waits, untold: !named });
   } catch { return ''; }
+}
+// The commits an open outside review reads that only --commit brought in; null when its records do not tell.
+function namedIn(instance, reviewers, id, mine) {
+  try {
+    const { productRoot } = readBoundary(instance);
+    return onlyNamed(new Set(foundOf(instance)), reviewers.map(reviewer => ({ before: beforeReviewer(instance, productRoot, reviewer),
+      shas: [...briefsOf(instance, KINDS.outside, reviewer, id), ...mine.filter(line => line.reviewer === reviewer)].flatMap(entry => entry.counted) })));
+  } catch { return null; }
 }
 
 // The default of a `{{NAME | default:X}}` placeholder that bootstrap left unfilled, or undefined when the value is not one.
@@ -101,16 +111,19 @@ export function archivedCommits(instance, id) {
 const archivesOf = instance => { try { return readdirSync(join(instance, ARCHIVE)).filter(id => !id.startsWith('.')); } catch { return []; } };
 // An entry for a commit made outside the kit, which no ticket names.
 const outsideEntry = sha => ({ ticket: `commit-${sha.slice(0, 12)}`, sha, runId: null });
-// The commits made outside the kit that the kit knows of, oldest first: those each archived batch froze when it opened, those on
-// the branch since the newest archived batch, and those the PM named for an outside review that reached an outcome.
-function outsideOf(instance, kitShas = new Set()) {
+// The commits made outside the kit that it finds by itself, oldest first: those each archived batch froze when it opened, and
+// those on the branch since the newest archived batch.
+function foundOf(instance) {
   const frozen = archivesOf(instance).map(id => readJSON(join(instance, ARCHIVE, id, 'batch.json'))).filter(record => intact(record, 'batch-open') && Array.isArray(record.outsideCommits?.commits))
     .sort((a, b) => a.openedAt.localeCompare(b.openedAt)).flatMap(record => record.outsideCommits.commits);
   const product = readJSON(join(instance, MODE_FILE))?.spec?.project?.productRoot, now = typeof product === 'string' ? outsideNow(instance, product) : { commits: [] };
   need(now.commits || now.reason === NO_BATCH_ON_BRANCH, `The commits made on the product outside the kit since the newest batch cannot be counted (${now.reason}), and none may go uncounted for the periodic review. Fix that, then run the command again`);
-  const since = now.commits ?? [];
-  const named = linesOf(instance, KINDS.outside).filter(line => FINAL.includes(line.outcome)).flatMap(line => line.counted);
-  return [...new Set([...frozen, ...since, ...named])].filter(sha => SHA.test(sha) && !kitShas.has(sha)).map(outsideEntry);
+  return [...frozen, ...(now.commits ?? [])];
+}
+// Those the kit knows of: with them, those the PM named for an outside review that reached an outcome.
+function outsideOf(instance, kitShas = new Set()) {
+  const found = foundOf(instance), named = linesOf(instance, KINDS.outside).filter(line => FINAL.includes(line.outcome)).flatMap(line => line.counted);
+  return [...new Set([...found, ...named])].filter(sha => SHA.test(sha) && !kitShas.has(sha)).map(outsideEntry);
 }
 // Every ticket the kit committed, oldest batch first, each commit once; then every commit made outside the kit.
 function committedOf(instance) {

@@ -1,21 +1,30 @@
 // A refusal of a batch command says what is missing and what to run next, so that the PM spends no turn finding out.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { markNotMetered, settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { afterBatch } from '../src/router-worker/batch-close.mjs';
-import { outsideBrief, judgeOutside, recordOutsideNoAnswer } from '../src/router-worker/review-periodic.mjs';
+import { outsideBrief, judgeOutside, recordOutsideNoAnswer, planOutsideBaseline } from '../src/router-worker/review-periodic.mjs';
 import { git, beforeBatch } from './fixtures/router-worker/standing-team.mjs';
 import { refusal, ticket, batchOf, live, runBatch, engineRun, edits, transcriptOf, codePassed, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 const ONE = [ticket('US-01', ['src/list/a.js'])];
 const reasons = result => (result.errors ?? []).map(error => error.reason);
 const byHand = (f, path, text = 'ok\n') => { mkdirSync(join(f.product, path, '..'), { recursive: true }); writeFileSync(join(f.product, path), text); git(f.product, 'add', '--', path); git(f.product, 'commit', '-q', '-m', `add ${path} by hand`); return git(f.product, 'rev-parse', 'HEAD').trim(); };
-const outsideOf = (command, reviewer) => `rw-batch.mjs ${command} --reviewer ${reviewer}${command === 'outside' ? ' --transcript <agent-*.jsonl>' : ''} --instance <instance-root>`;
+const outsideOf = (command, reviewer, sha) => `rw-batch.mjs ${command} --reviewer ${reviewer}${command === 'outside' ? ' --transcript <agent-*.jsonl>' : ''}${sha ? ` --commit ${sha}` : ''} --instance <instance-root>`;
+const heldBy = async f => { const held = refusal(await f.before(batchOf(ticket('US-99', ['src/next.js'])))); assert.equal(held.code, 'BATCH_REFUSED'); return held.reason; };
+const archivedOne = async f => { const { open } = await runBatch(f, ONE, edits(['src/list/a.js'])); codeReviewed(f); assert.equal(f.commit().errors, undefined); assert.equal(markNotMetered({ ...f.common, reason: 'fixture', runId: open.runId }).errors, undefined); };
+// Runs the brief command the refusal lists for this reviewer, word for word.
+const runListed = (f, reason, reviewer) => {
+  const words = new RegExp(`${reviewer} \\(no brief waiting\\): rw-batch\\.mjs (outside-brief .*?--instance) <instance-root>`).exec(reason)[1].split(' ');
+  const run = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...words, f.root], { encoding: 'utf8' }); assert.equal(run.status, 0, run.stdout + run.stderr);
+  const brief = /Your brief is the file (\S+\.md)/.exec(run.stdout)?.[1];
+  return brief ? { brief } : { outcome: JSON.parse(f.read('reviews/outside.jsonl').trim().split('\n').at(-1)).outcome };
+};
 
 test('before, held by an outside review, names each reviewer with no outcome and the command each one waits for', async t => {
   const f = live(t), { open } = await runBatch(f, ONE, edits(['src/list/a.js']));
@@ -48,6 +57,46 @@ test('before, held by an outside review, names each reviewer with no outcome and
   assert.match(refusal(await next()).reason, /security \(briefed, not judged\)/, 'the verdict of an earlier review judges no brief of this one');
   accept('security', second); accept('architect', brief('architect')); accept('code', brief('code'));
   assert.equal((await next()).errors, undefined, 'with every outcome the batch opens, as before');
+});
+
+test('before, held by an outside review of a commit only --commit finds, lists each brief command with that --commit', async t => {
+  const f = live(t), sha = byHand(f, 'src/early.js'), common = { ...f.common, projectsRoot: f.projectsRoot };
+  const code = outsideBrief({ ...common, reviewer: 'code', commits: [sha.slice(0, 10)] }); assert.equal(code.errors, undefined);
+  const held = await heldBy(f);
+  assert.ok(held.includes(`Still to review: security (no brief waiting): ${outsideOf('outside-brief', 'security', sha)}; architect (no brief waiting): ${outsideOf('outside-brief', 'architect', sha)}; code (briefed, not judged): ${outsideOf('outside', 'code')}`), held);
+  assert.doesNotMatch(held, /finds nothing to review/);
+  assert.match(readFileSync(runListed(f, held, 'architect').brief, 'utf8'), new RegExp(sha.slice(0, 12)));
+  assert.equal(recordOutsideNoAnswer({ ...common, reviewer: 'code', reason: 'no report' }).outcome, 'refused');
+  assert.match(readFileSync(runListed(f, await heldBy(f), 'code').brief, 'utf8'), new RegExp(sha.slice(0, 12)), 'after a failed attempt too');
+});
+
+test('a commit older than every reviewer is listed with --commit when the review was started with it', async t => {
+  const f = live(t); await archivedOne(f);
+  const sha = byHand(f, 'migrations/old.sql');
+  for (const reviewer of ['security', 'architect', 'code']) planOutsideBaseline({ instance: f.root, product: f.product, reviewer }).write();
+  const security = outsideBrief({ ...f.common, reviewer: 'security', commits: [sha] }); assert.equal(security.errors, undefined);
+  assert.equal(judgeOutside({ ...f.common, reviewer: 'security', transcript: transcriptOf(f, security), projectsRoot: f.projectsRoot }).outcome, 'accepted');
+  const made = runListed(f, await heldBy(f), 'architect'); assert.ok(made.brief, `no brief: ${made.outcome} was recorded`);
+  assert.match(readFileSync(made.brief, 'utf8'), new RegExp(sha.slice(0, 12)));
+});
+
+test('an outside review of commits the kit found lists the plain command, which records that a reviewer has nothing to review', async t => {
+  const f = live(t); await archivedOne(f); byHand(f, 'src/later.js');
+  assert.equal(outsideBrief({ ...f.common, reviewer: 'architect' }).outcome, 'not-triggered');
+  assert.equal(outsideBrief({ ...f.common, reviewer: 'code' }).errors, undefined);
+  const held = await heldBy(f);
+  assert.ok(held.includes(`architect (no brief waiting): ${outsideOf('outside-brief', 'architect')}`), held);
+  assert.match(held, /A reviewer with no brief waiting is briefed first; a brief command that finds nothing to review records that as the outcome$/); assert.doesNotMatch(held, /--commit/);
+  assert.equal(runListed(f, held, 'architect').outcome, 'nothing-to-review');
+});
+
+test('when no record tells what an open outside review reads, the refusal gives both forms and when each applies', async t => {
+  const f = live(t), sha = byHand(f, 'src/early.js');
+  assert.equal(outsideBrief({ ...f.common, reviewer: 'code', commits: [sha] }).errors, undefined);
+  rmSync(join(f.root, 'rw-outside-review-code.json'));
+  const held = await heldBy(f);
+  assert.ok(held.includes(`architect (no brief waiting): ${outsideOf('outside-brief', 'architect')}, or ${outsideOf('outside-brief', 'architect', '<sha>')}`), held);
+  assert.match(held, /records do not tell whether this review was started with --commit.*if it was, each reviewer needs the same --commit/); assert.doesNotMatch(held, /finds nothing to review/);
 });
 
 test('settle --run of a batch still open in the team names the step that archives it', async t => {
