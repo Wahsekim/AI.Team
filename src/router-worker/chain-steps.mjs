@@ -1,0 +1,87 @@
+import { join } from 'node:path';
+import { ARCHIVE, RETURN_FILE } from './batch-files.mjs';
+import { FINAL } from './batch-deliver.mjs';
+
+// The steps of a batch after the engine, in the order of the runbook ("The order of a batch"), judged on a state of chain-state.mjs.
+// { name, command: 'close' | 'finish', runbook: the row of that order, applies(s), argv(s, o): the script and its arguments,
+//   done(s, o), soft(s, exit): an exit other than 0 the records explain, stop(s): { why, digest, show } | null, show: paths into s }
+// `o`: what the PM gives: root, result, attestation, observer, coverage, q3, q4, notes, agents (id by reviewer), notVerified, session, meter,
+//   pushed (<remote>/<branch>), pipeline ('passed' | 'failed'), merged (true or a ref), note.
+// `digest` in a stop: of the record the stop was read from. A part of the state that is unknown is never done and still applies.
+
+// The one stop no record holds: measure-spawn.mjs names an agent that has not finished on standard error only.
+export const FROM_OUTPUT = 'output';
+
+const always = () => true, never = () => false, none = () => null;
+const read = part => part.state === 'read';
+const batch = (command, o, ...rest) => ['rw-batch.mjs', command, '--instance', o.root, ...rest];
+const given = (flag, value) => value === undefined ? [] : [flag, value];
+const proposing = limits => (limits ?? []).filter(entry => Object.keys(entry.proposal ?? {}).length);
+const step = fields => Object.freeze({ applies: always, soft: never, stop: none, show: [], ...fields });
+
+// The owner to-dos `after` records are those of a boundary not restored, which is a finding, and of a proposed limit.
+function afterStop({ after }) {
+  if (!read(after)) return null;
+  const { digest, holdAll, findings } = after.record, limits = proposing(after.record.limits), stuck = (after.record.setAside ?? []).filter(entry => entry.state === 'in-tree');
+  const why = holdAll ? 'all-held' : findings.length ? 'finding' : limits.length ? 'limit' : stuck.length ? 'stuck' : null;
+  return why && { why, digest, show: { findings, limits, stuck } };
+}
+
+const judged = ({ brief, verdict }) => verdict !== null && (verdict.outcome !== 'refused' || !brief || verdict.briefAttempt === brief.attempt);
+// A refused report needs another brief; one not judged yet is not made again.
+const briefed = review => read(review) && (judged(review) ? review.verdict.outcome !== 'refused' : review.route === 'internal');
+const briefStop = review => read(review) && review.failedRuns.length ? { why: 'verification-failed', digest: review.brief.digest, show: { failedRuns: review.failedRuns } } : null;
+function reviewStop(review) {
+  if (!read(review) || !judged(review)) return null;
+  const { verdict, dialogue, failedRuns } = review, { tickets, refusals } = verdict, stopped = (why, digest = verdict.digest) => ({ why, digest, show: { tickets, refusals, failedRuns } });
+  if (dialogue.state === 'objected') return stopped('objected', dialogue.digest);
+  if (verdict.outcome !== 'accepted') return stopped(verdict.outcome);
+  if (verdict.provisional && tickets.some(item => item.verdict === 'rejected')) return stopped('high-finding');
+  if (verdict.provisional && tickets.some(item => item.item === 'AMBER')) return stopped('amber');
+  return briefStop(review);
+}
+
+function settleStop({ settlement }) {
+  if (!read(settlement)) return null;
+  const { digest, status, findings } = settlement.record, limits = proposing(settlement.record.limits);
+  const why = status === 'review' ? 'review' : limits.length ? 'limit' : null;
+  return why && { why, digest, show: { findings, limits } };
+}
+
+const reviewing = s => !s.aborted;
+const delivering = s => s.committed !== 0;
+const lastIn = (s, states) => read(s.delivery) && states.includes(s.delivery.record.state);
+const deliver = (s, o, state, ...rest) => batch('deliver', o, '--run', s.runId, '--state', state, ...rest);
+
+const STEPS = Object.freeze([
+  step({ name: 'after', command: 'close', runbook: 3, argv: (s, o) => ['rw-batch.mjs', 'after', o.result, '--instance', o.root, '--receipt'],
+    done: s => read(s.after), soft: (s, exit) => exit === 2 && read(s.after), stop: afterStop, show: ['after.record.tickets', 'after.record.commits', 'after.record.next'] }),
+  step({ name: 'attest', command: 'close', runbook: 4, done: s => s.reconciled,
+    argv: (s, o) => ['rw-batch.mjs', 'attest', o.attestation, '--instance', o.root, '--observer', o.observer, '--coverage', o.coverage, ...(o.q3 ?? []).flatMap(event => ['--q3', event]), ...(o.q4 ?? []).flatMap(event => ['--q4', event]),
+      ...given('--notes', o.notes), ...(s.open ? [] : ['--run', s.runId])] }),
+  step({ name: 'reconcile', command: 'close', runbook: 4, done: s => s.reconciled,
+    argv: (s, o) => ['reconcile-run.mjs', s.open ? join(o.root, RETURN_FILE) : join(o.root, ARCHIVE, s.runId, 'return.json'), o.root, '--monitoring', o.attestation] }),
+  reviewer => step({ name: `brief-${reviewer}`, command: 'close', runbook: 5, applies: reviewing, argv: (s, o) => batch('review-brief', o, '--reviewer', reviewer),
+    done: s => briefed(s.reviews[reviewer]), stop: s => briefStop(s.reviews[reviewer]), show: [`reviews.${reviewer}.brief.attempt`, `reviews.${reviewer}.route`] }),
+  reviewer => step({ name: `review-${reviewer}`, command: 'finish', runbook: 5, applies: reviewing, argv: (s, o) => batch('review', o, '--reviewer', reviewer, '--agent', o.agents[reviewer]),
+    done: s => read(s.reviews[reviewer]) && judged(s.reviews[reviewer]), stop: s => reviewStop(s.reviews[reviewer]), show: [`reviews.${reviewer}.verdict.attempt`, `reviews.${reviewer}.verdict.tickets`] }),
+  step({ name: 'resolve', command: 'finish', runbook: 5, applies: s => reviewing(s) && s.flagged !== false, argv: (s, o) => batch('resolve', o), done: s => read(s.resolution),
+    stop: ({ resolution }) => read(resolution) && resolution.record.removed.length ? { why: 'held', digest: resolution.record.digest, show: { held: resolution.record.removed, commits: resolution.record.commits } } : null,
+    show: ['resolution.record.removed', 'resolution.record.commits', 'resolution.record.failedAtBrief'] }),
+  step({ name: 'commit', command: 'finish', runbook: 6, applies: s => reviewing(s) && !(read(s.after) && s.after.record.holdAll), argv: (s, o) => batch('commit', o, ...given('--not-verified', o.notVerified)),
+    done: s => read(s.commit) && !s.inRoot, show: ['commit.record.commits', 'commit.record.branch', 'commit.record.verification.committedTree', 'commit.record.left'] }),
+  step({ name: 'measure', command: 'finish', runbook: 7, argv: (s, o) => ['measure-spawn.mjs', o.session, '--json'], done: s => read(s.settlement), stop: FROM_OUTPUT }),
+  step({ name: 'settle', command: 'finish', runbook: 7, argv: (s, o) => ['rw-batch.mjs', 'settle', o.meter, '--instance', o.root, '--run', s.runId, '--receipt'], done: s => read(s.settlement), stop: settleStop,
+    show: ['settlement.record.status', 'settlement.record.tickets', 'settlement.record.upkeep'] }),
+  step({ name: 'pushed', command: 'finish', runbook: 10, applies: delivering, argv: (s, o) => deliver(s, o, 'pushed', '--ref', o.pushed),
+    done: s => lastIn(s, ['pushed', 'pipeline-passed', ...FINAL]), show: ['delivery.record.state', 'delivery.record.ref'] }),
+  // Before a push there is no pipeline to record; after one that failed, only the other result, or the same after a new push.
+  step({ name: 'pipeline', command: 'finish', runbook: 10, applies: s => delivering(s) && s.delivery.state !== 'absent', argv: (s, o) => deliver(s, o, `pipeline-${o.pipeline}`),
+    done: (s, o = {}) => lastIn(s, ['pipeline-passed', `pipeline-${o.pipeline}`, ...FINAL]), show: ['delivery.record.state'],
+    stop: s => lastIn(s, ['pipeline-failed']) ? { why: 'pipeline-failed', digest: s.delivery.record.digest, show: {} } : null }),
+  step({ name: 'merged', command: 'finish', runbook: 10, applies: delivering, argv: (s, o) => deliver(s, o, 'merged', ...given('--ref', typeof o.merged === 'string' ? o.merged : undefined), ...given('--note', o.note)),
+    done: s => lastIn(s, FINAL), show: ['delivery.record.state', 'delivery.record.evidence.verified'] }),
+]);
+
+// The table for one batch: a step per reviewer stands once for each reviewer the state names.
+export const stepsOf = s => STEPS.flatMap(entry => typeof entry === 'function' ? s.reviewers.map(entry) : [entry]);
