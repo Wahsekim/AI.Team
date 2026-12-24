@@ -7,11 +7,7 @@ import { flat, short, typed, wordsOf } from './chain-summary.mjs';
 // The walk both chains share: read the state, take the next step, look for its stop, run its command. It prints nothing.
 export const pastOf = (step, stop) => `${step.name}:${short(stop.digest)}`;
 export const reviewStop = (s, reviewer) => stepsOf(s).find(step => step.name === `review-${reviewer}`)?.stop(s) ?? null;
-// A stop is over once a later step of the whole batch is done; another reviewer's step says nothing of it.
-export function over(step, s, o) {
-  const steps = stepsOf(s), later = steps.slice(steps.findIndex(entry => entry.name === step.name) + 1);
-  return later.some(entry => !entry.reviewer && entry.applies(s) && entry.done(s, o));
-}
+export const over = ({ name }, s) => stepsOf(s).find(step => step.name === name).ended(s);
 
 // The agents a meter saw start and not finish. One with no word on that is a warning of measure-spawn.mjs only.
 function unfinishedIn(file) {
@@ -25,24 +21,29 @@ async function runStep(step, s, { o, commands }) {
   const place = stepsOf(s).findIndex(entry => entry.name === step.name) + 1, folder = commands.claim(), meter = join(folder, 'METER.json');
   const line = step.argv(s, { ...o, attestation: join(folder, 'ATTESTATION.json'), meter });
   const ran = await commands.run(`${String(place).padStart(2, '0')}-${step.name}`, line, step.stop === FROM_OUTPUT ? meter : undefined);
-  return { ...ran, words: wordsOf(ran.stderr), command: `command: ${flat(typed(line))}` };
+  return { ...ran, words: wordsOf(ran.stderr), command: `command: ${flat(typed(line, o.as))}` };
 }
 
 // `steps(s)`: the chain's own steps; `passes(why)`: whether --past may pass that stop; `enter(step, s, { ran, stop, skipped })`: told of each step;
 // `gathers(step)`: its stop waits until the steps like it are through; `wants(step, s)`: the stop of a step the PM gave nothing to run with.
 // Resolves to { end, s, step, ... }: 'ended'; 'stopped' with stops: [{ step, stop, ran }]; 'failed' with reason, code, ran and conflict; 'signal'.
 export async function walk({ o, read, steps, commands, passes, enter, gathers = () => false, wants = () => null }) {
-  const stops = [], made = new Set();
+  const stops = new Map(), entered = new Set(), made = new Set(), stopped = s => ({ end: 'stopped', s, stops: [...stops.values()] });
   const pending = (step, s, ran) => { const stop = stopOf(step, s, ran); return stop && !(passes(stop.why) && o.past.includes(pastOf(step, stop))) ? stop : null; };
-  for (let i = 0; ; i++) {
+  // A verdict can come or change while the walk is elsewhere: every gathered stop is looked for again on the state the next command starts from.
+  const recheck = s => { for (const step of steps(s).filter(entry => gathers(entry) && entry.applies(s) && !over(entry, s))) {
+    const stop = pending(step, s); if (stop) stops.set(step.name, { ...stops.get(step.name), step, stop }); } };
+  for (;;) {
     let s = read(), ran = null;
-    const step = steps(s)[i], failed = (reason, code, more) => ({ end: 'failed', s, step, reason, code, ran, ...more });
-    if (stops.length && !(step && gathers(step))) return { end: 'stopped', s, stops };
+    const step = steps(s).find(entry => !entered.has(entry.name)), failed = (reason, code, more) => ({ end: 'failed', s, step, reason, code, ran, ...more });
+    if (!(step && gathers(step))) recheck(s);
+    if (stops.size && !(step && gathers(step))) return stopped(s);
     if (!step) return { end: 'ended', s, made };
+    entered.add(step.name);
     if (!step.applies(s)) { enter(step, s, { skipped: true }); continue; }
     const conflict = step.conflict(s, o);
     if (conflict) return failed(conflict, 1, { conflict });
-    let stop = over(step, s, o) ? null : pending(step, s);
+    let stop = over(step, s) ? null : pending(step, s);
     if (!stop && !step.done(s, o)) {
       const refused = step.refuse(s);
       if (refused) return failed(refused, 2);
@@ -57,8 +58,8 @@ export async function walk({ o, read, steps, commands, passes, enter, gathers = 
       }
     }
     enter(step, s, { ran, stop });
-    if (stop) stops.push({ step, stop, ran });
-    if (stop && !gathers(step)) return { end: 'stopped', s, stops };
+    if (stop) stops.set(step.name, { step, stop, ran });
+    if (stop && !gathers(step)) return stopped(s);
     if (commands.stopped()) return { end: 'signal', s, step, signal: commands.stopped() };
   }
 }

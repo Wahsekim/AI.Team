@@ -13,7 +13,7 @@ import { KitError } from './kit-error.mjs';
 
 // `finish`: the steps from the reviewers' answers to the settlement, each run as the command a PM types.
 const REVIEW = /^([a-z][a-z0-9-]*)=(\S+)$/, PAST = /^([a-z][a-z0-9-]*):[0-9a-f]{8}$/;
-const DELIVERY = ['pushed', 'pipeline', 'merged'];
+const DELIVERY = ['pushed', 'pipeline', 'merged'], LONG_ROOT = 100;
 
 function parse(argv) {
   const single = { '--run': 'run', '--instance': 'root', '--session': 'session', '--not-verified': 'notVerified' }, o = { agents: {}, past: [] }, passed = new Set();
@@ -25,7 +25,12 @@ function parse(argv) {
     else if (Object.hasOwn(single, flag) && o[single[flag]] === undefined) o[single[flag]] = value;
     else return null;
   }
-  return o.run && o.root && o.session ? { ...o, root: resolve(o.root), session: resolve(o.session) } : null;
+  return o.run && o.root && o.session ? { ...o, root: resolve(o.root), session: resolve(o.session), as: { [resolve(o.session)]: o.session } } : null;
+}
+// Every line repeats the path of the instance: a long one is said once, and the lines are then those of a PM that stands in it.
+function nearer(o) {
+  if (shown(o.root).length <= LONG_ROOT || !existsSync(o.root)) return o;
+  process.chdir(o.root); return { ...o, root: process.cwd(), as: {}, moved: true };
 }
 
 const finishing = s => stepsOf(s).filter(step => step.command === 'finish' && !DELIVERY.includes(step.name));
@@ -52,9 +57,9 @@ function lineOf(s, o, pasts) {
   const reviews = steps.filter(step => step.reviewer && !steps.find(entry => entry.name === 'resolve').done(s, o)).flatMap(step => {
     const again = s.reviews[step.reviewer].verdict?.outcome === 'refused' && step.done(s, o);
     return again || open(step) ? ['--review', `${step.reviewer}=${again ? '<agent id>' : o.agents[step.reviewer] ?? '<agent id>'}`] : []; });
-  const kept = pasts.filter(past => !unfit(past, s, o) && !over({ name: past.split(':')[0] }, s, o));
-  const line = typed(['rw-batch.mjs', 'finish', '--run', s.runId, '--instance', o.root, '--session', o.session, ...reviews, ...kept.flatMap(past => ['--past', past])]);
-  return orNamed(line, `the same finish command, with ${kept.length ? kept.map(past => `--past ${past}`).join(' ') : 'no --past'}`);
+  const kept = pasts.filter(past => !unfit(past, s, o) && !over({ name: past.split(':')[0] }, s));
+  const line = typed(['rw-batch.mjs', 'finish', '--run', s.runId, '--instance', o.root, '--session', o.session, ...reviews, ...kept.flatMap(past => ['--past', past])], o.as);
+  return orNamed(line, `the same finish command${o.moved ? ' from the folder you ran it in' : ''}, with ${kept.length ? kept.map(past => `--past ${past}`).join(' ') : 'no --past'}`);
 }
 
 const someOf = (names, count, where) => `${names.slice(0, count).join(', ')}${names.length > count ? ` and ${names.length - count} more in ${where}` : ''}`;
@@ -103,14 +108,15 @@ function yoursOf(s, o, warned) {
 }
 
 export async function runFinish(argv, usage) {
-  const o = parse(argv), refuse = refusalOf('finish');
-  if (!o) { console.error(usage()); return 1; }
+  const given = parse(argv), refuse = refusalOf('finish');
+  if (!given) { console.error(usage()); return 1; }
+  const o = nearer(given);
   let s;
   const read = () => { s = chainState(o.root, o.run); if (s.problem) throw new KitError(s.problem); return s; };
-  const next = (pasts = []) => s ? lineOf(s, o, pasts) : 'the same finish command', commands = commandsOf(o.root, o.run), warned = [];
+  const next = (pasts = [], earlier = []) => s ? lineOf(s, o, [...earlier, ...pasts]) : 'the same finish command', commands = commandsOf(o.root, o.run), warned = [];
   const { enter, missing, concluded, faulted, report } = reporterOf({ name: 'finish', runId: o.run, o, commands, next, detail: detailOf(o, warned), onFailure: onFailure(o, next) });
   try {
-    if (![o.session, `${o.session}.jsonl`].some(existsSync)) return refuse(`--session ${shown(o.session)} does not exist: name the folder of the session that ran the engine and the reviewers`);
+    if (![o.session, `${o.session}.jsonl`].some(existsSync)) return refuse(`--session ${given.as[given.session]} does not exist: name the folder of the session that ran the engine and the reviewers`);
     const refused = refusedAtStart(read(), o);
     if (refused) return refuse(refused);
     const wants = step => step.reviewer && !o.agents[step.reviewer] ? { why: 'no-verdict', digest: '', show: {} } : null;

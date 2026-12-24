@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { constants } from 'node:os';
 import { join } from 'node:path';
-import { SCRIPTS } from './chain-summary.mjs';
+import { SCRIPTS, whole } from './chain-summary.mjs';
 
 // The commands one run of a chain starts, one at a time: where their output is kept, and the signals passed on to them.
 const LOGS = '.rw-chain', SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
@@ -26,6 +26,7 @@ export function commandsOf(instance, runId) {
   // `to`: the file its standard output goes to, when a later command reads it.
   async function run(name, [script, ...rest], to) {
     const log = join(claim(), name), out = to ?? `${log}.out`, err = `${log}.err`, files = [out, err].map(file => openSync(file, 'w'));
+    writeFileSync(`${log}.command`, `${whole([script, ...rest])}\n`);
     try {
       child = spawn(process.execPath, [join(SCRIPTS, script), ...rest], { stdio: ['ignore', ...files] });
       const [code, signal] = await once(child, 'close');

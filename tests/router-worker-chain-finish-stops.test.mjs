@@ -31,7 +31,7 @@ test('every review named is judged before the chain stops, and one line passes t
   assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /review-security \(amber\), review-code \(high-finding\)/); assert.match(run.stdout, /T-1 AMBER "a name is unclear"/); bounded(run);
   assert.equal(pastsIn(run).length, 4); assert.equal(has(f, RESOLUTION), false);
   const one = finish(f, runId, ...pastsIn(run).slice(0, 2)); assert.equal(one.status, 2); assert.match(one.stdout, /STOPPED at review-code/); assert.match(one.stdout, /review-security +done earlier.*\n +its stop \(amber\) was passed/); assert.equal(has(f, RESOLUTION), false);
-  const held = finish(f, runId, ...pastsIn(run)); assert.equal(held.status, 2); assert.match(held.stdout, /STOPPED at resolve \(held\)/); assert.match(held.stdout, /held T-2 \(rejected\): reviews\/held\/.*T-2\.patch/);
+  const held = pasted(f, linesIn(one, ' finish ')[0]); assert.equal(held.status, 2); assert.match(held.stdout, /STOPPED at resolve \(held\)/); assert.match(held.stdout, /held T-2 \(rejected\): reviews\/held\/.*T-2\.patch/);
   assert.deepEqual(pastsIn(held).filter(word => word !== '--past').map(word => word.split(':')[0]), ['resolve']); assert.equal(has(f, `batches/${runId}`), false);
   const again = finish(f, runId); assert.deepEqual([again.status, pastIn(again)], [2, pastIn(held)], 'the stop stays until it is passed');
   const reason = ['--not-verified', 'npm test with T-1 alone passed'], empty = join(f.base, 'empty'); mkdirSync(empty);

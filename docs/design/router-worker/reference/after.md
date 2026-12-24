@@ -365,7 +365,8 @@ The summary prints the run's blockers: act on the cause of a halt. When
 The summary holds at most 40 lines and 6,000 characters, prompts not counted.
 A refusal is on standard error in the step's own words. The whole output of
 each step is in `.rw-chain/<run id>/<n>/`, which Git ignores: each `close` that
-runs a step takes the next number, so none writes over the logs of another.
+runs a step takes the next number, so none writes over the logs of another. The
+`.command` file of a step holds its command line in full.
 Those files are logs: no command reads them, except `ATTESTATION.json`, which
 `attest` writes there for `reconcile-run.mjs`. You can delete the folder.
 
@@ -399,31 +400,39 @@ arguments, a fault, or `measure-spawn.mjs` that found no transcript.
 | `review-R`: `no-verdict` | dispatch the brief and give the agent's id with `--review`, or `review --no-answer`, then `close` |
 | `review-R`: `refused` | `close` makes the next brief; give the new agent's id |
 | `review-R`: `not-obtained` | `--past`: `resolve` then holds the review's tickets |
-| `review-R`: `high-finding`, `amber` | read the finding. Contest a HIGH once with `review --object`, or go on with `--past` |
+| `review-R`: `high-finding`, `amber` | read the finding. Contest a HIGH once with `review --object`, or go on with `--past`. An `AMBER` beside a HIGH the second answer withdrew or lowered stops again, with a digest of its own |
 | `review-R`: `objected` | get the second answer and judge it with `review`, then `finish` |
 | `review-R`: `verification-failed` | `--past` lets `resolve` judge it: it refuses as said above |
 | `resolve`: `held` | read the record, then `--past`: `commit` commits what is left |
 | `resolve`: `none-left` | every commit is held and `commit` is not run: `abort`, `left`, then `finish`, which measures and settles |
-| `measure`: `unfinished` | an agent of the session has not finished: wait and run `finish` again, or `--past` when it ended without a result or belongs to other work |
+| `measure`: `unfinished` | an agent of the session has not finished: wait and run `finish` again, or `--past` when it ended without a result or belongs to other work. When the summary cannot show every agent, the line with `--past` is only in the file it names, below the whole list |
 | `settle`: `review`, `limit` (a proposed limit) | read the settlement, then `--past`. A proposed limit is the owner's to decide, from the to-do `settle` recorded |
 
+A stop ends with your answer to it, never because a later step is done: a batch
+settled early, or delivered, still stops. Right before `resolve`, `finish` reads
+every verdict again, so it also stops at a reviewer briefed while it ran.
+
 `--past` is given once per stop, and the summary prints the line that holds
-them all. Each is compared with its record before anything runs, and nothing
-runs when one names another stop. The meter leaves no record: its stop is
-compared by the ids of the agents once it has run, and `settle` waits. A stop
-with no `--past` above cannot be passed. An agent that has not finished, or that
-gave no answer, stops `finish`. One the runtime says nothing of is a warning
-that names its id, and `finish` settles. The
+them all, those you gave before included while they are needed. Each is
+compared with its record before anything runs, and nothing runs when one names
+another stop. The meter leaves no record: its stop is compared by the ids of
+the agents once it has run, and `settle` waits. A stop with no `--past` above
+cannot be passed. An agent that has not finished, or that gave no answer, stops
+`finish`. One the runtime says nothing of is a warning that names its id, and
+`finish` settles. The
 [joined line](joined-commands.md#joined-commands) for the steps by hand stops at
 both.
 
 When `commit` refuses a tree the kit did not verify, the summary gives the same
 line with `--not-verified "<reason>"`. No printed line repeats a reason you
-gave before. A reason given with `--not-verified` must fit what `resolve` left:
-when it held a ticket, say what you ran on the commits that are left. No record
-tells that a reason was written before the hold, so `finish` does not check
-this. `review`, `resolve` and `commit` name no run: `finish` refuses them for
-an archived batch.
+gave: it is in the `.command` file of `commit`. A reason given with
+`--not-verified` must fit what `resolve` left: when it held a ticket, say what
+you ran on the commits that are left. No record tells that a reason was written
+before the hold, so `finish` does not check this. `review`, `resolve` and
+`commit` name no run: `finish` refuses them for an archived batch.
+
+When the path of the instance is long and you run `finish` from another folder,
+the summary gives one `cd` line, and its other lines are run in the instance.
 
 At the end it names what is yours: the reviewer calls whose lifecycle entry is
 missing or open, the paths `left` deals with, the upkeep the settlement asks

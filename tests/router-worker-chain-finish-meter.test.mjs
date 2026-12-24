@@ -27,6 +27,7 @@ test('a settlement in review, or one that proposes a limit, stops after settle u
     const run = finish(f, runId, '--review', `code=${answered(f)}`), file = `batches/${runId}/settlement.json`;
     assert.equal(run.status, 2, said(run)); assert.match(run.stdout, new RegExp(`STOPPED at settle \\(${why}\\)[\\s\\S]*authorizationPerTicket`)); assert.ok(run.stdout.includes(file)); const text = f.read(file);
     assert.equal(finish(f, runId).status, 2); const done = finish(f, runId, ...pastsIn(run)); assert.equal(done.status, 0, said(done)); assert.match(done.stdout, new RegExp(`its stop \\(${why}\\) was passed`)); assert.equal(f.read(file), text);
+    assert.equal(recordDelivery({ ...f.common, runId, state: 'abandoned', note: 'fixture' }).errors, undefined); assert.equal(finish(f, runId).status, 2, 'a delivery does not answer the settlement');
   }
 });
 
@@ -34,16 +35,17 @@ test('commit refuses a tree the kit did not verify, and the way on gives the rea
   const { f, runId, engine } = await returned(t, { files: STRAY }); engineMetered(engine); assert.equal(close(f, '--past', pastIn(close(f))).status, 0);
   const run = finish(f, runId, '--review', `code=${answered(f)}`);
   assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /FAILED at commit \(exit 2\)[\s\S]*finish .*--not-verified "<reason>"/); assert.match(run.stderr, /did not verify the tree/);
-  const done = finish(f, runId, '--not-verified', 'npm test on the planned commits passed'); assert.match(done.stdout, /committed tree not-verified; left in the work tree: 1 path/); assert.match(done.stdout, /left --instance \. --run/);
+  const refused = finish(f, runId, '--not-verified', ' npm test ran '); assert.match(refused.stdout, /FAILED at commit/); assert.doesNotMatch(said(refused), /npm test/);
+  const done = finish(f, runId, '--not-verified', 'npm test on the planned commits passed'); assert.doesNotMatch(said(done), /npm test/); assert.match(done.stdout, /committed tree not-verified; left in the work tree: 1 path/); assert.match(done.stdout, /left --instance \. --run/);
   const clean = await ready(t), [none] = linesIn(finish(clean.f, clean.runId), '--no-answer'); const lost = pasted(clean.f, none.replace('<reason>', 'the agent died')); assert.equal(lost.stderr, ''); assert.equal(JSON.parse(lost.stdout).attempt, 1); assert.equal(close(clean.f).status, 0);
   const needless = finish(clean.f, clean.runId, '--review', `code=${answered(clean.f)}`, '--not-verified', 'not needed');
-  assert.match(needless.stdout, /FAILED at commit/); assert.doesNotMatch(needless.stdout, /finish .*--not-verified/); assert.equal(finish(clean.f, clean.runId).status, 0);
+  assert.match(needless.stdout, /FAILED at commit[\s\S]*command: .* commit .*--not-verified "<reason>"/); assert.doesNotMatch(needless.stdout, /finish .*--not-verified/); assert.doesNotMatch(said(needless), /not needed/); assert.match(clean.f.read(/full output: (\S+)\.err/.exec(needless.stdout)[1] + '.command'), /--not-verified 'not needed'/); assert.equal(finish(clean.f, clean.runId).status, 0);
 });
 
 test('a reason given before resolve held a ticket is not in the line that goes on: commit asks for a new one', async t => {
   const { f, runId, engine } = await returned(t, { files: STRAY }), reason = ['--not-verified', 'npm test on T-1 and T-2 together passed']; engineMetered(engine); assert.equal(close(f, '--past', pastIn(close(f))).status, 0);
-  const high = finish(f, runId, '--review', `code=${answered(f, HIGH('T-2'))}`, ...reason); assert.match(high.stdout, /high-finding/); assert.doesNotMatch(high.stdout, /--not-verified/);
-  const held = finish(f, runId, ...pastsIn(high), ...reason); assert.equal(held.status, 2); assert.match(held.stdout, /STOPPED at resolve \(held\)/); assert.doesNotMatch(held.stdout, /--not-verified|together/);
+  const high = finish(f, runId, '--review', `code=${answered(f, HIGH('T-2'))}`, ...reason); assert.match(high.stdout, /high-finding/); assert.doesNotMatch(said(high), /--not-verified|together/);
+  const held = finish(f, runId, ...pastsIn(high), ...reason); assert.equal(held.status, 2); assert.match(held.stdout, /STOPPED at resolve \(held\)/); assert.doesNotMatch(said(held), /--not-verified|together/);
   const run = pasted(f, linesIn(held, ' finish ')[0]); assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /FAILED at commit/); assert.equal(has(f, `batches/${runId}`), false);
   const [asks] = linesIn(run, ' finish '); assert.match(asks, /--not-verified "<reason>"$/);
   assert.match(pasted(f, asks.replace('<reason>', 'npm test with T-1 alone passed')).stdout, /commit +done now: T-1 [0-9a-f]{8} on/); assert.equal(json(f, `batches/${runId}/commit.json`).verification.exception, 'npm test with T-1 alone passed');

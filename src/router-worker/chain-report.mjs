@@ -1,5 +1,7 @@
-import { join } from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { ARCHIVE, RECORDS, VERDICTS_FILE } from './batch-files.mjs';
+import { shellWord } from './batch-limits.mjs';
 import { exitOf } from './chain-child.mjs';
 import { stepsOf } from './chain-steps.mjs';
 import { REASON, COMMAND, clip, flat, shown, typed, said, reasons, shared, within, summary } from './chain-summary.mjs';
@@ -14,7 +16,7 @@ const recordIn = (root, runId) => (step, s) => { const name = RECORD[step] ?? 'r
 const waysIn = (recordOf, root) => (s, { stop, step, reviewer = step.reviewer, brief = null }) => waysAt(stop).map(way => ({ ...way, lines: way.may({
   root, reviewer, brief, record: recordOf(step?.name, s), verdicts: VERDICTS_FILE, external: s.reviews[reviewer]?.verdict?.provider === 'codex' }) }));
 
-// `next(pasts)`: the command line that goes on; `detail(step, s, at)`: what else the line of a step shows; `onFailure(result)`: the way on from a failure
+// `next(pasts, earlier)`: the command line that goes on, `earlier` being the --past given that stopped nothing here; `detail(step, s, at)`: what else the line of a step shows; `onFailure(result)`: the way on from a failure
 // when the same command line is not it.
 export function reporterOf({ name, runId, o, commands, next, detail = () => ({}), onFailure = () => null }) {
   const entries = [];
@@ -25,7 +27,7 @@ export function reporterOf({ name, runId, o, commands, next, detail = () => ({})
   // `needs`: what the PM must read; `yours`: what it may do next. Both are always whole; the rest fills the room left.
   function report({ head, needs = [], yours, code, said: refusal = [] }) {
     const logs = commands.folder() ? `logs: ${shown(commands.folder())}/` : `logs: none, this ${name} started no command`;
-    console.log(summary({ head: `${name} ${runId}: ${head}`, entries, needs, tail: [logs, ...yours, `exit ${code}`], said: refusal }));
+    console.log(summary({ head: `${name} ${runId}: ${head}`, entries, needs, tail: [logs, ...(o.moved ? [`run these lines in the instance: cd ${shellWord(o.root)}`] : []), ...yours, `exit ${code}`], said: refusal }));
     return code;
   }
   function failed(step, reason, code, { ran, on } = {}) {
@@ -34,6 +36,14 @@ export function reporterOf({ name, runId, o, commands, next, detail = () => ({})
     if (at < 0) entries.push(line); else entries[at] = line;
     const way = on ?? ['continue, once the reason is dealt with:', `  ${next(o.past)}`];
     return report({ head: `FAILED at ${step.name} (exit ${code})`, code, said: refusal, yours: [...(ran ? outputOf(ran, 'err', 'out') : []), ...way] });
+  }
+  // --past accepts every agent its digest covers: when the summary cannot show each, the line stands only below the whole list.
+  function goingOn(stops, needs, line) {
+    const agents = stops.flatMap(({ stop }) => stop.show.unfinished ?? []), text = needs.join('\n');
+    if (agents.every(({ agent }) => text.includes(`"agent":${JSON.stringify(agent)}`))) return ['continue, once you have decided:', `  ${line}`];
+    const file = join(commands.folder(), 'UNFINISHED.txt');
+    writeFileSync(file, [...agents.map(({ agent, type, workflow }) => `${agent}  ${type}${workflow ? `  workflow ${workflow}` : ''}`), '', 'continue, once you have decided on each of them:', `  ${line}`, ''].join('\n'));
+    return [`${agents.length} agents are unfinished and not all are shown here. Read each in ${relative(o.root, file)}, which ends with the line that goes on`];
   }
   // A stop is a finding of the records. `ran` is absent when an earlier command made the record.
   function paused(s, stops) {
@@ -47,8 +57,9 @@ export function reporterOf({ name, runId, o, commands, next, detail = () => ({})
       return several ? [`${step.name} (${stop.why}):`, ...ways.map(line => `  ${line}`)] : [...(ran ? outputOf(ran, 'out', 'err') : []), ...ways];
     });
     const others = stops.flatMap(({ step }) => o.past.filter(past => past.startsWith(`${step.name}:`))).map(past => `  ${past}, given to --past, names another stop than this one: it passed nothing`);
+    const read = judged ? [...others, ...needs] : within([...others, ...needs], 10, REASON), earlier = o.past.filter(past => !stops.some(({ step }) => past.startsWith(`${step.name}:`)));
     return report({ head: `STOPPED at ${stops.map(({ step, stop }) => `${step.name} (${stop.why})`).join(', ')}: the records need your judgment`, code: several ? 2 : stops[0].ran?.code || 2,
-      needs: judged ? [...others, ...needs] : within([...others, ...needs], 10, REASON), yours: [...lines, 'continue, once you have decided:', `  ${next(passed)}`] });
+      needs: read, yours: [...lines, ...goingOn(stops, read, next(passed, earlier))] });
   }
   function enter(step, s, { ran = null, stop = null, skipped = false }) {
     if (skipped) { entries.push({ name: step.name, text: 'does not apply' }); return; }

@@ -1,4 +1,4 @@
-import { readJSON } from './batch-files.mjs';
+import { ARCHIVE, VERDICTS_FILE, readJSON } from './batch-files.mjs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shellWord } from './batch-limits.mjs';
@@ -9,11 +9,21 @@ const LINES = 40, CHARS = 6000;
 
 export const clip = (text, size) => text.length > size ? `${text.slice(0, size)}...` : text;
 export const shown = path => { const near = relative(process.cwd(), path) || '.'; return near.startsWith('..') ? path : near; };
-export const typed = ([script, ...rest]) => ['node', shown(join(SCRIPTS, script)), ...rest.map(word => word.startsWith('/') ? shown(word) : word)].map(shellWord).join(' ');
+export const whole = ([script, ...rest]) => ['node', join(SCRIPTS, script), ...rest].map(shellWord).join(' ');
+// The reason of --not-verified is never repeated: it fits only the commits it was given for. `as`: words shown as the PM typed them.
+export const typed = ([script, ...rest], as = {}) => ['node', shown(join(SCRIPTS, script)), ...rest].map((word, i, words) => words[i - 1] === '--not-verified' ? '"<reason>"'
+  : shellWord(Object.hasOwn(as, word) ? as[word] : word.startsWith('/') ? shown(word) : word)).join(' ');
 // A word of a command may hold line breaks: shown, not typed, they take no line.
 export const flat = text => clip(text.replace(/\r\n|[\r\n]/g, '\\n'), COMMAND);
 export const short = digest => digest.replace(/^sha256:/, '').slice(0, 8);
 const listed = names => names.length ? clip(names.join(', '), 160) : 'none';
+// Whole rules only, by ticket, and how many are left out.
+function unchecked({ verdict: { tickets } }, record) {
+  const rules = tickets.flatMap(({ id, notChecked = [] }) => notChecked.map(rule => ({ id, rule })));
+  const named = list => tickets.map(({ id }) => [id, list.filter(entry => entry.id === id).map(entry => entry.rule)]).filter(([, own]) => own.length).map(([id, own]) => `${id} (${own.join(', ')})`).join(', ');
+  let count = rules.length; while (count && named(rules.slice(0, count)).length > 160) count--;
+  return rules.length ? [named(rules.slice(0, count)), ...(count < rules.length ? [`and ${rules.length - count} more rule(s) in ${record}`] : [])].filter(Boolean).join(' ') : 'none';
+}
 
 // What a step said on standard error: the reason of a refusal in its own words, any other line as it stands.
 export const wordsOf = stderr => stderr.split('\n').filter(Boolean).flatMap(line => {
@@ -21,10 +31,10 @@ export const wordsOf = stderr => stderr.split('\n').filter(Boolean).flatMap(line
   return Array.isArray(said?.errors) ? [...said.errors.map(error => `${error.code}: ${error.reason}`), ...(said.ownerTodo ? [`ownerTodo: ${JSON.stringify(said.ownerTodo)}`] : [])] : [line];
 }).flatMap(line => line.split('\n'));
 
-function verdictLine({ verdict }) {
+function verdictLine({ verdict }, record) {
   const named = test => listed(verdict.tickets.filter(test).map(item => item.id));
   const findings = verdict.tickets.flatMap(item => item.findings ?? []).map(entry => `${entry.id} HIGH ${entry.rule} ${entry.file}:${entry.line}`);
-  return `verdict ${verdict.outcome}, attempt ${verdict.attempt}${verdict.provisional ? ', provisional' : ''}: ${verdict.tickets.filter(item => item.verdict === 'passed').length} passed; rejected ${named(item => item.verdict === 'rejected')}; AMBER ${named(item => item.item === 'AMBER')}; low findings ${verdict.tickets.reduce((sum, item) => sum + (item.low ?? 0), 0)}; not checked ${listed(verdict.tickets.filter(item => item.notChecked?.length).map(item => `${item.id} (${item.notChecked.join(', ')})`))}`
+  return `verdict ${verdict.outcome}, attempt ${verdict.attempt}${verdict.provisional ? ', provisional' : ''}: ${verdict.tickets.filter(item => item.verdict === 'passed').length} passed; rejected ${named(item => item.verdict === 'rejected')}; AMBER ${named(item => item.item === 'AMBER')}; low findings ${verdict.tickets.reduce((sum, item) => sum + (item.low ?? 0), 0)}; not checked ${unchecked({ verdict }, record)}`
     + (findings.length ? `; ${listed(findings)}` : '') + (verdict.refusals?.length ? `; refused for ${listed(verdict.refusals.map(item => item.code))}` : '');
 }
 const SAID = {
@@ -45,7 +55,7 @@ export const said = (step, s, o, ran) => {
   if (!step.reviewer) return SAID[step.name](s, o, ran);
   const review = s.reviews[step.reviewer];
   if (review.state !== 'read') return 'the records of this review cannot be read';
-  return review.verdict && (!review.brief || review.verdict.briefAttempt === review.brief.attempt) ? verdictLine(review) : review.brief ? `brief ${review.brief.attempt} for ${review.brief.wrapper}, ${review.route}` : 'no brief';
+  return review.verdict && (!review.brief || review.verdict.briefAttempt === review.brief.attempt) ? verdictLine(review, s.open ? VERDICTS_FILE : `${ARCHIVE}/${s.runId}/reviews.json`) : review.brief ? `brief ${review.brief.attempt} for ${review.brief.wrapper}, ${review.route}` : 'no brief';
 };
 
 // The lines of a stop's reasons, each entry of the record on one line; of the tickets, those that need a decision.
@@ -74,7 +84,7 @@ export function shared(lists, count, size) {
 
 // `said`: the lines of a refusal, which go to standard error and count too. `marks` of an entry: what it left out, always shown.
 export function summary({ head, entries, needs, tail, said: refusal }) {
-  const steps = entries.flatMap(({ name, text, marks = [] }) => [` ${name.padEnd(15)} ${clip(text, 420)}`, ...marks]), fixed = [head, ...steps, ...needs, ...tail];
+  const steps = entries.flatMap(({ name, text, marks = [] }) => [` ${name.padEnd(15)} ${clip(text, 700)}`, ...marks]), fixed = [head, ...steps, ...needs, ...tail];
   const extra = [...entries.flatMap(entry => entry.warnings ?? []), ...entries.flatMap(entry => entry.notes ?? [])];
   const counted = [...refusal, ...fixed], used = counted.reduce((sum, line) => sum + line.length + 1, 0);
   return [head, ...steps, ...within(extra, LINES - counted.length - 2, CHARS - used - 80), ...needs, ...tail].join('\n');

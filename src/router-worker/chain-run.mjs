@@ -92,7 +92,7 @@ function ended({ s, made }, { o, runId, next, reporter }) {
   const reviews = s.aborted ? [] : Object.entries(s.reviews), prompts = reviews.filter(([, review]) => waits(review)).map(entry => promptOf(o.root, runId, entry));
   const unsealed = prompts.find(item => item.prompt === null);
   if (unsealed) return lost(unsealed, prompts, { failed, next, instance });
-  const judging = s.open ? reviews.map(([name]) => ({ name, stop: reviewStop(s, name) })).filter(({ name, stop }) => stop && !over({ name: `review-${name}` }, s, o)) : [];
+  const judging = s.open ? reviews.map(([name]) => ({ name, stop: reviewStop(s, name) })).filter(({ name, stop }) => stop && !over({ name: `review-${name}` }, s)) : [];
   const ways = judging.flatMap(({ name, stop }) => waysOf(s, { stop, reviewer: name }).map(way => ({ ...way, name })));
   const code = report({ head: `DONE${prompts.length ? `, up to the dispatch of ${prompts.map(item => item.name).join(', ')}` : ''}`, code: judging.length ? 2 : 0,
     yours: yoursOf({ s, o, runId, reviews, prompts, ways, instance }) });
