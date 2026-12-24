@@ -98,7 +98,7 @@ fi
 
 junk() { # environment and runtime artifacts that are rebuilt, not migrated
   case "$1" in
-    .DS_Store|*/.DS_Store|.venv/*|node_modules/*|__pycache__/*|*/__pycache__/*|.playwright-mcp/*|heartbeats/*|.team-loop/*|*.pyc|*.log|*.tmp|*render-tmp.*|.bootstrap-lock/*|.reconcile-lock/*) return 0 ;;
+    .DS_Store|*/.DS_Store|.venv/*|node_modules/*|__pycache__/*|*/__pycache__/*|.playwright-mcp/*|heartbeats/*|.team-loop/*|*.pyc|*.log|*.tmp|*render-tmp.*|.bootstrap-lock/*|.reconcile-lock/*|.lifecycle.lock/*) return 0 ;;
   esac
   return 1
 }

@@ -36,9 +36,9 @@ const betweenCalls = instance => linesByKind(instance).map(found => found.proble
 // Each entry that names a call, the archives included: an entry is the text under one `## [NNN]` header, and its first Review line is its call.
 export function linkedEntries(instance) {
   let archives; try { archives = readdirSync(join(instance, LIFECYCLE_ARCHIVE)).filter(name => /^lifecycle-.*\.md$/.test(name)).map(name => join(LIFECYCLE_ARCHIVE, name)); } catch { archives = []; }
-  return [LIFECYCLE, ...archives].flatMap(path => readText(join(instance, path)).split(ENTRY).slice(1)).flatMap(text => {
+  return [LIFECYCLE, ...archives].flatMap(path => readText(join(instance, path)).split(ENTRY).slice(1).map(text => ({ path, text }))).flatMap(({ path, text }) => {
     const found = LINK.exec(text);
-    return found ? [{ id: found[1], reviewer: found[2], attempt: Number(found[3]), text }] : [];
+    return found ? [{ id: found[1], reviewer: found[2], attempt: Number(found[3]), path, text }] : [];
   });
 }
 function linkedCounts(instance) {

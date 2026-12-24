@@ -21,7 +21,8 @@ import { payloadInput, requiredNow } from './external-inputs.mjs';
 import { externalPayload, maskFor } from './external-payload.mjs';
 import { reportSchema, firstValidator } from './external-report.mjs';
 import { firstCall } from './codex-calls.mjs';
-import { writeExternalEntry, underLedger, externalCommand } from './lifecycle-entry.mjs';
+import { writeExternalEntry, externalCommand } from './lifecycle-entry.mjs';
+import { underLedger } from './ledger-lock.mjs';
 
 // ADR 0012 decisions 17 and 18: review-brief routes a batch review. Each brief gets a dispatch claim before either provider
 // is launched; a fallback is a claim that supersedes it and names its reason; a brief has one first call, also across a kill.
@@ -179,12 +180,11 @@ async function openClaim(context, dispatch, tickets) {
   return open ? complete(context, latest, claim) : send(context, latest, null);
 }
 
-const LEDGER_WAIT_MS = 5000;
 const callName = (runId, reviewer, attempt) => `${runId} ${reviewer} attempt ${attempt}`;
 // The verdict is recorded before this: whatever stops the entry is said, never thrown.
 function externalEntry(instance, call) {
   let wrote;
-  try { wrote = underLedger(instance, () => writeExternalEntry({ instanceRoot: instance, review: call }), { waitMs: LEDGER_WAIT_MS }); }
+  try { wrote = underLedger(instance, () => writeExternalEntry({ instanceRoot: instance, review: call })); }
   catch (error) { wrote = { errors: [{ reason: causeOf(error) }] }; }
   return wrote.errors ? `The lifecycle entry of ${call} was not written: ${wrote.errors[0].reason}. The verdict stands. Write the entry with: ${externalCommand(call)}`
     : `The kit wrote lifecycle entry [${wrote.entry}] of ${call}`;

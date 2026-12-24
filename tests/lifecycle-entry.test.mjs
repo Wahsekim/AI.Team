@@ -149,7 +149,7 @@ test('close refuses a value the ledger would read as a second counter line, and 
   }
 });
 
-test('open and close refuse while a reconcile holds its lock, and write nothing', t => {
+test('open and close refuse while the lock folder of an earlier kit is there, and write nothing', t => {
   const root = team(t);
   assert.equal(open(root).status, 0);
   mkdirSync(join(root, '.reconcile-lock'));

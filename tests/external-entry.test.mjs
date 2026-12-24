@@ -108,7 +108,7 @@ test('a report of the external reviewer that was refused is an entry that failed
   assert.match(text, /^- Status: failed$/m); assert.match(text, /^- Outcome: .*REVIEW_ITEM_MISSING/m); assert.match(text, /^- Progress: no$/m); assert.match(text, /codex-tokens: input unavailable/);
 });
 
-test('external refuses while the ledger is locked or an open batch holds the number, and leaves no lock behind', t => {
+test('external refuses while an earlier kit\'s lock is there or an open batch holds the number, and leaves no lock behind', t => {
   const f = team(t), text = f.ledger(), lock = join(f.root, '.reconcile-lock');
   mkdirSync(lock);
   const locked = f.external();
@@ -118,5 +118,34 @@ test('external refuses while the ledger is locked or an open batch holds the num
   const held = f.external();
   assert.equal(held.status, 2); assert.match(held.stderr, /reconcile-run\.mjs/); assert.equal(f.ledger(), text);
   f.put('agents/lifecycle.md', text.replace('**041**', '**044**'));
-  assert.equal(f.external().status, 0); assert.ok(!existsSync(lock));
+  assert.equal(f.external().status, 0); assert.ok(!existsSync(join(f.root, '.lifecycle.lock')));
+});
+
+const spawned = number => HAND.replace('[040]', `[${number}]`), closedBlock = (text, number) => text.slice(text.indexOf(`## [${number}]`)).split('\n\n')[0];
+test('external closes every open entry of the call: the last with the answer, an older one as superseded by it', t => {
+  const f = team(t, { ledger: LEDGER.replace('**041**', '**042**').trimEnd() + '\n' + spawned('040') + spawned('041') }), run = f.external();
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout), { entry: '041', review: CALL, state: 'closed', superseded: ['040'] });
+  const text = f.ledger();
+  assert.match(closedBlock(text, '040'), /- Status: aborted\n[\s\S]*- Variance: none \(external call\)\n- Outcome: superseded by entry \[041\]\n- Progress: no/);
+  assert.match(closedBlock(text, '041'), /- Status: completed\n[\s\S]*- Outcome: external first answer accepted/);
+  assert.match(text, /assign: \*\*042\*\*/);
+  const again = f.external();
+  assert.equal(JSON.parse(again.stdout).entry, '041'); assert.equal(f.ledger(), text);
+});
+
+test('external closes an open duplicate of an entry that is closed, and leaves the closed one as it is', t => {
+  const done = spawned('040').replace('spawned', 'completed') + '- Tokens: 0\n', f = team(t, { ledger: LEDGER.replace('**041**', '**042**').trimEnd() + '\n' + done + spawned('041') });
+  const run = f.external();
+  assert.equal(run.status, 0, run.stderr); assert.deepEqual(JSON.parse(run.stdout), { entry: '040', review: CALL, state: 'already closed', superseded: ['041'] });
+  assert.ok(f.ledger().includes(done)); assert.match(closedBlock(f.ledger(), '041'), /- Status: aborted\n[\s\S]*superseded by entry \[040\]/);
+});
+
+for (const [archived, file] of [[false, 'rw-batch-external.json'], [true, 'batches/rw-a/external.json']]) test(`a damaged ${file} is refused by name, and the entry is not written`, t => {
+  const f = team(t, { archived, ledger: LEDGER.trimEnd() + '\n' + HAND }), text = f.ledger();
+  for (const damaged of ['{broken', '{"schemaVersion":1,"runId":"rw-a"}']) {
+    f.put(file, damaged);
+    const run = f.external();
+    assert.equal(run.status, 2, run.stdout); assert.ok(run.stderr.includes(`${file} is not`), run.stderr); assert.equal(f.ledger(), text);
+  }
 });

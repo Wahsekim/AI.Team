@@ -150,13 +150,18 @@ test('R-06: prefix runId (run-...-0020) does not false-skip this run (run-...-00
   })
 })
 
+const LOCK = '.lifecycle.lock'
+const claimOf = async (root, pid) => {
+  await mkdir(join(root, LOCK))
+  await writeFile(join(root, LOCK, `${pid}.00000000-0000-4000-8000-000000000000`), '')
+}
+
 test('R-06: a lock held by a LIVE process blocks a second reconcile', async () => {
   await withDeployment(async (root, resultPath) => {
-    await mkdir(join(root, '.reconcile-lock'))
-    await writeFile(join(root, '.reconcile-lock', 'owner.json'), JSON.stringify({ pid: process.pid, startedAt: 'now' }))
+    await claimOf(root, process.pid)
     const { code, out } = await runTool(resultPath, root)
     assert.equal(code, 1, out)
-    assert.match(out, /another reconcile is in progress/)
+    assert.match(out, new RegExp(`^FAIL - Process ${process.pid} holds the lock \\.lifecycle\\.lock/`))
     const lc = await readFile(join(root, 'agents', 'lifecycle.md'), 'utf8')
     assert.ok(!lc.includes('### BATCH'))
   })
@@ -164,11 +169,11 @@ test('R-06: a lock held by a LIVE process blocks a second reconcile', async () =
 
 test('F-06: a STALE lock (dead owner) is recovered automatically instead of demanding manual cleanup', async () => {
   await withDeployment(async (root, resultPath) => {
-    await mkdir(join(root, '.reconcile-lock'))
-    await writeFile(join(root, '.reconcile-lock', 'owner.json'), JSON.stringify({ pid: 999999999, startedAt: 'crashed' }))
+    await claimOf(root, 999999999)
     const { code, out } = await runTool(resultPath, root)
     assert.equal(code, 0, out)
     assert.match(out, /RECONCILED/)
+    assert.ok(!existsSync(join(root, LOCK)))
   })
 })
 
@@ -371,28 +376,22 @@ test('R7-06: TWO pre-existing canonical messages headers for this runId fail clo
   })
 })
 
-test('R6-09: a FRESH ownerless lock (no metadata, current mtime) is treated as held, not reclaimed', async () => {
-  await withDeployment(async (root, resultPath) => {
-    // A concurrent acquirer inside its mkdir->writeFile init window looks
-    // exactly like this — reclaiming it would let two reconciles run at once.
-    await mkdir(join(root, '.reconcile-lock'))
-    const { code, out } = await runTool(resultPath, root)
-    assert.equal(code, 1, out)
-    assert.match(out, /ownerless but fresh/)
-    const lc = await readFile(join(root, 'agents', 'lifecycle.md'), 'utf8')
-    assert.ok(!lc.includes('### BATCH'))
-  })
-})
-
-test('R6-09: an ownerless lock whose dir mtime is older than 10s is reclaimed after the grace re-read', async () => {
-  await withDeployment(async (root, resultPath) => {
-    await mkdir(join(root, '.reconcile-lock'))
-    const old = new Date(Date.now() - 30_000)
-    await utimes(join(root, '.reconcile-lock'), old, old)
-    const { code, out } = await runTool(resultPath, root)
-    assert.equal(code, 0, out)
-    assert.match(out, /RESULT: RECONCILED/)
-  })
+test('R6-09: the lock folder of an earlier kit is refused whatever its age and owner, and never removed', async () => {
+  const old = new Date(Date.now() - 30_000)
+  for (const pid of [null, process.pid, 999999999]) {
+    await withDeployment(async (root, resultPath) => {
+      const left = join(root, '.reconcile-lock')
+      await mkdir(left)
+      if (pid !== null) await writeFile(join(left, 'owner.json'), JSON.stringify({ pid, startedAt: 'earlier' }))
+      await utimes(left, old, old)
+      const { code, out } = await runTool(resultPath, root)
+      assert.equal(code, 1, out)
+      assert.match(out, /\.reconcile-lock exists.*remove that folder/)
+      assert.ok(existsSync(left))
+      const lc = await readFile(join(root, 'agents', 'lifecycle.md'), 'utf8')
+      assert.ok(!lc.includes('### BATCH'))
+    })
+  }
 })
 
 test('lock is released after a successful run (second run proceeds)', async () => {

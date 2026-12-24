@@ -12,9 +12,11 @@
 //   For a call the external reviewer answered: writes its entry opened and closed, from the records of the batch, open or archived, or closes
 //   the one the PM opened. rw-batch.mjs review-brief does this itself; run it when that said the entry was not written, or for an older
 //   call. Run again it writes nothing. open and close refuse such a call.
-// Prints the entry's number and fields as JSON. Exit 0 done, 2 refused (nothing written, also while .reconcile-lock exists), 1 usage.
+// Prints the entry's number and fields as JSON. Exit 0 done, 2 refused (nothing written, also while another writer keeps the ledger's lock), 1 usage.
 import { resolve } from 'node:path';
-import { openEntry, closeEntry, writeExternalEntry, underLedger } from '../src/router-worker/lifecycle-entry.mjs';
+import { openEntry, closeEntry, writeExternalEntry } from '../src/router-worker/lifecycle-entry.mjs';
+import { underLedger } from '../src/router-worker/ledger-lock.mjs';
+import { Refusal } from '../src/router-worker/batch-record.mjs';
 
 const FLAGS = {
   open: { '--instance': 'instanceRoot', '--role': 'role', '--name': 'name', '--brief': 'brief', '--method': 'method', '--estimate': 'estimate', '--sub-decisions': 'subDecisions',
@@ -42,5 +44,7 @@ for (let i = 0; i < argv.length; i += 2) {
 const missing = REQUIRED[command].filter(flag => options[flags[flag]] === undefined);
 if (missing.length) usage(`${command} needs ${missing.join(', ')}`);
 const instanceRoot = resolve(options.instanceRoot);
-const done = underLedger(instanceRoot, () => ({ open: openEntry, close: closeEntry, external: writeExternalEntry })[command]({ ...options, instanceRoot }));
+let done;
+try { done = underLedger(instanceRoot, () => ({ open: openEntry, close: closeEntry, external: writeExternalEntry })[command]({ ...options, instanceRoot })); }
+catch (error) { if (!(error instanceof Refusal)) throw error; done = { errors: [{ code: 'LIFECYCLE_REFUSED', field: 'lifecycle', reason: `${error.message}. Nothing was written` }] }; }
 if (done.errors) { console.error(JSON.stringify(done)); process.exitCode = 2; } else process.stdout.write(`${JSON.stringify(done, null, 2)}\n`);

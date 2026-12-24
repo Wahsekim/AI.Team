@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, renameSync, mkdirSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { LIFECYCLE, readLifecycle, lifecycleCounters, namesCounter, withCounter } from './lifecycle-counter.mjs';
 import { BATCH_FILE, oneLine, plain, given } from './batch-files.mjs';
@@ -42,24 +42,6 @@ const unfit = values => { const bad = Object.entries(values).find(([, value]) =>
 const METHOD = /^(none|[A-Za-z0-9][A-Za-z0-9._\/@-]*)[ \t]*(\(.*\))?[ \t]*(#.*)?$/;
 const COUNTER_TEXT = `a value would be read as the "Next NNN to assign" counter line: reword it; nothing was written`;
 
-// reconcile-run.mjs holds this lock too, and names its process in the same way: every writer of the ledger reads and rewrites it whole.
-const LOCK = '.reconcile-lock', LOCK_POLL_MS = 20;
-const gone = pid => { try { process.kill(pid, 0); return false; } catch (error) { return error.code === 'ESRCH'; } };
-export function underLedger(instance, change, { waitMs = 0 } = {}) {
-  const lock = join(instance, LOCK), owner = join(lock, 'owner.json'), giveUp = Date.now() + waitMs;
-  for (;;) {
-    try { mkdirSync(lock); break; } catch (error) {
-      if (error.code !== 'EEXIST') return refused(`${lock} could not be made (${error.code}). Nothing was written`);
-      const pid = readJSON(owner)?.pid;
-      if (Number.isInteger(pid) && gone(pid)) { rmSync(lock, { recursive: true, force: true }); continue; }
-      if (Date.now() >= giveUp) return refused(`${lock} exists: a reconcile or another entry command is writing the ledger; run this after it ends. When none is running, remove that folder. Nothing was written`);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK_POLL_MS);
-    }
-  }
-  try { writeFileSync(owner, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })); return change(); }
-  finally { rmSync(lock, { recursive: true, force: true }); }
-}
-
 // The ledger and the number its counter gives to the next entry, or why none can be appended.
 function placeIn(instanceRoot) {
   const text = readLifecycle(instanceRoot);
@@ -73,8 +55,8 @@ function placeIn(instanceRoot) {
   return { text, n };
 }
 const append = (instance, { text, n }, entry) => write(instance, withCounter(`${text.replace(/\n*$/, '\n\n')}${entry.join('\n')}\n`, n + 1));
-const fill = (instance, lines, block, status, close) => write(instance, [...lines.slice(0, block.start),
-  ...lines.slice(block.start, block.end + 1).map(line => line.startsWith('- Status:') ? `- Status: ${status}` : line), ...close, ...lines.slice(block.end + 1)].join('\n'));
+const filledIn = (lines, block, status, close) => [...lines.slice(0, block.start),
+  ...lines.slice(block.start, block.end + 1).map(line => line.startsWith('- Status:') ? `- Status: ${status}` : line), ...close, ...lines.slice(block.end + 1)];
 
 export const externalCommand = review => `node kit/scripts/lifecycle-entry.mjs external --instance <instance-root> --review "${review}"`;
 // Records that cannot be read do not keep the PM from an entry by hand.
@@ -153,7 +135,7 @@ export function closeEntry({ instanceRoot, entry, status, tokens, outcome, progr
   if (namesCounter(closeWith(wanted.map(() => 'A-000')).join('\n'))) return refused(COUNTER_TEXT);
   let ids = [];
   try { if (wanted.length) ids = adopt(instanceRoot, wanted, now.toISOString()); } catch (error) { return refused(`${FINDINGS_FILE}: ${plain(error?.message ?? error)}; nothing was written`); }
-  fill(instanceRoot, lines, block, status, closeWith(ids));
+  write(instanceRoot, filledIn(lines, block, status, closeWith(ids)).join('\n'));
   return { entry: NNN(n), status, tokens: count(tokens), estimate, variance, ...(coach ? { adoptions: ids } : {}) };
 }
 
@@ -165,23 +147,31 @@ function externalOutcome({ outcome, tickets, refusals }) {
   const passed = tickets.filter(item => item.verdict === 'passed').length;
   return `external first answer accepted: ${passed} passed, ${tickets.length - passed} rejected`;
 }
+const numberOf = entry => /^\d+/.exec(entry.text)[0];
+const SUPERSEDED = 'superseded by entry';
 // The entry of a call the external reviewer answered, from the kit's records of it: closed when the PM opened one, left as it is
-// when it is closed, else appended opened and closed in one write, so that no stop leaves half of it.
+// when it is closed, else appended opened and closed. An open duplicate is closed as superseded. One write, so that no stop leaves half of it.
 export function writeExternalEntry({ instanceRoot, review }) {
   let answer; try { answer = externalAnswerOf(instanceRoot, review); } catch (error) { return refused(`The records of ${plain(review)} cannot be read: ${plain(error?.message ?? error)}. Nothing was written`); }
   if (!answer) return refused(`There is no external answer on record for ${plain(review)}: --review is "<run id> <reviewer> attempt <n>", as its pm-decisions.md line names it. The entry of an internal reviewer's call is opened with open. Nothing was written`);
   const { verdict, usage, startedAt } = answer, { runId, reviewer, attempt } = verdict, call = `${runId} ${reviewer} attempt ${attempt}`;
-  const linked = linkedEntries(instanceRoot).filter(entry => entry.id === runId && entry.reviewer === reviewer && entry.attempt === attempt), known = linked.find(entry => !isOpen(entry.text)) ?? linked[0];
-  if (known && !isOpen(known.text)) return { entry: /^\d+/.exec(known.text)[0], review: call, state: 'already closed' };
+  const linked = linkedEntries(instanceRoot).filter(entry => entry.id === runId && entry.reviewer === reviewer && entry.attempt === attempt), closed = linked.filter(entry => !isOpen(entry.text));
+  const open = linked.filter(entry => isOpen(entry.text) && (entry.path === LIFECYCLE || !closed.length));
+  const kept = closed.find(entry => !entry.text.includes(`\n- Outcome: ${SUPERSEDED} [`)) ?? closed[0] ?? open.at(-1);
   const status = verdict.outcome === 'accepted' ? 'completed' : 'failed';
   const close = [`- Completed: ${stamp(new Date(verdict.judgedAt))}`, `- Tokens: ${NOT_KIT_TOKENS}`, `- Variance: ${NOT_KIT_TOKENS}`, `- Outcome: ${externalOutcome(verdict)}`, `- Progress: ${status === 'completed' ? 'yes' : 'no'}`,
     '- Handoffs: none', `- Notes: first call in ${usage.unit}: ${USAGE_COUNTS.map(name => `${name} ${usage[name]}`).join(', ')}`];
-  if (known) {
-    const lines = (readLifecycle(instanceRoot) ?? '').split('\n'), number = /^\d+/.exec(known.text)[0], found = entriesOf(lines, Number(number));
-    const filled = found.length === 1 ? CLOSE_FIELDS.filter(name => fieldOf(lines, found[0], name) !== undefined) : [];
-    if (found.length !== 1 || filled.length) return refused(`Entry [${number}] of ${call} is open and ${filled.length ? `already has ${filled.join(', ')}` : `is not there once in ${LIFECYCLE}`}: repair it by hand. Nothing was written`);
-    fill(instanceRoot, lines, found[0], status, close);
-    return { entry: number, review: call, state: 'closed' };
+  if (kept) {
+    let lines = (readLifecycle(instanceRoot) ?? '').split('\n');
+    const superseded = open.filter(entry => entry !== kept).map(numberOf);
+    for (const entry of open) {
+      const number = numberOf(entry), found = entriesOf(lines, Number(number)), filled = found.length === 1 ? CLOSE_FIELDS.filter(name => fieldOf(lines, found[0], name) !== undefined) : [];
+      if (found.length !== 1 || filled.length) return refused(`Entry [${number}] of ${call} is open and ${filled.length ? `already has ${filled.join(', ')}` : `is not there once in ${LIFECYCLE}`}: repair it by hand. Nothing was written`);
+      lines = entry === kept ? filledIn(lines, found[0], status, close) : filledIn(lines, found[0], 'aborted', [`- Completed: ${stamp(new Date())}`, `- Tokens: ${NOT_KIT_TOKENS}`, `- Variance: ${NOT_KIT_TOKENS}`,
+        `- Outcome: ${SUPERSEDED} [${numberOf(kept)}]`, '- Progress: no', '- Handoffs: none']);
+    }
+    if (open.length) write(instanceRoot, lines.join('\n'));
+    return { entry: numberOf(kept), review: call, state: open.includes(kept) ? 'closed' : 'already closed', ...(superseded.length ? { superseded } : {}) };
   }
   const place = placeIn(instanceRoot);
   if (place.errors) return place;

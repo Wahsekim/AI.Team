@@ -21,11 +21,13 @@
 // NOT automated here (PM-authored, serial-PM-only): pm-decisions.md lines and
 // tracker transitions — the tool prints reminders for both.
 
-import { readFile, writeFile, rename, mkdir } from 'node:fs/promises'
-import { existsSync, rmSync, readFileSync, statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { engineReturn } from '../src/loop/task-output.mjs'
 import { attestationLine, attestationsIn, attestationConflict } from '../src/loop/monitoring-attestation.mjs'
+import { underLedger } from '../src/router-worker/ledger-lock.mjs'
+import { Refusal } from '../src/router-worker/batch-record.mjs'
 
 const die = msg => { console.error(`FAIL - ${msg}`); process.exit(1) }
 
@@ -46,59 +48,6 @@ for (let i = 0; i < rawArgv.length; i++) {
 const [resultPath, rootArg] = positional
 if (!resultPath) die('usage: node scripts/reconcile-run.mjs <engine-result.json> [TEAM_ROOT] [--monitoring <attestation.json>]')
 const ROOT = resolve(rootArg || '.')
-
-// Concurrency lock (R-06/F-06): two concurrent reconciles would each read->
-// append->rename and the last writer would silently drop the other's block.
-// mkdir is atomic; the lock carries owner metadata so a crash (SIGKILL, power
-// loss) does not require manual cleanup: a lock whose PID is dead is stale
-// and is taken over.
-const LOCK_DIR = join(ROOT, '.reconcile-lock')
-const LOCK_META = join(LOCK_DIR, 'owner.json')
-async function acquireLock(retried = false) {
-  try {
-    await mkdir(LOCK_DIR)
-    await writeFile(LOCK_META, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }))
-    return
-  } catch {
-    let owner = null
-    try { owner = JSON.parse(await readFile(LOCK_META, 'utf8')) } catch { /* no/corrupt metadata */ }
-    if (!owner || !Number.isInteger(owner.pid)) {
-      // R6-09: missing/corrupt metadata may just be a concurrent acquirer
-      // inside its mkdir->writeFile init window — grace-wait and re-read
-      // before judging, instead of reclaiming a lock that is being born.
-      await new Promise(r => setTimeout(r, 300))
-      try { owner = JSON.parse(await readFile(LOCK_META, 'utf8')) } catch { /* still ownerless */ }
-      if (!owner || !Number.isInteger(owner.pid)) {
-        // Still ownerless after the grace re-read: reclaim ONLY a demonstrably
-        // old lock — a FRESH ownerless lock is treated as held (R6-09).
-        let lockMtimeMs = null
-        try { lockMtimeMs = statSync(LOCK_DIR).mtimeMs } catch { /* dir vanished — retry below */ }
-        if (lockMtimeMs !== null && Date.now() - lockMtimeMs < 10_000) {
-          die(`another reconcile appears to be in progress (${LOCK_DIR} is ownerless but fresh) — wait for it, or remove the lock manually if it persists`)
-        }
-      }
-    }
-    const ownerAlive = owner && Number.isInteger(owner.pid) && (() => {
-      try { process.kill(owner.pid, 0); return true } catch { return false }
-    })()
-    if (ownerAlive) die(`another reconcile is in progress (pid ${owner.pid} since ${owner.startedAt}) — wait for it`)
-    if (retried) die(`cannot acquire ${LOCK_DIR} even after clearing a stale lock — resolve manually`)
-    // Stale lock (owner dead, or ownerless past the grace + age gate): recover
-    // and retry once.
-    try { rmSync(LOCK_DIR, { recursive: true, force: true }) } catch { /* fall through to retry */ }
-    return acquireLock(true)
-  }
-}
-await acquireLock()
-// Ownership-verified release (R6-09): re-read the recorded pid at exit and
-// delete the lock ONLY if it is our own — a process exiting after losing a
-// race must never clean up someone else's live lock.
-process.on('exit', () => {
-  try {
-    const owner = JSON.parse(readFileSync(LOCK_META, 'utf8'))
-    if (owner.pid === process.pid) rmSync(LOCK_DIR, { recursive: true, force: true })
-  } catch { /* not ours / unreadable / already gone — leave it */ }
-})
 
 let result
 try {
@@ -195,10 +144,10 @@ const lifecyclePath = join(ROOT, 'agents', 'lifecycle.md')
 const messagesPath = join(ROOT, 'messages', `${date}.md`)
 
 // Atomic write: same-directory tmp + rename.
-async function atomicWrite(path, content) {
+function atomicWrite(path, content) {
   const tmp = join(dirname(path), `.${Date.now()}-${process.pid}.reconcile-tmp`)
-  await writeFile(tmp, content)
-  await rename(tmp, path)
+  writeFileSync(tmp, content)
+  renameSync(tmp, path)
 }
 
 const actions = []
@@ -250,118 +199,124 @@ const stripTrailingBlank = lines => {
 }
 const sameLines = (a, b) => a.length === b.length && a.every((l, i) => l === b[i])
 
-// ---- read BOTH targets and settle block identity BEFORE any write (R6-08):
-// a mismatch in either target must abort with the counter untouched.
-if (!existsSync(lifecyclePath)) die(`missing ${lifecyclePath} — not a deployed AI.Team root? (pass TEAM_ROOT)`)
-let lifecycle = await readFile(lifecyclePath, 'utf8')
-const lcBlocks = findLifecycleBlocks(lifecycle, runId)
-// Uniqueness (R7-06): two BATCH blocks for one runId is a corrupt ledger —
-// never compare against just the first copy and call it applied.
-if (lcBlocks.length > 1) {
-  die(`agents/lifecycle.md carries ${lcBlocks.length} BATCH blocks for runId ${runId} — uniqueness violation; the ledger needs manual repair. Nothing was written.`)
-}
-const existingLc = lcBlocks[0] ?? null
-if (existingLc) {
-  if (existingLc.headerDate !== date) {
-    die(`agents/lifecycle.md already carries a BATCH block for runId ${runId} dated ${existingLc.headerDate}, but this result is dated ${date} — same runId reused for a different date (runId collision). Nothing was written.`)
+// Concurrency lock (R-06/F-06): two concurrent writers would each read->
+// append->rename and the last one would silently drop the other's block.
+// `die` throws here: an exit inside the lock would leave it behind.
+function applyToLedgers(die) {
+  // ---- read BOTH targets and settle block identity BEFORE any write (R6-08):
+  // a mismatch in either target must abort with the counter untouched.
+  if (!existsSync(lifecyclePath)) die(`missing ${lifecyclePath} — not a deployed AI.Team root? (pass TEAM_ROOT)`)
+  let lifecycle = readFileSync(lifecyclePath, 'utf8')
+  const lcBlocks = findLifecycleBlocks(lifecycle, runId)
+  // Uniqueness (R7-06): two BATCH blocks for one runId is a corrupt ledger —
+  // never compare against just the first copy and call it applied.
+  if (lcBlocks.length > 1) {
+    die(`agents/lifecycle.md carries ${lcBlocks.length} BATCH blocks for runId ${runId} — uniqueness violation; the ledger needs manual repair. Nothing was written.`)
   }
-  if (existingLc.block.length < todo.lifecycleEntries.length) {
-    die(`agents/lifecycle.md BATCH block for runId ${runId} is TRUNCATED — ${existingLc.block.length - 1} entries on disk vs ${todo.lifecycleEntries.length - 1} in the payload (an earlier write was cut short); repair the ledger manually, then re-run. Nothing was written.`)
+  const existingLc = lcBlocks[0] ?? null
+  if (existingLc) {
+    if (existingLc.headerDate !== date) {
+      die(`agents/lifecycle.md already carries a BATCH block for runId ${runId} dated ${existingLc.headerDate}, but this result is dated ${date} — same runId reused for a different date (runId collision). Nothing was written.`)
+    }
+    if (existingLc.block.length < todo.lifecycleEntries.length) {
+      die(`agents/lifecycle.md BATCH block for runId ${runId} is TRUNCATED — ${existingLc.block.length - 1} entries on disk vs ${todo.lifecycleEntries.length - 1} in the payload (an earlier write was cut short); repair the ledger manually, then re-run. Nothing was written.`)
+    }
+    if (!sameLines(existingLc.block, todo.lifecycleEntries)) {
+      die(`agents/lifecycle.md BATCH block for runId ${runId} DIVERGES from this result's block — refusing to treat it as applied; reconcile the ledger manually. Nothing was written.`)
+    }
   }
-  if (!sameLines(existingLc.block, todo.lifecycleEntries)) {
-    die(`agents/lifecycle.md BATCH block for runId ${runId} DIVERGES from this result's block — refusing to treat it as applied; reconcile the ledger manually. Nothing was written.`)
+  const msgBlocks = existsSync(messagesPath)
+    ? findMessagesBlocks(readFileSync(messagesPath, 'utf8'), msgCanonicalPrefix)
+    : []
+  // Uniqueness (R7-06): two canonical headers for one runId is a corrupt ledger —
+  // never compare against just the first copy and call it applied.
+  if (msgBlocks.length > 1) {
+    die(`messages/${date}.md carries ${msgBlocks.length} canonical blocks for runId ${runId} — uniqueness violation; the ledger needs manual repair. Nothing was written.`)
   }
-}
-const msgBlocks = existsSync(messagesPath)
-  ? findMessagesBlocks(await readFile(messagesPath, 'utf8'), msgCanonicalPrefix)
-  : []
-// Uniqueness (R7-06): two canonical headers for one runId is a corrupt ledger —
-// never compare against just the first copy and call it applied.
-if (msgBlocks.length > 1) {
-  die(`messages/${date}.md carries ${msgBlocks.length} canonical blocks for runId ${runId} — uniqueness violation; the ledger needs manual repair. Nothing was written.`)
-}
-const existingMsg = msgBlocks[0] ?? null
-if (existingMsg && !sameLines(stripTrailingBlank(existingMsg), stripTrailingBlank(todo.messagesLogBlock.split('\n')))) {
-  die(`messages/${date}.md block for runId ${runId} DIVERGES from this result's block (truncated or altered earlier write) — refusing to treat it as applied; repair it manually. Nothing was written.`)
-}
+  const existingMsg = msgBlocks[0] ?? null
+  if (existingMsg && !sameLines(stripTrailingBlank(existingMsg), stripTrailingBlank(todo.messagesLogBlock.split('\n')))) {
+    die(`messages/${date}.md block for runId ${runId} DIVERGES from this result's block (truncated or altered earlier write) — refusing to treat it as applied; repair it manually. Nothing was written.`)
+  }
 
-// ---- target 1: agents/lifecycle.md (block + counter, one atomic write) ----
-const firstEntryNo = entryNos[0]   // parsed from the actual '## [NNN]' lines (F-06)
-// Same line only: an emptied counter must not take a number from the line below it.
-const counterRe = /(Next NNN to assign[^\d\n]*)(\d+)/
-const counterMatch = counterRe.exec(lifecycle)
-// Counter PRECONDITION (R-06/F-06, hoisted for R5-07): a MISSING counter is
-// fail-closed on EVERY path — including a batch that was already applied
-// earlier. The validator FAILs deployments without a counter; writing any
-// target here (even just messages) and exiting 0 would contradict it.
-if (!counterMatch) {
-  die(`agents/lifecycle.md has no 'Next NNN to assign' counter line — required before reconciling (scripts/validate-team.sh flags this); add it, then re-run. Nothing was written.`)
-}
-// Counter UNIQUENESS (R7-06): with two counter lines the non-global replace
-// below would advance one and leave the other stale at exit 0 — a silently
-// forked source of truth. Anything other than exactly one is fail-closed.
-const counterCount = (lifecycle.match(/Next NNN to assign[^\d\n]*\d+/g) || []).length
-if (counterCount !== 1) {
-  die(`agents/lifecycle.md has ${counterCount} 'Next NNN to assign' counter lines — duplicate counter lines make the ledger ambiguous; fix the ledger first. Nothing was written.`)
-}
-let lifecycleChanged = false
-if (existingLc) {
-  actions.push(`SKIP - lifecycle: runId ${runId} already applied (block identical)`)
-} else {
-  // Numbering PRECONDITION: appending an unapplied batch whose numbering does
-  // not line up with the live counter would create duplicate or gapped [NNN]
-  // entries — fail closed instead of writing a corrupt ledger.
-  const current = parseInt(counterMatch[2], 10)
-  if (current !== firstEntryNo) {
-    die(`lifecycle counter is ${NNN(current)} but this batch's entries start at ${NNN(firstEntryNo)} — numbering conflict (another batch ran since this result was produced?). Re-invoke the engine with nextLifecycleNumber=${current}, or resolve the ledger manually. Nothing was written.`)
+  // ---- target 1: agents/lifecycle.md (block + counter, one atomic write) ----
+  const firstEntryNo = entryNos[0]   // parsed from the actual '## [NNN]' lines (F-06)
+  // Same line only: an emptied counter must not take a number from the line below it.
+  const counterRe = /(Next NNN to assign[^\d\n]*)(\d+)/
+  const counterMatch = counterRe.exec(lifecycle)
+  // Counter PRECONDITION (R-06/F-06, hoisted for R5-07): a MISSING counter is
+  // fail-closed on EVERY path — including a batch that was already applied
+  // earlier. The validator FAILs deployments without a counter; writing any
+  // target here (even just messages) and exiting 0 would contradict it.
+  if (!counterMatch) {
+    die(`agents/lifecycle.md has no 'Next NNN to assign' counter line — required before reconciling (scripts/validate-team.sh flags this); add it, then re-run. Nothing was written.`)
   }
-  lifecycle = lifecycle.replace(/\n*$/, '\n\n') + todo.lifecycleEntries.join('\n') + '\n'
-  lifecycleChanged = true
-  actions.push(`APPLY - lifecycle: BATCH block (${entryNos.length} entries) appended`)
-}
-// Counter update (drift fix): the paste block never carried it; the tool owns it.
-// (A missing counter already died above — R5-07.)
-{
-  const current = parseInt(counterRe.exec(lifecycle)[2], 10)
-  const target = todo.nextLifecycleNumberAfter
-  if (current === target) {
-    actions.push(`OK   - lifecycle counter already ${NNN(target)}`)
-  } else if (current > target) {
-    // Reachable only when the batch was ALREADY applied earlier and later
-    // batches advanced the counter — informational, never a rewind.
-    actions.push(`WARN - lifecycle counter ${NNN(current)} is AHEAD of this run's ${NNN(target)} — a later batch already advanced it; left untouched`)
+  // Counter UNIQUENESS (R7-06): with two counter lines the non-global replace
+  // below would advance one and leave the other stale at exit 0 — a silently
+  // forked source of truth. Anything other than exactly one is fail-closed.
+  const counterCount = (lifecycle.match(/Next NNN to assign[^\d\n]*\d+/g) || []).length
+  if (counterCount !== 1) {
+    die(`agents/lifecycle.md has ${counterCount} 'Next NNN to assign' counter lines — duplicate counter lines make the ledger ambiguous; fix the ledger first. Nothing was written.`)
+  }
+  let lifecycleChanged = false
+  if (existingLc) {
+    actions.push(`SKIP - lifecycle: runId ${runId} already applied (block identical)`)
   } else {
-    lifecycle = lifecycle.replace(counterRe, `$1${NNN(target)}`)
+    // Numbering PRECONDITION: appending an unapplied batch whose numbering does
+    // not line up with the live counter would create duplicate or gapped [NNN]
+    // entries — fail closed instead of writing a corrupt ledger.
+    const current = parseInt(counterMatch[2], 10)
+    if (current !== firstEntryNo) {
+      die(`lifecycle counter is ${NNN(current)} but this batch's entries start at ${NNN(firstEntryNo)} — numbering conflict (another batch ran since this result was produced?). Re-invoke the engine with nextLifecycleNumber=${current}, or resolve the ledger manually. Nothing was written.`)
+    }
+    lifecycle = lifecycle.replace(/\n*$/, '\n\n') + todo.lifecycleEntries.join('\n') + '\n'
     lifecycleChanged = true
-    actions.push(`APPLY - lifecycle counter ${NNN(current)} -> ${NNN(target)}`)
+    actions.push(`APPLY - lifecycle: BATCH block (${entryNos.length} entries) appended`)
   }
-}
-// ---- monitoring attestation line (idempotent by exact line; diverging = fail closed)
-if (monitoringLine !== null) {
-  const existing = attestationsIn(lifecycle, runId), conflict = attestationConflict(existing, monitoringLine, runId)
-  if (conflict) die(conflict)
-  if (existing.length === 1) actions.push(`SKIP - monitoring: attestation for runId ${runId} already recorded (identical)`)
-  else {
-    lifecycle = lifecycle.replace(/\n*$/, '\n') + monitoringLine + '\n'
-    lifecycleChanged = true
-    actions.push(`APPLY - monitoring: Q3/Q4 attestation appended (coverage=${/coverage=([a-z]+)/.exec(monitoringLine)[1]})`)
+  // Counter update (drift fix): the paste block never carried it; the tool owns it.
+  // (A missing counter already died above — R5-07.)
+  {
+    const current = parseInt(counterRe.exec(lifecycle)[2], 10)
+    const target = todo.nextLifecycleNumberAfter
+    if (current === target) {
+      actions.push(`OK   - lifecycle counter already ${NNN(target)}`)
+    } else if (current > target) {
+      // Reachable only when the batch was ALREADY applied earlier and later
+      // batches advanced the counter — informational, never a rewind.
+      actions.push(`WARN - lifecycle counter ${NNN(current)} is AHEAD of this run's ${NNN(target)} — a later batch already advanced it; left untouched`)
+    } else {
+      lifecycle = lifecycle.replace(counterRe, `$1${NNN(target)}`)
+      lifecycleChanged = true
+      actions.push(`APPLY - lifecycle counter ${NNN(current)} -> ${NNN(target)}`)
+    }
   }
-} else {
-  actions.push(`WARN - monitoring: NO Q3/Q4 attestation recorded for runId ${runId} — coverage is UNKNOWN (re-run with --monitoring <attestation.json>; unknown is never "no stop occurred")`)
-}
-if (lifecycleChanged) await atomicWrite(lifecyclePath, lifecycle)
+  // ---- monitoring attestation line (idempotent by exact line; diverging = fail closed)
+  if (monitoringLine !== null) {
+    const existing = attestationsIn(lifecycle, runId), conflict = attestationConflict(existing, monitoringLine, runId)
+    if (conflict) die(conflict)
+    if (existing.length === 1) actions.push(`SKIP - monitoring: attestation for runId ${runId} already recorded (identical)`)
+    else {
+      lifecycle = lifecycle.replace(/\n*$/, '\n') + monitoringLine + '\n'
+      lifecycleChanged = true
+      actions.push(`APPLY - monitoring: Q3/Q4 attestation appended (coverage=${/coverage=([a-z]+)/.exec(monitoringLine)[1]})`)
+    }
+  } else {
+    actions.push(`WARN - monitoring: NO Q3/Q4 attestation recorded for runId ${runId} — coverage is UNKNOWN (re-run with --monitoring <attestation.json>; unknown is never "no stop occurred")`)
+  }
+  if (lifecycleChanged) atomicWrite(lifecyclePath, lifecycle)
 
-// ---- target 2: messages/<date>.md ----
-// (identity of an existing block was already settled above — R6-08)
-if (existingMsg) {
-  actions.push(`SKIP - messages/${date}.md: runId ${runId} already applied (block identical)`)
-} else {
-  await mkdir(dirname(messagesPath), { recursive: true })
-  const messages = existsSync(messagesPath) ? await readFile(messagesPath, 'utf8') : ''
-  const next = (messages ? messages.replace(/\n*$/, '\n\n') : '') + todo.messagesLogBlock + '\n'
-  await atomicWrite(messagesPath, next)
-  actions.push(`APPLY - messages/${date}.md: batch block appended`)
+  // ---- target 2: messages/<date>.md ----
+  // (identity of an existing block was already settled above — R6-08)
+  if (existingMsg) {
+    actions.push(`SKIP - messages/${date}.md: runId ${runId} already applied (block identical)`)
+  } else {
+    mkdirSync(dirname(messagesPath), { recursive: true })
+    const messages = existsSync(messagesPath) ? readFileSync(messagesPath, 'utf8') : ''
+    const next = (messages ? messages.replace(/\n*$/, '\n\n') : '') + todo.messagesLogBlock + '\n'
+    atomicWrite(messagesPath, next)
+    actions.push(`APPLY - messages/${date}.md: batch block appended`)
+  }
 }
+try { underLedger(ROOT, () => applyToLedgers(msg => { throw new Refusal(msg) })) } catch (e) { if (!(e instanceof Refusal)) throw e; die(e.message) }
 
 for (const a of actions) console.log(a)
 const applied = actions.filter(a => a.startsWith('APPLY')).length
