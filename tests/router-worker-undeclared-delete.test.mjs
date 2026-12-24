@@ -125,6 +125,11 @@ test(`${RULE} costs no more than the length of a long text`, () => {
   const text = 'if '.repeat(1600) + ', remove src/old/list.js, '.repeat(800), started = performance.now();
   checked([drafted(text, { acceptance: [text, text] })]);
   assert.ok(performance.now() - started < 1500, `conditions: ${Math.round(performance.now() - started)} ms`);
+  for (const part of ['\u201c', '\u00ab', '"', '`', '\n', '\n ', ' ', '- ', "l'", '(', 'a/', '1']) {
+    const from = performance.now();
+    checked([drafted(`${part.repeat(40000)} src/old/list.js`)]);
+    assert.ok(performance.now() - from < 1500, `${JSON.stringify(part)}: ${Math.round(performance.now() - from)} ms`);
+  }
 });
 
 test('CLI: plan-check passes a draft with an undeclared deletion and prints the hint, and before opens it with the same hint', async t => {
