@@ -53,7 +53,7 @@ function snapshotOf(t, productRoot, teamRoot) {
 }
 // The brief as an external review asks for it: each briefed path's own diff, made with the brief's.
 const briefOf = (f, reviewer = 'security') => reviewBrief({ ...f.common, reviewer, pathDiffs: true });
-const inputOf = (t, f, made) => payloadInput(made, { instance: f.root, snapshot: snapshotOf(t, f.product, f.root), setting: DEFAULT_SETTING, scratch: temp(t, 'rw-ext-scratch-') });
+const inputOf = (t, f, made) => payloadInput(made, { instance: f.root, snapshot: snapshotOf(t, f.product, f.root), setting: DEFAULT_SETTING });
 
 // What normalized() names instead, checked first: the record's seal and the brief digest recomputed, and the prompt's size and
 // Read ranges covering the brief's lines from the first, each range starting where the one before ends.

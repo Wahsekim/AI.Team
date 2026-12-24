@@ -61,6 +61,8 @@ const ALLOWED = [
   ['src/router-worker/batch-commit.mjs', 'const disposal = archiveBatch(instance, batch.runId, { \'commit.json\': record }, recordsFor(batch), testOnlyBase);'],
   ['src/router-worker/batch-archive.mjs', 'export function archiveBatch(instance, runId, records, sources, testOnlyBase) {'],
   ['src/router-worker/batch-archive.mjs', 'return disposeRun(instance, runId, testOnlyBase);'],
+  ['src/router-worker/batch-draft.mjs', 'export async function draftRefusals(instance, batch, { testOnlyPlatform } = {}) {'],
+  ['src/router-worker/batch-draft.mjs', 'gather(() => { review = DRAFT_CHECKS.reviewList({ instance }); }, () => { routed = routedSetting(frozenSetting(DRAFT_CHECKS.externalSetting({ instance }).setting, testOnlyPlatform)); });'],
   ['src/router-worker/batch.mjs', 'export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = false, manifest, runner, canSleep, testOnlyBase, testOnlyPlatform }) {'],
   ['src/router-worker/batch.mjs', 'const estimated = DRAFT_CHECKS.reviewCalls({ batch, review, limits, history: reviewedBefore, routed: routedSetting(frozenSetting(external.setting, testOnlyPlatform))?.roles });'],
   ['src/router-worker/batch.mjs', '...(runsAgain.length ? { runsAgain } : {}), ...(team ? { packages: { file: PACKAGES, digest: team.digest, packages: team.packages.map(({ name, dir, interfaces }) => ({ name, dir, interfaces })) } } : {}), sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands, review, reviewWrappers, reviewEstimate: estimated, triggerChanges: triggerChanges(lastFrozen, review), outsideCommits: outside, ...(setup ? { setup } : {}), externalReviewer: frozenSetting(external.setting, testOnlyPlatform),'],

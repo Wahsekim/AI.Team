@@ -18,7 +18,8 @@ export const isPackagesError = error => error instanceof PackagesError;
 const need = (condition, reason) => { if (!condition) throw new PackagesError(reason); };
 const strings = value => Array.isArray(value) && value.length > 0 && value.every(entry => typeof entry === 'string' && entry) && new Set(value).size === value.length;
 const folder = dir => relativePath(dir) && !/[*?[\]{}\\:]/.test(dir) && dir.split('/').every(part => part && part !== '.' && part === part.trim());
-const inside = (root, path) => { try { return realpathSync(join(root, path)) === join(realpathSync(root), path); } catch { return false; } };
+// No part of the path is a link, wherever one would point.
+export const inside = (root, path) => { try { return realpathSync(join(root, path)) === join(realpathSync(root), path); } catch { return false; } };
 
 function conventionsOf(instance, entry) {
   const path = entry.conventions, at = `package ${entry.name}`;

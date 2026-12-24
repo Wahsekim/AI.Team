@@ -64,7 +64,7 @@ function unchanged({ instance, batch, ids }, brief) {
   need(claim?.route === 'external' && claim.manifest, `${ids.reviewer}'s brief ${ids.attempt} has no external claim with a sealed manifest; nothing was recorded`);
   const now = requiredNow({ instance, product: batch.productRoot, batch }, claim.manifest.required);
   const moved = [...new Set([...changedSince(batch.productRoot, brief), ...claim.manifest.required.filter((entry, i) => now[i] !== entry.frozenDigest).map(entry => entry.path)])];
-  const mask = maskFor({ productRoot: batch.productRoot, teamRoot: instance, env: brief.verificationEnv });
+  const mask = maskFor({ productRoot: batch.productRoot, teamRoot: instance });
   need(!moved.length, `${moved.slice(0, 5).map(path => plain(mask(path))).join(', ')} changed since the brief; the second answer would not be judged on what was sent. Restore it, then judge again`);
 }
 // The stream bytes the adapter judged when it settled the call, which must still begin the file.
@@ -94,13 +94,13 @@ async function continued({ instance, batch, ids, options, objection, objected, t
   if (claim?.route !== 'external' || !claim.manifest) return { reason: 'the review has no external claim with a sealed payload' };
   const leftOut = sealedLeftOut(claim.manifest);
   if (!leftOut) return { reason: 'the sealed manifest does not match its seal, or its list of paths left out is missing or does not match its count' };
-  const mask = maskFor({ productRoot: batch.productRoot, teamRoot: instance, env: context.brief.verificationEnv, scratch: paths.place });
+  const mask = maskFor({ productRoot: batch.productRoot, teamRoot: instance, scratch: paths.place });
   let snapshot;
   try { snapshot = readSnapshot({ dir: paths.snapshot, productRoot: batch.productRoot, teamRoot: instance, leftOut, unheld: claim.manifest.unheld ?? null }); } catch (error) { return { reason: `the snapshot cannot be read (${causeOf(error, mask)})` }; }
   if (snapshot.digest !== claim.manifest.snapshot.digest) return { reason: 'the snapshot changed since the first answer' };
   const quotedPaths = objection.contested.flatMap(entry => entry.evidence.filter(piece => typeof piece.path === 'string').map(piece => piece.path));
   const payload = objectionPayload({ message: objected.message, quotedPaths, snapshot, productRoot: batch.productRoot, teamRoot: instance,
-    env: context.brief.verificationEnv ?? {}, maxPromptBytes: setting.maxPromptBytes, scanner: null, scratch: paths.root });
+    maxPromptBytes: setting.maxPromptBytes });
   if (payload.route !== 'external') return { reason: payload.reasons.map(item => `${item.code}: ${item.detail}`).join('; ') };
   continuing.add(objected);
   return { result: await continueCall({ instance, ...ids, base: testOnly.base, briefDigest: context.brief.briefDigest, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin, payload, schema: secondSchema,

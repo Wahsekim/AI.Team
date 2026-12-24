@@ -314,7 +314,7 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
     const notice = failed.length ? `A verification command failed or timed out when this brief was made: ${failed.join(', ')}. If it is flaky or its cause is gone, brief again with: rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root> before dispatching the reviewer; resolve reads the latest brief of any reviewer.` : undefined;
     // In memory only, for an external review of this brief (payloadInput, external-inputs.mjs).
     // A ticket's `resume` is here only when the brief names its held patch: over the cap (render).
-    const made = { batch, reviewer, attempt, briefDigest, paths: briefed, content: recorded, batchChanged: batchChangedOf(after), rules, adrs: batch.review.adrs, verification, env, earlier, ...(diff.diffs ? { diffs: diff.diffs } : {}),
+    const made = { batch, reviewer, attempt, briefDigest, paths: briefed, content: recorded, batchChanged: batchChangedOf(after), rules, adrs: batch.review.adrs, verification, earlier, ...(diff.diffs ? { diffs: diff.diffs } : {}),
       tickets: tickets.map(({ ticket, frozen, elective: chosenElectively, flaggedFiles }) => ({ id: ticket.id, title: frozen.title, goal: frozen.goal, acceptance: frozen.acceptance,
         elective: chosenElectively, changedPaths: ticket.changedPaths, flaggedFiles, ...(frozen.resume && diff.files ? { resume: frozen.resume } : {}) })) };
     return { ...kept, record, made, ...(notice ? { notice } : {}) };

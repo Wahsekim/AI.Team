@@ -234,9 +234,11 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   the payload, context and evidence causes in one row, `row` names the one
   that applies: `` Payload over `maxPromptBytes` ``, `Context refused` (by the
   provider), `Context incomplete or uncertain, nothing sent` or `Evidence not
-  deliverable`, each with `(decision 21)`. When several codes apply, `row` and
+  deliverable`, each with `(decision 21)`. For `EXPOSURE` it is
+  `Absolute path in the message (decision 20)`. When several codes apply, `row` and
   `code` are those of the first, and `detail` lists them all. A claim an
-  earlier kit recorded keeps the joined row. The last claim is the
+  earlier kit recorded keeps its own row and code, such as
+  `DISCLOSURE_FINDING`. The last claim is the
   current one. `review-brief` holds the command lease from the reading of
   the claims to its last write, the brief and the call included, so a
   second `review-brief` meanwhile waits up to 45 seconds and then
@@ -261,30 +263,27 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   `auth.json` a regular file, neither a link (checked by `lstat`, never
   opened). The last two set the batch's failure.
 - **External.** Otherwise the brief is claimed external, the snapshot is made
-  under `reviews/external/<run>/<reviewer>-<attempt>/snapshot`, and the
+  in the review's own folder under the setup base, outside the team, and the
   payload is built and checked. The snapshot leaves out `.codex` and
-  `.agents/skills` at the product root (`discovery`) and every file the
-  built-in check or the team's scanner flags (`flagged`); the payload names
-  each by path and reason, up to 8 KB of lines and then a count, and the
-  manifest's `leftOut` lists them all, a flagged one with its kinds and
-  lines. Its `unheld` lists each other path Git listed that the snapshot does
-  not hold, with the cause. In both lists a name that holds a forbidden text
-  is masked, and `pathDigest` and `foldDigest` (the digests of the name, and of
-  its composed form without case) let the objection round know it again. The
-  digests serve only to find the file: a refusal prints the name as sealed. A
-  manifest an earlier kit sealed holds the raw names and is still read. A
+  `.agents/skills` at the product root (`discovery`); the payload names
+  each path left out, up to 8 KB of lines and then a count, and the
+  manifest's `leftOut` lists them all. Its `unheld` lists each other path Git
+  listed that the snapshot does not hold, with the cause. In both lists a
+  name that holds an absolute path is masked, and `pathDigest` and
+  `foldDigest` (the digests of the name, and of its composed form without
+  case) let the objection round know it again. A manifest an earlier kit
+  sealed is still read: its raw names, and the files its content scan left
+  out (`flagged`), which stay out. A
   path left out that the payload
   requires, or that any ticket of the batch changed (either name of a
   rename, work set aside included, names compared in composed Unicode
   without case), keeps the review internal
-  (`REQUIRED_EXCLUDED`, `REQUIRED_UNDELIVERABLE`), as does a file the
-  scanner could not check (`DISCLOSURE_ERROR`). A message to the reviewer
-  holding a text the built-in check matched in a flagged file, or a
-  credential's value alone, is a `DISCLOSURE_FINDING`; the texts stay in
-  memory, and the objection round finds them again in the product or stays
-  internal. Not closed: a flagged value in another form (encoded, split),
-  and a file only the team's scanner flags, which gives no text to look
-  for. What each refusal names, and what to do about it, is in "What a
+  (`REQUIRED_EXCLUDED`, `REQUIRED_UNDELIVERABLE`). So does a message that
+  holds an absolute path of the product, the team, the snapshot or the home
+  folder (`EXPOSURE`). The kit does not scan what it sends for secrets or
+  personal data, so the project runs a secret scan once before it goes live
+  (ADR 0012, amendment of 2026-12-24). What each refusal names, and what to do
+  about it, is in "What a
   refusal of the payload says" below. A refused payload, a held patch whose bytes
   differ from the digest the batch froze, or evidence that cannot be read
   supersedes the claim and leaves the batch's failure as it was. Then the one
@@ -300,29 +299,19 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   (their length and digest are recorded when the call is settled), and
   printed as `review` prints one.
 - **What a refusal of the payload says.** The reason is stored with the
-  claim and printed by `review-brief`. It holds no matched text. A forbidden
-  text inside a path, a command, a ticket id or a system error it names is
-  shown as its kind, such as `[email]` or `[absolute-path]`. A credential in a
-  command is masked everywhere it stands in that command. A path the snapshot
-  has a record of is shown as recorded, also when it was given in another case
-  or Unicode form. It holds no text another program wrote. A system error is
-  given by its code. A Git file listing that fails while the snapshot is made
-  is given by its exit status or signal, with the command to run by hand in
-  the product root to see Git's own message, which the kit does not print or
-  keep. Not closed: when no snapshot can be made, the kit knows the built-in
-  patterns and not yet the values of flagged files, so a bare value in a name
-  the kit's own sentence holds is not recognised.
+  claim and printed by `review-brief`. An absolute path inside a path, a
+  command, a ticket id or a system error it names is shown as
+  `[absolute-path]`. A path the snapshot has a record of is shown as recorded,
+  also when it was given in another case or Unicode form. It holds no text
+  another program wrote. A system error is given by its code. A Git file
+  listing that fails while the snapshot is made is given by its exit status or
+  signal, with the command to run by hand in the product root to see Git's own
+  message, which the kit does not print or keep.
   - **A path outside the snapshot** is named with its cause
     (`REQUIRED_EXCLUDED`, or `REQUIRED_UNDELIVERABLE` when a ticket of the
     batch changed a path left out). When the batch changed more than five
     paths left out, the first five are named and the rest are counted by
     cause.
-    - *The disclosure check flagged it*, with each kind and its lines in that
-      file, up to five per kind. Open the file at those lines. If the text is
-      a real secret or personal data, remove it and have it rotated. If it is
-      a test fixture, have a ticket build the value at run time from parts,
-      so that no line of the file looks like a credential. The team's scanner
-      gives no kind or line.
     - *Its name looks like a secret*, *it is in the team folder*, *in a .git
       folder*, *in a configuration folder of the reviewer's client*, or *its
       name holds a control character*: a name rule, whatever the file holds.
@@ -337,30 +326,19 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
       file or a link*, or *is a link whose target is not a file of the
       snapshot*: look at the path itself, and at the folders above it for a
       link.
-    - *The team's scanner could not check it*: repair the scanner.
+    - *The disclosure check of an earlier kit flagged it*, or *the team's
+      scanner could not check it for an earlier kit*: the manifest was sealed
+      before the content scan was withdrawn. The finding goes to the owner.
     - *The path is not written in its one canonical form*: the finding or the
       objection must quote the path as Git prints it.
     - *The snapshot holds no record of why*: an earlier kit sealed the
       manifest.
-  - **A flagged file that cannot be read again** as the snapshot checked it
-    (`DISCLOSURE_ERROR`, objection round only). The sentence says for each file
-    whether its content changed, it is gone or cannot be read, or no file of
-    the product has its masked name any more (gone, renamed, or in a folder
-    that cannot be listed). A file Git ignores since is still found, because
-    this search reads the folders and does not ask Git. Its texts are then
-    unknown, so any other name a refusal would print is shown as `[not
-    shown]`: a quoted path the manifest does not list, and every name of a
-    manifest an earlier kit sealed raw.
-  - **A text found in the message** (`DISCLOSURE_FINDING`, `EXPOSURE`) is
-    named by the part of the message that holds it: a file with its line (a
-    required file, an ADR, a held patch or the kit's review protocol), the
-    diff of a path and whether the line is a removed one, the text of a
-    ticket, a verification run by its number and command, or another section
-    by name. For an objection it is the line of the objection's message. A
-    `left-out-value` also names the flagged file the text comes from, with
-    the kind and lines that flagged it. Start from that file. If the part
-    named is the kit's own text, the flagged value is an ordinary word that
-    the kit also uses. Change the fixture's value.
+  - **An absolute path in the message** (`EXPOSURE`) is named by the part of
+    the message that holds it: a file with its line (a required file, an ADR,
+    a held patch or the kit's review protocol), the diff of a path and whether
+    the line is a removed one, the text of a ticket, a verification run by its
+    number and command, or another section by name. For an objection it is the
+    line of the objection's message.
 - **Judging an answer** (fresh or settled before a kill). Nothing is
   recorded and the command refuses when the brief on disk is not the one
   the claim and the recorded call name (run, attempt, `briefDigest`), when

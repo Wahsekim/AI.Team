@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, appendFileSync, existsSync, chmodSync, rmSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -21,7 +22,6 @@ import { live, ticket, runBatch, refusal } from './fixtures/router-worker/review
 import { sealedReview, contest } from './fixtures/router-worker/dialogue.mjs';
 import { setup, turn, until, THREAD, OTHER } from './support/codex-harness.mjs';
 import { FRESH } from './support/second-answer.mjs';
-import { SYNTHETIC, at } from './support/external-synthetic.mjs';
 import { gitShim, inTerminal } from './support/git-shim.mjs';
 
 const EXTERNAL = fileURLToPath(new URL('../src/router-worker/review-external.mjs', import.meta.url));
@@ -379,18 +379,17 @@ test('on a platform with no reviewer profile, the continuation is not launched: 
 });
 
 // Review of slice X: a file the snapshot left out, committed before the batch, then the path an objection quotes.
-const VALUE = at('Zq7v', 'Rm2p', 'Kx9w', 'Tb4n'), ASSIGNED = at('API_TOKEN', '=', VALUE);
 const committed = files => f => {
   for (const [path, body] of Object.entries(files)) { mkdirSync(join(f.product, path, '..'), { recursive: true }); writeFileSync(join(f.product, path), body); }
   git(f.product, 'add', '-A'); git(f.product, 'commit', '-qm', 'files the snapshot leaves out');
   return twoTickets(f);
 };
-const LEFT = { 'src/notes.txt': `a clean first line\n${ASSIGNED}\n`, '.codex/config.toml': 'model = "x"\n' };
+const LEFT = { '.agents/skills/s.md': 's\n', '.codex/config.toml': 'model = "x"\n' };
 
 test('an objection quoting a path left out by another spelling, once the file is gone, launches no continuation', async t => {
-  for (const [file, alias] of [['src/notes.txt', './src/notes.txt'], ['.codex/config.toml', './.codex/config.toml']]) {
+  for (const [file, alias] of [['.agents/skills/s.md', './.agents/skills/s.md'], ['.codex/config.toml', './.codex/config.toml']]) {
     const r = await sealedExternal(t, { batch: committed(LEFT) });
-    assert.deepEqual(r.state().claims['security-1'][0].manifest.leftOut.map(entry => entry.path), ['.codex/config.toml', 'src/notes.txt']);
+    assert.deepEqual(r.state().claims['security-1'][0].manifest.leftOut.map(entry => entry.path), ['.agents/skills/s.md', '.codex/config.toml']);
     rmSync(join(r.f.product, file));
     const objected = await r.object(objectionOf(ids(1), alias));
     assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
@@ -399,33 +398,17 @@ test('an objection quoting a path left out by another spelling, once the file is
   }
 });
 
-test('an objection quoting a verification run whose output holds the value of a credential in a file left out launches no continuation', async t => {
-  const r = await sealedExternal(t, { commands: ['cat probe.txt 2>/dev/null; true'], batch: committed({ 'src/notes.txt': `${ASSIGNED}\n` }) });
-  writeFileSync(join(r.f.product, 'probe.txt'), `printed ${VALUE}\n`);
+test('an objection quoting a verification run whose output holds an absolute path launches no continuation', async t => {
+  const r = await sealedExternal(t, { commands: ['cat probe.txt 2>/dev/null; true'] }), planted = `${homedir()}/planted`;
+  writeFileSync(join(r.f.product, 'probe.txt'), `printed ${planted}\n`);
   const other = await r.route('architect', { tickets: ['US-01'] });
   assert.equal(other.errors, undefined, JSON.stringify(other.errors));
-  assert.equal(r.s.callsOf().length, 1, 'the brief whose run printed the value went internal');
+  assert.equal(r.s.callsOf().length, 1, 'the brief whose run printed the path went internal');
   const objected = await r.object({ contested: [contest(ids(1)[0], { evidence: [{ run: 'architect-1-1' }] })] });
   assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
-  assert.equal(objected.message.includes(VALUE), true, 'the objection quotes a run the first payload did not hold');
-  unresolved(r, objected.verdict, ids(1), /^not obtained: DISCLOSURE_FINDING/);
+  assert.equal(objected.message.includes(planted), true, 'the objection quotes a run the first payload did not hold');
+  unresolved(r, objected.verdict, ids(1), /^not obtained: EXPOSURE: the objection message line \d+: absolute-path/);
   assert.equal(r.s.callsOf().length, 1);
-});
-
-test('an objection quoting a verification run whose output holds only the credential of a header in a file left out launches no continuation', async t => {
-  for (const kind of ['authorization-header', 'cookie-header']) {
-    const credential = SYNTHETIC[kind].split(/[ =]/).at(-1);
-    const r = await sealedExternal(t, { commands: ['cat probe.txt 2>/dev/null; true'], batch: committed({ 'src/notes.txt': `${SYNTHETIC[kind]}\n` }) });
-    writeFileSync(join(r.f.product, 'probe.txt'), `printed ${credential}\n`);
-    const other = await r.route('architect', { tickets: ['US-01'] });
-    assert.equal(other.errors, undefined, JSON.stringify(other.errors));
-    assert.equal(r.s.callsOf().length, 1, 'the brief whose run printed the credential went internal');
-    const objected = await r.object({ contested: [contest(ids(1)[0], { evidence: [{ run: 'architect-1-1' }] })] });
-    assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
-    assert.equal(objected.message.includes(credential), true, 'the objection quotes a run the first payload did not hold');
-    unresolved(r, objected.verdict, ids(1), /^not obtained: DISCLOSURE_FINDING/);
-    assert.equal(r.s.callsOf().length, 1, kind);
-  }
 });
 
 test('an objection whose sealed manifest lost its list of paths left out launches no continuation', async t => {
@@ -437,27 +420,12 @@ test('an objection whose sealed manifest lost its list of paths left out launche
   assert.equal(r.s.callsOf().length, 1);
 });
 
-test('a flagged file that holds the credential of its own name and changes after the first answer escalates the objection, and no record of the review holds that value', async t => {
-  const notes = `notes/${VALUE}.txt`, filler = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`.codex/prompts/${'deep-folder-name/'.repeat(3)}p-${i}.md`, 'p\n']));
-  const r = await sealedExternal(t, { batch: committed({ ...filler, [notes]: `${ASSIGNED}\n` }) });
-  writeFileSync(join(r.f.product, notes), 'clean now\n');
-  const objected = await r.object(objectionOf(ids(1)));
-  assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
-  unresolved(r, objected.verdict, ids(1), /^not obtained: DISCLOSURE_ERROR: .*notes\/\[left-out-value\]\.txt \(its content changed/);
-  for (const held of [JSON.stringify(objected), r.f.read(EXTERNAL_FILE), r.f.read(VERDICTS_FILE), r.f.read('reviews/findings.jsonl'), r.f.read('reviews/escalations.jsonl')]) assert.equal(held.includes(VALUE), false);
-  assert.equal(r.s.callsOf().length, 1);
+// The whole objection as the PM runs it, with a Git that writes a name on its standard error, and fails after it or not.
+for (const ending of ['', 'exit 128']) test(`no result, record or terminal line of an objection holds what Git wrote: Git ${ending ? 'failing after its warning' : 'warning only'}`, async t => {
+  const r = await sealedExternal(t, { calls: [second(['withdrawn'])] });
+  const { result, terminal } = inTerminal({ module: EXTERNAL, call: 'objectExternal', options: { ...r.f.common, reviewer: 'security', objection: objectionOf(ids(1)) }, setting: r.setting, base: r.base, codex: r.s.pin.path,
+    path: gitShim(join(r.s.base, 'git-shim'), 'warning: could not open directory PRINTED-BY-GIT/', ending) });
+  assert.equal(JSON.parse(result).second?.outcome, 'answered', result);
+  finalAs(await r.judge(), 'second-answer');
+  for (const held of [result, terminal, ...[EXTERNAL_FILE, VERDICTS_FILE, 'reviews/findings.jsonl'].map(r.f.read)]) assert.equal(held.includes('PRINTED-BY-GIT'), false, held.slice(0, 600));
 });
-
-// The whole objection as the PM runs it, with a Git that writes the value of a flagged file on its standard error, and fails after it or not.
-for (const [became, outcome] of [['same', 'answered'], ['ignored', 'answered'], ['changed', 'not-obtained']]) for (const ending of ['', 'exit 128'])
-  test(`no result, record or terminal line of an objection holds what Git wrote: the flagged file ${became}, Git ${ending ? 'failing after its warning' : 'warning only'}`, async t => {
-    const notes = `notes/${VALUE}.txt`, filler = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`.codex/prompts/${'deep-folder-name/'.repeat(3)}p-${i}.md`, 'p\n']));
-    const r = await sealedExternal(t, { batch: committed({ ...filler, [notes]: `${ASSIGNED}\n` }), calls: [second(['withdrawn'])] });
-    if (became === 'changed') writeFileSync(join(r.f.product, notes), 'clean now\n');
-    if (became === 'ignored') { git(r.f.product, 'rm', '-q', '--cached', '--', notes); writeFileSync(join(r.f.product, '.git/info/exclude'), 'notes/\n'); }
-    const { result, terminal } = inTerminal({ module: EXTERNAL, call: 'objectExternal', options: { ...r.f.common, reviewer: 'security', objection: objectionOf(ids(1)) }, setting: r.setting, base: r.base, codex: r.s.pin.path,
-      path: gitShim(join(r.s.base, 'git-shim'), `warning: could not open directory ${VALUE}/`, ending) });
-    assert.equal(JSON.parse(result).second?.outcome, outcome, result);
-    if (outcome === 'answered') finalAs(await r.judge(), 'second-answer');
-    for (const held of [result, terminal, ...[EXTERNAL_FILE, VERDICTS_FILE, 'reviews/findings.jsonl'].map(r.f.read)]) assert.equal(held.includes(VALUE), false, held.slice(0, 600));
-  });
