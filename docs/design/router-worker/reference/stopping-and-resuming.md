@@ -357,6 +357,11 @@ not commit:
   file, adds an executable or a link, or another reason given) is saved all the
   same; the output says that the next batch must declare the ticket's `moves`
   and `deletes` and the patch be made again from its edits and new files.
+- A patch is checked against the ticket as its batch ran it. `before` refuses
+  a patch that changes a path the ticket also moves or deletes. So when the
+  patch changes a file the product holds, `next` says beside its `resume` value
+  that it is refused once the ticket also moves or deletes a path the patch
+  changes. Leave that path out of the patch, or start the ticket without it.
 
 Every changed path that is no ticket's work (outside every ticket, already
 changed when the batch started as is, or changed by hand since) is named and

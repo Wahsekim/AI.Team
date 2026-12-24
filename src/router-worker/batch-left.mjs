@@ -22,15 +22,17 @@ export const leftAt = (runId, ticket) => `${LEFT}/${runId}/${ticket}.patch`;
 const listed = paths => `${paths.slice(0, 10).map(plain).join(', ')}${paths.length > 10 ? ', ...' : ''}`;
 
 // The value a ticket of the next batch names as its `resume` for this patch, or why "before" would refuse it as it stands.
-export function resumeOf({ instance, productRoot, ticket, patch }) {
-  let checked; try { checked = resumePlan({ instance, productRoot, ticket: { id: ticket.id, resume: patch, paths: ticket.paths } }); } catch (error) { checked = { problem: plain(error?.message ?? error) }; }
-  return checked.plan ? { resume: patch } : { resume: null, resumeProblem: checked.problem };
+export const resumeOf = given => resumeFrom(given.patch, resumeChecked(given));
+const resumeFrom = (patch, checked) => (checked.plan ? { resume: patch } : { resume: null, resumeProblem: checked.problem });
+function resumeChecked({ instance, productRoot, ticket, patch }) {
+  try { return resumePlan({ instance, productRoot, ticket: { id: ticket.id, resume: patch, paths: ticket.paths } }); } catch (error) { return { problem: plain(error?.message ?? error) }; }
 }
 const kept = entry => `${entry.ticket} (${entry.problem}; ${entry.patch ? savedWhole(entry.patch) : 'nothing of it was removed: run left again once that is fixed'})`;
 // What the PM does with each ticket's work that was set aside or could not be: the sentences after and left both print.
-export const patchAdvice = entries => {
+// `edits`: the tickets whose patch changes a file the product holds.
+export const patchAdvice = (entries, edits = []) => {
   const ready = entries.filter(entry => entry.resume), refused = entries.filter(entry => entry.state === 'patch' && !entry.resume), stuck = entries.filter(entry => entry.state === 'in-tree');
-  return { ready: ready.length ? `Name each patch as the "resume" of a ticket of the next batch whose paths cover what it changes: ${ready.map(entry => `${entry.ticket} "resume": "${entry.resume}"`).join(', ')}` : '',
+  return { ready: ready.length ? `Name each patch as the "resume" of a ticket of the next batch whose paths cover what it changes: ${ready.map(entry => `${entry.ticket} "resume": "${entry.resume}"${edits.includes(entry.ticket) ? ' (refused once the ticket also moves or deletes a path the patch changes)' : ''}`).join(', ')}` : '',
     refused: refused.length ? `before would refuse as a resume, as it stands, ${refused.map(entry => `${entry.ticket} (${entry.patch}: ${entry.resumeProblem})`).join(', ')}: make the patch again from its edits and new files, and declare the ticket's moves and deletes; the saved patch keeps all of the work` : '',
     stuck: stuck.length ? `LEFT IN THE WORK TREE: ${stuck.map(kept).join(', ')}. A ticket's work is never committed by hand` : '' };
 };
@@ -112,15 +114,15 @@ export function saveLeftWork({ teamRoot, instanceRoot, runId }) {
       const by = out.patch === byAfter.get(ticket.id)?.patch ? 'after' : out.patch.startsWith(`${LEFT}/`) ? 'left' : resolved.has(ticket.id) ? 'resolve' : 'abort', also = [...new Set(found)].filter(path => path && path !== out.patch && exists(join(instance, path)));
       // Its earlier runs are looked up per ticket: the lookup lists the saved patches once, and this loop saves one per ticket.
       // The HEAD is compared here; whether the patch still gives the content that passed, only before can tell, once it applies it.
-      const resume = resumeOf({ instance, productRoot, ticket, patch: out.patch }), passed = resume.resume && !needsExec(ticket) && passedIn(instance, ticket.id, resume.resume, earlierRuns(instance, archived)(ticket, { patch: resume.resume }).every), alone = passed && !passed.problem && passed.batch.productHead === head;
-      return { entry: { ticket: ticket.id, state: 'patch', patch: out.patch, by, ...(also.length ? { also } : {}), ...resume, ...(alone ? { checkOnly: true } : {}) }, now: inTree };
+      const checked = resumeChecked({ instance, productRoot, ticket, patch: out.patch }), resume = resumeFrom(out.patch, checked), passed = resume.resume && !needsExec(ticket) && passedIn(instance, ticket.id, resume.resume, earlierRuns(instance, archived)(ticket, { patch: resume.resume }).every), alone = passed && !passed.problem && passed.batch.productHead === head;
+      return { entry: { ticket: ticket.id, state: 'patch', patch: out.patch, by, ...(also.length ? { also } : {}), ...resume, ...(alone ? { checkOnly: true } : {}) }, now: inTree, edits: Boolean(checked.plan?.paths.some(path => exists(join(productRoot, path)))) };
     }).filter(Boolean);
     // Two tickets that share a file are checked alone together or not at all (batch.mjs), so one is offered only with the other.
     const alone = new Set(done.filter(({ entry }) => entry.checkOnly).map(({ entry }) => entry.ticket));
     for (let size = -1; size !== alone.size;) { size = alone.size; for (const { owner, follower } of Array.isArray(after.shared) ? after.shared : []) if (alone.has(owner) !== alone.has(follower)) { alone.delete(owner); alone.delete(follower); } }
 
     const entries = done.map(({ entry: { checkOnly, ...entry } }) => (alone.has(entry.ticket) ? { ...entry, checkOnly } : entry)), now = entries.filter((entry, i) => done[i].now), stuck = entries.filter(entry => entry.state === 'in-tree');
-    const advice = patchAdvice(entries);
+    const advice = patchAdvice(entries, done.filter(item => item.edits).map(({ entry }) => entry.ticket));
     const next = [advice.ready, advice.refused,
       entries.some(entry => entry.also) ? `These tickets also have a patch written before the one named: ${entries.filter(entry => entry.also).map(entry => `${entry.ticket} (${entry.also.join(', ')})`).join(', ')}` : '',
       advice.stuck,

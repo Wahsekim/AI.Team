@@ -144,19 +144,33 @@ and the team's profiles, and the checks for blocked tickets ("What `plan-check` 
   verification command of the ticket, or drop it. The rule reads prose, so it
   is a hint only: a product with a worker of its own may get a hint that does
   not apply. It is in the record only when a ticket has such an item.
+- `undeclared-delete`: a sentence of the goal or the acceptance that says a
+  file is deleted, removed, renamed or moved, when no `deletes` or `moves` entry
+  of the ticket names it. A worker cannot delete or move a file. It can only
+  empty it, and the ticket then fails its check. The hint names the ticket, the
+  paths and the entry to write. The file must exist in the product and lie in
+  the ticket's `paths` or `expectedPaths`. The sentence names it by its whole
+  path, or by a file name that one path of the ticket alone has. The rule reads
+  English and French. It leaves alone a sentence that negates the verb, that
+  speaks of the content of a file ("remove the import from src/a.js") or that
+  puts the work elsewhere ("in a later ticket"). It knows few forms of a
+  sentence, to keep false hints rare: "src/a.js is unused and must be deleted"
+  gives none. So a draft without this hint can still lack an entry. The rule is
+  in the record only when a text says so of a path no entry names, and like
+  `read-first-missing` it needs the product root. It only ever hints.
 
 The team's `profiles/plan-checks.json`, optional:
 `{"schemaVersion": 1, "suiteWide": {"paths": [...], "words": [...]}, "rules":
 {"suite-order": "refuse", "unnamed-reference": "hint"}}`. A mode is `off`,
-`hint` or `refuse`; `unnamed-reference`, `read-first-missing`, `no-other-file` and `worker-report` take `off` or
-`hint`. Without the file or the key, `suite-order` is `hint` when `suiteWide`
+`hint` or `refuse`; `unnamed-reference`, `read-first-missing`, `no-other-file`, `worker-report` and
+`undeclared-delete` take `off` or `hint`. Without the file or the key, `suite-order` is `hint` when `suiteWide`
 is given and `off` otherwise, and the others are `hint`. A file that is not valid JSON or
 not this shape refuses the batch (`BATCH_REFUSED`), naming the file and the fix.
 
 A finding of a rule in `refuse` mode refuses the batch with
 `PLAN_CHECK_REFUSED`; a hint never refuses. The record keeps `planChecks:
 {<rule>: {mode, applied, findings: [{ticket, text}]}}`; `applied` is false
-when the mode is `off`, the rule found no ticket to judge, or `read-first-missing` has no product root. `kit-measures.mjs` counts,
+when the mode is `off`, the rule found no ticket to judge, or `read-first-missing` or `undeclared-delete` has no product root. `kit-measures.mjs` counts,
 per rule, over the batches whose record holds it, the batches where it applied, those with a finding and the findings:
 the evidence for moving a rule from `hint` to `refuse`.
 
