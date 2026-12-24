@@ -344,6 +344,12 @@ the rules of a [periodic review](#periodic-review), with these differences.
   for a commit that this reviewer is not to read. When a commit of the review is
   no longer on the branch, after an amend for example, the call refuses and
   records nothing for that reviewer. Brief each reviewer by name then.
+  When an outcome was recorded and its line in `pm-decisions.md` could not be
+  written, the refusal gives that line. The same call, run again, adds it once.
+- **A damaged brief record.** A review between batches refuses when
+  `rw-<kind>-review-<reviewer>.json` cannot be read, or is missing while a brief
+  of this review remains in `reviews/briefs`. The refusal names the file and
+  records no outcome. Restore the file, or abort the review and brief again.
 - **Counting.** Each commit made outside the kit that the kit knows of counts
   toward the periodic interval; one an accepted outside line names in
   `passed` leaves that reviewer's periodic scope.

@@ -1,0 +1,75 @@
+// The call that records every reviewer with nothing to review, when a record of the review is damaged or a write of it fails.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, chmodSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
+import { abortBatch } from '../src/router-worker/batch-abort.mjs';
+import { outsideBrief, judgeOutside, recordOutsideNoAnswer } from '../src/router-worker/review-periodic.mjs';
+import { outsideRest } from '../src/router-worker/review-outside-rest.mjs';
+import { git } from './fixtures/router-worker/standing-team.mjs';
+import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, codeReviewed } from './fixtures/router-worker/review.mjs';
+
+const byHand = (f, path) => { mkdirSync(join(f.product, path, '..'), { recursive: true }); writeFileSync(join(f.product, path), 'ok\n'); git(f.product, 'add', '--', path); git(f.product, 'commit', '-q', '-m', `add ${path} by hand`); return git(f.product, 'rev-parse', 'HEAD').trim(); };
+const archivedOne = async f => { const { open } = await runBatch(f, [ticket('T-01', ['src/list/a.js'])], edits(['src/list/a.js'])); codeReviewed(f); assert.equal(f.commit().errors, undefined); assert.equal(markNotMetered({ ...f.common, reason: 'fixture', runId: open.runId }).errors, undefined); };
+const next = f => f.before(batchOf(ticket('T-99', ['src/next.js'])));
+const made = result => { assert.equal(result.errors, undefined, JSON.stringify(result.errors)); return result; };
+const briefed = (f, reviewer, ...commits) => made(outsideBrief({ ...f.common, reviewer, commits }));
+const outcomesOf = f => existsSync(join(f.root, 'reviews/outside.jsonl')) ? f.lines('reviews/outside.jsonl').map(line => [line.reviewer, line.outcome]) : [];
+const BRIEF = 'rw-outside-review-code.json';
+
+const DAMAGES = {
+  'cut short': (path, text) => writeFileSync(path, text.slice(0, 100)),
+  'holding no record': path => writeFileSync(path, 'null\n'),
+  'unreadable': path => { rmSync(path); mkdirSync(path); },
+  'missing while its brief remains': path => rmSync(path),
+  'of another review while its brief remains': (path, text) => writeFileSync(path, JSON.stringify({ ...JSON.parse(text), id: 'outside-2000-01-01T00-00-00-000Z' })),
+};
+for (const [name, damage] of Object.entries(DAMAGES)) test(`a brief record ${name} is refused by name and records no outcome`, async t => {
+  const f = live(t), sha = byHand(f, 'docs/early.md'); await archivedOne(f); briefed(f, 'code', sha);
+  const path = join(f.root, BRIEF); damage(path, readFileSync(path, 'utf8'));
+  const common = { ...f.common, projectsRoot: f.projectsRoot };
+  for (const [call, result] of [['one call', outsideRest(f.common)], ['plain brief', outsideBrief({ ...f.common, reviewer: 'code' })], ['no answer', recordOutsideNoAnswer({ ...common, reviewer: 'code', reason: 'no report' })], ['before', await next(f)]]) {
+    assert.ok(refusal(result)?.reason.includes(BRIEF), `${call}: ${JSON.stringify(result)}`);
+  }
+  assert.deepEqual(outcomesOf(f), []);
+  rmSync(path, { recursive: true, force: true }); made(abortBatch(f.common));
+  assert.deepEqual(briefed(f, 'code', sha).record.counted, [sha], 'the way out that the refusal names');
+});
+
+test('the command given for a reviewer reads exactly the commits listed for it after the last outcome was recorded', async t => {
+  const f = live(t), sha = byHand(f, 'auth/early.js'); await archivedOne(f); briefed(f, 'code', sha);
+  const rest = made(outsideRest(f.common)), security = rest.toBrief.find(entry => entry.reviewer === 'security');
+  assert.deepEqual(rest.recorded, [{ reviewer: 'architect', outcome: 'not-triggered' }]);
+  assert.deepEqual(security, { reviewer: 'security', commits: [sha], command: 'rw-batch.mjs outside-brief --reviewer security --instance <instance-root>' });
+  assert.deepEqual(briefed(f, 'security').record.counted, [sha]);
+});
+
+function ledgerBlocked(f, call) {
+  const path = join(f.root, 'pm-decisions.md'); chmodSync(path, 0o444);
+  try { return call(); } finally { chmodSync(path, 0o644); }
+}
+const ledgerLines = (f, reviewer) => f.read('pm-decisions.md').split('\n').filter(line => line.includes('OUTSIDE REVIEW') && line.includes(` ${reviewer} NOT TRIGGERED`)).length;
+
+for (const [name, before] of [['the first of two', []], ['the last', ['security']]]) test(`a ledger write that fails for ${name} says what was recorded, and a rerun writes the line once`, async t => {
+  const f = live(t); await archivedOne(f); byHand(f, 'docs/notes.md');
+  const code = briefed(f, 'code'), [failed] = ['security', 'architect'].filter(reviewer => !before.includes(reviewer));
+  assert.equal(made(judgeOutside({ ...f.common, projectsRoot: f.projectsRoot, reviewer: 'code', transcript: transcriptOf(f, code) })).outcome, 'accepted');
+  for (const reviewer of before) made(outsideBrief({ ...f.common, reviewer }));
+  const { reason } = refusal(ledgerBlocked(f, () => outsideRest(f.common)));
+  assert.match(reason, new RegExp(`${failed}.*not-triggered.*recorded in reviews/outside\\.jsonl.*pm-decisions\\.md`)); assert.doesNotMatch(reason, /Nothing was recorded/);
+  assert.equal(outcomesOf(f).filter(([reviewer]) => reviewer === failed).length, 1); assert.equal(ledgerLines(f, failed), 0);
+  assert.match(made(outsideRest(f.common)).next, /is over/);
+  assert.deepEqual(['security', 'architect'].map(reviewer => [ledgerLines(f, reviewer), outcomesOf(f).filter(([name]) => name === reviewer).length]), [[1, 1], [1, 1]]);
+  made(await next(f));
+});
+
+test('a reviewer briefed on a commit named by hand is not recorded with nothing to review, before its brief is judged or after a refused answer', async t => {
+  const f = live(t); byHand(f, 'docs/early.md'); const sha = git(f.product, 'rev-parse', 'HEAD').trim(); await archivedOne(f);
+  briefed(f, 'code', sha);
+  assert.match(refusal(outsideBrief({ ...f.common, reviewer: 'code' }))?.reason ?? 'not refused', /judge it first with/);
+  recordOutsideNoAnswer({ ...f.common, projectsRoot: f.projectsRoot, reviewer: 'code', reason: 'the dispatch left no transcript' });
+  assert.match(refusal(outsideBrief({ ...f.common, reviewer: 'code' }))?.reason ?? 'not refused', new RegExp(`--commit ${sha}`));
+  assert.deepEqual(outcomesOf(f).filter(([, outcome]) => /nothing|not-triggered/.test(outcome)), []);
+  assert.deepEqual(briefed(f, 'code', sha).record.counted, [sha]);
+});
