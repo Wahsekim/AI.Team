@@ -20,7 +20,7 @@ const FLAGS = {
     '--handoff': 'handoffs', '--pm-overhead': 'pmOverhead', '--notes': 'notes', '--adoption': 'adoptions', '--no-adoption': 'noAdoption' } };
 const REQUIRED = { open: ['--instance', '--role', '--name', '--brief', '--method', '--estimate', '--sub-decisions'], close: ['--instance', '--entry', '--status', '--tokens', '--outcome', '--progress'] };
 const USAGE = `usage: node scripts/lifecycle-entry.mjs open ${REQUIRED.open.map(flag => `${flag} <value>`).join(' ')} [--ticket] [--review] [--model] [--reasoning] [--spawned-by]
-       node scripts/lifecycle-entry.mjs close ${REQUIRED.close.map(flag => `${flag} <value>`).join(' ')} [--handoff ...] [--pm-overhead] [--notes] [--adoption ... | --no-adoption]`;
+       node scripts/lifecycle-entry.mjs close ${REQUIRED.close.map(flag => `${flag} <value>`).join(' ')} [--handoff ...] [--pm-overhead] [--notes] [--adoption ... | --no-adoption "<reason>"]`;
 const usage = reason => { console.error(`${reason}\n${USAGE}`); process.exit(1); };
 
 const [command, ...argv] = process.argv.slice(2), flags = FLAGS[command];
@@ -29,7 +29,7 @@ const options = { handoffs: [], adoptions: [] };
 for (let i = 0; i < argv.length; i += 2) {
   const key = flags[argv[i]];
   if (!key) usage(`${command} takes ${Object.keys(flags).join(', ')}; not ${argv[i]}`);
-  if (argv[i + 1] === undefined) usage(`${argv[i]} needs a value`);
+  if (argv[i + 1] === undefined) usage(`${argv[i]} needs a value${key === 'noAdoption' ? ': "<reason>", one line of at most 200 characters that says why nothing was adopted' : ''}`);
   if (key === 'handoffs' || key === 'adoptions') options[key].push(argv[i + 1]);
   else if (options[key] !== undefined) usage(`${argv[i]} is given twice`);
   else options[key] = argv[i + 1];

@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { git, gitRun } from './lease.mjs';
-import { ARCHIVE, RUN_ID, oneLine, plain } from './batch-files.mjs';
+import { ARCHIVE, RUN_ID, oneLine, plain, given } from './batch-files.mjs';
 import { settles } from './batch-record.mjs';
 import { intact } from './batch-record.mjs';
 import { archivedCommits } from './review-periodic.mjs';
@@ -136,8 +136,8 @@ export function recordDelivery({ teamRoot, instanceRoot, runId, state, ref, note
     let folders; try { folders = readdirSync(join(instance, ARCHIVE)); } catch { folders = []; }
     need(typeof runId === 'string' && RUN_ID.test(runId) && folders.includes(runId), 'No archived batch of that id; a batch is delivered once commit has archived it');
     need(STATES.includes(state), `--state is one of ${STATES.join(', ')}`);
-    need(ref === undefined || oneLine(ref), '--ref is one line of at most 200 characters');
-    need(note === undefined || oneLine(note), '--note is one line of at most 200 characters');
+    need(ref === undefined || oneLine(ref), `--ref is one line of at most 200 characters${given(ref)}`);
+    need(note === undefined || oneLine(note), `--note is one line of at most 200 characters${given(note)}`);
     const record = readJSON(join(instance, ARCHIVE, runId, 'batch.json')), product = readJSON(join(instance, MODE_FILE))?.spec?.project?.productRoot;
     need(intact(record, 'batch-open') && record.runId === runId, `The batch record of ${runId} is missing or was changed`);
     need(typeof product === 'string', 'The mode profile does not name the product repository');

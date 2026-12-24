@@ -57,7 +57,9 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(!asleep, asleep);
     need(!exists(join(instance, BATCH_FILE)) && !exists(join(instance, AFTER_FILE)), `A batch is already open (${BATCH_FILE}); close it with after and commit, or abort it, before starting another`);
     const standing = readBoundary(instance), beside = runsBeside(batch, standing);
-    need(beside || !standing?.periodic, betweenOpen(standing?.runId, smokeBatch(batch)));
+    // Before the condition: a draft it cannot read is refused here, whatever a later check would say.
+    const smoke = smokeBatch(batch);
+    if (!beside && standing?.periodic) need(false, betweenOpen(instance, standing.runId, smoke));
     need(beside || !standing || stateOf(standing) !== 'review', `Batch ${plain(standing?.runId ?? '(unnamed)')} is in review: no batch opens until its review is over. Brief each reviewer with: rw-batch.mjs review-brief --reviewer <reviewer> --instance <instance-root>; or abort it with: rw-batch.mjs abort --instance <instance-root>`);
     // ADR 0010, amendment of 2026-11-18: a batch that ran is settled, or marked as not metered, before the next one opens.
     const archives = archivesOf(instance);
@@ -183,7 +185,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const isolation = observeIsolation({ teamRoot: instance, productRoot, lease, dispatch: 'engine', standing: [...STANDING, ...(startAsIs === true ? ['PRODUCT_DIRTY'] : [])] });
     need(!isolation.errors && isolation.status === 'clear', `The team or the product is not in a state to run a batch: ${isolation.errors?.[0]?.reason ?? isolation.findings.filter(f => f.severity !== 'accepted').map(f => `${f.code} (${f.detail})`).join('; ')}`);
     // Last of the checks, as the slowest; under the lock, so no other team's batch writes the tree they judge.
-    const base = checkBase({ instance, productRoot, head: product.head, preexisting: product.preexisting, commands: batch.verificationCommands, allowed: limits.allowedCommands, declared: limits.verificationEnv ?? {}, run: runner });
+    const base = checkBase({ instance, productRoot, head: product.head, preexisting: product.preexisting, commands: batch.verificationCommands, allowed: limits.allowedCommands, declared: limits.verificationEnv ?? {}, tickets: batch.tickets, run: runner });
     need(!base, base, 'BASE_TREE_NOT_VERIFIED');
     // Nothing may have appeared in the product since it was read: what is there now is what the record says was there.
     const now = checkProduct(productRoot, startAsIs === true);

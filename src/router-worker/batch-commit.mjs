@@ -8,7 +8,7 @@ import { reviewGate, verdictsOf } from './review-judge.mjs';
 import { escalationsOf } from './escalations.mjs';
 import { declaredEnv, ENV_CHANGED } from './run-commands.mjs';
 import { recordsFor } from './external-call-state.mjs';
-import { BATCH_FILE, AFTER_FILE, PROGRESS_FILE, RESOLUTION_FILE, ARCHIVE, RUN_ID, oneLine, plain } from './batch-files.mjs';
+import { BATCH_FILE, AFTER_FILE, PROGRESS_FILE, RESOLUTION_FILE, ARCHIVE, RUN_ID, oneLine, plain, given } from './batch-files.mjs';
 import { changedPaths, contentOf, entriesOf, hooksOf, HOOKS_MOVED, IN_PROGRESS } from './product-state.mjs';
 import { archiveBatch } from './batch-archive.mjs';
 import { LEDGER, ABANDON, Refusal, need, refuse, exists, readJSON, intact, sealed, replace, openBatch } from './batch-record.mjs';
@@ -45,7 +45,7 @@ const said = result => plain(`${result.error?.code ?? ''} ${result.stderr ?? ''}
 export function commitBatch({ teamRoot, instanceRoot, notVerified, testOnlyBase }) {
   let lease = null, product;
   try {
-    need(notVerified === undefined || oneLine(notVerified), 'commit --not-verified takes a reason: one line, at most 200 characters, no space at either end, that says what was run on the planned commits and what it showed');
+    need(notVerified === undefined || oneLine(notVerified), `commit --not-verified takes a reason: one line, at most 200 characters${given(notVerified)}, no space at either end, that says what was run on the planned commits and what it showed`);
     // A commit that archived the batch and died before it cleared the team's root is finished here. The archive
     // must be this batch's own: its record there, and a result that names the after record still in the root.
     try {
