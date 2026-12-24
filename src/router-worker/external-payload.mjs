@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { digest } from '../loop/contracts.mjs';
+import { causeOf } from './kit-error.mjs';
 import { fenced, lines } from './review-brief.mjs';
 import { checkBytes, exposureOf, maskOf } from './external-disclosure.mjs';
 import { eligible, leftOutChanged, leftOutCauses, recordedName, flaggedValues, flaggedSource, lostCauses, withCauses, CONTROL } from './external-snapshot.mjs';
@@ -28,7 +29,7 @@ export const maskFor = input => maskOf(forbiddenOf(input));
 const failClosed = make => input => {
   let mask = maskOf({});
   try { const forbidden = forbiddenOf(input); mask = maskOf(forbidden); return make(input, { forbidden, mask }); }
-  catch (error) { return internal([[CODES.UNCERTAIN, `the message could not be made: ${mask(error.message)}`]]); }
+  catch (error) { return internal([[CODES.UNCERTAIN, `the message could not be made: ${causeOf(error, mask)}`]]); }
 };
 
 function ticketText({ id, title, goal, acceptance, elective, changedPaths, flaggedFiles }, isEligible) {

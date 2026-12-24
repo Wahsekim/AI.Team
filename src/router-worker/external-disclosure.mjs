@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { tmpdir, homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { bytesDigest } from '../loop/contracts.mjs';
+import { causeOf } from './kit-error.mjs';
 
 // ADR 0012 decision 20: the check of the exact bytes that would leave the machine for the external reviewer. A finding
 // names its kind and line, never the text it matched, so no record or log repeats what it found.
@@ -78,7 +79,7 @@ export const matchedTexts = buffer => {
 // is not kept: it may repeat what it found.
 export function runScanner({ command, timeoutMs = SCANNER_TIMEOUT_MS }, file) {
   const ran = spawnSync(command[0], [...command.slice(1), file], { timeout: timeoutMs, stdio: 'ignore' });
-  if (ran.error) return { result: 'error', detail: ran.error.code === 'ETIMEDOUT' ? `timed out after ${timeoutMs} ms` : `could not run (${ran.error.code ?? ran.error.message})` };
+  if (ran.error) return { result: 'error', detail: ran.error.code === 'ETIMEDOUT' ? `timed out after ${timeoutMs} ms` : `could not run (${causeOf(ran.error)})` };
   if (ran.status === 0) return { result: 'clean' };
   if (ran.status === 1) return { result: 'finding' };
   return { result: 'error', detail: ran.status === null ? `stopped by ${ran.signal}` : `exited ${ran.status}` };

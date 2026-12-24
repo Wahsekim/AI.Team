@@ -4,6 +4,7 @@ import { bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { plain, BATCH_FILE } from './batch-files.mjs';
 import { openBatch, Refusal } from './batch-record.mjs';
+import { causeOf } from './kit-error.mjs';
 import { inReview, lockedIn, changedSince } from './review-judge.mjs';
 import { keptOf, firstOf, completeOpen } from './review-dialogue.mjs';
 import { objectReview } from './review-objection.mjs';
@@ -23,7 +24,6 @@ import { continueCall } from './codex-calls.mjs';
 // one command lease, and settles the call; review with no transcript judges what was settled. Nothing else continues the
 // thread, and no internal reviewer answers in its place. `testOnly` is for tests alone, as routeBrief takes it.
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
-const reasonOf = error => error instanceof Refusal ? error.message : `${error?.code ?? error?.message}`;
 const JUDGE = reviewer => `rw-batch.mjs review --reviewer ${reviewer} --instance <instance-root>`;
 // Decision 12's words for why a second answer is unavailable, by the continuation's failed condition.
 const UNAVAILABLE = { call: 'not obtained', 'final-message': 'invalid' };
@@ -40,7 +40,7 @@ function externalOf({ teamRoot, instanceRoot, reviewer }) {
 }
 // A record that cannot be read is the external path's to report: judging names it.
 export const externalReview = options => { try { return externalOf(options) !== null; } catch { return true; } };
-const refused = (error, what) => ({ errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `${what}: ${reasonOf(error)}` }] });
+const refused = (error, what) => ({ errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? causeOf(error) : `${what}: ${causeOf(error)}` }] });
 
 const settingOf = (batch, testOnly) => {
   if (!testOnly.setting) return routedSetting(batch.externalReviewer);
@@ -96,7 +96,7 @@ async function continued({ instance, batch, ids, options, objection, objected, t
   if (!leftOut) return { reason: 'the sealed manifest does not match its seal, or its list of paths left out is missing or does not match its count' };
   const mask = maskFor({ productRoot: batch.productRoot, teamRoot: instance, env: context.brief.verificationEnv, scratch: paths.place });
   let snapshot;
-  try { snapshot = readSnapshot({ dir: paths.snapshot, productRoot: batch.productRoot, teamRoot: instance, leftOut, unheld: claim.manifest.unheld ?? null }); } catch (error) { return { reason: `the snapshot cannot be read (${error.code ?? mask(error.message)})` }; }
+  try { snapshot = readSnapshot({ dir: paths.snapshot, productRoot: batch.productRoot, teamRoot: instance, leftOut, unheld: claim.manifest.unheld ?? null }); } catch (error) { return { reason: `the snapshot cannot be read (${causeOf(error, mask)})` }; }
   if (snapshot.digest !== claim.manifest.snapshot.digest) return { reason: 'the snapshot changed since the first answer' };
   const quotedPaths = objection.contested.flatMap(entry => entry.evidence.filter(piece => typeof piece.path === 'string').map(piece => piece.path));
   const payload = objectionPayload({ message: objected.message, quotedPaths, snapshot, productRoot: batch.productRoot, teamRoot: instance,
@@ -133,7 +133,7 @@ export async function objectExternal({ teamRoot, instanceRoot, reviewer, objecti
         return { ...objected, second: { outcome: 'not-obtained', detail: sent.reason }, verdict, next: verdict.next };
       } catch (error) {
         const reached = continuing.has(objected) && launched();
-        return { ...objected, second: { outcome: reached ? 'unsettled' : 'not-launched', detail: reasonOf(error) }, next: reached ? unsettled : notLaunched };
+        return { ...objected, second: { outcome: reached ? 'unsettled' : 'not-launched', detail: causeOf(error) }, next: reached ? unsettled : notLaunched };
       }
     });
   } catch (error) { return refused(error, 'The objection could not be recorded'); }

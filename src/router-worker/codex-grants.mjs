@@ -1,4 +1,5 @@
 import { join, dirname, basename } from 'node:path';
+import { KitError } from './kit-error.mjs';
 import { FILESYSTEM, PERMISSION_PROFILE, APPROVAL_POLICY } from './codex-home.mjs';
 
 // ADR 0012, amended decision 22: what a rollout of codex-cli 0.175.0 must record of a call the kit made, and the first
@@ -8,7 +9,7 @@ const key = (access, type, value) => JSON.stringify([access, type, value]);
 const spelled = ([name, access], snapshot) => {
   if (name === ':minimal') return key(access, 'special', 'minimal');
   if (name === ':workspace_roots') return key(access, 'path', snapshot);
-  if (name.startsWith(':')) throw new Error(`codex-cli 0.175.0 has no known spelling for ${name}`);
+  if (name.startsWith(':')) throw new KitError(`codex-cli 0.175.0 has no known spelling for ${name}`);
   return key(access, name.endsWith('**') ? 'glob_pattern' : 'path', name);
 };
 

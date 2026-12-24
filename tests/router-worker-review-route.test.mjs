@@ -23,6 +23,7 @@ import { live, ticket, runBatch, engineRun, transcriptOf, reportOf, failing, ref
 import { SECRET } from './fixtures/router-worker/dialogue.mjs';
 import { setup, turn, until } from './support/codex-harness.mjs';
 import { SYNTHETIC, at } from './support/external-synthetic.mjs';
+import { gitShim, inTerminal } from './support/git-shim.mjs';
 
 const ROUTE = fileURLToPath(new URL('../src/router-worker/review-route.mjs', import.meta.url));
 const ANSWER = fileURLToPath(new URL('./support/route-answer.mjs', import.meta.url));
@@ -404,6 +405,17 @@ test('a snapshot that a system error stops is refused by the error\'s code, with
   syncBuiltinESMExports();
   t.after(() => { fs.writeFileSync = write; syncBuiltinESMExports(); });
   assert.equal(await refused('UNCERTAIN'), 'the snapshot could not be made: ENOSPC');
+});
+
+for (const ending of ['', 'exit 128']) test(`no result, record or terminal line of a first review holds what Git wrote: Git ${ending ? 'failing after its warning' : 'warning only'}`, async t => {
+  const r = await routed(t);
+  mkdirSync(join(r.f.product, 'notes')); writeFileSync(join(r.f.product, 'notes/key.txt'), `${at('API_TOKEN', '=', PLANTED)}\n`);
+  const { result, terminal } = inTerminal({ module: ROUTE, call: 'routeBrief', options: { ...r.f.common, reviewer: 'security' }, setting: r.setting, base: r.base, codex: r.s.pin.path,
+    path: gitShim(join(r.s.base, 'git-shim'), `warning: could not open directory ${PLANTED}/`, ending) });
+  const { route, reason } = r.claims('security').at(-1);
+  assert.deepEqual([route, reason?.code, reason?.detail], ending ? ['internal', 'UNCERTAIN', 'the snapshot could not be made: Git did not list the product\'s files (exit 128); to see why, run in the product root: git ls-files -co --exclude-standard'] : ['external', undefined, undefined], result.slice(0, 600));
+  assert.equal(r.s.callsOf().length, ending ? 0 : 1);
+  for (const held of [result, terminal, r.f.read(EXTERNAL_FILE)]) assert.equal(held.includes(PLANTED), false, held.slice(0, 600));
 });
 
 // A kit process of its own running review-brief's routing of the Security review. With `file`, it is killed at the `nth` rename

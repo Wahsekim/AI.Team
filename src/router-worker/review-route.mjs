@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { bytesDigest, digest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { openBatch, Refusal } from './batch-record.mjs';
+import { causeOf } from './kit-error.mjs';
 import { plain } from './batch-files.mjs';
 import { acquireLease, releaseLease } from './lease.mjs';
 import { reviewBrief, briefPrompt } from './review-brief.mjs';
@@ -131,10 +132,10 @@ function payloadOf(route, brief, made) {
   const known = { productRoot: route.product, teamRoot: route.instance, env: made.env, scratch: paths.place };
   let snapshot, input;
   try { snapshot = makeSnapshot({ productRoot: route.product, teamRoot: route.instance, dir: paths.snapshot }); }
-  catch (error) { return { reason: contextReason(CODES.UNCERTAIN, `the snapshot could not be made: ${error.code ?? maskFor(known)(error.message)}`) }; }
+  catch (error) { return { reason: contextReason(CODES.UNCERTAIN, `the snapshot could not be made: ${causeOf(error, maskFor(known))}`) }; }
   const mask = maskFor({ ...known, snapshot });
   try { input = payloadInput(made, { instance: route.instance, snapshot, setting: route.setting, scratch: paths.root }); }
-  catch (error) { return { reason: contextReason(CODES.REQUIRED_UNDELIVERABLE, `the evidence could not be read: ${error.code ?? mask(error.message)}`) }; }
+  catch (error) { return { reason: contextReason(CODES.REQUIRED_UNDELIVERABLE, `the evidence could not be read: ${causeOf(error, mask)}`) }; }
   const changed = made.tickets.filter(ticket => ticket.resume && bytesDigest(Buffer.from(input.tickets.find(item => item.id === ticket.id).resume.patch, 'utf8')) !== ticket.resume.digest);
   if (changed.length) return { reason: contextReason(CODES.CONTENT_CHANGED, `the held patch of ${changed.map(ticket => mask(ticket.id)).join(', ')} changed since the batch froze it`) };
   const payload = externalPayload(input);
@@ -196,4 +197,4 @@ export async function routeBrief({ teamRoot, instanceRoot, reviewer, tickets = [
     }));
   } catch (error) { return refuse(error); }
 }
-const refuse = error => ({ errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The review could not be routed: ${error?.code ?? error?.message}` }] });
+const refuse = error => ({ errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? causeOf(error) : `The review could not be routed: ${causeOf(error)}` }] });

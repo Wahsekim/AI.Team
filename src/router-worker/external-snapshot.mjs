@@ -1,7 +1,10 @@
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, lstatSync, realpathSync, symlinkSync, readlinkSync, chmodSync, rmSync, existsSync, openSync, fstatSync, statSync, closeSync, constants } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join, relative, dirname, resolve, isAbsolute, sep } from 'node:path';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
-import { searchable, secretName } from './search.mjs';
+import { LISTING, LISTING_BYTES, searchableOf, secretName } from './search.mjs';
+import { gitEnv } from './lease.mjs';
+import { KitError, causeOf, reading } from './kit-error.mjs';
 import { checkBytes, matchedTexts, maskOf } from './external-disclosure.mjs';
 import { fold } from './batch-form.mjs';
 
@@ -44,12 +47,20 @@ function chmodTree(dir, mode) {
   chmodSync(dir, mode);
 }
 
+// The workers' search set. What Git writes on its standard error is dropped, since it can hold a name the kit would mask.
+function listedNow(product) {
+  const run = spawnSync('git', ['-C', product, ...LISTING, '-z'], { encoding: 'utf8', maxBuffer: LISTING_BYTES, env: gitEnv(), stdio: ['ignore', 'pipe', 'ignore'] });
+  const ended = run.error ? causeOf(run.error) : run.signal ? `stopped by ${run.signal}` : `exit ${run.status}`;
+  if (run.error || run.status !== 0) throw new KitError(`Git did not list the product's files (${ended}); to see why, run in the product root: git ${LISTING.join(' ')}`);
+  return searchableOf(run.stdout);
+}
+
 // `scanner`: the team's disclosure scanner, or null. A file it cannot check is left out and named in `scanErrors`.
 export function makeSnapshot({ productRoot, teamRoot, dir, scanner = null }) {
   const product = realpathSync.native(productRoot), prefix = teamPrefixOf(product, realpathSync.native(teamRoot));
   mkdirSync(dir, { recursive: true });
-  if (readdirSync(dir).length) throw new Error(`The snapshot directory ${dir} is not empty`);
-  const candidates = searchable(product).filter(path => !excludedBy(prefix, path));
+  if (readdirSync(dir).length) throw new KitError(`The snapshot directory ${dir} is not empty`);
+  const candidates = listedNow(product).filter(path => !excludedBy(prefix, path));
   const kinds = new Map(candidates.map(path => [path, kindOf(join(product, path))]));
   const leftOut = candidates.filter(path => discoveryName(path) && kinds.get(path)).map(path => ({ path, reason: 'discovery' }));
   const listed = candidates.filter(path => !discoveryName(path)), files = new Set(), entries = [], scanErrors = [], flagged = [], unheld = [];
@@ -106,15 +117,31 @@ export function recordedName(entry, mask) {
 const isNamed = (entry, path) => entry.pathDigest ? entry.pathDigest === nameDigest(path) : entry.path === path;
 const isSpelled = (entry, path) => entry.pathDigest ? entry.foldDigest === nameDigest(fold(path)) : fold(entry.path) === fold(path);
 
-// The texts of each flagged file found again in the product, when it still holds the bytes the snapshot checked. A masked
-// name is looked up by its digest in the product's file listing.
+// The product's paths whose name digest a masked entry holds, by that digest. Read from the folders and not from Git, which
+// does not list a file it ignores since. A masked name is the raw one up to its first mask, so the search starts there.
+function namesAgain(product, masked) {
+  const wanted = new Set(masked.map(entry => entry.pathDigest)), names = new Map();
+  const walk = folder => {
+    let items;
+    try { items = readdirSync(join(product, folder), { withFileTypes: true }); } catch { return; }
+    for (const item of items) {
+      if (names.size === wanted.size) return;
+      const path = `${folder}${item.name}`;
+      if (item.isDirectory()) { if (item.name !== '.git') walk(`${path}/`); } else if (wanted.has(nameDigest(path))) names.set(nameDigest(path), path);
+    }
+  };
+  for (const folder of new Set(masked.map(({ path }) => path.slice(0, path.lastIndexOf('/', path.indexOf('[')) + 1)))) walk(folder);
+  return names;
+}
+
+// The texts of each flagged file found again in the product, when it still holds the bytes the snapshot checked.
 function valuesAgain(product, leftOut) {
   const flagged = leftOut.filter(entry => entry.reason === 'flagged'), texts = [], lost = [];
-  const names = new Map(flagged.some(entry => entry.pathDigest) ? searchable(product).map(path => [nameDigest(path), path]) : []);
+  const names = namesAgain(product, flagged.filter(entry => entry.pathDigest));
   for (const entry of flagged) {
     const path = entry.pathDigest ? names.get(entry.pathDigest) : entry.path, bytes = canonical(path) ? insideBytes(product, path) : null;
     if (bytes && bytesDigest(bytes) === entry.digest) texts.push(...textsOf(path, bytes));
-    else lost.push({ entry, cause: path === undefined ? 'not-listed' : bytes ? 'changed' : 'unread' });
+    else lost.push({ entry, cause: path === undefined ? 'not-found' : bytes ? 'changed' : 'unread' });
   }
   return { texts, lost };
 }
@@ -130,10 +157,10 @@ export function readSnapshot({ dir, productRoot, teamRoot, leftOut = [], unheld 
       if (kind.isDirectory()) walk(at);
       else if (kind.isSymbolicLink()) {
         const raw = readlinkSync(at), link = relative(dir, resolve(dirname(at), raw)).split(sep).join('/');
-        if (raw !== relative(dirname(at), join(dir, link))) throw new Error(`The snapshot link ${mask(path)} is not the link makeSnapshot writes`);
+        if (raw !== relative(dirname(at), join(dir, link))) throw new KitError(`The snapshot link ${mask(path)} is not the link makeSnapshot writes`);
         entries.push({ path, link });
       } else if (kind.isFile()) entries.push({ path, digest: bytesDigest(readFileSync(at)) });
-      else throw new Error(`The snapshot holds ${mask(path)}, a special file`);
+      else throw new KitError(`The snapshot holds ${mask(path)}, a special file`);
     }
   };
   walk(dir);
@@ -159,7 +186,7 @@ function outsideCause(snapshot, path) {
   const entry = leftOutAs(snapshot, path);
   if (entry) return { ...entry, cause: entry.reason, respelled: !isNamed(entry, path) };
   if (snapshot.files.some(entry => entry.path === path)) return null;
-  const present = lstatSync(join(snapshot.productRoot, path), { throwIfNoEntry: false }), rule = excludedBy(snapshot.teamPrefix, path);
+  const present = reading(`${path} cannot be read`, () => lstatSync(join(snapshot.productRoot, path), { throwIfNoEntry: false })), rule = excludedBy(snapshot.teamPrefix, path);
   if (rule) return { cause: rule };
   if (!present) return null;
   return snapshot.unheld ? snapshot.unheld.find(item => isNamed(item, path)) ?? { cause: 'not-listed' } : { cause: 'not-recorded' };
@@ -198,7 +225,7 @@ const CAUSES_SHOWN = 5;
 // The flagged file `path` a text comes from, as a refusal names it.
 export const flaggedSource = (snapshot, path, mask) => `${shownName(snapshot, path, mask)}, left out as flagged: ${flaggedFor(leftOutAs(snapshot, path))}`;
 const LOST = { changed: 'its content changed since the snapshot', unread: 'it is gone or cannot be read as a regular file',
-  'not-listed': 'the product\'s file listing no longer gives its name: it is gone, was renamed, or Git ignores it now', 'not-kept': 'its texts were not kept' };
+  'not-found': 'no file of the product has its name any more: it is gone, was renamed, or is in a folder that cannot be listed', 'not-kept': 'its texts were not kept' };
 export const lostCauses = (snapshot, mask) => flaggedValues(snapshot).lost.slice(0, CAUSES_SHOWN).map(({ entry, cause }) => `${recordedAs(snapshot, entry, mask)} (${LOST[cause]})`).join(', ');
 const COUNTED = { flagged: 'flagged by the disclosure check', discovery: 'in a configuration folder of the reviewer\'s client', 'not-canonical': 'not in canonical form' };
 // The first of `paths`, each one `leftOutChanged` gave, with its cause, then how many more there are of each cause.

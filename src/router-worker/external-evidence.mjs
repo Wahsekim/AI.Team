@@ -2,6 +2,7 @@ import { readFileSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { bytesDigest } from '../loop/contracts.mjs';
 import { readingOf } from './read-coverage.mjs';
+import { reading } from './kit-error.mjs';
 import { fenced, cutContext, cappedDiff, DIFF_CAP } from './review-brief.mjs';
 import { eligible, whyOutside, withCauses } from './external-snapshot.mjs';
 
@@ -74,12 +75,12 @@ function productEvidence({ snapshot, content, omitted, productRoot, mask }, path
   }
   if (!held) return frozen === null ? { entry: entry('deleted', 'named'), named: `${path}: ${DESCRIBED.deleted}` } : { refusal: changed };
   if (held.digest !== frozen) return { refusal: changed };
-  const { kind } = readingOf(snapshot.dir, { content, links: {} }, path);
+  const read = make => reading(`${path} cannot be read from the snapshot`, make), { kind } = read(() => readingOf(snapshot.dir, { content, links: {} }, path));
   if (kind === 'media' || kind === 'misnamed') return { refusal: [CODES.REQUIRED_UNDELIVERABLE, `${mask(path)} is required and cannot be given whole (${kind === 'media' ? 'an image, a PDF or a notebook' : 'named as media'})`] };
   if (kind === 'binary') return { entry: entry(kind, 'named'), named: `${path}: ${DESCRIBED.binary}` };
   if (kind === 'large' && !omitted.includes(path)) return { entry: entry(kind, 'diff'), named: `${path}: over 256 KB, judged from its diff above, which holds all its added lines` };
   // Text that is not valid UTF-8 would reach the prompt altered, so it is named like a binary file (decision 21: byte-exact).
-  const bytes = readFileSync(join(snapshot.dir, path));
+  const bytes = read(() => readFileSync(join(snapshot.dir, path)));
   if (!Buffer.from(bytes.toString('utf8'), 'utf8').equals(bytes)) return { entry: entry('binary', 'named'), named: `${path}: ${DESCRIBED.binary}` };
   return { entry: entry(kind, 'whole'), whole: path };
 }

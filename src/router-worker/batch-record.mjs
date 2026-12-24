@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync, renameSync, lstatSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { instanceOf } from './roots.mjs';
 import { alive } from './lease.mjs';
+import { KitError } from './kit-error.mjs';
 import { toldOwner } from './owner-step.mjs';
 import { BATCH_FILE, RUN_ID, TICKET_ID, oneLine } from './batch-files.mjs';
 
@@ -16,7 +17,7 @@ export const LEFT_COMMAND = 'rw-batch.mjs left --instance <instance-root>';
 export const ABANDON = `If the batch cannot be committed by the kit, archive it with: rw-batch.mjs abort --instance <instance-root>, which saves each ticket flagged for review that no review passed as a patch under reviews/held/<run id>/ and takes it out of the work tree; then save the work each other ticket left as a patch, out of the work tree, with: ${LEFT_COMMAND}, and commit or discard the rest by hand`;
 
 // `detail`: the code and fields of a refusal that is not BATCH_REFUSED. `ownerStep`: as in refusals.mjs.
-export class Refusal extends Error { constructor(reason, detail = {}, ownerStep = null) { super(reason); this.detail = detail; this.ownerStep = ownerStep; } }
+export class Refusal extends KitError { constructor(reason, detail = {}, ownerStep = null) { super(reason); this.detail = detail; this.ownerStep = ownerStep; } }
 const need = (condition, reason, detail, ownerStep) => { if (!condition) throw new Refusal(reason, detail, ownerStep); };
 const refuse = error => ({ errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: error instanceof Refusal ? error.message : `The batch could not be closed: ${error?.code ?? error?.message}`, ...(error instanceof Refusal ? error.detail : {}) }], ...toldOwner([error?.ownerStep]) });
 const exists = path => Boolean(lstatSync(path, { throwIfNoEntry: false }));

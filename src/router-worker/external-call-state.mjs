@@ -1,6 +1,7 @@
 import { readFileSync, renameSync, openSync, writeSync, fsyncSync, closeSync, rmSync, rmdirSync, lstatSync, realpathSync } from 'node:fs';
 import { join, basename, dirname, isAbsolute } from 'node:path';
 import { bytesDigest, digest } from '../loop/contracts.mjs';
+import { KitError } from './kit-error.mjs';
 import { RUN_ID, EXTERNAL_FILE, ARCHIVE, RECORDS, REVIEW_FILE } from './batch-files.mjs';
 import { kitReviewers } from './review-triggers.mjs';
 import { STOPPED } from './external-call-shapes.mjs';
@@ -31,13 +32,13 @@ export function storedAt(path, runId) {
   return { state: state.runId === runId ? state : fresh(runId) };
 }
 const stored = (instance, runId) => storedAt(join(instance, EXTERNAL_FILE), runId);
-const stateOf = (instance, runId) => { const read = stored(instance, runId); if (read.problem) throw new Error(read.problem); return read.state; };
+const stateOf = (instance, runId) => { const read = stored(instance, runId); if (read.problem) throw new KitError(read.problem); return read.state; };
 export const stateProblem = (instance, runId) => stored(instance, runId).problem ?? null;
 const synced = (path, flags, write = () => {}) => { const fd = openSync(path, flags); try { write(fd); fsyncSync(fd); } finally { closeSync(fd); } };
 const writeAll = (fd, bytes) => {
   for (let at = 0; at < bytes.length;) {
     const n = writeSync(fd, bytes, at);
-    if (!(n > 0)) throw new Error(`${EXTERNAL_FILE} was not written whole`);
+    if (!(n > 0)) throw new KitError(`${EXTERNAL_FILE} was not written whole`);
     at += n;
   }
 };
@@ -54,7 +55,7 @@ const keyOf = ({ reviewer, attempt }, kind) => `${reviewer}-${attempt}-${kind}`;
 // of the setup base (`base`, the account's home unless a test names one), where no folder above is a Git repository
 // (amendment of 2026-12-18): the snapshot the reviewer runs in (decision 19) and the process's own HOME and TMPDIR.
 export function reviewPaths({ instance, runId, reviewer, attempt, base }) {
-  if (!RUN_ID.test(runId ?? '') || !/^[a-z]+$/.test(reviewer ?? '') || !Number.isSafeInteger(attempt) || attempt < 1) throw new Error('A review is named by its run id, reviewer and brief attempt');
+  if (!RUN_ID.test(runId ?? '') || !/^[a-z]+$/.test(reviewer ?? '') || !Number.isSafeInteger(attempt) || attempt < 1) throw new KitError('A review is named by its run id, reviewer and brief attempt');
   const name = `${reviewer}-${attempt}`, root = join(instance, 'reviews', 'external', runId, name), place = join(setupPaths(instance, base).dir, 'reviews', runId, name);
   const call = kind => Object.freeze({ stream: join(root, `${kind}.jsonl`), stderr: join(root, `${kind}.stderr`), last: join(root, `${kind}-last.json`), schema: join(root, `${kind}-schema.json`) });
   return Object.freeze({ root, place, snapshot: join(place, 'snapshot'), userHome: join(place, 'user-home'), tmp: join(place, 'tmp'), first: call('first'), second: call('second') });
@@ -83,20 +84,20 @@ export function currentClaim(instance, ids, briefDigest) {
   const list = claimsOf(instance, ids);
   const valid = list.every((entry, i) => entry.seq === i + 1 && entry.supersedes === (i ? i : undefined) && typeof entry.route === 'string' && Object.hasOwn(PROVIDERS, entry.route)
     && PROVIDERS[entry.route] === entry.provider && entry.briefDigest === briefDigest);
-  if (!valid) throw new Error(`${EXTERNAL_FILE} holds claims of ${claimKey(ids)} that are not a valid history for its brief ${briefDigest}; nothing was done`);
+  if (!valid) throw new KitError(`${EXTERNAL_FILE} holds claims of ${claimKey(ids)} that are not a valid history for its brief ${briefDigest}; nothing was done`);
   return list.at(-1) ?? null;
 }
 // Appends `entry`, which must be the next claim; `failure`, as settleCall takes it, sets the batch's first failure in the same replacement.
 export function claimBrief(instance, ids, entry, failure = null) {
   const state = stateOf(instance, ids.runId), key = claimKey(ids), list = state.claims?.[key] ?? [];
-  if (entry.seq !== list.length + 1) throw new Error(`Claim ${entry.seq} of ${key} is not the next one (${list.length + 1}); nothing was claimed`);
+  if (entry.seq !== list.length + 1) throw new KitError(`Claim ${entry.seq} of ${key} is not the next one (${list.length + 1}); nothing was claimed`);
   const batch = state.failure ?? (failure ? { failure, reviewer: ids.reviewer, attempt: ids.attempt } : null);
   replace(instance, { ...state, failure: batch, claims: { ...state.claims, [key]: [...list, entry] } });
 }
 // The sealed payload manifest, set once on the current claim when it is external.
 export function sealManifest(instance, ids, manifest) {
   const state = stateOf(instance, ids.runId), key = claimKey(ids), list = state.claims?.[key] ?? [], last = list.at(-1);
-  if (last?.route !== 'external' || last.manifest) throw new Error(`${key} has no external claim without a manifest`);
+  if (last?.route !== 'external' || last.manifest) throw new KitError(`${key} has no external claim without a manifest`);
   replace(instance, { ...state, claims: { ...state.claims, [key]: [...list.slice(0, -1), { ...last, manifest }] } });
 }
 

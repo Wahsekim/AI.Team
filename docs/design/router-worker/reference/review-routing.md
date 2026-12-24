@@ -295,10 +295,13 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   shown as its kind, such as `[email]` or `[absolute-path]`. A credential in a
   command is masked everywhere it stands in that command. A path the snapshot
   has a record of is shown as recorded, also when it was given in another case
-  or Unicode form. Not closed: when no snapshot can be made, the kit knows the
-  built-in patterns and not yet the values of flagged files, so it gives a
-  system error by its code alone, and a bare value in any other error text is
-  not recognised.
+  or Unicode form. It holds no text another program wrote. A system error is
+  given by its code. A Git file listing that fails while the snapshot is made
+  is given by its exit status or signal, with the command to run by hand in
+  the product root to see Git's own message, which the kit does not print or
+  keep. Not closed: when no snapshot can be made, the kit knows the built-in
+  patterns and not yet the values of flagged files, so a bare value in a name
+  the kit's own sentence holds is not recognised.
   - **A path outside the snapshot** is named with its cause
     (`REQUIRED_EXCLUDED`, or `REQUIRED_UNDELIVERABLE` when a ticket of the
     batch changed a path left out). When the batch changed more than five
@@ -331,11 +334,13 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
       manifest.
   - **A flagged file that cannot be read again** as the snapshot checked it
     (`DISCLOSURE_ERROR`, objection round only). The sentence says for each file
-    whether its content changed, it is gone or cannot be read, or the product's
-    file listing no longer gives its masked name (gone, renamed, or ignored by
-    Git now). Its texts are then unknown, so any other name a refusal would
-    print is shown as `[not shown]`: a quoted path the manifest does not list,
-    and every name of a manifest an earlier kit sealed raw.
+    whether its content changed, it is gone or cannot be read, or no file of
+    the product has its masked name any more (gone, renamed, or in a folder
+    that cannot be listed). A file Git ignores since is still found, because
+    this search reads the folders and does not ask Git. Its texts are then
+    unknown, so any other name a refusal would print is shown as `[not
+    shown]`: a quoted path the manifest does not list, and every name of a
+    manifest an earlier kit sealed raw.
   - **A text found in the message** (`DISCLOSURE_FINDING`, `EXPOSURE`) is
     named by the part of the message that holds it: a file with its line (a
     required file, an ADR, a held patch or the kit's review protocol), the

@@ -48,8 +48,9 @@ function readable(root, path, eligible) {
   } catch { return false; }
 }
 // Tracked files and untracked ones Git does not ignore, sorted, without a secret-looking name or a control character in the path.
-export function searchable(root) {
-  const listed = execFileSync('git', ['-C', root, 'ls-files', '-co', '--exclude-standard', '-z'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: gitEnv() });
+export const LISTING = ['ls-files', '-co', '--exclude-standard'], LISTING_BYTES = 256 * 1024 * 1024;
+export const searchable = root => searchableOf(execFileSync('git', ['-C', root, ...LISTING, '-z'], { encoding: 'utf8', maxBuffer: LISTING_BYTES, env: gitEnv() }));
+export function searchableOf(listed) {
   return [...new Set(listed.split('\0').filter(Boolean))].sort().filter(path => !secretName(path) && !/[\x00-\x1f\x7f]/.test(path));
 }
 
