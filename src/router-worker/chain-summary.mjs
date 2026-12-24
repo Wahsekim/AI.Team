@@ -18,7 +18,7 @@ const oneLine = text => text.replace(/\r\n|[\r\n]/g, '\\n');
 export const flat = text => clip(oneLine(text), COMMAND);
 export const short = digest => digest.replace(/^sha256:/, '').slice(0, 8);
 // A path is cut in its middle: its end names the file.
-const ends = (text, size) => text.length > size ? `${text.slice(0, 100)}...${text.slice(103 - size)}` : text;
+export const ends = (text, size) => text.length > size ? `${text.slice(0, 100)}...${text.slice(103 - size)}` : text;
 const listed = names => names.length ? clip(names.join(', '), 160) : 'none';
 // Whole rules only, by ticket, and how many are left out.
 function unchecked({ verdict: { tickets } }, record) {

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { ticket, edits } from './fixtures/router-worker/review.mjs';
-import { PAYMENTS, GATE, json, cli, close, returned, engineMetered, answered, finish, pastIn, pastsIn, said, bounded, ready, linesIn, pasted, HIGH, AMBER } from './fixtures/router-worker/chain.mjs';
+import { PAYMENTS, GATE, json, cli, close, returned, engineMetered, answered, running, finish, pastIn, pastsIn, said, bounded, ready, linesIn, pasted, HIGH, AMBER } from './fixtures/router-worker/chain.mjs';
 
 const BATCH = 'kit/scripts/rw-batch.mjs', RESOLUTION = 'rw-batch-resolution.json';
 const has = (f, file) => existsSync(join(f.root, file));
@@ -54,6 +54,14 @@ test('a verification command that failed at the brief stops before resolve, and 
   const run = finish(f, runId, '--review', `code=${answered(f)}`);
   assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /STOPPED at review-code \(verification-failed\)/); assert.match(run.stdout, /failedRuns: .*gate-fails/); assert.equal(has(f, RESOLUTION), false);
   const refused = finish(f, runId, ...pastsIn(run)); assert.equal(refused.status, 2); assert.match(refused.stdout, /FAILED at resolve \(exit 2\)/); assert.match(refused.stderr, /A verification command failed/); assert.equal(has(f, RESOLUTION), false);
+});
+
+test('once a batch with a held ticket is aborted, the line that goes on no longer passes the stop of resolve', async t => {
+  const { f, runId } = await ready(t), high = finish(f, runId, '--review', `code=${answered(f, HIGH('T-2'))}`), held = finish(f, runId, ...pastsIn(high)), past = pastIn(held); assert.match(past, /^resolve:/);
+  const aborted = cli(f, [BATCH, 'abort', '--instance', '.']); assert.equal(aborted.status, 0, said(aborted)); running(f, 'one');
+  const run = finish(f, runId, '--past', past); assert.match(run.stdout, /STOPPED at measure \(unfinished\)/, said(run)); assert.match(run.stdout, /resolve +does not apply/);
+  assert.deepEqual(pastsIn(run).filter(word => word !== '--past').map(word => word.split(':')[0]), ['measure'], said(run));
+  pasted(f, linesIn(run, ' finish ')[0]); assert.equal(has(f, `batches/${runId}/settlement.json`), true);
 });
 
 test('when resolve held every commit, commit is not run and cannot be asked for: abort is named, and finish settles after it', async t => {

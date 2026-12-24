@@ -14,7 +14,7 @@ export const over = ({ name }, s, o) => stepsOf(s).find(step => step.name === na
 // `counted`: those that can be the batch's own; `others`: those of a workflow whose agents all have a type, none of them the
 // engine's, so a run resumed under another workflow id still counts, and those of a workflow that ran before the batch was opened,
 // as an earlier batch of the session did. Unless exactly one workflow names the run, all are counted.
-export function unfinishedIn(file, { runId, batch }) {
+function unfinishedIn(file, { runId, batch }) {
   const meter = readJSON(file), all = meter?.subagents ?? [], open = all.filter(row => row.finished === false || row.entries === 0);
   const { wrappers, named } = Array.isArray(batch?.args?.plan) ? workflowsNaming({ meter, args: batch.args, runId }) : { wrappers: [], named: [] };
   const engines = new Set(all.filter(row => !row.agentType || typeof row.agentType !== 'string' || wrappers.includes(row.agentType)).map(row => row.workflowRunId));
@@ -23,11 +23,12 @@ export function unfinishedIn(file, { runId, batch }) {
   const foreign = row => named.length === 1 && Boolean(row.workflowRunId) && row.workflowRunId !== named[0] && (!engines.has(row.workflowRunId) || earlier(row.workflowRunId));
   return { counted: open.filter(row => !foreign(row)), others: open.filter(foreign) };
 }
-function unfinishedStop(file, s) {
-  const unfinished = unfinishedIn(file, s).counted.map(row => ({ agent: row.agentId, type: row.agentType, workflow: row.workflowRunId })).sort((a, b) => a.agent < b.agent ? -1 : 1);
-  return unfinished.length ? { why: 'unfinished', digest: digest(unfinished.map(row => row.agent)), show: { unfinished } } : null;
+// Read once for a run of the meter: the transcripts it names can change, and the summary must list the agents --past was compared with.
+function foundIn(file, s) {
+  const { counted, others } = unfinishedIn(file, s), unfinished = counted.map(row => ({ agent: row.agentId, type: row.agentType, workflow: row.workflowRunId })).sort((a, b) => a.agent < b.agent ? -1 : 1);
+  return { others, found: unfinished.length ? { why: 'unfinished', digest: digest(unfinished.map(row => row.agent)), show: { unfinished } } : null };
 }
-export const stopOf = (step, s, ran) => step.stop !== FROM_OUTPUT ? step.stop(s) : ran && !ran.code ? unfinishedStop(ran.out, s) : null;
+const stopOf = (step, s, ran) => step.stop !== FROM_OUTPUT ? step.stop(s) : ran?.found ?? null;
 
 async function runStep(step, s, { o, commands }) {
   const place = stepsOf(s).findIndex(entry => entry.name === step.name) + 1, folder = commands.claim(), meter = join(folder, 'METER.json');
@@ -38,6 +39,7 @@ async function runStep(step, s, { o, commands }) {
 
 // `steps(s)`: the chain's own steps; `passes(why)`: whether --past may pass that stop; `enter(step, s, { ran, stop, skipped })`: told of each step, again when its stop changed;
 // `gathers(step)`: its stop waits until the steps like it are through; `wants(step, s)`: the stop of a step the PM gave nothing to run with.
+// `ran` of the meter holds `found`, its stop or null, passed or not, and `others`, the unfinished agents left out of it.
 // Resolves to { end, s, step, ... }: 'ended'; 'stopped' with stops: [{ step, stop, ran }]; 'failed' with reason, code, ran and conflict; 'signal'.
 export async function walk({ o, read, steps, commands, passes, enter, gathers = () => false, wants = () => null }) {
   const stops = new Map(), entered = new Set(), made = new Set(), stopped = s => ({ end: 'stopped', s, stops: [...stops.values()] });
@@ -68,6 +70,7 @@ export async function walk({ o, read, steps, commands, passes, enter, gathers = 
       if (!stop) {
         const judged = s.reviews[step.reviewer]?.verdict?.digest;
         ran = await runStep(step, s, { o, commands }); s = read();
+        if (step.stop === FROM_OUTPUT && !ran.code) ran = { ...ran, ...foundIn(ran.out, s) };
         const verdict = s.reviews[step.reviewer]?.verdict;
         stop = pending(step, s, ran) ?? (ran.code && verdict && verdict.digest !== judged ? reviewStop(s, step.reviewer) : null);
         if (!stop && ran.code && !step.soft(s, ran.code)) return failed(ran.words.join('\n') || `${step.name} ended with exit ${ran.code} and said nothing`, ran.code);

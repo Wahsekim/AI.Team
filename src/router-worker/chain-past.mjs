@@ -16,5 +16,5 @@ export function fits(past, s, { chain, steps, o }) {
   const stop = step?.stop(s);
   return Boolean(stop && pastOf(step, stop) === past && passable(chain, stop.why));
 }
-// Whether the next command line still needs it: a stop a record ended does not.
-export const needed = (past, s, at) => fits(past, s, at) && !over({ name: stepIn(past) }, s);
+// Whether the next command line still needs it: a stop a record ended does not, nor one of a step that does not apply now, as `resolve` after an abort.
+export const needed = (past, s, at) => fits(past, s, at) && at.steps.find(step => step.name === stepIn(past)).applies(s) && !over({ name: stepIn(past) }, s);

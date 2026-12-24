@@ -9,7 +9,7 @@ import { awaitsPush, deliveryIn, misnamed, moreOf, waitsFor, yoursNext } from '.
 import { fits, needed, undoneIn, withPast } from './chain-past.mjs';
 import { stepsOf, FROM_OUTPUT } from './chain-steps.mjs';
 import { clip, shown, typed, within } from './chain-summary.mjs';
-import { unfinishedIn, walk } from './chain-walk.mjs';
+import { walk } from './chain-walk.mjs';
 import { passable } from './chain-ways.mjs';
 import { KitError } from './kit-error.mjs';
 
@@ -73,8 +73,7 @@ function escalatedLine(s, o) {
 }
 // What the line of a step adds: the stop it went past, and what its command said that the records do not hold. `warned` collects what `commit` left to the PM.
 const detailOf = (o, warned) => (step, s, { ran, stop }) => {
-  const { counted, others } = step.stop === FROM_OUTPUT && ran ? unfinishedIn(ran.out, s) : { counted: [], others: [] };
-  const passed = stop ? null : step.stop === FROM_OUTPUT ? counted.length && 'unfinished' : step.stop(s)?.why;
+  const others = ran?.others ?? [], passed = stop ? null : step.stop === FROM_OUTPUT ? ran?.found?.why : step.stop(s)?.why;
   const marks = passed ? [`its stop (${passed}) was passed`] : [], more = {};
   if (step.name === 'resolve' && stop) marks.push(...escalatedLine(s, o));
   if (step.name === 'commit' && ran) {

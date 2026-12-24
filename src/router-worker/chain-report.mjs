@@ -4,13 +4,13 @@ import { ARCHIVE, RECORDS, VERDICTS_FILE } from './batch-files.mjs';
 import { shellWord } from './batch-limits.mjs';
 import { exitOf } from './chain-child.mjs';
 import { stepsOf, FROM_OUTPUT } from './chain-steps.mjs';
-import { KIT, REASON, COMMAND, clip, flat, shown, typed, said, reasons, shared, within, summary } from './chain-summary.mjs';
-import { pastOf, stopOf } from './chain-walk.mjs';
+import { KIT, REASON, COMMAND, clip, flat, shown, typed, said, ends, reasons, shared, within, summary } from './chain-summary.mjs';
+import { pastOf } from './chain-walk.mjs';
 import { passable, waysAt } from './chain-ways.mjs';
 import { KitError, causeOf } from './kit-error.mjs';
 
 // The one summary a chain prints, from what the walk (chain-walk.mjs) came to.
-const RECORD = { after: 'after.json', resolve: 'resolution.json', settle: 'settlement.json' };
+const FRAME = 240, RECORD = { after: 'after.json', resolve: 'resolution.json', settle: 'settlement.json' };
 
 const recordIn = (root, runId) => (step, s) => { const name = RECORD[step] ?? 'reviews.json'; return shown(s.open ? join(root, RECORDS[name]) : join(root, ARCHIVE, runId, name)); };
 const waysIn = (recordOf, root, runId) => (s, { stop, step, reviewer = step.reviewer, brief = null }) => waysAt(stop).map(way => ({ ...way, lines: way.may({
@@ -43,10 +43,10 @@ export function reporterOf({ name, runId, o, commands, next, detail = () => ({})
     const { way, ...agents } = on ? { way: on } : again('continue, once the reason is dealt with:');
     return report({ head: `FAILED at ${step.name} (exit ${code})`, code, said: refusal, ...agents, yours: [...(ran ? outputOf(ran, 'err', 'out') : []), ...way] });
   }
-  // --past accepts every agent its digest covers: when the summary cannot show each, the line stands only below the whole list.
+  // --past accepts every agent its digest covers: when the summary cannot show each, the line stands only below the whole list. Two workflows can hold the same agent id.
   function goingOn(stops, needs, line) {
-    const agents = stops.flatMap(({ stop }) => stop.show.unfinished ?? []), text = needs.join('\n');
-    if (agents.every(({ agent }) => text.includes(`"agent":${JSON.stringify(agent)}`))) return ['continue, once you have decided:', `  ${line}`];
+    const agents = stops.flatMap(({ stop }) => stop.show.unfinished ?? []), rows = agents.map(row => JSON.stringify(row));
+    if (needs.filter(line => rows.some(row => line.endsWith(row))).length >= rows.length) return ['continue, once you have decided:', `  ${line}`];
     const file = join(commands.folder(), 'UNFINISHED.txt');
     writeFileSync(file, [...agents.map(({ agent, type, workflow }) => `${agent}  ${type}${workflow ? `  workflow ${workflow}` : ''}`), '', 'continue, once you have decided on each of them:', `  ${line}`, ''].join('\n'));
     return [`${agents.length} agents are unfinished and not all are shown here. Read each in ${relative(o.root, file)}, which ends with the line that goes on`];
@@ -80,7 +80,7 @@ export function reporterOf({ name, runId, o, commands, next, detail = () => ({})
       needs: read, together: stops.some(({ stop }) => stop.show.unfinished), yours: [...lines, ...goingOn(stops, read, next(passing, earlier))] });
   }
   function enter(step, s, { ran = null, stop = null, skipped = false }) {
-    if (step.stop === FROM_OUTPUT) passed = stop ? null : stopOf(step, s, ran);
+    if (step.stop === FROM_OUTPUT) passed = stop ? null : ran?.found ?? null;
     if (skipped) { put({ name: step.name, text: step.idle(s) }); return; }
     const state = ran ? 'done now' : !stop ? 'done earlier' : step.done(s, o) ? 'done earlier, not passed yet' : 'waits';
     const { marks = [], notes = [], words = ran?.words ?? [] } = detail(step, s, { ran, stop });
@@ -100,8 +100,8 @@ export function reporterOf({ name, runId, o, commands, next, detail = () => ({})
   }
   function faulted(error) {
     if (error instanceof KitError) { console.error(`${name}: ${error.message}`); return 2; }
-    // Only the frames of the stack: its first lines can be another program's text.
-    const frames = String(error?.stack ?? '').split('\n').filter(line => /^ +at /.test(line)).slice(0, 6).map(line => line.replaceAll(KIT, '')), fault = [`${name} failed on a fault, not on a refusal (${causeOf(error)})`, ...frames];
+    // Only the frames of the stack: its first lines can be another program's text, which can look like a frame of any length.
+    const frames = String(error?.stack ?? '').split('\n').filter(line => /^ +at /.test(line)).slice(0, 6).map(line => ends(line.replaceAll(KIT, ''), FRAME)), fault = [`${name} failed on a fault, not on a refusal (${causeOf(error)})`, ...frames];
     console.error(fault.join('\n'));
     const { way, ...agents } = again('the records say how far it came. Continue, once the cause is gone:');
     return report({ head: 'FAILED on a fault of its own (exit 1)', code: 1, said: fault, ...agents, yours: way });

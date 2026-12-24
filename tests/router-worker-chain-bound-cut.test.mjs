@@ -43,20 +43,22 @@ test('the line that names the file of a cut summary counts by the lines it takes
 });
 
 // `finish` told to pass the unfinished agents of a meter that read `rows`, ended after the meter by `end`; `unread`: before it.
-async function resumed(t, rows, { end, unread = false }) {
-  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'cut-'))), printed = []; t.after(() => rmSync(folder, { recursive: true, force: true }));
-  const run = async (_, line, out) => { writeFileSync(out, JSON.stringify({ subagents: rows })); return { code: 0, stderr: '', out, err: join(folder, '01-measure.err') }; };
+// `batch(folder)`: the batch on record; `passed(folder)`: what happens once the walk let the agents pass; `error`: the fault.
+async function resumed(t, rows, { end, unread = false, batch = () => null, passed = () => {}, error = new Error('fixture') }) {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'cut-'))), printed = { log: [], error: [] }; t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const run = async (_, line, out) => { writeFileSync(out, JSON.stringify({ subagents: rows.map(row => row.file ? { ...row, file: join(folder, row.file) } : row) })); return { code: 0, stderr: '', out, err: join(folder, '01-measure.err') }; };
   let signal = null; const commands = { claim: () => folder, folder: () => folder, stopped: () => signal, run }, o = { root: folder, session: 'sess', past: [], moved: false };
-  const s = { open: true, runId: 'run-1', reviewers: [], reviews: {}, after: { state: 'absent' }, settlement: { state: 'absent' } }, steps = () => stepsOf(s).filter(step => step.name === 'measure');
+  const s = { open: true, runId: 'run-1', batch: batch(folder), reviewers: [], reviews: {}, after: { state: 'absent' }, settlement: { state: 'absent' } }, steps = () => stepsOf(s).filter(step => step.name === 'measure');
   const go = enter => walk({ o, read: () => s, steps, commands, enter, passes: () => true }), { stops: [{ step, stop }] } = await go(() => {}); o.past = [pastOf(step, stop)];
   const { enter, concluded, faulted } = reporterOf({ name: 'finish', runId: s.runId, o, commands, next: pasts => `finish ${pasts.map(past => `--past ${past}`).join(' ')}` });
-  const logs = ['log', 'error'].map(name => t.mock.method(console, name, text => name === 'log' && printed.push(text)));
+  const logs = ['log', 'error'].map(name => t.mock.method(console, name, text => printed[name].push(text)));
   try {
     if (end === 'signal') signal = 'SIGTERM';
-    const result = unread ? null : await go(enter);
-    if (end === 'signal') concluded(result); else faulted(new Error('fixture'));
+    const result = unread ? null : await go((...told) => { passed(folder); enter(...told); });
+    if (end === 'signal') concluded(result); else faulted(error);
   } finally { logs.forEach(log => log.mock.restore()); }
-  return { text: bounded({ stdout: printed.join('\n'), stderr: '' }), listed: () => readFileSync(join(folder, 'UNFINISHED.txt'), 'utf8') };
+  const [stdout, stderr] = [printed.log, printed.error].map(texts => texts.map(text => `${text}\n`).join('')); bounded({ stdout, stderr });
+  return { text: stdout, stderr, listed: () => readFileSync(join(folder, 'UNFINISHED.txt'), 'utf8') };
 }
 const unfinished = count => Array.from({ length: count }, (_, i) => ({ agentId: `helper-${i}`, agentType: 'helper', finished: false, entries: 3 }));
 
@@ -66,6 +68,33 @@ for (const end of ['signal', 'fault'])
     const many = await resumed(t, unfinished(50), { end }); assert.ok(!many.text.includes(PAST), many.text); assert.match(many.text, /^ {2}finish *$/m); assert.match(many.text, /UNFINISHED\.txt/);
     for (const { agentId } of unfinished(50)) assert.match(many.listed(), new RegExp(`^${agentId} `, 'm'));
   });
+
+// A Guardian in each of two workflows, `helper-0` in the first and `helper-1` in the second, which ran before the batch was opened.
+const guarded = ['wf_1', 'wf_2'].flatMap((workflowRunId, i) => [{ agentId: `guard-${i}`, agentType: 'guard', file: `guard-${i}.jsonl`, finished: true, entries: 1 }, { agentId: `helper-${i}`, agentType: 'helper', finished: false, entries: 3 }]
+  .map(row => ({ ...row, workflowRunId, startedAt: '2026-01-01T00:00:00.000Z' })));
+const guard = (folder, i, runId) => writeFileSync(join(folder, `guard-${i}.jsonl`), JSON.stringify({ type: 'user', message: { content: `Loop config: runId=${runId}, rounds=1` } }));
+for (const [change, passed] of [
+  ['one of two workflows no longer names the run', folder => guard(folder, 1, 'run-2')],
+  ['the transcript of a Guardian disappears', folder => rmSync(join(folder, 'guard-1.jsonl'))],
+]) test(`when ${change} after the agents were passed, the line that passes them again still stands below each of them`, async t => {
+  const batch = folder => { guard(folder, 0, 'run-1'); guard(folder, 1, 'run-1'); return { openedAt: '2026-01-02T00:00:00.000Z', args: { guardianAgentType: 'guard', plan: [{ agentType: 'worker', verifierAgentType: 'verifier' }] } }; };
+  for (const end of ['signal', 'fault']) { const { text } = await resumed(t, guarded, { end, batch, passed }); assert.deepEqual(above(text), ['helper-0', 'helper-1'], text); }
+});
+
+test('an agent id that two workflows hold counts as shown only when both of its rows are', async t => {
+  const twice = count => [...unfinished(count), unfinished(count).at(-1)].map((row, i) => ({ ...row, workflowRunId: `wf_${i}` }));
+  const few = await resumed(t, twice(3), { end: 'signal' }); for (const at of [2, 3]) assert.ok(few.text.slice(0, Math.max(few.text.indexOf(PAST), 0)).includes(`"agent":"helper-2","type":"helper","workflow":"wf_${at}"`), few.text);
+  const { text, listed } = await resumed(t, twice(10), { end: 'signal' }); assert.ok(!text.includes(PAST), text);
+  for (const at of [9, 10]) assert.match(listed(), new RegExp(`^helper-9 .*workflow wf_${at}$`, 'm'));
+});
+
+test('a fault whose text looks like frames of the stack stays in the bound, and a real frame keeps its line', async t => {
+  for (const [count, size] of [[1, 7000], [3, 7000], [10, 1200]]) {
+    const error = new Error(`no such file: /team/${`row\n    at ${'x'.repeat(size)}`.repeat(count)}`), { text, stderr } = await resumed(t, unfinished(10), { end: 'fault', error });
+    assert.match(text, /FAILED on a fault of its own/); assert.match(stderr, /failed on a fault, not on a refusal/); assert.match(text, /^exit 1$/m);
+    if (count < 6) assert.match(stderr, /^ +at .*router-worker-chain-bound-cut\.test\.mjs:\d+:\d+\)?$/m);
+  }
+});
 
 test('after a fault before the meter ran, the line that goes on passes no unfinished agent, and says so', async t => {
   const { text } = await resumed(t, unfinished(3), { end: 'fault', unread: true });
