@@ -1,7 +1,7 @@
 // What the summary of `rw-batch.mjs finish` may leave out, and what it says when it does.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { ticket, edits } from './fixtures/router-worker/review.mjs';
 import { cli, returned, close, engineMetered, answered, running, finish, sessionOf, pastIn, pastsIn, said, bounded, ready, linesIn, pasted, HIGH } from './fixtures/router-worker/chain.mjs';
@@ -23,6 +23,26 @@ test('with more unfinished agents than the summary holds, the line that accepts 
     const [line] = linesIn({ stdout: text }, ' finish '); assert.match(line, /--past measure:[0-9a-f]{8}$/); assert.equal(has(f, `batches/${runId}/settlement.json`), false);
     const again = finish(f, runId, '--past', 'measure:00000000'); assert.match(bounded(again), /passed nothing/); assert.equal(pastIn(again), undefined);
     pasted(f, line); assert.equal(has(f, `batches/${runId}/settlement.json`), true);
+  }
+});
+
+test('when settle fails after unfinished agents were passed, the retry line passes them again only beside each of them', async t => {
+  for (const count of [3, 50]) {
+    const { f, runId } = await ready(t), ids = Array.from({ length: count }, (_, i) => `helper-${i + 1}`), code = answered(f); for (const id of ids) running(f, id);
+    const stop = finish(f, runId, '--review', `code=${code}`), past = pastIn(stop) ?? pastIn({ stdout: f.read(/\.rw-chain\/\S+UNFINISHED\.txt/.exec(stop.stdout)[0]) });
+    const folder = join(f.root, 'batches', runId); chmodSync(folder, 0o555); const failed = finish(f, runId, '--past', past); chmodSync(folder, 0o755);
+    assert.match(bounded(failed), /FAILED at settle/); assert.equal(has(f, `batches/${runId}/settlement.json`), false);
+    if (count === 3) {
+      assert.equal(pastIn(failed), past, said(failed)); const above = failed.stdout.slice(0, failed.stdout.indexOf('--past measure:'));
+      for (const id of ids) assert.match(above, new RegExp(`\\b${id}\\b`), said(failed));
+      pasted(f, linesIn(failed, ' finish ')[0]);
+    } else {
+      assert.equal(pastIn(failed), undefined, said(failed)); const [line] = linesIn(failed, ' finish '); assert.ok(line, said(failed));
+      const text = f.read(/\.rw-chain\/\S+UNFINISHED\.txt/.exec(failed.stdout)?.[0]); for (const id of ids) assert.match(text, new RegExp(`^${id}\\b.*helper`, 'm'));
+      assert.match(bounded(pasted(f, line)), /STOPPED at measure \(unfinished\)/); assert.equal(has(f, `batches/${runId}/settlement.json`), false);
+      const [accepts] = linesIn({ stdout: text }, ' finish '); assert.ok(accepts.endsWith(`--past ${past}`)); pasted(f, accepts);
+    }
+    assert.equal(has(f, `batches/${runId}/settlement.json`), true);
   }
 });
 

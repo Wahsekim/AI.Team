@@ -27,7 +27,7 @@ function unfinishedStop(file, s) {
   const unfinished = unfinishedIn(file, s).counted.map(row => ({ agent: row.agentId, type: row.agentType, workflow: row.workflowRunId })).sort((a, b) => a.agent < b.agent ? -1 : 1);
   return unfinished.length ? { why: 'unfinished', digest: digest(unfinished.map(row => row.agent)), show: { unfinished } } : null;
 }
-const stopOf = (step, s, ran) => step.stop !== FROM_OUTPUT ? step.stop(s) : ran && !ran.code ? unfinishedStop(ran.out, s) : null;
+export const stopOf = (step, s, ran) => step.stop !== FROM_OUTPUT ? step.stop(s) : ran && !ran.code ? unfinishedStop(ran.out, s) : null;
 
 async function runStep(step, s, { o, commands }) {
   const place = stepsOf(s).findIndex(entry => entry.name === step.name) + 1, folder = commands.claim(), meter = join(folder, 'METER.json');
