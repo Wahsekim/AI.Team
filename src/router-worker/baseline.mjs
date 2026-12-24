@@ -26,11 +26,13 @@ const stateOf = (productRoot, head) => { const changed = changedPaths(productRoo
   return { paths: contentOf(productRoot, changed), entries, hooks: hooksOf(productRoot).digest }; };
 const differing = (was, is) => [...new Set([...Object.keys(was), ...Object.keys(is)])].filter(path => was[path] !== is[path]).sort();
 
-// The files a failed command names that only a ticket would create. An argument counts only when it is, letter for letter, a path inside a ticket's paths.
+// A path under a file does not exist either. One that cannot be looked up is not called absent: the refusal stands without it.
+const absent = path => { try { return !exists(path); } catch (error) { return error?.code === 'ENOTDIR'; } };
+// The paths a failed command names that only a ticket would create. An argument counts only when it is, letter for letter, a path inside a ticket's paths.
 function notYetMade(productRoot, command, tickets) {
   const words = [...new Set(command.split(/\s+/).map(word => word.replace(/^(['"])(.*)\1$/, '$2')))].filter(word => isPath(word));
-  const made = words.flatMap(path => { const ticket = tickets.find(entry => within(path, entry.paths)); return ticket && !exists(join(productRoot, path)) ? [{ path, id: ticket.id }] : []; });
-  return !made.length ? '' : ` The command names ${made.slice(0, 5).map(({ path, id }) => `${plain(path)}, which is in the paths of ticket ${id} and does not exist on the base tree`).join('; ')}${made.length > 5 ? '; ...' : ''}. For such a file, either have the owner confirm a command that passes on the base tree, or commit the file outside the batch first, which the outside review then reads (rw-batch.mjs outside-brief --reviewer <reviewer> --instance <instance-root>).`;
+  const made = words.flatMap(path => { const ticket = tickets.find(entry => within(path, entry.paths)); return ticket && absent(join(productRoot, path)) ? [{ path, id: ticket.id }] : []; });
+  return !made.length ? '' : ` The command names the path ${made.slice(0, 5).map(({ path, id }) => `${plain(path)}, which is in the paths of ticket ${id} and does not exist in the product's work tree`).join('; ')}${made.length > 5 ? '; ...' : ''}. For such a path, either have the owner confirm a command that passes on the base tree, or commit what it names outside the batch first, and have each reviewer read that commit in an outside review (rw-batch.mjs outside-brief --reviewer <reviewer> --commit <sha> --instance <instance-root>).`;
 }
 
 // Returns the refusal's reason, or null when every command passed on this tree, now or at an earlier "before".

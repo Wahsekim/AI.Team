@@ -283,7 +283,7 @@ test('an exceptWord word over the length limit is refused with the limit', t => 
 test('a rule text over the length limit is refused with the rule and the length it has', t => {
   const f = live(t), load = text => { f.project({ schemaVersion: 1, triggers: [], rules: [{ id: 'layers', reviewer: 'architect', text }], adrs: [] }); return loadReview({ instance: f.root }); };
   assert.doesNotThrow(() => load('a'.repeat(500)));
-  assert.throws(() => load('a'.repeat(512)), /one line of text of at most 500 characters \(rule 1: 512 given\)/);
+  assert.throws(() => load('a'.repeat(501)), /one line of text of at most 500 characters \(rule 1: 501 given\)/);
   assert.throws(() => load(' padded'), /one line of text of at most 500 characters\. /);
 });
 

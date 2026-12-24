@@ -359,6 +359,7 @@ test('a smoke batch opens, runs and settles while a periodic review is open, and
   assert.deepEqual([f.state(), readBoundary(f.root).runId, reviewersHeld(f)], ['review', open.runId, DENIED], 'the smoke is in review');
   assert.equal(f.resolve().errors, undefined);
   assert.equal(f.read(BOUNDARY), before, 'the end of the smoke\'s reviews gives the boundary back');
+  assert.match(refusal(settleBatch({ ...f.common, meter: {}, rules: {}, runId: open.runId })).reason, /It is not committed: archive it with rw-batch\.mjs commit/, 'the open periodic review is not the smoke\'s');
   const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   const usage = settleBatch({ ...f.common, meter: withRow(meterOf({ ...f, open, guardianBrief }, [12000, 6000, 5000]), ...rows), rules: loadRetryRules(f.common), runId: open.runId });
   assert.deepEqual([usage.errors, usage.stage, usage.runId, usage.reviews?.map(row => [row.reviewer, row.spentTokens])], [undefined, 'batch-settled', open.runId, [['security', 40000], ['architect', 40000], ['code', 40000]]], JSON.stringify(usage));

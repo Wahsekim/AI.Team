@@ -1,6 +1,8 @@
 import { readFileSync, writeFileSync, appendFileSync, lstatSync, linkSync, rmSync, readdirSync, realpathSync } from 'node:fs';
 import { join, resolve, basename } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
+import { requireJudged } from './review-judge.mjs';
+import { Refusal as RecordRefusal } from './batch-record.mjs';
 import { instanceOf } from './roots.mjs';
 import { settleEngineRun, Refusal as SettlementRefusal } from './launch-settle.mjs';
 import { readBoundary, stateOf } from './write-boundary.mjs';
@@ -36,13 +38,17 @@ const intact = (value, stage) => { if (!value || typeof value !== 'object') retu
 // The batch to settle: the one that after closed and commit has not archived yet, or an archived one by its id.
 // A batch whose archive exists is settled there: what is still in the root is a clearing that did not finish.
 const ARCHIVED = { batch: 'batch.json', after: 'after.json', result: 'return.json', settlement: 'settlement.json', reviews: 'reviews.json', external: 'external.json' };
+// Why resolve would refuse for a reviewer with no verdict, in its own words; null when each has one or the records cannot say.
+const notJudged = (instance, batch, after) => { try { requireJudged(instance, batch, after); return null; } catch (error) { return error instanceof RecordRefusal ? error.message : null; } };
 // The step that archives the batch of this id when it is still the open one of the team; '' when it is not.
 function stillOpen(instance, runId) {
-  if (typeof runId !== 'string' || readJSON(join(instance, BATCH_FILE))?.runId !== runId) return '';
+  const batch = readJSON(join(instance, BATCH_FILE));
+  if (typeof runId !== 'string' || batch?.runId !== runId) return '';
   const after = readJSON(join(instance, AFTER_FILE)), boundary = readBoundary(instance), command = name => `rw-batch.mjs ${name} --instance <instance-root>`;
+  const inReview = Boolean(boundary) && stateOf(boundary) === 'review' && !boundary.periodic, waits = inReview ? notJudged(instance, batch, after) : null;
   const step = !intact(after, 'batch-closed') ? `after has not closed it: run ${command('after RESULT.json')}`
     : after.holdAll === true ? `Every commit of it is held: archive it with ${command('abort')}`
-      : boundary && stateOf(boundary) === 'review' && !boundary.periodic ? `Its review is not over: end it with ${command('resolve')}, then archive the batch with ${command('commit')}`
+      : inReview ? `${waits ? `${waits}. Once each has a verdict, end the review with` : 'Its review is not over: end it with'} ${command('resolve')}, then archive the batch with ${command('commit')}`
         : `It is not committed: archive it with ${command('commit')}`;
   return `: it is still open in this team. ${step}. Then settle it again`;
 }

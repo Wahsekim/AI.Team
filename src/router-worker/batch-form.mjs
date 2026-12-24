@@ -168,7 +168,7 @@ function checkFiles(ticket) {
     `Ticket ${ticket.id}: moves must list at most ${MAX_PATHS} moves, each { "from": "<file>", "to": "<file>" }`);
   need(deletesShaped(ticket), `Ticket ${ticket.id}: deletes must list at most ${MAX_PATHS} files`);
   const files = named(ticket), odd = files.filter(path => !literal(path));
-  need(!odd.length, `Ticket ${ticket.id}: ${JSON.stringify(plain(String(odd[0])))} is not one plain file path a quoted shell command can hold (no folder grant, no "." or "..", none of " $ \` \\ ! * ? [ ] { } :, no control, bidirectional or zero-width character, written in composed Unicode (NFC))`);
+  need(!odd.length, `Ticket ${ticket.id}: ${JSON.stringify(plain(String(odd[0])))} is not one plain file path a quoted shell command can hold (no folder grant, no "." or "..", none of " $ \` \\ ! * ? [ ] { } :, no control, bidirectional or zero-width character, written in composed Unicode (NFC), at most 512 characters)${given(odd[0], 512)}`);
   const kept = files.filter(reserved);
   need(!kept.length, `Ticket ${ticket.id} moves or deletes ${kept[0]}; no ticket writes under ${RESERVED.join(' or ')}`);
   const outside = files.filter(path => !within(path, ticket.paths)), grant = ticket.paths.find(entry => outside.length && covers(entry, outside[0]));

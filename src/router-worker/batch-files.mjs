@@ -16,7 +16,7 @@ const MAX_LINE = 200;
 export const oneLine = text => typeof text === 'string' && text.length > 0 && text.length <= MAX_LINE && text === text.trim() && !text.match(UNSAFE);
 // What a refusal adds for a text over its limit, or for each of several texts by name: the length given; nothing for a text refused for another reason.
 export const given = (text, max = MAX_LINE) => typeof text === 'string' && text.length > max ? ` (${text.length} given)` : '';
-export const givenOf = (texts, max = MAX_LINE) => { const over = texts.filter(([, text]) => given(text, max)).slice(0, 5).map(([name, text]) => `${name}: ${text.length} given`); return over.length ? ` (${over.join(', ')})` : ''; };
+export const givenOf = (texts, max = MAX_LINE) => { const over = texts.filter(([, text]) => given(text, max)).map(([name, text]) => `${name}: ${text.length} given`); return over.length ? ` (${over.slice(0, 5).join(', ')}${over.length > 5 ? '; ...' : ''})` : ''; };
 const MODE_FILE = 'profiles/team-mode.json', JOURNAL = 'holiday/.switch-in-progress.json', LEDGER = 'pm-decisions.md';
 
 const refuse = (reason, code = 'BATCH_REFUSED') => ({ errors: [{ code, field: 'batch', reason }] });
