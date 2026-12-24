@@ -1,14 +1,13 @@
 # A batch in a standing Router/Worker team
 
 The PM's runbook for one batch: the commands, their order, and what to do
-with what they print. The detail of each step is in
-[batch-reference.md](batch-reference.md), under the section this runbook
-names. [ADR 0010](../../../decisions/0010-router-worker-second-mode.md),
+with what they print. Detail: [batch-reference.md](batch-reference.md),
+by section. [ADR 0010](../../../decisions/0010-router-worker-second-mode.md),
 decisions 8 to 12; [ADR 0011](../../../decisions/0011-router-worker-batch-review.md)
 for the review.
 
 Run every command from the team's root. A `next` in its result says what to
-do in the case at hand. Do what it says: this runbook does not repeat it.
+do in the case at hand: do it.
 
 ```sh
 node kit/scripts/rw-batch.mjs before BATCH.json --instance . [--start-as-is] --receipt
@@ -43,7 +42,7 @@ Exit 0 done, 2 refused or (for `after` and `settle`) a batch in review, or (for
 | 1 | PM | `before BATCH.json --receipt`: the batch is checked, frozen and opened. The receipt holds the run id, the record's digest, what to tell the owner (`startedAsIs`, `runsAgain`, `resumes`, `triggerChanges` cut to its first five changes and their counts, `outsideCommits`) and `scriptPath`, the launch script `rw-batch-launch.js`; the whole record is in `rw-batch.json` |
 | 2 | PM | calls the Workflow tool with `{"scriptPath": <the receipt's scriptPath>}` and no `args`, as the receipt's `next` prints it. Do not read the script or the record's `args`. `after` refuses a launch script that was changed. See "Launch script" |
 | 3 | PM | `after RESULT.json`, the Workflow's output file: the run is checked, the work of each ticket that did not pass is set aside as a patch, the kit runs the passed tickets' verification commands on a tree that holds only the planned commits, the write limits close, the lock is released. See "How long after takes". The completion notice cuts the return short: it is whole under `result` in the harness's task output file, which `after` takes as is; `after` keeps the bare return in `rw-batch-return.json`, the file for step 4 |
-| 4 | PM | `node kit/scripts/reconcile-run.mjs RESULT.json . --monitoring ATTESTATION.json`: lifecycle and message ledgers, as in specialist mode, and the PM's attestation of the run (`docs/engine.md`): who watched, over which interval, and each owner stop or hardware halt it saw. A headless PM attests `"coverage": "partial"` and says in `notes` that no owner channel existed. `settle` and `monitoring` show the run as `complete`, `partial` or `missing`; `missing` means no one attested it, not that no stop occurred |
+| 4 | PM | `node kit/scripts/reconcile-run.mjs RESULT.json . --monitoring ATTESTATION.json`: lifecycle and message ledgers, and the PM's attestation of the run (`docs/engine.md`): who watched, over which interval, and each owner stop or hardware halt it saw. A headless PM attests `"coverage": "partial"` and says in `notes` that no owner channel existed. `settle` and `monitoring` show the run as `complete`, `partial` or `missing`; `missing` means no one attested it, not that no stop occurred |
 | 5 | PM | every batch with a ticket to commit (`after` exits 2, as normal): the review steps below, then `resolve` |
 | 6 | PM | `commit`: one commit per ticket that passed, or per ticket the resolution kept; the batch is archived. `commit` refuses a batch whose commits are all held: archive it with `abort`. A batch in which no ticket passed and nothing is held is archived by `commit` with `commits: []`, exit 0. A failed [push-gate check](batch-reference.md#the-push-gate-check) refuses `PUSH_GATE_FAILED`. A tree the kit did not verify is refused without `--not-verified "<reason>"`: [Commit](batch-reference.md#commit) |
 | 7 | PM | `node kit/scripts/measure-spawn.mjs <session-dir> --json > METER.json`, then `settle METER.json --run <run id>`: usage per ticket. The next `before` is refused until this is done |
@@ -51,12 +50,16 @@ Exit 0 done, 2 refused or (for `after` and `settle`) a batch in review, or (for
 | 9 | PM | what `settle`'s `upkeep.next` says: one Coach dispatch for every coaching trigger it lists, the Auditor's light recon at the hardening interval, the counters to write in `memory/pm.md`. [Coaching and hardening](batch-reference.md#coaching-and-hardening-after-settle) |
 | 10 | PM | once the commits are pushed: `deliver --run <run id> --state <state>` for each step until `merged`, or `abandoned --note`; the next `before` waits for it. [Delivery](batch-reference.md#delivery-after-settle) |
 
+**Fewer turns.** Join commands in one Bash call only as
+[Joined commands](batch-reference.md#joined-commands) shows: read it before
+step 3. Nothing may follow `after` or `review` in their call.
+
 A first deployment, a kit upgrade or a new Claude Code is proven by one live
 smoke batch: [smoke.md](smoke.md); the receipt's `smoke` says if one is on record.
 
-After the last step the PM writes its next-wake notes in `memory/pm.md`, as in
-specialist mode: no command of the batch writes that file, and the validator
-warns when it is older than 14 days.
+After the last step the PM writes its next-wake notes in `memory/pm.md`: no
+command of the batch writes that file, and the validator warns when it is
+older than 14 days.
 
 `abort` replaces steps 2 to 7 for a batch that will not be run. `settle`
 refuses while a batch is in review; one not in review may settle before
@@ -114,7 +117,7 @@ the team's hook and its wrappers:
 | `nextLifecycleNumber`, `runId`, `date` | Optional. Default: the ledger's next entry number, a new run id, and today |
 
 The PM does not write a ceiling, a number of rounds, a wrapper name or a
-budget per ticket: those come from the team. The rules of each field:
+budget per ticket: those come from the team. Rules:
 [What the PM writes](batch-reference.md#what-the-pm-writes),
 [Moves and deletions](batch-reference.md#moves-and-deletions) and
 [Resuming left work](batch-reference.md#resuming-left-work).
@@ -212,8 +215,7 @@ before any commit by hand.
 **Not held**: review and `resolve` if any, then `commit`.
 `left` deals with uncommitted paths once the batch is committed or archived.
 
-What each finding means: the findings table of
-[After](batch-reference.md#after).
+Detail: [After](batch-reference.md#after).
 
 ## The review
 
