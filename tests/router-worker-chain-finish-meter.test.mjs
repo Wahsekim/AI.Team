@@ -40,6 +40,13 @@ test('an unfinished agent of the batch, in its workflow or in none, stops finish
   const direct = finish(f, runId, ...pastsIn(alone)); assert.equal(direct.status, 2, said(direct)); assert.match(direct.stdout, /"agent":"direct"/); assert.match(direct.stdout, /"agent":"own"/); assert.doesNotMatch(direct.stdout, /"agent":"foreign"/);
 });
 
+test('an unfinished agent of the batch\'s wrappers in another workflow stops finish, beside a helper of a third that is left out', async t => {
+  const { f, runId, engine } = await ready(t); running(f, 'resumed', 'wf_2', engine.open.args.plan[0].agentType); running(f, 'foreign', 'wf_3');
+  const run = finish(f, runId, '--review', `code=${answered(f)}`);
+  assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /STOPPED at measure \(unfinished\)[\s\S]*"agent":"resumed"/);
+  assert.doesNotMatch(run.stdout, /"agent":"foreign"/); assert.equal(LEFT_OUT.exec(run.stdout)?.[1], '1', run.stdout);
+});
+
 test('with two workflows that name the run, or none, an unfinished agent of any workflow stops finish', async t => {
   const { f, runId } = await ready(t); running(f, 'foreign', 'wf_2');
   for (const end of ['.jsonl', '.meta.json']) copyFileSync(guardOf(f) + end, guardOf(f, 'wf_2') + end);

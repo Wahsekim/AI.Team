@@ -47,12 +47,12 @@ function carriesBrief(transcript, brief) {
 // has that line. What the engine quotes of a worker's words into the brief is never the start of a line, and
 // the user's request, which the runtime puts first in every agent's transcript, is not read.
 const USER_REQUEST = '[Workflow harness — user request]';
-// `args`: what the engine was launched with. `rows`: the metered workflow agents of its wrappers; `named`: the workflows whose Guardian names the run.
+// `args`: what the engine was launched with. `wrappers`: its agent types; `rows`: their metered workflow agents; `named`: the workflows whose Guardian names the run.
 export function workflowsNaming({ meter, args, runId }) {
   const guardType = args.guardianAgentType, wrappers = [guardType, ...args.plan.flatMap(item => [item.agentType, item.verifierAgentType])].filter(Boolean);
   const rows = (Array.isArray(meter?.subagents) ? meter.subagents : []).filter(row => row?.workflowRunId && wrappers.includes(row.agentType) && typeof row.file === 'string');
   const names = row => { try { return userTexts(readFileSync(row.file, 'utf8')).some(text => !text.startsWith(USER_REQUEST) && text.split('\n').some(line => line.trimStart().startsWith(`Loop config: runId=${runId}, `))); } catch { return false; } };
-  return { rows, named: [...new Set(rows.filter(row => row.agentType === guardType && names(row)).map(row => row.workflowRunId))] };
+  return { wrappers, rows, named: [...new Set(rows.filter(row => row.agentType === guardType && names(row)).map(row => row.workflowRunId))] };
 }
 // The engine starts its agents one after another; the workflow journal keeps that order.
 function meteredRun(meter, args, runId) {
