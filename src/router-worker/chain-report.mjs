@@ -13,14 +13,14 @@ import { KitError, causeOf } from './kit-error.mjs';
 const RECORD = { after: 'after.json', resolve: 'resolution.json', settle: 'settlement.json' };
 
 const recordIn = (root, runId) => (step, s) => { const name = RECORD[step] ?? 'reviews.json'; return shown(s.open ? join(root, RECORDS[name]) : join(root, ARCHIVE, runId, name)); };
-const waysIn = (recordOf, root) => (s, { stop, step, reviewer = step.reviewer, brief = null }) => waysAt(stop).map(way => ({ ...way, lines: way.may({
-  root, reviewer, brief, record: recordOf(step?.name, s), verdicts: VERDICTS_FILE, external: s.reviews[reviewer]?.verdict?.provider === 'codex' }) }));
+const waysIn = (recordOf, root, runId) => (s, { stop, step, reviewer = step.reviewer, brief = null }) => waysAt(stop).map(way => ({ ...way, lines: way.may({
+  root, runId, reviewer, brief, record: recordOf(step?.name, s), verdicts: VERDICTS_FILE, external: s.reviews[reviewer]?.verdict?.provider === 'codex' }) }));
 
 // `next(pasts, earlier)`: the command line that goes on, `earlier` being the --past given that stopped nothing here; `detail(step, s, at)`: what else the line of a step shows; `onFailure(result)`: the way on from a failure
 // when the same command line is not it.
 export function reporterOf({ name, runId, o, commands, next, detail = () => ({}), onFailure = () => null }) {
   const entries = [];
-  const recordOf = recordIn(o.root, runId), waysOf = waysIn(recordOf, o.root);
+  const recordOf = recordIn(o.root, runId), waysOf = waysIn(recordOf, o.root, runId);
   // Both files of a command: first the one that says why the chain is here.
   const outputOf = (ran, first, second) => [ran.command, `full output: ${shown(ran[first])} and ${second === 'out' && !ran.out.endsWith('.out') ? 'METER.json' : `.${second}`}`];
 
@@ -66,7 +66,7 @@ export function reporterOf({ name, runId, o, commands, next, detail = () => ({})
       needs: read, together: stops.some(({ stop }) => stop.show.unfinished), yours: [...lines, ...goingOn(stops, read, next(passed, earlier))] });
   }
   function enter(step, s, { ran = null, stop = null, skipped = false }) {
-    if (skipped) { put({ name: step.name, text: 'does not apply' }); return; }
+    if (skipped) { put({ name: step.name, text: step.idle(s) }); return; }
     const state = ran ? 'done now' : !stop ? 'done earlier' : step.done(s, o) ? 'done earlier, not passed yet' : 'waits';
     const { marks = [], notes = [], words = ran?.words ?? [] } = detail(step, s, { ran, stop });
     put({ name: step.name, text: `${state}: ${said(step, s, o, ran)}`, marks, notes: notes.map(line => `   ${clip(line, 400)}`),

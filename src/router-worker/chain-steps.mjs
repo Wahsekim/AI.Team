@@ -9,7 +9,8 @@ import { wordsConflict } from '../loop/monitoring-attestation.mjs';
 //   refuse(s): why the step may not run although it is not done, or null; conflict(s, o): why what `o` gives cannot stand beside what is on
 //   record, done or not, or null; reviewer: whose step it is,
 //   done(s, o), soft(s, exit): an exit other than 0 the records explain, stop(s): { why, digest, show } | null, show: paths into s,
-//   ended(s): whether a record that follows from the PM's answer ends that stop without --past. A settlement of an open batch answers none }
+//   ended(s, o): whether a record that follows from the PM's answer, or what `o` gives now, ends that stop without --past. A settlement of an open batch answers none,
+//   asked(o): whether the PM asked for the step, idle(s): what the summary says of a step that does not apply }
 // `o`: what the PM gives: root, past (each `<step>:<digest8>` whose stop the PM passed), result, attestation, observer, coverage, q3, q4, notes, agents (id by reviewer), notVerified, session, meter,
 //   pushed (<remote>/<branch>), pipeline ('passed' | 'failed'), merged (true or a ref), note.
 // `digest` in a stop: of the record the stop was read from. A part of the state that is unknown is never done and still applies.
@@ -22,7 +23,7 @@ const read = part => part.state === 'read';
 const batch = (command, o, ...rest) => ['rw-batch.mjs', command, '--instance', o.root, ...rest];
 const given = (flag, value) => value === undefined ? [] : [flag, value];
 const proposing = limits => (limits ?? []).filter(entry => Object.keys(entry.proposal ?? {}).length);
-const step = fields => Object.freeze({ applies: always, refuse: none, conflict: none, soft: never, stop: none, ended: never, show: [], ...fields });
+const step = fields => Object.freeze({ applies: always, refuse: none, conflict: none, soft: never, stop: none, ended: never, asked: always, idle: () => 'does not apply', show: [], ...fields });
 // review-brief, review, resolve and commit take no --run. For an archived batch they would act on another one, and `resolve` would end its review.
 const elsewhere = s => s.inRoot === false ? `This step names no run: it would act on the batch the team's root holds (${s.rootRun ?? 'none'}), and a record of ${s.runId}, which is archived, is missing or cannot be read. Nothing was run` : null;
 // settle takes the run of an archived batch, and only abort archives one whose commits are all held.
@@ -65,6 +66,7 @@ const reviewing = s => !s.aborted;
 const delivering = s => s.committed !== 0;
 const lastIn = (s, states) => read(s.delivery) && states.includes(s.delivery.record.state);
 const deliver = (s, o, state, ...rest) => batch('deliver', o, '--run', s.runId, '--state', state, ...rest);
+const nothingMade = () => 'does not apply: nothing was committed';
 
 const STEPS = Object.freeze([
   step({ name: 'after', command: 'close', runbook: 3, argv: (s, o) => ['rw-batch.mjs', 'after', o.result, '--instance', o.root, '--receipt'],
@@ -90,13 +92,17 @@ const STEPS = Object.freeze([
   step({ name: 'measure', command: 'finish', runbook: 7, refuse: unarchived, argv: (s, o) => ['measure-spawn.mjs', o.session, '--json'], done: s => read(s.settlement), stop: FROM_OUTPUT }),
   step({ name: 'settle', command: 'finish', runbook: 7, argv: (s, o) => ['rw-batch.mjs', 'settle', o.meter, '--instance', o.root, '--run', s.runId, '--receipt'], done: s => read(s.settlement), stop: settleStop,
     show: ['settlement.record.status', 'settlement.record.tickets', 'settlement.record.upkeep'] }),
-  step({ name: 'pushed', command: 'finish', runbook: 10, applies: delivering, argv: (s, o) => deliver(s, o, 'pushed', '--ref', o.pushed),
-    done: s => lastIn(s, ['pushed', 'pipeline-passed', ...FINAL]), show: ['delivery.record.state', 'delivery.record.ref'] }),
+  step({ name: 'pushed', command: 'finish', runbook: 10, applies: delivering, asked: o => o.pushed !== undefined, idle: nothingMade, argv: (s, o) => deliver(s, o, 'pushed', '--ref', o.pushed),
+    // After a pipeline that failed, a branch that has not moved holds no new push.
+    done: (s, o = {}) => lastIn(s, ['pushed', 'pipeline-passed', ...FINAL]) || (lastIn(s, ['pipeline-failed']) && o.pushed !== undefined && o.pushed === s.delivery.unmoved), show: ['delivery.record.state', 'delivery.record.ref'] }),
   // Before a push there is no pipeline to record; after one that failed, only the other result, or the same after a new push.
-  step({ name: 'pipeline', command: 'finish', runbook: 10, applies: s => delivering(s) && s.delivery.state !== 'absent', argv: (s, o) => deliver(s, o, `pipeline-${o.pipeline}`),
-    done: (s, o = {}) => lastIn(s, ['pipeline-passed', `pipeline-${o.pipeline}`, ...FINAL]), show: ['delivery.record.state'],
-    stop: s => lastIn(s, ['pipeline-failed']) ? { why: 'pipeline-failed', digest: s.delivery.record.digest, show: {} } : null }),
-  step({ name: 'merged', command: 'finish', runbook: 10, applies: delivering, argv: (s, o) => deliver(s, o, 'merged', ...given('--ref', typeof o.merged === 'string' ? o.merged : undefined), ...given('--note', o.note)),
+  step({ name: 'pipeline', command: 'finish', runbook: 10, applies: s => delivering(s) && s.delivery.state !== 'absent', asked: o => o.pipeline !== undefined,
+    idle: s => delivering(s) ? 'not recorded: no push is on record' : nothingMade(), argv: (s, o) => deliver(s, o, `pipeline-${o.pipeline}`),
+    conflict: (s, o) => o.pipeline === 'failed' && lastIn(s, ['pipeline-passed']) ? `pipeline-passed is on record for ${s.runId}, and --pipeline says failed. If the pipeline failed since, record that by hand first: rw-batch.mjs deliver --state pipeline-failed` : null,
+    done: (s, o = {}) => lastIn(s, ['pipeline-passed', `pipeline-${o.pipeline ?? 'failed'}`, ...FINAL]), show: ['delivery.record.state'],
+    stop: s => lastIn(s, ['pipeline-failed']) ? { why: 'pipeline-failed', digest: s.delivery.record.digest, show: {} } : null,
+    ended: (s, o = {}) => read(s.delivery) && (!lastIn(s, ['pipeline-failed']) || o.pipeline === 'passed') }),
+  step({ name: 'merged', command: 'finish', runbook: 10, applies: delivering, asked: o => o.merged !== undefined, idle: nothingMade, argv: (s, o) => deliver(s, o, 'merged', ...given('--ref', typeof o.merged === 'string' ? o.merged : undefined), ...given('--note', o.note)),
     done: s => lastIn(s, FINAL), show: ['delivery.record.state', 'delivery.record.evidence.verified'] }),
 ]);
 

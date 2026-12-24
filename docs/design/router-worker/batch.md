@@ -48,7 +48,7 @@ ticket's work still in the tree (`left`), a stop (`close`, `finish`). No model, 
 | 7 | PM | `node kit/scripts/measure-spawn.mjs <session-dir> --json > METER.json`, then `settle METER.json --run <run id>`: usage per ticket. The next `before` is refused until this is done |
 | 8 | PM | when the batch left work in the product work tree: `left`; the next batch names each patch it prints as a ticket's `resume` |
 | 9 | PM | what `settle`'s `upkeep.next` says: one Coach dispatch for every coaching trigger it lists, the Auditor's light recon at the hardening interval, the counters to write in `memory/pm.md`. [Coaching and hardening](batch-reference.md#coaching-and-hardening-after-settle) |
-| 10 | PM | once the commits are pushed: `deliver --run <run id> --state <state>` for each step until `merged`, or `abandoned --note`; the next `before` waits for it. [Delivery](batch-reference.md#delivery-after-settle) |
+| 10 | PM | after push, pipeline, merge: `finish --pushed <remote>/<branch>`, `--pipeline passed`, `--merged`; or `deliver --state abandoned --note`. `before` waits for it. [Delivery](batch-reference.md#delivery-after-settle) |
 
 **Fewer turns.** `close` runs steps 3, 4 and the briefs of step 5 and ends
 with the prompts. `finish` runs from the verdicts to step 7. Both stop where you decide:

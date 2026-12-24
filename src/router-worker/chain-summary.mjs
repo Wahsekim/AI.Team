@@ -38,6 +38,7 @@ function verdictLine({ verdict }, record) {
   return `verdict ${verdict.outcome}, attempt ${verdict.attempt}${verdict.provisional ? ', provisional' : ''}: ${verdict.tickets.filter(item => item.verdict === 'passed').length} passed; rejected ${named(item => item.verdict === 'rejected')}; AMBER ${named(item => item.item === 'AMBER')}; low findings ${verdict.tickets.reduce((sum, item) => sum + (item.low ?? 0), 0)}; not checked ${unchecked({ verdict }, record)}`
     + (findings.length ? `; ${listed(findings)}` : '') + (verdict.refusals?.length ? `; refused for ${listed(verdict.refusals.map(item => item.code))}` : '');
 }
+const delivered = ({ delivery: { record: { state, ref, evidence } } }) => `${state}${ref ? ` (${ref})` : ''}, ${evidence.verified ? `verified by ${evidence.method}` : 'your statement'}`;
 const SAID = {
   after: ({ after: { record } }) => `status ${record.status}, passed ${record.tickets.filter(item => item.status === 'passed').length} of ${record.tickets.length}; not passed ${listed(record.tickets.filter(item => item.status !== 'passed').map(item => item.id))}; ${record.commits.length} to commit; blockers ${listed(record.account.blockers)}`,
   attest: ({ attestations }, o) => attestations.length ? `on record: ${attestations.map(line => line.slice(line.indexOf(': ') + 2)).join(' and ')}`
@@ -51,6 +52,8 @@ const SAID = {
   settle: ({ settlement: { record } }) => record.stage === 'batch-not-metered' ? `marked not metered: ${record.reason}`
     : `status ${record.status}; ${listed(record.tickets.map(item => `${item.ticket} ${item.spentTokens} of ${item.authorizedTokens}`))}`
       + `; review ${record.reviewCost} token(s); findings ${listed(record.findings.map(item => item.code))}`,
+  pushed: s => s.delivery.record.state === 'pipeline-failed' && s.delivery.unmoved ? `${s.delivery.unmoved} has not moved since the push that failed` : delivered(s),
+  pipeline: delivered, merged: delivered,
 };
 export const said = (step, s, o, ran) => {
   if (!step.reviewer) return SAID[step.name](s, o, ran);

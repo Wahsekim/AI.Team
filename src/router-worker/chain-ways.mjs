@@ -3,7 +3,7 @@ import { typed } from './chain-summary.mjs';
 // What the PM may do at each stop of a chain, by the stop's `why` (chain-steps.mjs).
 // { may(c): the lines that say it; past: the chains whose --past may pass it; resolve: whether `resolve` may follow it }
 // `c`: reviewer; record: the path of the record that holds the stop; verdicts: that of the verdicts; brief: the command that briefs again,
-//   null once the brief is judged; external: whether the first answer was the external reviewer's; root: the instance.
+//   null once the brief is judged; external: whether the first answer was the external reviewer's; root: the instance; runId.
 const line = (root, command, ...words) => `  ${typed(['rw-batch.mjs', command, ...words, '--instance', root])}`;
 const readIt = { past: ['close', 'finish'], resolve: false, may: ({ record }) => [`read the record: ${record}`] };
 const WAYS = Object.freeze({
@@ -25,6 +25,8 @@ const WAYS = Object.freeze({
   unfinished: { past: ['finish'], resolve: false, may: () => ['a batch is settled once. If one of these still runs for this batch, wait, then finish again without --past',
     'if each ended without a result, or belongs to other work, go on'] },
   review: { past: ['finish'], resolve: false, may: ({ record }) => [`the settlement undoes nothing. Read its findings and limits: ${record}`] },
+  'pipeline-failed': { past: [], resolve: false, may: ({ root, runId }) => ['fix the cause, push again and git fetch, then finish with that push, as below',
+    'or, if the pipeline passed when it ran again on the same push, finish with --pipeline passed', 'or give the batch up:', `${line(root, 'deliver', '--run', runId, '--state', 'abandoned')} --note "<why>"`] },
   'verification-failed': { past: ['close', 'finish'], resolve: false, may: ({ reviewer, brief }) => brief
     ? [`deal with the cause, brief again, then close without --past: ${brief}`,
       'or go on with the brief as it stands. The failure stays until a later brief of the batch runs every command well.',

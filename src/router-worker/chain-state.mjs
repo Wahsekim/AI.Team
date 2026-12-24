@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ARCHIVE, BATCH_FILE, AFTER_FILE, PROGRESS_FILE, RECORDS, exists, readJSON } from './batch-files.mjs';
 import { intact } from './batch-record.mjs';
+import { git } from './lease.mjs';
 import { runOf } from './batch-status.mjs';
 import { trusted } from './measures.mjs';
 import { briefsOf, finalOf } from './review-judge.mjs';
@@ -57,6 +58,12 @@ function reconciledOf(instance, runId, result) {
   return `\n${readFileSync(join(instance, 'messages', `${date}.md`), 'utf8')}\n`.includes(`\n${block}\n`);
 }
 
+// The remote branch the latest push is recorded on, while it still stands where that record saw it.
+function unmovedOf(instance, { lines, last }) {
+  const push = last.state === 'pipeline-failed' && lines.findLast(line => line.state === 'pushed'), product = readJSON(join(instance, 'profiles/team-mode.json'))?.spec?.project?.productRoot;
+  return push && git(product, 'rev-parse', '--verify', '--quiet', push.evidence.remoteRef)?.trim() === push.evidence.tip ? push.ref : null;
+}
+
 // Each reviewer call of the batch with its lifecycle entry: 'closed', 'open as [NNN]' or 'no entry'.
 export function reviewCallsOf(instance, s) {
   const entries = linkedEntries(instance).filter(entry => entry.id === s.runId);
@@ -91,6 +98,6 @@ export function chainState(instance, runId) {
     // null: the archive does not say. An abort that made no commit archives no list of them.
     committed: open ? 0 : attempt(() => kept.abandoned?.commitsMade.length === 0 ? 0 : archivedCommits(instance, run.runId).commits.length, null),
     settlement: partOf(run.records.settlement, kept.settlement),
-    delivery: log.unreadable || log.broken ? UNKNOWN : log.last ? { state: 'read', record: log.last } : ABSENT,
+    delivery: log.unreadable || log.broken ? UNKNOWN : log.last ? { state: 'read', record: log.last, unmoved: attempt(() => unmovedOf(instance, log), null) } : ABSENT,
   };
 }
