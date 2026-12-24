@@ -40,6 +40,9 @@ function partsOf(observed) {
   return { fixed: Math.max(0, ...observed.map(call => call.tokens - perTicket * call.tickets)), perTicket, basis: 'history' };
 }
 
+const said = entry => `${entry.reviewer}${entry.provider ? ` (external reviewer ${entry.provider}; internal on fallback)` : ''}: ${entry.tickets.length} flagged ticket(s) (${entry.tickets.join(', ')}) are estimated at ${entry.estimate} tokens (${entry.fixed} + ${entry.perTicket} per ticket, ${entry.basis === 'history' ? `from the last ${entry.observations} settled reviewer call(s) of this team` : 'the kit default: no settled reviewer call of this team'})`;
+const fitOf = ({ fixed, perTicket }, authorization) => Math.max(1, Math.ceil((authorization - fixed) / perTicket) - 1);
+
 // `tickets`: [{ id, paths, declared }], paths being the granted and the expected ones. Each reviewer they flag, with its estimate;
 // `over` are the ones at or past the authorization with two flagged tickets or more (one ticket cannot be split by moving tickets), `warnings`
 // the lines for those at 80% of it or more otherwise. `routed`: the roles the frozen setting sends to the external reviewer, whose
@@ -50,10 +53,18 @@ export function reviewEstimate({ review, tickets, authorization, history, routed
     const observed = history.filter(call => call.reviewer === reviewer).slice(-RECENT_CALLS), { fixed, perTicket, basis } = partsOf(observed);
     return { reviewer, ...(routed.includes(reviewer) ? { provider: 'codex' } : {}), tickets: flaggedIds, estimate: fixed + perTicket * flaggedIds.length, fixed, perTicket, basis, observations: observed.length };
   }).filter(entry => entry.tickets.length);
-  const said = entry => `${entry.reviewer}${entry.provider ? ` (external reviewer ${entry.provider}; internal on fallback)` : ''}: ${entry.tickets.length} flagged ticket(s) (${entry.tickets.join(', ')}) are estimated at ${entry.estimate} tokens (${entry.fixed} + ${entry.perTicket} per ticket, ${entry.basis === 'history' ? `from the last ${entry.observations} settled reviewer call(s) of this team` : 'the kit default: no settled reviewer call of this team'})`;
   const over = reviewers.filter(entry => entry.estimate >= authorization && entry.tickets.length > 1).map(entry => ({ ...entry,
-    fit: Math.max(1, Math.ceil((authorization - entry.fixed) / entry.perTicket) - 1), said: said(entry) }));
+    fit: fitOf(entry, authorization), said: said(entry) }));
   const warnings = reviewers.filter(entry => 5 * entry.estimate >= 4 * authorization && !over.some(other => other.reviewer === entry.reviewer))
     .map(entry => `${said(entry)}, 80% or more of the authorization per reviewer call of ${authorization}. A call past it is only found at settle; consider moving flagged tickets to a later batch`);
   return { authorization, reviewers, warnings, over };
+}
+
+// For plan-check: the estimate with how many flagged tickets fit in one batch for each reviewer, and one line per reviewer.
+export function estimateReport({ authorization, reviewers, warnings }) {
+  // `fitOf` is never below 1, as a batch that flags one ticket is not refused: here 0 says that one alone reaches the authorization.
+  const fitted = reviewers.map(entry => ({ ...entry, fit: entry.fixed + entry.perTicket >= authorization ? 0 : fitOf(entry, authorization) }));
+  const fits = entry => (entry.fit ? `at most ${entry.fit} flagged ticket(s) fit in one batch`
+    : `one flagged ticket alone is estimated at ${entry.fixed + entry.perTicket}, at or past the authorization per reviewer call of ${authorization}; a batch that flags one ticket is not refused for it`);
+  return { authorization, reviewers: fitted, lines: fitted.map(entry => `${said(entry)}; ${fits(entry)}`), warnings };
 }

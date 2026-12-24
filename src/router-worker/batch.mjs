@@ -34,7 +34,7 @@ import { declaredOf } from './declared-reasons.mjs';
 import { hooksOf, contentOf, entriesOf } from './product-state.mjs';
 import { checkProduct, productListings, checkSpelling, hiddenFromGit, checkFilesInProduct } from './batch-product.mjs';
 import { methodChoices, gitCommandsOf, inputOf, workerRules, verifiedMethods } from './batch-input.mjs';
-import { liveTeam, checkRunsAgain, setupConfirmation, withinReview } from './batch-admission.mjs';
+import { liveTeam, checkRunsAgain, setupConfirmation } from './batch-admission.mjs';
 import { DRAFT_CHECKS, compiled, dependsOnOf, runOf } from './batch-draft.mjs';
 import { outsideCommits } from './outside-commits.mjs';
 import { boundaryRebuild, toldOwner } from './owner-step.mjs';
@@ -95,7 +95,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const reviewWrappers = Object.fromEntries(staffed.map(([reviewer, found]) => [reviewer, found.name])), origin = originProblem({ instance, tickets: batch.tickets, archives: archivedAll });
     need(!origin, origin?.reason, origin?.code);
     const reviewedBefore = reviewHistory(instance, archivedAll.map(({ id }) => id));
-    withinReview(batch, review, early.authorizationPerReviewerCall, reviewedBefore);
+    DRAFT_CHECKS.reviewCalls({ batch, review, limits: early, history: reviewedBefore });
     const { team, tickets: scoped, packages } = DRAFT_CHECKS.packages({ instance, productRoot, batch });
     needNone(problems);
     batch = { ...batch, tickets: scoped };
@@ -117,7 +117,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     DRAFT_CHECKS.productRoot({ productRoot });
     DRAFT_CHECKS.commands({ instance, batch, limits });
     DRAFT_CHECKS.output({ batch, limits });
-    const estimated = withinReview(batch, review, limits.authorizationPerReviewerCall, reviewedBefore, routedSetting(frozenSetting(external.setting, testOnlyPlatform))?.roles);
+    const estimated = DRAFT_CHECKS.reviewCalls({ batch, review, limits, history: reviewedBefore, routed: routedSetting(frozenSetting(external.setting, testOnlyPlatform))?.roles });
     const setup = setupConfirmation(instance, batch);
     // Decision 11: paths already changed are kept out of the tickets' commits, so none may lie where a ticket writes.
     const mixed = product.preexisting.filter(path => batch.tickets.some(ticket => ticket.paths.some(grant => covers(grant, path))));

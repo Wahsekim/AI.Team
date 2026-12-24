@@ -98,12 +98,14 @@ function withinOutput(batch, limits) {
 }
 const checkForm = (batch, archived, choices) => checkBatch(batch, new Set(archived.map(entry => entry.id.toLowerCase())), choices);
 
+const reviewOf = (batch, review, authorization, history, routed) => reviewEstimate({ review, tickets: batch.tickets.map(ticket => ({ id: ticket.id, paths: [...ticket.paths, ...(ticket.expectedPaths ?? [])], declared: declaredOf(ticket, batch.sensitivePaths) })), authorization, history, routed });
+
 // A reviewer call past its authorization is only found at settle, after the work: a batch whose flagged tickets are estimated
 // to reach it is split before it runs. No review is lowered or skipped to make a batch fit.
 function withinReview(batch, review, authorization, history, routed) {
-  const { over, ...estimate } = reviewEstimate({ review, tickets: batch.tickets.map(ticket => ({ id: ticket.id, paths: [...ticket.paths, ...(ticket.expectedPaths ?? [])], declared: declaredOf(ticket, batch.sensitivePaths) })), authorization, history, routed });
+  const { over, ...estimate } = reviewOf(batch, review, authorization, history, routed);
   need(!over.length, `${over.map(entry => `${entry.said}, which reaches the authorization per reviewer call of ${authorization}. Move flagged tickets to a later batch: at most ${entry.fit} of them fit in one batch for ${entry.reviewer}`).join('; ')}. Nothing was started. Raising the authorization is the owner's decision, at an interactive terminal with team-mode.mjs limits, and not the default remedy`, 'REVIEW_OVER_AUTHORIZATION');
   return estimate;
 }
 
-export { liveTeam, teamLimits, checkRunsAgain, setupConfirmation, setupConfirmable, confirmedOnly, withinOutput, checkForm, withinReview };
+export { liveTeam, teamLimits, checkRunsAgain, setupConfirmation, setupConfirmable, confirmedOnly, withinOutput, checkForm, reviewOf, withinReview };
