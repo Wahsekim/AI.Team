@@ -303,7 +303,7 @@ reads as before in `after`, the measures, the signals and `status`.
 
 ```text
 node kit/scripts/rw-batch.mjs close RESULT.json --instance . --observer "<who>" --coverage <attended|partial|unknown>
-     [--q3 "<event>" ...] [--q4 "<event>" ...] [--notes "<text>"] [--past <step>:<digest8>]
+     [--q3 "<event>" ...] [--q4 "<event>" ...] [--notes "<text>"] [--past <step>:<digest8> ...]
 ```
 
 `close` runs `after`, `attest`, `reconcile-run.mjs` and one `review-brief` for
@@ -350,7 +350,8 @@ At the end it exits 2 for each verdict that needs you, with
 
 `--past` names the step and the first 8 characters of the digest of the record
 that holds the stop. Another digest is refused, and `--past` never passes a
-refusal. A ticket that did not pass is no stop when its work was set aside.
+refusal. Give it once per stop: the line the summary prints keeps those you gave
+before while they are needed. A ticket that did not pass is no stop when its work was set aside.
 The summary prints the run's blockers: act on the cause of a halt. When
 `after` was done earlier, its line says that a stop was passed, counts the
 `next` lines not shown and names the record that holds them.
@@ -363,6 +364,10 @@ The summary prints the run's blockers: act on the cause of a halt. When
 | other | the code of the step that failed; 128 and the signal's number after a signal |
 
 The summary holds at most 40 lines and 6,000 characters, prompts not counted.
+A longer one is cut, and its last line says how many lines are left out and
+names `SUMMARY.txt` in the folder of the logs, which holds all of them. The
+lines to run next are kept. When they are over the bound themselves, the last
+line says that they are in that file too.
 A refusal is on standard error in the step's own words. The whole output of
 each step is in `.rw-chain/<run id>/<n>/`, which Git ignores: each `close` that
 runs a step takes the next number, so none writes over the logs of another. The
@@ -410,7 +415,8 @@ arguments, a fault, or `measure-spawn.mjs` that found no transcript.
 
 A stop ends with your answer to it, never because a later step is done: a batch
 settled early, or delivered, still stops. Right before `resolve`, `finish` reads
-every verdict again, so it also stops at a reviewer briefed while it ran.
+every verdict again, so it also stops at a reviewer briefed while it ran, and
+goes on when a verdict that was missing has come and needs nothing from you.
 
 `--past` is given once per stop, and the summary prints the line that holds
 them all, those you gave before included while they are needed. Each is

@@ -39,6 +39,11 @@ export async function returned(t, { tickets = TWO, files = FILES, commands, agen
   if (after) assert.equal(afterBatch({ ...f.common, result: ran.result }).errors, undefined);
   return { f, runId, log: name => logOf(f, runId, name), result: ran.result, engine: { ...f, open: ran.open, guardianBrief: ran.guardianBrief } };
 }
+// The latest brief of a reviewer as one made when a command of the batch was no longer confirmed. Its limits cannot change in review, so the record is edited.
+export function dropping(f, reviewer) {
+  const file = `rw-batch-review-${reviewer}.json`, { entries, ...rest } = json(f, file), { digest: _, ...body } = entries.at(-1), partial = { ...body, dropped: ['a command no longer confirmed'] };
+  writeFileSync(join(f.root, file), JSON.stringify({ ...rest, entries: [...entries.slice(0, -1), { ...partial, digest: digest(partial) }] }));
+}
 // The batch as one opened with the external reviewer on.
 export function routed(f, setting = { ...DEFAULT_SETTING, released: true, profiled: true }) {
   const { digest: batchDigest } = reseal(f, 'rw-batch.json', batch => ({ ...batch, externalReviewer: { setting, digest: digest(setting) } }));

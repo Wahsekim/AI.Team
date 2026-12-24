@@ -24,15 +24,18 @@ async function runStep(step, s, { o, commands }) {
   return { ...ran, words: wordsOf(ran.stderr), command: `command: ${flat(typed(line, o.as))}` };
 }
 
-// `steps(s)`: the chain's own steps; `passes(why)`: whether --past may pass that stop; `enter(step, s, { ran, stop, skipped })`: told of each step;
+// `steps(s)`: the chain's own steps; `passes(why)`: whether --past may pass that stop; `enter(step, s, { ran, stop, skipped })`: told of each step, again when its stop changed;
 // `gathers(step)`: its stop waits until the steps like it are through; `wants(step, s)`: the stop of a step the PM gave nothing to run with.
 // Resolves to { end, s, step, ... }: 'ended'; 'stopped' with stops: [{ step, stop, ran }]; 'failed' with reason, code, ran and conflict; 'signal'.
 export async function walk({ o, read, steps, commands, passes, enter, gathers = () => false, wants = () => null }) {
   const stops = new Map(), entered = new Set(), made = new Set(), stopped = s => ({ end: 'stopped', s, stops: [...stops.values()] });
   const pending = (step, s, ran) => { const stop = stopOf(step, s, ran); return stop && !(passes(stop.why) && o.past.includes(pastOf(step, stop))) ? stop : null; };
-  // A verdict can come or change while the walk is elsewhere: every gathered stop is looked for again on the state the next command starts from.
-  const recheck = s => { for (const step of steps(s).filter(entry => gathers(entry) && entry.applies(s) && !over(entry, s))) {
-    const stop = pending(step, s); if (stop) stops.set(step.name, { ...stops.get(step.name), step, stop }); } };
+  // A verdict can come or change while the walk is elsewhere: every gathered stop is decided again on the state the next command starts from.
+  const recheck = s => { for (const step of steps(s).filter(gathers)) {
+    const before = stops.get(step.name), stop = !step.applies(s) || over(step, s) ? null : pending(step, s) ?? (step.done(s, o) ? null : wants(step, s));
+    if (stop) stops.set(step.name, { ...before, step, stop }); else stops.delete(step.name);
+    if (before && before.stop.digest !== stop?.digest) enter(step, s, { ran: before.ran, stop });
+  } };
   for (;;) {
     let s = read(), ran = null;
     const step = steps(s).find(entry => !entered.has(entry.name)), failed = (reason, code, more) => ({ end: 'failed', s, step, reason, code, ran, ...more });

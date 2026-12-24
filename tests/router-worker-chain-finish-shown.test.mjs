@@ -3,8 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { ticket } from './fixtures/router-worker/review.mjs';
-import { cli, answered, running, finish, sessionOf, pastIn, said, bounded, ready, linesIn, pasted } from './fixtures/router-worker/chain.mjs';
+import { ticket, edits } from './fixtures/router-worker/review.mjs';
+import { cli, returned, close, engineMetered, answered, running, finish, sessionOf, pastIn, pastsIn, said, bounded, ready, linesIn, pasted, HIGH } from './fixtures/router-worker/chain.mjs';
 
 const BATCH = 'kit/scripts/rw-batch.mjs';
 const has = (f, file) => existsSync(join(f.root, file));
@@ -40,4 +40,12 @@ test('the session is printed as it was typed', async t => {
   const empty = relative(f.root, join(f.base, 'empty')); mkdirSync(join(f.base, 'empty'));
   const failed = cli(f, [BATCH, 'finish', '--run', runId, '--instance', '.', '--session', empty, '--review', `code=${answered(f)}`], { CLAUDE_CONFIG_DIR: f.base });
   assert.match(failed.stdout, /FAILED at measure/); assert.ok(failed.stdout.includes(`command: node kit/scripts/measure-spawn.mjs ${empty} --json`), said(failed));
+});
+
+test('with 50 tickets close, and finish at a stop and at a refusal, stay in their bound', async t => {
+  const tickets = Array.from({ length: 50 }, (_, i) => ({ ...ticket(`TICKET-WITH-A-LONG-NAME-${i + 1}`, [`src/part-${i + 1}/file.js`]), riskFlags: ['payments'] })), names = ['security', 'code'];
+  const { f, runId, engine } = await returned(t, { tickets, files: edits(tickets.map(item => item.paths[0])), limits: { authorizationPerReviewerCall: 9000000 }, after: true }); engineMetered(engine, { tickets: 50 });
+  const closed = close(f); assert.equal(closed.status, 0, said(closed)); bounded({ ...closed, stdout: closed.stdout.replace(/^--- prompt for [\s\S]*?^--- end of the prompt\n/gm, '') });
+  const high = finish(f, runId, ...names.flatMap(reviewer => ['--review', `${reviewer}=${answered(f, HIGH(...tickets.slice(1).map(item => item.id)), { reviewer })}`])); assert.match(bounded(high), /review-security \(high-finding\), review-code \(high-finding\)/); assert.equal(pastsIn(high).length, 4);
+  const held = finish(f, runId, ...pastsIn(high)); assert.match(bounded(held), /STOPPED at resolve \(held\)/); assert.match(bounded(finish(f, runId, ...pastsIn(held))), /FAILED at commit/);
 });

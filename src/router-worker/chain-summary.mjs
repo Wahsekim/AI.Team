@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { shellWord } from './batch-limits.mjs';
 
 // The text of a chain's summary (chain-run.mjs). What the PM decides from is always whole; the rest fills the room left of LINES and CHARS.
-export const SCRIPTS = fileURLToPath(new URL('../../scripts/', import.meta.url)), REASON = 1500, COMMAND = 600;
+export const SCRIPTS = fileURLToPath(new URL('../../scripts/', import.meta.url)), KIT = new URL('../../', import.meta.url).href, REASON = 1500, COMMAND = 600;
 const LINES = 40, CHARS = 6000;
 
 export const clip = (text, size) => text.length > size ? `${text.slice(0, size)}...` : text;
@@ -82,10 +82,27 @@ export function shared(lists, count, size) {
   return lists.flatMap(({ lines, where }, i) => [...kept[i], ...(kept[i].length < lines.length ? [`  ...and ${lines.length - kept[i].length} more line(s) of ${where}`] : [])]);
 }
 
+const rowsOf = lines => lines.flatMap(line => line.split('\n'));
+const fitting = lines => lines.length <= LINES && lines.reduce((sum, line) => sum + line.length + 1, 0) <= CHARS;
+// The blocks of lines kept from the start of `blocks`, beside `beside`.
+const keptOf = (blocks, beside) => { let n = 0; while (n < blocks.length && fitting([...beside, ...blocks.slice(0, n + 1).flat()])) n++; return blocks.slice(0, n); };
+
+// `text` over the bound: all of it goes to a file, by `keep`, which gives back the words that name it. Of what is shown, the lines to run next (`tail`) come first,
+// then what the PM decides from, then the latest steps.
+function cut({ head, steps, extra, needs, tail, refusal }, keep) {
+  const blocks = steps.map(rowsOf), all = rowsOf([head, ...steps.flat(), ...extra, ...needs, ...tail]), where = keep(`${all.join('\n')}\n`);
+  const notice = (count, next) => `...and ${count} more line(s)${next ? '' : ', those that say what to run next among them'}, ${where}`;
+  const beside = next => [...rowsOf([...refusal, head]), notice(all.length, next), ...(next ? rowsOf(tail) : tail.slice(-1))], whole = fitting(beside(true)), used = beside(whole);
+  const read = keptOf(rowsOf(needs).map(line => [line]), used).flat(), latest = keptOf([...blocks].reverse(), [...used, ...read]).reverse().flat();
+  const lines = [...rowsOf([head]), ...latest, ...read, ...(whole ? rowsOf(tail) : tail.slice(-1))];
+  return [...lines, notice(all.length - lines.length, whole)].join('\n');
+}
+
 // `said`: the lines of a refusal, which go to standard error and count too. `marks` of an entry: what it left out, always shown.
-export function summary({ head, entries, needs, tail, said: refusal }) {
-  const steps = entries.flatMap(({ name, text, marks = [] }) => [` ${name.padEnd(15)} ${clip(text, 700)}`, ...marks]), fixed = [head, ...steps, ...needs, ...tail];
+export function summary({ head, entries, needs, tail, said: refusal }, keep) {
+  const steps = entries.map(({ name, text, marks = [] }) => [` ${name.padEnd(15)} ${clip(text, 700)}`, ...marks]), fixed = [head, ...steps.flat(), ...needs, ...tail];
   const extra = [...entries.flatMap(entry => entry.warnings ?? []), ...entries.flatMap(entry => entry.notes ?? [])];
   const counted = [...refusal, ...fixed], used = counted.reduce((sum, line) => sum + line.length + 1, 0);
-  return [head, ...steps, ...within(extra, LINES - counted.length - 2, CHARS - used - 80), ...needs, ...tail].join('\n');
+  const lines = [head, ...steps.flat(), ...within(extra, LINES - counted.length - 2, CHARS - used - 80), ...needs, ...tail];
+  return fitting(rowsOf([...refusal, ...lines])) ? lines.join('\n') : cut({ head, steps, extra, needs, tail, refusal }, keep);
 }

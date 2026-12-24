@@ -5,23 +5,24 @@ import { shellWord } from './batch-limits.mjs';
 import { commandsOf } from './chain-child.mjs';
 import { orNamed, refusalOf, reporterOf } from './chain-report.mjs';
 import { chainState, reviewCallsOf } from './chain-state.mjs';
+import { fits, needed, undoneIn, withPast } from './chain-past.mjs';
 import { stepsOf, FROM_OUTPUT } from './chain-steps.mjs';
 import { clip, shown, typed, within } from './chain-summary.mjs';
-import { over, pastOf, walk } from './chain-walk.mjs';
+import { walk } from './chain-walk.mjs';
 import { passable } from './chain-ways.mjs';
 import { KitError } from './kit-error.mjs';
 
 // `finish`: the steps from the reviewers' answers to the settlement, each run as the command a PM types.
-const REVIEW = /^([a-z][a-z0-9-]*)=(\S+)$/, PAST = /^([a-z][a-z0-9-]*):[0-9a-f]{8}$/;
+const REVIEW = /^([a-z][a-z0-9-]*)=(\S+)$/;
 const DELIVERY = ['pushed', 'pipeline', 'merged'], LONG_ROOT = 100;
 
 function parse(argv) {
-  const single = { '--run': 'run', '--instance': 'root', '--session': 'session', '--not-verified': 'notVerified' }, o = { agents: {}, past: [] }, passed = new Set();
+  const single = { '--run': 'run', '--instance': 'root', '--session': 'session', '--not-verified': 'notVerified' }, o = { agents: {}, past: [] };
   for (let i = 0; i < argv.length; i += 2) {
-    const flag = argv[i], value = argv[i + 1], [, review, agent] = REVIEW.exec(value) ?? [], [, step] = PAST.exec(value) ?? [];
+    const flag = argv[i], value = argv[i + 1], [, review, agent] = REVIEW.exec(value) ?? [];
     if (value === undefined) return null;
     if (flag === '--review' && review && !Object.hasOwn(o.agents, review)) o.agents[review] = agent;
-    else if (flag === '--past' && step && !passed.has(step)) { passed.add(step); o.past.push(value); }
+    else if (flag === '--past' && withPast(o.past, value)) o.past = withPast(o.past, value);
     else if (Object.hasOwn(single, flag) && o[single[flag]] === undefined) o[single[flag]] = value;
     else return null;
   }
@@ -29,25 +30,21 @@ function parse(argv) {
 }
 // Every line repeats the path of the instance: a long one is said once, and the lines are then those of a PM that stands in it.
 function nearer(o) {
-  if (shown(o.root).length <= LONG_ROOT || !existsSync(o.root)) return o;
-  process.chdir(o.root); return { ...o, root: process.cwd(), as: {}, moved: true };
+  if (shown(o.root).length <= LONG_ROOT) return o;
+  // A path that cannot be entered is no instance: the first read of its records refuses it.
+  try { process.chdir(o.root); } catch { return o; }
+  return { ...o, root: process.cwd(), as: {}, moved: true };
 }
 
 const finishing = s => stepsOf(s).filter(step => step.command === 'finish' && !DELIVERY.includes(step.name));
-const undoneIn = (s, o, steps) => steps.filter(step => step.applies(s) && !step.done(s, o));
+const pastsAt = (s, o) => ({ chain: 'finish', steps: finishing(s), o });
 
-// Why `past` names no stop that --past can pass now, or null. The meter's stop is on no record: it is compared when the meter has run, which is the next step then.
-function unfit(past, s, o) {
-  const steps = finishing(s), at = steps.findIndex(step => step.name === past.split(':')[0]), step = steps[at];
-  const stop = step && step.stop !== FROM_OUTPUT ? step.stop(s) : null;
-  const fits = step?.stop === FROM_OUTPUT ? !step.done(s, o) && !undoneIn(s, o, steps.slice(0, at)).length : stop && pastOf(step, stop) === past && passable('finish', stop.why);
-  return fits ? null : `--past ${past} names no stop of ${s.runId} that it can pass as the records are now. Run finish without it and read where it stops`;
-}
 function refusedAtStart(s, o) {
   const [undone] = undoneIn(s, o, stepsOf(s).filter(step => step.command === 'close')), unknown = Object.keys(o.agents).filter(name => !s.reviewers.includes(name));
   if (undone) return `The steps of close are not done for ${s.runId}: ${undone.name} is not. ${undone.refuse(s) ?? 'Run close to its end first'}`;
   if (unknown.length) return `--review names ${unknown.join(', ')}, and ${s.runId} is reviewed by ${s.reviewers.join(', ') || 'no one'}`;
-  return o.past.map(past => unfit(past, s, o)).find(Boolean) ?? null;
+  const past = o.past.find(entry => !fits(entry, s, pastsAt(s, o)));
+  return past ? `--past ${past} names no stop of ${s.runId} that it can pass as the records are now. Run finish without it and read where it stops` : null;
 }
 
 // The command line that goes on from the records as they are: what is done is left out, and so is a stop that no longer stands.
@@ -57,7 +54,7 @@ function lineOf(s, o, pasts) {
   const reviews = steps.filter(step => step.reviewer && !steps.find(entry => entry.name === 'resolve').done(s, o)).flatMap(step => {
     const again = s.reviews[step.reviewer].verdict?.outcome === 'refused' && step.done(s, o);
     return again || open(step) ? ['--review', `${step.reviewer}=${again ? '<agent id>' : o.agents[step.reviewer] ?? '<agent id>'}`] : []; });
-  const kept = pasts.filter(past => !unfit(past, s, o) && !over({ name: past.split(':')[0] }, s));
+  const kept = pasts.filter(past => needed(past, s, pastsAt(s, o)));
   const line = typed(['rw-batch.mjs', 'finish', '--run', s.runId, '--instance', o.root, '--session', o.session, ...reviews, ...kept.flatMap(past => ['--past', past])], o.as);
   return orNamed(line, `the same finish command${o.moved ? ' from the folder you ran it in' : ''}, with ${kept.length ? kept.map(past => `--past ${past}`).join(' ') : 'no --past'}`);
 }

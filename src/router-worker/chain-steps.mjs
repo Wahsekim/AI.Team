@@ -10,7 +10,7 @@ import { wordsConflict } from '../loop/monitoring-attestation.mjs';
 //   record, done or not, or null; reviewer: whose step it is,
 //   done(s, o), soft(s, exit): an exit other than 0 the records explain, stop(s): { why, digest, show } | null, show: paths into s,
 //   ended(s): whether a record that follows from the PM's answer ends that stop without --past. A settlement of an open batch answers none }
-// `o`: what the PM gives: root, passed (the step whose stop the PM passed), result, attestation, observer, coverage, q3, q4, notes, agents (id by reviewer), notVerified, session, meter,
+// `o`: what the PM gives: root, past (each `<step>:<digest8>` whose stop the PM passed), result, attestation, observer, coverage, q3, q4, notes, agents (id by reviewer), notVerified, session, meter,
 //   pushed (<remote>/<branch>), pipeline ('passed' | 'failed'), merged (true or a ref), note.
 // `digest` in a stop: of the record the stop was read from. A part of the state that is unknown is never done and still applies.
 
@@ -77,7 +77,7 @@ const STEPS = Object.freeze([
     argv: (s, o) => ['reconcile-run.mjs', s.open ? join(o.root, RETURN_FILE) : join(o.root, ARCHIVE, s.runId, 'return.json'), o.root, '--monitoring', o.attestation] }),
   // A brief kept unclaimed after a failed command is sent as it stands only with --dispatch.
   reviewer => rootStep({ name: `brief-${reviewer}`, reviewer, command: 'close', runbook: 5, applies: reviewing,
-    argv: (s, o) => batch('review-brief', o, '--reviewer', reviewer, ...(o.passed === `brief-${reviewer}` && s.reviews[reviewer].route === 'unclaimed' ? ['--dispatch'] : [])),
+    argv: (s, o) => batch('review-brief', o, '--reviewer', reviewer, ...(o.past?.some(past => past.startsWith(`brief-${reviewer}:`)) && s.reviews[reviewer].route === 'unclaimed' ? ['--dispatch'] : [])),
     done: s => briefed(s.reviews[reviewer]), stop: s => read(s.reviews[reviewer]) && judged(s.reviews[reviewer]) ? null : briefStop(s.reviews[reviewer]), ended: resolved, show: [`reviews.${reviewer}.brief.attempt`, `reviews.${reviewer}.route`] }),
   reviewer => rootStep({ name: `review-${reviewer}`, reviewer, command: 'finish', runbook: 5, applies: reviewing, argv: (s, o) => batch('review', o, '--reviewer', reviewer, '--agent', o.agents[reviewer]),
     done: s => read(s.reviews[reviewer]) && judged(s.reviews[reviewer]), stop: s => reviewStop(s.reviews[reviewer]), ended: resolved, show: [`reviews.${reviewer}.verdict.attempt`, `reviews.${reviewer}.verdict.tickets`] }),

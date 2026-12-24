@@ -80,6 +80,14 @@ test('the verdict of a reviewer briefed while finish runs is met before resolve'
   }
 });
 
+test('a verdict that was missing when finish looked, and comes while it runs, is judged as it is', async t => {
+  for (const [change, status, end] of [[report => report, 0, /^finish \S+: DONE/], [HIGH('T-1'), 2, /STOPPED at review-security \(high-finding\)/]]) {
+    const { f, runId } = await ready(t, { tickets: PAYMENTS }), code = answered(f);
+    const run = await meanwhile(f, runId, () => well(rw(f, 'review', '--reviewer', 'security', '--agent', answered(f, change, { reviewer: 'security' }))), '--review', `code=${code}`);
+    assert.equal(run.status, status, said(run)); assert.match(run.stdout, end); assert.doesNotMatch(run.stdout, /no-verdict/); assert.match(run.stdout, /^ review-security +done earlier.*: verdict accepted/m); assert.equal(run.stdout.match(/^ review-security /gm).length, 1); assert.equal(has(f, RESOLUTION), false);
+  }
+});
+
 test('a verdict passed with --past that changes while finish runs is met again before resolve', async t => {
   const { f, runId } = await ready(t, { tickets: PAYMENTS.map(item => ({ ...item, riskFlags: ['payments'] })) }), code = answered(f);
   const first = finish(f, runId, '--review', `security=${answered(f, (report, made) => AMBER(HIGH('T-2')(report, made)), { reviewer: 'security' })}`), pasts = pastsIn(first); assert.match(first.stdout, /review-security \(high-finding\)/);
