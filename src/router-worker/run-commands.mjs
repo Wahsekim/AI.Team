@@ -34,12 +34,27 @@ export function declaredEnv(instance, batch) {
 // Only variables the kit and the owner add to `env`: the record of a run names `declared`, never the rest of the environment.
 export const envField = env => Object.keys(env).length ? { env } : {};
 
+// The shell of a command leads a process group of its own (`detached`, which spawnSync honours but does not document), so
+// Ctrl-C at the kit's terminal no longer reaches it: a watcher in the group kills the group once the kit is gone. The
+// shell is replaced by the command's own, so its pid, exit status, output and environment are the command's.
+const LED = `( ( while /bin/sleep 1 && kill -s 0 $$; do kill -s 0 "$1" || kill -s KILL -- -$$; done ) </dev/null >/dev/null 2>&1 & )
+exec /bin/sh -c "$2"`;
+const GONE_MS = 2000, GONE_EVERY_MS = 20;
+// Any failure but "no such process" is asked again: macOS answers EPERM while a killed member is not yet reaped.
+function killGroup(pgid) {
+  for (const until = Date.now() + GONE_MS; Date.now() < until; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, GONE_EVERY_MS)) {
+    try { process.kill(-pgid, 'SIGKILL'); } catch (error) { if (error.code === 'ESRCH') return; }
+  }
+}
+
 export function runCommands({ productRoot, commands, frozen, allowed, declared = {}, env = process.env, timeoutMs = TIMEOUT_MS }) {
   const unfrozen = commands.find(command => !frozen.includes(command)), unconfirmed = commands.find(command => !allowed.includes(command));
   if (unfrozen !== undefined) return { errors: [{ code: 'COMMAND_REFUSED', field: 'commands', reason: `${unfrozen}: not frozen in this batch; the kit runs no other command` }] };
   if (unconfirmed !== undefined) return { errors: [{ code: 'COMMAND_REFUSED', field: 'commands', reason: `${unconfirmed}: not confirmed for this team by the owner; the kit runs no other command` }] };
   return commands.map(command => {
-    const run = spawnSync('/bin/sh', ['-c', command], { cwd: productRoot, env: { ...env, ...declared }, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, killSignal: 'SIGKILL' });
+    const run = spawnSync('/bin/sh', ['-c', LED, 'kit-command', String(process.pid), command], { cwd: productRoot, env: { ...env, ...declared }, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, killSignal: 'SIGKILL', detached: true });
+    // A shell that never started has pid 0, and a signal to group 0 would reach the kit itself.
+    if (run.error && run.pid > 1) killGroup(run.pid);
     const output = `${run.stdout ?? ''}${run.stderr ? `\n[stderr]\n${run.stderr}` : ''}`;
     return { command, exit: run.status, timedOut: run.error?.code === 'ETIMEDOUT', ...(run.error?.code === 'ENOBUFS' ? { overflowed: true } : {}), outputDigest: digest(output), tail: output.slice(-TAIL) };
   });

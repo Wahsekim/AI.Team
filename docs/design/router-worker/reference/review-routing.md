@@ -191,7 +191,9 @@ harmless words; it cannot add one to a kit trigger.
   (`src/router-worker/run-commands.mjs`): only a command both frozen in the
   batch and in the team's bound `allowedCommands`, with `/bin/sh -c` from the
   product root, 15 minutes each, as the PM's user; the last 4,000 characters of
-  its output are kept with a digest of all of it. A frozen command the owner no
+  its output are kept with a digest of all of it. A command stopped at that
+  limit, or for too much output, is stopped with every process of its process
+  group. A frozen command the owner no
   longer confirms is named as not run.
 - **`--ticket ID`** adds an elective review of a ticket that passed with
   changes (quote an id with `#` for the shell: `--ticket '#12'`); it binds like a required one, is recorded as `elective`, and stays in
