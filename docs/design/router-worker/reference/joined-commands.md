@@ -8,11 +8,19 @@ line. Read everything a line printed. After a stop, deal with its reason and
 go on from the command that stopped: those before it are done. Three commands
 can be done although they stopped the line. `resolve` and `settle` exit 2 in
 two ways. With their record on standard output, the record is written: read
-it, and do not run them again. With `errors` on standard error, nothing is
-written: deal with the reason and run them again. A `review-brief` routed
+it, and do not run them again. With `errors` on standard error, the record is
+not written: deal with the reason and run them again. `resolve` may by then
+have made the verdicts final and taken a held ticket out of the tree; the next
+run takes that up. Two refusals stay whatever you run again: `settle` on a
+batch already settled, and `resolve` after a verification command failed at
+the latest brief, where only `abort` is left. A `review-brief` routed
 external that exits 2 after a verdict has spent its attempt: open the
 lifecycle entry that standard error names before anything else, and take the
 attempt number from there.
+
+**`close` replaces the first line below**, and `after` before it:
+[The chained commands](after.md#the-chained-commands). Use the line for an
+elective ticket, or when you run the steps by hand.
 
 **After reading what `after` found.** When every commit is held, the batch is
 `clean`, or it has nothing to commit, use the first two commands only:

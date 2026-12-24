@@ -158,14 +158,24 @@ export function judgeFirst({ projectsRoot, wrapper, heading, briefFile, since, f
 
 // The lines a Read result returns, each after its number and a tab, numbered one after another.
 const numberedOf = result => { const rows = []; for (const row of result.split('\n')) { const at = /^(\d+)\t/.exec(row); if (!at || (rows.length && Number(at[1]) !== rows.at(-1)[0] + 1)) break; rows.push([Number(at[1]), row.slice(at[0].length)]); } return rows; };
+// Whether `lines` hold a kept brief from line 1 through its briefDigest line, with that digest.
+function wholeBrief(lines, heading, briefDigest) {
+  const body = lines.slice(0, Math.max(0, lines.indexOf(`briefDigest: ${briefDigest}`)));
+  return body[0] === heading && digest(body.join('\n')) === briefDigest;
+}
+// Whether the text of a brief's file is the brief that was sealed, with nothing after it.
+export function isSealedBrief(text, { reviewer, runId, attempt, briefDigest }) {
+  const end = `\nbriefDigest: ${briefDigest}\n`;
+  return text.endsWith(end) && text.indexOf(end) === text.length - end.length && wholeBrief(text.split('\n'), headingOf(reviewer, runId, attempt), briefDigest);
+}
 // Whether the Read results of the brief file, together, return its body from line 1 through the line before its briefDigest
 // line, with that digest. Two results that give one line differently prove nothing.
 function readBack(results, heading, briefDigest) {
   const read = new Map();
   for (const [n, line] of results.flatMap(numberedOf)) { if (read.has(n) && read.get(n) !== line) return false; read.set(n, line); }
-  const body = [];
-  for (let n = 1; read.has(n); n++) { if (read.get(n) === `briefDigest: ${briefDigest}`) return body[0] === heading && digest(body.join('\n')) === briefDigest; body.push(read.get(n)); }
-  return false;
+  const lines = [];
+  for (let n = 1; read.has(n); n++) lines.push(read.get(n));
+  return wholeBrief(lines, heading, briefDigest);
 }
 
 // What the transcript shows, and the last report it holds. Each gap is a refusal of the report.

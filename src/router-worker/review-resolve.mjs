@@ -30,6 +30,17 @@ const sealed = body => ({ ...body, digest: digest(body) });
 const replace = (path, record) => { writeFileSync(`${path}.tmp`, JSON.stringify(record, null, 2) + '\n'); renameSync(`${path}.tmp`, path); };
 const ok = step => step.status === 0 && !step.error;
 const literal = (product, args, paths, options = {}) => gitRun(product, ['--literal-pathspecs', ...args, '--pathspec-from-file=-', '--pathspec-file-nul'], { ...options, input: paths.join('\0') });
+// What failed when `briefs` were made, and of it what holds the batch. The latest complete brief's run of the commands decides,
+// whichever reviewer it was for: a failure there holds the batch when the tree is exactly what would be committed; otherwise every
+// failure is recorded. A record made before briefs were numbered (no seq) comes before every numbered one.
+export function failuresAtBriefs(briefs) {
+  const ordered = [...briefs].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || (a.madeAt > b.madeAt) - (a.madeAt < b.madeAt));
+  const failing = brief => (brief?.verification ?? []).filter(run => run.exit !== 0 || run.timedOut)
+    .map(({ command, exit, timedOut }) => ({ reviewer: brief.reviewer, attempt: brief.attempt, command, exit, timedOut }));
+  // Only a brief that ran every frozen command can clear an earlier failure (no command run proves nothing); a later failure, complete or not, stands.
+  const latest = ordered.findLastIndex(brief => brief.verification?.length && !brief.dropped?.length);
+  return { failedAtBrief: ordered.flatMap(failing), holding: ordered.slice(Math.max(0, latest)).flatMap(failing) };
+}
 export const resolving = resolution => resolution?.stage === 'batch-resolving' && alive(resolution.pid);
 
 // The paths' change from the batch's start as a binary patch, untracked files included, through an index of its own.
@@ -194,15 +205,7 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
     const { env, reason: envChanged, ownerStep } = declaredEnv(instance, batch);
     if (envChanged) throw new Refusal(`${envChanged}. Nothing was changed. ${ABANDON}`, {}, ownerStep);
     const { reasons, heldWithoutCommit } = reviewGate(instance, batch, after);
-    // The latest complete brief's run of the commands decides, whichever reviewer it was for: a failure there holds the batch when
-    // the tree is exactly what would be committed; otherwise every failure is recorded. A record made before
-    // briefs were numbered (no seq) comes before every numbered one.
-    const briefs = batch.review.reviewers.flatMap(reviewer => briefsOf(instance, reviewer, batch.runId))
-      .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || (a.madeAt > b.madeAt) - (a.madeAt < b.madeAt));
-    const failing = brief => (brief?.verification ?? []).filter(run => run.exit !== 0 || run.timedOut).map(({ command, exit, timedOut }) => ({ reviewer: brief.reviewer, attempt: brief.attempt, command, exit, timedOut }));
-    // Only a brief that ran every frozen command can clear an earlier failure (no command run proves nothing); a later failure, complete or not, stands.
-    const complete = briefs.filter(brief => brief.verification?.length && !brief.dropped?.length);
-    const failedAtBrief = briefs.flatMap(failing), holding = complete.length ? briefs.slice(briefs.lastIndexOf(complete.at(-1))).flatMap(failing) : failedAtBrief;
+    const { failedAtBrief, holding } = failuresAtBriefs(batch.review.reviewers.flatMap(reviewer => briefsOf(instance, reviewer, batch.runId)));
     const named = runs => runs.map(run => `${plain(run.command)} (${run.reviewer}'s brief ${run.attempt}: ${run.timedOut ? 'timed out' : `exit ${run.exit}`})`).join(', '), failures = named(failedAtBrief);
     need(!holding.length || batch.preexisting.length || after.left.length || reasons.some(Boolean) || heldWithoutCommit.length, `A verification command failed when the review was briefed, on a work tree that held only what would be committed: ${named(holding)}. ${ABANDON}`);
     product = batch.productRoot;

@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { attestationsIn } from '../loop/monitoring-attestation.mjs';
 import { ARCHIVE, RUN_ID } from './batch-files.mjs';
 
 // The PM's attestation of who watched a run for owner and hardware stops (reconcile-run.mjs --monitoring), read back by
@@ -20,9 +21,9 @@ const ledgersOf = instance => {
   return [...rotated.map(name => join(instance, ROTATED, name)), join(instance, LIFECYCLE)].map(read).join('\n');
 };
 
+export const recordedAttestations = (instance, runId) => attestationsIn(ledgersOf(instance), runId);
 export function monitoringOf(instance, runId, text = ledgersOf(instance)) {
-  const prefix = `- Monitoring attestation ${runId}: `;
-  const found = text.split('\n').filter(line => line.startsWith(prefix)).map(line => [...line.matchAll(FIELDS)]).map(all => all.length === 1 ? all[0] : null).map(match => ({ coverage: match?.[1] ?? null, q3Events: match ? Number(match[2]) : null, q4Events: match ? Number(match[3]) : null }));
+  const found = attestationsIn(text, runId).map(line => [...line.matchAll(FIELDS)]).map(all => all.length === 1 ? all[0] : null).map(match => ({ coverage: match?.[1] ?? null, q3Events: match ? Number(match[2]) : null, q4Events: match ? Number(match[3]) : null }));
   // A line the kit cannot parse, or whose free text spells the fields a second time, still shows someone attested; several lines count as the weakest of them.
   const status = found.length ? RANK[Math.min(...found.map(entry => RANK.indexOf(STATUS[entry.coverage] ?? 'partial')))] : 'missing';
   return { runId, status, attestations: found };
