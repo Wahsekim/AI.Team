@@ -118,16 +118,17 @@ test(`${RULE} reads a draft that is not validated yet without throwing`, () => {
 });
 
 test(`${RULE} reads the longest text of a brief in a bounded time, and no longer one`, () => {
-  const parts = ['delete the ', 'src/old/list.js, ', 'src/old/list.js and the ', 'and ', 'remove src/old/list.js , ', 'if ', ', remove src/old/list.js, ', '\u201c', '\u00ab', '"', '`', '\n', '\n ', ' ', '- ', "l'", '(', 'a/', '1', '\u0301', '\u0323'];
-  for (const part of [...parts, null]) {
-    const text = part === null ? '\u0301'.repeat(9900) + '\u0323'.repeat(9900) : `${part.repeat(Math.floor(19900 / part.length))} src/old/list.js`, started = performance.now();
-    checked([drafted(text, { acceptance: ['It works.'] })]);
-    assert.ok(performance.now() - started < 1500, `${JSON.stringify(part)}: ${Math.round(performance.now() - started)} ms`);
+  const parts = ['delete the ', 'src/old/list.js, ', 'src/old/list.js and the ', 'and ', 'remove src/old/list.js , ', 'if ', ', remove src/old/list.js, ', '\u201c', '\u00ab', '"', '`', '\n', '\n ', ' ', '- ', "l'", '(', 'a/', '1', '\u0301', '\u0344'];
+  const fill = (part, size) => part.repeat(Math.floor(size / part.length)), texts = [...parts.map(part => fill(part, 3900)), fill('\u0344', 1950) + fill('\u0f73', 1950), fill('if ', 1900) + fill(', remove src/old/list.js, ', 2000)];
+  for (const text of [...texts, ...parts.map(part => fill(part, 9950)), fill('\u0344', 9950) + fill('\u0f73', 9950)]) {
+    const started = performance.now();
+    checked([drafted(text, { acceptance: [text, text, text, text].map(item => `${item} src/old/list.js`) })]);
+    assert.ok(performance.now() - started < 1500, `${JSON.stringify(text.slice(0, 30))}, ${text.length} characters: ${Math.round(performance.now() - started)} ms`);
   }
-  const long = 'if '.repeat(1600) + ', remove src/old/list.js, '.repeat(500);
-  const from = performance.now(); checked([drafted(long, { acceptance: ['It works.'] })]); assert.ok(performance.now() - from < 1500, 'conditions before the paths');
-  const over = `Delete src/old/list.js. ${'It is tidy. '.repeat(1700)}`;
-  assert.deepEqual(said(checked([drafted(over)])), []); assert.equal(said(checked([drafted(over.slice(0, 15000))])).length, 1);
+  const goal = 'Delete src/old/list.js.', tidy = 'It is tidy. '.repeat(300);
+  assert.equal(said(checked([drafted(goal, { acceptance: [tidy, tidy, tidy] })])).length, 1);
+  assert.deepEqual(said(checked([drafted(goal, { acceptance: Array(6).fill(tidy) })])), [], 'over a brief');
+  assert.deepEqual(said(checked([drafted(`${goal} ${tidy}${tidy}`)])), [], 'over a goal');
 });
 
 test('CLI: plan-check passes a draft with an undeclared deletion and prints the hint, and before opens it with the same hint', async t => {
