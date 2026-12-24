@@ -221,7 +221,7 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands, read }
     need(!kept || kept.reviewsDigest === reviewsDigest, `${RESOLUTION_FILE} was started on other verdicts than those in the team now. ${ABANDON}`);
     const { env, reason: envChanged, ownerStep } = declaredEnv(instance, batch);
     if (envChanged) throw new Refusal(`${envChanged}. Nothing was changed. ${ABANDON}`, {}, ownerStep);
-    const { reasons, heldWithoutCommit } = reviewGate(instance, batch, after);
+    const { reasons, heldWithoutCommit } = reviewGate(instance, batch, after, verdicts);
     const { failedAtBrief, holding } = failuresAtBriefs(batch.review.reviewers.flatMap(reviewer => briefsOf(instance, reviewer, batch.runId)));
     const named = runs => runs.map(run => `${plain(run.command)} (${run.reviewer}'s brief ${run.attempt}: ${run.timedOut ? 'timed out' : `exit ${run.exit}`})`).join(', '), failures = named(failedAtBrief);
     need(!holding.length || batch.preexisting.length || after.left.length || reasons.some(Boolean) || heldWithoutCommit.length, `A verification command failed when the review was briefed, on a work tree that held only what would be committed: ${named(holding)}. ${ABANDON}`);
@@ -234,6 +234,8 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands, read }
     need(JSON.stringify(current) === JSON.stringify(kept), `${RESOLUTION_FILE} changed while this resolve waited for the lock; run resolve again`);
     // Every command that records a verdict needs this lock too, and it is held until the review state is closed: this comparison stands to the end.
     requireRead(read, verdictsOf(instance, batch.runId));
+    // A reviewer may have been briefed since reviewGate. From the journal saved below on, review-brief refuses.
+    requireJudged(instance, batch, after);
 
     need(git(product, 'rev-parse', 'HEAD')?.trim() === batch.productHead, `The product branch moved since the batch opened. ${ABANDON}`);
     need(git(product, 'symbolic-ref', '--short', '-q', 'HEAD')?.trim() === batch.branch, `The product repository is no longer on the batch's branch (${plain(batch.branch)}). ${ABANDON}`);

@@ -352,8 +352,11 @@ const sealedSaid = reviewer => `${reviewer}'s first answer is sealed as provisio
 // `options.leaseHeld`: the caller already holds that lease.
 export function underReview(options, run) {
   return judging(options, () => {
-    const context = inReview(options), step = () => run(context, completeOpen({ ...context, reviewer: options.reviewer }));
-    return options.leaseHeld ? step() : underLease(context.instance, context.batch.productRoot, step);
+    // Read under the lease: resolve holds it while it closes the review.
+    const step = () => { const context = inReview(options); return run(context, completeOpen({ ...context, reviewer: options.reviewer })); };
+    if (options.leaseHeld) return step();
+    const { instance, batch } = inReview(options);
+    return underLease(instance, batch.productRoot, step);
   });
 }
 // ADR 0012 decision 17: a brief reaches the internal reviewer only through an internal claim while routing is on.
@@ -414,8 +417,8 @@ export function requireJudged(instance, batch, after, verdicts = verdictsOf(inst
 // held for the owner comes before rejected (ADR 0012, decision 11). A
 // flagged ticket, by a trigger or an elective brief, needs a passed verdict from each of its reviewers. `heldWithoutCommit`: the
 // flagged tickets with no commit that a review holds, an owner whose only change is the shared file its follower commits.
-export function reviewGate(instance, batch, after) {
-  const needs = needsOf(instance, batch, after), verdicts = verdictsOf(instance, batch.runId);
+export function reviewGate(instance, batch, after, verdicts = verdictsOf(instance, batch.runId)) {
+  const needs = needsOf(instance, batch, after);
   // The lines across batches are written before the verdict: one the verdicts do not show is a judgment lost before its
   // verdict was kept, or verdicts changed or removed. Judging the same transcript again writes no second line.
   const lost = outcomesOf(instance, batch.runId).filter(line => finalOf(verdicts, line.reviewer)?.tickets.find(item => same(item.id, line.ticket))?.verdict !== line.outcome);

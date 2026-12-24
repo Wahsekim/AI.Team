@@ -7,7 +7,7 @@ import { instanceOf, teamFile } from './roots.mjs';
 import { gitRun, acquireLease, releaseLease } from './lease.mjs';
 import { readBoundary, stateOf } from './write-boundary.mjs';
 import { runCommands, confirmedOf, declaredEnv } from './run-commands.mjs';
-import { AFTER_FILE, REVIEW_FILE, plain } from './batch-files.mjs';
+import { AFTER_FILE, RESOLUTION_FILE, REVIEW_FILE, exists, plain } from './batch-files.mjs';
 import { contentOf } from './product-state.mjs';
 import { openBatch, intact, Refusal } from './batch-record.mjs';
 import { checkPushGate, AT_BRIEF } from './batch-push-gate.mjs';
@@ -291,7 +291,8 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
     const record = sealed({ schemaVersion: 1, stage: 'review-brief', runId: batch.runId, reviewer, wrapper, attempt, seq, briefDigest, madeAt: new Date().toISOString(),
       tickets: tickets.map(({ ticket, frozen, elective: chosenElectively, flaggedFiles, content, links }) => ({ id: ticket.id, elective: chosenElectively, goal: frozen.goal, acceptance: frozen.acceptance, changedPaths: ticket.changedPaths, flaggedFiles, content, links })),
       ruleIds: rules.map(rule => rule.id), adrs: batch.review.adrs, verification: verification.map(({ tail, ...kept }) => kept), ...(Object.keys(env).length ? { verificationEnv: env } : {}), ...(pushGate ? { pushGate } : {}), dropped, ...(retryReason ? { retryReason } : {}) });
-    const path = join(instance, REVIEW_FILE(reviewer));
+    const path = join(instance, REVIEW_FILE(reviewer)), now = readBoundary(instance);
+    need(now?.runId === batch.runId && stateOf(now) === 'review' && !exists(join(instance, RESOLUTION_FILE)), 'The batch was resolved, or is being resolved, since this brief was asked for. No brief was made');
     writeFileSync(`${path}.tmp`, JSON.stringify({ schemaVersion: 1, runId: batch.runId, reviewer, entries: [...entries, record] }, null, 2) + '\n'); renameSync(`${path}.tmp`, path);
     // resolve holds the batch on a failure here while it is the latest brief of the batch, so the PM hears of it now.
     const failed = verification.filter(entry => entry.exit !== 0 || entry.timedOut).map(entry => `${plain(entry.command)} (${entry.timedOut ? 'timed out' : `exit ${entry.exit}`})`);
