@@ -5,7 +5,7 @@ import { shellWord } from './batch-limits.mjs';
 
 // The text of a chain's summary (chain-run.mjs). What the PM decides from is always whole; the rest fills the room left of LINES and CHARS.
 export const SCRIPTS = fileURLToPath(new URL('../../scripts/', import.meta.url)), KIT = new URL('../../', import.meta.url).href, REASON = 1500, COMMAND = 600;
-const LINES = 40, CHARS = 6000;
+const LINES = 40, CHARS = 6000, PLACE = 1500;
 
 export const clip = (text, size) => text.length > size ? `${text.slice(0, size)}...` : text;
 export const shown = path => { const near = relative(process.cwd(), path) || '.'; return near.startsWith('..') ? path : near; };
@@ -17,6 +17,8 @@ export const typed = ([script, ...rest], as = {}) => ['node', shown(join(SCRIPTS
 const oneLine = text => text.replace(/\r\n|[\r\n]/g, '\\n');
 export const flat = text => clip(oneLine(text), COMMAND);
 export const short = digest => digest.replace(/^sha256:/, '').slice(0, 8);
+// A path is cut in its middle: its end names the file.
+export const ends = (text, size) => text.length > size ? `${text.slice(0, 100)}...${text.slice(103 - size)}` : text;
 const listed = names => names.length ? clip(names.join(', '), 160) : 'none';
 // Whole rules only, by ticket, and how many are left out.
 function unchecked({ verdict: { tickets } }, record) {
@@ -94,7 +96,7 @@ const keptOf = (blocks, beside) => { let n = 0; while (n < blocks.length && fitt
 // `text` over the bound: all of it goes to a file, by `keep`, which gives back the words that name it. Of what is shown, the lines to run next (`tail`) come first,
 // then what the PM decides from, then the latest steps. `together`: the lines to run next accept all of `needs`, so they are shown only beside the whole of it.
 function cut({ head, steps, extra, needs, tail, refusal, together }, keep) {
-  const blocks = steps.map(rowsOf), all = rowsOf([head, ...steps.flat(), ...extra, ...needs, ...tail]), where = oneLine(keep(`${all.join('\n')}\n`));
+  const blocks = steps.map(rowsOf), all = rowsOf([head, ...steps.flat(), ...extra, ...needs, ...tail]), where = ends(oneLine(keep(`${all.join('\n')}\n`)), PLACE);
   const notice = (count, next) => `...and ${count} more line(s)${next ? '' : ', those that say what to run next among them'}, ${where}`;
   const beside = next => [...rowsOf([...refusal, head]), notice(all.length, next), ...(next ? rowsOf(tail) : tail.slice(-1))], whole = fitting([...beside(true), ...(together ? rowsOf(needs) : [])]), used = beside(whole);
   const read = keptOf(rowsOf(needs).map(line => [line]), used).flat(), latest = keptOf([...blocks].reverse(), [...used, ...read]).reverse().flat();

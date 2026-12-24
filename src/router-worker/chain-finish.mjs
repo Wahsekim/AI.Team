@@ -9,7 +9,7 @@ import { awaitsPush, deliveryIn, misnamed, moreOf, waitsFor, yoursNext } from '.
 import { fits, needed, undoneIn, withPast } from './chain-past.mjs';
 import { stepsOf, FROM_OUTPUT } from './chain-steps.mjs';
 import { clip, shown, typed, within } from './chain-summary.mjs';
-import { unfinishedIn, walk } from './chain-walk.mjs';
+import { walk } from './chain-walk.mjs';
 import { passable } from './chain-ways.mjs';
 import { KitError } from './kit-error.mjs';
 
@@ -61,9 +61,10 @@ function lineOf(s, o, pasts, more = moreOf(s, o)) {
     return again || open(step) ? ['--review', `${step.reviewer}=${again ? '<agent id>' : o.agents[step.reviewer] ?? '<agent id>'}`] : []; });
   const kept = pasts.filter(past => needed(past, s, pastsAt(s, o)));
   const line = typed(['rw-batch.mjs', 'finish', '--run', s.runId, '--instance', o.root, '--session', o.session, ...reviews, ...kept.flatMap(past => ['--past', past])], o.as);
-  return orNamed(line + more, `the same finish command${o.moved ? ' from the folder you ran it in' : ''}, with ${kept.length ? kept.map(past => `--past ${past}`).join(' ') : 'no --past'}${more && `, and for the delivery${more}`}`);
+  return orNamed(line + more, `the same finish command${o.moved ? ' from the folder you ran it in' : ''}, with ${pastsSaid(kept)}${more && `, and for the delivery${more}`}`);
 }
 
+const pastsSaid = pasts => pasts.length ? pasts.map(past => `--past ${past}`).join(' ') : 'no --past';
 const someOf = (names, count, where) => `${names.slice(0, count).join(', ')}${names.length > count ? ` and ${names.length - count} more in ${where}` : ''}`;
 function escalatedLine(s, o) {
   if (!s.escalations.length) return [];
@@ -72,8 +73,7 @@ function escalatedLine(s, o) {
 }
 // What the line of a step adds: the stop it went past, and what its command said that the records do not hold. `warned` collects what `commit` left to the PM.
 const detailOf = (o, warned) => (step, s, { ran, stop }) => {
-  const { counted, others } = step.stop === FROM_OUTPUT && ran ? unfinishedIn(ran.out, s) : { counted: [], others: [] };
-  const passed = stop ? null : step.stop === FROM_OUTPUT ? counted.length && 'unfinished' : step.stop(s)?.why;
+  const others = ran?.others ?? [], passed = stop ? null : step.stop === FROM_OUTPUT ? ran?.found?.why : step.stop(s)?.why;
   const marks = passed ? [`its stop (${passed}) was passed`] : [], more = {};
   if (step.name === 'resolve' && stop) marks.push(...escalatedLine(s, o));
   if (step.name === 'commit' && ran) {
@@ -120,7 +120,7 @@ export async function runFinish(argv, usage) {
   const o = { ...nearer(given), tip: () => tip === undefined ? tip = tipOf(o.root, o.pushed) : tip };
   let s, tip;
   const read = () => { s = chainState(o.root, o.run); if (s.problem) throw new KitError(s.problem); return s; };
-  const next = (pasts = [], earlier = []) => s ? lineOf(s, o, [...earlier, ...pasts]) : 'the same finish command', commands = commandsOf(o.root, o.run), warned = [];
+  const next = (pasts = [], earlier = []) => s ? lineOf(s, o, [...earlier, ...pasts]) : `the same finish command, with ${pastsSaid([...earlier, ...pasts])}`, commands = commandsOf(o.root, o.run), warned = [];
   const { enter, missing, concluded, faulted, report } = reporterOf({ name: 'finish', runId: o.run, o, commands, next, detail: detailOf(o, warned), onFailure: onFailure(o, next) });
   try {
     if (![o.session, `${o.session}.jsonl`].some(existsSync)) return refuse(`--session ${given.as[given.session]} does not exist: name the folder of the session that ran the engine and the reviewers`);

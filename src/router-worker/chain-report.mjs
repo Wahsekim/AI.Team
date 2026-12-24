@@ -3,14 +3,14 @@ import { join, relative } from 'node:path';
 import { ARCHIVE, RECORDS, VERDICTS_FILE } from './batch-files.mjs';
 import { shellWord } from './batch-limits.mjs';
 import { exitOf } from './chain-child.mjs';
-import { stepsOf } from './chain-steps.mjs';
-import { KIT, REASON, COMMAND, clip, flat, shown, typed, said, reasons, shared, within, summary } from './chain-summary.mjs';
+import { stepsOf, FROM_OUTPUT } from './chain-steps.mjs';
+import { KIT, REASON, COMMAND, clip, flat, shown, typed, said, ends, reasons, shared, within, summary } from './chain-summary.mjs';
 import { pastOf } from './chain-walk.mjs';
 import { passable, waysAt } from './chain-ways.mjs';
 import { KitError, causeOf } from './kit-error.mjs';
 
 // The one summary a chain prints, from what the walk (chain-walk.mjs) came to.
-const RECORD = { after: 'after.json', resolve: 'resolution.json', settle: 'settlement.json' };
+const FRAME = 240, RECORD = { after: 'after.json', resolve: 'resolution.json', settle: 'settlement.json' };
 
 const recordIn = (root, runId) => (step, s) => { const name = RECORD[step] ?? 'reviews.json'; return shown(s.open ? join(root, RECORDS[name]) : join(root, ARCHIVE, runId, name)); };
 const waysIn = (recordOf, root, runId) => (s, { stop, step, reviewer = step.reviewer, brief = null }) => waysAt(stop).map(way => ({ ...way, lines: way.may({
@@ -20,6 +20,8 @@ const waysIn = (recordOf, root, runId) => (s, { stop, step, reviewer = step.revi
 // when the same command line is not it.
 export function reporterOf({ name, runId, o, commands, next, detail = () => ({}), onFailure = () => null }) {
   const entries = [];
+  // The stop of the meter that --past passed in this run.
+  let passed = null;
   const recordOf = recordIn(o.root, runId), waysOf = waysIn(recordOf, o.root, runId);
   // Both files of a command: first the one that says why the chain is here.
   const outputOf = (ran, first, second) => [ran.command, `full output: ${shown(ran[first])} and ${second === 'out' && !ran.out.endsWith('.out') ? 'METER.json' : `.${second}`}`];
@@ -38,20 +40,32 @@ export function reporterOf({ name, runId, o, commands, next, detail = () => ({})
   function failed(step, reason, code, { ran, on } = {}) {
     const refusal = within(clip(reason, REASON).split('\n'), 10, REASON + 20); console.error(refusal.join('\n'));
     put({ name: step.name, text: 'refused or failed: see standard error' });
-    const way = on ?? ['continue, once the reason is dealt with:', `  ${next(o.past)}`];
-    return report({ head: `FAILED at ${step.name} (exit ${code})`, code, said: refusal, yours: [...(ran ? outputOf(ran, 'err', 'out') : []), ...way] });
+    const { way, ...agents } = on ? { way: on } : again('continue, once the reason is dealt with:');
+    return report({ head: `FAILED at ${step.name} (exit ${code})`, code, said: refusal, ...agents, yours: [...(ran ? outputOf(ran, 'err', 'out') : []), ...way] });
   }
-  // --past accepts every agent its digest covers: when the summary cannot show each, the line stands only below the whole list.
+  // --past accepts every agent its digest covers: when the summary cannot show each, the line stands only below the whole list. Two workflows can hold the same agent id.
   function goingOn(stops, needs, line) {
-    const agents = stops.flatMap(({ stop }) => stop.show.unfinished ?? []), text = needs.join('\n');
-    if (agents.every(({ agent }) => text.includes(`"agent":${JSON.stringify(agent)}`))) return ['continue, once you have decided:', `  ${line}`];
+    const agents = stops.flatMap(({ stop }) => stop.show.unfinished ?? []), rows = agents.map(row => JSON.stringify(row));
+    if (needs.filter(line => rows.some(row => line.endsWith(row))).length >= rows.length) return ['continue, once you have decided:', `  ${line}`];
     const file = join(commands.folder(), 'UNFINISHED.txt');
     writeFileSync(file, [...agents.map(({ agent, type, workflow }) => `${agent}  ${type}${workflow ? `  workflow ${workflow}` : ''}`), '', 'continue, once you have decided on each of them:', `  ${line}`, ''].join('\n'));
     return [`${agents.length} agents are unfinished and not all are shown here. Read each in ${relative(o.root, file)}, which ends with the line that goes on`];
   }
+  // The way on after an end that is no stop. The line passes the meter's stop again only beside each agent that --past accepts.
+  function again(words) {
+    const given = o.past.find(past => past.startsWith('measure:')), line = next(o.past);
+    if (!given || !line.includes(`--past ${given}`)) return { way: [words, `  ${line}`] };
+    const bare = [words, `  ${next(o.past.filter(past => past !== given))}`];
+    if (!passed) return { way: [...bare, `the --past given for measure is left out: no agent it accepts was read here. When ${name} stops at measure, it lists them`] };
+    const needs = within(reasons(passed), 10, REASON);
+    try {
+      const way = goingOn([{ stop: passed }], needs, line);
+      return way.length > 1 ? { needs, together: true, way: [words, way[1]] } : { way: [...bare, ...way] };
+    } catch (error) { return { way: [...bare, `the --past given for measure is left out, and the list of its agents could not be written (${causeOf(error)}). When ${name} stops at measure, it lists them`] }; }
+  }
   // A stop is a finding of the records. `ran` is absent when an earlier command made the record.
   function paused(s, stops) {
-    const several = stops.length > 1, passed = stops.filter(({ stop }) => passable(name, stop.why)).map(({ step, stop }) => pastOf(step, stop));
+    const several = stops.length > 1, passing = stops.filter(({ stop }) => passable(name, stop.why)).map(({ step, stop }) => pastOf(step, stop));
     const judged = stops.every(({ step }) => step.reviewer && step.command === 'finish');
     const shownOf = ({ step, stop, ran }) => { const words = ran && step.reviewer ? ran.words.map(line => `  ${line}`) : [], found = reasons(stop), high = line => judged && /^ {2}\S+ HIGH /.test(line);
       return { lines: [...found.filter(high), ...words, ...found.filter(line => !high(line))], where: `${step.reviewer} in ${VERDICTS_FILE}` }; };
@@ -63,9 +77,10 @@ export function reporterOf({ name, runId, o, commands, next, detail = () => ({})
     const others = stops.flatMap(({ step }) => o.past.filter(past => past.startsWith(`${step.name}:`))).map(past => `  ${past}, given to --past, names another stop than this one: it passed nothing`);
     const read = judged ? [...others, ...needs] : within([...others, ...needs], 10, REASON), earlier = o.past.filter(past => !stops.some(({ step }) => past.startsWith(`${step.name}:`)));
     return report({ head: `STOPPED at ${stops.map(({ step, stop }) => `${step.name} (${stop.why})`).join(', ')}: the records need your judgment`, code: several ? 2 : stops[0].ran?.code || 2,
-      needs: read, together: stops.some(({ stop }) => stop.show.unfinished), yours: [...lines, ...goingOn(stops, read, next(passed, earlier))] });
+      needs: read, together: stops.some(({ stop }) => stop.show.unfinished), yours: [...lines, ...goingOn(stops, read, next(passing, earlier))] });
   }
   function enter(step, s, { ran = null, stop = null, skipped = false }) {
+    if (step.stop === FROM_OUTPUT) passed = stop ? null : ran?.found ?? null;
     if (skipped) { put({ name: step.name, text: step.idle(s) }); return; }
     const state = ran ? 'done now' : !stop ? 'done earlier' : step.done(s, o) ? 'done earlier, not passed yet' : 'waits';
     const { marks = [], notes = [], words = ran?.words ?? [] } = detail(step, s, { ran, stop });
@@ -80,14 +95,16 @@ export function reporterOf({ name, runId, o, commands, next, detail = () => ({})
     const { end, s, step, stops, signal } = result;
     if (end === 'failed') return failed(step, result.reason, result.code, { ran: result.ran, on: onFailure(result) ?? undefined });
     if (end === 'stopped') return paused(s, stops);
-    return report({ head: `STOPPED by ${signal} after ${step.name}`, code: exitOf(signal), yours: ['continue:', `  ${next(o.past)}`] });
+    const { way, ...agents } = again('continue:');
+    return report({ head: `STOPPED by ${signal} after ${step.name}`, code: exitOf(signal), ...agents, yours: way });
   }
   function faulted(error) {
     if (error instanceof KitError) { console.error(`${name}: ${error.message}`); return 2; }
-    // Only the frames of the stack: its first lines can be another program's text.
-    const frames = String(error?.stack ?? '').split('\n').filter(line => /^ +at /.test(line)).slice(0, 6).map(line => line.replaceAll(KIT, '')), fault = [`${name} failed on a fault, not on a refusal (${causeOf(error)})`, ...frames];
+    // Only the frames of the stack: its first lines can be another program's text, which can look like a frame of any length.
+    const frames = String(error?.stack ?? '').split('\n').filter(line => /^ +at /.test(line)).slice(0, 6).map(line => ends(line.replaceAll(KIT, ''), FRAME)), fault = [`${name} failed on a fault, not on a refusal (${causeOf(error)})`, ...frames];
     console.error(fault.join('\n'));
-    return report({ head: 'FAILED on a fault of its own (exit 1)', code: 1, said: fault, yours: ['the records say how far it came. Continue, once the cause is gone:', `  ${next(o.past)}`] });
+    const { way, ...agents } = again('the records say how far it came. Continue, once the cause is gone:');
+    return report({ head: 'FAILED on a fault of its own (exit 1)', code: 1, said: fault, ...agents, yours: way });
   }
   return { report, failed, enter, missing, concluded, faulted, waysOf, recordOf };
 }
