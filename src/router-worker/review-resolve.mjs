@@ -240,6 +240,8 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands, read }
     // is still to judge: a refusal leaves the PM its objection to every provisional review.
     if (!kept) settleOpen({ instance, batch, after, cause: 'resolve', ready: () => requireJudged(instance, batch, after) });
     const verdicts = verdictsOf(instance, batch.runId), reviewsDigest = digest(verdicts);
+    // settleOpen may have finished a second answer that a stopped command left half done.
+    requireRead(read, verdicts);
     need(!kept || kept.reviewsDigest === reviewsDigest, `${RESOLUTION_FILE} was started on other verdicts than those in the team now. ${ABANDON}`);
     const { env, reason: envChanged, ownerStep } = declaredEnv(instance, batch);
     if (envChanged) throw new Refusal(`${envChanged}. Nothing was changed. ${ABANDON}`, {}, ownerStep);

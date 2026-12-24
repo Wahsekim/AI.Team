@@ -338,13 +338,19 @@ export function record({ instance, batch, after, brief, kept, mine }, reviewer, 
 // ADR 0012, decisions 4 and 5: a sealed first answer is not judged again; a finalization under way is finished first.
 const sealedSaid = reviewer => `${reviewer}'s first answer is sealed as provisional and is not judged again. To contest a HIGH finding, object once with: rw-batch.mjs review --object OBJECTION.json --reviewer ${reviewer} --instance <instance-root>; otherwise run resolve, which finalizes it`;
 // One command on a reviewer's review, under the judging claim and the product's command lease, from check to last write.
-// `options.leaseHeld`: the caller already holds that lease.
+// `options.leaseHeld`: the caller already holds that lease. `options.sameBrief`: the command speaks of the dispatch as it stood
+// when it was asked, and names none, so another brief or state after the wait is a refusal.
 export function underReview(options, run) {
+  const askedOf = ({ batch, brief, state }) => JSON.stringify([batch.digest, brief?.digest ?? null, state]);
   // Read under the lease: resolve holds it while it closes the review.
-  const step = () => judging(options, () => { const context = inReview(options); return run(context, completeOpen({ ...context, reviewer: options.reviewer })); });
+  const step = asked => judging(options, () => {
+    const context = inReview(options);
+    need(!options.sameBrief || asked === undefined || askedOf(context) === asked, `${options.reviewer}'s brief or review changed while this command waited; nothing was recorded. Look at the review as it is now, then run it again if it still holds`);
+    return run(context, completeOpen({ ...context, reviewer: options.reviewer }));
+  });
   if (options.leaseHeld) return step();
-  const { instance, batch } = inReview(options);
-  return underLease(instance, batch.productRoot, step);
+  const context = inReview(options);
+  return underLease(context.instance, context.batch.productRoot, () => step(askedOf(context)));
 }
 // ADR 0012 decision 17: a brief reaches the internal reviewer only through an internal claim while routing is on.
 const routedAway = ({ instance, batch, brief }) => routedSetting(batch.externalReviewer) !== null && currentClaim(instance, { runId: batch.runId, reviewer: brief.reviewer, attempt: brief.attempt }, brief.briefDigest)?.route !== 'internal';
@@ -378,7 +384,7 @@ export function judgeReview({ teamRoot, instanceRoot, reviewer, transcript, repo
 export function recordNoAnswer({ teamRoot, instanceRoot, reviewer, reason, projectsRoot = projectsOf() }) {
   try {
     need(said(reason), 'Give the reason there is no answer');
-    return dialogue({ teamRoot, instanceRoot, reviewer }, context => noSecondAnswer({ ...context, reviewer, reason: said(reason) }), context => {
+    return dialogue({ teamRoot, instanceRoot, reviewer, sameBrief: true }, context => noSecondAnswer({ ...context, reviewer, reason: said(reason) }), context => {
       const { batch, brief } = context;
       judgeFirst({ projectsRoot, wrapper: brief.wrapper, heading: headingOf(reviewer, batch.runId, brief.attempt), briefFile: briefFileOf(context.instance, batch.runId, reviewer, brief.attempt), since: brief.madeAt, reviewer, command: 'review' });
       return record(context, reviewer, { refusals: [{ code: 'REVIEW_NO_ANSWER', detail: said(reason) }], tickets: [] });

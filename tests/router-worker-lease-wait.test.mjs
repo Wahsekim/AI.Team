@@ -100,6 +100,16 @@ test('resolve writes no resolution when a brief whose verification failed came w
   assert.deepEqual(f.commit().commits?.map(commit => commit.ticket), ['US-01']);
 });
 
+test('review --no-answer records nothing against a brief that replaced its own while it waited', async t => {
+  const f = await flagged(t), brief = f.brief('security'), runId = brief.record.runId;
+  const late = meanwhile(f, [VERDICTS_FILE, ...reviewer('security', runId, 2)], () => { assert.equal(f.noAnswer('security', 'the dispatch left no transcript').outcome, 'refused'); return f.brief('security'); });
+  assert.equal(late.result.record?.attempt, 2, JSON.stringify(refusal(late.result)));
+  const ended = await leaseHolder(t, f, late.code), refused = f.noAnswer('security', 'the dispatch left no transcript'); await ended();
+  assert.match(refusal(refused)?.reason ?? 'not refused', /changed while this command waited/);
+  assert.equal(JSON.parse(f.read(VERDICTS_FILE)).entries.length, 1, 'only the first attempt is counted');
+  assert.equal(f.judge('security', transcriptOf(f, late.result)).outcome, 'accepted', 'the new brief is judged');
+});
+
 const briefsIn = (f, name) => JSON.parse(f.read(REVIEW_FILE(name))).entries;
 test('a brief made while another brief for the same reviewer runs its commands is not written over', async t => {
   const f = await flagged(t);
