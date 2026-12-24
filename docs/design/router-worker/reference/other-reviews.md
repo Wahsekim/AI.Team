@@ -326,10 +326,12 @@ the rules of a [periodic review](#periodic-review), with these differences.
   `outside-brief` when it has no brief waiting, `outside` when it was briefed
   and not judged. The refusals of an open periodic review and of an open
   deepening scan do the same. The `outside-brief` of an outside review is listed
-  with and without `--commit <sha>`. When the review was started with `--commit`,
-  brief each reviewer with the same `--commit`: without it, the command can record
-  `nothing-to-review` for a reviewer that never read the commit. Otherwise the kit
-  finds the commits by itself and the plain form is enough.
+  with and without `--commit <sha>`. The plain form reads the commits the kit
+  finds by itself, and records `nothing-to-review` when it finds none. The form
+  with `--commit` adds the commit it names. Name each commit of an earlier
+  `--commit` brief of this review again, by the id it has now, for every reviewer
+  that is to read it. This holds however the review was opened, and after a failed
+  attempt too.
 - **Counting.** Each commit made outside the kit that the kit knows of counts
   toward the periodic interval; one an accepted outside line names in
   `passed` leaves that reviewer's periodic scope.

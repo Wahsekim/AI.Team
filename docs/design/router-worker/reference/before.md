@@ -169,7 +169,8 @@ budget per ticket. Those come from the team.
    triggers call for read it. While that review is open, the refusal of `before`
    lists each reviewer's `outside-brief` with and without `--commit <sha>`. Name
    the same commit for each reviewer, since the review was started with it. A
-   path the kit cannot look up is not named. The command still ran, and it still refuses. So does a command that passes but changes what Git reports in the
+   path the kit cannot look up is not named, nor is an argument that holds a
+   space. The command still ran, and it still refuses. So does a command that passes but changes what Git reports in the
    work tree (bytes, or a mode, a type, a link's target), or the commit
    hooks: the refusal names the paths and leaves them, since `after` would
    find them in the way of its own run. On a clean start a pass is kept in

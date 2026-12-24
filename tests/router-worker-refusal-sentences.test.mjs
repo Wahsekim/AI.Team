@@ -20,7 +20,7 @@ const outsideOf = (command, reviewer, sha) => `rw-batch.mjs ${command} --reviewe
 const heldBy = async f => { const held = refusal(await f.before(batchOf(ticket('US-99', ['src/next.js'])))); assert.equal(held.code, 'BATCH_REFUSED'); return held.reason; };
 const archivedOne = async f => { const { open } = await runBatch(f, ONE, edits(['src/list/a.js'])); codeReviewed(f); assert.equal(f.commit().errors, undefined); assert.equal(markNotMetered({ ...f.common, reason: 'fixture', runId: open.runId }).errors, undefined); };
 const bothForms = reviewer => `${outsideOf('outside-brief', reviewer)}, or ${outsideOf('outside-brief', reviewer, '<sha>')}`;
-const WHEN_EACH = 'A reviewer with no brief waiting is briefed first. If the review was started with --commit, brief each reviewer with the same --commit; otherwise the kit finds the commits by itself and the plain form is enough';
+const WHEN_EACH = 'A reviewer with no brief waiting is briefed first. The plain form reads the commits the kit finds by itself, and records nothing-to-review as the outcome when it finds none. The form with --commit adds the commit it names. Each commit named with --commit in an earlier brief of this review is named again, by the id it has now, for every reviewer that is to read it';
 const holds = ({ brief }, sha) => readFileSync(brief, 'utf8').includes(sha.slice(0, 12));
 // Runs a brief command the refusal lists for this reviewer, word for word: the plain form, or with `sha` the form with --commit.
 const runListed = (f, reason, reviewer, sha) => {
@@ -81,6 +81,22 @@ for (const judged of [false, true]) test(`a commit older than the code reviewer 
   if (judged) assert.equal(judgeOutside({ ...f.common, reviewer: 'security', transcript: transcriptOf(f, security), projectsRoot: f.projectsRoot }).outcome, 'accepted');
   const held = await heldBy(f); assert.ok(held.includes(`code (no brief waiting): ${bothForms('code')}`), held);
   const made = runListed(f, held, 'code', sha); assert.ok(made.brief, `no brief: ${made.outcome} was recorded`); assert.ok(holds(made, sha));
+});
+
+for (const judged of [false, true]) test(`a commit named for one reviewer of a review opened plain is to be named again after a failed attempt, ${judged ? 'after' : 'before'} the verdict of security`, async t => {
+  const heldAfter = async () => {
+    const f = live(t), common = { ...f.common, projectsRoot: f.projectsRoot }; await archivedOne(f);
+    const sha = byHand(f, 'migrations/old.sql'); planOutsideBaseline({ instance: f.root, product: f.product, reviewer: 'code' }).write();
+    const security = outsideBrief({ ...common, reviewer: 'security' }); assert.equal(security.errors, undefined);
+    if (judged) assert.equal(judgeOutside({ ...common, reviewer: 'security', transcript: transcriptOf(f, security) }).outcome, 'accepted');
+    assert.equal(outsideBrief({ ...common, reviewer: 'code', commits: [sha] }).errors, undefined);
+    assert.equal(recordOutsideNoAnswer({ ...common, reviewer: 'code', reason: 'no report' }).outcome, 'refused');
+    return { f, sha, held: await heldBy(f) };
+  };
+  const named = await heldAfter(), plain = await heldAfter();
+  assert.ok(holds(runListed(named.f, named.held, 'code', named.sha), named.sha));
+  assert.equal(runListed(plain.f, plain.held, 'code').outcome, 'nothing-to-review');
+  assert.match(plain.held, /Each commit named with --commit in an earlier brief of this review is named again/); assert.doesNotMatch(plain.held, /is enough/);
 });
 
 test('a commit the kit found and that was then amended is read with the plain form the refusal lists', async t => {
@@ -270,11 +286,16 @@ test('a path the kit cannot look up changes no refusal of the base tree', async 
 });
 
 test('a quoted path is recognised, and of more than five the refusal names five and says there are more', async t => {
-  const quoted = await baseOf(t, `cat 'src/new.js' 'src/new file.js' "src/other file.js" src/escaped\\ file.js`);
-  for (const path of ['src/new.js', 'src/new file.js', 'src/other file.js']) assert.ok(quoted.includes(`${path}, which is in the paths of ticket US-01`), quoted);
-  assert.doesNotMatch(quoted, /file\.js, which.*file\.js, which.*file\.js, which/, 'an escape is not read');
+  const quoted = await baseOf(t, `cat 'src/new.js' "src/other.js" src/escaped\\ file.js`);
+  for (const path of ['src/new.js', 'src/other.js']) assert.ok(quoted.includes(`${path}, which is in the paths of ticket US-01`), quoted);
+  assert.doesNotMatch(quoted, /file\.js, which/, 'an escape is not read');
   const many = await baseOf(t, 'cat src/1.js src/2.js src/3.js src/4.js src/5.js src/6.js');
   assert.match(many, /src\/5\.js, which is in the paths of ticket US-01 and does not exist in the product's work tree; \.\.\.\. For/); assert.doesNotMatch(many, /src\/6\.js, which/);
+});
+
+test('a quoted argument that holds a space is called no missing path', async t => {
+  const script = f => byHand(f, 'src/check.sh', 'exit 1\n');
+  for (const command of ["sh -c 'src/check.sh --quick'", 'sh -c "src/check.sh --quick"', "cat 'src/new file.js'"]) assert.doesNotMatch(await baseOf(t, command, script), /in the paths of ticket/, command);
 });
 
 test('tickets the kit cannot read leave the refusal of the base tree as it was', t => {

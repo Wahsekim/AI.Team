@@ -32,10 +32,10 @@ const absent = path => { try { return !exists(path); } catch (error) { return er
 const QUOTED = /'([^']*)'|"((?:[^"\\]|\\.)*)"/g, WORD = new RegExp(`(?:${QUOTED.source}|\\\\.|[^\\s'"\\\\])+`, 'g');
 const wordsOf = command => (command.match(WORD) ?? []).map(word => word.replace(QUOTED, '$1$2'));
 // The paths a failed command names that only a ticket would create. An argument counts only when it is, letter for letter, a path
-// inside a ticket's paths. Whatever goes wrong here, the refusal stands without this sentence.
+// inside a ticket's paths, and holds no white space: a quoted script does. Whatever goes wrong here, the refusal stands without this sentence.
 function notYetMade(productRoot, command, tickets) { try { return missingPaths(productRoot, command, tickets); } catch { return ''; } }
 function missingPaths(productRoot, command, tickets) {
-  const words = [...new Set(wordsOf(command))].filter(word => isPath(word));
+  const words = [...new Set(wordsOf(command))].filter(word => isPath(word) && !/\s/.test(word));
   const made = words.flatMap(path => { const ticket = tickets.find(entry => within(path, entry.paths)); return ticket && absent(join(productRoot, path)) ? [{ path, id: ticket.id }] : []; });
   return !made.length ? '' : ` The command names the path ${made.slice(0, 5).map(({ path, id }) => `${plain(path)}, which is in the paths of ticket ${id} and does not exist in the product's work tree`).join('; ')}${made.length > 5 ? '; ...' : ''}. For such a path, either have the owner confirm a command that passes on the base tree, or commit what it names outside the batch first, and brief each reviewer on that commit in an outside review (rw-batch.mjs outside-brief --reviewer <reviewer> --commit <sha> --instance <instance-root>): the reviewers its triggers call for read it.`;
 }
