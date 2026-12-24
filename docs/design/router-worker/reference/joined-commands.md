@@ -5,10 +5,15 @@
 Each Bash call is a turn that reads the PM's whole context again. The lines
 below join commands with `&&`: the first one that exits other than 0 stops the
 line. Read everything a line printed. After a stop, deal with its reason and
-go on from the command that stopped: those before it are done.
+go on from the command that stopped: those before it are done. Three commands
+are done although they stopped the line. `resolve` and `settle` have written
+their record when they exit 2: read it, and do not run them again. A
+`review-brief` routed external that exits 2 after a verdict has spent its
+attempt: open the lifecycle entry that standard error names before anything
+else, and take the attempt number from there.
 
-**After reading what `after` found.** When every commit is held or the batch is
-`clean`, use the first two commands only:
+**After reading what `after` found.** When every commit is held, the batch is
+`clean`, or no ticket passed, use the first two commands only:
 
 ```sh
 node kit/scripts/rw-batch.mjs attest ATTESTATION.json --instance . --observer "<who>" --coverage <attended|partial|unknown> &&
@@ -17,14 +22,22 @@ node kit/scripts/rw-batch.mjs review-brief --reviewer R --instance . &&
 node kit/scripts/lifecycle-entry.mjs open --instance . --role R --name "<name>" --brief "<scope>" --method none --estimate <tokens> --sub-decisions <n> --review "<run id> R attempt 1"
 ```
 
-Add each owner stop or hardware halt to `attest` (`--q4`, `--q3`): a recorded
+Add each owner stop or hardware halt to `attest` (`--q4`, `--q3`), and the
+`--notes` the runbook asks of a PM with no owner channel: a recorded
 attestation cannot be replaced. Repeat the last two commands for each further
-reviewer `after` names. `review-brief` runs the verification commands, so
-allow for their time. It exits 0 with a notice on standard error when one of
-them failed: deal with the notice before the dispatch.
+reviewer `after` names. Name an elective ticket on its brief (`--ticket <id>`):
+a dispatched brief takes no further ticket until it is judged.
+
+`review-brief` runs the verification commands, so allow for their time. With
+the external route on, run the line in the background: the call alone can last
+`timeoutSeconds`, and a foreground command that is stopped loses the external
+review to the fallback. When a verification command failed, the internal route
+exits 0 with a notice on standard error: deal with the notice before the
+dispatch. The external route exits 2 then and launches nothing.
 
 **After reading every verdict**, when no ticket is rejected, you object to
-nothing, you have decided on each `AMBER`, and no brief came with that notice:
+nothing, you have decided on each `AMBER`, and the latest brief of each
+reviewer came without that notice:
 
 ```sh
 node kit/scripts/lifecycle-entry.mjs close --instance . --entry <NNN> --status completed --tokens <measured> --outcome "<verdict>" --progress <yes|no> &&
@@ -40,18 +53,24 @@ ticket, so nothing is committed before you have read which. It is done then:
 go on from `commit`, or with `abort` when every commit is held. `commit`
 refuses a tree the kit did not verify. When the conditions above are not met,
 run `resolve` in its own call and read its record, then go on in the same way.
-A `clean` batch starts at `commit`.
+A `clean` batch starts at `commit`, and so does one where no ticket passed and
+nothing is held.
 
-**After the push**, and again **after the merge**:
+**After the push:**
 
 ```sh
 git -C <product root> fetch <remote> && node kit/scripts/rw-batch.mjs deliver --instance . --run <run id> --state pushed --ref <remote>/<branch>
+```
+
+A command that only waits for the pipeline may end this line.
+
+**After the merge, when you saw the pipeline pass before it:**
+
+```sh
 node kit/scripts/rw-batch.mjs deliver --instance . --run <run id> --state pipeline-passed && git -C <product root> fetch <remote> && node kit/scripts/rw-batch.mjs deliver --instance . --run <run id> --state merged
 ```
 
-A command that only waits for the pipeline may end the first line. Use the
-second only when you saw the pipeline pass before the merge. Without a
-pipeline, leave its first command out.
+Without a pipeline, leave its first command out.
 
 **What must end its Bash call:**
 
@@ -74,8 +93,9 @@ its second answer, `--not-verified`, `abort`, `left`, anything interactive or
 the owner's to do, the push and the merge. The push and the merge are
 authorized per task, so no line here holds them.
 
-From `after` to the merge record, a clean batch with one internal reviewer
-takes 18 turns at one command per turn and 9 with these lines: 12 become 5 up
-to `settle`, and 6 become 4 for the delivery. These counts are derived from the
-steps, not measured. They leave out what is the same in both: memory, tracker,
-upkeep, the owner report, and the turn that reads a background command.
+From `after` to the merge record, a batch with one internal reviewer and
+nothing held or rejected takes 19 turns at one command per turn and 9 with
+these lines: 12 become 5 up to `settle`, and 7 become 4 for the delivery.
+These counts are derived from the steps, not measured. They leave out what is
+the same in both: memory, tracker, upkeep, the owner report, and the turn that
+reads a background command.
