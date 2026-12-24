@@ -47,6 +47,12 @@ test('an unfinished agent of the batch\'s wrappers in another workflow stops fin
   assert.doesNotMatch(run.stdout, /"agent":"foreign"/); assert.equal(LEFT_OUT.exec(run.stdout)?.[1], '1', run.stdout);
 });
 
+test('an unfinished agent of no known type in another workflow stops finish', async t => {
+  const { f, runId } = await ready(t); running(f, 'untyped', 'wf_2', null);
+  const run = finish(f, runId, '--review', `code=${answered(f)}`);
+  assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /STOPPED at measure \(unfinished\)[\s\S]*"agent":"untyped"/); assert.doesNotMatch(run.stdout, LEFT_OUT);
+});
+
 test('with two workflows that name the run, or none, an unfinished agent of any workflow stops finish', async t => {
   const { f, runId } = await ready(t); running(f, 'foreign', 'wf_2');
   for (const end of ['.jsonl', '.meta.json']) copyFileSync(guardOf(f) + end, guardOf(f, 'wf_2') + end);

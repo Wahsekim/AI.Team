@@ -425,8 +425,8 @@ them all, those you gave before included while they are needed. Each is
 compared with its record before anything runs, and nothing runs when one names
 another stop. The meter leaves no record: its stop is compared by the ids of
 the agents once it has run, and `settle` waits. An unfinished agent of another
-workflow of the session does not count when that workflow holds no agent of the
-engine's types, and the summary says how many were left out. When not exactly one workflow can be told to be the batch's, every agent
+workflow of the session does not count when every agent of that workflow has a
+type and none has one of the engine's, and the summary says how many were left out. When not exactly one workflow can be told to be the batch's, every agent
 counts. A stop with no `--past` above
 cannot be passed. An agent that has not finished, or that gave no answer, stops
 `finish`. One the runtime says nothing of is a warning that names its id, and

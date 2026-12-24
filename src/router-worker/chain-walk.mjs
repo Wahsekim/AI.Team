@@ -11,12 +11,12 @@ export const reviewStop = (s, reviewer) => stepsOf(s).find(step => step.name ===
 export const over = ({ name }, s, o) => stepsOf(s).find(step => step.name === name).ended(s, o);
 
 // The agents a meter saw start and not finish. One with no word on that is a warning of measure-spawn.mjs only.
-// `counted`: those that can be the batch's own; `others`: those of a workflow that holds no agent of the engine's types, so
-// a run resumed under another workflow id still counts. Unless exactly one workflow names the run, all are counted.
+// `counted`: those that can be the batch's own; `others`: those of a workflow whose agents all have a type, none of them the
+// engine's, so a run resumed under another workflow id still counts. Unless exactly one workflow names the run, all are counted.
 export function unfinishedIn(file, { runId, batch }) {
   const meter = readJSON(file), all = meter?.subagents ?? [], open = all.filter(row => row.finished === false || row.entries === 0);
   const { wrappers, named } = Array.isArray(batch?.args?.plan) ? workflowsNaming({ meter, args: batch.args, runId }) : { wrappers: [], named: [] };
-  const engines = new Set(all.filter(row => wrappers.includes(row.agentType)).map(row => row.workflowRunId));
+  const engines = new Set(all.filter(row => !row.agentType || typeof row.agentType !== 'string' || wrappers.includes(row.agentType)).map(row => row.workflowRunId));
   const foreign = row => named.length === 1 && Boolean(row.workflowRunId) && !engines.has(row.workflowRunId);
   return { counted: open.filter(row => !foreign(row)), others: open.filter(foreign) };
 }
