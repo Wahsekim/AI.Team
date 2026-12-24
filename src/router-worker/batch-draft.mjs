@@ -60,9 +60,6 @@ const NO_ITEM = { ticket: '-', agentType: WRAPPERS.exec, brief: '-', isCodeShipp
 // The compiler reads these from the batch and the team, so a refusal of one is the same for every ticket.
 const SHARED_FIELD = /^(policy|baseline|catalog)\b/;
 
-// A saved patch the system cannot read is refused in the sentence before gives any such error.
-const blockedOf = given => { try { return blockedTickets(given); } catch (error) { need(typeof error?.syscall !== 'string', `The batch could not be prepared: ${error.code}`); throw error; } };
-
 export const DRAFT_CHECKS = {
   form: ({ batch, archived, choices }) => checkForm(batch, archived, choices),
   lessons: ({ instance, batch }) => {
@@ -75,11 +72,11 @@ export const DRAFT_CHECKS = {
   output: ({ batch, limits }) => withinOutput(batch, limits),
   waiting: ({ instance, batch, archived, owed }) => {
     if (!owed.length) return;
-    const waiting = blockedOf({ instance, tickets: batch.tickets, archived, open: owed }), why = id => owed.find(entry => entry.id === id).reason;
+    const waiting = blockedTickets({ instance, tickets: batch.tickets, archived, open: owed }), why = id => owed.find(entry => entry.id === id).reason;
     need(!waiting.length, `These tickets wait for reviews an abort could not finalize: ${waiting.slice(0, 10).map(entry => `${plain(entry.ticket)} (batch ${plain(entry.escalation)}: ${why(entry.escalation)})`).join(', ')}. Remove that cause, then run before again: it finalizes those reviews first, from the archived records. A batch without these tickets, or tickets that resume their saved work, opens`, 'REVIEW_NOT_FINALIZED');
   },
   escalated: ({ instance, batch, archived }) => {
-    const blocked = blockedOf({ instance, tickets: batch.tickets, archived });
+    const blocked = blockedTickets({ instance, tickets: batch.tickets, archived });
     need(!blocked.length, `These tickets are blocked by an escalation the owner has not acknowledged: ${blocked.slice(0, 10).map(entry => `${plain(entry.ticket)} (${plain(entry.escalation)})`).join(', ')}. A ticket is blocked when it is the escalated ticket, its paths overlap that ticket's paths, it depends on a blocked ticket, or it resumes the saved work of one. Report the escalation to the owner and replan: a batch without these tickets opens. The owner lifts an escalation at an interactive terminal with: team-mode.mjs acknowledge <escalation id> --instance <instance-root>`, 'TICKET_ESCALATED');
   },
   // ADR 0011, decision 10: the trigger list is frozen into the batch; a change since the last batch is logged once it opens.
@@ -135,6 +132,10 @@ export const DRAFT_CHECKS = {
   },
 };
 
+// A file the system cannot read ends before with this sentence alone, from its own catch. Here it is one refusal beside the others.
+const readable = check => () => { try { check(); } catch (error) { need(typeof error?.syscall !== 'string', `The batch could not be prepared: ${error.code}`); throw error; } };
+const once = refusals => refusals.filter(({ message, code }, i) => refusals.findIndex(other => other.message === message && other.code === code) === i);
+
 function teamOf(instance) {
   const profile = readJSON(join(instance, MODE_FILE)), productRoot = profile?.spec?.project?.productRoot;
   if (typeof productRoot !== 'string' || typeof profile.spec.project.slug !== 'string' || !(profile.confirmedProposal ?? profile.specDigest) || !Array.isArray(profile.staffing?.exec?.tools) || !['exec', 'check', 'guard'].every(duty => profile.staffing?.[duty])) return { problem: `${MODE_FILE} is not the profile of a Router/Worker team` };
@@ -154,7 +155,7 @@ export async function draftRefusals(instance, batch, { testOnlyPlatform } = {}) 
   const ids = records.map(({ id }) => id), history = reviewHistory(instance, ids);
   // `routed` stays out of the checks: before refuses first without it, in a sentence that names no external reviewer.
   const given = { instance, batch, bundle, choices, archived, owed: owedByAborts(instance, ids), ...team, ...(review ? { review, history } : {}), ...(batch.runId == null ? {} : { runId: batch.runId }) }, NEEDS = { runId: 'runId', reviewCalls: 'review' }, { form: done, compiles, run, ...rest } = DRAFT_CHECKS;
-  const refusals = gather(...Object.entries(rest).filter(([name]) => !NEEDS[name] || Object.hasOwn(given, NEEDS[name])).map(([, check]) => () => check(given)));
+  const refusals = once(gather(...Object.entries(rest).filter(([name]) => !NEEDS[name] || Object.hasOwn(given, NEEDS[name])).map(([, check]) => readable(() => check(given)))));
   // The tickets whose package holds are compiled whatever the others lack; the packages check has reported those.
   let entries = [];
   gather(() => { entries = packagedOf(given).entries; });

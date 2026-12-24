@@ -2,7 +2,8 @@
 // sentence (batch-reference.md, "Plan checks"). Synthetic teams only: ids, paths and texts are invented.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
@@ -195,6 +196,32 @@ test('plan-check reports a saved patch the system cannot read with the words of 
   assert.deepEqual(planCheck(f, draft()).lines, refused);
 });
 
+const unreadable = (t, f) => { const file = join(f.root, 'left/r1/T-90.patch'); handmade(f); put(f.root, 'left/r1/T-90.patch', 'x'); chmodSync(file, 0o000); t.after(() => chmodSync(file, 0o600)); };
+test('before answers a saved patch the system cannot read with that error alone, whatever it found before, and asks the owner nothing', { skip: process.getuid?.() === 0 }, async t => {
+  const f = live(t), told = join(f.root, 'owner-todo.json'), draft = () => ({ ...one({ resume: 'handmade.patch' }), verificationCommands: ['make test'] });
+  const unconfirmed = await f.before({ ...one(), verificationCommands: ['make test'] });
+  assert.match(refusals(unconfirmed)[0], /^BATCH_REFUSED These verification commands are not among/);
+  assert.ok(existsSync(told), 'the command alone is a step for the owner');
+  rmSync(told);
+  unreadable(t, f);
+  assert.deepEqual(await f.before(draft()), { errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: 'The batch could not be prepared: EACCES' }] });
+  assert.ok(!existsSync(told));
+  put(f.root, 'profiles/plan-checks.json', JSON.stringify({ schemaVersion: 1, suiteWide: { paths: ['tests/setup.js'], words: ['autoload'] }, rules: { 'suite-order': 'refuse' } }));
+  const early = extra => batchOf(ticket('T-01', ['tests/setup.js'], extra), ticket('T-02', ['src/b.js']));
+  assert.match(refusals(await f.before(early()))[0], /^PLAN_CHECK_REFUSED /);
+  assert.deepEqual(refusals(await f.before(early({ resume: 'handmade.patch' }))), ['BATCH_REFUSED The batch could not be prepared: EACCES']);
+});
+
+test('plan-check reports a saved patch the system cannot read once, beside the other refusals', { skip: process.getuid?.() === 0 }, async t => {
+  const f = live(t);
+  unreadable(t, f);
+  const { status, lines } = planCheck(f, { ...one({ resume: 'handmade.patch' }), verificationCommands: ['make test'] });
+  assert.equal(status, 1);
+  assert.equal(lines.length, 2, JSON.stringify(lines));
+  assert.match(lines[0], /^BATCH_REFUSED These verification commands are not among/);
+  assert.equal(lines[1], 'BATCH_REFUSED The batch could not be prepared: EACCES');
+});
+
 test('plan-check refuses a ticket that waits for a review an abort could not finalize with the words of before, and finalizes nothing', async t => {
   const { f, open, object } = await sealedReview(t), { runId } = open, store = join(f.root, 'reviews/tickets.jsonl');
   assert.equal(object({ contested: [contest('S-US-01-1')] }).errors, undefined);
@@ -290,7 +317,7 @@ test('plan-check warns, and passes the draft, when the files a routed reviewer g
 });
 
 test('plan-check does not warn of the payload below 80% of the limit, with external routing off for the reviewer, or for files the payload does not give whole', async t => {
-  const f = live(t), setting = value => put(f.root, 'profiles/external-reviewer.json', JSON.stringify({ schemaVersion: 1, enabled: true, roles: ['security', 'architect', 'code'], timeoutSeconds: 900, maxPromptBytes: 400000, ...value }));
+  const f = live(t), setting = value => routing(f, value);
   holding(f, 60000, SUITES); holding(f, 2000, SMALL);
   assert.deepEqual(await payloadWarnings(f, wide(), 'linux'), [], 'no reviewer permission profile for the platform');
   setting({ enabled: false }); assert.deepEqual(await payloadWarnings(f, wide()), []);
@@ -299,6 +326,47 @@ test('plan-check does not warn of the payload below 80% of the limit, with exter
   setting({ maxPromptBytes: 425000 }); assert.equal((await payloadWarnings(f, wide())).length, 1);
   setting({}); assert.deepEqual(await payloadWarnings(f, wide({ deletes: [SUITES[0]] })), [], 'a deleted file is named, not shown');
   holding(f, 300000, [SUITES[0]]); assert.deepEqual(await payloadWarnings(f, wide()), [], 'a file over 256 KB is judged from its diff');
+});
+
+const routing = (f, value) => put(f.root, 'profiles/external-reviewer.json', JSON.stringify({ schemaVersion: 1, enabled: true, roles: ['security', 'architect', 'code'], timeoutSeconds: 900, maxPromptBytes: 400000, ...value }));
+
+test('plan-check neither opens nor counts a file under a linked folder, wherever the link points', async t => {
+  const f = live(t), away = join(f.base, 'away'), linked = ['outward/secret.js', 'inward/suite0.js'], opened = [];
+  put(away, 'secret.js', 'x'.repeat(60000));
+  holding(f, 60000, SUITES); holding(f, 2000, SMALL);
+  symlinkSync(away, join(f.product, 'outward')); symlinkSync('spec', join(f.product, 'inward'));
+  const { readFileSync: read, openSync: open } = fs, noted = call => (path, ...rest) => { opened.push(String(path)); return call(path, ...rest); };
+  fs.readFileSync = noted(read); fs.openSync = noted(open); syncBuiltinESMExports();
+  let warned;
+  try { warned = await payloadWarnings(f, batchOf(ticket('T-01', [...SUITES, ...linked]), ticket('T-02', SMALL))); } finally { fs.readFileSync = read; fs.openSync = open; syncBuiltinESMExports(); }
+  assert.match(warned[0], / 25 existing file\(s\) .* 340000 bytes /);
+  assert.ok(opened.includes(join(f.product, SUITES[0])), 'the files of the product are read');
+  assert.deepEqual(opened.filter(path => linked.some(name => path.endsWith(name))), []);
+});
+
+test('plan-check does not count a file that is not valid UTF-8, which the payload only names', async t => {
+  const f = live(t);
+  holding(f, 60000, SUITES); holding(f, 2000, SMALL);
+  assert.equal((await payloadWarnings(f, wide())).length, 1);
+  writeFileSync(join(f.product, SUITES[0]), Buffer.alloc(60000, 0xe9));
+  assert.deepEqual(await payloadWarnings(f, wide()), []);
+});
+
+test('plan-check flags the files of the payload by all the paths of a ticket, also when its only authored file is deleted', async t => {
+  const f = live(t), made = Array.from({ length: 6 }, (_, i) => `gen/part${i}.js`), draft = (paths, extra) => batchOf(ticket('T-01', paths, { riskFlags: ['payments'], ...extra }));
+  put(f.root, 'profiles/review.json', JSON.stringify({ schemaVersion: 1, triggers: [], rules: [], adrs: [], generated: ['gen/**'] }));
+  routing(f, { roles: ['security'] });
+  holding(f, 60000, made); holding(f, 100, ['src/old.js']);
+  assert.equal((await payloadWarnings(f, draft(made))).length, 1, 'generated files alone are all reviewed');
+  assert.deepEqual(await payloadWarnings(f, draft([...made, 'src/old.js'], { deletes: ['src/old.js'] })), []);
+});
+
+test('plan-check prints a file name in the payload warning without its control characters', async t => {
+  const f = live(t), odd = 'spec/suite\u202e0.js', paths = [odd, ...SUITES.slice(1)];
+  holding(f, 70000, paths);
+  const [warned] = await payloadWarnings(f, batchOf(ticket('T-01', paths)));
+  assert.match(warned, /spec\/suite\?0\.js \(70000\)/);
+  assert.ok(!warned.includes('\u202e'));
 });
 
 test('every check before shares with plan-check has a draft here that triggers it', () => {

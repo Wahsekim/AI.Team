@@ -275,7 +275,8 @@ It also holds one line, which `before` does not print, for each reviewer routed
 to the external reviewer whose files may pass `maxPromptBytes`. The payload gives
 each flagged file whole, so `plan-check` adds up the present size of the existing
 files the tickets expect to change (`expectedPaths`, or the `paths` that are
-files) and that the triggers flag for that reviewer. It warns at 80% of
+files) and that are flagged for that reviewer, judged by the ticket's paths as
+`before` judges them. It warns at 80% of
 `maxPromptBytes` or more, and names the bytes, the limit and the five largest
 files. A payload over the limit goes to the internal reviewer, and after the run
 the batch can no longer be split: split it before. The line never refuses. Not
@@ -283,8 +284,11 @@ counted, since a draft does not show them: the diff (up to about 60000
 characters), new files, growth, a file only a folder grant covers, and a file no
 trigger flags that the payload gives whole because the diff left it out. So a
 batch with no warning can still pass the limit. A file a ticket deletes or moves
-away, a binary file and a file over 256 KB are left out, as the payload does not
-give them whole.
+away, a binary file and a file that is not valid UTF-8 are left out, as the
+payload only names them. A file that is a link, or that lies under a linked
+folder, is not opened and not counted. A file over 256 KiB is left out too: the
+payload gives it by its diff, and whole only when the cut diff leaves out lines
+the ticket added, which a draft cannot show.
 `review` is left out when the draft has a problem of its form, with
 `notChecked`, and when `profiles/review.json` is not valid.
 
