@@ -70,6 +70,10 @@ test('left saves the work each ticket of an archived batch left in the work tree
   assert.equal(again.status, 0); assert.deepEqual(again.out.tickets, saved.out.tickets); assert.deepEqual(changed(f), ['notes.txt']);
   assert.deepEqual(['US-01', 'US-02'].map(id => f.read(at(id))), bytes); assert.equal(f.ledger(), ledger, 'nothing was left to save, so no line');
 
+  // US-02's patch edits src/app.js; the other two only add files.
+  assert.match(saved.out.next, /US-02 "resume": "[^"]+" \(refused once the ticket also moves or deletes a path the patch changes\)/);
+  assert.equal(saved.out.next.match(/refused once the ticket/g).length, 1, 'a patch that only adds files carries no such words');
+
   // The printed resume values open a batch that resumes both tickets.
   settled(f, open.runId);
   const [one, , two] = saved.out.tickets;
@@ -77,6 +81,17 @@ test('left saves the work each ticket of an archived batch left in the work tree
   assert.equal(next.errors, undefined, JSON.stringify(next.errors)); assert.deepEqual(next.tickets.map(entry => entry.resume.patch), [at('US-01'), at('US-02')]);
   const resumed = ['src/list/a.js', 'src/app.js', 'src/list/new/c.js'];
   assert.deepEqual(resumed.map(path => inTree(f, path)), resumed.map(path => work[path]));
+});
+
+test('the patch left prints with that condition is refused once the ticket declares the deletion of a file it changes', async t => {
+  const f = live(t);
+  const { open } = await runBatch(f, [ticket('T-02', ['src/app.js'])], { 'src/app.js': '' });
+  codePassed(f); assert.equal(abortBatch(f.common).errors, undefined);
+  const saved = left(f), [{ resume }] = saved.out.tickets;
+  assert.match(saved.out.next, /refused once the ticket also moves or deletes a path the patch changes/);
+  settled(f, open.runId);
+  const next = await beforeBatch({ runner: passing, ...f.common, batch: batchOf(ticket('T-02', ['src/app.js'], { resume, replan, deletes: ['src/app.js'] })) });
+  assert.match(next.errors[0].reason, /resumes a patch that changes src\/app\.js, which it also moves or deletes/);
 });
 
 test('left keeps in the work tree, whole, a ticket it cannot save or take out, names it, and takes it out once the cause is gone; it refuses off the batch\'s branch or during a Git operation', async t => {

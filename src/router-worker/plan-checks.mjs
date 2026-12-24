@@ -4,6 +4,7 @@ import { globOf, relativePath } from './review-triggers.mjs';
 import { TICKET_ID } from './ticket-id.mjs';
 import { plain } from './batch-files.mjs';
 import { literal } from './read-first.mjs';
+import { goneIn } from './undeclared-delete.mjs';
 
 // The plan checks of a batch draft (batch-reference.md, "Plan checks"): rules a team proved by hand, run by before and by
 // rw-batch.mjs plan-check. Each rule's mode comes from the team's profiles/plan-checks.json.
@@ -88,6 +89,34 @@ const shown = item => { const letters = [...plain(item)]; return letters.length 
 const workerReport = tickets => tickets.flatMap(ticket => workerShownItems(ticket).map(number => ({ ticket: ticket.id,
   text: `acceptance item ${number} ("${shown(ticket.acceptance[number - 1])}") rests on the worker's own runs or report: the checker proves an item by a command it ran or by file and line of the product, and neither it nor a reviewer receives the worker's report, so nothing downstream can show it and the item would hold the ticket as unproven or fail its review: write it as a verification command of the ticket whose exit shows it, or drop it` })));
 
+// A path the ticket's text deletes or moves and no field declares: only a declared one runs as a Git command, and a worker cannot delete a file.
+const listOfText = value => (Array.isArray(value) ? value.filter(item => typeof item === 'string') : []);
+// before refuses a goal or a clause over 4000 characters and a brief over 20000, so longer ones are not read: the patterns cost more than the length.
+const FIELD_MAX = 4000, PROSE_MAX = 20000;
+function undeclaredGone(ticket) {
+  const prose = proseOf(ticket).filter(text => text.length <= FIELD_MAX);
+  if (prose.reduce((sum, text) => sum + text.length, 0) > PROSE_MAX) return [];
+  const paths = [...new Set([...listOfText(ticket.paths), ...listOfText(ticket.expectedPaths)])].filter(literal), nameOf = path => path.slice(path.lastIndexOf('/') + 1);
+  const pathOf = word => {
+    const path = word.replace(/^\.\//, ''), named = path.includes('.') ? paths.filter(entry => nameOf(entry) === path) : [];
+    return literal(path) && writes(ticket, path) ? path : named.length === 1 ? named[0] : null;
+  };
+  const declared = [...listOfText(ticket.deletes), ...(Array.isArray(ticket.moves) ? ticket.moves : []).flatMap(move => [move?.from, move?.to])];
+  const gone = prose.flatMap(text => goneIn(text, pathOf)).filter(({ path }) => !declared.includes(path)), seen = new Set();
+  return gone.filter(({ path }) => !seen.has(path) && seen.add(path));
+}
+const GONE = {
+  deletes: { said: 'deleted', verb: 'delete', entry: path => JSON.stringify(path) },
+  moves: { said: 'moved or renamed', verb: 'move', entry: path => `{"from": ${JSON.stringify(path)}, "to": "<new path>"}` },
+};
+const undeclaredDelete = (tickets, config, productRoot) => tickets.flatMap(ticket => {
+  const gone = undeclaredGone(ticket).filter(({ path }) => productFile(productRoot, path));
+  return Object.entries(GONE).flatMap(([field, { said, verb, entry }]) => {
+    const paths = gone.filter(found => found.field === field).map(({ path }) => plain(path));
+    return paths.length ? [{ ticket: ticket.id, text: `says that ${paths.join(', ')} is ${said}, and no "${field}" entry declares it. A worker cannot ${verb} a file: it can only empty it, and the ticket then fails its check. Write "${field}": [${paths.map(entry).join(', ')}] in the ticket` }] : [];
+  });
+});
+
 // `fallback`: the mode when the file names none. `applies`: whether the batch holds a ticket the rule judges. `when`: whether the
 // rule is in the record at all, so that a batch without the field it reads seals the record it sealed before the rule existed.
 const RULES = {
@@ -96,6 +125,7 @@ const RULES = {
   'read-first-missing': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => reads(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: readFirstMissing },
   'no-other-file': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => nothingElseItems(ticket).length), applies: () => true, find: noOtherFile },
   'worker-report': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => workerShownItems(ticket).length), applies: () => true, find: workerReport },
+  'undeclared-delete': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => undeclaredGone(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: undeclaredDelete },
 };
 export const RULE_NAMES = Object.keys(RULES);
 
