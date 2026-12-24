@@ -4,33 +4,16 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { digest } from '../src/loop/contracts.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
 import { DEFAULT_SETTING } from '../src/router-worker/external-setting.mjs';
 import { recordExecutable, setupPaths } from '../src/router-worker/external-setup.mjs';
-import { git, afterBatch } from './fixtures/router-worker/standing-team.mjs';
-import { live, ticket, edits, engineRun, transcriptOf, reportOf, failing } from './fixtures/router-worker/review.mjs';
+import { git } from './fixtures/router-worker/standing-team.mjs';
+import { edits, engineRun, transcriptOf, reportOf, failing } from './fixtures/router-worker/review.mjs';
+import { TWO, FILES, PAYMENTS, STRAY, GATE, json, cli, lineOf, close, keep, returned, routed, pastIn, attestationIn, briefsMade, briefOf } from './fixtures/router-worker/chain.mjs';
 import { setup, turn, until } from './support/codex-harness.mjs';
 
-const TWO = [ticket('T-1', ['src/list/a.js']), ticket('T-2', ['src/list/b.js'])], FILES = edits(['src/list/a.js', 'src/list/b.js']);
-const PAYMENTS = [{ ...TWO[0], riskFlags: ['payments'] }, TWO[1]], STRAY = { ...FILES, 'src/other.js': '// stray\n' };
-const GATE = base => [`test ! -f "${base}/gate-fails"`], ANSWER = new URL('./support/route-answer.mjs', import.meta.url).pathname;
-const json = (f, file) => JSON.parse(f.read(file));
-const reseal = (f, file, change) => { const { digest: _, ...body } = change(json(f, file)), record = { ...body, digest: digest(body) }; writeFileSync(join(f.root, file), JSON.stringify(record)); return record; };
-const cli = (f, args, env = {}) => { const { status, stdout, stderr } = spawnSync(process.execPath, args, { cwd: f.root, encoding: 'utf8', env: { ...process.env, ...env } }); return { status, stdout, stderr }; };
-const lineOf = (f, ...more) => ['kit/scripts/rw-batch.mjs', 'close', join(f.base, 'RESULT.json'), '--instance', '.', '--observer', 'Fixture PM', '--coverage', 'attended', ...more];
-const close = (f, ...more) => cli(f, lineOf(f, ...more));
-const keep = (f, { result }) => writeFileSync(join(f.base, 'RESULT.json'), JSON.stringify(result));
-// A batch the engine ran, its return in RESULT.json; `after`: closed already, by a command before this one.
-async function returned(t, { tickets = TWO, files = FILES, commands, after = false } = {}) {
-  const f = live(t, commands ? { commands } : {}), ran = await engineRun(f, tickets, files); keep(f, ran);
-  if (after) assert.equal(afterBatch({ ...f.common, result: ran.result }).errors, undefined);
-  return { f, runId: ran.open.runId, log: name => f.read(`.rw-chain/${ran.open.runId}/${name}`), result: ran.result };
-}
-const pastIn = run => /--past ([a-z-]+:[0-9a-f]{8})\b/.exec(run.stdout)?.[1];
-const attested = f => /Monitoring attestation/.test(f.read('agents/lifecycle.md'));
-const codeBriefs = f => existsSync(join(f.root, 'rw-batch-review-code.json')) ? json(f, 'rw-batch-review-code.json').entries.length : 0;
+const ANSWER = new URL('./support/route-answer.mjs', import.meta.url).pathname;
 
 test('a clean run goes past exit 2 of after, prints each prompt as review-brief does, and changes nothing when run again', async t => {
   const { f, runId, log } = await returned(t, { tickets: PAYMENTS }), bin = join(f.base, 'bin'), calls = join(f.base, 'calls.txt');
@@ -46,7 +29,7 @@ test('a clean run goes past exit 2 of after, prints each prompt as review-brief 
     assert.equal(run.stdout.split(printed).length, 2, `${reviewer}'s prompt, once, whole`);
     assert.ok(run.stdout.includes(`--review "${runId} ${reviewer} attempt 1"`), run.stdout);
   }
-  assert.ok(attested(f));
+  assert.ok(attestationIn(f).length);
   const made = readFileSync(calls, 'utf8').split('\n').filter(Boolean);
   assert.ok(made.some(line => /^git .*diff/.test(line)), 'the recording git is the one that ran');
   assert.deepEqual(made.filter(line => /^(gh|glab|az) |^git (-\S+ \S+ )*(push|fetch|pull|merge)\b/.test(line)), []);
@@ -66,20 +49,20 @@ test('a finding of after stops before the attestation until its own digest is gi
   const stopped = f.tree(), again = close(f), wrong = close(f, '--past', 'after:00000000');
   assert.deepEqual([again.status, pastIn(again)], [2, pastIn(first)]);
   assert.deepEqual([wrong.status, wrong.stdout], [2, '']); assert.match(wrong.stderr, /after:00000000/);
-  assert.equal(attested(f), false); assert.equal(f.tree(), stopped);
+  assert.equal(attestationIn(f).length, 0); assert.equal(f.tree(), stopped);
   const passed = close(f, '--past', pastIn(first));
   assert.equal(passed.status, 0, passed.stderr + passed.stdout);
-  assert.deepEqual([attested(f), codeBriefs(f)], [true, 1]);
+  assert.deepEqual([attestationIn(f).length, briefsMade(f)], [1, 1]);
   assert.equal(close(f).status, 0, 'a stop the PM passed is over once the run is reconciled');
 });
 
 test('a batch held whole stops at after, and once passed ends after reconcile with no reviewer briefed', async t => {
   const { f } = await returned(t); git(f.product, 'commit', '-q', '--allow-empty', '-m', 'someone else');
-  const first = close(f); assert.equal(first.status, 2); assert.match(first.stdout, /all-held/); assert.equal(attested(f), false);
+  const first = close(f); assert.equal(first.status, 2); assert.match(first.stdout, /all-held/); assert.equal(attestationIn(f).length, 0);
   const passed = close(f, '--past', pastIn(first));
   assert.equal(passed.status, 0, passed.stderr);
   assert.match(passed.stdout, /abort.*left.*settle/); assert.doesNotMatch(passed.stdout, /--- prompt/);
-  assert.deepEqual([attested(f), existsSync(join(f.root, 'rw-batch-review-code.json'))], [true, false]);
+  assert.deepEqual([attestationIn(f).length, existsSync(join(f.root, 'rw-batch-review-code.json'))], [1, false]);
 });
 
 test('a refusal of each step reaches standard error in its own words, with its exit code', async t => {
@@ -115,18 +98,15 @@ test('wrong arguments, a return that names no run and an unknown run start nothi
 test('a verification command that fails at a brief stops with the prompt withheld, with the external route off and on', async t => {
   for (const external of [false, true]) {
     const { f, log } = await returned(t, { commands: GATE, after: true });
-    if (external) {
-      const setting = { ...DEFAULT_SETTING, released: true, profiled: true }, { digest: batchDigest } = reseal(f, 'rw-batch.json', batch => ({ ...batch, externalReviewer: { setting, digest: digest(setting) } }));
-      reseal(f, 'rw-batch-after.json', after => ({ ...after, batchDigest }));
-    }
+    if (external) routed(f);
     writeFileSync(join(f.base, 'gate-fails'), '');
     const run = close(f), direct = log('04-brief-code.err').trim().split('\n');
     assert.equal(run.status, 2, run.stderr + run.stdout);
     assert.ok(run.stdout.includes(direct[0]), run.stdout); assert.match(run.stdout, /verification-failed/); assert.doesNotMatch(run.stdout, /--- prompt/);
-    assert.deepEqual([close(f).status, codeBriefs(f)], [2, 1], 'a rerun stops at the same brief');
+    assert.deepEqual([close(f).status, briefsMade(f)], [2, 1], 'a rerun stops at the same brief');
     const passed = close(f, '--past', pastIn(run));
     assert.equal(passed.status, 0, passed.stderr + passed.stdout);
-    assert.match(passed.stdout, /--- prompt/); assert.equal(codeBriefs(f), 1, 'the brief goes out as it stands');
+    assert.match(passed.stdout, /--- prompt/); assert.equal(briefsMade(f), 1, 'the brief goes out as it stands');
     assert.deepEqual(Object.keys(external ? json(f, 'rw-batch-external.json').calls ?? {} : {}), [], 'no external call');
   }
 });
@@ -137,7 +117,7 @@ test('a brief the external reviewer answered is done: its verdict is printed, a 
   const bytes = readFileSync(s.pin.path); assert.equal(recordExecutable({ instance: f.root, candidate: s.pin.path, base, testOnlyIdentify: candidate => candidate.equals(bytes) }).refusal, undefined);
   const { home } = setupPaths(f.root, base); mkdirSync(home, { recursive: true, mode: 0o700 }); writeFileSync(join(home, 'auth.json'), '{"synthetic":"login"}\n', { mode: 0o600 });
   const setting = { ...DEFAULT_SETTING, roles: ['code'], timeoutSeconds: 60, released: true, profiled: true };
-  const { digest: batchDigest } = reseal(f, 'rw-batch.json', batch => ({ ...batch, externalReviewer: { setting, digest: digest(setting) } })); reseal(f, 'rw-batch-after.json', after => ({ ...after, batchDigest }));
+  routed(f, setting);
   // The kit of this fixture calls the fake executable of the adapter tests in the place of the pinned one. Its first call ends as
   // one whose answer was judged and refused, which no variant of the fake reaches: such an answer falls back before a verdict.
   const route = join(f.kit, 'src/router-worker/review-route.mjs'), text = readFileSync(route, 'utf8');
@@ -158,12 +138,12 @@ export async function routeBrief(args) {
   assert.equal(high.status, 2, high.stderr + high.stdout);
   assert.match(high.stdout, /verdict accepted, attempt 2.*HIGH/); assert.match(high.stdout, /nothing to dispatch/); assert.match(high.stdout, /high-finding/); assert.ok(high.stdout.includes(`"${runId} code attempt 2"`));
   const before = f.tree(), again = close(f);
-  assert.deepEqual([again.status, codeBriefs(f), f.tree() === before], [2, 2, true]);
+  assert.deepEqual([again.status, briefsMade(f), f.tree() === before], [2, 2, true]);
 });
 
 test('an archived batch whose record is damaged is refused while another is open, which keeps its one objection', async t => {
   const { f, runId: X } = await returned(t, { tickets: [TWO[0]], files: edits(['src/list/a.js']) }); assert.equal(close(f).status, 0);
-  const judge = change => { const [entry] = json(f, 'rw-batch-review-code.json').entries, made = { record: entry, file: join(f.root, `reviews/briefs/${entry.runId}/code-1.md`) }; made.brief = readFileSync(made.file, 'utf8'); return f.judge('code', transcriptOf(f, made, { report: change(reportOf(made), made) })); };
+  const judge = change => { const made = briefOf(f); return f.judge('code', transcriptOf(f, made, { report: change(reportOf(made), made) })); };
   judge(report => report);
   for (const done of [f.resolve(), f.commit(), markNotMetered({ ...f.common, reason: 'fixture', runId: X }), recordDelivery({ ...f.common, runId: X, state: 'abandoned', note: 'fixture' })]) assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   const returnX = readFileSync(join(f.base, 'RESULT.json')); keep(f, await engineRun(f, [TWO[1]], edits(['src/list/b.js']), { runId: 'run-second' })); assert.equal(close(f).status, 0);

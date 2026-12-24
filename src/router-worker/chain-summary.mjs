@@ -9,6 +9,8 @@ const LINES = 40, CHARS = 6000;
 export const clip = (text, size) => text.length > size ? `${text.slice(0, size)}...` : text;
 export const shown = path => { const near = relative(process.cwd(), path) || '.'; return near.startsWith('..') ? path : near; };
 export const typed = ([script, ...rest]) => ['node', shown(join(SCRIPTS, script)), ...rest.map(word => word.startsWith('/') ? shown(word) : word)].map(shellWord).join(' ');
+// A word of a command may hold line breaks: shown, not typed, they take no line.
+export const flat = text => clip(text.replace(/\r\n|[\r\n]/g, '\\n'), COMMAND);
 export const short = digest => digest.replace(/^sha256:/, '').slice(0, 8);
 const listed = names => names.length ? clip(names.join(', '), 160) : 'none';
 
@@ -16,7 +18,7 @@ const listed = names => names.length ? clip(names.join(', '), 160) : 'none';
 export const wordsOf = stderr => stderr.split('\n').filter(Boolean).flatMap(line => {
   let said; try { said = JSON.parse(line); } catch { return [line]; }
   return Array.isArray(said?.errors) ? [...said.errors.map(error => `${error.code}: ${error.reason}`), ...(said.ownerTodo ? [`ownerTodo: ${JSON.stringify(said.ownerTodo)}`] : [])] : [line];
-});
+}).flatMap(line => line.split('\n'));
 
 function verdictLine({ verdict }) {
   const named = test => listed(verdict.tickets.filter(test).map(item => item.id));
@@ -26,7 +28,8 @@ function verdictLine({ verdict }) {
 }
 const SAID = {
   after: ({ after: { record } }) => `status ${record.status}, passed ${record.tickets.filter(item => item.status === 'passed').length} of ${record.tickets.length}; not passed ${listed(record.tickets.filter(item => item.status !== 'passed').map(item => item.id))}; ${record.commits.length} to commit; blockers ${listed(record.account.blockers)}`,
-  attest: (s, o) => `observer ${clip(o.observer, 60)}, coverage ${o.coverage}, ${o.q3.length} hardware halt(s), ${o.q4.length} owner stop(s)`,
+  attest: ({ attestations }, o) => attestations.length ? `on record: ${attestations.map(line => line.slice(line.indexOf(': ') + 2)).join(' and ')}`
+    : `written for reconcile: observer ${clip(o.observer, 60)}, coverage ${o.coverage}, ${o.q3.length} hardware halt(s), ${o.q4.length} owner stop(s)`,
   reconcile: s => s.reconciled ? 'the ledgers hold the run and its attestation' : 'the ledgers do not show the run',
 };
 export const said = (step, s, o) => {
@@ -44,9 +47,10 @@ export function within(lines, count, size) {
   return kept.length < lines.length ? [...kept, `  ...and ${lines.length - kept.length} more line(s) in the record and the logs`] : kept;
 }
 
-// `spent`: the characters of a refusal, which goes to standard error and counts too.
-export function summary({ head, entries, needs, tail, spent }) {
-  const steps = entries.map(({ name, text }) => ` ${name.padEnd(15)} ${clip(text, 420)}`), fixed = [head, ...steps, ...needs, ...tail];
-  const extra = [...entries.flatMap(entry => entry.warnings ?? []), ...entries.flatMap(entry => entry.notes ?? [])], used = fixed.reduce((sum, line) => sum + line.length + 1, spent);
-  return [head, ...steps, ...within(extra, LINES - fixed.length - 2, CHARS - used - 80), ...needs, ...tail].join('\n');
+// `said`: the lines of a refusal, which go to standard error and count too. `marks` of an entry: what it left out, always shown.
+export function summary({ head, entries, needs, tail, said: refusal }) {
+  const steps = entries.flatMap(({ name, text, marks = [] }) => [` ${name.padEnd(15)} ${clip(text, 420)}`, ...marks]), fixed = [head, ...steps, ...needs, ...tail];
+  const extra = [...entries.flatMap(entry => entry.warnings ?? []), ...entries.flatMap(entry => entry.notes ?? [])];
+  const counted = [...refusal, ...fixed], used = counted.reduce((sum, line) => sum + line.length + 1, 0);
+  return [head, ...steps, ...within(extra, LINES - counted.length - 2, CHARS - used - 80), ...needs, ...tail].join('\n');
 }

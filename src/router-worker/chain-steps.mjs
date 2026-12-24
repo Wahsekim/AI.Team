@@ -1,10 +1,13 @@
 import { join } from 'node:path';
 import { ARCHIVE, RETURN_FILE } from './batch-files.mjs';
 import { FINAL } from './batch-deliver.mjs';
+import { KitError } from './kit-error.mjs';
+import { wordsConflict } from '../loop/monitoring-attestation.mjs';
 
 // The steps of a batch after the engine, in the order of the runbook ("The order of a batch"), judged on a state of chain-state.mjs.
 // { name, command: 'close' | 'finish', runbook: the row of that order, applies(s), argv(s, o): the script and its arguments,
-//   refuse(s): why the step may not run although it is not done, or null; reviewer: whose step it is,
+//   refuse(s): why the step may not run although it is not done, or null; conflict(s, o): why what `o` gives cannot stand beside what is on
+//   record, done or not, or null; reviewer: whose step it is,
 //   done(s, o), soft(s, exit): an exit other than 0 the records explain, stop(s): { why, digest, show } | null, show: paths into s }
 // `o`: what the PM gives: root, passed (the step whose stop the PM passed), result, attestation, observer, coverage, q3, q4, notes, agents (id by reviewer), notVerified, session, meter,
 //   pushed (<remote>/<branch>), pipeline ('passed' | 'failed'), merged (true or a ref), note.
@@ -18,10 +21,10 @@ const read = part => part.state === 'read';
 const batch = (command, o, ...rest) => ['rw-batch.mjs', command, '--instance', o.root, ...rest];
 const given = (flag, value) => value === undefined ? [] : [flag, value];
 const proposing = limits => (limits ?? []).filter(entry => Object.keys(entry.proposal ?? {}).length);
-const step = fields => Object.freeze({ applies: always, refuse: none, soft: never, stop: none, show: [], ...fields });
+const step = fields => Object.freeze({ applies: always, refuse: none, conflict: none, soft: never, stop: none, show: [], ...fields });
 // review-brief, review, resolve and commit take no --run. For an archived batch they would act on another one, and `resolve` would end its review.
 const elsewhere = s => s.inRoot === false ? `This step names no run: it would act on the batch the team's root holds (${s.rootRun ?? 'none'}), and a record of ${s.runId}, which is archived, is missing or cannot be read. Nothing was run` : null;
-const rootStep = ({ argv, ...fields }) => step({ ...fields, refuse: elsewhere, argv: (s, o) => { if (elsewhere(s)) throw new Error(elsewhere(s)); return argv(s, o); } });
+const rootStep = ({ argv, ...fields }) => step({ ...fields, refuse: elsewhere, argv: (s, o) => { if (elsewhere(s)) throw new KitError(elsewhere(s)); return argv(s, o); } });
 
 // The owner to-dos `after` records are those of a boundary not restored, which is a finding, and of a proposed limit.
 function afterStop({ after }) {
@@ -34,7 +37,7 @@ function afterStop({ after }) {
 const judged = ({ brief, verdict }) => verdict !== null && (verdict.outcome !== 'refused' || !brief || verdict.briefAttempt === brief.attempt);
 // A refused report needs another brief; one not judged yet is not made again.
 const briefed = review => read(review) && (judged(review) ? review.verdict.outcome !== 'refused' : review.route === 'internal');
-const briefStop = review => read(review) && review.last && review.failedRuns.length ? { why: 'verification-failed', digest: review.brief.digest, show: { failedRuns: review.failedRuns } } : null;
+const briefStop = review => read(review) && review.failedRuns.length ? { why: 'verification-failed', digest: review.brief.digest, show: { failedRuns: review.failedRuns } } : null;
 function reviewStop(review) {
   if (!read(review) || !judged(review)) return null;
   const { verdict, dialogue, failedRuns } = review, { tickets, refusals } = verdict, stopped = (why, digest = verdict.digest) => ({ why, digest, show: { tickets, refusals, failedRuns } });
@@ -61,6 +64,7 @@ const STEPS = Object.freeze([
   step({ name: 'after', command: 'close', runbook: 3, argv: (s, o) => ['rw-batch.mjs', 'after', o.result, '--instance', o.root, '--receipt'],
     done: s => read(s.after), soft: (s, exit) => exit === 2 && read(s.after), stop: afterStop, show: ['after.record.tickets', 'after.record.commits', 'after.record.account.blockers', 'after.record.next'] }),
   step({ name: 'attest', command: 'close', runbook: 4, done: s => s.reconciled,
+    conflict: (s, { observer, coverage, q3: q3Events, q4: q4Events, notes }) => s.attestations.length ? wordsConflict(s.attestations, { observer, coverage, q3Events, q4Events, notes }, s.runId) : null,
     argv: (s, o) => ['rw-batch.mjs', 'attest', o.attestation, '--instance', o.root, '--observer', o.observer, '--coverage', o.coverage, ...(o.q3 ?? []).flatMap(event => ['--q3', event]), ...(o.q4 ?? []).flatMap(event => ['--q4', event]),
       ...given('--notes', o.notes), ...(s.open ? [] : ['--run', s.runId])] }),
   step({ name: 'reconcile', command: 'close', runbook: 4, done: s => s.reconciled,

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { changeLimits, proposeLimits } from '../src/router-worker/switch.mjs';
 import { live, ticket, edits, engineRun, checker } from './fixtures/router-worker/review.mjs';
+import { STRAY, close, returned, pastIn } from './fixtures/router-worker/chain.mjs';
 
 const TWENTY = Array.from({ length: 20 }, (_, i) => ({ ...ticket(`TICKET-WITH-A-LONG-NAME-${i + 1}`, [`src/part-${i + 1}/file.js`]), ...(i % 10 ? {} : { riskFlags: ['payments'] }) })), FILES = edits(TWENTY.map(item => item.paths[0]));
 // The prompts are outside the bound; what goes to standard error is in it.
@@ -23,11 +24,21 @@ test('with 20 tickets each summary stays in 40 lines and 6,000 characters, and n
     const run = close(), text = bounded(run);
     if (name === 'clean') { assert.equal(run.status, 0, text); for (const reviewer of ['security', 'code']) assert.match(text, new RegExp(`${reviewer} attempt 1`)); continue; }
     assert.equal(run.status, 2);
-    for (const part of [/STOPPED at after \(finding\)/, /command: node kit\/scripts\/rw-batch\.mjs after /, new RegExp(`\\.rw-chain/${open.runId}/01-after\\.out`), /WRITE_OUTSIDE_PATHS/]) assert.match(text, part);
+    for (const part of [/STOPPED at after \(finding\)/, /command: node kit\/scripts\/rw-batch\.mjs after /, new RegExp(`\\.rw-chain/${open.runId}/1/01-after\\.out`), /WRITE_OUTSIDE_PATHS/]) assert.match(text, part);
     const [, past] = /(--past after:[0-9a-f]{8})/.exec(text);
     writeFileSync(join(f.product, 'src/part-1/file.js'), '// changed since\n');
     const refused = close(...past.split(' ')), said = bounded(refused);
     assert.equal(refused.status, 2);
-    for (const part of [/FAILED at brief-security \(exit 2\)/, /command: node kit\/scripts\/rw-batch\.mjs review-brief /, /04-brief-security\.err/, /changed since after/, /continue/]) assert.match(said, part);
+    for (const part of [/FAILED at brief-security \(exit 2\)/, /command: node kit\/scripts\/rw-batch\.mjs review-brief /, /04-brief-security\.err/, /changed since after/, new RegExp(`continue[\\s\\S]*${past}`)]) assert.match(said, part);
   }
+});
+
+test('words with line breaks take no more lines than others, in a stop and in a refusal', async t => {
+  const { f } = await returned(t, { files: STRAY }), notes = Array.from({ length: 60 }, (_, i) => `l${i}`).join('\n');
+  const stop = close(f, '--notes', notes), text = bounded(stop);
+  assert.equal(stop.status, 2); assert.match(text, /the same close command, with --past after:/);
+  const refused = close(f, '--notes', notes, '--past', pastIn(stop)), said = bounded(refused);
+  assert.equal(refused.status, 2); assert.match(said, /FAILED at attest/); assert.match(said, /notes must be a string/); assert.match(said, /command: node .* attest .*l0\\nl1/);
+  const script = join(f.kit, 'scripts/reconcile-run.mjs'); writeFileSync(script, "console.error(Array.from({ length: 200 }, (_, i) => 'reason ' + i).join('\\n')); process.exit(1);");
+  const long = close(f, '--past', pastIn(stop)); assert.equal(long.status, 1); assert.match(bounded(long), /reason 0\n[\s\S]*more line\(s\)/);
 });

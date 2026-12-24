@@ -267,6 +267,19 @@ test('a failed command of a brief is no stop once a later brief of the batch ran
   assert.equal(at(f, 'brief-code').stop.why, 'verification-failed', 'made after the other one');
 });
 
+test('a failed command of a brief stays a stop when the later brief did not run every command, as resolve reads it', async t => {
+  const f = live(t); await runBatch(f, TWO, FILES);
+  const run = ({ commands }) => commands.map(command => ({ command, exit: 1, timedOut: false, outputDigest: digest(''), tail: '' }));
+  const { record } = reviewBrief({ ...f.common, reviewer: 'code', run }); assert.equal(f.brief('security', ['T-1']).errors, undefined);
+  const file = 'rw-batch-review-security.json', whole = f.read(file), [{ digest: _, ...body }] = json(f, file).entries, partial = { ...body, dropped: ['a command no longer confirmed'] };
+  writeFileSync(join(f.root, file), JSON.stringify({ ...json(f, file), entries: [{ ...partial, digest: digest(partial) }] }));
+  assert.deepEqual([at(f, 'brief-code').stop?.why, at(f, 'brief-code').stop?.digest, at(f, 'brief-security').stop], ['verification-failed', record.digest, null]);
+  for (const reviewer of ['code', 'security']) { const [entry] = json(f, `rw-batch-review-${reviewer}.json`).entries, path = join(f.root, `reviews/briefs/${entry.runId}/${reviewer}-1.md`);
+    assert.equal(f.judge(reviewer, transcriptOf(f, { record: entry, file: path, brief: readFileSync(path, 'utf8') })).outcome, 'accepted'); }
+  assert.match(JSON.stringify(f.resolve().errors), /A verification command failed/);
+  writeFileSync(join(f.root, file), whole); assert.equal(at(f, 'review-code').stop, null); assert.equal(f.resolve().errors, undefined);
+});
+
 // What the PM types for a step, as the runbook spells it.
 const typed = step => { const [script, command] = step.argv({ runId: 'R', open: true }, { root: '.', agents: {} }); return script === 'rw-batch.mjs' ? command : script; };
 const doc = path => readFileSync(new URL(`../docs/design/router-worker/${path}`, import.meta.url), 'utf8');
