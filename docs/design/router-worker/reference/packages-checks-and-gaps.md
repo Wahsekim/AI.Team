@@ -104,7 +104,7 @@ Limits:
 `before` runs these checks of the tickets, right after their fields are
 checked; `rw-batch.mjs plan-check DRAFT.json --instance <instance-root>` runs
 them on a draft, with every other check of `before` that needs only the draft
-and the team's profiles ("What `plan-check` reports"), and writes nothing.
+and the team's profiles, and the checks for blocked tickets ("What `plan-check` reports"), and writes nothing.
 
 - `suite-order`: a suite-wide ticket comes after every ticket of the batch
   that is neither suite-wide nor depends on it (`dependsOn`, directly or
@@ -207,7 +207,14 @@ which appends its sample last.
   and be refused there;
 - a `profiles/review.json`, `profiles/packages.json` or
   `profiles/external-reviewer.json` that is not valid, and a product path that a
-  quoted shell command cannot hold.
+  quoted shell command cannot hold;
+- a ticket blocked by an escalation the owner has not acknowledged
+  (`TICKET_ESCALATED`), as the team's records stand when `plan-check` runs;
+- a ticket that waits for a review an abort could not finalize
+  (`REVIEW_NOT_FINALIZED`). `before` first tries to finalize that review again,
+  which writes. `plan-check` does not try: it refuses with the reason the abort
+  recorded, also when the cause is gone since. Once you removed the cause, run
+  `before`: it finalizes the review and then judges the ticket.
 
 A draft with a problem of its form gets the form problems and the plan checks
 alone. The other checks read a draft whose form holds, so run `plan-check` again
@@ -264,6 +271,20 @@ tickets fit in one batch for that reviewer (`0` when one flagged ticket alone is
 estimated at the authorization or past it; a batch that flags one ticket is not
 refused for it). `lines` says the same in one line per reviewer. `warnings` holds the lines `before` prints for an estimate at 80% of
 the authorization or more ("Reviewer call estimate" in [before.md](before.md)).
+It also holds one line, which `before` does not print, for each reviewer routed
+to the external reviewer whose files may pass `maxPromptBytes`. The payload gives
+each flagged file whole, so `plan-check` adds up the present size of the existing
+files the tickets expect to change (`expectedPaths`, or the `paths` that are
+files) and that the triggers flag for that reviewer. It warns at 80% of
+`maxPromptBytes` or more, and names the bytes, the limit and the five largest
+files. A payload over the limit goes to the internal reviewer, and after the run
+the batch can no longer be split: split it before. The line never refuses. Not
+counted, since a draft does not show them: the diff (up to about 60000
+characters), new files, growth, a file only a folder grant covers, and a file no
+trigger flags that the payload gives whole because the diff left it out. So a
+batch with no warning can still pass the limit. A file a ticket deletes or moves
+away, a binary file and a file over 256 KB are left out, as the payload does not
+give them whole.
 `review` is left out when the draft has a problem of its form, with
 `notChecked`, and when `profiles/review.json` is not valid.
 
@@ -272,8 +293,8 @@ Only `before` can know these, because they can change after `plan-check`:
 - the state of the team: the mode, the limits the ledger binds, the staffing of
   the reviewers and workers, the workers' rules files, the write boundary, and
   whether `nextLifecycleNumber` is the one the ledger holds;
-- an open, unsettled or undelivered batch, a review in progress or due, an
-  escalation, and the lock;
+- an open, unsettled or undelivered batch, a review in progress or due, a
+  review an abort could not finalize whose records name no ticket, and the lock;
 - the product's work tree, branch, HEAD, hooks and files, with every `moves`,
   `deletes` and `resume` that is judged against them;
 - whether the earlier runs of a ticket allow it to run again and its `replan`

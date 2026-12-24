@@ -134,18 +134,22 @@ export function settleForAbort(instance) {
 // ADR 0012, decision 5: a finalization an abort could not finish is finished by the next before, from the archived records,
 // with the history resolve writes, once. Returns, for each archive that still owes it, why, and the tickets its open reviews
 // cover, as blockedTickets takes blocks: those tickets, and the tickets that resume their saved work, wait for it.
-export function settleAborted(instance, ids) {
+export const settleAborted = (instance, ids) => owedReviews(instance, ids, settleOpen);
+// The same for plan-check, which writes nothing: a retry writes, so each open one is still owed, for the reason its abort recorded.
+export const owedByAborts = (instance, ids) => owedReviews(instance, ids, (_, recorded) => need(false, recorded));
+function owedReviews(instance, ids, finish) {
   const owed = [];
   for (const id of ids) {
     const dir = join(instance, ARCHIVE, id), keptAt = join(dir, 'reviews.json'), kept = readJSON(keptAt);
-    if (!readJSON(join(dir, 'abandoned.json'))?.unsettled) continue;
+    const recorded = readJSON(join(dir, 'abandoned.json'))?.unsettled;
+    if (!recorded) continue;
     const openIn = record => Object.values(record?.reviews ?? {}).filter(review => review?.intent || ['provisional', 'objected'].includes(review?.state)).map(review => review.reviewer);
     const open = openIn(kept);
     if (kept && !open.length) continue;
     const batch = readJSON(join(dir, 'batch.json')), after = readJSON(join(dir, 'after.json'));
     try {
       need(intact(batch, 'batch-open') && intact(after, 'batch-closed') && batch.runId === after.runId && batch.runId === id, 'its archived batch records were changed');
-      settleOpen({ instance, batch, after, cause: 'abort', keptAt });
+      finish({ instance, batch, after, cause: 'abort', keptAt }, recorded);
     } catch (error) {
       // A review this retry finalized before another failed covers nothing now.
       const now = readJSON(keptAt), still = now && openIn(now).length ? openIn(now) : open;

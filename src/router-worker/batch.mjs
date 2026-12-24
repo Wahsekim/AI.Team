@@ -7,7 +7,6 @@ import { openBoundary, closeBoundary, readBoundary, stateOf, searchScriptOf } fr
 import { observeIsolation } from './isolation.mjs';
 import { rosterWrapper } from './switch.mjs';
 import { triggerChanges, recordFrozen } from './review-triggers.mjs';
-import { blockedTickets } from './escalations.mjs';
 import { periodicDue, periodicDueReason, betweenOpen, smokeBatch, runsBeside } from './review-periodic.mjs';
 import { resumePlan, applyResume, revertResume } from './batch-resume.mjs';
 import { checkOnlySource } from './batch-check-only.mjs';
@@ -84,10 +83,8 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     // Owner rule of 2026-11-20: an escalated ticket blocks only itself and the tickets related to it; the rest of the plan goes on.
     const unnamed = owed.find(entry => !entry.tickets.length);
     need(!unnamed, `Batch ${plain(unnamed?.id)} holds reviews an abort could not finalize (${unnamed?.reason}), and its archived records name no ticket: no batch opens until that cause is removed. Then run before again: it finalizes those reviews first`, 'REVIEW_NOT_FINALIZED');
-    const waiting = blockedTickets({ instance, tickets: batch.tickets, archived, open: owed }), why = id => owed.find(entry => entry.id === id).reason;
-    need(!waiting.length, `These tickets wait for reviews an abort could not finalize: ${waiting.slice(0, 10).map(entry => `${plain(entry.ticket)} (batch ${plain(entry.escalation)}: ${why(entry.escalation)})`).join(', ')}. Remove that cause, then run before again: it finalizes those reviews first, from the archived records. A batch without these tickets, or tickets that resume their saved work, opens`, 'REVIEW_NOT_FINALIZED');
-    const blocked = blockedTickets({ instance, tickets: batch.tickets, archived });
-    need(!blocked.length, `These tickets are blocked by an escalation the owner has not acknowledged: ${blocked.slice(0, 10).map(entry => `${plain(entry.ticket)} (${plain(entry.escalation)})`).join(', ')}. A ticket is blocked when it is the escalated ticket, its paths overlap that ticket's paths, it depends on a blocked ticket, or it resumes the saved work of one. Report the escalation to the owner and replan: a batch without these tickets opens. The owner lifts an escalation at an interactive terminal with: team-mode.mjs acknowledge <escalation id> --instance <instance-root>`, 'TICKET_ESCALATED');
+    DRAFT_CHECKS.waiting({ instance, batch, archived, owed });
+    DRAFT_CHECKS.escalated({ instance, batch, archived });
     // Removals are judged against the archive, which a commit's record points to; a batch aborted before after is not archived.
     const lastFrozen = archivedRecords.map(({ record }) => record).filter(record => typeof record.openedAt === 'string').sort((a, b) => a.openedAt.localeCompare(b.openedAt)).at(-1)?.review;
     const review = DRAFT_CHECKS.reviewList({ instance });

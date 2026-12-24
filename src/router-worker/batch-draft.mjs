@@ -5,6 +5,7 @@ import { loadReview, isReviewListError } from './review-triggers.mjs';
 import { loadPackages, isPackagesError, packagedTicket, packageOf } from './packages.mjs';
 import { readSetting, frozenSetting, routedSetting } from './external-setting.mjs';
 import { reviewHistory, estimateReport } from './review-estimate.mjs';
+import { payloadWarnings } from './payload-estimate.mjs';
 import { unindexedLessons, LESSONS_FILE } from './lessons.mjs';
 import { originFormProblem, scanTicketsProblem } from './scan-decisions.mjs';
 import { checkOnlyResumeProblem } from './batch-check-only.mjs';
@@ -15,11 +16,13 @@ import { RULE_FILES } from './worker-rules.mjs';
 import { Refusal, need, gather, needNone, each } from './refusals.mjs';
 import { ARCHIVE, MODE_FILE, RUN_ID, exists, readJSON, plain, given } from './batch-files.mjs';
 import { overlap, guards } from './path-grants.mjs';
+import { blockedTickets } from './escalations.mjs';
+import { owedByAborts } from './review-resolve.mjs';
 import { methodChoices, gitCommandsOf, inputOf, verifiedMethods } from './batch-input.mjs';
 import { teamLimits, setupConfirmable, confirmedOnly, withinOutput, checkForm, reviewOf, withinReview } from './batch-admission.mjs';
 import { archivesOf, recordsOf, ticketsOf } from './batch-archive.mjs';
 
-// What before refuses from the draft, the team's profiles and the kit alone. before runs each check at its place in its order;
+// What before refuses from the draft, the team's profiles and records, and the kit alone. before runs each check at its place in its order;
 // plan-check runs them all, so a refusal that needs nothing else belongs here and not in batch.mjs.
 
 const listed = load => { try { return load(); } catch (error) { if (isReviewListError(error) || isPackagesError(error)) need(false, `${error.message}. Nothing was started`); throw error; } };
@@ -57,6 +60,9 @@ const NO_ITEM = { ticket: '-', agentType: WRAPPERS.exec, brief: '-', isCodeShipp
 // The compiler reads these from the batch and the team, so a refusal of one is the same for every ticket.
 const SHARED_FIELD = /^(policy|baseline|catalog)\b/;
 
+// A saved patch the system cannot read is refused in the sentence before gives any such error.
+const blockedOf = given => { try { return blockedTickets(given); } catch (error) { need(typeof error?.syscall !== 'string', `The batch could not be prepared: ${error.code}`); throw error; } };
+
 export const DRAFT_CHECKS = {
   form: ({ batch, archived, choices }) => checkForm(batch, archived, choices),
   lessons: ({ instance, batch }) => {
@@ -67,6 +73,15 @@ export const DRAFT_CHECKS = {
   // In before, the part of setupConfirmation that needs no ledger.
   setup: ({ batch }) => setupConfirmable(batch),
   output: ({ batch, limits }) => withinOutput(batch, limits),
+  waiting: ({ instance, batch, archived, owed }) => {
+    if (!owed.length) return;
+    const waiting = blockedOf({ instance, tickets: batch.tickets, archived, open: owed }), why = id => owed.find(entry => entry.id === id).reason;
+    need(!waiting.length, `These tickets wait for reviews an abort could not finalize: ${waiting.slice(0, 10).map(entry => `${plain(entry.ticket)} (batch ${plain(entry.escalation)}: ${why(entry.escalation)})`).join(', ')}. Remove that cause, then run before again: it finalizes those reviews first, from the archived records. A batch without these tickets, or tickets that resume their saved work, opens`, 'REVIEW_NOT_FINALIZED');
+  },
+  escalated: ({ instance, batch, archived }) => {
+    const blocked = blockedOf({ instance, tickets: batch.tickets, archived });
+    need(!blocked.length, `These tickets are blocked by an escalation the owner has not acknowledged: ${blocked.slice(0, 10).map(entry => `${plain(entry.ticket)} (${plain(entry.escalation)})`).join(', ')}. A ticket is blocked when it is the escalated ticket, its paths overlap that ticket's paths, it depends on a blocked ticket, or it resumes the saved work of one. Report the escalation to the owner and replan: a batch without these tickets opens. The owner lifts an escalation at an interactive terminal with: team-mode.mjs acknowledge <escalation id> --instance <instance-root>`, 'TICKET_ESCALATED');
+  },
   // ADR 0011, decision 10: the trigger list is frozen into the batch; a change since the last batch is logged once it opens.
   reviewList: ({ instance }) => {
     const review = listed(() => loadReview({ instance }));
@@ -127,18 +142,18 @@ function teamOf(instance) {
 }
 
 // For plan-check: `{ refusals }` of a draft, `briefs` with the length of each ticket's briefs, `review` with the estimate of each reviewer it flags, and `notChecked` when the team's profile leaves checks out. The checks after the form read a draft whose form holds.
-export async function draftRefusals(instance, batch) {
-  let bundle, choices, records;
-  const form = gather(() => { bundle = verifiedMethods(); choices = methodChoices(bundle); records = recordsOf(instance, archivesOf(instance)); DRAFT_CHECKS.form({ batch, archived: ticketsOf(records), choices }); });
+export async function draftRefusals(instance, batch, { testOnlyPlatform } = {}) {
+  let bundle, choices, records, archived;
+  const form = gather(() => { bundle = verifiedMethods(); choices = methodChoices(bundle); records = recordsOf(instance, archivesOf(instance)); archived = ticketsOf(records); DRAFT_CHECKS.form({ batch, archived, choices }); });
   if (form.length) return { refusals: form };
   const { problem, ...team } = teamOf(instance);
   if (problem) return { refusals: [], notChecked: `Only the form and the plan checks ran: ${problem}. before also refuses what the team's limits, packages and other profiles do not allow` };
   // A review list or a setting that cannot be read is reported by its own check below.
   let review, routed;
-  gather(() => { review = DRAFT_CHECKS.reviewList({ instance }); }, () => { routed = routedSetting(frozenSetting(DRAFT_CHECKS.externalSetting({ instance }).setting))?.roles; });
-  const history = reviewHistory(instance, records.map(({ id }) => id));
+  gather(() => { review = DRAFT_CHECKS.reviewList({ instance }); }, () => { routed = routedSetting(frozenSetting(DRAFT_CHECKS.externalSetting({ instance }).setting, testOnlyPlatform)); });
+  const ids = records.map(({ id }) => id), history = reviewHistory(instance, ids);
   // `routed` stays out of the checks: before refuses first without it, in a sentence that names no external reviewer.
-  const given = { instance, batch, bundle, choices, ...team, ...(review ? { review, history } : {}), ...(batch.runId == null ? {} : { runId: batch.runId }) }, NEEDS = { runId: 'runId', reviewCalls: 'review' }, { form: done, compiles, run, ...rest } = DRAFT_CHECKS;
+  const given = { instance, batch, bundle, choices, archived, owed: owedByAborts(instance, ids), ...team, ...(review ? { review, history } : {}), ...(batch.runId == null ? {} : { runId: batch.runId }) }, NEEDS = { runId: 'runId', reviewCalls: 'review' }, { form: done, compiles, run, ...rest } = DRAFT_CHECKS;
   const refusals = gather(...Object.entries(rest).filter(([name]) => !NEEDS[name] || Object.hasOwn(given, NEEDS[name])).map(([, check]) => () => check(given)));
   // The tickets whose package holds are compiled whatever the others lack; the packages check has reported those.
   let entries = [];
@@ -146,5 +161,8 @@ export async function draftRefusals(instance, batch) {
   const frozen = { ...given, previews: previewsOf({ ...given, entries, records }) };
   refusals.push(...gather(() => compiles(frozen)));
   try { await run(frozen); } catch (error) { if (!(error instanceof Refusal)) throw error; refusals.push(...each(error)); }
-  return { refusals, briefs: briefLengths(frozen.previews), ...(review ? { review: estimateReport(reviewOf(batch, review, team.limits.authorizationPerReviewerCall, history, routed)) } : {}) };
+  const briefs = briefLengths(frozen.previews);
+  if (!review) return { refusals, briefs };
+  const report = estimateReport(reviewOf(batch, review, team.limits.authorizationPerReviewerCall, history, routed?.roles));
+  return { refusals, briefs, review: { ...report, warnings: [...report.warnings, ...payloadWarnings({ productRoot: team.productRoot, batch, review, setting: routed })] } };
 }
