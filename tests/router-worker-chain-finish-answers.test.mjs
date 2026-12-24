@@ -61,10 +61,10 @@ test('an AMBER beside a HIGH the second answer took back stops before resolve, w
   }
 });
 
-// `finish` held at the end of its `review` command, while `between` runs.
+// `finish` held at the end of its `review` command for code, while `between` runs.
 async function meanwhile(f, runId, between, ...more) {
   const reached = join(f.base, 'reached'), go = join(f.base, 'go'), hook = join(f.base, 'hold.mjs');
-  writeFileSync(hook, `import { existsSync, writeFileSync } from 'node:fs';\nif (process.argv[2] === 'review') process.on('exit', () => { writeFileSync(${JSON.stringify(reached)}, ''); while (!existsSync(${JSON.stringify(go)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); });\n`);
+  writeFileSync(hook, `import { existsSync, writeFileSync } from 'node:fs';\nif (process.argv[2] === 'review' && process.argv.includes('code')) process.on('exit', () => { writeFileSync(${JSON.stringify(reached)}, ''); while (!existsSync(${JSON.stringify(go)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); });\n`);
   const child = spawn(process.execPath, finishLine(f, runId, ...more), { cwd: f.root, env: { ...process.env, CLAUDE_CONFIG_DIR: f.base, NODE_OPTIONS: `--import=${pathToFileURL(hook)}` } }), closed = once(child, 'close');
   let stdout = ''; child.stdout.on('data', text => { stdout += text; });
   try { await until(assert, () => existsSync(reached), 'the review of code ended', 30000); between(); } finally { writeFileSync(go, ''); }
@@ -93,6 +93,17 @@ test('a verdict passed with --past that changes while finish runs is met again b
   const first = finish(f, runId, '--review', `security=${answered(f, (report, made) => AMBER(HIGH('T-2')(report, made)), { reviewer: 'security' })}`), pasts = pastsIn(first); assert.match(first.stdout, /review-security \(high-finding\)/);
   const run = await meanwhile(f, runId, () => withdrawn(f, 'security'), ...pasts, '--review', `code=${code}`);
   assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /STOPPED at review-security \(amber\)/); assert.notDeepEqual(pastsIn(run), pasts); assert.equal(has(f, RESOLUTION), false);
+});
+
+test('a HIGH that becomes an AMBER while finish runs is shown from the record as it is, passed before or read by this command', async t => {
+  for (const passed of [true, false]) {
+    const { f, runId } = await ready(t, { tickets: PAYMENTS.map(item => ({ ...item, riskFlags: ['payments'] })) }), code = answered(f);
+    const review = ['--review', `security=${answered(f, (report, made) => AMBER(HIGH('T-2')(report, made)), { reviewer: 'security' })}`], given = passed ? pastsIn(finish(f, runId, ...review)) : review;
+    const run = await meanwhile(f, runId, () => withdrawn(f, 'security'), ...given, '--review', `code=${code}`);
+    assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /STOPPED at review-security \(amber\)/); assert.match(run.stdout, /T-1 AMBER "a name is unclear"/);
+    const again = finish(f, runId), judged = ({ stdout }) => stdout.split('\n').filter(line => /^ {1,3}\S.*(HIGH|AMBER|high-finding|verdict)/.test(line) && !/^ review-code/.test(line));
+    assert.deepEqual(judged(run), judged(again)); assert.match(judged(run)[0], /^ review-security +done earlier, not passed yet: verdict accepted/); assert.doesNotMatch(run.stdout, /full output/);
+  }
 });
 
 test('the printed line keeps each --past that is still needed: pasted in turn, the lines of two reviewers come to the end', async t => {

@@ -33,8 +33,10 @@ export async function walk({ o, read, steps, commands, passes, enter, gathers = 
   // A verdict can come or change while the walk is elsewhere: every gathered stop is decided again on the state the next command starts from.
   const recheck = s => { for (const step of steps(s).filter(gathers)) {
     const before = stops.get(step.name), stop = !step.applies(s) || over(step, s) ? null : pending(step, s) ?? (step.done(s, o) ? null : wants(step, s));
-    if (stop) stops.set(step.name, { ...before, step, stop }); else stops.delete(step.name);
-    if (before && before.stop.digest !== stop?.digest) enter(step, s, { ran: before.ran, stop });
+    if (before?.stop.digest === stop?.digest) continue;
+    // What the step's command said is of the record it left, which is not this one.
+    if (stop) stops.set(step.name, { step, stop, ran: null }); else stops.delete(step.name);
+    enter(step, s, { stop });
   } };
   for (;;) {
     let s = read(), ran = null;

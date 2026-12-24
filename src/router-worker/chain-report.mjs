@@ -30,9 +30,9 @@ export function reporterOf({ name, runId, o, commands, next, detail = () => ({})
     try { const file = join(commands.claim(), 'SUMMARY.txt'); writeFileSync(file, text); return `in ${shown(file)}`; } catch (error) { return `which could not be written to a file (${causeOf(error)})`; }
   }
   // `needs`: what the PM must read; `yours`: what it may do next. The rest fills the room left.
-  function report({ head, needs = [], yours, code, said: refusal = [] }) {
+  function report({ head, needs = [], yours, code, said: refusal = [], together }) {
     const logs = commands.folder() ? `logs: ${shown(commands.folder())}/` : `logs: none, this ${name} started no command`;
-    console.log(summary({ head: `${name} ${runId}: ${head}`, entries, needs, tail: [logs, ...(o.moved ? [`run these lines in the instance: cd ${shellWord(o.root)}`] : []), ...yours, `exit ${code}`], said: refusal }, keep));
+    console.log(summary({ head: `${name} ${runId}: ${head}`, entries, needs, tail: [logs, ...(o.moved ? [`run these lines in the instance: cd ${shellWord(o.root)}`] : []), ...yours, `exit ${code}`], said: refusal, together }, keep));
     return code;
   }
   function failed(step, reason, code, { ran, on } = {}) {
@@ -63,7 +63,7 @@ export function reporterOf({ name, runId, o, commands, next, detail = () => ({})
     const others = stops.flatMap(({ step }) => o.past.filter(past => past.startsWith(`${step.name}:`))).map(past => `  ${past}, given to --past, names another stop than this one: it passed nothing`);
     const read = judged ? [...others, ...needs] : within([...others, ...needs], 10, REASON), earlier = o.past.filter(past => !stops.some(({ step }) => past.startsWith(`${step.name}:`)));
     return report({ head: `STOPPED at ${stops.map(({ step, stop }) => `${step.name} (${stop.why})`).join(', ')}: the records need your judgment`, code: several ? 2 : stops[0].ran?.code || 2,
-      needs: read, yours: [...lines, ...goingOn(stops, read, next(passed, earlier))] });
+      needs: read, together: stops.some(({ stop }) => stop.show.unfinished), yours: [...lines, ...goingOn(stops, read, next(passed, earlier))] });
   }
   function enter(step, s, { ran = null, stop = null, skipped = false }) {
     if (skipped) { put({ name: step.name, text: 'does not apply' }); return; }
