@@ -10,7 +10,7 @@ import { eligible, whyOutside, withCauses } from './external-snapshot.mjs';
 // when the review must stay internal because a required path cannot be given.
 export const CODES = Object.freeze({
   REQUIRED_EXCLUDED: 'REQUIRED_EXCLUDED', REQUIRED_UNDELIVERABLE: 'REQUIRED_UNDELIVERABLE', CONTENT_CHANGED: 'CONTENT_CHANGED',
-  FOREIGN_FINDINGS: 'FOREIGN_FINDINGS', UNCERTAIN: 'UNCERTAIN', DISCLOSURE_FINDING: 'DISCLOSURE_FINDING', DISCLOSURE_ERROR: 'DISCLOSURE_ERROR',
+  FOREIGN_FINDINGS: 'FOREIGN_FINDINGS', UNCERTAIN: 'UNCERTAIN',
   PAYLOAD_OVER_LIMIT: 'PAYLOAD_OVER_LIMIT', EXPOSURE: 'EXPOSURE',
 });
 // One reason per code, its details joined, in the order the codes first arose.

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, appendFileSync, rmSync, existsSync, copyFileSync, symlinkSync, readdirSync, lstatSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +23,7 @@ import { git, afterBatch } from './fixtures/router-worker/standing-team.mjs';
 import { live, ticket, runBatch, engineRun, transcriptOf, reportOf, failing, refusal, checker, codePassed } from './fixtures/router-worker/review.mjs';
 import { SECRET } from './fixtures/router-worker/dialogue.mjs';
 import { setup, turn, until } from './support/codex-harness.mjs';
-import { SYNTHETIC, at } from './support/external-synthetic.mjs';
+import { SECRET_LIKE } from './support/external-synthetic.mjs';
 import { gitShim, inTerminal } from './support/git-shim.mjs';
 
 const ROUTE = fileURLToPath(new URL('../src/router-worker/review-route.mjs', import.meta.url));
@@ -208,36 +209,37 @@ test('a timeout supersedes the claim with its reason and makes the batch\'s next
   assert.equal(r.s.callsOf().length, 1);
 });
 
-test('a flagged file no ticket changed is left out of the snapshot: the review stays external and its claim\'s manifest names it', async t => {
-  const r = await routed(t), notes = join(r.f.product, 'notes/scratch.txt');
-  mkdirSync(join(r.f.product, 'notes')); writeFileSync(notes, `key ${SYNTHETIC['access-token']}\n`);
-  await r.route('security');
+test('files and a passing run that hold secret-like texts are sent: the review is external and nothing is left out', async t => {
+  const r = await routed(t, { commands: ['cat notes/scratch.txt'] });
+  mkdirSync(join(r.f.product, 'notes')); writeFileSync(join(r.f.product, 'notes/scratch.txt'), `${SECRET_LIKE}\n`);
+  assert.equal((await r.route('security')).verdict.outcome, 'accepted');
   const claim = r.claims('security').at(-1);
   assert.equal(claim.route, 'external', JSON.stringify(claim.reason));
-  assert.deepEqual(r.state().claims['security-1'][0].manifest.leftOut, [{ path: 'notes/scratch.txt', reason: 'flagged', digest: bytesDigest(readFileSync(notes)), findings: [{ kind: 'access-token', lines: [1], count: 1 }] }]);
-  assert.equal(r.s.callsOf().length, 1);
+  assert.deepEqual([claim.manifest.leftOut, claim.manifest.unheld], [[], []]);
+  assert.ok(readFileSync(join(r.s.bin, 'calls', '1', 'stdin.bin'), 'utf8').includes(SECRET_LIKE), 'the run is sent as printed');
 });
 
-test('a disclosure finding launches nothing and leaves the next role external', async t => {
-  const r = await routed(t, { roles: ['security', 'architect'] }), notes = join(r.f.product, `notes/${SYNTHETIC.email}.txt`);
-  mkdirSync(join(r.f.product, 'notes')); writeFileSync(notes, `key ${SYNTHETIC['access-token']}\n`);
+test('an absolute path in a run\'s output launches nothing and leaves the next role external', async t => {
+  const r = await routed(t, { roles: ['security', 'architect'], commands: ['cat notes/scratch.txt 2>/dev/null; true'] });
+  mkdirSync(join(r.f.product, 'notes')); writeFileSync(join(r.f.product, 'notes/scratch.txt'), `at ${homedir()}/x\n`);
   const done = await r.route('security');
   internalBrief(done);
-  assert.equal(r.claims('security').at(-1).reason.code, 'DISCLOSURE_FINDING');
-  assert.match(r.claims('security').at(-1).reason.detail, /the list of paths left out: email/);
-  assert.equal(done.fallback.includes(SYNTHETIC.email), false, 'the sentence printed and stored holds no matched text');
+  const { reason } = r.claims('security').at(-1);
+  assert.deepEqual([reason.code, reason.row], ['EXPOSURE', 'Absolute path in the message (decision 20)']);
+  assert.match(reason.detail, /the output of verification run 1 \(cat notes\/scratch\.txt .*\): absolute-path/);
+  assert.equal(done.fallback.includes(homedir()), false, 'the sentence printed and stored holds no matched path');
   assert.equal(r.s.callsOf().length, 0); assert.equal(r.state().failure, null);
   rmSync(join(r.f.product, 'notes'), { recursive: true });
   assert.equal((await r.route('architect', { tickets: ['US-01'] })).verdict.outcome, 'accepted');
   assert.equal(r.claims('architect')[0].route, 'external'); assert.equal(r.s.callsOf().length, 1);
 });
 
-test('the stored state of an external review holds no forbidden text of a name the snapshot does not hold, and a snapshot that cannot be made names no folder of the machine', async t => {
+test('the stored state of an external review holds no absolute path inside a name the snapshot does not hold, and a snapshot that cannot be made names no folder of the machine', async t => {
   const r = await routed(t, { roles: ['security', 'architect'] });
-  symlinkSync('nowhere', join(r.f.product, SYNTHETIC.email));
+  mkdirSync(join(r.f.product, `notes${homedir()}`), { recursive: true }); symlinkSync('nowhere', join(r.f.product, `notes${homedir()}/link`));
   await r.route('security');
   assert.equal(r.claims('security').at(-1).route, 'external');
-  assert.equal(readFileSync(join(r.f.root, EXTERNAL_FILE), 'utf8').includes(SYNTHETIC.email), false);
+  assert.deepEqual(r.claims('security')[0].manifest.unheld.map(entry => entry.path), ['notes[absolute-path]/link']);
   const { snapshot } = reviewPaths({ instance: r.f.root, runId: r.open.runId, reviewer: 'architect', attempt: 1, base: r.base });
   mkdirSync(snapshot, { recursive: true }); writeFileSync(join(snapshot, 'left.txt'), 'x\n');
   const done = await r.route('architect', { tickets: ['US-01'] }), { reason } = r.claims('architect').at(-1);
@@ -247,11 +249,11 @@ test('the stored state of an external review holds no forbidden text of a name t
 });
 
 test('a required path outside the snapshot falls back with a line that names the evidence and no payload size', async t => {
-  const flagged = 'src/list/key.js';
-  const batch = f => runBatch(f, [ticket('US-01', [PATH, flagged], SENSITIVE)], { [PATH]: '// a\n', [flagged]: `// ${SYNTHETIC['access-token']}\n` });
+  const flagged = '.codex/key.js';
+  const batch = f => runBatch(f, [ticket('US-01', [PATH, flagged], SENSITIVE)], { [PATH]: '// a\n', [flagged]: '// k\n' });
   const r = await routed(t, { batch }), done = await r.route('security');
   internalBrief(done);
-  assert.match(done.fallback, /goes to the internal reviewer: Evidence not deliverable \(decision 21\) \(REQUIRED_EXCLUDED\): .*src\/list\/key\.js/);
+  assert.match(done.fallback, /goes to the internal reviewer: Evidence not deliverable \(decision 21\) \(REQUIRED_EXCLUDED\): .*\.codex\/key\.js/);
   assert.doesNotMatch(done.fallback, /Payload over/);
   assert.equal(r.s.callsOf().length, 0);
 });
@@ -272,13 +274,15 @@ test('a payload the provider refuses for its context window falls back with a li
 });
 
 test('an internal claim an earlier kit recorded with the whole row is printed as recorded', async t => {
-  const r = await routed(t), made = r.f.brief('security');
-  const row = 'Payload over `maxPromptBytes`, context refused, evidence not deliverable (decision 21)';
-  claimBrief(r.f.root, { runId: r.open.runId, reviewer: 'security', attempt: 1 }, { seq: 1, route: 'internal', provider: 'internal', briefDigest: made.record.briefDigest, claimedAt: new Date().toISOString(),
-    reason: { row, code: 'REQUIRED_EXCLUDED', detail: 'a synthetic cause' } });
-  const done = await r.route('security');
-  internalBrief(done);
-  assert.ok(done.fallback.endsWith(`goes to the internal reviewer: ${row} (REQUIRED_EXCLUDED): a synthetic cause`), done.fallback);
+  for (const [row, code] of [['Payload over `maxPromptBytes`, context refused, evidence not deliverable (decision 21)', 'REQUIRED_EXCLUDED'],
+    ['Disclosure check finds something or cannot run (decision 20)', 'DISCLOSURE_FINDING'], ['Disclosure check finds something or cannot run (decision 20)', 'DISCLOSURE_ERROR']]) {
+    const r = await routed(t), made = r.f.brief('security');
+    claimBrief(r.f.root, { runId: r.open.runId, reviewer: 'security', attempt: 1 }, { seq: 1, route: 'internal', provider: 'internal', briefDigest: made.record.briefDigest, claimedAt: new Date().toISOString(),
+      reason: { row, code, detail: 'a synthetic cause' } });
+    const done = await r.route('security');
+    internalBrief(done);
+    assert.ok(done.fallback.endsWith(`goes to the internal reviewer: ${row} (${code}): a synthetic cause`), done.fallback);
+  }
 });
 
 test('a report the validator refuses falls back internal with both internal attempts left', async t => {
@@ -405,44 +409,36 @@ test('a held patch that is a link is not sent and the review stays internal', as
   assert.equal(r.s.callsOf().length, 0); assert.equal(r.state().failure, null);
 });
 
-// Refusals given before the message is made, each naming the value of a flagged file bare.
-const PLANTED = at('Zq7v', 'Rm2p', 'Kx9w', 'Tb4n');
-const flagging = async (t, options) => {
+// Refusals given before the message is made: each gives a name by the kit's own path, never by one of this machine.
+const refusing = async (t, options) => {
   const resumed = resumedBatch(options), r = await routed(t, { batch: resumed.batch }), held = join(r.f.root, resumed.held);
-  mkdirSync(join(r.f.product, 'notes')); writeFileSync(join(r.f.product, 'notes/key.txt'), `${at('API_TOKEN', '=', PLANTED)}\n`);
   const refused = async code => {
     const done = await r.route('security'), { reason } = r.claims('security').at(-1);
     assert.equal(reason.code, code, reason.detail);
-    for (const said of [done.fallback, r.f.read(EXTERNAL_FILE)]) assert.equal(said.includes(PLANTED), false, 'the value of the flagged file is held');
+    for (const root of [r.f.root, r.f.product, homedir()]) assert.equal(done.fallback.includes(root), false, 'a path of this machine is held');
     assert.equal(r.s.callsOf().length, 0);
     return reason.detail;
   };
   return { r, held, refused };
 };
 
-test('a refusal for a missing ADR holds no value of a flagged file', async t => {
-  const adr = `decisions/0002-${PLANTED}.md`, { r, refused } = await flagging(t, { adrs: [adr] });
+test('a refusal for a missing ADR names it and holds no absolute path', async t => {
+  const adr = 'decisions/0002-gone.md', { r, refused } = await refusing(t, { adrs: [adr] });
   rmSync(join(r.f.root, adr));
-  assert.match(await refused('REQUIRED_UNDELIVERABLE'), /decisions\/0002-\[left-out-value\]\.md is not a regular file/);
+  assert.match(await refused('REQUIRED_UNDELIVERABLE'), /decisions\/0002-gone\.md is not a regular file/);
 });
 
-test('a refusal for a held patch that changed holds no value of a flagged file in the ticket id', async t => {
-  const { held, refused } = await flagging(t, { again: PLANTED });
-  appendFileSync(held, '\n');
-  assert.match(await refused('CONTENT_CHANGED'), /the held patch of \[left-out-value\] changed/);
-});
-
-test('a refusal for a held patch that cannot be read holds no value of a flagged file', async t => {
-  const { held, refused } = await flagging(t, { first: PLANTED });
+test('a refusal for a held patch that cannot be read names it and holds no absolute path', async t => {
+  const { held, refused } = await refusing(t);
   rmSync(held);
-  assert.match(await refused('REQUIRED_UNDELIVERABLE'), /\/\[left-out-value\]\.patch is not a regular file/);
+  assert.match(await refused('REQUIRED_UNDELIVERABLE'), /\/US-01\.patch is not a regular file/);
 });
 
 test('a snapshot that a system error stops is refused by the error\'s code, without the name of the file', async t => {
-  const { r, refused } = await flagging(t), write = fs.writeFileSync;
-  writeFileSync(join(r.f.product, `${PLANTED}.js`), 'x\n');
+  const { r, refused } = await refusing(t), write = fs.writeFileSync;
+  writeFileSync(join(r.f.product, 'full.js'), 'x\n');
   fs.writeFileSync = (path, ...rest) => {
-    if (String(path).endsWith(`/snapshot/${PLANTED}.js`)) throw Object.assign(new Error(`ENOSPC: no space left on device, open '${path}'`), { code: 'ENOSPC', syscall: 'open', path });
+    if (String(path).endsWith('/snapshot/full.js')) throw Object.assign(new Error(`ENOSPC: no space left on device, open '${path}'`), { code: 'ENOSPC', syscall: 'open', path });
     return write(path, ...rest);
   };
   syncBuiltinESMExports();
@@ -452,13 +448,12 @@ test('a snapshot that a system error stops is refused by the error\'s code, with
 
 for (const ending of ['', 'exit 128']) test(`no result, record or terminal line of a first review holds what Git wrote: Git ${ending ? 'failing after its warning' : 'warning only'}`, async t => {
   const r = await routed(t);
-  mkdirSync(join(r.f.product, 'notes')); writeFileSync(join(r.f.product, 'notes/key.txt'), `${at('API_TOKEN', '=', PLANTED)}\n`);
   const { result, terminal } = inTerminal({ module: ROUTE, call: 'routeBrief', options: { ...r.f.common, reviewer: 'security' }, setting: r.setting, base: r.base, codex: r.s.pin.path,
-    path: gitShim(join(r.s.base, 'git-shim'), `warning: could not open directory ${PLANTED}/`, ending) });
+    path: gitShim(join(r.s.base, 'git-shim'), 'warning: could not open directory PRINTED-BY-GIT/', ending) });
   const { route, reason } = r.claims('security').at(-1);
   assert.deepEqual([route, reason?.code, reason?.detail], ending ? ['internal', 'UNCERTAIN', 'the snapshot could not be made: Git did not list the product\'s files (exit 128); to see why, run in the product root: git ls-files -co --exclude-standard'] : ['external', undefined, undefined], result.slice(0, 600));
   assert.equal(r.s.callsOf().length, ending ? 0 : 1);
-  for (const held of [result, terminal, r.f.read(EXTERNAL_FILE)]) assert.equal(held.includes(PLANTED), false, held.slice(0, 600));
+  for (const held of [result, terminal, r.f.read(EXTERNAL_FILE)]) assert.equal(held.includes('PRINTED-BY-GIT'), false, held.slice(0, 600));
 });
 
 // A kit process of its own running review-brief's routing of the Security review. With `file`, it is killed at the `nth` rename
@@ -748,34 +743,6 @@ test('on a platform with no reviewer profile, a frozen record enabled, released 
   assert.match(claim.reason.detail, /linux/); assert.match(done.fallback, /linux/);
   assert.deepEqual([r.s.probesOf().length, r.s.callsOf().length], [probes, 0], 'no probe and no call');
   assert.ok(!existsSync(setupPaths(r.f.root, r.base).dir + '/reviews'), 'no place is made');
-});
-
-// Review of slice X, finding 1: a run may print a value of a file the snapshot left out without its assignment.
-const VALUE = at('Zq7v', 'Rm2p', 'Kx9w', 'Tb4n'), ASSIGNED = at('API_TOKEN', '=', VALUE);
-
-test('a passing verification run printing only the value of a credential in a file left out launches no call; printing the name alone, the review stays external', async t => {
-  for (const [field, external] of [[2, false], [1, true]]) {
-    const r = await routed(t, { commands: [`cut -d= -f${field} notes/scratch.txt`] });
-    mkdirSync(join(r.f.product, 'notes')); writeFileSync(join(r.f.product, 'notes/scratch.txt'), `${ASSIGNED}\n`);
-    const done = await r.route('security'), claim = r.claims('security').at(-1);
-    if (external) { assert.equal(claim.route, 'external', JSON.stringify(claim.reason)); assert.equal(r.s.callsOf().length, 1); continue; }
-    internalBrief(done);
-    assert.equal(claim.reason.code, 'DISCLOSURE_FINDING');
-    assert.equal(JSON.stringify(r.state()).includes(VALUE), false, 'no record repeats the value');
-    assert.equal(r.s.callsOf().length, 0);
-  }
-});
-
-test('a passing verification run printing only the credential of a header in a file left out launches no call', async t => {
-  for (const kind of ['authorization-header', 'cookie-header']) {
-    const credential = SYNTHETIC[kind].split(/[ =]/).at(-1), r = await routed(t, { commands: ["sed 's/.*[ =]//' notes/scratch.txt"] });
-    mkdirSync(join(r.f.product, 'notes')); writeFileSync(join(r.f.product, 'notes/scratch.txt'), `${SYNTHETIC[kind]}\n`);
-    const done = await r.route('security'), claim = r.claims('security').at(-1);
-    internalBrief(done);
-    assert.equal(claim.reason.code, 'DISCLOSURE_FINDING', kind);
-    assert.equal(JSON.stringify(r.state()).includes(credential), false, 'no record repeats the credential');
-    assert.equal(r.s.callsOf().length, 0, kind);
-  }
 });
 
 // Finding 3: the batch's changed paths include work set aside, so a failed ticket's change to a path left out counts.
