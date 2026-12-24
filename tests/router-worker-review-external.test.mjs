@@ -130,7 +130,8 @@ test('an invalid second answer escalates every contested finding as invalid', as
 });
 
 // A kit process of its own running the objection to the Security review. With `nth`, it is killed at the nth rename onto
-// rw-batch-external.json, `before` or `after` it, or that rename throws (`throw`). With `pause`, it writes that file and waits
+// rw-batch-external.json, `before` or `after` it, or that rename throws (`throw`). With `pause`, it copies
+// rw-batch-external.json beside that file at each of its writes, and writes that file and waits
 // three seconds at the first release of the product's lease after the objection is recorded. With `out`, the result is
 // written there.
 function objecting(t, r, { when, nth, pause, out } = {}) {
@@ -138,7 +139,8 @@ function objecting(t, r, { when, nth, pause, out } = {}) {
     const input = JSON.parse(process.argv[1]), bytes = fs.readFileSync(input.codex), rename = fs.renameSync, unlink = fs.unlinkSync; let n = 0, objected = false, paused = false;
     fs.renameSync = (from, to) => { const hit = input.nth && String(to).endsWith('/${EXTERNAL_FILE}') && ++n === input.nth;
       if (hit && input.when === 'before') process.kill(process.pid, 'SIGKILL'); if (hit && input.when === 'throw') throw new Error('the disk refused the write'); rename(from, to); if (hit && input.when === 'after') process.kill(process.pid, 'SIGKILL');
-      if (String(to).endsWith('/${VERDICTS_FILE}')) objected = true; };
+      if (String(to).endsWith('/${VERDICTS_FILE}')) objected = true;
+      if (input.pause && String(to).endsWith('/${EXTERNAL_FILE}')) fs.copyFileSync(to, input.pause + '.external'); };
     fs.unlinkSync = path => { unlink(path);
       if (input.pause && objected && !paused && String(path).endsWith('.release-lock')) { paused = true; fs.writeFileSync(input.pause, ''); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000); } };
     syncBuiltinESMExports();
@@ -267,17 +269,26 @@ test('a second review --object for the same review launches nothing', async t =>
   assert.equal(r.s.callsOf().length, 2);
 });
 
-test('one lease holds from the objection to the settled continuation: another command meanwhile is refused at once and launches nothing', async t => {
+test('one lease holds from the objection to the settled continuation: another command meanwhile waits for it, and launches only then', async t => {
+  const r = await sealedExternal(t, { calls: [{ ...second(['withdrawn']), sleepMs: 3000 }, passing] }), mark = join(r.f.base, 'paused');
+  const kit = objecting(t, r, { pause: mark });
+  await until(assert, () => existsSync(mark) || r.s.callsOf().length === 2, 'the objection is recorded', 30000);
+  const other = await r.route('architect', { tickets: ['US-01'] });
+  const settled = JSON.parse(readFileSync(`${mark}.external`, 'utf8'));
+  assert.equal(settled.calls['security-1-second'].result?.outcome, 'answered', 'the continuation settled first');
+  assert.equal(settled.claims['architect-1'], undefined, 'Architect claimed nothing during it'); assert.equal(r.state().claims['architect-1'].length, 1);
+  assert.equal(other.verdict?.provider, 'codex', JSON.stringify(other.errors ?? other.fallback));
+  assert.equal(await kit.ended, 0);
+  assert.equal(r.s.callsOf().length, 3); assert.equal(r.s.callsOf()[1].argv.at(-2), THREAD, 'the call launched before it is the continuation');
+  finalAs(await r.judge(), 'second-answer');
+});
+
+test('review waits for the continuation another command is making, and judges its settled answer', async t => {
   const r = await sealedExternal(t, { calls: [{ ...second(['withdrawn']), sleepMs: 3000 }] }), mark = join(r.f.base, 'paused');
   const kit = objecting(t, r, { pause: mark });
   await until(assert, () => existsSync(mark) || r.s.callsOf().length === 2, 'the objection is recorded', 30000);
-  const at = Date.now(), other = await r.route('architect', { tickets: ['US-01'] }), judged = await r.judge();
-  assert.ok(Date.now() - at < 2000, 'both are refused at once');
-  assert.match(refusal(other).reason, /lock on the product repository/); assert.match(refusal(judged).reason, /lock on the product repository/);
-  assert.equal(await kit.ended, 0);
-  assert.equal(r.s.callsOf().length, 2); assert.equal(r.s.callsOf()[1].argv.at(-2), THREAD, 'the one later call is the continuation');
-  assert.equal(r.state().claims['architect-1'], undefined, 'Architect claimed nothing');
   finalAs(await r.judge(), 'second-answer');
+  assert.equal(await kit.ended, 0); assert.equal(r.s.callsOf().length, 2);
 });
 
 test('a second answer is judged only against the brief its claim and its recorded call name: otherwise the command refuses and records nothing', async t => {

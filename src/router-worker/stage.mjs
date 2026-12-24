@@ -1,5 +1,4 @@
 import { readFileSync, writeFileSync, mkdirSync, rmSync, realpathSync, lstatSync, readdirSync, copyFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { resolve, join, dirname, basename, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +7,7 @@ import { verifyDraft, GOVERNANCE } from './draft.mjs';
 import { loadCoverage } from './coverage.mjs';
 import { instanceOf, teamFile } from './roots.mjs';
 import { mentions } from './reading-list.mjs';
+import { runLed } from './process-group.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const REGISTRY = '.claude/agents';
@@ -19,11 +19,13 @@ const skipName = name => SKIP_NAMES.has(name) || name.startsWith('.env') || name
 // Local profile data may hold hosts, device ids or tokens; only the mode file belongs to the team.
 const localProfile = path => /^profiles\/[^/]+\.json$/.test(path) && path !== 'profiles/team-mode.json';
 
+const TIMEOUT_MS = 120000, MAX_OUTPUT = 16 * 1024 * 1024;
+
 function requireValue(condition, message) { if (!condition) throw Error(message); }
 const inside = (path, root) => path === root || path.startsWith(root + sep);
 
 function run(command, args, options = {}) {
-  const result = spawnSync(command, args, { encoding: 'utf8', timeout: 120000, maxBuffer: 16 * 1024 * 1024, ...options });
+  const result = runLed([command, ...args], { timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT, ...options });
   requireValue(!result.error, `${command} could not run`);
   return result;
 }
@@ -115,7 +117,7 @@ function destination(stagingPath, instance, kit) {
   requireValue(!inside(stagingPath, instance) && !inside(stagingPath, kit), 'Staging must be outside the instance and its kit');
 }
 
-export function stageTeam(input, artifact, stagingPath, { teamRoot = ROOT, instanceRoot } = {}) {
+export function stageTeam(input, artifact, stagingPath, { teamRoot = ROOT, instanceRoot, timeoutMs = TIMEOUT_MS } = {}) {
   let created = null;
   try {
     const kit = resolve(teamRoot), instance = instanceOf(kit, instanceRoot);
@@ -146,7 +148,7 @@ export function stageTeam(input, artifact, stagingPath, { teamRoot = ROOT, insta
     }
 
     const validation = run('bash', [join(stagingPath, 'kit/scripts/validate-team.sh'), '--mode', 'deployment', stagingPath],
-      { env: { PATH: process.env.PATH, HOME: process.env.HOME, LC_ALL: 'C' } });
+      { timeout: timeoutMs, env: { PATH: process.env.PATH, HOME: process.env.HOME, LC_ALL: 'C' } });
     const lines = validation.stdout.split('\n'), verdict = lines.filter(line => line.startsWith('RESULT: ')).pop();
     requireValue(verdict, 'Deployment validator returned no verdict');
     const passed = validation.status === 0 && verdict.startsWith('RESULT: DEPLOYMENT-STRUCTURALLY-COMPLETE');

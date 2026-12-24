@@ -128,8 +128,8 @@ const LEASE = new URL('../src/router-worker/lease.mjs', import.meta.url).href;
 const takerScript = (options, stay) => `import { acquireLease } from ${JSON.stringify(LEASE)};
 process.stdout.write(JSON.stringify(acquireLease(${JSON.stringify(options)})) + '\\n');${stay ? ' setInterval(() => {}, 1000);' : ''}`;
 const ended = options => { const run = spawnSync(process.execPath, ['--input-type=module', '-e', takerScript(options, false)], { encoding: 'utf8' }); return { pid: run.pid, taken: JSON.parse(run.stdout) }; };
-function living(t, options) {
-  const child = spawn(process.execPath, ['--input-type=module', '-e', takerScript(options, true)], { stdio: ['ignore', 'pipe', 'inherit'] });
+function living(t, options, script = takerScript(options, true)) {
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => child.kill('SIGKILL'));
   return new Promise(done => { let out = ''; child.stdout.on('data', data => { out += data; if (out.endsWith('\n')) done({ child, taken: JSON.parse(out) }); }); });
 }
@@ -174,6 +174,76 @@ test('two commands that find one dead command\'s lease: exactly one takes it ove
   assert.equal(readLease({ productRoot: f.product }).lease.commandPid, won[0].child.pid);
   assert.notEqual(readLease({ productRoot: f.product }).lease.digest, dead.taken.lease.digest);
   for (const { taken } of takers.filter(entry => entry !== won[0])) assert.match(taken.errors[0].reason, /still running|taking over or releasing/);
+});
+
+const releasing = (options, ms) => `import { acquireLease, releaseLease } from ${JSON.stringify(LEASE)};
+const taken = acquireLease(${JSON.stringify(options)}); process.stdout.write(JSON.stringify(taken) + '\\n');
+setTimeout(() => releaseLease({ productRoot: ${JSON.stringify(options.productRoot)}, lease: taken.lease.digest }), ${ms}); setTimeout(() => {}, 60000);`;
+const timed = act => { const start = Date.now(), result = act(); return { result, ms: Date.now() - start }; };
+
+test('a command that may wait takes the lease once the running command that holds it releases it', async t => {
+  const f = fixture(t), mine = { teamRoot: f.team, productRoot: f.product, command: true };
+  await living(t, mine, releasing(mine, 1200));
+  const { result, ms } = timed(() => acquireLease({ ...mine, waitMs: 20000 }));
+  assert.equal(result.errors, undefined, JSON.stringify(result.errors)); assert.equal(result.lease.commandPid, process.pid);
+  assert.ok(ms < 15000, `taken after ${ms} ms`);
+});
+
+test('a command that waited to its bound is refused, naming the holder and how long it waited', async t => {
+  const f = fixture(t), mine = { teamRoot: f.team, productRoot: f.product, command: true }, { child, taken: held } = await living(t, mine);
+  const { result, ms } = timed(() => acquireLease({ ...mine, waitMs: 1000 }));
+  assert.equal(result.errors?.[0].code, 'LEASE_HELD');
+  assert.match(result.errors[0].reason, new RegExp(`still running \\(process ${child.pid}\\); this command waited 1 s for it$`));
+  assert.ok(ms >= 1000, `refused after ${ms} ms`);
+  assert.deepEqual(readLease({ productRoot: f.product }), held);
+});
+
+test('a command that may wait is refused at once by a batch, by another team\'s command and by its own process, and takes a dead command\'s lease at once', async t => {
+  const f = fixture(t), mine = { teamRoot: f.team, productRoot: f.product, command: true }, refusedAtOnce = said => {
+    const { result, ms } = timed(() => acquireLease({ ...mine, waitMs: 30000 }));
+    assert.match(result.errors?.[0].reason ?? '', said); assert.doesNotMatch(result.errors[0].reason, /waited/); assert.ok(ms < 10000, `refused after ${ms} ms`);
+  };
+  const free = lease => assert.equal(releaseLease({ productRoot: f.product, lease: lease.digest }).status, 'free');
+  const batch = ended({ teamRoot: f.team, productRoot: f.product });
+  refusedAtOnce(/held across commands by this team/); free(batch.taken.lease);
+  const foreign = await living(t, { ...mine, teamRoot: f.other });
+  refusedAtOnce(/another team root/); free(foreign.taken.lease);
+  const own = acquireLease(mine);
+  refusedAtOnce(/still running/); free(own.lease);
+  ended(mine);
+  const { result, ms } = timed(() => acquireLease({ ...mine, waitMs: 30000 }));
+  assert.equal(result.status, 'held', JSON.stringify(result.errors)); assert.ok(ms < 10000, `taken after ${ms} ms`);
+});
+
+test('the wait is measured by the clock, the Git commands that look for the lease included', async t => {
+  const f = fixture(t), mine = { teamRoot: f.team, productRoot: f.product, command: true }, slow = join(f.base, 'slow'), path = process.env.PATH;
+  await living(t, mine);
+  fs.mkdirSync(slow); writeFileSync(join(slow, 'git'), `#!/bin/sh\nsleep 0.4\nPATH=${JSON.stringify(path)} exec git "$@"\n`, { mode: 0o755 });
+  process.env.PATH = `${slow}:${path}`; t.after(() => { process.env.PATH = path; });
+  const { result, ms } = timed(() => acquireLease({ ...mine, waitMs: 2000 })), said = Number(/this command waited (\d+) s for it$/.exec(result.errors?.[0].reason)?.[1]);
+  assert.ok(said >= 2 && Math.abs(ms / 1000 - said) <= 1, `said ${said} s after ${ms} ms`);
+});
+
+test('a holder that ends while a command looks at its lease is not waited for', async t => {
+  const f = fixture(t), mine = { teamRoot: f.team, productRoot: f.product, command: true }, kill = process.kill.bind(process), slept = t.mock.method(Atomics, 'wait');
+  for (const looks of [1, 2]) {
+    const { child, taken } = await living(t, mine); let seen = 0;
+    const killed = t.mock.method(process, 'kill', (pid, signal) => { if (pid === child.pid && signal === 0 && ++seen > looks) throw Object.assign(Error('gone'), { code: 'ESRCH' }); return kill(pid, signal); });
+    const next = acquireLease({ ...mine, waitMs: 20000 }); killed.mock.restore();
+    assert.equal(next.status, 'held', JSON.stringify(next.errors)); assert.notEqual(next.lease.digest, taken.lease.digest);
+    assert.equal(slept.mock.callCount(), 0, `gone after ${looks} look(s)`);
+    assert.equal(releaseLease({ productRoot: f.product, lease: next.lease.digest }).status, 'free');
+  }
+});
+
+test('a release that meets the end of another one still frees the lease', async t => {
+  const f = fixture(t), lock = join(f.product, '.git/rw-ownership-lease.json.release-lock');
+  const child = spawn(process.execPath, ['-e', `const fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(lock)}, ''); process.stdout.write('locked'); setTimeout(() => fs.unlinkSync(${JSON.stringify(lock)}), 300);`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise(done => child.stdout.once('data', done));
+  const held = acquireLease({ teamRoot: f.team, productRoot: f.product, command: true });
+  assert.equal(held.status, 'held', 'the lease is free for the next command while the release takes its lock away');
+  assert.deepEqual(releaseLease({ productRoot: f.product, lease: held.lease.digest }), { status: 'free', released: held.lease.digest });
+  assert.equal(readLease({ productRoot: f.product }).status, 'free');
 });
 
 test('a lease removed between the existence check and the read is free: the command that meets the gap takes the product', t => {
