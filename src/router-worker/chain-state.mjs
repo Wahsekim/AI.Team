@@ -9,7 +9,8 @@ import { keptOf, reviewStateOf } from './review-dialogue.mjs';
 import { archivedCommits } from './review-periodic.mjs';
 import { currentClaim } from './external-call-state.mjs';
 import { routedSetting } from './external-setting.mjs';
-import { monitoringOf } from './monitoring.mjs';
+import { failuresAtBriefs } from './review-resolve.mjs';
+import { monitoringOf, recordedAttestations } from './monitoring.mjs';
 
 // What the records of one batch say, for the steps of chain-steps.mjs. Reads only.
 // A part is { state: 'read', ... }, { state: 'absent' } or { state: 'unknown' }, whose record was changed or cannot be read.
@@ -25,11 +26,13 @@ function resolutionOf(path, after) {
 
 // One reviewer's latest brief and verdict. `route`: who the brief is claimed for; a brief is dispatched to the internal reviewer
 // only with routing off or an internal claim (ADR 0012, decision 17).
-function reviewOf({ instance, batch, briefs, kept }, reviewer) {
+// `failedRuns`: the failed commands of its briefs that hold the batch, as resolve reads them. `calls`: the verdicts so far, by which attempts count.
+function reviewOf({ instance, batch, briefs, holding, kept }, reviewer) {
   if (!briefs || !kept) return UNKNOWN;
   const brief = briefs.at(-1) ?? null, ids = { runId: batch.runId, reviewer, attempt: brief?.attempt };
-  return attempt(() => ({ state: 'read', brief, failedRuns: (brief?.verification ?? []).filter(run => run.exit !== 0 || run.timedOut),
+  return attempt(() => ({ state: 'read', brief, failedRuns: holding.filter(run => run.reviewer === reviewer),
     route: !brief ? null : !routedSetting(batch.externalReviewer) ? 'internal' : currentClaim(instance, ids, brief.briefDigest)?.route ?? 'unclaimed',
+    calls: kept.entries.filter(entry => entry.reviewer === reviewer).length,
     verdict: finalOf(kept.entries, reviewer) ?? kept.entries.filter(entry => entry.reviewer === reviewer).at(-1) ?? null,
     dialogue: { state: reviewStateOf(kept, reviewer), digest: kept.reviews[reviewer]?.digest ?? null } }), UNKNOWN);
 }
@@ -39,7 +42,8 @@ function reviewsOf({ instance, run, batch, after, at }) {
   // briefsOf reads the root only: an archived batch is told by its verdicts.
   const briefs = Object.fromEntries(names.map(name => [name, run.open ? attempt(() => briefsOf(instance, name, run.runId), null) : []]));
   const needed = names.filter(name => after.reviews[name] || briefs[name] === null || briefs[name].length || kept?.entries.some(entry => entry.reviewer === name));
-  return Object.fromEntries(needed.map(name => [name, reviewOf({ instance, batch, briefs: briefs[name], kept }, name)]));
+  const { holding } = failuresAtBriefs(Object.values(briefs).flatMap(list => list ?? []));
+  return Object.fromEntries(needed.map(name => [name, reviewOf({ instance, batch, briefs: briefs[name], holding, kept }, name)]));
 }
 
 // reconcile-run.mjs writes the lifecycle block and the attestation line in one rename, then the message block.
@@ -57,12 +61,14 @@ export function chainState(instance, runId) {
   // Every record is bound to the batch record: without it none can be trusted.
   const kept = sealed.batch ? sealed : {}, after = kept.after ?? null;
   const at = name => open ? join(instance, RECORDS[name]) : join(instance, ARCHIVE, run.runId, name);
-  const reviews = after ? attempt(() => reviewsOf({ instance, run, batch: kept.batch, after, at }), null) : null;
+  const reviews = after ? attempt(() => reviewsOf({ instance, run, batch: kept.batch, after, at }), Object.fromEntries(Object.keys(after.reviews).map(name => [name, UNKNOWN]))) : null;
+  const inRootFiles = [BATCH_FILE, AFTER_FILE, PROGRESS_FILE].map(file => readJSON(join(instance, file))?.runId);
   return {
     runId: run.runId, open, aborted: Boolean(kept.abandoned),
     // Commands that take no --run (review-brief, review, resolve, commit) act on the batch the root holds, whichever it is.
-    inRoot: open || [BATCH_FILE, AFTER_FILE, PROGRESS_FILE].some(file => readJSON(join(instance, file))?.runId === run.runId),
+    inRoot: open || inRootFiles.includes(run.runId), rootRun: inRootFiles.find(Boolean) ?? null,
     after: partOf(run.records.after, after, 'batch-closing'),
+    attestations: attempt(() => recordedAttestations(instance, run.runId), []),
     reconciled: attempt(() => reconciledOf(instance, run.runId, kept.result), false),
     reviewers: Object.keys(reviews ?? {}), reviews: reviews ?? {}, flagged: reviews && Object.keys(reviews).length > 0,
     resolution: resolutionOf(at('resolution.json'), after),

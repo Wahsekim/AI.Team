@@ -1,11 +1,15 @@
 import { join } from 'node:path';
 import { ARCHIVE, RETURN_FILE } from './batch-files.mjs';
 import { FINAL } from './batch-deliver.mjs';
+import { KitError } from './kit-error.mjs';
+import { wordsConflict } from '../loop/monitoring-attestation.mjs';
 
 // The steps of a batch after the engine, in the order of the runbook ("The order of a batch"), judged on a state of chain-state.mjs.
 // { name, command: 'close' | 'finish', runbook: the row of that order, applies(s), argv(s, o): the script and its arguments,
+//   refuse(s): why the step may not run although it is not done, or null; conflict(s, o): why what `o` gives cannot stand beside what is on
+//   record, done or not, or null; reviewer: whose step it is,
 //   done(s, o), soft(s, exit): an exit other than 0 the records explain, stop(s): { why, digest, show } | null, show: paths into s }
-// `o`: what the PM gives: root, result, attestation, observer, coverage, q3, q4, notes, agents (id by reviewer), notVerified, session, meter,
+// `o`: what the PM gives: root, passed (the step whose stop the PM passed), result, attestation, observer, coverage, q3, q4, notes, agents (id by reviewer), notVerified, session, meter,
 //   pushed (<remote>/<branch>), pipeline ('passed' | 'failed'), merged (true or a ref), note.
 // `digest` in a stop: of the record the stop was read from. A part of the state that is unknown is never done and still applies.
 
@@ -17,7 +21,10 @@ const read = part => part.state === 'read';
 const batch = (command, o, ...rest) => ['rw-batch.mjs', command, '--instance', o.root, ...rest];
 const given = (flag, value) => value === undefined ? [] : [flag, value];
 const proposing = limits => (limits ?? []).filter(entry => Object.keys(entry.proposal ?? {}).length);
-const step = fields => Object.freeze({ applies: always, soft: never, stop: none, show: [], ...fields });
+const step = fields => Object.freeze({ applies: always, refuse: none, conflict: none, soft: never, stop: none, show: [], ...fields });
+// review-brief, review, resolve and commit take no --run. For an archived batch they would act on another one, and `resolve` would end its review.
+const elsewhere = s => s.inRoot === false ? `This step names no run: it would act on the batch the team's root holds (${s.rootRun ?? 'none'}), and a record of ${s.runId}, which is archived, is missing or cannot be read. Nothing was run` : null;
+const rootStep = ({ argv, ...fields }) => step({ ...fields, refuse: elsewhere, argv: (s, o) => { if (elsewhere(s)) throw new KitError(elsewhere(s)); return argv(s, o); } });
 
 // The owner to-dos `after` records are those of a boundary not restored, which is a finding, and of a proposed limit.
 function afterStop({ after }) {
@@ -55,20 +62,23 @@ const deliver = (s, o, state, ...rest) => batch('deliver', o, '--run', s.runId, 
 
 const STEPS = Object.freeze([
   step({ name: 'after', command: 'close', runbook: 3, argv: (s, o) => ['rw-batch.mjs', 'after', o.result, '--instance', o.root, '--receipt'],
-    done: s => read(s.after), soft: (s, exit) => exit === 2 && read(s.after), stop: afterStop, show: ['after.record.tickets', 'after.record.commits', 'after.record.next'] }),
+    done: s => read(s.after), soft: (s, exit) => exit === 2 && read(s.after), stop: afterStop, show: ['after.record.tickets', 'after.record.commits', 'after.record.account.blockers', 'after.record.next'] }),
   step({ name: 'attest', command: 'close', runbook: 4, done: s => s.reconciled,
+    conflict: (s, { observer, coverage, q3: q3Events, q4: q4Events, notes }) => s.attestations.length ? wordsConflict(s.attestations, { observer, coverage, q3Events, q4Events, notes }, s.runId) : null,
     argv: (s, o) => ['rw-batch.mjs', 'attest', o.attestation, '--instance', o.root, '--observer', o.observer, '--coverage', o.coverage, ...(o.q3 ?? []).flatMap(event => ['--q3', event]), ...(o.q4 ?? []).flatMap(event => ['--q4', event]),
       ...given('--notes', o.notes), ...(s.open ? [] : ['--run', s.runId])] }),
   step({ name: 'reconcile', command: 'close', runbook: 4, done: s => s.reconciled,
     argv: (s, o) => ['reconcile-run.mjs', s.open ? join(o.root, RETURN_FILE) : join(o.root, ARCHIVE, s.runId, 'return.json'), o.root, '--monitoring', o.attestation] }),
-  reviewer => step({ name: `brief-${reviewer}`, command: 'close', runbook: 5, applies: reviewing, argv: (s, o) => batch('review-brief', o, '--reviewer', reviewer),
-    done: s => briefed(s.reviews[reviewer]), stop: s => briefStop(s.reviews[reviewer]), show: [`reviews.${reviewer}.brief.attempt`, `reviews.${reviewer}.route`] }),
-  reviewer => step({ name: `review-${reviewer}`, command: 'finish', runbook: 5, applies: reviewing, argv: (s, o) => batch('review', o, '--reviewer', reviewer, '--agent', o.agents[reviewer]),
+  // A brief kept unclaimed after a failed command is sent as it stands only with --dispatch.
+  reviewer => rootStep({ name: `brief-${reviewer}`, reviewer, command: 'close', runbook: 5, applies: reviewing,
+    argv: (s, o) => batch('review-brief', o, '--reviewer', reviewer, ...(o.passed === `brief-${reviewer}` && s.reviews[reviewer].route === 'unclaimed' ? ['--dispatch'] : [])),
+    done: s => briefed(s.reviews[reviewer]), stop: s => read(s.reviews[reviewer]) && judged(s.reviews[reviewer]) ? null : briefStop(s.reviews[reviewer]), show: [`reviews.${reviewer}.brief.attempt`, `reviews.${reviewer}.route`] }),
+  reviewer => rootStep({ name: `review-${reviewer}`, reviewer, command: 'finish', runbook: 5, applies: reviewing, argv: (s, o) => batch('review', o, '--reviewer', reviewer, '--agent', o.agents[reviewer]),
     done: s => read(s.reviews[reviewer]) && judged(s.reviews[reviewer]), stop: s => reviewStop(s.reviews[reviewer]), show: [`reviews.${reviewer}.verdict.attempt`, `reviews.${reviewer}.verdict.tickets`] }),
-  step({ name: 'resolve', command: 'finish', runbook: 5, applies: s => reviewing(s) && s.flagged !== false, argv: (s, o) => batch('resolve', o), done: s => read(s.resolution),
+  rootStep({ name: 'resolve', command: 'finish', runbook: 5, applies: s => reviewing(s) && s.flagged !== false, argv: (s, o) => batch('resolve', o), done: s => read(s.resolution),
     stop: ({ resolution }) => read(resolution) && resolution.record.removed.length ? { why: 'held', digest: resolution.record.digest, show: { held: resolution.record.removed, commits: resolution.record.commits } } : null,
     show: ['resolution.record.removed', 'resolution.record.commits', 'resolution.record.failedAtBrief'] }),
-  step({ name: 'commit', command: 'finish', runbook: 6, applies: s => reviewing(s) && !(read(s.after) && s.after.record.holdAll), argv: (s, o) => batch('commit', o, ...given('--not-verified', o.notVerified)),
+  rootStep({ name: 'commit', command: 'finish', runbook: 6, applies: s => reviewing(s) && !(read(s.after) && s.after.record.holdAll), argv: (s, o) => batch('commit', o, ...given('--not-verified', o.notVerified)),
     done: s => read(s.commit) && !s.inRoot, show: ['commit.record.commits', 'commit.record.branch', 'commit.record.verification.committedTree', 'commit.record.left'] }),
   step({ name: 'measure', command: 'finish', runbook: 7, argv: (s, o) => ['measure-spawn.mjs', o.session, '--json'], done: s => read(s.settlement), stop: FROM_OUTPUT }),
   step({ name: 'settle', command: 'finish', runbook: 7, argv: (s, o) => ['rw-batch.mjs', 'settle', o.meter, '--instance', o.root, '--run', s.runId, '--receipt'], done: s => read(s.settlement), stop: settleStop,

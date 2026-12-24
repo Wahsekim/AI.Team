@@ -1,7 +1,6 @@
 # A batch in a standing Router/Worker team
 
-The PM's runbook for one batch: the commands, their order, and what to do
-with what they print. Detail: [batch-reference.md](batch-reference.md),
+The PM's runbook for one batch. Detail: [batch-reference.md](batch-reference.md),
 by section. [ADR 0010](../../../decisions/0010-router-worker-second-mode.md),
 decisions 8 to 12; [ADR 0011](../../../decisions/0011-router-worker-batch-review.md)
 for the review.
@@ -12,6 +11,7 @@ do in the case at hand: do it.
 ```sh
 node kit/scripts/rw-batch.mjs before BATCH.json --instance . [--start-as-is] --receipt
 node kit/scripts/rw-batch.mjs after RESULT.json --instance . --receipt
+node kit/scripts/rw-batch.mjs close RESULT.json --instance . --observer "<who>" --coverage <coverage> [--past <stop>]
 node kit/scripts/rw-batch.mjs settle METER.json --instance . [--run <run id>] --receipt
 node kit/scripts/rw-batch.mjs settle --not-metered "<reason>" --instance . [--run <run id>]
 node kit/scripts/rw-batch.mjs review-brief --reviewer R --instance . [--ticket <id> ...]
@@ -31,9 +31,9 @@ node kit/scripts/rw-batch.mjs outside --no-answer "<reason>" --reviewer R --inst
 ```
 
 R is `security`, `architect` or `code`; no periodic review for `code`.
-Exit 0 done, 2 refused or (for `after` and `settle`) a batch in review, or (for
-`review`, `periodic` and `outside`) a report refused or a review not obtained, or (for
-`left`) a ticket's work still in the work tree, 1 usage. No model, no network.
+Exit 0 done, 1 usage, 2 refused, or: a batch in review (`after`, `settle`), a
+report refused or a review not obtained (`review`, `periodic`, `outside`), a
+ticket's work still in the tree (`left`), a stop (`close`). No model, no network.
 
 ## The order of a batch
 
@@ -41,25 +41,26 @@ Exit 0 done, 2 refused or (for `after` and `settle`) a batch in review, or (for
 |---|---|---|
 | 1 | PM | `before BATCH.json --receipt`: the batch is checked, frozen and opened. The receipt holds the run id, the record's digest, what to tell the owner (`startedAsIs`, `runsAgain`, `resumes`, `triggerChanges` cut to its first five changes and their counts, `outsideCommits`) and `scriptPath`, the launch script `rw-batch-launch.js`; the whole record is in `rw-batch.json` |
 | 2 | PM | calls the Workflow tool with `{"scriptPath": <the receipt's scriptPath>}` and no `args`, as the receipt's `next` prints it. Do not read the script or the record's `args`. `after` refuses a launch script that was changed. See "Launch script" |
-| 3 | PM | `after RESULT.json`, the Workflow's output file: the run is checked, the work of each ticket that did not pass is set aside as a patch, the kit runs the passed tickets' verification commands on a tree that holds only the planned commits, the write limits close, the lock is released. See "How long after takes". The completion notice cuts the return short: it is whole under `result` in the harness's task output file, which `after` takes as is; `after` keeps the bare return in `rw-batch-return.json`, the file for step 4 |
+| 3 | PM | `after RESULT.json`, the Workflow's output file: the run is checked, the work of each ticket that did not pass is set aside as a patch, the kit runs the passed tickets' verification commands on a tree that holds only the planned commits, the write limits close, the lock is released. See "How long after takes". The completion notice cuts the return short: `after` takes the harness's task output file, which holds it whole, and keeps the bare return in `rw-batch-return.json`, for step 4 |
 | 4 | PM | `node kit/scripts/reconcile-run.mjs RESULT.json . --monitoring ATTESTATION.json`: lifecycle and message ledgers, and the PM's attestation of the run (`docs/engine.md`): who watched, over which interval, and each owner stop or hardware halt it saw. A headless PM attests `"coverage": "partial"` and says in `notes` that no owner channel existed. `settle` and `monitoring` show the run as `complete`, `partial` or `missing`; `missing` means no one attested it, not that no stop occurred |
 | 5 | PM | every batch with a ticket to commit (`after` exits 2, as normal): the review steps below, then `resolve` |
-| 6 | PM | `commit`: one commit per ticket that passed, or per ticket the resolution kept; the batch is archived. `commit` refuses a batch whose commits are all held: archive it with `abort`. A batch in which no ticket passed and nothing is held is archived by `commit` with `commits: []`, exit 0. A failed [push-gate check](batch-reference.md#the-push-gate-check) refuses `PUSH_GATE_FAILED`. A tree the kit did not verify is refused without `--not-verified "<reason>"`: [Commit](batch-reference.md#commit) |
+| 6 | PM | `commit`: one commit per ticket that passed, or per ticket the resolution kept; the batch is archived. When every commit is held, archive the batch with `abort`: `commit` refuses it after a hold by `after`. A batch in which no ticket passed and nothing is held is archived by `commit` with `commits: []`, exit 0. A failed [push-gate check](batch-reference.md#the-push-gate-check) refuses `PUSH_GATE_FAILED`. A tree the kit did not verify is refused without `--not-verified "<reason>"`: [Commit](batch-reference.md#commit) |
 | 7 | PM | `node kit/scripts/measure-spawn.mjs <session-dir> --json > METER.json`, then `settle METER.json --run <run id>`: usage per ticket. The next `before` is refused until this is done |
 | 8 | PM | when the batch left work in the product work tree: `left` (below); the next batch names each patch it prints as a ticket's `resume` |
 | 9 | PM | what `settle`'s `upkeep.next` says: one Coach dispatch for every coaching trigger it lists, the Auditor's light recon at the hardening interval, the counters to write in `memory/pm.md`. [Coaching and hardening](batch-reference.md#coaching-and-hardening-after-settle) |
 | 10 | PM | once the commits are pushed: `deliver --run <run id> --state <state>` for each step until `merged`, or `abandoned --note`; the next `before` waits for it. [Delivery](batch-reference.md#delivery-after-settle) |
 
-**Fewer turns.** Join commands in one Bash call only as
-[Joined commands](batch-reference.md#joined-commands) shows: read it before
+**Fewer turns.** `close` runs steps 3, 4 and the briefs of step 5, stops
+where you decide, and ends with the prompts:
+[The chained commands](batch-reference.md#the-chained-commands). Join others only as
+[Joined commands](batch-reference.md#joined-commands) shows. Read both before
 step 3. Nothing may follow `after` or `review` in their call.
 
 A first deployment, a kit upgrade or a new Claude Code is proven by one live
 smoke batch: [smoke.md](smoke.md); the receipt's `smoke` says if one is on record.
 
 After the last step the PM writes its next-wake notes in `memory/pm.md`: no
-command of the batch writes that file, and the validator warns when it is
-older than 14 days.
+command does, and the validator warns when it is older than 14 days.
 
 `abort` replaces steps 2 to 7 for a batch that will not be run. `settle`
 refuses while a batch is in review; one not in review may settle before
@@ -156,9 +157,8 @@ A command a ticket needs and the team's list lacks is the owner's to add with
 
 ## When `before` refuses
 
-`before` refuses with `BATCH_REFUSED` and the reason. Most reasons name what to
-change in `BATCH.json` or in the product repository. Some name someone else's
-step:
+`before` refuses with `BATCH_REFUSED` and the reason, most often what to change
+in `BATCH.json` or in the product. Some name someone else's step:
 
 | Refusal | What to do |
 |---|---|
@@ -177,13 +177,12 @@ The list: [Refusals](batch-reference.md#refusals-batch_refused) and
 ## How long `after` takes
 
 `after` runs the passed tickets' verification commands, up to 15 minutes
-each, and runs once more each one that failed. It runs them in the product's
-own work tree, from its root, so the folders Git ignores there (installed
-dependencies, vendor folders) are present. Start it with a timeout as long
-as those commands need, or in the background, and wait for it to end. Do not
-start a second `after` while the first is alive: it is refused. If the first
-one died, run `after` again: it takes over and runs the commands again. Detail:
-[After](batch-reference.md#after).
+each, and runs once more each one that failed. It runs them from the root of
+the product's own work tree, so the folders Git ignores there (installed
+dependencies) are present. Start it, or `close`, with a timeout as long as
+those commands need, or in the background, and wait. A second `after` while
+the first is alive is refused. If the first one died, run it again: it takes
+over and runs the commands again.
 
 ## What `after` found
 
@@ -313,8 +312,7 @@ ticket `after` could not set aside. It saves each ticket's work as a patch at
 `left/<run id>/<ticket>.patch` and takes it out of the tree. For each it
 prints the `resume` value to put in that ticket of the next `BATCH.json`, or
 why `before` would refuse the patch as it stands. Paths that are no ticket's
-work are named and left: commit or discard them by hand. Exit 2 while a
-ticket's work is still in the tree. It can run any number of times. Detail:
+work are named and left: commit or discard them by hand. It can run any number of times. Detail:
 [Resuming left work](batch-reference.md#resuming-left-work).
 
 **`abort`** commits nothing. On a batch that `after` has not closed, it closes

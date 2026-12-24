@@ -10,6 +10,8 @@ import { chainState } from '../src/router-worker/chain-state.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 import { reviewBrief } from '../src/router-worker/review-brief.mjs';
 import { objectReview } from '../src/router-worker/review-objection.mjs';
+import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
+import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
 import { claimBrief } from '../src/router-worker/external-call-state.mjs';
 import { DEFAULT_SETTING } from '../src/router-worker/external-setting.mjs';
 import { git, afterBatch } from './fixtures/router-worker/standing-team.mjs';
@@ -193,6 +195,89 @@ test('a delivery state is recorded only from the states it may follow, and never
   assert.deepEqual(runs('pipeline-failed', { pipeline: 'failed' }), ['pushed', 'merged']);
   assert.deepEqual(runs('pipeline-passed', { pipeline: 'failed' }), ['merged']);
   for (const last of ['merged', 'abandoned']) assert.deepEqual(runs(last, { pipeline: 'passed' }), []);
+});
+
+// The batch committed, settled and given up for delivery, so that the next one may open.
+const finished = (f, runId) => { reviewed(f); for (const done of [f.resolve(), f.commit(), markNotMetered({ ...f.common, reason: 'fixture', runId }), recordDelivery({ ...f.common, runId, state: 'abandoned', note: 'fixture' })]) assert.equal(done.errors, undefined, JSON.stringify(done.errors)); };
+
+test('a step that names no batch is refused for an archived batch, and the batch open in the root stays as it is', async t => {
+  const f = live(t), first = await runBatch(f, [TWO[0]], edits(['src/list/a.js'])), X = first.open.runId; finished(f, X);
+  const second = await runBatch(f, [TWO[1]], edits(['src/list/b.js']), { runId: 'run-second' }), Y = second.open.runId;
+  assert.equal(reviewed(f, highOn('T-2')).verdict.outcome, 'accepted');
+  const whole = chainState(f.root, X), o = { root: f.root, agents: { code: 'a1' } };
+  assert.deepEqual([whole.inRoot, stepsOf(whole).filter(step => step.applies(whole) && !step.done(whole, o)).map(step => step.name)], [false, ['attest', 'reconcile']]);
+  for (const name of ['reviews.json', 'resolution.json', 'commit.json']) writeFileSync(join(f.root, `batches/${X}/${name}`), '{');
+  const before = f.tree(), s = chainState(f.root, X);
+  for (const name of ['brief-code', 'review-code', 'resolve', 'commit']) {
+    const step = stepIn(s, name);
+    assert.deepEqual([step.applies(s), step.done(s, o)], [true, false], name);
+    assert.match(step.refuse(s), new RegExp(`${Y}.*${X}`), `${name} names both batches`);
+    assert.throws(() => step.argv(s, o), new RegExp(Y), `${name} gives no command line`);
+  }
+  for (const name of ['after', 'attest', 'reconcile', 'measure', 'settle', 'pushed']) assert.equal(stepIn(s, name).refuse(s), null, `${name} names its batch`);
+  const open = chainState(f.root, Y);
+  assert.deepEqual(stepsOf(open).filter(step => step.refuse(open)).map(step => step.name), []);
+  assert.equal(at(f, 'review-code', Y).stop.why, 'high-finding');
+  assert.equal(f.tree(), before);
+});
+
+test('an archived batch is attested by its run id and reconciled from its own return', async t => {
+  const f = live(t), { open } = await runBatch(f, TWO, FILES); reviewed(f); f.resolve(); assert.equal(f.commit().errors, undefined);
+  const o = { root: f.root, attestation: join(f.base, 'ATTESTATION.json'), observer: 'Fixture PM', coverage: 'partial', q4: ['the owner paused the run'] };
+  for (const name of ['attest', 'reconcile']) {
+    assert.equal(at(f, name, open.runId).done, false, name);
+    const s = chainState(f.root, open.runId), [script, ...rest] = stepIn(s, name).argv(s, o), run = spawnSync(process.execPath, [join(f.kit, 'scripts', script), ...rest], { encoding: 'utf8' });
+    assert.equal(run.status, 0, `${name}: ${run.stderr}`);
+  }
+  assert.deepEqual([at(f, 'attest', open.runId).done, at(f, 'reconcile', open.runId).done], [true, true]);
+});
+
+test('an elective brief adds the steps of its reviewer', async t => {
+  const f = live(t), { open } = await runBatch(f, TWO, FILES), names = () => stepsOf(chainState(f.root, open.runId)).map(step => step.name).filter(name => /security/.test(name));
+  assert.deepEqual(names(), []);
+  assert.equal(f.brief('security', ['T-1']).errors, undefined);
+  assert.deepEqual(names(), ['brief-security', 'review-security']);
+  assert.deepEqual([at(f, 'brief-security').done, at(f, 'review-security').done], [true, false]);
+});
+
+test('reviews that cannot be read as a whole keep the brief and review steps of each reviewer after named', async t => {
+  const f = live(t); await runBatch(f, TWO, FILES);
+  const { digest: batchDigest } = reseal(f, 'rw-batch.json', batch => ({ ...batch, review: { ...batch.review, reviewers: null } }));
+  reseal(f, 'rw-batch-after.json', after => ({ ...after, batchDigest }));
+  assert.equal(at(f, 'after').done, true);
+  for (const name of ['brief-code', 'review-code', 'resolve']) assert.deepEqual([at(f, name).applies, at(f, name).done], [true, false], name);
+});
+
+test('what a halted run left to act on is shown with after, and is no stop', async t => {
+  const f = live(t), blocked = { outcome: 'blocked', progress: false, filesTouched: [], decisionsCount: 1, selfReportTokens: 100, blocked: true, terminalStop: true, notes: 'needs the owner' };
+  const { after } = await runBatch(f, [TWO[0]], {}, {}, { worker: () => blocked }), step = stepIn(chainState(f.root), 'after');
+  assert.ok(after.account.blockers.includes('halt-requires-acknowledgement'), JSON.stringify(after.account.blockers));
+  assert.ok(step.show.includes('after.record.account.blockers'));
+  assert.equal(at(f, 'after').stop, null);
+});
+
+test('a failed command of a brief is no stop once a later brief of the batch ran them again', async t => {
+  const f = live(t); await runBatch(f, TWO, FILES);
+  const run = ({ commands }) => commands.map(command => ({ command, exit: 1, timedOut: false, outputDigest: digest(''), tail: '' }));
+  reviewBrief({ ...f.common, reviewer: 'code', run });
+  assert.equal(at(f, 'brief-code').stop.why, 'verification-failed');
+  assert.equal(f.brief('security', ['T-1']).errors, undefined);
+  assert.equal(at(f, 'brief-code').stop, null, 'resolve reads the latest brief of any reviewer');
+  assert.equal(reviewBrief({ ...f.common, reviewer: 'code', run }).errors, undefined);
+  assert.equal(at(f, 'brief-code').stop.why, 'verification-failed', 'made after the other one');
+});
+
+test('a failed command of a brief stays a stop when the later brief did not run every command, as resolve reads it', async t => {
+  const f = live(t); await runBatch(f, TWO, FILES);
+  const run = ({ commands }) => commands.map(command => ({ command, exit: 1, timedOut: false, outputDigest: digest(''), tail: '' }));
+  const { record } = reviewBrief({ ...f.common, reviewer: 'code', run }); assert.equal(f.brief('security', ['T-1']).errors, undefined);
+  const file = 'rw-batch-review-security.json', whole = f.read(file), [{ digest: _, ...body }] = json(f, file).entries, partial = { ...body, dropped: ['a command no longer confirmed'] };
+  writeFileSync(join(f.root, file), JSON.stringify({ ...json(f, file), entries: [{ ...partial, digest: digest(partial) }] }));
+  assert.deepEqual([at(f, 'brief-code').stop?.why, at(f, 'brief-code').stop?.digest, at(f, 'brief-security').stop], ['verification-failed', record.digest, null]);
+  for (const reviewer of ['code', 'security']) { const [entry] = json(f, `rw-batch-review-${reviewer}.json`).entries, path = join(f.root, `reviews/briefs/${entry.runId}/${reviewer}-1.md`);
+    assert.equal(f.judge(reviewer, transcriptOf(f, { record: entry, file: path, brief: readFileSync(path, 'utf8') })).outcome, 'accepted'); }
+  assert.match(JSON.stringify(f.resolve().errors), /A verification command failed/);
+  writeFileSync(join(f.root, file), whole); assert.equal(at(f, 'review-code').stop, null); assert.equal(f.resolve().errors, undefined);
 });
 
 // What the PM types for a step, as the runbook spells it.

@@ -25,7 +25,7 @@ import { readFile, writeFile, rename, mkdir } from 'node:fs/promises'
 import { existsSync, rmSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { engineReturn } from '../src/loop/task-output.mjs'
-import { attestationLine } from '../src/loop/monitoring-attestation.mjs'
+import { attestationLine, attestationsIn, attestationConflict } from '../src/loop/monitoring-attestation.mjs'
 
 const die = msg => { console.error(`FAIL - ${msg}`); process.exit(1) }
 
@@ -338,10 +338,8 @@ if (existingLc) {
 }
 // ---- monitoring attestation line (idempotent by exact line; diverging = fail closed)
 if (monitoringLine !== null) {
-  const prefix = `- Monitoring attestation ${runId}: `
-  const existing = lifecycle.split('\n').filter(l => l.startsWith(prefix))
-  if (existing.length > 1) die(`agents/lifecycle.md carries ${existing.length} monitoring attestation lines for runId ${runId} — uniqueness violation; repair the ledger manually. Nothing was written.`)
-  if (existing.length === 1 && existing[0] !== monitoringLine) die(`agents/lifecycle.md already carries a DIFFERENT monitoring attestation for runId ${runId} — attestations are append-only evidence; record a dated correction instead of overwriting. Nothing was written.`)
+  const existing = attestationsIn(lifecycle, runId), conflict = attestationConflict(existing, monitoringLine, runId)
+  if (conflict) die(conflict)
   if (existing.length === 1) actions.push(`SKIP - monitoring: attestation for runId ${runId} already recorded (identical)`)
   else {
     lifecycle = lifecycle.replace(/\n*$/, '\n') + monitoringLine + '\n'
