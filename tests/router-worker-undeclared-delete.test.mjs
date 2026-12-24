@@ -50,6 +50,11 @@ for (const [text, expected] of WARNS) test(`${RULE} warns: ${text}`, () => {
 });
 
 const QUIET = [
+  'Move src/old/list.js to Node.js streams.',
+  'Move src/old/list.js to async/await.',
+  'Move src/old/list.js to CI/CD.',
+  'Remove src/old/list.js from the project manifest.',
+  'Move src/old/list.js to docs/ in a later ticket.',
   'Remove the import from src/old/list.js.',
   'Remove the unused helper in src/old/list.js and src/old/sort.js.',
   'Remove src/old/list.js from the exports of src/app.js.',
@@ -117,6 +122,9 @@ test(`${RULE} costs no more than the length of a long text`, () => {
     checked([drafted(part.repeat(2000))]);
     assert.ok(performance.now() - started < 1500, `${part}: ${Math.round(performance.now() - started)} ms`);
   }
+  const text = 'if '.repeat(1600) + ', remove src/old/list.js, '.repeat(800), started = performance.now();
+  checked([drafted(text, { acceptance: [text, text] })]);
+  assert.ok(performance.now() - started < 1500, `conditions: ${Math.round(performance.now() - started)} ms`);
 });
 
 test('CLI: plan-check passes a draft with an undeclared deletion and prints the hint, and before opens it with the same hint', async t => {
