@@ -27,15 +27,15 @@ import { firstCall } from './codex-calls.mjs';
 // so that two commands never route at once. `testOnly` is for tests alone: `setting` replaces the frozen one, `base` is the setup base, `platform` the running one, and
 // `identify` and `process` go to firstCall.
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
-const ROLE_ROW = 'Setting off or role not listed', DISCLOSURE_ROW = 'Disclosure check finds something or cannot run (decision 20)';
+const ROLE_ROW = 'Setting off or role not listed', EXPOSURE_ROW = 'Absolute path in the message (decision 20)';
 const EVIDENCE_ROW = 'Evidence not deliverable (decision 21)';
-// The one cause of decision 18's joint payload, context and evidence row, or the disclosure row, by a reason's code; `context` is the provider's refusal.
+// The one cause of decision 18's joint payload, context and evidence row, or the exposure row, by a reason's code; `context` is the provider's refusal.
 const CAUSE_ROWS = Object.freeze({
   [CODES.PAYLOAD_OVER_LIMIT]: 'Payload over `maxPromptBytes` (decision 21)',
   [CODES.REQUIRED_EXCLUDED]: EVIDENCE_ROW, [CODES.REQUIRED_UNDELIVERABLE]: EVIDENCE_ROW, [CODES.CONTENT_CHANGED]: EVIDENCE_ROW, [CODES.FOREIGN_FINDINGS]: EVIDENCE_ROW,
   [CODES.UNCERTAIN]: 'Context incomplete or uncertain, nothing sent (decision 21)',
   context: 'Context refused (decision 21)',
-  [CODES.DISCLOSURE_FINDING]: DISCLOSURE_ROW, [CODES.DISCLOSURE_ERROR]: DISCLOSURE_ROW, [CODES.EXPOSURE]: DISCLOSURE_ROW,
+  [CODES.EXPOSURE]: EXPOSURE_ROW,
 });
 const contextReason = (code, detail) => ({ row: CAUSE_ROWS[code] ?? FAILURES.context.row, code, detail });
 const failureReason = (failure, detail) => ({ row: CAUSE_ROWS[failure] ?? FAILURES[failure].row, code: failure, detail });
@@ -115,7 +115,7 @@ function recordAnswer(route, brief, claim, answer) {
     need(context.brief.runId === route.batch.runId && !named.length, `${named.map(([who]) => who).join(' and ')} name another brief digest than ${route.reviewer}'s brief ${brief.attempt} of run ${route.batch.runId} (${context.brief.briefDigest}); nothing was recorded`);
     need(claim.manifest, `${route.reviewer}'s brief ${brief.attempt} has no sealed manifest; nothing was recorded`);
     const moved = [...new Set([...changedSince(route.product, context.brief), ...changedEvidence(route, claim.manifest)])];
-    const mask = maskFor({ productRoot: route.product, teamRoot: route.instance, env: context.brief.verificationEnv });
+    const mask = maskFor({ productRoot: route.product, teamRoot: route.instance });
     need(!moved.length, `${moved.slice(0, 5).map(path => plain(mask(path))).join(', ')} changed since the brief; the review would not judge what is committed. Restore it, then run review-brief again`);
     const { streamed } = answer, bytes = readFileSync(answer.files.stream);
     need(streamed && bytes.length >= streamed.bytes && bytesDigest(bytes.subarray(0, streamed.bytes)) === streamed.digest, `The event stream of ${route.reviewer}'s call is not the one the kit judged when it settled the call; nothing was recorded`);
@@ -138,12 +138,12 @@ async function complete(route, brief, claim) {
 // The snapshot and the checked payload, or the reason the review stays internal; nothing is sent here.
 function payloadOf(route, brief, made) {
   const paths = reviewPaths({ instance: route.instance, ...idsOf(route, brief), base: route.testOnly.base });
-  const known = { productRoot: route.product, teamRoot: route.instance, env: made.env, scratch: paths.place };
+  const known = { productRoot: route.product, teamRoot: route.instance, scratch: paths.place };
   let snapshot, input;
   try { snapshot = makeSnapshot({ productRoot: route.product, teamRoot: route.instance, dir: paths.snapshot }); }
   catch (error) { return { reason: contextReason(CODES.UNCERTAIN, `the snapshot could not be made: ${causeOf(error, maskFor(known))}`) }; }
   const mask = maskFor({ ...known, snapshot });
-  try { input = payloadInput(made, { instance: route.instance, snapshot, setting: route.setting, scratch: paths.root }); }
+  try { input = payloadInput(made, { instance: route.instance, snapshot, setting: route.setting }); }
   catch (error) { return { reason: contextReason(CODES.REQUIRED_UNDELIVERABLE, `the evidence could not be read: ${causeOf(error, mask)}`) }; }
   const changed = made.tickets.filter(ticket => ticket.resume && bytesDigest(Buffer.from(input.tickets.find(item => item.id === ticket.id).resume.patch, 'utf8')) !== ticket.resume.digest);
   if (changed.length) return { reason: contextReason(CODES.CONTENT_CHANGED, `the held patch of ${changed.map(ticket => mask(ticket.id)).join(', ')} changed since the batch froze it`) };

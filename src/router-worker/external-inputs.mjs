@@ -9,19 +9,19 @@ import { KitError } from './kit-error.mjs';
 // ADR 0012 decisions 14, 20 and 21: the input externalPayload checks and renders, from what reviewBrief made in memory.
 // Text is read here that the internal brief only names: each ADR and each held patch it names. Each path's own diff comes
 // from the brief, made with `pathDiffs`.
-// `made`: reviewBrief's `made`; `snapshot`: makeSnapshot's; `setting`: the effective setting; `scratch`: the disclosure check's folder.
-export function payloadInput(made, { instance, snapshot, setting, scratch }) {
-  const { batch, reviewer, attempt, briefDigest, tickets, diffs, content, rules, adrs, verification, env, earlier, batchChanged } = made;
+// `made`: reviewBrief's `made`; `snapshot`: makeSnapshot's; `setting`: the effective setting.
+export function payloadInput(made, { instance, snapshot, setting }) {
+  const { batch, reviewer, attempt, briefDigest, tickets, diffs, content, rules, adrs, verification, earlier, batchChanged } = made;
   if (!diffs) throw new KitError('The brief was made without its per-path diffs: its evidence is not deliverable');
   const roots = rootsOf(instance);
   return { reviewer, runId: batch.runId, attempt, productHead: batch.productHead, productRoot: batch.productRoot, teamRoot: instance,
     tickets: tickets.map(({ resume, ...ticket }) => resume ? { ...ticket, resume: { patch: teamText(instance, roots.slice(0, 1), resume.patch), paths: resume.paths } } : ticket),
     diffs, content, batchChanged,
     rules: rules.map(({ id, text }) => ({ id, text })), adrs: adrs.map(path => ({ path, text: teamText(instance, roots, path) })),
-    verification, env,
+    verification,
     // The brief's own quote of the reviewer's findings, each marked as the reviewer's, as the payload's evidence check requires.
     earlierFindings: earlier.map(finding => ({ ...finding, reviewer })),
-    report: EXTERNAL_REPORT(reviewer, briefDigest), snapshot, maxPromptBytes: setting.maxPromptBytes, scanner: null, scratch };
+    report: EXTERNAL_REPORT(reviewer, briefDigest), snapshot, maxPromptBytes: setting.maxPromptBytes };
 }
 
 // The digest each entry of a sealed manifest's `required` holds now, read as payloadInput read it (a link's raw target);

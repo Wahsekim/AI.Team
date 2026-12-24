@@ -1,7 +1,7 @@
 # ADR 0012: One objection round in a batch review, and an external reviewer
 
 Date: 2026-12-16
-Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; decisions 19 to 21 amended by the owner on 2026-12-16 (reviewer boundary); decisions 18, 19 and 22 amended by the owner on 2026-12-17 (restart, credential, launch, continuity); decisions 19, 20, 22 and 24 amended by the owner on 2026-12-18 (read confinement, flagged files); build rows 1 to 6 are merged, row 7 is not built, and the release flag of decision 16 is off)
+Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; decisions 19 to 21 amended by the owner on 2026-12-16 (reviewer boundary); decisions 18, 19 and 22 amended by the owner on 2026-12-17 (restart, credential, launch, continuity); decisions 19, 20, 22 and 24 amended by the owner on 2026-12-18 (read confinement, flagged files); decisions 18, 20 and 24 amended by the owner on 2026-12-24 (content scan withdrawn); build rows 1 to 6 are merged, row 7 is not built, and the release flag of decision 16 is off)
 
 ## Context
 
@@ -631,6 +631,46 @@ goes to the internal reviewer. Read from the pinned client's source and not
 observed: an exhausted usage limit gives `thread.started`, `turn.started`,
 `error`, `turn.failed`, exit code 1 and no retry. The first observed
 occurrence becomes a recorded fixture with the next pin.
+
+## Amendment of decisions 18, 20 and 24 (ratified by the owner on 2026-12-24)
+
+The owner's words: "remove all secret scanning; doing it once before going live
+is enough."
+
+- **Why.** The built-in check matched names and shapes. Every hit traced so far
+  was false: test literals, placeholders, property names, file paths. A hit on
+  a file the batch changed sent the review to the internal reviewer. The teams
+  that use the kit are in development, not in production.
+- **Withdrawn (decision 20).** The kit no longer scans the content of what it
+  sends. This covers the built-in check for private keys, tokens, headers,
+  credential assignments and personal data, the contract for a team's scanner,
+  the search for the values of the verification environment, and the search
+  for the texts of a flagged file. With them go the flagged file of the
+  amendment of 2026-12-18 and the refusals `DISCLOSURE_FINDING` and
+  `DISCLOSURE_ERROR`. Where the table of decision 20 says that environment
+  values, secrets the verification environment resolves and flagged files are
+  never sent, the kit no longer checks it.
+- **Kept.** The snapshot still leaves out secret-looking names, links out of
+  the set, `.git`, the team root and the client's discovery folders (decision
+  19 and the amendment of 2026-12-18). A path left out still gives the prompt
+  no evidence. An absolute path in the message still keeps the review internal
+  (`EXPOSURE`) and is masked in what the kit prints and records. The digest of
+  the bytes sent, the evidence manifest (decision 21) and the confinement of
+  the reviewer do not change.
+- **Row (decision 18).** The disclosure row now has one cause, an absolute path
+  in the message. A claim records it as "Absolute path in the message
+  (decision 20)".
+- **Release criteria (decision 24).** The criterion on the disclosure check
+  with synthetic payloads is withdrawn. The criterion on a file with a
+  secret-looking name stays.
+- **In its place.** The project runs a secret scan once, before it goes live.
+  The kit does not run it and does not check that it was run.
+- **Accepted risk.** A secret or personal data in a product file, in a diff or
+  in the output of a verification command reaches the external reviewer. So
+  does the value of a verification environment variable that a command prints.
+- **Earlier records.** A claim or a manifest an earlier kit wrote with a
+  withdrawn code or a flagged file is still read. A file it left out stays out
+  for that review.
 
 ## Review
 
