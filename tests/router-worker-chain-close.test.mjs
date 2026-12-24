@@ -10,10 +10,18 @@ import { DEFAULT_SETTING } from '../src/router-worker/external-setting.mjs';
 import { recordExecutable, setupPaths } from '../src/router-worker/external-setup.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { edits, engineRun, transcriptOf, reportOf, failing } from './fixtures/router-worker/review.mjs';
-import { TWO, FILES, PAYMENTS, STRAY, GATE, json, cli, lineOf, close, keep, returned, routed, pastIn, attestationIn, briefsMade, briefOf } from './fixtures/router-worker/chain.mjs';
+import { TWO, FILES, PAYMENTS, STRAY, GATE, json, cli, lineOf, close, keep, returned, reseal, routed, pastIn, attestationIn, briefsMade, briefOf } from './fixtures/router-worker/chain.mjs';
 import { setup, turn, until } from './support/codex-harness.mjs';
 
 const ANSWER = new URL('./support/route-answer.mjs', import.meta.url).pathname;
+
+test('each reviewer call is listed with the estimate before recorded for it, or with where to take one from', async t => {
+  const { f, runId } = await returned(t, { tickets: PAYMENTS }), { reviewers } = json(f, 'rw-batch.json').reviewEstimate, estimateOf = name => reviewers.find(entry => entry.reviewer === name).estimate;
+  reseal(f, 'rw-batch.json', batch => ({ ...batch, reviewEstimate: { ...batch.reviewEstimate, reviewers: reviewers.filter(entry => entry.reviewer !== 'security') } }));
+  const run = close(f); assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
+  assert.ok(run.stdout.includes(`  code: --review "${runId} code attempt 1" --estimate ${estimateOf('code')}\n`), run.stdout);
+  assert.match(run.stdout, new RegExp(`  security: --review "${runId} security attempt 1"; before made no estimate for security in this batch: give its latest spentTokens above zero in batches/<run id>/settlement\\.json, or your own`));
+});
 
 test('a clean run goes past exit 2 of after, prints each prompt as review-brief does, and changes nothing when run again', async t => {
   const { f, runId, log } = await returned(t, { tickets: PAYMENTS }), bin = join(f.base, 'bin'), calls = join(f.base, 'calls.txt');

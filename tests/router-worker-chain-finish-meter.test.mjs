@@ -1,7 +1,7 @@
 // What `rw-batch.mjs finish` commits, measures and settles once the reviews are resolved, and what it tells the PM about it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
 import { ticket, edits, engineRun } from './fixtures/router-worker/review.mjs';
@@ -19,6 +19,47 @@ test('an unfinished agent stops before settle, one with no answer at all too, an
   writeFileSync(join(sessionOf(f), 'subagents/agent-two.meta.json'), JSON.stringify({ agentType: 'helper', finished: true })); writeFileSync(join(sessionOf(f), 'subagents/agent-two.jsonl'), '');
   const silent = finish(f, runId); assert.match(silent.stdout, /STOPPED at measure \(unfinished\)[\s\S]*"agent":"two"/); assert.equal(settled(), false);
   const passed = finish(f, runId, ...pastsIn(silent)); assert.equal(settled(), true); assert.match(passed.stdout, /its stop \(unfinished\) was passed/);
+});
+
+const LEFT_OUT = / +(\d+) unfinished agent\(s\) of other workflows of the session left out/;
+const guardOf = (f, workflow = 'wf_1') => join(sessionOf(f), 'subagents/workflows', workflow, 'agent-wf_1-guard');
+
+test('an unfinished agent of another workflow does not stop finish, and the summary says that one was left out', async t => {
+  const { f, runId } = await ready(t); running(f, 'foreign', 'wf_2');
+  const run = finish(f, runId, '--review', `code=${answered(f)}`);
+  assert.equal(run.status, 0, said(run)); assert.match(run.stdout, /measure +done now/); assert.match(run.stdout, /settle +done now/);
+  assert.equal(LEFT_OUT.exec(run.stdout)?.[1], '1', run.stdout); assert.doesNotMatch(run.stdout, /\(unfinished\) was passed|agent foreign finished=false/);
+});
+
+test('an unfinished agent of the batch, in its workflow or in none, stops finish with the same digest beside one of another workflow', async t => {
+  const { f, runId } = await ready(t), review = ['--review', `code=${answered(f)}`]; running(f, 'own', 'wf_1');
+  const alone = finish(f, runId, ...review); assert.equal(alone.status, 2, said(alone)); assert.match(alone.stdout, /STOPPED at measure \(unfinished\)[\s\S]*"agent":"own"/); assert.doesNotMatch(alone.stdout, LEFT_OUT);
+  running(f, 'foreign', 'wf_2');
+  const beside = finish(f, runId); assert.equal(beside.status, 2, said(beside)); assert.deepEqual(pastsIn(beside), pastsIn(alone)); assert.doesNotMatch(beside.stdout, /"agent":"foreign"/); assert.equal(LEFT_OUT.exec(beside.stdout)?.[1], '1', beside.stdout);
+  running(f, 'direct');
+  const direct = finish(f, runId, ...pastsIn(alone)); assert.equal(direct.status, 2, said(direct)); assert.match(direct.stdout, /"agent":"direct"/); assert.match(direct.stdout, /"agent":"own"/); assert.doesNotMatch(direct.stdout, /"agent":"foreign"/);
+});
+
+test('an unfinished agent of the batch\'s wrappers in another workflow stops finish, beside a helper of a third that is left out', async t => {
+  const { f, runId, engine } = await ready(t); running(f, 'resumed', 'wf_2', engine.open.args.plan[0].agentType); running(f, 'foreign', 'wf_3');
+  const run = finish(f, runId, '--review', `code=${answered(f)}`);
+  assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /STOPPED at measure \(unfinished\)[\s\S]*"agent":"resumed"/);
+  assert.doesNotMatch(run.stdout, /"agent":"foreign"/); assert.equal(LEFT_OUT.exec(run.stdout)?.[1], '1', run.stdout);
+});
+
+test('an unfinished agent of no known type in another workflow stops finish', async t => {
+  const { f, runId } = await ready(t); running(f, 'untyped', 'wf_2', null);
+  const run = finish(f, runId, '--review', `code=${answered(f)}`);
+  assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /STOPPED at measure \(unfinished\)[\s\S]*"agent":"untyped"/); assert.doesNotMatch(run.stdout, LEFT_OUT);
+});
+
+test('with two workflows that name the run, or none, an unfinished agent of any workflow stops finish', async t => {
+  const { f, runId } = await ready(t); running(f, 'foreign', 'wf_2');
+  for (const end of ['.jsonl', '.meta.json']) copyFileSync(guardOf(f) + end, guardOf(f, 'wf_2') + end);
+  const stops = run => { assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /STOPPED at measure \(unfinished\)[\s\S]*"agent":"foreign"/); assert.doesNotMatch(run.stdout, LEFT_OUT); };
+  stops(finish(f, runId, '--review', `code=${answered(f)}`));
+  for (const workflow of ['wf_1', 'wf_2']) { const file = `${guardOf(f, workflow)}.jsonl`; writeFileSync(file, readFileSync(file, 'utf8').replaceAll('Loop config: runId=', 'Loop config: run=')); }
+  stops(finish(f, runId));
 });
 
 test('a settlement in review, or one that proposes a limit, stops after settle until it is passed', async t => {

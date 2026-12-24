@@ -1,6 +1,6 @@
 // A batch the real engine ran, and `rw-batch.mjs close` on it as the PM types it, for the tests of the chained commands.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { digest } from '../../../src/loop/contracts.mjs';
@@ -78,11 +78,13 @@ export function answered(f, change = report => report, { reviewer = 'code', fini
   const meta = file.replace(/\.jsonl$/, '.meta.json'); writeFileSync(meta, JSON.stringify({ ...JSON.parse(readFileSync(meta, 'utf8')), finished }));
   return /agent-(.+)\.jsonl$/.exec(file)[1];
 }
-// Another agent of the session, still running.
-export function running(f, id) {
-  const file = join(sessionOf(f), 'subagents', `agent-${id}.jsonl`);
+// Another agent of the session, still running. `workflow`: the one it is of, whose journal then says that it only started.
+export function running(f, id, workflow, agentType = 'helper') {
+  const folder = join(sessionOf(f), 'subagents', ...(workflow ? ['workflows', workflow] : [])), file = join(folder, `agent-${id}.jsonl`);
+  mkdirSync(folder, { recursive: true });
   writeFileSync(file, `${JSON.stringify({ type: 'assistant', message: { id: `msg_${id}`, model: 'm', role: 'assistant', content: [], usage: USAGE } })}\n`);
-  writeFileSync(file.replace(/\.jsonl$/, '.meta.json'), JSON.stringify({ agentType: 'helper', finished: false }));
+  writeFileSync(file.replace(/\.jsonl$/, '.meta.json'), JSON.stringify({ agentType, ...(workflow ? {} : { finished: false }) }));
+  if (workflow) appendFileSync(join(folder, 'journal.jsonl'), `${JSON.stringify({ type: 'started', agentId: id })}\n`);
 }
 export const HIGH = (...ids) => (report, made) => ids.reduce((all, id) => failing(all, id, made.record.ruleIds[0]), report);
 export const AMBER = report => ({ ...report, items: report.items.map((item, i) => i ? item : { ...item, verdict: 'AMBER', finding: 'a name is unclear', low: ['a name is unclear'] }) });

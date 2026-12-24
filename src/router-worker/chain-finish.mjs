@@ -9,7 +9,7 @@ import { awaitsPush, deliveryIn, misnamed, moreOf, waitsFor, yoursNext } from '.
 import { fits, needed, undoneIn, withPast } from './chain-past.mjs';
 import { stepsOf, FROM_OUTPUT } from './chain-steps.mjs';
 import { clip, shown, typed, within } from './chain-summary.mjs';
-import { walk } from './chain-walk.mjs';
+import { unfinishedIn, walk } from './chain-walk.mjs';
 import { passable } from './chain-ways.mjs';
 import { KitError } from './kit-error.mjs';
 
@@ -72,7 +72,8 @@ function escalatedLine(s, o) {
 }
 // What the line of a step adds: the stop it went past, and what its command said that the records do not hold. `warned` collects what `commit` left to the PM.
 const detailOf = (o, warned) => (step, s, { ran, stop }) => {
-  const passed = stop ? null : step.stop === FROM_OUTPUT ? (ran?.words ?? []).some(line => /finished=false|entries=0/.test(line)) && 'unfinished' : step.stop(s)?.why;
+  const { counted, others } = step.stop === FROM_OUTPUT && ran ? unfinishedIn(ran.out, s) : { counted: [], others: [] };
+  const passed = stop ? null : step.stop === FROM_OUTPUT ? counted.length && 'unfinished' : step.stop(s)?.why;
   const marks = passed ? [`its stop (${passed}) was passed`] : [], more = {};
   if (step.name === 'resolve' && stop) marks.push(...escalatedLine(s, o));
   if (step.name === 'commit' && ran) {
@@ -82,7 +83,8 @@ const detailOf = (o, warned) => (step, s, { ran, stop }) => {
   if (step.stop === FROM_OUTPUT && ran) {
     const unsaid = (readJSON(ran.out)?.subagents ?? []).filter(row => typeof row.finished !== 'boolean' && row.entries !== 0).map(row => row.agentId);
     if (unsaid.length) marks.push(`${step.name} warned: the runtime does not say whether these agents finished, so make sure of it: ${someOf(unsaid, 8, shown(ran.out))}`);
-    more.words = ran.words.filter(line => !line.startsWith('WARN - partial?:'));
+    if (others.length) marks.push(`${others.length} unfinished agent(s) of other workflows of the session left out: ${shown(ran.out)} lists them`);
+    more.words = ran.words.filter(line => !line.startsWith('WARN - partial?:') && !others.some(row => line.startsWith(`WARN - partial: agent ${row.agentId} `)));
   }
   return { marks: marks.map(line => `   ${line}`), ...more };
 };

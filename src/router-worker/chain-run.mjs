@@ -13,6 +13,7 @@ import { over, reviewStop, walk } from './chain-walk.mjs';
 import { passable } from './chain-ways.mjs';
 import { KitError } from './kit-error.mjs';
 import { briefPrompt } from './review-brief.mjs';
+import { recordedEstimate } from './review-estimate.mjs';
 import { briefFileOf, isSealedBrief } from './review-judge.mjs';
 
 // `close`: the steps from the engine's return to the prompts of the reviewers, each run as the command a PM types.
@@ -76,11 +77,12 @@ function lost({ name, brief, file }, prompts, { failed, next, instance }) {
   return failed({ name: `brief-${name}` }, reason, 2, { on: [...(others.length ? [`the prompt for ${others.join(', ')} waits: the next close prints it`] : []), ...way, `  ${next()}`] });
 }
 
+const estimateIn = (batch, reviewer) => { const { estimate, pointer } = recordedEstimate(batch, reviewer); return estimate ? ` --estimate ${estimate}` : `; ${pointer}`; };
 // What the PM does once every step of close is done, by what the reviews came to.
 function yoursOf({ s, o, runId, reviews, prompts, ways, instance }) {
   // The external call's entry has the attempt of its verdict; one still to be judged, the next.
   const calls = s.open ? reviews.filter(([, review]) => waits(review) || review.verdict?.provider === 'codex')
-    .map(([name, review]) => `  ${name}: --review "${runId} ${name} attempt ${waits(review) ? review.calls + 1 : review.verdict.attempt}"`) : [];
+    .map(([name, review]) => `  ${name}: --review "${runId} ${name} attempt ${waits(review) ? review.calls + 1 : review.verdict.attempt}"${estimateIn(s.batch, name)}`) : [];
   const judge = `${typed(['rw-batch.mjs', 'review', '--reviewer'])} R --agent <agent id> --instance ${instance}`;
   const dispatch = prompts.length ? [`yours now: dispatch each wrapper named below as a new agent, with its prompt unchanged, then: ${judge}`]
     : !reviews.length || !s.open ? []

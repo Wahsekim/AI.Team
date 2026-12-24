@@ -323,7 +323,7 @@ verification commands of `after` and of each brief, and an external review.
 It ends with one summary and the prompts to dispatch, each printed as
 `review-brief` prints it. A brief the external reviewer answered has its
 verdict there instead. The lifecycle entry of each reviewer call stays yours;
-the summary gives its `--review` value.
+the summary gives its `--review` value and the estimate `before` recorded for it.
 
 **Run it again** after any stop, failure or kill. It reads the records before
 each step and runs only what they do not show as done. A prompt made by an
@@ -412,7 +412,7 @@ arguments, a fault, or `measure-spawn.mjs` that found no transcript.
 | `review-R`: `verification-failed` | `--past` lets `resolve` judge it: it refuses as said above |
 | `resolve`: `held` | read the record, then `--past`: `commit` commits what is left |
 | `resolve`: `none-left` | every commit is held and `commit` is not run: `abort`, `left`, then `finish`, which measures and settles |
-| `measure`: `unfinished` | an agent of the session has not finished: wait and run `finish` again, or `--past` when it ended without a result or belongs to other work. When the summary cannot show every agent, the line with `--past` is only in the file it names, below the whole list |
+| `measure`: `unfinished` | an agent that can be the batch's own has not finished: wait and run `finish` again, or `--past` when it ended without a result or belongs to other work. When the summary cannot show every agent, the line with `--past` is only in the file it names, below the whole list |
 | `settle`: `review`, `limit` (a proposed limit) | read the settlement, then `--past`. A proposed limit is the owner's to decide, from the to-do `settle` recorded |
 | `pipeline`: `pipeline-failed` | fix the cause, push, `git fetch`, then `finish` with `--pushed`. When the pipeline passed on a second run of the same push, `--pipeline passed`. To give the batch up, `deliver --state abandoned --note` by hand |
 
@@ -425,7 +425,10 @@ goes on when a verdict that was missing has come and needs nothing from you.
 them all, those you gave before included while they are needed. Each is
 compared with its record before anything runs, and nothing runs when one names
 another stop. The meter leaves no record: its stop is compared by the ids of
-the agents once it has run, and `settle` waits. A stop with no `--past` above
+the agents once it has run, and `settle` waits. An unfinished agent of another
+workflow of the session does not count when every agent of that workflow has a
+type and none has one of the engine's, and the summary says how many were left out. When not exactly one workflow can be told to be the batch's, every agent
+counts. A stop with no `--past` above
 cannot be passed. An agent that has not finished, or that gave no answer, stops
 `finish`. One the runtime says nothing of is a warning that names its id, and
 `finish` settles. The
