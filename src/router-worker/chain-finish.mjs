@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { readJSON } from './batch-files.mjs';
+import { plain, readJSON } from './batch-files.mjs';
 import { shellWord } from './batch-limits.mjs';
 import { commandsOf } from './chain-child.mjs';
 import { orNamed, refusalOf, reporterOf } from './chain-report.mjs';
@@ -29,7 +29,7 @@ function parse(words) {
     else if (Object.hasOwn(single, flag) && o[single[flag]] === undefined) o[single[flag]] = value;
     else return null;
   }
-  return o.run && o.root && o.session && !misnamed(resolve(o.root), delivery.merged) ? { ...o, ...delivery, root: resolve(o.root), session: resolve(o.session), as: { [resolve(o.session)]: o.session } } : null;
+  return o.run && o.root && o.session ? { ...o, ...delivery, root: resolve(o.root), session: resolve(o.session), as: { [resolve(o.session)]: o.session } } : null;
 }
 // Every line repeats the path of the instance: a long one is said once, and the lines are then those of a PM that stands in it.
 function nearer(o) {
@@ -112,8 +112,9 @@ function yoursOf(s, o, warned) {
 }
 
 export async function runFinish(argv, usage) {
-  const given = parse(argv), refuse = refusalOf('finish');
-  if (!given) { console.error(usage()); return 1; }
+  const given = parse(argv), refuse = refusalOf('finish'), wrong = given && misnamed(given.root, given.merged);
+  if (!given || wrong === 'malformed') { console.error(usage()); return 1; }
+  if (wrong === 'unread') return refuse(`The remotes of the product could not be read, so nothing shows whether --merged ${plain(given.merged)} is a merge request or a malformed branch. Make git remote work in the product folder that profiles/team-mode.json names, then finish again`);
   const o = { ...nearer(given), tip: () => tip === undefined ? tip = tipOf(o.root, o.pushed) : tip };
   let s, tip;
   const read = () => { s = chainState(o.root, o.run); if (s.problem) throw new KitError(s.problem); return s; };

@@ -148,18 +148,20 @@ export function recordDelivery({ teamRoot, instanceRoot, runId, state, ref, note
     const shas = (archivedCommits(instance, runId)?.commits ?? []).map(commit => commit.sha);
     need(shas.length, `Batch ${runId} committed nothing; it needs no delivery. Record no state for it, abandoned included: once the batch is settled, the next batch does not wait for it`);
     need(state !== 'abandoned' || note, 'abandoned is recorded with --note "<why the commits will not be delivered>"');
-    const mayFollow = () => {
-      const { last, broken } = deliveryOf(instance, runId);
+    const mayFollow = evidence => {
+      const { lines, last, broken } = deliveryOf(instance, runId);
       need(!broken, `${ARCHIVE}/${runId}/${DELIVERY_FILE} was changed; restore it from the team's history`);
       need(after === undefined || after === afterOf(last), `The delivery of ${runId} changed meanwhile (last: ${said(last)}), and nothing was recorded. Run the same finish again: it skips what is on record`);
       need(!FINAL.includes(last?.state), `Batch ${runId} already has its final delivery state (${last?.state})`);
+      const again = evidence && after !== undefined && state === 'pushed' && last?.state === 'pipeline-failed' && evidence.tip === lines.findLast(line => line.state === 'pushed')?.evidence.tip;
+      need(!again, `${plain(ref)} holds the commit whose pipeline failed (${evidence?.tip?.slice(0, 8)}), so it is no new push, and nothing was recorded. Push the fix, then git fetch, then finish again`);
     };
     mayFollow();
     // Git may take longer than a claim on the lock lasts, so the evidence is gathered before it.
     const evidence = evidenceOf(product, state, ref, note, shas);
     const body = { schemaVersion: 1, stage: 'batch-delivery', runId, state, ...(ref ? { ref } : {}), ...(note ? { note } : {}), commits: shas.length, evidence, recordedAt: new Date().toISOString() }, line = { ...body, digest: digest(body) };
     lockedIn(instance, () => {
-      mayFollow();
+      mayFollow(evidence);
       appendFileSync(join(instance, ARCHIVE, runId, DELIVERY_FILE), JSON.stringify(line) + '\n');
       appendFileSync(join(instance, LEDGER), `${body.recordedAt.slice(0, 10)} BATCH ${runId} DELIVERY ${state}${ref ? ` (${plain(ref)})` : ''}: ${evidence.verified ? `verified (${evidence.method}), its ${shas.length} commit(s) are on ${evidence.remoteRef} at ${evidence.tip.slice(0, 8)}` : evidence.by}${note ? `; ${plain(note)}` : ''}.\n`);
     }, join(ARCHIVE, runId, DELIVERY_FILE));

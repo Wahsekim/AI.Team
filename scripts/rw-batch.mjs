@@ -43,6 +43,7 @@
 //   the kit cannot match (--ref and --note required), is the PM's statement. The next "before" is refused
 //   while the newest settled batch that committed is neither merged nor abandoned (--note required).
 //   --after names the last record the caller read, by the start of its digest, or none: another one by now is a refusal.
+//   With it, a push after a failed pipeline must hold another commit than the push that failed.
 // review-brief --reviewer <reviewer> --instance <instance-root> [--ticket <id> ...]
 //   For a batch in review: runs the confirmed verification commands, prints the reviewer's brief and records it,
 //   sealed, in rw-batch-review-<reviewer>.json. --ticket adds an elective review, which binds like a required one.

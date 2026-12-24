@@ -27,8 +27,13 @@ export function deliveryIn(words) {
   return delivery.note !== undefined && delivery.merged === undefined ? null : { delivery, argv };
 }
 
-// Whether the ref of --merged names a branch, as `deliver` reads it, by a name no branch has. A merge request may hold a slash too.
-export const misnamed = (instance, ref) => typeof ref === 'string' && ref.includes('/') && !isBranch(ref) && (remotesOf(productOf(instance)) ?? []).includes(ref.split('/')[0]);
+// What is wrong with a ref of --merged that no branch can have: 'malformed' when it names a remote, as `deliver` reads it, 'unread' when
+// the remotes cannot be listed. A merge request may hold a slash too.
+export function misnamed(instance, ref) {
+  if (typeof ref !== 'string' || !ref.includes('/') || isBranch(ref)) return null;
+  const remotes = remotesOf(productOf(instance));
+  return remotes === null ? 'unread' : remotes.includes(ref.split('/')[0]) ? 'malformed' : null;
+}
 
 const typed = (o, name) => name === 'merged' ? ['--merged', ...(o.merged === true ? [] : [o.merged]), ...(o.note === undefined ? [] : ['--note', o.note])] : [`--${name}`, o[name]];
 // What the line that goes on says of the delivery: the arguments not on record yet, or after a failed pipeline the push that must follow.

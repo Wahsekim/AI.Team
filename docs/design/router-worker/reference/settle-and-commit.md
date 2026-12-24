@@ -545,8 +545,10 @@ exits 2.
 
 `--after` names the last record the caller read: the first 8 characters of its
 digest, or `none` for an empty log. `deliver` reads the log again and appends
-under one lock, and refuses when another record is the last by then. `finish`
-always gives it. By hand it may be left out.
+under one lock, and refuses when another record is the last by then. With
+`--after`, a push after a failed pipeline must hold another commit than the
+push that failed, whatever name its branch has. `finish` always gives it. By
+hand it may be left out.
 
 **`before` waits for it.** The newest settled batch that committed (by
 `openedAt`) must have a final state, or `before` refuses with

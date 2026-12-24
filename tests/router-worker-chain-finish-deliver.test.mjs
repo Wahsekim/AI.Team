@@ -19,15 +19,16 @@ const deliver = (f, runId, state, ...more) => cli(f, ['kit/scripts/rw-batch.mjs'
 const together = (f, runId, words) => Promise.all([0, 1].map(() => new Promise(done => {
   spawn(process.execPath, finishLine(f, runId, ...words), { cwd: f.root, stdio: 'ignore', env: { ...process.env, CLAUDE_CONFIG_DIR: f.base } }).on('close', done);
 })));
-// A `git` first in PATH that notes each lookup of a remote branch by `finish` itself, not by the commands it runs, and fails it while `broken` exists.
+// A `git` first in PATH that notes each lookup of a remote branch by `finish` itself, not by the commands it runs, fails it while `broken` exists, and runs `moves` right after it.
 function watched(f) {
-  const bin = join(f.base, 'bin'), log = join(f.base, 'lookups'), broken = join(f.base, 'broken'); mkdirSync(bin);
+  const bin = join(f.base, 'bin'), log = join(f.base, 'lookups'), broken = join(f.base, 'broken'), moves = join(f.base, 'moves'); mkdirSync(bin);
   writeFileSync(join(bin, 'git'), `#!/bin/sh
-case "$*" in *rev-parse*refs/remotes/*) case "$(ps -o args= -p $PPID)" in *" finish "*) echo "$*" >> "${log}"; [ ! -e "${broken}" ] || exit 128;; esac;; esac
+case "$*" in *rev-parse*refs/remotes/*) case "$(ps -o args= -p $PPID)" in *" finish "*) echo "$*" >> "${log}"; [ ! -e "${broken}" ] || exit 128
+  if [ -e "${moves}" ]; then PATH="\${PATH#*:}"; git "$@"; found=$?; . "${moves}"; exit $found; fi;; esac;; esac
 PATH="\${PATH#*:}" exec git "$@"
 `, { mode: 0o755 });
   const run = (runId, ...more) => { rmSync(log, { force: true }); return cli(f, finishLine(f, runId, ...more), { CLAUDE_CONFIG_DIR: f.base, PATH: `${bin}${delimiter}${process.env.PATH}` }); };
-  return { run, lookups: () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').length : 0, fail: on => on ? writeFileSync(broken, '') : rmSync(broken) };
+  return { run, lookups: () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').length : 0, fail: on => on ? writeFileSync(broken, '') : rmSync(broken), then: (...words) => writeFileSync(moves, `git -C "${f.product}" ${words.join(' ')}\n`) };
 }
 const ended = (run, status, words) => { assert.equal(run.status, status, said(run)); assert.match(bounded(run), words); return run; };
 
@@ -128,6 +129,18 @@ test('a branch Git cannot resolve is no new push, and only a --pushed after a fa
   ended(git.run(runId), 2, /STOPPED at pipeline/); assert.equal(git.lookups(), 0);
 });
 
+test('a branch that is back at the failed commit when deliver reads it is no new push', async t => {
+  const { f, runId, run, states } = await settled(t), shim = watched(f), failed = ['pushed', 'pipeline-failed']; push(f); ended(run(...PUSHED, ...FAILED), 2, /pipeline-failed/);
+  const { tip } = records(f, runId)[0].evidence, log = readFileSync(fileOf(f, runId)), refused = (name, ...moves) => {
+    shim.then(...moves); const back = ended(shim.run(runId, '--pushed', name, '--merged'), 2, /FAILED at pushed \(exit 2\)/);
+    assert.match(back.stderr, /the commit whose pipeline failed[\s\S]*git fetch[\s\S]*finish again/); assert.equal(shim.lookups(), 1); assert.deepEqual(readFileSync(fileOf(f, runId)), log, name); };
+  fixed(f); refused('origin/work', 'update-ref', 'refs/remotes/origin/work', tip);
+  git(f.product, 'fetch', '-q', 'origin'); git(f.product, 'push', '-q', 'origin', `${tip}:refs/heads/old`); git(f.product, 'remote', 'set-head', 'origin', 'work');
+  refused('origin/HEAD', 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/old');
+  const last = digest8(records(f, runId).at(-1)), direct = deliver(f, runId, 'pushed', '--ref', 'origin/HEAD', '--after', last); assert.equal(direct.status, 2, said(direct)); assert.deepEqual(states(), failed);
+  const byHand = deliver(f, runId, 'pushed', '--ref', 'origin/HEAD'); assert.equal(byHand.status, 0, said(byHand)); assert.deepEqual(states(), [...failed, 'pushed']);
+});
+
 test('two of the same finish at once append one record', async t => {
   const { f, runId, run, states } = await settled(t); push(f); ended(run(...PUSHED), 0, /done now/); const before = readFileSync(fileOf(f, runId));
   for (let round = 0; round < 3; round++) { writeFileSync(fileOf(f, runId), before); assert.ok((await together(f, runId, PASSED)).includes(0)); assert.deepEqual(states(), ['pushed', 'pipeline-passed']); }
@@ -154,6 +167,14 @@ test('a malformed branch is a usage error, and a merge request that holds a slas
     const run = cli(f, [...line, ...more], { CLAUDE_CONFIG_DIR: f.base }); assert.deepEqual([run.status, run.stdout], [1, ''], more.join(' ')); assert.match(run.stderr, /^usage:/); }
   assert.equal(f.tree(), tree);
   ended(cli(f, [...line, '--merged', 'https://forge.example/team/app/12', '--note', 'squashed'], { CLAUDE_CONFIG_DIR: f.base }), 0, /merged +done now/);
+});
+
+test('with the remotes of the product unreadable, a --merged that may be a malformed branch is refused with that reason', async t => {
+  const { f, run, states } = await settled(t), profile = join(f.root, 'profiles/team-mode.json'), mode = JSON.parse(readFileSync(profile, 'utf8')), folder = join(f.base, 'no-repository'); mkdirSync(folder);
+  mode.spec.project.productRoot = folder; writeFileSync(profile, JSON.stringify(mode)); const tree = f.tree();
+  const refused = run('--merged', 'origin/topic..bad', '--note', 'x'); assert.deepEqual([refused.status, refused.stdout], [2, ''], said(refused));
+  assert.match(refused.stderr, /remotes of the product could not be read[\s\S]*Nothing was run/); assert.deepEqual(states(), []); assert.equal(f.tree(), tree);
+  ended(run('--merged', 'MR 12', '--note', 'x'), 0, /merged +done now/); assert.deepEqual(states(), ['merged']);
 });
 
 test('a failure given after a recorded pass prints lines that work as typed, none with --merged', async t => {
