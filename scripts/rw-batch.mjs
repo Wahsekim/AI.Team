@@ -103,7 +103,7 @@
 //   replaces it. queued also prints the ticket content to complete: title, goal, acceptance and `origin`. A ticket with an origin
 //   is reviewed by the Architect on every path it changes; before refuses one whose candidate is not queued, and a fourth ticket of a scan.
 // plan-check DRAFT.json --instance <instance-root>   (the draft may also come last)
-//   Runs every check of before that needs only the draft, the team's profiles and the kit (batch-draft.mjs), and the plan checks of profiles/plan-checks.json (batch-reference.md, "Plan checks"), and prints each
+//   Runs every check of before that needs only the draft, the team's profiles and the kit, and those for an open escalation and an unfinished review (batch-draft.mjs), and the plan checks of profiles/plan-checks.json (batch-reference.md, "Plan checks"), and prints each
 //   rule's mode, whether it applied and its findings, `briefs`, the length of each ticket's briefs against the limit, and `review`, the estimate of each reviewer call the draft needs. Writes nothing. Its own exit codes, a contract: 0 no finding or hints
 //   only, 1 a rule in refuse mode found something (each on stderr as "PLAN_CHECK_REFUSED <rule> <ticket>: ...") or before would refuse the draft (each on stderr as before's code and reason, "BATCH_REFUSED ..."), 2 wrong arguments, a draft that cannot be read or a malformed configuration.
 // attest ATTESTATION.json --instance <instance-root> --observer "<who>" --coverage <attended|partial|unknown> [--q3 "<event>" ...] [--q4 "<event>" ...] [--notes "<text>"] [--run <run id>]
