@@ -95,7 +95,7 @@
 //   is reviewed by the Architect on every path it changes; before refuses one whose candidate is not queued, and a fourth ticket of a scan.
 // plan-check DRAFT.json --instance <instance-root>   (the draft may also come last)
 //   Runs every check of before that needs only the draft, the team's profiles and the kit (batch-draft.mjs), and the plan checks of profiles/plan-checks.json (batch-reference.md, "Plan checks"), and prints each
-//   rule's mode, whether it applied and its findings, and `review`, the estimate of each reviewer call the draft needs. Writes nothing. Its own exit codes, a contract: 0 no finding or hints
+//   rule's mode, whether it applied and its findings, `briefs`, the length of each ticket's briefs against the limit, and `review`, the estimate of each reviewer call the draft needs. Writes nothing. Its own exit codes, a contract: 0 no finding or hints
 //   only, 1 a rule in refuse mode found something (each on stderr as "PLAN_CHECK_REFUSED <rule> <ticket>: ...") or before would refuse the draft (each on stderr as before's code and reason, "BATCH_REFUSED ..."), 2 wrong arguments, a draft that cannot be read or a malformed configuration.
 // attest ATTESTATION.json --instance <instance-root> --observer "<who>" --coverage <attended|partial|unknown> [--q3 "<event>" ...] [--q4 "<event>" ...] [--notes "<text>"] [--run <run id>]
 //   Writes the PM's attestation of the run for reconcile-run.mjs --monitoring: the run id and the interval, from before to after, from
@@ -171,7 +171,7 @@ if (process.argv[2] === 'plan-check') {
   const fail = async reason => { console.error(reason); await leave(2); };
   if (!file || !root || root.startsWith('--') || extra.length) await fail(usage());
   let draft; try { draft = JSON.parse(readFileSync(file, 'utf8')); } catch { await fail(`${file} is not readable JSON`); }
-  const { refusals, review, notChecked } = await draftRefusals(resolve(root), draft);
+  const { refusals, briefs, review, notChecked } = await draftRefusals(resolve(root), draft);
   for (const refusal of refusals) console.error(`${refusal.code} ${refusal.message}`);
   if (!draftReadable(draft)) await fail(`${file} is not a batch draft: tickets, each with an id, a goal, acceptance, paths and optionally dependsOn`);
   const loaded = loadPlanChecks(resolve(root));
@@ -179,7 +179,7 @@ if (process.argv[2] === 'plan-check') {
   // The product root, as before finds it; a profile that cannot be read leaves only the rules that need it out.
   let productRoot; try { productRoot = JSON.parse(readFileSync(join(resolve(root), 'profiles/team-mode.json'), 'utf8')).spec?.project?.productRoot; } catch { productRoot = undefined; }
   const checks = runPlanChecks(draft.tickets, loaded.config, typeof productRoot === 'string' ? productRoot : undefined);
-  print({ planChecks: checks, ...(review ? { review } : {}), ...(notChecked ? { notChecked } : {}) });
+  print({ planChecks: checks, ...(briefs ? { briefs } : {}), ...(review ? { review } : {}), ...(notChecked ? { notChecked } : {}) });
   for (const line of refusedLines(checks)) console.error(`${REFUSED} ${line}`);
   await leave(refusals.length || refusedLines(checks).length ? 1 : 0);
 }

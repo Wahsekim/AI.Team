@@ -8,7 +8,8 @@ import { reviewHistory, estimateReport } from './review-estimate.mjs';
 import { unindexedLessons, LESSONS_FILE } from './lessons.mjs';
 import { originFormProblem, scanTicketsProblem } from './scan-decisions.mjs';
 import { checkOnlyResumeProblem } from './batch-check-only.mjs';
-import { compile } from './compile.mjs';
+import { compile, BRIEF_LIMIT_EXCEEDED } from './compile.mjs';
+import { runsAgain, briefLengths } from './brief-lengths.mjs';
 import { draftRun, planOf } from './run-args.mjs';
 import { RULE_FILES } from './worker-rules.mjs';
 import { Refusal, need, gather, needNone, each } from './refusals.mjs';
@@ -43,9 +44,12 @@ function packagedOf({ instance, productRoot, batch }) {
 // What only before knows (the HEAD, the wrappers, the rules' text), stood in for by the shortest valid value: a size reported from them is never more than the real one.
 const WRAPPERS = { exec: 'e', check: 'c', guard: 'g' };
 const RULES = Object.fromEntries(Object.entries(RULE_FILES).map(([name, path]) => [name, { path, digest: bytesDigest('-'), text: '-' }]));
-const previewsOf = ({ instance, batch, entries, ...given }) => {
-  const shared = { ...given, batch, rules: RULES, wrappers: WRAPPERS, product: { head: '0'.repeat(40) }, searchScript: searchScriptOf(join(instance, 'kit')), allPaths: [...new Set(batch.tickets.flatMap(ticket => ticket.paths))].sort() };
-  return entries.filter(Boolean).map(({ ticket, pkg }) => ({ ticket, preview: compile(inputOf(ticket, { ...shared, gitCommands: gitCommandsOf(ticket), pkg }), { methodBundle: given.bundle, standingBatch: true }) }));
+const previewsOf = ({ instance, batch, entries, records, ...given }) => {
+  const shared = { ...given, batch, rules: RULES, wrappers: WRAPPERS, product: { head: '0'.repeat(40) }, searchScript: searchScriptOf(join(instance, 'kit')), allPaths: [...new Set(batch.tickets.flatMap(ticket => ticket.paths))].sort() }, againOf = runsAgain({ instance, productRoot: given.productRoot, records });
+  return entries.filter(Boolean).map(({ ticket, pkg }) => {
+    const again = againOf(ticket), input = inputOf(ticket, { ...shared, gitCommands: gitCommandsOf(ticket), resumedPaths: again.resumedPaths, ranBefore: again.ranBefore, pkg });
+    return { ticket, again, limit: input.policy.maxBriefChars, preview: compile(input, { methodBundle: given.bundle, standingBatch: true }) };
+  });
 };
 export const dependsOnOf = (tickets, ticket) => (ticket.dependsOn ?? []).map(id => tickets.find(other => other.id.toLowerCase() === id.toLowerCase())?.id).filter(Boolean);
 // Compiled for no ticket: the item the engine judges the run's fields with when no brief compiles.
@@ -101,9 +105,9 @@ export const DRAFT_CHECKS = {
       need(Boolean(ticket.checkOnly) === Boolean(owner.checkOnly), `Tickets ${owner.id} and ${ticket.id} share ${path}: they run check-only together or not at all. Give checkOnly to both, or leave it out of both`);
     }
   },
-  // In before, the compile inside freezeRun, which stops at the first ticket; the compiler's sentence names no ticket.
+  // In before, the compile inside freezeRun, which stops at the first ticket; only the compiler's sentence on a brief's length names the ticket.
   compiles: ({ batch, previews }) => {
-    const found = previews.flatMap(({ ticket, preview }) => gather(() => compiled(preview.errors)).map(({ message, code }) => SHARED_FIELD.test(preview.errors[0].field) || batch.tickets.length === 1 ? { message, code } : { message: `${message} (ticket ${ticket.id})`, code }));
+    const found = previews.flatMap(({ ticket, preview }) => gather(() => compiled(preview.errors)).map(({ message, code }) => SHARED_FIELD.test(preview.errors[0].field) || preview.errors[0].code === BRIEF_LIMIT_EXCEEDED || batch.tickets.length === 1 ? { message, code } : { message: `${message} (ticket ${ticket.id})`, code }));
     needNone(found.filter(({ message }, i) => found.findIndex(other => other.message === message) === i).map(({ message, code }) => new Refusal(message, code)));
   },
   // In before, the checks of freezeRun after the compile. A run id that is not plain is refused by its own check.
@@ -122,7 +126,7 @@ function teamOf(instance) {
   try { return { profile, productRoot, limits: teamLimits(instance, profile) }; } catch (error) { if (!(error instanceof Refusal)) throw error; return { problem: error.message }; }
 }
 
-// For plan-check: `{ refusals }` of a draft, `review` with the estimate of each reviewer it flags, and `notChecked` when the team's profile leaves checks out. The checks after the form read a draft whose form holds.
+// For plan-check: `{ refusals }` of a draft, `briefs` with the length of each ticket's briefs, `review` with the estimate of each reviewer it flags, and `notChecked` when the team's profile leaves checks out. The checks after the form read a draft whose form holds.
 export async function draftRefusals(instance, batch) {
   let bundle, choices, records;
   const form = gather(() => { bundle = verifiedMethods(); choices = methodChoices(bundle); records = recordsOf(instance, archivesOf(instance)); DRAFT_CHECKS.form({ batch, archived: ticketsOf(records), choices }); });
@@ -139,8 +143,8 @@ export async function draftRefusals(instance, batch) {
   // The tickets whose package holds are compiled whatever the others lack; the packages check has reported those.
   let entries = [];
   gather(() => { entries = packagedOf(given).entries; });
-  const frozen = { ...given, previews: previewsOf({ ...given, entries }) };
+  const frozen = { ...given, previews: previewsOf({ ...given, entries, records }) };
   refusals.push(...gather(() => compiles(frozen)));
   try { await run(frozen); } catch (error) { if (!(error instanceof Refusal)) throw error; refusals.push(...each(error)); }
-  return { refusals, ...(review ? { review: estimateReport(reviewOf(batch, review, team.limits.authorizationPerReviewerCall, history, routed)) } : {}) };
+  return { refusals, briefs: briefLengths(frozen.previews), ...(review ? { review: estimateReport(reviewOf(batch, review, team.limits.authorizationPerReviewerCall, history, routed)) } : {}) };
 }

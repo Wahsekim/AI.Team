@@ -136,8 +136,10 @@ and the team's profiles ("What `plan-check` reports"), and writes nothing.
   is in the record only when a ticket has such an item. It only ever hints.
 - `worker-report`: an acceptance item that rests on the worker's own runs or
   report ("negative control, run by the worker", "the worker reports the
-  result", "passes in five runs of the worker"), named by ticket and item
-  number. Neither the checker nor a reviewer receives the worker's report, so
+  result", "passes in five runs of the worker", "the worker's summary lists",
+  "the hand-back names"), named by ticket and item number, with the item's first
+  120 characters. The checker proves an item by a command it ran or by file and
+  line of the product. Neither it nor a reviewer receives the worker's report, so
   the item would hold the ticket as unproven or fail its review: write it as a
   verification command of the ticket, or drop it. The rule reads prose, so it
   is a hint only: a product with a worker of its own may get a hint that does
@@ -158,7 +160,7 @@ when the mode is `off`, the rule found no ticket to judge, or `read-first-missin
 per rule, over the batches whose record holds it, the batches where it applied, those with a finding and the findings:
 the evidence for moving a rule from `hint` to `refuse`.
 
-`plan-check` prints `{planChecks}` in the same shape, with `review` ("What `plan-check` reports"). Its exit codes are a
+`plan-check` prints `{planChecks}` in the same shape, with `briefs` and `review` ("What `plan-check` reports"). Its exit codes are a
 contract: 0 no finding or hints only, 1 a rule in `refuse` mode found
 something or `before` would refuse the draft, 2 wrong arguments, a draft that cannot be read (not JSON, or a
 ticket without an id, a goal, acceptance or paths) or a malformed
@@ -183,6 +185,8 @@ which appends its sample last.
 - an output estimate over the allowance per ticket or at the stop line;
 - an input estimate over `authorizationPerTicket`, and any other text or path
   the brief compiler refuses;
+- an exec or check brief over 20000 characters (`maxBriefChars`), with the
+  ticket, the duty, the length and the limit;
 - an `origin` of another shape, or more than three tickets of the draft from one
   scan;
 - a reviewer call estimated to reach `authorizationPerReviewerCall` with two
@@ -199,9 +203,8 @@ which appends its sample last.
   not a whole number or is over the engine's cap;
 - tickets whose briefs alone pass the bound of the engine's arguments
   (`ARGS_TOO_LARGE`). The sizes it prints are the least `before` would find:
-  `before` adds the workers' rules, and to the brief of a resumed ticket what an
-  earlier run left for it, so a draft close to the bound can pass here and be
-  refused there;
+  `before` adds the workers' rules, so a draft close to the bound can pass here
+  and be refused there;
 - a `profiles/review.json`, `profiles/packages.json` or
   `profiles/external-reviewer.json` that is not valid, and a product path that a
   quoted shell command cannot hold.
@@ -209,9 +212,10 @@ which appends its sample last.
 A draft with a problem of its form gets the form problems and the plan checks
 alone. The other checks read a draft whose form holds, so run `plan-check` again
 once the form is corrected. `before` stops at the first ticket the brief
-compiler refuses, and its sentence names no ticket. `plan-check` reports each
-ticket the compiler refuses. In a draft of several tickets it puts the ticket's
-id in brackets after the compiler's sentence, so its line begins with the
+compiler refuses. Its sentence names the ticket for a brief over the limit and
+for nothing else. `plan-check` reports each
+ticket the compiler refuses. In a draft of several tickets it puts the id of a
+ticket the sentence does not name in brackets after the compiler's sentence, so its line begins with the
 sentence of `before` and is longer by that id. A refusal that reads the batch or
 the team (its policy, baseline or catalog) is the same for every ticket: it is
 reported once and carries no id. The size it gives for the
@@ -221,6 +225,36 @@ would use. When `profiles/team-mode.json` is not a complete profile, or `before`
 would refuse its limits (not valid, incomplete, or not the ones the owner last
 confirmed), only the form and the plan checks run, and the output says why in
 `notChecked`.
+
+The output also holds `briefs`, for a draft that passes and for one that is
+refused: `{limit, lines}`, with one line per ticket whose package holds. A line
+gives the characters of the exec and of the check brief, the limit, and the
+longer of the two as a percentage of it, rounded up:
+`T-01: exec 16830, check 16231 of 20000 characters each (85%)`. The lengths are
+those of the briefs `before` would freeze. The rest of the line says which run
+was counted:
+
+- `first run`: the ticket has no `resume` and no earlier run in the archive. The
+  line gives the least a run again would add, so leave that room in a ticket
+  close to the limit. A replan of full length adds about 600 characters more.
+- `a run again, counted with what the earlier run left`: the count holds the
+  paths of the resumed patch, the earlier runs and the `replan`.
+- `a run again, not counted: ...`: the patch cannot be used, the patch or
+  another saved patch cannot be read (the line then gives the system's error
+  code), or the ticket ran before and carries no `replan`. `before` refuses the ticket for that, and the length is
+  the least it can be.
+
+A ticket the compiler refuses for another reason has no lengths, and its line
+says so. The count of a run again reads the archive, the patch and the product's
+HEAD at the time `plan-check` runs. A batch closed, a patch changed or a commit
+made before `before` can change it. For a ticket with `resume`, `plan-check`
+asks Git whether the patch applies (`git apply --numstat`, `--summary` and
+`--check`, and `git check-ignore`), as `before` does. Git changes no file for
+these, and a clean filter the product configures is run by them and can do what
+it is written to do. A path that is in `readFirst` and in the patch is named
+once in the brief, so resuming a patch can add less to exec than its note and
+its paths together. `briefs` is left out when the draft has a
+problem of its form and with `notChecked`.
 
 The output also holds `review`, for a draft that passes and for one that is
 refused: `{authorization, reviewers, lines, warnings}`. `reviewers` has one entry
@@ -242,8 +276,9 @@ Only `before` can know these, because they can change after `plan-check`:
   escalation, and the lock;
 - the product's work tree, branch, HEAD, hooks and files, with every `moves`,
   `deletes` and `resume` that is judged against them;
-- the earlier runs of a ticket and its `replan`, and the scan decisions behind
-  an `origin`, with the tickets earlier batches took from that scan;
+- whether the earlier runs of a ticket allow it to run again and its `replan`
+  answers the latest, and the scan decisions behind an `origin`, with the tickets
+  earlier batches took from that scan;
 - the owner's confirmation of setup commands;
 - the size of the frozen arguments with the workers' rules in them, the roster's
   wrappers, and the verification commands on the base tree.
