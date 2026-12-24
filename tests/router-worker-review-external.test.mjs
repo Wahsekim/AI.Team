@@ -267,17 +267,24 @@ test('a second review --object for the same review launches nothing', async t =>
   assert.equal(r.s.callsOf().length, 2);
 });
 
-test('one lease holds from the objection to the settled continuation: another command meanwhile is refused at once and launches nothing', async t => {
+test('one lease holds from the objection to the settled continuation: another command meanwhile waits for it, and launches only then', async t => {
+  const r = await sealedExternal(t, { calls: [{ ...second(['withdrawn']), sleepMs: 3000 }, passing] }), mark = join(r.f.base, 'paused');
+  const kit = objecting(t, r, { pause: mark });
+  await until(assert, () => existsSync(mark) || r.s.callsOf().length === 2, 'the objection is recorded', 30000);
+  const other = await r.route('architect', { tickets: ['US-01'] });
+  assert.equal(r.state().calls['security-1-second'].result?.outcome, 'answered', 'the continuation settled first');
+  assert.equal(other.verdict?.provider, 'codex', JSON.stringify(other.errors ?? other.fallback));
+  assert.equal(await kit.ended, 0);
+  assert.equal(r.s.callsOf().length, 3); assert.equal(r.s.callsOf()[1].argv.at(-2), THREAD, 'the call launched before it is the continuation');
+  finalAs(await r.judge(), 'second-answer');
+});
+
+test('review waits for the continuation another command is making, and judges its settled answer', async t => {
   const r = await sealedExternal(t, { calls: [{ ...second(['withdrawn']), sleepMs: 3000 }] }), mark = join(r.f.base, 'paused');
   const kit = objecting(t, r, { pause: mark });
   await until(assert, () => existsSync(mark) || r.s.callsOf().length === 2, 'the objection is recorded', 30000);
-  const at = Date.now(), other = await r.route('architect', { tickets: ['US-01'] }), judged = await r.judge();
-  assert.ok(Date.now() - at < 2000, 'both are refused at once');
-  assert.match(refusal(other).reason, /lock on the product repository/); assert.match(refusal(judged).reason, /lock on the product repository/);
-  assert.equal(await kit.ended, 0);
-  assert.equal(r.s.callsOf().length, 2); assert.equal(r.s.callsOf()[1].argv.at(-2), THREAD, 'the one later call is the continuation');
-  assert.equal(r.state().claims['architect-1'], undefined, 'Architect claimed nothing');
   finalAs(await r.judge(), 'second-answer');
+  assert.equal(await kit.ended, 0); assert.equal(r.s.callsOf().length, 2);
 });
 
 test('a second answer is judged only against the brief its claim and its recorded call name: otherwise the command refuses and records nothing', async t => {

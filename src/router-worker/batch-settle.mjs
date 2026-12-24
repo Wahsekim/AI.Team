@@ -127,6 +127,11 @@ export function externalOf(path, runId, routed, verdicts) {
 const sumOf = (calls, name) => (calls.some(call => call.usage[name] === UNAVAILABLE) ? UNAVAILABLE : calls.reduce((total, call) => total + call.usage[name], 0));
 const externalSaid = external => (!external ? '' : external.problem ? `; external reviewer records ${external.incomplete ? 'incomplete' : 'not read'}: ${plain(external.problem)}`
   : `; external reviewer ${external.calls.length} call(s): ${sumOf(external.calls, 'input')} in, ${sumOf(external.calls, 'output')} out ${NO_USAGE.unit}`);
+// `review` is the settlement's own status; no batch settles while its review is open.
+function decisionSaid({ status, limits, findings, external }) {
+  const proposed = limits.filter(entry => Object.keys(entry.proposal ?? {}).length).map(entry => `${entry.limit} ${entry.current} to ${entry.proposal[entry.limit]}`);
+  return status === 'review' && proposed.length ? ` No review of the batch is open: "review" here says that the settlement proposes ${proposed.join(', ')}${findings.length || external?.problem ? ', beside the findings or the problem named above, which the PM reads first' : ''}. What waits is the owner's decision on the limit: the PM shows the owner the to-do that settle records for it. The next batch does not wait for that decision.` : '';
+}
 // How many of the batch's tickets were frozen with a kit method, from the choice before recorded for each; the owner adjusts method use from it.
 const methodsSelected = tickets => tickets.some(entry => entry?.methods) ? `methods selected: ${tickets.filter(entry => Object.values(entry?.methods ?? {}).some(choice => choice !== 'none')).length} of ${tickets.length} tickets`
   : 'methods selected: not recorded (the batch opened before the kit recorded them)';
@@ -224,7 +229,7 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
     keep({ instance, folder, target: at('settlement'), record, runId: batch.runId });
     // Tickets that never ran are not in the comparison: the authorization named is that of the tickets settled.
     const authorized = tickets.reduce((total, entry) => total + entry.authorizedTokens, 0), kit = reviews.filter(entry => !entry.provider);
-    try { appendFileSync(join(instance, LEDGER), `${body.settledAt.slice(0, 10)} BATCH ${batch.runId} SETTLED (${record.status}): ${settled.run.ticketTokens} token(s) on ${tickets.length} ticket(s) of ${authorized} authorized, Guardian ${settled.run.guardianTokens ?? 'not metered'}; ${kit.length ? `review ${reviewCost} token(s) on ${kit.length} reviewer call(s) of ${kit[0].authorizedTokens} authorized each${over.length ? `, over: ${over.map(entry => `${entry.reviewer} attempt ${entry.attempt}`).join(', ')}` : ''}` : reviews.length ? 'no kit reviewer call' : 'no review'}${externalSaid(external)}; run gate ${settled.run.runGate}; ${body.methods}${findings.length ? `; findings: ${findings.map(finding => finding.code).join(', ')}` : ''}${registerSaid(register)}; ${upkeepSaid({ upkeep, news })}.\n`); }
+    try { appendFileSync(join(instance, LEDGER), `${body.settledAt.slice(0, 10)} BATCH ${batch.runId} SETTLED (${record.status}): ${settled.run.ticketTokens} token(s) on ${tickets.length} ticket(s) of ${authorized} authorized, Guardian ${settled.run.guardianTokens ?? 'not metered'}; ${kit.length ? `review ${reviewCost} token(s) on ${kit.length} reviewer call(s) of ${kit[0].authorizedTokens} authorized each${over.length ? `, over: ${over.map(entry => `${entry.reviewer} attempt ${entry.attempt}`).join(', ')}` : ''}` : reviews.length ? 'no kit reviewer call' : 'no review'}${externalSaid(external)}; run gate ${settled.run.runGate}; ${body.methods}${findings.length ? `; findings: ${findings.map(finding => finding.code).join(', ')}` : ''}${registerSaid(register)}; ${upkeepSaid({ upkeep, news })}.${decisionSaid(record)}\n`); }
     catch { /* the record is written; the line is the PM's to add */ }
     return record;
   } catch (error) { return refused(error); }

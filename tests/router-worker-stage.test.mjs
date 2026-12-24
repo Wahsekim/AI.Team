@@ -8,6 +8,8 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { randomInt } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { draftTeam, verifyDraft } from '../src/router-worker/draft.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 import { stageTeam } from '../src/router-worker/stage.mjs';
@@ -63,6 +65,20 @@ test('stage materializes the draft in a new isolated copy and never writes the i
     assert.ok(result.skipped.includes(path), `${path} is reported as skipped`);
   }
   assert.equal(JSON.parse(readFileSync(join(f.staging, 'profiles/team-mode.json'), 'utf8')).launchable, false);
+});
+
+test('a validator stopped at the time limit leaves no process it started behind, and the staging copy is removed', async t => {
+  const f = instance(t), mark = `300.${process.pid}${randomInt(1e8, 1e9)}`;
+  const left = () => execFileSync('ps', ['-axww', '-o', 'pid=,stat=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n')
+    .map(line => line.trim().split(/\s+/)).filter(([, stat, ...words]) => words.join(' ') === `sleep ${mark}` && !stat.startsWith('Z')).map(([pid]) => Number(pid));
+  t.after(() => { for (const pid of left()) process.kill(pid, 'SIGKILL'); });
+  writeFileSync(join(f.kit, 'scripts/validate-team.sh'), `sleep ${mark} &\ntouch "${join(f.base, 'started')}"\nwait\n`);
+  const result = stageTeam(f.spec, f.draft, f.staging, { ...f.roots, timeoutMs: 5000 });
+  assert.match(result.errors?.[0].reason ?? '', /bash could not run/);
+  assert.ok(existsSync(join(f.base, 'started')), 'the validator had started its child');
+  for (let i = 0; left().length && i < 100; i++) await sleep(20);
+  assert.deepEqual(left(), []);
+  assert.equal(existsSync(f.staging), false);
 });
 
 test('stage reports the deployment validator verdict from the staging copy', t => {

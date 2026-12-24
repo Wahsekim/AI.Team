@@ -340,13 +340,11 @@ const sealedSaid = reviewer => `${reviewer}'s first answer is sealed as provisio
 // One command on a reviewer's review, under the judging claim and the product's command lease, from check to last write.
 // `options.leaseHeld`: the caller already holds that lease.
 export function underReview(options, run) {
-  return judging(options, () => {
-    // Read under the lease: resolve holds it while it closes the review.
-    const step = () => { const context = inReview(options); return run(context, completeOpen({ ...context, reviewer: options.reviewer })); };
-    if (options.leaseHeld) return step();
-    const { instance, batch } = inReview(options);
-    return underLease(instance, batch.productRoot, step);
-  });
+  // Read under the lease: resolve holds it while it closes the review.
+  const step = () => judging(options, () => { const context = inReview(options); return run(context, completeOpen({ ...context, reviewer: options.reviewer })); });
+  if (options.leaseHeld) return step();
+  const { instance, batch } = inReview(options);
+  return underLease(instance, batch.productRoot, step);
 }
 // ADR 0012 decision 17: a brief reaches the internal reviewer only through an internal claim while routing is on.
 const routedAway = ({ instance, batch, brief }) => routedSetting(batch.externalReviewer) !== null && currentClaim(instance, { runId: batch.runId, reviewer: brief.reviewer, attempt: brief.attempt }, brief.briefDigest)?.route !== 'internal';

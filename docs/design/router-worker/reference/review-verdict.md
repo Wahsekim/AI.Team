@@ -92,7 +92,8 @@ offline on transcript fixtures.
   usage once.
   Judgments of one team run one at a time: `review` and `review --no-answer`
   hold `rw-batch-reviews.json.lock` from reading the verdicts to writing them
-  back, and a second one waits. The lock is a folder with one claim file for
+  back, inside the product's command lease, so a second one waits up to 45
+  seconds for that lease and then refuses. The lock is a folder with one claim file for
   each process, named `<pid>.<token>`. Only the claim of a process that is gone
   is taken over, whatever its age. After five minutes behind one living process
   the waiting command refuses and names the process and the file. A lock file
@@ -272,8 +273,9 @@ is not yet shown by a live run.
   digest}`, the transcript as read then, beside the first answer's
   `transcript`.
   `review`, `review --object`, `review --no-answer`, `resolve` and `abort`
-  finish an intent they find first. Each of them holds the judging claim and
-  the product's command lease from its checks to its last write. `resolve`
+  finish an intent they find first. Each of them takes the product's command
+  lease, then the judging claim, and holds both from its checks to its last
+  write. `resolve`
   finalizes each provisional review; it is refused, with no review
   finalized, while a reviewer a flagged ticket needs has no verdict or an
   objection waits for its second answer. `abort` finalizes provisional as

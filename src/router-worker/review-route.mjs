@@ -5,7 +5,8 @@ import { instanceOf } from './roots.mjs';
 import { openBatch, Refusal } from './batch-record.mjs';
 import { causeOf } from './kit-error.mjs';
 import { plain } from './batch-files.mjs';
-import { acquireLease, releaseLease } from './lease.mjs';
+import { acquireLease, releaseLease, HOLDER_WAIT_MS } from './lease.mjs';
+import { readBoundary, stateOf } from './write-boundary.mjs';
 import { reviewBrief, briefPrompt } from './review-brief.mjs';
 import { recordedEstimate } from './review-estimate.mjs';
 import { briefsOf, verdictsOf, briefFileOf, inReview, record, lockedIn, derive, changedSince } from './review-judge.mjs';
@@ -47,7 +48,7 @@ const settingOf = (batch, testOnly) => {
 const idsOf = (route, brief) => ({ runId: route.batch.runId, reviewer: route.reviewer, attempt: brief.attempt });
 
 export async function leased(route, run) {
-  const taken = acquireLease({ teamRoot: route.instance, productRoot: route.product, command: true });
+  const taken = acquireLease({ teamRoot: route.instance, productRoot: route.product, command: true, waitMs: HOLDER_WAIT_MS });
   need(!taken.errors, `The lock on the product repository could not be taken: ${taken.errors?.[0]?.reason}. Nothing was launched`);
   try { return await run(); } finally { releaseLease({ productRoot: route.product, lease: taken.lease.digest }); }
 }
@@ -196,6 +197,8 @@ export async function routeBrief({ teamRoot, instanceRoot, reviewer, tickets = [
   const context = { teamRoot, instanceRoot, instance, batch, reviewer, setting, testOnly, product: batch.productRoot };
   try {
     return withEntry(context, await leased(context, async () => {
+      const boundary = readBoundary(instance);
+      need(boundary?.runId === batch.runId && stateOf(boundary) === 'review', 'No batch is in review in this team');
       // Decision 18: no call runs while the lease is held, so a recorded call with no result was stopped. Settled first, its
       // failure decides every route below.
       settleStopped(instance, batch.runId);

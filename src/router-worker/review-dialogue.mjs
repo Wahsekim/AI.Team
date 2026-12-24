@@ -5,7 +5,7 @@ import { VERDICTS_FILE, plain } from './batch-files.mjs';
 import { overlap } from './path-grants.mjs';
 import { intact, Refusal } from './batch-record.mjs';
 import { recordOutcomes, escalationId } from './escalations.mjs';
-import { acquireLease, releaseLease } from './lease.mjs';
+import { acquireLease, releaseLease, HOLDER_WAIT_MS } from './lease.mjs';
 import { lockedIn } from './review-judge.mjs';
 import { updateRecord } from '../dashboard/todo-store.mjs';
 import { checkItem } from '../dashboard/todo.mjs';
@@ -128,8 +128,9 @@ export function finalize({ instance, batch, after, kept, reviewer, event, answer
   return complete({ instance, batch, after, kept: next, reviewer, keptAt });
 }
 
-export function underLease(instance, productRoot, run) {
-  const taken = acquireLease({ teamRoot: instance, productRoot, command: true });
+// Taken before the judging claim, never under it: the command waited for may need that claim to end.
+export function underLease(instance, productRoot, run, { waitMs = HOLDER_WAIT_MS } = {}) {
+  const taken = acquireLease({ teamRoot: instance, productRoot, command: true, waitMs });
   need(!taken.errors, `The lock on the product repository could not be taken: ${taken.errors?.[0]?.reason}`);
   try { return run(); } finally { releaseLease({ productRoot, lease: taken.lease.digest }); }
 }
@@ -139,7 +140,9 @@ export function underLease(instance, productRoot, run) {
 // `check`: run on the verdicts as kept, before anything is written.
 // `ready`: a check run once, when a review is to be finalized, before the first is. `keptAt`: as keptOf takes it.
 export function settleOpen({ instance, batch, after, cause, check = () => {}, ready = () => {}, keptAt }) {
-  return lockedIn(instance, () => underLease(instance, batch.productRoot, () => {
+  // abort and the next before do not wait: what they cannot finalize now, a later before does.
+  const waitMs = cause === 'abort' ? 0 : HOLDER_WAIT_MS;
+  return underLease(instance, batch.productRoot, () => lockedIn(instance, () => {
     check(keptOf(instance, batch.runId, keptAt));
     const reviewers = batch.review.reviewers, done = reviewers.map(reviewer => completeOpen({ instance, batch, after, reviewer, keptAt })).filter(Boolean);
     const kept = keptOf(instance, batch.runId, keptAt), waiting = reviewers.find(reviewer => reviewStateOf(kept, reviewer) === 'objected');
@@ -151,7 +154,7 @@ export function settleOpen({ instance, batch, after, cause, check = () => {}, re
     for (const reviewer of open)
       done.push(finalize({ instance, batch, after, kept: keptOf(instance, batch.runId, keptAt), reviewer, keptAt, event: cause === 'abort' ? 'abort' : 'resolve', unavailable: 'not obtained: the batch was aborted before the second answer was judged' }));
     return done;
-  }));
+  }), { waitMs });
 }
 
 // Finishes a finalization under way for one reviewer; any command on that review runs it first.

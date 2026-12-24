@@ -239,7 +239,8 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   earlier kit recorded keeps the joined row. The last claim is the
   current one. `review-brief` holds the command lease from the reading of
   the claims to its last write, the brief and the call included, so a
-  second `review-brief` meanwhile refuses at once. A brief's claims are
+  second `review-brief` meanwhile waits up to 45 seconds and then
+  refuses. A brief's claims are
   accepted only as a valid history: `seq` 1 to n, each later claim
   superseding the one before, `route` and `provider` a known pair, and the
   brief's own `briefDigest`. Any other list refuses the command and names

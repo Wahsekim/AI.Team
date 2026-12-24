@@ -2,7 +2,7 @@ import { readFileSync, appendFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
-import { git, gitRun, acquireLease, releaseLease } from './lease.mjs';
+import { git, gitRun, acquireLease, releaseLease, HOLDER_WAIT_MS } from './lease.mjs';
 import { within } from './write-boundary.mjs';
 import { reviewGate, verdictsOf } from './review-judge.mjs';
 import { escalationsOf } from './escalations.mjs';
@@ -89,7 +89,7 @@ export function commitBatch({ teamRoot, instanceRoot, notVerified, testOnlyBase 
       ? `The kit did not verify the tree this batch would commit (${plain(verification.reason)}); nothing was committed. Run the tickets' verification commands yourself on a tree that holds only the planned commits, then commit with what you ran and what it showed as the reason: rw-batch.mjs commit --instance <instance-root> --not-verified "<reason>"; or archive the batch with: rw-batch.mjs abort --instance <instance-root>`
       : `${plan.length ? 'The kit verified the tree this batch would commit' : 'This batch plans no commit'}, so --not-verified has nothing to except; nothing was committed. Run commit without it: rw-batch.mjs commit --instance <instance-root>`);
     product = batch.productRoot;
-    const taken = acquireLease({ teamRoot: instance, productRoot: product, command: true });
+    const taken = acquireLease({ teamRoot: instance, productRoot: product, command: true, waitMs: HOLDER_WAIT_MS });
     need(!taken.errors, `The lock on the product repository could not be taken: ${taken.errors?.[0]?.reason}`);
     lease = taken.lease.digest;
 

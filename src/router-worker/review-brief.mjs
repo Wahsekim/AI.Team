@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { digest } from '../loop/contracts.mjs';
 import { instanceOf, teamFile } from './roots.mjs';
-import { gitRun, acquireLease, releaseLease } from './lease.mjs';
+import { gitRun, acquireLease, releaseLease, HOLDER_WAIT_MS } from './lease.mjs';
 import { lockedIn } from './claim-lock.mjs';
 import { readBoundary, stateOf } from './write-boundary.mjs';
 import { runCommands, confirmedOf, declaredEnv } from './run-commands.mjs';
@@ -267,11 +267,13 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
 
     const { env, reason: envChanged, ownerStep } = declaredEnv(instance, batch);
     if (envChanged) throw new Refusal(`${envChanged}. No brief was made`, {}, ownerStep);
+    const stillInReview = () => { const now = readBoundary(instance);
+      need(now?.runId === batch.runId && stateOf(now) === 'review' && !exists(join(instance, RESOLUTION_FILE)), 'The batch was resolved, or is being resolved, since this brief was asked for. No brief was made'); };
     // The check clears and adds a work tree of the product, so it runs under the lock commit holds for it.
     const locked = leaseHeld ? check => check() : check => {
-      const taken = acquireLease({ teamRoot: instance, productRoot: product, command: true });
+      const taken = acquireLease({ teamRoot: instance, productRoot: product, command: true, waitMs: HOLDER_WAIT_MS });
       need(!taken.errors, `The lock on the product repository could not be taken: ${taken.errors?.[0]?.reason}. No brief was made`);
-      try { return check(); } finally { releaseLease({ productRoot: product, lease: taken.lease.digest }); }
+      try { stillInReview(); return check(); } finally { releaseLease({ productRoot: product, lease: taken.lease.digest }); }
     };
     // A candidate the check refuses reaches no reviewer. It runs for every brief: a stored pass would not bind a changed candidate.
     const pushGate = after.commits.length ? checkPushGate(instance, batch, after, after.commits, batch.productHead, env, { words: AT_BRIEF, locked }) : null;
@@ -293,8 +295,8 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
       tickets: tickets.map(({ ticket, frozen, elective: chosenElectively, flaggedFiles, content, links }) => ({ id: ticket.id, elective: chosenElectively, goal: frozen.goal, acceptance: frozen.acceptance, changedPaths: ticket.changedPaths, flaggedFiles, content, links })),
       ruleIds: rules.map(rule => rule.id), adrs: batch.review.adrs, verification: verification.map(({ tail, ...kept }) => kept), ...(Object.keys(env).length ? { verificationEnv: env } : {}), ...(pushGate ? { pushGate } : {}), dropped, ...(retryReason ? { retryReason } : {}) });
     lockedIn(instance, () => {
-      const path = join(instance, REVIEW_FILE(reviewer)), now = readBoundary(instance);
-      need(now?.runId === batch.runId && stateOf(now) === 'review' && !exists(join(instance, RESOLUTION_FILE)), 'The batch was resolved, or is being resolved, since this brief was asked for. No brief was made');
+      const path = join(instance, REVIEW_FILE(reviewer));
+      stillInReview();
       writeFileSync(`${path}.tmp`, JSON.stringify({ schemaVersion: 1, runId: batch.runId, reviewer, entries: [...entries, record] }, null, 2) + '\n'); renameSync(`${path}.tmp`, path);
     }, RESOLUTION_FILE);
     // resolve holds the batch on a failure here while it is the latest brief of the batch, so the PM hears of it now.

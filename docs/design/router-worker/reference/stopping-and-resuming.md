@@ -4,14 +4,18 @@
 
 The lock on the product repository has two kinds of holder. A batch holds it
 across commands, from `before` to `after`; so does a disposable launch. A
-command holds it for its own length: `commit`, `resolve`, `left`, `abort`'s
+command holds it for its own length: `review-brief`, `review`, `commit`, `resolve`, `left`, `abort`'s
 removals, a change of limits and a mode switch. A command's lock names its
 process (`commandPid` in the lease file). A command that asks for the lock and
 finds a command's lock of this team whose process is gone takes it over, under
 the same lock file that serializes releases, so of two commands that find one
 dead lock exactly one takes it. A lock held by a command that still runs, by a
 batch, or by another team is refused, and the refusal says which, with the
-process id for a running command. `before` takes over a dead command's lock
+process id for a running command. `review-brief`, `review`, `resolve` and
+`commit` first wait up to 45 seconds for a running command of this team to
+release the lock, and their refusal says how long they waited. `resolve` takes
+the lock twice, so it may wait twice. The other commands are refused at once:
+what they checked before the lock may no longer hold after a wait. `before` takes over a dead command's lock
 too; the lock it takes is the batch's. A command that died holding the lock
 needs no `abort`: running a command again is the way on.
 

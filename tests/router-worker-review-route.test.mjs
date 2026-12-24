@@ -20,6 +20,7 @@ import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { VERDICTS_FILE, BATCH_FILE, AFTER_FILE, REVIEW_FILE } from '../src/router-worker/batch-files.mjs';
 import { git, afterBatch } from './fixtures/router-worker/standing-team.mjs';
 import { live, ticket, runBatch, engineRun, transcriptOf, reportOf, failing, refusal, checker, codePassed } from './fixtures/router-worker/review.mjs';
+import { leaseHolder, endsReview } from './fixtures/router-worker/lease-holder.mjs';
 import { SECRET } from './fixtures/router-worker/dialogue.mjs';
 import { setup, turn, until } from './support/codex-harness.mjs';
 import { SYNTHETIC, at } from './support/external-synthetic.mjs';
@@ -290,6 +291,16 @@ test('a report the validator refuses falls back internal with both internal atte
   internalBrief(retry, 2); assert.equal(r.claims('security', 2).at(-1).reason.code, 'final-message');
   assert.equal(r.f.judge('security', transcriptOf(r.f, retry)).outcome, 'accepted');
   assert.equal(r.s.callsOf().length, 1);
+});
+
+test('--dispatch that waited for the lease launches and claims nothing when the review ended meanwhile', async t => {
+  const r = await routed(t, { commands: GATE });
+  writeFileSync(join(r.f.base, 'gate-fails'), '');
+  assert.match((await r.route('security')).unclaimed, /Nothing launched/);
+  const ended = await leaseHolder(t, r.f, endsReview(r.f));
+  assert.match(refusal(await r.route('security', { dispatch: true }))?.reason ?? 'not refused', /No batch is in review in this team/);
+  await ended();
+  assert.deepEqual(r.claims('security'), []); assert.equal(r.s.callsOf().length, 0);
 });
 
 test('a brief whose verification failed is unclaimed and launches nothing; --dispatch routes it', async t => {

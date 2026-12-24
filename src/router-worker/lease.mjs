@@ -12,6 +12,9 @@ import { digest } from '../loop/contracts.mjs';
 const FILE = 'rw-ownership-lease.json';
 const KIND = 'router-worker-product-lease';
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
+// A tool may stop a command that says nothing for two minutes, and resolve may wait twice.
+export const HOLDER_WAIT_MS = 45000;
+const POLL_MS = 250;
 
 export function requireValue(condition, message) { if (!condition) throw Error(message); }
 export const alive = pid => { if (!Number.isSafeInteger(pid) || pid === process.pid) return false; try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
@@ -78,8 +81,23 @@ function heldReason(current, team) {
   return commandRunning(current.lease) ? `The product is locked by a command of this team that is still running (process ${commandPid})` : null;
 }
 
+const byAnotherCommand = ({ status, lease }, team) => status === 'held' && lease.teamRoot === team && lease.commandPid !== undefined && lease.commandPid !== process.pid;
+
 // `command`: the lease is this process's for its own length, and recorded with its process id.
-export function acquireLease({ teamRoot, productRoot, command = false }) {
+// `waitMs`: how long to wait for another command of this team to release it. The caller holds no lock that others wait for,
+// and checks under the lease whatever that command may have changed.
+export function acquireLease({ waitMs = 0, ...request }) {
+  // The wait is counted in polls: a machine that slept held up the holder too.
+  for (let waited = 0; ; waited += POLL_MS) {
+    const { passing, ...taken } = takeLease(request);
+    if (!taken.errors) return taken;
+    if (waited < waitMs && (passing || (waited && taken.errors[0].code === 'LEASE_BUSY'))) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, POLL_MS); continue; }
+    return waited ? { errors: taken.errors.map(error => ({ ...error, reason: `${error.reason}; this command waited ${Math.round(waited / 1000)} s for it` })) } : taken;
+  }
+}
+
+// `passing`, on a refusal: the lease is another command's of this team, or was given up since it was refused.
+function takeLease({ teamRoot, productRoot, command = false }) {
   let target, team;
   try {
     team = canonicalDirectory(teamRoot, 'Team root');
@@ -89,7 +107,8 @@ export function acquireLease({ teamRoot, productRoot, command = false }) {
     const body = { schemaVersion: 1, kind: KIND, teamRoot: team, productRoot: target.product, nonce, acquiredAt: new Date().toISOString(), ...(command ? { commandPid: process.pid } : {}) };
     target.lease = { ...body, digest: digest(body) }; target.temporary = `${target.path}.${nonce}.tmp`;
   } catch (error) { return fail('INVALID_LEASE', error.message); }
-  const held = () => fail('LEASE_HELD', heldReason(parse(target.path), team) ?? 'The product was locked by another command just now; run the command again');
+  const held = () => { const current = parse(target.path);
+    return { ...fail('LEASE_HELD', heldReason(current, team) ?? 'The product was locked by another command just now; run the command again'), passing: current.status === 'free' || byAnotherCommand(current, team) }; };
   try {
     writeFileSync(target.temporary, JSON.stringify(target.lease, null, 2) + '\n', { flag: 'wx' });
     // A hard link either creates the complete record or fails because one exists.

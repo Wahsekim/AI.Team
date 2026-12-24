@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, appendFileSync, renameSync, mkdirSync, mkd
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
-import { git, gitRun, acquireLease, releaseLease } from './lease.mjs';
+import { git, gitRun, acquireLease, releaseLease, HOLDER_WAIT_MS } from './lease.mjs';
 import { readBoundary, closeBoundary, stateOf } from './write-boundary.mjs';
 import { runCommands, confirmedOf, declaredEnv, envField } from './run-commands.mjs';
 import { BATCH_FILE, AFTER_FILE, RESOLUTION_FILE, ARCHIVE, RUN_ID, TICKET_ID, plain } from './batch-files.mjs';
@@ -227,7 +227,7 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands, read }
     const named = runs => runs.map(run => `${plain(run.command)} (${run.reviewer}'s brief ${run.attempt}: ${run.timedOut ? 'timed out' : `exit ${run.exit}`})`).join(', '), failures = named(failedAtBrief);
     need(!holding.length || batch.preexisting.length || after.left.length || reasons.some(Boolean) || heldWithoutCommit.length, `A verification command failed when the review was briefed, on a work tree that held only what would be committed: ${named(holding)}. ${ABANDON}`);
     product = batch.productRoot;
-    const taken = acquireLease({ teamRoot: instance, productRoot: product, command: true });
+    const taken = acquireLease({ teamRoot: instance, productRoot: product, command: true, waitMs: HOLDER_WAIT_MS });
     need(!taken.errors, `The lock on the product repository could not be taken: ${taken.errors?.[0]?.reason}`); lease = taken.lease.digest;
     // Another resolve may have finished between the first read and the lock.
     const current = exists(path) ? readJSON(path) : null;
