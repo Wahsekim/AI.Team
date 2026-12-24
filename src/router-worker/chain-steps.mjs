@@ -85,7 +85,7 @@ const STEPS = Object.freeze([
     done: s => briefed(s.reviews[reviewer]), stop: s => read(s.reviews[reviewer]) && judged(s.reviews[reviewer]) ? null : briefStop(s.reviews[reviewer]), ended: resolved, show: [`reviews.${reviewer}.brief.attempt`, `reviews.${reviewer}.route`] }),
   reviewer => rootStep({ name: `review-${reviewer}`, reviewer, command: 'finish', runbook: 5, applies: reviewing, argv: (s, o) => batch('review', o, '--reviewer', reviewer, '--agent', o.agents[reviewer]),
     done: s => read(s.reviews[reviewer]) && judged(s.reviews[reviewer]), stop: s => reviewStop(s.reviews[reviewer]), ended: resolved, show: [`reviews.${reviewer}.verdict.attempt`, `reviews.${reviewer}.verdict.tickets`] }),
-  rootStep({ name: 'resolve', command: 'finish', runbook: 5, applies: s => reviewing(s) && s.flagged !== false, argv: (s, o) => batch('resolve', o), done: s => read(s.resolution),
+  rootStep({ name: 'resolve', command: 'finish', runbook: 5, applies: s => reviewing(s) && s.flagged !== false, argv: (s, o) => batch('resolve', o, '--read', s.verdictsRead ?? 'unreadable'), done: s => read(s.resolution),
     stop: ({ resolution }) => read(resolution) && resolution.record.removed.length
       ? { why: resolution.record.commits.length ? 'held' : 'none-left', digest: resolution.record.digest, show: { held: resolution.record.removed, commits: resolution.record.commits } } : null, ended: archived,
     show: ['resolution.record.removed', 'resolution.record.commits', 'resolution.record.failedAtBrief'] }),

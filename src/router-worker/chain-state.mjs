@@ -10,7 +10,7 @@ import { keptOf, reviewStateOf } from './review-dialogue.mjs';
 import { archivedCommits } from './review-periodic.mjs';
 import { currentClaim } from './external-call-state.mjs';
 import { routedSetting } from './external-setting.mjs';
-import { failuresAtBriefs } from './review-resolve.mjs';
+import { failuresAtBriefs, verdictsRead } from './review-resolve.mjs';
 import { linkedEntries } from './review-entries.mjs';
 import { numberedEscalations } from './escalations.mjs';
 import { monitoringOf, recordedAttestations } from './monitoring.mjs';
@@ -42,8 +42,8 @@ function reviewOf({ instance, batch, briefs, holding, kept }, reviewer) {
     dialogue: { state: reviewStateOf(kept, reviewer), digest: kept.reviews[reviewer]?.digest ?? null } }), UNKNOWN);
 }
 // The reviewers `after` named, and each one an elective brief added.
-function reviewsOf({ instance, run, batch, after, at }) {
-  const kept = attempt(() => keptOf(instance, run.runId, at('reviews.json')), null), names = batch.review.reviewers;
+function reviewsOf({ instance, run, batch, after, kept }) {
+  const names = batch.review.reviewers;
   // briefsOf reads the root only: an archived batch is told by its verdicts.
   const briefs = Object.fromEntries(names.map(name => [name, run.open ? attempt(() => briefsOf(instance, name, run.runId), null) : []]));
   const needed = names.filter(name => after.reviews[name] || briefs[name] === null || briefs[name].length || kept?.entries.some(entry => entry.reviewer === name));
@@ -79,7 +79,8 @@ export function chainState(instance, runId) {
   // Every record is bound to the batch record: without it none can be trusted.
   const kept = sealed.batch ? sealed : {}, after = kept.after ?? null;
   const at = name => open ? join(instance, RECORDS[name]) : join(instance, ARCHIVE, run.runId, name);
-  const reviews = after ? attempt(() => reviewsOf({ instance, run, batch: kept.batch, after, at }), Object.fromEntries(Object.keys(after.reviews).map(name => [name, UNKNOWN]))) : null;
+  const verdicts = attempt(() => keptOf(instance, run.runId, at('reviews.json')), null);
+  const reviews = after ? attempt(() => reviewsOf({ instance, run, batch: kept.batch, after, kept: verdicts }), Object.fromEntries(Object.keys(after.reviews).map(name => [name, UNKNOWN]))) : null;
   const inRootFiles = [BATCH_FILE, AFTER_FILE, PROGRESS_FILE].map(file => readJSON(join(instance, file))?.runId);
   return {
     runId: run.runId, open, aborted: Boolean(kept.abandoned), batch: kept.batch ?? null,
@@ -89,6 +90,8 @@ export function chainState(instance, runId) {
     attestations: attempt(() => recordedAttestations(instance, run.runId), []),
     reconciled: attempt(() => reconciledOf(instance, run.runId, kept.result), false),
     reviewers: Object.keys(reviews ?? {}), reviews: reviews ?? {}, flagged: reviews && Object.keys(reviews).length > 0,
+    // Of the same read as `reviews`: what resolve may finalize.
+    verdictsRead: verdicts && verdictsRead(verdicts.entries),
     resolution: resolutionOf(at('resolution.json'), after),
     // Those the owner has not acknowledged: each blocks its ticket and every ticket related to it.
     escalations: attempt(() => numberedEscalations(instance).filter(item => item.open && item.entry.runIds?.includes(run.runId)).map(item => item.entry), []),

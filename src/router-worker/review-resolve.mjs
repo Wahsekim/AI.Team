@@ -12,6 +12,7 @@ import { IN_PROGRESS } from './product-state.mjs';
 import { HELD_REASONS, HELD_FOR_OWNER, DEPENDENCY_HELD, FILES_FAILED, waitingOn } from './held-reasons.mjs';
 import { treeOf, writesOutside } from './batch-verify.mjs';
 import { ticketFiles } from './ticket-files.mjs';
+import { lockedIn } from './claim-lock.mjs';
 import { reviewGate, requireJudged, verdictsOf, briefsOf, finalOf } from './review-judge.mjs';
 import { settleOpen } from './review-dialogue.mjs';
 import { toldOwner } from './owner-step.mjs';
@@ -40,6 +41,19 @@ export function failuresAtBriefs(briefs) {
   // Only a brief that ran every frozen command can clear an earlier failure (no command run proves nothing); a later failure, complete or not, stands.
   const latest = ordered.findLastIndex(brief => brief.verification?.length && !brief.dropped?.length);
   return { failedAtBrief: ordered.flatMap(failing), holding: ordered.slice(Math.max(0, latest)).flatMap(failing) };
+}
+// What resolve finalizes is the latest verdict of each reviewer. One value stands for that set, for a caller to say what it
+// read; the finalizations resolve writes itself leave it as it is.
+const recorded = entries => entries.filter(entry => entry.finalizes !== 'resolve');
+export function verdictsRead(entries) {
+  const latest = new Map(recorded(entries).map(({ reviewer, attempt, digest: verdict }) => [reviewer, { reviewer, attempt, verdict }]));
+  return digest([...latest.values()].sort((a, b) => a.reviewer < b.reviewer ? -1 : 1)).replace('sha256:', '').slice(0, 8);
+}
+// The verdicts are kept in the order they came, so those after the part the caller read are the ones it has not seen.
+function requireRead(read, entries) {
+  if (read === undefined || read === verdictsRead(entries)) return;
+  const all = recorded(entries), seen = all.findLastIndex((_, i) => verdictsRead(all.slice(0, i)) === read), late = seen === -1 ? [] : [...new Set(all.slice(seen).map(entry => entry.reviewer))];
+  need(false, `${late.length ? `A verdict was recorded by ${late.map(plain).join(' and ')} meanwhile` : 'The verdicts are not those the caller read: one was recorded or changed meanwhile'}, so the batch was not resolved. Run the same finish again: it reads every verdict as it is now`);
 }
 export const resolving = resolution => resolution?.stage === 'batch-resolving' && alive(resolution.pid);
 
@@ -187,9 +201,11 @@ function heldAfterVerification(commits, first, verification) {
   return commits.slice(changedAt === -1 ? first + 1 : Math.min(first + 1, changedAt));
 }
 
-export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
+// `read`: the verdicts the caller read, as verdictsRead gives them; any other set by now is refused.
+export function resolveBatch({ teamRoot, instanceRoot, run = runCommands, read }) {
   let lease = null, product;
   try {
+    need(read === undefined || /^[0-9a-f]{8}$/.test(read), '--read is the first 8 characters of the digest of the verdicts read');
     const { instance, batch } = openBatch(teamRoot, instanceRoot), after = readJSON(join(instance, AFTER_FILE)), path = join(instance, RESOLUTION_FILE);
     need(intact(after, 'batch-closed') && after.batchDigest === batch.digest, `The batch is not closed, or ${AFTER_FILE} was changed or belongs to another batch. ${ABANDON}`);
     const kept = exists(path) ? readJSON(path) : null;
@@ -199,12 +215,14 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
     need(boundary && ((stateOf(boundary) === 'review' && boundary.runId === batch.runId) || (kept && (boundary.periodic || stateOf(boundary) === 'closed'))), 'No batch is in review in this team: resolve follows the reviews of a flagged batch');
     // ADR 0012, decision 5: resolve finalizes each provisional review, before the verdicts are read, and only once no reviewer
     // is still to judge: a refusal leaves the PM its objection to every provisional review.
-    if (!kept) settleOpen({ instance, batch, after, cause: 'resolve', ready: () => requireJudged(instance, batch, after) });
-    const reviewsDigest = digest(verdictsOf(instance, batch.runId));
+    if (!kept) settleOpen({ instance, batch, after, cause: 'resolve', check: kept => requireRead(read, kept.entries), ready: () => requireJudged(instance, batch, after) });
+    const verdicts = verdictsOf(instance, batch.runId), reviewsDigest = digest(verdicts);
+    // Before reviewGate, which would tell the caller to resolve a verdict that came just now.
+    requireRead(read, verdicts);
     need(!kept || kept.reviewsDigest === reviewsDigest, `${RESOLUTION_FILE} was started on other verdicts than those in the team now. ${ABANDON}`);
     const { env, reason: envChanged, ownerStep } = declaredEnv(instance, batch);
     if (envChanged) throw new Refusal(`${envChanged}. Nothing was changed. ${ABANDON}`, {}, ownerStep);
-    const { reasons, heldWithoutCommit } = reviewGate(instance, batch, after);
+    const { reasons, heldWithoutCommit } = reviewGate(instance, batch, after, verdicts);
     const { failedAtBrief, holding } = failuresAtBriefs(batch.review.reviewers.flatMap(reviewer => briefsOf(instance, reviewer, batch.runId)));
     const named = runs => runs.map(run => `${plain(run.command)} (${run.reviewer}'s brief ${run.attempt}: ${run.timedOut ? 'timed out' : `exit ${run.exit}`})`).join(', '), failures = named(failedAtBrief);
     need(!holding.length || batch.preexisting.length || after.left.length || reasons.some(Boolean) || heldWithoutCommit.length, `A verification command failed when the review was briefed, on a work tree that held only what would be committed: ${named(holding)}. ${ABANDON}`);
@@ -215,6 +233,8 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
     const current = exists(path) ? readJSON(path) : null;
     if (intact(current, 'batch-resolved') && current.afterDigest === after.digest) return current;
     need(JSON.stringify(current) === JSON.stringify(kept), `${RESOLUTION_FILE} changed while this resolve waited for the lock; run resolve again`);
+    // Every command that records a verdict needs this lock too, and it is held until the review state is closed: this comparison stands to the end.
+    requireRead(read, verdictsOf(instance, batch.runId));
 
     need(git(product, 'rev-parse', 'HEAD')?.trim() === batch.productHead, `The product branch moved since the batch opened. ${ABANDON}`);
     need(git(product, 'symbolic-ref', '--short', '-q', 'HEAD')?.trim() === batch.branch, `The product repository is no longer on the batch's branch (${plain(batch.branch)}). ${ABANDON}`);
@@ -225,7 +245,8 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands }) {
     let journal = { schemaVersion: 1, stage: 'batch-resolving', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, reviewsDigest, pid: process.pid,
       removed: kept?.removed ?? [], verification: kept?.verification ?? null };
     const save = next => { journal = next; replace(path, journal); };
-    save(journal);
+    // A reviewer may have been briefed since reviewGate, and review-brief refuses once the journal is there: it records under this lock too.
+    lockedIn(instance, () => { requireJudged(instance, batch, after); save(journal); }, RESOLUTION_FILE);
     for (const entry of journal.removed) need(exists(join(instance, entry.patch)) && bytesDigest(readFileSync(join(instance, entry.patch))) === entry.patchDigest, `${plain(entry.patch)} is missing or was changed since resolve saved it. ${ABANDON}`);
 
     const commits = after.commits, pinned = id => after.tickets.find(ticket => ticket.id === id) ?? {};
