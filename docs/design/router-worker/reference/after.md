@@ -303,7 +303,7 @@ reads as before in `after`, the measures, the signals and `status`.
 
 ```text
 node kit/scripts/rw-batch.mjs close RESULT.json --instance . --observer "<who>" --coverage <attended|partial|unknown>
-     [--q3 "<event>" ...] [--q4 "<event>" ...] [--notes "<text>"] [--past <step>:<digest8>]
+     [--q3 "<event>" ...] [--q4 "<event>" ...] [--notes "<text>"] [--past <step>:<digest8> ...]
 ```
 
 `close` runs `after`, `attest`, `reconcile-run.mjs` and one `review-brief` for
@@ -312,7 +312,11 @@ checks and refusals. `--observer`, `--coverage`, `--q3`, `--q4` and `--notes`
 are the words of your attestation, as `attest` takes them. Once it is on
 record the summary shows the recorded one, and other words end `close` with
 exit 1 and the refusal of `reconcile-run.mjs`: record a dated correction, then
-give `close` the words on record. Run `close` in the background: it takes as long as the
+give `close` the words on record. Write the correction as free text: a second
+line that starts with `- Monitoring attestation <run id>:` ends every later
+`close` with exit 1. An attestation made by hand with an interval of its own,
+whose message block is missing, ends `close` at `reconcile`: run the command it
+prints, which gives no attestation file and writes what is missing. Run `close` in the background: it takes as long as the
 verification commands of `after` and of each brief, and an external review.
 
 It ends with one summary and the prompts to dispatch, each printed as
@@ -329,9 +333,9 @@ not.
 |---|---|
 | `after`: `finding`, `limit` (a proposed limit), `stuck` (a ticket's work still in the tree) | read the record, then the printed line with `--past` |
 | `after`: `all-held` | the same; `close` then attests, reconciles and ends. Then `abort`, `left`, `settle` |
-| `brief-R`: `verification-failed` | deal with the cause and brief again by hand, or go on with the brief as it stands with `--past`. After a verdict on that brief no other brief of R is made. If no later brief of the batch ran every command well, `resolve` refuses and only `abort` is left |
+| `brief-R`: `verification-failed` | deal with the cause and brief again by hand, or go on with the brief as it stands with `--past`. After a verdict that accepts the report no other brief of R is made; after a refused report or a no-answer `close` makes the next one. If no later brief of the batch ran every command well, `resolve` refuses when the tree holds only what would be committed and no ticket is held: then only `abort` is left |
 | `brief-R`: `refused`, `not-obtained` (an external answer) | open the lifecycle entry the summary quotes, then `close` again |
-| `brief-R` fails: the brief file is gone or is not the one sealed | no prompt is printed. Record the attempt with `review --no-answer`, then `close` again makes the next brief |
+| `brief-R` fails: the brief file is gone or is not the one sealed | no prompt is printed, and the summary names each other prompt that waits. Record the attempt with `review --no-answer`, then `close` again makes the next brief. When a command had failed at the lost brief, `review-brief` makes it again and spends no attempt |
 
 At the end it exits 2 for each verdict that needs you, with
 `before resolve, decide on review-R` and the reason:
@@ -346,7 +350,8 @@ At the end it exits 2 for each verdict that needs you, with
 
 `--past` names the step and the first 8 characters of the digest of the record
 that holds the stop. Another digest is refused, and `--past` never passes a
-refusal. A ticket that did not pass is no stop when its work was set aside.
+refusal. Give it once per stop: the line the summary prints keeps those you gave
+before while they are needed. A ticket that did not pass is no stop when its work was set aside.
 The summary prints the run's blockers: act on the cause of a halt. When
 `after` was done earlier, its line says that a stop was passed, counts the
 `next` lines not shown and names the record that holds them.
@@ -359,11 +364,87 @@ The summary prints the run's blockers: act on the cause of a halt. When
 | other | the code of the step that failed; 128 and the signal's number after a signal |
 
 The summary holds at most 40 lines and 6,000 characters, prompts not counted.
+A longer one is cut, and its last line says how many lines are left out and
+names `SUMMARY.txt` in the folder of the logs, which holds all of them. The
+lines to run next are kept. When they are over the bound themselves, the last
+line says that they are in that file too.
 A refusal is on standard error in the step's own words. The whole output of
 each step is in `.rw-chain/<run id>/<n>/`, which Git ignores: each `close` that
-runs a step takes the next number, so none writes over the logs of another.
+runs a step takes the next number, so none writes over the logs of another. The
+`.command` file of a step holds its command line in full.
 Those files are logs: no command reads them, except `ATTESTATION.json`, which
 `attest` writes there for `reconcile-run.mjs`. You can delete the folder.
 
 `review-brief` names no run. For an archived batch whose reviews cannot be
 read, `close` refuses to run it, and names the batch the root holds.
+
+```text
+node kit/scripts/rw-batch.mjs finish --run <run id> --instance . --session <session-dir>
+     [--review <reviewer>=<agent id> ...] [--not-verified "<reason>"] [--past <step>:<digest8> ...]
+```
+
+`finish` runs `review` for each reviewer you name, then `resolve`, `commit`,
+`measure-spawn.mjs` and `settle`. `<agent id>` is what the Agent tool returned
+for the reviewer, and `<session-dir>` the folder `measure-spawn.mjs` takes. It
+judges every review you name before it stops, so one stop shows each verdict
+that needs you. It commits with no turn of yours in between when no verdict
+holds or contests anything: each reviewer passed every ticket, with no `AMBER`,
+and every verification command passed. That includes a ticket that passed with
+a rule `not-checked`: the summary names the rule beside the ticket. `resolve`
+can run the verification commands again: allow for their time, or run it in the
+background.
+
+It runs no step of `close`: when one is not done, it names it and runs nothing.
+Run it again as you run `close`: what the records show as done is skipped, one
+commit is made per ticket and one settlement per batch. Its logs, its bound and
+its exits are those of `close`. Exit 2 is a stop or a refusal; 1 is wrong
+arguments, a fault, or `measure-spawn.mjs` that found no transcript.
+
+| It stops at | What you do |
+|---|---|
+| `review-R`: `no-verdict` | dispatch the brief and give the agent's id with `--review`, or `review --no-answer`, then `close` |
+| `review-R`: `refused` | `close` makes the next brief; give the new agent's id |
+| `review-R`: `not-obtained` | `--past`: `resolve` then holds the review's tickets |
+| `review-R`: `high-finding`, `amber` | read the finding. Contest a HIGH once with `review --object`, or go on with `--past`. An `AMBER` beside a HIGH the second answer withdrew or lowered stops again, with a digest of its own |
+| `review-R`: `objected` | get the second answer and judge it with `review`, then `finish` |
+| `review-R`: `verification-failed` | `--past` lets `resolve` judge it: it refuses as said above |
+| `resolve`: `held` | read the record, then `--past`: `commit` commits what is left |
+| `resolve`: `none-left` | every commit is held and `commit` is not run: `abort`, `left`, then `finish`, which measures and settles |
+| `measure`: `unfinished` | an agent of the session has not finished: wait and run `finish` again, or `--past` when it ended without a result or belongs to other work. When the summary cannot show every agent, the line with `--past` is only in the file it names, below the whole list |
+| `settle`: `review`, `limit` (a proposed limit) | read the settlement, then `--past`. A proposed limit is the owner's to decide, from the to-do `settle` recorded |
+
+A stop ends with your answer to it, never because a later step is done: a batch
+settled early, or delivered, still stops. Right before `resolve`, `finish` reads
+every verdict again, so it also stops at a reviewer briefed while it ran, and
+goes on when a verdict that was missing has come and needs nothing from you.
+
+`--past` is given once per stop, and the summary prints the line that holds
+them all, those you gave before included while they are needed. Each is
+compared with its record before anything runs, and nothing runs when one names
+another stop. The meter leaves no record: its stop is compared by the ids of
+the agents once it has run, and `settle` waits. A stop with no `--past` above
+cannot be passed. An agent that has not finished, or that gave no answer, stops
+`finish`. One the runtime says nothing of is a warning that names its id, and
+`finish` settles. The
+[joined line](joined-commands.md#joined-commands) for the steps by hand stops at
+both.
+
+When `commit` refuses a tree the kit did not verify, the summary gives the same
+line with `--not-verified "<reason>"`. No printed line repeats a reason you
+gave: it is in the `.command` file of `commit`. A reason given with
+`--not-verified` must fit what `resolve` left: when it held a ticket, say what
+you ran on the commits that are left. No record tells that a reason was written
+before the hold, so `finish` does not check this. `review`, `resolve` and
+`commit` name no run: `finish` refuses them for an archived batch.
+
+When the path of the instance is long and you run `finish` from another folder,
+the summary gives one `cd` line, and its other lines are run in the instance.
+
+At the end it names what is yours: the reviewer calls whose lifecycle entry is
+missing or open, the paths `left` deals with, the upkeep the settlement asks
+for, and the push with the `deliver` line that follows it. A ticket escalated
+to the owner is named there and where `resolve` holds it. When `commit` could
+not write its ledger line, or left a review place undisposed, the first line
+says `DONE with a warning of commit`, with exit 0. The dispatch of a reviewer,
+an objection, `abort`, `left`, the push and every `deliver` stay turns of
+yours.

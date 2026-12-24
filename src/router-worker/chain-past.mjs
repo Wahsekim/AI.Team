@@ -1,0 +1,20 @@
+import { FROM_OUTPUT } from './chain-steps.mjs';
+import { over, pastOf } from './chain-walk.mjs';
+import { passable } from './chain-ways.mjs';
+
+// `--past <step>:<digest8>`, as both chains take it: once per stop.
+const PAST = /^([a-z][a-z0-9-]*):[0-9a-f]{8}$/;
+const stepIn = past => past.split(':')[0];
+// `pasts` with `value`, or null when that is no --past or its step has one.
+export const withPast = (pasts, value) => PAST.test(value) && !pasts.some(past => stepIn(past) === stepIn(value)) ? [...pasts, value] : null;
+export const undoneIn = (s, o, steps) => steps.filter(step => step.applies(s) && !step.done(s, o));
+
+// Whether `past` names a stop of `steps`, those of `chain`, that --past can pass now. The meter's stop is on no record: it is compared when the meter has run, which is the next step then.
+export function fits(past, s, { chain, steps, o }) {
+  const at = steps.findIndex(step => step.name === stepIn(past)), step = steps[at];
+  if (step?.stop === FROM_OUTPUT) return !step.done(s, o) && !undoneIn(s, o, steps.slice(0, at)).length;
+  const stop = step?.stop(s);
+  return Boolean(stop && pastOf(step, stop) === past && passable(chain, stop.why));
+}
+// Whether the next command line still needs it: a stop a record ended does not.
+export const needed = (past, s, at) => fits(past, s, at) && !over({ name: stepIn(past) }, s);

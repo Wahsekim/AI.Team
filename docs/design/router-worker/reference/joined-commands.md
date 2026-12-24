@@ -46,6 +46,11 @@ review to the fallback. When a verification command failed, the command exits
 the notice before the dispatch. With the external route on it exits 2 then
 and launches nothing, also for a reviewer that route does not serve.
 
+**`finish` replaces the next line**, and each `review` before it. It stops where
+a verdict needs you: [The chained commands](after.md#the-chained-commands). The
+lifecycle entry of each reviewer call stays yours to close. Use the line when
+you run the steps by hand.
+
 **After reading every verdict**, when no ticket is rejected, you object to
 nothing, you have decided on each `AMBER`, and the latest brief of each
 reviewer came without that notice:
@@ -98,7 +103,8 @@ Without a pipeline, leave its first command out.
   line, look at each agent it names. One of this batch that still runs: wait,
   then measure again. One that ended without a result, or that belongs to other
   work, will be named each time: once you have confirmed that, run `settle` in
-  its own call.
+  its own call. The check also stops at an agent the runtime says nothing of.
+  `finish` only warns of that one, names its id, and settles.
 
 **What stays a step of its own:** the dispatch of a reviewer, an objection and
 its second answer, `--not-verified`, `abort`, `left`, anything interactive or

@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { transcriptOf, reportOf, failing } from './fixtures/router-worker/review.mjs';
-import { PAYMENTS, STRAY, GATE, json, cli, wordsOf, lineOf, close, returned, routed, pastIn, attestationIn, briefsMade, briefOf } from './fixtures/router-worker/chain.mjs';
+import { PAYMENTS, STRAY, GATE, json, cli, wordsOf, lineOf, close, returned, routed, pastIn, pastsIn, linesIn, pasted, dropping, attestationIn, briefsMade, briefOf } from './fixtures/router-worker/chain.mjs';
 import { objectReview } from '../src/router-worker/review-objection.mjs';
+import { reporterOf } from '../src/router-worker/chain-report.mjs';
 import { until } from './support/codex-harness.mjs';
 
 const BATCH = 'kit/scripts/rw-batch.mjs', RESOLVE = /After reading each verdict: resolve/, PROMPT = /^--- prompt for /m;
@@ -63,6 +64,12 @@ test('a HIGH finding may be contested or accepted; once contested, close asks fo
   assert.equal(second.status, 2); assert.match(second.stdout, /objected[\s\S]*second answer/);
   assert.doesNotMatch(second.stdout, RESOLVE); assert.doesNotMatch(second.stdout, /--object /);
   assert.notEqual(f.resolve().errors, undefined, 'resolve would refuse here');
+});
+
+test('an objection to the external reviewer is answered on its own thread: the line that judges it names no transcript', () => {
+  const s = provider => ({ open: true, reviews: { code: { verdict: { provider } } } }), { waysOf } = reporterOf({ name: 'close', runId: 'R', o: { root: '.', past: [] } });
+  const [line, own] = ['codex', undefined].map(provider => waysOf(s(provider), { stop: { why: 'objected', show: {} }, reviewer: 'code' })[0].lines.at(-1));
+  assert.match(line, /^ {2}node \S*rw-batch\.mjs review --reviewer code --instance \.$/); assert.match(own, /--transcript/);
 });
 
 test('an AMBER ticket is named, and close asks what to do with the concern and offers no objection', async t => {
@@ -180,4 +187,49 @@ test('the blockers of a halted run and the owner to-do of a refusal reach the PM
   const { f } = await returned(t, { after: true }), mode = json(f, 'profiles/team-mode.json');
   writeFileSync(join(f.root, 'profiles/team-mode.json'), JSON.stringify({ ...mode, limits: { ...mode.limits, verificationEnv: { FIXTURE: 'by hand' } } }));
   const refused = close(f); assert.equal(refused.status, 2); assert.match(refused.stdout, /FAILED at brief-code/); assert.match(refused.stderr, /ownerTodo: \S/);
+});
+
+test('a correction in the form of an attestation line ends close with the reason and the form that works', async t => {
+  const { f, runId } = await returned(t, { after: true }); assert.equal(byHand(f, { observer: 'Fixture PM', coverage: 'attended' }).status, 0);
+  const file = join(f.root, 'agents/lifecycle.md'), whole = readFileSync(file, 'utf8'), [line] = attestationIn(f);
+  writeFileSync(file, `${whole}${line.replace('attended', 'partial')}\n`); const two = close(f);
+  assert.equal(two.status, 1); assert.match(two.stderr, /carries 2 monitoring attestation lines/); assert.match(two.stdout, new RegExp(`must not start with "- Monitoring attestation ${runId}:"`)); assert.doesNotMatch(two.stdout, /only when given the words/); assert.equal(briefsMade(f), 0);
+  writeFileSync(file, `${whole}- Correction for ${runId}: coverage was partial.\n`); assert.equal(close(f).status, 0);
+});
+
+test('an attestation with its own interval and no message block is finished by the command close names', async t => {
+  const { f } = await returned(t, { after: true }), observer = 'PM; interval=a/b; coverage=full';
+  assert.equal(byHand(f, { observer, coverage: 'attended' }, { intervalStartUtc: '2026-01-01T00:00:00Z' }).status, 0);
+  rmSync(join(f.root, 'messages'), { recursive: true });
+  const words = wordsOf(f, ['--observer', observer, '--coverage', 'attended']), run = cli(f, words), way = /^ +node (kit\/scripts\/reconcile-run\.mjs .*)$/m.exec(run.stdout)?.[1];
+  assert.equal(run.status, 1); assert.match(run.stdout, /FAILED at reconcile/); assert.ok(way, run.stdout);
+  assert.equal(cli(f, way.split(' ')).status, 0); const again = cli(f, words); assert.equal(again.status, 0, again.stderr + again.stdout); assert.equal(attestationIn(f).length, 1);
+});
+
+test('a lost brief whose command had failed is made again without spending an attempt, and the prompt of the other reviewer is said to wait', async t => {
+  const { f } = await returned(t, { tickets: PAYMENTS, commands: GATE, after: true }), gate = join(f.base, 'gate-fails'); writeFileSync(gate, '');
+  const first = close(f), second = close(f, '--past', pastIn(first)); assert.match(second.stdout, /brief-code \(verification-failed\)/);
+  assert.equal(close(f, '--past', pastIn(second)).status, 0); rmSync(gate); rmSync(briefOf(f).file);
+  const lost = close(f, '--past', pastIn(second)); assert.match(lost.stdout, /FAILED at brief-code/); assert.doesNotMatch(lost.stdout, /--no-answer/); assert.match(lost.stdout, /security.*waits/);
+  assert.equal(cli(f, [BATCH, 'review-brief', '--reviewer', 'code', '--instance', '.']).status, 0);
+  const again = close(f); assert.equal(again.status, 0, again.stderr + again.stdout); assert.match(again.stdout, /code attempt 1"/); assert.match(again.stdout, /--- prompt for \S+, security/);
+});
+
+test('with two failed briefs outstanding, the line close prints keeps the --past given before: pasted in turn, the lines come to the end', async t => {
+  const { f, runId } = await returned(t, { tickets: PAYMENTS, commands: GATE, after: true }); writeFileSync(join(f.base, 'gate-fails'), '');
+  assert.match(close(f, '--past', pastIn(close(f))).stdout, /STOPPED at brief-code \(verification-failed\)/); dropping(f, 'code');
+  const first = close(f), second = pasted(f, linesIn(first, ' close ')[0]), security = pastIn(first), pasts = pastsIn(second), code = pasts.at(-1);
+  assert.match(first.stdout, /STOPPED at brief-security \(verification-failed\)/); assert.match(second.stdout, /STOPPED at brief-code \(verification-failed\)/); assert.deepEqual(pasts, ['--past', security, '--past', code]);
+  const tree = f.tree(); for (const wrong of ['brief-code:00000000', code.replace('brief-code', 'review-code')]) { const refused = close(f, '--past', security, '--past', wrong); assert.deepEqual([refused.status, refused.stdout], [2, ''], wrong); assert.match(refused.stderr, new RegExp(wrong)); }
+  const twice = close(f, '--past', code, '--past', code); assert.equal(twice.status, 1); assert.match(twice.stderr, /^usage:/); assert.equal(f.tree(), tree);
+  const done = pasted(f, linesIn(second, ' close ')[0]); assert.equal(done.status, 0, done.stderr + done.stdout); assert.equal(done.stdout.match(/^--- prompt for /gm).length, 2);
+  for (const reviewer of ['security', 'code']) assert.ok(done.stdout.includes(`"${runId} ${reviewer} attempt 1"`));
+});
+
+test('an instance path that names a file ends each chain with the same refusal, short or long', async t => {
+  const { f, runId } = await returned(t), files = ['short', 'a'.repeat(200)].map(name => join(f.base, name)); for (const file of files) writeFileSync(file, '');
+  for (const words of [['close', join(f.base, 'RESULT.json'), '--observer', 'PM', '--coverage', 'attended'], ['finish', '--run', runId, '--session', f.base]]) {
+    const [short, long] = files.map(file => cli(f, [BATCH, ...words, '--instance', file]));
+    assert.deepEqual([short.status, short.stdout], [2, '']); assert.match(short.stderr, new RegExp(`^${words[0]}: .*cannot be read`)); assert.deepEqual(long, short);
+  }
 });

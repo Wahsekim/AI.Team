@@ -10,6 +10,8 @@ import { archivedCommits } from './review-periodic.mjs';
 import { currentClaim } from './external-call-state.mjs';
 import { routedSetting } from './external-setting.mjs';
 import { failuresAtBriefs } from './review-resolve.mjs';
+import { linkedEntries } from './review-entries.mjs';
+import { numberedEscalations } from './escalations.mjs';
 import { monitoringOf, recordedAttestations } from './monitoring.mjs';
 
 // What the records of one batch say, for the steps of chain-steps.mjs. Reads only.
@@ -27,12 +29,14 @@ function resolutionOf(path, after) {
 // One reviewer's latest brief and verdict. `route`: who the brief is claimed for; a brief is dispatched to the internal reviewer
 // only with routing off or an internal claim (ADR 0012, decision 17).
 // `failedRuns`: the failed commands of its briefs that hold the batch, as resolve reads them. `calls`: the verdicts so far, by which attempts count.
+// `judged`: the attempts that were calls; a finalization is none.
 function reviewOf({ instance, batch, briefs, holding, kept }, reviewer) {
   if (!briefs || !kept) return UNKNOWN;
   const brief = briefs.at(-1) ?? null, ids = { runId: batch.runId, reviewer, attempt: brief?.attempt };
   return attempt(() => ({ state: 'read', brief, failedRuns: holding.filter(run => run.reviewer === reviewer),
     route: !brief ? null : !routedSetting(batch.externalReviewer) ? 'internal' : currentClaim(instance, ids, brief.briefDigest)?.route ?? 'unclaimed',
     calls: kept.entries.filter(entry => entry.reviewer === reviewer).length,
+    judged: kept.entries.filter(entry => entry.reviewer === reviewer && !entry.finalizes).map(entry => entry.attempt),
     verdict: finalOf(kept.entries, reviewer) ?? kept.entries.filter(entry => entry.reviewer === reviewer).at(-1) ?? null,
     dialogue: { state: reviewStateOf(kept, reviewer), digest: kept.reviews[reviewer]?.digest ?? null } }), UNKNOWN);
 }
@@ -51,6 +55,15 @@ function reconciledOf(instance, runId, result) {
   if (monitoringOf(instance, runId).status === 'missing') return false;
   const block = result.mainSessionTodo.messagesLogBlock.trimEnd(), [, date] = /^## (\d{4}-\d{2}-\d{2}) /.exec(block);
   return `\n${readFileSync(join(instance, 'messages', `${date}.md`), 'utf8')}\n`.includes(`\n${block}\n`);
+}
+
+// Each reviewer call of the batch with its lifecycle entry: 'closed', 'open as [NNN]' or 'no entry'.
+export function reviewCallsOf(instance, s) {
+  const entries = linkedEntries(instance).filter(entry => entry.id === s.runId);
+  return Object.entries(s.reviews).flatMap(([reviewer, { judged = [] }]) => judged.map(attempt => {
+    const text = entries.find(entry => entry.reviewer === reviewer && entry.attempt === attempt)?.text;
+    return { reviewer, attempt, entry: !text ? 'no entry' : /^- Status: (spawned|running)\b/m.test(text) ? `open as [${/^\d+/.exec(text)}]` : 'closed' };
+  }));
 }
 
 // The state of the batch `runId`, or of the latest one; { problem } when there is none or the batches cannot be listed.
@@ -72,6 +85,8 @@ export function chainState(instance, runId) {
     reconciled: attempt(() => reconciledOf(instance, run.runId, kept.result), false),
     reviewers: Object.keys(reviews ?? {}), reviews: reviews ?? {}, flagged: reviews && Object.keys(reviews).length > 0,
     resolution: resolutionOf(at('resolution.json'), after),
+    // Those the owner has not acknowledged: each blocks its ticket and every ticket related to it.
+    escalations: attempt(() => numberedEscalations(instance).filter(item => item.open && item.entry.runIds?.includes(run.runId)).map(item => item.entry), []),
     commit: partOf(run.records.commit, kept.commit),
     // null: the archive does not say. An abort that made no commit archives no list of them.
     committed: open ? 0 : attempt(() => kept.abandoned?.commitsMade.length === 0 ? 0 : archivedCommits(instance, run.runId).commits.length, null),
