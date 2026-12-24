@@ -43,8 +43,9 @@ function checkPart(part, { kit, reviewers }) {
     need(kinds.some(kind => KINDS.includes(kind)) && kinds.every(kind => [...KINDS, ...NARROWS].includes(kind) && list(trigger.match[kind], pattern => relativePath(pattern)) && trigger.match[kind].length > 0),
       `trigger ${trigger.id}: match holds glob or contains, and optionally not, each a non-empty list of relative patterns; exceptWord may stand beside contains`);
   }
+  const long = Array.isArray(part.rules) ? part.rules.findIndex(rule => typeof rule?.text === 'string' && rule.text.length > 500) : -1;
   need(list(part.rules, rule => shape(rule, ['id', 'reviewer', 'text']) && own(rule.id) && reviewers.includes(rule.reviewer) && text(rule.text, 500)),
-    `each rule holds an id that must ${named}, a reviewer of the kit (${reviewers.join(', ')}) and one line of text of at most 500 characters`);
+    `each rule holds an id that must ${named}, a reviewer of the kit (${reviewers.join(', ')}) and one line of text of at most 500 characters${long >= 0 ? ` (rule ${long + 1}: ${part.rules[long].text.length} given)` : ''}`);
   need(list(part.adrs, relativePath), 'adrs must list paths relative to the team folder');
 }
 const read = (path, name, fix) => {

@@ -12,7 +12,11 @@ export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export { TICKET_ID };
 // Line and paragraph separators break a line too; bidi controls make a ledger line read other than it is.
 export const UNSAFE = /[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
-export const oneLine = text => typeof text === 'string' && text.length > 0 && text.length <= 200 && text === text.trim() && !text.match(UNSAFE);
+const MAX_LINE = 200;
+export const oneLine = text => typeof text === 'string' && text.length > 0 && text.length <= MAX_LINE && text === text.trim() && !text.match(UNSAFE);
+// What a refusal adds for a text over its limit, or for each of several texts by name: the length given; nothing for a text refused for another reason.
+export const given = (text, max = MAX_LINE) => typeof text === 'string' && text.length > max ? ` (${text.length} given)` : '';
+export const givenOf = (texts, max = MAX_LINE) => { const over = texts.filter(([, text]) => given(text, max)).slice(0, 5).map(([name, text]) => `${name}: ${text.length} given`); return over.length ? ` (${over.join(', ')})` : ''; };
 const MODE_FILE = 'profiles/team-mode.json', JOURNAL = 'holiday/.switch-in-progress.json', LEDGER = 'pm-decisions.md';
 
 const refuse = (reason, code = 'BATCH_REFUSED') => ({ errors: [{ code, field: 'batch', reason }] });

@@ -3,7 +3,9 @@ import { join } from 'node:path';
 import { runCommands } from './run-commands.mjs';
 import { digest } from '../loop/contracts.mjs';
 import { changedPaths, contentOf, entriesOf, hooksOf } from './product-state.mjs';
-import { plain } from './batch-files.mjs';
+import { plain, exists } from './batch-files.mjs';
+import { isPath } from './compile.mjs';
+import { within } from './write-boundary.mjs';
 
 // "before" runs each verification command of the batch on the base tree, as "after" runs it, so that no batch is planned
 // on a command that cannot pass there. A pass is kept by command and the product's HEAD, for a clean start only: a batch
@@ -24,15 +26,22 @@ const stateOf = (productRoot, head) => { const changed = changedPaths(productRoo
   return { paths: contentOf(productRoot, changed), entries, hooks: hooksOf(productRoot).digest }; };
 const differing = (was, is) => [...new Set([...Object.keys(was), ...Object.keys(is)])].filter(path => was[path] !== is[path]).sort();
 
+// The files a failed command names that only a ticket would create. An argument counts only when it is, letter for letter, a path inside a ticket's paths.
+function notYetMade(productRoot, command, tickets) {
+  const words = [...new Set(command.split(/\s+/).map(word => word.replace(/^(['"])(.*)\1$/, '$2')))].filter(word => isPath(word));
+  const made = words.flatMap(path => { const ticket = tickets.find(entry => within(path, entry.paths)); return ticket && !exists(join(productRoot, path)) ? [{ path, id: ticket.id }] : []; });
+  return !made.length ? '' : ` The command names ${made.slice(0, 5).map(({ path, id }) => `${plain(path)}, which is in the paths of ticket ${id} and does not exist on the base tree`).join('; ')}${made.length > 5 ? '; ...' : ''}. For such a file, either have the owner confirm a command that passes on the base tree, or commit the file outside the batch first, which the outside review then reads (rw-batch.mjs outside-brief --reviewer <reviewer> --instance <instance-root>).`;
+}
+
 // Returns the refusal's reason, or null when every command passed on this tree, now or at an earlier "before".
-export function checkBase({ instance, productRoot, head, preexisting, commands, allowed, declared = {}, run = runCommands }) {
+export function checkBase({ instance, productRoot, head, preexisting, commands, allowed, declared = {}, tickets = [], run = runCommands }) {
   const clean = !preexisting.length, passes = readPasses(instance, head), env = Object.keys(declared).length ? digest(declared) : undefined;
   for (const command of commands) {
     if (clean && passes.some(pass => pass.command === command && pass.tree === null && pass.env === env)) continue;
     const was = stateOf(productRoot, head), runs = run({ productRoot, commands: [command], frozen: commands, allowed, declared });
     if (runs.errors) return runs.errors[0].reason;
     const [{ exit, timedOut, overflowed, outputDigest, tail }] = runs, is = stateOf(productRoot, head);
-    if (exit !== 0 || timedOut) return `The verification command ${plain(command)} ${timedOut ? 'timed out' : `exited with ${exit}`} on the base tree (${head.slice(0, 8)}). ${NEXT}. Its output ends with: ${plain(tail.slice(-1000).trim().replace(/\s*\n\s*/g, ' | '))}`;
+    if (exit !== 0 || timedOut) return `The verification command ${plain(command)} ${timedOut ? 'timed out' : `exited with ${exit}`} on the base tree (${head.slice(0, 8)}). ${NEXT}.${notYetMade(productRoot, command, tickets)} Its output ends with: ${plain(tail.slice(-1000).trim().replace(/\s*\n\s*/g, ' | '))}`;
     const wrote = [...new Set([...differing(was.paths, is.paths), ...(was.entries && is.entries ? differing(was.entries, is.entries) : [])])].sort();
     if (wrote.length || was.hooks !== is.hooks) return `The verification command ${plain(command)} passed on the base tree but ${wrote.length ? `wrote ${wrote.slice(0, 10).map(plain).join(', ')}${wrote.length > 10 ? ', ...' : ''}` : 'changed the repository\'s commit hooks'}, and the product is left so. "after" would find such a write in the way of its own run of the commands. Make Git ignore what the command writes, or change the command, discard the write, then run before again`;
     if (!clean) continue;

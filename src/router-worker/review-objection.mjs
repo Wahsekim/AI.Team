@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, renameSync, mkdirSync, appendFileSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
-import { plain } from './batch-files.mjs';
+import { plain, given } from './batch-files.mjs';
 import { Refusal } from './batch-record.mjs';
 import { gitRun } from './lease.mjs';
 import { underReview, briefsOf, briefFileOf } from './review-judge.mjs';
@@ -69,7 +69,7 @@ function contestedOf(objection, high, context) {
     const id = high.find(known => same(known, entry.id));
     need(id, `${plain(String(entry.id))} is not a HIGH finding of the sealed first answer (${high.join(', ') || 'none'}); only those are contested, and a checker's verdict never is`);
     need(!seen.has(id.toLowerCase()), `${id} is contested more than once`); seen.add(id.toLowerCase());
-    need(typeof entry.reason === 'string' && entry.reason.trim() && entry.reason.length <= MAX_REASON, `${id}: the reason is text of at most ${MAX_REASON} characters`);
+    need(typeof entry.reason === 'string' && entry.reason.trim() && entry.reason.length <= MAX_REASON, `${id}: the reason is text of at most ${MAX_REASON} characters${given(entry.reason, MAX_REASON)}`);
     need(Array.isArray(entry.evidence) && entry.evidence.length, `${id}: give at least one piece of evidence`);
     const quotes = entry.evidence.map((piece, n) => keysAre(piece, ['path', 'lines']) ? pathQuote(context, piece) : keysAre(piece, ['run']) ? runQuote(context, piece)
       : need(false, `${id}: evidence[${n}] is {"path", "lines"} or {"run"}`));

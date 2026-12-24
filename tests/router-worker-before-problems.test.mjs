@@ -195,5 +195,5 @@ test('a ticket whose id is no identifier is named by its position, whatever the 
 test('a title over 200 characters is told the limit that applies, 120', async t => {
   const f = live(t);
   const said = reasons(await f.before(batchOf(ticket('T-01', ['src/a.js'], { title: 'x'.repeat(201) }))));
-  assert.deepEqual(said, ['Ticket T-01: title must be one line of at most 120 characters, with no space at either end']);
+  assert.deepEqual(said, ['Ticket T-01: title must be one line of at most 120 characters, with no space at either end (201 given)']);
 });

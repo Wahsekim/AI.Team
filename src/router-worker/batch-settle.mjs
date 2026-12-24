@@ -4,7 +4,7 @@ import { digest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { settleEngineRun, Refusal as SettlementRefusal } from './launch-settle.mjs';
 import { readBoundary, stateOf } from './write-boundary.mjs';
-import { BATCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, VERDICTS_FILE, EXTERNAL_FILE, ARCHIVE, RUN_ID, oneLine, plain } from './batch-files.mjs';
+import { BATCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, VERDICTS_FILE, EXTERNAL_FILE, ARCHIVE, RUN_ID, oneLine, plain, given } from './batch-files.mjs';
 import { proposedTokens } from './batch-limits.mjs';
 import { recordedCalls } from './external-call-state.mjs';
 import { routedSetting } from './external-setting.mjs';
@@ -36,11 +36,21 @@ const intact = (value, stage) => { if (!value || typeof value !== 'object') retu
 // The batch to settle: the one that after closed and commit has not archived yet, or an archived one by its id.
 // A batch whose archive exists is settled there: what is still in the root is a clearing that did not finish.
 const ARCHIVED = { batch: 'batch.json', after: 'after.json', result: 'return.json', settlement: 'settlement.json', reviews: 'reviews.json', external: 'external.json' };
+// The step that archives the batch of this id when it is still the open one of the team; '' when it is not.
+function stillOpen(instance, runId) {
+  if (typeof runId !== 'string' || readJSON(join(instance, BATCH_FILE))?.runId !== runId) return '';
+  const after = readJSON(join(instance, AFTER_FILE)), boundary = readBoundary(instance), command = name => `rw-batch.mjs ${name} --instance <instance-root>`;
+  const step = !intact(after, 'batch-closed') ? `after has not closed it: run ${command('after RESULT.json')}`
+    : after.holdAll === true ? `Every commit of it is held: archive it with ${command('abort')}`
+      : boundary && stateOf(boundary) === 'review' && !boundary.periodic ? `Its review is not over: end it with ${command('resolve')}, then archive the batch with ${command('commit')}`
+        : `It is not committed: archive it with ${command('commit')}`;
+  return `: it is still open in this team. ${step}. Then settle it again`;
+}
 function recordsOf(instance, runId) {
   // The folder's own name, letter for letter: a file system that ignores case does not make two ids one.
   let folders; try { folders = readdirSync(join(instance, ARCHIVE)); } catch { folders = []; }
   const known = id => typeof id === 'string' && RUN_ID.test(id) && folders.includes(id), archived = id => ({ names: ARCHIVED, folder: join(instance, ARCHIVE, id), id });
-  if (runId !== undefined) { need(known(runId), 'No archived batch of that id'); return archived(runId); }
+  if (runId !== undefined) { need(known(runId), `No archived batch of that id${stillOpen(instance, runId)}`); return archived(runId); }
   need(exists(join(instance, AFTER_FILE)), 'No closed batch is waiting in this team; name an archived one with --run <run id>');
   const id = readJSON(join(instance, AFTER_FILE))?.runId;
   return known(id) ? archived(id) : { names: { batch: BATCH_FILE, after: AFTER_FILE, result: RETURN_FILE, settlement: SETTLE_FILE, reviews: VERDICTS_FILE, external: EXTERNAL_FILE }, folder: instance, id: typeof id === 'string' && RUN_ID.test(id) ? id : null };
@@ -223,7 +233,7 @@ export function markNotMetered({ teamRoot, instanceRoot, reason, runId }) {
     // record of after in the root must be the archive's own when it names one.
     need(runId !== undefined || (readJSON(join(folder, names.batch))?.runId === id && (folder === instance || readJSON(join(folder, names.after))?.digest === readJSON(join(instance, AFTER_FILE))?.digest)),
       'The records of the closed batch do not agree on its run id; abort it, then mark its archive with --run <run id>');
-    need(oneLine(reason), 'A batch is marked as not metered with a reason: one line, at most 200 characters');
+    need(oneLine(reason), `A batch is marked as not metered with a reason: one line, at most 200 characters${given(reason)}`);
     need(!exists(target), 'This batch was already settled');
     const draft = { schemaVersion: 1, stage: 'batch-not-metered', runId: id, reason, markedAt: new Date().toISOString() };
     const { upkeep, news, register } = unmeteredUpkeep({ instance, folder, names, id, draft });

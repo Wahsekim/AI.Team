@@ -321,7 +321,11 @@ the rules of a [periodic review](#periodic-review), with these differences.
   an outcome under that id; `not-triggered` and `nothing-to-review` are
   outcomes. A reviewer whose `not-triggered` line came before the review
   opened has none under its id: `next` then names it, and its `outside-brief`
-  records `nothing-to-review`.
+  records `nothing-to-review`. While the review is open, `before` refuses and
+  names each reviewer that has no outcome yet, with the command it waits for:
+  `outside-brief` when it has no brief waiting, `outside` when it was briefed
+  and not judged. The refusals of an open periodic review and of an open
+  deepening scan do the same.
 - **Counting.** Each commit made outside the kit that the kit knows of counts
   toward the periodic interval; one an accepted outside line names in
   `passed` leaves that reviewer's periodic scope.

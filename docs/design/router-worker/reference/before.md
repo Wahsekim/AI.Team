@@ -160,7 +160,12 @@ budget per ticket. Those come from the team.
    runner, from the product root, same timeout), one at a time. A command
    that exits other than 0 or times out refuses with
    `BASE_TREE_NOT_VERIFIED`, naming it, its exit code and the end of its
-   output. So does a command that passes but changes what Git reports in the
+   output. When the command names, as an argument, a path that lies in a
+   ticket's `paths` and does not exist on the base tree, the refusal names the
+   path and the ticket, and the two ways out: the owner confirms a command that
+   passes on the base tree, or the PM commits the file outside the batch first,
+   which the outside review then reads. The command still ran, and it still
+   refuses. So does a command that passes but changes what Git reports in the
    work tree (bytes, or a mode, a type, a link's target), or the commit
    hooks: the refusal names the paths and leaves them, since `after` would
    find them in the way of its own run. On a clean start a pass is kept in

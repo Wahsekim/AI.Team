@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { oneCommand, byPerson, AT_TERMINAL } from './switch.mjs';
+import { givenOf } from './batch-files.mjs';
 
 // ADR 0010, amendment of 2026-12-01: a setup ticket runs one-off commands that are not among the team's confirmed commands
 // (a project generator, a dependency addition). The owner confirms them by typing the code of their proposal at an
@@ -19,7 +20,7 @@ const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); 
 const refuse = error => ({ errors: [{ code: 'SETUP_REFUSED', field: 'setup', reason: error instanceof Refusal ? error.message : `The setup commands could not be confirmed: ${error?.code ?? error?.message}` }] });
 export const setupDigest = commands => digest([...new Set(commands)].sort());
 export const setupProblem = commands => Array.isArray(commands) && commands.length >= 1 && commands.length <= MAX_SETUP && commands.every(oneCommand) && new Set(commands).size === commands.length ? null
-  : `setupCommands must list 1 to ${MAX_SETUP} distinct commands, each printable ASCII on one line, at most 300 characters, with single spaces`;
+  : `setupCommands must list 1 to ${MAX_SETUP} distinct commands, each printable ASCII on one line, at most 300 characters, with single spaces${Array.isArray(commands) ? givenOf(commands.map((command, n) => [`command ${n + 1}`, command]), 300) : ''}`;
 
 function proposal({ teamRoot, instanceRoot, commands }) {
   let instance;

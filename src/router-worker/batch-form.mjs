@@ -7,7 +7,7 @@ import { setupProblem } from './setup.mjs';
 import { lessonsWellFormed, LESSONS_FILE, MAX_LESSONS } from './lessons.mjs';
 import { readFirstProblem } from './read-first.mjs';
 import { MAX_TITLE, MAX_TEXT, MAX_LIST, isText, isPath, isIdentifier } from './compile.mjs';
-import { oneLine, plain, UNSAFE } from './batch-files.mjs';
+import { oneLine, plain, given, givenOf, UNSAFE } from './batch-files.mjs';
 import { covers, overlap } from './path-grants.mjs';
 import { need, gather, needNone } from './refusals.mjs';
 
@@ -48,7 +48,7 @@ function ticketProblems(batch, ticket, i, { ids, named, known, choices, listed }
     need(ticket && typeof ticket === 'object' && !Array.isArray(ticket), `Ticket ${i + 1} is not an object`);
     const missing = TICKET_FIELDS.filter(key => ticket[key] === undefined || ticket[key] === null || ticket[key] === '' || (Array.isArray(ticket[key]) && !ticket[key].length));
     need(!missing.length, `Ticket ${validId(ticket) ? ticket.id : i + 1} is incomplete: ${missing.join(', ')} missing`);
-    need(validId(ticket), `Ticket ${i + 1}: the id must be 1 to 40 letters, digits, dots, dashes, underscores or '#', as the tracker writes it ("TRK#12"), not starting with a dot or dash`);
+    need(validId(ticket), `Ticket ${i + 1}: the id must be 1 to 40 letters, digits, dots, dashes, underscores or '#', as the tracker writes it ("TRK#12"), not starting with a dot or dash${given(ticket.id, 40)}`);
     need(!ids.has(ticket.id.toLowerCase()), `Ticket ${ticket.id} appears twice`);
   });
   if (unnamed.length) return { form: unnamed, limits: [] };
@@ -63,8 +63,8 @@ function ticketProblems(batch, ticket, i, { ids, named, known, choices, listed }
   const chained = Array.isArray(ticket.dependsOn) && ticket.dependsOn.length <= MAX_PATHS && ticket.dependsOn.every(id => typeof id === 'string' && TICKET_ID.test(id)) && new Set(ticket.dependsOn.map(id => id.toLowerCase())).size === ticket.dependsOn.length;
   const form = gather(
     () => need(Object.keys(ticket).every(key => [...TICKET_FIELDS, ...TICKET_OPTIONAL].includes(key)), `Ticket ${ticket.id} carries a field the batch does not know`),
-    () => need(oneLine(ticket.title), `Ticket ${ticket.id}: title must be one line of at most ${MAX_TITLE} characters, with no space at either end`),
-    ...(ticket.commitMessage === undefined ? [] : [() => need(oneLine(ticket.commitMessage), `Ticket ${ticket.id}: commitMessage must be one line of at most 200 characters, with no space at either end`)]),
+    () => need(oneLine(ticket.title), `Ticket ${ticket.id}: title must be one line of at most ${MAX_TITLE} characters, with no space at either end${given(ticket.title, MAX_TITLE)}`),
+    ...(ticket.commitMessage === undefined ? [] : [() => need(oneLine(ticket.commitMessage), `Ticket ${ticket.id}: commitMessage must be one line of at most 200 characters, with no space at either end${given(ticket.commitMessage)}`)]),
     () => need(paths, `Ticket ${ticket.id}: paths must be a list of files or folder grants ("src/x.ts", "src/list/**")`),
     () => need(estimated, `Ticket ${ticket.id}: the estimate must carry exactly ${ESTIMATE.join(', ')}`),
     ...(estimated ? [() => need(Number.isSafeInteger(ticket.estimate.outputTokens) && ticket.estimate.outputTokens > 0, `Ticket ${ticket.id}: estimate.outputTokens must be a whole number above 0: the output tokens of its exec and check together, thinking included`)] : []),
@@ -82,7 +82,7 @@ function ticketProblems(batch, ticket, i, { ids, named, known, choices, listed }
     () => need(ticket.continues === undefined || (typeof ticket.continues === 'string' && TICKET_ID.test(ticket.continues) && ticket.continues.toLowerCase() !== ticket.id.toLowerCase()),
       `Ticket ${ticket.id}: continues must name the id of the earlier ticket whose work this one takes up, not its own`),
     () => need(ticket.replan === undefined || (ticket.replan && typeof ticket.replan === 'object' && !Array.isArray(ticket.replan) && Object.keys(ticket.replan).sort().join() === [...REPLAN].sort().join() && REPLAN.every(key => oneLine(ticket.replan[key]))),
-      `Ticket ${ticket.id}: replan must carry exactly cause, feasible and change, each one line of at most 200 characters, with no space at either end`),
+      `Ticket ${ticket.id}: replan must carry exactly cause, feasible and change, each one line of at most 200 characters, with no space at either end${givenOf(REPLAN.map(key => [key, ticket.replan?.[key]]))}`),
     () => need(ticket.riskFlags === undefined || flagged, flags),
     () => need(ticket.setupCommands === undefined || !setupProblem(ticket.setupCommands), `Ticket ${ticket.id}: ${setupProblem(ticket.setupCommands)}`),
     () => need(ticket.lessons === undefined || lessonsWellFormed(ticket.lessons), `Ticket ${ticket.id}: lessons must list 1 to ${MAX_LESSONS} lesson ids as ${LESSONS_FILE} writes them ("L07"), each named once`),
@@ -101,8 +101,8 @@ function ticketProblems(batch, ticket, i, { ids, named, known, choices, listed }
     ...(oneLine(ticket.title) ? [() => need(ticket.title.length <= MAX_TITLE, `Ticket ${ticket.id}: title must be at most ${MAX_TITLE} characters (${ticket.title.length} given)`)] : []),
     () => need(isText(ticket.goal), `Ticket ${ticket.id}: goal must be text on one line of at most ${MAX_TEXT} characters, with no control character${typeof ticket.goal === 'string' ? ` (${ticket.goal.length} given)` : ''}`),
     () => need(Array.isArray(ticket.acceptance) && ticket.acceptance.length <= MAX_LIST && ticket.acceptance.every(item => isText(item)) && new Set(ticket.acceptance).size === ticket.acceptance.length,
-      `Ticket ${ticket.id}: acceptance must list 1 to ${MAX_LIST} items, each once, each text on one line of at most ${MAX_TEXT} characters, with no control character`),
-    ...(paths ? [() => need(literalPaths, `Ticket ${ticket.id}: paths must name each file or folder grant once, as a literal path of the product of at most 512 characters: no pattern but a final "/**", no "." or "..", no leading "/", no control character`)] : []),
+      `Ticket ${ticket.id}: acceptance must list 1 to ${MAX_LIST} items, each once, each text on one line of at most ${MAX_TEXT} characters, with no control character${Array.isArray(ticket.acceptance) ? givenOf(ticket.acceptance.map((item, n) => [`item ${n + 1}`, item]), MAX_TEXT) : ''}`),
+    ...(paths ? [() => need(literalPaths, `Ticket ${ticket.id}: paths must name each file or folder grant once, as a literal path of the product of at most 512 characters: no pattern but a final "/**", no "." or "..", no leading "/", no control character${givenOf(ticket.paths.map((path, n) => [`path ${n + 1}`, path.replace(/\/\*\*$/, '')]), 512)}`)] : []),
     ...(estimated ? [() => need(INPUT_ESTIMATE.every(key => Number.isSafeInteger(ticket.estimate[key]) && ticket.estimate[key] > 0), `Ticket ${ticket.id}: estimate.${INPUT_ESTIMATE.join(', ')} must each be a whole number above 0`)] : []),
     ...(flagged ? [() => need(ticket.riskFlags.every(isIdentifier), flags)] : []),
     ...(literalPaths && expected ? [() => need(ticket.expectedPaths === undefined || (ticket.expectedPaths.length <= MAX_LIST && ticket.expectedPaths.every(path => isPath(path) && within(path, ticket.paths)) && new Set(ticket.expectedPaths).size === ticket.expectedPaths.length),
