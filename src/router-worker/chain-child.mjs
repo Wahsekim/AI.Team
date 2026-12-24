@@ -23,12 +23,13 @@ export function commandsOf(instance, runId) {
     }
     return folder;
   }
-  async function run(name, [script, ...rest]) {
-    const log = join(claim(), name), files = ['out', 'err'].map(kind => openSync(`${log}.${kind}`, 'w'));
+  // `to`: the file its standard output goes to, when a later command reads it.
+  async function run(name, [script, ...rest], to) {
+    const log = join(claim(), name), out = to ?? `${log}.out`, err = `${log}.err`, files = [out, err].map(file => openSync(file, 'w'));
     try {
       child = spawn(process.execPath, [join(SCRIPTS, script), ...rest], { stdio: ['ignore', ...files] });
       const [code, signal] = await once(child, 'close');
-      return { code: code ?? exitOf(signal), log, stderr: readFileSync(`${log}.err`, 'utf8') };
+      return { code: code ?? exitOf(signal), out, err, stderr: readFileSync(err, 'utf8') };
     } finally { child = null; files.forEach(closeSync); }
   }
   return { claim, run, folder: () => folder, stopped: () => stopped };

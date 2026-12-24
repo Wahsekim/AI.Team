@@ -8,7 +8,8 @@ import { linesByKind } from './review-periodic.mjs';
 // entries): a call is an archived batch verdict, or a line of a review between batches that had a brief. An entry names its
 // call with `- Review: <run or period id> <reviewer> attempt <n>`, as the pm-decisions.md line prints it. Nothing is written.
 const LIFECYCLE = 'agents/lifecycle.md', LIFECYCLE_ARCHIVE = 'agents/archive', SHOWN = 10;
-const MARKER = /^Review entries required from:[ \t]*[*"'`]{0,2}([^*"'`\s]*)/m, LINK = /^- Review:[ \t]+(\S+)[ \t]+(\S+)[ \t]+attempt[ \t]+(\d+)(?:[ \t]+#.*)?[ \t]*$/m, ENTRY = /^## \[/m;
+const MARKER = /^Review entries required from:[ \t]*[*"'`]{0,2}([^*"'`\s]*)/m, ENTRY = /^## \[/m;
+export const LINK = /^- Review:[ \t]+(\S+)[ \t]+(\S+)[ \t]+attempt[ \t]+(\d+)(?:[ \t]+#.*)?[ \t]*$/m;
 const isDate = text => { const time = Date.parse(`${text}T00:00:00Z`); return /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === text; };
 const readText = path => { try { return readFileSync(path, 'utf8'); } catch { return ''; } };
 const keyOf = call => `${call.id} ${call.reviewer} ${call.attempt}`;

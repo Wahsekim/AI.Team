@@ -46,6 +46,11 @@ review to the fallback. When a verification command failed, the command exits
 the notice before the dispatch. With the external route on it exits 2 then
 and launches nothing, also for a reviewer that route does not serve.
 
+**`finish` replaces the next line**, and each `review` before it. It stops where
+a verdict needs you: [The chained commands](after.md#the-chained-commands). The
+lifecycle entry of each reviewer call stays yours to close. Use the line when
+you run the steps by hand.
+
 **After reading every verdict**, when no ticket is rejected, you object to
 nothing, you have decided on each `AMBER`, and the latest brief of each
 reviewer came without that notice:

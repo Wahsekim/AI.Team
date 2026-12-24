@@ -24,6 +24,8 @@ const proposing = limits => (limits ?? []).filter(entry => Object.keys(entry.pro
 const step = fields => Object.freeze({ applies: always, refuse: none, conflict: none, soft: never, stop: none, show: [], ...fields });
 // review-brief, review, resolve and commit take no --run. For an archived batch they would act on another one, and `resolve` would end its review.
 const elsewhere = s => s.inRoot === false ? `This step names no run: it would act on the batch the team's root holds (${s.rootRun ?? 'none'}), and a record of ${s.runId}, which is archived, is missing or cannot be read. Nothing was run` : null;
+// settle takes the run of an archived batch, and only abort archives one whose commits are all held.
+const unarchived = s => s.open && read(s.after) && s.after.record.holdAll ? `Every commit of ${s.runId} is held, and it is not archived. Run abort, then left, then finish again` : null;
 const rootStep = ({ argv, ...fields }) => step({ ...fields, refuse: elsewhere, argv: (s, o) => { if (elsewhere(s)) throw new KitError(elsewhere(s)); return argv(s, o); } });
 
 // The owner to-dos `after` records are those of a boundary not restored, which is a finding, and of a proposed limit.
@@ -76,11 +78,12 @@ const STEPS = Object.freeze([
   reviewer => rootStep({ name: `review-${reviewer}`, reviewer, command: 'finish', runbook: 5, applies: reviewing, argv: (s, o) => batch('review', o, '--reviewer', reviewer, '--agent', o.agents[reviewer]),
     done: s => read(s.reviews[reviewer]) && judged(s.reviews[reviewer]), stop: s => reviewStop(s.reviews[reviewer]), show: [`reviews.${reviewer}.verdict.attempt`, `reviews.${reviewer}.verdict.tickets`] }),
   rootStep({ name: 'resolve', command: 'finish', runbook: 5, applies: s => reviewing(s) && s.flagged !== false, argv: (s, o) => batch('resolve', o), done: s => read(s.resolution),
-    stop: ({ resolution }) => read(resolution) && resolution.record.removed.length ? { why: 'held', digest: resolution.record.digest, show: { held: resolution.record.removed, commits: resolution.record.commits } } : null,
+    stop: ({ resolution }) => read(resolution) && resolution.record.removed.length
+      ? { why: resolution.record.commits.length ? 'held' : 'none-left', digest: resolution.record.digest, show: { held: resolution.record.removed, commits: resolution.record.commits } } : null,
     show: ['resolution.record.removed', 'resolution.record.commits', 'resolution.record.failedAtBrief'] }),
   rootStep({ name: 'commit', command: 'finish', runbook: 6, applies: s => reviewing(s) && !(read(s.after) && s.after.record.holdAll), argv: (s, o) => batch('commit', o, ...given('--not-verified', o.notVerified)),
     done: s => read(s.commit) && !s.inRoot, show: ['commit.record.commits', 'commit.record.branch', 'commit.record.verification.committedTree', 'commit.record.left'] }),
-  step({ name: 'measure', command: 'finish', runbook: 7, argv: (s, o) => ['measure-spawn.mjs', o.session, '--json'], done: s => read(s.settlement), stop: FROM_OUTPUT }),
+  step({ name: 'measure', command: 'finish', runbook: 7, refuse: unarchived, argv: (s, o) => ['measure-spawn.mjs', o.session, '--json'], done: s => read(s.settlement), stop: FROM_OUTPUT }),
   step({ name: 'settle', command: 'finish', runbook: 7, argv: (s, o) => ['rw-batch.mjs', 'settle', o.meter, '--instance', o.root, '--run', s.runId, '--receipt'], done: s => read(s.settlement), stop: settleStop,
     show: ['settlement.record.status', 'settlement.record.tickets', 'settlement.record.upkeep'] }),
   step({ name: 'pushed', command: 'finish', runbook: 10, applies: delivering, argv: (s, o) => deliver(s, o, 'pushed', '--ref', o.pushed),

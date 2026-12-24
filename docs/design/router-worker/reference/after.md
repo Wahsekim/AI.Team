@@ -312,7 +312,11 @@ checks and refusals. `--observer`, `--coverage`, `--q3`, `--q4` and `--notes`
 are the words of your attestation, as `attest` takes them. Once it is on
 record the summary shows the recorded one, and other words end `close` with
 exit 1 and the refusal of `reconcile-run.mjs`: record a dated correction, then
-give `close` the words on record. Run `close` in the background: it takes as long as the
+give `close` the words on record. Write the correction as free text: a second
+line that starts with `- Monitoring attestation <run id>:` ends every later
+`close` with exit 1. An attestation made by hand with an interval of its own,
+whose message block is missing, ends `close` at `reconcile`: run the command it
+prints, which gives no attestation file and writes what is missing. Run `close` in the background: it takes as long as the
 verification commands of `after` and of each brief, and an external review.
 
 It ends with one summary and the prompts to dispatch, each printed as
@@ -329,9 +333,9 @@ not.
 |---|---|
 | `after`: `finding`, `limit` (a proposed limit), `stuck` (a ticket's work still in the tree) | read the record, then the printed line with `--past` |
 | `after`: `all-held` | the same; `close` then attests, reconciles and ends. Then `abort`, `left`, `settle` |
-| `brief-R`: `verification-failed` | deal with the cause and brief again by hand, or go on with the brief as it stands with `--past`. After a verdict on that brief no other brief of R is made. If no later brief of the batch ran every command well, `resolve` refuses and only `abort` is left |
+| `brief-R`: `verification-failed` | deal with the cause and brief again by hand, or go on with the brief as it stands with `--past`. After a verdict that accepts the report no other brief of R is made; after a refused report or a no-answer `close` makes the next one. If no later brief of the batch ran every command well, `resolve` refuses when the tree holds only what would be committed and no ticket is held: then only `abort` is left |
 | `brief-R`: `refused`, `not-obtained` (an external answer) | open the lifecycle entry the summary quotes, then `close` again |
-| `brief-R` fails: the brief file is gone or is not the one sealed | no prompt is printed. Record the attempt with `review --no-answer`, then `close` again makes the next brief |
+| `brief-R` fails: the brief file is gone or is not the one sealed | no prompt is printed, and the summary names each other prompt that waits. Record the attempt with `review --no-answer`, then `close` again makes the next brief. When a command had failed at the lost brief, `review-brief` makes it again and spends no attempt |
 
 At the end it exits 2 for each verdict that needs you, with
 `before resolve, decide on review-R` and the reason:
@@ -367,3 +371,52 @@ Those files are logs: no command reads them, except `ATTESTATION.json`, which
 
 `review-brief` names no run. For an archived batch whose reviews cannot be
 read, `close` refuses to run it, and names the batch the root holds.
+
+```text
+node kit/scripts/rw-batch.mjs finish --run <run id> --instance . --session <session-dir>
+     [--review <reviewer>=<agent id> ...] [--not-verified "<reason>"] [--past <step>:<digest8> ...]
+```
+
+`finish` runs `review` for each reviewer you name, then `resolve`, `commit`,
+`measure-spawn.mjs` and `settle`. `<agent id>` is what the Agent tool returned
+for the reviewer, and `<session-dir>` the folder `measure-spawn.mjs` takes. It
+judges every review you name before it stops, so one stop shows each verdict
+that needs you. When every verdict is GREEN and nothing is held, it commits
+with no turn of yours in between. `resolve` can run the verification commands
+again: allow for their time, or run it in the background.
+
+It runs no step of `close`: when one is not done, it names it and runs nothing.
+Run it again as you run `close`: what the records show as done is skipped, one
+commit is made per ticket and one settlement per batch. Its logs, its bound and
+its exits are those of `close`. Exit 2 is a stop or a refusal; 1 is wrong
+arguments, a fault, or `measure-spawn.mjs` that found no transcript.
+
+| It stops at | What you do |
+|---|---|
+| `review-R`: `no-verdict` | dispatch the brief and give the agent's id with `--review`, or `review --no-answer`, then `close` |
+| `review-R`: `refused` | `close` makes the next brief; give the new agent's id |
+| `review-R`: `not-obtained` | `--past`: `resolve` then holds the review's tickets |
+| `review-R`: `high-finding`, `amber` | read the finding. Contest a HIGH once with `review --object`, or go on with `--past` |
+| `review-R`: `objected` | get the second answer and judge it with `review`, then `finish` |
+| `review-R`: `verification-failed` | `--past` lets `resolve` judge it: it refuses as said above |
+| `resolve`: `held` | read the record, then `--past`: `commit` commits what is left |
+| `resolve`: `none-left` | every commit is held and `commit` is not run: `abort`, `left`, then `finish`, which measures and settles |
+| `measure`: `unfinished` | an agent of the session has not finished: wait and run `finish` again, or `--past` when it ended without a result or belongs to other work |
+| `settle`: `review`, `limit` (a proposed limit) | read the settlement, then `--past`. A proposed limit is the owner's to decide, from the to-do `settle` recorded |
+
+`--past` is given once per stop, and the summary prints the line that holds
+them all. Each is compared with its record before anything runs, and nothing
+runs when one names another stop. The meter leaves no record: its stop is
+compared by the ids of the agents once it has run, and `settle` waits. A stop
+with no `--past` above cannot be passed. An agent the runtime says nothing of
+is a warning in the summary.
+
+When `commit` refuses a tree the kit did not verify, the summary gives the same
+line with `--not-verified "<reason>"`. `review`, `resolve` and `commit` name no
+run: `finish` refuses them for an archived batch.
+
+At the end it names what is yours: the reviewer calls whose lifecycle entry is
+missing or open, the paths `left` deals with, the upkeep the settlement asks
+for, and the push with the `deliver` line that follows it. The dispatch of a
+reviewer, an objection, `abort`, `left`, the push and every `deliver` stay turns
+of yours.

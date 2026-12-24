@@ -1,3 +1,4 @@
+import { readJSON } from './batch-files.mjs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shellWord } from './batch-limits.mjs';
@@ -31,16 +32,31 @@ const SAID = {
   attest: ({ attestations }, o) => attestations.length ? `on record: ${attestations.map(line => line.slice(line.indexOf(': ') + 2)).join(' and ')}`
     : `written for reconcile: observer ${clip(o.observer, 60)}, coverage ${o.coverage}, ${o.q3.length} hardware halt(s), ${o.q4.length} owner stop(s)`,
   reconcile: s => s.reconciled ? 'the ledgers hold the run and its attestation' : 'the ledgers do not show the run',
+  resolve: ({ resolution: { record } }) => `held ${listed(record.removed.map(item => item.ticket))}; ${record.commits.length} to commit`
+    + `${record.failedAtBrief?.length ? `; ${record.failedAtBrief.length} command(s) failed at a brief` : ''}`,
+  commit: ({ commit: { record } }) => `${listed(record.commits.map(item => `${item.ticket} ${item.sha.slice(0, 8)}`))} on ${record.branch}`
+    + `; committed tree ${record.verification.committedTree}; left in the work tree: ${record.left.length} path(s)`,
+  measure: (s, o, ran) => ran ? `${readJSON(ran.out)?.subagents?.length ?? 'unknown'} agent(s) measured` : 'its usage is in the settlement',
+  settle: ({ settlement: { record } }) => record.stage === 'batch-not-metered' ? `marked not metered: ${record.reason}`
+    : `status ${record.status}; ${listed(record.tickets.map(item => `${item.ticket} ${item.spentTokens} of ${item.authorizedTokens}`))}`
+      + `; review ${record.reviewCost} token(s); findings ${listed(record.findings.map(item => item.code))}`,
 };
-export const said = (step, s, o) => {
-  if (!step.reviewer) return SAID[step.name](s, o);
+export const said = (step, s, o, ran) => {
+  if (!step.reviewer) return SAID[step.name](s, o, ran);
   const review = s.reviews[step.reviewer];
   if (review.state !== 'read') return 'the records of this review cannot be read';
   return review.verdict && (!review.brief || review.verdict.briefAttempt === review.brief.attempt) ? verdictLine(review) : review.brief ? `brief ${review.brief.attempt} for ${review.brief.wrapper}, ${review.route}` : 'no brief';
 };
 
-// The lines of a stop's reasons, each entry of the record on one line.
-export const reasons = stop => Object.entries(stop.show).flatMap(([name, list]) => (list ?? []).map(entry => `  ${name}: ${clip(JSON.stringify(entry), 280)}`));
+// The lines of a stop's reasons, each entry of the record on one line; of the tickets, those that need a decision.
+const REASONS = {
+  tickets: ({ id, item, finding, findings = [] }) => findings.length
+    ? findings.map(entry => `${entry.id} HIGH ${entry.rule} ${entry.file}:${entry.line} ${JSON.stringify(entry.summary)}`) : item === 'AMBER' ? [`${id} AMBER ${JSON.stringify(finding)}`] : [],
+  held: ({ ticket, reason, waitsOn, patch }) => [`held ${ticket} (${reason}${waitsOn ? ` on ${waitsOn.join(', ')}` : ''}): ${patch}`],
+  commits: () => [],
+};
+export const reasons = stop => Object.entries(stop.show)
+  .flatMap(([name, list]) => (list ?? []).flatMap(REASONS[name] ?? (entry => [`${name}: ${JSON.stringify(entry)}`]))).map(line => `  ${clip(line, 280)}`);
 // The lines kept from `lines` within a room, and how many were left out.
 export function within(lines, count, size) {
   let used = 0; const kept = lines.filter((line, i) => i < count && (used += line.length + 1) <= size);

@@ -5,8 +5,10 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { digest } from '../../../src/loop/contracts.mjs';
 import { DEFAULT_SETTING } from '../../../src/router-worker/external-setting.mjs';
+import { changeLimits, proposeLimits } from '../../../src/router-worker/switch.mjs';
 import { afterBatch } from './standing-team.mjs';
-import { live, ticket, edits, engineRun } from './review.mjs';
+import { live, ticket, edits, engineRun, transcriptOf, reportOf, failing } from './review.mjs';
+import { meterOf } from './meter.mjs';
 
 export const TWO = [ticket('T-1', ['src/list/a.js']), ticket('T-2', ['src/list/b.js'])], FILES = edits(['src/list/a.js', 'src/list/b.js']);
 export const PAYMENTS = [{ ...TWO[0], riskFlags: ['payments'] }, TWO[1]], STRAY = { ...FILES, 'src/other.js': '// stray\n' };
@@ -30,10 +32,12 @@ const logOf = (f, runId, name) => {
   return readFileSync(runs.find(existsSync), 'utf8');
 };
 // A batch the engine ran, its return in RESULT.json; `after`: closed already, by a command before this one.
-export async function returned(t, { tickets = TWO, files = FILES, commands, agents, after = false } = {}) {
-  const f = live(t, commands ? { commands } : {}), ran = await engineRun(f, tickets, files, {}, agents), { runId } = ran.open; keep(f, ran);
+export async function returned(t, { tickets = TWO, files = FILES, commands, agents, after = false, limits } = {}) {
+  const f = live(t, commands ? { commands } : {}), wider = { ...f.common, limits };
+  if (limits) assert.equal(changeLimits({ ...wider, confirm: proposeLimits(wider).digest, atTerminal: true }).errors, undefined);
+  const ran = await engineRun(f, tickets, files, {}, agents), { runId } = ran.open; keep(f, ran);
   if (after) assert.equal(afterBatch({ ...f.common, result: ran.result }).errors, undefined);
-  return { f, runId, log: name => logOf(f, runId, name), result: ran.result };
+  return { f, runId, log: name => logOf(f, runId, name), result: ran.result, engine: { ...f, open: ran.open, guardianBrief: ran.guardianBrief } };
 }
 // The batch as one opened with the external reviewer on.
 export function routed(f, setting = { ...DEFAULT_SETTING, released: true, profiled: true }) {
@@ -41,6 +45,7 @@ export function routed(f, setting = { ...DEFAULT_SETTING, released: true, profil
   reseal(f, 'rw-batch-after.json', after => ({ ...after, batchDigest }));
 }
 export const pastIn = run => /--past ([a-z-]+:[0-9a-f]{8})\b/.exec(run.stdout)?.[1];
+export const pastsIn = run => [...run.stdout.matchAll(/--past ([a-z-]+:[0-9a-f]{8})\b/g)].flatMap(found => ['--past', found[1]]);
 export const attestationIn = f => f.read('agents/lifecycle.md').split('\n').filter(line => line.startsWith('- Monitoring attestation '));
 export const briefsMade = (f, reviewer = 'code') => existsSync(join(f.root, `rw-batch-review-${reviewer}.json`)) ? json(f, `rw-batch-review-${reviewer}.json`).entries.length : 0;
 // The latest brief of a reviewer, as `transcriptOf` takes it.
@@ -48,3 +53,32 @@ export function briefOf(f, reviewer = 'code') {
   const record = json(f, `rw-batch-review-${reviewer}.json`).entries.at(-1), file = join(f.root, `reviews/briefs/${record.runId}/${reviewer}-${record.attempt}.md`);
   return { record, file, brief: readFileSync(file, 'utf8') };
 }
+
+// The session that ran the engine and the reviewers, as `finish` is told of it.
+const SESSION = '-fixture-team/sess';
+export const sessionOf = f => join(f.projectsRoot, SESSION);
+export const finishLine = (f, runId, ...more) => ['kit/scripts/rw-batch.mjs', 'finish', '--run', runId, '--instance', '.', '--session', sessionOf(f), ...more];
+export const finish = (f, runId, ...more) => cli(f, finishLine(f, runId, ...more), { CLAUDE_CONFIG_DIR: f.base });
+export const engineMetered = (engine, { tickets = 2, first = 5000 } = {}) => meterOf(engine, [first, ...Array.from({ length: 2 * tickets }, (_, i) => 6000 + 1000 * (i % 7))], { session: SESSION });
+// A batch taken to the prompts by `close`, its engine's agents in the session. `more`: words for close.
+export async function briefed(t, options = {}, ...more) {
+  const batch = await returned(t, options); engineMetered(batch.engine, { tickets: (options.tickets ?? TWO).length });
+  const run = close(batch.f, ...more); return { ...batch, closed: run };
+}
+const USAGE = { input_tokens: 10, cache_creation_input_tokens: 4000, cache_read_input_tokens: 0, output_tokens: 100 };
+// The dispatched reviewer's own work, in that session: its agent id, as the Agent tool returns it. `finished`: what the runtime says of it.
+export function answered(f, change = report => report, { reviewer = 'code', finished = true } = {}) {
+  const made = briefOf(f, reviewer), file = transcriptOf(f, made, { report: change(reportOf(made), made), session: 'sess' });
+  writeFileSync(file, readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line)).map(row => `${JSON.stringify(row.type === 'assistant' ? { ...row, message: { ...row.message, model: 'm', usage: USAGE } } : row)}\n`).join(''));
+  const meta = file.replace(/\.jsonl$/, '.meta.json'); writeFileSync(meta, JSON.stringify({ ...JSON.parse(readFileSync(meta, 'utf8')), finished }));
+  return /agent-(.+)\.jsonl$/.exec(file)[1];
+}
+// Another agent of the session, still running.
+export function running(f, id) {
+  const file = join(sessionOf(f), 'subagents', `agent-${id}.jsonl`);
+  writeFileSync(file, `${JSON.stringify({ type: 'assistant', message: { id: `msg_${id}`, model: 'm', role: 'assistant', content: [], usage: USAGE } })}\n`);
+  writeFileSync(file.replace(/\.jsonl$/, '.meta.json'), JSON.stringify({ agentType: 'helper', finished: false }));
+}
+export const HIGH = (...ids) => (report, made) => ids.reduce((all, id) => failing(all, id, made.record.ruleIds[0]), report);
+export const AMBER = report => ({ ...report, items: report.items.map((item, i) => i ? item : { ...item, verdict: 'AMBER', finding: 'a name is unclear', low: ['a name is unclear'] }) });
+export const LOW = report => ({ ...report, items: report.items.map((item, i) => i ? item : { ...item, low: ['a name is unclear'] }) });

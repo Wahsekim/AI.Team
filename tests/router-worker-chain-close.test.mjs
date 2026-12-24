@@ -58,7 +58,7 @@ test('a finding of after stops before the attestation until its own digest is gi
 
 test('a batch held whole stops at after, and once passed ends after reconcile with no reviewer briefed', async t => {
   const { f } = await returned(t); git(f.product, 'commit', '-q', '--allow-empty', '-m', 'someone else');
-  const first = close(f); assert.equal(first.status, 2); assert.match(first.stdout, /all-held/); assert.equal(attestationIn(f).length, 0);
+  const first = close(f); assert.equal(first.status, 2); assert.match(first.stdout, /all-held[\s\S]*every commit is held: close can still attest and reconcile, then: abort, left, settle/); assert.equal(attestationIn(f).length, 0);
   const passed = close(f, '--past', pastIn(first));
   assert.equal(passed.status, 0, passed.stderr);
   assert.match(passed.stdout, /abort.*left.*settle/); assert.doesNotMatch(passed.stdout, /--- prompt/);

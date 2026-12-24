@@ -1,7 +1,7 @@
 # A batch in a standing Router/Worker team
 
-The PM's runbook for one batch. Detail: [batch-reference.md](batch-reference.md),
-by section. [ADR 0010](../../../decisions/0010-router-worker-second-mode.md),
+The PM's runbook for one batch. Detail: [batch-reference.md](batch-reference.md).
+[ADR 0010](../../../decisions/0010-router-worker-second-mode.md),
 decisions 8 to 12; [ADR 0011](../../../decisions/0011-router-worker-batch-review.md)
 for the review.
 
@@ -12,6 +12,7 @@ do in the case at hand: do it.
 node kit/scripts/rw-batch.mjs before BATCH.json --instance . [--start-as-is] --receipt
 node kit/scripts/rw-batch.mjs after RESULT.json --instance . --receipt
 node kit/scripts/rw-batch.mjs close RESULT.json --instance . --observer "<who>" --coverage <coverage> [--past <stop>]
+node kit/scripts/rw-batch.mjs finish --run <run id> --instance . --session <session-dir> --review R=<agent id> [--past <stop>]
 node kit/scripts/rw-batch.mjs settle METER.json --instance . [--run <run id>] --receipt
 node kit/scripts/rw-batch.mjs settle --not-metered "<reason>" --instance . [--run <run id>]
 node kit/scripts/rw-batch.mjs review-brief --reviewer R --instance . [--ticket <id> ...]
@@ -27,13 +28,12 @@ node kit/scripts/rw-batch.mjs periodic --reviewer R --transcript <agent-*.jsonl>
 node kit/scripts/rw-batch.mjs periodic --no-answer "<reason>" --reviewer R --instance .
 node kit/scripts/rw-batch.mjs outside-brief --reviewer R --instance . [--commit <sha> ...]
 node kit/scripts/rw-batch.mjs outside --reviewer R --transcript <agent-*.jsonl> --instance . [--meter METER.json] [REPORT.json]
-node kit/scripts/rw-batch.mjs outside --no-answer "<reason>" --reviewer R --instance .
 ```
 
 R is `security`, `architect` or `code`; no periodic review for `code`.
 Exit 0 done, 1 usage, 2 refused, or: a batch in review (`after`, `settle`), a
 report refused or a review not obtained (`review`, `periodic`, `outside`), a
-ticket's work still in the tree (`left`), a stop (`close`). No model, no network.
+ticket's work still in the tree (`left`), a stop (`close`, `finish`). No model, no network.
 
 ## The order of a batch
 
@@ -46,12 +46,12 @@ ticket's work still in the tree (`left`), a stop (`close`). No model, no network
 | 5 | PM | every batch with a ticket to commit (`after` exits 2, as normal): the review steps below, then `resolve` |
 | 6 | PM | `commit`: one commit per ticket that passed, or per ticket the resolution kept; the batch is archived. When every commit is held, archive the batch with `abort`: `commit` refuses it after a hold by `after`. A batch in which no ticket passed and nothing is held is archived by `commit` with `commits: []`, exit 0. A failed [push-gate check](batch-reference.md#the-push-gate-check) refuses `PUSH_GATE_FAILED`. A tree the kit did not verify is refused without `--not-verified "<reason>"`: [Commit](batch-reference.md#commit) |
 | 7 | PM | `node kit/scripts/measure-spawn.mjs <session-dir> --json > METER.json`, then `settle METER.json --run <run id>`: usage per ticket. The next `before` is refused until this is done |
-| 8 | PM | when the batch left work in the product work tree: `left` (below); the next batch names each patch it prints as a ticket's `resume` |
+| 8 | PM | when the batch left work in the product work tree: `left`; the next batch names each patch it prints as a ticket's `resume` |
 | 9 | PM | what `settle`'s `upkeep.next` says: one Coach dispatch for every coaching trigger it lists, the Auditor's light recon at the hardening interval, the counters to write in `memory/pm.md`. [Coaching and hardening](batch-reference.md#coaching-and-hardening-after-settle) |
 | 10 | PM | once the commits are pushed: `deliver --run <run id> --state <state>` for each step until `merged`, or `abandoned --note`; the next `before` waits for it. [Delivery](batch-reference.md#delivery-after-settle) |
 
-**Fewer turns.** `close` runs steps 3, 4 and the briefs of step 5, stops
-where you decide, and ends with the prompts:
+**Fewer turns.** `close` runs steps 3, 4 and the briefs of step 5 and ends
+with the prompts. `finish` runs from the verdicts to step 7. Both stop where you decide:
 [The chained commands](batch-reference.md#the-chained-commands). Join others only as
 [Joined commands](batch-reference.md#joined-commands) shows. Read both before
 step 3. Nothing may follow `after` or `review` in their call.
@@ -59,8 +59,8 @@ step 3. Nothing may follow `after` or `review` in their call.
 A first deployment, a kit upgrade or a new Claude Code is proven by one live
 smoke batch: [smoke.md](smoke.md); the receipt's `smoke` says if one is on record.
 
-After the last step the PM writes its next-wake notes in `memory/pm.md`: no
-command does, and the validator warns when it is older than 14 days.
+After the last step the PM writes its next-wake notes in `memory/pm.md`;
+the validator warns when it is older than 14 days.
 
 `abort` replaces steps 2 to 7 for a batch that will not be run. `settle`
 refuses while a batch is in review; one not in review may settle before
@@ -103,7 +103,7 @@ the team's hook and its wrappers:
 | `paths` | What the ticket's worker may write: files, or folders ending in `/**`. Never under `.git` or `.claude`. No two tickets claim one file, but a later ticket may share one (`sharedPaths`); a folder grant claims every file under it. At most 100 over the batch |
 | `expectedPaths` | The files the worker is expected to touch. Required when a ticket grants only folders |
 | `estimate` | Execution, check and rework tokens (input side). Their sum stays within the authorization per ticket. `outputTokens`: the output of exec and check together, thinking included (`agents/pm.md`, output column). `before` refuses a ticket whose `outputTokens` reaches `outputAllowancePerTicket` (`TICKET_OUTPUT_OVER_ALLOWANCE`): split it by document section or by component, with `dependsOn`. It refuses a batch whose sum plus the Guardian's share reaches the stop line, 80% of the ceiling (`BATCH_OUTPUT_OVER_STOP_LINE`): move tickets to a later batch or split them. Raising a limit is the owner's call, not the remedy |
-| `methods` | Required. Per duty that has a kit method, its id or `"none"`; today `{"check": "pstack-blast-radius"}` or `{"check": "none"}`. `none` is a normal answer and needs no reason. `before` renders the method into the frozen brief and records it; `settle` counts the tickets with one ([docs/role-skills.md](../../role-skills.md)) |
+| `methods` | Required. Per duty that has a kit method, its id or `"none"`; today `{"check": "pstack-blast-radius"}` or `{"check": "none"}`. `none` needs no reason. `before` renders the method into the frozen brief and records it; `settle` counts the tickets with one ([docs/role-skills.md](../../role-skills.md)) |
 | `verificationCommands` | For the batch: commands the owner confirmed for the team (`allowedCommands`). Per ticket, optional: the ones that ticket needs |
 | `sensitivePaths` | At least one. A ticket whose `paths` cover one is always reviewed by Security |
 | `riskFlags` | Optional names (`auth`, `payments`) that make a ticket sensitive |
@@ -113,7 +113,7 @@ the team's hook and its wrappers:
 | `continues` | Optional id of the earlier ticket whose work this one takes up under a new id (a new attempt from nothing, a split); its runs count as this ticket's |
 | `replan` | For a ticket that ran before and was not committed, only then: `{"cause", "feasible", "change"}`, one line each (below) |
 | `setupCommands` | Optional one-off commands (a generator, a dependency addition). The owner confirms them for one batch at a terminal: `team-mode.mjs setup SETUP.json`; Security reviews the ticket. [Setup tickets](batch-reference.md#setup-tickets) |
-| `package` | Optional name of a package in `profiles/packages.json`. Its `paths`, `moves` and `deletes` stay in the package's folder (below) |
+| `package` | Optional name of a package in `profiles/packages.json`. Its `paths`, `moves` and `deletes` stay in the package's folder |
 | `commitMessage` | Optional, one line. Default `<id>: <title>` |
 | `nextLifecycleNumber`, `runId`, `date` | Optional. Default: the ledger's next entry number, a new run id, and today |
 
@@ -312,7 +312,7 @@ ticket `after` could not set aside. It saves each ticket's work as a patch at
 `left/<run id>/<ticket>.patch` and takes it out of the tree. For each it
 prints the `resume` value to put in that ticket of the next `BATCH.json`, or
 why `before` would refuse the patch as it stands. Paths that are no ticket's
-work are named and left: commit or discard them by hand. It can run any number of times. Detail:
+work are named and left: commit or discard them by hand. It can run again. Detail:
 [Resuming left work](batch-reference.md#resuming-left-work).
 
 **`abort`** commits nothing. On a batch that `after` has not closed, it closes
@@ -327,7 +327,7 @@ mid-run takes its lock and write paths away. Detail:
 [When the kit will not commit a batch](batch-reference.md#when-the-kit-will-not-commit-a-batch).
 
 A command that died holding the lock (a tool timeout, a closed terminal) needs
-no `abort`: run it again, and it takes the lock over and goes on.
+no `abort`: run it again; it takes the lock over.
 [The lock of a command](batch-reference.md#the-lock-of-a-command).
 
 ## What the kit does not check
