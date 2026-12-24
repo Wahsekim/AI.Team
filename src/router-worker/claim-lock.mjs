@@ -7,11 +7,12 @@ import { Refusal } from './batch-record.mjs';
 // The lock on a record is the folder <file>.lock, and a claim is an empty file in it named <pid>.<token>. A command claims,
 // then lists: it holds the lock when its own claim is there and no other living process has one, and withdraws otherwise.
 // Of two that claim at once, the later one lists the earlier, so both never hold it. No name is used by two processes, so
-// removing the claim of a process that is gone removes nothing else.
+// removing the claim of a process that is gone removes nothing else. The earlier kit's lock, one file at the folder's path,
+// is never removed here: a command of that kit may have made it anew since it was read.
 const CLAIM = /^([1-9]\d*)\.[0-9a-f-]{36}$/;
 // Longer than any hold: a hold reads files, runs four git commands of at most 20 s for the lease, and may run a git show.
 const WAIT_MS = 300000;
-// The earlier kit's lock is a plain file at the folder's path, "<pid> <time> <random>", empty while it is being written.
+// The earlier kit's lock holds "<pid> <time> <random>", and is empty while it is being written.
 const UNWRITTEN_MS = 60000;
 const POLL_MS = 20;
 const own = new Set();
@@ -23,16 +24,15 @@ function claimsAt(folder) {
   try { return readdirSync(folder).filter(name => CLAIM.test(name)).sort().map(name => ({ name, file: join(folder, name), pid: Number(CLAIM.exec(name)[1]) })); }
   catch (error) { if (error?.code === 'ENOENT') return []; if (error?.code !== 'ENOTDIR') throw error; }
   let text = ''; attempt(() => { text = readFileSync(folder, 'utf8'); }, 'ENOENT', 'EISDIR');
-  return [{ name: null, file: folder, pid: Number(/^([1-9]\d*) /.exec(text)?.[1]) || null }];
+  return [{ name: null, earlier: true, file: folder, pid: Number(/^([1-9]\d*) /.exec(text)?.[1]) || null }];
 }
 function leftBehind({ name, file, pid }) {
   // A claim with this process's id that this process did not make is an ended one's, whose id was used again.
   if (pid !== null) return pid === process.pid ? !own.has(name) : !running(pid);
   return Math.abs(Date.now() - (lstatSync(file, { throwIfNoEntry: false })?.mtimeMs ?? NaN)) > UNWRITTEN_MS;
 }
-// unlink never removes a folder, so a claim made here since the earlier kit's file was judged stays.
 const removed = ({ file }) => { try { unlinkSync(file); return true; } catch (error) { return error?.code === 'ENOENT'; } };
-const inTheWay = claims => claims.find(claim => !(leftBehind(claim) && removed(claim))) ?? null;
+const inTheWay = claims => claims.find(claim => claim.earlier || !(leftBehind(claim) && removed(claim))) ?? null;
 
 // Null when this process holds the lock, else the claim it waits for.
 function claimed(folder, mine) {
@@ -57,6 +57,7 @@ export function lockedIn(instance, judge, file = VERDICTS_FILE, { waitMs = WAIT_
   try {
     // The wait is counted in polls: a machine that slept held up the holder too.
     for (let waitedFor = null, waited = 0, other; (other = claimed(folder, mine));) {
+      if (other.earlier && leftBehind(other)) throw new Refusal(`The lock ${relative(instance, other.file)} of this team was left by an earlier kit, and its process is gone. When no kit command is running, remove that file under the instance root, then run this command again`);
       if (other.file !== waitedFor) { waitedFor = other.file; waited = 0; }
       if (waited >= waitMs) throw new Refusal(held(relative(instance, other.file), other.pid, waited));
       const poll = POLL_MS * (1 + Math.random());

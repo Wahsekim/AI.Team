@@ -59,7 +59,8 @@ function setup(t) {
   // Makes whatever claim stands two minutes old: its age must say nothing about its holder.
   const age = () => {
     const past = new Date(Date.now() - 120000), old = path => { try { utimesSync(path, past, past); } catch (error) { assert.equal(error.code, 'ENOENT'); } };
-    if (statSync(lock, { throwIfNoEntry: false })?.isDirectory()) for (const name of readdirSync(lock)) old(join(lock, name));
+    let names = []; try { names = readdirSync(lock); } catch (error) { assert.ok(['ENOENT', 'ENOTDIR'].includes(error.code), error.code); }
+    for (const name of names) old(join(lock, name));
     old(lock);
   };
   const oneAtATime = rounds => {
@@ -120,21 +121,27 @@ test('a live holder is waited for up to the bound, then the refusal names its pr
   try { await held; } finally { clearInterval(wake); }
 });
 
-test('the earlier kit\'s lock file holds while its process lives, and is taken over once it is gone', t => {
+test('the earlier kit\'s lock file holds while its process lives, and is never removed: once its process is gone the refusal says to remove it', t => {
   const f = setup(t), left = pid => writeFileSync(f.lock, `${pid} ${Date.now()} 0.5`), enter = () => lockedIn(f.folder, () => 'entered', RECORD, { waitMs: 200 });
   left(process.ppid); f.age();
   assert.match(refused(enter), new RegExp(`process ${process.ppid}\\b.*record\\.lock`, 'i'));
   assert.equal(readFileSync(f.lock, 'utf8').split(' ')[0], String(process.ppid), 'it is left as it was');
   // This process made no such file: its id is one an ended process had before it.
-  for (const pid of [deadPid(), process.pid]) { left(pid); assert.equal(enter(), 'entered'); assert.equal(existsSync(f.lock), false); }
+  for (const pid of [deadPid(), process.pid]) {
+    left(pid);
+    assert.match(refused(enter), /record\.lock of this team was left by an earlier kit.*no kit command is running, remove that file/);
+    assert.equal(readFileSync(f.lock, 'utf8').split(' ')[0], String(pid), 'an earlier kit\'s command may have made it since it was read');
+  }
+  rmSync(f.lock);
+  assert.equal(enter(), 'entered');
 });
 
-test('a lock file with no content is one being written, until it is too old to be', t => {
+test('the earlier kit\'s lock file with no content is one being written, and is not removed however old', t => {
   const f = setup(t), enter = () => lockedIn(f.folder, () => 'entered', RECORD, { waitMs: 200 });
   writeFileSync(f.lock, '');
   assert.match(refused(enter), /names no process/); assert.equal(existsSync(f.lock), true);
   f.age();
-  assert.equal(enter(), 'entered'); assert.equal(existsSync(f.lock), false);
+  assert.match(refused(enter), /was left by an earlier kit/); assert.equal(existsSync(f.lock), true);
 });
 
 test('the lock is released when the judge throws, and a second record has a lock of its own', t => {
