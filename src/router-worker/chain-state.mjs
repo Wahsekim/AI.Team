@@ -1,0 +1,75 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ARCHIVE, BATCH_FILE, AFTER_FILE, PROGRESS_FILE, RECORDS, exists, readJSON } from './batch-files.mjs';
+import { intact } from './batch-record.mjs';
+import { runOf } from './batch-status.mjs';
+import { trusted } from './measures.mjs';
+import { briefsOf, finalOf } from './review-judge.mjs';
+import { keptOf, reviewStateOf } from './review-dialogue.mjs';
+import { archivedCommits } from './review-periodic.mjs';
+import { currentClaim } from './external-call-state.mjs';
+import { routedSetting } from './external-setting.mjs';
+import { monitoringOf } from './monitoring.mjs';
+
+// What the records of one batch say, for the steps of chain-steps.mjs. Reads only.
+// A part is { state: 'read', ... }, { state: 'absent' } or { state: 'unknown' }, whose record was changed or cannot be read.
+const ABSENT = Object.freeze({ state: 'absent' }), UNKNOWN = Object.freeze({ state: 'unknown' });
+const attempt = (read, otherwise) => { try { return read(); } catch { return otherwise; } };
+const partOf = (raw, record, unfinished) => raw.state === 'missing' || (unfinished && raw.value?.stage === unfinished) ? ABSENT : record ? { state: 'read', record } : UNKNOWN;
+
+function resolutionOf(path, after) {
+  if (!exists(path)) return ABSENT;
+  const record = readJSON(path);
+  return partOf({ value: record }, attempt(() => intact(record, 'batch-resolved'), false) && after && record.afterDigest === after.digest ? record : null, 'batch-resolving');
+}
+
+// One reviewer's latest brief and verdict. `route`: who the brief is claimed for; a brief is dispatched to the internal reviewer
+// only with routing off or an internal claim (ADR 0012, decision 17).
+function reviewOf({ instance, batch, briefs, kept }, reviewer) {
+  if (!briefs || !kept) return UNKNOWN;
+  const brief = briefs.at(-1) ?? null, ids = { runId: batch.runId, reviewer, attempt: brief?.attempt };
+  return attempt(() => ({ state: 'read', brief, failedRuns: (brief?.verification ?? []).filter(run => run.exit !== 0 || run.timedOut),
+    route: !brief ? null : !routedSetting(batch.externalReviewer) ? 'internal' : currentClaim(instance, ids, brief.briefDigest)?.route ?? 'unclaimed',
+    verdict: finalOf(kept.entries, reviewer) ?? kept.entries.filter(entry => entry.reviewer === reviewer).at(-1) ?? null,
+    dialogue: { state: reviewStateOf(kept, reviewer), digest: kept.reviews[reviewer]?.digest ?? null } }), UNKNOWN);
+}
+// The reviewers `after` named, and each one an elective brief added.
+function reviewsOf({ instance, run, batch, after, at }) {
+  const kept = attempt(() => keptOf(instance, run.runId, at('reviews.json')), null), names = batch.review.reviewers;
+  // briefsOf reads the root only: an archived batch is told by its verdicts.
+  const briefs = Object.fromEntries(names.map(name => [name, run.open ? attempt(() => briefsOf(instance, name, run.runId), null) : []]));
+  const needed = names.filter(name => after.reviews[name] || briefs[name] === null || briefs[name].length || kept?.entries.some(entry => entry.reviewer === name));
+  return Object.fromEntries(needed.map(name => [name, reviewOf({ instance, batch, briefs: briefs[name], kept }, name)]));
+}
+
+// reconcile-run.mjs writes the lifecycle block and the attestation line in one rename, then the message block.
+function reconciledOf(instance, runId, result) {
+  if (monitoringOf(instance, runId).status === 'missing') return false;
+  const block = result.mainSessionTodo.messagesLogBlock.trimEnd(), [, date] = /^## (\d{4}-\d{2}-\d{2}) /.exec(block);
+  return `\n${readFileSync(join(instance, 'messages', `${date}.md`), 'utf8')}\n`.includes(`\n${block}\n`);
+}
+
+// The state of the batch `runId`, or of the latest one; { problem } when there is none or the batches cannot be listed.
+export function chainState(instance, runId) {
+  const found = attempt(() => runOf(instance, runId), { problem: 'The batches of this instance cannot be read' });
+  if (found.problem) return { problem: found.problem };
+  const { run, log } = found, open = run.open === true, sealed = attempt(() => trusted(run), {});
+  // Every record is bound to the batch record: without it none can be trusted.
+  const kept = sealed.batch ? sealed : {}, after = kept.after ?? null;
+  const at = name => open ? join(instance, RECORDS[name]) : join(instance, ARCHIVE, run.runId, name);
+  const reviews = after ? attempt(() => reviewsOf({ instance, run, batch: kept.batch, after, at }), null) : null;
+  return {
+    runId: run.runId, open, aborted: Boolean(kept.abandoned),
+    // Commands that take no --run (review-brief, review, resolve, commit) act on the batch the root holds, whichever it is.
+    inRoot: open || [BATCH_FILE, AFTER_FILE, PROGRESS_FILE].some(file => readJSON(join(instance, file))?.runId === run.runId),
+    after: partOf(run.records.after, after, 'batch-closing'),
+    reconciled: attempt(() => reconciledOf(instance, run.runId, kept.result), false),
+    reviewers: Object.keys(reviews ?? {}), reviews: reviews ?? {}, flagged: reviews && Object.keys(reviews).length > 0,
+    resolution: resolutionOf(at('resolution.json'), after),
+    commit: partOf(run.records.commit, kept.commit),
+    // null: the archive does not say. An abort that made no commit archives no list of them.
+    committed: open ? 0 : attempt(() => kept.abandoned?.commitsMade.length === 0 ? 0 : archivedCommits(instance, run.runId).commits.length, null),
+    settlement: partOf(run.records.settlement, kept.settlement),
+    delivery: log.unreadable || log.broken ? UNKNOWN : log.last ? { state: 'read', record: log.last } : ABSENT,
+  };
+}
