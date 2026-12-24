@@ -95,7 +95,7 @@ for (const judged of [false, true]) test(`a commit named for one reviewer of a r
   };
   const named = await heldAfter(), plain = await heldAfter();
   assert.ok(holds(runListed(named.f, named.held, 'code', named.sha), named.sha));
-  assert.equal(runListed(plain.f, plain.held, 'code').outcome, 'nothing-to-review');
+  assert.match(refusal(outsideBrief({ ...plain.f.common, reviewer: 'code' }))?.reason ?? 'not refused', new RegExp(`--commit ${plain.sha}`));
   assert.match(plain.held, /Each commit named with --commit in an earlier brief of this review is named again/); assert.doesNotMatch(plain.held, /is enough/);
 });
 

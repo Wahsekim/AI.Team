@@ -295,6 +295,11 @@ export function scanDue(instance) {
   return { interval: SCAN_INTERVAL, pending, due: pending >= SCAN_INTERVAL };
 }
 
+function filesOf(product, sha) {
+  const names = git(product, 'diff-tree', '--root', '--cc', '--no-commit-id', '--name-only', '--no-renames', '-r', '-z', sha);
+  need(names !== null, `Git could not list the files of ${sha}; no outcome was recorded. Run the command again`);
+  return names.split('\0').filter(Boolean);
+}
 // `recordOnly`: a needed brief is not written; its commits are returned, with those only --commit brings.
 function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordOnly = false) {
   try {
@@ -305,11 +310,14 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordO
     const id = period.id ?? `${kind.name}-${new Date().toISOString().replace(/[:.]/g, '-')}`, at = new Date().toISOString();
     const latest = briefs.at(-1), unjudged = latest && !period.mine.some(line => line.briefAttempt === latest.attempt), judgeFirst =
       `${reviewer}'s ${kind.name} brief ${latest?.attempt} has no judged transcript and no recorded no-answer; judge it first with: rw-batch.mjs ${kind.name}${by(kind, reviewer)} --transcript <agent-*.jsonl> --instance <instance-root>, or ${kind.name} --no-answer "<reason>"${by(kind, reviewer)} --instance <instance-root> if the dispatch left no transcript`;
+    // ADR 0011, decision 4, as in a batch review: a brief whose pinned files changed, or one the earlier kit made, may be made again,
+    // since its dispatch could not be judged.
+    need(!unjudged || changedSince(product, latest).length || madeBefore(latest), judgeFirst);
+    // No record but the brief itself holds a commit the PM named. One that left the branch, after an amend for example, is not asked for.
+    const dropped = kind === KINDS.outside && latest ? latest.counted.filter(sha => !counted.includes(sha) && gitRun(product, ['merge-base', '--is-ancestor', sha, 'HEAD']).status !== 1) : [];
+    need(!dropped.length, `${reviewer}'s brief ${latest?.attempt} of this review holds commits this call leaves out; brief it again with ${dropped.map(sha => `--commit ${sha}`).join(' ')}. When one is no longer on the branch, end this review with: rw-batch.mjs abort --instance <instance-root>`);
     const noBrief = (outcome, words, more = {}, first = '') => {
-      // No record but the brief itself holds a commit the PM named.
       need(!unjudged, judgeFirst);
-      const dropped = kind === KINDS.outside && latest ? latest.counted.filter(sha => !counted.includes(sha)) : [];
-      need(!dropped.length, `${reviewer}'s brief ${latest?.attempt} of this review holds commits this call leaves out; brief it again with ${dropped.map(sha => `--commit ${sha}`).join(' ')}. When one is no longer on the branch, end this review with: rw-batch.mjs abort --instance <instance-root>`);
       const line = append(instance, kind, { schemaVersion: 1, stage: kind.line, id, reviewer, attempt: 1, briefAttempt: null, briefDigest: null, interval, intervalSource, outcome, counted, scope: [],
         refusals: [], transcript: null, reportDigest: null, tokens: null, authorizedTokens: null, overrun: null, findings: [], ...(kind === KINDS.outside ? { passed: [] } : {}), ...more, at }, words);
       return { ...line, next: `${first}${afterwards(kind, closeIfOver(kind, instance, review, id))}` };
@@ -318,7 +326,7 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordO
       : `NOTHING TO REVIEW: every commit made outside the kit that the kit knows of was judged by its accepted outside reviews or recorded as not triggering it${predating(instance, reviewer)}`);
     // A commit made outside the kit that changes no file of its own is counted and has nothing to read. A merge's own files are
     // those it leaves unlike every parent (--cc): what its resolution brought; the commits it merges are listed apart.
-    const listed = new Map(), changedOf = sha => listed.get(sha) ?? listed.set(sha, (git(product, 'diff-tree', '--root', '--cc', '--no-commit-id', '--name-only', '--no-renames', '-r', '-z', sha) ?? '').split('\0').filter(Boolean)).get(sha);
+    const listed = new Map(), changedOf = sha => listed.get(sha) ?? listed.set(sha, filesOf(product, sha)).get(sha);
     scope = scope.filter(entry => entry.runId || changedOf(entry.sha).length);
     if (!scope.length) return noBrief('nothing-to-review', `NOTHING TO REVIEW: the ${counted.length} ${kind.noun} counted change no file`);
     let decided = {}, notice, spotReview = () => {};
@@ -369,9 +377,6 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordO
     if (!period.id) reviewBoundary({ teamRoot: instance, runId: id, reviewers: period.wrappers, periodic: true });
     const refused = triedOf(kept, reviewer, counted).at(-1), retryReason = refused ? refused.refusals.map(item => `${item.code}: ${item.detail}`).join('; ') : null;
     const attempt = briefs.length + 1, rules = review.rules.filter(rule => rule.reviewer === reviewer);
-    // ADR 0011, decision 4, as in a batch review: a brief whose pinned files changed, or one the earlier kit made, may be made again,
-    // since its dispatch could not be judged.
-    need(!unjudged || changedSince(product, latest).length || madeBefore(latest), judgeFirst);
     // The boundary holds the names the review was opened with, and the hook bounds no other.
     const wrapper = period.wrappers[reviewer], held = period.opened?.[reviewer];
     need(!period.id || held === wrapper, `The roster names ${reviewer}'s wrapper ${wrapper}, and the open review ${id} holds ${held ?? 'none'} for it: the write boundary would not bound ${wrapper}, so no brief was made. Restore ${held ? `the name ${held}` : 'the earlier staffing'} in the roster and its wrapper file, or end this review with: rw-batch.mjs abort --instance <instance-root>, and brief again, which opens a new review with the roster's names`);

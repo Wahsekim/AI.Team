@@ -23,6 +23,7 @@ const DAMAGES = {
   'holding no record': path => writeFileSync(path, 'null\n'),
   'unreadable': path => { rmSync(path); mkdirSync(path); },
   'missing while its brief remains': path => rmSync(path),
+  'without the attempt its brief shows': (path, text) => writeFileSync(path, JSON.stringify({ ...JSON.parse(text), entries: [] })),
   'of another review while its brief remains': (path, text) => writeFileSync(path, JSON.stringify({ ...JSON.parse(text), id: 'outside-2000-01-01T00-00-00-000Z' })),
 };
 for (const [name, damage] of Object.entries(DAMAGES)) test(`a brief record ${name} is refused by name and records no outcome`, async t => {
@@ -72,4 +73,13 @@ test('a reviewer briefed on a commit named by hand is not recorded with nothing 
   assert.match(refusal(outsideBrief({ ...f.common, reviewer: 'code' }))?.reason ?? 'not refused', new RegExp(`--commit ${sha}`));
   assert.deepEqual(outcomesOf(f).filter(([, outcome]) => /nothing|not-triggered/.test(outcome)), []);
   assert.deepEqual(briefed(f, 'code', sha).record.counted, [sha]);
+});
+
+test('a retry with another commit does not drop the one the refused brief held, unless it left the branch', async t => {
+  const f = live(t); byHand(f, 'docs/early.md'); const sha = git(f.product, 'rev-parse', 'HEAD').trim(); await archivedOne(f);
+  briefed(f, 'code', sha);
+  recordOutsideNoAnswer({ ...f.common, projectsRoot: f.projectsRoot, reviewer: 'code', reason: 'the dispatch left no transcript' });
+  byHand(f, 'docs/later.md'); const later = git(f.product, 'rev-parse', 'HEAD').trim();
+  assert.match(refusal(outsideBrief({ ...f.common, reviewer: 'code' }))?.reason ?? 'not refused', new RegExp(`--commit ${sha}`));
+  assert.deepEqual([...briefed(f, 'code', sha).record.counted].sort(), [sha, later].sort());
 });

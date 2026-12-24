@@ -22,20 +22,22 @@ export function linesOf(instance, kind) {
 }
 // Read as absent, a lost record would drop the commits the PM named in its brief.
 const LOST = 'Restore it. If it is lost, move what is left of that file away, end this review with: rw-batch.mjs abort --instance <instance-root>, and brief again, with each --commit given before';
-function briefLeft(instance, reviewer, id) {
+function lastBriefLeft(instance, reviewer, id) {
   const folder = dirname(briefFileOf(instance, id, reviewer, 1));
-  return exists(folder) && readdirSync(folder).some(name => name.startsWith(`${reviewer}-`) && /^\d+\.md$/.test(name.slice(reviewer.length + 1)));
+  const numbers = exists(folder) ? readdirSync(folder).filter(name => name.startsWith(`${reviewer}-`)).map(name => /^(\d+)\.md$/.exec(name.slice(reviewer.length + 1))?.[1]) : [];
+  return Math.max(0, ...numbers.filter(Boolean).map(Number));
 }
 export function briefsOf(instance, kind, reviewer, id) {
   if (!id) return [];
   const file = BRIEF_FILE(kind, reviewer), path = join(instance, file), present = exists(path), kept = present ? readJSON(path) : null;
   need(!present || typeof kept?.id === 'string', `${file} cannot be read; no outcome was recorded. ${LOST}`);
   if (kept?.id !== id) {
-    need(!briefLeft(instance, reviewer, id), `${file} ${present ? 'is the record of another review' : 'is missing'}, and a brief of ${reviewer} for ${id} remains in reviews/briefs; no outcome was recorded. ${LOST}`);
+    need(!lastBriefLeft(instance, reviewer, id), `${file} ${present ? 'is the record of another review' : 'is missing'}, and a brief of ${reviewer} for ${id} remains in reviews/briefs; no outcome was recorded. ${LOST}`);
     return [];
   }
   need(kept.reviewer === reviewer && Array.isArray(kept.entries) && kept.entries.every((entry, i) => intact(entry, kind.briefStage) && entry.id === id && entry.attempt === i + 1),
     `${BRIEF_FILE(kind, reviewer)} was changed; nothing was appended`);
+  need(lastBriefLeft(instance, reviewer, id) <= kept.entries.length, `${file} lacks an attempt whose brief remains in reviews/briefs; no outcome was recorded. ${LOST}`);
   return kept.entries;
 }
 
