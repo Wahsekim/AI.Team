@@ -4,6 +4,7 @@ import { bytesDigest } from '../loop/contracts.mjs';
 import { contentOf } from './product-state.mjs';
 import { EXTERNAL_REPORT } from './external-report.mjs';
 import { linkDigest } from './external-evidence.mjs';
+import { KitError } from './kit-error.mjs';
 
 // ADR 0012 decisions 14, 20 and 21: the input externalPayload checks and renders, from what reviewBrief made in memory.
 // Text is read here that the internal brief only names: each ADR and each held patch it names. Each path's own diff comes
@@ -11,7 +12,7 @@ import { linkDigest } from './external-evidence.mjs';
 // `made`: reviewBrief's `made`; `snapshot`: makeSnapshot's; `setting`: the effective setting; `scratch`: the disclosure check's folder.
 export function payloadInput(made, { instance, snapshot, setting, scratch }) {
   const { batch, reviewer, attempt, briefDigest, tickets, diffs, content, rules, adrs, verification, env, earlier, batchChanged } = made;
-  if (!diffs) throw new Error('The brief was made without its per-path diffs: its evidence is not deliverable');
+  if (!diffs) throw new KitError('The brief was made without its per-path diffs: its evidence is not deliverable');
   const roots = rootsOf(instance);
   return { reviewer, runId: batch.runId, attempt, productHead: batch.productHead, productRoot: batch.productRoot, teamRoot: instance,
     tickets: tickets.map(({ resume, ...ticket }) => resume ? { ...ticket, resume: { patch: teamText(instance, roots.slice(0, 1), resume.patch), paths: resume.paths } } : ticket),
@@ -39,7 +40,7 @@ function rootsOf(instance) {
 
 // A listed document's text, from a regular file whose real path is under one of `roots`, read through the descriptor checked.
 function teamText(instance, roots, path) {
-  const file = join(instance, path), refused = () => new Error(`${path} is not a regular file of the team or its kit: it is not deliverable`);
+  const file = join(instance, path), refused = () => new KitError(`${path} is not a regular file of the team or its kit: it is not deliverable`);
   let fd;
   try { fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW); } catch { throw refused(); }
   try {

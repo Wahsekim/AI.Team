@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, lstatSync } from 'n
 import { join, dirname } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
 import { kitReviewers } from './review-triggers.mjs';
+import { causeOf } from './kit-error.mjs';
 import { PROFILED_PLATFORMS } from './codex-home.mjs';
 
 export { PROFILED_PLATFORMS };
@@ -34,11 +35,11 @@ function problemOf(value) {
 // { setting } or { refusal }: a missing file is the defaults.
 export function readSetting(instance) {
   let entry, text;
-  try { entry = lstatSync(join(instance, SETTING_FILE), { throwIfNoEntry: false }); } catch (error) { return { refusal: `${SETTING_FILE} cannot be read (${error?.code ?? error?.message}); make it a readable file or delete it to use the defaults` }; }
+  try { entry = lstatSync(join(instance, SETTING_FILE), { throwIfNoEntry: false }); } catch (error) { return { refusal: `${SETTING_FILE} cannot be read (${causeOf(error)}); make it a readable file or delete it to use the defaults` }; }
   if (!entry) return { setting: DEFAULT_SETTING };
   if (!entry.isFile()) return { refusal: `${SETTING_FILE} is not a regular file (a link, a folder or a special file); make it a plain file or delete it to use the defaults` };
   try { text = readFileSync(join(instance, SETTING_FILE), 'utf8'); } catch (error) {
-    return error?.code === 'ENOENT' ? { setting: DEFAULT_SETTING } : { refusal: `${SETTING_FILE} cannot be read (${error?.code ?? error?.message}); make it a readable file or delete it to use the defaults` };
+    return error?.code === 'ENOENT' ? { setting: DEFAULT_SETTING } : { refusal: `${SETTING_FILE} cannot be read (${causeOf(error)}); make it a readable file or delete it to use the defaults` };
   }
   let value;
   try { value = JSON.parse(text); } catch { return { refusal: `${SETTING_FILE} is not JSON; fix it or delete it to use the defaults` }; }

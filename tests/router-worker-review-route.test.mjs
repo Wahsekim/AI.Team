@@ -1,6 +1,8 @@
 // ADR 0012 decisions 17 and 18: review-brief routes a batch review. A routed role is claimed before anything is launched,
 // its one first call is recorded as a provisional verdict, and every fallback is a recorded claim that names its reason.
 import test from 'node:test';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, appendFileSync, rmSync, existsSync, copyFileSync, symlinkSync, readdirSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,6 +23,7 @@ import { live, ticket, runBatch, engineRun, transcriptOf, reportOf, failing, ref
 import { SECRET } from './fixtures/router-worker/dialogue.mjs';
 import { setup, turn, until } from './support/codex-harness.mjs';
 import { SYNTHETIC, at } from './support/external-synthetic.mjs';
+import { gitShim, inTerminal } from './support/git-shim.mjs';
 
 const ROUTE = fileURLToPath(new URL('../src/router-worker/review-route.mjs', import.meta.url));
 const ANSWER = fileURLToPath(new URL('./support/route-answer.mjs', import.meta.url));
@@ -204,7 +207,7 @@ test('a flagged file no ticket changed is left out of the snapshot: the review s
   await r.route('security');
   const claim = r.claims('security').at(-1);
   assert.equal(claim.route, 'external', JSON.stringify(claim.reason));
-  assert.deepEqual(r.state().claims['security-1'][0].manifest.leftOut, [{ path: 'notes/scratch.txt', reason: 'flagged', digest: bytesDigest(readFileSync(notes)) }]);
+  assert.deepEqual(r.state().claims['security-1'][0].manifest.leftOut, [{ path: 'notes/scratch.txt', reason: 'flagged', digest: bytesDigest(readFileSync(notes)), findings: [{ kind: 'access-token', lines: [1], count: 1 }] }]);
   assert.equal(r.s.callsOf().length, 1);
 });
 
@@ -214,10 +217,25 @@ test('a disclosure finding launches nothing and leaves the next role external', 
   const done = await r.route('security');
   internalBrief(done);
   assert.equal(r.claims('security').at(-1).reason.code, 'DISCLOSURE_FINDING');
+  assert.match(r.claims('security').at(-1).reason.detail, /the list of paths left out: email/);
+  assert.equal(done.fallback.includes(SYNTHETIC.email), false, 'the sentence printed and stored holds no matched text');
   assert.equal(r.s.callsOf().length, 0); assert.equal(r.state().failure, null);
   rmSync(join(r.f.product, 'notes'), { recursive: true });
   assert.equal((await r.route('architect', { tickets: ['US-01'] })).verdict.outcome, 'accepted');
   assert.equal(r.claims('architect')[0].route, 'external'); assert.equal(r.s.callsOf().length, 1);
+});
+
+test('the stored state of an external review holds no forbidden text of a name the snapshot does not hold, and a snapshot that cannot be made names no folder of the machine', async t => {
+  const r = await routed(t, { roles: ['security', 'architect'] });
+  symlinkSync('nowhere', join(r.f.product, SYNTHETIC.email));
+  await r.route('security');
+  assert.equal(r.claims('security').at(-1).route, 'external');
+  assert.equal(readFileSync(join(r.f.root, EXTERNAL_FILE), 'utf8').includes(SYNTHETIC.email), false);
+  const { snapshot } = reviewPaths({ instance: r.f.root, runId: r.open.runId, reviewer: 'architect', attempt: 1, base: r.base });
+  mkdirSync(snapshot, { recursive: true }); writeFileSync(join(snapshot, 'left.txt'), 'x\n');
+  const done = await r.route('architect', { tickets: ['US-01'] }), { reason } = r.claims('architect').at(-1);
+  assert.deepEqual([reason.code, reason.detail], ['UNCERTAIN', 'the snapshot could not be made: The snapshot directory [absolute-path]/snapshot is not empty']);
+  assert.equal(done.fallback.includes(r.base), false);
 });
 
 test('a report the validator refuses falls back internal with both internal attempts left', async t => {
@@ -301,19 +319,21 @@ test('a held lease refuses a concurrent review-brief', async t => {
 // Batch 1 holds US-01 on a Security finding; batch 2 runs US-02, which resumes that work and removes MARK, and US-03, a flagged
 // ticket whose large diff puts the Security brief over the diff cap, so that the brief names the held patch.
 const MARK = 'HELD-ROUTE-MARK-7Q', BIG = Array.from({ length: 2000 }, (_, i) => `// line ${i + 1} of a large synthetic module\n`).join('');
-function resumedBatch() {
+function resumedBatch({ first = 'US-01', again = 'US-02', adrs = [] } = {}) {
   const out = {};
   out.batch = async f => {
-    const { open: one } = await runBatch(f, [ticket('US-01', [PATH], SENSITIVE)], { [PATH]: `// ${MARK}\n` });
+    writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [], rules: [], adrs }));
+    for (const path of adrs) { mkdirSync(join(f.root, path, '..'), { recursive: true }); writeFileSync(join(f.root, path), '# ADR\n'); }
+    const { open: one } = await runBatch(f, [ticket(first, [PATH], SENSITIVE)], { [PATH]: `// ${MARK}\n` });
     const made = f.brief('security');
-    assert.equal(f.judge('security', transcriptOf(f, made, { report: failing(reportOf(made), 'US-01', SECRET) })).outcome, 'accepted');
+    assert.equal(f.judge('security', transcriptOf(f, made, { report: failing(reportOf(made), first, SECRET) })).outcome, 'accepted');
     codePassed(f);
     assert.equal(f.resolve().errors, undefined); assert.equal(f.commit().errors, undefined);
     git(f.product, 'checkout', '-q', '--', '.'); git(f.product, 'clean', '-fdq');
     assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: one.runId }).errors, undefined);
-    out.held = `reviews/held/${one.runId}/US-01.patch`;
+    out.held = `reviews/held/${one.runId}/${first}.patch`;
     const replan = { cause: 'A reviewer held the work', feasible: 'The finding can be closed', change: 'The resumed work closes the finding' };
-    return runBatch(f, [ticket('US-02', [PATH], { resume: out.held, replan }), ticket('US-03', [OTHER], SENSITIVE)], { [PATH]: '// again\n', [OTHER]: BIG });
+    return runBatch(f, [ticket(again, [PATH], { resume: out.held, replan }), ticket('US-03', [OTHER], SENSITIVE)], { [PATH]: '// again\n', [OTHER]: BIG });
   };
   return out;
 }
@@ -340,6 +360,62 @@ test('a held patch that is a link is not sent and the review stays internal', as
   assert.deepEqual(r.claims('security').map(({ route, supersedes, reason }) => [route, supersedes, reason?.code]), [['external', undefined, undefined], ['internal', 1, 'REQUIRED_UNDELIVERABLE']]);
   assert.match(r.claims('security').at(-1).reason.detail, /not deliverable/);
   assert.equal(r.s.callsOf().length, 0); assert.equal(r.state().failure, null);
+});
+
+// Refusals given before the message is made, each naming the value of a flagged file bare.
+const PLANTED = at('Zq7v', 'Rm2p', 'Kx9w', 'Tb4n');
+const flagging = async (t, options) => {
+  const resumed = resumedBatch(options), r = await routed(t, { batch: resumed.batch }), held = join(r.f.root, resumed.held);
+  mkdirSync(join(r.f.product, 'notes')); writeFileSync(join(r.f.product, 'notes/key.txt'), `${at('API_TOKEN', '=', PLANTED)}\n`);
+  const refused = async code => {
+    const done = await r.route('security'), { reason } = r.claims('security').at(-1);
+    assert.equal(reason.code, code, reason.detail);
+    for (const said of [done.fallback, r.f.read(EXTERNAL_FILE)]) assert.equal(said.includes(PLANTED), false, 'the value of the flagged file is held');
+    assert.equal(r.s.callsOf().length, 0);
+    return reason.detail;
+  };
+  return { r, held, refused };
+};
+
+test('a refusal for a missing ADR holds no value of a flagged file', async t => {
+  const adr = `decisions/0002-${PLANTED}.md`, { r, refused } = await flagging(t, { adrs: [adr] });
+  rmSync(join(r.f.root, adr));
+  assert.match(await refused('REQUIRED_UNDELIVERABLE'), /decisions\/0002-\[left-out-value\]\.md is not a regular file/);
+});
+
+test('a refusal for a held patch that changed holds no value of a flagged file in the ticket id', async t => {
+  const { held, refused } = await flagging(t, { again: PLANTED });
+  appendFileSync(held, '\n');
+  assert.match(await refused('CONTENT_CHANGED'), /the held patch of \[left-out-value\] changed/);
+});
+
+test('a refusal for a held patch that cannot be read holds no value of a flagged file', async t => {
+  const { held, refused } = await flagging(t, { first: PLANTED });
+  rmSync(held);
+  assert.match(await refused('REQUIRED_UNDELIVERABLE'), /\/\[left-out-value\]\.patch is not a regular file/);
+});
+
+test('a snapshot that a system error stops is refused by the error\'s code, without the name of the file', async t => {
+  const { r, refused } = await flagging(t), write = fs.writeFileSync;
+  writeFileSync(join(r.f.product, `${PLANTED}.js`), 'x\n');
+  fs.writeFileSync = (path, ...rest) => {
+    if (String(path).endsWith(`/snapshot/${PLANTED}.js`)) throw Object.assign(new Error(`ENOSPC: no space left on device, open '${path}'`), { code: 'ENOSPC', syscall: 'open', path });
+    return write(path, ...rest);
+  };
+  syncBuiltinESMExports();
+  t.after(() => { fs.writeFileSync = write; syncBuiltinESMExports(); });
+  assert.equal(await refused('UNCERTAIN'), 'the snapshot could not be made: ENOSPC');
+});
+
+for (const ending of ['', 'exit 128']) test(`no result, record or terminal line of a first review holds what Git wrote: Git ${ending ? 'failing after its warning' : 'warning only'}`, async t => {
+  const r = await routed(t);
+  mkdirSync(join(r.f.product, 'notes')); writeFileSync(join(r.f.product, 'notes/key.txt'), `${at('API_TOKEN', '=', PLANTED)}\n`);
+  const { result, terminal } = inTerminal({ module: ROUTE, call: 'routeBrief', options: { ...r.f.common, reviewer: 'security' }, setting: r.setting, base: r.base, codex: r.s.pin.path,
+    path: gitShim(join(r.s.base, 'git-shim'), `warning: could not open directory ${PLANTED}/`, ending) });
+  const { route, reason } = r.claims('security').at(-1);
+  assert.deepEqual([route, reason?.code, reason?.detail], ending ? ['internal', 'UNCERTAIN', 'the snapshot could not be made: Git did not list the product\'s files (exit 128); to see why, run in the product root: git ls-files -co --exclude-standard'] : ['external', undefined, undefined], result.slice(0, 600));
+  assert.equal(r.s.callsOf().length, ending ? 0 : 1);
+  for (const held of [result, terminal, r.f.read(EXTERNAL_FILE)]) assert.equal(held.includes(PLANTED), false, held.slice(0, 600));
 });
 
 // A kit process of its own running review-brief's routing of the Security review. With `file`, it is killed at the `nth` rename

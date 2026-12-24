@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { bytesDigest, digest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { openBatch, Refusal } from './batch-record.mjs';
+import { causeOf } from './kit-error.mjs';
 import { plain } from './batch-files.mjs';
 import { acquireLease, releaseLease } from './lease.mjs';
 import { reviewBrief, briefPrompt } from './review-brief.mjs';
@@ -15,7 +16,7 @@ import { FAILURES } from './external-call-shapes.mjs';
 import { CODES } from './external-evidence.mjs';
 import { makeSnapshot } from './external-snapshot.mjs';
 import { payloadInput, requiredNow } from './external-inputs.mjs';
-import { externalPayload } from './external-payload.mjs';
+import { externalPayload, maskFor } from './external-payload.mjs';
 import { reportSchema, firstValidator } from './external-report.mjs';
 import { firstCall } from './codex-calls.mjs';
 
@@ -105,7 +106,8 @@ function recordAnswer(route, brief, claim, answer) {
     need(context.brief.runId === route.batch.runId && !named.length, `${named.map(([who]) => who).join(' and ')} name another brief digest than ${route.reviewer}'s brief ${brief.attempt} of run ${route.batch.runId} (${context.brief.briefDigest}); nothing was recorded`);
     need(claim.manifest, `${route.reviewer}'s brief ${brief.attempt} has no sealed manifest; nothing was recorded`);
     const moved = [...new Set([...changedSince(route.product, context.brief), ...changedEvidence(route, claim.manifest)])];
-    need(!moved.length, `${moved.slice(0, 5).map(plain).join(', ')} changed since the brief; the review would not judge what is committed. Restore it, then run review-brief again`);
+    const mask = maskFor({ productRoot: route.product, teamRoot: route.instance, env: context.brief.verificationEnv });
+    need(!moved.length, `${moved.slice(0, 5).map(path => plain(mask(path))).join(', ')} changed since the brief; the review would not judge what is committed. Restore it, then run review-brief again`);
     const { streamed } = answer, bytes = readFileSync(answer.files.stream);
     need(streamed && bytes.length >= streamed.bytes && bytesDigest(bytes.subarray(0, streamed.bytes)) === streamed.digest, `The event stream of ${route.reviewer}'s call is not the one the kit judged when it settled the call; nothing was recorded`);
     const derived = derive(answer.message, context.brief, route.reviewer, route.product, 2);
@@ -127,13 +129,15 @@ async function complete(route, brief, claim) {
 // The snapshot and the checked payload, or the reason the review stays internal; nothing is sent here.
 function payloadOf(route, brief, made) {
   const paths = reviewPaths({ instance: route.instance, ...idsOf(route, brief), base: route.testOnly.base });
+  const known = { productRoot: route.product, teamRoot: route.instance, env: made.env, scratch: paths.place };
   let snapshot, input;
   try { snapshot = makeSnapshot({ productRoot: route.product, teamRoot: route.instance, dir: paths.snapshot }); }
-  catch (error) { return { reason: contextReason(CODES.UNCERTAIN, `the snapshot could not be made: ${error.message}`) }; }
+  catch (error) { return { reason: contextReason(CODES.UNCERTAIN, `the snapshot could not be made: ${causeOf(error, maskFor(known))}`) }; }
+  const mask = maskFor({ ...known, snapshot });
   try { input = payloadInput(made, { instance: route.instance, snapshot, setting: route.setting, scratch: paths.root }); }
-  catch (error) { return { reason: contextReason(CODES.REQUIRED_UNDELIVERABLE, `the evidence could not be read: ${error.code ?? error.message}`) }; }
+  catch (error) { return { reason: contextReason(CODES.REQUIRED_UNDELIVERABLE, `the evidence could not be read: ${causeOf(error, mask)}`) }; }
   const changed = made.tickets.filter(ticket => ticket.resume && bytesDigest(Buffer.from(input.tickets.find(item => item.id === ticket.id).resume.patch, 'utf8')) !== ticket.resume.digest);
-  if (changed.length) return { reason: contextReason(CODES.CONTENT_CHANGED, `the held patch of ${changed.map(ticket => ticket.id).join(', ')} changed since the batch froze it`) };
+  if (changed.length) return { reason: contextReason(CODES.CONTENT_CHANGED, `the held patch of ${changed.map(ticket => mask(ticket.id)).join(', ')} changed since the batch froze it`) };
   const payload = externalPayload(input);
   return payload.route === 'external' ? { payload } : { reason: contextReason(payload.reasons[0].code, payload.reasons.map(item => `${item.code}: ${item.detail}`).join('; ')) };
 }
@@ -193,4 +197,4 @@ export async function routeBrief({ teamRoot, instanceRoot, reviewer, tickets = [
     }));
   } catch (error) { return refuse(error); }
 }
-const refuse = error => ({ errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The review could not be routed: ${error?.code ?? error?.message}` }] });
+const refuse = error => ({ errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? causeOf(error) : `The review could not be routed: ${causeOf(error)}` }] });

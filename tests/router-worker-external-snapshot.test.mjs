@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
-import { makeSnapshot, readSnapshot, removeSnapshot, eligible } from '../src/router-worker/external-snapshot.mjs';
+import { makeSnapshot, readSnapshot, removeSnapshot, eligible, whyOutside } from '../src/router-worker/external-snapshot.mjs';
 import { SYNTHETIC } from './support/external-synthetic.mjs';
 
 function temp(t, name) { const dir = realpathSync(mkdtempSync(join(tmpdir(), name))); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; }
@@ -211,4 +211,43 @@ test('a clean snapshot entry whose name only differs in case from a path left ou
   const s = readSnapshot({ dir, productRoot: root, teamRoot: team, leftOut: made.leftOut });
   assert.deepEqual(s.files.map(entry => entry.path), ['Notes.txt']);
   assert.deepEqual([eligible(s, 'Notes.txt'), eligible(s, 'NOTES.TXT')], [false, false]);
+});
+
+const readBack = (s, root, team) => readSnapshot({ dir: s.dir, productRoot: root, teamRoot: team, ...JSON.parse(JSON.stringify({ leftOut: s.leftOut, unheld: s.unheld })) });
+
+test('the reason a path is outside the snapshot names its cause, and a snapshot read back gives the same reason', t => {
+  const outside = temp(t, 'rw-ext-out-'), folder = temp(t, 'rw-ext-out-'), secret = SYNTHETIC['credential-assignment#env'];
+  writeFileSync(join(outside, 'far.txt'), 'x\n'); writeFileSync(join(folder, 'in.txt'), 'x\n');
+  const root = product(t, { 'src/a.js': 'a\n', 'src/scan.js': 'FLAG-ME\n', 'test/fixture.js': `one\ntwo\n${secret}\n`, 'test/many.js': `${secret}\n`.repeat(9), '.env': 'x\n',
+    '.codex/c.toml': 'c\n', 'team/notes.md': 'n\n', 'linked/in.txt': 'x\n', 'src/deleted.js': 'd\n', 'out/built.js': 'b\n' }, { ignore: 'out/\n' });
+  rmSync(join(root, 'linked'), { recursive: true }); symlinkSync(folder, join(root, 'linked'));
+  rmSync(join(root, 'src/deleted.js')); symlinkSync(join(outside, 'far.txt'), join(root, 'src/far.txt'));
+  const team = join(root, 'team'), s = snap(t, root, team, { scanner: scannerOf(t, FLAG_ME) }), back = readBack(s, root, team);
+  writeFileSync(join(root, 'src/deleted.js'), 'again\n'); writeFileSync(join(root, 'src/later.js'), 'l\n'); writeFileSync(join(root, 'src/bad\nname.js'), 'b\n');
+  const causes = { './src/a.js': /canonical/, '.env': /name looks like a secret/, '.git/config': /\.git/, 'src/bad\nname.js': /control character/, 'team/notes.md': /team folder/, '.codex/c.toml': /configuration folder/,
+    'test/fixture.js': /flagged it: credential-assignment \(line 3\)/, 'test/many.js': /credential-assignment \(lines 1, 2, 3, 4, 5 and 4 more\)/, 'src/scan.js': /team's scanner flagged it/, 'TEST/Fixture.js': /another case or Unicode form.*line 3/,
+    'linked/in.txt': /could not be read/, 'src/far.txt': /link whose target/, 'src/deleted.js': /not in the product when the snapshot was made/, 'src/later.js': /file listing/, 'out/built.js': /file listing/ };
+  for (const [path, said] of Object.entries(causes)) {
+    assert.match(whyOutside(s, path) ?? 'none', said, path);
+    assert.equal(whyOutside(back, path), whyOutside(s, path), `${path}, read back`);
+    assert.equal(eligible(s, path), false, path);
+  }
+  for (const path of ['src/a.js', 'src/never.js']) assert.deepEqual([whyOutside(s, path), whyOutside(back, path), eligible(s, path)], [null, null, true], path);
+});
+
+test('a file the team scanner failed on, and a folder Git lists as one entry, each name that cause, also read back', t => {
+  const team = temp(t, 'rw-ext-team-'), root = product(t, { 'src/a.js': 'a\n' }), nested = join(root, 'nested');
+  execFileSync('git', ['init', '-q', nested]);
+  execFileSync('git', ['-C', nested, '-c', at('user.email=kit', '@', 'example.com'), '-c', 'user.name=Kit', 'commit', '-q', '--allow-empty', '-m', 'x']);
+  execFileSync('git', ['-C', root, '-c', 'advice.addEmbeddedRepo=false', 'add', 'nested']);
+  const s = snap(t, root, team, { scanner: { command: [join(temp(t, 'rw-ext-scan-'), 'missing')], timeoutMs: 1000 } }), back = readBack(s, root, team);
+  for (const [path, said] of [['src/a.js', /scanner could not check it/], ['nested', /not a regular file/]]) {
+    assert.match(whyOutside(s, path), said); assert.equal(whyOutside(back, path), whyOutside(s, path));
+  }
+});
+
+test('a snapshot read back from a record that holds no causes says so instead of naming one', t => {
+  const team = temp(t, 'rw-ext-team-'), root = product(t, { 'src/a.js': 'a\n' }), s = snap(t, root, team);
+  writeFileSync(join(root, 'src/later.js'), 'l\n');
+  assert.match(whyOutside(readSnapshot({ dir: s.dir, productRoot: root, teamRoot: team, leftOut: s.leftOut, unheld: null }), 'src/later.js'), /holds no record of why/);
 });

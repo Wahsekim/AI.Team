@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { tmpdir, homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { bytesDigest } from '../loop/contracts.mjs';
+import { causeOf } from './kit-error.mjs';
 
 // ADR 0012 decision 20: the check of the exact bytes that would leave the machine for the external reviewer. A finding
 // names its kind and line, never the text it matched, so no record or log repeats what it found.
@@ -78,7 +79,7 @@ export const matchedTexts = buffer => {
 // is not kept: it may repeat what it found.
 export function runScanner({ command, timeoutMs = SCANNER_TIMEOUT_MS }, file) {
   const ran = spawnSync(command[0], [...command.slice(1), file], { timeout: timeoutMs, stdio: 'ignore' });
-  if (ran.error) return { result: 'error', detail: ran.error.code === 'ETIMEDOUT' ? `timed out after ${timeoutMs} ms` : `could not run (${ran.error.code ?? ran.error.message})` };
+  if (ran.error) return { result: 'error', detail: ran.error.code === 'ETIMEDOUT' ? `timed out after ${timeoutMs} ms` : `could not run (${causeOf(ran.error)})` };
   if (ran.status === 0) return { result: 'clean' };
   if (ran.status === 1) return { result: 'finding' };
   return { result: 'error', detail: ran.status === null ? `stopped by ${ran.signal}` : `exited ${ran.status}` };
@@ -96,13 +97,30 @@ export function checkBytes(buffer, { scanner = null, scratch = tmpdir() } = {}) 
 }
 
 // What the prompt may never hold beyond the checks above: an absolute path of a root or of the home folder, the value of
-// a declared environment variable, and a text `matchedTexts` gave for a file the snapshot left out as flagged.
+// a declared environment variable, and a text `matchedTexts` gave for a file the snapshot left out as flagged, `from`.
 export const MIN_VALUE = 6;
-export function exposureOf(text, { paths = [], values = [], flagged = [] }) {
-  const found = [], each = (needles, kind) => {
-    for (const needle of needles.filter(item => typeof item === 'string' && item.length >= MIN_VALUE)) for (let i = text.indexOf(needle); i !== -1; i = text.indexOf(needle, i + 1)) found.push({ kind, line: lineAt(text, i) });
+const needlesOf = ({ paths = [], values = [], flagged = [] }) => [...[...new Set([...paths, homedir()])].filter(Boolean).map(text => ({ kind: 'absolute-path', text })),
+  ...[...values.map(text => ({ kind: 'environment-value', text })), ...flagged.map(({ text, from }) => ({ kind: 'left-out-value', text, from }))].filter(({ text }) => typeof text === 'string' && text.length >= MIN_VALUE)];
+const hitsOf = (text, needle) => { const hits = []; for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + 1)) hits.push(at); return hits; };
+export function exposureOf(text, forbidden) {
+  const found = needlesOf(forbidden).flatMap(({ kind, text: needle, from }) => hitsOf(text, needle).map(at => ({ kind, line: lineAt(text, at), ...(from === undefined ? {} : { from }) })));
+  return [...new Map(found.map(item => [`${item.line}\0${item.kind}\0${item.from ?? ''}`, item])).values()].sort((a, b) => a.line - b.line);
+}
+
+// The texts `matchedTexts` gives for `name`, each with its kind.
+const ownNeedles = name => matchesOf(name).flatMap(match => [match.text, ...(ALONE[match.kind]?.(match, name) ?? [])].map(text => ({ kind: match.kind, text })));
+
+// What a refusal or a record names (a path, a command, a ticket, a system error), each text either check forbids in it
+// replaced by its kind wherever it stands, a credential also without its label. `incomplete`: a text to look for is no
+// longer known, so no name can be checked and none is shown.
+const NOT_SHOWN = '[not shown]';
+export function maskOf(forbidden) {
+  if (forbidden.incomplete) return () => NOT_SHOWN;
+  const needles = needlesOf(forbidden);
+  return name => {
+    const spans = [...ownNeedles(name), ...needles].flatMap(({ kind, text }) => hitsOf(name, text).map(start => ({ kind, start, end: start + text.length }))).sort((a, b) => a.start - b.start || b.end - a.end);
+    let masked = '', at = 0;
+    for (const { kind, start, end } of spans) { if (start >= at) masked += `${name.slice(at, start)}[${kind}]`; at = Math.max(at, end); }
+    return masked + name.slice(at);
   };
-  for (const path of [...new Set([...paths, homedir()])].filter(Boolean)) for (let at = text.indexOf(path); at !== -1; at = text.indexOf(path, at + 1)) found.push({ kind: 'absolute-path', line: lineAt(text, at) });
-  each(values, 'environment-value'); each(flagged, 'left-out-value');
-  return [...new Map(found.map(item => [`${item.line}\0${item.kind}`, item])).values()].sort((a, b) => a.line - b.line);
 }

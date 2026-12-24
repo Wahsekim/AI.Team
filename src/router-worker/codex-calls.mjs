@@ -1,6 +1,7 @@
 import { writeFileSync, rmSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { bytesDigest } from '../loop/contracts.mjs';
+import { KitError } from './kit-error.mjs';
 import { adapterOf, resolveExecutable, trusted, manifestOf, UUID } from './codex-executable.mjs';
 import { openFiles, runProcess, judge } from './codex-process.mjs';
 import { launchEnv, prepareHome, placeFoldersProblem } from './codex-home.mjs';
@@ -13,8 +14,8 @@ import { answered, internal, unaccepted, NO_USAGE } from './external-call-shapes
 // snapshot in reviewPaths(...).snapshot, and names the pinned executable, the Codex home and the validator of the answer.
 const idsOf = ({ runId, reviewer, attempt }) => ({ runId, reviewer, attempt });
 function requireContract(input) {
-  if (typeof input.validate !== 'function') throw new TypeError('An external call needs the caller\'s validator of its final message');
-  if (typeof input.home !== 'string') throw new TypeError('An external call names its Codex home');
+  if (typeof input.validate !== 'function') throw new KitError('An external call needs the caller\'s validator of its final message');
+  if (typeof input.home !== 'string') throw new KitError('An external call names its Codex home');
 }
 const limits = input => ({ timeoutSeconds: input.timeoutSeconds, stallSeconds: input.stallSeconds ?? input.timeoutSeconds });
 
@@ -108,7 +109,7 @@ export async function continueCall(input) {
   const earlier = callOf(instance, ids, 'second');
   if (earlier) return earlierResult({ instance, ids, kind: 'second', earlier });
   const first = callOf(instance, ids, 'first');
-  if (first?.result?.outcome !== 'answered') throw new Error('A continuation follows an answered first call of the same review');
+  if (first?.result?.outcome !== 'answered') throw new KitError('A continuation follows an answered first call of the same review');
   const settle = result => { settleCall(instance, ids, 'second', { result }); return result; };
   const adapter = adapterOf(first.executable), session = first.result.session, seal = first.seal;
   if (!UUID.test(session)) return settle(unaccepted('thread', 'the first call\'s session id is not a UUID'));
