@@ -173,7 +173,10 @@ async function openClaim(context, dispatch, tickets) {
 function withEntry({ instance, batch, reviewer }, made) {
   if (!made.verdict && !made.prompt) return made;
   const attempt = made.verdict?.attempt ?? verdictsOf(instance, batch.runId).filter(entry => entry.reviewer === reviewer).length + 1, call = `${batch.runId} ${reviewer} attempt ${attempt}`;
-  return { ...made, entry: `This reviewer call needs a lifecycle entry of its own, with the line "- Review: ${call}"; the kit does not write it. Once reconcile-run.mjs has written the entries of the batch, open it with: node kit/scripts/lifecycle-entry.mjs open --instance <instance-root> --role ${reviewer} --name "<display name>" --brief "<scope>" --method none --estimate <tokens> --sub-decisions <n> --review "${call}"` };
+  const estimate = batch.reviewEstimate?.reviewers?.find(entry => entry.reviewer === reviewer)?.estimate;
+  const source = estimate ? 'The estimate is the one before made for this review, and stands when the external reviewer answers it'
+    : `before made no estimate for ${reviewer} in this batch: give its latest spentTokens above zero in batches/<run id>/settlement.json, or your own estimate above zero when there is none`;
+  return { ...made, entry: `This reviewer call needs a lifecycle entry of its own, with the line "- Review: ${call}"; the kit does not write it. ${source}. Once reconcile-run.mjs has written the entries of the batch, open it with: node kit/scripts/lifecycle-entry.mjs open --instance <instance-root> --role ${reviewer} --name "<display name>" --brief "<scope>" --method none --estimate ${estimate ?? '<tokens>'} --sub-decisions <n> --review "${call}"` };
 }
 
 export async function routeBrief({ teamRoot, instanceRoot, reviewer, tickets = [], dispatch = false, testOnly = {} }) {

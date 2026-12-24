@@ -16,7 +16,9 @@ batch", with the normal commands. It adds no second code path for the batch.
 ## The steps
 
 On a scratch branch of the product that the owner names (the smoke commits one
-file), from the team's root:
+file). The PM cuts the branch the owner named, for example
+`git -C <product> switch --no-track -c chore/kit-smoke-<date> <default branch>`.
+Then, from the team's root:
 
 ```sh
 node kit/scripts/rw-smoke.mjs plan --instance . [--command "<cmd>"] [--method <id|none>] [--sensitive <path> ...]
@@ -47,23 +49,23 @@ An open or due periodic review does not hold the smoke, and the smoke does not
 end or change it. An open outside review or deepening scan does hold it.
 
 Then follow the steps it prints: `before SMOKE-BATCH.json --receipt`, the
-Workflow tool by the receipt's `scriptPath`, `after`, `reconcile-run.mjs`,
-`review-brief` (with its `--ticket`) and `review` for each reviewer, `resolve`, `commit`,
-`measure-spawn.mjs` and `settle --run`, and last:
+Workflow tool by the receipt's `scriptPath`, `close`, which briefs the
+reviewers `after` names, `review-brief --ticket` for each elective reviewer,
+`finish` with one `--review` for each agent dispatched, and last:
 
 ```sh
 node kit/scripts/rw-smoke.mjs verify --instance . [--run <run id>]
 ```
 
-**Follow the steps `plan` printed. What `after` prints is not enough.** `after`
-lists only the reviews the triggers and the sensitive paths require. It omits
+**Follow the steps `plan` printed. What `close` prints is not enough.** `close`
+briefs only the reviews the triggers and the sensitive paths require. It omits
 the elective reviews, and `commit` does not wait for one that was never
 briefed. `verify` then fails `reviewers-required`.
 
 - Before `resolve`, the missing review can still be made: run its
-  `review-brief --ticket SMOKE-<n>` step and its dispatch and `review` steps.
-  Complete only the outstanding reviews, then continue with `resolve`: a brief
-  for a review already accepted is refused.
+  `review-brief --ticket SMOKE-<n>` step and its dispatch step. Complete only
+  the outstanding reviews, then run `finish`: a brief for a review already
+  accepted is refused.
 - `resolve` closes the batch's reviews, so after it only another smoke gives
   the evidence. Finish this one first: `commit`, then `settle`. If the product
   has a remote at `settle`, record the final delivery of its commit before the

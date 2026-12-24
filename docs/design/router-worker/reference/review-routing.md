@@ -377,8 +377,10 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
 - **Lifecycle entry.** With the setting frozen on, a `review-brief` that made
   a reviewer call, or prints an internal prompt, names on standard error the
   `- Review:` line its lifecycle entry needs, by the attempt the verdict has or
-  will get, and the `lifecycle-entry.mjs open` command. The kit does not write
-  the entry. With the setting frozen off nothing is added.
+  will get, and the `lifecycle-entry.mjs open` command. The command holds the
+  estimate `before` made for the review, or says where to read one for an
+  elective review. The kit does not write the entry. With the setting frozen
+  off nothing is added.
 - **`review`.** `review --transcript` and `review --no-answer` refuse a brief
   whose current claim is external, and, while routing is on, one with no
   claim; after the fallback claim they work as before, with both internal
