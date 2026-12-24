@@ -236,6 +236,15 @@ test('a command that fails once and passes when run again holds nothing and both
   assert.match(broken.next.join('\n'), /false \(exit 1\), yes \| head -c 70000000 \(output over the kit's buffer limit\) did not pass, again when run a second time/);
 });
 
+test('a stopped command whose process group was left after the kill says so in the record and the finding', async t => {
+  const f = live(t), { result } = await engineRun(f, TWO, EDITS);
+  const stopped = afterBatch({ ...f.common, result, run: runner([], ({ command }) => ({ ...outcome(null, true)({ command }), ...(command === 'pwd' ? { groupLeft: true } : {}) })) });
+  assert.equal(stopped.errors, undefined, JSON.stringify(stopped.errors));
+  const record = stopped.verification.commands.find(run => run.command === 'pwd');
+  assert.deepEqual([record.groupLeft, record.again?.groupLeft], [true, true]);
+  assert.deepEqual(stopped.findings.find(finding => finding.code === 'VERIFICATION_FAILED')?.commands, [{ command: 'pwd', exit: null, timedOut: true, groupLeft: true }]);
+});
+
 test('an after that takes over from one that died between two set-asides names both tickets with their patches and paths, and takes the second out now', async t => {
   const tickets = [ticket('US-01', ['src/list/a.js']), ticket('US-02', ['src/app.js']), ticket('US-03', ['src/list/new/**'], { expectedPaths: ['src/list/new/c.js'] })];
   const work = { 'src/list/a.js': '// a\n', 'src/app.js': 'export const x = 2;\n', 'src/list/new/c.js': '// c\n' };

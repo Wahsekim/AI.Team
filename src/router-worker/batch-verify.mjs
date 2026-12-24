@@ -19,7 +19,7 @@ function verifyTree(instance, batch, passed, run, declared) {
   const runOf = list => {
     const runs = list.length ? run({ productRoot: batch.productRoot, commands: list, frozen: batch.verificationCommands, allowed, declared }) : [];
     need(!runs.errors, runs.errors?.[0]?.reason);
-    return runs.map(({ command, exit, timedOut, overflowed, outputDigest, tail }) => ({ command, exit, timedOut, ...(overflowed ? { overflowed } : {}), outputDigest, tail }));
+    return runs.map(({ command, exit, timedOut, overflowed, groupLeft, outputDigest, tail }) => ({ command, exit, timedOut, ...(overflowed ? { overflowed } : {}), ...(groupLeft ? { groupLeft } : {}), outputDigest, tail }));
   };
   const pass = () => {
     const first = runOf(commands), again = runOf(failedRuns(first).map(entry => entry.command));

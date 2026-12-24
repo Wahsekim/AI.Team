@@ -91,6 +91,13 @@ test('a clean start at the same HEAD reuses its pass', t => {
   assert.equal(checkBase(options), null); assert.equal(checkBase(options), null); assert.equal(b.count(), 1);
 });
 
+test('a pass whose process group was left after the kill says so in the record, and is a pass', t => {
+  const b = bare(t, root => writeFileSync(join(root, 'tool.sh'), 'original\n'));
+  const run = () => [{ exit: 0, timedOut: false, overflowed: true, groupLeft: true, outputDigest: 'sha256:run', tail: '' }];
+  assert.equal(checkBase({ ...b.options('true', []), run }), null);
+  assert.equal(JSON.parse(readFileSync(join(b.instance, BASELINE_FILE), 'utf8')).passes[0].groupLeft, true);
+});
+
 test('a command that only changes a mode of a path changed before the batch wrote it: before refuses', t => {
   const b = bare(t, root => writeFileSync(join(root, 'tool.sh'), 'original\n'));
   writeFileSync(join(b.root, 'tool.sh'), 'changed\n');
