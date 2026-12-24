@@ -82,3 +82,12 @@ export function running(f, id) {
 export const HIGH = (...ids) => (report, made) => ids.reduce((all, id) => failing(all, id, made.record.ruleIds[0]), report);
 export const AMBER = report => ({ ...report, items: report.items.map((item, i) => i ? item : { ...item, verdict: 'AMBER', finding: 'a name is unclear', low: ['a name is unclear'] }) });
 export const LOW = report => ({ ...report, items: report.items.map((item, i) => i ? item : { ...item, low: ['a name is unclear'] }) });
+export const said = run => `${run.stdout}${run.stderr}`;
+export const bounded = run => { const text = said(run); assert.ok(text.length <= 6000 && text.trimEnd().split('\n').length <= 40, `${text.length} characters, ${text.split('\n').length} lines\n${text}`); return text; };
+export const ready = async (t, options, ...more) => { const batch = await briefed(t, options, ...more); assert.equal(batch.closed.status, 0, said(batch.closed)); return batch; };
+// The command lines a summary prints, each alone on its line, and one of them typed into a shell as it stands.
+export const linesIn = (run, word) => [...run.stdout.matchAll(/^ +(node kit\/scripts\/.*)$/gm)].map(found => found[1]).filter(line => line.includes(word));
+export function pasted(f, line) {
+  const { status, stdout, stderr } = spawnSync('sh', ['-c', line], { cwd: f.root, encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: f.base } });
+  return { status, stdout, stderr };
+}

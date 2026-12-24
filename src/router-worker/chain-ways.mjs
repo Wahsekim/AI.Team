@@ -1,24 +1,27 @@
+import { typed } from './chain-summary.mjs';
+
 // What the PM may do at each stop of a chain, by the stop's `why` (chain-steps.mjs).
 // { may(c): the lines that say it; past: the chains whose --past may pass it; resolve: whether `resolve` may follow it }
 // `c`: reviewer; record: the path of the record that holds the stop; verdicts: that of the verdicts; brief: the command that briefs again,
-//   null once the brief is judged; external: whether the first answer was the external reviewer's.
+//   null once the brief is judged; external: whether the first answer was the external reviewer's; root: the instance.
+const line = (root, command, ...words) => `  ${typed(['rw-batch.mjs', command, ...words, '--instance', root])}`;
 const readIt = { past: ['close', 'finish'], resolve: false, may: ({ record }) => [`read the record: ${record}`] };
 const WAYS = Object.freeze({
   finding: readIt, limit: readIt, stuck: readIt,
   'all-held': { past: ['close'], resolve: false, may: ({ record }) => [`read the record: ${record}`, 'every commit is held: close can still attest and reconcile, then: abort, left, settle'] },
   refused: { past: [], resolve: false, may: () => ['the report was refused: close makes the next brief, with the reasons'] },
   'not-obtained': { past: ['finish'], resolve: true, may: () => ['nothing to contest: two attempts gave no report the kit accepts. resolve will hold its tickets'] },
-  'high-finding': { past: ['finish'], resolve: true, may: ({ reviewer }) => [
-    `contest it once: rw-batch.mjs review --object OBJECTION.json --reviewer ${reviewer} --instance .`, 'or accept it: resolve then holds each rejected ticket'] },
+  'high-finding': { past: ['finish'], resolve: true, may: ({ reviewer, root }) => [
+    'contest it once:', line(root, 'review', '--object', 'OBJECTION.json', '--reviewer', reviewer), 'or accept it: resolve then holds each rejected ticket'] },
   amber: { past: ['finish'], resolve: true, may: ({ verdicts }) => [
     `an AMBER holds no ticket and cannot be contested: the ticket will be committed. Decide what to do with the concern (\`finding\` in ${verdicts})`] },
-  objected: { past: [], resolve: false, may: ({ reviewer, external }) => ['your one objection is made. Get the second answer and judge it; resolve refuses until then:',
-    `rw-batch.mjs review --reviewer ${reviewer} ${external ? '' : '--transcript <the transcript of the same reviewer agent> '}--instance .`] },
-  'no-verdict': { past: [], resolve: false, may: ({ reviewer }) => ['no verdict yet: dispatch its brief unless you have (close prints the prompt again), and give the agent\'s id. If no answer came:',
-    `rw-batch.mjs review --no-answer "<reason>" --reviewer ${reviewer} --instance ., then close: it makes the next brief`] },
+  objected: { past: [], resolve: false, may: ({ reviewer, external, root }) => ['your one objection is made. Get the second answer and judge it; resolve refuses until then:',
+    `${line(root, 'review', '--reviewer', reviewer)}${external ? '' : ' --transcript "<path of the transcript of the same reviewer agent>"'}`] },
+  'no-verdict': { past: [], resolve: false, may: ({ reviewer, root }) => ['no verdict yet: dispatch its brief unless you have (close prints the prompt again), and give the agent\'s id. If no answer came, this, then close, which makes the next brief:',
+    `${line(root, 'review', '--reviewer', reviewer)} --no-answer "<reason>"`] },
   held: { past: ['finish'], resolve: false, may: ({ record }) => [`the work of each held ticket is in its patch. Read the record: ${record}`, 'going on commits what is left'] },
-  'none-left': { past: [], resolve: false, may: () => [
-    'no commit is left, so commit is not run. Archive the batch: rw-batch.mjs abort --instance .', 'then left, then finish again: it measures and settles'] },
+  'none-left': { past: [], resolve: false, may: ({ root }) => [
+    'no commit is left, so commit is not run. Archive the batch:', line(root, 'abort'), 'then left, then finish again: it measures and settles'] },
   unfinished: { past: ['finish'], resolve: false, may: () => ['a batch is settled once. If one of these still runs for this batch, wait, then finish again without --past',
     'if each ended without a result, or belongs to other work, go on'] },
   review: { past: ['finish'], resolve: false, may: ({ record }) => [`the settlement undoes nothing. Read its findings and limits: ${record}`] },

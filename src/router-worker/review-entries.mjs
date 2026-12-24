@@ -9,7 +9,7 @@ import { linesByKind } from './review-periodic.mjs';
 // call with `- Review: <run or period id> <reviewer> attempt <n>`, as the pm-decisions.md line prints it. Nothing is written.
 const LIFECYCLE = 'agents/lifecycle.md', LIFECYCLE_ARCHIVE = 'agents/archive', SHOWN = 10;
 const MARKER = /^Review entries required from:[ \t]*[*"'`]{0,2}([^*"'`\s]*)/m, ENTRY = /^## \[/m;
-export const LINK = /^- Review:[ \t]+(\S+)[ \t]+(\S+)[ \t]+attempt[ \t]+(\d+)(?:[ \t]+#.*)?[ \t]*$/m;
+const LINK = /^- Review:[ \t]+(\S+)[ \t]+(\S+)[ \t]+attempt[ \t]+(\d+)(?:[ \t]+#.*)?[ \t]*$/m;
 const isDate = text => { const time = Date.parse(`${text}T00:00:00Z`); return /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === text; };
 const readText = path => { try { return readFileSync(path, 'utf8'); } catch { return ''; } };
 const keyOf = call => `${call.id} ${call.reviewer} ${call.attempt}`;
@@ -33,14 +33,17 @@ const betweenCalls = instance => linesByKind(instance).map(found => found.proble
   : unread(instance, found.file) ? { problem: `${found.file} cannot be read: its reviewer calls were not matched` }
   : { calls: found.lines.filter(line => line.briefAttempt !== null).map(line => ({ id: line.id, reviewer: line.reviewer, attempt: line.attempt, date: line.at.slice(0, 10) })) });
 
-// How many entries name each call: an entry is the text under one `## [NNN]` header, and its first Review line is its call.
-function linkedCounts(instance) {
+// Each entry that names a call, the archives included: an entry is the text under one `## [NNN]` header, and its first Review line is its call.
+export function linkedEntries(instance) {
   let archives; try { archives = readdirSync(join(instance, LIFECYCLE_ARCHIVE)).filter(name => /^lifecycle-.*\.md$/.test(name)).map(name => join(LIFECYCLE_ARCHIVE, name)); } catch { archives = []; }
+  return [LIFECYCLE, ...archives].flatMap(path => readText(join(instance, path)).split(ENTRY).slice(1)).flatMap(text => {
+    const found = LINK.exec(text);
+    return found ? [{ id: found[1], reviewer: found[2], attempt: Number(found[3]), text }] : [];
+  });
+}
+function linkedCounts(instance) {
   const counts = new Map();
-  for (const path of [LIFECYCLE, ...archives]) for (const entry of readText(join(instance, path)).split(ENTRY).slice(1)) {
-    const found = LINK.exec(entry);
-    if (found) counts.set(`${found[1]} ${found[2]} ${Number(found[3])}`, (counts.get(`${found[1]} ${found[2]} ${Number(found[3])}`) ?? 0) + 1);
-  }
+  for (const entry of linkedEntries(instance)) counts.set(keyOf(entry), (counts.get(keyOf(entry)) ?? 0) + 1);
   return counts;
 }
 

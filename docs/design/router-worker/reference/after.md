@@ -381,9 +381,12 @@ node kit/scripts/rw-batch.mjs finish --run <run id> --instance . --session <sess
 `measure-spawn.mjs` and `settle`. `<agent id>` is what the Agent tool returned
 for the reviewer, and `<session-dir>` the folder `measure-spawn.mjs` takes. It
 judges every review you name before it stops, so one stop shows each verdict
-that needs you. When every verdict is GREEN and nothing is held, it commits
-with no turn of yours in between. `resolve` can run the verification commands
-again: allow for their time, or run it in the background.
+that needs you. It commits with no turn of yours in between when no verdict
+holds or contests anything: each reviewer passed every ticket, with no `AMBER`,
+and every verification command passed. That includes a ticket that passed with
+a rule `not-checked`: the summary names the rule beside the ticket. `resolve`
+can run the verification commands again: allow for their time, or run it in the
+background.
 
 It runs no step of `close`: when one is not done, it names it and runs nothing.
 Run it again as you run `close`: what the records show as done is skipped, one
@@ -408,15 +411,25 @@ arguments, a fault, or `measure-spawn.mjs` that found no transcript.
 them all. Each is compared with its record before anything runs, and nothing
 runs when one names another stop. The meter leaves no record: its stop is
 compared by the ids of the agents once it has run, and `settle` waits. A stop
-with no `--past` above cannot be passed. An agent the runtime says nothing of
-is a warning in the summary.
+with no `--past` above cannot be passed. An agent that has not finished, or that
+gave no answer, stops `finish`. One the runtime says nothing of is a warning
+that names its id, and `finish` settles. The
+[joined line](joined-commands.md#joined-commands) for the steps by hand stops at
+both.
 
 When `commit` refuses a tree the kit did not verify, the summary gives the same
-line with `--not-verified "<reason>"`. `review`, `resolve` and `commit` name no
-run: `finish` refuses them for an archived batch.
+line with `--not-verified "<reason>"`. No printed line repeats a reason you
+gave before. A reason given with `--not-verified` must fit what `resolve` left:
+when it held a ticket, say what you ran on the commits that are left. No record
+tells that a reason was written before the hold, so `finish` does not check
+this. `review`, `resolve` and `commit` name no run: `finish` refuses them for
+an archived batch.
 
 At the end it names what is yours: the reviewer calls whose lifecycle entry is
 missing or open, the paths `left` deals with, the upkeep the settlement asks
-for, and the push with the `deliver` line that follows it. The dispatch of a
-reviewer, an objection, `abort`, `left`, the push and every `deliver` stay turns
-of yours.
+for, and the push with the `deliver` line that follows it. A ticket escalated
+to the owner is named there and where `resolve` holds it. When `commit` could
+not write its ledger line, or left a review place undisposed, the first line
+says `DONE with a warning of commit`, with exit 0. The dispatch of a reviewer,
+an objection, `abort`, `left`, the push and every `deliver` stay turns of
+yours.

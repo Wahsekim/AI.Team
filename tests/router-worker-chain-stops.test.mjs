@@ -69,7 +69,7 @@ test('a HIGH finding may be contested or accepted; once contested, close asks fo
 test('an objection to the external reviewer is answered on its own thread: the line that judges it names no transcript', () => {
   const s = provider => ({ open: true, reviews: { code: { verdict: { provider } } } }), { waysOf } = reporterOf({ name: 'close', runId: 'R', o: { root: '.', past: [] } });
   const [line, own] = ['codex', undefined].map(provider => waysOf(s(provider), { stop: { why: 'objected', show: {} }, reviewer: 'code' })[0].lines.at(-1));
-  assert.equal(line, 'rw-batch.mjs review --reviewer code --instance .'); assert.match(own, /--transcript/);
+  assert.match(line, /^ {2}node \S*rw-batch\.mjs review --reviewer code --instance \.$/); assert.match(own, /--transcript/);
 });
 
 test('an AMBER ticket is named, and close asks what to do with the concern and offers no objection', async t => {

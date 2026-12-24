@@ -1,0 +1,69 @@
+// What `rw-batch.mjs finish` commits, measures and settles once the reviews are resolved, and what it tells the PM about it.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chmodSync, existsSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
+import { ticket, edits, engineRun } from './fixtures/router-worker/review.mjs';
+import { TWO, STRAY, json, cli, close, keep, returned, engineMetered, answered, running, finish, sessionOf, pastIn, pastsIn, said, ready, linesIn, pasted, HIGH } from './fixtures/router-worker/chain.mjs';
+
+const BATCH = 'kit/scripts/rw-batch.mjs';
+const has = (f, file) => existsSync(join(f.root, file));
+
+test('an unfinished agent stops before settle, one with no answer at all too, and only the ids it named are passed', async t => {
+  const { f, runId } = await ready(t); running(f, 'one');
+  const settled = () => has(f, `batches/${runId}/settlement.json`), run = finish(f, runId, '--review', `code=${answered(f)}`);
+  assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /STOPPED at measure \(unfinished\)/); assert.match(run.stdout, /"agent":"one"/); assert.equal(settled(), false);
+  running(f, 'two'); rmSync(join(sessionOf(f), 'subagents/agent-one.jsonl')); rmSync(join(sessionOf(f), 'subagents/agent-one.meta.json'));
+  const other = finish(f, runId, ...pastsIn(run)); assert.equal(other.status, 2); assert.match(other.stdout, /measure:[0-9a-f]{8}, given to --past, names another stop.*passed nothing/); assert.match(other.stdout, /"agent":"two"/); assert.equal(settled(), false);
+  writeFileSync(join(sessionOf(f), 'subagents/agent-two.meta.json'), JSON.stringify({ agentType: 'helper', finished: true })); writeFileSync(join(sessionOf(f), 'subagents/agent-two.jsonl'), '');
+  const silent = finish(f, runId); assert.match(silent.stdout, /STOPPED at measure \(unfinished\)[\s\S]*"agent":"two"/); assert.equal(settled(), false);
+  const passed = finish(f, runId, ...pastsIn(silent)); assert.equal(settled(), true); assert.match(passed.stdout, /its stop \(unfinished\) was passed/);
+});
+
+test('a settlement in review, or one that proposes a limit, stops after settle until it is passed', async t => {
+  for (const [why, first] of [['review', 200000], ['limit', 160000]]) {
+    const { f, runId, engine } = await returned(t); engineMetered(engine, { first }); assert.equal(close(f).status, 0);
+    const run = finish(f, runId, '--review', `code=${answered(f)}`), file = `batches/${runId}/settlement.json`;
+    assert.equal(run.status, 2, said(run)); assert.match(run.stdout, new RegExp(`STOPPED at settle \\(${why}\\)[\\s\\S]*authorizationPerTicket`)); assert.ok(run.stdout.includes(file)); const text = f.read(file);
+    assert.equal(finish(f, runId).status, 2); const done = finish(f, runId, ...pastsIn(run)); assert.equal(done.status, 0, said(done)); assert.match(done.stdout, new RegExp(`its stop \\(${why}\\) was passed`)); assert.equal(f.read(file), text);
+  }
+});
+
+test('commit refuses a tree the kit did not verify, and the way on gives the reason flag only then', async t => {
+  const { f, runId, engine } = await returned(t, { files: STRAY }); engineMetered(engine); assert.equal(close(f, '--past', pastIn(close(f))).status, 0);
+  const run = finish(f, runId, '--review', `code=${answered(f)}`);
+  assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /FAILED at commit \(exit 2\)[\s\S]*finish .*--not-verified "<reason>"/); assert.match(run.stderr, /did not verify the tree/);
+  const done = finish(f, runId, '--not-verified', 'npm test on the planned commits passed'); assert.match(done.stdout, /committed tree not-verified; left in the work tree: 1 path/); assert.match(done.stdout, /left --instance \. --run/);
+  const clean = await ready(t), [none] = linesIn(finish(clean.f, clean.runId), '--no-answer'); const lost = pasted(clean.f, none.replace('<reason>', 'the agent died')); assert.equal(lost.stderr, ''); assert.equal(JSON.parse(lost.stdout).attempt, 1); assert.equal(close(clean.f).status, 0);
+  const needless = finish(clean.f, clean.runId, '--review', `code=${answered(clean.f)}`, '--not-verified', 'not needed');
+  assert.match(needless.stdout, /FAILED at commit/); assert.doesNotMatch(needless.stdout, /finish .*--not-verified/); assert.equal(finish(clean.f, clean.runId).status, 0);
+});
+
+test('a reason given before resolve held a ticket is not in the line that goes on: commit asks for a new one', async t => {
+  const { f, runId, engine } = await returned(t, { files: STRAY }), reason = ['--not-verified', 'npm test on T-1 and T-2 together passed']; engineMetered(engine); assert.equal(close(f, '--past', pastIn(close(f))).status, 0);
+  const high = finish(f, runId, '--review', `code=${answered(f, HIGH('T-2'))}`, ...reason); assert.match(high.stdout, /high-finding/); assert.doesNotMatch(high.stdout, /--not-verified/);
+  const held = finish(f, runId, ...pastsIn(high), ...reason); assert.equal(held.status, 2); assert.match(held.stdout, /STOPPED at resolve \(held\)/); assert.doesNotMatch(held.stdout, /--not-verified|together/);
+  const run = pasted(f, linesIn(held, ' finish ')[0]); assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /FAILED at commit/); assert.equal(has(f, `batches/${runId}`), false);
+  const [asks] = linesIn(run, ' finish '); assert.match(asks, /--not-verified "<reason>"$/);
+  assert.match(pasted(f, asks.replace('<reason>', 'npm test with T-1 alone passed')).stdout, /commit +done now: T-1 [0-9a-f]{8} on/); assert.equal(json(f, `batches/${runId}/commit.json`).verification.exception, 'npm test with T-1 alone passed');
+});
+
+test('a warning of commit is in the first line and under what is yours, and a rule not checked is named with its ticket', async t => {
+  let rule; const { f, runId } = await ready(t), agent = answered(f, report => ({ ...report, rules: report.rules.map(row => rule || row.ticket !== 'T-1' ? row : (rule = row.rule, { ...row, result: 'not-checked' })) }));
+  for (const args of [['review', '--reviewer', 'code', '--agent', agent], ['resolve']]) { const done = cli(f, [BATCH, ...args, '--instance', '.'], { CLAUDE_CONFIG_DIR: f.base }); assert.equal(done.status, 0, said(done)); }
+  chmodSync(join(f.root, 'pm-decisions.md'), 0o444); const run = finish(f, runId); chmodSync(join(f.root, 'pm-decisions.md'), 0o644);
+  assert.equal(run.status, 0, said(run)); assert.match(run.stdout, /^finish \S+: DONE with a warning of commit/); assert.match(run.stdout, /yours now:[\s\S]*add the COMMITTED line by hand/);
+  assert.ok(run.stdout.includes(`not checked T-1 (${rule})`), run.stdout);
+});
+
+test('a ticket escalated to the owner is named where resolve holds it and at the end, with what it blocks', async t => {
+  const { f, runId } = await ready(t), high = finish(f, runId, '--review', `code=${answered(f, HIGH('T-2'))}`), held = finish(f, runId, ...pastsIn(high)); assert.doesNotMatch(held.stdout, /escalated/);
+  finish(f, runId, ...pastsIn(held), '--not-verified', 'npm test with T-1 alone passed'); assert.equal(recordDelivery({ ...f.common, runId, state: 'abandoned', note: 'fixture' }).errors, undefined);
+  const replan = { cause: 'the review rejected it', feasible: 'yes, it is small', change: 'the value is read from the environment' };
+  const ran = await engineRun(f, [ticket('T-3', ['src/list/c.js']), { ...TWO[1], replan }], edits(['src/list/c.js', 'src/list/b.js']), { runId: 'run-second' }); keep(f, ran); assert.equal(close(f).status, 0);
+  const again = finish(f, 'run-second', '--review', `code=${answered(f, HIGH('T-2'))}`), stop = finish(f, 'run-second', ...pastsIn(again)), named = /escalated to the owner: T-2 \(second-rejection\).*every ticket related.*blocked/;
+  assert.match(stop.stdout, /STOPPED at resolve \(held\)/); assert.match(stop.stdout, named);
+  engineMetered({ ...f, open: ran.open, guardianBrief: ran.guardianBrief });
+  const done = finish(f, 'run-second', ...pastsIn(stop), '--not-verified', 'npm test with T-3 alone passed'); assert.match(done.stdout, /settle +done now/, said(done)); assert.match(done.stdout, named);
+});

@@ -10,8 +10,8 @@ import { archivedCommits } from './review-periodic.mjs';
 import { currentClaim } from './external-call-state.mjs';
 import { routedSetting } from './external-setting.mjs';
 import { failuresAtBriefs } from './review-resolve.mjs';
-import { LINK } from './review-entries.mjs';
-import { readLifecycle } from './lifecycle-counter.mjs';
+import { linkedEntries } from './review-entries.mjs';
+import { numberedEscalations } from './escalations.mjs';
 import { monitoringOf, recordedAttestations } from './monitoring.mjs';
 
 // What the records of one batch say, for the steps of chain-steps.mjs. Reads only.
@@ -59,10 +59,10 @@ function reconciledOf(instance, runId, result) {
 
 // Each reviewer call of the batch with its lifecycle entry: 'closed', 'open as [NNN]' or 'no entry'.
 export function reviewCallsOf(instance, s) {
-  const entries = (readLifecycle(instance) ?? '').split(/^(?=## \[)/m);
+  const entries = linkedEntries(instance).filter(entry => entry.id === s.runId);
   return Object.entries(s.reviews).flatMap(([reviewer, { judged = [] }]) => judged.map(attempt => {
-    const text = entries.find(entry => { const link = LINK.exec(entry); return link && link[1] === s.runId && link[2] === reviewer && Number(link[3]) === attempt; });
-    return { reviewer, attempt, entry: !text ? 'no entry' : /^- Status: (spawned|running)\b/m.test(text) ? `open as ${/^## (\[\d+\])/.exec(text)[1]}` : 'closed' };
+    const text = entries.find(entry => entry.reviewer === reviewer && entry.attempt === attempt)?.text;
+    return { reviewer, attempt, entry: !text ? 'no entry' : /^- Status: (spawned|running)\b/m.test(text) ? `open as [${/^\d+/.exec(text)}]` : 'closed' };
   }));
 }
 
@@ -85,6 +85,8 @@ export function chainState(instance, runId) {
     reconciled: attempt(() => reconciledOf(instance, run.runId, kept.result), false),
     reviewers: Object.keys(reviews ?? {}), reviews: reviews ?? {}, flagged: reviews && Object.keys(reviews).length > 0,
     resolution: resolutionOf(at('resolution.json'), after),
+    // Those the owner has not acknowledged: each blocks its ticket and every ticket related to it.
+    escalations: attempt(() => numberedEscalations(instance).filter(item => item.open && item.entry.runIds?.includes(run.runId)).map(item => item.entry), []),
     commit: partOf(run.records.commit, kept.commit),
     // null: the archive does not say. An abort that made no commit archives no list of them.
     committed: open ? 0 : attempt(() => kept.abandoned?.commitsMade.length === 0 ? 0 : archivedCommits(instance, run.runId).commits.length, null),

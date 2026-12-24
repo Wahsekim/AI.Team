@@ -24,7 +24,7 @@ export const wordsOf = stderr => stderr.split('\n').filter(Boolean).flatMap(line
 function verdictLine({ verdict }) {
   const named = test => listed(verdict.tickets.filter(test).map(item => item.id));
   const findings = verdict.tickets.flatMap(item => item.findings ?? []).map(entry => `${entry.id} HIGH ${entry.rule} ${entry.file}:${entry.line}`);
-  return `verdict ${verdict.outcome}, attempt ${verdict.attempt}${verdict.provisional ? ', provisional' : ''}: ${verdict.tickets.filter(item => item.verdict === 'passed').length} passed; rejected ${named(item => item.verdict === 'rejected')}; AMBER ${named(item => item.item === 'AMBER')}; low findings ${verdict.tickets.reduce((sum, item) => sum + (item.low ?? 0), 0)}; not checked ${named(item => item.notChecked?.length)}`
+  return `verdict ${verdict.outcome}, attempt ${verdict.attempt}${verdict.provisional ? ', provisional' : ''}: ${verdict.tickets.filter(item => item.verdict === 'passed').length} passed; rejected ${named(item => item.verdict === 'rejected')}; AMBER ${named(item => item.item === 'AMBER')}; low findings ${verdict.tickets.reduce((sum, item) => sum + (item.low ?? 0), 0)}; not checked ${listed(verdict.tickets.filter(item => item.notChecked?.length).map(item => `${item.id} (${item.notChecked.join(', ')})`))}`
     + (findings.length ? `; ${listed(findings)}` : '') + (verdict.refusals?.length ? `; refused for ${listed(verdict.refusals.map(item => item.code))}` : '');
 }
 const SAID = {
@@ -61,6 +61,15 @@ export const reasons = stop => Object.entries(stop.show)
 export function within(lines, count, size) {
   let used = 0; const kept = lines.filter((line, i) => i < count && (used += line.length + 1) <= size);
   return kept.length < lines.length ? [...kept, `  ...and ${lines.length - kept.length} more line(s) in the record and the logs`] : kept;
+}
+
+// The same for several lists that share the room: the first line of each is always kept, then they take turns. `where`: what holds the rest of a list.
+export function shared(lists, count, size) {
+  const room = count - (lists.length > 1 ? lists.length : 0), kept = lists.map(({ lines }) => lines.slice(0, 1));
+  const fits = line => { const now = kept.flat(); return now.length < room && now.reduce((sum, entry) => sum + entry.length + 1, line.length + 1) <= size; };
+  for (let turn = 1; lists.some(({ lines }, i) => kept[i].length === turn && turn < lines.length); turn++)
+    lists.forEach(({ lines }, i) => { if (kept[i].length === turn && turn < lines.length && fits(lines[turn])) kept[i].push(lines[turn]); });
+  return lists.flatMap(({ lines, where }, i) => [...kept[i], ...(kept[i].length < lines.length ? [`  ...and ${lines.length - kept[i].length} more line(s) of ${where}`] : [])]);
 }
 
 // `said`: the lines of a refusal, which go to standard error and count too. `marks` of an entry: what it left out, always shown.

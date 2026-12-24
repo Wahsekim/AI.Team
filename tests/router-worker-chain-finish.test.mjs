@@ -28,7 +28,7 @@ test('a clean batch is judged, committed, measured and settled, and its records 
   const env = { CLAUDE_CONFIG_DIR: f.base, NODE_OPTIONS: `--import=${pathToFileURL(clock)}`, GIT_AUTHOR_DATE: now, GIT_COMMITTER_DATE: now };
   const run = cli(f, finishLine(f, runId, '--review', `code=${agent}`), env);
   assert.equal(run.status, 0, run.stderr + run.stdout);
-  for (const line of [/^finish .*: DONE/, /review-code +done now: verdict accepted, attempt 1.*low findings 1/, /resolve +done now: held none; 2 to commit/, /commit +done now: T-1 [0-9a-f]{8}, T-2 [0-9a-f]{8} on /, /settle +done now: status clear; T-1 \d+ of \d+/, /code attempt 1 \(no entry\)/, /exit 0$/m]) assert.match(run.stdout, line);
+  for (const line of [/^finish .*: DONE/, /review-code +done now: verdict accepted, attempt 1.*low findings 1/, /resolve +done now: held none; 2 to commit/, /commit +done now: T-1 [0-9a-f]{8}, T-2 [0-9a-f]{8} on /, /settle +done now: status clear; T-1 \d+ of \d+/, /\(lifecycle-entry\.mjs\): code attempt 1 \(no entry\)$/m, /exit 0$/m]) assert.match(run.stdout, line);
   assert.equal(commits(f) - before, 2);
   const chained = filesOf(f.root), head = git(f.product, 'rev-parse', 'HEAD');
   for (const name of readdirSync(f.base)) rmSync(join(f.base, name), { recursive: true, force: true });
@@ -63,10 +63,12 @@ test('finish runs nothing before every step of close is done, and names the one 
   assert.equal(close(f).status, 0);
   const entry = n => assert.equal(cli(f, ['kit/scripts/lifecycle-entry.mjs', 'open', '--instance', '.', '--role', 'code', '--name', 'review', '--brief', 'the batch', '--method', 'none', '--estimate', '9000', '--sub-decisions', '1', '--review', `${runId} code attempt ${n}`]).status, 0);
   entry(2); git(f.product, 'remote', 'add', 'origin', join(f.base, 'forge.git'));
-  const second = finish(f, runId, '--review', `code=${answered(f, report => report, { finished: null })}`), after = () => finish(f, runId).stdout;
-  assert.equal(second.status, 0, second.stderr + second.stdout); assert.match(second.stdout, /DONE, up to your push/); assert.match(second.stdout, /measure warned: WARN - partial\?: 1 subagent/); assert.match(second.stdout, /attempt 2/); assert.match(second.stdout, /code attempt 1 \(no entry\), code attempt 2 \(open as \[\d+\]\)/);
+  const silent = answered(f, report => report, { finished: null }), second = finish(f, runId, '--review', `code=${silent}`), after = () => finish(f, runId).stdout;
+  assert.equal(second.status, 0, second.stderr + second.stdout); assert.match(second.stdout, /DONE, up to your push/); assert.match(second.stdout, new RegExp(`measure +done now.*\\n +measure warned: .*${silent}.*\\n settle`)); assert.match(second.stdout, /attempt 2/); assert.match(second.stdout, /code attempt 1 \(no entry\), code attempt 2 \(open as \[\d+\]\)/);
   assert.match(second.stdout, new RegExp(`push work if the owner approved it[\\s\\S]*deliver --instance \\. --run ${runId} --state pushed --ref`));
   entry(1); const ledgerFile = join(f.root, 'agents/lifecycle.md'); writeFileSync(ledgerFile, f.read('agents/lifecycle.md').replaceAll('- Status: spawned', '- Status: completed')); assert.doesNotMatch(after(), /lifecycle entries/);
+  const parts = f.read('agents/lifecycle.md').split(/^(?=## \[)/m), rotated = part => /^- Review: /m.test(part); mkdirSync(join(f.root, 'agents/archive'), { recursive: true });
+  writeFileSync(join(f.root, 'agents/archive/lifecycle-2026-12.md'), parts.filter(rotated).join('')); writeFileSync(ledgerFile, parts.filter(part => !rotated(part)).join('')); assert.doesNotMatch(after(), /lifecycle entries/, 'a rotated entry is still an entry');
   assert.equal(recordDelivery({ ...f.common, runId, state: 'abandoned', note: 'fixture' }).errors, undefined); assert.match(after(), /: DONE\n[\s\S]*abandoned is on record/);
 });
 
@@ -111,7 +113,7 @@ test('a refusal of each step reaches standard error in its own words, with its e
 
 test('wrong arguments, a delivery argument among them, start nothing', async t => {
   const { f, runId } = await ready(t), tree = f.tree(), line = finishLine(f, runId).slice(2);
-  const wrong = [['--pushed', 'origin/work'], ['--pipeline', 'passed'], ['--merged'], ['--note', 'x'], ['RESULT.json'], ['--run', runId], ['--review', 'code'], ['--review', 'code=a', '--review', 'code=b'], ['--past', 'resolve'], ['--not-verified']];
+  const wrong = [['--pushed', 'origin/work'], ['--pipeline', 'passed'], ['--merged'], ['--note', 'x'], ['RESULT.json'], ['--run', runId], ['--review', 'code'], ['--review', 'code=a', '--review', 'code=b'], ['--past', 'resolve'], ['--not-verified'], ['--past', 'resolve:00000000', '--past', 'resolve:11111111']];
   for (const more of [...wrong.map(words => [...line, ...words]), line.slice(2), line.slice(0, 4)]) { const run = cli(f, [BATCH, 'finish', ...more]); assert.equal(run.status, 1, more.join(' ')); assert.match(run.stderr, /^usage:/); }
   for (const [more, reason] of [[['--review', 'architect=a1'], /architect/], [['--past', 'resolve:00000000'], /resolve:00000000/], [['--past', 'measure:00000000'], /measure:00000000/]]) {
     const run = finish(f, runId, ...more); assert.deepEqual([run.status, run.stdout], [2, ''], more.join(' ')); assert.match(run.stderr, reason); }

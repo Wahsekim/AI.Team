@@ -103,7 +103,8 @@ Without a pipeline, leave its first command out.
   line, look at each agent it names. One of this batch that still runs: wait,
   then measure again. One that ended without a result, or that belongs to other
   work, will be named each time: once you have confirmed that, run `settle` in
-  its own call.
+  its own call. The check also stops at an agent the runtime says nothing of.
+  `finish` only warns of that one, names its id, and settles.
 
 **What stays a step of its own:** the dispatch of a reviewer, an objection and
 its second answer, `--not-verified`, `abort`, `left`, anything interactive or
