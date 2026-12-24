@@ -3,6 +3,7 @@ import { readJSON } from './batch-files.mjs';
 import { digest } from '../loop/contracts.mjs';
 import { stepsOf, FROM_OUTPUT } from './chain-steps.mjs';
 import { flat, short, typed, wordsOf } from './chain-summary.mjs';
+import { workflowsNaming } from './launch-settle.mjs';
 
 // The walk both chains share: read the state, take the next step, look for its stop, run its command. It prints nothing.
 export const pastOf = (step, stop) => `${step.name}:${short(stop.digest)}`;
@@ -10,12 +11,18 @@ export const reviewStop = (s, reviewer) => stepsOf(s).find(step => step.name ===
 export const over = ({ name }, s, o) => stepsOf(s).find(step => step.name === name).ended(s, o);
 
 // The agents a meter saw start and not finish. One with no word on that is a warning of measure-spawn.mjs only.
-function unfinishedIn(file) {
-  const open = (readJSON(file)?.subagents ?? []).filter(row => row.finished === false || row.entries === 0);
-  const unfinished = open.map(row => ({ agent: row.agentId, type: row.agentType, workflow: row.workflowRunId })).sort((a, b) => a.agent < b.agent ? -1 : 1);
+// `counted`: those that can be the batch's own; `others`: those of another workflow of the session. Unless exactly one workflow names the run, all are counted.
+export function unfinishedIn(file, { runId, batch }) {
+  const meter = readJSON(file), open = (meter?.subagents ?? []).filter(row => row.finished === false || row.entries === 0);
+  const { named } = batch ? workflowsNaming({ meter, args: batch.args, runId }) : { named: [] };
+  const foreign = row => named.length === 1 && Boolean(row.workflowRunId) && row.workflowRunId !== named[0];
+  return { counted: open.filter(row => !foreign(row)), others: open.filter(foreign) };
+}
+function unfinishedStop(file, s) {
+  const unfinished = unfinishedIn(file, s).counted.map(row => ({ agent: row.agentId, type: row.agentType, workflow: row.workflowRunId })).sort((a, b) => a.agent < b.agent ? -1 : 1);
   return unfinished.length ? { why: 'unfinished', digest: digest(unfinished.map(row => row.agent)), show: { unfinished } } : null;
 }
-const stopOf = (step, s, ran) => step.stop !== FROM_OUTPUT ? step.stop(s) : ran && !ran.code ? unfinishedIn(ran.out) : null;
+const stopOf = (step, s, ran) => step.stop !== FROM_OUTPUT ? step.stop(s) : ran && !ran.code ? unfinishedStop(ran.out, s) : null;
 
 async function runStep(step, s, { o, commands }) {
   const place = stepsOf(s).findIndex(entry => entry.name === step.name) + 1, folder = commands.claim(), meter = join(folder, 'METER.json');

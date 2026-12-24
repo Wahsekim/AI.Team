@@ -82,7 +82,7 @@ export function chainState(instance, runId) {
   const reviews = after ? attempt(() => reviewsOf({ instance, run, batch: kept.batch, after, at }), Object.fromEntries(Object.keys(after.reviews).map(name => [name, UNKNOWN]))) : null;
   const inRootFiles = [BATCH_FILE, AFTER_FILE, PROGRESS_FILE].map(file => readJSON(join(instance, file))?.runId);
   return {
-    runId: run.runId, open, aborted: Boolean(kept.abandoned),
+    runId: run.runId, open, aborted: Boolean(kept.abandoned), batch: kept.batch ?? null,
     // Commands that take no --run (review-brief, review, resolve, commit) act on the batch the root holds, whichever it is.
     inRoot: open || inRootFiles.includes(run.runId), rootRun: inRootFiles.find(Boolean) ?? null,
     after: partOf(run.records.after, after, 'batch-closing'),

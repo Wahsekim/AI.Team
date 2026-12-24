@@ -60,6 +60,12 @@ export function reviewEstimate({ review, tickets, authorization, history, routed
   return { authorization, reviewers, warnings, over };
 }
 
+// The estimate `before` recorded for a reviewer's call, or, with none recorded, where the PM takes one from.
+export function recordedEstimate(batch, reviewer) {
+  const estimate = batch.reviewEstimate?.reviewers?.find(entry => entry.reviewer === reviewer)?.estimate;
+  return estimate ? { estimate } : { estimate: null, pointer: `before made no estimate for ${reviewer} in this batch: give its latest spentTokens above zero in batches/<run id>/settlement.json, or your own estimate above zero when there is none` };
+}
+
 // For plan-check: the estimate with how many flagged tickets fit in one batch for each reviewer, and one line per reviewer.
 export function estimateReport({ authorization, reviewers, warnings }) {
   // `fitOf` is never below 1, as a batch that flags one ticket is not refused: here 0 says that one alone reaches the authorization.
