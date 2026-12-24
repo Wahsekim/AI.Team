@@ -43,7 +43,8 @@ const COUNTER_TEXT = `a value would be read as the "Next NNN to assign" counter 
 export function openEntry({ instanceRoot, role, name, brief, method, estimate, subDecisions, ticket = 'none', review, model = 'per agents/roster.md', reasoning = 'per agents/roster.md', spawnedBy = 'PM', now = new Date() }) {
   const bad = unfit({ role, name, brief, method, ticket, review, model, reasoning, spawnedBy });
   if (bad) return refused(bad);
-  if (count(estimate) === null || count(subDecisions) === null) return refused('--estimate and --sub-decisions are whole numbers');
+  if (!count(estimate)) return refused(`--estimate is a whole number above zero, not ${plain(estimate)}: close computes the variance from it. For a reviewer call of a batch give the reviewer's estimate under reviewEstimate in ${BATCH_FILE}, also when the external reviewer answers it; for a call with none there, your own estimate. Nothing was written`);
+  if (count(subDecisions) === null) return refused('--sub-decisions is a whole number');
   if (!METHOD.test(method)) return refused('--method is a method id or none, a reason may follow in parentheses (validate-team lifecycle-method: "- Method: <id> | none")');
   const text = readLifecycle(instanceRoot);
   if (text === null) return refused(`${LIFECYCLE} cannot be read`);

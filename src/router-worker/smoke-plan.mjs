@@ -15,6 +15,8 @@ import { setupStatus } from './external-setup.mjs';
 export const SMOKE_FILE = 'SMOKE-BATCH.json', SMOKE_ID = /^SMOKE-(\d+)$/;
 const FOLDER = 'docs/kit-smoke', BASE_REVIEWER = 'code', NOTE = `${FOLDER}/note-`, EARLIER_NOTE = `${FOLDER}/migrations/session-note-`;
 const MODE_FILE = 'profiles/team-mode.json', CATALOG = 'config/router-worker/catalog.json';
+const CUT_BRANCH = 'git -C <product> switch --no-track -c chore/kit-smoke-<date> <default branch>';
+const MAY_CUT = `the PM may cut a scratch branch for it itself (${CUT_BRANCH}), then plan again`;
 class Refusal extends Error {}
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
@@ -60,8 +62,8 @@ export function planSmoke({ instance, command, method, sensitive = [], now = new
     need(typeof productRoot === 'string', `${MODE_FILE} does not name the product repository`);
     need(isRepositoryRoot(productRoot), `The product root ${productRoot} is not the top of its own Git repository; productRoot in ${MODE_FILE} must name the top folder of the product's Git repository`);
     const branch = git(productRoot, 'symbolic-ref', '--short', '-q', 'HEAD')?.trim();
-    need(branch, 'The product repository is not on a branch; the owner names a scratch branch for the smoke, and the PM checks it out');
-    need(!defaultBranches(productRoot).includes(branch), `The product repository is on its default branch (${branch}); the smoke commits a file, so the owner names a scratch branch for it, and the PM checks it out before planning`);
+    need(branch, `The product repository is not on a branch; the smoke commits a file: ${MAY_CUT}`);
+    need(!defaultBranches(productRoot).includes(branch), `The product repository is on its default branch (${branch}); the smoke commits a file: ${MAY_CUT}`);
     // A branch that tracks another branch is shared work, not a scratch branch: the smoke's commit would land there.
     const upstream = git(productRoot, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', `${branch}@{upstream}`)?.trim();
     externalReady(instance, testOnlyBase, testOnlyIdentify, testOnlyPlatform);
@@ -81,6 +83,7 @@ export function planSmoke({ instance, command, method, sensitive = [], now = new
     need(flagged.required.includes(BASE_REVIEWER), `${path} does not require ${BASE_REVIEWER} under the review triggers; the smoke must exercise the review every batch gets. Restore kit.every-change in the kit's review list`);
     const used = archived.flatMap(({ record }) => (record.tickets ?? []).map(entry => SMOKE_ID.exec(entry?.id ?? '')?.[1])).filter(Boolean).map(Number);
     const id = `SMOKE-${Math.max(0, ...used) + 1}`, target = linkTarget(productRoot), link = posix.relative(posix.dirname(path), target), lifecycle = nextLifecycleNumber(instance);
+    const dispatch = reviewer => `Dispatch the ${reviewer} wrapper as a new agent with the printed prompt unchanged and keep its agent id; when the external reviewer answered, no prompt is printed: leave its --review out of finish`;
     // No nextLifecycleNumber in the plan: before takes the ledger's number when it runs, so entries opened in between do not make it stale.
     // Every acceptance item is one the checker can prove by reading the note; which files changed is the kit's to prove (WRITE_OUTSIDE_PATHS in after; one-commit in verify).
     const batch = { tickets: [{ id, title: 'Kit smoke note', goal: `Write a short session note at ${path} to prove a live batch end to end`,
@@ -90,18 +93,15 @@ export function planSmoke({ instance, command, method, sensitive = [], now = new
     writeFileSync(join(instance, SMOKE_FILE), JSON.stringify(batch, null, 2) + '\n');
     return { file: join(instance, SMOKE_FILE), ticket: id, path, link: target, branch, reviewers: review.reviewers, elective, because: flagged.because.map(entry => `${entry.reviewer} by ${entry.trigger ?? entry.declared}`),
       method: chosen, verificationCommand: verify,
-      ...(upstream ? { warning: `The product is on ${branch}, which tracks ${upstream}: the smoke commits a file on it. Unless the owner named this branch for the smoke, cut a scratch branch from the default branch (git -C <product> switch --no-track -c chore/kit-smoke-<date> <default branch>) and plan again` } : {}),
+      ...(upstream ? { warning: `The product is on ${branch}, which tracks ${upstream}: the smoke commits a file on it. Unless the owner named this branch for the smoke, cut a scratch branch from the default branch (${CUT_BRANCH}) and plan again` } : {}),
       ...(lifecycle === null ? { notice: `${LIFECYCLE} has no "Next NNN to assign" line: fill nextLifecycleNumber in ${SMOKE_FILE} before step 1` } : {}),
       steps: [
         `node kit/scripts/rw-batch.mjs before ${SMOKE_FILE} --instance . --receipt`,
         'Call the Workflow tool with the receipt\'s scriptPath and no args; wait for its completion notice',
-        'node kit/scripts/rw-batch.mjs after <the task output file> --instance .',
-        'node kit/scripts/reconcile-run.mjs <the task output file> . --monitoring ATTESTATION.json',
-        ...review.reviewers.flatMap(reviewer => [`node kit/scripts/rw-batch.mjs review-brief --reviewer ${reviewer}${elective.includes(reviewer) ? ` --ticket ${id}` : ''} --instance .`, `Dispatch the ${reviewer} wrapper as a new agent with the printed prompt unchanged`,
-          `node kit/scripts/rw-batch.mjs review --reviewer ${reviewer} --transcript <its agent-*.jsonl> --instance .`]),
-        'node kit/scripts/rw-batch.mjs resolve --instance .',
-        'node kit/scripts/rw-batch.mjs commit --instance .',
-        'node kit/scripts/measure-spawn.mjs <session-dir> --json > METER.json; node kit/scripts/rw-batch.mjs settle METER.json --instance . --run <run id>',
+        'node kit/scripts/rw-batch.mjs close <the task output file> --instance . --observer "<who>" --coverage <attended|partial|unknown>',
+        ...flagged.required.map(dispatch),
+        ...elective.flatMap(reviewer => [`node kit/scripts/rw-batch.mjs review-brief --reviewer ${reviewer} --ticket ${id} --instance .`, dispatch(reviewer)]),
+        `node kit/scripts/rw-batch.mjs finish --run <run id> --instance . --session <session-dir> ${review.reviewers.map(reviewer => `--review ${reviewer}=<agent id>`).join(' ')}`,
         'node kit/scripts/rw-smoke.mjs verify --instance .'] };
   } catch (error) {
     if (error instanceof Refusal) return { errors: [{ code: 'SMOKE_REFUSED', reason: error.message }] };

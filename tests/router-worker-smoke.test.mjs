@@ -109,7 +109,14 @@ test('plan writes one ticket whose new note the code reviewer must review and th
   assert.deepEqual([only.id, only.paths, batch.verificationCommands, batch.sensitivePaths, only.methods], ['SMOKE-1', ['docs/kit-smoke/note-20261202t100000.md'], [COMMANDS[0]], ['src/auth/**'], { check: 'pstack-blast-radius' }]);
   assert.deepEqual(first.reviewers, ['security', 'architect', 'code']);
   assert.deepEqual([first.elective, first.because], [['security', 'architect'], ['code by kit.every-change']]);
-  assert.deepEqual(first.steps.filter(step => step.includes(' review-brief ')), ['security --ticket SMOKE-1', 'architect --ticket SMOKE-1', 'code'].map(named => `node kit/scripts/rw-batch.mjs review-brief --reviewer ${named} --instance .`));
+  assert.deepEqual(first.steps.filter(step => step.startsWith('node ')), [
+    'node kit/scripts/rw-batch.mjs before SMOKE-BATCH.json --instance . --receipt',
+    'node kit/scripts/rw-batch.mjs close <the task output file> --instance . --observer "<who>" --coverage <attended|partial|unknown>',
+    'node kit/scripts/rw-batch.mjs review-brief --reviewer security --ticket SMOKE-1 --instance .',
+    'node kit/scripts/rw-batch.mjs review-brief --reviewer architect --ticket SMOKE-1 --instance .',
+    'node kit/scripts/rw-batch.mjs finish --run <run id> --instance . --session <session-dir> --review security=<agent id> --review architect=<agent id> --review code=<agent id>',
+    'node kit/scripts/rw-smoke.mjs verify --instance .']);
+  assert.deepEqual(first.steps.flatMap(step => /^Dispatch the (\S+) wrapper/.exec(step)?.[1] ?? []), ['code', 'security', 'architect'], 'the reviewer close briefs, then each elective one after its brief');
   assert.equal(first.warning, undefined, 'a branch with no remote is taken as the scratch branch');
   assert.equal(first.link, 'src/app.js'); assert.ok(only.acceptance.some(line => line.includes('(../../src/app.js)')));
   assert.ok(only.acceptance.every(line => line.includes(only.paths[0]) || line.includes('src/app.js')), 'every item can be proved by reading the note: the checker has no command that lists the changed files');
@@ -159,7 +166,9 @@ test('plan refuses, saying what to do, a team that is not live, an open batch, t
   writeFileSync(profilePath, JSON.stringify(profile));
   writeFileSync(join(f.root, BATCH_FILE), '{}'); assert.match(plan(), /A batch is open/); rmSync(join(f.root, BATCH_FILE));
   const main = git(f.product, 'branch', '--format=%(refname:short)').split('\n').find(name => ['main', 'master'].includes(name));
-  git(f.product, 'checkout', '-q', main); assert.match(plan(), /default branch.*scratch branch/);
+  const cut = /the PM may cut a scratch branch.*git -C <product> switch --no-track -c chore\/kit-smoke-<date> <default branch>/;
+  git(f.product, 'checkout', '-q', main); assert.match(plan(), /default branch/); assert.match(plan(), cut);
+  git(f.product, 'checkout', '-q', '--detach'); assert.match(plan(), /not on a branch/); assert.match(plan(), cut);
   writeFileSync(profilePath, JSON.stringify({ ...profile, spec: { ...profile.spec, project: { ...profile.spec.project, productRoot: f.base } } }));
   assert.match(plan(), /is not the top of its own Git repository; productRoot in profiles\/team-mode\.json/);
 });

@@ -87,6 +87,17 @@ test('close refuses an entry that does not exist and one already closed, and cha
   assert.equal(ledgerOf(root), text);
 });
 
+test('open refuses an estimate that is not a whole number above zero, saying what to give, and writes nothing', t => {
+  const root = team(t), text = ledgerOf(root);
+  for (const estimate of ['0', '000', '-5', '1.5', 'many']) {
+    const run = open(root, '--estimate', estimate, '--review', 'outside-3 security attempt 1');
+    assert.equal(run.status, 2, `${estimate}: ${run.stdout}`);
+    assert.match(run.stderr, /--estimate is a whole number above zero.*reviewEstimate.*external reviewer/);
+    assert.equal(ledgerOf(root), text);
+  }
+  assert.equal(open(root, '--estimate', '1').status, 0);
+});
+
 test('an unknown value is refused with the ones allowed, and nothing is written', t => {
   const root = team(t), text = ledgerOf(root);
   const flag = open(root, '--watcher', 'PM');

@@ -124,9 +124,16 @@ test('with the external reviewer on, review-brief names the lifecycle entry of t
   const external = await routed(t), done = await external.route('security');
   assert.equal(done.verdict.provider, 'codex');
   assert.ok(done.entry.includes(`"${external.open.runId} security attempt ${done.verdict.attempt}"`), done.entry);
+  const planned = (f, reviewer) => JSON.parse(f.read(BATCH_FILE)).reviewEstimate.reviewers.find(entry => entry.reviewer === reviewer)?.estimate;
+  assert.ok(planned(r.f, 'security') > 0);
+  assert.ok(first.entry.includes(` --estimate ${planned(r.f, 'security')} `), first.entry);
+  assert.ok(done.entry.includes(` --estimate ${planned(external.f, 'security')} `), done.entry);
+  assert.equal(planned(external.f, 'architect'), undefined);
+  const elective = await external.route('architect', { tickets: ['US-01'] });
+  assert.match(elective.entry, /before made no estimate for architect.*spentTokens.*settlement\.json.*--estimate <tokens> /);
   // The entries the engine's block takes are written: the counter is past them.
   writeFileSync(join(r.f.root, 'agents/lifecycle.md'), r.f.read('agents/lifecycle.md').replace(/(Next NNN to assign: \*\*)\d+/, '$1050'));
-  const command = /node kit\/scripts\/lifecycle-entry\.mjs open .*$/.exec(first.entry)[0].replace('<instance-root>', '.').replace('<tokens>', '90000').replace('<n>', '2');
+  const command = /node kit\/scripts\/lifecycle-entry\.mjs open .*$/.exec(first.entry)[0].replace('<instance-root>', '.').replace('<n>', '2');
   const run = spawnSync('sh', ['-c', command], { cwd: r.f.root, encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
   assert.match(r.f.read('agents/lifecycle.md'), new RegExp(`^- Review: ${r.open.runId} security attempt 1$`, 'm'));
