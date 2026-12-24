@@ -92,7 +92,8 @@ offline on transcript fixtures.
   usage once.
   Judgments of one team run one at a time: `review` and `review --no-answer`
   hold `rw-batch-reviews.json.lock` from reading the verdicts to writing them
-  back, and a second one waits. The lock is a folder with one claim file for
+  back, inside the product's command lease, so a second one waits up to 45
+  seconds for that lease and then refuses. The lock is a folder with one claim file for
   each process, named `<pid>.<token>`. Only the claim of a process that is gone
   is taken over, whatever its age. After five minutes behind one living process
   the waiting command refuses and names the process and the file. A lock file
@@ -272,8 +273,9 @@ is not yet shown by a live run.
   digest}`, the transcript as read then, beside the first answer's
   `transcript`.
   `review`, `review --object`, `review --no-answer`, `resolve` and `abort`
-  finish an intent they find first. Each of them holds the judging claim and
-  the product's command lease from its checks to its last write. `resolve`
+  finish an intent they find first. Each of them takes the product's command
+  lease, then the judging claim, and holds both from its checks to its last
+  write. `resolve`
   finalizes each provisional review; it is refused, with no review
   finalized, while a reviewer a flagged ticket needs has no verdict or an
   objection waits for its second answer. `abort` finalizes provisional as
@@ -410,14 +412,15 @@ never changed by it.
 of the digest of the latest verdict of each reviewer (`{reviewer, attempt,
 verdict}`, sorted by reviewer), where the entries `resolve` itself writes
 (`finalizes: "resolve"`) do not count. `finish` always gives it, from the
-records it decided on. `resolve` compares it with the verdicts on record under
-the judging claim, before it makes any final, and again once it holds the
-product's command lease. It keeps that lease until the review state is closed,
-and no command records a verdict without it. When a verdict came or changed
+records it decided on. `resolve` takes the product's command lease first and
+keeps it until the review state is closed; no command records a verdict without
+it. Under it `resolve` compares the value before it makes any verdict final, and
+again after, since it may then finish a second answer that a stopped command
+left half done. When a verdict came or changed
 meanwhile, `resolve` exits 2 and names the reviewer when it can. No ticket is
 taken out and no resolution is written, so a `HIGH` can still be contested and
-an `AMBER` still stops `finish`. Only when the verdict came between the two
-comparisons are the verdicts the caller read already final. A batch already
+an `AMBER` still stops `finish`. Only when the second
+comparison refuses are the verdicts the caller read already final. A batch already
 resolved returns its record, whatever the value. Without `--read` nothing is
 compared.
 

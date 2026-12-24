@@ -4,16 +4,16 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { digest } from '../loop/contracts.mjs';
 import { instanceOf, teamFile } from './roots.mjs';
-import { gitRun, acquireLease, releaseLease } from './lease.mjs';
+import { gitRun, acquireLease, releaseLease, HOLDER_WAIT_MS } from './lease.mjs';
 import { lockedIn } from './claim-lock.mjs';
 import { readBoundary, stateOf } from './write-boundary.mjs';
-import { runCommands, confirmedOf, declaredEnv } from './run-commands.mjs';
+import { runCommands, confirmedOf, confirmedGate, declaredEnv } from './run-commands.mjs';
 import { AFTER_FILE, RESOLUTION_FILE, REVIEW_FILE, exists, plain } from './batch-files.mjs';
 import { contentOf } from './product-state.mjs';
 import { openBatch, intact, Refusal } from './batch-record.mjs';
 import { checkPushGate, AT_BRIEF } from './batch-push-gate.mjs';
-import { briefsOf, verdictsOf, finalOf, headingOf, changedSince, madeBefore, briefFileOf } from './review-judge.mjs';
-import { keptOf, reviewStateOf } from './review-dialogue.mjs';
+import { briefsOf, finalOf, headingOf, changedSince, madeBefore, briefFileOf } from './review-judge.mjs';
+import { keptOf } from './review-dialogue.mjs';
 import { READ_RULE, readingOf, linksOf, linesOf, limitOf, offsetsOf } from './read-coverage.mjs';
 import { readingListOf } from './reading-list.mjs';
 import { earlierFindings } from './held-work.mjs';
@@ -212,6 +212,13 @@ function batchChangedOf(after) {
   return lists.includes(null) ? null : lists.flat();
 }
 
+// What decides whether `reviewer` may be briefed and what the kit runs for the brief. Another reviewer's briefs and verdicts are not in it.
+function recordsOf(instance, batch, reviewer) {
+  const { entries, reviews } = keptOf(instance, batch.runId);
+  return { entries: briefsOf(instance, reviewer, batch.runId), verdicts: entries.filter(entry => entry.reviewer === reviewer), review: reviews[reviewer] ?? null,
+    declared: declaredEnv(instance, batch), confirmed: confirmedOf(instance, batch.verificationCommands), gate: confirmedGate(instance) };
+}
+
 // `routed`: the caller (review-route.mjs) has shown the latest brief was never dispatched: it holds no dispatch claim.
 // `leaseHeld`: the caller holds the command lease, which the push-gate check then uses; `opened`: openBatch's result, read by the caller.
 export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named = [], run = runCommands, routed = false, pathDiffs = false, leaseHeld = false, opened = null }) {
@@ -225,13 +232,13 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
     need(batch.review.reviewers.includes(reviewer), `${plain(reviewer)} is not a reviewer of the kit (${batch.review.reviewers.join(', ')})`);
     const wrapper = batch.reviewWrappers[reviewer];
     need(boundary.wrappers[wrapper]?.duty === 'review' && boundary.wrappers[wrapper].reviewer === reviewer, `The write boundary does not judge ${reviewer}'s wrapper; it was changed`);
-    const entries = briefsOf(instance, reviewer, batch.runId), verdicts = verdictsOf(instance, batch.runId), final = finalOf(verdicts, reviewer), product = batch.productRoot;
+    const asked = recordsOf(instance, batch, reviewer), { entries, verdicts: mine, review, declared, confirmed } = asked, final = finalOf(mine, reviewer), product = batch.productRoot;
     need(!final, `${reviewer}'s review of this batch is over (${final?.outcome}); no further brief is made`);
     // ADR 0012, decision 5: once a first answer is sealed, a restart never asks for a new one.
-    need(reviewStateOf(keptOf(instance, batch.runId), reviewer) === 'briefed', `${reviewer}'s first answer is sealed (${reviewStateOf(keptOf(instance, batch.runId), reviewer)}); no further brief is made. Object to it, judge its second answer, or run resolve`);
+    need(!review || review.state === 'briefed', `${reviewer}'s first answer is sealed (${review?.state}); no further brief is made. Object to it, judge its second answer, or run resolve`);
     // ADR 0011, decision 4: a brief may have been dispatched until a verdict judges it. One whose commands failed, or whose pinned
     // files changed, or one the earlier kit made, may be made again first: its dispatch could not be judged.
-    const mine = verdicts.filter(entry => entry.reviewer === reviewer), latest = entries.at(-1);
+    const latest = entries.at(-1);
     need(routed || !latest || mine.some(entry => entry.briefAttempt === latest.attempt) || latest.verification.some(run => run.exit !== 0 || run.timedOut) || changedSince(product, latest).length || madeBefore(latest),
       `${reviewer}'s brief ${latest?.attempt} has no judged transcript and no recorded no-answer; judge it first with: rw-batch.mjs review --reviewer ${reviewer} --transcript <agent-*.jsonl> --instance <instance-root>, or review --no-answer "<reason>" --reviewer ${reviewer} --instance <instance-root> if the dispatch left no transcript`);
     // ADR 0011, decision 17: a reviewer dispatched again after a refused report is told why.
@@ -265,17 +272,19 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
         content: Object.fromEntries(flaggedFiles.map(path => [path, recorded[path]])), links: linksOf(product, flaggedFiles) };
     });
 
-    const { env, reason: envChanged, ownerStep } = declaredEnv(instance, batch);
+    const { env, reason: envChanged, ownerStep } = declared;
     if (envChanged) throw new Refusal(`${envChanged}. No brief was made`, {}, ownerStep);
+    const stillInReview = () => { const now = readBoundary(instance);
+      need(now?.runId === batch.runId && stateOf(now) === 'review' && !exists(join(instance, RESOLUTION_FILE)), 'The batch was resolved, or is being resolved, since this brief was asked for. No brief was made'); };
     // The check clears and adds a work tree of the product, so it runs under the lock commit holds for it.
     const locked = leaseHeld ? check => check() : check => {
-      const taken = acquireLease({ teamRoot: instance, productRoot: product, command: true });
+      const taken = acquireLease({ teamRoot: instance, productRoot: product, command: true, waitMs: HOLDER_WAIT_MS });
       need(!taken.errors, `The lock on the product repository could not be taken: ${taken.errors?.[0]?.reason}. No brief was made`);
-      try { return check(); } finally { releaseLease({ productRoot: product, lease: taken.lease.digest }); }
+      try { stillInReview(); return check(); } finally { releaseLease({ productRoot: product, lease: taken.lease.digest }); }
     };
     // A candidate the check refuses reaches no reviewer. It runs for every brief: a stored pass would not bind a changed candidate.
     const pushGate = after.commits.length ? checkPushGate(instance, batch, after, after.commits, batch.productHead, env, { words: AT_BRIEF, locked }) : null;
-    const { allowed, commands, dropped } = confirmedOf(instance, batch.verificationCommands);
+    const { allowed, commands, dropped } = confirmed;
     const verification = run({ productRoot: product, commands, frozen: batch.verificationCommands, allowed, declared: env });
     need(!verification.errors, verification.errors?.[0]?.reason);
     const touched = unchanged();
@@ -286,17 +295,20 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
     const attempt = entries.length + 1, diff = diffOf(product, batch.productHead, briefed, pathDiffs);
     const earlier = earlierOf(instance, reviewer, tickets);
     const body = render({ instance, batch, reviewer, attempt, tickets, diff, rules, adrs, verification, dropped, protocol, reading: wrapperReading(instance, wrapper), retryReason, earlier }), briefDigest = digest(body);
-    const kept = keepBrief(briefFileOf(instance, batch.runId, reviewer, attempt), body, briefDigest);
-    // The briefs of a batch are numbered across its reviewers, so resolve can tell which run of the commands came last.
-    const seq = 1 + Math.max(0, ...batch.review.reviewers.flatMap(name => briefsOf(instance, name, batch.runId)).map(entry => entry.seq ?? 0));
-    const record = sealed({ schemaVersion: 1, stage: 'review-brief', runId: batch.runId, reviewer, wrapper, attempt, seq, briefDigest, madeAt: new Date().toISOString(),
-      tickets: tickets.map(({ ticket, frozen, elective: chosenElectively, flaggedFiles, content, links }) => ({ id: ticket.id, elective: chosenElectively, goal: frozen.goal, acceptance: frozen.acceptance, changedPaths: ticket.changedPaths, flaggedFiles, content, links })),
-      ruleIds: rules.map(rule => rule.id), adrs: batch.review.adrs, verification: verification.map(({ tail, ...kept }) => kept), ...(Object.keys(env).length ? { verificationEnv: env } : {}), ...(pushGate ? { pushGate } : {}), dropped, ...(retryReason ? { retryReason } : {}) });
-    lockedIn(instance, () => {
-      const path = join(instance, REVIEW_FILE(reviewer)), now = readBoundary(instance);
-      need(now?.runId === batch.runId && stateOf(now) === 'review' && !exists(join(instance, RESOLUTION_FILE)), 'The batch was resolved, or is being resolved, since this brief was asked for. No brief was made');
-      writeFileSync(`${path}.tmp`, JSON.stringify({ schemaVersion: 1, runId: batch.runId, reviewer, entries: [...entries, record] }, null, 2) + '\n'); renameSync(`${path}.tmp`, path);
-    }, RESOLUTION_FILE);
+    // The verdict lock, then the resolution's: no verdict and no other brief is recorded between the comparison and the last write.
+    const { kept, record } = lockedIn(instance, () => lockedIn(instance, () => {
+      stillInReview();
+      need(openBatch(teamRoot, instanceRoot).batch.digest === batch.digest && readJSON(join(instance, AFTER_FILE))?.digest === after.digest && JSON.stringify(recordsOf(instance, batch, reviewer)) === JSON.stringify(asked) && !unchanged().length,
+        `The briefs or verdicts of ${reviewer}, the files to review or the limits of the team changed while this brief was made. No brief was made; run review-brief again`);
+      // The briefs of a batch are numbered across its reviewers, so resolve can tell which run of the commands came last.
+      const seq = 1 + Math.max(0, ...batch.review.reviewers.flatMap(name => briefsOf(instance, name, batch.runId)).map(entry => entry.seq ?? 0));
+      const made = sealed({ schemaVersion: 1, stage: 'review-brief', runId: batch.runId, reviewer, wrapper, attempt, seq, briefDigest, madeAt: new Date().toISOString(),
+        tickets: tickets.map(({ ticket, frozen, elective: chosenElectively, flaggedFiles, content, links }) => ({ id: ticket.id, elective: chosenElectively, goal: frozen.goal, acceptance: frozen.acceptance, changedPaths: ticket.changedPaths, flaggedFiles, content, links })),
+        ruleIds: rules.map(rule => rule.id), adrs: batch.review.adrs, verification: verification.map(({ tail, ...run }) => run), ...(Object.keys(env).length ? { verificationEnv: env } : {}), ...(pushGate ? { pushGate } : {}), dropped, ...(retryReason ? { retryReason } : {}) });
+      const path = join(instance, REVIEW_FILE(reviewer)), file = keepBrief(briefFileOf(instance, batch.runId, reviewer, attempt), body, briefDigest);
+      writeFileSync(`${path}.tmp`, JSON.stringify({ schemaVersion: 1, runId: batch.runId, reviewer, entries: [...entries, made] }, null, 2) + '\n'); renameSync(`${path}.tmp`, path);
+      return { kept: file, record: made };
+    }, RESOLUTION_FILE));
     // resolve holds the batch on a failure here while it is the latest brief of the batch, so the PM hears of it now.
     const failed = verification.filter(entry => entry.exit !== 0 || entry.timedOut).map(entry => `${plain(entry.command)} (${entry.timedOut ? 'timed out' : `exit ${entry.exit}`})`);
     const notice = failed.length ? `A verification command failed or timed out when this brief was made: ${failed.join(', ')}. If it is flaky or its cause is gone, brief again with: rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root> before dispatching the reviewer; resolve reads the latest brief of any reviewer.` : undefined;

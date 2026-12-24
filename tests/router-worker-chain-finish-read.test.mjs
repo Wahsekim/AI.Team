@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { chainState } from '../src/router-worker/chain-state.mjs';
 import { verdictsRead } from '../src/router-worker/review-resolve.mjs';
 import { json, cli, answered, finish, finishLine, said, bounded, ready, linesIn, pasted, HIGH, AMBER } from './fixtures/router-worker/chain.mjs';
+import { readLease } from '../src/router-worker/lease.mjs';
 import { closeBoundary } from '../src/router-worker/write-boundary.mjs';
 import { until } from './support/codex-harness.mjs';
 
@@ -25,7 +26,7 @@ function late(f, change) {
 }
 const readIn = (f, runId) => chainState(f.root, runId).verdictsRead;
 
-// The command `args`, its `resolve` process held while `between` runs: at its start, once it made the verdicts final and gave up their lock, or right before it takes the lock it keeps.
+// The command `args`, its `resolve` process held while `between` runs: at its start, once it made the verdicts final and gave up their lock, right before it takes the lease it keeps to its end, or (`recording`) right before it takes the verdict lock.
 async function held(f, args, at, between, command = 'resolve') {
   const reached = join(f.base, 'reached'), go = join(f.base, 'go'), hook = join(f.base, 'hold.mjs');
   writeFileSync(hook, `import fs from 'node:fs';
@@ -36,7 +37,8 @@ if (process.argv[2] === ${JSON.stringify(command)}) {
   if (${JSON.stringify(at)} === 'final') for (const name of ['rmSync', 'rmdirSync']) { const remove = fs[name]; fs[name] = (path, options) => { remove(path, options); if (String(path).endsWith('${REVIEWS}.lock') && !fs.existsSync(${JSON.stringify(reached)})) hold(); }; }
   if (${JSON.stringify(at)} === 'writing') fs.writeFileSync = (path, ...more) => { if (!fs.existsSync(${JSON.stringify(reached)}) && /(?:lease|security)[^/]*\\.tmp$/.test(String(path))) hold(); return writeFileSync(path, ...more); };
   if (${JSON.stringify(at)} === 'journal') { const { mkdirSync } = fs; fs.mkdirSync = (path, ...more) => { if (String(path).endsWith('${RESOLUTION}.lock') && !fs.existsSync(${JSON.stringify(reached)})) hold(); return mkdirSync(path, ...more); }; }
-  if (${JSON.stringify(at)} === 'lease') fs.writeFileSync = (path, ...more) => { if (/lease[^/]*\\.tmp$/.test(String(path)) && ++leases === 2) hold(); return writeFileSync(path, ...more); };
+  if (${JSON.stringify(at)} === 'recording') { const { mkdirSync } = fs; fs.mkdirSync = (path, ...more) => { if (String(path).endsWith('${REVIEWS}.lock') && !fs.existsSync(${JSON.stringify(reached)})) hold(); return mkdirSync(path, ...more); }; }
+  if (${JSON.stringify(at)} === 'lease') fs.writeFileSync = (path, ...more) => { if (/lease[^/]*\\.tmp$/.test(String(path)) && ++leases === 1) hold(); return writeFileSync(path, ...more); };
   syncBuiltinESMExports();
 }
 `);
@@ -69,13 +71,22 @@ test('an AMBER recorded after the last read of finish and before resolve is not 
   assert.match(pasted(f, linesIn(again, ' finish ')[0]).stdout, /DONE/);
 });
 
-test('a verdict recorded once resolve made the others final does not resolve the batch either', async t => {
-  for (const at of ['final', 'lease']) {
-    const { f, runId } = await ready(t); judged(f);
-    const run = await held(f, resolveLine('--read', readIn(f, runId)), at, () => late(f, HIGH('T-1')));
-    unresolved(f, run); assert.equal(json(f, REVIEWS).reviews.code.state, 'final');
-    const again = finish(f, runId); assert.equal(again.status, 2); assert.match(again.stdout, /STOPPED at review-security \(high-finding\)/); contested(f);
-  }
+test('a verdict recorded right before resolve takes the lease does not resolve the batch either, and nothing is made final', async t => {
+  const { f, runId } = await ready(t); judged(f);
+  const run = await held(f, resolveLine('--read', readIn(f, runId)), 'lease', () => late(f, HIGH('T-1')));
+  unresolved(f, run); assert.equal(json(f, REVIEWS).reviews.code.state, 'provisional');
+  const again = finish(f, runId); assert.equal(again.status, 2); assert.match(again.stdout, /STOPPED at review-security \(high-finding\)/); contested(f);
+});
+
+test('once resolve made the verdicts final it still holds the lease a verdict needs, and a brief made then keeps the review open', async t => {
+  const { f, runId } = await ready(t); judged(f);
+  const run = await held(f, resolveLine('--read', readIn(f, runId)), 'final', () => {
+    assert.equal(readLease({ productRoot: f.product }).status, 'held');
+    well(rw(f, 'review-brief', '--reviewer', 'security', '--ticket', 'T-1', '--instance', '.'));
+  });
+  assert.equal(run.status, 2, said(run)); assert.match(run.stderr, /security has no verdict/); assert.equal(has(f, RESOLUTION), false); assert.equal(json(f, REVIEWS).reviews.code.state, 'final');
+  well(rw(f, 'review', '--reviewer', 'security', '--agent', answered(f, HIGH('T-1'), { reviewer: 'security' }), '--instance', '.'));
+  const again = finish(f, runId); assert.equal(again.status, 2); assert.match(again.stdout, /STOPPED at review-security \(high-finding\)/); contested(f);
 });
 
 test('a reviewer briefed on more tickets after the last check of resolve keeps the review open', async t => {
@@ -90,7 +101,7 @@ test('a reviewer briefed on more tickets after the last check of resolve keeps t
 
 test('a brief under way when the batch is resolved records nothing', async t => {
   const { f } = await ready(t); judged(f);
-  const brief = await held(f, [BATCH, 'review-brief', '--reviewer', 'security', '--ticket', 'T-1', '--instance', '.'], 'writing', () => well(rw(f, ...resolveLine().slice(1))), 'review-brief');
+  const brief = await held(f, [BATCH, 'review-brief', '--reviewer', 'security', '--ticket', 'T-1', '--instance', '.'], 'recording', () => well(rw(f, ...resolveLine().slice(1))), 'review-brief');
   assert.equal(brief.status, 2, said(brief)); assert.match(brief.stderr, /resolved, or is being resolved/); assert.equal(has(f, 'rw-batch-review-security.json'), false);
   well(rw(f, 'commit', '--instance', '.'));
 });

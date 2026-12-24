@@ -6,6 +6,7 @@ import { mkdirSync, rmSync, readFileSync, existsSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
+import { resolveBatch, verdictsRead, RESOLUTION_FILE } from '../src/router-worker/review-resolve.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { proposeAcknowledge, acknowledgeEscalation } from '../src/router-worker/escalations.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
@@ -88,6 +89,18 @@ test('a finalization that died is finished by the next command, once; an objecti
   assert.deepEqual(f.lines('reviews/findings.jsonl').map(line => line.result), ['accepted-by-author']);
   assert.equal(count(f.ledger(), 'security FINAL (resolve)'), 1);
   assert.equal(JSON.parse(f.read('rw-batch-reviews.json')).entries.filter(entry => entry.finalizes && entry.reviewer === 'security').length, 1);
+});
+
+test('resolve --read refuses the second answer of a finalization that died, which its caller did not read', async t => {
+  const { f, object, transcript } = await sealedReview(t), objected = object({ contested: [contest('S-US-01-1')] });
+  continueWith(transcript, objected.message, answerOf(objected, [{ id: 'S-US-01-1', answer: 'withdrawn', reason: 'the reviewer withdrew it' }]));
+  mkdirSync(join(f.root, 'reviews/findings.jsonl'), { recursive: true });
+  assert.ok(refusal(f.judge('security', transcript)), 'the finalization stops part-way');
+  rmSync(join(f.root, 'reviews/findings.jsonl'), { recursive: true });
+  const read = verdictsRead(JSON.parse(f.read('rw-batch-reviews.json')).entries);
+  assert.match(refusal(resolveBatch({ ...f.common, read }))?.reason ?? 'not refused', /was not resolved. Run the same finish again/);
+  assert.equal(existsSync(join(f.root, RESOLUTION_FILE)), false);
+  assert.equal(resolveBatch({ ...f.common, read: verdictsRead(JSON.parse(f.read('rw-batch-reviews.json')).entries) }).errors, undefined);
 });
 
 test('a restart at each state goes on from it: briefed, provisional and objected are kept, and abort finalizes provisional as unobjected and objected as not obtained', async t => {
