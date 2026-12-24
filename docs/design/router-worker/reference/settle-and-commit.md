@@ -125,8 +125,13 @@ in `reviews` prints none. The lines are not sealed: the record holds the same fa
 
 `settle` takes no lock. With `--run` it settles an archived batch, committed
 or abandoned; without it, a batch whose archive already exists is settled in
-its archive. If `commit` or `abort` archives the batch while it is being
-settled, the settlement is moved into the archive. A record of an earlier
+its archive. An id that no archive has is refused. When it is the id of the
+batch still open in the team, the refusal says so and names the step that is
+missing: `after`, `resolve`, `commit`, or `abort` when every commit is held.
+While `resolve` would refuse because a reviewer has no verdict or the record of
+verdicts was changed, the words of that refusal stand in place of the step.
+If `commit` or `abort` archives the batch while it is being settled, the
+settlement is moved into the archive. A record of an earlier
 batch still in the team's root when the next batch opens (commits made,
 return, settlement) belongs to no batch and is removed by `before`.
 

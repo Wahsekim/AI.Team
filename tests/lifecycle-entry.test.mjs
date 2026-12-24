@@ -167,3 +167,20 @@ test('open refuses a method that is not an id or none, as validate-team reads it
   assert.equal(opened('none (no method fits)').status, 0);
   assert.equal(opened('grill-me').status, 0);
 });
+
+test('a value over 200 characters is refused with the length it has, at open and at close', t => {
+  const root = team(t), long = 'x'.repeat(231);
+  assert.equal(open(root).status, 0);
+  const closed = cli('close', '--instance', root, '--entry', '041', '--status', 'completed', '--tokens', '50000', '--outcome', long, '--progress', 'yes');
+  assert.equal(closed.status, 2); assert.match(closed.stderr, /outcome must be one line of at most 200 characters, without control characters \(231 given\)/);
+  const opened = cli('open', '--instance', root, '--role', 'security', '--name', 'Security', '--brief', long, '--method', 'none', '--sub-decisions', '2', '--estimate', '4000');
+  assert.equal(opened.status, 2); assert.match(opened.stderr, /brief must be one line of at most 200 characters, without control characters \(231 given\)/);
+  assert.doesNotMatch(close(root, '041', '--notes', 'two\nlines').stderr, /given/, 'a text refused for another reason is given no length');
+});
+
+test('--no-adoption with no value is a usage error that says what it takes', t => {
+  const run = close(team(t), '041', '--no-adoption');
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /^--no-adoption needs a value: "<reason>", one line of at most 200 characters that says why nothing was adopted$/m);
+  assert.match(run.stderr, /\| --no-adoption "<reason>"\]/, 'the usage line shows the form too');
+});

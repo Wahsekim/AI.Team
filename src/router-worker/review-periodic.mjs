@@ -19,6 +19,7 @@ import { renderScan, deriveScan, scanSaid } from './scan.mjs';
 import { decisionsOf } from './scan-decisions.mjs';
 import { isSmoke } from './smoke-verify.mjs';
 import { isSmokeNote } from './smoke-plan.mjs';
+import { waitingText } from './review-waiting.mjs';
 import { deliveryOf } from './batch-deliver.mjs';
 
 // ADR 0011, decision 7: every HARDENING_INTERVAL committed tickets, Security once and Architect once read what was
@@ -63,7 +64,18 @@ const refuse = (kind, error) => ({ errors: [{ code: 'REVIEW_REFUSED', field: 're
 const heading = (kind, reviewer, id, attempt) => `# ${kind.title}: ${reviewer}, ${kind.unit} ${id}, attempt ${attempt}`;
 const COMMANDS = commandsOf('periodic');
 // Why no batch opens while a review between batches is open.
-export const betweenOpen = (id, smoke = false) => { const kind = kindOf(id); return `${kind.opener} (${plain(id)}) is not over: no batch${kind.besideSmoke ? ' but a smoke' : ''} opens until ${kind.waits} has an outcome. Brief it with: rw-batch.mjs ${kind.name}-brief${by(kind, '<reviewer>')} --instance <instance-root>, and judge it with: rw-batch.mjs ${kind.name}${by(kind, '<reviewer>')} --transcript <agent-*.jsonl> --instance <instance-root>${smoke ? ` A smoke batch waits for it too: it runs beside a periodic review only. rw-batch.mjs ${kind.name} --no-answer "<reason>"${by(kind, '<reviewer>')} --instance <instance-root> records one failed attempt and does not end the review: brief again after it, and a second failed attempt of the same reviewer is recorded as not obtained, which is an outcome.` : ''}`; };
+export const betweenOpen = (instance, id, smoke = false) => { const kind = kindOf(id); return `${kind.opener} (${plain(id)}) is not over: no batch${kind.besideSmoke ? ' but a smoke' : ''} opens until ${kind.waits} has an outcome. Brief it with: rw-batch.mjs ${kind.name}-brief${by(kind, '<reviewer>')} --instance <instance-root>, and judge it with: rw-batch.mjs ${kind.name}${by(kind, '<reviewer>')} --transcript <agent-*.jsonl> --instance <instance-root>${smoke ? ` A smoke batch waits for it too: it runs beside a periodic review only. rw-batch.mjs ${kind.name} --no-answer "<reason>"${by(kind, '<reviewer>')} --instance <instance-root> records one failed attempt and does not end the review: brief again after it, and a second failed attempt of the same reviewer is recorded as not obtained, which is an outcome.` : ''}${waitingOn(kind, instance, id, smoke)}`; };
+// Each reviewer the open review waits for, with its command. A record that cannot be read leaves the refusal without the list.
+function waitingOn(kind, instance, id, smoke) {
+  try {
+    const review = loadReview({ instance }), mine = linesOf(instance, kind).filter(line => line.id === id);
+    const waits = stillOf(kind, instance, review, id).map(reviewer => {
+      const latest = briefsOf(instance, kind, reviewer, id).at(-1), briefed = latest && !mine.some(line => line.reviewer === reviewer && line.briefAttempt === latest.attempt);
+      return { reviewer, flag: by(kind, reviewer), briefed };
+    });
+    return waitingText({ name: kind.name, still: kind.still, smoke, waits, byCommit: kind === KINDS.outside });
+  } catch { return ''; }
+}
 
 // The default of a `{{NAME | default:X}}` placeholder that bootstrap left unfilled, or undefined when the value is not one.
 export const placeholderDefault = (value, name = '[A-Z0-9_]+') => new RegExp(`^\\{\\{${name} \\| default:([^}]*)\\}\\}$`).exec(value ?? '')?.[1];
@@ -192,7 +204,7 @@ function periodOf({ teamRoot, instanceRoot, reviewer }, kind) {
   need(!exists(join(instance, BATCH_FILE)) && !exists(join(instance, AFTER_FILE)), `A batch is open; the ${kind.label} runs between batches, once the batch is committed or aborted`);
   const boundary = readBoundary(instance), state = boundary ? stateOf(boundary) : null;
   need(state === 'closed' || (state === 'review' && boundary.periodic === true), 'The write boundary is missing, was changed, or a batch is in review');
-  need(state === 'closed' || kindOf(boundary.runId) === kind, betweenOpen(boundary.runId));
+  if (state !== 'closed' && kindOf(boundary.runId) !== kind) need(false, betweenOpen(instance, boundary.runId));
   let review; try { review = loadReview({ instance }); } catch (error) { need(false, error.message); }
   need(review.reviewers.includes(reviewer), `${plain(reviewer)} is not a reviewer of the kit (${review.reviewers.join(', ')})`);
   need(!kind.reviewers || kind.reviewers.includes(reviewer), `The ${kind.label} is ${kind.reviewers?.join(', ')}'s only`);
@@ -243,9 +255,13 @@ function append(instance, kind, line, words) {
 }
 // The reviewers this review still waits for; with none, it is over and the boundary closes. A periodic review waits for each
 // reviewer still due, an outside review for each reviewer with no outcome under its id.
-function closeIfOver(kind, instance, review, id) {
-  const reviewers = takersOf(kind, review), still = kind.untilDue ? periodicDue({ instance, reviewers }).due.map(entry => entry.reviewer)
+function stillOf(kind, instance, review, id) {
+  const reviewers = takersOf(kind, review);
+  return kind.untilDue ? periodicDue({ instance, reviewers }).due.map(entry => entry.reviewer)
     : reviewers.filter(reviewer => !linesOf(instance, kind).some(line => line.id === id && line.reviewer === reviewer && FINAL.includes(line.outcome)));
+}
+function closeIfOver(kind, instance, review, id) {
+  const still = stillOf(kind, instance, review, id);
   if (!still.length && readBoundary(instance)?.periodic) closeBoundary({ teamRoot: instance, periodic: true });
   return still;
 }

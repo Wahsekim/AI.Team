@@ -280,6 +280,15 @@ test('an exceptWord word over the length limit is refused with the limit', t => 
   assert.throws(() => load('a'.repeat(201)), /trigger billing: an exceptWord word holds 201 characters; shorten it to at most 200/);
 });
 
+test('a rule text over the length limit is refused with the rule and the length it has', t => {
+  const f = live(t), load = text => { f.project({ schemaVersion: 1, triggers: [], rules: [{ id: 'layers', reviewer: 'architect', text }], adrs: [] }); return loadReview({ instance: f.root }); };
+  assert.doesNotThrow(() => load('a'.repeat(500)));
+  assert.throws(() => load('a'.repeat(501)), /one line of text of at most 500 characters \(rule 1: 501 given\)/);
+  assert.throws(() => load(' padded'), /one line of text of at most 500 characters\. /);
+  const several = n => { f.project({ schemaVersion: 1, triggers: [], rules: Array.from({ length: n }, (_, i) => ({ id: `rule-${i}`, reviewer: 'architect', text: 'a'.repeat(501 + i) })), adrs: [] }); return () => loadReview({ instance: f.root }); };
+  assert.throws(several(5), /\(rule 1: 501 given, .*rule 5: 505 given\)/); assert.throws(several(6), /\(rule 1: 501 given, .*rule 5: 505 given; \.\.\.\)/);
+});
+
 test('an exceptWord entry gained is logged as a narrowing, and one lost as withdrawn', () => {
   const list = match => ({ reviewers: ['security'], triggers: [{ id: 'kit.sensitive-word', reviewers: ['security'], match }], rules: [], adrs: [] }), seal = body => ({ ...body, digest: digest(body) });
   const changes = (from, to) => { const { previous, added, removed } = triggerChanges(seal(from), to); assert.ok(previous); return { added, removed }; }, of = word => `trigger kit.sensitive-word exceptWord:${word}`;

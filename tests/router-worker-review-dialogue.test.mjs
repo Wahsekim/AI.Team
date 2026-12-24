@@ -43,7 +43,7 @@ test('an objection names only HIGH findings of the sealed first answer, each onc
   refused({ contested: [contest('S-US-02-1')] }, /not a HIGH finding/, 'an id the first answer does not hold');
   refused({ contested: [] }, /at least one HIGH finding/);
   refused({ contested: [contest('S-US-01-1'), contest('s-us-01-1')] }, /S-US-01-1 is contested more than once/);
-  refused({ contested: [contest('S-US-01-1', { reason: 'x'.repeat(1001) })] }, /at most 1000 characters/);
+  refused({ contested: [contest('S-US-01-1', { reason: 'x'.repeat(1001) })] }, /at most 1000 characters \(1001 given\)/);
   refused({ contested: [contest('S-US-01-1', { evidence: [] })] }, /at least one piece of evidence/);
   refused({ contested: [{ ...contest('S-US-01-1'), output: 'tests pass' }] }, /no command and no output of its own/);
   refused({ contested: [contest('S-US-01-1', { evidence: [{ command: 'npm test' }] })] }, /evidence\[0\] is \{"path", "lines"\} or \{"run"\}/);

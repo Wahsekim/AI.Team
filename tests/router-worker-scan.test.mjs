@@ -72,6 +72,7 @@ test('a due scan does not block before; a briefed one blocks it until recorded',
   assert.equal(f.state(), 'review');
   const refused = refusal(await next(f));
   assert.match(refused.reason, /A deepening scan \(scan-\S+\) is not over.*rw-batch\.mjs scan-brief --instance <instance-root>.*rw-batch\.mjs scan --transcript/);
+  assert.ok(refused.reason.includes('. Still to review: architect (briefed, not judged): rw-batch.mjs scan --transcript <agent-*.jsonl> --instance <instance-root>. '), refused.reason);
   assert.equal(judged(f, made, { result: 'none', candidates: [] }).outcome, 'accepted');
   assert.equal(f.state(), 'closed');
   const after = await next(f);
@@ -92,7 +93,7 @@ test('the brief names the changed modules, most touched first, with their ticket
   assert.ok(made.record.tickets.every(item => item.flaggedFiles.length === 0), 'no per-file read is demanded');
 });
 
-for (const [name, body, code] of [
+for (const [name, body, code, says = /./] of [
   ['six candidates', { result: 'candidates', candidates: [1, 2, 3, 4, 5, 6].map(n => candidate(n)) }, 'SCAN_TOO_MANY_CANDIDATES'],
   ['a candidate with a missing field', { result: 'candidates', candidates: [candidate(1, { risk: '' })] }, 'SCAN_CANDIDATE_INCOMPLETE'],
   ['a location that does not exist', { result: 'candidates', candidates: [candidate(1, { location: 'src/shared.js:99' })] }, 'SCAN_LOCATION_NOT_FOUND'],
@@ -104,14 +105,14 @@ for (const [name, body, code] of [
   ['a location in words', { result: 'candidates', candidates: [candidate(1, { location: 'the first line of the shared module' })] }, 'SCAN_LOCATION_FORMAT'],
   ['a location whose leading place does not exist', { result: 'candidates', candidates: [candidate(1, { location: 'src/shared.js:99 where it shows' })] }, 'SCAN_LOCATION_NOT_FOUND'],
   ['a location that is a directory with a trailing slash', { result: 'candidates', candidates: [candidate(1, { location: 'src/:1' })] }, 'SCAN_LOCATION_NOT_FOUND'],
-  ['a location longer than the kit keeps', { result: 'candidates', candidates: [candidate(1, { location: `src/${'a'.repeat(300)}.js:1` })] }, 'SCAN_CANDIDATE_INCOMPLETE'],
+  ['a location longer than the kit keeps', { result: 'candidates', candidates: [candidate(1, { location: `src/${'a'.repeat(300)}.js:1` })] }, 'SCAN_CANDIDATE_INCOMPLETE', /location \(at most \d+ characters, none a control character; 309 given\)/],
   ['a location with a control character', { result: 'candidates', candidates: [candidate(1, { location: 'src/sha\tred.js:1' })] }, 'SCAN_CANDIDATE_INCOMPLETE'],
   ['a location that is a link', { result: 'candidates', candidates: [candidate(1, { location: 'src/link.js:1' })] }, 'SCAN_LOCATION_NOT_FOUND'],
   ['a location outside the product', { result: 'candidates', candidates: [candidate(1, { location: '../outside.js:1' })] }, 'SCAN_LOCATION_NOT_FOUND'],
   ['an id that is not text', { result: 'candidates', candidates: [candidate(1, { id: { toString: null } })] }, 'SCAN_CANDIDATE_INCOMPLETE'],
   ['two ids that are the same list', { result: 'candidates', candidates: [candidate(1, { id: ['C-1'] }), candidate(1, { id: ['C-1'] })] }, 'SCAN_CANDIDATE_INCOMPLETE'],
   ['a candidate that is no object', { result: 'candidates', candidates: ['C-1'] }, 'SCAN_CANDIDATE_INCOMPLETE'],
-  ['a title longer than a line of the next brief should hold', { result: 'candidates', candidates: [candidate(1, { title: 'x'.repeat(200) })] }, 'SCAN_CANDIDATE_INCOMPLETE'],
+  ['a title longer than a line of the next brief should hold', { result: 'candidates', candidates: [candidate(1, { title: 'x'.repeat(200) })] }, 'SCAN_CANDIDATE_INCOMPLETE', /title \(at most \d+ characters; 200 given\)/],
   ['more files than a candidate names', { result: 'candidates', candidates: [candidate(1, { files: Array.from({ length: 40 }, (_, i) => `src/f${i}.js`) })] }, 'SCAN_CANDIDATE_INCOMPLETE'],
 ]) {
   test(`a report with ${name} is refused, nothing final is recorded and the scan stays due`, async t => {
@@ -120,7 +121,7 @@ for (const [name, body, code] of [
     const made = f.scanBrief();
     const result = judged(f, made, body);
     assert.equal(result.outcome, 'refused', JSON.stringify(result));
-    assert.ok(result.refusals.some(item => item.code === code), JSON.stringify(result.refusals));
+    assert.ok(result.refusals.some(item => item.code === code && says.test(item.detail)), JSON.stringify(result.refusals));
     assert.deepEqual(f.scanLines().map(line => line.outcome), ['refused']);
     assert.equal(scanDue(f.root).due, true);
     assert.match(result.next, /rw-batch\.mjs scan-brief --instance <instance-root>/);

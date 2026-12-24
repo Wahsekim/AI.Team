@@ -1,0 +1,12 @@
+// The end of the refusal of `before` while a review between batches is open: each reviewer waited for, with its command.
+// `waits`: { reviewer, flag, briefed }; `byCommit`: the brief command of this review takes --commit. Which commits the PM named
+// is in no record, so the text gives both forms and names no commit.
+export function waitingText({ name, still, smoke, waits, byCommit }) {
+  if (!waits.length) return '';
+  const briefWith = (flag, commit = '') => `rw-batch.mjs ${name}-brief${flag}${commit} --instance <instance-root>`;
+  const listed = waits.map(({ reviewer, flag, briefed }) => briefed ? `${reviewer} (briefed, not judged): rw-batch.mjs ${name}${flag} --transcript <agent-*.jsonl> --instance <instance-root>`
+    : `${reviewer} (no brief waiting): ${briefWith(flag)}${byCommit ? `, or ${briefWith(flag, ' --commit <sha>')}` : ''}`);
+  const how = byCommit ? '. The plain form reads the commits the kit finds by itself, and records nothing-to-review as the outcome when it finds none. The form with --commit adds the commit it names. Each commit named with --commit in an earlier brief of this review is named again, by the id it has now, for every reviewer that is to read it'
+    : '; a brief command that finds nothing to review records that as the outcome';
+  return `${smoke ? '' : '.'} Still ${still}: ${listed.join('; ')}. A reviewer with no brief waiting is briefed first${how}`;
+}
