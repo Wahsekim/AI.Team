@@ -1,7 +1,7 @@
 // What `rw-batch.mjs finish` commits, measures and settles once the reviews are resolved, and what it tells the PM about it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
 import { ticket, edits, engineRun } from './fixtures/router-worker/review.mjs';
@@ -59,6 +59,14 @@ test('unfinished agents of an engine workflow stop finish when one of its agents
   running(f, 'earlier', 'wf_2', agentType, new Date(opened - 1000).toISOString()); running(f, 'later', 'wf_2', agentType, new Date(opened + 1000).toISOString());
   const run = finish(f, runId, '--review', `code=${answered(f)}`);
   assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /STOPPED at measure \(unfinished\)[\s\S]*"agent":"earlier"[\s\S]*"agent":"later"/); assert.doesNotMatch(run.stdout, LEFT_OUT);
+});
+
+test('an unfinished agent of the workflow that names the run stops finish, whatever its start times say', async t => {
+  const { f, runId } = await ready(t), folder = join(sessionOf(f), 'subagents/workflows/wf_1');
+  for (const name of readdirSync(folder).filter(entry => /^agent-.*\.jsonl$/.test(entry))) writeFileSync(join(folder, name), readFileSync(join(folder, name), 'utf8').trim().split('\n').map(line => `${JSON.stringify({ ...JSON.parse(line), timestamp: '2020-01-01T00:00:00.000Z' })}\n`).join(''));
+  running(f, 'own', 'wf_1');
+  const run = finish(f, runId, '--review', `code=${answered(f)}`);
+  assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /STOPPED at measure \(unfinished\)[\s\S]*"agent":"own"/); assert.doesNotMatch(run.stdout, LEFT_OUT);
 });
 
 test('an unfinished agent of no known type in another workflow stops finish', async t => {

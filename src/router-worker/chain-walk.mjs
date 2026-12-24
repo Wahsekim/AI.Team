@@ -20,7 +20,7 @@ export function unfinishedIn(file, { runId, batch }) {
   const engines = new Set(all.filter(row => !row.agentType || typeof row.agentType !== 'string' || wrappers.includes(row.agentType)).map(row => row.workflowRunId));
   const starts = id => all.filter(row => row.workflowRunId === id).map(row => Date.parse(row.startedAt)).filter(Number.isFinite), opened = Date.parse(batch?.openedAt);
   const earlier = id => starts(id).length > 0 && starts(id).every(at => at < opened);
-  const foreign = row => named.length === 1 && Boolean(row.workflowRunId) && (!engines.has(row.workflowRunId) || earlier(row.workflowRunId));
+  const foreign = row => named.length === 1 && Boolean(row.workflowRunId) && row.workflowRunId !== named[0] && (!engines.has(row.workflowRunId) || earlier(row.workflowRunId));
   return { counted: open.filter(row => !foreign(row)), others: open.filter(foreign) };
 }
 function unfinishedStop(file, s) {
