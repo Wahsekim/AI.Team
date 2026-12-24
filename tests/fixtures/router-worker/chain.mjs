@@ -78,11 +78,11 @@ export function answered(f, change = report => report, { reviewer = 'code', fini
   const meta = file.replace(/\.jsonl$/, '.meta.json'); writeFileSync(meta, JSON.stringify({ ...JSON.parse(readFileSync(meta, 'utf8')), finished }));
   return /agent-(.+)\.jsonl$/.exec(file)[1];
 }
-// Another agent of the session, still running. `workflow`: the one it is of, whose journal then says that it only started.
-export function running(f, id, workflow, agentType = 'helper') {
+// Another agent of the session, still running. `workflow`: the one it is of, whose journal then says that it only started. `at`: when it started.
+export function running(f, id, workflow, agentType = 'helper', at) {
   const folder = join(sessionOf(f), 'subagents', ...(workflow ? ['workflows', workflow] : [])), file = join(folder, `agent-${id}.jsonl`);
   mkdirSync(folder, { recursive: true });
-  writeFileSync(file, `${JSON.stringify({ type: 'assistant', message: { id: `msg_${id}`, model: 'm', role: 'assistant', content: [], usage: USAGE } })}\n`);
+  writeFileSync(file, `${JSON.stringify({ type: 'assistant', timestamp: at, message: { id: `msg_${id}`, model: 'm', role: 'assistant', content: [], usage: USAGE } })}\n`);
   writeFileSync(file.replace(/\.jsonl$/, '.meta.json'), JSON.stringify({ agentType, ...(workflow ? {} : { finished: false }) }));
   if (workflow) appendFileSync(join(folder, 'journal.jsonl'), `${JSON.stringify({ type: 'started', agentId: id })}\n`);
 }

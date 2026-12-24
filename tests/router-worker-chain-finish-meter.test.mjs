@@ -47,6 +47,20 @@ test('an unfinished agent of the batch\'s wrappers in another workflow stops fin
   assert.doesNotMatch(run.stdout, /"agent":"foreign"/); assert.equal(LEFT_OUT.exec(run.stdout)?.[1], '1', run.stdout);
 });
 
+test('unfinished agents of an engine workflow that ran before the batch was opened are left out, one that gave no answer too', async t => {
+  const { f, runId, engine } = await ready(t), { agentType, verifierAgentType } = engine.open.args.plan[0], before = new Date(Date.parse(engine.open.openedAt) - 1000).toISOString();
+  running(f, 'earlier', 'wf_2', agentType, before); running(f, 'silent', 'wf_2', verifierAgentType); writeFileSync(join(sessionOf(f), 'subagents/workflows/wf_2/agent-silent.jsonl'), '');
+  const run = finish(f, runId, '--review', `code=${answered(f)}`);
+  assert.equal(run.status, 0, said(run)); assert.equal(LEFT_OUT.exec(run.stdout)?.[1], '2', run.stdout);
+});
+
+test('unfinished agents of an engine workflow stop finish when one of its agents started since the batch was opened', async t => {
+  const { f, runId, engine } = await ready(t), { agentType } = engine.open.args.plan[0], opened = Date.parse(engine.open.openedAt);
+  running(f, 'earlier', 'wf_2', agentType, new Date(opened - 1000).toISOString()); running(f, 'later', 'wf_2', agentType, new Date(opened + 1000).toISOString());
+  const run = finish(f, runId, '--review', `code=${answered(f)}`);
+  assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /STOPPED at measure \(unfinished\)[\s\S]*"agent":"earlier"[\s\S]*"agent":"later"/); assert.doesNotMatch(run.stdout, LEFT_OUT);
+});
+
 test('an unfinished agent of no known type in another workflow stops finish', async t => {
   const { f, runId } = await ready(t); running(f, 'untyped', 'wf_2', null);
   const run = finish(f, runId, '--review', `code=${answered(f)}`);
