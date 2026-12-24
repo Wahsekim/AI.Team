@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
 import { boundLimits } from './switch.mjs';
 import { limitsNotConfirmed } from './owner-step.mjs';
@@ -52,7 +52,7 @@ function killGroup(pgid) {
   return false;
 }
 function runLed(command, options) {
-  const marker = mkdtempSync(join(tmpdir(), 'kit-command-'));
+  const marker = mkdtempSync(join(resolve(tmpdir()), 'kit-command-'));
   try {
     const run = spawnSync('/bin/sh', ['-c', LED, 'kit-command', String(process.pid), marker, command], { ...options, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, killSignal: 'SIGKILL', detached: true });
     // A shell that never started has pid 0, and a signal to group 0 would reach the kit itself.

@@ -27,14 +27,14 @@ function workspace(t) {
   };
   const napping = () => left().filter(({ said }) => said === nap);
   t.after(() => {
-    for (const { pid } of left()) try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
-    rmSync(root, { recursive: true, force: true });
+    try { for (const { pid } of left()) try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } }
+    finally { rmSync(root, { recursive: true, force: true }); }
   });
   return { root, nap, left, napping };
 }
-function caller(t, root, command) {
-  const temporary = join(root, 'temporary'); mkdirSync(temporary);
-  const child = spawn(process.execPath, ['--input-type=module', '-e', callerOf(root, command)], { stdio: 'ignore', env: { ...process.env, TMPDIR: temporary } });
+function caller(t, root, command, { relative = false } = {}) {
+  const home = join(root, "kit's side"), temporary = join(home, 'temporary'); mkdirSync(temporary, { recursive: true });
+  const child = spawn(process.execPath, ['--input-type=module', '-e', callerOf(root, command)], { stdio: 'ignore', cwd: home, env: { ...process.env, TMPDIR: relative ? 'temporary' : temporary } });
   t.after(() => child.kill('SIGKILL'));
   return { child, markers: () => readdirSync(temporary) };
 }
@@ -82,6 +82,16 @@ test('a command does not outlive a caller that is killed', async t => {
 
 test('a child that holds the output of a shell that ended does not outlive a caller that is killed', async t => {
   const { root, nap, left, napping } = workspace(t), { child, markers } = caller(t, root, `${nap} &`);
+  assert.ok(await until(() => napping().length, 20000), 'the child started');
+  await sleep(2500);
+  assert.equal(child.exitCode, null, 'the caller still waits for the output');
+  child.kill('SIGKILL');
+  assert.ok(await until(() => !left().length, 10000), 'the child is gone');
+  assert.deepEqual(markers(), []);
+});
+
+test('a temporary folder named relative to the caller still holds the marker the watcher looks at', async t => {
+  const { root, nap, left, napping } = workspace(t), { child, markers } = caller(t, root, `${nap} &`, { relative: true });
   assert.ok(await until(() => napping().length, 20000), 'the child started');
   await sleep(2500);
   assert.equal(child.exitCode, null, 'the caller still waits for the output');
