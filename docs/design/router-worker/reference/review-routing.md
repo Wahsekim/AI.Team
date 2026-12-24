@@ -262,7 +262,7 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   `auth.json` a regular file, neither a link (checked by `lstat`, never
   opened). The last two set the batch's failure.
 - **External.** Otherwise the brief is claimed external, the snapshot is made
-  under `reviews/external/<run>/<reviewer>-<attempt>/snapshot`, and the
+  in the review's own folder under the setup base, outside the team, and the
   payload is built and checked. The snapshot leaves out `.codex` and
   `.agents/skills` at the product root (`discovery`); the payload names
   each path left out, up to 8 KB of lines and then a count, and the
