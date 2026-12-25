@@ -40,6 +40,8 @@ export function usageOf(raw, baseline = null) {
 }
 export const NO_USAGE = usageOf(null);
 export const USAGE_COUNTS = Object.freeze(Object.keys(FIELDS));
+// The usage of a review made in several calls: a count is unavailable when it is in any of them.
+export const summedUsage = usages => Object.freeze({ unit: NO_USAGE.unit, ...Object.fromEntries(USAGE_COUNTS.map(name => [name, usages.some(usage => count(usage?.[name]) === UNAVAILABLE) ? UNAVAILABLE : usages.reduce((total, usage) => total + usage[name], 0)])) });
 
 // `streamed`: the length and digest of the stream bytes the adapter judged, for the verdict's transcript.
 export const answered = ({ session, usage, message, files, streamed }) => Object.freeze({ outcome: 'answered', session, usage, message, files, ...(streamed ? { streamed } : {}) });

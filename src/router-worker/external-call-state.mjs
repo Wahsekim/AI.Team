@@ -49,16 +49,18 @@ const replace = (instance, state) => {
   renameSync(`${path}.tmp`, path);
   synced(instance, 'r');
 };
-const keyOf = ({ reviewer, attempt }, kind) => `${reviewer}-${attempt}-${kind}`;
+// `part`: the number of one call of a split review, absent for a review made in one call.
+const inPart = (kind, part) => part === undefined ? kind : `${kind}-p${part}`;
+const keyOf = ({ reviewer, attempt, part }, kind) => `${reviewer}-${attempt}-${inPart(kind, part)}`;
 
 // Where a review's files live. `root`, in the team: each call's files, which the records name. `place`, in the kit's folder
 // of the setup base (`base`, the account's home unless a test names one), where no folder above is a Git repository
 // (amendment of 2026-12-18): the snapshot the reviewer runs in (decision 19) and the process's own HOME and TMPDIR.
-export function reviewPaths({ instance, runId, reviewer, attempt, base }) {
-  if (!RUN_ID.test(runId ?? '') || !/^[a-z]+$/.test(reviewer ?? '') || !Number.isSafeInteger(attempt) || attempt < 1) throw new KitError('A review is named by its run id, reviewer and brief attempt');
+export function reviewPaths({ instance, runId, reviewer, attempt, part, base }) {
+  if (!RUN_ID.test(runId ?? '') || !/^[a-z]+$/.test(reviewer ?? '') || !Number.isSafeInteger(attempt) || attempt < 1 || (part !== undefined && !(Number.isSafeInteger(part) && part > 0))) throw new KitError('A review is named by its run id, reviewer and brief attempt');
   const name = `${reviewer}-${attempt}`, root = join(instance, 'reviews', 'external', runId, name), place = join(setupPaths(instance, base).dir, 'reviews', runId, name);
-  const call = kind => Object.freeze({ stream: join(root, `${kind}.jsonl`), stderr: join(root, `${kind}.stderr`), last: join(root, `${kind}-last.json`), schema: join(root, `${kind}-schema.json`) });
-  return Object.freeze({ root, place, snapshot: join(place, 'snapshot'), userHome: join(place, 'user-home'), tmp: join(place, 'tmp'), first: call('first'), second: call('second') });
+  const call = (kind, file = inPart(kind, part)) => Object.freeze({ stream: join(root, `${file}.jsonl`), stderr: join(root, `${file}.stderr`), last: join(root, `${file}-last.json`), schema: join(root, `${file}-schema.json`) });
+  return Object.freeze({ root, place, snapshot: join(place, 'snapshot'), userHome: join(place, 'user-home'), tmp: join(place, 'tmp'), parts: join(root, 'first-parts.json'), first: call('first'), second: call('second') });
 }
 
 export const callOf = (instance, ids, kind) => stateOf(instance, ids.runId).calls[keyOf(ids, kind)] ?? null;
@@ -112,18 +114,18 @@ export function earlierResult({ instance, ids, kind, earlier }) {
   if (earlier.stopped || !earlier.result) discard(reviewPaths({ instance, ...ids })[kind]);
   return earlier.result ?? stopped.result;
 }
-const CALL_KEY = /^([a-z]+)-([1-9]\d*)-(first|second)$/;
+const CALL_KEY = /^([a-z]+)-([1-9]\d*)-(first|second)(?:-p([1-9]\d*))?$/;
 const callsIn = state => Object.entries(state?.calls ?? {}).flatMap(([key, call]) => {
-  const [, reviewer, attempt, kind] = CALL_KEY.exec(key) ?? [];
-  return kind ? [{ reviewer, attempt: Number(attempt), kind, call }] : [];
+  const [, reviewer, attempt, kind, part] = CALL_KEY.exec(key) ?? [];
+  return kind ? [{ reviewer, attempt: Number(attempt), kind, ...(part ? { part: Number(part) } : {}), call }] : [];
 });
-// Each recorded call of the run, read from `path`: { reviewer, attempt (the brief attempt), kind, call }; or { problem }.
+// Each recorded call of the run, read from `path`: { reviewer, attempt (the brief attempt), kind, part (of a split review), call }; or { problem }.
 export const recordedCalls = (path, runId) => { const read = storedAt(path, runId); return read.problem ? read : { state: read.state, calls: callsIn(read.state) }; };
 
 // Under the lease, before a routed brief: a call the kit stopped before settling it is settled as stopped.
 export function settleStopped(instance, runId) {
-  for (const { reviewer, attempt, kind, call } of callsIn(stored(instance, runId).state))
-    if (!call.result || call.stopped) earlierResult({ instance, ids: { runId, reviewer, attempt }, kind, earlier: call });
+  for (const { reviewer, attempt, kind, part, call } of callsIn(stored(instance, runId).state))
+    if (!call.result || call.stopped) earlierResult({ instance, ids: { runId, reviewer, attempt, part }, kind, earlier: call });
 }
 
 const isDir = path => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
@@ -164,7 +166,7 @@ export function disposeRun(instance, runId, testOnlyBase) {
   if (!RUN_ID.test(runId) || !isDir(archive) || !routedSetting(readJSON(join(archive, 'batch.json'))?.externalReviewer)) return [];
   let base;
   try { base = setupBase(testOnlyBase); } catch (error) { return [`run ${runId}: the setup base cannot be read (${error.code ?? 'unknown'}); no review place was disposed of`]; }
-  const kept = keptAt(join(archive, 'reviews.json')), claims = storedAt(join(archive, 'external.json'), runId).state?.claims ?? {}, skipped = [];
+  const kept = keptAt(join(archive, 'reviews.json')), { state } = storedAt(join(archive, 'external.json'), runId), claims = state?.claims ?? {}, skipped = [];
   const teamSide = [join(instance, 'reviews'), join(instance, 'reviews', 'external'), join(instance, 'reviews', 'external', runId)].every(isDir);
   for (const [key, list] of Object.entries(claims)) {
     const [, reviewer, attempt] = /^([a-z]+)-([1-9]\d*)$/.exec(key) ?? [], recorded = baseOf(list);
@@ -173,7 +175,8 @@ export function disposeRun(instance, runId, testOnlyBase) {
     let paths, dir;
     try { paths = reviewPaths({ instance, runId, reviewer, attempt: Number(attempt), base }); dir = setupPaths(instance, base).dir; } catch { continue; }
     disposePlace(paths, dir);
-    if (teamSide && isDir(paths.root)) discard({ first: paths.first.schema, second: paths.second.schema });
+    const parts = callsIn(state).filter(entry => entry.part && entry.reviewer === reviewer && entry.attempt === Number(attempt));
+    if (teamSide && isDir(paths.root)) discard([paths.first.schema, paths.second.schema, ...parts.map(({ part, kind }) => reviewPaths({ instance, runId, reviewer, attempt: Number(attempt), part, base })[kind].schema)]);
   }
   return skipped;
 }

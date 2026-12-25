@@ -12,7 +12,7 @@ import { answered, internal, unaccepted, NO_USAGE } from './external-call-shapes
 // most once: the launch is recorded durably before the spawn, and a recorded call with no result when the kit comes back
 // is a stopped call, settled without reading its files. The caller holds the command lease of decision 5, has made the
 // snapshot in reviewPaths(...).snapshot, and names the pinned executable, the Codex home and the validator of the answer.
-const idsOf = ({ runId, reviewer, attempt }) => ({ runId, reviewer, attempt });
+const idsOf = ({ runId, reviewer, attempt, part }) => ({ runId, reviewer, attempt, ...(part === undefined ? {} : { part }) });
 function requireContract(input) {
   if (typeof input.validate !== 'function') throw new KitError('An external call needs the caller\'s validator of its final message');
   if (typeof input.home !== 'string') throw new KitError('An external call names its Codex home');

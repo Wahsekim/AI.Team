@@ -1,7 +1,7 @@
 # ADR 0012: One objection round in a batch review, and an external reviewer
 
 Date: 2026-12-16
-Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; decisions 19 to 21 amended by the owner on 2026-12-16 (reviewer boundary); decisions 18, 19 and 22 amended by the owner on 2026-12-17 (restart, credential, launch, continuity); decisions 19, 20, 22 and 24 amended by the owner on 2026-12-18 (read confinement, flagged files); decisions 18, 20 and 24 amended by the owner on 2026-12-24 (content scan withdrawn); decision 18 amended by the owner on 2026-12-25 (every rule of a ticket not checked); build rows 1 to 6 are merged, row 7 is not built, and the release flag of decision 16 is off)
+Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; decisions 19 to 21 amended by the owner on 2026-12-16 (reviewer boundary); decisions 18, 19 and 22 amended by the owner on 2026-12-17 (restart, credential, launch, continuity); decisions 19, 20, 22 and 24 amended by the owner on 2026-12-18 (read confinement, flagged files); decisions 18, 20 and 24 amended by the owner on 2026-12-24 (content scan withdrawn); decision 18 amended by the owner on 2026-12-25 (every rule of a ticket not checked); decisions 17, 18, 21 and 22 amended by the owner on 2026-12-25 (a `code` review in several calls); build rows 1 to 6 are merged, row 7 is not built, and the release flag of decision 16 is off)
 
 ## Context
 
@@ -695,6 +695,26 @@ is enough."
   it.
 - **Accepted cost.** A provider that never checks a rule now costs one call
   for each reviewer of the batch. Before, it cost one call for the batch.
+
+## Amendment of decisions 17, 18, 21 and 22 (ratified by the owner on 2026-12-25)
+
+It matches the amendment of 2026-12-25 of ADR 0011: a `code` review whose
+payload is over `maxPromptBytes` may be made in several external calls.
+
+- **Decision 17.** A brief has one first answer, which may be merged from
+  several calls.
+- **Decision 18.** Any failed call sends the whole review to the internal
+  reviewer, and that call's row decides about later ones. No further call is
+  launched. The answers already received are not used, and their usage stays
+  recorded. A kill between two calls is a timeout, and nothing is resumed.
+- **Decision 21.** One manifest names each call's payload.
+- **Decision 22.** One continuation per thread that has a contested finding.
+  Until the kit can continue each thread, contested findings of a split review
+  go to the owner. The kit refuses an objection to such a review and says so.
+- **Accepted cost.** The shared material is sent once in each call.
+  `timeoutSeconds` applies to each call, so a review in two calls can hold the
+  product's lock twice as long. A HIGH finding of a call that answered is
+  dropped when a later call fails, and the internal reviewer is not told of it.
 
 ## Review
 

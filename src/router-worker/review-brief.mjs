@@ -315,8 +315,8 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
     // In memory only, for an external review of this brief (payloadInput, external-inputs.mjs).
     // A ticket's `resume` is here only when the brief names its held patch: over the cap (render).
     const made = { batch, reviewer, attempt, briefDigest, paths: briefed, content: recorded, batchChanged: batchChangedOf(after), rules, adrs: batch.review.adrs, verification, earlier, ...(diff.diffs ? { diffs: diff.diffs } : {}),
-      tickets: tickets.map(({ ticket, frozen, elective: chosenElectively, flaggedFiles }) => ({ id: ticket.id, title: frozen.title, goal: frozen.goal, acceptance: frozen.acceptance,
-        elective: chosenElectively, changedPaths: ticket.changedPaths, flaggedFiles, ...(frozen.resume && diff.files ? { resume: frozen.resume } : {}) })) };
+      tickets: tickets.map(({ ticket, frozen, elective: chosenElectively, flaggedFiles, shared }) => ({ id: ticket.id, title: frozen.title, goal: frozen.goal, acceptance: frozen.acceptance,
+        elective: chosenElectively, changedPaths: ticket.changedPaths, flaggedFiles, sharedPaths: shared.map(entry => entry.path), ...(frozen.resume && diff.files ? { resume: frozen.resume } : {}) })) };
     return { ...kept, record, made, ...(notice ? { notice } : {}) };
   } catch (error) {
     return { errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The brief could not be made: ${error?.code ?? error?.message}`, ...(error instanceof Refusal ? error.detail : {}) }], ...toldOwner([error?.ownerStep]) };

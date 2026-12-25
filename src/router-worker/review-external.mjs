@@ -10,9 +10,10 @@ import { keptOf, firstOf, completeOpen } from './review-dialogue.mjs';
 import { objectReview } from './review-objection.mjs';
 import { finish, addedOf, acceptedOf } from './review-answer.mjs';
 import { leased } from './review-route.mjs';
+import { SPLIT_ROLES, splitContest } from './review-split.mjs';
 import { routedSetting, platformProblem } from './external-setting.mjs';
 import { setupPaths, readPin } from './external-setup.mjs';
-import { reviewPaths, currentClaim, callOf } from './external-call-state.mjs';
+import { reviewPaths, claimsOf, currentClaim, callOf } from './external-call-state.mjs';
 import { requiredNow } from './external-inputs.mjs';
 import { readSnapshot } from './external-snapshot.mjs';
 import { objectionPayload, sealedLeftOut, maskFor } from './external-payload.mjs';
@@ -38,6 +39,7 @@ function externalOf({ teamRoot, instanceRoot, reviewer }) {
   const { batch } = openBatch(teamRoot, instanceRoot), first = firstOf(keptOf(instance, batch.runId), reviewer);
   return first?.provider === 'codex' ? { instance, batch, ids: { runId: batch.runId, reviewer, attempt: first.briefAttempt } } : null;
 }
+const isSplit = ({ instance, ids }) => SPLIT_ROLES.includes(ids.reviewer) && claimsOf(instance, ids).at(-1)?.manifest?.parts !== undefined;
 // A record that cannot be read is the external path's to report: judging names it.
 export const externalReview = options => { try { return externalOf(options) !== null; } catch { return true; } };
 const refused = (error, what) => ({ errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? causeOf(error) : `${what}: ${causeOf(error)}` }] });
@@ -111,9 +113,10 @@ async function continued({ instance, batch, ids, options, objection, objected, t
 // its settlement, or the review finalized at once when nothing can be sent, all under one lease.
 export async function objectExternal({ teamRoot, instanceRoot, reviewer, objection, testOnly = {} }) {
   const options = { teamRoot, instanceRoot, reviewer };
-  let external;
-  try { external = externalOf(options); } catch (error) { return refused(error, 'The objection could not be recorded'); }
+  let external, split;
+  try { external = externalOf(options); split = external !== null && isSplit(external); } catch (error) { return refused(error, 'The objection could not be recorded'); }
   if (!external) return objectReview({ ...options, objection });
+  if (split) return refused(new Refusal(splitContest(reviewer)));
   const { instance, batch, ids } = external;
   const next = `The objection went to the external reviewer's thread; nothing is sent by hand. Judge its second answer with: ${JUDGE(reviewer)} [--accept <id> ...], where --accept takes a HIGH finding first raised in that answer`;
   const notLaunched = `The objection is recorded and nothing was sent to the external reviewer. Judge with: ${JUDGE(reviewer)}, which escalates each contested finding as not obtained`;

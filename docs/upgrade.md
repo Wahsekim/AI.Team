@@ -108,6 +108,7 @@ repository pinned by `kit.lock`. Run everything from the instance root.
 | Other parts of `charter.md`, profiles, roster, role files, ledgers, `CLAUDE.md` | Unchanged; ported by hand from the `REVIEW` list |
 | `agents/pm.local.md` (the team's band rows and PM rules) | Never overwritten; an instance without it copies `kit/agents/pm.local.template.md` once, as `pin-kit.sh` notes |
 | Dashboard quota band | Unchanged; in an instance that never answered, the PM asks the owner once, then runs `kit/scripts/quota-statusline.mjs install` or `decline` (`docs/dashboard.md`, "Quota") |
+| A `code` review over `maxPromptBytes` (live Router/Worker team, external reviewer on) | Changes with the kit; no file to edit. The review is made in several external calls by whole tickets, and goes to the internal reviewer only when one ticket alone is over the limit or a call fails. No limit changes. An objection to such a review is refused: its contested findings go to the owner. `plan-check` now warns of the largest ticket of a `code` review |
 | The heading of the kit's own run in the dashboard | Changes with the kit; no file to edit. It says "on the committed tree" only when the batch's `commit.json` records that tree as verified. Before a commit it reads "Kit run (whole batch)" |
 
 A Router/Worker team: a batch delivers each worker its role file and the files

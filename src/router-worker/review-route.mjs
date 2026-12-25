@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { bytesDigest, digest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
@@ -21,6 +21,7 @@ import { payloadInput, requiredNow } from './external-inputs.mjs';
 import { externalPayload, maskFor } from './external-payload.mjs';
 import { reportSchema, firstValidator } from './external-report.mjs';
 import { firstCall } from './codex-calls.mjs';
+import { SPLIT_ROLES, splitPayloads, splitManifest, wholeOf, joinedAnswer, splitContest } from './review-split.mjs';
 import { writeExternalEntry, externalCommand } from './lifecycle-entry.mjs';
 import { underLedger } from './ledger-lock.mjs';
 
@@ -94,13 +95,27 @@ function internalReason(route, brief, made) {
   return place ? { ...failureReason('executable', place), failure: 'executable' } : null;
 }
 
-const wholeOf = manifest => (manifest?.required ?? []).filter(entry => entry.evidence === 'whole').map(entry => entry.path);
-function callInput(route, brief, payload) {
+// `part`: one call of a split review, as its manifest names it, with its number; absent for a review made in one call.
+function callInput(route, brief, payload, part) {
+  const judged = part ? { ...brief, tickets: brief.tickets.filter(ticket => part.tickets.includes(ticket.id)) } : brief;
   const { instance, batch, reviewer, setting, testOnly } = route;
   return { instance, runId: batch.runId, reviewer, attempt: brief.attempt, base: testOnly.base, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin,
-    payload, schema: reportSchema, validate: firstValidator(brief, route.product, wholeOf(payload?.manifest)), timeoutSeconds: setting.timeoutSeconds, briefDigest: brief.briefDigest,
+    payload, schema: reportSchema, validate: firstValidator(judged, route.product, part?.whole ?? wholeOf(payload?.manifest)), timeoutSeconds: setting.timeoutSeconds, briefDigest: brief.briefDigest, part: part?.number,
     testOnlyIdentify: testOnly.identify, testOnlyProcess: testOnly.process };
 }
+
+// The calls of a split review, one after another; none is launched after one that failed.
+async function callParts(route, brief, parts, payloads) {
+  const results = [];
+  for (const [i, part] of parts.entries()) {
+    results.push(await firstCall(callInput(route, brief, payloads[i], { ...part, number: i + 1 })));
+    if (results.at(-1).outcome !== 'answered') break;
+  }
+  return joinedAnswer(results, parts.length);
+}
+const partsOf = claim => claim.manifest?.parts;
+const partCalls = (route, brief, parts) => parts.map((_, i) => callOf(route.instance, { ...idsOf(route, brief), part: i + 1 }, 'first'));
+const settledParts = (route, brief, parts) => partCalls(route, brief, parts).flatMap(call => call?.result ? [call.result] : []);
 
 // Decision 21: the paths of the sealed manifest whose content is not the frozen one. That the report lists as read each path
 // the payload holds whole is the call's validator's check, so an answer settled as answered never lacks one.
@@ -108,23 +123,37 @@ function changedEvidence(route, manifest) {
   const now = requiredNow({ instance: route.instance, product: route.product, batch: route.batch }, manifest.required);
   return manifest.required.filter((entry, i) => now[i] !== entry.frozenDigest).map(entry => entry.path);
 }
+function judgedStream(route, { files, streamed }) {
+  const bytes = readFileSync(files.stream);
+  need(streamed && bytes.length >= streamed.bytes && bytesDigest(bytes.subarray(0, streamed.bytes)) === streamed.digest, `The event stream of ${route.reviewer}'s call is not the one the kit judged when it settled the call; nothing was recorded`);
+  return { file: files.stream, bytes: streamed.bytes, digest: streamed.digest };
+}
+// The transcript of a merged answer: one sealed file that names each call's tickets and judged stream.
+function partsTranscript(route, brief, claim, streams) {
+  const ids = idsOf(route, brief), file = reviewPaths({ instance: route.instance, ...ids }).parts;
+  const body = { schemaVersion: 1, stage: 'external-parts', ...ids, briefDigest: brief.briefDigest, parts: streams.map((stream, i) => ({ part: i + 1, tickets: partsOf(claim)[i].tickets, stream })) };
+  const bytes = Buffer.from(JSON.stringify({ ...body, digest: digest(body) }, null, 2) + '\n');
+  writeFileSync(`${file}.tmp`, bytes); renameSync(`${file}.tmp`, file);
+  return { file, bytes: bytes.length, digest: bytesDigest(bytes) };
+}
 // The judged first answer, recorded as the brief's provisional verdict with the stream bytes the adapter judged as its
 // transcript. The brief on disk must be the one claimed and called with.
 function recordAnswer(route, brief, claim, answer) {
   return lockedIn(route.instance, () => {
     const context = inReview({ teamRoot: route.teamRoot, instanceRoot: route.instanceRoot, reviewer: route.reviewer });
     need(context.state === 'briefed' && context.brief?.attempt === brief.attempt, `${route.reviewer}'s brief ${brief.attempt} is no longer the one to judge; nothing was recorded`);
-    const call = callOf(route.instance, idsOf(route, brief), 'first'), named = [['the claim', claim.briefDigest], ['the recorded call', call?.briefDigest]].filter(([, value]) => value !== context.brief.briefDigest);
+    const parts = partsOf(claim), calls = parts ? partCalls(route, brief, parts).map((call, i) => [`the recorded call ${i + 1}`, call?.briefDigest]) : [['the recorded call', callOf(route.instance, idsOf(route, brief), 'first')?.briefDigest]];
+    const named = [['the claim', claim.briefDigest], ...calls].filter(([, value]) => value !== context.brief.briefDigest);
     need(context.brief.runId === route.batch.runId && !named.length, `${named.map(([who]) => who).join(' and ')} name another brief digest than ${route.reviewer}'s brief ${brief.attempt} of run ${route.batch.runId} (${context.brief.briefDigest}); nothing was recorded`);
     need(claim.manifest, `${route.reviewer}'s brief ${brief.attempt} has no sealed manifest; nothing was recorded`);
     const moved = [...new Set([...changedSince(route.product, context.brief), ...changedEvidence(route, claim.manifest)])];
     const mask = maskFor({ productRoot: route.product, teamRoot: route.instance });
     need(!moved.length, `${moved.slice(0, 5).map(path => plain(mask(path))).join(', ')} changed since the brief; the review would not judge what is committed. Restore it, then run review-brief again`);
-    const { streamed } = answer, bytes = readFileSync(answer.files.stream);
-    need(streamed && bytes.length >= streamed.bytes && bytesDigest(bytes.subarray(0, streamed.bytes)) === streamed.digest, `The event stream of ${route.reviewer}'s call is not the one the kit judged when it settled the call; nothing was recorded`);
+    const streams = (answer.parts ?? [answer]).map(part => judgedStream(route, part)), transcript = parts ? partsTranscript(route, brief, claim, streams) : streams[0];
     const derived = derive(answer.message, context.brief, route.reviewer, route.product, 2);
-    return { verdict: record(context, route.reviewer, { refusals: derived.refusals, tickets: derived.tickets, provider: 'codex',
-      transcript: { file: answer.files.stream, bytes: streamed.bytes, digest: streamed.digest }, reportDigest: digest(answer.message) }) };
+    const verdict = record(context, route.reviewer, { refusals: derived.refusals, tickets: derived.tickets, provider: 'codex',
+      transcript, reportDigest: digest(answer.message) });
+    return { verdict: parts && verdict.tickets.some(ticket => ticket.findings?.length) ? { ...verdict, next: `The verdict is provisional. ${splitContest(route.reviewer)}` } : verdict };
   });
 }
 const afterCall = (route, brief, claim, result) => result.outcome === 'answered' ? recordAnswer(route, brief, claim, result)
@@ -133,9 +162,21 @@ const afterCall = (route, brief, claim, result) => result.outcome === 'answered'
 // What a claim left when the command that made it ended: nothing is launched again.
 async function complete(route, brief, claim) {
   if (claim.route === 'internal') return internalBrief(route, brief, claim.reason);
-  if (!callOf(route.instance, idsOf(route, brief), 'first'))
+  const parts = partsOf(claim), settled = parts ? settledParts(route, brief, parts) : [];
+  if (parts ? !settled.length : !callOf(route.instance, idsOf(route, brief), 'first'))
     return fallBack(route, brief, claim, contextReason(CODES.UNCERTAIN, 'the kit stopped after the claim and before the call was launched; nothing was sent'));
-  return afterCall(route, brief, claim, await firstCall(callInput(route, brief)));
+  return afterCall(route, brief, claim, parts ? joinedAnswer(settled, parts.length) : await firstCall(callInput(route, brief)));
+}
+// Decision 18: a kill between two calls of a split review is a timeout, as one during a call. Settled before any brief is routed,
+// so that the next one, of whatever reviewer, is internal; no call is launched for it.
+function settleSplit(context) {
+  for (const reviewer of SPLIT_ROLES) {
+    const route = { ...context, reviewer }, brief = briefsOf(context.instance, reviewer, context.batch.runId).at(-1), claim = brief && currentClaim(context.instance, idsOf(route, brief), brief.briefDigest);
+    const parts = claim && partsOf(claim), settled = parts ? settledParts(route, brief, parts) : [];
+    if (!settled.length || settled.length === parts.length || settled.some(result => result.outcome !== 'answered')) continue;
+    const stopped = joinedAnswer(settled, parts.length);
+    claimInternal(route, brief, failureReason(stopped.failure, stopped.detail), { supersedes: claim.seq, failure: stopped.failure });
+  }
 }
 
 // The snapshot and the checked payload, or the reason the review stays internal; nothing is sent here.
@@ -151,7 +192,12 @@ function payloadOf(route, brief, made) {
   const changed = made.tickets.filter(ticket => ticket.resume && bytesDigest(Buffer.from(input.tickets.find(item => item.id === ticket.id).resume.patch, 'utf8')) !== ticket.resume.digest);
   if (changed.length) return { reason: contextReason(CODES.CONTENT_CHANGED, `the held patch of ${changed.map(ticket => mask(ticket.id)).join(', ')} changed since the batch froze it`) };
   const payload = externalPayload(input);
-  return payload.route === 'external' ? { payload } : { reason: contextReason(payload.reasons[0].code, payload.reasons.map(item => `${item.code}: ${item.detail}`).join('; ')) };
+  if (payload.route === 'external') return { payload };
+  const said = reasons => reasons.map(item => `${item.code}: ${item.detail}`).join('; '), overAlone = payload.reasons.every(item => item.code === CODES.PAYLOAD_OVER_LIMIT);
+  if (!overAlone || !SPLIT_ROLES.includes(route.reviewer) || input.tickets.length < 2) return { reason: contextReason(payload.reasons[0].code, said(payload.reasons)) };
+  const split = splitPayloads(input);
+  return split.parts ? { payload: { manifest: splitManifest(split.parts), parts: split.parts.map(part => part.payload) } }
+    : { reason: contextReason(split.reasons[0].code, `${said(payload.reasons)}; the review cannot be split by ticket, since ${mask(split.ticket)} alone cannot be sent: ${said(split.reasons)}`) };
 }
 
 // A brief not yet claimed: claimed internal with its reason, or claimed external and sent. `made`: reviewBrief's in-memory
@@ -164,7 +210,8 @@ async function send(route, brief, made) {
   const { payload, reason: kept } = payloadOf(route, brief, made);
   if (kept) return fallBack(route, brief, claim, kept);
   sealManifest(route.instance, idsOf(route, brief), payload.manifest);
-  return afterCall(route, brief, { ...claim, manifest: payload.manifest }, await firstCall(callInput(route, brief, payload)));
+  const result = payload.parts ? await callParts(route, brief, payload.manifest.parts, payload.parts) : await firstCall(callInput(route, brief, payload));
+  return afterCall(route, brief, { ...claim, manifest: payload.manifest }, result);
 }
 
 // The latest brief's claim completed, the latest brief routed for --dispatch, or null when a new brief is due.
@@ -218,6 +265,7 @@ export async function routeBrief({ teamRoot, instanceRoot, reviewer, tickets = [
       // Decision 18: no call runs while the lease is held, so a recorded call with no result was stopped. Settled first, its
       // failure decides every route below.
       settleStopped(instance, batch.runId);
+      settleSplit(context);
       finishEntries(context);
       const open = await openClaim(context, dispatch, tickets);
       if (open) return open;

@@ -115,14 +115,18 @@ function reviewCalls({ batch, after, kept, meter, claims = {} }) {
 export function externalOf(path, runId, routed, verdicts) {
   const read = routed ? recordedCalls(path, runId) : { state: {}, calls: [] };
   if (read.problem) return { external: { problem: read.problem }, claims: {} };
-  const answered = ({ reviewer, briefAttempt }) => read.calls.some(entry => entry.kind === 'first' && entry.reviewer === reviewer && entry.attempt === briefAttempt && !entry.call.stopped && entry.call.result?.outcome === 'answered');
+  // A split review names its calls in its manifest, and each of them answered.
+  const answered = ({ reviewer, briefAttempt }) => {
+    const total = read.state.claims?.[`${reviewer}-${briefAttempt}`]?.at(-1)?.manifest?.parts?.length ?? 1;
+    return read.calls.filter(entry => entry.kind === 'first' && entry.reviewer === reviewer && entry.attempt === briefAttempt && !entry.call.stopped && entry.call.result?.outcome === 'answered').length === total;
+  };
   const missing = (Array.isArray(verdicts) ? verdicts : []).filter(entry => entry?.provider === 'codex' && entry.transcript && !entry.finalizes && !answered(entry));
   if (missing.length) return { external: { problem: `${basename(path)} holds no answered first call of ${missing.map(entry => `${entry.reviewer} brief attempt ${entry.briefAttempt}`).join(', ')}, whose verdict the external reviewer gave`, incomplete: true }, claims: {} };
   if (!read.calls.length && !Object.keys(read.state.claims ?? {}).length) return { external: null, claims: {} };
   const count = value => (Number.isSafeInteger(value) && value >= 0 ? value : UNAVAILABLE);
-  return { claims: read.state.claims ?? {}, external: { failure: read.state.failure, calls: read.calls.map(({ reviewer, attempt, kind, call }) => {
+  return { claims: read.state.claims ?? {}, external: { failure: read.state.failure, calls: read.calls.map(({ reviewer, attempt, kind, part, call }) => {
     const stopped = call.stopped === true || !call.result, usage = stopped ? {} : call.result.usage ?? {};
-    return { reviewer, attempt, call: kind, outcome: stopped ? 'stopped' : call.result.outcome, usage: { unit: NO_USAGE.unit, ...Object.fromEntries(USAGE_COUNTS.map(name => [name, count(usage[name])])) } };
+    return { reviewer, attempt, call: kind, ...(part ? { part } : {}), outcome: stopped ? 'stopped' : call.result.outcome, usage: { unit: NO_USAGE.unit, ...Object.fromEntries(USAGE_COUNTS.map(name => [name, count(usage[name])])) } };
   }) } };
 }
 const sumOf = (calls, name) => (calls.some(call => call.usage[name] === UNAVAILABLE) ? UNAVAILABLE : calls.reduce((total, call) => total + call.usage[name], 0));
