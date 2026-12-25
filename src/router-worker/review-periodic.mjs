@@ -21,6 +21,7 @@ import { isSmoke } from './smoke-verify.mjs';
 import { isSmokeNote } from './smoke-plan.mjs';
 import { LEDGER, BRIEF_FILE, need, exists, readJSON, sealed, linesOf, briefsOf, append, completeLedger } from './review-periodic-records.mjs';
 import { waitingText } from './review-waiting.mjs';
+import { leftBranch, needKept } from './review-outside-kept.mjs';
 import { deliveryOf } from './batch-deliver.mjs';
 
 // ADR 0011, decision 7: every HARDENING_INTERVAL committed tickets, Security once and Architect once read what was
@@ -318,12 +319,7 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordO
     // ADR 0011, decision 4, as in a batch review: a brief whose pinned files changed, or one the earlier kit made, may be made again,
     // since its dispatch could not be judged.
     need(!unjudged || changedSince(product, latest).length || madeBefore(latest), judgeFirst);
-    // No record but the brief itself holds a commit the PM named. One that left the branch, after an amend for example, is read
-    // through the commit that replaced it: the kit finds that one itself, or the PM names it too.
-    const missing = kind === KINDS.outside && latest ? latest.counted.filter(sha => !counted.includes(sha)) : [], gone = missing.filter(sha => gitRun(product, ['merge-base', '--is-ancestor', sha, 'HEAD']).status === 1);
-    const dropped = missing.filter(sha => !gone.includes(sha)), lost = gone.filter(sha => (latest.byHand ?? latest.counted).includes(sha)), replaced = counted.filter(sha => latest && !latest.counted.includes(sha) && named.some(name => sha.startsWith(name)));
-    need(!dropped.length, `${reviewer}'s brief ${latest?.attempt} of this review holds commits this call leaves out; brief it again with ${dropped.map(sha => `--commit ${sha}`).join(' ')}`);
-    need(lost.length <= replaced.length, `${reviewer}'s brief ${latest?.attempt} of this review holds ${lost.join(', ')}, named by hand and no longer on the branch; brief it again with --commit <sha> for each commit that replaced one, or end this review with: rw-batch.mjs abort --instance <instance-root>`);
+    if (kind === KINDS.outside && latest) needKept({ product, reviewer, latest, counted, named });
     const noBrief = (outcome, words, more = {}, first = '') => {
       need(!unjudged, judgeFirst);
       const line = append(instance, kind, { schemaVersion: 1, stage: kind.line, id, reviewer, attempt: 1, briefAttempt: null, briefDigest: null, interval, intervalSource, outcome, counted, scope: [],
@@ -393,7 +389,7 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordO
     need(!kind.recordsHead || SHA.test(productHead ?? ''), 'The commit the product is on cannot be read; no brief was made');
     const body = kind.render({ kind, instance, heading: heading(kind, reviewer, id, attempt), reviewer, id, attempt, interval, tickets, diff, product, productHead, rules, adrs: review.adrs.map(path => join(instance, path)),
       protocol: protocolOf(instance), reading: wrapperReading(instance, wrapper), retryReason, kept, ...context }), briefDigest = digest(body);
-    const record = sealed({ schemaVersion: 1, stage: kind.briefStage, id, reviewer, wrapper, attempt, briefDigest, madeAt: at, interval, intervalSource, counted, ...(kind === KINDS.outside ? { byHand: byHandOf(instance, product, reviewer, counted) } : {}), ...(productHead ? { productHead } : {}),
+    const record = sealed({ schemaVersion: 1, stage: kind.briefStage, id, reviewer, wrapper, attempt, briefDigest, madeAt: at, interval, intervalSource, counted, ...(kind === KINDS.outside ? { byHand: byHandOf(instance, product, reviewer, counted).filter(sha => !leftBranch(product, sha)) } : {}), ...(productHead ? { productHead } : {}),
       tickets: tickets.map(({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links }) => ({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links })),
       ruleIds: rules.map(rule => rule.id), adrs: review.adrs, ...decided, ...(retryReason ? { retryReason } : {}) });
     spotReview();
