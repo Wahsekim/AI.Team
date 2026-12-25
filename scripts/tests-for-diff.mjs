@@ -85,6 +85,6 @@ if (existsSync(process.argv[1] ?? '') && import.meta.url === pathToFileURL(realp
   const helpers = changed.length && !everythingFor ? listingKit(files).filter(path => !TEST.test(path)) : [];
   if (everythingFor) console.error(`every test is listed: ${everythingFor} can affect any of them`);
   for (const path of unreached) console.error(`no test found that names ${path}`);
-  if (helpers.length) console.error(`not listed unless they name the change: the tests that copy the kit through ${helpers.join(', ')}`);
+  if (helpers.length) console.error(`not listed unless they reach the change: the tests that copy the kit through ${helpers.join(', ')}`);
   if (tests.length) console.log(tests.join('\n'));
 }

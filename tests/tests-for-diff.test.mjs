@@ -146,7 +146,7 @@ test('the command names a shared helper that copies the tree, because the tests 
   assert.deepEqual([run().stdout, run().stderr], ['', '']);
   write('lib/leaf.mjs', '1');
   const result = run();
-  assert.equal(result.status, 0); assert.equal(result.stdout, ''); assert.match(result.stderr, /^no test found that names lib\/leaf\.mjs\n[^\n]*not listed[^\n]*tests\/copy\.mjs\n$/);
+  assert.equal(result.status, 0); assert.equal(result.stdout, ''); assert.match(result.stderr, /^no test found that names lib\/leaf\.mjs\nnot listed unless they reach the change: [^\n]*tests\/copy\.mjs\n$/);
 });
 
 test('a renamed file lists the test that names its old path', t => {

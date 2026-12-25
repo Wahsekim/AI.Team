@@ -265,6 +265,7 @@ test('a flagged file or the brief Read only after the report does not validate t
     [readLater(transcriptOf(f, made, named), briefReads(made)), 'REVIEW_BRIEF_NOT_FOUND']]) {
     const judged = f.periodic('security', file);
     assert.deepEqual([judged.outcome, judged.refusals?.map(item => item.code)], ['refused', [code]], JSON.stringify(judged));
+    if (code === 'REVIEW_TRANSCRIPT_NO_OPEN') assert.match(judged.refusals[0].detail, /^The Reads in the transcript before the report's message, the only ones that count, do not cover /);
     rmSync(file); rmSync(join(f.root, 'reviews/periodic.jsonl'));
   }
   assert.equal(f.periodic('security', readLater(transcriptOf(f, made, { reads: [] }), flagged, { report: reportOf(made) })).outcome, 'accepted');
