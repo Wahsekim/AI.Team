@@ -13,7 +13,7 @@
 # ported or declined with a note), so a missed port cannot stay silent.
 #
 # Write order: review items, then the engine copy, then the read scope
-# (scope-kit-reads.mjs) and the owner-todo, command-exit and large-output hooks of a Router/Worker
+# (scope-kit-reads.mjs), the locks in .gitignore (ignore-locks.mjs) and the owner-todo, command-exit and large-output hooks of a Router/Worker
 # team (install-team-hooks.mjs), its external-reviewer setting (install-external-setting.mjs) and its code reviewer
 # (install-code-reviewer.mjs; a refusal of that one is printed and does not stop the pin), then kit.lock. kit.lock is
 # the commit point, so a run that fails part-way leaves the old pin and a retry
@@ -65,6 +65,7 @@ scope_reads() {
       MISSING*) echo "PLAN - .claude/settings.json: would register ${SOUT#MISSING - .claude/settings.json: }" ;;
       *) printf '%s\n' "$SOUT" ;;
     esac
+    SOUT=$(node "$SCRIPT_DIR/ignore-locks.mjs" --check "$ROOT" 2>&1) || echo "PLAN - .gitignore: would add ${SOUT#MISSING - .gitignore: }"
     node "$SCRIPT_DIR/install-external-setting.mjs" --check "$ROOT"
     node "$SCRIPT_DIR/install-code-reviewer.mjs" --check "$ROOT" || true
     return 0
@@ -72,6 +73,7 @@ scope_reads() {
   SOUT=$(node "$SCRIPT_DIR/scope-kit-reads.mjs" "$ROOT" 2>&1) \
     || { printf '%s\n' "$SOUT"; failpin "scope: kit development material could not be kept out of reads; the pin is unchanged"; }
   printf '%s\n' "$SOUT"
+  node "$SCRIPT_DIR/ignore-locks.mjs" "$ROOT" || echo "WARN - .gitignore: the kit's locks could not be added; the pin goes on"
   SOUT=$(node "$SCRIPT_DIR/install-team-hooks.mjs" "$ROOT" 2>&1) \
     || { printf '%s\n' "$SOUT"; failpin "hook: the team's hooks could not be registered; the pin is unchanged"; }
   printf '%s\n' "$SOUT"
@@ -95,6 +97,24 @@ if [ -f "$ROOT/$ENGINE" ] && ! cmp -s "$ROOT/$ENGINE" "$KIT/$ENGINE"; then
     failpin "engine: the instance engine copy was edited or does not match the pinned kit; restore it from the old pin before upgrading"
   fi
 fi
+
+# What a PM session reads at its start grows with the kit too: by how much the kit's files of that set, as
+# measure-context.sh lists and counts them, differ between the pins. The set is the new kit's.
+wake_set_change() {
+  local was=0 now=0 files="" bytes path old diff word=grows
+  while read -r bytes path; do
+    [ -n "$path" ] || continue
+    old=$(git -C "$KIT" cat-file -s "$OLD:$path" 2>/dev/null) || old=0
+    was=$((was + old / 4)); now=$((now + bytes / 4)); diff=$((bytes / 4 - old / 4))
+    [ "$diff" -eq 0 ] || files="$files, $path $(printf '%+d' "$diff")"
+  done <<EOF_SET
+$(bash "$SCRIPT_DIR/measure-context.sh" "$ROOT" 2>/dev/null | sed -n '/^== PM wake set ==$/,/^  TOTAL /s/^ *\([0-9][0-9]*\) bytes ~ *[0-9]* tok  kit\/\(.*\)$/\1 \2/p')
+EOF_SET
+  diff=$((now - was))
+  [ "$diff" -ne 0 ] || return 0
+  [ "$diff" -gt 0 ] || word=shrinks
+  echo "NOTE - PM wake set: the kit's part of what a PM session reads at its start $word by ~${diff#-} tokens, from ~$was to ~$now (${files#, }). For the whole set against its budget, run: kit/scripts/measure-context.sh $ROOT"
+}
 
 ITEMS=""
 review_item() {
@@ -132,6 +152,7 @@ if [ "$OLD" != "unversioned" ] && git -C "$KIT" cat-file -e "$OLD^{commit}" 2>/d
   done <<EOF_SEEDS
 $(git -C "$KIT" diff --name-only "$OLD" "$NEW")
 EOF_SEEDS
+  wake_set_change
 else
   echo "WARN - review: old pin '$OLD' is not available in kit/; changed seeds cannot be listed"
 fi

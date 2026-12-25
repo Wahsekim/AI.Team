@@ -162,7 +162,7 @@ periodic review does, with these differences.
   each, and a count of the rest); the ADRs of the review list, named only so
   that settled decisions are not raised again; and the last 30 candidates of
   earlier accepted scans, each with the PM's current decision (see
-  Decisions) and marked as data, not instructions. It
+  Decisions) or its delivery, and marked as data, not instructions. It
   records the commit the product is on (`productHead`) and pins the changed
   files' content: `scan` refuses a judgment after they changed.
 - **Judging.** The transcript checks of the periodic review, except that no
@@ -206,7 +206,10 @@ periodic review does, with these differences.
   the PM adds the id, paths, estimate, methods and any `riskFlags`. `settle`
   names the undecided candidates of accepted scans in `upkeep.next`, and the
   next brief gives each earlier candidate's decision (a rejected one with its
-  reason).
+  reason). A candidate that a committed ticket names in its `origin` is listed
+  as `delivered by <ticket id>` instead of `queued`; a later decision follows
+  it. The tickets are those the scan counts, so one whose delivery was recorded
+  `abandoned` delivers nothing. A ticket with no `origin` is not found.
 - **Tickets from a candidate.** A ticket's optional `origin` must be exactly
   `{scan, candidate}` (`ORIGIN_INVALID`), name an accepted scan
   (`ORIGIN_SCAN_UNKNOWN`) and one of its candidates

@@ -14,8 +14,8 @@ export const over = ({ name }, s, o) => stepsOf(s).find(step => step.name === na
 // `counted`: those that can be the batch's own; `others`: those of a workflow whose agents all have a type, none of them the
 // engine's, so a run resumed under another workflow id still counts, and those of a workflow that ran before the batch was opened,
 // as an earlier batch of the session did. Unless exactly one workflow names the run, all are counted.
-function unfinishedIn(file, { runId, batch }) {
-  const meter = readJSON(file), all = meter?.subagents ?? [], open = all.filter(row => row.finished === false || row.entries === 0);
+function unfinishedIn(meter, { runId, batch }) {
+  const all = meter?.subagents ?? [], open = all.filter(row => row.finished === false || row.entries === 0);
   const { wrappers, named } = Array.isArray(batch?.args?.plan) ? workflowsNaming({ meter, args: batch.args, runId }) : { wrappers: [], named: [] };
   const engines = new Set(all.filter(row => !row.agentType || typeof row.agentType !== 'string' || wrappers.includes(row.agentType)).map(row => row.workflowRunId));
   const starts = id => all.filter(row => row.workflowRunId === id).map(row => Date.parse(row.startedAt)).filter(Number.isFinite), opened = Date.parse(batch?.openedAt);
@@ -25,8 +25,8 @@ function unfinishedIn(file, { runId, batch }) {
 }
 // Read once for a run of the meter: the transcripts it names can change, and the summary must list the agents --past was compared with.
 function foundIn(file, s) {
-  const { counted, others } = unfinishedIn(file, s), unfinished = counted.map(row => ({ agent: row.agentId, type: row.agentType, workflow: row.workflowRunId })).sort((a, b) => a.agent < b.agent ? -1 : 1);
-  return { others, found: unfinished.length ? { why: 'unfinished', digest: digest(unfinished.map(row => row.agent)), show: { unfinished } } : null };
+  const meter = readJSON(file), { counted, others } = unfinishedIn(meter, s), unfinished = counted.map(row => ({ agent: row.agentId, type: row.agentType, workflow: row.workflowRunId })).sort((a, b) => a.agent < b.agent ? -1 : 1);
+  return { meter, others, found: unfinished.length ? { why: 'unfinished', digest: digest(unfinished.map(row => row.agent)), show: { unfinished } } : null };
 }
 const stopOf = (step, s, ran) => step.stop !== FROM_OUTPUT ? step.stop(s) : ran?.found ?? null;
 
@@ -39,7 +39,7 @@ async function runStep(step, s, { o, commands }) {
 
 // `steps(s)`: the chain's own steps; `passes(why)`: whether --past may pass that stop; `enter(step, s, { ran, stop, skipped })`: told of each step, again when its stop changed;
 // `gathers(step)`: its stop waits until the steps like it are through; `wants(step, s)`: the stop of a step the PM gave nothing to run with.
-// `ran` of the meter holds `found`, its stop or null, passed or not, and `others`, the unfinished agents left out of it.
+// `ran` of the meter holds `meter`, what it printed, `found`, its stop or null, passed or not, and `others`, the unfinished agents left out of it.
 // Resolves to { end, s, step, ... }: 'ended'; 'stopped' with stops: [{ step, stop, ran }]; 'failed' with reason, code, ran and conflict; 'signal'.
 export async function walk({ o, read, steps, commands, passes, enter, gathers = () => false, wants = () => null }) {
   const stops = new Map(), entered = new Set(), made = new Set(), stopped = s => ({ end: 'stopped', s, stops: [...stops.values()] });

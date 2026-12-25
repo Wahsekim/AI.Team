@@ -123,7 +123,8 @@ fi
 # Two-root adds the engine copy (the runtime loads workflows from the session
 # directory) the project's review trigger list (ADR 0011) and the team's PM supplement
 # agents/pm.local.md (band rows and PM rules beside kit/agents/pm.md), and makes every seed mandatory; single-root skips absent seeds.
-# Two-root also writes .ignore and a read rule in .claude/settings.json (scripts/scope-kit-reads.mjs).
+# Two-root also writes .ignore and a read rule in .claude/settings.json (scripts/scope-kit-reads.mjs), and in a Git
+# work tree the kit's locks in .gitignore (scripts/ignore-locks.mjs).
 LEDGER_PAIRS="
 agents/lifecycle.template.md:agents/lifecycle.md
 agents/lessons.template.md:agents/lessons.md
@@ -166,9 +167,8 @@ if [ "$DRY" != 1 ]; then
   BOOT_LOCK="$ROOT/.bootstrap-lock"
   if ! mkdir "$BOOT_LOCK" 2>/dev/null; then
     # Stale-lock recovery (R5-12a): a SIGKILL inside the lock window would
-    # brick every later run. Mirror reconcile-run.mjs acquireLock: if the
-    # recorded owner pid is dead, reclaim and retry ONCE; a live owner blocks
-    # as before.
+    # brick every later run. If the recorded owner pid is dead, reclaim and
+    # retry ONCE; a live owner blocks as before.
     lock_pid=$(cat "$BOOT_LOCK/pid" 2>/dev/null || echo "")
     case "$lock_pid" in ''|*[!0-9]*) lock_pid="" ;; esac
     if [ -z "$lock_pid" ]; then
@@ -305,10 +305,12 @@ if [ -n "$SEED_LABEL" ]; then
   if [ "$DRY" = 1 ]; then
     node "$SCRIPT_DIR/scope-kit-reads.mjs" --check "$ROOT" >/dev/null 2>&1 \
       || echo "PLAN - .ignore, .claude/settings.json: would keep kit tests and CI out of searches and reads"
+    SOUT=$(node "$SCRIPT_DIR/ignore-locks.mjs" --check "$ROOT" 2>&1) || echo "PLAN - .gitignore: would add ${SOUT#MISSING - .gitignore: }"
   else
     SOUT=$(node "$SCRIPT_DIR/scope-kit-reads.mjs" "$ROOT" 2>&1) \
       || { printf '%s\n' "$SOUT"; failboot "scope: kit development material could not be kept out of reads"; }
     printf '%s\n' "$SOUT"
+    node "$SCRIPT_DIR/ignore-locks.mjs" "$ROOT" || echo "WARN - .gitignore: the kit's locks could not be added"
   fi
 fi
 if [ "$TEAM_MODE" = router-worker ]; then

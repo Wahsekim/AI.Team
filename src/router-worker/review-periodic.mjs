@@ -16,11 +16,11 @@ import { finalOf, evidenceOf, derive, said, projectsOf, judgeFirst, changedSince
 import { fenced, lines, REPORT, protocolOf, OPEN_RULE, toOpen, bounded, keepBrief, wrapperReading, cutContext, overCap, DIFF_CAP } from './review-brief.mjs';
 import { linksOf } from './read-coverage.mjs';
 import { renderScan, deriveScan, scanSaid } from './scan.mjs';
-import { decisionsOf } from './scan-decisions.mjs';
+import { decisionsOf, deliveredOf } from './scan-decisions.mjs';
 import { isSmoke } from './smoke-verify.mjs';
 import { isSmokeNote } from './smoke-plan.mjs';
 import { LEDGER, BRIEF_FILE, need, exists, readJSON, sealed, linesOf, briefsOf, append, completeLedger } from './review-periodic-records.mjs';
-import { waitingText, nextText } from './review-waiting.mjs';
+import { waitingText, nextText, batchOpenText } from './review-waiting.mjs';
 import { onBranch } from './review-outside-kept.mjs';
 import { deliveryOf } from './batch-deliver.mjs';
 
@@ -51,7 +51,7 @@ const KINDS = {
     label: 'outside review', opener: 'An outside review', waits: 'each reviewer', still: 'to review', readCoverage: true, intervalOf: hardeningInterval, scopeOf: outsideScopeOf, render },
   scan: { name: 'scan', file: SCAN_FILE, line: 'scan-review', briefStage: 'scan-brief', title: 'Deepening scan brief', unit: 'scan', word: 'DEEPENING SCAN', noun: 'committed ticket(s)',
     label: 'deepening scan', opener: 'A deepening scan', waits: 'the architect', still: 'to review', reviewers: [SCANNER], readCoverage: false, recordsHead: true,
-    intervalOf: () => ({ value: SCAN_INTERVAL, source: 'kit', note: "the kit's constant" }), scopeOf: scanScope, contextOf: instance => ({ decided: decisionsOf(instance) }), render: renderScan, derive: deriveScan, said: scanSaid },
+    intervalOf: () => ({ value: SCAN_INTERVAL, source: 'kit', note: "the kit's constant" }), scopeOf: scanScope, contextOf: instance => ({ decided: decisionsOf(instance), delivered: deliveredOf(instance) }), render: renderScan, derive: deriveScan, said: scanSaid },
 };
 const kindOf = id => Object.values(KINDS).find(kind => String(id).startsWith(`${kind.name}-`)) ?? KINDS.periodic;
 // The reviewer flag of a command of this kind: none when the kind takes one reviewer only.
@@ -164,7 +164,7 @@ export const smokeBatch = record => isSmoke(record) && Array.isArray(record.tick
 // reads, its commits are not counted, and the boundary keeps the review's id and its reviewers until the smoke is over.
 export const runsBeside = (record, boundary) => boundary?.periodic === true && kindOf(boundary.runId).besideSmoke === true && smokeBatch(record);
 // The committed tickets the periodic review and the deepening scan count: not a smoke batch's, nor a batch's whose delivery was recorded abandoned.
-function countedOf(instance) {
+export function countedOf(instance) {
   const skipped = new Set(archivesOf(instance).filter(id => {
     const record = readJSON(join(instance, ARCHIVE, id, 'batch.json')), { last, broken } = deliveryOf(instance, id);
     return (intact(record, 'batch-open') && record.runId === id && smokeBatch(record)) || (!broken && last?.state === 'abandoned');
@@ -190,7 +190,7 @@ function periodOf({ teamRoot, instanceRoot, reviewer }, kind) {
   let instance;
   try { instance = instanceOf(resolve(teamRoot), instanceRoot); } catch (error) { need(false, `The two-root layout is required (${error.message})`); }
   need(instance, 'An instance root is required');
-  need(!exists(join(instance, BATCH_FILE)) && !exists(join(instance, AFTER_FILE)), `A batch is open; the ${kind.label} runs between batches, once the batch is committed or aborted`);
+  need(!exists(join(instance, BATCH_FILE)) && !exists(join(instance, AFTER_FILE)), batchOpenText(kind.label, readJSON(join(instance, BATCH_FILE)), smokeBatch));
   const boundary = readBoundary(instance), state = boundary ? stateOf(boundary) : null;
   need(state === 'closed' || (state === 'review' && boundary.periodic === true), 'The write boundary is missing, was changed, or a batch is in review');
   if (state !== 'closed' && kindOf(boundary.runId) !== kind) need(false, betweenOpen(instance, boundary.runId));
@@ -290,7 +290,6 @@ function scanScope({ instance, kept, reviewer, interval }) {
   need(pending.length >= interval, `No deepening scan is due: ${pending.length} committed ticket(s) since the last, of ${interval}`);
   return { counted: pending.map(entry => entry.sha), scope: pending };
 }
-// The deepening scan's count: the committed tickets no final scan line counted.
 export function scanDue(instance) {
   const pending = pendingOf(countedOf(instance), linesOf(instance, KINDS.scan), SCANNER).length;
   return { interval: SCAN_INTERVAL, pending, due: pending >= SCAN_INTERVAL };

@@ -9,12 +9,13 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { digest } from '../src/loop/contracts.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
+import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { scanBrief } from '../src/router-worker/review-periodic.mjs';
 import { decideCandidate, originDropped, DECISIONS_FILE, ACCEPTANCE } from '../src/router-worker/scan-decisions.mjs';
 import { measuresOf, readScanLog } from '../src/router-worker/measures.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, batchOf, live, runBatch, edits, codeReviewed } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 const KIT = fileURLToPath(new URL('../', import.meta.url));
 const SCAN = 'scan-2030-01-01T00-00-00-000Z';
@@ -171,6 +172,30 @@ test('the next brief shows each earlier candidate with its current decision', as
   for (const line of [`- ${SCAN} C-1: Candidate 1 (src/shared.js:1): queued`, `- ${SCAN} C-2: Candidate 2 (src/shared.js:1): rejected: the two copies differ on purpose`,
     `- ${SCAN} C-3: Candidate 3 (src/shared.js:1): shelved`, `- ${SCAN} C-4: Candidate 4 (src/shared.js:1): undecided`])
     assert.ok(made.brief.includes(line), line);
+});
+
+test('the next brief lists a candidate whose ticket was committed as delivered with the ticket, and keeps the decision of one whose ticket was not', async t => {
+  const f = live(t);
+  writeFileSync(join(f.root, 'charter.md'), f.read('charter.md').replace(/At counter = `[^`]*`/, 'At counter = `100`'));
+  scanLine(f, { candidates: [candidate(1), candidate(2), candidate(3)] });
+  const batch = async (...tickets) => {
+    const { open } = await runBatch(f, tickets, edits(tickets.flatMap(entry => entry.paths)));
+    assert.equal(f.judge('architect', transcriptOf(f, f.brief('architect'))).outcome, 'accepted');
+    codeReviewed(f); assert.equal(f.resolve().errors, undefined);
+    const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors));
+    assert.equal(settle(f, open.runId).errors, undefined); return open.runId;
+  };
+  decide(f, 'C-1', 'queued'); decide(f, 'C-2', 'queued'); decide(f, 'C-3', 'queued');
+  await batch(ticket('US-11', ['src/list/view.js'], origin(1)), ticket('US-12', ['src/list/model.js'], origin(1)));
+  const dropped = await batch(ticket('US-13', ['src/list/other.js'], origin(2)));
+  assert.equal(recordDelivery({ ...f.common, runId: dropped, state: 'abandoned', note: 'scratch branch deleted' }).errors, undefined);
+  await scanDueTeam(f);
+  const made = scanBrief(f.common); assert.equal(made.errors, undefined, JSON.stringify(made.errors));
+  const standings = made.brief.split('\n').filter(line => line.startsWith(`- ${SCAN} C-`)).map(line => line.replace(/^.*src\/shared\.js:1\): /, ''));
+  assert.deepEqual(standings, ['delivered by US-11, US-12', 'queued', 'queued'], 'a delivery recorded as abandoned is none');
+  assert.equal(abortBatch(f.common).errors, undefined);
+  decide(f, 'C-1', 'rejected', 'no further ticket');
+  assert.ok(scanBrief(f.common).brief.includes('delivered by US-11, US-12; rejected: no further ticket\n'));
 });
 
 test('settle lists the undecided candidates of accepted scans with the command to decide them', async t => {

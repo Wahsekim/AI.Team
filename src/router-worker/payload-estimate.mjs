@@ -15,9 +15,10 @@ const LARGEST = 5;
 // 0 for a path the payload does not give whole, and for one that cannot be read: before judges the path itself.
 function wholeBytes(productRoot, path) {
   try {
-    if (!inside(productRoot, path) || !lstatSync(join(productRoot, path)).isFile()) return 0;
-    const { kind, size, absolute } = readingOf(productRoot, { content: {} }, path);
-    return kind === 'text' && isUtf8(readFileSync(absolute)) ? size : 0;
+    const file = join(productRoot, path);
+    if (!inside(productRoot, path) || !lstatSync(file).isFile()) return 0;
+    const bytes = readFileSync(file), { kind, size } = readingOf(productRoot, { content: {} }, path, bytes);
+    return kind === 'text' && isUtf8(bytes) ? size : 0;
   } catch { return 0; }
 }
 
