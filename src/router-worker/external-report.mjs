@@ -71,3 +71,7 @@ export function partValidator(brief, { tickets, whole }, product = null) {
 
 // `context`: { reviewer, objection, seal, brief }, as the internal second answer is judged.
 export const secondValidator = context => holds(answer => invalidities(answer, context).length === 0);
+// The validator of one continuation of a split review: `item` is partObjections', the contested findings and digest of its call,
+// so an answer or a new finding for another call's ticket is refused.
+export const partSecondValidator = ({ tickets, contested, objectionDigest }, { reviewer, seal, brief }) =>
+  secondValidator({ reviewer, seal, objection: { contested, objectionDigest }, brief: { ...brief, tickets: brief.tickets.filter(ticket => tickets.includes(ticket.id)) } });

@@ -2,13 +2,13 @@
 // maxPromptBytes is made in several external calls by whole tickets, and judged once as one review.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { digest, bytesDigest } from '../src/loop/contracts.mjs';
 import { routeBrief } from '../src/router-worker/review-route.mjs';
-import { objectExternal } from '../src/router-worker/review-external.mjs';
+import { objectExternal, judgeExternalSecond } from '../src/router-worker/review-external.mjs';
 import { EXTERNAL_FILE, claimsOf, reviewPaths, disposeRun } from '../src/router-worker/external-call-state.mjs';
 import { splitPayloads, mergeReports } from '../src/router-worker/review-split.mjs';
 import { payloadInput } from '../src/router-worker/external-inputs.mjs';
@@ -19,15 +19,18 @@ import { setupPaths, recordExecutable } from '../src/router-worker/external-setu
 import { externalOf, settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { externalAnswerOf } from '../src/router-worker/external-answer.mjs';
-import { briefsOf, verdictsOf } from '../src/router-worker/review-judge.mjs';
-import { VERDICTS_FILE, BATCH_FILE, AFTER_FILE } from '../src/router-worker/batch-files.mjs';
+import { verdictsOf } from '../src/router-worker/review-judge.mjs';
+import { BATCH_FILE, AFTER_FILE } from '../src/router-worker/batch-files.mjs';
 import { live, ticket, runBatch, refusal, transcriptOf, withRow } from './fixtures/router-worker/review.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { contest } from './fixtures/router-worker/dialogue.mjs';
+import { git } from './fixtures/router-worker/standing-team.mjs';
 import { setup, started, turn, THREAD, OTHER, USAGE } from './support/codex-harness.mjs';
+import { FRESH } from './support/second-answer.mjs';
 
 const ROUTE = fileURLToPath(new URL('../src/router-worker/review-route.mjs', import.meta.url));
-const ANSWER = fileURLToPath(new URL('./support/route-answer.mjs', import.meta.url));
+const EXTERNAL = fileURLToPath(new URL('../src/router-worker/review-external.mjs', import.meta.url));
+const ANSWER = fileURLToPath(new URL('./support/route-answer.mjs', import.meta.url)), SECOND_ANSWER = fileURLToPath(new URL('./support/second-answer.mjs', import.meta.url));
 const answered = (thread = THREAD, variant = 'pass') => ({ session: true, events: turn(thread), answer: { module: ANSWER, variant } });
 const both = (first = 'pass', second = 'pass') => [answered(THREAD, first), answered(OTHER, second)];
 const LIMIT_HIT = { events: [...started(OTHER), { type: 'error', message: 'You’ve hit your usage limit. Try again later.' }], exit: 1 };
@@ -167,13 +170,13 @@ test('a second call that leaves every rule of a ticket unchecked sends the revie
 });
 
 // A kit process of its own, killed after the `nth` write of the external state: the claim, the manifest, then two for each call.
-async function killedAfter(t, r, nth) {
-  const runner = `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; import { routeBrief } from ${JSON.stringify(ROUTE)};
+async function killedAfter(t, r, nth, { call = 'routeBrief', ...over } = {}) {
+  const runner = `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; import { ${call} } from ${JSON.stringify(call === 'routeBrief' ? ROUTE : EXTERNAL)};
     const input = JSON.parse(process.argv[1]), bytes = fs.readFileSync(input.codex), rename = fs.renameSync; let n = 0;
     fs.renameSync = (from, to) => { rename(from, to); if (String(to).endsWith('/' + input.file) && ++n === input.nth) process.kill(process.pid, 'SIGKILL'); };
     syncBuiltinESMExports();
-    await routeBrief({ ...input.options, testOnly: { setting: input.setting, base: input.base, platform: 'darwin', identify: candidate => candidate.equals(bytes) } });`;
-  const child = spawn(process.execPath, ['--input-type=module', '-e', runner, JSON.stringify({ codex: r.s.pin.path, file: EXTERNAL_FILE, nth, setting: r.setting, base: r.base, options: { ...r.f.common, reviewer: 'code' } })], { stdio: 'ignore' });
+    await ${call}({ ...input.options, testOnly: { setting: input.setting, base: input.base, platform: 'darwin', identify: candidate => candidate.equals(bytes) } });`;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', runner, JSON.stringify({ codex: r.s.pin.path, file: EXTERNAL_FILE, nth, setting: r.setting, base: r.base, options: { ...r.f.common, reviewer: 'code', ...over } })], { stdio: 'ignore' });
   t.after(() => child.kill('SIGKILL'));
   assert.equal(await new Promise(done => child.on('exit', (code, signal) => done(signal ?? code))), 'SIGKILL');
 }
@@ -265,21 +268,9 @@ test('a review whose second call is lost after it was judged is a failed externa
   assert.match(architect.fallback, /batch-failure/); assert.equal(r.s.callsOf().length, 2);
   const file = transcriptOf(r.f, architect);
   assert.equal(r.f.judge('architect', file).outcome, 'accepted');
-  for (const entry of [r.f.resolve(), r.f.commit(undefined, { testOnlyBase: r.base })]) assert.equal(entry.errors, undefined, JSON.stringify(entry.errors));
-  const meter = withRow(meterOf({ ...r.f, open: r.open, guardianBrief: r.guardianBrief }, [12000, 6000, 12000, 6000, 5000]), { agentId: 'a-review', workflowRunId: null, agentType: architect.record.wrapper, file, harnessEq: 1000, finished: true });
-  const settled = settleBatch({ ...r.f.common, meter, rules: loadRetryRules({ teamRoot: r.f.kit, instanceRoot: r.f.root }), runId: r.open.runId });
-  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  const settled = committedAndSettled(r, [{ agentId: 'a-review', workflowRunId: null, agentType: architect.record.wrapper, file, harnessEq: 1000, finished: true }]);
   assert.equal(settled.status, 'review');
   assert.match(settled.external.problem, /holds no answered first call of code brief attempt 1/);
-});
-
-test('an objection to a split review is refused also after its claim was superseded', async t => {
-  const r = await routed(t, { calls: both('high', 'pass') });
-  accepted(await r.route());
-  r.rewrite(({ calls: { 'code-1-first-p2': _gone, ...calls }, ...state }) => ({ ...state, calls }));
-  await r.route('architect', { tickets: ['T-01'] });
-  const refused = await objectExternal({ ...r.f.common, reviewer: 'code', objection: { contested: [contest('C-T-01-1')] }, testOnly: r.testOnly });
-  assert.match(refusal(refused).reason, /contested findings go to the owner/);
 });
 
 test('the settlement and the lifecycle usage do not take a split review whose saved answers are missing or damaged', async t => {
@@ -287,8 +278,9 @@ test('the settlement and the lifecycle usage do not take a split review whose sa
   accepted(await r.route());
   const kept = r.state(), problem = () => externalOf(join(r.f.root, EXTERNAL_FILE), r.open.runId, true, verdictsOf(r.f.root, r.open.runId)).external.problem;
   assert.equal(problem(), undefined);
-  for (const [name, [change]] of Object.entries(DAMAGE)) { r.rewrite(() => change(kept)); assert.match(problem() ?? '', /holds no answered first call of code brief attempt 1/, name); }
+  for (const [name, [change, cause]] of Object.entries(DAMAGE)) { r.rewrite(() => change(kept)); const said = problem() ?? ''; assert.match(said, new RegExp(`code brief attempt 1.*${cause.source.slice(1)}`), name); assert.doesNotMatch(said, /no answered first call/, name); }
   r.rewrite(() => { const { 'code-1-first-p2': _gone, ...calls } = kept.calls; return { ...kept, calls }; });
+  assert.match(problem(), /holds no answered first call of code brief attempt 1/);
   assert.equal(externalAnswerOf(r.f.root, `${r.open.runId} code attempt 1`).usage.input, 'unavailable');
 });
 
@@ -313,17 +305,213 @@ test('the usage of a split review is summed over its calls in its lifecycle entr
   assert.match(read().problem, /holds no answered first call of code brief attempt 1/);
 });
 
-test('an objection to a split review is refused: its contested findings go to the owner, and nothing is sent or recorded', async t => {
-  const r = await routed(t, { calls: both('high', 'high') }), { verdict } = await r.route();
-  const high = verdict.tickets.flatMap(entry => entry.findings.map(finding => finding.id));
-  assert.deepEqual(high, ['C-T-01-1', 'C-T-02-1']);
-  assert.match(verdict.next, /contested findings go to the owner/); assert.doesNotMatch(verdict.next, /--object/);
-  const kept = r.f.read(VERDICTS_FILE), refused = await objectExternal({ ...r.f.common, reviewer: 'code', objection: { contested: [contest(high[1])] }, testOnly: r.testOnly });
-  assert.match(refusal(refused).reason, /merged from several calls.*contested findings go to the owner/);
-  assert.equal(r.f.read(VERDICTS_FILE), kept); assert.equal(r.s.callsOf().length, 2);
-  assert.ok(!existsSync(join(r.f.root, 'reviews/objections')));
-  assert.equal(briefsOf(r.f.root, 'code', r.open.runId).length, 1);
+const continued = (thread, answers, extra = {}) => ({ session: true, events: turn(thread), answer: { module: SECOND_ANSWER, variant: { answers, ...extra } } });
+const FAILED = { session: true, events: [], exit: 1 };
+const highOf = n => `C-${idOf(n)}-1`;
+const objectionTo = (...numbers) => ({ contested: numbers.map(n => contest(highOf(n), { evidence: [{ path: pathOf(n), lines: [1, 1] }] })) });
+// A split review sealed with one HIGH finding in each call; `calls` are the fake's later calls.
+async function contestable(t, calls, over = {}) {
+  const r = await routed(t, { calls: [...both('high', 'high'), ...calls], ...over });
+  frozenOn(r.f, r.setting);
+  const done = await r.route();
+  accepted(done);
+  return { ...r, first: done.verdict, object: objection => objectExternal({ ...r.f.common, reviewer: 'code', objection, testOnly: r.testOnly }), judge: (accept = []) => judgeExternalSecond({ ...r.f.common, reviewer: 'code', accept }),
+    results: () => r.f.lines('reviews/findings.jsonl').map(line => [line.id, line.result]), reasonOf: n => r.f.lines('reviews/findings.jsonl').find(line => line.id === highOf(n)).rationale.reason };
+}
+const objectedWith = async (r, ...numbers) => { const done = await r.object(objectionTo(...numbers)); assert.equal(done.errors, undefined, JSON.stringify(done.errors)); return done; };
+const finalAs = (judged, event) => assert.equal(judged.finalizes, event, JSON.stringify(judged));
+
+test('findings contested in two calls: each thread is continued once with its own findings, and the answers make one second verdict', async t => {
+  const r = await contestable(t, [continued(THREAD, ['withdrawn']), continued(OTHER, ['kept'])]);
+  assert.match(r.first.next, /review --object/);
+  const reasonFor = n => `Reason ${n}: the literal in module ${n} is a placeholder.`, quoted = n => text(`f${n}`, 1);
+  const objected = await r.object({ contested: objectionTo(1, 2).contested.map((entry, i) => ({ ...entry, reason: reasonFor(i + 1) })) }), calls = r.s.callsOf();
+  assert.equal(objected.second?.outcome, 'answered', JSON.stringify(objected));
+  assert.deepEqual(calls.slice(2).map(call => call.argv.at(-2)), [THREAD, OTHER]);
+  for (const [call, own, other] of [[3, 1, 2], [4, 2, 1]]) for (const held of [highOf, reasonFor, pathOf, quoted])
+    assert.deepEqual([r.sent(call).includes(held(own)), r.sent(call).includes(held(other))], [true, false], `message ${call - 2}: ${held(own)}`);
+  assert.notEqual(r.sent(3).trim().split('\n').at(-1), r.sent(4).trim().split('\n').at(-1), 'each message has a digest of its own');
+  const judged = await r.judge();
+  finalAs(judged, 'second-answer');
+  assert.deepEqual(r.results(), [[highOf(1), 'withdrawn'], [highOf(2), 'escalated']]);
+  assert.match(r.reasonOf(2), /the reviewer kept it/);
+  assert.deepEqual(judged.tickets.map(item => [item.id, item.verdict]), [['T-01', 'passed'], ['T-02', 'held-for-owner']]);
+  assert.equal(verdictsOf(r.f.root, r.open.runId).filter(entry => entry.finalizes).length, 1);
+  const bytes = readFileSync(judged.answerTranscript.file), { digest: seal, ...index } = JSON.parse(bytes);
+  assert.deepEqual([judged.answerTranscript.digest, seal], [bytesDigest(bytes), digest(index)]);
+  for (const { part, findings, stream } of index.parts) { assert.deepEqual(findings, [highOf(part)]); assert.equal(stream.digest, bytesDigest(readFileSync(reviewPaths({ instance: r.f.root, ...r.ids, part }).second.stream))); }
+  assert.equal(r.s.callsOf().length, 4);
 });
+
+test('a call with no contested finding gets no message', async t => {
+  const r = await contestable(t, [continued(OTHER, ['lowered'])]);
+  await objectedWith(r, 2);
+  assert.deepEqual(r.s.callsOf().slice(2).map(call => call.argv.at(-2)), [OTHER]);
+  finalAs(await r.judge(), 'second-answer');
+  assert.deepEqual(r.results(), [[highOf(1), 'accepted-by-author'], [highOf(2), 'lowered']]);
+  assert.deepEqual(Object.keys(r.state().calls).filter(key => key.includes('second')), ['code-1-second-p2']);
+});
+
+for (const [failed, stands] of [[1, 2], [2, 1]]) test(`the continuation of call ${failed} fails: its finding is not obtained, the other answer stands, and nothing is sent again`, async t => {
+  const calls = [continued(THREAD, ['withdrawn']), continued(OTHER, ['withdrawn'])].with(failed - 1, FAILED), r = await contestable(t, calls);
+  assert.equal((await objectedWith(r, 1, 2)).second.outcome, 'partly-answered');
+  finalAs(await r.judge(), 'second-answer');
+  assert.deepEqual(Object.fromEntries(r.results()), { [highOf(stands)]: 'withdrawn', [highOf(failed)]: 'escalated' });
+  assert.match(r.reasonOf(failed), /^not obtained: /);
+  assert.equal(r.s.callsOf().length, 4); assert.equal(r.state().failure, null);
+});
+
+const THIRD = '0199aaaa-0000-7000-8000-000000000003';
+const withSession = (state, part, session) => { const key = `code-1-first-p${part}`, call = state.calls[key]; return { ...state, calls: { ...state.calls, [key]: { ...call, result: { ...call.result, session } } } }; };
+for (const [changed, session] of [[1, OTHER], [2, THREAD]]) test(`two first calls that name one session, call ${changed} changed: neither thread gets a message, both parts' findings go to the owner, and the third call is continued`, async t => {
+  const r = await contestable(t, [], { sizes: [30000, 30000, 30000], calls: [...both('high', 'high'), answered(THIRD, 'high'), continued(THIRD, ['withdrawn'])] });
+  r.rewrite(state => withSession(state, changed, session));
+  const objected = await objectedWith(r, 1, 2, 3);
+  assert.deepEqual(r.s.callsOf().slice(3).map(call => call.argv.at(-2)), [THIRD]);
+  assert.equal(objected.second.outcome, 'partly-answered');
+  assert.ok(r.sent(4).includes(highOf(3)));
+  finalAs(await r.judge(), 'second-answer');
+  assert.deepEqual(r.results(), [[highOf(1), 'escalated'], [highOf(2), 'escalated'], [highOf(3), 'withdrawn']]);
+  for (const n of [1, 2]) assert.match(r.reasonOf(n), /^continuation refused: .*another call.*same session/);
+});
+
+test('a contested call whose session an uncontested call also names gets no message', async t => {
+  const r = await contestable(t, [continued(OTHER, ['withdrawn'])]);
+  r.rewrite(state => withSession(state, 1, OTHER));
+  const objected = await objectedWith(r, 2);
+  assert.equal(objected.second.outcome, 'unaccepted'); assert.match(objected.next, /nothing was sent to the external reviewer/);
+  assert.equal(r.s.callsOf().length, 2);
+  finalAs(await r.judge(), 'no-second-answer');
+  assert.deepEqual(r.results(), [[highOf(1), 'accepted-by-author'], [highOf(2), 'escalated']]);
+});
+
+test('two first calls with their sessions swapped: neither thread gets the other part\'s findings, and both go to the owner', async t => {
+  const r = await contestable(t, [continued(OTHER, ['withdrawn']), continued(THREAD, ['withdrawn'])]);
+  r.rewrite(state => withSession(withSession(state, 1, OTHER), 2, THREAD));
+  assert.equal((await objectedWith(r, 1, 2)).second.outcome, 'unaccepted');
+  assert.equal(r.s.callsOf().length, 2);
+  finalAs(await r.judge(), 'no-second-answer');
+  assert.deepEqual(r.results(), [[highOf(1), 'escalated'], [highOf(2), 'escalated']]);
+  for (const n of [1, 2]) assert.match(r.reasonOf(n), /^continuation refused: .*not the thread its seal names/);
+});
+
+test('every continuation fails: no second answer, and each contested finding goes to the owner', async t => {
+  const r = await contestable(t, [FAILED, FAILED]);
+  assert.equal((await objectedWith(r, 1, 2)).second.outcome, 'unaccepted');
+  finalAs(await r.judge(), 'no-second-answer');
+  assert.deepEqual(r.results(), [[highOf(1), 'escalated'], [highOf(2), 'escalated']]);
+});
+
+test('an answer that names a finding of another call is malformed for its own call alone', async t => {
+  const r = await contestable(t, [continued(THREAD, ['withdrawn']), continued(OTHER, ['withdrawn'], { also: highOf(1) })]);
+  await objectedWith(r, 1, 2);
+  finalAs(await r.judge(), 'second-answer');
+  assert.deepEqual(r.results(), [[highOf(1), 'withdrawn'], [highOf(2), 'escalated']]);
+  assert.match(r.reasonOf(2), /^invalid: /);
+});
+
+test('a HIGH finding first raised in one continuation is accepted with --accept', async t => {
+  const fresh = `C-T-02-${FRESH}`, r = await contestable(t, [continued(THREAD, ['withdrawn']), continued(OTHER, ['withdrawn'], { fresh: true })]);
+  await objectedWith(r, 1, 2);
+  assert.match(refusal(await r.judge([highOf(1)])).reason, /not a HIGH finding first raised/);
+  finalAs(await r.judge([fresh]), 'second-answer');
+  assert.deepEqual(r.results(), [[highOf(1), 'withdrawn'], [highOf(2), 'withdrawn'], [fresh, 'accepted-by-author']]);
+});
+
+test('an objection message that may not leave keeps its own call from being continued, and the other is sent', async t => {
+  const KEY = 'src/server.key', r = await contestable(t, [continued(OTHER, ['withdrawn'])], { batch: f => {
+    mkdirSync(join(f.product, 'src'), { recursive: true }); writeFileSync(join(f.product, KEY), 'a placeholder, not a key\n');
+    git(f.product, 'add', KEY); git(f.product, 'commit', '-qm', 'a file the snapshot leaves out');
+    return sized([30000, 30000])(f);
+  } });
+  const [one, two] = objectionTo(1, 2).contested, objected = await r.object({ contested: [{ ...one, evidence: [{ path: KEY, lines: [1, 1] }] }, two] });
+  assert.equal(objected.second.outcome, 'partly-answered', JSON.stringify(objected));
+  finalAs(await r.judge(), 'second-answer');
+  assert.deepEqual(r.results(), [[highOf(1), 'escalated'], [highOf(2), 'withdrawn']]);
+  assert.match(r.reasonOf(1), /^not obtained: .*outside the snapshot/);
+  assert.deepEqual(r.s.callsOf().slice(2).map(call => call.argv.at(-2)), [OTHER]);
+});
+
+// Two writes of the external state for each continuation: its launch, then its result.
+for (const [when, nth, launched, why] of [['between two continuations', 2, 3, /^not obtained: .*no continuation/], ['during the second continuation', 3, 3, /^not obtained: .*stopped/]]) test(`a kill ${when}: nothing is resumed, the answer obtained stands, and the settlement counts each continuation once`, async t => {
+  const r = await contestable(t, [continued(THREAD, ['withdrawn']), continued(OTHER, ['withdrawn'])]);
+  await killedAfter(t, r, nth, { call: 'objectExternal', objection: objectionTo(1, 2) });
+  assert.match(refusal(await r.object(objectionTo(1, 2))).reason, /already objected/);
+  finalAs(await r.judge(), 'second-answer');
+  assert.deepEqual(r.results(), [[highOf(1), 'withdrawn'], [highOf(2), 'escalated']]);
+  assert.match(r.reasonOf(2), why);
+  assert.equal(r.s.callsOf().length, launched);
+  const { external } = committedAndSettled(r);
+  assert.equal(external.problem, undefined);
+  assert.deepEqual(external.calls.map(({ call, part, outcome }) => [call, part, outcome]), [['first', 1, 'answered'], ['first', 2, 'answered'], ['second', 1, 'answered'], ...(nth === 3 ? [['second', 2, 'stopped']] : [])]);
+  assert.equal(external.calls[2].usage.input, USAGE.input_tokens, 'a continuation counts its own usage, not its thread\'s total');
+});
+
+const withSecond = (state, part, change) => { const key = `code-1-second-p${part}`, call = state.calls[key]; return { ...state, calls: { ...state.calls, [key]: { ...call, result: { ...call.result, message: change(call.result.message) } } } }; };
+const foreignAnswer = message => ({ ...message, answers: message.answers.map(entry => ({ ...entry, id: highOf(1) })) });
+test('a saved second answer is validated again before it is judged after a kill', async t => {
+  const r = await contestable(t, [continued(THREAD, ['withdrawn']), continued(OTHER, ['withdrawn'])]);
+  await killedAfter(t, r, 4, { call: 'objectExternal', objection: objectionTo(1, 2) });
+  r.rewrite(state => withSecond(state, 2, foreignAnswer));
+  finalAs(await r.judge(), 'second-answer');
+  assert.deepEqual(r.results(), [[highOf(1), 'withdrawn'], [highOf(2), 'escalated']]);
+  assert.match(r.reasonOf(2), /^invalid: /); assert.equal(r.s.callsOf().length, 4);
+});
+
+const CHANGED_SECOND = {
+  'no longer valid for its call': [foreignAnswer, /second answer of code brief attempt 1.*call 2 of 2: invalid/],
+  'still valid with another answer': [message => ({ ...message, answers: message.answers.map(entry => ({ ...entry, answer: 'lowered' })) }), /second answer of code brief attempt 1.*call 2 of 2: .*recorded results/],
+  'without the finding it first raised': [message => ({ ...message, findings: [] }), /second answer of code brief attempt 1.*call 2 of 2: .*recorded results/, { fresh: true }],
+};
+for (const [name, [change, said, extra]] of Object.entries(CHANGED_SECOND)) test(`the settlement names a saved second answer changed after it was judged: ${name}`, async t => {
+  const r = await contestable(t, [continued(THREAD, ['withdrawn']), continued(OTHER, ['withdrawn'], extra)]);
+  await objectedWith(r, 1, 2);
+  finalAs(await r.judge(), 'second-answer');
+  r.rewrite(state => withSecond(state, 2, change));
+  const settled = committedAndSettled(r);
+  assert.equal(settled.status, 'review'); assert.match(settled.external.problem ?? '', said);
+});
+
+test('a path that changed after the continuations is not judged; restored, the answers are', async t => {
+  const r = await contestable(t, [continued(THREAD, ['withdrawn']), continued(OTHER, ['withdrawn'])]);
+  await objectedWith(r, 1, 2);
+  const file = join(r.f.product, pathOf(2)), kept = readFileSync(file);
+  writeFileSync(file, `${kept}// changed\n`);
+  assert.match(refusal(await r.judge()).reason, /f2\.js.*changed since the brief/);
+  writeFileSync(file, kept);
+  finalAs(await r.judge(), 'second-answer');
+});
+
+const GONE = { ...LOST, 'the claim superseded after a saved report was damaged': async r => { r.rewrite(state => withReport(state, 2, report => ({ ...report, filesRead: [] }))); await r.route('architect', { tickets: ['T-01'] }); },
+  'a saved report damaged': r => r.rewrite(state => withReport(state, 2, report => ({ ...report, filesRead: [] }))) };
+for (const [name, lose] of Object.entries(GONE)) test(`an objection to a split review sends nothing when its saved calls no longer stand, and its findings go to the owner: ${name}`, async t => {
+  const r = await contestable(t, [continued(THREAD, ['withdrawn'])]);
+  await lose(r);
+  const objected = await objectedWith(r, 1);
+  finalAs(objected.verdict, 'no-second-answer');
+  assert.deepEqual(r.results(), [[highOf(1), 'escalated'], [highOf(2), 'accepted-by-author']]);
+  assert.match(r.reasonOf(1), /^not obtained: /); assert.equal(r.s.callsOf().length, 2);
+});
+for (const [name, lose] of Object.entries(GONE)) test(`after the continuations, a split review whose saved calls no longer stand is judged as not obtained: ${name}`, async t => {
+  const r = await contestable(t, [continued(THREAD, ['withdrawn']), continued(OTHER, ['withdrawn'])]);
+  await objectedWith(r, 1, 2);
+  await lose(r);
+  finalAs(await r.judge(), 'no-second-answer');
+  assert.deepEqual(r.results(), [[highOf(1), 'escalated'], [highOf(2), 'escalated']]);
+  assert.match(r.reasonOf(1), /^not obtained: /); assert.doesNotMatch(r.reasonOf(1), /nothing was sent/);
+});
+
+// ADR 0012 decision 18: which reviewer is routed first does not decide whether a lost claim is the batch's timeout.
+for (const [name, nth, lose] of [['the claim removed after a kill between two calls', 4, LOST['the claim removed']], ['the state file removed after a kill during the second call', 5, LOST['the whole external state file removed']]])
+  test(`a lost claim of code makes Architect internal when it is routed first: ${name}`, async t => {
+    const r = await routed(t, { calls: [...both(), answered()] });
+    await killedAfter(t, r, nth);
+    lose(r);
+    const launched = r.s.callsOf().length;
+    assert.match((await r.route('architect', { tickets: ['T-01'] })).fallback, /\(batch-failure\).*code's brief 1 failed as timeout/);
+    assert.match((await r.route()).fallback, /no claim accounts for/);
+    assert.equal(r.s.callsOf().length, launched);
+  });
 
 test('a call holds the diff of a file its ticket shares with a ticket of another call', async t => {
   const r = await routed(t), { made } = reviewBrief({ ...r.f.common, reviewer: 'code', pathDiffs: true });
@@ -343,6 +531,15 @@ test('merged reports keep every row and finding, and a file one call read counts
     filesRead: [{ path: 'shared.js', read: true }, { path: 'f1.js', read: true }, { path: 'f2.js', read: true }], rules: [{ rule: 'r', ticket: 'T-01' }, { rule: 'r', ticket: 'T-02' }],
     items: [{ ticket: 'T-01' }, { ticket: 'T-02' }], findings: [{ id: 'C-T-01-1' }, { id: 'C-T-02-1' }], residualRisk: 'one', readBeyondPrompt: ['seen.js', 's1.js', 's2.js'] });
 });
+
+// The reviewed batch committed and settled; `rows` are the meter's rows of its internal reviewer calls.
+function committedAndSettled(r, rows = []) {
+  for (const entry of [r.f.resolve(), r.f.commit(undefined, { testOnlyBase: r.base })]) assert.equal(entry.errors, undefined, JSON.stringify(entry.errors));
+  const metered = meterOf({ ...r.f, open: r.open, guardianBrief: r.guardianBrief }, [12000, 6000, 12000, 6000, 5000]), meter = withRow(metered, ...rows);
+  const settled = settleBatch({ ...r.f.common, meter, rules: loadRetryRules({ teamRoot: r.f.kit, instanceRoot: r.f.root }), runId: r.open.runId });
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  return settled;
+}
 
 // The open batch resealed with `setting` frozen, as a released kit freezes it, and the record of after naming it.
 function frozenOn(f, setting) {
