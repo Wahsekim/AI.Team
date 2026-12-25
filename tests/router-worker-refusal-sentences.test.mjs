@@ -10,6 +10,7 @@ import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { checkBase } from '../src/router-worker/baseline.mjs';
 import { afterBatch } from '../src/router-worker/batch-close.mjs';
 import { outsideBrief, judgeOutside, recordOutsideNoAnswer, planOutsideBaseline } from '../src/router-worker/review-periodic.mjs';
+import { limitsOf } from '../src/router-worker/switch.mjs';
 import { git, beforeBatch } from './fixtures/router-worker/standing-team.mjs';
 import { refusal, ticket, batchOf, live, runBatch, engineRun, edits, transcriptOf, codePassed, codeReviewed, setStart } from './fixtures/router-worker/review.mjs';
 
@@ -373,4 +374,12 @@ test('a failed command that names a file of a ticket which exists on the base tr
   git(f.product, 'add', '--', 'src/app.js'); git(f.product, 'commit', '-q', '-m', 'the file');
   const refused = refusal(await beforeBatch({ ...f.common, batch: { ...batchOf(ticket('US-01', ['src/app.js'])), verificationCommands: f.commands } }));
   assert.equal(refused?.code, 'BASE_TREE_NOT_VERIFIED'); assert.doesNotMatch(refused.reason, /in the paths of ticket/);
+});
+
+test('a limit whose text is over 300 characters is refused with the length it has', () => {
+  const long = 'x'.repeat(301), said = limits => { try { limitsOf({ limits }); } catch (error) { return error.message; } return ''; };
+  assert.match(said({ pushGateCheck: long, pushGatePaths: ['ci'] }), /^pushGateCheck .*at most 300 .*\(301 given\)$/);
+  assert.match(said({ allowedCommands: ['npm test', long] }), /^allowedCommands .*at most 300 .*is not one such command \(301 given\)$/);
+  assert.match(said({ verificationEnv: { LEVEL: 'x', LONG_VALUE: long } }), /^verificationEnv .*at most 300 .*\(LONG_VALUE: 301 given\)$/);
+  assert.doesNotMatch(said({ allowedCommands: ['npm  test'] }), /given\)/);
 });

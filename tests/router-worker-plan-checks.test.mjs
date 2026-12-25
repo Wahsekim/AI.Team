@@ -241,13 +241,14 @@ test('the measure counts, per rule, over the batches whose record holds it, the 
       'no-other-file': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
       'worker-report': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
       'undeclared-delete': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
+      'resumed-red': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
     },
   });
   const root = instanceWith(runs);
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const table = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/kit-measures.mjs', import.meta.url)), '--instance', root], { encoding: 'utf8' });
   assert.equal(table.status, 0, table.stderr);
-  assert.match(table.stdout, /Plan checks recorded: 3 of 4 business batches\n  suite-order: applied in 2, a finding in 1, 1 findings\n  unnamed-reference: applied in 2, a finding in 1, 2 findings\n  read-first-missing: applied in 1, a finding in 1, 1 findings\n  no-other-file: applied in 0, a finding in 0, 0 findings\n  worker-report: applied in 0, a finding in 0, 0 findings\n  undeclared-delete: applied in 0, a finding in 0, 0 findings\n$/);
+  assert.match(table.stdout, /Plan checks recorded: 3 of 4 business batches\n  suite-order: applied in 2, a finding in 1, 1 findings\n  unnamed-reference: applied in 2, a finding in 1, 2 findings\n  read-first-missing: applied in 1, a finding in 1, 1 findings\n  no-other-file: applied in 0, a finding in 0, 0 findings\n  worker-report: applied in 0, a finding in 0, 0 findings\n  undeclared-delete: applied in 0, a finding in 0, 0 findings\n  resumed-red: applied in 0, a finding in 0, 0 findings\n$/);
 });
 
 // A product work tree with src/old.js, and tickets that read first a file there, one an earlier ticket writes and one neither.
@@ -351,7 +352,7 @@ test('worker-report hints at an acceptance item only the worker could show, by t
   const tickets = [
     { id: 'T-01', goal: 'g', acceptance: ['src/a.js sorts.', CONTROL], paths: ['src/a.js'] },
     { id: 'T-02', goal: 'g', acceptance: [REPEATED, 'src/b.js sorts.'], paths: ['src/b.js'] },
-    { id: 'T-03', goal: 'The worker reports the result.', acceptance: ['src/c.js exists.'], paths: ['src/c.js'] }];
+    { id: 'T-03', goal: 'src/c.js holds the sorter.', acceptance: ['src/c.js exists.'], paths: ['src/c.js'] }];
   assert.deepEqual(runPlanChecks(tickets, { schemaVersion: 1 })['worker-report'], { mode: 'hint', applied: true, findings: [
     { ticket: 'T-01', text: WORKER_SHOWS(2, `${CONTROL.slice(0, 120)}...`) }, { ticket: 'T-02', text: WORKER_SHOWS(1, REPEATED) }] });
   assert.equal(Object.hasOwn(runPlanChecks(tickets.slice(2), { schemaVersion: 1 }), 'worker-report'), false, 'a batch without such an item seals the record it sealed before the rule existed');
@@ -390,6 +391,59 @@ for (const item of [
   "The worker's summary includes the reason for each skipped file.",
   "The worker's hand-back must also list the commands it ran.",
 ]) test(`worker-report matches: ${item}`, () => assert.deepEqual(workerReport([item])?.findings, [{ ticket: 'T-01', text: WORKER_SHOWS(1, item) }]));
+const GOAL_SHOWS = sentence => `the goal ("${sentence}") rests on the worker's own runs or report: neither the checker nor a reviewer receives the worker's report, so nothing downstream can show it: write it as a verification command of the ticket whose exit shows it, or drop it`;
+const goalReport = (goal, config = {}) => runPlanChecks([{ id: 'T-01', goal, acceptance: ['src/a.js sorts.'], paths: ['src/a.js'] }], { schemaVersion: 1, ...config })['worker-report'];
+test('worker-report hints at a sentence of the goal that rests on the runs or the report of the worker, and quotes that sentence', () => {
+  for (const sentence of ['The worker runs the test five times and each run passes.', 'The worker reports the result.', "The worker's summary lists the files it read."])
+    assert.deepEqual(goalReport(`Sort the list in src/a.js. ${sentence} Keep the order stable.`), { mode: 'hint', applied: true, findings: [{ ticket: 'T-01', text: GOAL_SHOWS(sentence) }] });
+  assert.deepEqual(goalReport('The worker reports the result.', { rules: { 'worker-report': 'off' } }), { mode: 'off', applied: false, findings: [] });
+});
+for (const goal of [
+  'Sort the list in src/a.js so that the tests pass.',
+  'The worker reports the result to the queue. The report page lists every open invoice.',
+  'Run the import at night and report a failed row to the operator.',
+  'Read the settings from config/app.json before the worker starts.',
+  'The worker process restarts after a crash. Its test covers the restart.',
+]) test(`worker-report leaves the goal alone: ${goal}`, () => assert.equal(goalReport(goal), undefined));
+
+// An archived run of T-09 with the given entry in its after record, and a draft that resumes its patch.
+function resumedAfter(t, entry, findings = []) {
+  const root = mkdtempSync(join(tmpdir(), 'rw-resumed-red-')); t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'batches/run-1'), { recursive: true });
+  writeFileSync(join(root, 'batches/run-1/after.json'), JSON.stringify({ tickets: [{ id: 'T-09', ...entry }], findings }));
+  const item = (id, extra = {}) => ({ id, goal: 'g', acceptance: ['a'], paths: [`src/${id}.js`], ...extra }), red = (extra = {}) => item('T-09', { resume: 'left/run-1/T-09.patch', ...extra });
+  return { item, red, find: (...tickets) => runPlanChecks(tickets, { schemaVersion: 1 }, undefined, root)['resumed-red'] };
+}
+const CHECK_FAILED = { status: 'not-passed', workerStatus: 'done', verificationStatus: 'failed' };
+
+test('resumed-red hints when a ticket whose earlier run ended red is placed after tickets it does not depend on', t => {
+  const { item, red, find } = resumedAfter(t, CHECK_FAILED);
+  assert.deepEqual(find(item('T-01'), item('T-02'), red({ dependsOn: ['t-02'] })), { mode: 'hint', applied: true, findings: [{ ticket: 'T-09',
+    text: 'resumes left/run-1/T-09.patch, and its check failed in batch run-1: its patch is in the work tree from the start of the batch, so a test it leaves red can fail the tickets placed before it; place it before T-01' }] });
+  assert.deepEqual(find(red(), item('T-01')).findings, [], 'it is first');
+  assert.deepEqual(find(item('T-01'), item('T-02', { dependsOn: ['T-01'] }), red({ dependsOn: ['T-02'] })).findings, [], 'it needs both, one through the other');
+  assert.equal(find(item('T-01'), item('T-02')), undefined, 'a batch that resumes nothing seals the record it sealed before the rule existed');
+});
+
+test('resumed-red reads a failed verification of the batch as red, and no other end of a run', t => {
+  const failed = resumedAfter(t, { status: 'passed' }, [{ code: 'VERIFICATION_FAILED' }]);
+  assert.match(failed.find(failed.item('T-01'), failed.red()).findings[0].text, /the kit's verification of batch run-1 failed with it.*place it before T-01$/);
+  for (const entry of [{ status: 'passed' }, { status: 'not-passed', workerStatus: 'blocked', verificationStatus: 'missing' }, { status: 'not-passed', verificationStatus: 'unproven' }]) {
+    const other = resumedAfter(t, entry); assert.deepEqual(other.find(other.item('T-01'), other.red()).findings, [], JSON.stringify(entry));
+  }
+  const { item, red, find } = resumedAfter(t, CHECK_FAILED);
+  for (const resume of ['handoff/T-09.patch', 'left/run-2/T-09.patch', 'left/../T-09.patch', 7]) assert.deepEqual(find(item('T-01'), red({ resume })).findings, [], String(resume));
+});
+
+test('CLI: plan-check prints the resumed-red hint', t => {
+  const f = live(t), file = join(f.base, 'batch.json');
+  mkdirSync(join(f.root, 'batches/run-1'), { recursive: true });
+  writeFileSync(join(f.root, 'batches/run-1/after.json'), JSON.stringify({ tickets: [{ id: 'T-09', ...CHECK_FAILED }], findings: [] }));
+  writeFileSync(file, JSON.stringify(batchOf(ticket('T-01', ['src/a.js']), ticket('T-09', ['src/b.js'], { resume: 'left/run-1/T-09.patch' }))));
+  const run = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'plan-check', file, '--instance', f.root], { encoding: 'utf8' });
+  assert.match(JSON.parse(run.stdout).planChecks['resumed-red'].findings[0].text, /place it before T-01$/);
+});
+
 test('worker-report quotes a clause without the characters a terminal or a reader could be misled by', () => {
   assert.deepEqual(workerReport(["The worker's report lists \u202e the files\u009b."]).findings, [{ ticket: 'T-01', text: WORKER_SHOWS(1, "The worker's report lists ? the files?.") }]);
 });

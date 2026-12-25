@@ -564,3 +564,19 @@ test('a periodic review left open after every reviewer has its outcome is refuse
   assert.match(refusal(await next(f)).reason, /It waits for no reviewer and was left open: end it with: rw-batch\.mjs abort/);
   assert.equal(abortBatch(f.common).errors, undefined); assert.equal((await next(f)).errors, undefined);
 });
+
+test('before refuses a run id that a finished review has, names the review and leaves its briefs as they are', async t => {
+  const f = team(t, 1);
+  await committed(f, [ticket('T-01', ['src/one.js'])]);
+  for (const reviewer of ['security', 'architect']) assert.equal(f.periodic(reviewer, transcriptOf(f, f.periodicBrief(reviewer))).outcome, 'accepted');
+  const { id } = f.periodicLines()[0], brief = `reviews/briefs/${id}/security-1.md`, kept = f.read(brief);
+  const take = runId => f.before({ ...batchOf(ticket('T-02', ['src/two.js'])), runId });
+  const refused = refusal(await take(id));
+  assert.ok(refused?.reason.includes(`The run id ${id} is the id of a review recorded in reviews/periodic.jsonl`), JSON.stringify(refused));
+  assert.match(refused.reason, /give another "runId"/);
+  assert.match(refusal(await take(id.toLowerCase()))?.reason ?? '', /is the id of a review/, 'a file system may ignore case');
+  mkdirSync(join(f.root, 'reviews/briefs/run-with-briefs'), { recursive: true });
+  assert.match(refusal(await take('run-with-briefs'))?.reason ?? '', /whose briefs are in reviews\/briefs\/run-with-briefs/);
+  assert.equal(f.read(brief), kept);
+  assert.equal((await take('run-of-its-own')).errors, undefined);
+});

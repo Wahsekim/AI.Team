@@ -105,6 +105,15 @@ held or refused on `checkExits`: no finding comes of it, and
 no worker call. `settle` gives each exec and check entry of `calls` its own
 `searches`: a count, or `null` where it was not recorded.
 
+Each brief tells its worker to run a command in the foreground with a timeout
+of 600000 ms, the longest Claude Code allows unless `BASH_MAX_TIMEOUT_MS` raises
+it. Claude Code can still move a command to the background: at its timeout, and
+in an interactive session after three minutes when a background subagent runs
+it. In recorded runs the workers of a workflow were not moved at three minutes.
+The brief then says not to poll and not to end the turn to wait. The worker
+returns its result and reports the command as not finished, which is no pass.
+Keep a verification command short, or split it into several commands.
+
 ### The workers' rules
 
 Nothing checks that a worker reads the files its wrapper names, so the rules

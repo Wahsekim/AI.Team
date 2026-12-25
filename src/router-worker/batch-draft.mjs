@@ -17,6 +17,7 @@ import { Refusal, need, gather, needNone, each } from './refusals.mjs';
 import { ARCHIVE, MODE_FILE, RUN_ID, exists, readJSON, plain, given } from './batch-files.mjs';
 import { overlap, guards } from './path-grants.mjs';
 import { blockedTickets } from './escalations.mjs';
+import { linesByKind } from './review-periodic.mjs';
 import { owedByAborts } from './review-resolve.mjs';
 import { methodChoices, gitCommandsOf, inputOf, verifiedMethods } from './batch-input.mjs';
 import { teamLimits, setupConfirmable, confirmedOnly, withinOutput, checkForm, reviewOf, withinReview } from './batch-admission.mjs';
@@ -107,7 +108,12 @@ export const DRAFT_CHECKS = {
     const scanned = batch.tickets.flatMap(ticket => ticket.paths.filter(path => (limits.pushGatePaths ?? []).some(guarded => guards(guarded, path))).map(path => `${ticket.id} ${plain(path)}`));
     need(!scanned.length, `These tickets could write a file the push-gate check reads (${scanned.slice(0, 5).join(', ')}; pushGatePaths: ${limits.pushGatePaths?.map(plain).join(', ')}): the check runs from the commits it judges, so a ticket could change what judges it. Nothing was started. Leave those paths out of the tickets; the scanner's files change through an owner-reviewed commit outside the batch`);
   },
-  runId: ({ instance, runId }) => need(typeof runId === 'string' && RUN_ID.test(runId) && !exists(join(instance, ARCHIVE, runId)), `The run id ${plain(runId)} is not a plain identifier of at most 64 characters${given(runId, 64)}, or a batch of that id was already closed; give another "runId"`),
+  runId: ({ instance, runId }) => {
+    need(typeof runId === 'string' && RUN_ID.test(runId) && !exists(join(instance, ARCHIVE, runId)), `The run id ${plain(runId)} is not a plain identifier of at most 64 characters${given(runId, 64)}, or a batch of that id was already closed; give another "runId"`);
+    // A review keeps its briefs by its id alone, so a batch of that id would write over them.
+    const same = id => String(id).toLowerCase() === runId.toLowerCase(), review = linesByKind(instance).find(({ lines }) => lines?.some(line => same(line.id)));
+    need(!review && !exists(join(instance, 'reviews', 'briefs', runId)), `The run id ${runId} is the id of a review${review ? ` recorded in ${review.file}` : ` whose briefs are in reviews/briefs/${runId}`}: the briefs of this batch would replace the ones that review keeps. Nothing was started; give another "runId"`);
+  },
   // In before, the first check of checkOnlySource.
   checkOnlyResume: ({ batch }) => needNone(batch.tickets.flatMap(ticket => gather(() => { const problem = checkOnlyResumeProblem(ticket); need(!problem, problem); }))),
   // An owner's exec worker could rewrite a shared file after its follower's work passed, and a follower's patch holds its owner's edit of it.

@@ -138,12 +138,13 @@ and the team's profiles, and the checks for blocked tickets ("What `plan-check` 
   report ("negative control, run by the worker", "the worker reports the
   result", "passes in five runs of the worker", "the worker's summary lists",
   "the hand-back names"), named by ticket and item number, with the item's first
-  120 characters. The checker proves an item by a command it ran or by file and
+  120 characters. A sentence of the goal that matches the same patterns gets the
+  hint too, quoted. The checker proves an item by a command it ran or by file and
   line of the product. Neither it nor a reviewer receives the worker's report, so
   the item would hold the ticket as unproven or fail its review: write it as a
   verification command of the ticket, or drop it. The rule reads prose, so it
   is a hint only: a product with a worker of its own may get a hint that does
-  not apply. It is in the record only when a ticket has such an item.
+  not apply. It is in the record only when a ticket has such an item or sentence.
 - `undeclared-delete`: a sentence of the goal or the acceptance that says a
   file is deleted, removed, renamed or moved, when no `deletes` or `moves` entry
   of the ticket names it. A worker cannot delete or move a file. It can only
@@ -158,12 +159,22 @@ and the team's profiles, and the checks for blocked tickets ("What `plan-check` 
   gives none, and a goal or a clause over 4000 characters, or a ticket whose text is over 20000, is not read. So a draft without this hint can still lack an entry. The rule is
   in the record only when a text says so of a path no entry names, and like
   `read-first-missing` it needs the product root. It only ever hints.
+- `resumed-red`: a ticket that resumes a patch, whose earlier run ended red,
+  comes before every ticket it does not depend on. The patch is in the work
+  tree from the start of the batch, so a test it leaves red can fail the tickets
+  placed before it. The run is the one in the patch's path
+  (`left/<run id>/<ticket>.patch` or `reviews/held/<run id>/<ticket>.patch`), and
+  its `after.json` says it: the ticket's check failed, or the ticket passed and
+  the kit's verification of the batch failed (`VERIFICATION_FAILED`). The archive
+  does not say which test was red. A patch at another place names no run and
+  gets no hint. The rule is in the record only when a ticket has `resume`. It
+  only ever hints.
 
 The team's `profiles/plan-checks.json`, optional:
 `{"schemaVersion": 1, "suiteWide": {"paths": [...], "words": [...]}, "rules":
 {"suite-order": "refuse", "unnamed-reference": "hint"}}`. A mode is `off`,
-`hint` or `refuse`; `unnamed-reference`, `read-first-missing`, `no-other-file`, `worker-report` and
-`undeclared-delete` take `off` or `hint`. Without the file or the key, `suite-order` is `hint` when `suiteWide`
+`hint` or `refuse`; `unnamed-reference`, `read-first-missing`, `no-other-file`, `worker-report`,
+`undeclared-delete` and `resumed-red` take `off` or `hint`. Without the file or the key, `suite-order` is `hint` when `suiteWide`
 is given and `off` otherwise, and the others are `hint`. A file that is not valid JSON or
 not this shape refuses the batch (`BATCH_REFUSED`), naming the file and the fix.
 
@@ -210,7 +221,7 @@ which appends its sample last.
 - a ticket inside one package that does not name it, or one that does not fit
   the package it names;
 - a path that could write a file of `pushGatePaths`;
-- a `runId` that is not a plain identifier or that a closed batch holds;
+- a `runId` that is not a plain identifier, or that a closed batch or a review holds;
 - `checkOnly` on one of two tickets that share a file, or with a `resume` that is
   not a path the kit saves the ticket's work at;
 - a `date` that is not a real calendar date, and a `nextLifecycleNumber` that is
