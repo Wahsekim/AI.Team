@@ -5,6 +5,8 @@ const ENVIRONMENT_KINDS = ['environment', 'security', 'password']
 const waits = block => block.waits !== false && !block.note?.startsWith('Nothing waits:')
 export const waitingBlocks = todo => todo.blocks.filter(waits)
 export const holdsWork = todo => waitingBlocks(todo).length > 0
+// What the page names as blocked: the first entry that waits, or the note that says nothing does.
+export const firstBlock = todo => waitingBlocks(todo)[0] ?? todo.blocks[0]
 
 // What the kit raised is Kit before its kind is read: a change of the team's limits has kind security.
 export function areaOf(todo) {

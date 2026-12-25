@@ -72,6 +72,18 @@ test('a line printed for limit does not pass a stuck ticket of the same record o
   setLimit(f, limit, force); const passed = close(f, '--past', forStuck); assert.equal(passed.status, 0, said(passed));
 });
 
+test('a decline given while the limit was not set does not hold once a limit is set', async t => {
+  const f = live(t), { after } = await runBatch(f, TWO, FILES), profile = json(f, PROFILE), { [TICKET]: _gone, ...rest } = profile.limits;
+  const stop = () => { reseal(f, 'rw-batch-after.json', () => ({ ...after, findings: [], setAside: [], limits: [entry(TICKET, 250000)] })); return stopAt(f, 'after')?.why ?? null; };
+  writeFileSync(join(f.root, PROFILE), JSON.stringify({ ...profile, limits: rest })); propose(f, TICKET, 190000, 250000); decline(f);
+  for (const shown of ['not set', 'undefined']) {
+    const list = json(f, TODO); assert.equal(list.items.length, 1); Object.assign(list.items[0].decisions[0], { now: `${TICKET} ${shown}` }); writeFileSync(join(f.root, TODO), JSON.stringify(list));
+    setLimit(f, TICKET, 200000); assert.equal(stop(), 'limit', `declined on "${shown}", the owner is asked again under a limit that is set`);
+  }
+  assert.match(propose(f, TICKET, 190000, 250000).ownerTodo.join(), /recorded this as owner to-do 2/);
+  setLimit(f, TICKET, 1.5); propose(f, TICKET, 190000, 260000); assert.equal(items(f).at(-1).decisions[0].now, `${TICKET} not set`, 'a value that is no whole number is not shown as a limit');
+});
+
 test('limits that are missing, null, empty or without the proposed one leave no answer, and the stop fires', async t => {
   const f = live(t), { after } = await runBatch(f, TWO, FILES), kept = f.read(PROFILE); declined(f, OUTPUT, 240000); declined(f, TICKET, 250000);
   const list = json(f, TODO), [bundle] = list.items, why = (...limits) => { reseal(f, 'rw-batch-after.json', () => ({ ...after, findings: [], setAside: [], limits })); return stopAt(f, 'after')?.why ?? null; };

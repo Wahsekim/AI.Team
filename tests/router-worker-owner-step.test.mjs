@@ -238,6 +238,18 @@ test('a higher proposal supersedes every open to-do an earlier kit recorded for 
   const { from, to } = reachesTheCode(openIn(f)[1]); assert.deepEqual(to, { ...from, [REVIEWER]: 401000 });
 });
 
+test('with no limits in the profile, the command of an output allowance is refused in words, with no error of the code', async t => {
+  const f = live(t); settledAt(f, 'RUN-1', [OUTPUT, 210000, 263000]); editLimits(f, () => undefined);
+  const run = spawnSync('sh', ['-c', items(f).find(todo => changeOf(todo) === `${OUTPUT} 263000`).steps.at(-1).command], { encoding: 'utf8', input: '' });
+  assert.doesNotMatch(run.stdout + run.stderr, /TypeError/); assert.match(run.stderr, /does not hold the limits of this team/);
+});
+
+test('with no limits in the profile, a higher proposal still supersedes a to-do an earlier kit bundled, and its other limit gets a to-do of its own', async t => {
+  const f = live(t); earlier(f, { [TICKET]: 263000, [REVIEWER]: 401000 }); editLimits(f, () => undefined);
+  assert.match(settledAt(f, 'RUN-2', [TICKET, 240000, 301000]).join(), /replaces owner to-do 1.*authorizationPerReviewerCall 401000 of to-do 1 is now owner to-do 3/);
+  assert.deepEqual(changes(f), [[2, `${TICKET} 301000`], [3, `${REVIEWER} 401000`]]);
+});
+
 test('a limit an earlier kit bundled takes the value the same settlement proposes for it, and is not proposed again once declined or in force', async t => {
   const start = () => { const f = live(t); earlier(f, { [TICKET]: 263000, [REVIEWER]: 401000 }); return f; };
   const f = start(); settledAt(f, 'RUN-1', [TICKET, 240000, 301000], [REVIEWER, 360000, 451000]);
