@@ -264,8 +264,8 @@ the rules of a [periodic review](#periodic-review), with these differences.
   counts refuses: check out a branch that holds it, or set `reviewsFrom.commit`
   to the commit that replaced it. A team that went live before this record
   existed has no start, and none is guessed. Its commits before the first batch
-  on a branch are reached only with `--commit`. `before` says so once, in the
-  receipt and the batch record (`notVouchedFor`) and in the ledger, with the
+  on a branch are reached only with `--commit`. `before` says so, until a batch that said it is
+  archived, in the receipt and the batch record (`notVouchedFor`) and in the ledger, with the
   last such commit and the command.
 - **Scope.** For reviewer R: those commits that no outside line of R judged
   (`accepted`, `nothing-to-review` or `not-triggered`), plus the named ones;

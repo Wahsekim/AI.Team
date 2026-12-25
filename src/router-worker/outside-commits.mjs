@@ -8,7 +8,8 @@ import { intact } from './batch-record.mjs';
 
 const SHA = /^[a-f0-9]{40}$/, MODE_FILE = 'profiles/team-mode.json';
 // The commit the product was on when the team went live, which the switch records; its `commit` is null when the product had none.
-const startOf = instance => readJSON(join(instance, MODE_FILE))?.reviewsFrom;
+// A file that cannot be read gives a start with no commit, which is refused: only a team whose file names none has no start.
+const startOf = instance => { const mode = readJSON(join(instance, MODE_FILE)); return mode ? mode.reviewsFrom : {}; };
 
 // ADR 0011, amendment of 2026-11-26: the commits on the branch since the end of the newest batch archived on it (its last
 // kit commit, or its start when the kit committed nothing) were made outside the kit: every id, oldest first, and their
@@ -38,7 +39,7 @@ function outsideCommits(instance, archived, productRoot, branch) {
   const sinceStart = start => {
     if (start === undefined) return { since: null, commits: null, reason: NO_BATCH_ON_BRANCH };
     const commit = start?.commit, since = { runId: null, commit }, none = reason => ({ since, commits: null, reason });
-    if (commit !== null && !(typeof commit === 'string' && SHA.test(commit))) return none(`reviewsFrom in ${MODE_FILE} is damaged: its commit is neither a full commit id nor null; restore it`);
+    if (commit !== null && !(typeof commit === 'string' && SHA.test(commit))) return none(`reviewsFrom in ${MODE_FILE} is damaged or cannot be read: its commit is neither a full commit id nor null; restore it`);
     const shared = commit && gitRun(productRoot, ['merge-base', commit, 'HEAD'], { timeout: 60000 });
     if (shared && (shared.status !== 0 || shared.error)) return none(`The commit the team went live at (${commit.slice(0, 8)}) shares no history with the branch the product is on, or Git cannot read it (${failedRun(shared)}). Check out a branch that holds it; when the history was rewritten, set reviewsFrom.commit in ${MODE_FILE} to the commit that replaced it`);
     const found = list([commit ? `${commit}..HEAD` : 'HEAD'], since, shared && shared.stdout.trim() !== commit ? 'That commit is not an ancestor of HEAD: the branch was rebuilt since; counted instead: every commit of HEAD it does not hold' : undefined);

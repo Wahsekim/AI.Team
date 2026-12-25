@@ -479,7 +479,7 @@ refuse as drafted record none: the PM corrects the draft.
   commits included. A branch with no archived batch is compared with the commit
   the team went live at (`reviewsFrom` in `profiles/team-mode.json`), which a PM
   session can rewrite too. A team with no such record is not compared there, and
-  `before` says so once (`notVouchedFor`).
+  `before` says so (`notVouchedFor`) until a batch that said it is archived.
 - **Earlier runs are told by id, by `continues` and by the saved patch a ticket
   resumes.** The same work filed under a new id and done again from nothing,
   with no `continues`, starts a new count: the kit cannot tell it from new

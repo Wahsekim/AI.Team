@@ -1,7 +1,7 @@
 // The commit a team answers for reviews from: a commit made by hand after it, before the first batch too, is an outside commit.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
@@ -76,7 +76,7 @@ test('a start point that left the branch: the commits that replaced it are count
   assert.deepEqual(countedBy(f.outsideBrief('security')), [after], 'the way out works');
   assert.equal(abortBatch(f.common).errors, undefined);
   setStart(f, { commit: 'main' });
-  assert.match(refusal(f.outsideBrief('security')).reason, /reviewsFrom in profiles\/team-mode\.json is damaged/);
+  assert.match(refusal(f.outsideBrief('security')).reason, /reviewsFrom in profiles\/team-mode\.json is damaged or cannot be read/);
 });
 
 test('a team with no recorded start is told once, by before, which commits the kit cannot vouch for and how to have them reviewed', async t => {
@@ -146,11 +146,19 @@ for (const pattern of ['rev-list --reverse', 'merge-base']) test(`a "${pattern}"
 
 test('a start that is no text is damaged, also when it reads as a commit id', t => {
   const f = team(t); setStart(f, { commit: [headOf(f)] });
-  assert.match(refusal(f.outsideBrief('security')).reason, /reviewsFrom in profiles\/team-mode\.json is damaged/);
+  assert.match(refusal(f.outsideBrief('security')).reason, /reviewsFrom in profiles\/team-mode\.json is damaged or cannot be read/);
 });
 
 test('a head Git cannot read is no product without commits: the start is not recorded as none', t => {
   const f = team(t), was = headOf(f); assert.equal(headAtStart(f.product), was);
   const broken = failing(t, f, 'status', 1); assert.throws(() => headAtStart(f.product), /cannot tell the commit the product is on/); broken.restore();
   git(f.product, 'checkout', '-q', '--orphan', 'empty'); assert.equal(headAtStart(f.product), null);
+});
+
+test('a mode file that cannot be read is no team without a start: its commits are not counted as none', t => {
+  const f = team(t); setStart(f, { commit: headOf(f) }); byHand(f, 'src/plain.js'); const counted = outsideNow(f.root, f.product).commits.length; assert.equal(counted, 1);
+  for (const broken of ['{"mode": ', null]) {
+    if (broken === null) rmSync(join(f.root, PROFILE)); else writeFileSync(join(f.root, PROFILE), broken);
+    const { commits, reason } = outsideNow(f.root, f.product); assert.equal(commits, null); assert.match(reason, /cannot be read/);
+  }
 });
