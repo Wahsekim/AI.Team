@@ -374,7 +374,7 @@ test('every check before shares with plan-check has a draft here that triggers i
 });
 
 // The call sites that can refuse a batch, per file of before's path. A new one is sorted before its number is raised.
-const SITES = { 'src/router-worker/batch.mjs': 35, 'src/router-worker/run-args.mjs': 16 };
+const SITES = { 'src/router-worker/batch.mjs': 36, 'src/router-worker/run-args.mjs': 16 };
 for (const [file, recorded] of Object.entries(SITES)) test(`every refusal written in ${file} was sorted as one only before can know`, () => {
   const found = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8').match(/\b(?:need|needNone|refuse)\(|\bnew Refusals?\(/g).length;
   assert.equal(found, recorded, `${file} holds ${found} refusal call sites and ${recorded} were sorted. A refusal that the draft, the team's profiles and the kit alone show belongs in DRAFT_CHECKS of src/router-worker/batch-draft.mjs, where plan-check runs it too. For one that only before can know, set the number here to ${found}`);
