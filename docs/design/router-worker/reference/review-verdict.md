@@ -150,7 +150,12 @@ offline on transcript fixtures.
   `REVIEW_CONTROL_MISSING`, `REVIEW_NO_ANSWER`. A transcript that cannot be
   read, one already judged, one refused by B2, a no-answer refused by B3, or a
   flagged path that changed since the brief (a file's content, a link's
-  target) is refused without recording an attempt.
+  target) is refused without recording an attempt. The codes on
+  the report also refuse the first answer of the external reviewer: the review
+  then goes to the internal reviewer, with both its attempts left.
+  `REVIEW_ALL_NOT_CHECKED` as the only code leaves the batch's later calls
+  external
+  ([review-routing.md](review-routing.md#routing-of-a-batch-review)).
 - **One more attempt.** After a refused report the next `review` needs a new
   brief: `review-brief` makes attempt 2 with the refusal reasons in the brief
   (`retryReason`). The refusal's `next` says to dispatch the reviewer with it

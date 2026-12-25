@@ -1,7 +1,7 @@
 # ADR 0012: One objection round in a batch review, and an external reviewer
 
 Date: 2026-12-16
-Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; decisions 19 to 21 amended by the owner on 2026-12-16 (reviewer boundary); decisions 18, 19 and 22 amended by the owner on 2026-12-17 (restart, credential, launch, continuity); decisions 19, 20, 22 and 24 amended by the owner on 2026-12-18 (read confinement, flagged files); decisions 18, 20 and 24 amended by the owner on 2026-12-24 (content scan withdrawn); build rows 1 to 6 are merged, row 7 is not built, and the release flag of decision 16 is off)
+Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; decisions 19 to 21 amended by the owner on 2026-12-16 (reviewer boundary); decisions 18, 19 and 22 amended by the owner on 2026-12-17 (restart, credential, launch, continuity); decisions 19, 20, 22 and 24 amended by the owner on 2026-12-18 (read confinement, flagged files); decisions 18, 20 and 24 amended by the owner on 2026-12-24 (content scan withdrawn); decision 18 amended by the owner on 2026-12-25 (every rule of a ticket not checked); build rows 1 to 6 are merged, row 7 is not built, and the release flag of decision 16 is off)
 
 ## Context
 
@@ -193,7 +193,8 @@ with report schema version 1 and no objection.
     | Authentication missing, expired or refused | Internal, no interactive login | Internal |
     | Usage limit or provider error | Internal at once, no wait for a reset | Internal |
     | Timeout reached or process stalls | Process stopped, late output ignored, internal | Internal |
-    | Final message missing, malformed, incomplete or refused under ADR 0011 decision 13 | Internal | Internal |
+    | Final message missing, malformed, incomplete, or refused under ADR 0011 decision 13 for any cause but the next row's | Internal | Internal |
+    | Report complete and well formed, refused only because every rule of a ticket is not checked (amendment of 2026-12-25) | Internal | Unchanged |
     | Payload over `maxPromptBytes`, context refused, evidence not deliverable (decision 21) | Internal | Unchanged |
     | Disclosure check finds something or cannot run (decision 20) | Internal, before anything is sent | Unchanged |
     | Valid report with HIGH findings | Accepted, no fallback | Unchanged |
@@ -671,6 +672,29 @@ is enough."
 - **Earlier records.** A claim or a manifest an earlier kit wrote with a
   withdrawn code or a flagged file is still read. A file it left out stays out
   for that review.
+
+## Amendment of decision 18 (ratified by the owner on 2026-12-25)
+
+- **Why.** A refused final message sent the review and every later external
+  call of the batch to the internal reviewer. A complete and well-formed
+  report that checked no rule of a ticket shows that the provider works. It
+  gives no reason to keep the batch's other reviews from it.
+- **Row (decision 18).** The final message row is split. When
+  `REVIEW_ALL_NOT_CHECKED` is the only refusal code of the report, only this
+  review goes to the internal reviewer. A claim records it as `not-checked`.
+  Later calls of the batch still try the external reviewer.
+- **Kept.** Any other refusal code beside it keeps the old row, and so does a
+  report that does not list as read a path the payload holds whole. The
+  report is still refused, and no verdict is recorded from it. This reviewer
+  stays internal for its next attempt in the batch. The second call
+  (decision 22) does not change.
+- **Known limit.** A report with only some rules of a ticket not checked is
+  accepted (ADR 0011 decision 13), and this amendment does not affect it. The
+  review that raised the question was refused for a cause the kit of that
+  time did not record. It is not known whether this rule would have covered
+  it.
+- **Accepted cost.** A provider that never checks a rule now costs one call
+  for each reviewer of the batch. Before, it cost one call for the batch.
 
 ## Review
 

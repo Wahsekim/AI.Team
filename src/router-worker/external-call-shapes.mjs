@@ -8,6 +8,7 @@ export const FAILURES = Object.freeze({
   provider: Object.freeze({ row: 'Usage limit or provider error', later: 'internal' }),
   timeout: Object.freeze({ row: 'Timeout reached or process stalls', later: 'internal' }),
   'final-message': Object.freeze({ row: 'Final message missing, malformed, incomplete or refused under ADR 0011 decision 13', later: 'internal' }),
+  'not-checked': Object.freeze({ row: 'Report complete and well formed, every rule of a ticket not checked (ADR 0011 decision 13)', later: 'unchanged' }),
   context: Object.freeze({ row: 'Payload over `maxPromptBytes`, context refused, evidence not deliverable (decision 21)', later: 'unchanged' }),
 });
 

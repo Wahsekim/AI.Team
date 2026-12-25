@@ -42,16 +42,18 @@ const holds = check => value => { try { return value !== null && typeof value ==
 
 // `brief`: the sealed brief record; `product`: the product root the flagged files are read from; `whole`: the paths the
 // payload holds whole, each of which the report must list as read (decision 21). A refused report, or one
-// that leaves such a path out, gets the kit's own words saying why.
+// that leaves such a path out, gets the kit's own words saying why; one whose sole fault is a ticket with no rule checked
+// gets them as `detail` beside its own `failure` class.
 export const firstValidator = (brief, product, whole = []) => report => {
   const judged = holds(value => Array.isArray(value.readBeyondPrompt) && value.readBeyondPrompt.every(path => typeof path === 'string')
     && derive(value, brief, brief.reviewer, product, 2))(report);
   if (!judged) return false;
-  if (judged.refusals.length) return reasonOf(judged);
+  if (judged.refusals.some(({ code }) => code !== 'REVIEW_ALL_NOT_CHECKED')) return reasonOf(judged);
   const read = new Set(Array.isArray(report.filesRead) ? report.filesRead.filter(entry => entry?.read === true && typeof entry.path === 'string').map(entry => entry.path) : []);
   const unread = whole.filter(path => !read.has(path));
   const start = 'the report does not list as read ', end = ', which the payload holds whole';
-  return unread.length ? start + fitted(unread.slice(0, 5), ', ', REASON_MAX - start.length - end.length) + end : true;
+  if (unread.length) return start + fitted(unread.slice(0, 5), ', ', REASON_MAX - start.length - end.length) + end;
+  return judged.refusals.length ? { failure: 'not-checked', detail: reasonOf(judged) } : true;
 };
 
 // `context`: { reviewer, objection, seal, brief }, as the internal second answer is judged.
