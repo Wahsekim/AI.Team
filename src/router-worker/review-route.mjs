@@ -13,7 +13,7 @@ import { briefsOf, verdictsOf, briefFileOf, inReview, record, lockedIn, derive, 
 import { routedSetting, platformProblem } from './external-setting.mjs';
 import { setupPaths, setupBase, readPin } from './external-setup.mjs';
 import { loginPresent, placeProblem } from './codex-home.mjs';
-import { reviewPaths, claimsOf, currentClaim, claimBrief, sealManifest, batchFailure, callOf, settleStopped, splitOf, unclaimedCalls } from './external-call-state.mjs';
+import { reviewPaths, claimsOf, currentClaim, claimBrief, sealManifest, batchFailure, callOf, settleStopped, splitOf, unclaimedCalls, failBatch } from './external-call-state.mjs';
 import { FAILURES } from './external-call-shapes.mjs';
 import { CODES } from './external-evidence.mjs';
 import { makeSnapshot } from './external-snapshot.mjs';
@@ -21,7 +21,7 @@ import { payloadInput, requiredNow } from './external-inputs.mjs';
 import { externalPayload, maskFor } from './external-payload.mjs';
 import { reportSchema, firstValidator, partValidator } from './external-report.mjs';
 import { firstCall } from './codex-calls.mjs';
-import { SPLIT_ROLES, splitPayloads, splitManifest, wholeOf, splitAnswer, splitContest } from './review-split.mjs';
+import { SPLIT_ROLES, splitPayloads, splitManifest, wholeOf, splitAnswer } from './review-split.mjs';
 import { writeExternalEntry, externalCommand } from './lifecycle-entry.mjs';
 import { underLedger } from './ledger-lock.mjs';
 
@@ -83,10 +83,10 @@ function internalReason(route, brief, made) {
     const earlier = currentClaim(instance, { runId: batch.runId, reviewer, attempt }, briefs[attempt - 1]?.briefDigest);
     if (earlier?.route === 'internal') return earlier.reason;
   }
-  const failed = batchFailure(instance, batch.runId);
-  if (failed) return { row: FAILURES[failed.failure].row, code: 'batch-failure', detail: `${failed.reviewer}'s brief ${failed.attempt} failed as ${failed.failure}; later external calls of the batch are internal` };
   const lost = unclaimedCalls(instance, idsOf(route, brief));
   if (lost.length) return { ...failureReason('timeout', `${reviewer}'s brief ${lost.join(', ')} already had an external call that no claim accounts for, so what it left is not judged and nothing more is sent`), failure: 'timeout' };
+  const failed = batchFailure(instance, batch.runId);
+  if (failed) return { row: FAILURES[failed.failure].row, code: 'batch-failure', detail: `${failed.reviewer}'s brief ${failed.attempt} failed as ${failed.failure}; later external calls of the batch are internal` };
   if (!made) return contextReason(CODES.REQUIRED_UNDELIVERABLE, 'the brief was made by an earlier command, whose verification output is not kept for an external review');
   const pin = readPin(instance, testOnly.base);
   if (pin.problem) return { ...failureReason('executable', pin.problem), failure: 'executable' };
@@ -123,9 +123,7 @@ function judgedStream(route, { files, streamed }) {
   return { file: files.stream, bytes: streamed.bytes, digest: streamed.digest };
 }
 // The transcript of a merged answer: one sealed file that names each call's tickets and judged stream.
-function partsTranscript(route, brief, claim, streams) {
-  const ids = idsOf(route, brief), file = reviewPaths({ instance: route.instance, ...ids }).parts;
-  const body = { schemaVersion: 1, stage: 'external-parts', ...ids, briefDigest: brief.briefDigest, parts: streams.map((stream, i) => ({ part: i + 1, tickets: claim.manifest.parts[i].tickets, stream })) };
+export function partsTranscript(file, body) {
   const bytes = Buffer.from(JSON.stringify({ ...body, digest: digest(body) }, null, 2) + '\n');
   writeFileSync(`${file}.tmp`, bytes); renameSync(`${file}.tmp`, file);
   return { file, bytes: bytes.length, digest: bytesDigest(bytes) };
@@ -142,11 +140,12 @@ function recordAnswer(route, brief, claim, answer) {
     const moved = [...new Set([...changedSince(route.product, context.brief), ...changedEvidence(route, claim.manifest)])];
     const mask = maskFor({ productRoot: route.product, teamRoot: route.instance });
     need(!moved.length, `${moved.slice(0, 5).map(path => plain(mask(path))).join(', ')} changed since the brief; the review would not judge what is committed. Restore it, then run review-brief again`);
-    const streams = (answer.parts ?? [answer]).map(part => judgedStream(route, part)), transcript = answer.parts ? partsTranscript(route, brief, claim, streams) : streams[0];
+    const streams = (answer.parts ?? [answer]).map(part => judgedStream(route, part)), ids = idsOf(route, brief);
+    const transcript = answer.parts ? partsTranscript(reviewPaths({ instance: route.instance, ...ids }).parts, { schemaVersion: 1, stage: 'external-parts', ...ids, briefDigest: brief.briefDigest,
+      parts: streams.map((stream, i) => ({ part: i + 1, tickets: claim.manifest.parts[i].tickets, stream })) }) : streams[0];
     const derived = derive(answer.message, context.brief, route.reviewer, route.product, 2);
-    const verdict = record(context, route.reviewer, { refusals: derived.refusals, tickets: derived.tickets, provider: 'codex',
-      transcript, reportDigest: digest(answer.message) });
-    return { verdict: answer.parts && verdict.tickets.some(ticket => ticket.findings?.length) ? { ...verdict, next: `The verdict is provisional. ${splitContest(route.reviewer)}` } : verdict };
+    return { verdict: record(context, route.reviewer, { refusals: derived.refusals, tickets: derived.tickets, provider: 'codex',
+      transcript, reportDigest: digest(answer.message) }) };
   });
 }
 const afterCall = (route, brief, claim, result) => result.outcome === 'answered' ? recordAnswer(route, brief, claim, result)
@@ -174,6 +173,11 @@ function settleSplit(context) {
     const detail = judged ? `the review was judged, and its saved calls no longer give that answer: ${answer.cause}` : answer.detail;
     claimInternal(route, brief, failureReason(answer.failure, detail), { supersedes: claim.seq, failure: answer.later === 'internal' ? answer.failure : null });
   }
+}
+
+// Decision 18: a call of any reviewer that no claim accounts for is the batch's timeout, whichever reviewer is routed first.
+function settleLost({ instance, batch }) {
+  for (const reviewer of batch.review.reviewers) for (const attempt of unclaimedCalls(instance, { runId: batch.runId, reviewer })) failBatch(instance, { runId: batch.runId, reviewer, attempt }, 'timeout');
 }
 
 // The snapshot and the checked payload, or the reason the review stays internal; nothing is sent here.
@@ -262,6 +266,7 @@ export async function routeBrief({ teamRoot, instanceRoot, reviewer, tickets = [
       // Decision 18: no call runs while the lease is held, so a recorded call with no result was stopped. Settled first, its
       // failure decides every route below.
       settleStopped(instance, batch.runId);
+      settleLost(context);
       settleSplit(context);
       finishEntries(context);
       const open = await openClaim(context, dispatch, tickets);

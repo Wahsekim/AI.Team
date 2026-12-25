@@ -261,11 +261,13 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   has no readable pin (`executable`) or the kit-owned Codex home holds no
   login (`authentication`): the home must be a directory and its
   `auth.json` a regular file, neither a link (checked by `lstat`, never
-  opened). The last two set the batch's failure. So does a call of this
-  reviewer in the batch that no claim accounts for (`timeout`): a recorded call,
+  opened). The last two set the batch's failure. So does a call of any
+  reviewer in the batch that no claim accounts for: a recorded call,
   or a folder `reviews/external/<run>/<reviewer>-<attempt>`, whose brief attempt
   has no claim. The claim or the whole `rw-batch-external.json` was lost, and a
-  new call could send the same ticket twice.
+  new call could send the same ticket twice. It is settled before any route, so
+  that reviewer is internal as `timeout` and every other one as `batch-failure`,
+  whichever is routed first.
 - **External.** Otherwise the brief is claimed external, the snapshot is made
   in the review's own folder under the setup base, outside the team, and the
   payload is built and checked. The snapshot leaves out `.codex` and
@@ -339,9 +341,11 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
     any reviewer is routed. Nothing is resumed. The same holds when the record of
     a call is lost or a saved report no longer passes, also after the review was
     judged: the claim is superseded with that call's class. The settlement then
-    reports the external records as incomplete.
-  - `review --object` refuses a split review. Its contested findings go to the
-    owner: the PM puts them to the owner before `resolve`.
+    reports the external records as incomplete. It says that no answered first
+    call is held only when that is so. For a saved answer that no longer passes
+    it names the call and the cause, for a first and for a second answer.
+  - The PM objects to it once with `review --object`, as to any review; "Second
+    answer" below says what is sent.
 - **What a refusal of the payload says.** The reason is stored with the
   claim and printed by `review-brief`. An absolute path inside a path, a
   command, a ticket id or a system error it names is shown as
@@ -465,6 +469,26 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   judged bytes, and its owner to-do names the stream, that length and that
   digest, beside the first. While such an objection waits, `resolve` names the judging
   command.
+  - **A split review** (ADR 0012, amendment of 2026-12-25). The objection is
+    recorded once, whole. Each call with a contested finding gets its own
+    message, with its own findings and digest, on its own thread. The kit derives
+    them from the recorded objection and the manifest and does not store them.
+    A call with no contested finding gets none. The continuations run one after
+    another as `code-<attempt>-second-p<n>`, each for up to `timeoutSeconds`.
+  - The command prints `partly-answered` when some continuations answered and
+    others did not. A message that may not leave is recorded as a failed
+    continuation with its reason, and the others are still sent. When none may
+    leave, the review is finalized at once.
+  - Each saved answer is validated against its own call's findings, digest and
+    tickets when it is judged, and again at `settle`. A continuation that failed,
+    was stopped or never launched, or whose answer is malformed, leaves its own
+    findings escalated with its own reason. The other answers stand, and the
+    review finishes as `second-answer` when at least one does. `answerTranscript`
+    is then `second-parts.json`, a sealed file that names each stream.
+  - When the claim is lost, alone or with the whole `rw-batch-external.json`, or
+    was superseded, or a saved first answer no longer passes, the objection is
+    recorded, nothing is sent, and every contested finding is escalated as not
+    obtained. `review` does the same when this happens after the continuations.
 - **Accounting** (decision 23). Settle reads the archived `external.json`
   of a batch frozen with routing on, and no such file otherwise.
   A verdict the external reviewer gave is a `reviews[]` row with `provider:

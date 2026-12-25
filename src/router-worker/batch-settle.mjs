@@ -10,7 +10,7 @@ import { readBoundary, stateOf } from './write-boundary.mjs';
 import { BATCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, VERDICTS_FILE, EXTERNAL_FILE, REVIEW_FILE, ARCHIVE, RUN_ID, oneLine, plain, given } from './batch-files.mjs';
 import { proposedTokens } from './batch-limits.mjs';
 import { recordedCalls, splitIn } from './external-call-state.mjs';
-import { splitAnswer } from './review-split.mjs';
+import { firstProblem, secondProblem } from './review-split.mjs';
 import { routedSetting } from './external-setting.mjs';
 import { UNAVAILABLE, NO_USAGE, USAGE_COUNTS } from './external-call-shapes.mjs';
 import { upkeepOf } from './upkeep.mjs';
@@ -112,19 +112,26 @@ function reviewCalls({ batch, after, kept, meter, claims = {} }) {
 }
 // ADR 0012, decision 23: each external call of the batch with its own usage in the provider's unit, a count or unavailable;
 // a call the kit stopped is listed as stopped. Read only for a batch frozen with routing on, and absent when it recorded no
-// claim; `problem` when the file cannot be read, or, with `incomplete`, when a verdict the external reviewer gave has no answered first call there.
-export function externalOf(path, runId, routed, verdicts) {
+// claim; `problem` when the file cannot be read, or, with `incomplete`, when a verdict the external reviewer gave has no answered first call there, or
+// when the saved answers of a split review no longer give its verdicts. `reviews`: the state of each review, as reviews.json keeps it.
+export function externalOf(path, runId, routed, verdicts, reviews = {}) {
   const read = routed ? recordedCalls(path, runId) : { state: {}, calls: [] };
   if (read.problem) return { external: { problem: read.problem }, claims: {} };
   const briefOf = (reviewer, attempt) => { const entry = readJSON(join(dirname(path), basename(path) === EXTERNAL_FILE ? REVIEW_FILE(reviewer) : `review-${reviewer}.json`))?.entries?.[attempt - 1]; return intact(entry, 'review-brief') && entry.runId === runId ? entry : null; };
-  // A split review answered when its saved calls still give the report its verdict was derived from.
-  const answered = ({ reviewer, briefAttempt, reportDigest }) => {
-    const split = splitIn(read.state, { reviewer, attempt: briefAttempt }), brief = split && briefOf(reviewer, briefAttempt);
-    if (split) { const answer = brief && splitAnswer({ ...split, brief }); return answer?.outcome === 'answered' && digest(answer.message) === reportDigest; }
-    return read.calls.some(entry => entry.kind === 'first' && entry.part === undefined && entry.reviewer === reviewer && entry.attempt === briefAttempt && !entry.call.stopped && entry.call.result?.outcome === 'answered');
+  const list = Array.isArray(verdicts) ? verdicts : [], given = entry => entry?.call && !entry.call.stopped && entry.call.result?.outcome === 'answered', nameOf = entry => `${entry.reviewer} brief attempt ${entry.briefAttempt}`;
+  // What the records of one verdict lack: { none: true } with no answered first call, { cause } for a split review whose saved answers no longer give it.
+  const lackOf = first => {
+    const { reviewer, briefAttempt } = first, split = splitIn(read.state, { reviewer, attempt: briefAttempt });
+    if (!split) return read.calls.some(entry => entry.kind === 'first' && entry.part === undefined && entry.reviewer === reviewer && entry.attempt === briefAttempt && given(entry)) ? null : { none: true };
+    if (!split.calls.every(call => given({ call }))) return { none: true };
+    const brief = briefOf(reviewer, briefAttempt), said = (answer, cause) => cause && { cause: `no longer gives the ${answer} answer of ${nameOf(first)}: ${cause}` };
+    if (!brief) return said('first', 'its brief is missing or was changed');
+    const final = list.find(entry => entry?.finalizes === 'second-answer' && entry.reviewer === reviewer && entry.briefAttempt === briefAttempt), record = reviews[reviewer];
+    return said('first', firstProblem({ split, brief, first })) ?? (final ? said('second', record?.objection ? secondProblem({ split, brief, first, record, final }) : 'the state of its review is missing') : null);
   };
-  const missing = (Array.isArray(verdicts) ? verdicts : []).filter(entry => entry?.provider === 'codex' && entry.transcript && !entry.finalizes && !answered(entry));
-  if (missing.length) return { external: { problem: `${basename(path)} holds no answered first call of ${missing.map(entry => `${entry.reviewer} brief attempt ${entry.briefAttempt}`).join(', ')}, whose verdict the external reviewer gave`, incomplete: true }, claims: {} };
+  const lacking = list.filter(entry => entry?.provider === 'codex' && entry.transcript && !entry.finalizes).map(entry => ({ entry, lack: lackOf(entry) })).filter(({ lack }) => lack);
+  const missing = lacking.filter(({ lack }) => lack.none).map(({ entry }) => nameOf(entry)), causes = lacking.filter(({ lack }) => lack.cause).map(({ lack }) => lack.cause);
+  if (lacking.length) return { external: { problem: `${basename(path)} ${[...(missing.length ? [`holds no answered first call of ${missing.join(', ')}, whose verdict the external reviewer gave`] : []), ...causes].join('; ')}`, incomplete: true }, claims: {} };
   if (!read.calls.length && !Object.keys(read.state.claims ?? {}).length) return { external: null, claims: {} };
   const count = value => (Number.isSafeInteger(value) && value >= 0 ? value : UNAVAILABLE);
   return { claims: read.state.claims ?? {}, external: { failure: read.state.failure, calls: read.calls.map(({ reviewer, attempt, kind, part, call }) => {
@@ -220,7 +227,7 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
         note: 'the call used every turn its staffing allows and stopped there; staffing changes with a mode switch whose request raises it' });
     }
     // A reviewer call over its authorization is reported; the turn limit was its brake, and no ticket is held for it.
-    const kept = readJSON(at('reviews')), { external, claims } = externalOf(at('external'), batch.runId, routedSetting(batch.externalReviewer), kept?.entries);
+    const kept = readJSON(at('reviews')), { external, claims } = externalOf(at('external'), batch.runId, routedSetting(batch.externalReviewer), kept?.entries, kept?.reviews);
     const { reviews, findings: reviewFindings } = reviewCalls({ batch, after, kept, meter, claims }), over = reviews.filter(entry => entry.overrun);
     const reviewCost = reviews.reduce((total, entry) => total + (entry.spentTokens ?? 0), 0), findings = [...settled.findings, ...reviewFindings];
     if (over.length) { const observed = Math.max(...over.map(entry => entry.spentTokens)); limits.push({ limit: 'authorizationPerReviewerCall', observed, current: over[0].authorizedTokens, proposal: { authorizationPerReviewerCall: proposedTokens(observed) }, reviews: over.map(({ reviewer, attempt }) => ({ reviewer, attempt })) }); }

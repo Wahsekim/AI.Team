@@ -56,16 +56,17 @@ export function entered(kept, reviewer, event, fields = {}) {
 }
 
 // Decisions 9 and 11: each HIGH finding's result, and the ticket's verdict for this reviewer. `contested`: the ids objected to;
-// `answers`: the second answer's, or null when there is none and `unavailable` says why; `added`: the HIGH findings first raised
+// `answers`: the second answer's, or null when there is none and `unavailable` says why; `missing`: for a
+// split review, why by contested id, for the ids no call answered; `added`: the HIGH findings first raised
 // in the second answer; `accept`: those of them the PM accepts, the others go to the owner. `answerTranscript`: the external
 // reviewer's second stream, which a contested finding's rationale names beside the first (decision 12).
-export function finalTickets(first, { contested = [], answers = null, added = [], accept = [], unavailable = null, transcript, answerTranscript }) {
+export function finalTickets(first, { contested = [], answers = null, added = [], accept = [], unavailable = null, missing = {}, transcript, answerTranscript }) {
   const key = { runId: first.runId, reviewer: first.reviewer, briefAttempt: first.briefAttempt };
   return first.tickets.map(item => {
     const own = (item.findings ?? []).map(finding => {
       if (!contested.some(id => same(id, finding.id))) return { ...finding, result: 'accepted-by-author' };
       const answer = answers?.find(entry => same(entry.id, finding.id)), result = answer ? ANSWERED[answer.answer] : 'escalated';
-      return { ...finding, result, ...(result === 'escalated' ? { rationale: { summary: finding.summary, reason: answer ? answer.reason : unavailable, transcript, ...(answerTranscript ? { answerTranscript } : {}) } } : {}) };
+      return { ...finding, result, ...(result === 'escalated' ? { rationale: { summary: finding.summary, reason: answer ? answer.reason : missing[finding.id] ?? unavailable, transcript, ...(answerTranscript ? { answerTranscript } : {}) } } : {}) };
     });
     const fresh = added.filter(finding => same(finding.ticket, item.id)).map(finding => {
       const result = accept.some(id => same(id, finding.id)) ? 'accepted-by-author' : 'escalated';
