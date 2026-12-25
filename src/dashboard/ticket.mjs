@@ -1,6 +1,6 @@
 // One batch ticket, derived from the batch records (spec §2.3 and default 5).
 // Pure: every input is already parsed; `run` is built by collect.mjs.
-import { available, derived, counting, notApplicable, unavailable, hasValue } from './model.mjs'
+import { available, derived, counting, notApplicable, timeOf, unavailable, hasValue } from './model.mjs'
 import { checkerCalled } from '../router-worker/run-args.mjs'
 import { answeredBy } from './external.mjs'
 
@@ -114,7 +114,7 @@ function eventText(events, assignmentId) {
   const own = events.filter(e => e.assignmentId === assignmentId)
   const last = own.at(-1)
   if (!last) return 'No journal event'
-  if (last.type === 'close') return `Closed: ${last.outcome}`
+  if (last.type === 'close') return `Closed: ${last.outcome ?? 'outcome not recorded'}`
   if (last.type === 'start') return 'Started, not closed'
   return 'Prepared, not started'
 }
@@ -136,7 +136,7 @@ const CLOSED = { exec: { blocked: 'blocked' }, check: { pass: 'done', fail: 'fai
 
 // The state of both engine steps, from the first of these that speaks of them: the engine's return, the step's last journal event, a settled call, the tool activity.
 // `called`: the steps with a settled call, which ran whatever else is lost.
-function stepStates({ result, last, live, plan, problems, unsettled, called }) {
+function stepStates({ result, last, live, plan, problems, unsettled, called, unlogged }) {
   if (result) return returnedStates(result)
   const stateOf = duty => {
     const event = last[duty]
@@ -145,6 +145,7 @@ function stepStates({ result, last, live, plan, problems, unsettled, called }) {
     if (event?.type === 'start') return 'running'
     if (called[duty]) return 'unreadable'
     if (event) return 'pending'
+    if (unlogged) return 'unreadable'
     return live?.windows[duty] ? (live.active && live.step === duty ? 'running' : 'returned') : 'pending'
   }
   const exec = plan.checkOnly === true ? 'notRun' : stateOf('exec')
@@ -255,7 +256,7 @@ function commitNode(c) {
     event: {
       atKind: 'record',
       text: commit ? 'Committed' : run.abandoned ? 'Batch archived' : c.commitProblem ? 'Unavailable' : run.after ? 'Batch closed' : 'No event',
-      at: run.abandoned ? available(run.abandoned.archivedAt, 'abandoned.json archivedAt') : run.after ? available(run.after.closedAt, 'after.json closedAt') : c.notClosed,
+      at: run.abandoned ? timeOf(run.abandoned.archivedAt, 'abandoned.json archivedAt') : run.after ? timeOf(run.after.closedAt, 'after.json closedAt') : c.notClosed,
     },
     elapsedMs: notApplicable('kit step'),
     tokens: notApplicable('kit step, no model call'), outputTokens: notApplicable('kit step, no model call'),
@@ -281,7 +282,7 @@ function context(spec, run) {
   const plan = run.batch.args?.plan?.find(p => p.ticket === id) ?? {}
   const last = result ? {} : { exec: lastEvent(events, id, 'exec'), check: lastEvent(events, id, 'check') }, journaled = run.problems.ret ? null : last.exec ?? last.check
   const checked = settledCalls(run.settlement, id, 'check').length > 0, called = { exec: checked || settledCalls(run.settlement, id, 'exec').length > 0, check: checked }
-  const { exec, check } = stepStates({ result, last, live, plan, problems: run.problems, unsettled: run.settlement?.problem, called }), noResult = unavailable(run.problems.ret ?? 'no engine result yet')
+  const { exec, check } = stepStates({ result, last, live, plan, problems: run.problems, unsettled: run.settlement?.problem, called, unlogged: run.logProblem }), noResult = unavailable(run.problems.ret ?? 'no engine result yet')
   const status = statusOf({ result, afterTicket, committed: Boolean(commit), phase: run.phase, exec, check })
   return {
     id, spec, run, result, afterTicket, commit, events, last, exec, check, live, running: run.running?.byTicket.get(id) ?? null,

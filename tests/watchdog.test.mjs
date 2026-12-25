@@ -324,6 +324,25 @@ test('R5-12b: fractional WATCHDOG_THRESHOLD falls back to an integer — stale a
   })
 })
 
+test('a log line starts on a line of its own after one that was cut short', async () => {
+  for (const [id, env, event] of [['s20', { WATCHDOG_THRESHOLD: '600', WATCHDOG_MAX_LIFETIME: '30' }, 'heartbeat_stale'], ['s21', { WATCHDOG_MAX_LIFETIME: '1' }, 'watchdog_max_lifetime']]) await withHome(async home => {
+    const hb = join(home, '.claude', 'heartbeats'), log = join(home, '.claude', 'hang-log.jsonl'), past = Math.floor(Date.now() / 1000) - (id === 's20' ? 700 : 0)
+    await writeFile(join(hb, `${id}.heartbeat`), '')
+    await utimes(join(hb, `${id}.heartbeat`), past, past)
+    await writeFile(log, '{"ts":"2026-')
+    const loop = spawn('bash', [join(DIR, 'watchdog-loop.sh'), id], { env: { ...process.env, HOME: home, WATCHDOG_INTERVAL: '0.1', ...env } })
+    try {
+      let lines = []
+      for (let i = 0; i < 100 && lines.length < 3; i++) { await new Promise(r => setTimeout(r, 100)); lines = (await readFile(log, 'utf8')).split('\n') }
+      assert.equal(lines[0], '{"ts":"2026-')
+      assert.equal(JSON.parse(lines[1]).event, event)
+      assert.deepEqual(lines.slice(2), [''])
+    } finally {
+      loop.kill('SIGKILL')
+    }
+  })
+})
+
 test('start: stale PID file with reused non-watchdog PID is cleaned and respawned over', async () => {
   await withHome(async home => {
     const victim = spawn('sleep', ['300'])

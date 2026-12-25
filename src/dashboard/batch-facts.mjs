@@ -2,6 +2,8 @@
 // `rec` maps a record's name to { data, problem? }: data is null when the record is absent or cannot be read, and only the second has a problem.
 // An absent record is evidence that its step was not reached. One that cannot be read is evidence of nothing, so each fact that needs it is unknown.
 
+import { hasValue, timeOf } from './model.mjs'
+
 const madeIn = list => (list?.commits ?? []).filter(commit => /^[a-f0-9]{40}$/.test(commit.sha ?? ''))
 
 // { list, made, problems, phase, end, next }. `problems` gives, per fact, why it is not known; undefined when the records say it, or are absent:
@@ -24,10 +26,14 @@ export function factsOf(rec) {
   return { list, made, problems, phase: phaseOf({ batch, after, ret, commit, progress, abandoned, made }), end: endOf(after, abandoned, problems), next: nextOf(after, abandoned, problems) }
 }
 
+function endAt(value, from) {
+  const at = timeOf(value, from)
+  return hasValue(at) ? { at: at.value, from } : { problem: at.reason }
+}
 function endOf(after, abandoned, problems) {
   if (after.problem) return { problem: after.problem }
-  if (after.data?.closedAt) return { at: after.data.closedAt, from: 'after.json closedAt' }
-  if (abandoned.data?.archivedAt) return { at: abandoned.data.archivedAt, from: 'abandoned.json archivedAt' }
+  if (after.data?.closedAt) return endAt(after.data.closedAt, 'after.json closedAt')
+  if (abandoned.data?.archivedAt) return endAt(abandoned.data.archivedAt, 'abandoned.json archivedAt')
   return { problem: problems.after ?? problems.outcome }
 }
 
@@ -45,8 +51,8 @@ function phaseOf({ batch, after, ret, commit, progress, abandoned, made }) {
 }
 
 // The kit runs its commands before the commit; only a verified commit record says they hold for the committed tree.
-// A record that is absent or damaged keeps the older heading, and the batch's own notes say what is not known.
 export function kitRunOf(status, unread) {
   if (status.tree?.state === 'not-verified') return 'ranBeforeCommit'
-  return status.tree?.state === 'verified' || !unread.length ? 'ranOnCommitted' : 'ranUnknown'
+  if (status.tree?.state === 'verified') return 'ranOnCommitted'
+  return !unread.length && ['open', 'nothing-committed'].includes(status.tree?.state) ? 'ran' : 'ranUnknown'
 }

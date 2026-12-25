@@ -1,5 +1,6 @@
-import { readFileSync, readdirSync, appendFileSync, lstatSync, mkdirSync } from 'node:fs';
+import { readFileSync, readdirSync, lstatSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
+import { appendToLedger } from './ledger-append.mjs';
 import { digest } from '../loop/contracts.mjs';
 import { intact, Refusal } from './batch-record.mjs';
 import { briefFileOf } from './review-judge.mjs';
@@ -41,13 +42,8 @@ export function briefsOf(instance, kind, reviewer, id) {
   return kept.entries;
 }
 
-// A ledger edited by hand can end without a line end; the new line must not join its last one.
-function appendLine(path, line) {
-  const before = exists(path) ? readFileSync(path, 'utf8') : '';
-  appendFileSync(path, `${before && !before.endsWith('\n') ? '\n' : ''}${line}\n`);
-}
 function appendLedger(instance, kind, line) {
-  try { appendLine(join(instance, LEDGER), line.ledgerLine); } catch (error) {
+  try { appendToLedger(join(instance, LEDGER), `${line.ledgerLine}\n`); } catch (error) {
     throw new Refusal(`${line.reviewer}'s outcome ${line.outcome} is recorded in ${kind.file}, but its line could not be written to ${LEDGER} (${error.code ?? error.message}). The line to add: ${line.ledgerLine}`, { recorded: line.outcome });
   }
 }
@@ -55,7 +51,7 @@ function appendLedger(instance, kind, line) {
 export function append(instance, kind, body, words) {
   const line = sealed({ ...body, ledgerLine: `${body.at.slice(0, 10)} ${kind.word} ${body.id} ${body.reviewer} ${words}.` });
   mkdirSync(join(instance, 'reviews'), { recursive: true });
-  appendLine(join(instance, kind.file), JSON.stringify(line));
+  appendToLedger(join(instance, kind.file), `${JSON.stringify(line)}\n`);
   appendLedger(instance, kind, line);
   return line;
 }

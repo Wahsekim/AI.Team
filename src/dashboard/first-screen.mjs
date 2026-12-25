@@ -2,6 +2,7 @@
 // a trend. Pure: the caller reads the archive, the findings record and the to-dos. Contract: docs/dashboard.md, "First screen".
 import { measuresOf } from '../router-worker/measures.mjs'
 import { WINDOW, historyOf } from '../router-worker/signals.mjs'
+import { isTime } from './model.mjs'
 
 const REASONS_SHOWN = 3
 const round = value => Math.round(value * 100) / 100
@@ -47,7 +48,7 @@ const exceptions = ({ measures, runs }) => {
 
 const todos = (side, { todos: record }) => {
   if (record.problem) return unknown(record.problem)
-  const untimed = record.items.find(item => typeof item.askedAt !== 'string' || Number.isNaN(Date.parse(item.askedAt)))
+  const untimed = record.items.find(item => !isTime(item.askedAt))
   if (untimed) return unknown(`to-do ${untimed.id} records no time it was raised`)
   const raised = record.items.filter(item => within(side, item.askedAt)).length
   return { value: round(raised / side.runs), raised, runs: side.runs }

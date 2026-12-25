@@ -1076,7 +1076,7 @@ test('a two-root deployment fails while kit tests and CI are not kept out of its
 
 test('ADR 0011: the deployment fails on a project review trigger list the kit code refuses, and warns when it is missing', async () => {
   const kitFile = path => readFileSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), 'utf8')
-  const kit = Object.fromEntries(['src/router-worker/review-triggers.mjs', 'src/loop/contracts.mjs', 'src/loop/display.mjs', 'config/router-worker/review.json'].map(path => [`kit/${path}`, kitFile(path)]))
+  const kit = Object.fromEntries(['src/router-worker/review-triggers.mjs', 'src/router-worker/ledger-append.mjs', 'src/loop/contracts.mjs', 'src/loop/display.mjs', 'config/router-worker/review.json'].map(path => [`kit/${path}`, kitFile(path)]))
   const project = review => ({ ...TWO_ROOT, ...kit, 'profiles/review.json': JSON.stringify(review) })
   await withFixture(project({ schemaVersion: 1, triggers: [{ id: 'billing', reviewers: ['security'], match: { glob: ['src/billing/**'] } }], rules: [], adrs: [] }), async root => {
     const { code, out } = await runValidator(root, '--mode', 'deployment')

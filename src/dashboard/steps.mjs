@@ -29,7 +29,7 @@ function commit(batch) {
 // The node says the state deliver recorded, in its own word: "pushed" is not "Running".
 function delivery(batch) {
   const recorded = batch.delivery.value?.split(' · ')[0] ?? null
-  return { key: 'delivery', state: recorded ? DELIVERY[recorded] ?? 'running' : batch.problems.commits ? 'unreadable' : 'pending', label: recorded, who: null, count: null }
+  return { key: 'delivery', state: recorded ? DELIVERY[recorded] ?? 'running' : batch.problems.commits ?? batch.problems.delivery ? 'unreadable' : 'pending', label: recorded, who: null, count: null }
 }
 
 export const batchSteps = batch => [review(batch), commit(batch), delivery(batch)]

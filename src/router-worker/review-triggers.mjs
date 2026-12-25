@@ -1,6 +1,7 @@
-import { readFileSync, appendFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { appendToLedger } from './ledger-append.mjs';
 import { digest } from '../loop/contracts.mjs';
 
 // ADR 0011, decisions 1, 3 and 8 to 10: the list of triggers and rules that decides which reviewer a batch's
@@ -106,7 +107,7 @@ export function recordFrozen({ instance, review, changes, runId, at }) {
   const day = at.slice(0, 10), lines = changes.previous
     ? [changes.added.length ? `${day} BATCH ${runId} REVIEW TRIGGERS ADDED: ${shown(changes.added)}.` : null, changes.removed.length ? `${day} BATCH ${runId} REVIEW TRIGGERS REMOVED OR NARROWED (owner spot review): ${shown(changes.removed)}.` : null].filter(Boolean)
     : [`${day} BATCH ${runId} REVIEW TRIGGERS FROZEN with no earlier list kept in an archived batch (owner spot review): ${review.triggers.length} trigger(s), ${review.rules.length} rule(s), ${review.adrs.length} ADR(s), ${review.digest}.`];
-  if (lines.length) appendFileSync(join(instance, LEDGER), lines.map(line => `${line}\n`).join(''));
+  if (lines.length) appendToLedger(join(instance, LEDGER), lines.map(line => `${line}\n`).join(''));
 }
 
 // A glob matches the whole path: `**/` is any number of folders, `*` and `?` stay inside one. Case is ignored, as in `covers`.

@@ -1,5 +1,6 @@
-import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { appendToLedger } from './ledger-append.mjs';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { git, gitRun, acquireLease, releaseLease, readLease, alive } from './lease.mjs';
 import { accountRun, guardianHold, runFaultOf, launchedAs } from './run-args.mjs';
@@ -266,9 +267,9 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     if (unstaffed.length) next.push(`Not reviewed, as the role is not a reviewer of the batch (${batch.review.reviewers.join(', ')}): ${unstaffed.join('; ')}`);
     if (reviewers.length) next.push(`The batch is in review: brief each reviewer with ${reviewers.map(reviewer => `rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root>`).join(', and ')}; no batch, switch or change of limits starts until the review is over`);
     const status = () => findings.length || account.blockers.length || reviewers.length ? 'review' : 'clean';
-    try { appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${batch.runId} CLOSED (${status()}): ${passed} of ${tickets.length} ticket(s) passed; ${commits.length} to commit, ${left.length} changed path(s) left${aside.length ? `; set aside as patches: ${aside.map(entry => `${entry.ticket} ${entry.patch}`).join(', ')}` : ''}${stuck.length ? `; not set aside, left in the work tree: ${stuck.map(entry => entry.ticket).join(', ')}` : ''}${reviewers.length ? `; review required by ${reviewers.join(', ')}` : ''}${findings.length ? `; findings: ${findings.map(finding => finding.code).join(', ')}` : ''}.\n`); }
+    try { appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${batch.runId} CLOSED (${status()}): ${passed} of ${tickets.length} ticket(s) passed; ${commits.length} to commit, ${left.length} changed path(s) left${aside.length ? `; set aside as patches: ${aside.map(entry => `${entry.ticket} ${entry.patch}`).join(', ')}` : ''}${stuck.length ? `; not set aside, left in the work tree: ${stuck.map(entry => entry.ticket).join(', ')}` : ''}${reviewers.length ? `; review required by ${reviewers.join(', ')}` : ''}${findings.length ? `; findings: ${findings.map(finding => finding.code).join(', ')}` : ''}.\n`); }
     catch { findings.push({ code: 'LEDGER_NOT_WRITTEN' }); }
-    if (crossedBy.length) try { appendFileSync(join(instance, LEDGER), crossedBy.map(({ ticket, paths, readBy }) => `${at.slice(0, 10)} BATCH ${batch.runId} CHANGED AN INTERFACE (owner spot review): ${paths.map(plain).join(', ')} by ${ticket}; read by ${readBy.join(', ')}: file a ticket for each package that must follow, with dependsOn, or record why none is needed.\n`).join('')); }
+    if (crossedBy.length) try { appendToLedger(join(instance, LEDGER), crossedBy.map(({ ticket, paths, readBy }) => `${at.slice(0, 10)} BATCH ${batch.runId} CHANGED AN INTERFACE (owner spot review): ${paths.map(plain).join(', ')} by ${ticket}; read by ${readBy.join(', ')}: file a ticket for each package that must follow, with dependsOn, or record why none is needed.\n`).join('')); }
     catch { findings.push({ code: 'LEDGER_NOT_WRITTEN' }); }
     // The engine's return is kept beside the record, which carries its digest: the settlement of usage needs it, and so does anyone who audits the batch.
     const kept = JSON.parse(JSON.stringify(result));

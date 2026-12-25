@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // PreToolUse hook of a main-session dispatch: admits only the next call of the run (Agent,
 // SendMessage) and records each agent hand-back. Exit 0 allows, exit 2 denies with the reason.
-import { readFileSync, appendFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { appendToLedger } from '../../src/router-worker/ledger-append.mjs';
 import { decideDispatch, DISPATCH_LOG } from '../../src/router-worker/dispatch.mjs';
 import { withDispatchLock } from '../../src/router-worker/dispatch-lock.mjs';
 import { readLease } from '../../src/router-worker/lease.mjs';
@@ -36,7 +37,7 @@ try {
     try { events = readFileSync(log, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
     const decided = decideDispatch({ input, launch, events, meter: meterOf(input), leaseHeld: holdsLease(launch) });
     // An admitted call that cannot be recorded would be admitted again: refuse it instead.
-    if (decided.event) appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), ...decided.event }) + '\n');
+    if (decided.event) appendToLedger(log, JSON.stringify({ at: new Date().toISOString(), ...decided.event }) + '\n');
     return decided;
   });
 } catch (error) { verdict = { decision: 'deny', reason: error?.code === 'DISPATCH_LOCKED' ? error.message : 'The dispatch gate could not read its input or its log' }; }

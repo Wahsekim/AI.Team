@@ -1,5 +1,6 @@
-import { readFileSync, writeFileSync, appendFileSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { appendToLedger } from './ledger-append.mjs';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { acquireLease, releaseLease, readLease } from './lease.mjs';
 import { freezeRun, launchScript, ENGINE } from './run-args.mjs';
@@ -214,7 +215,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     // the next before writes again, and never an open batch the ledger does not name.
     // Decision 11: starting on a repository that is not clean is the PM's explicit choice, and it is logged.
     if (record.startedAsIs && product.preexisting.length)
-      appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${record.runId} STARTED AS IS: ${product.preexisting.length} path(s) were already changed and are kept out of the tickets' commits (${product.preexisting.slice(0, 10).map(plain).join(', ')}${product.preexisting.length > 10 ? ', ...' : ''}).\n`);
+      appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${record.runId} STARTED AS IS: ${product.preexisting.length} path(s) were already changed and are kept out of the tickets' commits (${product.preexisting.slice(0, 10).map(plain).join(', ')}${product.preexisting.length > 10 ? ', ...' : ''}).\n`);
     // The resumed work enters the batch as the ticket's: the ledger names the patch it came from.
     const resumed = record.tickets.filter(entry => entry.resume).map(entry => `${at.slice(0, 10)} BATCH ${record.runId} RESUMES ${entry.id} from ${plain(entry.resume.patch)} (${entry.resume.digest.slice(0, 19)}…, ${entry.resume.paths.length} path(s)), applied to the work tree by before.\n`).join('')
       + record.tickets.filter(entry => entry.checkOnly).map(entry => `${at.slice(0, 10)} BATCH ${record.runId} CHECKS ${entry.id} ONLY: its work passed its check in batch ${entry.checkOnly.runId} on this HEAD, with this text; no exec call.\n`).join('');
@@ -224,7 +225,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const again = record.tickets.filter(entry => entry.earlierRuns.count).map(({ id, continues, earlierRuns: { runs, count }, replan }) => `${at.slice(0, 10)} BATCH ${record.runId} RUNS ${id} AGAIN${continues ? ` (continues ${continues})` : ''} (owner spot review): ${count} earlier run(s) by the engine that the kit did not commit: ${count > 10 ? '..., ' : ''}${runs.slice(-10).map(run => `${plain(run.runId)} as ${plain(run.ticket)} (${run.status})`).join(', ')}. Replanned by the PM: cause: ${replan.cause}; feasible: ${replan.feasible}; change: ${replan.change}.\n`).join('');
     // The setup line uses the owner's confirmation up: no later batch runs those commands on it.
     const setupRun = setup ? usedLine(at, record.runId, batch.tickets.filter(ticket => ticket.setupCommands), setup.proposal) : '';
-    if (made || vouched || again || resumed || setupRun) appendFileSync(join(instance, LEDGER), made + vouched + again + resumed + setupRun);
+    if (made || vouched || again || resumed || setupRun) appendToLedger(join(instance, LEDGER), made + vouched + again + resumed + setupRun);
     recordFrozen({ instance, review, changes: record.triggerChanges, runId: record.runId, at });
     // No batch is open: a record of an earlier one still in the root must not be read or archived as this one's.
     for (const file of [PROGRESS_FILE, RETURN_FILE, SETTLE_FILE, VERDICTS_FILE, ...review.reviewers.map(REVIEW_FILE)]) rmSync(join(instance, file), { force: true });

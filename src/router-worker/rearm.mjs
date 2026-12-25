@@ -1,5 +1,6 @@
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { appendToLedger } from './ledger-append.mjs';
 import { digest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { readLease, acquireLease, releaseLease } from './lease.mjs';
@@ -50,7 +51,7 @@ export function rearmBoundary({ confirm, atTerminal, ...options }) {
     if (lock.errors) { lock = null; need(false, 'The lock on the product repository could not be taken; a batch may have started'); }
     standTeam(instance, kit, productRoot);
     const at = new Date().toISOString();
-    try { appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} WRITE BOUNDARY REBUILT: ${body.found}; proposal ${body.digest} was confirmed ${AT_TERMINAL}.\n`); }
+    try { appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} WRITE BOUNDARY REBUILT: ${body.found}; proposal ${body.digest} was confirmed ${AT_TERMINAL}.\n`); }
     catch (error) { need(false, `The write boundary was rebuilt, but its line could not be written in ${LEDGER} (${error?.code ?? error?.message}); add the line by hand`); }
     const record = { schemaVersion: 1, stage: 'boundary-rebuilt', found: body.found, rebuiltAt: at };
     return { ...record, digest: digest(record) };

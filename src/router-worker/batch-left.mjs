@@ -1,5 +1,6 @@
-import { readFileSync, appendFileSync, lstatSync, readdirSync } from 'node:fs';
+import { readFileSync, lstatSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { appendToLedger } from './ledger-append.mjs';
 import { instanceOf } from './roots.mjs';
 import { git, acquireLease, releaseLease } from './lease.mjs';
 import { readBoundary, stateOf } from './write-boundary.mjs';
@@ -130,7 +131,7 @@ export function saveLeftWork({ teamRoot, instanceRoot, runId }) {
       claimed.length ? `These changed paths are work a ticket of another archived batch left, and were left as they are: ${claimed.slice(0, 10).map(entry => `${plain(entry.path)} (${entry.ticket} of batch ${entry.runId})`).join(', ')}${claimed.length > 10 ? ', ...' : ''}; save it with: ${[...new Set(claimed.map(entry => entry.runId))].map(run => `${LEFT_COMMAND} --run ${run}`).join(', then ')}` : '',
       unclaimed.length ? `These changed paths are no ticket's work and were left as they are: ${listed(unclaimed)}; commit or discard them by hand, or start the next batch as is` : ''].filter(Boolean);
     const savedAt = new Date().toISOString();
-    if (now.length || stuck.length) appendFileSync(join(instance, LEDGER), `${savedAt.slice(0, 10)} BATCH ${id} LEFT WORK SAVED by rw-batch.mjs left: ${now.length ? now.map(entry => `${entry.ticket} ${entry.patch}`).join(', ') : 'nothing saved'}${stuck.length ? `; LEFT IN THE WORK TREE: ${stuck.map(kept).join(', ')}` : ''}${unclaimed.length ? `; ${unclaimed.length} path(s) of no ticket left as they are (${listed(unclaimed)})` : ''}${claimed.length ? `; ${claimed.length} path(s) of tickets of other batches left as they are (${listed(claimed.map(entry => entry.path))})` : ''}.\n`);
+    if (now.length || stuck.length) appendToLedger(join(instance, LEDGER), `${savedAt.slice(0, 10)} BATCH ${id} LEFT WORK SAVED by rw-batch.mjs left: ${now.length ? now.map(entry => `${entry.ticket} ${entry.patch}`).join(', ') : 'nothing saved'}${stuck.length ? `; LEFT IN THE WORK TREE: ${stuck.map(kept).join(', ')}` : ''}${unclaimed.length ? `; ${unclaimed.length} path(s) of no ticket left as they are (${listed(unclaimed)})` : ''}${claimed.length ? `; ${claimed.length} path(s) of tickets of other batches left as they are (${listed(claimed.map(entry => entry.path))})` : ''}.\n`);
     return { schemaVersion: 1, stage: 'left-work-saved', runId: id, savedAt, tickets: entries, outside: unclaimed, claimed, next: next.length ? `${next.join('. ')}.` : 'This batch left no work in the product work tree.' };
   } catch (error) {
     return { errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: error instanceof Refusal ? error.message : `The left work could not be saved: ${error?.code ?? error?.message}` }] };
