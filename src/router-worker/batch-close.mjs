@@ -259,10 +259,10 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     const crossedBy = [...new Set(crossed.map(entry => entry.ticket))].map(ticket => ({ ticket, paths: crossed.filter(entry => entry.ticket === ticket).map(entry => entry.path), readBy: [...new Set(crossed.filter(entry => entry.ticket === ticket).flatMap(entry => entry.readBy))] }));
     for (const { ticket, paths, readBy } of crossedBy) next.push(`${ticket} changed ${paths.map(plain).join(', ')}, which ${readBy.join(', ')} read: file a ticket for each package that must follow, with dependsOn on ${ticket}, or record in ${LEDGER} why none is needed`);
     // The owner's command is printed whole, from the instance root, with the file it takes: team-mode.mjs confirms only at a TTY.
-    const limits = limitsReached(batch.limits, result, refused, stoppedAtLimit(checkRuns, exits)), proposed = Object.assign({}, ...limits.map(entry => entry.proposal ?? {}));
+    const limits = limitsReached(batch.limits, result, refused, { stopped: stoppedAtLimit(checkRuns, exits), listed: batch.tickets.map(ticket => ticket.verificationCommands ?? batch.verificationCommands), productRoot: product }), proposed = Object.assign({}, ...limits.map(entry => entry.proposal ?? {}));
     if (Object.keys(proposed).length) try {
       replace(join(instance, LIMITS_PROPOSAL), proposed);
-      next.push(`A change of limits is proposed in ${LIMITS_PROPOSAL}. The owner decides, and a value the owner declined before gets no new to-do; to apply it, type in a separate interactive terminal (a ! command inside Claude Code is not one): cd ${shellWord(instance)} && node kit/scripts/team-mode.mjs limits ${LIMITS_PROPOSAL} --instance .`);
+      next.push(`A change of limits is proposed in ${LIMITS_PROPOSAL}. The owner decides, and a value the owner declined before gets no new to-do unless the limit changed since; to apply it, type in a separate interactive terminal (a ! command inside Claude Code is not one): cd ${shellWord(instance)} && node kit/scripts/team-mode.mjs limits ${LIMITS_PROPOSAL} --instance .`);
     } catch { next.push(`The proposed change of limits could not be written to ${LIMITS_PROPOSAL}; it is ${JSON.stringify(proposed)}`); }
     const reviewers = Object.keys(reviews);
     if (unstaffed.length) next.push(`Not reviewed, as the role is not a reviewer of the batch (${batch.review.reviewers.join(', ')}): ${unstaffed.join('; ')}`);

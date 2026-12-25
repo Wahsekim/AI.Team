@@ -347,8 +347,9 @@ When the owner answered `no`, a proposal that is not above the declined value
 records nothing, and `ownerTodo` names that answer. A higher proposal gets a new
 to-do that names it. The answer holds while the limit has the value the to-do
 showed as `now`. Once the limit in force is another one, the kit asks again, also
-for a value that is not higher, unless the limit in force reaches that value. An
-owner who says that the limits stay declines each open to-do: the PM closes each
+for a value that is not higher, unless the limit in force reaches that value. A
+decline in a to-do of an earlier kit whose `now` holds no number stays in force
+until a higher value is proposed. An owner who says that the limits stay declines each open to-do: the PM closes each
 with `--answer 1=no` and the owner's words as `--quote`. A to-do left open
 declines nothing. To-dos and answers of an earlier kit are read limit by
 limit. When one that is open holds several limits and one of them gets a higher
