@@ -58,5 +58,5 @@ else {
   const damaged = Object.entries(runs.damaged).map(([file, n]) => `${file} ${n}`).join(', ') || 'none';
   process.stdout.write([`Archived runs: ${runs.archived} (${runs.business} business, ${runs.smoke} smoke, ${runs.unclassified} unclassified); damaged records: ${damaged}`,
     `Smoke runs, left out: ${smoke.runs} (${smoke.metered} metered: ${smoke.calls} calls, ${number(smoke.callTokens)} call tokens, ${number(smoke.reviewTokens)} review tokens, ${smoke.committedTickets} committed tickets)`,
-    ...Object.entries(measures).flatMap(([key, value]) => rows(LABELS[key] ?? key, value)), ...kitRows, ...scanRows, ...planRows, ...outsideRows].join('\n') + '\n');
+    ...Object.entries(measures).flatMap(([key, value]) => rows(LABELS[key] ?? key, value)), ...outsideRows, ...kitRows, ...scanRows, ...planRows].join('\n') + '\n');
 }
