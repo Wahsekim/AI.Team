@@ -116,11 +116,11 @@ test('a standing batch brief states the ticket\'s grant and the exact git comman
   // A worker that appends '; echo $?' to read the exit code is refused by the hook; the tool already reports it.
   for (const brief of [exec, check]) {
     assert.match(brief, /Run each command in the foreground, never with run_in_background, with a timeout of 600000 ms/);
-    assert.match(brief, /do not poll it .* and do not end your turn to wait for it.*return your result, naming a command that has not ended in the summary as not finished\./);
+    assert.match(brief, /do not poll it .* and do not end your turn to wait for it.*return your result, with a command that has not ended named in it as not finished\./);
     assert.doesNotMatch(brief, /wait for its completion notice/);
     assert.equal(brief.split('run_in_background').length, 2, 'said once');
   }
-  const unfinished = /With a command not finished, pass is false and commandsRun holds only the exit codes you saw\./;
+  const unfinished = /With a command not finished, pass is false, the summary names it, and commandsRun holds only the exit codes you saw\./;
   assert.match(check, unfinished); assert.doesNotMatch(exec, unfinished);
   for (const brief of [exec, check]) assert.match(brief, /The Bash tool reports each command's exit code: append nothing to a command \(no `; echo \$\?`, pipe or redirect\); the host refuses any other form\./);
   assert.match(exec, /this ticket's own gitCommands/); assert.match(exec, /the other tickets of this batch[^.]*not yours to run/, 'the boundary is batch-wide; the brief says which commands are this worker\'s');

@@ -584,6 +584,6 @@ test('before refuses a run id that a finished review has, names the review and l
 
 test('a run id is refused while a review ledger cannot be read, since a review may have it', t => {
   const f = team(t); mkdirSync(join(f.root, 'reviews'), { recursive: true }); writeFileSync(join(f.root, 'reviews/scan.jsonl'), '{"id":"run-own","reviewer":"arch\n');
-  assert.throws(() => DRAFT_CHECKS.runId({ instance: f.root, runId: 'run-own' }), error => /cannot be told: .*reviews\/scan\.jsonl/.test(refusal({ errors: [error] })?.reason ?? error.message));
+  assert.throws(() => DRAFT_CHECKS.runId({ instance: f.root, runId: 'run-own' }), error => /cannot be told, since reviews\/scan\.jsonl cannot be read \(.*restore that file/.test(refusal({ errors: [error] })?.reason ?? error.message));
   rmSync(join(f.root, 'reviews/scan.jsonl')); assert.doesNotThrow(() => DRAFT_CHECKS.runId({ instance: f.root, runId: 'run-own' }));
 });
