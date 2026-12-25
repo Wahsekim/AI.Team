@@ -1,5 +1,6 @@
-import { readFileSync, appendFileSync, rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { appendToLedger } from './ledger-append.mjs';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { git, gitRun, acquireLease, releaseLease, HOLDER_WAIT_MS } from './lease.mjs';
@@ -164,7 +165,7 @@ export function commitBatch({ teamRoot, instanceRoot, notVerified, testOnlyBase 
     const left = changedPaths(product).filter(path => !batch.preexisting.includes(path)), at = new Date().toISOString(), escalations = escalationsOf(instance, batch.runId);
     const record = sealed({ schemaVersion: 1, stage: 'batch-committed', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, committedAt: at, branch: batch.branch, commits: done, held, verification, ...(pushGate ? { pushGate } : {}), escalations, left, pushed: false });
     let ledgerWritten = true;
-    try { appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${batch.runId} COMMITTED on ${plain(batch.branch)}: ${done.length} commit(s)${done.length ? ` (${done.map(commit => `${commit.ticket} ${commit.sha.slice(0, 8)}`).join(', ')})` : ''}; ${left.length} changed path(s) left uncommitted${left.length ? ` (${left.slice(0, 10).map(plain).join(', ')}${left.length > 10 ? ', ...' : ''})` : ''}${held.length ? `; held: ${held.map(entry => `${entry.ticket} (${entry.reason})`).join(', ')}` : ''}${escalations.length ? `; escalated to the owner: ${escalations.map(entry => entry.id).join(', ')}` : ''}${done.length && !verified ? `; the kit did not verify the committed tree (--not-verified: ${plain(notVerified)})` : ''}${pushGate ? '; the push-gate check passed on the planned commits' : ''}. Nothing was pushed.\n`); }
+    try { appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${batch.runId} COMMITTED on ${plain(batch.branch)}: ${done.length} commit(s)${done.length ? ` (${done.map(commit => `${commit.ticket} ${commit.sha.slice(0, 8)}`).join(', ')})` : ''}; ${left.length} changed path(s) left uncommitted${left.length ? ` (${left.slice(0, 10).map(plain).join(', ')}${left.length > 10 ? ', ...' : ''})` : ''}${held.length ? `; held: ${held.map(entry => `${entry.ticket} (${entry.reason})`).join(', ')}` : ''}${escalations.length ? `; escalated to the owner: ${escalations.map(entry => entry.id).join(', ')}` : ''}${done.length && !verified ? `; the kit did not verify the committed tree (--not-verified: ${plain(notVerified)})` : ''}${pushGate ? '; the push-gate check passed on the planned commits' : ''}. Nothing was pushed.\n`); }
     catch { ledgerWritten = false; }
     const disposal = archiveBatch(instance, batch.runId, { 'commit.json': record }, recordsFor(batch), testOnlyBase);
     return { ...record, ...(ledgerWritten ? {} : { warning: `${LEDGER} could not be written; add the COMMITTED line by hand` }), ...(disposal.length ? { disposal } : {}) };

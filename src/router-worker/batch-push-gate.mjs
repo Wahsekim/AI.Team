@@ -1,5 +1,5 @@
-import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { appendToLedger } from './ledger-append.mjs';
 import { bytesDigest } from '../loop/contracts.mjs';
 import { gitRun } from './lease.mjs';
 import { confirmedGate, envField } from './run-commands.mjs';
@@ -43,7 +43,7 @@ export function checkPushGate(instance, batch, after, todo, tip, declared, { wor
     try { gate = runGate(batch.productRoot, command, batch.productHead, shas.at(-1), undefined, declared); } catch (error) { need(false, `The kit could not check out the planned commits to run the push-gate check (${plain(error.message)}); ${words.none}. Fix the cause and ${words.again}`); }
     if (gate.exit === 0 && !gate.timedOut) return { command, base: gate.base, head: gate.head, exit: gate.exit, outputDigest: gate.outputDigest, ...envField(declared) };
     const ended = ending(gate).replace(/^exit /, 'exited with ');
-    try { appendFileSync(join(instance, LEDGER), `${new Date().toISOString().slice(0, 10)} BATCH ${batch.runId} PUSH GATE FAILED: ${plain(command)} ${ended} on the planned commits${words.ledger}.\n`); } catch { /* the refusal says it all */ }
+    try { appendToLedger(join(instance, LEDGER), `${new Date().toISOString().slice(0, 10)} BATCH ${batch.runId} PUSH GATE FAILED: ${plain(command)} ${ended} on the planned commits${words.ledger}.\n`); } catch { /* the refusal says it all */ }
     throw new Refusal(`The push-gate check ${plain(command)} ${ended} on the ${todo.length} commit(s) ${words.makes} (${String(batch.productHead ?? '').slice(0, 8)}..${gate.head.slice(0, 8)}): ${words.moved}. The last 2000 characters of its output are in tail. Fix the finding in a ticket of a later batch, or have the owner decide an exception in the product's own scanner configuration. ${ABANDON}`,
       { code: 'PUSH_GATE_FAILED', field: 'pushGate', command, exit: gate.exit, timedOut: gate.timedOut, tail: gate.tail.slice(-2000) });
   });

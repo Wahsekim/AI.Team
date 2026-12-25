@@ -1,6 +1,7 @@
-import { readFileSync, writeFileSync, renameSync, appendFileSync, readdirSync, realpathSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, readdirSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { appendToLedger } from './ledger-append.mjs';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { git, gitRun } from './lease.mjs';
@@ -340,7 +341,7 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordO
       // Decision 10: no batch freezes the list here, so what it lost since the newest batch froze it is named for the owner, once
       // the call records something.
       const lost = triggerChanges(frozen.at(-1).review, review).removed;
-      if (lost.length) spotReview = () => appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} ${kind.word} ${id} ${reviewer} REVIEW TRIGGERS REMOVED OR NARROWED since the newest batch (owner spot review): ${lost.slice(0, 20).map(plain).join(', ')}${lost.length > 20 ? `, ... (${lost.length} in all)` : ''}.\n`);
+      if (lost.length) spotReview = () => appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} ${kind.word} ${id} ${reviewer} REVIEW TRIGGERS REMOVED OR NARROWED since the newest batch (owner spot review): ${lost.slice(0, 20).map(plain).join(', ')}${lost.length > 20 ? `, ... (${lost.length} in all)` : ''}.\n`);
       // A path a batch froze as sensitive sends the commit that changes it to Security, as it sends a ticket granted it (decision 6).
       const sensitive = [...new Set(frozen.flatMap(record => record.sensitivePaths ?? []))];
       const triggers = scope.map(({ sha }) => {

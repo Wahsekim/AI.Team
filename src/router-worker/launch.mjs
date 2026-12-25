@@ -1,5 +1,6 @@
-import { writeFileSync, readFileSync, appendFileSync, lstatSync } from 'node:fs';
+import { writeFileSync, readFileSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
+import { appendToLedger } from './ledger-append.mjs';
 import { digest } from '../loop/contracts.mjs';
 import { freezeRun, accountRun } from './run-args.mjs';
 import { acquireLease, releaseLease, readLease, git } from './lease.mjs';
@@ -98,7 +99,7 @@ function dispatchAccount(launch, teamRoot) {
   try {
     events = withDispatchLock(teamRoot, () => {
       const read = dispatchEvents(teamRoot);
-      if (read && !read.some(event => event.type === 'closed')) { const closed = { at: new Date().toISOString(), type: 'closed' }; appendFileSync(join(teamRoot, DISPATCH_LOG), JSON.stringify(closed) + '\n'); read.push(closed); }
+      if (read && !read.some(event => event.type === 'closed')) { const closed = { at: new Date().toISOString(), type: 'closed' }; appendToLedger(join(teamRoot, DISPATCH_LOG), JSON.stringify(closed) + '\n'); read.push(closed); }
       return read;
     });
   } catch { events = null; }

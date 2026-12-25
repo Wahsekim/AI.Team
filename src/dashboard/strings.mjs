@@ -91,6 +91,7 @@ export const STRINGS = {
     archivedUnknown: 'Batch archived; its commits: Unavailable',
     ranOnCommitted: 'Kit re-run on the committed tree (whole batch)',
     ranBeforeCommit: 'Kit run before the commit (whole batch); the committed tree was not verified',
+    ran: 'Kit run (whole batch)',
     ranUnknown: 'Kit run (whole batch); whether the committed tree was verified: Unavailable',
   },
   collected: 'Collected',

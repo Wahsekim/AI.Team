@@ -1,5 +1,6 @@
-import { readFileSync, writeFileSync, renameSync, appendFileSync, mkdirSync, lstatSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, mkdirSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
+import { appendToLedger } from './ledger-append.mjs';
 import { digest } from '../loop/contracts.mjs';
 import { VERDICTS_FILE, plain } from './batch-files.mjs';
 import { overlap } from './path-grants.mjs';
@@ -98,7 +99,7 @@ function complete({ instance, batch, after, kept, reviewer, keptAt }) {
   const findings = tickets.flatMap(item => item.findings), seen = linesOf(join(instance, FINDINGS));
   const fresh = findings.filter(finding => !seen.some(line => line.runId === runId && line.reviewer === reviewer && line.briefAttempt === finding.briefAttempt && same(line.id, finding.id)));
   mkdirSync(join(instance, 'reviews'), { recursive: true });
-  if (fresh.length) appendFileSync(join(instance, FINDINGS), fresh.map(finding => JSON.stringify({ ...finding, at }) + '\n').join(''));
+  if (fresh.length) appendToLedger(join(instance, FINDINGS), fresh.map(finding => JSON.stringify({ ...finding, at }) + '\n').join(''));
   const todos = findings.filter(finding => finding.result === 'escalated').map(finding => checkItem(todoOf(finding, runId)));
   if (todos.length) updateRecord(instance, todo => {
     const missing = todos.filter(item => !todo.items.some(entry => entry.title === item.title));
@@ -106,7 +107,7 @@ function complete({ instance, batch, after, kept, reviewer, keptAt }) {
     return { record: missing.length ? { ...todo, items: [...todo.items, ...missing.map(item => ({ id: ++id, ...item, askedAt: at, doneAt: null }))] } : todo, said: '' };
   });
   const line = ledgerOf(runId, reviewer, record.intent), ledger = exists(join(instance, LEDGER)) ? readFileSync(join(instance, LEDGER), 'utf8') : '';
-  if (!ledger.includes(line)) appendFileSync(join(instance, LEDGER), line);
+  if (!ledger.includes(line)) appendToLedger(join(instance, LEDGER), line);
   const entry = sealed({ schemaVersion: 1, stage: 'review-verdict', runId, reviewer, attempt: first.attempt, briefAttempt: first.briefAttempt, briefDigest: first.briefDigest,
     outcome: 'accepted', finalizes: event, refusals: [], transcript: first.transcript, ...(answerTranscript ? { answerTranscript } : {}), reportDigest: first.reportDigest, tickets, judgedAt: at });
   writeKept(instance, entered({ ...kept, entries: [...kept.entries, entry] }, reviewer, event), keptAt);

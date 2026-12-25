@@ -1,5 +1,6 @@
-import { readFileSync, appendFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { appendToLedger } from './ledger-append.mjs';
 import { digest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { ARCHIVE, plain, readJSON } from './batch-files.mjs';
@@ -61,8 +62,8 @@ export function decideCandidate({ teamRoot, instanceRoot, scan, candidate, outco
     decisionLines(instance);
     const at = new Date().toISOString(), body = { schemaVersion: 1, stage: STAGE, scan, candidate, title: item.title, outcome, reason: why, at }, record = { ...body, digest: digest(body) };
     mkdirSync(join(instance, 'reviews'), { recursive: true });
-    appendFileSync(join(instance, DECISIONS_FILE), JSON.stringify(record) + '\n');
-    appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} DEEPENING SCAN ${scan} DECISION ${candidate} (${item.title}) ${outcome.toUpperCase()}: ${why}.\n`);
+    appendToLedger(join(instance, DECISIONS_FILE), JSON.stringify(record) + '\n');
+    appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} DEEPENING SCAN ${scan} DECISION ${candidate} (${item.title}) ${outcome.toUpperCase()}: ${why}.\n`);
     return outcome === 'queued' ? { ...record, ticket: ticketOf(scan, item), next: `Complete the ticket with its id, paths, estimate, methods and any riskFlags, keep its origin, and put it in a batch. At most ${TICKETS_PER_SCAN} tickets come from one scan; a ticket split in two counts twice` } : record;
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;

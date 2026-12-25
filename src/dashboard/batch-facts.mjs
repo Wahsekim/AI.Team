@@ -45,8 +45,8 @@ function phaseOf({ batch, after, ret, commit, progress, abandoned, made }) {
 }
 
 // The kit runs its commands before the commit; only a verified commit record says they hold for the committed tree.
-// A record that is absent or damaged keeps the older heading, and the batch's own notes say what is not known.
 export function kitRunOf(status, unread) {
   if (status.tree?.state === 'not-verified') return 'ranBeforeCommit'
-  return status.tree?.state === 'verified' || !unread.length ? 'ranOnCommitted' : 'ranUnknown'
+  if (status.tree?.state === 'verified') return 'ranOnCommitted'
+  return !unread.length && ['open', 'nothing-committed'].includes(status.tree?.state) ? 'ran' : 'ranUnknown'
 }

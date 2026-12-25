@@ -58,7 +58,7 @@
 //   searches: Field<number>              approved searches of the batch's workers; unavailable where the log did not record them
 //   guardian: Field<{ verdict, findings: string[] | null (not known) }>
 //   activeTicketId: string | null, activeKind: 'running'|'last-executed'|null
-//   kitRun: 'ranOnCommitted'|'ranBeforeCommit'|'ranUnknown'   which tree the kit's own run is known to hold for
+//   kitRun: 'ranOnCommitted'|'ranBeforeCommit'|'ran'|'ranUnknown'   which tree the kit's own run is known to hold for
 //   problems: { archive, outcome, commits, after, ret, reviews: string | undefined }   why each fact is not known (batch-facts.mjs)
 //   latestProblem: string | undefined    why it is not known that no later batch ran
 //   tickets: Ticket[], artifacts: Artifact[]
@@ -117,8 +117,10 @@ export const NODE_STATES = {
 
 const make = (state, value, source, reason) => ({ state, value, source, reason })
 
-export const available = (value, source) => make('available', value, source, null)
-export const derived = (value, source) => make('derived', value, source, null)
+// A field its record does not hold, or a sum over one, is no value.
+const recorded = (state, value, source) => (value === undefined || Number.isNaN(value) ? make('unavailable', null, source, `not recorded: ${source}`) : make(state, value, source, null))
+export const available = (value, source) => recorded('available', value, source)
+export const derived = (value, source) => recorded('derived', value, source)
 export const counting = (source, reason) => make('counting', null, source, reason)
 export const stale = (value, source, reason) => make('stale', value, source, reason)
 export const notApplicable = reason => make('not-applicable', null, null, reason)

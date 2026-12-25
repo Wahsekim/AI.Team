@@ -16,7 +16,7 @@ const CLIENT = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
 const CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:"
 
 
-const int = n => new Intl.NumberFormat('en-US').format(n)
+const int = n => (Number.isNaN(Number(n)) ? 'not recorded' : new Intl.NumberFormat('en-US').format(n))
 const count = n => (Number.isFinite(n) ? int(n) : n)
 
 // clock 11:43:02 · date 4 Dec, 11:43:02 · short 4 Dec, 11:43
@@ -395,7 +395,7 @@ function more(snap, t, report) {
   const panels = [
     batch && ['review', S.more.review, reviewEvidence(batch)],
     batch && ['batch', S.more.batch, batchDetails(snap, batch, t)],
-    a && ['attended', `${S.more.attended} · ${int(a.entries.length)}`, attendedList(a)],
+    a ? ['attended', `${S.more.attended} · ${int(a.entries.length)}`, attendedList(a)] : snap.attended.unread && ['attended', S.more.attended, `<p>${field(snap.attended, String, { reason: true })}</p>`],
     snap.history.length > (batch ? 1 : 0) && ['history', `${S.more.history} · ${int(snap.history.length)}`, historyList(snap.history, batch?.runId, t, report)],
     known(snap.quota) && ['quota', S.more.quota, quotaDetail(snap, t)],
   ].filter(Boolean)

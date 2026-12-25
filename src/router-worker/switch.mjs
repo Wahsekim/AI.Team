@@ -1,7 +1,8 @@
-import { readFileSync, writeFileSync, appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, rmdirSync, lstatSync, readdirSync, realpathSync, copyFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, rmdirSync, lstatSync, readdirSync, realpathSync, copyFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { appendToLedger } from './ledger-append.mjs';
 import { digest, bytesDigest, parseJSON } from '../loop/contracts.mjs';
 import { draftTeam, GOVERNANCE } from './draft.mjs';
 import { stageTeam } from './stage.mjs';
@@ -395,7 +396,7 @@ export function recoverSwitch({ teamRoot, instanceRoot }) {
     need(typeof journal.backup === 'string' && /^\.switch-backup-[a-f0-9]+$/.test(journal.backup) && copies.every(name => name === journal.backup),
       'The journal does not name the copy of the settings the switch kept aside, or another copy is present; restore .claude/settings.json by hand from holiday/');
     rollBack(instance, journal);
-    appendFileSync(join(instance, LEDGER), `${new Date().toISOString().slice(0, 10)} MODE SWITCH ROLLED BACK: the interrupted switch from ${journal.from} to ${journal.to} was undone by switch recover; ${journal.from === 'none' ? 'the instance has no team again' : `the team is in ${journal.from} mode`}.\n`);
+    appendToLedger(join(instance, LEDGER), `${new Date().toISOString().slice(0, 10)} MODE SWITCH ROLLED BACK: the interrupted switch from ${journal.from} to ${journal.to} was undone by switch recover; ${journal.from === 'none' ? 'the instance has no team again' : `the team is in ${journal.from} mode`}.\n`);
     const record = { schemaVersion: 1, stage: 'switch-rolled-back', mode: journal.from, abandoned: journal.to };
     return { ...record, digest: digest(record) };
   } catch (error) { return refusal(error); }
@@ -466,7 +467,7 @@ export function switchMode({ confirm, validate, atTerminal, ...options }) {
     }
     // 5. The lock is given back and the ledger written while the journal still stands: a death here is found and undone.
     need(releaseLease({ productRoot, lease }).status === 'free', 'The lock on the product repository could not be released');
-    appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} MODE SWITCH: from ${live.name} to ${to}; proposal ${proposalDigest} was confirmed ${byPerson(atTerminal) ? AT_TERMINAL : 'by a program that called the switch directly, not at a terminal'}. ${live.name === 'none' ? 'Installed on an instance that had no team' : `${body.pack.length} file(s) packed under holiday/${live.name}`}${to === 'router-worker' && body.limits ? `; limits ${digest(body.limits)}` : ''}.\n`);
+    appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} MODE SWITCH: from ${live.name} to ${to}; proposal ${proposalDigest} was confirmed ${byPerson(atTerminal) ? AT_TERMINAL : 'by a program that called the switch directly, not at a terminal'}. ${live.name === 'none' ? 'Installed on an instance that had no team' : `${body.pack.length} file(s) packed under holiday/${live.name}`}${to === 'router-worker' && body.limits ? `; limits ${digest(body.limits)}` : ''}.\n`);
     rmSync(journalPath); dropBackup(join(instance, HOLIDAY, journal.backup)); prune(join(instance, HOLIDAY));
   } catch (error) {
     try { rollBack(instance, journal); } catch (undo) {
@@ -553,7 +554,7 @@ export function changeLimits({ confirm, atTerminal, ...options }) {
     writeFileSync(`${path}.tmp`, JSON.stringify({ ...profile, limits: body.to }, null, 2) + '\n', { flag: 'wx' });
     // The ledger line comes first: a change is never in force without its line.
     try {
-      appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} LIMITS CHANGED: ${changed.length ? changed.map(key => `${key} ${JSON.stringify(body.from[key]) ?? 'unset'} -> ${JSON.stringify(body.to[key])}`).join(', ') : 'none, the limits in force re-confirmed as they stand'}; proposal ${confirm} was confirmed ${AT_TERMINAL}; limits ${digest(body.to)}.\n`);
+      appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} LIMITS CHANGED: ${changed.length ? changed.map(key => `${key} ${JSON.stringify(body.from[key]) ?? 'unset'} -> ${JSON.stringify(body.to[key])}`).join(', ') : 'none, the limits in force re-confirmed as they stand'}; proposal ${confirm} was confirmed ${AT_TERMINAL}; limits ${digest(body.to)}.\n`);
       renameSync(`${path}.tmp`, path);
     } catch (error) { rmSync(`${path}.tmp`, { force: true }); throw error; }
     const record = { schemaVersion: 1, stage: 'limits-changed', limits: body.to, changed, changedAt: at };

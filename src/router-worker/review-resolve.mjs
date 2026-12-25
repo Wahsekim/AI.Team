@@ -1,6 +1,7 @@
-import { readFileSync, writeFileSync, appendFileSync, renameSync, mkdirSync, mkdtempSync, rmSync, lstatSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, mkdirSync, mkdtempSync, rmSync, lstatSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
+import { appendToLedger } from './ledger-append.mjs';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { git, gitRun, acquireLease, releaseLease, HOLDER_WAIT_MS } from './lease.mjs';
 import { readBoundary, closeBoundary, stateOf } from './write-boundary.mjs';
@@ -353,7 +354,7 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands, read }
     const record = sealed({ schemaVersion: 1, stage: 'batch-resolved', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, reviewsDigest, resolvedAt: at,
       removed, verification, failedAtBrief, commits: plan, left: after.left });
     const again = `${verification.ran ? `; verification run again ${verification.failed ? 'FAILED' : 'passed'}${verification.changed.length ? `, changed ${verification.changed.slice(0, 10).map(plain).join(', ')}` : ''}` : ''}${wrote.length ? `; written since after, left uncommitted: ${wrote.slice(0, 10).map(plain).join(', ')}` : ''}`;
-    appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${batch.runId} RESOLVED: ${removed.length ? `held ${removed.map(entry => `${entry.ticket} (${entry.reason}${entry.waitsOn ? ` on ${entry.waitsOn.join(', ')}` : ''})`).join(', ')} as patches under ${HELD}/${batch.runId}/` : 'nothing held'}; ${plan.length} to commit${again}${failures ? `; verification failed when the review was briefed: ${failures}` : ''}.\n`);
+    appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} BATCH ${batch.runId} RESOLVED: ${removed.length ? `held ${removed.map(entry => `${entry.ticket} (${entry.reason}${entry.waitsOn ? ` on ${entry.waitsOn.join(', ')}` : ''})`).join(', ')} as patches under ${HELD}/${batch.runId}/` : 'nothing held'}; ${plan.length} to commit${again}${failures ? `; verification failed when the review was briefed: ${failures}` : ''}.\n`);
     replace(path, record);
     return record;
   } catch (error) {

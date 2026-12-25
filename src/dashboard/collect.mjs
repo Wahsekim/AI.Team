@@ -1,7 +1,7 @@
 // Read-only collector: instance root -> dashboard snapshot (shape in model.mjs).
 // It never writes; every missing source becomes an explicit Field state.
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { RECORDS, BATCH_FILE, ARCHIVE } from '../router-worker/batch-files.mjs'
@@ -34,9 +34,13 @@ const SETTLED_WHEN = 'figure exists at settlement, after the batch closes'
 const ARTIFACTS = ['batch.json', 'return.json', 'after.json', 'settlement.json', 'commits.json', 'commit.json', 'reviews.json', 'abandoned.json']
 
 // Only first and last tool-call times are read, so a replayed line changes nothing.
-function readLog(path) {
-  if (!existsSync(path)) return []
-  return readFileSync(path, 'utf8').split('\n').filter(Boolean).flatMap(line => {
+function readLog(inst, rel) {
+  const path = join(inst, rel)
+  if (!existsSync(path)) return { lines: [] }
+  return readOr(() => ({ lines: jsonLines(readFileSync(path, 'utf8')) }), rel)
+}
+function jsonLines(text) {
+  return text.split('\n').filter(Boolean).flatMap(line => {
     try { return [JSON.parse(line)] } catch { return [] }
   })
 }
@@ -108,8 +112,16 @@ const stamp = rec => firstTime(rec['after.json'].data?.closedAt, rec['batch.json
 // A batch with no time to place it by may be a later one than the batch shown.
 const unplaced = recs => recs.filter(rec => !stamp(rec)).map(rec => rec['batch.json'].problem ?? rec['after.json'].problem).find(Boolean)
 
+// A copied folder holds the same batch.json as the one its run id names. A different one there has a wrong run id, and must not take that batch's place.
+function ownRun(rec, named) {
+  const { rel, data } = rec['batch.json'], theirs = named?.['batch.json'].data
+  if (!data || !theirs || theirs.digest === data.digest) return rec
+  return { ...rec, runId: basename(rec.folder), 'batch.json': { rel, data: null, problem: `${rel} gives the run id of ${named.folder}` } }
+}
+
 function archivedBatches(inst, archived) {
-  return archived.map(loc => readBatch(inst, loc)).filter(rec => present(rec['batch.json']))
+  const recs = archived.map(loc => readBatch(inst, loc)).filter(rec => present(rec['batch.json'])), byFolder = new Map(recs.map(rec => [rec.folder, rec]))
+  return recs.map(rec => ownRun(rec, byFolder.get(folderOf(rec.runId))))
     .sort((a, b) => stamp(a).localeCompare(stamp(b)))
 }
 
@@ -193,11 +205,12 @@ function readSplit(transcripts) {
 }
 
 // The last step deliver recorded for the batch's commits (batch-reference.md, "Delivery after settle").
-function deliveryOf(inst, runId, commits, problem) {
+function deliveryOf(log, commits, problem) {
   if (problem) return unavailable(problem)
   if (!commits?.commits?.length) return notApplicable('no commit to deliver')
-  const last = readLog(join(inst, ARCHIVE, runId, 'delivery.jsonl')).at(-1)
-  return last ? available(`${last.state}${last.ref ? ` · ${last.ref}` : ''}`, `${ARCHIVE}/${runId}/delivery.jsonl`) : unavailable('no delivery recorded yet: rw-batch.mjs deliver')
+  if (log.problem) return unavailable(log.problem)
+  const last = log.lines.at(-1)
+  return last ? available(`${last.state}${last.ref ? ` · ${last.ref}` : ''}`, log.rel) : unavailable('no delivery recorded yet: rw-batch.mjs deliver')
 }
 
 function collectBatch(inst, rec, ctx) {
@@ -205,21 +218,21 @@ function collectBatch(inst, rec, ctx) {
   const settlement = settlementOf(rec['settlement.json']), abandoned = rec['abandoned.json'].data
   const { phase, list, problems, end, next } = factsOf(rec)
   const notClosed = unavailable(problems.after ?? 'batch not closed yet'), noResult = unavailable(problems.ret ?? 'no engine result yet')
-  const closedAt = after?.closedAt ?? null
+  const closedAt = after?.closedAt ?? null, deliveryFile = `${folderOf(batch.runId)}/delivery.jsonl`, deliveryLog = { rel: deliveryFile, ...readLog(inst, deliveryFile) }
   // Without a readable end, neither the clocks nor the tool calls up to it can be told.
   const stopped = end.problem ?? (end.at ? undefined : problems.ret)
   const window = { from: batch.openedAt, to: end.at ?? ctx.now.toISOString(), problem: end.problem }
   const external = externalOfBatch(inst, { batch, settlement, path: rec.externalPath })
   const artifacts = artifactsOf(inst, rec)
   const plan = batch.args?.plan ?? [], maxAttempts = batch.args?.maxAttemptsPerTicket ?? 1
-  const rounds = ret || problems.ret ? null : roundsFromLog(ctx.log, plan, window)
+  const rounds = ret || problems.ret || ctx.logProblem ? null : roundsFromLog(ctx.log, plan, window)
   const progress = rounds && liveProgress(rounds, plan, maxAttempts)
   const measured = settlement || end.problem ? null : runningTokens(ctx.split, batch, window)
   const running = measured && { ...measured, label: phase === 'open' ? '(running, approx.)' : UNSETTLED }
   const run = {
     batch, ret, after, settlement, abandoned, commits: list, phase, progress, running, problems,
     verdicts: rec['reviews.json'].data?.entries ?? [], claims: external.claims, totals: ctx.totals,
-    teamMode: ctx.teamMode, log: ctx.log, split: ctx.split, window, artifacts,
+    teamMode: ctx.teamMode, log: ctx.log, logProblem: ctx.logProblem, split: ctx.split, window: { ...window, problem: end.problem ?? ctx.logProblem }, artifacts,
   }
   const tickets = (batch.tickets ?? []).map(spec => deriveTicket(spec, run))
   const guardCalls = new Map((settlement?.calls ?? []).filter(c => c.ticket === null).map(c => [c.agentId, c]))
@@ -236,10 +249,11 @@ function collectBatch(inst, rec, ctx) {
     branch: batch.branch ? available(batch.branch, 'batch.json branch') : unavailable('no branch recorded'),
     openedAt: available(batch.openedAt, 'batch.json openedAt'),
     closedAt: closedAt ? available(closedAt, 'after.json closedAt') : notClosed,
-    delivery: deliveryOf(inst, batch.runId, run.commits, problems.commits),
+    delivery: deliveryOf(deliveryLog, run.commits, problems.commits),
     archivedAt: abandoned ? available(abandoned.archivedAt, 'abandoned.json archivedAt') : problems.archive ? unavailable(problems.archive) : notApplicable('not archived without commit'),
     roundCurrent: ret ? available(ret.itersRun, 'return.json itersRun')
       : problems.ret ? noResult
+      : ctx.logProblem ? unavailable(ctx.logProblem)
       : !rounds.length ? derived(1, 'no worker call logged yet: the engine is on round 1 at most')
       : derived(Math.min(Math.ceil(rounds.length / maxAttempts), plan.length || Infinity), `worker runs in ${LOG_FILE} (approx. from tool activity)`),
     roundIsLowerBound: Boolean(rounds?.length) && (maxAttempts > 1 || rounds.at(-1).unsure === true),
@@ -286,7 +300,7 @@ function collectBatch(inst, rec, ctx) {
     activeTicketId,
     activeKind: activeTicketId ? (phase === 'open' ? 'running' : 'last-executed') : null,
     tickets,
-    problems, latestProblem: ctx.latestProblem,
+    problems: { ...problems, delivery: deliveryLog.problem }, latestProblem: ctx.latestProblem,
     artifacts: Object.values(artifacts).filter(a => a?.available),
   }
 }
@@ -316,10 +330,21 @@ function instanceTokens(settlements) {
   return derived([...byRun.values()].reduce((a, b) => a + b, 0), `settlement.json run.totalTokens over ${byRun.size} batch(es), one per runId (input+cache_creation)`)
 }
 
+const textOf = (value, key) => (typeof value === 'string' ? available(value, `${MODE_FILE} ${key}`) : unavailable(`${MODE_FILE}: ${key} is not text`))
+
+function checkedMode(record) {
+  if (typeof (record.mode ?? '') !== 'string') throw new Error('mode is not text')
+  return record
+}
+function modeField(mode, status) {
+  return status && typeof status !== 'string' ? textOf(status, 'status') : available(`${mode}${status ? ` · ${status}` : ''}`, `${MODE_FILE} mode, status`)
+}
+
 function projectName(inst, teamMode) {
   const spec = teamMode?.spec?.project
-  if (spec?.name) return { name: available(spec.name, `${MODE_FILE} spec.project.name`), slug: available(spec.slug ?? null, `${MODE_FILE} spec.project.slug`) }
-  const text = existsSync(join(inst, PROJECT_FILE)) ? readFileSync(join(inst, PROJECT_FILE), 'utf8') : ''
+  if (spec?.name) return { name: textOf(spec.name, 'spec.project.name'), slug: available(spec.slug ?? null, `${MODE_FILE} spec.project.slug`) }
+  const { text, problem } = existsSync(join(inst, PROJECT_FILE)) ? readOr(() => ({ text: readFileSync(join(inst, PROJECT_FILE), 'utf8') }), PROJECT_FILE) : { text: '' }
+  if (problem) return { name: unavailable(problem), slug: unavailable(problem) }
   const field = key => [...text.matchAll(/^\s+(\w+):\s*"?([^"\n]+?)"?\s*$/gm)].find(m => m[1] === key)?.[2] ?? null
   const name = field('name'), slug = field('slug')
   return {
@@ -333,7 +358,9 @@ function projectName(inst, teamMode) {
 function attendedWork(inst) {
   const path = join(inst, LIFECYCLE_FILE)
   if (!existsSync(path)) return unavailable(`no ${LIFECYCLE_FILE} in this instance`)
-  const lines = readFileSync(path, 'utf8').split('\n'), last = lines.findLastIndex(line => line.startsWith('### BATCH '))
+  const read = readOr(() => ({ text: readFileSync(path, 'utf8') }), LIFECYCLE_FILE)
+  if (read.problem) return { ...unavailable(read.problem), unread: true }
+  const lines = read.text.split('\n'), last = lines.findLastIndex(line => line.startsWith('### BATCH '))
   let start = last + 1
   if (last !== -1) while (lines[start]?.startsWith('## [')) start++
   const entries = []
@@ -394,15 +421,16 @@ function readFirstScreen(archived, leftOut, inputs) {
 
 export function collect(inst, opts = {}) {
   const now = opts.now ?? new Date(), { report } = opts
-  const { data: teamMode, problem: modeProblem } = readRecordAt(inst, MODE_FILE)
+  const { data: teamMode, problem: modeProblem } = readRecordAt(inst, MODE_FILE, checkedMode)
   const mode = modeProblem ? null : teamMode?.mode ?? 'specialist'
   const locs = batchLocations(inst)
   const settlements = mode === 'router-worker' ? settlementsOf(inst, locs) : []
   const archived = mode === 'router-worker' ? archivedBatches(inst, locs.archived) : []
   const statuses = readOr(() => statusesOf(inst, report), 'the archive')
   const figured = readOr(() => figuredRuns(inst, report), 'the archive')
+  const log = readLog(inst, LOG_FILE)
   const ctx = {
-    teamMode, now, log: readLog(join(inst, LOG_FILE)).filter(line => isTime(line?.at)), split: readSplit(opts.transcripts),
+    teamMode, now, log: (log.lines ?? []).filter(line => isTime(line?.at)), logProblem: log.problem, split: readSplit(opts.transcripts),
     totals: settlements.find(s => s.problem) ?? ticketTotals(settlements), statuses, latestProblem: locs.open.length ? undefined : unplaced(archived),
   }
   const openRec = mode === 'router-worker' && locs.open.length ? readBatch(inst, locs.open[0]) : null
@@ -421,7 +449,7 @@ export function collect(inst, opts = {}) {
     timezone: opts.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     project: {
       ...projectName(inst, teamMode),
-      mode: modeProblem ? unavailable(modeProblem) : teamMode ? available(`${mode}${teamMode.status ? ` · ${teamMode.status}` : ''}`, `${MODE_FILE} mode, status`) : derived('specialist', `no ${MODE_FILE}`),
+      mode: modeProblem ? unavailable(modeProblem) : teamMode ? modeField(mode, teamMode.status) : derived('specialist', `no ${MODE_FILE}`),
     },
     quota: readQuota(inst, opts.quota, now),
     milestone: notApplicable('the instance declares no milestone scope'),
@@ -441,7 +469,7 @@ export function collect(inst, opts = {}) {
         { name: 'batch records', path: rec ? rec['batch.json'].rel : `${ARCHIVE}/`, found: Boolean(rec) },
         { name: 'settlement', path: rec?.['settlement.json'].rel ?? 'settlement.json', found: Boolean(rec && present(rec['settlement.json'])) },
       ]),
-      { name: 'tool-activity log', path: LOG_FILE, found: ctx.log.length > 0 },
+      { name: 'tool-activity log', path: LOG_FILE, found: Boolean(ctx.log.length || ctx.logProblem) },
       { name: 'quota', path: opts.quota ? 'quota file (--quota)' : QUOTA_FILE, found: Boolean(opts.quota) || existsSync(join(inst, QUOTA_FILE)) },
       { name: 'transcripts', path: opts.transcripts ? 'session dir (--transcripts)' : 'not given', found: Boolean(ctx.split?.rows) },
       { name: 'owner to-do', path: TODO_FILE, found: existsSync(join(inst, TODO_FILE)) },

@@ -291,7 +291,7 @@ test('a commit.json that is not JSON does not call the kit run a re-run on the c
     assert.ok(html.includes(S.record.ranUnknown))
     assert.doesNotMatch(html, /re-run on the committed tree/)
   }
-  assert.match(evidenceOf(absentPage(t, 'commit.json', COMMITTED)), /Kit re-run on the committed tree/)
+  assert.ok(evidenceOf(absentPage(t, 'commit.json', COMMITTED)).includes(S.record.ranUnknown))
 })
 
 test('a closing commit with a ticket whose close cannot be read is not done, and keeps the count it knows', t => {
@@ -432,7 +432,7 @@ const saidBeside = (name, { records: { commit, abandoned, result } }) => [
   ...(['after.json', 'reviews.json'].includes(name) ? [S.nodeRole.review, `Executor: ${S.nodeRole.review}`] : []),
   ...(name === 'after.json' && abandoned.value?.commitsMade.length ? ['1 ticket', 'committed 1 ticket', 'Commits: 1 ticket', 'Committed: 1 ticket', S.record.archivedAfter(1, null)] : []),
   ...(name !== 'commit.json' && commit.value ? [S.record.ranOnCommitted] : []),
-  ...(['commit.json', 'commits.json'].includes(name) && abandoned.value ? [abandoned.value.next, `Next: ${abandoned.value.next}`] : []),
+  ...(['commit.json', 'commits.json'].includes(name) && abandoned.value ? [abandoned.value.next ?? 'not recorded: abandoned.json next', `Next: ${abandoned.value.next ?? 'not recorded'}`] : []),
   ...(name === 'settlement.json' && !result.value ? ['no worker result yet'] : []),
 ]
 for (const name of [...Object.keys(CLAIMS), 'settlement.json']) for (const [state, [run, more]] of Object.entries(SIBLINGS)) test(`a page with an unreadable ${name} states nothing its readable page does not: ${state}`, t => {
@@ -679,7 +679,6 @@ test('the open batch is listed last opened though its batch.json cannot be read'
 })
 
 const reviewLine = (name, stage, at) => JSON.stringify(seal({ schemaVersion: 1, stage, id: `${name}-1`, reviewer: 'code', outcome: 'accepted', attempt: 1, briefAttempt: 1, at, counted: [], findings: [], tokens: 5 }))
-const editMode = (inst, edit) => { const path = join(inst, 'profiles', 'team-mode.json'); writeFileSync(path, JSON.stringify(edit(JSON.parse(readFileSync(path, 'utf8'))))) }
 const UNPRINTABLE = { toString: 0 }
 function commandOn(t, prepare) {
   let run
@@ -688,17 +687,17 @@ function commandOn(t, prepare) {
     prepare(inst)
     run = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/dashboard.mjs', import.meta.url)), '--instance', inst, '--now', OPTS.now.toISOString()], { encoding: 'utf8' })
     writeFileSync(join(inst, 'profiles', 'team-mode.json'), mode)
-    rmSync(join(inst, 'reviews'), { recursive: true, force: true })
+    for (const folder of ['reviews', 'batches']) rmSync(join(inst, folder), { recursive: true, force: true })
   })
   return run
 }
-for (const [what, edit] of [['mode', mode => ({ ...mode, mode: UNPRINTABLE })], ['project name', mode => ({ ...mode, spec: { ...mode.spec, project: { ...mode.spec?.project, name: UNPRINTABLE } } })]]) test(`a ${what} that cannot be printed leaves a page that says it cannot be shown, with the error, and the stack on standard error`, t => {
-  const run = commandOn(t, inst => editMode(inst, edit))
+test('a batches folder that cannot be read leaves a page that says it cannot be shown, with the error that names it, and the stack on standard error', t => {
+  const run = commandOn(t, inst => { rmSync(join(inst, 'batches'), { recursive: true }); writeFileSync(join(inst, 'batches'), '') })
   assert.equal(run.status, 0, run.stderr)
   assert.match(run.stdout, /<\/html>\s*$/)
-  assert.match(noticeOf(run.stdout), /The dashboard cannot be shown: Cannot convert object to primitive value/)
+  assert.match(noticeOf(run.stdout), /The dashboard cannot be shown: ENOTDIR[^<]*\/batches/)
   assert.doesNotMatch(saidOf(run.stdout), /rw-|router-worker/)
-  assert.match(run.stderr, /^dashboard: The dashboard cannot be shown: TypeError: .* \| at /m)
+  assert.match(run.stderr, /^dashboard: The dashboard cannot be shown: Error: .* \| at /m)
 })
 test('review ledgers whose lines cannot be put in one order cost the later file its rows, and the page names it', t => {
   const run = commandOn(t, inst => {

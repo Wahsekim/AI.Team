@@ -1,5 +1,6 @@
-import { readFileSync, appendFileSync, mkdirSync, lstatSync, realpathSync } from 'node:fs';
+import { readFileSync, mkdirSync, lstatSync, realpathSync } from 'node:fs';
 import { join, resolve, isAbsolute, sep } from 'node:path';
+import { appendToLedger } from './ledger-append.mjs';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { overlap } from './path-grants.mjs';
@@ -16,7 +17,7 @@ const SAID = { [KIND.rejected]: 'was rejected', [KIND['not-obtained']]: 'could n
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 // A line that is not JSON is skipped: these files only grow, and one broken line must not hide the others.
 export const linesOf = path => { let text; try { text = readFileSync(path, 'utf8'); } catch { return []; } return text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean); };
-const append = (path, rows) => { if (rows.length) appendFileSync(path, rows.map(row => JSON.stringify(row) + '\n').join('')); };
+const append = (path, rows) => { if (rows.length) appendToLedger(path, rows.map(row => JSON.stringify(row) + '\n').join('')); };
 
 // Appends a reviewer's final outcome for each ticket of a run, with the saved work it resumed, and returns the escalations it
 // raised. A line already there is not written again, so a judgment that died half-way is judged again without counting twice.
@@ -46,7 +47,7 @@ export function recordOutcomes({ instance, runId, reviewer, outcomes, tickets, a
   // A line lost to a stop after the escalation was written is written by the next run of the same finalization.
   const ledger = exists(join(instance, LEDGER)) ? readFileSync(join(instance, LEDGER), 'utf8') : '';
   const owed = standingOf([...known, ...raised]).filter(entry => names(entry) && outcomes.some(item => same(item.ticket, entry.ticket))).map(escalatedLine).filter(line => !ledger.includes(line));
-  if (owed.length) appendFileSync(join(instance, LEDGER), owed.join(''));
+  if (owed.length) appendToLedger(join(instance, LEDGER), owed.join(''));
   return raised;
 }
 
@@ -100,7 +101,7 @@ export function exhaustion({ instance, runs, at }) {
   const entry = { id, kind: EXHAUSTED, ticket: last.ticket, tickets: [...new Set(runs.map(run => run.ticket))], runIds, paths: [], at };
   mkdirSync(join(instance, 'reviews'), { recursive: true });
   append(join(instance, ESCALATIONS), [entry]);
-  appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} ESCALATED ${id}: ticket ${entry.ticket} ran ${runs.length} times by the engine without a commit: ${runs.map(run => runSaid({ ...run, as: entry.ticket })).join(', ')}. The initial run and two retries are spent; it, a ticket that continues or resumes its work and every ticket that depends on it are blocked until the owner reviews it and runs: team-mode.mjs acknowledge ${id} --instance <instance-root>. Then it may be filed again with a replan, and a further run without a commit escalates it again. Other tickets go on.\n`);
+  appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} ESCALATED ${id}: ticket ${entry.ticket} ran ${runs.length} times by the engine without a commit: ${runs.map(run => runSaid({ ...run, as: entry.ticket })).join(', ')}. The initial run and two retries are spent; it, a ticket that continues or resumes its work and every ticket that depends on it are blocked until the owner reviews it and runs: team-mode.mjs acknowledge ${id} --instance <instance-root>. Then it may be filed again with a replan, and a further run without a commit escalates it again. Other tickets go on.\n`);
   return entry;
 }
 
@@ -157,7 +158,7 @@ export function acknowledgeEscalation({ confirm, atTerminal, ...options }) {
     need(byPerson(atTerminal), 'An escalation is lifted only when the owner types its code at an interactive terminal, with: node kit/scripts/team-mode.mjs acknowledge; nothing was changed');
     const at = new Date().toISOString(), line = { id: body.escalation.id, escalationDigest: body.escalationDigest, acknowledgedAt: at, atTerminal: true };
     append(join(instance, ACKNOWLEDGED), [line]);
-    appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} ESCALATION ${body.escalation.id} ACKNOWLEDGED: ticket ${body.escalation.ticket} may be planned again; confirmed ${AT_TERMINAL}.\n`);
+    appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} ESCALATION ${body.escalation.id} ACKNOWLEDGED: ticket ${body.escalation.ticket} may be planned again; confirmed ${AT_TERMINAL}.\n`);
     return { ...line, stage: 'escalation-acknowledged', digest: digest(line) };
   } catch (error) { return refuse(error); }
 }

@@ -1,6 +1,7 @@
-import { readFileSync, readdirSync, appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { appendToLedger } from './ledger-append.mjs';
 import { digest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { git, gitRun } from './lease.mjs';
@@ -162,8 +163,8 @@ export function recordDelivery({ teamRoot, instanceRoot, runId, state, ref, note
     const body = { schemaVersion: 1, stage: 'batch-delivery', runId, state, ...(ref ? { ref } : {}), ...(note ? { note } : {}), commits: shas.length, evidence, recordedAt: new Date().toISOString() }, line = { ...body, digest: digest(body) };
     lockedIn(instance, () => {
       mayFollow(evidence);
-      appendFileSync(join(instance, ARCHIVE, runId, DELIVERY_FILE), JSON.stringify(line) + '\n');
-      appendFileSync(join(instance, LEDGER), `${body.recordedAt.slice(0, 10)} BATCH ${runId} DELIVERY ${state}${ref ? ` (${plain(ref)})` : ''}: ${evidence.verified ? `verified (${evidence.method}), its ${shas.length} commit(s) are on ${evidence.remoteRef} at ${evidence.tip.slice(0, 8)}` : evidence.by}${note ? `; ${plain(note)}` : ''}.\n`);
+      appendToLedger(join(instance, ARCHIVE, runId, DELIVERY_FILE), JSON.stringify(line) + '\n');
+      appendToLedger(join(instance, LEDGER), `${body.recordedAt.slice(0, 10)} BATCH ${runId} DELIVERY ${state}${ref ? ` (${plain(ref)})` : ''}: ${evidence.verified ? `verified (${evidence.method}), its ${shas.length} commit(s) are on ${evidence.remoteRef} at ${evidence.tip.slice(0, 8)}` : evidence.by}${note ? `; ${plain(note)}` : ''}.\n`);
     }, join(ARCHIVE, runId, DELIVERY_FILE));
     return line;
   } catch (error) {

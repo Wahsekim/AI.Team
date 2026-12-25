@@ -1,5 +1,6 @@
-import { readFileSync, writeFileSync, renameSync, mkdirSync, appendFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
+import { appendToLedger } from './ledger-append.mjs';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { plain, given } from './batch-files.mjs';
 import { Refusal } from './batch-record.mjs';
@@ -98,7 +99,7 @@ export function objectReview({ teamRoot, instanceRoot, reviewer, objection, leas
       const file = objectionFileOf(instance, batch.runId, reviewer, record.briefAttempt), at = new Date().toISOString();
       mkdirSync(dirname(file), { recursive: true }); writeFileSync(`${file}.tmp`, message); renameSync(`${file}.tmp`, file);
       writeKept(instance, entered(kept, reviewer, 'object', { objection: { contested: contested.map(entry => entry.id), objectionDigest, file, at } }));
-      appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} REVIEW ${batch.runId} ${reviewer} OBJECTED: ${contested.map(entry => entry.id).join(', ')}.\n`);
+      appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} REVIEW ${batch.runId} ${reviewer} OBJECTED: ${contested.map(entry => entry.id).join(', ')}.\n`);
       const agent = basename(record.seal.transcript.file).replace(/^agent-|\.jsonl$/g, '');
       return { stage: 'review-objected', runId: batch.runId, reviewer, contested: contested.map(entry => entry.id), objectionDigest, file, message,
         next: `Send the message in ${file}, unchanged and alone, to the same reviewer agent (${agent}) with SendMessage. When it has answered, judge the answer with: rw-batch.mjs review --reviewer ${reviewer} --transcript ${record.seal.transcript.file} --instance <instance-root>; if no answer comes, record that with review --no-answer "<reason>". Either way each contested finding the reviewer does not withdraw or lower goes to the owner` };

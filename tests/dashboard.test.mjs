@@ -679,7 +679,7 @@ test('the ticket shows what a reviewer checks: estimate against settled, command
   assert.match(review, /Verification<\/dt><dd>estimate 50,000 · settled 61,697/)
   assert.match(review, /<code>npm test<\/code> <span class="bad">exit 1<\/span>/)
   assert.match(review, /npm test 2 of 1/)
-  assert.match(review, /Kit re-run on the committed tree[^]*<code>npm test<\/code> <span class="ok">exit 0/)
+  assert.match(review, /Kit run \(whole batch\); whether the committed tree was verified: Unavailable[^]*<code>npm test<\/code> <span class="ok">exit 0/)
   assert.match(review, /security: passed · architect: awaiting verdict/)
   assert.match(review, /<code>cccccccccccc<\/code>/)
   assert.match(review, /no URL pattern/)
@@ -1849,7 +1849,7 @@ test('an instance with no archived business run shows the first screen with one 
 })
 
 // The page of a batch with no externalReviewer record and no external file. Record it again for another change of the page only when a diff of the two pages shows nothing of the external reviewer.
-const NO_EXTERNAL_PAGE = 'sha256:a9dcec7ef5a73b019da07fd68d773d2da416be0895a0898a4dc19c519b629f68'
+const NO_EXTERNAL_PAGE = 'sha256:9291711d0c0f0576010aac5f3cf48e756a978d33907aba3c2538b640bb0dfbf5'
 const KIT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
 const cliPage = inst => [[inst, '<instance>'], [realpathSync(inst), '<instance>'], [KIT, '<kit>'], [realpathSync(KIT), '<kit>']].reduce((html, [dir, mark]) => html.split(dir).join(mark),
   execFileSync(process.execPath, [SCRIPT, '--instance', inst, '--now', NOW.toISOString()], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }))

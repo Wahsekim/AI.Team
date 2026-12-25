@@ -1,5 +1,6 @@
-import { readFileSync, appendFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { appendToLedger } from './ledger-append.mjs';
 import { digest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { oneCommand, byPerson, AT_TERMINAL } from './switch.mjs';
@@ -44,7 +45,7 @@ export function confirmSetup({ confirm, atTerminal, ...options }) {
     need(confirm === body.digest, 'The code does not confirm these setup commands; nothing was changed');
     need(byPerson(atTerminal), `Setup commands are confirmed only when the owner types their code at an interactive terminal, with: ${OWNER_COMMAND}; nothing was changed`);
     const at = new Date().toISOString();
-    appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} SETUP COMMANDS CONFIRMED: ${body.commands.length} command(s) for the next batch that runs them (${body.commands.join(' | ')}); proposal ${body.digest} was confirmed ${AT_TERMINAL}; commands ${body.commandsDigest}.\n`);
+    appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} SETUP COMMANDS CONFIRMED: ${body.commands.length} command(s) for the next batch that runs them (${body.commands.join(' | ')}); proposal ${body.digest} was confirmed ${AT_TERMINAL}; commands ${body.commandsDigest}.\n`);
     const record = { schemaVersion: 1, stage: 'setup-confirmed', commands: body.commands, commandsDigest: body.commandsDigest, proposal: body.digest, confirmedAt: at };
     return { ...record, digest: digest(record) };
   } catch (error) { return refuse(error); }

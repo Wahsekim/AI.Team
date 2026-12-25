@@ -1,6 +1,7 @@
-import { readFileSync, lstatSync, realpathSync, appendFileSync, readdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { readFileSync, lstatSync, realpathSync, readdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { join, resolve, relative, dirname, basename, isAbsolute, sep } from 'node:path';
 import { homedir } from 'node:os';
+import { appendToLedger } from './ledger-append.mjs';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { readBoundary, stateOf } from './write-boundary.mjs';
@@ -326,7 +327,7 @@ export function record({ instance, batch, after, brief, kept, mine }, reviewer, 
   const passed = tickets.filter(item => item.verdict === 'passed').map(item => item.id), rejected = tickets.filter(item => item.verdict === 'rejected');
   const unchecked = tickets.flatMap(item => (item.notChecked ?? []).map(rule => `${rule} on ${item.id}`));
   const words = { accepted: 'ACCEPTED', refused: 'REFUSED', 'not-obtained': 'NOT OBTAINED' }[outcome] + (outcome === 'accepted' ? ', PROVISIONAL' : '');
-  appendFileSync(join(instance, LEDGER), `${at.slice(0, 10)} REVIEW ${batch.runId} ${reviewer} ${words} (attempt ${entry.attempt})${outcome === 'accepted'
+  appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} REVIEW ${batch.runId} ${reviewer} ${words} (attempt ${entry.attempt})${outcome === 'accepted'
     ? `: passed ${passed.join(', ') || 'none'}; rejected ${rejected.map(item => `${item.id} (${item.fails.join(', ')})`).join(', ') || 'none'}${unchecked.length ? `; not checked: ${unchecked.join(', ')}` : ''}`
     : `: ${judged.refusals.map(item => item.code).join(', ')}${outcome === 'not-obtained' ? `; held: ${tickets.map(item => item.id).join(', ')}` : ''}`}.\n`);
   const next = outcome === 'refused' ? `The report was refused (${reason}). Brief ${reviewer} again with: rw-batch.mjs review-brief --reviewer ${reviewer} --instance <instance-root>, and dispatch it once more with that brief ${AS_NEW}`
