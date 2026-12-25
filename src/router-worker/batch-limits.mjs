@@ -1,4 +1,5 @@
 // The token limits that a batch reached, and the limits proposed to the owner.
+import { plain } from './batch-files.mjs';
 
 // A token limit proposed to the owner from what a batch used: a quarter more, rounded up to the next thousand above.
 export const proposedTokens = observed => (Math.floor(observed * 5 / 4000) + 1) * 1000;
@@ -18,9 +19,20 @@ function outputReached(limits, spent, guardian, count) {
     : perTicket(tickets);
 }
 
+// Exits of a command that a time limit stopped (the timeout utility) or that the shell could not run.
+const NOT_JUDGED = [124, 126, 127];
+// The commands a failed check failed on, when none of them judged the work: `stopped` names those that ran to the limit of the
+// checker's call. Empty when another command failed, or a clause whose evidence names none of them.
+function notJudgedBy({ verifier }, stopped) {
+  const listOf = value => Array.isArray(value) ? value : [];
+  const failed = listOf(verifier?.commandsRun).filter(run => run?.exitCode !== 0), commands = [...new Set(failed.map(run => String(run?.command)))];
+  const otherClause = listOf(verifier?.clauses).some(entry => entry?.verdict === 'fail' && !commands.some(command => String(entry.evidence).includes(command)));
+  return !otherClause && failed.every(run => NOT_JUDGED.includes(run?.exitCode) || stopped.includes(run?.command)) ? commands : [];
+}
+
 // Each limit that stopped work in this batch, with what was observed and a proposal for the owner, who decides.
 // Nothing here writes a limit.
-function limitsReached(limits, result, refused) {
+function limitsReached(limits, result, refused, stopped) {
   const report = [], ran = result.results;
   const unmeasured = result.budgetStatus?.unmeasured;
   if (result.budgetGateTripped === true && unmeasured) report.push({ limit: 'outputAllowancePerTicket', observed: null, current: limits.outputAllowancePerTicket, proposal: null,
@@ -28,8 +40,11 @@ function limitsReached(limits, result, refused) {
   else if (result.budgetGateTripped === true && Number.isSafeInteger(result.budgetStatus?.loopSpent)) report.push(outputReached(limits, result.budgetStatus.loopSpent, result.guardianTokens, ran.filter(r => r.workerStatus !== 'skipped').length));
   // The engine retries only a clean execution whose verification failed: such a ticket at the cap ran out of attempts.
   const spent = ran.filter(r => r.attempts >= limits.attemptsPerTicket && r.workerStatus === 'succeeded' && r.verificationStatus === 'failed');
-  if (spent.length) report.push({ limit: 'attemptsPerTicket', observed: Math.max(...spent.map(r => r.attempts)), current: limits.attemptsPerTicket,
-    proposal: limits.attemptsPerTicket < 3 ? { attemptsPerTicket: limits.attemptsPerTicket + 1 } : null, tickets: spent.map(r => r.ticket) });
+  const unjudged = new Map(spent.map(r => [r, notJudgedBy(r, stopped)]).filter(([, commands]) => commands.length)), judged = spent.filter(r => !unjudged.has(r));
+  const attempts = (list, rest) => ({ limit: 'attemptsPerTicket', observed: Math.max(...list.map(r => r.attempts)), current: limits.attemptsPerTicket, ...rest, tickets: list.map(r => r.ticket) });
+  if (judged.length) report.push(attempts(judged, { proposal: limits.attemptsPerTicket < 3 ? { attemptsPerTicket: limits.attemptsPerTicket + 1 } : null }));
+  if (unjudged.size) report.push(attempts([...unjudged.keys()], { proposal: null,
+    note: `${[...new Set([...unjudged.values()].flat())].map(plain).join(', ')} was stopped at a time limit or could not run, so the check did not judge the work; another attempt would meet the same cause, and nothing is proposed from it` }));
   // A refused command that is a confirmed one in another form (no "cd" to the product root, or a bare "cd") needs no new limit.
   for (const command of refused) {
     const bare = command.replace(/^\s*cd\s+("[^"]*"|\S+)\s*&&\s*/, '').trim(), form = limits.allowedCommands.includes(bare) || /^cd(\s|$)/.test(bare);

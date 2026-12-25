@@ -200,6 +200,24 @@ test('a value the owner declined is not proposed again; a higher one is, and nam
   assert.match(second.decisions[0].reason, /declined authorizationPerTicket 301000 in to-do 1/);
 });
 
+test('a declined value is proposed again once the limit itself changed, and names the answer; one the limits in force reach is not', async t => {
+  const f = live(t), setTicket = value => editLimits(f, limits => ({ ...limits, [TICKET]: value })), again = runId => settledAt(f, runId, [TICKET, 170000, 213000]).join();
+  settledAt(f, 'RUN-1', [TICKET, 180000, 226000]); answerPrompt(f.root, 'todo 1: 1=no');
+  assert.match(again('RUN-2'), /^No owner to-do was recorded.*declined authorizationPerTicket 226000 in to-do 1/);
+  setTicket(240000); assert.match(again('RUN-3'), /^No owner to-do was recorded/, 'an older batch settled late asks for less than the limit is'); assert.equal(items(f).length, 1);
+  setTicket(190000); assert.match(again('RUN-4'), /recorded this as owner to-do 2/);
+  const reason = items(f)[1].decisions[0].reason; assert.match(reason, /declined authorizationPerTicket 226000 in to-do 1/);
+  answerPrompt(f.root, 'todo 2: 1=no'); assert.match(again('RUN-5'), /^No owner to-do was recorded.*declined authorizationPerTicket 213000 in to-do 2/, 'the new answer stands for the new limit');
+});
+
+test('a declined further attempt is not proposed again until the attempts allowed change', async t => {
+  const f = live(t), propose = (runId, attempts) => settledAt(f, runId, ['attemptsPerTicket', attempts, attempts + 1]).join();
+  propose('RUN-1', 1); answerPrompt(f.root, 'todo 1: 1=no');
+  for (const runId of ['RUN-2', 'RUN-3']) assert.match(propose(runId, 1), /^No owner to-do was recorded.*declined attemptsPerTicket 2 in to-do 1/);
+  assert.equal(items(f).length, 1);
+  editLimits(f, limits => ({ ...limits, attemptsPerTicket: 2 })); assert.match(propose('RUN-4', 2), /recorded this as owner to-do 2/);
+});
+
 test('an accepted value that did not reach the limits is proposed again', async t => {
   const f = live(t); settledAt(f, 'RUN-1', [TICKET, 210000, 263000]); answerPrompt(f.root, 'todo 1: accept');
   settledAt(f, 'RUN-2', [TICKET, 210000, 263000]); assert.equal(items(f).length, 2);

@@ -465,7 +465,7 @@ test('after reports, and does not change, each limit that stopped work: the outp
       note: 'a confirmed command, or a cd, in a form the hook does not accept; no limit change is needed. Workers run each command exactly as listed, from the product root' }))]);
   assert.equal(f.read('profiles/team-mode.json'), profile, 'nothing writes the limits');
   assert.deepEqual(JSON.parse(f.read(LIMITS_PROPOSAL)), { outputAllowancePerTicket: 36000, attemptsPerTicket: 2 }, 'the proposals, as team-mode.mjs limits takes them');
-  assert.ok(closed.next.includes(`A change of limits is proposed in ${LIMITS_PROPOSAL}. The owner decides; to apply it, type in a separate interactive terminal (a ! command inside Claude Code is not one): cd ${f.root} && node kit/scripts/team-mode.mjs limits ${LIMITS_PROPOSAL} --instance .`), JSON.stringify(closed.next));
+  assert.ok(closed.next.includes(`A change of limits is proposed in ${LIMITS_PROPOSAL}. The owner decides, and a value the owner declined before gets no new to-do; to apply it, type in a separate interactive terminal (a ! command inside Claude Code is not one): cd ${f.root} && node kit/scripts/team-mode.mjs limits ${LIMITS_PROPOSAL} --instance .`), JSON.stringify(closed.next));
   assert.equal(proposeLimits({ teamRoot: f.kit, instanceRoot: f.root, limits: JSON.parse(f.read(LIMITS_PROPOSAL)) }).errors, undefined, 'the command accepts the file');
   // The ceiling is the tickets' allowances plus the Guardian's share: the proposal is for the share that ran out.
   const closeAgain = result => { writeFileSync(join(f.root, AFTER_FILE), JSON.stringify({ stage: 'batch-closing', runId: f.open.runId, claimedAt: '2000-01-01T00:00:00.000Z' }));

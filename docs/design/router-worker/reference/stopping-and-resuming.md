@@ -242,6 +242,17 @@ terminal. Four mechanisms hold that:
   and `proposal`: a LIMITS.json fragment the owner may confirm. A token value
   is proposed as the next thousand above 1.25 times what was observed; an
   attempts value as one more, up to 3; a refused command gets no proposal.
+  A ticket whose check did not judge its work gets no proposal of a further
+  attempt either: it stands in an `attemptsPerTicket` entry of its own, with
+  `proposal: null` and a `note` that names the command. That is the case when
+  every command the checker reports as failed could not run (exit 126 or 127),
+  was stopped by the timeout utility (exit 124), or ran to the limit of the
+  checker's call (600 s). The last is read from the hook's log: every run of
+  that command in the batch that did not exit 0 lasted 600 s or more and left no
+  exit code or that of a killed command (124, 137, 143). The log does not say
+  which ticket a run was for, so one run that failed in another way keeps the
+  proposal. So does a failed acceptance clause whose evidence does not name one
+  of those commands, and a record that does not show the cause.
   When the output ceiling stopped the batch, the proposal is for the share used
   most against its limit: `guardianOutputShare` from the engine's
   `guardianTokens`, or `outputAllowancePerTicket` from the rest per ticket. A
