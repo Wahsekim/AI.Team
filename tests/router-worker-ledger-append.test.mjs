@@ -69,16 +69,26 @@ const HELPER = 'src/router-worker/ledger-append.mjs';
 // Not a ledger: the .gitignore of the instance, whose text that writer reads anyway.
 const OTHER_FILES = ['src/dashboard/todo-store.mjs'];
 const SCRIPT_APPENDS = /\bappendFile(Sync)?\b|\bcreateWriteStream\b|\bflags?:\s*['"`]a|\bopen(Sync)?\([^)]*,\s*['"`]a/, SHELL_APPENDS = />>.*(pm-decisions|lifecycle\.md|\.jsonl)/;
-const appends = (file, text) => text.split('\n').flatMap((line, i) => ((/\.(mjs|cjs|js)$/.test(file) ? SCRIPT_APPENDS : SHELL_APPENDS).test(line) ? [`${file}:${i + 1}`] : []));
+// The one append of the shell helper itself.
+const SHELL_HELPER = { file: 'scripts/watchdog/watchdog-loop.sh', line: `printf '%s%s\\n' "$lead" "$1" >> "$LOG"` };
+// The names a shell file gives a ledger's path.
+const ledgerNames = text => [...text.matchAll(/\b(\w+)=\S*(?:pm-decisions|lifecycle\.md|\.jsonl)/g)].map(([, name]) => name);
+function appends(file, text) {
+  const script = /\.(mjs|cjs|js)$/.test(file), names = script ? [] : ledgerNames(text);
+  const hits = line => script ? SCRIPT_APPENDS.test(line) : SHELL_APPENDS.test(line) || names.some(name => new RegExp(`>>\\s*"?\\$(${name}\\b|\\{${name}\\b)`).test(line));
+  return text.split('\n').flatMap((line, i) => (hits(line) && !(file === SHELL_HELPER.file && line.trim() === SHELL_HELPER.line) ? [`${file}:${i + 1}`] : []));
+}
 
 test('no file under src/ or scripts/ appends to a ledger without the helper', () => {
   const files = ['src', 'scripts'].flatMap(top => readdirSync(join(ROOT, top), { recursive: true }).map(name => join(top, name))).filter(name => /\.(mjs|cjs|js|sh|py)$/.test(name) && name !== HELPER && !OTHER_FILES.includes(name));
   assert.ok(files.length > 100);
   assert.deepEqual(files.flatMap(file => appends(file, readFileSync(join(ROOT, file), 'utf8'))), [],
-    `Append to a ledger with appendToLedger of ${HELPER}: it starts a new line when the file does not end with one. A file that is no ledger goes in OTHER_FILES with its reason`);
+    `Append to a ledger with appendToLedger of ${HELPER}: it starts a new line when the file does not end with one; in the watchdog's shell, with its log_line. A file that is no ledger goes in OTHER_FILES with its reason`);
 });
 test('the check of the appends sees each way to append', () => {
   for (const line of ["appendFileSync(path, 'x\\n')", "await fs.promises.appendFile(path, line)", "createWriteStream(path)", "writeFileSync(path, line, { flag: 'a' })", "openSync(path, 'a')"]) assert.deepEqual(appends('src/x.mjs', `\n${line}`), ['src/x.mjs:2'], line);
   assert.deepEqual(appends('scripts/x.sh', 'echo "$line" >> "$ROOT/pm-decisions.md"'), ['scripts/x.sh:1']);
+  for (const target of ['"$LOG"', '$LOG', '"${LOG}"', '"${LOG:-x}"']) assert.deepEqual(appends('scripts/x.sh', `LOG="$HOME/x.jsonl"\nprintf x >> ${target}`), ['scripts/x.sh:2'], target);
+  assert.deepEqual(appends('scripts/x.sh', 'LOG="$HOME/x.jsonl"\nOUT="$HOME/x.log"\nprintf x >> "$OUT"\nprintf x >> "$LOG_DIR"'), []);
   assert.deepEqual(appends('src/x.mjs', "appendToLedger(path, 'x\\n')"), []);
 });

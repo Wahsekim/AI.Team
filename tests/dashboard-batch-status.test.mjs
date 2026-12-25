@@ -536,9 +536,9 @@ test('a batch that cannot be shown carries the error in its entry of the list, t
   }
 })
 test('a batch of the list that cannot be drawn is named in the list, and the batch shown stays', t => {
-  const { html } = containedPage(t, 'batch.json', record => ({ ...record, openedAt: 'yesterday' }), [RUNS[0], archived({ runId: 'rw-broken', openedAt: opened(9) })])
+  const { html } = containedPage(t, 'settlement.json', resealedFile(record => ({ ...record, reason: { toString: 0 } })), [RUNS[0], archived({ runId: 'rw-broken', openedAt: opened(9), settlement: 'not-metered' })])
   assert.match(html, /data-run="rw-clean"/)
-  assert.match(card(html, 'rw-broken'), /Batch records: unknown \([^<]*batches\/rw-broken cannot be shown: Invalid time value/)
+  assert.match(card(html, 'rw-broken'), /Batch records: unknown \([^<]*batches\/rw-broken cannot be shown: Cannot convert object to primitive value/)
 })
 test('a run the figures cannot take leaves no figure, and the reason names it', t => {
   const failedFirst = archived({ runId: 'rw-broken', openedAt: opened(20), results: [{ ...FAILED[0], needsFixRetest: false }], afterTickets: [{ id: 'T-1', status: 'not-passed', changedPaths: [] }], committed: [] })

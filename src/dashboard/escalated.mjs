@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { ESCALATIONS, ACKNOWLEDGED, numberedEscalations } from '../router-worker/escalations.mjs'
-import { available, derived, unavailable } from './model.mjs'
+import { available, derived, isTime, unavailable } from './model.mjs'
 
 const REVIEW = new Map([
   ['second-rejection', { title: tk => `Review rejected ${tk} again`, said: 'was rejected' }],
@@ -37,7 +37,7 @@ function todo({ number, entry }) {
       { text: 'Tell the PM that the ticket may be planned again. This to-do leaves the page by itself.' },
     ],
     ...(found.length && { message: found.map(item => `${say(item.runId)} · ${say(item.ticket)} · ${say(item.reviewer)} · ${say(item.outcome)}: ${item.finding}`).join('\n') }),
-    askedAt: text(entry.at) && !Number.isNaN(Date.parse(entry.at)) ? entry.at : null,
+    askedAt: isTime(entry.at) ? entry.at : null,
   }
 }
 

@@ -49,6 +49,13 @@ HB_FILE="$HB_DIR/${session_id}.heartbeat"
 PID_FILE="$HB_DIR/${session_id}.watchdog-pid"
 LOG="$HOME/.claude/hang-log.jsonl"
 
+log_line() {
+    local lead=""
+    # A last line cut short keeps its line: this one starts on the next.
+    if [ -n "$(tail -c 1 "$LOG" 2>/dev/null)" ]; then lead=$'\n'; fi
+    printf '%s%s\n' "$lead" "$1" >> "$LOG"
+}
+
 started_at=$(date +%s)
 
 while true; do
@@ -56,8 +63,8 @@ while true; do
 
     # Self-terminate if max lifetime reached.
     if [ $((now - started_at)) -gt "$MAX_LIFETIME_SECONDS" ]; then
-        printf '{"ts":"%s","session_id":"%s","event":"watchdog_max_lifetime"}\n' \
-            "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$session_id" >> "$LOG"
+        log_line "$(printf '{"ts":"%s","session_id":"%s","event":"watchdog_max_lifetime"}' \
+            "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$session_id")"
         rm -f "$PID_FILE"
         exit 0
     fi
@@ -91,8 +98,8 @@ while true; do
 
     if [ "$age" -gt "$THRESHOLD_SECONDS" ]; then
         ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-        printf '{"ts":"%s","session_id":"%s","age_seconds":%d,"threshold":%d,"event":"heartbeat_stale"}\n' \
-            "$ts" "$session_id" "$age" "$THRESHOLD_SECONDS" >> "$LOG"
+        log_line "$(printf '{"ts":"%s","session_id":"%s","age_seconds":%d,"threshold":%d,"event":"heartbeat_stale"}' \
+            "$ts" "$session_id" "$age" "$THRESHOLD_SECONDS")"
 
         if command -v osascript >/dev/null 2>&1; then
             osascript -e "display notification \"Session ${session_id} hung for ${age}s - check Claude Code\" with title \"Claude Code watchdog\" sound name \"Funk\"" 2>/dev/null || true

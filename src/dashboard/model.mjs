@@ -121,6 +121,9 @@ const make = (state, value, source, reason) => ({ state, value, source, reason }
 const recorded = (state, value, source) => (value === undefined || Number.isNaN(value) ? make('unavailable', null, source, `not recorded: ${source}`) : make(state, value, source, null))
 export const available = (value, source) => recorded('available', value, source)
 export const derived = (value, source) => recorded('derived', value, source)
+export const isTime = value => typeof value === 'string' && !Number.isNaN(Date.parse(value))
+// A time read from a file. Formatting one that is no time throws, so it is unavailable, and `source` names its file.
+export const timeOf = (value, source) => (value === undefined || isTime(value) ? available(value, source) : unavailable(`${source} is not a time`, source))
 export const counting = (source, reason) => make('counting', null, source, reason)
 export const stale = (value, source, reason) => make('stale', value, source, reason)
 export const notApplicable = reason => make('not-applicable', null, null, reason)

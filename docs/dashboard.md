@@ -560,7 +560,8 @@ File format (`--quota` takes the same):
                "seven_day": { "used_percentage": 12, "resets_at": "2026-11-28T08:00:00Z" } } }
 ```
 
-`resets_at` takes an ISO string or epoch seconds. A sample older than 5
+`resets_at` takes an ISO string or epoch seconds. When it or `sampled_at` is no
+time, the band is unavailable and names the file. A sample older than 5
 minutes at collection renders as "Stale" with its sampling time. Before any
 sample the file holds the owner's answer instead:
 `{ "source": "wired", "decided_at": "…" }` or
@@ -613,7 +614,7 @@ times cannot be read is placed by the opening time at the end of its run id,
 then by the time in `abandoned.json`, `commit.json` or `settlement.json`. File
 modification times are never used. Only an instance whose `profiles/team-mode.json` says
 `router-worker` gets the batch view. When that file cannot be read, or its `mode`
-is not text, the page names it and the error in place of the batch view, and
+is there and is not text, the page names it and the error in place of the batch view, and
 claims no mode. A `status` or project name that is not text costs only itself.
 
 A batch record that is not a valid JSON object is named under Batch records, in Batch
@@ -622,12 +623,17 @@ count that needs it is `?`, and a phase, a ticket status or a step that needs it
 reads "Unavailable". No clock runs on a state the record might have ended, and
 no other record stands in for its time or its next step. An absent record
 still means its step was not reached. When the `batch.json` of the batch to show
-cannot be read, the reason takes the place of the batch view. An archived
-`batch.json` that gives the run id of another folder, and differs from the
-`batch.json` there, is named under its own folder and does not hide the other batch.
+cannot be read, the reason takes the place of the batch view. An archive
+folder without a `batch.json` is named too. An archived `batch.json` that gives the
+run id of another folder is named under its own folder and does not hide the other
+batch. A whole copy of a folder is the same batch and is listed once.
+
+A time that is no time makes the figures that need it unavailable, and the reason
+names its file.
 
 The tool-activity log, `agents/lifecycle.md`, `profiles/project.md` and a
-`delivery.jsonl` that cannot be read are named in the part that needs them. A
+`delivery.jsonl` that cannot be read are named in the part that needs them. One
+torn or changed line in `delivery.jsonl` makes the delivery state unavailable. A
 field a record does not hold reads "not recorded". When `batches/` itself cannot
 be read, the page cannot be shown and says so with its path.
 

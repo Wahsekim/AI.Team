@@ -13,7 +13,7 @@ import { collect } from '../src/dashboard/collect.mjs'
 import { render } from '../src/dashboard/render.mjs'
 import { kitWatch } from '../src/dashboard/kit-marker.mjs'
 import { digest } from '../src/loop/contracts.mjs'
-import { archived as archivedRun, ticketCalls as archiveCalls, writeArchive } from './fixtures/router-worker/archive.mjs'
+import { archived as archivedRun, seal, ticketCalls as archiveCalls, writeArchive } from './fixtures/router-worker/archive.mjs'
 
 const FIXTURES = fileURLToPath(new URL('./fixtures/dashboard/', import.meta.url))
 const SCRIPT = fileURLToPath(new URL('../scripts/dashboard.mjs', import.meta.url))
@@ -32,6 +32,7 @@ function instance(name = 'rw-instance') {
 const LOG = '.claude/rw-write-boundary.log.jsonl'
 const EXEC = 'sample-project-worker-exec', CHECK = 'sample-project-worker-check', GUARD = 'sample-project-worker-guard'
 const batchFile = (inst, file) => join(inst, 'batches', RUN, file)
+const deliveryLine = (runId, state, ref) => `${JSON.stringify(seal({ schemaVersion: 1, stage: 'batch-delivery', runId, state, ref, recordedAt: '2026-11-24T17:50:00.000Z' }))}\n`
 const readJSON = path => JSON.parse(readFileSync(path, 'utf8'))
 const editJSON = (path, edit) => writeFileSync(path, JSON.stringify(edit(readJSON(path)), null, 2))
 const page = (inst, opts = {}) => render(collect(inst, { ...OPTS, ...opts }))
@@ -378,7 +379,7 @@ test('the batch shows the last delivery step deliver recorded for its commits, o
   assert.doesNotMatch(page(inst), /<dt>Delivery/)
   writeFileSync(batchFile(inst, 'commits.json'), JSON.stringify({ runId: RUN, commits: [{ ticket: 'T-1', sha: 'a'.repeat(40) }] }))
   assert.match(page(inst), /no delivery recorded yet: rw-batch\.mjs deliver/)
-  writeFileSync(batchFile(inst, 'delivery.jsonl'), [{ state: 'pushed', ref: 'origin/work' }, { state: 'merged', ref: '!7' }].map(line => JSON.stringify(line)).join('\n') + '\n')
+  writeFileSync(batchFile(inst, 'delivery.jsonl'), deliveryLine(RUN, 'pushed', 'origin/work') + deliveryLine(RUN, 'merged', '!7'))
   assert.equal(collect(inst, OPTS).batch.value.delivery.value, 'merged · !7')
   assert.match(page(inst), /<dt>Delivery<\/dt><dd><span class="field" data-state="available">merged · !7</)
 })
@@ -1546,7 +1547,7 @@ test('review, closing commit and delivery are steps of the batch, each with its 
   assert.match(stepPanel(html, 'delivery'), /no delivery recorded yet: rw-batch\.mjs deliver/)
   const verdict = (reviewer, value) => ({ reviewer, attempt: 3, outcome: 'accepted', tickets: [{ id: 'T-1', verdict: value }] })
   editJSON(join(inst, 'batches', RUN2, 'reviews.json'), r => ({ ...r, entries: [...r.entries, verdict('architect', 'passed')] }))
-  writeFileSync(join(inst, 'batches', RUN2, 'delivery.jsonl'), `${JSON.stringify({ state: 'pushed', ref: 'origin/work' })}\n`)
+  writeFileSync(join(inst, 'batches', RUN2, 'delivery.jsonl'), deliveryLine(RUN2, 'pushed', 'origin/work'))
   assert.deepEqual(steps(page(inst)), { review: 'done', commit: 'done', delivery: 'running' })
   assert.match(page(inst), /data-select-node="delivery"[^]*?<span class="node-state">pushed<\/span>/, 'the node says the state deliver recorded')
   editJSON(join(inst, 'batches', RUN2, 'reviews.json'), r => ({ ...r, entries: [...r.entries, { reviewer: 'architect', attempt: 4, outcome: 'refused', tickets: [] }] }))
@@ -1555,7 +1556,7 @@ test('review, closing commit and delivery are steps of the batch, each with its 
     editJSON(join(inst, 'batches', RUN2, 'reviews.json'), r => ({ ...r, entries: [...r.entries, verdict('architect', final)] }))
     assert.equal(steps(page(inst)).review, 'failed', final)
   }
-  writeFileSync(join(inst, 'batches', RUN2, 'delivery.jsonl'), `${JSON.stringify({ state: 'merged', ref: '!7' })}\n`)
+  writeFileSync(join(inst, 'batches', RUN2, 'delivery.jsonl'), deliveryLine(RUN2, 'merged', '!7'))
   assert.equal(steps(page(inst)).delivery, 'done')
 })
 

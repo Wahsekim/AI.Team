@@ -1,6 +1,6 @@
 // One batch ticket, derived from the batch records (spec §2.3 and default 5).
 // Pure: every input is already parsed; `run` is built by collect.mjs.
-import { available, derived, counting, notApplicable, unavailable, hasValue } from './model.mjs'
+import { available, derived, counting, notApplicable, timeOf, unavailable, hasValue } from './model.mjs'
 import { checkerCalled } from '../router-worker/run-args.mjs'
 import { answeredBy } from './external.mjs'
 
@@ -256,7 +256,7 @@ function commitNode(c) {
     event: {
       atKind: 'record',
       text: commit ? 'Committed' : run.abandoned ? 'Batch archived' : c.commitProblem ? 'Unavailable' : run.after ? 'Batch closed' : 'No event',
-      at: run.abandoned ? available(run.abandoned.archivedAt, 'abandoned.json archivedAt') : run.after ? available(run.after.closedAt, 'after.json closedAt') : c.notClosed,
+      at: run.abandoned ? timeOf(run.abandoned.archivedAt, 'abandoned.json archivedAt') : run.after ? timeOf(run.after.closedAt, 'after.json closedAt') : c.notClosed,
     },
     elapsedMs: notApplicable('kit step'),
     tokens: notApplicable('kit step, no model call'), outputTokens: notApplicable('kit step, no model call'),
