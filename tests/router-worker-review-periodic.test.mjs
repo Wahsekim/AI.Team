@@ -582,8 +582,11 @@ test('before refuses a run id that a finished review has, names the review and l
   assert.equal((await take('run-of-its-own')).errors, undefined);
 });
 
-test('a run id is refused while a review ledger cannot be read, since a review may have it', t => {
-  const f = team(t); mkdirSync(join(f.root, 'reviews'), { recursive: true }); writeFileSync(join(f.root, 'reviews/scan.jsonl'), '{"id":"run-own","reviewer":"arch\n');
-  assert.throws(() => DRAFT_CHECKS.runId({ instance: f.root, runId: 'run-own' }), error => /cannot be told, since reviews\/scan\.jsonl cannot be read \(.*restore that file/.test(refusal({ errors: [error] })?.reason ?? error.message));
-  rmSync(join(f.root, 'reviews/scan.jsonl')); assert.doesNotThrow(() => DRAFT_CHECKS.runId({ instance: f.root, runId: 'run-own' }));
+test('a review ledger that cannot be parsed still refuses the ids it names, and no other', t => {
+  const f = team(t), check = runId => DRAFT_CHECKS.runId({ instance: f.root, runId }); mkdirSync(join(f.root, 'reviews'), { recursive: true });
+  for (const text of ['{"id":"scan-1","reviewer":"arch\n', '{"id":"scan-1"}\n{"n":1e999}\n']) {
+    writeFileSync(join(f.root, 'reviews/scan.jsonl'), text);
+    for (const same of ['scan-1', 'SCAN-1']) assert.throws(() => check(same), /is the id of a review recorded in reviews\/scan\.jsonl/);
+    assert.doesNotThrow(() => check('run-own'));
+  }
 });

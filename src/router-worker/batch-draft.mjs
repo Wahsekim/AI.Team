@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { bytesDigest } from '../loop/contracts.mjs';
 import { quotable, searchScriptOf, UNQUOTABLE } from './write-boundary.mjs';
@@ -110,9 +111,9 @@ export const DRAFT_CHECKS = {
   },
   runId: ({ instance, runId }) => {
     need(typeof runId === 'string' && RUN_ID.test(runId) && !exists(join(instance, ARCHIVE, runId)), `The run id ${plain(runId)} is not a plain identifier of at most 64 characters${given(runId, 64)}, or a batch of that id was already closed; give another "runId"`);
-    // A review keeps its briefs by its id alone, so a batch of that id would write over them.
-    const same = id => String(id).toLowerCase() === runId.toLowerCase(), ledgers = linesByKind(instance), review = ledgers.find(({ lines }) => lines?.some(line => same(line.id))), damaged = ledgers.find(({ problem }) => problem);
-    need(!damaged, `Whether a review has the run id ${runId} cannot be told, since ${damaged?.file} cannot be read (${damaged?.problem}); restore that file, then run the command again`);
+    // A review keeps its briefs by its id alone, so a batch of that id would write over them. A ledger that cannot be parsed
+    // is searched as text: damage in the scan's, which holds no batch otherwise, must not stop them all.
+    const id = runId.toLowerCase(), named = ({ file, lines }) => lines ? lines.some(line => String(line.id).toLowerCase() === id) : readFileSync(join(instance, file), 'utf8').toLowerCase().includes(`"${id}"`), review = linesByKind(instance).find(named);
     need(!review && !exists(join(instance, 'reviews', 'briefs', runId)), `The run id ${runId} is the id of a review${review ? ` recorded in ${review.file}` : ` whose briefs are in reviews/briefs/${runId}`}: the briefs of this batch would replace the ones that review keeps. Nothing was started; give another "runId"`);
   },
   // In before, the first check of checkOnlySource.
