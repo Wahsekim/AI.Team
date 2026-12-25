@@ -42,7 +42,7 @@ test('a reviewer call over its authorization is recorded and puts the batch in r
   assert.equal(settled.status, 'review', 'the overrun alone puts the batch in review');
   assert.deepEqual(settled.limits, [{ limit: 'authorizationPerReviewerCall', observed: 350000, current: 300000, proposal: { authorizationPerReviewerCall: 438000 }, reviews: [{ reviewer: 'security', attempt: 1 }] }]);
   assert.match(f.ledger(), /SETTLED \(review\): 36040 token\(s\) on 2 ticket\(s\) of 400000 authorized, Guardian 5010; review 390000 token\(s\) on 2 reviewer call\(s\) of 300000 authorized each, over: security attempt 1;/);
-  assert.match(f.ledger(), /No review of the batch is open: "review" here says that the settlement proposes authorizationPerReviewerCall 300000 to 438000\. What waits is the owner's decision on the limit: the PM shows the owner the to-do that settle records for it\. The next batch does not wait for that decision\.\n/);
+  assert.match(f.ledger(), /No review of the batch is open: "review" here says that the settlement proposes authorizationPerReviewerCall 300000 to 438000\. What waits is the owner's decision on the limit: the PM shows the owner the to-do that settle names for it; a value the owner declined before gets none\. The next batch does not wait for that decision\.\n/);
   assert.deepEqual(settled.upkeep.coaching.triggers, [{ code: 'LIMIT_REACHED', detail: 'authorizationPerReviewerCall' }], 'a limit reached is a coaching trigger');
   assert.equal(git(f.product, 'rev-parse', 'HEAD').trim(), head, 'nothing is undone'); assert.deepEqual(committed.commits.map(commit => commit.ticket), ['US-01', 'US-02']);
 });

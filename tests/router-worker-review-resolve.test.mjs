@@ -1,6 +1,6 @@
 // ADR 0011, decisions 14 and 15, with the owner's answer of 2026-11-20 (decision 15 also for a review not obtained):
 // resolve saves each held ticket as a patch, removes it from the work tree, runs the verification commands again
-// when a later ticket is still to be committed, and commit takes its plan from the resolution.
+// on what is still to be committed, and commit takes its plan from the resolution.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync, existsSync, rmSync, mkdirSync, appendFileSync, chmodSync, mkdtempSync } from 'node:fs';
@@ -83,20 +83,40 @@ test('when a command fails after the removal, every ticket after the first remov
   assert.match(f.ledger(), /COMMITTED on \S+: 1 commit\(s\).*; the kit did not verify the committed tree \(--not-verified: ran the commands on the planned commits: all passed\)\. Nothing was pushed\./);
 });
 
-test('a review held the last ticket, so the commands did not run again on what is left: commit refuses it, and commits it with --not-verified and the reason', async t => {
-  const { f, open } = await rejected(t, { commands: ['pwd'] }, TICKETS.slice(0, 2));
+test('a review held the last ticket: the commands run again on what is left, and commit takes it with no exception', async t => {
+  const { f } = await rejected(t, { commands: ['pwd'] }, TICKETS.slice(0, 2));
   const resolved = f.resolve();
   assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
-  assert.deepEqual([removedOf(resolved), resolved.verification.ran, resolved.commits.map(commit => commit.ticket)], [[['US-02', 'rejected']], false, ['US-01']]);
+  assert.deepEqual([removedOf(resolved), resolved.verification.ran, resolved.verification.failed, resolved.commits.map(commit => commit.ticket)], [[['US-02', 'rejected']], true, false, ['US-01']]);
+  assert.match(refusal(f.commit(REASON)).reason, /^The kit verified the tree this batch would commit, so --not-verified has nothing to except/);
+  const done = f.commit();
+  assert.equal(done.errors, undefined, JSON.stringify(done.errors));
+  assert.deepEqual(done.commits.map(commit => commit.ticket), ['US-01']);
+  assert.deepEqual(done.verification, { committedTree: 'verified', after: 'passed', resolve: 'passed' });
+});
+
+test('every ticket after the rejected one waits on it: the commands run again on the earlier one', async t => {
+  const { f } = await rejected(t, { commands: ['pwd'] }, [TICKETS[0], TICKETS[1], { ...TICKETS[2], dependsOn: ['US-02'] }]);
+  const resolved = f.resolve();
+  assert.deepEqual([removedOf(resolved), resolved.verification.ran], [[['US-02', 'rejected'], ['US-03', 'dependency-held']], true]);
+  assert.equal(f.commit().verification.committedTree, 'verified');
+});
+
+test('the commands fail on what is left once the last ticket is held: commit refuses it with the whole way out, and commits it with --not-verified and the reason', async t => {
+  const { f, open } = await rejected(t, { commands: ['test -e src/authz.js'] }, TICKETS.slice(0, 2));
+  const resolved = f.resolve();
+  assert.equal(resolved.errors, undefined, JSON.stringify(resolved.errors));
+  assert.deepEqual([removedOf(resolved), resolved.verification.failed, resolved.commits.map(commit => commit.ticket)], [[['US-02', 'rejected']], true, ['US-01']]);
   const start = headOf(f), refused = refusal(f.commit())?.reason;
   assert.match(refused, /^The kit did not verify the tree this batch would commit \(tickets were held after the kit last ran the commands, which did not run again, or did not pass, on what is left\)/);
   assert.match(refused, /yourself on a tree that holds only the planned commits.*rw-batch\.mjs commit --instance <instance-root> --not-verified ".*rw-batch\.mjs abort --instance <instance-root>/, 'it names both ways out');
+  assert.match(refused, /one line, at most 200 characters, no space at either end/, 'and the form of the reason');
   assert.equal(headOf(f), start, 'the refused commit committed nothing');
   assert.ok(existsSync(join(f.root, 'rw-batch.json')) && !existsSync(join(f.root, 'batches', open.runId)), 'and archived nothing');
   const done = f.commit(REASON);
   assert.equal(done.errors, undefined, JSON.stringify(done.errors));
   assert.deepEqual(done.commits.map(commit => commit.ticket), ['US-01']);
-  assert.deepEqual(done.verification, { committedTree: 'not-verified', reason: 'tickets were held after the kit last ran the commands, which did not run again, or did not pass, on what is left', exception: REASON, after: 'passed', resolve: 'not-run' });
+  assert.deepEqual(done.verification, { committedTree: 'not-verified', reason: 'tickets were held after the kit last ran the commands, which did not run again, or did not pass, on what is left', exception: REASON, after: 'passed', resolve: 'failed' });
   assert.deepEqual(JSON.parse(f.read(`batches/${open.runId}/commit.json`)).verification, done.verification, 'the archived record keeps the reason');
 });
 

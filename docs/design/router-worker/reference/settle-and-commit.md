@@ -318,7 +318,8 @@ a command"). It pushes nothing.
   tree that already held a path
   outside the commits, the batch was closed, or resolved, by an earlier kit that did
   not record one of those, or tickets were held after
-  the last run and what is left was not run alone. The facts are beside it:
+  the last run and the commands did not pass on what is left, or an earlier
+  kit did not run them there. The facts are beside it:
   `verification.after` (`passed` or `not-run`) and, for a reviewed batch,
   `verification.resolve` (`passed`, `failed` or `not-run`).
 - **A tree the kit did not verify** is refused: `commit` commits nothing and

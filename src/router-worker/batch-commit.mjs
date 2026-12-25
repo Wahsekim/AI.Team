@@ -75,7 +75,7 @@ function decided({ teamRoot, instanceRoot, notVerified }) {
   // ADR 0010, amendment of 2026-12-15: a tree the kit did not verify is committed only with the PM's reason, and no other tree takes one.
   const unverified = plan.length > 0 && !verified;
   need(unverified === (notVerified !== undefined), unverified
-    ? `The kit did not verify the tree this batch would commit (${plain(verification.reason)}); nothing was committed. Run the tickets' verification commands yourself on a tree that holds only the planned commits, then commit with what you ran and what it showed as the reason: rw-batch.mjs commit --instance <instance-root> --not-verified "<reason>"; or archive the batch with: rw-batch.mjs abort --instance <instance-root>`
+    ? `The kit did not verify the tree this batch would commit (${plain(verification.reason)}); nothing was committed. Run the tickets' verification commands yourself on a tree that holds only the planned commits, then commit with what you ran and what it showed as the reason (one line, at most 200 characters, no space at either end): rw-batch.mjs commit --instance <instance-root> --not-verified "<reason>"; or archive the batch with: rw-batch.mjs abort --instance <instance-root>`
     : `${plan.length ? 'The kit verified the tree this batch would commit' : 'This batch plans no commit'}, so --not-verified has nothing to except; nothing was committed. Run commit without it: rw-batch.mjs commit --instance <instance-root>`);
   return { instance, batch, after, plan, held, wrote, reviewed, verified, verification };
 }

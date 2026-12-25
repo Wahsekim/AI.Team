@@ -13,7 +13,7 @@ import { LIMITS_PROPOSAL } from '../src/router-worker/batch-limits.mjs';
 import { settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { intact, settles } from '../src/router-worker/batch-record.mjs';
-import { recordOwnerStep } from '../src/router-worker/owner-step.mjs';
+import { ownerStepsOf, recordOwnerStep } from '../src/router-worker/owner-step.mjs';
 import { setupDigest } from '../src/router-worker/setup.mjs';
 import { changeLimits, proposeLimits } from '../src/router-worker/switch.mjs';
 import { afterBatch, git } from './fixtures/router-worker/standing-team.mjs';
@@ -58,7 +58,7 @@ test('after records the change of limits it proposes as one decision, and a seco
   const proposed = JSON.parse(f.read(LIMITS_PROPOSAL)), [todo, ...others] = items(f);
   assert.equal(others.length, 0);
   assert.equal(todo.kind, 'decision'); assert.equal(todo.doneAt, null);
-  assert.deepEqual(todo.source, { kind: 'limits-proposed', id: digest(proposed) });
+  assert.deepEqual(todo.source, { kind: 'limits-proposed', id: 'outputAllowancePerTicket' });
   assert.equal(todo.decisions.length, 1); assert.match(todo.decisions[0].change, new RegExp(`outputAllowancePerTicket.*${proposed.outputAllowancePerTicket}`));
   assert.match(todo.decisions[0].now, /outputAllowancePerTicket 15000/);
   assert.match(todo.steps[0].text, /refused while a batch runs or is in review/);
@@ -100,9 +100,66 @@ test('settle records the change of limits its usage proposes, once, with a comma
   const { f, settle } = await toSettle(t), { printed: settled } = settle();
   const proposal = Object.assign({}, ...settled.limits.map(entry => entry.proposal ?? {})), [todo, ...others] = items(f);
   assert.ok(proposal.authorizationPerTicket > 210000); assert.equal(others.length, 0);
-  assert.equal(todo.kind, 'decision'); assert.deepEqual(todo.source, { kind: 'limits-proposed', id: digest(proposal) });
+  assert.equal(todo.kind, 'decision'); assert.deepEqual(todo.source, { kind: 'limits-proposed', id: 'authorizationPerTicket' });
   assert.equal(reachesTheCode(todo).to.authorizationPerTicket, proposal.authorizationPerTicket);
   assert.match(settled.ownerTodo.join('\n'), /recorded this as owner to-do 1/);
+});
+
+// What settle prints for one more batch of the team that used `observed` of its authorization.
+const settledAt = (f, runId, ...limits) => ownerStepsOf({ stage: 'batch-settled', runId, limits: limits.map(([limit, observed, value]) => ({ limit, observed, proposal: { [limit]: value } })) }, f.root).ownerTodo;
+const TICKET = 'authorizationPerTicket', REVIEWER = 'authorizationPerReviewerCall';
+
+test('a later settlement raises the use observed in the open to-do of the limit, and opens no second one', async t => {
+  const f = live(t); settledAt(f, 'RUN-1', [TICKET, 210000, 263000]);
+  const [first] = items(f);
+  assert.match(first.decisions[0].reason, /RUN-1 used 210000/);
+  assert.match(settledAt(f, 'RUN-2', [TICKET, 240000, 301000]).join(), /^Owner to-do 1 .*authorizationPerTicket 301000/);
+  const [todo, ...others] = items(f); assert.deepEqual(others, []);
+  assert.match(todo.decisions[0].reason, /RUN-2 used 240000/); assert.equal(todo.decisions[0].change, 'authorizationPerTicket 301000');
+  assert.equal(reachesTheCode(todo).to.authorizationPerTicket, 301000, 'the command applies what the to-do shows');
+  const rest = ({ decisions: [{ change, reason, ...decision }], steps, ...item }) => ({ ...item, decision, texts: steps.map(step => step.text) });
+  assert.deepEqual(rest(todo), rest(first), 'nothing else of it changed');
+  assert.deepEqual(settledAt(f, 'RUN-3', [TICKET, 200000, 251000]), ['Owner to-do 1 already records this']);
+  assert.deepEqual(items(f), [todo], 'a lower use hides no higher one');
+});
+
+test('each limit a settlement proposes has a to-do of its own', async t => {
+  const f = live(t); settledAt(f, 'RUN-1', [TICKET, 210000, 263000]); settledAt(f, 'RUN-2', [TICKET, 210000, 263000], [REVIEWER, 320000, 401000]);
+  assert.deepEqual(items(f).map(todo => [todo.source.id, todo.decisions[0].change]), [[TICKET, `${TICKET} 263000`], [REVIEWER, `${REVIEWER} 401000`]]);
+});
+
+test('a value the owner declined is not proposed again; a higher one is, and names the answer', async t => {
+  const f = live(t); settledAt(f, 'RUN-1', [TICKET, 240000, 301000]); assert.match(answerPrompt(f.root, 'todo 1: 1=no'), /to-do 1 closed: 1=no/);
+  const declined = items(f);
+  for (const [observed, value] of [[240000, 301000], [210000, 263000]]) assert.match(settledAt(f, 'RUN-2', [TICKET, observed, value]).join(), /^No owner to-do was recorded.*declined authorizationPerTicket 301000 in to-do 1/);
+  assert.deepEqual(items(f), declined);
+  assert.match(settledAt(f, 'RUN-3', [TICKET, 260000, 326000]).join(), /recorded this as owner to-do 2/);
+  const [first, second] = items(f); assert.deepEqual([first], declined);
+  assert.match(second.decisions[0].reason, /declined authorizationPerTicket 301000 in to-do 1/);
+});
+
+test('an accepted value that did not reach the limits is proposed again', async t => {
+  const f = live(t); settledAt(f, 'RUN-1', [TICKET, 210000, 263000]); answerPrompt(f.root, 'todo 1: accept');
+  settledAt(f, 'RUN-2', [TICKET, 210000, 263000]); assert.equal(items(f).length, 2);
+});
+
+// An earlier kit recorded one to-do for the whole proposal, under its digest.
+const EARLIER = values => ({ kind: 'decision', title: 'Decide the change of limits proposed by batch RUN-0', why: 'Only the owner changes a limit.', blocks: [{ note: 'Nothing waits' }],
+  decisions: [{ title: 'Change the limits of the team', now: 'as they are', change: Object.entries(values).map(([limit, value]) => `${limit} ${value}`).join(', '), recommend: 'yes', reason: 'Batch RUN-0 reached these limits' }],
+  steps: [{ text: 'If you accept, run this.', command: 'true' }], source: { kind: 'limits-proposed', id: digest(values) } });
+
+test('the open to-dos an earlier kit recorded for a limit take the higher use, the highest of them, and its other limits stay', async t => {
+  const f = live(t); for (const values of [{ [TICKET]: 251000 }, { [TICKET]: 263000, [REVIEWER]: 401000 }]) recordOwnerStep(() => ({ instance: f.root, ...EARLIER(values) }));
+  const [low] = items(f); settledAt(f, 'RUN-1', [TICKET, 200000, 251000]); assert.equal(items(f).length, 2);
+  settledAt(f, 'RUN-2', [TICKET, 240000, 301000]);
+  const [same, raised, ...others] = items(f); assert.deepEqual([same, others], [low, []]);
+  assert.equal(raised.decisions[0].change, `${TICKET} 301000, ${REVIEWER} 401000`);
+  const { to } = reachesTheCode(raised); assert.deepEqual([to[TICKET], to[REVIEWER]], [301000, 401000]);
+});
+
+test('a no given to a proposal of an earlier kit stays an answer', async t => {
+  const f = live(t); recordOwnerStep(() => ({ instance: f.root, ...EARLIER({ [TICKET]: 301000 }) })); answerPrompt(f.root, 'todo 1: 1=no');
+  assert.match(settledAt(f, 'RUN-1', [TICKET, 210000, 263000]).join(), /No owner to-do was recorded/); assert.equal(items(f).length, 1);
 });
 
 test('the settlement that settle returns with a proposal is a settlement of its batch', async t => {

@@ -457,15 +457,17 @@ Then:
    `missing` and `brokenLinks`, and the tickets that depend on it with
    `dependency-held`. Like `dependency-held`, it is not a review outcome.
    The first removed ticket of step 3 may then be one of these.
-3. **Re-verification.** When a ticket after the first removed one is still to be
-   committed, the kit runs the batch's verification commands from the product
-   root, only those that are both frozen in the batch and still in the team's
+3. **Re-verification.** When a ticket was removed and another is still to be
+   committed, before or after it in the batch, the kit runs the batch's
+   verification commands from the product root, only those that are both frozen in the batch and still in the team's
    confirmed `allowedCommands` (`/bin/sh -c`, 15 minutes each, output truncated
    and digested). If one fails or times out, if none could run, or if a command
    changed the content of a path still to be committed, every ticket after the
    first removed one is also saved as a patch and removed, with the reason
    `verification-failed-after-removal`. If a command changed an earlier
-   ticket's path, the holding starts at that ticket. The run records
+   ticket's path, the holding starts at that ticket. A ticket before the first
+   removed one stays when a command fails, and `commit` then refuses the tree as
+   not verified. The run records
    `outside` and `outsideTracked` as `after`'s does, over the paths not to be
    committed; `commit` judges them by the same rule (see "Commit"). It also
    records `outsideAtStart`, the paths not to be committed that were already

@@ -18,7 +18,7 @@ import { keptOf, settleOpen } from './review-dialogue.mjs';
 import { toldOwner } from './owner-step.mjs';
 
 // ADR 0011, decisions 14 and 15, with the owner's answer of 2026-11-20: once the reviews are over, each ticket a review
-// rejected or could not obtain is saved as a patch and taken out of the work tree; when a later ticket is still to be
+// rejected or could not obtain is saved as a patch and taken out of the work tree; when a ticket is still to be
 // committed, the verification commands run again, and if they fail or change a file still to be committed, every
 // ticket after the first removed one is held too. The resolution record is what commit commits.
 export { RESOLUTION_FILE };
@@ -319,7 +319,7 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands, read }
     if (journal.removed.length && !journal.verification) holdFailingFiles();
 
     const first = firstOut();
-    if (first !== -1 && !journal.verification && commits.slice(first + 1).some(commit => !isRemoved(commit.ticket))) {
+    if (first !== -1 && !journal.verification && commits.some(commit => !isRemoved(commit.ticket))) {
       const toCommit = commits.filter(commit => !isRemoved(commit.ticket)), committing = new Set(toCommit.flatMap(commit => commit.paths));
       const { allowed, commands, dropped } = confirmedOf(instance, batch.verificationCommands);
       // What Git shows outside the tickets to commit, as after keeps it (review R02-01).

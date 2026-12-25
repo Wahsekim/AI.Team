@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
 import { checkItem } from '../dashboard/todo.mjs';
-import { addTodo, keepOutOfGit, updateRecord } from '../dashboard/todo-store.mjs';
+import { addTodo, keepOutOfGit, openItems, updateRecord } from '../dashboard/todo-store.mjs';
 import { MODE_FILE, plain } from './batch-files.mjs';
 import { shellWord } from './batch-limits.mjs';
 import { setupDigest } from './setup.mjs';
@@ -22,16 +22,38 @@ const ADDED = `'import("./kit/src/router-worker/owner-step.mjs").then(kit => kit
 const quoted = word => `'${word.replace(/'/g, `'\\''`)}'`;
 const limitsNow = instance => JSON.parse(readFileSync(join(instance, MODE_FILE), 'utf8')).limits;
 const each = commands => commands.map((command, i) => ({ text: `Read command ${i + 1} of ${commands.length}: ${plain(command)}` }));
-const proposalOf = reached => Object.assign({}, ...reached.map(entry => entry.proposal ?? {}));
 const valuesOf = proposal => Object.entries(proposal).map(([limit, value]) => `${limit} ${value}`).join(', ');
+const valuesIn = todo => Object.fromEntries(todo.decisions[0].change.split(', ').map(part => part.split(' ')).map(([limit, value]) => [limit, Number(value)]));
 
-const limitsProposed = (instance, { runId, limits: reached }) => { const proposal = proposalOf(reached), limits = limitsNow(instance); return { instance, source: { kind: 'limits-proposed', id: digest(proposal) }, kind: 'decision',
-  title: `Decide the change of limits proposed by batch ${runId}`,
+const PROPOSED = 'limits-proposed';
+const usedBy = (runId, { limit, observed }) => `Batch ${runId} used ${observed} of ${limit}; the value proposed is computed from that use`;
+const limitsProposed = (instance, runId, entry) => { const { limit, proposal } = entry, limits = limitsNow(instance); return { instance, add: addProposed(instance, runId, entry), source: { kind: PROPOSED, id: limit }, kind: 'decision',
+  title: `Decide the change of the limit ${limit}`,
   why: 'Only the owner changes a limit, by a code typed at an interactive terminal.',
   blocks: [{ note: 'Nothing waits: the next batch runs under the limits as they are' }],
-  decisions: [{ title: 'Change the limits of the team', now: valuesOf(Object.fromEntries(Object.keys(proposal).map(limit => [limit, limits[limit]]))), change: valuesOf(proposal), recommend: 'yes',
-    reason: `Batch ${runId} reached or nearly reached these limits; each value proposed is computed from what it used`, ifRejected: 'The limits stay as they are, and a batch like this one may reach them again' }],
+  decisions: [{ title: 'Change the limits of the team', now: valuesOf(Object.fromEntries(Object.keys(proposal).map(name => [name, limits[name]]))), change: valuesOf(proposal), recommend: 'yes',
+    reason: usedBy(runId, entry), ifRejected: 'The limits stay as they are, and a batch like this one may reach them again' }],
   steps: [{ text: `If you accept, run this. ${TERMINAL}; the command is refused while a batch runs or is in review. It shows the change and asks for its code.`, command: withFile(instance, printed(proposal), 'limits') }] }; };
+
+// An earlier kit recorded one to-do for a whole proposal, under its digest: its limits are the ones its change names.
+const isAbout = (todo, limit) => todo.source?.kind === PROPOSED && (todo.source.id === limit || (todo.source.id.startsWith('sha256:') && Object.hasOwn(valuesIn(todo), limit)));
+const highestOf = (todos, limit) => todos.filter(todo => isAbout(todo, limit)).sort((a, b) => valuesIn(b)[limit] - valuesIn(a)[limit])[0];
+const isDeclined = todo => todo.outcomes?.[0]?.answer === 'no';
+
+// One open to-do per limit, with the highest use observed; a value the owner declined is not proposed again.
+const addProposed = (instance, runId, entry) => (record, item, now) => {
+  const { limit, proposal } = entry, value = proposal[limit];
+  const declined = highestOf(record.items.filter(isDeclined), limit), open = highestOf(openItems(record), limit);
+  const answer = declined && `the owner declined ${limit} ${valuesIn(declined)[limit]} in to-do ${declined.id}`;
+  if (declined && value <= valuesIn(declined)[limit]) return { record, id: declined.id, added: false, said: `No owner to-do was recorded for ${limit} ${value}: ${answer}` };
+  const [decision] = item.decisions, reason = `${decision.reason}${answer ? `. Earlier answer: ${answer}` : ''}`;
+  if (!open) return addTodo(record, { ...item, decisions: [{ ...decision, reason }] }, now);
+  const were = valuesIn(open);
+  if (value <= were[limit]) return { record, id: open.id, added: false };
+  const values = { ...were, ...Object.fromEntries(Object.entries(proposal).filter(([name, next]) => !(next <= were[name]))) };
+  const raised = { ...open, decisions: [{ ...open.decisions[0], change: valuesOf(values), reason }], steps: open.steps.map((step, i, steps) => i === steps.length - 1 ? { ...step, command: withFile(instance, printed(values), 'limits') } : step) };
+  return { record: { ...record, items: record.items.map(todo => todo === open ? raised : todo) }, id: open.id, added: false, said: `Owner to-do ${open.id} was open for this limit and now proposes ${valuesOf(values)}, from the higher use of batch ${runId}` };
+};
 
 export const limitsNotConfirmed = instance => ({ instance, source: { kind: 'limits-not-confirmed', id: digest(limitsNow(instance)) }, kind: 'security',
   title: 'Confirm the limits of the team', why: `The limits in ${MODE_FILE} are not limits you confirmed, and only the owner decides them.`,
@@ -57,11 +79,11 @@ export const boundaryRebuild = instance => ({ instance, source: { kind: 'boundar
 // Records the step `build` gives and says so in one line for the PM. Never throws: a to-do that cannot be recorded changes nothing else.
 export function recordOwnerStep(build) {
   try {
-    const { instance, ...step } = build(), item = checkItem(step), { id, added } = updateRecord(instance, record => {
-      const { record: next, ...rest } = addTodo(record, item, new Date().toISOString());
+    const { instance, add = addTodo, ...step } = build(), item = checkItem(step), { id, added, said } = updateRecord(instance, record => {
+      const { record: next, ...rest } = add(record, item, new Date().toISOString());
       return { record: next, said: rest };
     });
-    if (!added) return `Owner to-do ${id} already records this`;
+    if (!added) return said ?? `Owner to-do ${id} already records this`;
     return [`The kit recorded this as owner to-do ${id}; tell the owner to send "todo ${id}: ${item.kind === 'decision' ? 'accept' : 'done'}" once it is done${item.kind === 'decision' ? `, or "todo ${id}: 1=no"` : ''}`, ...keepOutOfGit(instance)].join('. ');
   } catch (error) { return `The owner to-do could not be recorded (${causeOf(error)}): add it by hand with owner-todo.mjs add`; }
 }
@@ -70,7 +92,7 @@ function causeOf(error) { try { return String(error?.message ?? error).split(':'
 // What a command prints beside its result, never in it: a sealed record is the same whatever became of the to-do.
 export const toldOwner = steps => (named => named.length ? { ownerTodo: named.map(recordOwnerStep) } : {})(steps.filter(Boolean));
 
-const limitSteps = (record, instance) => Object.keys(proposalOf(record.limits)).length ? [() => limitsProposed(instance, record)] : [];
+const limitSteps = ({ runId, limits }, instance) => limits.filter(entry => entry.proposal).map(entry => () => limitsProposed(instance, runId, entry));
 const boundarySteps = (lost, instance) => lost ? [() => boundaryRebuild(instance)] : [];
 const STEPS = {
   'batch-closed': (record, instance) => [...boundarySteps(!record.boundaryClosed, instance), ...limitSteps(record, instance)],

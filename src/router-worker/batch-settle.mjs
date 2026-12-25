@@ -130,7 +130,7 @@ const externalSaid = external => (!external ? '' : external.problem ? `; externa
 // `review` is the settlement's own status; no batch settles while its review is open.
 function decisionSaid({ status, limits, findings, external }) {
   const proposed = limits.filter(entry => Object.keys(entry.proposal ?? {}).length).map(entry => `${entry.limit} ${entry.current} to ${entry.proposal[entry.limit]}`);
-  return status === 'review' && proposed.length ? ` No review of the batch is open: "review" here says that the settlement proposes ${proposed.join(', ')}${findings.length || external?.problem ? ', beside the findings or the problem named above, which the PM reads first' : ''}. What waits is the owner's decision on the limit: the PM shows the owner the to-do that settle records for it. The next batch does not wait for that decision.` : '';
+  return status === 'review' && proposed.length ? ` No review of the batch is open: "review" here says that the settlement proposes ${proposed.join(', ')}${findings.length || external?.problem ? ', beside the findings or the problem named above, which the PM reads first' : ''}. What waits is the owner's decision on the limit: the PM shows the owner the to-do that settle names for it; a value the owner declined before gets none. The next batch does not wait for that decision.` : '';
 }
 // How many of the batch's tickets were frozen with a kit method, from the choice before recorded for each; the owner adjusts method use from it.
 const methodsSelected = tickets => tickets.some(entry => entry?.methods) ? `methods selected: ${tickets.filter(entry => Object.values(entry?.methods ?? {}).some(choice => choice !== 'none')).length} of ${tickets.length} tickets`

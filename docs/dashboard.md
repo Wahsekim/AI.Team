@@ -288,11 +288,20 @@ what it prints. No sealed record and no digest holds that list:
 
 | `source.kind` | Recorded by | `source.id` |
 |---|---|---|
-| `limits-proposed` (a `decision`) | `after` and `settle`, when they propose a change of limits | digest of the proposal |
+| `limits-proposed` (a `decision`) | `after` and `settle`, when they propose a change of limits | the limit; an earlier kit wrote the digest of the whole proposal |
 | `limits-not-confirmed` | `before` (`LIMITS_NOT_BOUND`); `after`, `review-brief`, `resolve` and `commit` when no ledger line binds the limits | digest of the limits in the profile |
 | `commands-not-confirmed` | `before`, for verification commands the owner did not confirm | digest of those commands |
 | `setup-not-confirmed` | `before` (`SETUP_NOT_CONFIRMED`) | digest of the setup commands |
 | `boundary-rebuild` | `before`, `after` and `abort`, when the write-boundary file is missing or was changed | `write-boundary` |
+
+Each limit has one open `limits-proposed` to-do. When a later batch used more of
+the limit, the kit writes the higher use, the value computed from it and the
+command that sets it into the open to-do, and changes nothing else in it. A
+lower use changes nothing. When the owner answered `no`, a proposal that is not
+above the declined value records nothing, and `ownerTodo` names that answer. A
+higher proposal gets a new to-do that names it. To-dos and answers of an
+earlier kit count the same way. Several that are open for one limit stay, and
+the one with the highest value is raised.
 
 The command of a to-do carries its own values in a temporary file outside the
 instance, so a later batch cannot change what it applies. The command removes
