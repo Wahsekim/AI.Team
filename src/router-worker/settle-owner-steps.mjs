@@ -1,0 +1,87 @@
+import { join } from 'node:path';
+import { readTodos } from '../dashboard/todo.mjs';
+import { addTodo, openItems, supersede } from '../dashboard/todo-store.mjs';
+import { ARCHIVE, BATCH_FILE, plain, readJSON } from './batch-files.mjs';
+import { stepsNamedIn, toldOwner } from './owner-step.mjs';
+import { waitingCandidates } from './scan-decisions.mjs';
+import { WINDOW } from './signals.mjs';
+
+// What settle asks the owner beside the limits: each signal out of bounds, and the queued scan candidates no ticket took up. Both are
+// derived from the records at every settle, so one that died before its to-do is made good by the next. Contract: docs/dashboard.md, "To-dos the kit records".
+const SIGNAL = 'signal-out-of-bounds', CANDIDATES = 'scan-candidates-queued', OPEN = ['new', 'worse', 'same'], SHOWN = 5;
+const NOTHING_WAITS = [{ note: 'Nothing waits: the next batch runs either way' }];
+const WHO = { exec: 'the workers', check: 'the checkers', guard: 'the Guardian, which looks at each run as a whole,' }, who = duty => WHO[duty] ?? `the ${duty} calls`;
+const MEASURES = [
+  [/^method-not-selected$/, () => 'how many batches in a row gave no ticket a working method'],
+  [/^tokens-per-ticket-(.+)$/, duty => `the tokens ${who(duty)} use for each committed ticket`],
+  [/^tokens-per-run-(.+)$/, duty => `the tokens ${who(duty)} use in each batch`],
+  [/^turns-per-call-(.+)$/, duty => `the turns ${who(duty)} take in one call`],
+  [/^unverified-commit$/, () => `how many of the last ${WINDOW} batches committed code that was not verified`],
+  [/^not-metered$/, () => `how many of the last ${WINDOW} batches were closed without measuring their tokens`],
+  [/^review-rate$/, () => 'the share of committed tickets that needed a review'],
+  [/^first-pass-rate$/, () => 'the share of tickets that passed on the first attempt'],
+  [/^context-budget:(.+)$/, key => `the estimated tokens of the files an agent reads as it starts (${key})`],
+  [/^tokens-per-dispatch:(.+)$/, role => `the tokens of one call of the ${role}`],
+];
+const measured = id => MEASURES.map(([form, say]) => { const found = form.exec(id); return found && ` It measures ${say(found[1])}.`; }).find(Boolean) ?? '';
+const LOWER_IS_WORSE = ['first-pass-rate'];
+
+const unchanged = (record, id, said = null) => ({ record, id, added: false, said });
+// Adds the to-do and closes the ones in `open` as superseded by it.
+function replacing(record, open, item, now) {
+  const { record: added, id } = addTodo(record, item, now);
+  return { record: open.reduce((next, todo) => supersede(next, todo.id, id, now), added), id, added: true, ...(open.length ? { said: `It replaces owner to-do ${open.map(todo => todo.id).join(', ')}, now closed as superseded` } : {}) };
+}
+const answeredIn = record => record.items.filter(item => item.doneAt && !item.supersededBy);
+
+// A to-do stands for one signal at the value it last reported. It belongs to the time the signal is out of bounds now when it was
+// asked after the batch the signal opened at had opened: a run id alone would not say so, since a late record can move that batch.
+const signalOf = item => item.source?.kind === SIGNAL ? /^(.*) since \S+ at (\S+)$/.exec(item.source.id)?.slice(1) : undefined;
+const openedAt = (instance, runId) => [join(ARCHIVE, runId, 'batch.json'), BATCH_FILE].map(path => readJSON(join(instance, path))).find(batch => batch?.runId === runId)?.openedAt;
+const about = id => item => signalOf(item)?.[0] === id;
+function addSignal(signal, opened) {
+  return (record, item, now) => {
+    const [open] = openItems(record).filter(about(signal.id));
+    if (signal.state === 'cleared') return unchanged(record, open?.id, open && `The signal ${signal.id} is back in bounds: tell the owner that "todo ${open.id}: 1=no" closes owner to-do ${open.id}`);
+    const sameTime = todo => todo.askedAt >= opened;
+    if (open && sameTime(open) && signalOf(open)[1] === String(signal.reported)) return unchanged(record, open.id);
+    if (!open && answeredIn(record).some(todo => about(signal.id)(todo) && sameTime(todo))) return unchanged(record);
+    return replacing(record, open ? [open] : [], item, now);
+  };
+}
+function signalStep(instance, signal) {
+  const { id, value, bound, since, reported, detail } = signal, opened = openedAt(instance, since);
+  if (!opened) throw new Error(`the record of batch ${since} does not say when it opened`);
+  return { instance, add: addSignal(signal, opened), source: { kind: SIGNAL, id: `${id} since ${since} at ${reported}` }, kind: 'decision', title: `Decide on the signal ${id}`,
+    why: `The kit watches a few figures of the team from batch to batch, and this one is outside its bound.${measured(id)} Only you decide whether the team spends work on it.`,
+    blocks: NOTHING_WAITS,
+    decisions: [{ title: 'Act on this figure, or leave it', now: `${value}; it should not be ${LOWER_IS_WORSE.includes(id) ? 'below' : 'above'} ${bound}`, change: 'The PM looks for the cause and proposes a change to you', recommend: 'yes',
+      reason: `Out of bounds since batch ${since}${detail ? `. Detail: ${plain(detail)}` : ''}`, ifRejected: 'Nothing changes. The kit asks again only if the figure comes back within its bound and leaves it again' }] };
+}
+
+// A candidate is known by when it was queued: one rejected and queued again is a new one.
+const keyOf = ({ scan, candidate, queuedAt }) => `${scan}/${candidate}@${queuedAt}`, keysIn = item => item.source.id.split(', ');
+const ofCandidates = item => item.source?.kind === CANDIDATES;
+const addCandidates = waiting => (record, item, now) => {
+  const open = openItems(record).filter(ofCandidates), answered = answeredIn(record).filter(ofCandidates).flatMap(keysIn);
+  if (waiting.every(entry => answered.includes(keyOf(entry)))) return unchanged(record, open[0]?.id, open[0] && `No queued candidate waits for the owner's answer any more: close owner to-do ${open[0].id} with owner-todo.mjs done ${open[0].id} --instance <instance-root>`);
+  return open.some(todo => todo.source.id === item.source.id) ? unchanged(record, open[0].id) : replacing(record, open, item, now);
+};
+function candidatesStep(instance, asked) {
+  const waiting = waitingCandidates(instance), named = waiting.slice(0, SHOWN).map(({ scan, candidate, title }) => `${plain(title)} (${candidate} of ${scan})`).join('; ');
+  if (!waiting.length && !asked) return null;
+  return { instance, add: addCandidates(waiting), source: { kind: CANDIDATES, id: waiting.map(keyOf).sort().join(', ') || 'none' }, kind: 'other', title: 'Choose among the queued improvements to the code',
+    why: `In a deepening scan the Architect looks for places where the code can be made simpler to change. The PM queued ${waiting.length} of its proposals, and no committed ticket has taken them up. Only you decide what the team works on next.`,
+    blocks: NOTHING_WAITS,
+    steps: [{ text: `Read what is queued: ${named}${waiting.length > SHOWN ? `; and ${waiting.length - SHOWN} more` : ''}.` },
+      { text: 'Tell the PM which ones go into a coming batch, and which to reject or shelve. You may also leave them queued: the kit asks again only when another one is queued.' }] };
+}
+
+const signalSteps = ({ upkeep }, instance, asked) => (upkeep?.signals ?? []).filter(signal => OPEN.includes(signal.state) || (signal.state === 'cleared' && asked.some(about(signal.id)))).map(signal => () => signalStep(instance, signal));
+
+// The steps of a settlement, metered or not, recorded once it is kept.
+export function settledStepsOf(record, instance) {
+  if (record.errors) return {};
+  const asked = readTodos(instance).value ?? [];
+  return toldOwner([...stepsNamedIn(record, instance), ...signalSteps(record, instance, asked), () => candidatesStep(instance, asked.some(ofCandidates))]);
+}

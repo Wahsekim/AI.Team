@@ -183,7 +183,8 @@ points at a nonexistent artifact.
     bugs remaining, untested checks, recommended call (ship-with-follow-up |
     continue | split | drop) + one-sentence reasoning.
 14. **Coach trigger check (batched).** Queue a trigger (with stated reason) on:
-    10+ lifecycle entries since last coaching, any harness-rule violation,
+    10+ lifecycle entries since last coaching (specialist mode only: no count
+    calls the Coach of a Router/Worker team), any harness-rule violation,
     variance above the charter threshold, two consecutive failures on one role,
     owner request, or post-empty-loop unblock. Drain the queue in ONE Coach
     dispatch at session/loop end or after several accumulate, with the whole

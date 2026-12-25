@@ -294,6 +294,8 @@ what it prints. No sealed record and no digest holds that list:
 | `commands-not-confirmed` | `before`, for verification commands the owner did not confirm | digest of those commands |
 | `setup-not-confirmed` | `before` (`SETUP_NOT_CONFIRMED`) | digest of the setup commands |
 | `boundary-rebuild` | `before`, `after` and `abort`, when the write-boundary file is missing or was changed | `write-boundary` |
+| `signal-out-of-bounds` (a `decision`) | `settle`, metered or not, for each signal that is out of bounds (`docs/kit-signals.md`) | the signal, the batch it opened at and the value it last reported as `new` or `worse` |
+| `scan-candidates-queued` | `settle`, metered or not, while a queued candidate of a deepening scan has no committed ticket | each such candidate with the time it was queued |
 
 A `limits-proposed` to-do holds one limit and one value, and the kit never
 changes it. A settlement that proposes two limits records two to-dos. When a
@@ -327,6 +329,26 @@ that file when it ends or is cancelled. The one for verification commands reads
 the limits in force when the owner runs it, as `team-mode.mjs limits` does, and
 adds only the commands of the to-do. A change of limits that was cut off after
 its ledger line counts as in force.
+
+A `signal-out-of-bounds` to-do asks whether the team acts on one signal or
+leaves it. A signal has at most one open. When it grows worse while its to-do is
+open, a new to-do supersedes the open one. When the owner closed it, the
+kit asks nothing more about that signal while it stays out of bounds, also when
+it grows worse. The kit asks again after the signal came back in bounds and left
+them again: the last to-do is then older than the batch the signal opened at.
+When a signal with an open to-do comes back in bounds, `ownerTodo` says so once,
+with the line that closes it.
+
+There is at most one open `scan-candidates-queued` to-do for the whole team. It
+names five candidates and counts the rest. When the set of candidates changes, a
+new to-do supersedes it. Once it is closed, the kit asks again only when
+a candidate is queued that no closed to-do held. A candidate rejected and queued
+again counts as newly queued. When no candidate waits for an answer any more,
+`ownerTodo` says to close the open to-do.
+
+`settle` derives both from the records each time. A settle that died after it
+kept the settlement and before it recorded the to-do is made good by the next
+settle.
 
 A refusal the PM can resolve alone records nothing. That includes a draft whose
 commands the owner's confirmation would refuse: the refusal says to correct the

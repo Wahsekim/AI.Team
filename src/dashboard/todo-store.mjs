@@ -34,7 +34,7 @@ export function supersededSaid(record, item) {
   const last = id => { const next = record.items.find(entry => entry.id === id); return next?.supersededBy ? next.supersededBy.flatMap(last) : next ? [next] : [] }
   const ends = last(item.id), open = openItems(record).filter(entry => ends.some(end => end.id === entry.id || (end.source && end.source.kind === entry.source?.kind && end.title === entry.title))).map(entry => entry.id)
   const s = list => list.length > 1 ? 's' : ''
-  return `it was superseded by to-do${s(item.supersededBy)} ${item.supersededBy.join(', ')}; ${open.length ? `answer the open one${s(open)}: ${open.join(', ')}` : 'none of its limits waits for an answer'}`
+  return `it was superseded by to-do${s(item.supersededBy)} ${item.supersededBy.join(', ')}; ${open.length ? `answer the open one${s(open)}: ${open.join(', ')}` : 'nothing in it waits for an answer'}`
 }
 
 // The record holds the commands of one machine. In a Git work tree, adding a to-do puts it in the instance's .gitignore when no

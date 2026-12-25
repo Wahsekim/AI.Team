@@ -1,0 +1,167 @@
+// Settle asks the owner about each open signal once per episode, and once about the queued candidates of deepening scans.
+// Synthetic records only: the ids, titles and figures below are invented.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { digest } from '../src/loop/contracts.mjs';
+import { collect } from '../src/dashboard/collect.mjs';
+import { render } from '../src/dashboard/render.mjs';
+import { answerPrompt } from '../src/dashboard/todo-answer.mjs';
+import { closeTodo, updateRecord } from '../src/dashboard/todo-store.mjs';
+import { DECISIONS_FILE } from '../src/router-worker/scan-decisions.mjs';
+import { settledStepsOf } from '../src/router-worker/settle-owner-steps.mjs';
+import { live, runBatch, edits, codeReviewed, ticket } from './fixtures/router-worker/review.mjs';
+
+const TODO = 'owner-todo.json', sealed = body => ({ ...body, digest: digest(body) });
+const later = ms => new Date(Date.now() + ms).toISOString();
+function team(t) {
+  const root = mkdtempSync(join(tmpdir(), 'rw-owner-steps-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const batch = (runId, openedAt = '2030-01-01T00:00:00.000Z', extra = {}) => {
+    mkdirSync(join(root, 'batches', runId), { recursive: true });
+    writeFileSync(join(root, 'batches', runId, 'batch.json'), JSON.stringify(sealed({ stage: 'batch-open', runId, openedAt, tickets: [], ...extra })));
+  };
+  return { root, batch };
+}
+const items = f => existsSync(join(f.root, TODO)) ? JSON.parse(readFileSync(join(f.root, TODO), 'utf8')).items : [];
+const open = f => items(f).filter(item => !item.doneAt);
+const settled = (signals, extra = {}) => ({ stage: 'batch-settled', runId: 'rw-9', limits: [], upkeep: { signals }, ...extra });
+const told = (f, signals, extra) => settledStepsOf(settled(signals, extra), f.root).ownerTodo;
+const signal = (extra = {}) => ({ id: 'first-pass-rate', state: 'new', value: 0.4, bound: 0.6, since: 'rw-1', reported: 0.4, detail: 'not first pass in the last 5: retried: 6', ...extra });
+// Opened long before now, so a to-do asked now is asked while the signal is open.
+const PAST = '2020-01-01T00:00:00.000Z';
+
+test('an open signal gets one owner to-do that says what it is, its value and bound, since when, and what the owner decides', t => {
+  const f = team(t); f.batch('rw-1', PAST);
+  assert.match(told(f, [signal()]).join(), /recorded this as owner to-do 1/);
+  const [todo, ...others] = items(f), text = JSON.stringify(todo); assert.deepEqual(others, []);
+  assert.equal(todo.kind, 'decision');
+  for (const said of [/first-pass-rate/, /share of tickets that passed on the first attempt/, /0\.4/, /not be below 0\.6/, /since batch rw-1/i, /not first pass in the last 5: retried: 6/]) assert.match(text, said);
+  assert.match(todo.decisions[0].change, /looks for the cause/); assert.match(todo.decisions[0].ifRejected, /Nothing changes/);
+  assert.match(render(collect(f.root, { now: new Date(), timezone: 'UTC' })), /todo 1: accept/, 'the dashboard shows it');
+});
+
+test('every signal the kit computes has plain words, and one the kit does not know is named by its id', t => {
+  const f = team(t); f.batch('rw-1', PAST);
+  const ids = ['method-not-selected', 'tokens-per-ticket-exec', 'tokens-per-ticket-check', 'tokens-per-run-guard', 'turns-per-call-exec', 'unverified-commit', 'not-metered', 'review-rate', 'first-pass-rate', 'context-budget:duty:exec', 'tokens-per-dispatch:coach', 'later-signal'];
+  told(f, ids.map(id => signal({ id })));
+  assert.equal(items(f).length, ids.length);
+  for (const item of items(f)) assert.equal(/It measures/.test(item.why), item.title !== 'Decide on the signal later-signal', item.title);
+});
+
+test('a signal settled again, the same, unknown, or open since before the kit asked adds no second to-do', t => {
+  const f = team(t); f.batch('rw-1', PAST);
+  told(f, [signal({ state: 'same' })]); assert.equal(items(f).length, 1, 'open with no to-do: a settle that died before it, or an older kit');
+  const before = readFileSync(join(f.root, TODO), 'utf8');
+  for (const state of ['new', 'same']) assert.equal(told(f, [signal({ state, value: 0.35 })]), undefined);
+  assert.equal(told(f, [{ id: 'first-pass-rate', state: 'unknown', value: null, bound: null, since: 'rw-1', reported: 0.4, detail: null, reason: 'x' }]), undefined);
+  assert.equal(readFileSync(join(f.root, TODO), 'utf8'), before);
+});
+
+test('a signal that grew worse replaces its open to-do, and an answer to the old number names the new one', t => {
+  const f = team(t); f.batch('rw-1', PAST); told(f, [signal()]);
+  assert.match(told(f, [signal({ state: 'worse', value: 0.1, reported: 0.1 })]).join(), /recorded this as owner to-do 2.*replaces owner to-do 1/);
+  assert.deepEqual(items(f).map(item => [item.id, item.supersededBy, item.doneAt === null]), [[1, [2], false], [2, undefined, true]]);
+  assert.match(open(f)[0].decisions[0].now, /0\.1/);
+  assert.match(answerPrompt(f.root, 'todo 1: accept'), /answer the open one: 2/);
+});
+
+test('the owner\'s answer stands while the signal stays out of bounds, also when it grows worse', t => {
+  for (const answer of ['accept', '1=no']) {
+    const f = team(t); f.batch('rw-1', PAST); told(f, [signal()]); assert.match(answerPrompt(f.root, `todo 1: ${answer}`), /to-do 1 closed/);
+    for (const extra of [{ state: 'same' }, { state: 'worse', reported: 0.1 }, { state: 'same', reported: 0.1 }]) assert.equal(told(f, [signal(extra)]), undefined);
+    assert.equal(items(f).length, 1, answer);
+  }
+});
+
+test('the answer stands when a late record moves the batch the signal opened at to an earlier one', t => {
+  const f = team(t); f.batch('rw-1', PAST); f.batch('rw-0', '2019-01-01T00:00:00.000Z'); told(f, [signal()]); answerPrompt(f.root, 'todo 1: 1=no');
+  assert.equal(told(f, [signal({ state: 'same', since: 'rw-0' })]), undefined); assert.equal(items(f).length, 1);
+});
+
+test('a signal that came back in bounds and went out again is asked again', t => {
+  const f = team(t); f.batch('rw-1', PAST); told(f, [signal()]); answerPrompt(f.root, 'todo 1: 1=no');
+  assert.equal(told(f, [signal({ state: 'cleared' })]), undefined);
+  f.batch('rw-5', later(1000));
+  assert.match(told(f, [signal({ since: 'rw-5' })]).join(), /owner to-do 2/); assert.equal(open(f).length, 1);
+});
+
+test('an unanswered to-do of an earlier episode is replaced, and settle says when its signal came back in bounds', t => {
+  const f = team(t); f.batch('rw-1', PAST); told(f, [signal()]);
+  assert.match(told(f, [signal({ state: 'cleared', value: 0.9 })]).join(), /first-pass-rate is back in bounds.*todo 1: 1=no/);
+  assert.equal(open(f).length, 1, 'only the owner answers a decision');
+  f.batch('rw-5', later(1000)); told(f, [signal({ since: 'rw-5' })]);
+  assert.deepEqual(open(f).map(item => item.id), [2]); assert.deepEqual(items(f)[0].supersededBy, [2]);
+});
+
+test('each signal has a to-do of its own, for a batch marked not metered too', t => {
+  const f = team(t); f.batch('rw-1', PAST);
+  told(f, [signal(), signal({ id: 'not-metered', value: 1, bound: 0, reported: 1, detail: 'rw-1' })], { stage: 'batch-not-metered', limits: undefined });
+  assert.deepEqual(open(f).map(item => item.title), ['Decide on the signal first-pass-rate', 'Decide on the signal not-metered']);
+});
+
+test('signals that were not computed, a refused settle and an unwritable record cost nothing', t => {
+  const f = team(t); f.batch('rw-1', PAST);
+  assert.equal(told(f, null), undefined);
+  assert.deepEqual(settledStepsOf({ errors: [{ code: 'BATCH_REFUSED' }] }, f.root), {});
+  mkdirSync(join(f.root, TODO));
+  assert.match(told(f, [signal()]).join(), /^The owner to-do could not be recorded \([^)]+\): add it by hand/);
+  assert.equal(told(f, []), undefined, 'with nothing to ask, nothing is said');
+});
+
+const SCAN = 'scan-2030-01-01T00-00-00-000Z';
+let clock = 0;
+function decide(f, n, outcome = 'queued') {
+  mkdirSync(join(f.root, 'reviews'), { recursive: true });
+  appendFileSync(join(f.root, DECISIONS_FILE), JSON.stringify(sealed({ schemaVersion: 1, stage: 'scan-decision', scan: SCAN, candidate: `C-${n}`, title: `Candidate ${n}`, outcome, reason: 'x', at: new Date(Date.UTC(2030, 0, 1) + ++clock * 1000).toISOString() })) + '\n');
+}
+function committed(f, n) {
+  const runId = `rw-c${n}`; f.batch(runId, PAST, { tickets: [{ id: `T-${n}`, origin: { scan: SCAN, candidate: `C-${n}` } }] });
+  writeFileSync(join(f.root, 'batches', runId, 'commit.json'), JSON.stringify(sealed({ stage: 'batch-committed', runId, committedAt: PAST, commits: [{ ticket: `T-${n}`, sha: String(n).padEnd(40, 'a') }] })));
+}
+const close = (f, id) => updateRecord(f.root, record => ({ record: closeTodo(record, id, null, new Date().toISOString()).record }));
+const namesIn = item => [...JSON.stringify(item.steps).matchAll(/Candidate \d+/g)].map(found => found[0]);
+
+test('queued candidates open one to-do that names five and counts the rest; undecided, rejected and shelved ones are not in it', t => {
+  const f = team(t); for (let n = 1; n <= 7; n++) decide(f, n);
+  decide(f, 8, 'rejected'); decide(f, 9, 'shelved');
+  assert.match(told(f, []).join(), /owner to-do 1/);
+  const [todo, ...others] = items(f); assert.deepEqual(others, []);
+  assert.deepEqual(namesIn(todo), [1, 2, 3, 4, 5].map(n => `Candidate ${n}`)); assert.match(JSON.stringify(todo.steps), /and 2 more/); assert.match(todo.why, /7 of its proposals/);
+  assert.equal(told(f, []), undefined); assert.equal(items(f).length, 1);
+});
+
+test('a changed set replaces the to-do, whether a candidate was queued, rejected or committed', t => {
+  const f = team(t); decide(f, 1); decide(f, 2); told(f, []);
+  decide(f, 3); assert.match(told(f, []).join(), /owner to-do 2.*replaces owner to-do 1/);
+  decide(f, 1, 'rejected'); told(f, []); committed(f, 2); told(f, []);
+  assert.deepEqual(open(f).map(item => [item.id, ...namesIn(item)]), [[4, 'Candidate 3']]);
+});
+
+test('closing the to-do silences it until another candidate is queued; a candidate queued twice is the same one', t => {
+  const f = team(t); decide(f, 1); decide(f, 2); told(f, []); close(f, 1);
+  decide(f, 1); assert.equal(told(f, []), undefined); decide(f, 2, 'rejected'); assert.equal(told(f, []), undefined); assert.equal(items(f).length, 1);
+  decide(f, 3); told(f, []); assert.deepEqual(open(f).map(namesIn), [['Candidate 1', 'Candidate 3']]);
+});
+
+test('once no candidate waits for an answer, settle says to close the open to-do', t => {
+  const f = team(t); decide(f, 1); told(f, []); decide(f, 1, 'shelved');
+  assert.match(told(f, []).join(), /owner-todo\.mjs done 1 /); close(f, 1);
+  assert.equal(told(f, []), undefined);
+});
+
+test('a damaged decisions file is said, and the signals beside it are still recorded', t => {
+  const f = team(t); f.batch('rw-1', PAST); decide(f, 1); appendFileSync(join(f.root, DECISIONS_FILE), '{"changed":true}\n');
+  const lines = told(f, [signal()]); assert.match(lines.join('\n'), /could not be recorded \(reviews\/scan-decisions\.jsonl was changed/); assert.equal(items(f).length, 1);
+});
+
+test('the settle command records the to-do of a signal the batch opened, beside the settlement and not in it', async t => {
+  const f = live(t); await runBatch(f, [ticket('T-1', ['src/a.js'])], edits(['src/a.js'])); codeReviewed(f);
+  const run = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'settle', '--not-metered', 'no meter here', '--instance', f.root], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr); const { ownerTodo, ...record } = JSON.parse(run.stdout);
+  assert.match(ownerTodo.join(), /recorded this as owner to-do 1/); assert.equal(items(f)[0].title, 'Decide on the signal not-metered');
+  assert.equal(JSON.parse(f.read('rw-batch-settlement.json')).ownerTodo, undefined); assert.ok(record.upkeep);
+});

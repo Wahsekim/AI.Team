@@ -43,6 +43,17 @@ export const decisionOf = (decided, scan, candidate) => decided.get(key(scan, ca
 export const ticketsOf = (delivered, scan, candidate) => delivered.get(key(scan, candidate));
 export const ticketOf = (scan, item) => ({ title: item.title, goal: `${item.problem} The change: ${item.change}`, acceptance: [item.acceptance, ...ACCEPTANCE], origin: { scan, candidate: item.id } });
 
+// The queued candidates no committed ticket took up: [{ scan, candidate, title, queuedAt }]. `queuedAt` is when the candidate was last
+// queued from another outcome, so a second `queued` on a queued one is the same queueing.
+export function waitingCandidates(instance) {
+  const last = decisionLines(instance).reduce((found, line) => { const at = key(line.scan, line.candidate), before = found.get(at);
+    return new Map(found).set(at, { ...line, queuedAt: line.outcome === 'queued' && before?.outcome === 'queued' ? before.queuedAt : line.at }); }, new Map());
+  const queued = [...last.values()].filter(line => line.outcome === 'queued');
+  if (!queued.length) return [];
+  const delivered = deliveredOf(instance);
+  return queued.filter(line => !ticketsOf(delivered, line.scan, line.candidate)).map(({ scan, candidate, title, queuedAt }) => ({ scan, candidate, title, queuedAt }));
+}
+
 export function decideCandidate({ teamRoot, instanceRoot, scan, candidate, outcome, reason }) {
   try {
     let instance;

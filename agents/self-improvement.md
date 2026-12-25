@@ -34,7 +34,7 @@ The Coach is event-triggered, not calendar-triggered.
 Triggers are QUEUED with a stated reason and drained BATCHED — one Coach
 dispatch at session/loop end or after several accumulate (per charter):
 
-- 10 new lifecycle entries since last coaching note;
+- 10 new lifecycle entries since last coaching note (specialist mode only);
 - any harness-rule violation;
 - `|estimated - actual| / estimated` above the charter variance threshold;
 - three same-sign variances for one role;

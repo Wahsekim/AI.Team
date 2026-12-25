@@ -8,8 +8,8 @@ import { undecidedStep } from './scan-decisions.mjs';
 
 // The coaching and hardening loop of agents/pm.md steps 14 and 15, in a standing Router/Worker team. Lifecycle numbers
 // tie the PM's memory counters to the batches: a batch opened after an entry has a first lifecycle number above it.
-// COACH_EVERY is agents/pm.md step 14's "10+ lifecycle entries since last coaching".
-const COACH_EVERY = 10, STALE_AFTER = 2, MEMORY = 'memory/pm.md', PROJECT = 'profiles/project.md', LIFECYCLE = 'agents/lifecycle.md', LIFECYCLE_ARCHIVE = 'agents/archive';
+// COUNT_TRIGGER is what an earlier kit recorded on a count of lifecycle entries; a count calls no Coach now.
+const COUNT_TRIGGER = 'LIFECYCLE_ENTRIES', STALE_AFTER = 2, MEMORY = 'memory/pm.md', PROJECT = 'profiles/project.md', LIFECYCLE = 'agents/lifecycle.md', LIFECYCLE_ARCHIVE = 'agents/archive';
 const SETTLED = ['batch-settled', 'batch-not-metered'];
 // The Coach's wrapper may have no shell, so the PM runs the scripts and hands over their output (agents/coach.md, Lessons Regime).
 const STATS = 'the output of `bash kit/scripts/lessons-stats.sh .` and of `node kit/scripts/kit-signals.mjs --instance .` in its brief';
@@ -68,7 +68,7 @@ function archived(instance) {
 }
 // A batch whose first lifecycle number is unknown counts as after the entry: the count errs toward a review.
 const after = (entry, n) => !Number.isSafeInteger(entry.first) || entry.first > n;
-const triggersOf = entry => entry.settled ? entry.settlement.upkeep?.coaching?.triggers ?? [] : [];
+const triggersOf = entry => (entry.settled ? entry.settlement.upkeep?.coaching?.triggers ?? [] : []).filter(item => item.code !== COUNT_TRIGGER);
 // The hardening count of this mode: one per ticket a batch committed, since the last hardening reset.
 const committedSince = (batches, n) => batches.filter(entry => after(entry, n)).reduce((total, entry) => total + entry.commits, 0);
 
@@ -83,11 +83,10 @@ function scanStep(instance) {
 export function upkeepOf({ instance, runId, triggers }) {
   const batches = archived(instance), next = nextLifecycleNumber(instance);
   const coach = checkedCounter(instance, 'last_coaching_lifecycle_entry', next), reset = checkedCounter(instance, 'last_hardening_reset_entry', next);
-  const entriesSince = next === null ? null : Math.max(0, next - 1 - coach.n), byPm = queuedByPm(instance);
-  const own = [...triggers, ...(entriesSince >= COACH_EVERY ? [{ code: 'LIFECYCLE_ENTRIES', detail: `${entriesSince} lifecycle entries since the last coaching (${entryOf(coach.n)})` }] : []), ...(byPm ? [byPm] : [])];
+  const byPm = queuedByPm(instance), own = [...triggers, ...(byPm ? [byPm] : [])];
   const queued = batches.filter(entry => entry.id !== runId && after(entry, coach.n)).map(entry => ({ runId: entry.id, triggers: triggersOf(entry) })).filter(entry => entry.triggers.length);
   const workflow = hardeningWorkflow(instance), sinceReset = committedSince(batches, reset.n), interval = hardeningInterval(instance).value;
-  const coaching = { due: own.length + queued.length > 0, lastCoaching: entryOf(coach.n), entriesSince, triggers: own, queued };
+  const coaching = { due: own.length + queued.length > 0, lastCoaching: entryOf(coach.n), triggers: own, queued };
   const hardening = { workflow, lastReset: entryOf(reset.n), committedTicketsSinceReset: sinceReset, interval, due: enabled(workflow) && sinceReset >= interval };
   const ignored = [coach, reset].filter(counter => counter.problem);
   const todo = [...ignored.map(counter => counter.problem),

@@ -127,7 +127,7 @@ test('a higher proposal closes the open to-do of the limit as superseded and ope
   assert.equal(f.read(TODO), before, 'a refused answer declines nothing');
   settledAt(f, 'RUN-3', [TICKET, 260000, 326000]);
   assert.match(answerPrompt(f.root, 'todo 1: accept'), /answer the open one: 3/);
-  answerPrompt(f.root, 'todo 3: accept'); assert.match(answerPrompt(f.root, 'todo 1: accept'), /superseded by to-do 2; none of its limits waits for an answer/);
+  answerPrompt(f.root, 'todo 3: accept'); assert.match(answerPrompt(f.root, 'todo 1: accept'), /superseded by to-do 2; nothing in it waits for an answer/);
 });
 
 test('a use that proposes the value of the open to-do, or a lower one, leaves it as it is', async t => {

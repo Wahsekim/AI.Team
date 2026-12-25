@@ -1257,7 +1257,7 @@ test('CLI: after --receipt and settle --receipt print what the PM decides from a
   assert.equal(mark('no meter', '--receipt', '--instance', g.root).status, 1); assert.equal(mark('no meter', '--instance', g.root, '--run', g.open.runId, '--receipt', '--receipt').status, 1);
   const marked = mark('no meter', '--instance', g.root, '--run', g.open.runId, '--receipt'), archived = join(g.root, 'batches', g.open.runId, 'settlement.json');
   assert.equal(marked.status, 0, marked.stderr);
-  const { record: where, monitoring: watched, ...said } = JSON.parse(marked.stdout);
+  const { record: where, monitoring: watched, ownerTodo, ...said } = JSON.parse(marked.stdout); assert.match(ownerTodo.join(), /owner to-do 1/);
   assert.equal(where, archived); assert.ok(watched.status); assert.deepEqual(said, JSON.parse(readFileSync(archived, 'utf8')));
 });
 
@@ -1328,10 +1328,10 @@ test('settle records and prints the coaching triggers and the hardening count of
   const settled = settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter: withRow(meterOf(f, [12000, 6000, 12000, 6000, 5000]), row), rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }), runId: f.open.runId });
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
   assert.deepEqual(settled.upkeep.hardening, { workflow: 'enabled', lastReset: 'none', committedTicketsSinceReset: 2, interval: 25, due: false }, 'one per committed ticket, not per dispatch close');
-  assert.deepEqual(settled.upkeep.coaching, { due: true, lastCoaching: 'none', entriesSince: 11, triggers: [{ code: 'LIFECYCLE_ENTRIES', detail: '11 lifecycle entries since the last coaching (none)' }], queued: [] });
-  assert.match(settled.upkeep.next.join('\n'), /Dispatch the Coach once.*\nSet feature_cycles_since_hardening in memory\/pm\.md to 2$/);
+  assert.deepEqual(settled.upkeep.coaching, { due: false, lastCoaching: 'none', triggers: [], queued: [] }, 'eleven lifecycle entries call no Coach');
+  assert.match(settled.upkeep.next.join('\n'), /^Set feature_cycles_since_hardening in memory\/pm\.md to 2$/);
   assert.deepEqual(JSON.parse(readFileSync(join(f.root, 'batches', f.open.runId, 'settlement.json'), 'utf8')).upkeep, settled.upkeep, 'sealed in the settlement');
-  assert.match(f.read('pm-decisions.md'), /SETTLED \(clear\).*; coaching due \(LIFECYCLE_ENTRIES\); hardening 2 of 25 committed ticket\(s\); signals 0 news of 0 open\.\n/);
+  assert.match(f.read('pm-decisions.md'), /SETTLED \(clear\).*; coaching not due; hardening 2 of 25 committed ticket\(s\); signals 0 news of 0 open\.\n/);
 });
 
 test('a batch marked not metered still seals its coaching triggers and the hardening count; only a limit reached is not judged', async t => {
@@ -1366,9 +1366,9 @@ test('the next batch does not open until the last one is settled, or marked as n
   const marked = run('settle', '--not-metered', 'the session transcripts were deleted', '--instance', f.root, '--run', f.open.runId);
   assert.equal(marked.status, 0, marked.stdout + marked.stderr); const record = JSON.parse(marked.stdout);
   assert.equal(record.stage, 'batch-not-metered'); assert.equal(record.runId, f.open.runId); assert.equal(record.reason, 'the session transcripts were deleted');
-  const { monitoring, ...sealed } = record;
+  const { monitoring, ownerTodo, ...sealed } = record;
   assert.deepEqual(JSON.parse(readFileSync(join(f.root, 'batches', f.open.runId, 'settlement.json'), 'utf8')), sealed, 'the attestation status is printed beside the mark, not in it');
-  assert.equal(monitoring.status, 'missing');
+  assert.equal(monitoring.status, 'missing'); assert.match(ownerTodo.join(), /owner to-do 1/, 'nor is what the owner is asked');
   assert.match(f.read('pm-decisions.md'), new RegExp(`BATCH ${f.open.runId} NOT METERED by rw-batch\\.mjs settle --not-metered: the session transcripts were deleted\\.`));
   assert.match(refusal(mark('again', { runId: f.open.runId })).reason, /already settled/);
   assert.match(refusal(settleBatch({ teamRoot: f.kit, instanceRoot: f.root, meter: meterOf(f, [1, 1, 1, 1, 1]), rules: loadRetryRules({ teamRoot: f.kit, instanceRoot: f.root }), runId: f.open.runId })).reason, /already settled/);

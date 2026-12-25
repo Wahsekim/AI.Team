@@ -51,13 +51,13 @@ test('a deferred hardening workflow suspends the counter, and settle says so onc
   assert.doesNotMatch(next.join('\n'), /feature_cycles_since_hardening/);
 });
 
-test('coaching is due on the batch\'s own triggers, on ten lifecycle entries since the last coaching, and on triggers no coaching drained', t => {
+test('coaching is due on the batch\'s own triggers and on triggers no coaching drained, never on a count of lifecycle entries', t => {
   const quiet = team(t, { next: 12, coaching: '[005]' });
-  assert.deepEqual(upkeepOf({ instance: quiet.root, runId: 'rw-x', triggers: [] }).coaching, { due: false, lastCoaching: '[005]', entriesSince: 6, triggers: [], queued: [] });
+  assert.deepEqual(upkeepOf({ instance: quiet.root, runId: 'rw-x', triggers: [] }).coaching, { due: false, lastCoaching: '[005]', triggers: [], queued: [] });
   const own = upkeepOf({ instance: quiet.root, runId: 'rw-x', triggers: [{ code: 'REVIEW_NOT_PASSED', detail: 'US-01 rejected by security' }] });
   assert.equal(own.coaching.due, true); assert.match(own.next[0], /^Dispatch the Coach once with every trigger listed and the output of `bash kit\/scripts\/lessons-stats\.sh \.` and of `node kit\/scripts\/kit-signals\.mjs --instance \.` in its brief; then set last_coaching_lifecycle_entry/);
-  const many = team(t, { next: 16, coaching: '[005]' });
-  assert.deepEqual(upkeepOf({ instance: many.root, runId: 'rw-x', triggers: [] }).coaching.triggers, [{ code: 'LIFECYCLE_ENTRIES', detail: '10 lifecycle entries since the last coaching ([005])' }]);
+  const many = team(t, { next: 90, coaching: '[005]' });
+  assert.deepEqual(upkeepOf({ instance: many.root, runId: 'rw-x', triggers: [] }).coaching, { due: false, lastCoaching: '[005]', triggers: [], queued: [] });
   const queued = team(t, { next: 12, coaching: '[005]' });
   queued.batch('rw-a', { first: 1, day: 1, triggers: [{ code: 'LIMIT_REACHED', detail: 'authorizationPerTicket' }] });
   queued.batch('rw-b', { first: 7, day: 2, triggers: [{ code: 'BATCH_FINDINGS', detail: 'WRITE_OUTSIDE_PATHS' }] });
@@ -66,14 +66,23 @@ test('coaching is due on the batch\'s own triggers, on ten lifecycle entries sin
   assert.equal(coaching.due, true); assert.match(next[0], /^Dispatch the Coach once with every trigger listed, the queued ones included, and the output of `bash kit\/scripts\/lessons-stats\.sh \.` and of `node kit\/scripts\/kit-signals\.mjs --instance \.` in its brief;/);
 });
 
+test('the count trigger an earlier kit recorded in a settlement calls no Coach; the other triggers beside it still do', t => {
+  const count = { code: 'LIFECYCLE_ENTRIES', detail: '12 lifecycle entries since the last coaching (none)' }, f = team(t, { next: 9 });
+  f.batch('rw-a', { first: 1, day: 1, triggers: [count] }); f.batch('rw-b', { first: 2, day: 2 }); f.batch('rw-c', { first: 3, day: 3 });
+  assert.equal(upkeepOf({ instance: f.root, runId: 'rw-c', triggers: [] }).coaching.due, false);
+  assert.deepEqual(upkeepWarnings(f.root), []);
+  f.batch('rw-b', { first: 2, day: 2, triggers: [count, { code: 'BATCH_FINDINGS', detail: 'X' }] });
+  assert.deepEqual(upkeepOf({ instance: f.root, runId: 'rw-c', triggers: [] }).coaching.queued, [{ runId: 'rw-b', triggers: [{ code: 'BATCH_FINDINGS', detail: 'X' }] }]);
+});
+
 test('the validator warns on a coaching trigger left undrained for two batches and on a deferred hardening workflow over committed tickets', t => {
   const f = team(t, { next: 26, wf18: 'deferred: no code yet' });
-  f.batch('rw-a', { first: 1, day: 1, tickets: ['US-01'], triggers: [{ code: 'LIFECYCLE_ENTRIES', detail: '10' }] });
+  f.batch('rw-a', { first: 1, day: 1, tickets: ['US-01'], triggers: [{ code: 'LIMIT_REACHED', detail: 'authorizationPerTicket' }] });
   f.batch('rw-b', { first: 10, day: 2, tickets: ['US-02'] });
   assert.deepEqual(upkeepWarnings(f.root).filter(line => /coaching/.test(line) && !/WF-18/.test(line)), [], 'one batch after the trigger is not yet stale');
   f.batch('rw-c', { first: 20, day: 3 });
   const [coaching, hardening] = upkeepWarnings(f.root);
-  assert.match(coaching, /^batch rw-a settled with coaching due \(LIFECYCLE_ENTRIES\) and 2 batch\(es\) settled after it with no coaching recorded since \(last_coaching_lifecycle_entry: none\): dispatch the Coach once with the triggers the next settle lists and the output of `bash kit\/scripts\/lessons-stats\.sh \.` and of `node kit\/scripts\/kit-signals\.mjs --instance \.` in its brief, then set last_coaching_lifecycle_entry/);
+  assert.match(coaching, /^batch rw-a settled with coaching due \(LIMIT_REACHED\) and 2 batch\(es\) settled after it with no coaching recorded since \(last_coaching_lifecycle_entry: none\): dispatch the Coach once with the triggers the next settle lists and the output of `bash kit\/scripts\/lessons-stats\.sh \.` and of `node kit\/scripts\/kit-signals\.mjs --instance \.` in its brief, then set last_coaching_lifecycle_entry/);
   assert.match(hardening, /^WF-18 is "deferred: no code yet" in profiles\/project\.md while batches committed 2 ticket\(s\).*set it to enabled/);
   f.put('memory/pm.md', memory({ coaching: '[025]' }));
   f.put('profiles/project.md', 'workflow_status:\n  WF-18: "enabled"\n');
@@ -113,7 +122,7 @@ test('a memory counter written in quotes reads as the entry it names, never as n
   for (const value of ['"[005]"', "'[005]'", '`[005]`', '"[005]"  # the Coach']) {
     const f = team(t, { next: 16, coaching: value });
     const { coaching, ignored } = upkeepOf({ instance: f.root, runId: 'rw-x', triggers: [] });
-    assert.equal(coaching.lastCoaching, '[005]', value); assert.equal(coaching.entriesSince, 10, value); assert.equal(ignored, undefined, value);
+    assert.equal(coaching.lastCoaching, '[005]', value); assert.equal(ignored, undefined, value);
     assert.deepEqual(upkeepWarnings(f.root), [], value);
   }
   const none = team(t, { next: 3, coaching: '"none"' });
