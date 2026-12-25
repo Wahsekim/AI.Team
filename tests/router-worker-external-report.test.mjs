@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { EXTERNAL_REPORT, reportSchema, secondSchema, firstValidator, secondValidator } from '../src/router-worker/external-report.mjs';
+import { EXTERNAL_REPORT, reportSchema, secondSchema, firstValidator, secondValidator, REASON_MAX } from '../src/router-worker/external-report.mjs';
 import { BATCH_REPORT } from '../src/router-worker/review-brief.mjs';
 import { REVIEW_FILE, VERDICTS_FILE } from '../src/router-worker/batch-files.mjs';
 import answer, { VARIANTS } from './support/route-answer.mjs';
@@ -51,7 +51,41 @@ test('the first-answer validator accepts a schema 2 report with readBeyondPrompt
   for (const [what, report] of [['a missing HIGH field', { ...validReport(), findings: [noClosure] }], ['a foreign ticket', foreign],
     ['a missing readBeyondPrompt', (({ readBeyondPrompt, ...rest }) => rest)(validReport())], ['a readBeyondPrompt that is not a list of paths', { ...validReport(), readBeyondPrompt: [1] }],
     ['a schema 1 report', { ...validReport(), schemaVersion: 1 }], ['another brief', { ...validReport(), briefDigest: OBJECTION_DIGEST }], ['no object', null], ['a list', []]])
-    assert.equal(valid(report), false, what);
+    assert.notEqual(valid(report), true, what);
+});
+
+const IDS = ['T-1', 'T-2'], RULES = Array.from({ length: 7 }, (_, i) => `kit.sec.rule-${i + 1}`);
+const judgedBy = (t, { ids = IDS, rules = RULES } = {}) => firstValidator({ ...briefRecord, ruleIds: rules, tickets: ids.map(id => ({ ...briefRecord.tickets[0], id })) }, productOf(t));
+const reportOn = (resultOf, { ids = IDS, rules = RULES } = {}) => ({ ...validReport(), findings: [], rules: ids.flatMap(ticket => rules.map((rule, i) => ({ rule, ticket, result: resultOf(ticket, i), file: null, line: null, note: 'looked for it', findings: [] }))),
+  items: ids.map(ticket => ({ ticket, verdict: 'GREEN', finding: 'none', low: [] })) });
+const half = (ticket, i) => i < 4 ? 'not-checked' : 'pass';
+
+test('a refused report gives the cause in the words of the kit, then the rules it left unchecked, at most five', t => {
+  const valid = judgedBy(t), report = reportOn(half);
+  assert.equal(valid(report), true, 'a ticket with some rules checked is accepted as before');
+  assert.equal(valid({ ...report, items: report.items.slice(1) }), 'REVIEW_ITEM_MISSING: Ticket T-1: no GREEN, AMBER or RED verdict; '
+    + 'not checked: kit.sec.rule-1 on T-1, kit.sec.rule-2 on T-1, kit.sec.rule-3 on T-1, kit.sec.rule-4 on T-1, kit.sec.rule-1 on T-2 and 3 more');
+  const checked = reportOn(() => 'pass');
+  assert.equal(valid({ ...checked, items: checked.items.slice(1) }), 'REVIEW_ITEM_MISSING: Ticket T-1: no GREEN, AMBER or RED verdict');
+});
+
+test('a ticket with no rule checked is one refusal among the others', t => {
+  assert.match(judgedBy(t)(reportOn(ticket => ticket === 'T-2' ? 'not-checked' : 'pass')), /^REVIEW_ALL_NOT_CHECKED: Ticket T-2: every rule is not-checked; not checked: kit\.sec\.rule-1 on T-2, .* and 2 more$/);
+});
+
+test('three refusals show the first two and how many more', t => {
+  const ids = ['T-1', 'T-2', 'T-3'], reason = judgedBy(t, { ids })({ ...reportOn(() => 'pass', { ids }), items: [] });
+  assert.equal(reason, 'REVIEW_ITEM_MISSING: Ticket T-1: no GREEN, AMBER or RED verdict; REVIEW_ITEM_MISSING: Ticket T-2: no GREEN, AMBER or RED verdict and 1 more');
+});
+
+test('the reason is one line within its bound whatever the ids are, and still says what it leaves out', t => {
+  const long = { ids: ['A', 'B', 'C'].map(id => id + 'x'.repeat(2000)), rules: RULES.map(rule => rule + 'y'.repeat(2000)) };
+  const reason = judgedBy(t, long)({ ...reportOn(half, long), items: [] });
+  assert.ok(reason.length <= REASON_MAX, `${reason.length}`);
+  assert.match(reason, /^REVIEW_ITEM_MISSING: .*; REVIEW_ITEM_MISSING: .* and 1 more; not checked: .* and 7 more$/);
+  const stray = judgedBy(t)({ ...reportOn(() => 'pass'), rules: [...reportOn(() => 'pass').rules, { rule: 'kit\nforged\u001b[2J', ticket: 'T-9', result: 'pass', note: 'n', findings: [] }] });
+  assert.match(stray, /^REVIEW_RULE_UNKNOWN: /);
+  assert.doesNotMatch(stray, /[\u0000-\u001f\u007f]/, 'the words of the provider cannot break the line');
 });
 
 const context = { reviewer: 'security', objection: { objectionDigest: OBJECTION_DIGEST, contested: ['S-US-01-1', 'S-US-01-2'] }, seal: { high: ['S-US-01-1', 'S-US-01-2'] }, brief: briefRecord };

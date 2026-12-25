@@ -327,6 +327,12 @@ test('a report the validator refuses falls back internal with both internal atte
   assert.equal(r.s.callsOf().length, 1);
 });
 
+test('the fallback of a report that left every rule of a ticket unchecked names the rules', async t => {
+  const r = await routed(t, { calls: [answered('unchecked')] }), done = await r.route('security');
+  internalBrief(done); assert.equal(r.claims('security').at(-1).reason.code, 'final-message');
+  assert.match(done.fallback, /\(final-message\): REVIEW_ALL_NOT_CHECKED: Ticket US-01: every rule is not-checked; not checked: kit\.sec\.\S+ on US-01/);
+});
+
 test('--dispatch that waited for the lease launches and claims nothing when the review ended meanwhile', async t => {
   const r = await routed(t, { commands: GATE });
   writeFileSync(join(r.f.base, 'gate-fails'), '');

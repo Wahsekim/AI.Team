@@ -26,14 +26,27 @@ export const secondSchema = object({ schemaVersion: { type: 'integer', enum: [1]
 // The final message is the provider's: any value, and a check that throws on it refuses it. JSON's 1e400 parses to
 // Infinity, which the internal sealing throws on.
 const finite = value => typeof value === 'number' ? Number.isFinite(value) : value === null || typeof value !== 'object' || Object.values(value).every(finite);
+export const REASON_MAX = 800;
+const REFUSALS_SHOWN = 2, RULES_SHOWN = 5, NAME_MAX = 60;
+const cut = (text, max) => text.length > max ? `${text.slice(0, max - 3)}...` : text;
+const more = (list, shown) => list.length > shown ? ` and ${list.length - shown} more` : '';
+// The kit's own sentences for a refused report, then the rules it left unchecked, on one line of at most REASON_MAX characters.
+function reasonOf({ refusals, tickets }) {
+  const unchecked = tickets.flatMap(({ id, notChecked }) => notChecked.map(rule => `${rule} on ${id}`)), shown = refusals.slice(0, REFUSALS_SHOWN);
+  const end = more(refusals, REFUSALS_SHOWN) + (unchecked.length ? `; not checked: ${unchecked.slice(0, RULES_SHOWN).map(name => cut(plain(name), NAME_MAX)).join(', ')}${more(unchecked, RULES_SHOWN)}` : '');
+  const room = Math.floor((REASON_MAX - end.length) / shown.length) - '; '.length;
+  return shown.map(({ code, detail }) => cut(plain(`${code}: ${detail}`), room)).join('; ') + end;
+}
 const holds = check => value => { try { return value !== null && typeof value === 'object' && !Array.isArray(value) && finite(value) && check(value); } catch { return false; } };
 
 // `brief`: the sealed brief record; `product`: the product root the flagged files are read from; `whole`: the paths the
-// payload holds whole, each of which the report must list as read (decision 21). A report that leaves one out gets the
-// kit's own words naming them.
+// payload holds whole, each of which the report must list as read (decision 21). A refused report, or one
+// that leaves such a path out, gets the kit's own words saying why.
 export const firstValidator = (brief, product, whole = []) => report => {
-  if (!holds(value => Array.isArray(value.readBeyondPrompt) && value.readBeyondPrompt.every(path => typeof path === 'string')
-    && derive(value, brief, brief.reviewer, product, 2).refusals.length === 0)(report)) return false;
+  const judged = holds(value => Array.isArray(value.readBeyondPrompt) && value.readBeyondPrompt.every(path => typeof path === 'string')
+    && derive(value, brief, brief.reviewer, product, 2))(report);
+  if (!judged) return false;
+  if (judged.refusals.length) return reasonOf(judged);
   const read = new Set(Array.isArray(report.filesRead) ? report.filesRead.filter(entry => entry?.read === true && typeof entry.path === 'string').map(entry => entry.path) : []);
   const unread = whole.filter(path => !read.has(path));
   return unread.length ? `the report does not list as read ${unread.slice(0, 5).map(plain).join(', ')}, which the payload holds whole` : true;
