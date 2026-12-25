@@ -21,7 +21,7 @@ import { isSmoke } from './smoke-verify.mjs';
 import { isSmokeNote } from './smoke-plan.mjs';
 import { LEDGER, BRIEF_FILE, need, exists, readJSON, sealed, linesOf, briefsOf, append, completeLedger } from './review-periodic-records.mjs';
 import { waitingText } from './review-waiting.mjs';
-import { leftBranch, needKept } from './review-outside-kept.mjs';
+import { onBranch } from './review-outside-kept.mjs';
 import { deliveryOf } from './batch-deliver.mjs';
 
 // ADR 0011, decision 7: every HARDENING_INTERVAL committed tickets, Security once and Architect once read what was
@@ -311,15 +311,15 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordO
   try {
     const period = periodOf({ teamRoot, instanceRoot, reviewer }, kind), { instance, review, product, kept } = period, briefs = briefsOf(instance, kind, reviewer, period.id);
     const { value: interval, source: intervalSource, note } = kind.intervalOf(instance);
-    const found = kind.scopeOf({ instance, product, reviewer, named, kept, interval, note, id: period.id }), { counted } = found;
-    let { scope } = found;
     const id = period.id ?? `${kind.name}-${new Date().toISOString().replace(/[:.]/g, '-')}`, at = new Date().toISOString();
     const latest = briefs.at(-1), unjudged = latest && !period.mine.some(line => line.briefAttempt === latest.attempt), judgeFirst =
       `${reviewer}'s ${kind.name} brief ${latest?.attempt} has no judged transcript and no recorded no-answer; judge it first with: rw-batch.mjs ${kind.name}${by(kind, reviewer)} --transcript <agent-*.jsonl> --instance <instance-root>, or ${kind.name} --no-answer "<reason>"${by(kind, reviewer)} --instance <instance-root> if the dispatch left no transcript`;
     // ADR 0011, decision 4, as in a batch review: a brief whose pinned files changed, or one the earlier kit made, may be made again,
     // since its dispatch could not be judged.
     need(!unjudged || changedSince(product, latest).length || madeBefore(latest), judgeFirst);
-    if (kind === KINDS.outside && latest) needKept({ product, reviewer, latest, counted, named });
+    const read = kind.scopeOf({ instance, product, reviewer, named, kept, interval, note, id: period.id });
+    const found = kind === KINDS.outside ? onBranch({ instance, product, reviewer, latest, named, ...read }) : read, { counted } = found;
+    let { scope } = found;
     const noBrief = (outcome, words, more = {}, first = '') => {
       need(!unjudged, judgeFirst);
       const line = append(instance, kind, { schemaVersion: 1, stage: kind.line, id, reviewer, attempt: 1, briefAttempt: null, briefDigest: null, interval, intervalSource, outcome, counted, scope: [],
@@ -389,7 +389,7 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordO
     need(!kind.recordsHead || SHA.test(productHead ?? ''), 'The commit the product is on cannot be read; no brief was made');
     const body = kind.render({ kind, instance, heading: heading(kind, reviewer, id, attempt), reviewer, id, attempt, interval, tickets, diff, product, productHead, rules, adrs: review.adrs.map(path => join(instance, path)),
       protocol: protocolOf(instance), reading: wrapperReading(instance, wrapper), retryReason, kept, ...context }), briefDigest = digest(body);
-    const record = sealed({ schemaVersion: 1, stage: kind.briefStage, id, reviewer, wrapper, attempt, briefDigest, madeAt: at, interval, intervalSource, counted, ...(kind === KINDS.outside ? { byHand: byHandOf(instance, product, reviewer, counted).filter(sha => !leftBranch(product, sha)) } : {}), ...(productHead ? { productHead } : {}),
+    const record = sealed({ schemaVersion: 1, stage: kind.briefStage, id, reviewer, wrapper, attempt, briefDigest, madeAt: at, interval, intervalSource, counted, ...(kind === KINDS.outside ? { replaced: found.replaced } : {}), ...(productHead ? { productHead } : {}),
       tickets: tickets.map(({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links }) => ({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links })),
       ruleIds: rules.map(rule => rule.id), adrs: review.adrs, ...decided, ...(retryReason ? { retryReason } : {}) });
     spotReview();

@@ -99,3 +99,18 @@ for (const [name, path, outcome] of [['alone', 'docs/early.md', null], ['beside 
   assert.ok(briefed(f, 'code', now.toUpperCase()).record.counted.includes(now)); lose();
   assert.ok(briefed(f, 'code', now).record.counted.includes(now), 'the lost commit is asked for once'); none();
 });
+
+for (const outcome of ['accepted', 'not-triggered']) test(`a second retry asks for the replacement too, after another reviewer was recorded as ${outcome}`, async t => {
+  const path = outcome === 'accepted' ? 'migrations/early.sql' : 'docs/early.md', f = live(t), common = { ...f.common, reviewer: 'code' };
+  byHand(f, path); const sha = git(f.product, 'rev-parse', 'HEAD').trim(); await archivedOne(f);
+  const lose = () => recordOutsideNoAnswer({ ...common, projectsRoot: f.projectsRoot, reason: 'the dispatch left no transcript' });
+  briefed(f, 'code', sha);
+  const other = briefed(f, 'security', sha);
+  assert.equal(outcome === 'accepted' ? judgeOutside({ ...f.common, projectsRoot: f.projectsRoot, reviewer: 'security', transcript: transcriptOf(f, other) }).outcome : other.outcome, outcome);
+  lose(); briefed(f, 'code'); // waits to be judged; the amend changes the file it pins
+  git(f.product, 'reset', '-q', '--hard', sha); writeFileSync(join(f.product, path), 'changed\n'); git(f.product, 'commit', '-q', '-a', '--amend', '-m', 'amended'); const now = git(f.product, 'rev-parse', 'HEAD').trim();
+  const asked = () => assert.match(refusal(outsideBrief(common))?.reason ?? 'not refused', new RegExp(`${sha}.*no longer on the branch.*--commit <sha>`));
+  asked(); git(f.product, 'reflog', 'expire', '--expire=now', '--all'); git(f.product, 'gc', '-q', '--prune=now'); asked();
+  const { counted } = briefed(f, 'code', now).record; assert.deepEqual([counted.includes(now), counted.includes(sha)], [true, false]);
+  assert.match(refusal(outsideBrief({ ...f.common, reviewer: 'architect' }))?.reason ?? 'not refused', /no longer on the branch/, 'a first brief is held to it as well');
+});

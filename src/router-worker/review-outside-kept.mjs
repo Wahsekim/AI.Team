@@ -1,14 +1,21 @@
 import { need } from './batch-record.mjs';
 import { git, gitRun } from './lease.mjs';
+import { outsideNow } from './outside-commits.mjs';
 
-export const leftBranch = (product, sha) => gitRun(product, ['merge-base', '--is-ancestor', sha, 'HEAD']).status === 1;
+const within = (product, sha, of) => gitRun(product, ['merge-base', '--is-ancestor', sha, of]).status;
+// Status 128 with no such object: the commit left the branch and Git has removed it since.
+const leftBranch = (product, sha) => { const status = within(product, sha, 'HEAD'); return status === 1 || (status === 128 && gitRun(product, ['cat-file', '-e', sha]).status === 1); };
 
-// A retry holds each commit of the reviewer's latest brief: no other record holds one the PM named. A commit that left the
-// branch, after an amend for example, is read through the one that replaced it: the kit finds that one itself, or the PM names it.
-export function needKept({ product, reviewer, latest, counted, named }) {
-  const gone = latest.counted.filter(sha => leftBranch(product, sha)), dropped = latest.counted.filter(sha => !counted.includes(sha) && !gone.includes(sha));
-  need(!dropped.length, `${reviewer}'s brief ${latest.attempt} of this review holds commits this call leaves out; brief it again with ${dropped.map(sha => `--commit ${sha}`).join(' ')}`);
-  const byName = new Set(named.map(name => git(product, 'rev-parse', '--verify', '--quiet', `${name}^{commit}`)?.trim()));
-  const lost = gone.filter(sha => (latest.byHand ?? latest.counted).includes(sha)), replaced = counted.filter(sha => byName.has(sha) && !latest.counted.includes(sha));
-  need(lost.length <= replaced.length, `${reviewer}'s brief ${latest.attempt} of this review holds ${lost.join(', ')}, named by hand and no longer on the branch; brief it again with --commit <sha> for each commit that replaced one, or end this review with: rw-batch.mjs abort --instance <instance-root>`);
+// The scope of an outside review without the commits that left the branch, after an amend for example. Such a commit is read
+// through the one that replaced it. The kit finds that one when both came after the newest batch; else the PM names it, once,
+// and the brief keeps the lost id in `replaced`. A retry holds every other commit of the reviewer's latest brief.
+export function onBranch({ instance, product, reviewer, latest, named, scope, counted }) {
+  const before = latest?.counted ?? [], replaced = latest?.replaced ?? [], known = [...new Set([...before, ...counted])], gone = known.filter(sha => leftBranch(product, sha));
+  const dropped = before.filter(sha => !counted.includes(sha) && !gone.includes(sha));
+  need(!dropped.length, `${reviewer}'s brief ${latest?.attempt} of this review holds commits this call leaves out; brief it again with ${dropped.map(sha => `--commit ${sha}`).join(' ')}`);
+  const end = gone.length ? outsideNow(instance, product).since?.commit : null;
+  const lost = gone.filter(sha => !replaced.includes(sha) && !(end && within(product, end, sha) === 0));
+  const byName = new Set(named.map(name => git(product, 'rev-parse', '--verify', '--quiet', `${name}^{commit}`)?.trim())), others = [...byName].filter(sha => !before.includes(sha));
+  need(lost.length <= others.length, `This outside review holds ${lost.join(', ')}, no longer on the branch the product is on; brief ${reviewer} with --commit <sha> for each commit that replaced one, or end this review with: rw-batch.mjs abort --instance <instance-root>`);
+  return { scope: scope.filter(entry => !gone.includes(entry.sha)), counted: counted.filter(sha => !gone.includes(sha)), replaced: [...replaced, ...lost] };
 }
