@@ -712,8 +712,8 @@ still means its step was not reached. When the `batch.json` of the batch to show
 cannot be read, the reason takes the place of the batch view. An archive
 folder without a `batch.json` is named too. An archived `batch.json` that gives the
 run id of another folder is named under its own folder and does not hide the other
-batch. An open `rw-batch.json` that gives the run id of an archived batch, with another
-digest, is named under its own file name in the same way. A whole copy of a folder is
+batch. An open `rw-batch.json` that gives the run id of an archived batch and is not
+the same record is named under its own file name in the same way. A whole copy of a folder is
 the same batch and is listed once.
 
 A time that is no time makes the figures that need it unavailable, and the reason

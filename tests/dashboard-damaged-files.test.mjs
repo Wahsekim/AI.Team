@@ -132,6 +132,11 @@ test('an open batch.json that gives the run id of an archived batch does not hid
   const copied = pageOf(t, openAs(record => record))
   assert.equal(card(copied, 'rw-batch.json'), undefined, 'the copy a batch leaves in the root while it is archived is the same batch')
   assert.match(copied, /data-run="rw-third"/)
+  for (const [name, change] of [['the same digest over other tickets', record => ({ ...record, tickets: [...record.tickets, { ...record.tickets[0], id: 'T-other' }] })], ['no digest in the open one', ({ digest, ...record }) => record]]) {
+    const stale = pageOf(t, openAs(change))
+    assert.match(card(stale, 'rw-batch.json') ?? '', /rw-batch\.json gives the run id of batches\/rw-third/, name)
+    assert.deepEqual(unmarked(stale), unmarked(whole), name)
+  }
 })
 
 test('an archive folder without a batch.json is named, and hides no other batch', t => {

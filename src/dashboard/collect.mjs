@@ -128,10 +128,10 @@ function ownRun(rec, named) {
   return [claiming(rec, named)]
 }
 const claiming = (rec, named) => ({ ...rec, runId: basename(rec.folder), claims: true, 'batch.json': { rel: rec['batch.json'].rel, data: null, problem: `${rec['batch.json'].rel} gives the run id of ${named.folder}` } })
-// The kit copies the root's records into the archive before it removes them, so a batch.json with the same digest in both is one batch.
+// The kit copies the root's records into the archive before it removes them, so the same batch.json in both is one batch.
 function openRun(rec, recs) {
   const { data } = rec['batch.json'], named = data && recs.find(other => other.folder === folderOf(rec.runId) && other['batch.json'].data)
-  return named && data.digest !== named['batch.json'].data.digest ? claiming(rec, named) : rec
+  return named && !isDeepStrictEqual(data, named['batch.json'].data) ? claiming(rec, named) : rec
 }
 
 function archivedBatches(recs) {
