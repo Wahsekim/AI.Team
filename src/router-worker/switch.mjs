@@ -7,7 +7,7 @@ import { draftTeam, GOVERNANCE } from './draft.mjs';
 import { stageTeam } from './stage.mjs';
 import { makeLive } from './activate.mjs';
 import { instanceOf } from './roots.mjs';
-import { git, isRepositoryRoot, readLease, acquireLease, releaseLease } from './lease.mjs';
+import { git, headAtStart, isRepositoryRoot, readLease, acquireLease, releaseLease } from './lease.mjs';
 import { standBoundary, dropBoundary, closeBoundary, readBoundary, settingsGap, hookGap, stateOf, quotable, UNQUOTABLE, BOUNDARY_FILE } from './write-boundary.mjs';
 import { randomBytes } from 'node:crypto';
 import { TODO_HOOK } from './todo-hook.mjs';
@@ -444,7 +444,7 @@ export function switchMode({ confirm, validate, atTerminal, ...options }) {
       const mode = { ...parseJSON(draft.files[MODE_FILE]), status: 'live', launchable: true, dispatch: 'engine', gatePath: false, limits, staffing: body.staffing, spec,
         specDigest: body.specDigest, draftDigest: draft.digest, confirmedProposal: proposalDigest,
         // The commits made after this one are the team's to have reviewed (outside-commits.mjs).
-        reviewsFrom: { commit: git(productRoot, 'rev-parse', '--verify', '-q', 'HEAD')?.trim() || null }, ownFiles: body.install.filter(OWN['router-worker']) };
+        reviewsFrom: { commit: headAtStart(productRoot) }, ownFiles: body.install.filter(OWN['router-worker']) };
       writeFileSync(join(instance, MODE_FILE), JSON.stringify(mode, null, 2) + '\n');
     }
 

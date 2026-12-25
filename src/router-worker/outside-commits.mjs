@@ -38,7 +38,7 @@ function outsideCommits(instance, archived, productRoot, branch) {
   const sinceStart = start => {
     if (start === undefined) return { since: null, commits: null, reason: NO_BATCH_ON_BRANCH };
     const commit = start?.commit, since = { runId: null, commit }, none = reason => ({ since, commits: null, reason });
-    if (commit !== null && !SHA.test(commit ?? '')) return none(`reviewsFrom in ${MODE_FILE} is damaged: its commit is neither a full commit id nor null; restore it`);
+    if (commit !== null && !(typeof commit === 'string' && SHA.test(commit))) return none(`reviewsFrom in ${MODE_FILE} is damaged: its commit is neither a full commit id nor null; restore it`);
     const shared = commit && gitRun(productRoot, ['merge-base', commit, 'HEAD'], { timeout: 60000 });
     if (shared && (shared.status !== 0 || shared.error)) return none(`The commit the team went live at (${commit.slice(0, 8)}) shares no history with the branch the product is on, or Git cannot read it (${failedRun(shared)}). Check out a branch that holds it; when the history was rewritten, set reviewsFrom.commit in ${MODE_FILE} to the commit that replaced it`);
     const found = list([commit ? `${commit}..HEAD` : 'HEAD'], since, shared && shared.stdout.trim() !== commit ? 'That commit is not an ancestor of HEAD: the branch was rebuilt since; counted instead: every commit of HEAD it does not hold' : undefined);
@@ -71,7 +71,7 @@ export function notVouchedFor(instance, archived, { branch, head }) {
   if (startOf(instance) !== undefined || archived.some(({ record }) => record?.notVouchedFor)) return null;
   const first = archived.map(({ record }) => record).filter(record => record?.branch === branch && typeof record.openedAt === 'string' && SHA.test(record.productHead ?? '')).sort((a, b) => a.openedAt.localeCompare(b.openedAt))[0];
   const upTo = first?.productHead ?? head;
-  return { branch, upTo, note: `This team has no record of the commit it went live at. The kit cannot vouch for a commit made by hand on a branch before its first batch there: on ${plain(branch)}, any commit up to ${upTo.slice(0, 8)}. No outside review finds such a commit by itself. To have one reviewed, between batches: rw-batch.mjs outside-brief --reviewer <reviewer> --commit <sha> --instance <instance-root>, with one --commit for each. This is said once` };
+  return { branch, upTo, note: `This team has no record of the commit it went live at. The kit cannot vouch for a commit made by hand on a branch before its first batch there: on ${plain(branch)}, any commit up to ${upTo.slice(0, 8)}. No outside review finds such a commit by itself. To have one reviewed, between batches: rw-batch.mjs outside-brief --reviewer <reviewer> --commit <sha> --instance <instance-root>, with one --commit for each. This is said until a batch that said it is archived` };
 }
 
 export { outsideCommits };

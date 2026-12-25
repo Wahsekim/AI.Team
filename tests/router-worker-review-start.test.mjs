@@ -1,12 +1,13 @@
 // The commit a team answers for reviews from: a commit made by hand after it, before the first batch too, is an outside commit.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { outsideNow } from '../src/router-worker/outside-commits.mjs';
+import { headAtStart } from '../src/router-worker/lease.mjs';
 import { outsideBrief, judgeOutside, periodicDue } from '../src/router-worker/review-periodic.mjs';
 import { stayAwake, AS_SESSION } from './support/awake.mjs';
 import { git, fixture } from './fixtures/router-worker/standing-team.mjs';
@@ -126,4 +127,30 @@ test('a commit made before the first batch and amended while its outside review 
   assert.deepEqual(countedBy(f.outsideBrief('security')), [lost]);
   writeFileSync(join(f.product, 'migrations/first.sql'), 'amended\n'); git(f.product, 'commit', '-q', '-a', '--amend', '-m', 'amended');
   assert.deepEqual(countedBy(f.outsideBrief('security')), [headOf(f)]);
+});
+
+// `git` first on the PATH fails when `pattern` is in its arguments, from the `nth` such call on.
+function failing(t, f, pattern, nth) {
+  const dir = join(f.base, `git-${nth}-${pattern.replace(/\W/g, '')}`), real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim(), path = process.env.PATH;
+  mkdirSync(dir); writeFileSync(join(dir, 'git'), `#!/bin/sh\ncase "$*" in *'${pattern}'*) echo x >> '${dir}/calls'; [ $(wc -l < '${dir}/calls') -ge ${nth} ] && { echo 'fatal: made to fail' >&2; exit 1; };; esac\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  process.env.PATH = `${dir}:${path}`; const restore = () => { process.env.PATH = path; }; t.after(restore);
+  return { restore, calls: () => readFileSync(join(dir, 'calls'), 'utf8').length / 2 };
+}
+for (const pattern of ['rev-list --reverse', 'merge-base']) test(`a "${pattern}" that fails while before freezes the commits refuses it, and the next before finds every commit`, async t => {
+  const f = team(t); setStart(f, { commit: headOf(f) }); const hand = byHand(f, 'src/plain.js');
+  const probe = failing(t, f, pattern, 99); outsideNow(f.root, f.product); const each = probe.calls(); probe.restore();
+  const broken = failing(t, f, pattern, each + 1), refused = refusal(await next(f)); broken.restore();
+  assert.match(refused.reason, /made outside the kit cannot be counted \(.*made to fail.*\), and none may go uncounted/);
+  const open = await next(f); assert.equal(open.errors, undefined, JSON.stringify(open.errors)); assert.deepEqual(open.outsideCommits.commits, [hand]);
+});
+
+test('a start that is no text is damaged, also when it reads as a commit id', t => {
+  const f = team(t); setStart(f, { commit: [headOf(f)] });
+  assert.match(refusal(f.outsideBrief('security')).reason, /reviewsFrom in profiles\/team-mode\.json is damaged/);
+});
+
+test('a head Git cannot read is no product without commits: the start is not recorded as none', t => {
+  const f = team(t), was = headOf(f); assert.equal(headAtStart(f.product), was);
+  const broken = failing(t, f, 'status', 1); assert.throws(() => headAtStart(f.product), /cannot tell the commit the product is on/); broken.restore();
+  git(f.product, 'checkout', '-q', '--orphan', 'empty'); assert.equal(headAtStart(f.product), null);
 });
