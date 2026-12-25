@@ -433,7 +433,7 @@ test('a standing batch\'s worker and verifier prompts, a retry\'s too, end with 
   const items = 'ACCEPTANCE: this ticket has 1 acceptance item(s), in ticket.acceptance. Before you return, go through them one by one.'
   assert.ok(workers[0].startsWith(`do work on T-1\n\n${items}`) && workers[0].endsWith(`\n\n${WORKER_RULES.exec}`), 'the worker is told to check each item, the rules stay last')
   assert.ok(workers[1].startsWith('do work on T-1\n\n---\nRETRY: attempt 2') && workers[1].includes(`\n\n${items}`) && workers[1].endsWith(`\n\n${WORKER_RULES.exec}`), 'a retry keeps the items and the rules last')
-  assert.match(workers[0], /An item with neither is not done: finish it, or say which one and why\. Do not report it as done\./)
+  assert.match(workers[0], /For each, name in your notes what in your diff meets it and the test or listed command that shows it\. An item with neither is not done: finish it, or say which one and why\. Do not report it as done\./)
   const clauses = 'CLAUSES: this ticket has 1 acceptance item(s), numbered 1 to 1 in the order of ticket.acceptance.'
   for (const prompt of verifiers) assert.ok(prompt.startsWith(`check T-1\n\n${clauses}`) && prompt.endsWith(`\n\n${WORKER_RULES.check}`), 'the clause count follows the brief, the rules stay last')
   assert.match(WORKER_RULES.exec, /Where one differs from the brief above, the brief and its limits take precedence\./)
