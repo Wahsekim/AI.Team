@@ -59,7 +59,7 @@ function grantsProblem({ adapter, seal, expected, resumed = false }) {
   return differs && (resumed ? `the resumed turn: ${differs}` : differs);
 }
 
-// A validator returns true, or false, or its own words for the refusal.
+// A validator returns true, or false, or its own words for the refusal; a first call's may also name the failure class itself.
 const refusalOf = valid => valid === true ? null : typeof valid === 'string' ? valid : 'the final message does not pass the caller\'s validation';
 
 function firstOf(judged, files, validate) {
@@ -68,7 +68,9 @@ function firstOf(judged, files, validate) {
   if (stream.malformed || stream.disordered || !stream.session || stream.turns !== 1 || stream.completed !== 1)
     return internal('final-message', `the event stream is incomplete or inconsistent (${stream.threads} thread(s), ${stream.turns} turn(s) started, ${stream.completed} completed${stream.malformed ? ', a line is not an event' : ''})`, usage);
   if (message.problem) return internal('final-message', message.problem, usage);
-  const refusal = refusalOf(validate(message.value));
+  const valid = validate(message.value);
+  if (valid?.failure) return internal(valid.failure, valid.detail, usage);
+  const refusal = refusalOf(valid);
   if (refusal !== null) return internal('final-message', refusal, usage);
   return answered({ session: stream.session, usage, message: message.value, files: { stream: files.stream, last: files.last }, streamed: judged.streamed });
 }

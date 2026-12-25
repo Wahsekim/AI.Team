@@ -24,6 +24,8 @@ import { refusal, ticket, batchOf, live, engineRun, runBatch, edits, codePassed,
 
 const TODO = 'owner-todo.json', BY_HAND = /The owner to-do could not be recorded \([^)]+\): add it by hand with owner-todo\.mjs add/;
 const items = f => existsSync(join(f.root, TODO)) ? JSON.parse(f.read(TODO)).items : [];
+// What settle derives from the records is made good by the next one, so it is not the PM's to add.
+const NOT_READ = /^The kit could not read the owner to-dos \(/;
 const blockRecord = f => { rmSync(join(f.root, TODO), { recursive: true, force: true }); mkdirSync(join(f.root, TODO)); };
 const one = () => batchOf(ticket('T-1', ['src/a.js']));
 const profileOf = f => JSON.parse(f.read('profiles/team-mode.json'));
@@ -275,7 +277,8 @@ for (const [name, { stage, run }] of Object.entries(SEALED)) test(`${name}: the 
   assert.ok(found.length, 'an owner step is recorded'); same(recorded); assert.match(recorded.printed.ownerTodo.join('\n'), /recorded this as owner to-do 1/);
   const duplicate = await run(t, seeded(found)); assert.equal(items(duplicate.f).length, found.length);
   assert.ok(duplicate.printed.ownerTodo.every(line => /already records this$/.test(line)), JSON.stringify(duplicate.printed.ownerTodo));
-  const mute = await run(t, blockRecord); assert.ok(mute.printed.ownerTodo.every(line => BY_HAND.test(line)), JSON.stringify(mute.printed.ownerTodo));
+  const mute = await run(t, blockRecord); const rest = mute.printed.ownerTodo.filter(line => !BY_HAND.test(line));
+  assert.ok(rest.length < mute.printed.ownerTodo.length, 'the step is said'); assert.ok(rest.length === (stage === 'batch-settled' ? 1 : 0) && rest.every(line => NOT_READ.test(line)), JSON.stringify(mute.printed.ownerTodo));
   same(duplicate); same(mute);
 });
 

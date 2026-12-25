@@ -292,7 +292,11 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   payload holds whole is an invalid final message (decision 21), refused by
   the call's validator: the call is settled as `final-message`, and the
   same write makes the batch's later calls internal, also after a kill
-  before the fallback claim. A failure supersedes the claim with its
+  before the fallback claim. A report refused only because every rule of a
+  ticket is not checked (`REVIEW_ALL_NOT_CHECKED` as its only refusal code) is
+  settled as `not-checked`: only this review goes internal, and the batch's
+  later calls still try the external reviewer (ADR 0012, amendment of
+  2026-12-25). A failure supersedes the claim with its
   class; a valid answer is
   recorded at once as the provisional verdict, with `provider: "codex"` and
   as its transcript the bytes of the call's event stream the adapter judged

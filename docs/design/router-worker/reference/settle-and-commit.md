@@ -210,7 +210,8 @@ above it.
   archived batches opened after the last coaching, which no Coach has drained.
   A count of lifecycle entries makes no coaching due. An earlier kit recorded
   one as `LIFECYCLE_ENTRIES`, with an `entriesSince` count; the settlement is
-  still read, and that trigger is passed over.
+  still read, and that trigger is passed over. `finish` leaves out the Coach
+  step of such a settlement when nothing else called for it.
   `due` is true when either list holds one: the PM dispatches the Coach once
   with all of them and the output of `bash kit/scripts/lessons-stats.sh .` and
   of `node kit/scripts/kit-signals.mjs --instance .` in its brief (the Coach's
