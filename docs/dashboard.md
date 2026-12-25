@@ -294,6 +294,8 @@ what it prints. No sealed record and no digest holds that list:
 | `commands-not-confirmed` | `before`, for verification commands the owner did not confirm | digest of those commands |
 | `setup-not-confirmed` | `before` (`SETUP_NOT_CONFIRMED`) | digest of the setup commands |
 | `boundary-rebuild` | `before`, `after` and `abort`, when the write-boundary file is missing or was changed | `write-boundary` |
+| `signal-out-of-bounds` (a `decision`) | `settle`, metered or not, for each signal that is out of bounds (`docs/kit-signals.md`) | the signal, the batch it opened at and the value it last reported as `new` or `worse` |
+| `scan-candidates-queued` | `settle`, metered or not, while a queued candidate of a deepening scan has no committed ticket | each such candidate with the time it was queued |
 
 A `limits-proposed` to-do holds one limit and one value, and the kit never
 changes it. A settlement that proposes two limits records two to-dos. When a
@@ -327,6 +329,39 @@ that file when it ends or is cancelled. The one for verification commands reads
 the limits in force when the owner runs it, as `team-mode.mjs limits` does, and
 adds only the commands of the to-do. A change of limits that was cut off after
 its ledger line counts as in force.
+
+A `signal-out-of-bounds` to-do asks whether the team acts on one signal or
+leaves it. `settle` judges the signals as the records stand now, so an old batch
+settled late asks nothing about a signal that is back in bounds by then. A
+signal has at most one open to-do. When it grows worse by its own rule while its
+to-do is open, a new to-do supersedes the open one. When the owner closed it, the
+kit asks nothing more about that signal while it stays out of bounds, also when
+it grows worse. An answer `wait` does not count as closing it: the to-do that
+comes back can still be superseded. An old batch settled late can show that the
+signal never came back in bounds between an answered to-do and an open one. The
+answer then counts for both, and the open to-do stays as it is. The kit asks again after the signal came back in bounds and left
+them again: the last to-do then names a batch before the one the signal opened
+at. The order of the batches decides this. The times at which to-dos were asked
+or answered do not count. When the batch a to-do names is no longer in the
+history, its answer does not count either, and the kit asks once more.
+When a signal with an open to-do is back in bounds, `ownerTodo` says so at every
+settle until the to-do is closed, with the line that closes it. When the records
+no longer say whether the signal is in bounds, `ownerTodo` says nothing about it
+and the to-do stays open.
+
+There is at most one open `scan-candidates-queued` to-do for the whole team. It
+names five candidates and counts the rest. When the set of candidates changes, a
+new to-do supersedes it. Once it is closed, the kit asks again only when
+a candidate is queued that no closed to-do held. A candidate rejected and queued
+again counts as newly queued. When no candidate waits for an answer any more,
+`ownerTodo` says to close the open to-do. When the decisions file cannot be
+read, `ownerTodo` says so and the open to-do stays as it is.
+
+`settle` derives both from the records each time. A settle that died after it
+kept the settlement and before it recorded the to-do is made good by the next
+settle. So is a settle that could not read `owner-todo.json`: it ends as it
+would have, and `ownerTodo` names the signals it recorded nothing about.
+`rw-batch.mjs finish` shows these sentences on the lines `settle says`.
 
 A refusal the PM can resolve alone records nothing. That includes a draft whose
 commands the owner's confirmation would refuse: the refusal says to correct the

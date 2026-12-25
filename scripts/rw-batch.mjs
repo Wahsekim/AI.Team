@@ -137,6 +137,7 @@ import { settleBatch, markNotMetered } from '../src/router-worker/batch-settle.m
 import { afterReceipt, settleReceipt, reviewRoutes } from '../src/router-worker/receipts.mjs';
 import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
 import { ownerStepsOf } from '../src/router-worker/owner-step.mjs';
+import { settledStepsOf } from '../src/router-worker/settle-owner-steps.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { kitReviewers } from '../src/router-worker/review-triggers.mjs';
 import { routeBrief } from '../src/router-worker/review-route.mjs';
@@ -331,7 +332,8 @@ if (process.argv[2] === 'deliver') {
 if (process.argv[2] === 'settle' && process.argv[3] === '--not-metered') {
   const [[reason, flag, root, runFlag, runId, ...extra], short] = receiptAsked(process.argv.slice(4));
   if (reason === undefined || flag !== '--instance' || !root || (runFlag !== undefined && (runFlag !== '--run' || !runId)) || extra.length) { console.error(usage()); process.exit(1); }
-  print(settledAs(attested(markNotMetered({ teamRoot: join(resolve(root), 'kit'), instanceRoot: resolve(root), reason, ...(runId ? { runId } : {}) }), root), root, short));
+  const marked = markNotMetered({ teamRoot: join(resolve(root), 'kit'), instanceRoot: resolve(root), reason, ...(runId ? { runId } : {}) });
+  print({ ...settledAs(attested(marked, root), root, short), ...settledStepsOf(marked, resolve(root)) });
   await leave();
 }
 if (process.argv[2] === 'settle') {
@@ -341,7 +343,7 @@ if (process.argv[2] === 'settle') {
   // The retry rules are the team's own charter, read through the kit that serves this command.
   try { rules = loadRetryRules({ instanceRoot: resolve(root) }); } catch (error) { print({ errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: `The retry rules of the team could not be read: ${error?.message}` }] }); process.exit(); }
   const settled = settleBatch({ teamRoot: join(resolve(root), 'kit'), instanceRoot: resolve(root), meter, rules, ...(runId ? { runId } : {}) });
-  print({ ...settledAs(attested(settled, root), root, short), ...reviewRoutes(settled), ...ownerStepsOf(settled, resolve(root)) });
+  print({ ...settledAs(attested(settled, root), root, short), ...reviewRoutes(settled), ...settledStepsOf(settled, resolve(root)) });
   if (!settled.errors && settled.status !== 'clear') process.exitCode = 2;
   await leave();
 }

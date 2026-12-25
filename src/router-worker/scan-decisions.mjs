@@ -28,7 +28,7 @@ const accepted = (scans, id) => scans.find(line => line.id === id && line.outcom
 const ids = line => line.candidates.map(item => item.id).join(', ');
 
 export function decisionLines(instance) {
-  let text; try { text = readFileSync(join(instance, DECISIONS_FILE), 'utf8'); } catch { return []; }
+  let text; try { text = readFileSync(join(instance, DECISIONS_FILE), 'utf8'); } catch (error) { need(error?.code === 'ENOENT', `${DECISIONS_FILE} could not be read (${error?.code})`); return []; }
   const kept = text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } });
   // A number JSON reads and the seal cannot write (1e999) is a changed line like any other.
   const whole = line => { try { return intact(line, STAGE); } catch { return false; } };
@@ -42,6 +42,17 @@ export const decisionsOf = instance => new Map(decisionLines(instance).map(line 
 export const decisionOf = (decided, scan, candidate) => decided.get(key(scan, candidate));
 export const ticketsOf = (delivered, scan, candidate) => delivered.get(key(scan, candidate));
 export const ticketOf = (scan, item) => ({ title: item.title, goal: `${item.problem} The change: ${item.change}`, acceptance: [item.acceptance, ...ACCEPTANCE], origin: { scan, candidate: item.id } });
+
+// The queued candidates no committed ticket took up: [{ scan, candidate, title, queuedAt }]. `queuedAt` is when the candidate was last
+// queued from another outcome, so a second `queued` on a queued one is the same queueing.
+export function waitingCandidates(instance) {
+  const last = decisionLines(instance).reduce((found, line) => { const at = key(line.scan, line.candidate), before = found.get(at);
+    return new Map(found).set(at, { ...line, queuedAt: line.outcome === 'queued' && before?.outcome === 'queued' ? before.queuedAt : line.at }); }, new Map());
+  const queued = [...last.values()].filter(line => line.outcome === 'queued');
+  if (!queued.length) return [];
+  const delivered = deliveredOf(instance);
+  return queued.filter(line => !ticketsOf(delivered, line.scan, line.candidate)).map(({ scan, candidate, title, queuedAt }) => ({ scan, candidate, title, queuedAt }));
+}
 
 export function decideCandidate({ teamRoot, instanceRoot, scan, candidate, outcome, reason }) {
   try {

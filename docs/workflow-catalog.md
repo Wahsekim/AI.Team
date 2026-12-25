@@ -211,9 +211,10 @@ not delete a portable workflow just because a project does not use it yet.
 
 ### WF-19 Coach / Agent Improver Loop
 
-- Trigger: queued coaching triggers drained BATCHED (variance threshold, 10+
-  entries, harness violation, repeated failure, owner request) — never one
-  spawn per trigger, never calendared.
+- Trigger: queued coaching triggers drained BATCHED (variance threshold,
+  harness violation, repeated failure, owner request; in specialist mode also
+  10+ entries) — never one spawn per trigger, never calendared. In a
+  Router/Worker team `settle` lists them, and each one is an event.
 - Owner: Coach.
 - Steps: analyze evidence and the PM-run `lessons-stats.sh` output in the
   brief; append one index line per lesson to `agents/lessons.md` AND land the

@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { ticket, edits } from './fixtures/router-worker/review.mjs';
-import { cli, returned, close, engineMetered, answered, running, finish, sessionOf, pastIn, pastsIn, said, bounded, ready, linesIn, pasted, HIGH } from './fixtures/router-worker/chain.mjs';
+import { cli, returned, close, engineMetered, answered, running, finish, sessionOf, pastIn, pastsIn, said, bounded, ready, linesIn, pasted, HIGH, reseal } from './fixtures/router-worker/chain.mjs';
+import { archived, writeArchive } from './fixtures/router-worker/archive.mjs';
 
 const BATCH = 'kit/scripts/rw-batch.mjs';
 const has = (f, file) => existsSync(join(f.root, file));
@@ -68,4 +69,22 @@ test('with 50 tickets close, and finish at a stop and at a refusal, stay in thei
   const closed = close(f); assert.equal(closed.status, 0, said(closed)); bounded({ ...closed, stdout: closed.stdout.replace(/^--- prompt for [\s\S]*?^--- end of the prompt\n/gm, '') });
   const high = finish(f, runId, ...names.flatMap(reviewer => ['--review', `${reviewer}=${answered(f, HIGH(...tickets.slice(1).map(item => item.id)), { reviewer })}`])); assert.match(bounded(high), /review-security \(high-finding\), review-code \(high-finding\)/); assert.equal(pastsIn(high).length, 4);
   const held = finish(f, runId, ...pastsIn(high)); assert.match(bounded(held), /STOPPED at resolve \(held\)/); assert.match(bounded(finish(f, runId, ...pastsIn(held))), /FAILED at commit/);
+});
+
+test('finish shows what settle says of the owner to-dos, recorded or not', async t => {
+  for (const damaged of [false, true]) {
+    const { f, runId } = await ready(t); writeArchive(f.root, [archived({ runId: 'rw-earlier', openedAt: '2020-01-01T00:00:00.000Z', settlement: 'not-metered' })]);
+    if (damaged) writeFileSync(join(f.root, 'owner-todo.json'), '{');
+    const run = finish(f, runId, '--review', `code=${answered(f)}`); assert.match(bounded(run), /settle +done now/);
+    assert.match(run.stdout, damaged ? /settle says: .*could not read the owner to-dos/ : /settle says: .*recorded this as owner to-do 1/);
+  }
+});
+
+test('finish does not repeat the Coach step an earlier kit recorded on a count of lifecycle entries alone', async t => {
+  const { f, runId } = await ready(t); finish(f, runId, '--review', `code=${answered(f)}`);
+  const count = { code: 'LIFECYCLE_ENTRIES', detail: '12 lifecycle entries since the last coaching (none)' }, event = { code: 'LIMIT_REACHED', detail: 'x' };
+  const upkeepWith = (triggers, queued) => { reseal(f, `batches/${runId}/settlement.json`, record => ({ ...record, upkeep: { ...record.upkeep, coaching: { due: true, lastCoaching: 'none', triggers, queued }, next: ['Dispatch the Coach once with every trigger listed and the output of x in its brief', 'Set feature_cycles_since_hardening in memory/pm.md to 2'] } })); return said(finish(f, runId)); };
+  for (const [triggers, queued, shown] of [[[count], [], false], [[], [{ runId: 'rw-1', triggers: [count] }], false], [[count, event], [], true], [[count], [{ runId: 'rw-1', triggers: [event] }], true]]) {
+    const text = upkeepWith(triggers, queued); assert.match(text, /DONE/); assert.match(text, /Set feature_cycles_since_hardening/); assert.equal(/Dispatch the Coach/.test(text), shown, text);
+  }
 });

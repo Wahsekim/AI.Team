@@ -204,12 +204,14 @@ above it.
   did not finish; the settlement holds no estimate, so this stands for the charter's
   variance trigger), `BATCH_FINDINGS` (a finding of `after`
   or of the settlement), `REVIEW_NOT_PASSED` (a refused report, or a ticket
-  rejected or not obtained), `LIFECYCLE_ENTRIES` (the step 14 count of entries
-  between `last_coaching_lifecycle_entry` in `memory/pm.md` and the counter
-  line of `agents/lifecycle.md`), and `PM_QUEUED` (`coaching_triggers_queued`
+  rejected or not obtained), `PM_QUEUED` (`coaching_triggers_queued`
   in `memory/pm.md` is not 0), and `SIGNALS` (a signal of `upkeep.signals`
   is news, `docs/kit-signals.md`). **`coaching.queued`**: the triggers of the
   archived batches opened after the last coaching, which no Coach has drained.
+  A count of lifecycle entries makes no coaching due. An earlier kit recorded
+  one as `LIFECYCLE_ENTRIES`, with an `entriesSince` count; the settlement is
+  still read, and that trigger is passed over. `finish` leaves out the Coach
+  step of such a settlement when nothing else called for it.
   `due` is true when either list holds one: the PM dispatches the Coach once
   with all of them and the output of `bash kit/scripts/lessons-stats.sh .` and
   of `node kit/scripts/kit-signals.mjs --instance .` in its brief (the Coach's

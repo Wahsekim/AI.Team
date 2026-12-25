@@ -90,21 +90,23 @@ export const boundaryRebuild = instance => ({ instance, source: { kind: 'boundar
   blocks: [{ note: 'Every subagent write and shell command of the team' }],
   steps: [{ text: `Once the open batch, if there is one, is committed or aborted, rebuild it. ${TERMINAL}.`, command: teamMode(instance, 'boundary') }] });
 
-// Records the step `build` gives and says so in one line for the PM. Never throws: a to-do that cannot be recorded changes nothing else.
+// Records the step `build` gives and says so in one line for the PM; null when there is nothing to say. Never throws: a to-do that cannot be recorded changes nothing else.
 export function recordOwnerStep(build) {
   try {
-    const { instance, add = addTodo, ...step } = build(), item = checkItem(step), { id, added, said } = updateRecord(instance, record => {
+    const built = build();
+    if (!built) return null;
+    const { instance, add = addTodo, ...step } = built, item = checkItem(step), { id, added, said } = updateRecord(instance, record => {
       const { record: next, ...rest } = add(record, item, new Date().toISOString());
       return { record: next, said: rest };
     });
-    if (!added) return said ?? `Owner to-do ${id} already records this`;
+    if (!added) return said === undefined ? `Owner to-do ${id} already records this` : said;
     return [`The kit recorded this as owner to-do ${id}; tell the owner to send "todo ${id}: ${item.kind === 'decision' ? 'accept' : 'done'}" once it is done${item.kind === 'decision' ? `, or "todo ${id}: 1=no"` : ''}`, ...(said ? [said] : []), ...keepOutOfGit(instance)].join('. ');
   } catch (error) { return `The owner to-do could not be recorded (${causeOf(error)}): add it by hand with owner-todo.mjs add`; }
 }
 function causeOf(error) { try { return String(error?.message ?? error).split(':')[0] || 'no reason given'; } catch { return 'no reason given'; } }
 
 // What a command prints beside its result, never in it: a sealed record is the same whatever became of the to-do.
-export const toldOwner = steps => (named => named.length ? { ownerTodo: named.map(recordOwnerStep) } : {})(steps.filter(Boolean));
+export const toldOwner = steps => (lines => lines.length ? { ownerTodo: lines } : {})(steps.filter(Boolean).map(recordOwnerStep).filter(Boolean));
 
 const limitSteps = (record, instance) => (wants => wants.map(want => () => ({ instance, add: addProposed(instance, wants, want), ...limitProposed(instance, want) })))(wantedIn(record));
 const boundarySteps = (lost, instance) => lost ? [() => boundaryRebuild(instance)] : [];
@@ -115,4 +117,5 @@ const STEPS = {
   'batch-archived-without-commit': (record, instance) => boundarySteps(record.boundary === 'not-restored', instance),
 };
 // The owner steps a sealed record names, recorded once the record is kept. A refusal carries its own.
-export const ownerStepsOf = (record, instance) => toldOwner(STEPS[record.stage]?.(record, instance) ?? []);
+export const stepsNamedIn = (record, instance) => STEPS[record.stage]?.(record, instance) ?? [];
+export const ownerStepsOf = (record, instance) => toldOwner(stepsNamedIn(record, instance));

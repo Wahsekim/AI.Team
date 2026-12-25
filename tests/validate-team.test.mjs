@@ -1121,7 +1121,7 @@ test('a Router/Worker deployment warns on a coaching trigger undrained for two b
     'profiles/project.md': `# Project profile\n\nworkflow_status:\n  WF-18: "${wf18}"\n`,
     'memory/pm.md': `# PM memory\n\nlast_coaching_lifecycle_entry: ${coaching}\nlast_hardening_reset_entry: none\n`,
     'agents/lifecycle.md': `# Lifecycle\n\n${Array.from({ length: 30 }, (_, i) => `## [${String(i + 1).padStart(3, '0')}] Worker (worker) - x\n`).join('')}\nNext NNN to assign: 031\n`,
-    ...batch('rw-a', 1, 1, ['US-01'], [{ code: 'LIFECYCLE_ENTRIES', detail: '10' }]),
+    ...batch('rw-a', 1, 1, ['US-01'], [{ code: 'LIMIT_REACHED', detail: 'authorizationPerTicket' }]),
     ...batch('rw-b', 2, 10, ['US-02'], []),
     ...batch('rw-c', 3, 20, [], []),
   })
@@ -1132,7 +1132,7 @@ test('a Router/Worker deployment warns on a coaching trigger undrained for two b
   await withKit(team('deferred: no code yet', 'none'), async root => {
     const { code, out } = await runValidator(root, '--mode', 'deployment')
     assert.equal(code, 0, out)
-    assert.match(out, /WARN - rw-upkeep: batch rw-a settled with coaching due \(LIFECYCLE_ENTRIES\) and 2 batch\(es\) settled after it .*: dispatch the Coach once/)
+    assert.match(out, /WARN - rw-upkeep: batch rw-a settled with coaching due \(LIMIT_REACHED\) and 2 batch\(es\) settled after it .*: dispatch the Coach once/)
     assert.match(out, /WARN - rw-upkeep: WF-18 is "deferred: no code yet" in profiles\/project\.md while batches committed 2 ticket\(s\).*set it to enabled/)
   })
   await withKit(team('enabled', '[030]'), async root => {

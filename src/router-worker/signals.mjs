@@ -210,6 +210,9 @@ function judged(row, found, prior, runId) {
 // The basis of the signal `id` at the last run of `history` (a row's `basis`), or null when the kit computes no such signal there.
 export const basisOf = (history, id, from) => rowsOf(history).find(row => row.id === id)?.basis(history, from) ?? null;
 
+// Whether the kit calls `now` worse than `then` for the signal `id`, by the signal's own rule.
+export const isWorse = (history, id, now, then) => rowsOf(history).find(row => row.id === id)?.worse(now, then) ?? false;
+
 // The fold over a history, one step per run: `{ runId, signals, open, rows }`, with the signals after the run, what is open after it
 // and the ids of the rows that exist at it. A fold, so the same archive gives the same answer.
 export function seriesOf(history) {

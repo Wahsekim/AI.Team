@@ -165,6 +165,12 @@ trigger until a coaching is recorded. `settle` ends its ledger line with
 coaching is due, `upkeep.next` asks for this command's output in the Coach's
 brief.
 
+The owner is asked too. Once the settlement is kept, `settle` records one owner
+to-do for each signal that is `new`, `worse` or `same` and has none yet for the
+time it has been out of bounds. The owner's answer stands until the signal is
+back in bounds and leaves them again (`docs/dashboard.md`, "To-dos the kit
+records").
+
 The signals never cost a team its settlement. When they cannot be computed,
 `upkeep.signals` is null, `upkeep.signalsProblem` holds the error, and the
 ledger line ends `signals not computed: <error>`.
