@@ -75,7 +75,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const archived = ticketsOf(archivedRecords);
     const bundle = verifiedMethods(), choices = methodChoices(bundle);
     DRAFT_CHECKS.form({ batch, archived, choices });
-    const plan = planChecksOf({ instance, tickets: batch.tickets, productRoot });
+    const plan = planChecksOf({ instance, tickets: batch.tickets, productRoot, commands: batch.verificationCommands });
     if (plan.refusal?.code === PLAN_REFUSED) problems.push(new Refusal(plan.refusal.reason, plan.refusal.code)); else need(!plan.refusal, plan.refusal?.reason);
     DRAFT_CHECKS.lessons({ instance, batch });
     // Read again under the lock below; checked now as well, since it needs nothing from the product.

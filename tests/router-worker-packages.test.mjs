@@ -20,7 +20,7 @@ const briefsOf = open => open.args.plan.flatMap(item => [item.brief, item.verifi
 // A standing brief's one line on the workers' rules files is left out: the briefs are pinned as the kit built them before packages existed.
 const normalized = (f, brief) => brief.replace(`${RULES_NOTE}\n`, '').replaceAll(f.product, '<product>').replaceAll(f.root, '<team>').replace(/sha256:[a-f0-9]{64}/g, 'sha256:<d>').replace(/\b[a-f0-9]{40}\b/g, '<sha>');
 // The briefs and the record entry of a ticket without package, as the kit built them before packages existed.
-const PINNED_BRIEFS = 'sha256:7d7f0ab08b0d5fbc10b9e48e14032f3fd8cac13d33bf9a38b3197a23cde4697c';
+const PINNED_BRIEFS = 'sha256:8ba9d2ac6bc14c18efec26c52e70049864a92e7c848a290cfd00053d42826025';
 const PINNED_ENTRY = ['id', 'title', 'goal', 'acceptance', 'commitMessage', 'paths', 'expectedPaths', 'dependsOn', 'moves', 'deletes', 'declared', 'methods', 'earlierRuns'];
 
 // The packages file, each package's folder committed in the product, and the team's files (conventions) as given.

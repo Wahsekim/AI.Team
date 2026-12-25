@@ -6,6 +6,7 @@ import { ARCHIVE, RUN_ID, plain, readJSON } from './batch-files.mjs';
 import { intact } from './batch-record.mjs';
 import { literal } from './read-first.mjs';
 import { goneIn } from './undeclared-delete.mjs';
+import { slowCommands, commandsMeasured } from './slow-command.mjs';
 
 // The plan checks of a batch draft (batch-reference.md, "Plan checks"): rules a team proved by hand, run by before and by
 // rw-batch.mjs plan-check. Each rule's mode comes from the team's profiles/plan-checks.json.
@@ -163,6 +164,7 @@ const RULES = {
   'worker-report': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => workerShownItems(ticket).length || workerShownGoal(ticket).length), applies: () => true, find: workerReport },
   'undeclared-delete': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => undeclaredGone(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: undeclaredDelete },
   'resumed-red': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => ticket.resume !== undefined), applies: (tickets, config, productRoot, instance) => typeof instance === 'string', find: resumedRed },
+  'slow-command': { modes: ['off', 'hint'], fallback: () => 'hint', when: (tickets, instance, commands) => typeof instance === 'string' && commandsMeasured(tickets, instance, commands), applies: () => true, find: (tickets, config, productRoot, instance, commands) => slowCommands(tickets, instance, commands) },
 };
 export const RULE_NAMES = Object.keys(RULES);
 
@@ -197,10 +199,11 @@ export function loadPlanChecks(instance) {
 
 // Each rule's mode, whether it applied to these tickets and what it found: `{ <rule>: { mode, applied, findings: [{ ticket, text }] } }`.
 // `productRoot`: the product's work tree, `instance`: the team's folder, when known; a rule that reads one does not apply without it.
-export function runPlanChecks(tickets, config, productRoot, instance) {
-  return Object.fromEntries(Object.entries(RULES).filter(([, rule]) => !rule.when || rule.when(tickets)).map(([name, rule]) => {
+// `commands`: the batch's verification commands, which a ticket that names none of its own runs.
+export function runPlanChecks(tickets, config, productRoot, instance, commands) {
+  return Object.fromEntries(Object.entries(RULES).filter(([, rule]) => !rule.when || rule.when(tickets, instance, commands)).map(([name, rule]) => {
     const mode = config.rules?.[name] ?? rule.fallback(config), applied = mode !== 'off' && rule.applies(tickets, config, productRoot, instance);
-    return [name, { mode, applied, findings: applied ? rule.find(tickets, config, productRoot, instance) : [] }];
+    return [name, { mode, applied, findings: applied ? rule.find(tickets, config, productRoot, instance, commands) : [] }];
   }));
 }
 
@@ -209,10 +212,10 @@ export const hintLines = checks => lines(checks, 'hint');
 export const refusedLines = checks => lines(checks, 'refuse');
 
 // For before: `{ checks }` to seal, and `refusal` when the configuration is malformed or a refuse rule found something.
-export function planChecksOf({ instance, tickets, productRoot }) {
+export function planChecksOf({ instance, tickets, productRoot, commands }) {
   const loaded = loadPlanChecks(instance);
   if (loaded.problem) return { refusal: { reason: `${loaded.problem}. Nothing was started` } };
-  const checks = runPlanChecks(tickets, loaded.config, productRoot, instance), refused = refusedLines(checks);
+  const checks = runPlanChecks(tickets, loaded.config, productRoot, instance, commands), refused = refusedLines(checks);
   return { checks, ...(refused.length ? { refusal: { reason: `The plan checks refuse this batch: ${refused.join('; ')}. Reorder or rewrite the tickets; nothing was started`, code: REFUSED } } : {}) };
 }
 

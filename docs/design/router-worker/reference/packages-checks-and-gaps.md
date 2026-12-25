@@ -175,12 +175,33 @@ and the team's profiles, and the checks for blocked tickets ("What `plan-check` 
   does not say which test was red. A patch at another place names no run and
   gets no hint. The rule is in the record only when a ticket has `resume`. It
   only ever hints.
+- `slow-command`: a verification command of a ticket whose last recorded run by
+  the checker took 300 s or more, half of the 600 s a worker's call may last, or
+  did not end in the worker's call. The hint names the command, the seconds and
+  the limit. A command several tickets run gives one hint, on the first of them.
+  Split the command into several, or narrow it. The time is read from the
+  team's `.claude/rw-write-boundary.log.jsonl`: from the line of the approved
+  call to its exit line, paired by the call's id. The kit only appends to that
+  log, so it holds the earlier batches. A run counts as not ended when its exit
+  line holds no exit code, or when it has no exit line and a later exit line
+  follows it. The rule is in the record only when the log holds a run of a
+  command of the batch. It only ever hints. The measure has limits:
+  - Only the checker's runs count. The line of the exec worker's call holds no
+    command.
+  - For a command moved to the background, the exit line is written when the
+    call returns and not when the command ends. Its time is a lower bound.
+  - The last run alone decides. A run that failed early hides a slow command,
+    and tests added since do not show.
+  - A run a person interrupted before 300 s, and a run with no exit line and no
+    later one, say nothing.
+  - The log is a local file that Git may ignore. A new clone of the team folder
+    starts with no measure, and so does a new or reworded command.
 
 The team's `profiles/plan-checks.json`, optional:
 `{"schemaVersion": 1, "suiteWide": {"paths": [...], "words": [...]}, "rules":
 {"suite-order": "refuse", "unnamed-reference": "hint"}}`. A mode is `off`,
 `hint` or `refuse`; `unnamed-reference`, `read-first-missing`, `read-first-large`, `no-other-file`, `worker-report`,
-`undeclared-delete` and `resumed-red` take `off` or `hint`. Without the file or the key, `suite-order` is `hint` when `suiteWide`
+`undeclared-delete`, `resumed-red` and `slow-command` take `off` or `hint`. Without the file or the key, `suite-order` is `hint` when `suiteWide`
 is given and `off` otherwise, and the others are `hint`. A file that is not valid JSON or
 not this shape refuses the batch (`BATCH_REFUSED`), naming the file and the fix.
 

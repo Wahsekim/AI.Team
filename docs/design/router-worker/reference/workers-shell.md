@@ -112,7 +112,13 @@ in an interactive session after three minutes when a background subagent runs
 it. In recorded runs the workers of a workflow were not moved at three minutes.
 The brief then says not to poll and not to end the turn to wait. The worker
 returns its result and reports the command as not finished, which is no pass.
-Keep a verification command short, or split it into several commands.
+The brief also says to run one command at a time. While a command of the worker
+still runs, in the background too, the worker starts no other: two commands that
+use the same database, for instance, can make each other fail. No hook enforces
+this.
+Keep a verification command short, or split it into several commands. The plan
+check `slow-command` names one that is near the limit
+([packages-checks-and-gaps.md](packages-checks-and-gaps.md), "Plan checks").
 
 ### The workers' rules
 
