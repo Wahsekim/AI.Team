@@ -1,6 +1,6 @@
 // The token limits that a batch reached, and the limits proposed to the owner.
 import { plain } from './batch-files.mjs';
-import { listedCommand } from './write-boundary.mjs';
+import { COMMAND_LIMIT_MS } from './compile.mjs';
 
 // A token limit proposed to the owner from what a batch used: a quarter more, rounded up to the next thousand above.
 export const proposedTokens = observed => (Math.floor(observed * 5 / 4000) + 1) * 1000;
@@ -20,39 +20,10 @@ function outputReached(limits, spent, guardian, count) {
     : perTicket(tickets);
 }
 
-// Exits of a command that a time limit stopped (the timeout utility) or that the shell could not run.
-const NOT_JUDGED = [124, 126, 127];
-const listOf = value => Array.isArray(value) ? value : [];
-// The commands a text names whole, between white space, quotes, brackets or its ends, or before the punctuation that ends a phrase.
-// A longer command is read before one it contains.
-function namedIn(text, commands) {
-  const longestFirst = [...new Set(commands)].filter(command => command.trim()).sort((a, b) => b.length - a.length);
-  const found = [];
-  let rest = String(text);
-  for (const command of longestFirst) {
-    const left = rest.replace(new RegExp(`(?<=^|[\\s"'\`(])${command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s"'\`]|[.,:;)](?:\\s|$))`, 'g'), '\0');
-    if (left !== rest) found.push(command);
-    rest = left;
-  }
-  return found;
-}
-// The commands a failed check failed on, when none of them judged the work: `stopped` names those that ran to the limit of the
-// checker's call. Empty when another command failed, or a clause whose evidence names none of them. The checker's brief has it
-// leave a command it did not see end out of commandsRun and name it, so such a command counts once the log shows it stopped.
-function notJudgedBy({ verifier, verifierGroundingFailure }, { stopped, listed, productRoot }) {
-  if (verifierGroundingFailure) return [];
-  const reported = listOf(verifier?.commandsRun).map(run => { const text = String(run?.command ?? ''); return { command: listedCommand(listed, text, productRoot) ?? text.trim(), exitCode: run?.exitCode }; });
-  const known = [...listed, ...reported.map(run => run.command)], clauses = listOf(verifier?.clauses).filter(entry => entry?.verdict !== 'pass');
-  const said = [verifier?.summary, ...listOf(verifier?.failures), ...clauses.map(entry => entry?.evidence)].flatMap(text => namedIn(text ?? '', known));
-  const unseen = listed.filter(command => stopped.includes(command) && said.includes(command) && !reported.some(run => run.command === command));
-  const failed = reported.filter(run => run.exitCode !== 0), commands = [...new Set([...failed.map(run => run.command), ...unseen])];
-  const otherClause = clauses.some(entry => entry?.verdict === 'fail' && !namedIn(entry.evidence, known).some(command => commands.includes(command)));
-  return !otherClause && failed.every(run => run.command && (NOT_JUDGED.includes(run.exitCode) || stopped.includes(run.command))) ? commands : [];
-}
-
 // Each limit that stopped work in this batch, with what was observed and a proposal for the owner, who decides.
-// Nothing here writes a limit. `listed`: the verification commands of each ticket, in the order of the results.
-function limitsReached(limits, result, refused, { stopped, listed, productRoot }) {
+// Nothing here writes a limit. `neverEnded`: the commands of which no checker run ended, by the hook's log. The checker's report
+// is not read for the cause: it can be wrong about the very command that was stopped.
+function limitsReached({ limits, tickets, verificationCommands }, result, refused, neverEnded) {
   const report = [], ran = result.results;
   const unmeasured = result.budgetStatus?.unmeasured;
   if (result.budgetGateTripped === true && unmeasured) report.push({ limit: 'outputAllowancePerTicket', observed: null, current: limits.outputAllowancePerTicket, proposal: null,
@@ -60,11 +31,12 @@ function limitsReached(limits, result, refused, { stopped, listed, productRoot }
   else if (result.budgetGateTripped === true && Number.isSafeInteger(result.budgetStatus?.loopSpent)) report.push(outputReached(limits, result.budgetStatus.loopSpent, result.guardianTokens, ran.filter(r => r.workerStatus !== 'skipped').length));
   // The engine retries only a clean execution whose verification failed: such a ticket at the cap ran out of attempts.
   const spent = ran.filter(r => r.attempts >= limits.attemptsPerTicket && r.workerStatus === 'succeeded' && r.verificationStatus === 'failed');
-  const unjudged = new Map(spent.map(r => [r, notJudgedBy(r, { stopped, listed: listed[ran.indexOf(r)], productRoot })]).filter(([, commands]) => commands.length)), judged = spent.filter(r => !unjudged.has(r));
+  const stoppedOf = r => (tickets.find(ticket => ticket.id === r.ticket)?.verificationCommands ?? verificationCommands).filter(command => neverEnded.includes(command));
+  const stopped = spent.filter(r => stoppedOf(r).length), others = spent.filter(r => !stopped.includes(r));
   const attempts = (list, rest) => ({ limit: 'attemptsPerTicket', observed: Math.max(...list.map(r => r.attempts)), current: limits.attemptsPerTicket, ...rest, tickets: list.map(r => r.ticket) });
-  if (judged.length) report.push(attempts(judged, { proposal: limits.attemptsPerTicket < 3 ? { attemptsPerTicket: limits.attemptsPerTicket + 1 } : null }));
-  if (unjudged.size) report.push(attempts([...unjudged.keys()], { proposal: null,
-    note: `${[...new Set([...unjudged.values()].flat())].map(plain).join(', ')} was stopped at a time limit or could not run, so the check did not judge the work; another attempt would meet the same cause, and nothing is proposed from it` }));
+  if (others.length) report.push(attempts(others, { proposal: limits.attemptsPerTicket < 3 ? { attemptsPerTicket: limits.attemptsPerTicket + 1 } : null }));
+  if (stopped.length) report.push(attempts(stopped, { proposal: null,
+    note: `${[...new Set(stopped.flatMap(stoppedOf))].map(plain).join(', ')} never ended within the ${COMMAND_LIMIT_MS / 1000} s limit of the checker's call in this batch; a further attempt would meet the same limit, and nothing is proposed from it` }));
   // A refused command that is a confirmed one in another form (no "cd" to the product root, or a bare "cd") needs no new limit.
   for (const command of refused) {
     const bare = command.replace(/^\s*cd\s+("[^"]*"|\S+)\s*&&\s*/, '').trim(), form = limits.allowedCommands.includes(bare) || /^cd(\s|$)/.test(bare);

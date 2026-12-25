@@ -60,7 +60,7 @@ export function reviewPaths({ instance, runId, reviewer, attempt, part, base }) 
   if (!RUN_ID.test(runId ?? '') || !/^[a-z]+$/.test(reviewer ?? '') || !Number.isSafeInteger(attempt) || attempt < 1 || (part !== undefined && !(Number.isSafeInteger(part) && part > 0))) throw new KitError('A review is named by its run id, reviewer and brief attempt');
   const name = `${reviewer}-${attempt}`, root = join(instance, 'reviews', 'external', runId, name), place = join(setupPaths(instance, base).dir, 'reviews', runId, name);
   const call = (kind, file = inPart(kind, part)) => Object.freeze({ stream: join(root, `${file}.jsonl`), stderr: join(root, `${file}.stderr`), last: join(root, `${file}-last.json`), schema: join(root, `${file}-schema.json`) });
-  return Object.freeze({ root, place, snapshot: join(place, 'snapshot'), userHome: join(place, 'user-home'), tmp: join(place, 'tmp'), parts: join(root, 'first-parts.json'), first: call('first'), second: call('second') });
+  return Object.freeze({ root, place, snapshot: join(place, 'snapshot'), userHome: join(place, 'user-home'), tmp: join(place, 'tmp'), parts: join(root, 'first-parts.json'), secondParts: join(root, 'second-parts.json'), first: call('first'), second: call('second') });
 }
 
 export const callOf = (instance, ids, kind) => stateOf(instance, ids.runId).calls[keyOf(ids, kind)] ?? null;
@@ -73,6 +73,11 @@ export function settleCall(instance, ids, kind, entry, failure = null) {
   const state = stateOf(instance, ids.runId), key = keyOf(ids, kind);
   const batch = state.failure ?? (failure ? { failure, reviewer: ids.reviewer, attempt: ids.attempt } : null);
   replace(instance, { ...state, failure: batch, calls: { ...state.calls, [key]: { ...state.calls[key], ...entry } } });
+}
+// The batch's first failure of decision 18 when no call and no claim is written with it.
+export function failBatch(instance, { runId, reviewer, attempt }, failure) {
+  const state = stateOf(instance, runId);
+  if (!state.failure) replace(instance, { ...state, failure: { failure, reviewer, attempt } });
 }
 export const batchFailure = (instance, runId) => stateOf(instance, runId).failure;
 
@@ -123,10 +128,11 @@ const callsIn = state => Object.entries(state?.calls ?? {}).flatMap(([key, call]
 export const recordedCalls = (path, runId) => { const read = storedAt(path, runId); return read.problem ? read : { state: read.state, calls: callsIn(read.state) }; };
 
 // A split review of `state` by its brief: the parts its manifest names, also once a later claim superseded that one, and the first
-// call recorded for each, null where there is none; or null for a review that was not split.
+// call (`calls`) and the continuation (`seconds`) recorded for each, null where there is none; or null for a review that was not split.
 export function splitIn(state, { reviewer, attempt }) {
   const parts = state.claims?.[claimKey({ reviewer, attempt })]?.find(claim => Array.isArray(claim.manifest?.parts))?.manifest.parts;
-  return parts ? { parts, calls: parts.map((_, i) => state.calls[keyOf({ reviewer, attempt, part: i + 1 }, 'first')] ?? null) } : null;
+  const recorded = kind => parts.map((_, i) => state.calls[keyOf({ reviewer, attempt, part: i + 1 }, kind)] ?? null);
+  return parts ? { parts, calls: recorded('first'), seconds: recorded('second') } : null;
 }
 export const splitOf = (instance, ids) => splitIn(stateOf(instance, ids.runId), ids);
 // The brief attempts of `reviewer` with a recorded call, or with the folder a launch makes, that no claim accounts for.

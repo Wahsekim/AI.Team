@@ -712,27 +712,48 @@ payload is over `maxPromptBytes` may be made in several external calls.
   and its saved report still passes for its own tickets. Otherwise it is a failed
   external review for every later route and for the settlement. A verdict that
   was recorded from valid answers stands for resolve and commit: they do not
-  read the saved reports again, and say nothing when one changed afterwards. The
-  settlement is where it shows.
+  read the saved reports again, and say nothing when one changed afterwards.
+  `settle` checks them again, and the settlement names the call and the cause.
+  `settle --not-metered` does not check them, so there it shows nowhere.
 - **A lost claim (decision 18).** When a call of a review is recorded, or the
   folder of its launch exists, and no claim accounts for it, nothing more is
   sent. The review goes internal as a timeout. This holds for a review in one
-  call too.
+  call too. It is the batch's timeout whichever reviewer is routed next, so the
+  order of the routes does not change the result.
 - **Decision 21.** One manifest names each call's payload.
-- **Decision 22.** One continuation per thread that has a contested finding.
-  Until the kit can continue each thread, contested findings of a split review
-  go to the owner. The kit refuses an objection to such a review and says so.
+- **Decision 22.** One continuation per thread that has a contested finding. The
+  PM objects once, as to any review. The kit sends each thread a message with
+  the contested findings of its own call, under a digest of its own, and judges
+  the answers as one second answer.
+  1. A call with no contested finding gets no message.
+  2. A continuation that fails, times out, may not be sent or answers malformed
+     leaves the contested findings of its own call not obtained. They go to the
+     owner under decision 10. The other calls' answers stand, and nothing is
+     sent again.
+  3. An answer that names a finding of another call, or raises one on its
+     tickets, is malformed for the call that gave it.
+  4. After a kill between two continuations nothing is resumed. The calls not
+     yet continued are not obtained.
+  5. Each continuation is recorded and its usage counted as one call.
+  6. When the claim that names the calls is lost or superseded, or a saved first
+     answer no longer stands, nothing is sent and no saved second answer is
+     used. Every contested finding is not obtained.
+  7. A first call whose recorded session is not the thread its seal names, or is
+     also named by another call of the review, is not continued, and rule 2
+     applies to its findings.
 - **Accepted cost.** The shared material is sent once in each call.
   `timeoutSeconds` applies to each call, so a review in two calls can hold the
-  product's lock twice as long. A HIGH finding of a call that answered is
+  product's lock twice as long, and so can an objection contested in two calls.
+  A HIGH finding of a call that answered is
   dropped when a later call fails, and the internal reviewer is not told of it.
 
 What the owner ratified is the split by ticket. The rules above for a failed
 call, an item of another call, a split review that no longer counts as
-answered, a lost claim, the refusal of an objection to a split review, and the
+answered, a lost claim, one continuation per thread with its seven rules, and the
 accepted cost are the kit's own. They were written during the
 build and its review to keep decision 18 (one launch at most, and the internal
-reviewer on any failure), and were not put to the owner one by one.
+reviewer on any failure) and decision 10 (a second answer that is not obtained
+goes to the owner), and were not put to the owner one by one.
 
 ## Review
 

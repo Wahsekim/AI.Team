@@ -1,7 +1,10 @@
 import { digest } from '../loop/contracts.mjs';
 import { externalPayload } from './external-payload.mjs';
-import { internal, refusedFirst, STOPPED } from './external-call-shapes.mjs';
-import { partValidator } from './external-report.mjs';
+import { internal, refusedFirst, unobtained, STOPPED } from './external-call-shapes.mjs';
+import { partValidator, partSecondValidator } from './external-report.mjs';
+import { partObjections } from './review-objection.mjs';
+import { finalTickets } from './review-dialogue.mjs';
+import { addedOf } from './review-answer.mjs';
 
 // ADR 0011 decision 4, amended 2026-12-25: a review of these roles whose whole payload is over maxPromptBytes is made in
 // several external calls, each holding whole tickets, and their reports are merged into one. Nothing is sent here.
@@ -76,4 +79,40 @@ export function splitAnswer({ parts, calls, brief }) {
   return { ...failures[first], cause, detail: `${cause}; ${answered} of the ${parts.length} calls of the split review had answered; no answer of them is used` };
 }
 
-export const splitContest = reviewer => `${reviewer}'s first answer was merged from several calls, and the kit does not continue their threads: no objection is recorded or sent. Its contested findings go to the owner: put each finding you contest to the owner, with your reason, before you run resolve, which finalizes the review and holds the tickets those findings reject`;
+// Why the saved calls no longer give the first answer that `first`, its provisional verdict, was judged from; null when they do.
+export function firstProblem({ split, brief, first }) {
+  const answer = splitAnswer({ ...split, brief });
+  if (answer.outcome !== 'answered') return answer.cause;
+  return digest(answer.message) === first.reportDigest ? null : 'the saved answers of its calls give another report than the one judged';
+}
+
+// Why the continuation recorded for one entry of partObjections gives no answer to judge; null when it gives one.
+function secondFailure(item, call, { record, brief }) {
+  if (!call) return 'not obtained: no continuation of its call was launched, and nothing was sent for it';
+  const result = call.result ?? STOPPED.second.result;
+  if (result.outcome !== 'answered') return unobtained(result);
+  if (call.briefDigest !== brief.briefDigest) return 'invalid: the recorded continuation names another brief digest than the brief';
+  return partSecondValidator(item, { ...record, brief })(result.message) ? null : 'invalid: the saved answer does not pass for the findings contested in its call';
+}
+// The only way to the one second answer of a split review, right after its continuations and at any later time: `split` is
+// splitIn's, `first` the provisional verdict, `record` the review's state, which holds the PM's one objection. Each call's answer
+// is taken when it passes for that call's own findings and digest; `missing` says why for each finding that has none.
+export function splitSecond({ split, brief, first, record }) {
+  const lost = firstProblem({ split, brief, first });
+  const parts = partObjections({ parts: split.parts, first, objection: record.objection }).map(item => {
+    const call = split.seconds[item.part - 1];
+    return { ...item, result: call?.result ?? null, why: lost ? `not obtained: the first answer no longer stands: ${lost}` : secondFailure(item, call, { record, brief }) };
+  });
+  const answered = parts.filter(item => !item.why).map(item => item.result.message);
+  return { parts, answers: answered.flatMap(message => message.answers), added: answered.flatMap(message => addedOf(message, brief)),
+    missing: Object.fromEntries(parts.filter(item => item.why).flatMap(item => item.contested.map(id => [id, item.why]))) };
+}
+// Why the saved continuations no longer give `final`, the verdict recorded from them; null when they do.
+export function secondProblem({ split, brief, first, record, final }) {
+  const { parts, answers, added, missing } = splitSecond({ split, brief, first, record }), { file, digest: sealed } = record.seal.transcript;
+  const accept = final.tickets.flatMap(item => item.findings).filter(finding => finding.raisedIn === 'second-answer' && finding.result === 'accepted-by-author').map(finding => finding.id);
+  const tickets = finalTickets(first, { contested: record.objection.contested, answers, added, accept, missing, transcript: { file, digest: sealed }, answerTranscript: final.answerTranscript });
+  if (digest(tickets) === digest(final.tickets)) return null;
+  const own = (list, item) => digest(list.filter(ticket => item.tickets.includes(ticket.id))), changed = parts.find(item => own(tickets, item) !== own(final.tickets, item));
+  return changed ? `call ${changed.part} of ${split.parts.length}: ${changed.why ?? 'its saved answer no longer gives the recorded results of its findings'}` : 'the saved answers of its continuations give another verdict than the one recorded';
+}

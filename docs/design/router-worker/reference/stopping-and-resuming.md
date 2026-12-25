@@ -242,20 +242,19 @@ terminal. Four mechanisms hold that:
   and `proposal`: a LIMITS.json fragment the owner may confirm. A token value
   is proposed as the next thousand above 1.25 times what was observed; an
   attempts value as one more, up to 3; a refused command gets no proposal.
-  A ticket whose check did not judge its work gets no proposal of a further
-  attempt either: it stands in an `attemptsPerTicket` entry of its own, with
-  `proposal: null` and a `note` that names the command. That is the case when
-  every command the checker reports as failed could not run (exit 126 or 127),
-  was stopped by the timeout utility (exit 124), or ran to the limit of the
-  checker's call (600 s). The last is read from the hook's log: every run of
-  that command in the batch that did not exit 0 lasted 600 s or more and left no
-  exit code or that of a killed command (124, 137, 143). A command the checker
-  did not see end has no exit in its report: it counts when the report names it
-  and the log shows it stopped that way. The log does not say
-  which ticket a run was for, so one run that failed in another way keeps the
-  proposal. So does a failed acceptance clause whose evidence does not name one
-  of those commands whole, between white space, quotes or the ends of the text.
-  So do a report the engine rejected and a record that does not show the cause.
+  A ticket with a verification command that never ended in the batch gets no
+  proposal of a further attempt either: another attempt would meet the same
+  limit. It stands in an `attemptsPerTicket` entry with `proposal: null` and a
+  `note` that names the command. A command never ended when the hook's log holds
+  at least one checker run of it, and every checker run of it in the batch lasted
+  600 s or more (the limit of the checker's call) and left no exit code or that
+  of a killed command (124, 137, 143). A run that a person interrupted, or one
+  with no exit line, does not count as stopped at the limit, and one such run
+  keeps the proposal. The checker's report is not read for this, because it can
+  be wrong about the very command that was stopped. Two limits of the rule are
+  known. A worker's own endless loop also never ends, so its ticket gets no
+  proposal. The log does not say which ticket a run was for, so when tickets
+  share a command, one checker's finished run keeps the proposal for all of them.
   When the output ceiling stopped the batch, the proposal is for the share used
   most against its limit: `guardianOutputShare` from the engine's
   `guardianTokens`, or `outputAllowancePerTicket` from the rest per ticket. A
