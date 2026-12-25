@@ -29,7 +29,7 @@ const checked = (root, { tickets = [drafted('T-01')], commands = [SUITE], rules 
 const texts = (t, lines) => checked(team(t, lines))?.findings.map(found => found.text);
 const SPLIT = 'A worker\'s call ends at 600 s, and a command that has not ended by then cannot pass: split it into several commands, or narrow it';
 const TOOK = seconds => `the checker's last recorded run of "${SUITE}" took ${seconds} s. ${SPLIT}`;
-const NOT_ENDED = `the checker's last recorded run of "${SUITE}" has no exit recorded: it did not end in the worker's call, or was cut off. ${SPLIT}`;
+const NOT_ENDED = `the checker's last recorded run of "${SUITE}" has no exit code recorded: it may not have ended inside the worker's call. ${SPLIT}`;
 
 test('a command whose last recorded run took 300 s gets the hint, one of 299 s none', t => {
   assert.deepEqual(checked(team(t, [started('a', 0), returned('a', 300)])), { mode: 'hint', applied: true, findings: [{ ticket: 'T-01', text: TOOK(300) }] });
@@ -38,7 +38,7 @@ test('a command whose last recorded run took 300 s gets the hint, one of 299 s n
 });
 
 test('a run that did not end in the worker\'s call gets the hint: a call that returned with no exit, or none while a later call returned', t => {
-  assert.deepEqual(texts(t, [started('a', 0), returned('a', 600, null)]), [`the checker's last recorded run of "${SUITE}" had not ended after 600 s. ${SPLIT}`]);
+  assert.deepEqual(texts(t, [started('a', 0), returned('a', 600, null)]), [`the checker's last recorded run of "${SUITE}" returned after 600 s with no exit code recorded. ${SPLIT}`]);
   assert.deepEqual(texts(t, [started('a', 0), returned('a', 180, null)]), [NOT_ENDED], 'moved to the background before its timeout');
   assert.deepEqual(texts(t, [started('a', 0), started('b', 610, LINT), returned('b', 620)]), [NOT_ENDED]);
   assert.deepEqual(texts(t, [started('a', 0)]), [], 'it may still run');
@@ -63,6 +63,27 @@ test('no log, a damaged line, a time that cannot be read or a command never run 
   assert.deepEqual(texts(t, [started('a', 0, SUITE, { toolUseId: undefined }), returned('b', 400)]), [], 'a run no exit can be paired with');
   assert.equal(checked(team(t, [started('a', 0), returned('a', 400)]), { commands: null }), undefined, 'a draft that names no commands');
   assert.equal(checked(team(t, [started('a', 0), returned('a', 400)]), { tickets: [drafted('T-01', { verificationCommands: 'all' })], commands: [7] }), undefined, 'a draft is not validated yet');
+});
+
+test('a log line that cannot be trusted says nothing: a time that is no text, a clock that went back, a call id used twice, an exit line of another run', t => {
+  for (const bad of [{ toString: null }, 5, null, [], {}]) {
+    assert.deepEqual(texts(t, [started('a', 0, SUITE, { at: bad }), returned('a', 400)]), [], JSON.stringify(bad));
+    assert.deepEqual(texts(t, [started('a', 0), returned('a', 400, 0, { at: bad })]), [], JSON.stringify(bad));
+    assert.deepEqual(texts(t, [started('a', 0, LINT, { at: bad }), started('b', 0), returned('b', 301)]), [TOOK(301)], 'a line of another command');
+  }
+  assert.deepEqual(texts(t, [started('a', 500), returned('a', 100)]), [], 'the clock went back');
+  assert.deepEqual(texts(t, [started('a', 0, LINT), returned('a', 5), started('a', 895), returned('a', 901)]), [], 'one id, two runs');
+  assert.deepEqual(texts(t, [started('a', 0), returned('a', 5), returned('a', 901)]), [], 'one id, two exits');
+  assert.deepEqual(texts(t, [started('a', 0, SUITE, { agentId: 'agent-2' }), returned('a', 400)]), [], 'the same id under another agent');
+  assert.deepEqual(texts(t, [started('a', 0), { event: 'exit' }]), [], 'an exit line that names no run');
+  assert.deepEqual(texts(t, [started('a', 0), started('b', 610, LINT, { agentId: 'agent-2' }), returned('b', 620, 0, { agentId: 'agent-2' })]), [], 'a later exit of another agent');
+});
+
+test('only the end of a long log is read', t => {
+  const filler = Array.from({ length: 60000 }, (_, i) => started(`f${i}`, i, LINT));
+  assert.ok(text(filler).length > 5 * 1024 * 1024);
+  assert.equal(checked(team(t, [started('a', 0), returned('a', 400), ...filler])), undefined, 'the run stands before the part read');
+  assert.deepEqual(texts(t, [...filler, started('a', 70000), returned('a', 70400)]), [TOOK(400)]);
 });
 
 test('a ticket is judged by its own commands, and a command several tickets run gives one hint that names them', t => {

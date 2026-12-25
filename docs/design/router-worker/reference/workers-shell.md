@@ -114,8 +114,10 @@ The brief then says not to poll and not to end the turn to wait. The worker
 returns its result and reports the command as not finished, which is no pass.
 The brief also says to run one command at a time. While a command of the worker
 still runs, in the background too, the worker starts no other: two commands that
-use the same database, for instance, can make each other fail. No hook enforces
-this.
+use the same database, for instance, can make each other fail. It does the work
+that needs no shell and returns its result, with the command that has not ended
+named as not finished and each command it did not start named as not run. No
+hook enforces this.
 Keep a verification command short, or split it into several commands. The plan
 check `slow-command` names one that is near the limit
 ([packages-checks-and-gaps.md](packages-checks-and-gaps.md), "Plan checks").

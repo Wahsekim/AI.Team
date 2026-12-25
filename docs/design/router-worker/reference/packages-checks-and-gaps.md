@@ -182,10 +182,13 @@ and the team's profiles, and the checks for blocked tickets ("What `plan-check` 
   Split the command into several, or narrow it. The time is read from the
   team's `.claude/rw-write-boundary.log.jsonl`: from the line of the approved
   call to its exit line, paired by the call's id. The kit only appends to that
-  log, so it holds the earlier batches. A run counts as not ended when its exit
-  line holds no exit code, or when it has no exit line and a later exit line
-  follows it. The rule is in the record only when the log holds a run of a
-  command of the batch. It only ever hints. The measure has limits:
+  log, so it holds the earlier batches; only its last 4 MB are read. A run has
+  no exit code recorded when its exit line holds none, or when it has no exit
+  line and the same agent recorded an exit after it. A line whose time cannot
+  be read, a call that returned before it started, and a call id the log holds
+  for more than one run and one exit say nothing. The rule is in the record
+  only when the part read holds a run of a command of the batch. It only ever
+  hints. The measure has limits:
   - Only the checker's runs count. The line of the exec worker's call holds no
     command.
   - For a command moved to the background, the exit line is written when the
@@ -193,7 +196,9 @@ and the team's profiles, and the checks for blocked tickets ("What `plan-check` 
   - The last run alone decides. A run that failed early hides a slow command,
     and tests added since do not show.
   - A run a person interrupted before 300 s, and a run with no exit line and no
-    later one, say nothing.
+    later one of its agent, say nothing.
+  - No exit code is not proof that the command had not ended: the runtime also
+    records none when it interpreted the return code.
   - The log is a local file that Git may ignore. A new clone of the team folder
     starts with no measure, and so does a new or reworded command.
 
