@@ -244,13 +244,14 @@ test('the measure counts, per rule, over the batches whose record holds it, the 
       'worker-report': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
       'undeclared-delete': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
       'resumed-red': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
+      'slow-command': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
     },
   });
   const root = instanceWith(runs);
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const table = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/kit-measures.mjs', import.meta.url)), '--instance', root], { encoding: 'utf8' });
   assert.equal(table.status, 0, table.stderr);
-  assert.match(table.stdout, /Plan checks recorded: 3 of 4 business batches\n  suite-order: applied in 2, a finding in 1, 1 findings\n  unnamed-reference: applied in 2, a finding in 1, 2 findings\n  read-first-missing: applied in 1, a finding in 1, 1 findings\n  read-first-large: applied in 0, a finding in 0, 0 findings\n  no-other-file: applied in 0, a finding in 0, 0 findings\n  worker-report: applied in 0, a finding in 0, 0 findings\n  undeclared-delete: applied in 0, a finding in 0, 0 findings\n  resumed-red: applied in 0, a finding in 0, 0 findings\n$/);
+  assert.match(table.stdout, /Plan checks recorded: 3 of 4 business batches\n  suite-order: applied in 2, a finding in 1, 1 findings\n  unnamed-reference: applied in 2, a finding in 1, 2 findings\n  read-first-missing: applied in 1, a finding in 1, 1 findings\n  read-first-large: applied in 0, a finding in 0, 0 findings\n  no-other-file: applied in 0, a finding in 0, 0 findings\n  worker-report: applied in 0, a finding in 0, 0 findings\n  undeclared-delete: applied in 0, a finding in 0, 0 findings\n  resumed-red: applied in 0, a finding in 0, 0 findings\n  slow-command: applied in 0, a finding in 0, 0 findings\n$/);
 });
 
 // A product work tree with src/old.js, and tickets that read first a file there, one an earlier ticket writes and one neither.
