@@ -47,6 +47,7 @@ test('a check that failed on a command stopped at a time limit, or on one that c
     ['no entry, named in the summary', unseen(`${SUITE} did not end`, SUITE), [[SUITE, 601, null], ...PASSED]],
     ['no entry, named as the brief gives it', unseen(`\`${runAs(SUITE)}\` did not end`, `"${runAs(SUITE)}"`), [[SUITE, 601, null], ...PASSED]],
     ['no entry, named in the failed clause only', unseen('the suite did not end', `\`${SUITE}\` did not end`), [[SUITE, 601, null], ...PASSED]],
+    ['no entry, named in square brackets', unseen(`[${SUITE}] did not end`, `[${SUITE}]`), [[SUITE, 601, null], ...PASSED]],
     ['no entry, named before a colon and in brackets', unseen(`${SUITE}: no result after 600 s.`, `the suite (${SUITE}) did not end`), [[SUITE, 601, null], ...PASSED]],
     ['no clause reported', { ...ranWith(127), clauses: undefined }, [[SUITE, 1, 127], ...PASSED]],
   ]) {
@@ -70,6 +71,9 @@ test('a check that judged the work, or whose records do not show the cause, prop
     ['a failed clause on something else', { ...ranWith(127), ...clause('src/a.js:3') }, PASSED],
     ["the command's name before a dot that is no end of sentence", { commandsRun: [{ command: 'jest', exitCode: 127 }], ...clause('jest.config.js:42 is wrong') }, PASSED],
     ["the command's name inside a path", { commandsRun: [{ command: 'jest', exitCode: 127 }], ...clause('src/jest.config.js:42') }, PASSED],
+    ['a longer command that passed, named in brackets before a colon, beside the stopped one it contains', { commandsRun: [{ command: SUITE, exitCode: 124 }, { command: `${SUITE} -- --coverage`, exitCode: 0 }], ...clause(`(${SUITE} -- --coverage): coverage 52% below 80%`) }, PASSED],
+    ['a longer command that passed, named in brackets before a full stop, beside the stopped one it contains', { commandsRun: [{ command: SUITE, exitCode: 124 }, { command: `${SUITE} -- --coverage`, exitCode: 0 }], ...clause(`(${SUITE} -- --coverage).: coverage 52% below 80%`) }, PASSED],
+    ['a longer command that passed, named between marks the kit does not know, beside the stopped one it contains', { commandsRun: [{ command: SUITE, exitCode: 124 }, { command: `${SUITE} -- --coverage`, exitCode: 0 }], ...clause(`<${SUITE} -- --coverage>: coverage 52% below 80%`) }, PASSED],
     ["the command's name inside a longer command", { commandsRun: [{ command: SUITE, exitCode: 127 }, { command: `${SUITE} --unit`, exitCode: 0 }], ...clause(`${SUITE} --unit`) }, PASSED],
     ['a command of white space only', { commandsRun: [{ command: ' ', exitCode: 127 }], ...clause('src/a.js:3 is wrong') }, PASSED],
     ['a command of white space only, and no clause', { commandsRun: [{ command: ' ', exitCode: 127 }], clauses: undefined }, PASSED],

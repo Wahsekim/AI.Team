@@ -23,16 +23,17 @@ function outputReached(limits, spent, guardian, count) {
 // Exits of a command that a time limit stopped (the timeout utility) or that the shell could not run.
 const NOT_JUDGED = [124, 126, 127];
 const listOf = value => Array.isArray(value) ? value : [];
-// The commands a text names whole, between white space, quotes, brackets or its ends, or before the punctuation that ends a phrase.
-// A longer command is read before one it contains.
+// The commands a text names whole: after white space, a quote, an opening bracket or the start, and before closing quotes or
+// brackets and the punctuation that ends a phrase, then white space or the end. A longer command is read before one it contains,
+// and takes its text away from that one however it stands there.
 function namedIn(text, commands) {
   const longestFirst = [...new Set(commands)].filter(command => command.trim()).sort((a, b) => b.length - a.length);
   const found = [];
   let rest = String(text);
   for (const command of longestFirst) {
-    const left = rest.replace(new RegExp(`(?<=^|[\\s"'\`(])${command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s"'\`]|[.,:;)](?:\\s|$))`, 'g'), '\0');
-    if (left !== rest) found.push(command);
-    rest = left;
+    const literal = command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`(?<=^|[\\s"'\`(\\[])${literal}(?=["'\`)\\]]*[.,:;]*(?:\\s|$))`).test(rest)) found.push(command);
+    rest = rest.replaceAll(command, '\0');
   }
   return found;
 }
