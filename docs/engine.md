@@ -198,6 +198,9 @@ in lifecycle headers).
   same summary when the verifier names none; a pass between them resets it)
   give `repeated-failure halt`. The Guardian is told that one isolated failed
   check is not runaway, and an identical failure repeated still is.
+  Under every policy the per-iteration facts it receives carry `failure` for a
+  ticket whose check failed: the value this stop rule compares, cut to 200
+  characters, or the reason when the engine rejected the verifier's report.
 - `maxAttemptsPerTicket` (optional, integer 1 to 3, default 1 = no in-loop
   retry): with a higher value, a code-shipping ticket whose verification
   FAILED on a clean execution is attempted again inside the same iteration by
