@@ -332,6 +332,24 @@ the rules of a [periodic review](#periodic-review), with these differences.
   `--commit` brief of this review again, by the id it has now, for every reviewer
   that is to read it. This holds however the review was opened, and after a failed
   attempt too.
+- **One call for the reviewers with nothing to review.** `outside-brief` with
+  no `--reviewer` works while an outside review is open. For each reviewer with
+  no outcome and no brief waiting, it applies the rule of that reviewer's own
+  `outside-brief` to every commit in this review's briefs and lines, to the
+  commits the kit finds and to each `--commit`. It records `not-triggered` or
+  `nothing-to-review` for a reviewer that no commit requires. It makes no brief.
+  A reviewer that a commit requires stays open and is listed in `toBrief` with
+  its commits and its exact `command`. That command names with `--commit` each
+  commit the plain form would leave out. `withoutThem` is then the plain form,
+  for a commit that this reviewer is not to read. When a commit of the review is
+  no longer on the branch, after an amend for example, the call refuses and
+  records nothing for that reviewer. Brief each reviewer by name then.
+  When an outcome was recorded and its line in `pm-decisions.md` could not be
+  written, the refusal gives that line. The same call, run again, adds it once.
+- **A damaged brief record.** A review between batches refuses when
+  `rw-<kind>-review-<reviewer>.json` cannot be read, or is missing while a brief
+  of this review remains in `reviews/briefs`. The refusal names the file and
+  records no outcome. Restore the file, or abort the review and brief again.
 - **Counting.** Each commit made outside the kit that the kit knows of counts
   toward the periodic interval; one an accepted outside line names in
   `passed` leaves that reviewer's periodic scope.
