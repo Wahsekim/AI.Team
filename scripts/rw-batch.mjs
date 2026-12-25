@@ -194,7 +194,7 @@ if (process.argv[2] === 'plan-check') {
   if (loaded.problem) await fail(loaded.problem);
   // The product root, as before finds it; a profile that cannot be read leaves only the rules that need it out.
   let productRoot; try { productRoot = JSON.parse(readFileSync(join(resolve(root), 'profiles/team-mode.json'), 'utf8')).spec?.project?.productRoot; } catch { productRoot = undefined; }
-  const checks = runPlanChecks(draft.tickets, loaded.config, typeof productRoot === 'string' ? productRoot : undefined, resolve(root));
+  const checks = runPlanChecks(draft.tickets, loaded.config, typeof productRoot === 'string' ? productRoot : undefined, resolve(root), draft.verificationCommands);
   print({ planChecks: checks, ...(briefs ? { briefs } : {}), ...(review ? { review } : {}), ...(notChecked ? { notChecked } : {}) });
   for (const line of refusedLines(checks)) console.error(`${REFUSED} ${line}`);
   await leave(refusals.length || refusedLines(checks).length ? 1 : 0);
