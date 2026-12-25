@@ -105,6 +105,13 @@ test('a review made in several external calls counts as one, answered or failed,
   assert.deepEqual(rowsOf(failed), [row('code', 'batch', { tokens: 50000 }), row('code', 'batch', { external: true, notObtained: 1, tokens: 1600 })])
 })
 
+test('the continuations of a split review add their own usage once each to its one review', () => {
+  const inst = instance(), call = (kind, part, input, output) => ({ reviewer: 'code', attempt: 1, call: kind, part, outcome: 'answered', usage: { unit: 'codex-tokens', input, output } })
+  addRun(inst, 'rw-y-1', { reviewCalls: [metered('code', 1, null, { provider: 'codex' })], entries: reviewed('code', 1, [item('T-1')], { provider: 'codex' }),
+    external: { failure: null, calls: [call('first', 1, 1000, 200), call('first', 2, 500, 100), call('second', 1, 30, 4), call('second', 2, 20, 6)] } })
+  assert.deepEqual(rowsOf(inst), [row('code', 'batch', { external: true, tokens: 1860 })])
+})
+
 test('external calls keep a row and a unit of their own, and one that gave no verdict is a call not obtained', () => {
   const inst = instance(), usage = (input, output) => ({ unit: 'codex-tokens', input, output })
   addRun(inst, 'rw-y-1', { reviewCalls: [metered('security', 1, null, { provider: 'codex' }), metered('architect', 1, 50000)],

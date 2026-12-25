@@ -56,6 +56,9 @@ export function refusedFirst(valid, usage) {
 }
 export const unaccepted = (condition, detail, { failure, usage = NO_USAGE } = {}) =>
   Object.freeze({ outcome: 'unaccepted', condition, ...(failure ? { failure } : {}), detail: `${CONDITIONS[condition]}: ${detail}`, usage });
+// Decision 12's words for why a continuation gives no second answer, by its failed condition.
+const NOT_OBTAINED = { call: 'not obtained', 'final-message': 'invalid' };
+export const unobtained = ({ condition, detail }) => `${NOT_OBTAINED[condition] ?? 'continuation refused'}: ${detail}`;
 // What a recorded call the kit stopped before settling it gives, by kind; only a stopped first call is the batch's failure.
 export const STOPPED = Object.freeze({
   first: Object.freeze({ result: internal('timeout', 'the kit stopped before the call was settled; its output is not judged'), failure: 'timeout' }),

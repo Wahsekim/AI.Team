@@ -346,10 +346,13 @@ the rule texts that every call carries, and the line names that ticket and both
 figures. The line never refuses. Not
 counted, since a draft does not show them: the diff (up to about 60000
 characters), new files, growth, a file only a folder grant covers, and a file no
-trigger flags that the payload gives whole because the diff left it out. Nor
-are the parts every call carries besides the ADRs and rule texts: the protocol,
-the tickets' texts, the output of the verification, earlier findings, and the
-held patch of a ticket run again. So a
+trigger flags that the payload gives whole because the diff left it out. The
+ADRs and rule texts are counted for `code` only, and for Security and Architect
+they come on top. For no reviewer are these counted: the protocol, the tickets'
+texts, the output of the verification, earlier findings, the list of paths left
+out of the snapshot (up to 8192 bytes of lines) and the report form, which every
+call carries, and the held patch of a ticket run again, which only the call
+with that ticket carries. So a
 batch with no warning can still pass the limit. A file a ticket deletes or moves
 away, a binary file and a file that is not valid UTF-8 are left out, as the
 payload only names them. A file that is a link, or that lies under a linked

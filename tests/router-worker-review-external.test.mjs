@@ -107,6 +107,15 @@ test('another thread or a changed rollout escalates as unresolved', async t => {
   }
 });
 
+test('a first call whose recorded session is not the thread its seal names is not continued, and its findings go to the owner', async t => {
+  const r = await sealedExternal(t, { calls: [{ ...second(['withdrawn']), events: turn(OTHER) }] }), state = r.state(), call = state.calls['security-1-first'];
+  writeFileSync(join(r.f.root, EXTERNAL_FILE), JSON.stringify({ ...state, calls: { ...state.calls, 'security-1-first': { ...call, result: { ...call.result, session: OTHER } } } }));
+  const objected = await r.object(objectionOf(ids(1)));
+  assert.equal(r.s.callsOf().length, 1);
+  assert.equal(objected.second.outcome, 'unaccepted'); assert.match(objected.next, /nothing was sent to the external reviewer/);
+  unresolved(r, await r.judge(), ids(1), /^continuation refused: .*not the thread its seal names/);
+});
+
 test('a rollout recording other permissions escalates as unresolved: before the objection is sent, telling that nothing was sent, or for the resumed turn', async t => {
   const roots = '(list => { list.find(item => item.type === "session_meta").payload.runtime_workspace_roots.push("/x"); return list; })';
   const policy = '(list => { list.find(item => item.type === "turn_context").payload.approval_policy = "on-request"; return list; })';
