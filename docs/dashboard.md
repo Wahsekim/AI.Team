@@ -290,7 +290,8 @@ names a step, or a note. A note may carry `"waits": false` to say that nothing
 waits, as in `{ "note": "The next batch runs either way", "waits": false }`.
 Such a note is the only entry of its `blocks`, and its item has no lock.
 A note that starts with "Nothing waits:" is read the same way without the
-flag: an earlier kit wrote its own such notes that way.
+flag: an earlier kit wrote its own such notes that way. Beside an entry that
+waits, the page leaves such a note out.
 
 With two or more open to-dos, one row above the list sets the order and the
 area. The numbers of the to-dos never change.
@@ -354,8 +355,10 @@ records nothing, and `ownerTodo` names that answer. A higher proposal gets a new
 to-do that names it. The answer holds while the limit has the value the to-do
 showed as `now`. Once the limit in force is another one, the kit asks again, also
 for a value that is not higher, unless the limit in force reaches that value. A
-decline in a to-do of an earlier kit whose `now` holds no number stays in force
-until a higher value is proposed. An owner who says that the limits stay declines each open to-do: the PM closes each
+decline in a to-do of an earlier kit whose `now` does not name the limit stays
+in force until a higher value is proposed. A decline in a to-do whose `now`
+names the limit without a whole number (`not set`) holds for no limit: once one
+is set, the kit asks again. An owner who says that the limits stay declines each open to-do: the PM closes each
 with `--answer 1=no` and the owner's words as `--quote`. A to-do left open
 declines nothing. A proposal that such an answer covers does not stop `close` or
 `finish` either. To-dos and answers of an earlier kit are read limit by

@@ -25,13 +25,18 @@ const each = commands => commands.map((command, i) => ({ text: `Read command ${i
 const PROPOSED = 'limits-proposed', OUTPUT = 'outputAllowancePerTicket', AUTHORIZATION = 'authorizationPerTicket';
 // The authorization may not be below the output allowance, and the switch also checks the values given on their own, so it is always
 // among them: read when the owner runs it, so that no older value of it is applied.
-export const printOutputAllowance = value => console.log(JSON.stringify({ [OUTPUT]: value, [AUTHORIZATION]: Math.max(limitsInForce('.')[AUTHORIZATION], value) }));
+const setIn = (limits, limit) => Number.isSafeInteger(limits?.[limit]) ? limits[limit] : null;
+// With no authorization set the command names none: the switch refuses a profile that does not hold its limits, in words.
+export function printOutputAllowance(value) {
+  const authorization = setIn(limitsInForce('.'), AUTHORIZATION);
+  console.log(JSON.stringify({ [OUTPUT]: value, ...(authorization === null ? {} : { [AUTHORIZATION]: Math.max(authorization, value) }) }));
+}
 const ALLOWANCE = `'import("./kit/src/router-worker/owner-step.mjs").then(kit => kit.printOutputAllowance(Number(process.argv[1])))'`;
 const limitProposed = (instance, { limit, value, reason, inside = false }) => ({ source: { kind: PROPOSED, id: digest({ [limit]: value }) }, kind: 'decision',
   title: `Decide the change of the limit ${limit}`,
   why: 'Only the owner changes a limit, by a code typed at an interactive terminal.',
   blocks: [{ note: 'Nothing waits: the next batch runs under the limits as they are', waits: false }],
-  decisions: [{ title: 'Change a limit of the team', now: `${limit} ${limitsInForce(instance)[limit]}`, change: `${limit} ${value}`, recommend: 'yes',
+  decisions: [{ title: 'Change a limit of the team', now: `${limit} ${setIn(limitsInForce(instance), limit) ?? 'not set'}`, change: `${limit} ${value}`, recommend: 'yes',
     reason, ifRejected: `The limit stays as it is, and a batch like this one may ${inside ? 'come near' : 'reach'} it again` }],
   steps: [{ text: `If you accept, run this. ${TERMINAL}; the command is refused while a batch runs or is in review. It shows the change and asks for its code.${limit === OUTPUT ? ` This limit cannot be above ${AUTHORIZATION}: when that one is lower, the command also raises ${AUTHORIZATION} to the same value.` : ''}`,
     command: withFile(instance, limit === OUTPUT ? `node -e ${ALLOWANCE} -- ${value}` : printed({ [limit]: value }), 'limits') }] });
@@ -50,12 +55,16 @@ const valuesIn = todo => todo.source?.kind === PROPOSED ? valuesOf(todo.decision
 const highestOf = (todos, limit) => todos.filter(todo => valuesIn(todo)[limit]).sort((a, b) => valuesIn(b)[limit] - valuesIn(a)[limit])[0];
 const isDeclined = todo => todo.outcomes?.[0]?.answer === 'no';
 // An answer holds for the limit it was given on, which the to-do shows: once that limit changed, the owner is asked again.
-const shownFor = (todo, limit) => valuesOf(todo.decisions[0].now)[limit];
+// undefined: an earlier kit did not show the limit. null: it was shown as not set, and the answer holds for no limit.
+function shownFor(todo, limit) {
+  const shown = (todo.decisions[0].now ?? '').split(', ').find(part => part.startsWith(`${limit} `));
+  return shown ? valuesOf(shown)[limit] ?? null : undefined;
+}
 const saidOf = (todo, limit) => `the owner declined ${limit} ${valuesIn(todo)[limit]} in to-do ${todo.id}`;
 // The declined to-do that covers a proposed value, or null. `limits`: those in force; without the one of `limit` no answer holds.
 function coveredBy({ items, limits }, { limit, value }) {
-  const force = limits?.[limit];
-  if (!Number.isSafeInteger(force)) return null;
+  const force = setIn(limits, limit);
+  if (force === null) return null;
   const holds = highestOf(items.filter(todo => isDeclined(todo) && (value <= force || [undefined, force].includes(shownFor(todo, limit)))), limit);
   return holds && value <= valuesIn(holds)[limit] ? holds : null;
 }
@@ -80,7 +89,7 @@ const addProposed = (instance, wants, { limit, value }) => (record, item, now) =
 // The other limits of a superseded to-do, each proposed again in its own, unless the limits in force reach the value already.
 function keepOthers(instance, wants, todo, limit, start, now) {
   const force = limitsInForce(instance);
-  return Object.entries(valuesIn(todo)).filter(([name, value]) => name !== limit && !(value <= force[name])).reduce(({ record, said }, [name, value]) => {
+  return Object.entries(valuesIn(todo)).filter(([name, value]) => name !== limit && !(value <= force?.[name])).reduce(({ record, said }, [name, value]) => {
     const want = wants.find(entry => entry.limit === name && entry.value >= value) ?? { limit: name, value, reason: `From to-do ${todo.id}: ${todo.decisions[0].reason}` };
     const next = addProposed(instance, wants, want)(record, checkItem(limitProposed(instance, want)), now), open = openItems(next.record).some(entry => entry.id === next.id);
     return { record: open ? supersede(next.record, todo.id, next.id, now) : next.record,

@@ -10,7 +10,7 @@ import { esc } from './escape.mjs'
 import { USAGE_UNIT } from './external.mjs'
 import { duration, tickText, TICK_SCRIPT } from './tick.mjs'
 import { AREAS } from './todo.mjs'
-import { areaOf, holdsWork, newestFirst, priorityFirst } from './todo-view.mjs'
+import { areaOf, firstBlock, holdsWork, newestFirst, priorityFirst, waitingBlocks } from './todo-view.mjs'
 import { contain, unshownBatch, withProblem } from './contain.mjs'
 
 const CSS = readFileSync(new URL('./style.css', import.meta.url), 'utf8')
@@ -210,7 +210,7 @@ function waiting(snap, batch, steps) {
     ...batch.tickets.flatMap(tk => tk.nodes.slice(0, 2).filter(n => !['done', 'unreadable'].includes(n.state)).map(n => `${tk.id}.${n.key}`)),
     ...steps.filter(s => !['done', 'skipped', 'unreadable'].includes(s.state)).map(s => `.${s.key}`),
   ])
-  const held = ownerTodos(snap).map(todo => [`${todo.blocks[0].ticket ?? ''}.${todo.blocks[0].step}`, todo.id]).filter(([key]) => open.has(key))
+  const held = ownerTodos(snap).map(todo => [`${firstBlock(todo).ticket ?? ''}.${firstBlock(todo).step}`, todo.id]).filter(([key]) => open.has(key))
   return { byStep: new Map([...held].reverse()), now: new Set(held.map(([, id]) => id)) }
 }
 
@@ -430,7 +430,7 @@ function todoItem(todo, now, newest, t) {
   const decides = todo.kind === 'decision', area = areaOf(todo), areaName = S.todo.area[area]
   const lock = holdsWork(todo) ? `<span class="todo-lock" role="img" aria-label="${S.todo.locked}">${icon('lock')}</span>` : ''
   const meta = `<span class="todo-meta">${lock}<span class="pill">${S.todo.kind[todo.kind]}</span>${areaName === S.todo.kind[todo.kind] ? '' : `<span class="todo-area">${areaName}</span>`}${decides ? `<span class="muted">${S.todo.decisionCount(todo.decisions.length)}</span>` : ''}${todo.askedAt ? `<span class="muted">asked ${esc(t.short.format(new Date(todo.askedAt)))}</span>` : ''}</span>`
-  const blocks = `<span class="todo-blocks">${holdsWork(todo) ? `${S.todo.blocks} ` : ''}${blockLabel(todo.blocks[0])}</span>`
+  const blocks = `<span class="todo-blocks">${holdsWork(todo) ? `${S.todo.blocks} ` : ''}${blockLabel(firstBlock(todo))}</span>`
   const step = (s, i) => `<li><span><strong class="num">${i + 1}.</strong> ${esc(s.text)}</span>${s.command ? `<span class="cmd"><code>${esc(s.command)}</code><button class="copy" data-copy aria-label="Copy command ${i + 1}">${icon('copy')}<span class="copy-label">${S.todo.copy}</span><span class="copied-label">${S.todo.copied}</span><span class="copy-failed-label">${S.todo.copyFailed}</span></button></span>` : ''}${s.expect ? `<span class="muted">${S.todo.expect}: <code>${esc(s.expect)}</code></span>` : ''}</li>`
   const raised = todo.kind === 'escalation'
   // The owner's line in the PM session closes the to-do: the owner-todo hook reads it.
@@ -440,7 +440,7 @@ function todoItem(todo, now, newest, t) {
   const steps = [...(todo.steps ?? []), ...(raised ? [] : close)].map(step).join('')
   return `<div class="todo-item${now ? ' now' : ''}" data-todo-item="${todo.id}" data-area="${area}" data-newest="${newest}"><button class="todo-head" aria-expanded="false"><span class="todo-num">${todo.id}</span><span class="todo-summary">${meta}<span class="todo-title">${esc(todo.title)}</span>${blocks}</span><span class="todo-chevron">${icon('chevron-down')}</span></button>
 <div class="todo-detail" hidden><div class="todo-detail-head"><span class="todo-num">${todo.id}</span><div class="todo-summary">${meta}<h3>${esc(todo.title)}</h3>${blocks}</div></div>
-<div class="todo-detail-body"><div class="todo-facts"><div><div class="section-label">${S.todo.why}</div><p>${esc(todo.why)}</p></div>${holdsWork(todo) ? `<div><div class="section-label">${S.todo.blocked}</div><div class="chips">${todo.blocks.map((b, i) => `<span class="chip${i ? '' : ' now'}">${blockLabel(b)}</span>`).join('')}</div></div>` : ''}</div>
+<div class="todo-detail-body"><div class="todo-facts"><div><div class="section-label">${S.todo.why}</div><p>${esc(todo.why)}</p></div>${holdsWork(todo) ? `<div><div class="section-label">${S.todo.blocked}</div><div class="chips">${waitingBlocks(todo).map((b, i) => `<span class="chip${i ? '' : ' now'}">${blockLabel(b)}</span>`).join('')}</div></div>` : ''}</div>
 ${decides ? decisionList(todo.decisions) : ''}<div><div class="section-label">${decides ? S.todo.answerLabel : S.todo.commands}</div><ol class="todo-steps">${steps}</ol></div>${todo.message ? `<details class="detail"><summary>${raised ? S.todo.found : S.todo.message}</summary><pre>${esc(todo.message)}</pre></details>` : ''}</div></div></div>`
 }
 
