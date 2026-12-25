@@ -738,6 +738,9 @@ payload is over `maxPromptBytes` may be made in several external calls.
   6. When the claim that names the calls is lost or superseded, or a saved first
      answer no longer stands, nothing is sent and no saved second answer is
      used. Every contested finding is not obtained.
+  7. A first call whose recorded session is not the thread its seal names, or is
+     also named by another call of the review, is not continued, and rule 2
+     applies to its findings.
 - **Accepted cost.** The shared material is sent once in each call.
   `timeoutSeconds` applies to each call, so a review in two calls can hold the
   product's lock twice as long, and so can an objection contested in two calls.
@@ -746,7 +749,7 @@ payload is over `maxPromptBytes` may be made in several external calls.
 
 What the owner ratified is the split by ticket. The rules above for a failed
 call, an item of another call, a split review that no longer counts as
-answered, a lost claim, one continuation per thread with its six rules, and the
+answered, a lost claim, one continuation per thread with its seven rules, and the
 accepted cost are the kit's own. They were written during the
 build and its review to keep decision 18 (one launch at most, and the internal
 reviewer on any failure) and decision 10 (a second answer that is not obtained

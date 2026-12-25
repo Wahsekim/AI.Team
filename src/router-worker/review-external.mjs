@@ -30,6 +30,7 @@ const need = (condition, reason) => { if (!condition) throw new Refusal(reason);
 const JUDGE = reviewer => `rw-batch.mjs review --reviewer ${reviewer} --instance <instance-root>`;
 const NOT_LAUNCHED = 'not obtained: no continuation was launched for the objection; nothing was sent';
 const LOST = 'the claim that names the calls of the split review is lost or superseded, so what they left is not judged and nothing more is sent';
+const SHARED = 'another call of the split review names the same session as this one, so neither thread is continued';
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 
 // The review's batch and key when its sealed first answer came from the external reviewer, null when it did not or no batch
@@ -120,8 +121,9 @@ async function continued({ external, split, options, objection, objected, messag
   };
   const threads = messages.map(item => ({ ...item, ...payloadOf(item) }));
   if (threads.every(item => item.refusal)) return { reason: [...new Set(threads.map(item => item.refusal))].join('; '), missing: Object.fromEntries(threads.flatMap(item => item.contested.map(id => [id, `not obtained: ${item.refusal}`]))) };
+  const sessionOf = part => split.calls[part - 1].result.session, shared = part => split?.calls.some((_, i) => i + 1 !== part && same(sessionOf(i + 1), sessionOf(part)));
   // Recorded before any launch, so that a kill during another call leaves the reason.
-  const notSent = new Map(threads.filter(item => item.refusal).map(item => [item.part, unaccepted('call', item.refusal)]));
+  const notSent = new Map([...threads.filter(item => shared(item.part)).map(item => [item.part, unaccepted('store', SHARED)]), ...threads.filter(item => item.refusal).map(item => [item.part, unaccepted('call', item.refusal)])]);
   for (const [part, result] of notSent) settleCall(instance, { ...ids, part }, 'second', { result });
   continuing.add(objected);
   const results = [];

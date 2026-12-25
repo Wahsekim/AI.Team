@@ -109,10 +109,10 @@ export function splitSecond({ split, brief, first, record }) {
 }
 // Why the saved continuations no longer give `final`, the verdict recorded from them; null when they do.
 export function secondProblem({ split, brief, first, record, final }) {
-  const { parts, answers, added, missing } = splitSecond({ split, brief, first, record }), { file, digest: sealed } = record.seal.transcript, recorded = final.tickets.flatMap(item => item.findings);
-  const accept = recorded.filter(finding => finding.raisedIn === 'second-answer' && finding.result === 'accepted-by-author').map(finding => finding.id);
+  const { parts, answers, added, missing } = splitSecond({ split, brief, first, record }), { file, digest: sealed } = record.seal.transcript;
+  const accept = final.tickets.flatMap(item => item.findings).filter(finding => finding.raisedIn === 'second-answer' && finding.result === 'accepted-by-author').map(finding => finding.id);
   const tickets = finalTickets(first, { contested: record.objection.contested, answers, added, accept, missing, transcript: { file, digest: sealed }, answerTranscript: final.answerTranscript });
   if (digest(tickets) === digest(final.tickets)) return null;
-  const changed = parts.find(item => item.why && item.contested.some(id => recorded.find(finding => finding.id === id)?.rationale?.reason !== item.why));
-  return changed ? `call ${changed.part} of ${split.parts.length}: ${changed.why}` : 'the saved answers of its continuations give another verdict than the one recorded';
+  const own = (list, item) => digest(list.filter(ticket => item.tickets.includes(ticket.id))), changed = parts.find(item => own(tickets, item) !== own(final.tickets, item));
+  return changed ? `call ${changed.part} of ${split.parts.length}: ${changed.why ?? 'its saved answer no longer gives the recorded results of its findings'}` : 'the saved answers of its continuations give another verdict than the one recorded';
 }

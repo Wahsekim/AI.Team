@@ -115,6 +115,7 @@ export async function continueCall(input) {
   const adapter = adapterOf(first.executable), session = first.result.session, seal = first.seal;
   if (!UUID.test(session)) return settle(unaccepted('thread', 'the first call\'s session id is not a UUID'));
   if (!seal) return settle(unaccepted('store', first.sealProblem ?? 'no seal was recorded after the first call'));
+  if (session !== seal.thread) return settle(unaccepted('store', 'the session recorded for the first call is not the thread its seal names'));
   const refused = prepareHome({ home, paths });
   if (refused) return settle(unaccepted('call', refused.detail, { failure: refused.failure }));
   const trust = trusted(input.pin, input.testOnlyIdentify);

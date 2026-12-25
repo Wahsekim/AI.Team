@@ -324,10 +324,12 @@ const finalAs = (judged, event) => assert.equal(judged.finalizes, event, JSON.st
 test('findings contested in two calls: each thread is continued once with its own findings, and the answers make one second verdict', async t => {
   const r = await contestable(t, [continued(THREAD, ['withdrawn']), continued(OTHER, ['kept'])]);
   assert.match(r.first.next, /review --object/);
-  const objected = await objectedWith(r, 1, 2), calls = r.s.callsOf();
-  assert.equal(objected.second.outcome, 'answered', JSON.stringify(objected.second));
+  const reasonFor = n => `Reason ${n}: the literal in module ${n} is a placeholder.`, quoted = n => text(`f${n}`, 1);
+  const objected = await r.object({ contested: objectionTo(1, 2).contested.map((entry, i) => ({ ...entry, reason: reasonFor(i + 1) })) }), calls = r.s.callsOf();
+  assert.equal(objected.second?.outcome, 'answered', JSON.stringify(objected));
   assert.deepEqual(calls.slice(2).map(call => call.argv.at(-2)), [THREAD, OTHER]);
-  for (const [call, own, other] of [[3, 1, 2], [4, 2, 1]]) assert.deepEqual([r.sent(call).includes(highOf(own)), r.sent(call).includes(highOf(other)), r.sent(call).includes(pathOf(other))], [true, false, false]);
+  for (const [call, own, other] of [[3, 1, 2], [4, 2, 1]]) for (const held of [highOf, reasonFor, pathOf, quoted])
+    assert.deepEqual([r.sent(call).includes(held(own)), r.sent(call).includes(held(other))], [true, false], `message ${call - 2}: ${held(own)}`);
   assert.notEqual(r.sent(3).trim().split('\n').at(-1), r.sent(4).trim().split('\n').at(-1), 'each message has a digest of its own');
   const judged = await r.judge();
   finalAs(judged, 'second-answer');
@@ -357,6 +359,40 @@ for (const [failed, stands] of [[1, 2], [2, 1]]) test(`the continuation of call 
   assert.deepEqual(Object.fromEntries(r.results()), { [highOf(stands)]: 'withdrawn', [highOf(failed)]: 'escalated' });
   assert.match(r.reasonOf(failed), /^not obtained: /);
   assert.equal(r.s.callsOf().length, 4); assert.equal(r.state().failure, null);
+});
+
+const THIRD = '0199aaaa-0000-7000-8000-000000000003';
+const withSession = (state, part, session) => { const key = `code-1-first-p${part}`, call = state.calls[key]; return { ...state, calls: { ...state.calls, [key]: { ...call, result: { ...call.result, session } } } }; };
+for (const [changed, session] of [[1, OTHER], [2, THREAD]]) test(`two first calls that name one session, call ${changed} changed: neither thread gets a message, both parts' findings go to the owner, and the third call is continued`, async t => {
+  const r = await contestable(t, [], { sizes: [30000, 30000, 30000], calls: [...both('high', 'high'), answered(THIRD, 'high'), continued(THIRD, ['withdrawn'])] });
+  r.rewrite(state => withSession(state, changed, session));
+  const objected = await objectedWith(r, 1, 2, 3);
+  assert.deepEqual(r.s.callsOf().slice(3).map(call => call.argv.at(-2)), [THIRD]);
+  assert.equal(objected.second.outcome, 'partly-answered');
+  assert.ok(r.sent(4).includes(highOf(3)));
+  finalAs(await r.judge(), 'second-answer');
+  assert.deepEqual(r.results(), [[highOf(1), 'escalated'], [highOf(2), 'escalated'], [highOf(3), 'withdrawn']]);
+  for (const n of [1, 2]) assert.match(r.reasonOf(n), /^continuation refused: .*another call.*same session/);
+});
+
+test('a contested call whose session an uncontested call also names gets no message', async t => {
+  const r = await contestable(t, [continued(OTHER, ['withdrawn'])]);
+  r.rewrite(state => withSession(state, 1, OTHER));
+  const objected = await objectedWith(r, 2);
+  assert.equal(objected.second.outcome, 'unaccepted'); assert.match(objected.next, /nothing was sent to the external reviewer/);
+  assert.equal(r.s.callsOf().length, 2);
+  finalAs(await r.judge(), 'no-second-answer');
+  assert.deepEqual(r.results(), [[highOf(1), 'accepted-by-author'], [highOf(2), 'escalated']]);
+});
+
+test('two first calls with their sessions swapped: neither thread gets the other part\'s findings, and both go to the owner', async t => {
+  const r = await contestable(t, [continued(OTHER, ['withdrawn']), continued(THREAD, ['withdrawn'])]);
+  r.rewrite(state => withSession(withSession(state, 1, OTHER), 2, THREAD));
+  assert.equal((await objectedWith(r, 1, 2)).second.outcome, 'unaccepted');
+  assert.equal(r.s.callsOf().length, 2);
+  finalAs(await r.judge(), 'no-second-answer');
+  assert.deepEqual(r.results(), [[highOf(1), 'escalated'], [highOf(2), 'escalated']]);
+  for (const n of [1, 2]) assert.match(r.reasonOf(n), /^continuation refused: .*not the thread its seal names/);
 });
 
 test('every continuation fails: no second answer, and each contested finding goes to the owner', async t => {
@@ -424,10 +460,11 @@ test('a saved second answer is validated again before it is judged after a kill'
 
 const CHANGED_SECOND = {
   'no longer valid for its call': [foreignAnswer, /second answer of code brief attempt 1.*call 2 of 2: invalid/],
-  'still valid with another answer': [message => ({ ...message, answers: message.answers.map(entry => ({ ...entry, answer: 'lowered' })) }), /second answer of code brief attempt 1.*another verdict/],
+  'still valid with another answer': [message => ({ ...message, answers: message.answers.map(entry => ({ ...entry, answer: 'lowered' })) }), /second answer of code brief attempt 1.*call 2 of 2: .*recorded results/],
+  'without the finding it first raised': [message => ({ ...message, findings: [] }), /second answer of code brief attempt 1.*call 2 of 2: .*recorded results/, { fresh: true }],
 };
-for (const [name, [change, said]] of Object.entries(CHANGED_SECOND)) test(`the settlement names a saved second answer changed after it was judged: ${name}`, async t => {
-  const r = await contestable(t, [continued(THREAD, ['withdrawn']), continued(OTHER, ['withdrawn'])]);
+for (const [name, [change, said, extra]] of Object.entries(CHANGED_SECOND)) test(`the settlement names a saved second answer changed after it was judged: ${name}`, async t => {
+  const r = await contestable(t, [continued(THREAD, ['withdrawn']), continued(OTHER, ['withdrawn'], extra)]);
   await objectedWith(r, 1, 2);
   finalAs(await r.judge(), 'second-answer');
   r.rewrite(state => withSecond(state, 2, change));

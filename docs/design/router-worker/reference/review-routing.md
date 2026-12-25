@@ -479,6 +479,10 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
     others did not. A message that may not leave is recorded as a failed
     continuation with its reason, and the others are still sent. When none may
     leave, the review is finalized at once.
+  - Before any launch, each call whose recorded session another call also names
+    is refused. In any review, a first call whose recorded session is not the
+    thread its seal names is refused too. Nothing is sent for a refused call, and
+    its contested findings are escalated as `continuation refused`.
   - Each saved answer is validated against its own call's findings, digest and
     tickets when it is judged, and again at `settle`. A continuation that failed,
     was stopped or never launched, or whose answer is malformed, leaves its own
