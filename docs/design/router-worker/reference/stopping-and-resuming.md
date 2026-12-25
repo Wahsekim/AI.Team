@@ -242,6 +242,19 @@ terminal. Four mechanisms hold that:
   and `proposal`: a LIMITS.json fragment the owner may confirm. A token value
   is proposed as the next thousand above 1.25 times what was observed; an
   attempts value as one more, up to 3; a refused command gets no proposal.
+  A ticket with a verification command that never ended in the batch gets no
+  proposal of a further attempt either: another attempt would meet the same
+  limit. It stands in an `attemptsPerTicket` entry with `proposal: null` and a
+  `note` that names the command. A command never ended when the hook's log holds
+  at least one checker run of it, and every checker run of it in the batch lasted
+  600 s or more (the limit of the checker's call) and left no exit code or that
+  of a killed command (124, 137, 143). A run that a person interrupted, or one
+  with no exit line, does not count as stopped at the limit, and one such run
+  keeps the proposal. The checker's report is not read for this, because it can
+  be wrong about the very command that was stopped. Two limits of the rule are
+  known. A worker's own endless loop also never ends, so its ticket gets no
+  proposal. The log does not say which ticket a run was for, so when tickets
+  share a command, one checker's finished run keeps the proposal for all of them.
   When the output ceiling stopped the batch, the proposal is for the share used
   most against its limit: `guardianOutputShare` from the engine's
   `guardianTokens`, or `outputAllowancePerTicket` from the rest per ticket. A

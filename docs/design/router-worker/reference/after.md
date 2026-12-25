@@ -197,7 +197,10 @@ change.
    (`outputAllowancePerTicket`, observed as the output metered per ticket
    dispatched; when the engine did not measure every call, `observed` and
    `proposal` are `null` and `note` says why); a ticket whose clean execution failed its check on the last
-   attempt allowed (`attemptsPerTicket`, with the tickets); a worker's shell
+   attempt allowed (`attemptsPerTicket`, with the tickets; without a proposal
+   when the hook's log shows that a verification command of the ticket never
+   ended in the batch, whatever the checker's report says, which can be wrong
+   about that command; see "What decides the limits"); a worker's shell
    command the hook refused during the batch (`allowedCommands`, observed as the
    command's text, at most 20). Empty when none applies.
 

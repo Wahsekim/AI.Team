@@ -15,7 +15,7 @@ export const HOLD_ALL = ['BOUNDARY_CHANGED', 'PRODUCT_HEAD_MOVED', 'PRODUCT_BRAN
 
 // What the write-boundary hook logged since the batch opened. No worker call after a batch that changed files means
 // the session never loaded the hook, so the write limits were not enforced, or the hook could not append to its log.
-// `checkRuns`: the batch's commands the hook approved for the checker, one entry per run, with the ids of the call and of its agent.
+// `checkRuns`: the batch's commands the hook approved for the checker, one entry per run, with its time and the ids of the call and of its agent.
 // `exits`: the checker's exit lines (scripts/hooks/rw-command-exit.mjs). They are no hook decision, so no count above includes them.
 // `searches` is left out where none could be recorded: an earlier kit's batch, or a log with no worker call.
 function hookSeen(instance, wrappers, checker, since, logsSearches) {
@@ -25,7 +25,7 @@ function hookSeen(instance, wrappers, checker, since, logsSearches) {
   const calls = lines.filter(call => call.event !== 'exit'), exits = lines.filter(call => call.event === 'exit' && call.agentType === checker);
   const workers = calls.filter(call => wrappers.includes(call.agentType));
   const refused = [...new Set(workers.filter(call => call.tool === 'Bash' && call.decision === 'deny' && typeof call.command === 'string' && call.command).map(call => call.command))].slice(0, 20);
-  const checkRuns = workers.filter(call => call.agentType === checker && call.tool === 'Bash' && call.decision === 'approve' && typeof call.command === 'string').map(call => ({ command: call.command, toolUseId: call.toolUseId, agentId: call.agentId }));
+  const checkRuns = workers.filter(call => call.agentType === checker && call.tool === 'Bash' && call.decision === 'approve' && typeof call.command === 'string').map(call => ({ at: call.at, command: call.command, toolUseId: call.toolUseId, agentId: call.agentId }));
   const searches = logsSearches && workers.length ? { searches: searchesOf(workers, agentType => agentType === checker ? 'check' : 'exec') } : {};
   return { calls: calls.length, workerCalls: workers.length, denied: workers.filter(call => call.decision === 'deny').length, ...searches, refused, checkRuns, exits };
 }

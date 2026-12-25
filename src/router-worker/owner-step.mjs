@@ -40,17 +40,22 @@ const limitProposed = (instance, { limit, value, reason }) => ({ source: { kind:
 const wantedIn = ({ runId, limits }) => limits.flatMap(({ limit, observed, proposal }) => Object.entries(proposal ?? {}).sort(([a], [b]) => (a === limit) - (b === limit))
   .map(([name, value]) => ({ limit: name, value, reason: name === limit ? `Batch ${runId} used ${observed} of ${limit}; the value proposed is computed from that use` : `Batch ${runId} also proposes ${limit} ${proposal[limit]}, which cannot be above this limit` })));
 
+const valuesOf = text => Object.fromEntries((text ?? '').split(', ').map(part => /^(\w+) ([1-9]\d*)$/.exec(part)).filter(match => Number.isSafeInteger(Number(match?.[2]))).map(([, limit, value]) => [limit, Number(value)]));
 // The value of each limit a to-do proposes. An earlier kit put several limits in one; a value that is no whole number proposes nothing.
-const valuesIn = todo => todo.source?.kind === PROPOSED ? Object.fromEntries((todo.decisions?.[0].change ?? '').split(', ').map(part => /^(\w+) ([1-9]\d*)$/.exec(part)).filter(match => Number.isSafeInteger(Number(match?.[2]))).map(([, limit, value]) => [limit, Number(value)])) : {};
+const valuesIn = todo => todo.source?.kind === PROPOSED ? valuesOf(todo.decisions?.[0].change) : {};
 const highestOf = (todos, limit) => todos.filter(todo => valuesIn(todo)[limit]).sort((a, b) => valuesIn(b)[limit] - valuesIn(a)[limit])[0];
 const isDeclined = todo => todo.outcomes?.[0]?.answer === 'no';
+// An answer holds for the limit it was given on, which the to-do shows: once that limit changed, the owner is asked again.
+const shownFor = (todo, limit) => valuesOf(todo.decisions[0].now)[limit];
 const numbers = todos => `to-do${todos.length > 1 ? 's' : ''} ${todos.map(todo => todo.id).join(', ')}`;
 
-// A to-do stands for one value: a higher one closes it as superseded and opens another. A value the owner declined is not proposed again.
+// A to-do stands for one value: a higher one closes it as superseded and opens another. A value the owner declined is not proposed again
+// while the limit stays as it was, or when the limits in force reach it already.
 const addProposed = (instance, wants, { limit, value }) => (record, item, now) => {
-  const declined = highestOf(record.items.filter(isDeclined), limit), open = highestOf(openItems(record), limit);
-  const answer = declined && `the owner declined ${limit} ${valuesIn(declined)[limit]} in to-do ${declined.id}`;
-  if (declined && value <= valuesIn(declined)[limit]) return { record, id: declined.id, added: false, said: `No owner to-do was recorded for ${limit} ${value}: ${answer}` };
+  const force = limitsInForce(instance)[limit], answers = record.items.filter(isDeclined), open = highestOf(openItems(record), limit);
+  const saidOf = todo => `the owner declined ${limit} ${valuesIn(todo)[limit]} in to-do ${todo.id}`, declined = highestOf(answers, limit), answer = declined && saidOf(declined);
+  const holds = highestOf(answers.filter(todo => value <= force || [undefined, force].includes(shownFor(todo, limit))), limit);
+  if (holds && value <= valuesIn(holds)[limit]) return { record, id: holds.id, added: false, said: `No owner to-do was recorded for ${limit} ${value}: ${saidOf(holds)}` };
   if (open && value <= valuesIn(open)[limit]) return { record, id: open.id, added: false };
   const [decision] = item.decisions, lower = openItems(record).filter(todo => valuesIn(todo)[limit]);
   const { record: added, id } = addTodo(record, { ...item, decisions: [{ ...decision, reason: `${decision.reason}${answer ? `. Earlier answer: ${answer}` : ''}` }] }, now);
