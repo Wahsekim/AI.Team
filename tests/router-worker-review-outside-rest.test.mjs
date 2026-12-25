@@ -75,11 +75,22 @@ test('a reviewer briefed on a commit named by hand is not recorded with nothing 
   assert.deepEqual(briefed(f, 'code', sha).record.counted, [sha]);
 });
 
-test('a retry with another commit does not drop the one the refused brief held, unless it left the branch', async t => {
+test('a retry with another commit does not drop the one the refused brief held', async t => {
   const f = live(t); byHand(f, 'docs/early.md'); const sha = git(f.product, 'rev-parse', 'HEAD').trim(); await archivedOne(f);
   briefed(f, 'code', sha);
   recordOutsideNoAnswer({ ...f.common, projectsRoot: f.projectsRoot, reviewer: 'code', reason: 'the dispatch left no transcript' });
   byHand(f, 'docs/later.md'); const later = git(f.product, 'rev-parse', 'HEAD').trim();
   assert.match(refusal(outsideBrief({ ...f.common, reviewer: 'code' }))?.reason ?? 'not refused', new RegExp(`--commit ${sha}`));
   assert.deepEqual([...briefed(f, 'code', sha).record.counted].sort(), [sha, later].sort());
+});
+
+test('a commit named by hand that left the branch is asked for by the commit that replaced it', async t => {
+  const f = live(t), common = { ...f.common, reviewer: 'code' }; byHand(f, 'docs/early.md'); const sha = git(f.product, 'rev-parse', 'HEAD').trim();
+  briefed(f, 'code', sha);
+  recordOutsideNoAnswer({ ...common, projectsRoot: f.projectsRoot, reason: 'the dispatch left no transcript' });
+  writeFileSync(join(f.product, 'docs/early.md'), 'changed\n'); git(f.product, 'commit', '-q', '-a', '--amend', '-m', 'amended'); const now = git(f.product, 'rev-parse', 'HEAD').trim();
+  const lost = new RegExp(`${sha}.*no longer on the branch.*--commit <sha>`);
+  assert.match(refusal(outsideBrief(common))?.reason ?? 'not refused', lost);
+  assert.deepEqual(outcomesOf(f).filter(([, outcome]) => /nothing|not-triggered/.test(outcome)), []);
+  assert.deepEqual(briefed(f, 'code', now).record.counted, [now]);
 });
