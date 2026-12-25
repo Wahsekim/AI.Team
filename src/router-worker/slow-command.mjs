@@ -46,13 +46,12 @@ function lastRuns(instance) {
 
 // What a call stopped at its limit leaves as its exit: none, or that of a killed command.
 const KILLED = [null, 124, 137, 143];
-// The commands of which every run that did not exit 0 lasted to the limit of a worker's call. `runs`, `exits`: the checker's, as hookSeen gives them.
+// The commands of which every run lasted to the limit of a worker's call and was stopped there. `runs`, `exits`: the checker's, as hookSeen gives them.
 export function stoppedAtLimit(runs, exits) {
   const calls = Map.groupBy([...runs, ...exits].filter(callOf), callOf);
   const exitOf = run => { const [first, exit, ...more] = calls.get(callOf(run)) ?? []; return first === run && exit && isExit(exit) && !more.length ? exit : undefined; };
   const stopped = run => { const exit = exitOf(run); return exit !== undefined && exit.interrupted !== true && KILLED.includes(exit.exit) && measured(run, exit).ms >= COMMAND_LIMIT_MS; };
-  const failed = runs.filter(run => exitOf(run)?.exit !== 0);
-  return [...Map.groupBy(failed, run => run.command)].filter(([, own]) => own.every(stopped)).map(([command]) => command);
+  return [...Map.groupBy(runs, run => run.command)].filter(([, own]) => own.every(stopped)).map(([command]) => command);
 }
 
 const FIX = `A worker's call ends at ${seconds(COMMAND_LIMIT_MS)} s, and a command that has not ended by then cannot pass: split it into several commands, or narrow it`;
