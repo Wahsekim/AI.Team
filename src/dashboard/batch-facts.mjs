@@ -32,7 +32,7 @@ function endAt(value, from) {
 }
 function endOf(after, abandoned, problems) {
   if (after.problem) return { problem: after.problem }
-  if (after.data?.closedAt) return endAt(after.data.closedAt, 'after.json closedAt')
+  if (after.data?.closedAt !== undefined) return endAt(after.data.closedAt, 'after.json closedAt')
   if (abandoned.data?.archivedAt) return endAt(abandoned.data.archivedAt, 'abandoned.json archivedAt')
   return { problem: problems.after ?? problems.outcome }
 }
