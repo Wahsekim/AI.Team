@@ -358,8 +358,9 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordO
       if (spared.length) notice = `Not in this brief: ${why}. The kit records it with this review; ${later}.`;
     }
     if (recordOnly) {
-      const needed = scope.map(entry => entry.sha);
-      return { needed, byName: byHandOf(instance, product, reviewer, needed) };
+      // The plain form would be refused without a commit of the latest brief or the replacement of a lost one.
+      const needed = scope.map(entry => entry.sha), bound = new Set([...found.stated, ...(latest?.counted ?? [])]), byHand = byHandOf(instance, product, reviewer, counted);
+      return { needed, byName: counted.filter(sha => found.stated.includes(sha) || byHand.includes(sha) && (needed.includes(sha) || bound.has(sha))), plain: !counted.some(sha => bound.has(sha)) };
     }
     // One entry per ticket id; a ticket committed in two batches is read once, with both commits.
     const byTicket = new Map();

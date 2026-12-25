@@ -31,8 +31,8 @@ export function outsideRest({ teamRoot, instanceRoot, commits = [] }) {
     }
     // Asked again: a recorded outcome turns a commit named by hand into one the plain form finds.
     const toBrief = needed.map(reviewer => {
-      const { needed: shas, byName } = ask(reviewer);
-      return { reviewer, commits: shas, command: command(reviewer, byName), ...(byName.length ? { withoutThem: command(reviewer) } : {}) };
+      const { needed: shas, byName, plain } = ask(reviewer);
+      return { reviewer, commits: shas, command: command(reviewer, byName), ...(byName.length && plain ? { withoutThem: command(reviewer) } : {}) };
     });
     const left = openOf(instance), waits = left?.waits ?? [];
     if (left && !waits.length) closeBoundary({ teamRoot: instance, periodic: true });

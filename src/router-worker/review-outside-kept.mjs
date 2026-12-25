@@ -19,5 +19,5 @@ export function onBranch({ instance, product, reviewer, latest, over, stated, sc
   const lost = gone.filter(sha => !replaced.includes(sha) && !(holds && within(product, end, sha) === 0));
   const byName = new Set(stated.map(name => git(product, 'rev-parse', '--verify', '--quiet', `${name}^{commit}`)?.trim())), others = [...byName].filter(sha => !before.includes(sha));
   need(lost.length <= others.length, `This outside review holds ${lost.join(', ')}, no longer on the branch the product is on; brief ${reviewer} with --commit <sha> for each commit that replaced one, or end this review with: rw-batch.mjs abort --instance <instance-root>`);
-  return { scope: scope.filter(entry => !gone.includes(entry.sha)), counted: counted.filter(sha => !gone.includes(sha)), replaced: [...replaced, ...lost] };
+  return { scope: scope.filter(entry => !gone.includes(entry.sha)), counted: counted.filter(sha => !gone.includes(sha)), replaced: [...replaced, ...lost], stated: lost.length ? others : [] };
 }

@@ -143,3 +143,23 @@ test('a later review does not ask again for a commit whose replacement was judge
   byHand(f, 'docs/next.md'); const later = git(f.product, 'rev-parse', 'HEAD').trim();
   assert.deepEqual(briefed(f, 'security', later).record.reviewer, 'security'); made(outsideBrief({ ...f.common, reviewer: 'code' }));
 });
+
+// Runs the outside-brief line the kit printed.
+const typed = (f, line) => { const words = line.split(' '); return outsideBrief({ ...f.common, reviewer: words[words.indexOf('--reviewer') + 1], commits: words.flatMap((word, i) => words[i - 1] === '--commit' ? [word] : []) }); };
+
+test('a printed command names the replacement the call was given, though the kit finds that commit itself', async t => {
+  const f = live(t), path = 'migrations/early.sql'; byHand(f, path); const sha = git(f.product, 'rev-parse', 'HEAD').trim(); await archivedOne(f);
+  const lost = reviewer => made(recordOutsideNoAnswer({ ...f.common, projectsRoot: f.projectsRoot, reviewer, reason: 'no report' }));
+  for (const reviewer of ['security', 'security', 'code', 'code', 'architect', 'architect']) { briefed(f, reviewer, sha); lost(reviewer); }
+  const now = amended(f, sha, path); briefed(f, 'code', now);
+  const { toBrief } = made(outsideRest({ ...f.common, commits: [now] })); assert.ok(toBrief.length > 0);
+  for (const { command, commits, withoutThem } of toBrief) { assert.equal(withoutThem, undefined); assert.deepEqual(made(typed(f, command)).record.counted.filter(sha => commits.includes(sha)), commits); }
+});
+
+test('a printed command names again each commit of the refused brief that the kit does not find', async t => {
+  const f = live(t), notes = byHand(f, 'docs/early.md'); await archivedOne(f);
+  const sql = byHand(f, 'migrations/later.sql');
+  briefed(f, 'security', notes); made(recordOutsideNoAnswer({ ...f.common, projectsRoot: f.projectsRoot, reviewer: 'security', reason: 'no report' }));
+  const entry = made(outsideRest(f.common)).toBrief.find(item => item.reviewer === 'security');
+  assert.deepEqual(entry.commits, [sql]); assert.ok(made(typed(f, entry.command)).record.counted.includes(notes));
+});
