@@ -307,7 +307,7 @@ function filesOf(product, sha) {
   return names.split('\0').filter(Boolean);
 }
 // `recordOnly`: a needed brief is not written; its commits are returned, with those only --commit brings.
-function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordOnly = false) {
+function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordOnly = false, stated = named) {
   try {
     const period = periodOf({ teamRoot, instanceRoot, reviewer }, kind), { instance, review, product, kept } = period, briefs = briefsOf(instance, kind, reviewer, period.id);
     const { value: interval, source: intervalSource, note } = kind.intervalOf(instance);
@@ -318,11 +318,11 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordO
     // since its dispatch could not be judged.
     need(!unjudged || changedSince(product, latest).length || madeBefore(latest), judgeFirst);
     const read = kind.scopeOf({ instance, product, reviewer, named, kept, interval, note, id: period.id });
-    const found = kind === KINDS.outside ? onBranch({ instance, product, reviewer, latest, named, ...read }) : read, { counted } = found;
+    const found = kind === KINDS.outside ? onBranch({ instance, product, reviewer, latest, stated, over: kept.filter(line => line.reviewer === reviewer && FINAL.includes(line.outcome)), ...read }) : read, { counted } = found;
     let { scope } = found;
     const noBrief = (outcome, words, more = {}, first = '') => {
       need(!unjudged, judgeFirst);
-      const line = append(instance, kind, { schemaVersion: 1, stage: kind.line, id, reviewer, attempt: 1, briefAttempt: null, briefDigest: null, interval, intervalSource, outcome, counted, scope: [],
+      const line = append(instance, kind, { schemaVersion: 1, stage: kind.line, id, reviewer, attempt: 1, briefAttempt: null, briefDigest: null, interval, intervalSource, outcome, counted, ...(found.replaced ? { replaced: found.replaced } : {}), scope: [],
         refusals: [], transcript: null, reportDigest: null, tokens: null, authorizedTokens: null, overrun: null, findings: [], ...(kind === KINDS.outside ? { passed: [] } : {}), ...more, at }, words);
       return { ...line, next: `${first}${afterwards(kind, closeIfOver(kind, instance, review, id))}` };
     };
@@ -400,7 +400,7 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordO
 }
 export const periodicBrief = options => briefOf(KINDS.periodic, options);
 // `commits`: commit ids the PM names, such as those made before the first batch, which no batch record names.
-export const outsideBrief = ({ commits = [], recordOnly = false, ...options }) => briefOf(KINDS.outside, options, commits, recordOnly);
+export const outsideBrief = ({ commits = [], recordOnly = false, stated = commits, ...options }) => briefOf(KINDS.outside, options, commits, recordOnly, stated);
 // Whom an open outside review waits for, and the commits it holds.
 export function outsideOpen(instance, id) {
   const kind = KINDS.outside, kept = [...linesOf(instance, kind).filter(line => line.id === id), ...loadReview({ instance }).reviewers.flatMap(reviewer => briefsOf(instance, kind, reviewer, id))];
@@ -431,7 +431,7 @@ function record(kind, { instance, review, id, kept, brief }, reviewer, judged, m
     .map(item => ({ ticket: item.id, shas: shasOf(item.id), verdict: item.item, fails: item.fails, finding: item.finding, ...(item.fix !== undefined ? { fix: item.fix, control: item.control } : {}) }));
   // An outside line names the commits its reviewer passed: that reviewer's later periodic review leaves them out of its scope.
   const passed = outcome !== 'accepted' ? [] : judged.tickets.filter(item => item.verdict === 'passed').flatMap(item => shasOf(item.id));
-  const line = { schemaVersion: 1, stage: kind.line, id, reviewer, attempt, briefAttempt: brief.attempt, briefDigest: brief.briefDigest, interval: brief.interval, intervalSource: brief.intervalSource, outcome,
+  const line = { schemaVersion: 1, stage: kind.line, id, reviewer, attempt, briefAttempt: brief.attempt, briefDigest: brief.briefDigest, interval: brief.interval, intervalSource: brief.intervalSource, ...(brief.replaced ? { replaced: brief.replaced } : {}), outcome,
     counted: brief.counted, scope: brief.tickets.map(item => ({ ticket: item.id, runs: item.runs, shas: item.shas })), refusals: judged.refusals, transcript: judged.transcript ?? null,
     reportDigest: judged.reportDigest ?? null, tokens, authorizedTokens, overrun: tokens === null || authorizedTokens === null ? null : tokens > authorizedTokens, findings,
     ...(kind === KINDS.outside ? { passed, ...(brief.triggers ? { triggers: brief.triggers, reviewList: brief.reviewList } : {}) } : {}),

@@ -19,7 +19,7 @@ export function outsideRest({ teamRoot, instanceRoot, commits = [] }) {
     completeOutsideLedger(instance, open.id);
     const named = [...new Set([...open.commits, ...commits])], recorded = [], needed = [];
     const ask = reviewer => {
-      const made = outsideBrief({ teamRoot, instanceRoot, reviewer, commits: named, recordOnly: true }), error = made.errors?.[0];
+      const made = outsideBrief({ teamRoot, instanceRoot, reviewer, commits: named, stated: commits, recordOnly: true }), error = made.errors?.[0];
       if (!error) return made;
       const before = recorded.length ? `. Recorded before that: ${recorded.map(entry => `${entry.reviewer} ${entry.outcome}`).join(', ')}` : '';
       throw new Refusal(`${error.reason}${before}. ${error.recorded ? 'This call, run again, adds that line and goes on'

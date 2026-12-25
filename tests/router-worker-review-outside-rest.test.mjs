@@ -114,3 +114,32 @@ for (const outcome of ['accepted', 'not-triggered']) test(`a second retry asks f
   const { counted } = briefed(f, 'code', now).record; assert.deepEqual([counted.includes(now), counted.includes(sha)], [true, false]);
   assert.match(refusal(outsideBrief({ ...f.common, reviewer: 'architect' }))?.reason ?? 'not refused', /no longer on the branch/, 'a first brief is held to it as well');
 });
+
+const amended = (f, sha, path) => { git(f.product, 'reset', '-q', '--hard', sha); writeFileSync(join(f.product, path), 'changed\n'); git(f.product, 'commit', '-q', '-a', '--amend', '-m', 'amended'); return git(f.product, 'rev-parse', 'HEAD').trim(); };
+const noReport = f => made(recordOutsideNoAnswer({ ...f.common, projectsRoot: f.projectsRoot, reviewer: 'code', reason: 'the dispatch left no transcript' }));
+
+test('a commit lost with the end of the newest batch is asked for, though it came after that end', async t => {
+  const f = live(t); await archivedOne(f); const sha = byHand(f, 'docs/notes.md'); briefed(f, 'code'); noReport(f);
+  git(f.product, 'reset', '-q', '--hard', `${sha}~2`); byHand(f, 'docs/notes.md');
+  assert.match(refusal(outsideBrief({ ...f.common, reviewer: 'code' }))?.reason ?? 'not refused', new RegExp(`${sha}.*no longer on the branch.*--commit <sha>`));
+});
+
+test('the one call takes no commit the review already holds for the replacement of one lost since an earlier review', async t => {
+  const f = live(t), path = 'docs/early.md', judge = brief => assert.equal(judgeOutside({ ...f.common, projectsRoot: f.projectsRoot, reviewer: brief.record.reviewer, transcript: transcriptOf(f, brief) }).outcome, 'accepted');
+  byHand(f, path); const sha = git(f.product, 'rev-parse', 'HEAD').trim();
+  briefed(f, 'code', sha); noReport(f); briefed(f, 'code', sha); noReport(f); for (const reviewer of ['security', 'architect']) judge(briefed(f, reviewer, sha));
+  const now = amended(f, sha, path); byHand(f, 'docs/other.md'); const other = git(f.product, 'rev-parse', 'HEAD').trim();
+  briefed(f, 'security', now, other);
+  const reason = refusal(outsideRest(f.common))?.reason ?? 'not refused';
+  assert.match(reason, new RegExp(`${sha}.*no longer on the branch`));
+  assert.ok(briefed(f, 'code', now, other).record.counted.includes(now));
+});
+
+test('a later review does not ask again for a commit whose replacement was judged', async t => {
+  const f = live(t), path = 'docs/early.md', judge = brief => judgeOutside({ ...f.common, projectsRoot: f.projectsRoot, reviewer: brief.record.reviewer, transcript: transcriptOf(f, brief) }).outcome;
+  byHand(f, path); const sha = git(f.product, 'rev-parse', 'HEAD').trim(); assert.equal(judge(briefed(f, 'security', sha)), 'accepted');
+  const now = amended(f, sha, path);
+  assert.equal(judge(briefed(f, 'code', now)), 'accepted'); assert.equal(judge(briefed(f, 'architect', now)), 'accepted');
+  byHand(f, 'docs/next.md'); const later = git(f.product, 'rev-parse', 'HEAD').trim();
+  assert.deepEqual(briefed(f, 'security', later).record.reviewer, 'security'); made(outsideBrief({ ...f.common, reviewer: 'code' }));
+});
