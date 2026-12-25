@@ -47,12 +47,15 @@ function jsonLines(text) {
   })
 }
 
+// A folder that has neither a batch record nor the name of a run is no batch.
+const isBatchFolder = (archive, name) => Boolean(openedInName(name)) || ARTIFACTS.some(file => existsSync(join(archive, name, file)))
+
 // The open batch lives at the root under rw-batch*.json; archived ones under batches/<runId>/.
 // "Latest" is by closedAt (fallback openedAt, then placeOf), never by file mtime.
 function batchLocations(inst) {
   const archive = join(inst, ARCHIVE)
   const archived = existsSync(archive)
-    ? readdirSync(archive, { withFileTypes: true }).filter(d => d.isDirectory() && !d.name.startsWith('.')).map(d => ({
+    ? readdirSync(archive, { withFileTypes: true }).filter(d => d.isDirectory() && !d.name.startsWith('.') && isBatchFolder(archive, d.name)).map(d => ({
       kind: 'archived', runId: d.name, dir: join(ARCHIVE, d.name), file: name => join(ARCHIVE, d.name, name),
     }))
     : []
@@ -97,7 +100,9 @@ function readBatch(inst, loc) {
   rec.open = loc.kind === 'open'
   rec.folder = rec.open ? BATCH_FILE : loc.dir
   rec.externalPath = loc.file('external.json')
-  rec.runId = [rec['batch.json'].data?.runId, loc.runId].find(runId => typeof runId === 'string') ?? BATCH_FILE
+  const runIds = [rec['batch.json'].data?.runId, loc.runId].filter(runId => typeof runId === 'string'), { rel, data: settled } = rec['settlement.json']
+  if (settled?.runId !== undefined && runIds.length && !runIds.includes(settled?.runId)) rec['settlement.json'] = { rel, data: null, problem: `${rel} gives the run id of another batch` }
+  rec.runId = runIds[0] ?? BATCH_FILE
   return rec
 }
 
@@ -123,8 +128,8 @@ function ownRun(rec, named) {
   return [{ ...rec, runId: basename(rec.folder), claims: true, 'batch.json': { rel, data: null, problem: `${rel} gives the run id of ${named.folder}` } }]
 }
 
-function archivedBatches(inst, archived) {
-  const recs = archived.map(loc => readBatch(inst, loc)), byFolder = new Map(recs.map(rec => [rec.folder, rec]))
+function archivedBatches(recs) {
+  const byFolder = new Map(recs.map(rec => [rec.folder, rec]))
   return recs.flatMap(rec => ownRun(rec, byFolder.get(folderOf(rec.runId))))
     .sort((a, b) => stamp(a).localeCompare(stamp(b)))
 }
@@ -223,8 +228,8 @@ function readDelivery(inst, runId) {
 // The last step deliver recorded for the batch's commits (batch-reference.md, "Delivery after settle").
 function deliveryOf(log, commits, problem) {
   if (problem) return unavailable(problem)
-  if (!commits?.commits?.length) return notApplicable('no commit to deliver')
   if (log.problem) return unavailable(log.problem)
+  if (!commits?.commits?.length) return notApplicable('no commit to deliver')
   const { last, rel } = log
   return last ? available(`${last.state}${last.ref ? ` · ${last.ref}` : ''}`, rel) : unavailable('no delivery recorded yet: rw-batch.mjs deliver')
 }
@@ -234,9 +239,9 @@ function collectBatch(inst, rec, ctx) {
   const settlement = settlementOf(rec['settlement.json']), abandoned = rec['abandoned.json'].data
   const { phase, list, problems, end, next } = factsOf(rec)
   const notClosed = unavailable(problems.after ?? 'batch not closed yet'), noResult = unavailable(problems.ret ?? 'no engine result yet')
-  const closed = after?.closedAt ? timeOf(after.closedAt, 'after.json closedAt') : notClosed, deliveryLog = readDelivery(inst, rec.runId)
-  // The tool log is read from the opening on, so without that time it tells as little as an unreadable one.
-  const opened = timeOf(batch.openedAt, 'batch.json openedAt'), logProblem = ctx.logProblem ?? opened.reason ?? undefined
+  const closed = after?.closedAt !== undefined ? timeOf(after.closedAt, 'after.json closedAt') : notClosed, deliveryLog = readDelivery(inst, rec.runId)
+  // The tool log is read from the opening to the end, so without either time it tells as little as an unreadable one.
+  const opened = timeOf(batch.openedAt, 'batch.json openedAt'), logProblem = ctx.logProblem ?? opened.reason ?? end.problem
   // Without a readable end, neither the clocks nor the tool calls up to it can be told.
   const stopped = opened.reason ?? end.problem ?? (end.at ? undefined : problems.ret)
   const window = { from: batch.openedAt, to: end.at ?? ctx.now.toISOString(), problem: end.problem }
@@ -335,7 +340,7 @@ function outputCeiling(batch, ret) {
   return Number.isFinite(ceiling) ? derived({ ceiling, stopLine: Math.floor(ceiling * 0.8) }, 'return.json budgetStatus.ceiling, stop line at 80%') : unavailable('no output ceiling recorded')
 }
 
-const settlementsOf = (inst, locs) => [...locs.archived, ...locs.open].map(loc => settlementOf(readRecordOf(inst, loc, 'settlement.json'))).filter(Boolean)
+const settlementsOf = recs => recs.map(rec => settlementOf(rec['settlement.json'])).filter(Boolean)
 
 // Settled totals over every batch of the instance, one per runId, so a copied
 // or replayed batch folder is not counted twice.
@@ -443,8 +448,9 @@ export function collect(inst, opts = {}) {
   const { data: teamMode, problem: modeProblem } = readRecordAt(inst, MODE_FILE, checkedMode)
   const mode = modeProblem ? null : teamMode?.mode ?? 'specialist'
   const locs = batchLocations(inst)
-  const settlements = mode === 'router-worker' ? settlementsOf(inst, locs) : []
-  const archived = mode === 'router-worker' ? archivedBatches(inst, locs.archived) : []
+  const recs = mode === 'router-worker' ? locs.archived.map(loc => readBatch(inst, loc)) : []
+  const openRec = mode === 'router-worker' && locs.open.length ? readBatch(inst, locs.open[0]) : null
+  const settlements = settlementsOf(openRec ? [...recs, openRec] : recs), archived = archivedBatches(recs)
   const statuses = readOr(() => statusesOf(inst, report), 'the archive')
   const figured = readOr(() => figuredRuns(inst, report), 'the archive')
   const log = readLog(inst, LOG_FILE)
@@ -453,7 +459,6 @@ export function collect(inst, opts = {}) {
     teamMode, now, log: (log.lines ?? []).filter(line => isTime(line?.at)), logProblem: log.problem, split: readSplit(opts.transcripts),
     totals: settlements.find(s => s.problem) ?? ticketTotals(settlements), statuses, latestProblem: locs.open.length ? undefined : unplaced(archived, shown),
   }
-  const openRec = mode === 'router-worker' && locs.open.length ? readBatch(inst, locs.open[0]) : null
   const rec = openRec ?? shown ?? null
 
   let unshown = null
