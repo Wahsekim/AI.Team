@@ -710,7 +710,10 @@ payload is over `maxPromptBytes` may be made in several external calls.
   item for a ticket of another call makes the final message malformed. A split
   review counts as answered only while every call its manifest names is recorded
   and its saved report still passes for its own tickets. Otherwise it is a failed
-  external review for every later route and for the settlement.
+  external review for every later route and for the settlement. A verdict that
+  was recorded from valid answers stands for resolve and commit: they do not
+  read the saved reports again, and say nothing when one changed afterwards. The
+  settlement is where it shows.
 - **A lost claim (decision 18).** When a call of a review is recorded, or the
   folder of its launch exists, and no claim accounts for it, nothing more is
   sent. The review goes internal as a timeout. This holds for a review in one
@@ -726,7 +729,8 @@ payload is over `maxPromptBytes` may be made in several external calls.
 
 What the owner ratified is the split by ticket. The rules above for a failed
 call, an item of another call, a split review that no longer counts as
-answered, and a lost claim are the kit's own. They were written during the
+answered, a lost claim, the refusal of an objection to a split review, and the
+accepted cost are the kit's own. They were written during the
 build and its review to keep decision 18 (one launch at most, and the internal
 reviewer on any failure), and were not put to the owner one by one.
 
