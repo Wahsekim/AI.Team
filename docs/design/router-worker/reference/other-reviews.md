@@ -61,7 +61,9 @@ one that named every reviewer of its list.
   review's again, byte for byte. The smoke's commit enters neither the count
   nor a brief. `periodic-brief` and `periodic` refuse while the smoke is open; a
   reviewer dispatched before it is judged after it. `before` refuses a `runId`
-  that is the review's id, in any case of its letters. An open outside review or
+  that is the review's id, in any case of its letters, and the id of any
+  finished periodic, outside or scan review: the batch's briefs would replace
+  the ones that review keeps. An open outside review or
   deepening scan holds a smoke batch as it holds any other.
 - **A renamed wrapper.** The hook bounds the reviewers under the names the
   review was opened with. `periodic-brief`, `outside-brief` and `scan-brief`

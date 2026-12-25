@@ -15,6 +15,7 @@ import { proposeRearm, rearmBoundary } from '../src/router-worker/rearm.mjs';
 import { readBoundary, decideCall, openBoundary, reviewBoundary, closeBoundary, reviewersOf } from '../src/router-worker/write-boundary.mjs';
 import { git, afterBatch } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
+import { DRAFT_CHECKS } from '../src/router-worker/batch-draft.mjs';
 import { refusal, ticket, batchOf, live, runBatch, engineRun, edits, transcriptOf, reportOf, failing, changed, briefReads, flaggedReads, readLater, withRow, codePassed, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 // A live team whose charter sets the interval to `interval` committed tickets.
@@ -563,4 +564,29 @@ test('a periodic review left open after every reviewer has its outcome is refuse
   reviewBoundary({ teamRoot: f.root, runId: id, reviewers, periodic: true });
   assert.match(refusal(await next(f)).reason, /It waits for no reviewer and was left open: end it with: rw-batch\.mjs abort/);
   assert.equal(abortBatch(f.common).errors, undefined); assert.equal((await next(f)).errors, undefined);
+});
+
+test('before refuses a run id that a finished review has, names the review and leaves its briefs as they are', async t => {
+  const f = team(t, 1);
+  await committed(f, [ticket('T-01', ['src/one.js'])]);
+  for (const reviewer of ['security', 'architect']) assert.equal(f.periodic(reviewer, transcriptOf(f, f.periodicBrief(reviewer))).outcome, 'accepted');
+  const { id } = f.periodicLines()[0], brief = `reviews/briefs/${id}/security-1.md`, kept = f.read(brief);
+  const take = runId => f.before({ ...batchOf(ticket('T-02', ['src/two.js'])), runId });
+  const refused = refusal(await take(id));
+  assert.ok(refused?.reason.includes(`The run id ${id} is the id of a review recorded in reviews/periodic.jsonl`), JSON.stringify(refused));
+  assert.match(refused.reason, /give another "runId"/);
+  assert.match(refusal(await take(id.toLowerCase()))?.reason ?? '', /is the id of a review/, 'a file system may ignore case');
+  mkdirSync(join(f.root, 'reviews/briefs/run-with-briefs'), { recursive: true });
+  assert.match(refusal(await take('run-with-briefs'))?.reason ?? '', /whose briefs are in reviews\/briefs\/run-with-briefs/);
+  assert.equal(f.read(brief), kept);
+  assert.equal((await take('run-of-its-own')).errors, undefined);
+});
+
+test('a review ledger that cannot be parsed still refuses the ids it names, and no other', t => {
+  const f = team(t), check = runId => DRAFT_CHECKS.runId({ instance: f.root, runId }); mkdirSync(join(f.root, 'reviews'), { recursive: true });
+  for (const text of ['{"id":"scan-1","reviewer":"arch\n', '{"id":"scan-1"}\n{"n":1e999}\n']) {
+    writeFileSync(join(f.root, 'reviews/scan.jsonl'), text);
+    for (const same of ['scan-1', 'SCAN-1']) assert.throws(() => check(same), /is the id of a review recorded in reviews\/scan\.jsonl/);
+    assert.doesNotThrow(() => check('run-own'));
+  }
 });

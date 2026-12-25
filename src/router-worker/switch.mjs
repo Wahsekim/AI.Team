@@ -13,6 +13,7 @@ import { randomBytes } from 'node:crypto';
 import { TODO_HOOK } from './todo-hook.mjs';
 import { EXIT_HOOK } from './exit-hook.mjs';
 import { PRINT_HOOK } from './print-hook.mjs';
+import { given as lengthGiven, givenOf, plain } from './batch-files.mjs';
 
 // ADR 0010: a deployed team is switched between specialist and Router/Worker mode. The live mode's own
 // files (roster, delivery role files, wrappers, mode profile) are moved into holiday/<mode>/ and the
@@ -168,14 +169,14 @@ export function limitsOf(request) {
   // The push-gate check is optional, so that the limits of a team without one keep their digest: batch-reference.md, "The push-gate check".
   need(given && typeof given === 'object' && !Array.isArray(given) && Object.keys(given).every(key => Object.hasOwn(DEFAULT_LIMITS, key) || GATE_LIMITS.includes(key) || key === 'verificationEnv')
     && COUNT_LIMITS.every(key => given[key] === undefined || (Number.isSafeInteger(given[key]) && given[key] >= 1)) && (given.attemptsPerTicket ?? 1) <= 3, 'limits may only set the known limits to positive integers');
-  need(given.pushGateCheck === undefined || given.pushGateCheck === null || oneCommand(given.pushGateCheck), 'pushGateCheck must be null or one command on one line of at most 300 printable ASCII characters with single spaces');
+  need(given.pushGateCheck === undefined || given.pushGateCheck === null || oneCommand(given.pushGateCheck), `pushGateCheck must be null or one command on one line of at most 300 printable ASCII characters with single spaces${lengthGiven(given.pushGateCheck, 300)}`);
   const scanner = given.pushGatePaths ?? null;
   need(scanner === null || (Array.isArray(scanner) && scanner.length >= 1 && scanner.length <= MAX_COMMANDS && new Set(scanner).size === scanner.length && scanner.every(scannerPath)),
     `pushGatePaths must list 1 to ${MAX_COMMANDS} distinct paths in the product (files, or folders as "ci" or "ci/**"; relative, no ".." part, printable ASCII with single spaces), or be null`);
   need(Boolean(given.pushGateCheck) === Boolean(scanner), 'pushGateCheck and pushGatePaths go together: give with the check every file of the product it reads (its script, configuration, allowlist) as pushGatePaths, and set both to null to remove it');
   const env = given.verificationEnv ?? null, names = env && typeof env === 'object' && !Array.isArray(env) ? Object.keys(env) : null;
   need(env === null || (names && names.length >= 1 && names.length <= MAX_ENV && names.every(name => ENV_NAME.test(name) && name.length <= 100 && typeof env[name] === 'string' && /^[\x20-\x7e]*$/.test(env[name]) && env[name].length <= 300)),
-    `verificationEnv must map 1 to ${MAX_ENV} names (capitals, digits and _, not starting with a digit) to values of at most 300 printable ASCII characters on one line, or be null`);
+    `verificationEnv must map 1 to ${MAX_ENV} names (capitals, digits and _, not starting with a digit) to values of at most 300 printable ASCII characters on one line, or be null${givenOf((names ?? []).map(name => [plain(name), env[name]]), 300)}`);
   const redirecting = (names ?? []).filter(name => REDIRECTING.test(name));
   need(!redirecting.length, `verificationEnv may not set ${redirecting.join(', ')}: such a variable could redirect Git, the shell, the loader or node, or is set by the push-gate check itself`);
   const secret = (names ?? []).filter(name => SECRET_NAME.test(name));
@@ -183,7 +184,7 @@ export function limitsOf(request) {
   const commands = given.allowedCommands === undefined ? [] : given.allowedCommands, rule = `allowedCommands must list at most ${MAX_COMMANDS} distinct commands, each on one line of at most 300 printable ASCII characters with single spaces`;
   need(Array.isArray(commands) && commands.length <= MAX_COMMANDS, rule);
   const unfit = commands.findIndex(command => !oneCommand(command)), repeated = commands.findIndex((command, i) => commands.indexOf(command) !== i), named = i => String(JSON.stringify(commands[i])).slice(0, 80);
-  need(unfit < 0, `${rule}: ${named(unfit)} is not one such command`);
+  need(unfit < 0, `${rule}: ${named(unfit)} is not one such command${lengthGiven(commands[unfit], 300)}`);
   need(repeated < 0, `${rule}: ${named(repeated)} is listed twice`);
   return coherent({ ...DEFAULT_LIMITS, ...given, allowedCommands: [...commands] });
 }

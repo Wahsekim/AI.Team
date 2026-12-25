@@ -150,9 +150,9 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     need(first !== null && (counter === null || first === counter), counter === null ? `${LIFECYCLE} has no "Next NNN to assign" line: give "nextLifecycleNumber" in the batch`
       : `The batch gives nextLifecycleNumber ${plain(first)} and ${LIFECYCLE} says the next entry is ${counter}: leave the field out and "before" takes the number the ledger holds`);
     const runId = batch.runId ?? `rw-${product.head.slice(0, 8)}-L${first}-${Date.now().toString(36)}`;
-    DRAFT_CHECKS.runId({ instance, runId });
     // The briefs of a run and of a review between batches lie under their ids, and some file systems ignore case.
-    need(!besideReview || runId.toLowerCase() !== besideReview.toLowerCase(), `The run id ${plain(runId)} is the id of the open periodic review: this batch's briefs would replace that review's. Nothing was started; give another "runId", or leave it out`);
+    need(!besideReview || String(runId).toLowerCase() !== besideReview.toLowerCase(), `The run id ${plain(runId)} is the id of the open periodic review: this batch's briefs would replace that review's. Nothing was started; give another "runId", or leave it out`);
+    DRAFT_CHECKS.runId({ instance, runId });
     // Decision 10: the ceiling is computed, never chosen. The engine stops dispatching at 80% of it.
     const run = runOf({ batch, limits, first, runId }), ceiling = run.budgetCeilingTokens, allPaths = [...new Set(batch.tickets.flatMap(ticket => ticket.paths))].sort();
     const inputs = batch.tickets.map((ticket, i) => inputOf(ticket, { batch, profile, wrappers, product, productRoot, searchScript: searchScriptOf(resolve(teamRoot)), limits, allPaths, gitCommands: gitCommands[i], resumedPaths: plans[i]?.paths,

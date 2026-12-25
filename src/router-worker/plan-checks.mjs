@@ -2,7 +2,8 @@ import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, sep } from 'node:path';
 import { globOf, relativePath } from './review-triggers.mjs';
 import { TICKET_ID } from './ticket-id.mjs';
-import { plain } from './batch-files.mjs';
+import { ARCHIVE, RUN_ID, plain, readJSON } from './batch-files.mjs';
+import { intact } from './batch-record.mjs';
 import { literal } from './read-first.mjs';
 import { goneIn } from './undeclared-delete.mjs';
 
@@ -27,6 +28,25 @@ function suiteOrder(tickets, config) {
     if (!wide(ticket)) return [];
     const dependents = dependentsOf(tickets, i), after = tickets.slice(i + 1).filter(later => !wide(later) && !dependents.has(lower(later.id))).map(later => later.id);
     return after.length ? [{ ticket: ticket.id, text: `changes what the whole test suite loads; place it after ${after.join(', ')}` }] : [];
+  });
+}
+
+// The run a resumed patch was saved from, when the archive says it ended red; a patch at another place names no run.
+const SAVED = /^(?:left|reviews\/held)\/([^/]+)\/([^/]+)\.patch$/;
+function redRun(instance, { resume }) {
+  const [, runId, id] = (typeof resume === 'string' && SAVED.exec(resume)) || [];
+  if (!RUN_ID.test(runId ?? '') || !TICKET_ID.test(id)) return null;
+  const after = readJSON(join(instance, ARCHIVE, runId, 'after.json')), entry = intact(after, 'batch-closed') && after.runId === runId && Array.isArray(after.tickets) ? after.tickets.find(ticket => ticket?.id === id) : null;
+  if (entry?.verificationStatus === 'failed') return `its check failed in batch ${runId}`;
+  return entry?.status === 'passed' && Array.isArray(after.findings) && after.findings.some(finding => finding?.code === 'VERIFICATION_FAILED') ? `the kit's verification of batch ${runId} failed with it` : null;
+}
+const neededBy = (tickets, i) => tickets.slice(0, i).reduceRight((held, earlier) => (tickets.some(ticket => held.has(lower(ticket.id)) && (ticket.dependsOn ?? []).some(id => lower(id) === lower(earlier.id))) ? new Set([...held, lower(earlier.id)]) : held), new Set([lower(tickets[i].id)]));
+function resumedRed(tickets, config, productRoot, instance) {
+  const red = tickets.map(ticket => redRun(instance, ticket));
+  return tickets.flatMap((ticket, i) => {
+    if (!red[i]) return [];
+    const needed = neededBy(tickets, i), before = tickets.slice(0, i).filter((earlier, n) => !red[n] && !needed.has(lower(earlier.id))).map(earlier => earlier.id);
+    return before.length ? [{ ticket: ticket.id, text: `resumes ${plain(ticket.resume)}, and ${red[i]}: its patch is in the work tree from the start of the batch, so a test it leaves red can fail the tickets placed before it; place it before ${before.join(', ')}` }] : [];
   });
 }
 
@@ -86,8 +106,11 @@ const WORKER_SHOWS = [
 ].map(source => new RegExp(source, 'i'));
 const workerShownItems = ticket => (Array.isArray(ticket.acceptance) ? ticket.acceptance : []).flatMap((item, i) => typeof item === 'string' && WORKER_SHOWS.some(pattern => pattern.test(item)) ? [i + 1] : []);
 const shown = item => { const letters = [...plain(item)]; return letters.length > 120 ? `${letters.slice(0, 120).join('')}...` : letters.join(''); };
-const workerReport = tickets => tickets.flatMap(ticket => workerShownItems(ticket).map(number => ({ ticket: ticket.id,
-  text: `acceptance item ${number} ("${shown(ticket.acceptance[number - 1])}") rests on the worker's own runs or report: the checker proves an item by a command it ran or by file and line of the product, and neither it nor a reviewer receives the worker's report, so nothing downstream can show it and the item would hold the ticket as unproven or fail its review: write it as a verification command of the ticket whose exit shows it, or drop it` })));
+// The sentences of the goal that match, so that the hint quotes the one it means.
+const workerShownGoal = ticket => (typeof ticket.goal === 'string' ? ticket.goal.split(/(?<=[.?!])\s+/) : []).filter(sentence => WORKER_SHOWS.some(pattern => pattern.test(sentence)));
+const workerReport = tickets => tickets.flatMap(ticket => [...workerShownGoal(ticket).map(sentence => ({ ticket: ticket.id,
+  text: `the goal ("${shown(sentence)}") rests on the worker's own runs or report: neither the checker nor a reviewer receives the worker's report, so nothing downstream can show it: write it as a verification command of the ticket whose exit shows it, or drop it` })), ...workerShownItems(ticket).map(number => ({ ticket: ticket.id,
+  text: `acceptance item ${number} ("${shown(ticket.acceptance[number - 1])}") rests on the worker's own runs or report: the checker proves an item by a command it ran or by file and line of the product, and neither it nor a reviewer receives the worker's report, so nothing downstream can show it and the item would hold the ticket as unproven or fail its review: write it as a verification command of the ticket whose exit shows it, or drop it` }))]);
 
 // A path the ticket's text deletes or moves and no field declares: only a declared one runs as a Git command, and a worker cannot delete a file.
 const listOfText = value => (Array.isArray(value) ? value.filter(item => typeof item === 'string') : []);
@@ -124,8 +147,9 @@ const RULES = {
   'unnamed-reference': { modes: ['off', 'hint'], fallback: () => 'hint', applies: tickets => tickets.length > 0, find: unnamedReference },
   'read-first-missing': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => reads(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: readFirstMissing },
   'no-other-file': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => nothingElseItems(ticket).length), applies: () => true, find: noOtherFile },
-  'worker-report': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => workerShownItems(ticket).length), applies: () => true, find: workerReport },
+  'worker-report': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => workerShownItems(ticket).length || workerShownGoal(ticket).length), applies: () => true, find: workerReport },
   'undeclared-delete': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => undeclaredGone(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: undeclaredDelete },
+  'resumed-red': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => ticket.resume !== undefined), applies: (tickets, config, productRoot, instance) => typeof instance === 'string', find: resumedRed },
 };
 export const RULE_NAMES = Object.keys(RULES);
 
@@ -159,11 +183,11 @@ export function loadPlanChecks(instance) {
 }
 
 // Each rule's mode, whether it applied to these tickets and what it found: `{ <rule>: { mode, applied, findings: [{ ticket, text }] } }`.
-// `productRoot`: the product's work tree, when known; a rule that reads it does not apply without it.
-export function runPlanChecks(tickets, config, productRoot) {
+// `productRoot`: the product's work tree, `instance`: the team's folder, when known; a rule that reads one does not apply without it.
+export function runPlanChecks(tickets, config, productRoot, instance) {
   return Object.fromEntries(Object.entries(RULES).filter(([, rule]) => !rule.when || rule.when(tickets)).map(([name, rule]) => {
-    const mode = config.rules?.[name] ?? rule.fallback(config), applied = mode !== 'off' && rule.applies(tickets, config, productRoot);
-    return [name, { mode, applied, findings: applied ? rule.find(tickets, config, productRoot) : [] }];
+    const mode = config.rules?.[name] ?? rule.fallback(config), applied = mode !== 'off' && rule.applies(tickets, config, productRoot, instance);
+    return [name, { mode, applied, findings: applied ? rule.find(tickets, config, productRoot, instance) : [] }];
   }));
 }
 
@@ -175,7 +199,7 @@ export const refusedLines = checks => lines(checks, 'refuse');
 export function planChecksOf({ instance, tickets, productRoot }) {
   const loaded = loadPlanChecks(instance);
   if (loaded.problem) return { refusal: { reason: `${loaded.problem}. Nothing was started` } };
-  const checks = runPlanChecks(tickets, loaded.config, productRoot), refused = refusedLines(checks);
+  const checks = runPlanChecks(tickets, loaded.config, productRoot, instance), refused = refusedLines(checks);
   return { checks, ...(refused.length ? { refusal: { reason: `The plan checks refuse this batch: ${refused.join('; ')}. Reorder or rewrite the tickets; nothing was started`, code: REFUSED } } : {}) };
 }
 
