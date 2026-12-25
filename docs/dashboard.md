@@ -81,7 +81,8 @@ lanes and then under them.
 
 The page follows the system's light or dark setting until the theme switch is
 used. The selected step, the opened sections, the opened first screen, the
-to-do panel's state, the opened to-do, the theme and both scroll positions
+to-do panel's state, the opened to-do, the order and the area chosen for the
+to-do list, the theme and both scroll positions
 ride in the URL fragment, so a reload keeps them and a bookmark reopens the
 same view. The selected step
 is kept for its own batch: when another batch is shown, the page opens on the
@@ -245,6 +246,7 @@ one to-do as JSON on stdin:
 | `steps` | yes, one or more; optional for `decision` | In order. `text` says what to do; `command` is copied with one click; `expect` is the output that shows it worked and needs a `command`. |
 | `message` | no | The PM's own message, shown on demand. |
 | `decisions` | `decision` only, one or more | One item per decision; no other kind has it. See below. |
+| `area` | no | `project`, `environment` or `kit`: what the to-do is about. See "Lock, order and areas". |
 | `source` | no | The cause of a to-do the kit recorded itself, `{ "kind", "id" }`, both text. While a to-do with the same `source` is open, a second one is not recorded. The PM leaves it out. |
 
 A key the script does not know, a wrong value or a missing field is refused
@@ -280,6 +282,36 @@ item whose number an earlier item has is left out the same way. The count
 then reads `2+`, or `?` when no other to-do is open. An item left out may be
 open or closed. The script and the hook still refuse the whole record until
 the item is corrected.
+
+### Lock, order and areas
+
+An item has a lock when at least one entry of its `blocks` names a step. An
+item whose entries are all notes has none.
+
+With two or more open to-dos, one row above the list sets the order and the
+area. The numbers of the to-dos never change.
+
+- **Priority**, the order at first: the items that hold a step of the shown
+  batch waiting now, then the others with a lock, then the rest. In each group
+  the oldest comes first.
+- **Newest**: by the time it was asked, the newest first.
+
+An item without a time comes last in its group, or last of all under Newest.
+
+Each item belongs to one area:
+
+| Area | Holds |
+|---|---|
+| Project | product and domain logic |
+| Environment | machine, network, access, accounts and credentials |
+| Kit | the team's own rules, limits, signals and scans |
+
+`area` sets it. Without the field the page derives it and changes no record. A
+to-do with a `source` and an escalation are Kit, whatever their kind. Then the
+kinds `environment`, `security` and `password` are Environment. All others are
+Project. The item shows its area beside its kind, unless both have the same
+name. An area with no open to-do cannot be chosen. Selecting a step card whose
+to-do is in another area shows all areas again.
 
 ### To-dos the kit records
 

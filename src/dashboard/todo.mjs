@@ -7,6 +7,7 @@ import { text, only, checkDecisions, checkOutcomes } from './decision.mjs'
 
 export const TODO_FILE = 'owner-todo.json'
 export const KINDS = ['environment', 'security', 'password', 'other', 'decision']
+export const AREAS = ['project', 'environment', 'kit']
 // What a to-do can hold back: a step of one ticket, or a step of the whole batch.
 export const TICKET_STEPS = ['exec', 'check'], BATCH_STEPS = ['review', 'commit', 'delivery']
 
@@ -35,10 +36,11 @@ function source(entry) {
 
 // What the PM gives for one to-do -> the stored fields. Throws with the field that is wrong.
 export function checkItem(input) {
-  only(input, ['kind', 'title', 'why', 'blocks', 'steps', 'message', 'decisions', 'source'], 'the to-do')
+  only(input, ['kind', 'title', 'why', 'blocks', 'steps', 'message', 'decisions', 'source', 'area'], 'the to-do')
   if (!KINDS.includes(input.kind)) throw new Error(`kind must be one of ${KINDS.join(', ')}`)
   for (const key of ['title', 'why']) if (!text(input[key])) throw new Error(`${key} must be text`)
   if (input.message !== undefined && !text(input.message)) throw new Error('message must be text when given')
+  if (input.area !== undefined && !AREAS.includes(input.area)) throw new Error(`area must be one of ${AREAS.join(', ')}`)
   const decides = input.kind === 'decision'
   if (!decides && input.decisions !== undefined) throw new Error('only a decision to-do has decisions')
   // A decision asks for an answer, not commands: its steps are optional.
@@ -50,6 +52,7 @@ export function checkItem(input) {
     ...(input.message && { message: input.message.trim() }),
     ...(decides && { decisions: checkDecisions(input.decisions) }),
     ...(input.source !== undefined && { source: source(input.source) }),
+    ...(input.area !== undefined && { area: input.area }),
   }
 }
 

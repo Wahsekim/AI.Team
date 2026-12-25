@@ -1587,7 +1587,7 @@ test('an open escalation is an owner to-do the kit raises itself, until the owne
   const html = render(snap), item = id => html.slice(html.indexOf(`data-todo-item="${id}"`), html.indexOf('data-todo-item="', html.indexOf(`data-todo-item="${id}"`) + 1))
   assert.match(todoButton(html), /<span class="count">3<\/span>/)
   assert.match(todoHead(html), /<span class="count">3<\/span>/)
-  assert.ok(html.indexOf('data-todo-item="E1"') < html.indexOf('data-todo-item="E3"') && html.indexOf('data-todo-item="E3"') < html.indexOf('data-todo-item="1"'), 'escalations first, then what the PM recorded')
+  assert.deepEqual([...html.matchAll(/data-todo-item="(\w+)"/g)].map(found => found[1]), ['1', 'E1', 'E3'], 'the to-do that holds a step now comes first')
   assert.match(item('E1'), /class="pill">Escalation<[^]*asked 24 Nov, 17:00[^]*Review rejected T-7 again[^]*Blocks T-7 in later batches/)
   assert.match(item('E1'), /T-7 was rejected in batches rw-a and rw-b\./)
   assert.match(item('E1'), /<code>node kit\/scripts\/team-mode\.mjs acknowledge ESC-T-7-rw-b --instance \.<\/code><button class="copy" data-copy/)
@@ -1850,7 +1850,7 @@ test('an instance with no archived business run shows the first screen with one 
 })
 
 // The page of a batch with no externalReviewer record and no external file. Record it again for another change of the page only when a diff of the two pages shows nothing of the external reviewer.
-const NO_EXTERNAL_PAGE = 'sha256:9291711d0c0f0576010aac5f3cf48e756a978d33907aba3c2538b640bb0dfbf5'
+const NO_EXTERNAL_PAGE = 'sha256:0331be152b6a50a33e20f263a58045c41999d31e1682115636b0e4a0f6ca42b3'
 const KIT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
 const cliPage = inst => [[inst, '<instance>'], [realpathSync(inst), '<instance>'], [KIT, '<kit>'], [realpathSync(KIT), '<kit>']].reduce((html, [dir, mark]) => html.split(dir).join(mark),
   execFileSync(process.execPath, [SCRIPT, '--instance', inst, '--now', NOW.toISOString()], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }))

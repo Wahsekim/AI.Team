@@ -89,6 +89,7 @@
 //   a decision: decisions: [{ title, now, change, recommend: 'yes'|'no'|'wait'|'change', reason, source?, ifRejected?, files?, options? }], steps optional
 //   an escalation: id 'E<its place among the escalations in the file>', kind 'escalation', askedAt: ISO | null, no doneAt; the owner lifts it, no PM command closes it
 //   blocks: [{ ticket, step: 'exec'|'check' } | { step: 'review'|'commit'|'delivery' } | { note }]   the first is what waits now
+//   area?: 'project'|'environment'|'kit'   absent on most; the page then derives it (todo-view.mjs)
 //   steps: [{ text, command?: string, expect?: string }]   absent on a decision given none
 // }
 
