@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, renameSync, appendFileSync, lstatSync, readdirSync, mkdirSync, realpathSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, appendFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
@@ -19,7 +19,9 @@ import { renderScan, deriveScan, scanSaid } from './scan.mjs';
 import { decisionsOf } from './scan-decisions.mjs';
 import { isSmoke } from './smoke-verify.mjs';
 import { isSmokeNote } from './smoke-plan.mjs';
+import { LEDGER, BRIEF_FILE, need, exists, readJSON, sealed, linesOf, briefsOf, append, completeLedger } from './review-periodic-records.mjs';
 import { waitingText } from './review-waiting.mjs';
+import { onBranch } from './review-outside-kept.mjs';
 import { deliveryOf } from './batch-deliver.mjs';
 
 // ADR 0011, decision 7: every HARDENING_INTERVAL committed tickets, Security once and Architect once read what was
@@ -35,7 +37,7 @@ import { deliveryOf } from './batch-deliver.mjs';
 const KIT = fileURLToPath(new URL('../../', import.meta.url));
 export const PERIODIC_FILE = 'reviews/periodic.jsonl', OUTSIDE_FILE = 'reviews/outside.jsonl', SCAN_FILE = 'reviews/scan.jsonl', SCAN_INTERVAL = 50;
 const SCANNER = 'architect';
-const LEDGER = 'pm-decisions.md', MODE_FILE = 'profiles/team-mode.json', ATTEMPTS = 2, DEFAULT_INTERVAL = 25, MAX_INTERVAL = 100;
+const MODE_FILE = 'profiles/team-mode.json', ATTEMPTS = 2, DEFAULT_INTERVAL = 25, MAX_INTERVAL = 100;
 const FINAL = ['accepted', 'not-obtained', 'nothing-to-review', 'not-triggered'], SHA = /^[a-f0-9]{40}$/;
 const commandsOf = name => `rw-batch.mjs ${name}-brief --reviewer <reviewer> --instance <instance-root>, dispatch the reviewer with that brief, then rw-batch.mjs ${name} --reviewer <reviewer> --transcript <agent-*.jsonl> --instance <instance-root> (or ${name} --no-answer "<reason>" --reviewer <reviewer> --instance <instance-root>)`;
 // The reviews between batches. Each keeps its own lines, briefs and ledger word; all run under the review state of the
@@ -55,26 +57,21 @@ const kindOf = id => Object.values(KINDS).find(kind => String(id).startsWith(`${
 // The reviewer flag of a command of this kind: none when the kind takes one reviewer only.
 const by = (kind, reviewer) => kind.reviewers ? '' : ` --reviewer ${reviewer}`;
 const takersOf = (kind, review) => kind.reviewers ?? (kind === KINDS.periodic ? review.periodic : review.reviewers);
-const BRIEF_FILE = (kind, reviewer) => `rw-${kind.name}-review-${reviewer}.json`;
-const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
-const exists = path => Boolean(lstatSync(path, { throwIfNoEntry: false }));
-const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
-const sealed = body => ({ ...body, digest: digest(body) });
-const refuse = (kind, error) => ({ errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The ${kind.label} could not be recorded: ${error?.code ?? error?.message}` }] });
+export const refuse = (kind, error) => ({ errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The ${kind.label} could not be recorded: ${error?.code ?? error?.message}`, ...(error?.detail?.recorded ? { recorded: error.detail.recorded } : {}) }] });
 const heading = (kind, reviewer, id, attempt) => `# ${kind.title}: ${reviewer}, ${kind.unit} ${id}, attempt ${attempt}`;
 const COMMANDS = commandsOf('periodic');
 // Why no batch opens while a review between batches is open.
 export const betweenOpen = (instance, id, smoke = false) => { const kind = kindOf(id); return `${kind.opener} (${plain(id)}) is not over: no batch${kind.besideSmoke ? ' but a smoke' : ''} opens until ${kind.waits} has an outcome. Brief it with: rw-batch.mjs ${kind.name}-brief${by(kind, '<reviewer>')} --instance <instance-root>, and judge it with: rw-batch.mjs ${kind.name}${by(kind, '<reviewer>')} --transcript <agent-*.jsonl> --instance <instance-root>${smoke ? ` A smoke batch waits for it too: it runs beside a periodic review only. rw-batch.mjs ${kind.name} --no-answer "<reason>"${by(kind, '<reviewer>')} --instance <instance-root> records one failed attempt and does not end the review: brief again after it, and a second failed attempt of the same reviewer is recorded as not obtained, which is an outcome.` : ''}${waitingOn(kind, instance, id, smoke)}`; };
-// Each reviewer the open review waits for, with its command. A record that cannot be read leaves the refusal without the list.
+function waitsOf(kind, instance, id) {
+  const review = loadReview({ instance }), mine = linesOf(instance, kind).filter(line => line.id === id);
+  return stillOf(kind, instance, review, id).map(reviewer => {
+    const latest = briefsOf(instance, kind, reviewer, id).at(-1), briefed = latest && !mine.some(line => line.reviewer === reviewer && line.briefAttempt === latest.attempt);
+    return { reviewer, flag: by(kind, reviewer), briefed };
+  });
+}
+// Each reviewer the open review waits for, with its command. A damaged record takes the place of the list.
 function waitingOn(kind, instance, id, smoke) {
-  try {
-    const review = loadReview({ instance }), mine = linesOf(instance, kind).filter(line => line.id === id);
-    const waits = stillOf(kind, instance, review, id).map(reviewer => {
-      const latest = briefsOf(instance, kind, reviewer, id).at(-1), briefed = latest && !mine.some(line => line.reviewer === reviewer && line.briefAttempt === latest.attempt);
-      return { reviewer, flag: by(kind, reviewer), briefed };
-    });
-    return waitingText({ name: kind.name, still: kind.still, smoke, waits, byCommit: kind === KINDS.outside });
-  } catch { return ''; }
+  try { return waitingText({ name: kind.name, still: kind.still, smoke, waits: waitsOf(kind, instance, id), byCommit: kind === KINDS.outside }); } catch (error) { return error instanceof Refusal ? `${smoke ? '' : '.'} ${error.message}` : ''; }
 }
 
 // The default of a `{{NAME | default:X}}` placeholder that bootstrap left unfilled, or undefined when the value is not one.
@@ -148,8 +145,8 @@ export function planOutsideBaseline({ instance, product, reviewer }) {
   const words = `NOT REVIEWED: the commits made outside the kit up to ${productHead.slice(0, 8)} (${counted.length} known) predate this reviewer; it read none of them and passed none`;
   return { file: OUTSIDE_FILE, words, write() {
     const at = new Date().toISOString();
-    append(instance, KINDS.outside, sealed({ schemaVersion: 1, stage: KINDS.outside.line, id: `outside-${at.replace(/[:.]/g, '-')}`, reviewer, attempt: null, briefAttempt: null, briefDigest: null, outcome: BEFORE_REVIEWER,
-      reviewed: false, productHead, counted, scope: [], passed: [], findings: [], at }), words);
+    append(instance, KINDS.outside, { schemaVersion: 1, stage: KINDS.outside.line, id: `outside-${at.replace(/[:.]/g, '-')}`, reviewer, attempt: null, briefAttempt: null, briefDigest: null, outcome: BEFORE_REVIEWER,
+      reviewed: false, productHead, counted, scope: [], passed: [], findings: [], at }, words);
   } };
 }
 // The tickets of an archived batch that this reviewer's triggered review passed.
@@ -160,14 +157,6 @@ function passedOf(instance, runId, reviewer) {
 export const scanLines = instance => linesOf(instance, KINDS.scan);
 // The lines of each kind of review between batches, or why its file cannot be read.
 export const linesByKind = instance => Object.values(KINDS).map(kind => { try { return { file: kind.file, lines: linesOf(instance, kind) }; } catch (error) { return { file: kind.file, problem: error.message }; } });
-function linesOf(instance, kind) {
-  let text; try { text = readFileSync(join(instance, kind.file), 'utf8'); } catch { return []; }
-  const kept = text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } });
-  need(kept.at(-1) !== null || kept.slice(0, -1).some(line => !intact(line, kind.line)),
-    `The last line of ${kind.file} is incomplete, a write that did not finish; remove that line (the review it was recording becomes due again)`);
-  need(kept.every(line => intact(line, kind.line)), `${kind.file} was changed; the periodic count cannot be derived. Restore it`);
-  return kept;
-}
 // Owner decision of 2026-12-18: a smoke batch tests the kit, not the product; its commits are never counted, and its before is
 // not held by a due periodic review. A smoke writes only smoke notes.
 export const smokeBatch = record => isSmoke(record) && Array.isArray(record.tickets[0].paths) && record.tickets[0].paths.every(isSmokeNote);
@@ -216,13 +205,6 @@ function periodOf({ teamRoot, instanceRoot, reviewer }, kind) {
   need(!final, `${reviewer}'s ${kind.label} of ${id} is over (${final?.outcome})`);
   return { instance, review, product: boundary.productRoot, wrappers: Object.fromEntries(staffed.map(([name, found]) => [name, found.name])), opened: id ? reviewersOf(boundary) : null, id, kept, mine };
 }
-function briefsOf(instance, kind, reviewer, id) {
-  const kept = id ? readJSON(join(instance, BRIEF_FILE(kind, reviewer))) : null;
-  if (!kept || kept.id !== id) return [];
-  need(kept.reviewer === reviewer && Array.isArray(kept.entries) && kept.entries.every((entry, i) => intact(entry, kind.briefStage) && entry.id === id && entry.attempt === i + 1),
-    `${BRIEF_FILE(kind, reviewer)} was changed; nothing was appended`);
-  return kept.entries;
-}
 
 function render({ kind, reviewer, id, attempt, interval, tickets, diff, product, rules, adrs, protocol, reading, retryReason }) {
   const outside = kind === KINDS.outside;
@@ -243,16 +225,6 @@ function render({ kind, reviewer, id, attempt, interval, tickets, diff, product,
     fenced(JSON.stringify(REPORT(reviewer, '<the briefDigest below>'), null, 2), 'json')]);
 }
 
-// A ledger edited by hand can end without a line end; the new line must not join its last one.
-function appendLine(path, line) {
-  const before = exists(path) ? readFileSync(path, 'utf8') : '';
-  appendFileSync(path, `${before && !before.endsWith('\n') ? '\n' : ''}${line}\n`);
-}
-function append(instance, kind, line, words) {
-  mkdirSync(join(instance, 'reviews'), { recursive: true });
-  appendLine(join(instance, kind.file), JSON.stringify(line));
-  appendLine(join(instance, LEDGER), `${line.at.slice(0, 10)} ${kind.word} ${line.id} ${line.reviewer} ${words}.`);
-}
 // The reviewers this review still waits for; with none, it is over and the boundary closes. A periodic review waits for each
 // reviewer still due, an outside review for each reviewer with no outcome under its id.
 function stillOf(kind, instance, review, id) {
@@ -324,24 +296,41 @@ export function scanDue(instance) {
   return { interval: SCAN_INTERVAL, pending, due: pending >= SCAN_INTERVAL };
 }
 
-function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = []) {
+// The commits among these that only --commit brings.
+function byHandOf(instance, product, reviewer, commits) {
+  const found = outsideScope(instance, product, reviewer, []).map(entry => entry.sha);
+  return commits.filter(sha => !found.includes(sha));
+}
+function filesOf(product, sha) {
+  const names = git(product, 'diff-tree', '--root', '--cc', '--no-commit-id', '--name-only', '--no-renames', '-r', '-z', sha);
+  need(names !== null, `Git could not list the files of ${sha}; no outcome was recorded. Run the command again`);
+  return names.split('\0').filter(Boolean);
+}
+// `recordOnly`: a needed brief is not written; its commits are returned, with those only --commit brings.
+function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordOnly = false, stated = named) {
   try {
-    const period = periodOf({ teamRoot, instanceRoot, reviewer }, kind), { instance, review, product, kept } = period;
+    const period = periodOf({ teamRoot, instanceRoot, reviewer }, kind), { instance, review, product, kept } = period, briefs = briefsOf(instance, kind, reviewer, period.id);
     const { value: interval, source: intervalSource, note } = kind.intervalOf(instance);
-    const found = kind.scopeOf({ instance, product, reviewer, named, kept, interval, note, id: period.id }), { counted } = found;
-    let { scope } = found;
     const id = period.id ?? `${kind.name}-${new Date().toISOString().replace(/[:.]/g, '-')}`, at = new Date().toISOString();
+    const latest = briefs.at(-1), unjudged = latest && !period.mine.some(line => line.briefAttempt === latest.attempt), judgeFirst =
+      `${reviewer}'s ${kind.name} brief ${latest?.attempt} has no judged transcript and no recorded no-answer; judge it first with: rw-batch.mjs ${kind.name}${by(kind, reviewer)} --transcript <agent-*.jsonl> --instance <instance-root>, or ${kind.name} --no-answer "<reason>"${by(kind, reviewer)} --instance <instance-root> if the dispatch left no transcript`;
+    // ADR 0011, decision 4, as in a batch review: a brief whose pinned files changed, or one the earlier kit made, may be made again,
+    // since its dispatch could not be judged.
+    need(!unjudged || changedSince(product, latest).length || madeBefore(latest), judgeFirst);
+    const read = kind.scopeOf({ instance, product, reviewer, named, kept, interval, note, id: period.id });
+    const found = kind === KINDS.outside ? onBranch({ instance, product, reviewer, latest, stated, over: kept.filter(line => line.reviewer === reviewer && FINAL.includes(line.outcome)), ...read }) : read, { counted } = found;
+    let { scope } = found;
     const noBrief = (outcome, words, more = {}, first = '') => {
-      const line = sealed({ schemaVersion: 1, stage: kind.line, id, reviewer, attempt: 1, briefAttempt: null, briefDigest: null, interval, intervalSource, outcome, counted, scope: [],
-        refusals: [], transcript: null, reportDigest: null, tokens: null, authorizedTokens: null, overrun: null, findings: [], ...(kind === KINDS.outside ? { passed: [] } : {}), ...more, at });
-      append(instance, kind, line, words);
+      need(!unjudged, judgeFirst);
+      const line = append(instance, kind, { schemaVersion: 1, stage: kind.line, id, reviewer, attempt: 1, briefAttempt: null, briefDigest: null, interval, intervalSource, outcome, counted, ...(found.replaced ? { replaced: found.replaced } : {}), scope: [],
+        refusals: [], transcript: null, reportDigest: null, tokens: null, authorizedTokens: null, overrun: null, findings: [], ...(kind === KINDS.outside ? { passed: [] } : {}), ...more, at }, words);
       return { ...line, next: `${first}${afterwards(kind, closeIfOver(kind, instance, review, id))}` };
     };
     if (!scope.length) return noBrief('nothing-to-review', kind === KINDS.periodic ? `NOTHING TO REVIEW: the ${counted.length} committed ticket(s) since its last were passed by its triggered reviews`
       : `NOTHING TO REVIEW: every commit made outside the kit that the kit knows of was judged by its accepted outside reviews or recorded as not triggering it${predating(instance, reviewer)}`);
     // A commit made outside the kit that changes no file of its own is counted and has nothing to read. A merge's own files are
     // those it leaves unlike every parent (--cc): what its resolution brought; the commits it merges are listed apart.
-    const listed = new Map(), changedOf = sha => listed.get(sha) ?? listed.set(sha, (git(product, 'diff-tree', '--root', '--cc', '--no-commit-id', '--name-only', '--no-renames', '-r', '-z', sha) ?? '').split('\0').filter(Boolean)).get(sha);
+    const listed = new Map(), changedOf = sha => listed.get(sha) ?? listed.set(sha, filesOf(product, sha)).get(sha);
     scope = scope.filter(entry => entry.runId || changedOf(entry.sha).length);
     if (!scope.length) return noBrief('nothing-to-review', `NOTHING TO REVIEW: the ${counted.length} ${kind.noun} counted change no file`);
     let decided = {}, notice, spotReview = () => {};
@@ -368,6 +357,11 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = []) {
         decided, `No brief was made for ${reviewer}, and it is not to be dispatched: ${why}. The kit recorded it in ${kind.file}; ${later}. `); }
       if (spared.length) notice = `Not in this brief: ${why}. The kit records it with this review; ${later}.`;
     }
+    if (recordOnly) {
+      // The plain form would be refused without a commit of the latest brief or the replacement of a lost one.
+      const needed = scope.map(entry => entry.sha), bound = new Set([...found.stated, ...(latest?.counted ?? [])]), byHand = byHandOf(instance, product, reviewer, counted);
+      return { needed, byName: [...new Set([...found.stated, ...byHand.filter(sha => needed.includes(sha) || bound.has(sha))])], plain: !found.stated.length && !counted.some(sha => bound.has(sha)) };
+    }
     // One entry per ticket id; a ticket committed in two batches is read once, with both commits.
     const byTicket = new Map();
     for (const entry of scope) {
@@ -387,11 +381,7 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = []) {
     const context = kind.contextOf?.(instance) ?? {};
     if (!period.id) reviewBoundary({ teamRoot: instance, runId: id, reviewers: period.wrappers, periodic: true });
     const refused = triedOf(kept, reviewer, counted).at(-1), retryReason = refused ? refused.refusals.map(item => `${item.code}: ${item.detail}`).join('; ') : null;
-    const briefs = briefsOf(instance, kind, reviewer, period.id), latest = briefs.at(-1), attempt = briefs.length + 1, rules = review.rules.filter(rule => rule.reviewer === reviewer);
-    // ADR 0011, decision 4, as in a batch review: a brief whose pinned files changed, or one the earlier kit made, may be made again,
-    // since its dispatch could not be judged.
-    need(!latest || period.mine.some(line => line.briefAttempt === latest.attempt) || changedSince(product, latest).length || madeBefore(latest),
-      `${reviewer}'s ${kind.name} brief ${latest?.attempt} has no judged transcript and no recorded no-answer; judge it first with: rw-batch.mjs ${kind.name}${by(kind, reviewer)} --transcript <agent-*.jsonl> --instance <instance-root>, or ${kind.name} --no-answer "<reason>"${by(kind, reviewer)} --instance <instance-root> if the dispatch left no transcript`);
+    const attempt = briefs.length + 1, rules = review.rules.filter(rule => rule.reviewer === reviewer);
     // The boundary holds the names the review was opened with, and the hook bounds no other.
     const wrapper = period.wrappers[reviewer], held = period.opened?.[reviewer];
     need(!period.id || held === wrapper, `The roster names ${reviewer}'s wrapper ${wrapper}, and the open review ${id} holds ${held ?? 'none'} for it: the write boundary would not bound ${wrapper}, so no brief was made. Restore ${held ? `the name ${held}` : 'the earlier staffing'} in the roster and its wrapper file, or end this review with: rw-batch.mjs abort --instance <instance-root>, and brief again, which opens a new review with the roster's names`);
@@ -400,7 +390,7 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = []) {
     need(!kind.recordsHead || SHA.test(productHead ?? ''), 'The commit the product is on cannot be read; no brief was made');
     const body = kind.render({ kind, instance, heading: heading(kind, reviewer, id, attempt), reviewer, id, attempt, interval, tickets, diff, product, productHead, rules, adrs: review.adrs.map(path => join(instance, path)),
       protocol: protocolOf(instance), reading: wrapperReading(instance, wrapper), retryReason, kept, ...context }), briefDigest = digest(body);
-    const record = sealed({ schemaVersion: 1, stage: kind.briefStage, id, reviewer, wrapper, attempt, briefDigest, madeAt: at, interval, intervalSource, counted, ...(productHead ? { productHead } : {}),
+    const record = sealed({ schemaVersion: 1, stage: kind.briefStage, id, reviewer, wrapper, attempt, briefDigest, madeAt: at, interval, intervalSource, counted, ...(kind === KINDS.outside ? { replaced: found.replaced } : {}), ...(productHead ? { productHead } : {}),
       tickets: tickets.map(({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links }) => ({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links })),
       ruleIds: rules.map(rule => rule.id), adrs: review.adrs, ...decided, ...(retryReason ? { retryReason } : {}) });
     spotReview();
@@ -411,7 +401,13 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = []) {
 }
 export const periodicBrief = options => briefOf(KINDS.periodic, options);
 // `commits`: commit ids the PM names, such as those made before the first batch, which no batch record names.
-export const outsideBrief = ({ commits = [], ...options }) => briefOf(KINDS.outside, options, commits);
+export const outsideBrief = ({ commits = [], recordOnly = false, stated = commits, ...options }) => briefOf(KINDS.outside, options, commits, recordOnly, stated);
+// Whom an open outside review waits for, and the commits it holds.
+export function outsideOpen(instance, id) {
+  const kind = KINDS.outside, kept = [...linesOf(instance, kind).filter(line => line.id === id), ...loadReview({ instance }).reviewers.flatMap(reviewer => briefsOf(instance, kind, reviewer, id))];
+  return { waits: waitsOf(kind, instance, id), commits: kept.flatMap(entry => entry.counted) };
+}
+export const completeOutsideLedger = (instance, id) => completeLedger(instance, KINDS.outside, id);
 export const scanBrief = options => briefOf(KINDS.scan, { ...options, reviewer: SCANNER });
 
 // The open review and this reviewer's latest brief, which no line has judged yet.
@@ -436,19 +432,19 @@ function record(kind, { instance, review, id, kept, brief }, reviewer, judged, m
     .map(item => ({ ticket: item.id, shas: shasOf(item.id), verdict: item.item, fails: item.fails, finding: item.finding, ...(item.fix !== undefined ? { fix: item.fix, control: item.control } : {}) }));
   // An outside line names the commits its reviewer passed: that reviewer's later periodic review leaves them out of its scope.
   const passed = outcome !== 'accepted' ? [] : judged.tickets.filter(item => item.verdict === 'passed').flatMap(item => shasOf(item.id));
-  const line = sealed({ schemaVersion: 1, stage: kind.line, id, reviewer, attempt, briefAttempt: brief.attempt, briefDigest: brief.briefDigest, interval: brief.interval, intervalSource: brief.intervalSource, outcome,
+  const line = { schemaVersion: 1, stage: kind.line, id, reviewer, attempt, briefAttempt: brief.attempt, briefDigest: brief.briefDigest, interval: brief.interval, intervalSource: brief.intervalSource, ...(brief.replaced ? { replaced: brief.replaced } : {}), outcome,
     counted: brief.counted, scope: brief.tickets.map(item => ({ ticket: item.id, runs: item.runs, shas: item.shas })), refusals: judged.refusals, transcript: judged.transcript ?? null,
     reportDigest: judged.reportDigest ?? null, tokens, authorizedTokens, overrun: tokens === null || authorizedTokens === null ? null : tokens > authorizedTokens, findings,
     ...(kind === KINDS.outside ? { passed, ...(brief.triggers ? { triggers: brief.triggers, reviewList: brief.reviewList } : {}) } : {}),
-    ...(kind.derive ? (outcome === 'accepted' ? judged.scan : { result: null, candidates: [] }) : {}), at });
+    ...(kind.derive ? (outcome === 'accepted' ? judged.scan : { result: null, candidates: [] }) : {}), at };
   const codes = judged.refusals.map(item => item.code).join(', '), cost = tokens === null ? '' : `; ${tokens} token(s) of ${authorizedTokens ?? 'no'} authorized${line.overrun ? ', over' : ''}`;
-  append(instance, kind, line, { accepted: kind.said ? `ACCEPTED (attempt ${line.attempt}): ${kind.said(line)}${cost}; nothing is held` : `ACCEPTED (attempt ${line.attempt}): ${brief.tickets.length} ${kind.noun} reviewed, ${findings.length ? `${findings.length} finding(s) for the PM to file as tickets: ${findings.map(item => `${item.ticket} ${item.verdict}${item.fails.length ? ` (${item.fails.join(', ')})` : ''}`).join(', ')}` : 'no finding'}${cost}; nothing is held`,
+  const recorded = append(instance, kind, line, { accepted: kind.said ? `ACCEPTED (attempt ${line.attempt}): ${kind.said(line)}${cost}; nothing is held` : `ACCEPTED (attempt ${line.attempt}): ${brief.tickets.length} ${kind.noun} reviewed, ${findings.length ? `${findings.length} finding(s) for the PM to file as tickets: ${findings.map(item => `${item.ticket} ${item.verdict}${item.fails.length ? ` (${item.fails.join(', ')})` : ''}`).join(', ')}` : 'no finding'}${cost}; nothing is held`,
     refused: `REFUSED (attempt ${line.attempt}): ${codes}${cost}`,
     'not-obtained': `NOT OBTAINED (attempt ${line.attempt}): ${codes}${cost}; reported to the owner; the next batch is not stopped` }[outcome]);
   const reason = judged.refusals.map(item => `${item.code}: ${item.detail}`).join('; ');
-  if (outcome === 'refused') return { ...line, next: `The report was refused (${reason}). Brief ${reviewer} again with: rw-batch.mjs ${kind.name}-brief${by(kind, reviewer)} --instance <instance-root>, and dispatch it once more with that brief ${AS_NEW}` };
+  if (outcome === 'refused') return { ...recorded, next: `The report was refused (${reason}). Brief ${reviewer} again with: rw-batch.mjs ${kind.name}-brief${by(kind, reviewer)} --instance <instance-root>, and dispatch it once more with that brief ${AS_NEW}` };
   const still = closeIfOver(kind, instance, review, id);
-  return { ...line, next: `${outcome === 'not-obtained' ? `The ${kind.label} by ${reviewer} was not obtained: report it to the owner. ` : findings.length ? 'File each finding as a ticket. ' : line.candidates?.length ? 'Decide on each candidate. ' : ''}${afterwards(kind, still)}` };
+  return { ...recorded, next: `${outcome === 'not-obtained' ? `The ${kind.label} by ${reviewer} was not obtained: report it to the owner. ` : findings.length ? 'File each finding as a ticket. ' : line.candidates?.length ? 'Decide on each candidate. ' : ''}${afterwards(kind, still)}` };
 }
 
 function judgeOf(kind, { teamRoot, instanceRoot, reviewer, transcript, report: given, meter, projectsRoot = projectsOf() }) {
