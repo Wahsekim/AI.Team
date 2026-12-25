@@ -101,7 +101,8 @@ test('an unanswered to-do of an earlier episode is replaced, and settle says whe
 });
 
 // Real runs in the archive, one an hour, settled in any order: the signal is `not-metered`, over the last five.
-const runOf = (n, settlement = null) => archived({ runId: `rw-${n}`, openedAt: new Date(Date.UTC(2020, 0, 1, n)).toISOString(), settlement });
+const hour = n => new Date(Date.UTC(2020, 0, 1, n)).toISOString();
+const runOf = (n, settlement = null, extra = {}) => archived({ runId: `rw-${n}`, openedAt: hour(n), settlement, ...extra });
 const history = (f, ...ns) => writeArchive(f.root, ns.map(n => runOf(n)));
 function seal(f, n, settlement) {
   const run = runOf(n, settlement), { signals } = signalsAtSettle({ instance: f.root, runId: run.runId, records: Object.fromEntries(Object.entries(run.records).map(([key, record]) => [key, record.value ?? null])) });
@@ -124,6 +125,31 @@ test('a late settlement that makes the signal worse now replaces the open to-do'
   assert.deepEqual(items(f).map(item => item.supersededBy), [[2], undefined]); assert.match(open(f)[0].decisions[0].now, /^2;/);
 });
 
+// Batch 0 opens the signal, the owner answers in its hour, and 6 opens it anew: until 3 is settled, it was back in bounds in between.
+function twoEpisodes(t, answer) {
+  const f = team(t), file = join(f.root, TODO); history(f, 0); settle(f, 0, 'not-metered'); assert.match(answerPrompt(f.root, `todo 1: ${answer}`), /to-do 1 closed/);
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), items: items(f).map(item => ({ ...item, askedAt: hour(0) })) }));
+  history(f, 1, 2, 3, 4, 5, 6); for (const n of [1, 2, 4, 5]) seal(f, n, 'metered');
+  assert.match(settle(f, 6, 'not-metered').join(), /recorded this as owner to-do/); assert.match(open(f)[0].decisions[0].reason, /since batch rw-6/);
+  return f;
+}
+
+test('when a late settlement joins two episodes, the answer to the first one stands and the open to-do is left as it is', t => {
+  for (const answer of ['1=no', 'accept']) {
+    const f = twoEpisodes(t, answer), before = readFileSync(join(f.root, TODO), 'utf8');
+    assert.equal(settle(f, 3, 'not-metered'), undefined); assert.equal(items(f).length, 2);
+    assert.equal(readFileSync(join(f.root, TODO), 'utf8'), before);
+  }
+});
+
+test('an answer to wait settles nothing: the to-do that came back is replaced when the value is worse', t => {
+  const f = twoEpisodes(t, '1=wait'), [last] = open(f);
+  assert.match(settle(f, 3, 'not-metered').join(), new RegExp(`replaces owner to-do ${last.id}`)); assert.match(open(f)[0].decisions[0].now, /^2;/);
+  const g = team(t); g.batch('rw-1', PAST); told(g, [signal()]); answerPrompt(g.root, 'todo 1: 1=wait'); assert.deepEqual(open(g).map(item => item.id), [2]);
+  assert.equal(told(g, [signal({ state: 'same' })]), undefined);
+  assert.match(told(g, [signal({ state: 'worse', value: 0.1, reported: 0.1 })]).join(), /owner to-do 3.*replaces owner to-do 2/);
+});
+
 test('a late settlement does not ask about a signal that is back in bounds by now', t => {
   const f = team(t); history(f, 0, 1, 2, 3, 4, 5, 6); seal(f, 0, 'not-metered'); for (const n of [2, 3, 4, 5, 6]) seal(f, n, 'metered');
   assert.equal(settle(f, 1), undefined); assert.deepEqual(items(f), []);
@@ -137,6 +163,25 @@ test('a clearance that settle could not say, or died before it said, is said by 
   writeFileSync(file, kept); history(f, 6); seal(f, 6, 'metered');
   for (const n of [7, 8]) { history(f, n); assert.match(settle(f, n).join(), clearance); }
   answerPrompt(f.root, 'todo 1: 1=no'); history(f, 9); assert.equal(settle(f, 9), undefined);
+});
+
+test('a signal that cannot be read once its opening batch is damaged is not said to be back in bounds', t => {
+  const context = { sets: [{ key: 'duty:exec', tokens: 20, budget: 10 }] };
+  for (const [id, extra] of [['unverified-commit', { committedTree: 'not-verified' }], ['context-budget:duty:exec', { readings: { context } }]]) {
+    const f = team(t), now = () => settledStepsOf(settled([], { runId: 'rw-late' }), f.root).ownerTodo;
+    writeArchive(f.root, [runOf(0, null, extra)]); assert.match(now().join(), /owner to-do 1/); assert.equal(open(f)[0].title, `Decide on the signal ${id}`);
+    history(f, 1); rmSync(join(f.root, 'batches/rw-1/commit.json')); writeFileSync(join(f.root, 'batches/rw-0/batch.json'), '{');
+    const before = readFileSync(join(f.root, TODO), 'utf8');
+    assert.equal(now(), undefined, id); assert.equal(readFileSync(join(f.root, TODO), 'utf8'), before);
+  }
+});
+
+test('with a to-do file that cannot be read, a late settlement names the signals out of bounds now, or says that they cannot be read', t => {
+  const damaged = t => { const f = team(t); writeFileSync(join(f.root, TODO), '{'); return f; };
+  const back = damaged(t); history(back, 1, 2, 3, 4, 5, 6); for (const n of [2, 3, 4, 5, 6]) seal(back, n, 'metered');
+  const said = settle(back, 1, 'not-metered').join(); assert.match(said, /could not read the owner to-dos/); assert.doesNotMatch(said, /not-metered/);
+  const out = damaged(t); history(out, 1, 2); seal(out, 2, 'not-metered'); assert.match(settle(out, 1).join(), /signals out of bounds \(not-metered\)/);
+  assert.match(told(damaged(t), null).join(), /signals out of bounds, which could not be read either,/);
 });
 
 test('a to-do file that cannot be read is said with the signals it holds back, which the next settle records', t => {

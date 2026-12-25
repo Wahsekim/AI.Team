@@ -4,7 +4,7 @@ import { ARCHIVE, BATCH_FILE, plain, readJSON } from './batch-files.mjs';
 import { stepsNamedIn, toldOwner } from './owner-step.mjs';
 import { waitingCandidates } from './scan-decisions.mjs';
 import { historyNow } from './settle-signals.mjs';
-import { isWorse, signalsOf, WINDOW } from './signals.mjs';
+import { isWorse, seriesOf, WINDOW } from './signals.mjs';
 
 // What settle asks the owner beside the limits: each signal out of bounds, and the queued scan candidates no ticket took up. Both are
 // derived from the records at every settle, so one that died before its to-do is made good by the next. Contract: docs/dashboard.md, "To-dos the kit records".
@@ -40,12 +40,13 @@ const answeredIn = record => record.items.filter(item => item.doneAt && !item.su
 const signalOf = item => item.source?.kind === SIGNAL ? /^(.*) since (\S+) at (\S+)$/.exec(item.source.id)?.slice(1) : undefined;
 const openedAt = (instance, runId) => [join(ARCHIVE, runId, 'batch.json'), BATCH_FILE].map(path => readJSON(join(instance, path))).find(batch => batch?.runId === runId)?.openedAt;
 const about = id => item => signalOf(item)?.[0] === id;
+const waits = todo => Boolean(todo.outcomes?.some(({ answer }) => answer === 'wait'));
 function addSignal(signal, opened, history) {
   return (record, item, now) => {
     const [open] = openItems(record).filter(about(signal.id));
     const sameTime = todo => signalOf(todo)[1] === signal.since || todo.askedAt >= opened;
+    if (answeredIn(record).some(todo => about(signal.id)(todo) && sameTime(todo) && !waits(todo))) return unchanged(record, open?.id);
     if (open && sameTime(open) && !isWorse(history, signal.id, signal.reported, Number(signalOf(open)[2]))) return unchanged(record, open.id);
-    if (!open && answeredIn(record).some(todo => about(signal.id)(todo) && sameTime(todo))) return unchanged(record);
     return replacing(record, open ? [open] : [], item, now);
   };
 }
@@ -77,18 +78,22 @@ function candidatesStep(instance, asked) {
       { text: 'Tell the PM which ones go into a coming batch, and which to reject or shelve. You may also leave them queued: the kit asks again only when another one is queued.' }] };
 }
 
-// The signals as the records stand now: those the settlement sealed, unless a later batch is on record.
+// The signals as the records stand now: those the settlement sealed, unless a later batch is on record. `rows`: the ids the kit computes there.
 function signalsNow({ runId, upkeep }, instance) {
-  const history = historyNow(instance);
-  return { history, signals: history.at(-1)?.runId === runId ? upkeep?.signals ?? null : signalsOf(history) };
+  const history = historyNow(instance), last = seriesOf(history).at(-1);
+  return { history, signals: last?.runId === runId ? upkeep?.signals ?? null : last?.signals ?? [], rows: last?.rows ?? [] };
 }
-const isOut = ({ state, since }) => OPEN.includes(state) || (state === 'unknown' && since !== null);
+const isOut = ({ state }) => OPEN.includes(state);
 function signalLines(record, instance, asked) {
-  const { history, signals } = signalsNow(record, instance);
+  const { history, signals, rows } = signalsNow(record, instance);
   if (!signals) return [];
-  const out = signals.filter(isOut).map(signal => signal.id), back = asked.filter(todo => signalOf(todo) && !out.includes(signalOf(todo)[0]));
-  return [...linesOf(signals.filter(signal => OPEN.includes(signal.state)).map(signal => () => signalStep(instance, signal, history))),
+  // A signal that is unknown, or that has no row because its records are gone, is not known to be back.
+  const inBounds = id => rows.includes(id) && !signals.some(signal => signal.id === id && signal.state !== 'cleared'), back = asked.filter(todo => signalOf(todo) && inBounds(signalOf(todo)[0]));
+  return [...linesOf(signals.filter(isOut).map(signal => () => signalStep(instance, signal, history))),
     ...back.map(todo => `The signal ${signalOf(todo)[0]} is back in bounds: tell the owner that "todo ${todo.id}: 1=no" closes owner to-do ${todo.id}`)];
+}
+function outNow(record, instance) {
+  try { return signalsNow(record, instance).signals?.filter(isOut).map(signal => signal.id) ?? null; } catch { return null; }
 }
 const linesOf = steps => toldOwner(steps).ownerTodo ?? [];
 const saidOr = (build, otherwise) => { try { return build(); } catch (error) { return [otherwise(plain(String(error?.message ?? error).split(':')[0]))]; } };
@@ -103,8 +108,8 @@ export function settledStepsOf(record, instance) {
   const derived = saidOr(() => {
     const asked = openItems(loadRecord(instance));
     return [...saidOr(() => signalLines(record, instance, asked), why => `The signals could not be read for the owner to-dos (${why}): the next settle reads them again`), ...candidateLines(instance, asked)];
-  }, why => { const ids = (record.upkeep?.signals ?? []).filter(isOut).map(signal => signal.id);
-    return `The kit could not read the owner to-dos (${why}): nothing was recorded on the signals out of bounds${ids.length ? ` (${ids.join(', ')})` : ''} or the queued scan candidates, and a to-do that no longer applies is not named. The next settle that can read the file does both`; });
+  }, why => { const ids = outNow(record, instance), which = ids === null ? ', which could not be read either,' : ids.length ? ` (${ids.join(', ')})` : '';
+    return `The kit could not read the owner to-dos (${why}): nothing was recorded on the signals out of bounds${which} or the queued scan candidates, and a to-do that no longer applies is not named. The next settle that can read the file does both`; });
   const lines = [...linesOf(stepsNamedIn(record, instance)), ...derived];
   return lines.length ? { ownerTodo: lines } : {};
 }

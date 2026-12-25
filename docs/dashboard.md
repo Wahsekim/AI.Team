@@ -336,10 +336,15 @@ settled late asks nothing about a signal that is back in bounds by then. A
 signal has at most one open to-do. When it grows worse by its own rule while its
 to-do is open, a new to-do supersedes the open one. When the owner closed it, the
 kit asks nothing more about that signal while it stays out of bounds, also when
-it grows worse. The kit asks again after the signal came back in bounds and left
+it grows worse. An answer `wait` does not count as closing it: the to-do that
+comes back can still be superseded. An old batch settled late can show that the
+signal never came back in bounds between an answered to-do and an open one. The
+answer then counts for both, and the open to-do stays as it is. The kit asks again after the signal came back in bounds and left
 them again: the last to-do is then older than the batch the signal opened at.
 When a signal with an open to-do is back in bounds, `ownerTodo` says so at every
-settle until the to-do is closed, with the line that closes it.
+settle until the to-do is closed, with the line that closes it. When the records
+no longer say whether the signal is in bounds, `ownerTodo` says nothing about it
+and the to-do stays open.
 
 There is at most one open `scan-candidates-queued` to-do for the whole team. It
 names five candidates and counts the rest. When the set of candidates changes, a
