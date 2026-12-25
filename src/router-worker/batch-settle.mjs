@@ -50,7 +50,8 @@ function openStep(instance, runId) {
   if (typeof runId !== 'string' || batch?.runId !== runId) return '';
   const after = readJSON(join(instance, AFTER_FILE)), boundary = readBoundary(instance), command = name => `rw-batch.mjs ${name} --instance <instance-root>`;
   const inReview = Boolean(boundary) && stateOf(boundary) === 'review' && !boundary.periodic, waits = inReview ? notJudged(instance, batch, after) : null;
-  const step = !intact(after, 'batch-closed') ? `after has not closed it: run ${command('after RESULT.json')}`
+  const step = !exists(join(instance, AFTER_FILE)) || after?.stage === 'batch-closing' ? `after has not closed it: run ${command('after RESULT.json')}`
+    : !(intact(after, 'batch-closed') && after.batchDigest === batch.digest) ? `${AFTER_FILE} was changed, or belongs to another batch: archive it with ${command('abort')}`
     : after.holdAll === true ? `Every commit of it is held: archive it with ${command('abort')}`
       : inReview ? `${waits ? `Its review is not over, and resolve refuses for now: ${waits}` : `Its review is not over: the next step is ${command('resolve')} (it says what it still needs), then ${command('commit')}`}`
         : `It is not committed: the next step is ${command('commit')} (it says what it still needs)`;
