@@ -457,15 +457,17 @@ Then:
    `missing` and `brokenLinks`, and the tickets that depend on it with
    `dependency-held`. Like `dependency-held`, it is not a review outcome.
    The first removed ticket of step 3 may then be one of these.
-3. **Re-verification.** When a ticket after the first removed one is still to be
-   committed, the kit runs the batch's verification commands from the product
-   root, only those that are both frozen in the batch and still in the team's
+3. **Re-verification.** When a ticket was removed and another is still to be
+   committed, before or after it in the batch, the kit runs the batch's
+   verification commands from the product root, only those that are both frozen in the batch and still in the team's
    confirmed `allowedCommands` (`/bin/sh -c`, 15 minutes each, output truncated
    and digested). If one fails or times out, if none could run, or if a command
    changed the content of a path still to be committed, every ticket after the
    first removed one is also saved as a patch and removed, with the reason
    `verification-failed-after-removal`. If a command changed an earlier
-   ticket's path, the holding starts at that ticket. The run records
+   ticket's path, the holding starts at that ticket. A ticket before the first
+   removed one stays when a command fails, and `commit` then refuses the tree as
+   not verified. The run records
    `outside` and `outsideTracked` as `after`'s does, over the paths not to be
    committed; `commit` judges them by the same rule (see "Commit"). It also
    records `outsideAtStart`, the paths not to be committed that were already
@@ -473,7 +475,12 @@ Then:
    briefed, an output of `after`'s run); a run that started on any does not
    verify the commits (see "Commit"). After
    these holds the file check of step 2 runs again, until it holds nothing
-   more, so no ticket is committed with a link to a ticket step 3 held.
+   more, so no ticket is committed with a link to a ticket step 3 held. A pass
+   counts only for the tickets it ran on. When this check removes a ticket after
+   a pass, or a ticket that depends on one, the commands run again on what is
+   left, and the last run is the one recorded. Each such run follows a removal,
+   so there are at most as many runs as tickets. A `resolve` that was stopped
+   and run again holds the same tickets.
 4. **Paths written since `after`.** Every time, whether the commands ran again
    or not, each path that is changed in the product now, was not left by
    `after`, and is no path of a ticket to commit is recorded as `wrote`: a

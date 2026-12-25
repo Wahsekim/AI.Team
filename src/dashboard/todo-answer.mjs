@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { TODO_FILE } from './todo.mjs'
-import { loadRecord, updateRecord, closeTodo, openItems, waitingNote } from './todo-store.mjs'
+import { loadRecord, updateRecord, closeTodo, openItems, supersededSaid, waitingNote } from './todo-store.mjs'
 
 const TODO = /^todo\s+(\d+)\s*:\s*(.*)$/i
 // More typed text than this is not a closing message; the bound also keeps the patterns below fast on any input.
@@ -53,6 +53,7 @@ function apply(record, known, line, quote, now) {
   if (line.error) return not(line.error)
   const found = known.has(line.id) && record.items.find(item => item.id === line.id)
   if (!found) return not(`no to-do ${line.id}; open ones: ${openItems(record).filter(item => known.has(item.id)).map(item => item.id).join(', ') || 'none'}`)
+  if (found.supersededBy) return not(supersededSaid(record, found))
   if (found.doneAt) return not('it was already closed')
   if (line.decision !== (found.kind === 'decision'))
     return not(line.decision ? `it is not a decision; send todo ${line.id}: done` : `it is a decision; send todo ${line.id}: accept, or todo ${line.id}: 1=yes 2=no`)

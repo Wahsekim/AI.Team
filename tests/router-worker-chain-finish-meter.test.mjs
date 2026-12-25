@@ -124,11 +124,11 @@ test('a warning of commit is in the first line and under what is yours, and a ru
 
 test('a ticket escalated to the owner is named where resolve holds it and at the end, with what it blocks', async t => {
   const { f, runId } = await ready(t), high = finish(f, runId, '--review', `code=${answered(f, HIGH('T-2'))}`), held = finish(f, runId, ...pastsIn(high)); assert.doesNotMatch(held.stdout, /escalated/);
-  finish(f, runId, ...pastsIn(held), '--not-verified', 'npm test with T-1 alone passed'); assert.equal(recordDelivery({ ...f.common, runId, state: 'abandoned', note: 'fixture' }).errors, undefined);
+  finish(f, runId, ...pastsIn(held)); assert.equal(recordDelivery({ ...f.common, runId, state: 'abandoned', note: 'fixture' }).errors, undefined);
   const replan = { cause: 'the review rejected it', feasible: 'yes, it is small', change: 'the value is read from the environment' };
   const ran = await engineRun(f, [ticket('T-3', ['src/list/c.js']), { ...TWO[1], replan }], edits(['src/list/c.js', 'src/list/b.js']), { runId: 'run-second' }); keep(f, ran); assert.equal(close(f).status, 0);
   const again = finish(f, 'run-second', '--review', `code=${answered(f, HIGH('T-2'))}`), stop = finish(f, 'run-second', ...pastsIn(again)), named = /escalated to the owner: T-2 \(second-rejection\).*every ticket related.*blocked/;
   assert.match(stop.stdout, /STOPPED at resolve \(held\)/); assert.match(stop.stdout, named);
   engineMetered({ ...f, open: ran.open, guardianBrief: ran.guardianBrief });
-  const done = finish(f, 'run-second', ...pastsIn(stop), '--not-verified', 'npm test with T-3 alone passed'); assert.match(done.stdout, /settle +done now/, said(done)); assert.match(done.stdout, named);
+  const done = finish(f, 'run-second', ...pastsIn(stop)); assert.match(done.stdout, /settle +done now/, said(done)); assert.match(done.stdout, named);
 });
