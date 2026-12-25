@@ -38,7 +38,7 @@ test('withdrawn clears a finding, lowered makes it a LOW the PM decides, kept se
   assert.match(judged.next, /US-02 is held for the owner.*do not file it again before the owner answers/);
   assert.match(refusal(s.answer()).reason, /already final; it is judged once/, 'there is never a third answer');
   assert.equal(s.f.resolve().errors, undefined);
-  const committed = s.f.commit('ran the commands on the planned commits: all passed');
+  const committed = s.f.commit();
   assert.equal(committed.errors, undefined, JSON.stringify(committed.errors));
   assert.deepEqual(committed.held.map(entry => [entry.ticket, entry.reason]), [['US-02', 'held-for-owner']]);
 });

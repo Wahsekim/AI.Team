@@ -18,9 +18,10 @@ import { keptOf, settleOpen } from './review-dialogue.mjs';
 import { toldOwner } from './owner-step.mjs';
 
 // ADR 0011, decisions 14 and 15, with the owner's answer of 2026-11-20: once the reviews are over, each ticket a review
-// rejected or could not obtain is saved as a patch and taken out of the work tree; when a later ticket is still to be
+// rejected or could not obtain is saved as a patch and taken out of the work tree; when a ticket is still to be
 // committed, the verification commands run again, and if they fail or change a file still to be committed, every
-// ticket after the first removed one is held too. The resolution record is what commit commits.
+// ticket after the first removed one is held too. A pass counts only for the tickets it ran on: one held later makes
+// the commands run once more. The resolution record is what commit commits.
 export { RESOLUTION_FILE };
 export const HELD = 'reviews/held';
 const LEDGER = 'pm-decisions.md', AFTER_REMOVAL = 'verification-failed-after-removal';
@@ -257,7 +258,7 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands, read }
     need(hooksOf(product).digest === batch.hooks?.digest, `${HOOKS_MOVED}. ${ABANDON}`);
 
     let journal = { schemaVersion: 1, stage: 'batch-resolving', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, reviewsDigest, pid: process.pid,
-      removed: kept?.removed ?? [], verification: kept?.verification ?? null };
+      removed: kept?.removed ?? [], verification: kept?.verification ?? null, ranOn: kept?.ranOn, condemned: kept?.condemned };
     const save = next => { journal = next; replace(path, journal); };
     // review-brief records under this lock, not always under the lease, and refuses once the journal is there.
     lockedIn(instance, () => { requireJudged(instance, batch, after); need(JSON.stringify(allBriefs(instance, batch)) === JSON.stringify(briefs), 'A brief was made while this resolve ran; nothing was resolved. Run resolve again'); save(journal); }, RESOLUTION_FILE);
@@ -272,8 +273,10 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands, read }
       return commit.paths.filter(file => now[file] !== (entries ?? content)[file]); });
     // What is not yet removed must be what after recorded and the reviewers read; on a resume, the tickets the commands
     // already condemned are exempt, since a command may have changed them.
-    const condemned = new Set(heldAfterVerification(commits, firstOut(), journal.verification).map(commit => commit.ticket));
-    const moved = drift(commits.filter(commit => !isRemoved(commit.ticket) && !condemned.has(commit.ticket)));
+    // They are kept from the run on, since a ticket held later may come before them; an earlier kit's journal has none.
+    const condemnedOf = verification => heldAfterVerification(commits, firstOut(), verification).map(commit => commit.ticket);
+    journal = { ...journal, condemned: journal.condemned ?? condemnedOf(journal.verification) };
+    const moved = drift(commits.filter(commit => !isRemoved(commit.ticket) && !journal.condemned.includes(commit.ticket)));
     need(!moved.length, `${moved.slice(0, 5).map(plain).join(', ')} changed since after; what would be committed is not what was reviewed. Restore it, or abort the batch`);
 
     // A removal the journal records may not have happened: a resolve that died between saving a patch and removing its work
@@ -297,12 +300,10 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands, read }
       removeFrom(product, batch.productHead, commit.paths);
       cleared(commit.ticket);
     };
-    // Before the commands run again, so they judge the tree that is committed. The commands' own holds below take every commit
-    // from one on, and a dependent comes later in the batch, so they need no second pass.
+    // Before the commands run again, so they judge the tree that is committed.
     const holdDependents = () => { const waits = waitingOn(batch.tickets, [...journal.removed.map(entry => entry.ticket), ...heldWithoutCommit]);
       for (const commit of commits.filter(entry => waits[entry.ticket])) hold(commit, DEPENDENCY_HELD, { waitsOn: waits[commit.ticket] }); };
     commits.forEach((commit, i) => { if (reasons[i]) hold(commit, reasons[i]); });
-    holdDependents();
     // A link to a file a held ticket wrote no longer resolves (review R02-02): the files of the tickets still to commit are checked
     // again on the tree that will be committed, after every hold, until a check holds nothing more; their dependents follow.
     const holdFailingFiles = () => {
@@ -316,11 +317,9 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands, read }
         holdDependents();
       }
     };
-    if (journal.removed.length && !journal.verification) holdFailingFiles();
-
-    const first = firstOut();
-    if (first !== -1 && !journal.verification && commits.slice(first + 1).some(commit => !isRemoved(commit.ticket))) {
-      const toCommit = commits.filter(commit => !isRemoved(commit.ticket)), committing = new Set(toCommit.flatMap(commit => commit.paths));
+    const toCommit = () => commits.filter(commit => !isRemoved(commit.ticket)), idsOf = list => list.map(commit => commit.ticket);
+    const runAgain = () => {
+      const list = toCommit(), committing = new Set(list.flatMap(commit => commit.paths));
       const { allowed, commands, dropped } = confirmedOf(instance, batch.verificationCommands);
       // What Git shows outside the tickets to commit, as after keeps it (review R02-01).
       const rest = () => treeOf(product, batch.productHead, file => !committing.has(file)), aside = rest();
@@ -328,11 +327,20 @@ export function resolveBatch({ teamRoot, instanceRoot, run = runCommands, read }
       need(!runs.errors, runs.errors?.[0]?.reason);
       // No confirmed command left to run proves nothing about the tickets that remain.
       const failed = !runs.length || runs.some(entry => entry.exit !== 0 || entry.timedOut);
-      save({ ...journal, verification: { ran: true, failed, commands: runs.map(({ command, exit, timedOut, outputDigest, tail }) => ({ command, exit, timedOut, outputDigest, tail })), dropped, ...envField(env),
-        changed: drift(toCommit).sort(), ...writesOutside(product, batch.productHead, aside, rest()), outsideAtStart: Object.keys(aside).sort() } });
+      const verification = { ran: true, failed, commands: runs.map(({ command, exit, timedOut, outputDigest, tail }) => ({ command, exit, timedOut, outputDigest, tail })), dropped, ...envField(env),
+        changed: drift(list).sort(), ...writesOutside(product, batch.productHead, aside, rest()), outsideAtStart: Object.keys(aside).sort() };
+      save({ ...journal, verification, ranOn: idsOf(list), condemned: condemnedOf(verification) });
+    };
+    const passed = () => !journal.verification.failed && !journal.verification.changed.length;
+    // Each run after the first follows a pass and a removal since it, so there are at most as many runs as tickets.
+    const mustRun = () => journal.removed.length > 0 && toCommit().length > 0 && (!journal.verification || (passed() && digest(journal.ranOn ?? null) !== digest(idsOf(toCommit()))));
+    for (let again = true; again;) {
+      for (const commit of commits.filter(entry => journal.condemned.includes(entry.ticket))) hold(commit, AFTER_REMOVAL);
+      holdDependents();
+      if (journal.removed.length) holdFailingFiles();
+      again = mustRun();
+      if (again) runAgain();
     }
-    for (const commit of heldAfterVerification(commits, first, journal.verification)) hold(commit, AFTER_REMOVAL);
-    if (journal.removed.length) holdFailingFiles();
 
     const now = readBoundary(instance);
     if (now && stateOf(now) === 'review') closeBoundary({ teamRoot: instance });

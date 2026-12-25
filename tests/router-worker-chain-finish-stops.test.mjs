@@ -25,7 +25,7 @@ test('a HIGH finding stops before resolve, and an objection is still accepted af
 });
 
 test('every review named is judged before the chain stops, and one line passes the stops of all of them', async t => {
-  const { f, runId } = await ready(t, { tickets: PAYMENTS });
+  const { f, runId } = await ready(t, { tickets: PAYMENTS, commands: ['test -e src/list/b.js'] });
   const none = finish(f, runId); assert.equal(none.status, 2); assert.match(none.stdout, /review-security \(no-verdict\), review-code \(no-verdict\)[\s\S]*--no-answer/); assert.match(none.stdout, /--review 'security=<agent id>' --review 'code=<agent id>'/);
   const run = finish(f, runId, '--review', `code=${answered(f, HIGH('T-2'))}`, '--review', `security=${answered(f, AMBER, { reviewer: 'security' })}`);
   assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /review-security \(amber\), review-code \(high-finding\)/); assert.match(run.stdout, /T-1 AMBER "a name is unclear"/); bounded(run);
@@ -34,7 +34,7 @@ test('every review named is judged before the chain stops, and one line passes t
   const held = pasted(f, linesIn(one, ' finish ')[0]); assert.equal(held.status, 2); assert.match(held.stdout, /STOPPED at resolve \(held\)/); assert.match(held.stdout, /held T-2 \(rejected\): reviews\/held\/.*T-2\.patch/);
   assert.deepEqual(pastsIn(held).filter(word => word !== '--past').map(word => word.split(':')[0]), ['resolve']); assert.equal(has(f, `batches/${runId}`), false);
   const again = finish(f, runId); assert.deepEqual([again.status, pastIn(again)], [2, pastIn(held)], 'the stop stays until it is passed');
-  const reason = ['--not-verified', 'npm test with T-1 alone passed'], empty = join(f.base, 'empty'); mkdirSync(empty);
+  const reason = ['--not-verified', 'the test of T-1 alone passed'], empty = join(f.base, 'empty'); mkdirSync(empty);
   const unmetered = cli(f, [BATCH, 'finish', '--run', runId, '--instance', '.', '--session', empty, ...pastsIn(held), ...reason]); assert.match(unmetered.stdout, /FAILED at measure/); assert.match(unmetered.stdout, /commit +done now: T-1 [0-9a-f]{8} on/);
   assert.equal(pastIn(unmetered), undefined, 'commit ended the stop of resolve'); assert.doesNotMatch(unmetered.stdout, /finish .*--not-verified/);
   const done = finish(f, runId); assert.match(done.stdout, /settle +done now/); assert.doesNotMatch(finish(f, runId).stdout, /STOPPED at resolve/, 'commit ended the stop of resolve');
