@@ -14,7 +14,7 @@ import { firstProblem, splitSecond } from './review-split.mjs';
 import { routedSetting, platformProblem } from './external-setting.mjs';
 import { setupPaths, readPin } from './external-setup.mjs';
 import { reviewPaths, currentClaim, callOf, settleCall, earlierResult, splitOf } from './external-call-state.mjs';
-import { unaccepted, unobtained } from './external-call-shapes.mjs';
+import { unaccepted, unobtained, NOTHING_SPENT } from './external-call-shapes.mjs';
 import { requiredNow } from './external-inputs.mjs';
 import { readSnapshot } from './external-snapshot.mjs';
 import { objectionPayload, sealedLeftOut, maskFor } from './external-payload.mjs';
@@ -123,7 +123,7 @@ async function continued({ external, split, options, objection, objected, messag
   if (threads.every(item => item.refusal)) return { reason: [...new Set(threads.map(item => item.refusal))].join('; '), missing: Object.fromEntries(threads.flatMap(item => item.contested.map(id => [id, `not obtained: ${item.refusal}`]))) };
   const sessionOf = part => split.calls[part - 1].result.session, shared = part => split?.calls.some((_, i) => i + 1 !== part && same(sessionOf(i + 1), sessionOf(part)));
   // Recorded before any launch, so that a kill during another call leaves the reason.
-  const notSent = new Map([...threads.filter(item => shared(item.part)).map(item => [item.part, unaccepted('store', SHARED)]), ...threads.filter(item => item.refusal).map(item => [item.part, unaccepted('call', item.refusal)])]);
+  const notSent = new Map([...threads.filter(item => shared(item.part)).map(item => [item.part, unaccepted('store', SHARED, { usage: NOTHING_SPENT })]), ...threads.filter(item => item.refusal).map(item => [item.part, unaccepted('call', item.refusal, { usage: NOTHING_SPENT })])]);
   for (const [part, result] of notSent) settleCall(instance, { ...ids, part }, 'second', { result });
   continuing.add(objected);
   const results = [];

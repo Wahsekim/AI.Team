@@ -255,8 +255,9 @@ calls push it out: 290000 tokens on one ticket sets the fixed part to 260000,
 and the reviewer fits one flagged ticket per batch meanwhile. The remedy is
 moving tickets, or the owner raising the authorization. **The typical figure**
 is `typical`. It is the median of those calls that held as many tickets as the
-batch flags, so one heavy call among several of that size does not lift it and
-calls of other sizes do not pull it. With no call of that size it is read off
+batch flags, so one heavy call among three or more of that size does not lift
+it and calls of other sizes do not pull it. A single call of that size is the
+figure itself. With no call of that size it is read off
 the line, with the median of what each call spent less the part per ticket as
 the fixed part, and never below the default part per ticket for each flagged
 ticket; a single call of a size is then all the evidence there is, heavy or

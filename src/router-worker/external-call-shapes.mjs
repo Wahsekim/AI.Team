@@ -40,6 +40,8 @@ export function usageOf(raw, baseline = null) {
 }
 export const NO_USAGE = usageOf(null);
 export const USAGE_COUNTS = Object.freeze(Object.keys(FIELDS));
+// The usage of a call the kit refused before launching it: known to be zero, unlike one whose usage was not read.
+export const NOTHING_SPENT = Object.freeze({ ...NO_USAGE, ...Object.fromEntries(USAGE_COUNTS.map(name => [name, 0])) });
 // The usage of a review made in several calls: a count is unavailable when it is in any of them.
 export const summedUsage = usages => Object.freeze({ unit: NO_USAGE.unit, ...Object.fromEntries(USAGE_COUNTS.map(name => [name, usages.some(usage => count(usage?.[name]) === UNAVAILABLE) ? UNAVAILABLE : usages.reduce((total, usage) => total + usage[name], 0)])) });
 

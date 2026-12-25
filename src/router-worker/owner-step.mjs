@@ -52,14 +52,16 @@ const isDeclined = todo => todo.outcomes?.[0]?.answer === 'no';
 // An answer holds for the limit it was given on, which the to-do shows: once that limit changed, the owner is asked again.
 const shownFor = (todo, limit) => valuesOf(todo.decisions[0].now)[limit];
 const saidOf = (todo, limit) => `the owner declined ${limit} ${valuesIn(todo)[limit]} in to-do ${todo.id}`;
-// The declined to-do that covers a proposed value, or null. `limits`: those in force.
+// The declined to-do that covers a proposed value, or null. `limits`: those in force; without the one of `limit` no answer holds.
 function coveredBy({ items, limits }, { limit, value }) {
-  const force = limits[limit], holds = highestOf(items.filter(todo => isDeclined(todo) && (value <= force || [undefined, force].includes(shownFor(todo, limit)))), limit);
+  const force = limits?.[limit];
+  if (!Number.isSafeInteger(force)) return null;
+  const holds = highestOf(items.filter(todo => isDeclined(todo) && (value <= force || [undefined, force].includes(shownFor(todo, limit)))), limit);
   return holds && value <= valuesIn(holds)[limit] ? holds : null;
 }
-// What the stops of a chain read: `declinedIn` gives the owner's answer to a proposed value in words, or null. Without the limit in force no answer holds.
+// What the stops of a chain read: `declinedIn` gives the owner's answer to a proposed value in words, or null.
 export const ownerAnswers = instance => ({ items: loadRecord(instance).items, limits: limitsInForce(instance) });
-export const declinedIn = (answers, want) => (todo => todo && saidOf(todo, want.limit))(Number.isSafeInteger(answers.limits?.[want.limit]) ? coveredBy(answers, want) : null);
+export const declinedIn = (answers, want) => (todo => todo && saidOf(todo, want.limit))(coveredBy(answers, want));
 const numbers = todos => `to-do${todos.length > 1 ? 's' : ''} ${todos.map(todo => todo.id).join(', ')}`;
 
 // A to-do stands for one value: a higher one closes it as superseded and opens another. A value the owner declined is not proposed again
