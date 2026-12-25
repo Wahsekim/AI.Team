@@ -47,7 +47,10 @@ one that named every reviewer of its list.
   boundary with `periodic: true` and the period id (`periodic-<time>`) as its
   run id; the hook bounds the reviewers as in a batch review. While it is open
   no batch but a smoke, no switch and no change of limits starts; `settle` of an
-  archived batch still runs. It closes when no reviewer is due any more. `abort`
+  archived batch still runs. It closes when each due reviewer has an outcome
+  under its id. A reviewer that has one and is due again, for commits made
+  since, is not listed: those commits stay counted, and `before` asks for the
+  next periodic review once this one is over. `abort`
   ends it when no batch is open; the review is then still due.
 - **A smoke batch beside it.** A batch whose one ticket is `SMOKE-<n>` and
   writes only a smoke note ([smoke.md](../smoke.md), "The steps") opens, runs and
@@ -244,11 +247,26 @@ the rules of a [periodic review](#periodic-review), with these differences.
   as `outsideCommits` when they opened; those on the product's current branch
   since the newest batch archived on it (as `before` tells them); and those
   the PM names with `--commit <sha>`, a full or abbreviated id, which must be
-  on the current branch and not a commit the kit made in a batch. A commit
-  made before the first batch is reached only by name. When the commits since
-  the newest batch cannot be listed (the product is not on a branch, or Git
-  fails), every command that counts them refuses and says why: the periodic
-  count, and with it `before`, `periodic-brief` and `outside-brief`.
+  on the current branch and not a commit the kit made in a batch. When the
+  commits since the newest batch cannot be listed (the product is not on a
+  branch, or Git fails), every command that counts them refuses and says why:
+  the periodic count, and with it `before`, `periodic-brief` and
+  `outside-brief`.
+- **Before the first batch on a branch.** The switch or install that takes a
+  team live records the commit the product is on, as `reviewsFrom: {commit}`
+  in `profiles/team-mode.json`; `commit` is null when the product has none yet.
+  While no batch is archived on the current branch, every commit of the branch
+  that this commit does not hold is an outside commit, less those a batch made
+  or already named. The first batch freezes them in its `outsideCommits`. A
+  packed team comes back with the start it had. When the branch was rebuilt and
+  no longer holds the start, the commits that replaced it are counted too. When
+  the two share no history, or Git no longer has the start, every command that
+  counts refuses: check out a branch that holds it, or set `reviewsFrom.commit`
+  to the commit that replaced it. A team that went live before this record
+  existed has no start, and none is guessed. Its commits before the first batch
+  on a branch are reached only with `--commit`. `before` says so, until a batch that said it is
+  archived, in the receipt and the batch record (`notVouchedFor`) and in the ledger, with the
+  last such commit and the command.
 - **Scope.** For reviewer R: those commits that no outside line of R judged
   (`accepted`, `nothing-to-review` or `not-triggered`), plus the named ones;
   of these, R's brief holds the ones that trigger R (below). With none and no

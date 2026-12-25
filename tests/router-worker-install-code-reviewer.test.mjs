@@ -11,7 +11,7 @@ import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { put } from '../src/router-worker/code-reviewer.mjs';
 import { fixture, git } from './fixtures/router-worker/standing-team.mjs';
-import { live, ticket, batchOf, runBatch, edits, transcriptOf, withoutCode } from './fixtures/router-worker/review.mjs';
+import { live, ticket, batchOf, runBatch, edits, transcriptOf, withoutCode, setStart } from './fixtures/router-worker/review.mjs';
 
 const WRAPPER = '.claude/agents/tag-list-fixture-code.md', MODE = 'profiles/team-mode.json', ROSTER = 'agents/roster.md', LIST = 'config/router-worker/review.json';
 const OWN = ['agents/code.md', WRAPPER, ROSTER, MODE];
@@ -121,7 +121,8 @@ test('a specialist team and a kit checkout are left alone, and the script says s
 });
 
 test('the first outside brief for the code reviewer holds only commits made after the script ran; the earlier ones are said to be unreviewed everywhere, and can still be named', async t => {
-  const f = twoReviewers(t), oldest = byHand(f, 'oldest.js');
+  // Such a team went live under a kit that recorded no start.
+  const f = setStart(twoReviewers(t), undefined), oldest = byHand(f, 'oldest.js');
   const open = await committed(f, 'T-01', 'src/one.js'), early = byHand(f, 'early.js');
   assert.equal(f.run().code, 0);
   const [line] = f.lines('reviews/outside.jsonl');

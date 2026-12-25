@@ -11,7 +11,7 @@ import { checkBase } from '../src/router-worker/baseline.mjs';
 import { afterBatch } from '../src/router-worker/batch-close.mjs';
 import { outsideBrief, judgeOutside, recordOutsideNoAnswer, planOutsideBaseline } from '../src/router-worker/review-periodic.mjs';
 import { git, beforeBatch } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, batchOf, live, runBatch, engineRun, edits, transcriptOf, codePassed, codeReviewed } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, runBatch, engineRun, edits, transcriptOf, codePassed, codeReviewed, setStart } from './fixtures/router-worker/review.mjs';
 
 const ONE = [ticket('US-01', ['src/list/a.js'])];
 const reasons = result => (result.errors ?? []).map(error => error.reason);
@@ -149,7 +149,7 @@ test('the one call records no reviewer that a commit requires, and gives the com
 });
 
 test('a commit named with --commit for one reviewer is not lost for another by the one call: its command names the commit', async t => {
-  const f = live(t), sha = byHand(f, 'migrations/early.sql'); await archivedOne(f);
+  const f = setStart(live(t), undefined), sha = byHand(f, 'migrations/early.sql'); await archivedOne(f);
   assert.equal(outsideBrief({ ...f.common, reviewer: 'code', commits: [sha] }).errors, undefined);
   const rest = runRest(f, await heldBy(f)), security = rest.toBrief.find(entry => entry.reviewer === 'security');
   assert.deepEqual([security.commits, security.command, security.withoutThem], [[sha], outsideOf('outside-brief', 'security', sha), outsideOf('outside-brief', 'security')]);

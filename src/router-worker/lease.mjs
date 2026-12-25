@@ -34,6 +34,12 @@ export function git(root, ...args) {
 export function gitRun(root, args, { input, timeout = 120000, env = {}, encoding = 'utf8' } = {}) {
   return spawnSync('git', ['-C', root, ...args], { encoding, timeout, maxBuffer: 64 * 1024 * 1024, env: { ...gitEnv(), ...env }, ...(input === undefined ? {} : { input }) });
 }
+// The commit a product is on when its team goes live; null when it has none yet, which a failure of Git is not taken for.
+export function headAtStart(productRoot) {
+  const oid = /^# branch\.oid ([a-f0-9]{40}|\(initial\))$/m.exec(git(productRoot, 'status', '--porcelain=v2', '--branch', '--untracked-files=no') ?? '')?.[1];
+  if (!oid) throw new Error('Git cannot tell the commit the product is on, from which the team answers for reviews; run the switch again');
+  return oid === '(initial)' ? null : oid;
+}
 export function canonicalDirectory(path, label) {
   requireValue(typeof path === 'string' && isAbsolute(path) && resolve(path) === path, `${label} must be a normalized absolute path`);
   requireValue(lstatSync(path, { throwIfNoEntry: false })?.isDirectory() && realpathSync(path) === path, `${label} must be a canonical existing directory`);

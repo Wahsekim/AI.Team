@@ -20,7 +20,7 @@ import { decisionsOf } from './scan-decisions.mjs';
 import { isSmoke } from './smoke-verify.mjs';
 import { isSmokeNote } from './smoke-plan.mjs';
 import { LEDGER, BRIEF_FILE, need, exists, readJSON, sealed, linesOf, briefsOf, append, completeLedger } from './review-periodic-records.mjs';
-import { waitingText } from './review-waiting.mjs';
+import { waitingText, nextText } from './review-waiting.mjs';
 import { onBranch } from './review-outside-kept.mjs';
 import { deliveryOf } from './batch-deliver.mjs';
 
@@ -42,7 +42,7 @@ const FINAL = ['accepted', 'not-obtained', 'nothing-to-review', 'not-triggered']
 const commandsOf = name => `rw-batch.mjs ${name}-brief --reviewer <reviewer> --instance <instance-root>, dispatch the reviewer with that brief, then rw-batch.mjs ${name} --reviewer <reviewer> --transcript <agent-*.jsonl> --instance <instance-root> (or ${name} --no-answer "<reason>" --reviewer <reviewer> --instance <instance-root>)`;
 // The reviews between batches. Each keeps its own lines, briefs and ledger word; all run under the review state of the
 // boundary armed with `periodic: true`, told apart by the prefix of their id. `reviewers`: the only reviewer a kind takes, which
-// its commands then do not name; `untilDue`: it waits for each reviewer still due, not for each with no outcome under its id;
+// its commands then do not name; `untilDue`: of those with no outcome under its id, it waits for the due ones only;
 // `besideSmoke`: a smoke batch may run while it is open.
 const KINDS = {
   periodic: { name: 'periodic', file: PERIODIC_FILE, line: 'periodic-review', briefStage: 'periodic-brief', title: 'Periodic review brief', unit: 'period', word: 'PERIODIC REVIEW', noun: 'committed ticket(s)',
@@ -225,19 +225,19 @@ function render({ kind, reviewer, id, attempt, interval, tickets, diff, product,
     fenced(JSON.stringify(REPORT(reviewer, '<the briefDigest below>'), null, 2), 'json')]);
 }
 
-// The reviewers this review still waits for; with none, it is over and the boundary closes. A periodic review waits for each
-// reviewer still due, an outside review for each reviewer with no outcome under its id.
+// The reviewers with no outcome under this review's id, of a periodic review those due; with none, it is over and the boundary closes.
+// One due again since its outcome waits for the next review: this one would refuse its brief.
 function stillOf(kind, instance, review, id) {
-  const reviewers = takersOf(kind, review);
-  return kind.untilDue ? periodicDue({ instance, reviewers }).due.map(entry => entry.reviewer)
-    : reviewers.filter(reviewer => !linesOf(instance, kind).some(line => line.id === id && line.reviewer === reviewer && FINAL.includes(line.outcome)));
+  const over = linesOf(instance, kind).filter(line => line.id === id && FINAL.includes(line.outcome)).map(line => line.reviewer), reviewers = takersOf(kind, review).filter(reviewer => !over.includes(reviewer));
+  return kind.untilDue ? dueOf(instance, reviewers) : reviewers;
 }
+const dueOf = (instance, reviewers) => periodicDue({ instance, reviewers }).due.map(entry => entry.reviewer);
 function closeIfOver(kind, instance, review, id) {
   const still = stillOf(kind, instance, review, id);
   if (!still.length && readBoundary(instance)?.periodic) closeBoundary({ teamRoot: instance, periodic: true });
   return still;
 }
-const afterwards = (kind, still) => still.length ? `Still ${kind.still}: ${still.join(', ')}; brief with: rw-batch.mjs ${kind.name}-brief${by(kind, '<reviewer>')} --instance <instance-root>` : `The ${kind.label} is over; the next batch may open`;
+const afterwards = (kind, still, instance, review) => nextText(kind, by(kind, '<reviewer>'), still, kind.untilDue && !still.length ? dueOf(instance, takersOf(kind, review)) : []);
 
 // The commits made outside the kit that this reviewer's accepted outside reviews have not judged, with those the PM names:
 // each must be a commit of the product's current branch that the kit did not make in a batch.
@@ -324,7 +324,7 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordO
       need(!unjudged, judgeFirst);
       const line = append(instance, kind, { schemaVersion: 1, stage: kind.line, id, reviewer, attempt: 1, briefAttempt: null, briefDigest: null, interval, intervalSource, outcome, counted, ...(found.replaced ? { replaced: found.replaced } : {}), scope: [],
         refusals: [], transcript: null, reportDigest: null, tokens: null, authorizedTokens: null, overrun: null, findings: [], ...(kind === KINDS.outside ? { passed: [] } : {}), ...more, at }, words);
-      return { ...line, next: `${first}${afterwards(kind, closeIfOver(kind, instance, review, id))}` };
+      return { ...line, next: `${first}${afterwards(kind, closeIfOver(kind, instance, review, id), instance, review)}` };
     };
     if (!scope.length) return noBrief('nothing-to-review', kind === KINDS.periodic ? `NOTHING TO REVIEW: the ${counted.length} committed ticket(s) since its last were passed by its triggered reviews`
       : `NOTHING TO REVIEW: every commit made outside the kit that the kit knows of was judged by its accepted outside reviews or recorded as not triggering it${predating(instance, reviewer)}`);
@@ -400,7 +400,7 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordO
   } catch (error) { return refuse(kind, error); }
 }
 export const periodicBrief = options => briefOf(KINDS.periodic, options);
-// `commits`: commit ids the PM names, such as those made before the first batch, which no batch record names.
+// `commits`: commit ids the PM names.
 export const outsideBrief = ({ commits = [], recordOnly = false, stated = commits, ...options }) => briefOf(KINDS.outside, options, commits, recordOnly, stated);
 // Whom an open outside review waits for, and the commits it holds.
 export function outsideOpen(instance, id) {
@@ -444,7 +444,7 @@ function record(kind, { instance, review, id, kept, brief }, reviewer, judged, m
   const reason = judged.refusals.map(item => `${item.code}: ${item.detail}`).join('; ');
   if (outcome === 'refused') return { ...recorded, next: `The report was refused (${reason}). Brief ${reviewer} again with: rw-batch.mjs ${kind.name}-brief${by(kind, reviewer)} --instance <instance-root>, and dispatch it once more with that brief ${AS_NEW}` };
   const still = closeIfOver(kind, instance, review, id);
-  return { ...recorded, next: `${outcome === 'not-obtained' ? `The ${kind.label} by ${reviewer} was not obtained: report it to the owner. ` : findings.length ? 'File each finding as a ticket. ' : line.candidates?.length ? 'Decide on each candidate. ' : ''}${afterwards(kind, still)}` };
+  return { ...recorded, next: `${outcome === 'not-obtained' ? `The ${kind.label} by ${reviewer} was not obtained: report it to the owner. ` : findings.length ? 'File each finding as a ticket. ' : line.candidates?.length ? 'Decide on each candidate. ' : ''}${afterwards(kind, still, instance, review)}` };
 }
 
 function judgeOf(kind, { teamRoot, instanceRoot, reviewer, transcript, report: given, meter, projectsRoot = projectsOf() }) {

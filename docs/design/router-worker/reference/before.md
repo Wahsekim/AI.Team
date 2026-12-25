@@ -292,21 +292,18 @@ names them for the owner's spot review: `BATCH <run> COMMITS MADE OUTSIDE THE
 KIT (owner spot review): <n> commit(s) on <branch> since batch <run> ended at
 <commit> (<the first ten ids>, ...)`, with the reason in the place of `ended
 at <commit>` when they were counted the other way. There is no line when there
-are none. With no archived batch on the branch the record says so, and there
-is no line.
-When an earlier batch is archived on the branch and the commits cannot be told,
-the record gives the reason and one line says it, for the owner's spot review:
-`BATCH <run> COMMITS MADE OUTSIDE THE KIT CANNOT BE TOLD (owner spot review): on
-<branch> since batch <run>: <reason>`. The reasons are: the end is not an
-ancestor of HEAD (the branch was rebuilt by hand); Git could not tell whether
-it is, or could not list the commits (a commit the repository does not hold, a
-command that failed or ran past a minute), with Git's own error; the batch
-record of the newest archive on the branch cannot be read. An archive whose
+are none. With no archived batch on the branch, the count starts at the commit
+the team went live at (`reviewsFrom`), and the line says `since the team went
+live`; a team with no such record has no count and no line.
+When Git cannot list the commits (a command that failed or ran past a minute),
+or the recorded start is damaged or shares no history with the branch, `before`
+refuses with the reason: a batch opened without the count would move the point
+the next count starts from. An archive whose
 batch record cannot be read is placed by the times its other records carry
 (`after.json`, `abandoned.json`, `commit.json`) and by the branch `commit.json`
 names; with no time it counts as the newest, and with no branch as one on this
 branch, since otherwise its own commits would be counted as made outside the
-kit against an older batch. Nothing is refused on any of this. A batch aborted
+kit against an older batch. A batch aborted
 before `after` is not archived, so the next batch names the same commits again.
 
 **Earlier runs of a ticket** ([ADR 0010](../../../../decisions/0010-router-worker-second-mode.md),

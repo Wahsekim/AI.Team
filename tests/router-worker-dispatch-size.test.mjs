@@ -44,11 +44,13 @@ import { live, ticket, batchOf, runBatch } from './fixtures/router-worker/review
 // on each fixture). Each record ceiling raised by that amount. No worker receives them: exec, check and args are as they were.
 // 2026-12-23: the record carries the mark `hookLogsSearches` (+28 bytes on record, measured). Each record ceiling raised by that
 // amount. No worker receives it: exec, check and args are as they were.
+// 2026-12-25: before a branch's first batch the record holds the commit the team went live at and the commits since (+43 bytes on record,
+// +97 with one such commit, measured). Each record ceiling raised by that amount. No worker receives it: exec, check and args are as they were.
 const CEILINGS = {
-  bare: { exec: 16577, check: 16287, args: 47972, record: 61866 },
-  package: { exec: 17227, check: 16987, args: 49372, record: 63866 },
-  resumed: { exec: 16827, check: 16287, args: 48272, record: 62666 },
-  reviewed: { exec: 16577, check: 16287, args: 47972, record: 62106, reviewer: 42600 },
+  bare: { exec: 16577, check: 16287, args: 47972, record: 61909 },
+  package: { exec: 17227, check: 16987, args: 49372, record: 63963 },
+  resumed: { exec: 16827, check: 16287, args: 48272, record: 62763 },
+  reviewed: { exec: 16577, check: 16287, args: 47972, record: 62149, reviewer: 42600 },
 };
 const ROLES = ['exec', 'check', 'args', 'record', 'reviewer'];
 const write = (root, path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
