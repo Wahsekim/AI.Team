@@ -40,10 +40,20 @@ export function usageOf(raw, baseline = null) {
 }
 export const NO_USAGE = usageOf(null);
 export const USAGE_COUNTS = Object.freeze(Object.keys(FIELDS));
+// The usage of a review made in several calls: a count is unavailable when it is in any of them.
+export const summedUsage = usages => Object.freeze({ unit: NO_USAGE.unit, ...Object.fromEntries(USAGE_COUNTS.map(name => [name, usages.some(usage => count(usage?.[name]) === UNAVAILABLE) ? UNAVAILABLE : usages.reduce((total, usage) => total + usage[name], 0)])) });
 
 // `streamed`: the length and digest of the stream bytes the adapter judged, for the verdict's transcript.
 export const answered = ({ session, usage, message, files, streamed }) => Object.freeze({ outcome: 'answered', session, usage, message, files, ...(streamed ? { streamed } : {}) });
 export const internal = (failure, detail, usage = NO_USAGE) => Object.freeze({ outcome: 'internal', failure, later: FAILURES[failure].later, detail, usage });
+// What a caller's validator said of a final message: null when it passes, else the words for the refusal.
+export const refusalOf = valid => valid === true ? null : typeof valid === 'string' ? valid : 'the final message does not pass the caller\'s validation';
+// A first call's validator may also name the failure class itself.
+export function refusedFirst(valid, usage) {
+  if (valid?.failure) return internal(valid.failure, valid.detail, usage);
+  const refusal = refusalOf(valid);
+  return refusal === null ? null : internal('final-message', refusal, usage);
+}
 export const unaccepted = (condition, detail, { failure, usage = NO_USAGE } = {}) =>
   Object.freeze({ outcome: 'unaccepted', condition, ...(failure ? { failure } : {}), detail: `${CONDITIONS[condition]}: ${detail}`, usage });
 // What a recorded call the kit stopped before settling it gives, by kind; only a stopped first call is the batch's failure.

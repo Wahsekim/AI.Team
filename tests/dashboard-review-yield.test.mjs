@@ -93,6 +93,18 @@ test('a report from before findings had results counts one finding for each reje
   assert.deepEqual(rowsOf(inst), [row('security', 'batch', { tokens: 80000, raised: 1, low: 1, upheld: 1, perUpheld: 80000 })])
 })
 
+test('a review made in several external calls counts as one, answered or failed, with the usage of all its calls', () => {
+  const inst = instance(), usage = (input, output) => ({ unit: 'codex-tokens', input, output })
+  const part = (n, outcome, own) => ({ reviewer: 'code', attempt: 1, call: 'first', part: n, outcome, usage: own })
+  addRun(inst, 'rw-y-1', { reviewCalls: [metered('code', 1, null, { provider: 'codex' })], entries: reviewed('code', 1, [item('T-1')], { provider: 'codex' }),
+    external: { failure: null, calls: [part(1, 'answered', usage(1000, 200)), part(2, 'answered', usage(500, 100))] } })
+  assert.deepEqual(rowsOf(inst), [row('code', 'batch', { external: true, tokens: 1800 })])
+  const failed = instance()
+  addRun(failed, 'rw-y-2', { reviewCalls: [metered('code', 1, 50000)], entries: reviewed('code', 1, [item('T-1')]),
+    external: { failure: null, calls: [part(1, 'answered', usage(1000, 200)), part(2, 'internal', usage(400, 0))] } })
+  assert.deepEqual(rowsOf(failed), [row('code', 'batch', { tokens: 50000 }), row('code', 'batch', { external: true, notObtained: 1, tokens: 1600 })])
+})
+
 test('external calls keep a row and a unit of their own, and one that gave no verdict is a call not obtained', () => {
   const inst = instance(), usage = (input, output) => ({ unit: 'codex-tokens', input, output })
   addRun(inst, 'rw-y-1', { reviewCalls: [metered('security', 1, null, { provider: 'codex' }), metered('architect', 1, 50000)],

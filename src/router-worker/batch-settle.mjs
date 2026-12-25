@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync, lstatSync, linkSync, rmSync, readdirSync, realpathSync } from 'node:fs';
-import { join, resolve, basename } from 'node:path';
+import { join, resolve, basename, dirname } from 'node:path';
 import { appendToLedger } from './ledger-append.mjs';
 import { digest } from '../loop/contracts.mjs';
 import { requireJudged } from './review-judge.mjs';
@@ -7,9 +7,10 @@ import { Refusal as RecordRefusal } from './batch-record.mjs';
 import { instanceOf } from './roots.mjs';
 import { settleEngineRun, Refusal as SettlementRefusal } from './launch-settle.mjs';
 import { readBoundary, stateOf } from './write-boundary.mjs';
-import { BATCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, VERDICTS_FILE, EXTERNAL_FILE, ARCHIVE, RUN_ID, oneLine, plain, given } from './batch-files.mjs';
+import { BATCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, VERDICTS_FILE, EXTERNAL_FILE, REVIEW_FILE, ARCHIVE, RUN_ID, oneLine, plain, given } from './batch-files.mjs';
 import { proposedTokens } from './batch-limits.mjs';
-import { recordedCalls } from './external-call-state.mjs';
+import { recordedCalls, splitIn } from './external-call-state.mjs';
+import { splitAnswer } from './review-split.mjs';
 import { routedSetting } from './external-setting.mjs';
 import { UNAVAILABLE, NO_USAGE, USAGE_COUNTS } from './external-call-shapes.mjs';
 import { upkeepOf } from './upkeep.mjs';
@@ -115,14 +116,20 @@ function reviewCalls({ batch, after, kept, meter, claims = {} }) {
 export function externalOf(path, runId, routed, verdicts) {
   const read = routed ? recordedCalls(path, runId) : { state: {}, calls: [] };
   if (read.problem) return { external: { problem: read.problem }, claims: {} };
-  const answered = ({ reviewer, briefAttempt }) => read.calls.some(entry => entry.kind === 'first' && entry.reviewer === reviewer && entry.attempt === briefAttempt && !entry.call.stopped && entry.call.result?.outcome === 'answered');
+  const briefOf = (reviewer, attempt) => { const entry = readJSON(join(dirname(path), basename(path) === EXTERNAL_FILE ? REVIEW_FILE(reviewer) : `review-${reviewer}.json`))?.entries?.[attempt - 1]; return intact(entry, 'review-brief') && entry.runId === runId ? entry : null; };
+  // A split review answered when its saved calls still give the report its verdict was derived from.
+  const answered = ({ reviewer, briefAttempt, reportDigest }) => {
+    const split = splitIn(read.state, { reviewer, attempt: briefAttempt }), brief = split && briefOf(reviewer, briefAttempt);
+    if (split) { const answer = brief && splitAnswer({ ...split, brief }); return answer?.outcome === 'answered' && digest(answer.message) === reportDigest; }
+    return read.calls.some(entry => entry.kind === 'first' && entry.part === undefined && entry.reviewer === reviewer && entry.attempt === briefAttempt && !entry.call.stopped && entry.call.result?.outcome === 'answered');
+  };
   const missing = (Array.isArray(verdicts) ? verdicts : []).filter(entry => entry?.provider === 'codex' && entry.transcript && !entry.finalizes && !answered(entry));
   if (missing.length) return { external: { problem: `${basename(path)} holds no answered first call of ${missing.map(entry => `${entry.reviewer} brief attempt ${entry.briefAttempt}`).join(', ')}, whose verdict the external reviewer gave`, incomplete: true }, claims: {} };
   if (!read.calls.length && !Object.keys(read.state.claims ?? {}).length) return { external: null, claims: {} };
   const count = value => (Number.isSafeInteger(value) && value >= 0 ? value : UNAVAILABLE);
-  return { claims: read.state.claims ?? {}, external: { failure: read.state.failure, calls: read.calls.map(({ reviewer, attempt, kind, call }) => {
+  return { claims: read.state.claims ?? {}, external: { failure: read.state.failure, calls: read.calls.map(({ reviewer, attempt, kind, part, call }) => {
     const stopped = call.stopped === true || !call.result, usage = stopped ? {} : call.result.usage ?? {};
-    return { reviewer, attempt, call: kind, outcome: stopped ? 'stopped' : call.result.outcome, usage: { unit: NO_USAGE.unit, ...Object.fromEntries(USAGE_COUNTS.map(name => [name, count(usage[name])])) } };
+    return { reviewer, attempt, call: kind, ...(part ? { part } : {}), outcome: stopped ? 'stopped' : call.result.outcome, usage: { unit: NO_USAGE.unit, ...Object.fromEntries(USAGE_COUNTS.map(name => [name, count(usage[name])])) } };
   }) } };
 }
 const sumOf = (calls, name) => (calls.some(call => call.usage[name] === UNAVAILABLE) ? UNAVAILABLE : calls.reduce((total, call) => total + call.usage[name], 0));

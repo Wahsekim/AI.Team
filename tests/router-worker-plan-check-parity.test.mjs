@@ -304,16 +304,36 @@ test('an external setting that cannot be read is refused once, and the estimate 
 const holding = (f, bytes, paths) => { for (const path of paths) put(f.product, path, 'x'.repeat(99).concat('\n').repeat(bytes / 100)); git(f.product, 'add', '-A'); git(f.product, 'commit', '-qm', 'files'); };
 const SUITES = Array.from({ length: 5 }, (_, i) => `spec/suite${i}.js`), SMALL = Array.from({ length: 20 }, (_, i) => `lib/part${i}.js`);
 const wide = (extra = {}) => batchOf(ticket('T-01', [...SUITES, 'lib/new.js'], extra), ticket('T-02', SMALL));
+const SECURE = { riskFlags: ['payments'] };
 const payloadWarnings = async (f, batch, platform = 'darwin') => (await draftRefusals(f.root, batch, { testOnlyPlatform: platform })).review.warnings.filter(line => line.includes('maxPromptBytes'));
 
 test('plan-check warns, and passes the draft, when the files a routed reviewer gets whole are already near its maxPromptBytes', async t => {
   const f = live(t);
-  holding(f, 60000, SUITES); holding(f, 2000, SMALL);
+  holding(f, 60000, SUITES); holding(f, 2000, SMALL); routing(f, { maxPromptBytes: 370000 });
   const warned = await payloadWarnings(f, wide());
   assert.equal(warned.length, 1, 'security and the architect are not called');
-  assert.match(warned[0], /^code \(external reviewer codex\): .* 25 existing file\(s\) .* 340000 bytes .*maxPromptBytes of 400000.*Largest: (spec\/suite\d\.js \(60000\), ){4}spec\/suite\d\.js \(60000\)\..*[Ss]plit the batch/);
+  assert.match(warned[0], /^code \(external reviewer codex\): the 5 existing file\(s\) of ticket T-01 hold 300000 bytes .*maxPromptBytes of 370000.*Largest: (spec\/suite\d\.js \(60000\), ){4}spec\/suite\d\.js \(60000\)\..*split the ticket/);
   assert.deepEqual((await draftRefusals(f.root, wide())).refusals, []);
   assert.equal(planCheck(f, wide()).status, 0);
+});
+
+test('the payload warning of a code review looks at its largest ticket, since its review can be split, and that of Security at all its tickets', async t => {
+  const f = live(t);
+  holding(f, 60000, SUITES); holding(f, 2000, SMALL);
+  const warned = await payloadWarnings(f, batchOf(ticket('T-01', [...SUITES, 'lib/new.js'], SECURE), ticket('T-02', SMALL, SECURE)));
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /^security \(external reviewer codex\): the 25 existing file\(s\) of its tickets hold 340000 bytes .*maxPromptBytes of 400000.*split the batch/);
+});
+
+test('the payload warning of a code review counts the ADRs and rules every call carries with its largest ticket', async t => {
+  const f = live(t), adr = 'decisions/9001-shared.md', list = JSON.parse(readFileSync(join(f.root, 'profiles/review.json'), 'utf8'));
+  holding(f, 45500, ['spec/large.js']); holding(f, 2000, SMALL); routing(f, { maxPromptBytes: 100000 });
+  const draft = batchOf(ticket('T-01', ['spec/large.js']), ticket('T-02', SMALL.slice(0, 2)));
+  assert.deepEqual(await payloadWarnings(f, draft), []);
+  put(f.root, adr, 'x'.repeat(55000)); put(f.root, 'profiles/review.json', JSON.stringify({ ...list, adrs: [adr] }));
+  const warned = await payloadWarnings(f, draft);
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /^code .*ticket T-01 hold 45500 bytes now.*ADRs and rules.*carries hold 55\d{3} bytes.*maxPromptBytes of 100000/);
 });
 
 test('plan-check does not warn of the payload below 80% of the limit, with external routing off for the reviewer, or for files the payload does not give whole', async t => {
@@ -322,9 +342,9 @@ test('plan-check does not warn of the payload below 80% of the limit, with exter
   assert.deepEqual(await payloadWarnings(f, wide(), 'linux'), [], 'no reviewer permission profile for the platform');
   setting({ enabled: false }); assert.deepEqual(await payloadWarnings(f, wide()), []);
   setting({ roles: ['security'] }); assert.deepEqual(await payloadWarnings(f, wide()), []);
-  setting({ maxPromptBytes: 425100 }); assert.deepEqual(await payloadWarnings(f, wide()), []);
-  setting({ maxPromptBytes: 425000 }); assert.equal((await payloadWarnings(f, wide())).length, 1);
-  setting({}); assert.deepEqual(await payloadWarnings(f, wide({ deletes: [SUITES[0]] })), [], 'a deleted file is named, not shown');
+  setting({ maxPromptBytes: 376500 }); assert.deepEqual(await payloadWarnings(f, wide()), []);
+  setting({ maxPromptBytes: 375000 }); assert.equal((await payloadWarnings(f, wide())).length, 1);
+  setting({ maxPromptBytes: 370000 }); assert.deepEqual(await payloadWarnings(f, wide({ deletes: [SUITES[0]] })), [], 'a deleted file is named, not shown');
   holding(f, 300000, [SUITES[0]]); assert.deepEqual(await payloadWarnings(f, wide()), [], 'a file over 256 KB is judged from its diff');
 });
 
@@ -333,20 +353,20 @@ const routing = (f, value) => put(f.root, 'profiles/external-reviewer.json', JSO
 test('plan-check neither opens nor counts a file under a linked folder, wherever the link points', async t => {
   const f = live(t), away = join(f.base, 'away'), linked = ['outward/secret.js', 'inward/suite0.js'], opened = [];
   put(away, 'secret.js', 'x'.repeat(60000));
-  holding(f, 60000, SUITES); holding(f, 2000, SMALL);
+  holding(f, 60000, SUITES); holding(f, 2000, SMALL); routing(f, { maxPromptBytes: 370000 });
   symlinkSync(away, join(f.product, 'outward')); symlinkSync('spec', join(f.product, 'inward'));
   const { readFileSync: read, openSync: open } = fs, noted = call => (path, ...rest) => { opened.push(String(path)); return call(path, ...rest); };
   fs.readFileSync = noted(read); fs.openSync = noted(open); syncBuiltinESMExports();
   let warned;
   try { warned = await payloadWarnings(f, batchOf(ticket('T-01', [...SUITES, ...linked]), ticket('T-02', SMALL))); } finally { fs.readFileSync = read; fs.openSync = open; syncBuiltinESMExports(); }
-  assert.match(warned[0], / 25 existing file\(s\) .* 340000 bytes /);
+  assert.match(warned[0], / 5 existing file\(s\) .* 300000 bytes /);
   assert.ok(opened.includes(join(f.product, SUITES[0])), 'the files of the product are read');
   assert.deepEqual(opened.filter(path => linked.some(name => path.endsWith(name))), []);
 });
 
 test('plan-check does not count a file that is not valid UTF-8, which the payload only names', async t => {
   const f = live(t);
-  holding(f, 60000, SUITES); holding(f, 2000, SMALL);
+  holding(f, 60000, SUITES); holding(f, 2000, SMALL); routing(f, { maxPromptBytes: 370000 });
   assert.equal((await payloadWarnings(f, wide())).length, 1);
   writeFileSync(join(f.product, SUITES[0]), Buffer.alloc(60000, 0xe9));
   assert.deepEqual(await payloadWarnings(f, wide()), []);

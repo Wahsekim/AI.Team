@@ -26,7 +26,7 @@ const need = (condition, reason) => { if (!condition) throw new Refusal(reason);
 const exists = path => Boolean(lstatSync(path, { throwIfNoEntry: false }));
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const sealed = body => ({ ...body, digest: digest(body) });
-const same = (a, b) => typeof a === 'string' && a.toLowerCase() === String(b).toLowerCase();
+export const same = (a, b) => typeof a === 'string' && a.toLowerCase() === String(b).toLowerCase();
 export const said = (text, max = 300) => typeof text === 'string' ? plain(text.trim()).slice(0, max) : '';
 const filled = text => Boolean(said(text)) && !/^<.*>$/.test(text.trim()), FINDING_TEXT = ['risk', 'blastRadius', 'cost', 'gain', 'closure'];
 const refuse = error => ({ errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? error.message : `The review could not be judged: ${error?.code ?? error?.message}` }] });

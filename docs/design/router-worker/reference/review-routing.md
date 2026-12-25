@@ -261,7 +261,11 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   has no readable pin (`executable`) or the kit-owned Codex home holds no
   login (`authentication`): the home must be a directory and its
   `auth.json` a regular file, neither a link (checked by `lstat`, never
-  opened). The last two set the batch's failure.
+  opened). The last two set the batch's failure. So does a call of this
+  reviewer in the batch that no claim accounts for (`timeout`): a recorded call,
+  or a folder `reviews/external/<run>/<reviewer>-<attempt>`, whose brief attempt
+  has no claim. The claim or the whole `rw-batch-external.json` was lost, and a
+  new call could send the same ticket twice.
 - **External.** Otherwise the brief is claimed external, the snapshot is made
   in the review's own folder under the setup base, outside the team, and the
   payload is built and checked. The snapshot leaves out `.codex` and
@@ -286,8 +290,9 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   about it, is in "What a
   refusal of the payload says" below. A refused payload, a held patch whose bytes
   differ from the digest the batch froze, or evidence that cannot be read
-  supersedes the claim and leaves the batch's failure as it was. Then the one
-  first call runs for up to the frozen `timeoutSeconds` (900 by default, up
+  supersedes the claim and leaves the batch's failure as it was. A `code`
+  payload whose only refusal is its size is split first, as the next item says.
+  Then the one first call runs for up to the frozen `timeoutSeconds` (900 by default, up
   to 3600). A report whose `filesRead` does not list as read every path the
   payload holds whole is an invalid final message (decision 21), refused by
   the call's validator: the call is settled as `final-message`, and the
@@ -302,6 +307,41 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   as its transcript the bytes of the call's event stream the adapter judged
   (their length and digest are recorded when the call is settled), and
   printed as `review` prints one.
+- **A `code` review in several calls** (`src/router-worker/review-split.mjs`; ADR
+  0011 and ADR 0012, amendments of 2026-12-25). When the whole payload of a
+  `code` review of two or more tickets is over `maxPromptBytes`, and that is its
+  only refusal, the kit builds the payload of each ticket alone. It then places
+  the tickets from the largest payload down, each in the first call it fits. A
+  ticket is never cut. When one ticket alone cannot be sent, the whole review
+  goes internal before anything is sent, and the reason names the ticket. Each
+  call holds its tickets as a single call would, the shared material whole, and
+  a section with the id, title, goal, acceptance and changed paths of the other
+  tickets. All calls use one snapshot. Security and Architect reviews are not
+  split.
+  - The claim holds one sealed manifest: `required` is the union over the calls,
+    and `parts` lists the `tickets`, `payload` and `whole` paths of each call. It
+    has no `payload` of its own.
+  - The calls run one after another, recorded as `code-<attempt>-first-p<n>`,
+    with their files named `first-p<n>`. Each may take `timeoutSeconds`, so the
+    command can hold the lease for that long once per call.
+  - Each report is validated against its own tickets. An item for a ticket of
+    another call is refused as `final-message` (`REVIEW_ITEM_UNKNOWN`). The
+    saved reports are validated again, each for its own call, before they are
+    merged, also after a restart. The merged report is judged
+    once against the whole brief, as one attempt. The verdict's transcript is
+    `first-parts.json`, a sealed file that names each call's stream, its length
+    and its digest.
+  - When a call fails, no other call is launched and the whole review goes
+    internal. The class of that call decides about the batch's later calls. The
+    reason says how many calls had answered. Their answers are not used, and
+    their usage stays recorded.
+  - A kill between two calls is settled as a `timeout` before the next brief of
+    any reviewer is routed. Nothing is resumed. The same holds when the record of
+    a call is lost or a saved report no longer passes, also after the review was
+    judged: the claim is superseded with that call's class. The settlement then
+    reports the external records as incomplete.
+  - `review --object` refuses a split review. Its contested findings go to the
+    owner: the PM puts them to the owner before `resolve`.
 - **What a refusal of the payload says.** The reason is stored with the
   claim and printed by `review-brief`. An absolute path inside a path, a
   command, a ticket id or a system error it names is shown as
@@ -371,7 +411,7 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   lifecycle entry, opened and closed in one write, and names its number on
   standard error. `Tokens:` and `Variance:` are `none (external call)`, so the
   variance scan leaves the entry out. `Notes:` holds the usage of the first
-  call in `codex-tokens`; the settlement holds the usage of every call. An
+  call in `codex-tokens`, summed over the calls of a split review; the settlement holds the usage of every call. An
   entry the PM opened for the call is closed in place, and a closed one is left
   as it is. An entry that cannot be written changes nothing of the verdict:
   standard error gives the reason and the command that writes it,
@@ -429,7 +469,8 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   of a batch frozen with routing on, and no such file otherwise.
   A verdict the external reviewer gave is a `reviews[]` row with `provider:
   codex`, no meter lookup and no authorization; `external.calls` lists each
-  call's own usage in `codex-tokens`, each count a number or `unavailable`;
+  call's own usage in `codex-tokens`, each count a number or `unavailable`,
+  and the `part` of a call of a split review;
   a call recorded with no result is `stopped`, every count `unavailable`.
   `reviewCost` and the ledger's review tokens stay kit tokens; the ledger
   line adds the external calls apart. An internal row whose brief fell back

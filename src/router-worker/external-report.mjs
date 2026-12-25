@@ -1,5 +1,5 @@
 import { BATCH_REPORT } from './review-brief.mjs';
-import { derive } from './review-judge.mjs';
+import { derive, same } from './review-judge.mjs';
 import { invalidities } from './review-answer.mjs';
 import { plain } from './batch-files.mjs';
 
@@ -55,6 +55,19 @@ export const firstValidator = (brief, product, whole = []) => report => {
   if (unread.length) return start + fitted(unread.slice(0, 5), ', ', REASON_MAX - start.length - end.length) + end;
   return judged.refusals.length ? { failure: 'not-checked', detail: reasonOf(judged) } : true;
 };
+
+// The validator of one call of a split review, whose manifest entry is { tickets, whole }: firstValidator's for its own tickets, and
+// no item for a ticket of another call. A saved report is validated with no `product`, since its files may have changed since:
+// `whole` then stands for the flagged files, each of which the payload holds whole when it can be read as text.
+export function partValidator(brief, { tickets, whole }, product = null) {
+  const own = brief.tickets.filter(ticket => tickets.includes(ticket.id)), valid = firstValidator({ ...brief, tickets: product ? own : own.map(ticket => ({ ...ticket, flaggedFiles: [] })) }, product, whole);
+  return report => {
+    const judged = valid(report);
+    if (judged !== true && !judged?.failure) return judged;
+    const foreign = report.items.filter(item => !own.some(ticket => same(item?.ticket, ticket.id)));
+    return foreign.length ? cut(`REVIEW_ITEM_UNKNOWN: an item names ${plain(String(foreign[0]?.ticket))}, which is no ticket of this call`, REASON_MAX) : judged;
+  };
+}
 
 // `context`: { reviewer, objection, seal, brief }, as the internal second answer is judged.
 export const secondValidator = context => holds(answer => invalidities(answer, context).length === 0);

@@ -628,3 +628,24 @@ it. The judgment of a reviewer's first answer, in a batch too, reads the
 last message whose block parses to a report. The evidence for that report is what the
 transcript holds before that message: a later Read does not count for it. The attempt is used. `review --no-answer` in a batch is
 unchanged.
+
+## Amendment of 2026-12-25: one `code` review may be made in several external calls
+
+Status: Accepted (ratified by the owner on 2026-12-25).
+
+One `code` review of a batch may be made in several external calls when its
+whole payload is over `maxPromptBytes`. Each call holds one or more whole
+tickets, everything the single call would hold about them, and the names, goals
+and changed paths of the others. The answers are merged into one report, judged
+once as one review and one attempt. A ticket that alone is over the limit sends
+the whole review to the internal reviewer. Security and Architect reviews are
+not split. No limit changes.
+
+This amends decision 4 and point 1 of the amendment of 2026-12-22, which gave
+the batch one `code` call. The tickets are placed by payload size, so that the
+review takes few calls. A review under the limit stays one call.
+
+**Accepted loss.** A call does not see lines that a ticket of another call
+removed: the snapshot shows only the result of that ticket.
+
+ADR 0012 has the matching amendment.

@@ -48,7 +48,9 @@ function batchCalls({ entries, settlement }) {
     }
   })
   const answered = call => judged.some(entry => entry.provider === 'codex' && entry.reviewer === call.reviewer && entry.briefAttempt === call.attempt)
-  const unanswered = outside.filter(call => call?.call === 'first' && !answered(call)).map(call => (
+  // The calls of one split review are one review.
+  const failed = outside.filter(call => call?.call === 'first' && !answered(call)), reviewOf = call => `${call.reviewer} ${call.attempt}`
+  const unanswered = [...Map.groupBy(failed, reviewOf).values()].map(([call]) => (
     { reviewer: call.reviewer, kind: 'batch', external: true, outcome: 'not-obtained', tokens: externalTokens(ownOf(call.reviewer, call.attempt)), findings: [], low: 0 }))
   return [...calls, ...unanswered]
 }

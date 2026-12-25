@@ -335,11 +335,19 @@ files the tickets expect to change (`expectedPaths`, or the `paths` that are
 files) and that are flagged for that reviewer, judged by the ticket's paths as
 `before` judges them. It warns at 80% of
 `maxPromptBytes` or more, and names the bytes, the limit and the five largest
-files. A payload over the limit goes to the internal reviewer, and after the run
-the batch can no longer be split: split it before. The line never refuses. Not
+files. A Security or Architect payload over the limit goes to the internal
+reviewer, and after the run the batch can no longer be split: split it before. A
+`code` review over the limit is made in several calls, each with whole tickets.
+Only a ticket that alone passes the limit sends it to the internal reviewer, so
+for `code` the sum is that of the ticket with the most bytes, with the ADRs and
+the rule texts that every call carries, and the line names that ticket and both
+figures. The line never refuses. Not
 counted, since a draft does not show them: the diff (up to about 60000
 characters), new files, growth, a file only a folder grant covers, and a file no
-trigger flags that the payload gives whole because the diff left it out. So a
+trigger flags that the payload gives whole because the diff left it out. Nor
+are the parts every call carries besides the ADRs and rule texts: the protocol,
+the tickets' texts, the output of the verification, earlier findings, and the
+held patch of a ticket run again. So a
 batch with no warning can still pass the limit. A file a ticket deletes or moves
 away, a binary file and a file that is not valid UTF-8 are left out, as the
 payload only names them. A file that is a link, or that lies under a linked

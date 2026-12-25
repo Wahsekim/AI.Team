@@ -130,11 +130,11 @@ test('a brief the external reviewer answered is done: its verdict is printed, a 
   // one whose answer was judged and refused, which no variant of the fake reaches: such an answer falls back before a verdict.
   const route = join(f.kit, 'src/router-worker/review-route.mjs'), text = readFileSync(route, 'utf8');
   writeFileSync(route, `${text.replace('export async function routeBrief(', 'async function routed(')}
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync as put } from 'node:fs';
 export async function routeBrief(args) {
   const again = ${JSON.stringify(join(f.base, 'answered'))};
   if (existsSync(again)) return routed({ ...args, testOnly: { ...${JSON.stringify({ setting, base, platform: 'darwin' })}, identify: () => true } });
-  writeFileSync(again, ''); reviewBrief(args);
+  put(again, ''); reviewBrief(args);
   return withEntry({ instance: args.instanceRoot, batch: openBatch(args.teamRoot, args.instanceRoot).batch, reviewer: args.reviewer }, { verdict: lockedIn(args.instanceRoot, () => record(inReview(args), args.reviewer, { refusals: [{ code: 'REVIEW_ITEM_MISSING', detail: 'no item' }], tickets: [], provider: 'codex' })) });
 }
 `);

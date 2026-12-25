@@ -173,5 +173,5 @@ export async function draftRefusals(instance, batch, { testOnlyPlatform } = {}) 
   const briefs = briefLengths(frozen.previews);
   if (!review) return { refusals, briefs };
   const report = estimateReport(reviewOf(batch, review, team.limits.authorizationPerReviewerCall, history, routed?.roles));
-  return { refusals, briefs, review: { ...report, warnings: [...report.warnings, ...payloadWarnings({ productRoot: team.productRoot, batch, review, setting: routed })] } };
+  return { refusals, briefs, review: { ...report, warnings: [...report.warnings, ...payloadWarnings({ instance, productRoot: team.productRoot, batch, review, setting: routed })] } };
 }
