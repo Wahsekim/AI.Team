@@ -29,10 +29,10 @@ export function addTodo(record, item, now) {
 // Closes to-do `id` with no answer, or names one more to-do that took its place.
 export const supersede = (record, id, by, now) => ({ ...record, items: record.items.map(item => item.id !== id ? item : { ...item, doneAt: item.doneAt ?? now, supersededBy: [...new Set([...(item.supersededBy ?? []), by])] }) })
 
-// Why a superseded to-do takes no answer, with the open to-dos that stand in its place now, however often they were replaced.
+// Why a superseded to-do takes no answer, with the open to-dos that stand in its place now, however often they were replaced: the kit gives those that decide the same thing one title.
 export function supersededSaid(record, item) {
   const last = id => { const next = record.items.find(entry => entry.id === id); return next?.supersededBy ? next.supersededBy.flatMap(last) : next ? [next] : [] }
-  const ends = last(item.id), open = openItems(record).filter(entry => ends.some(end => end.id === entry.id || sameSource(end.source, entry.source))).map(entry => entry.id)
+  const ends = last(item.id), open = openItems(record).filter(entry => ends.some(end => end.id === entry.id || (end.source && end.source.kind === entry.source?.kind && end.title === entry.title))).map(entry => entry.id)
   const s = list => list.length > 1 ? 's' : ''
   return `it was superseded by to-do${s(item.supersededBy)} ${item.supersededBy.join(', ')}; ${open.length ? `answer the open one${s(open)}: ${open.join(', ')}` : 'none of its limits waits for an answer'}`
 }

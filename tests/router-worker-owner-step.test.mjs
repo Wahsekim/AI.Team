@@ -165,6 +165,20 @@ test('the command of an output allowance applies with the authorization declined
   assert.deepEqual(changes(f), [[2, `${OUTPUT} 28000`]]);
 });
 
+test('the command of an output allowance above the default authorization applies when the one in force is already enough', async t => {
+  for (const authorization of [263000, 301000]) {
+    const f = live(t); settledAt(f, 'RUN-1', [OUTPUT, 210000, 263000]); setLimits(f, { [TICKET]: authorization });
+    const { to } = reachesTheCode(items(f).find(todo => changeOf(todo) === `${OUTPUT} 263000`));
+    assert.deepEqual([to[OUTPUT], to[TICKET]], [263000, authorization]);
+  }
+});
+
+test('an answer to a superseded to-do names the open one of its limit, also after the one between was declined', async t => {
+  const f = live(t); settledAt(f, 'RUN-1', [TICKET, 200000, 251000]); settledAt(f, 'RUN-2', [TICKET, 210000, 263000]);
+  answerPrompt(f.root, 'todo 2: 1=no'); settledAt(f, 'RUN-3', [TICKET, 240000, 301000]);
+  assert.match(answerPrompt(f.root, 'todo 1: 1=no'), /answer the open one: 3/);
+});
+
 test('the page lists the open to-do of a limit and not the superseded one, and leaves no item out', async t => {
   const f = live(t); settledAt(f, 'RUN-1', [TICKET, 210000, 263000]); settledAt(f, 'RUN-2', [TICKET, 240000, 301000]);
   const read = readTodos(f.root); assert.deepEqual([read.value.map(todo => todo.id), read.leftOut], [[2], undefined]);
@@ -210,6 +224,11 @@ test('a limit an earlier kit bundled takes the value the same settlement propose
   settledAt(g, 'RUN-1', [TICKET, 240000, 301000]); assert.deepEqual(changes(g), [[2, `${TICKET} 301000`]], 'the limit in force is above it');
   const h = live(t); earlier(h, { [REVIEWER]: 401000 }); answerPrompt(h.root, 'todo 1: 1=no'); earlier(h, { [TICKET]: 263000, [REVIEWER]: 401000 });
   settledAt(h, 'RUN-1', [TICKET, 240000, 301000]); assert.deepEqual(changes(h), [[3, `${TICKET} 301000`]]);
+});
+
+test('a number too large to be a limit hides no later proposal', async t => {
+  const f = live(t); earlier(f, { [TICKET]: '9'.repeat(400) }); answerPrompt(f.root, 'todo 1: 1=no');
+  settledAt(f, 'RUN-1', [TICKET, 210000, 263000]); assert.deepEqual(changes(f), [[2, `${TICKET} 263000`]]);
 });
 
 test('a malformed number in an old to-do is skipped, and hides neither a valid no nor the other limit beside it', async t => {
@@ -310,6 +329,12 @@ test('confirming a command starts from the limits a cut-off change confirmed: a 
   setCommands(f, ['npm run new']); writeFileSync(join(f.root, LEFTOVER), f.read('profiles/team-mode.json')); writeFileSync(path, before);
   assert.deepEqual(reachesTheCode(items(f)[0]).to.allowedCommands, ['npm run new', 'npm test']);
   confirm(f, items(f)[0]); assert.deepEqual(allowed(f), ['npm run new', 'npm test']);
+});
+
+test('a limit a cut-off change confirmed is not proposed again below it', async t => {
+  const f = live(t), path = join(f.root, 'profiles/team-mode.json'), before = f.read('profiles/team-mode.json'); earlier(f, { [TICKET]: 263000, [REVIEWER]: 401000 });
+  setLimits(f, { [REVIEWER]: 450000 }); writeFileSync(join(f.root, LEFTOVER), f.read('profiles/team-mode.json')); writeFileSync(path, before);
+  settledAt(f, 'RUN-1', [TICKET, 240000, 301000]); assert.deepEqual(changes(f), [[2, `${TICKET} 301000`]]);
 });
 
 test('confirming a command takes nothing from a cut-off change no ledger line confirmed', async t => {
