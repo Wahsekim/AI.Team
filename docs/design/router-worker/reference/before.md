@@ -254,10 +254,13 @@ call therefore lifts the bound until 10 later
 calls push it out: 290000 tokens on one ticket sets the fixed part to 260000,
 and the reviewer fits one flagged ticket per batch meanwhile. The remedy is
 moving tickets, or the owner raising the authorization. **The typical figure**
-is `typical`. Its fixed part is the median of what each of those calls spent
-less the part per ticket, so one heavy call among ten of the same size does not
-lift it; the figure is never below the default part per ticket for each flagged
-ticket. The warning names it beside the bound. It is the estimate given for the lifecycle entry of
+is `typical`. It is the median of those calls that held as many tickets as the
+batch flags, so one heavy call among several of that size does not lift it and
+calls of other sizes do not pull it. With no call of that size it is read off
+the line, with the median of what each call spent less the part per ticket as
+the fixed part, and never below the default part per ticket for each flagged
+ticket; a single call of a size is then all the evidence there is, heavy or
+not. The warning names it beside the bound. It is the estimate given for the lifecycle entry of
 the call, from which `close` computes the variance. A batch record of an
 earlier kit holds no typical figure, and its `estimate` is given. With history the line
 can also lie under the default at ticket counts above those observed, as the

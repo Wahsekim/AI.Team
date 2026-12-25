@@ -122,10 +122,15 @@ test('one heavy call among ten of one ticket lifts the bound and leaves the typi
   assert.deepEqual(figures(plannedFor(1, ONE_HEAVY)), [330000, 100500]);
 });
 
-test('the typical figure across ticket counts is the middle of the calls, each less the part per ticket', () => {
+test('the typical figure is the middle of the recent calls with as many tickets; with none of that size, the middle line through them all', () => {
   const spanning = calls([1, 90000], [2, 125000], [3, 150000], [4, 175000], [5, 260000]);
-  assert.deepEqual(figures(plannedFor(2, spanning)), [143000, 125000]);
-  assert.deepEqual(figures(plannedFor(4, spanning)), [221000, 203000]);
+  assert.deepEqual(figures(plannedFor(4, spanning)), [221000, 175000]);
+  assert.deepEqual(figures(plannedFor(6, spanning)), [299000, 281000]);
+});
+
+test('calls of other sizes do not pull the typical figure of a size the team has made: mostly two tickets, one of one, one heavy of three', () => {
+  const mixed = calls(...Array.from({ length: 8 }, () => [2, 130000]), [1, 100000], [3, 290000]);
+  assert.deepEqual([1, 2, 3].map(n => figures(plannedFor(n, mixed))[1]), [100000, 130000, 290000]);
 });
 
 test('one larger call of two tickets among calls of one ticket steepens the part per ticket and leaves the typical figure on the calls', () => {
@@ -134,9 +139,9 @@ test('one larger call of two tickets among calls of one ticket steepens the part
   assert.ok(Math.abs(one - 100000) <= 2 && Math.abs(two - 330000) <= 2, `${one}, ${two}`);
 });
 
-test('the typical figure is never below the default part per ticket for each flagged ticket, and is a whole number for an even count of calls', () => {
-  assert.deepEqual(figures(plannedFor(2, calls([1, 10000], [2, 20000], [1, 40000]))), [70000, 60000]);
-  assert.deepEqual(figures(plannedFor(1, calls([1, 100000], [1, 100001]))), [100001, 100001]);
+test('off the sizes the team has made the typical figure is never below the default part per ticket for each flagged ticket, and it is a whole number for an even count of calls', () => {
+  assert.deepEqual(figures(plannedFor(3, calls([1, 10000], [2, 20000], [1, 40000]))), [100000, 90000]);
+  assert.deepEqual(figures(plannedFor(1, calls([1, 90000], [1, 100000], [1, 100001], [1, 330000]))), [330000, 100001]);
 });
 
 test('with one observed call the typical figure is the bound, and with none both are the kit default', () => {

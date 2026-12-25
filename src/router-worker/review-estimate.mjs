@@ -42,6 +42,10 @@ function partsOf(observed) {
   return { fixed: Math.max(0, ...rests), typicalFixed: median(rests), perTicket, basis: 'history' };
 }
 
+// What a call of `tickets` usually costs: the median of the recent calls of that size, which calls of other sizes do not pull;
+// with none of that size, the line, never below the default part per ticket.
+const typicalOf = (observed, tickets, line) => { const sized = observed.filter(call => call.tickets === tickets).map(call => call.tokens); return sized.length ? median(sized) : Math.max(REVIEW_DEFAULT.perTicket * tickets, line); };
+
 const said = entry => `${entry.reviewer}${entry.provider ? ` (external reviewer ${entry.provider}; internal on fallback)` : ''}: ${entry.tickets.length} flagged ticket(s) (${entry.tickets.join(', ')}) are estimated at ${entry.estimate} tokens (${entry.fixed} + ${entry.perTicket} per ticket, ${entry.basis === 'history' ? `from the last ${entry.observations} settled reviewer call(s) of this team` : 'the kit default: no settled reviewer call of this team'})`;
 const fitOf = ({ fixed, perTicket }, authorization) => Math.max(1, Math.ceil((authorization - fixed) / perTicket) - 1);
 
@@ -49,12 +53,12 @@ const fitOf = ({ fixed, perTicket }, authorization) => Math.max(1, Math.ceil((au
 // `over` are the ones at or past the authorization with two flagged tickets or more (one ticket cannot be split by moving tickets), `warnings`
 // the lines for those at 80% of it or more otherwise. `routed`: the roles the frozen setting sends to the external reviewer, whose
 // estimate is the internal reviewer's on a fallback. `estimate` is the bound, which alone decides `over`, `warnings` and what fits;
-// `typical` is what a call of this size usually costs.
+// `typical` is what a call of this size usually costs (typicalOf).
 export function reviewEstimate({ review, tickets, authorization, history, routed = [] }) {
   const reviewers = review.reviewers.map(reviewer => {
     const flaggedIds = tickets.filter(ticket => flagPaths(review, ticket.paths, ticket.declared).required.includes(reviewer)).map(ticket => ticket.id);
     const observed = history.filter(call => call.reviewer === reviewer).slice(-RECENT_CALLS), { fixed, typicalFixed, perTicket, basis } = partsOf(observed);
-    return { reviewer, ...(routed.includes(reviewer) ? { provider: 'codex' } : {}), tickets: flaggedIds, estimate: fixed + perTicket * flaggedIds.length, typical: Math.max(REVIEW_DEFAULT.perTicket * flaggedIds.length, typicalFixed + perTicket * flaggedIds.length), fixed, perTicket, basis, observations: observed.length };
+    return { reviewer, ...(routed.includes(reviewer) ? { provider: 'codex' } : {}), tickets: flaggedIds, estimate: fixed + perTicket * flaggedIds.length, typical: typicalOf(observed, flaggedIds.length, typicalFixed + perTicket * flaggedIds.length), fixed, perTicket, basis, observations: observed.length };
   }).filter(entry => entry.tickets.length);
   const over = reviewers.filter(entry => entry.estimate >= authorization && entry.tickets.length > 1).map(entry => ({ ...entry,
     fit: fitOf(entry, authorization), said: said(entry) }));
