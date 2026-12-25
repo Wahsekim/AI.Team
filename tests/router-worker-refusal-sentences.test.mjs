@@ -211,6 +211,12 @@ test('settle --run of a batch still open in the team names the step that archive
   const cli = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'settle', '--not-metered', 'no meter', '--instance', f.root, '--run', runId], { encoding: 'utf8' });
   assert.equal(cli.status, 2); assert.match(cli.stdout + cli.stderr, /still open in this team/);
   for (const unknown of ['rw-none', runId.toLowerCase(), '../x']) assert.equal(settle(unknown).reason, 'No archived batch of that id');
+  const afterFile = join(f.root, 'rw-batch-after.json'), closed = readFileSync(afterFile, 'utf8');
+  writeFileSync(afterFile, JSON.stringify({ ...JSON.parse(closed), holdAll: true }));
+  const changed = settle(runId).reason;
+  assert.match(changed, /still open in this team\. rw-batch-after\.json was changed, or belongs to another batch: archive it with rw-batch\.mjs abort --instance <instance-root>/); assert.doesNotMatch(changed, /after RESULT\.json|rw-batch\.mjs commit/);
+  assert.ok(refusal(f.commit()).reason.startsWith('rw-batch-after.json was changed, or belongs to another batch.'), 'the words commit gives');
+  writeFileSync(afterFile, closed);
   assert.equal(f.commit().errors, undefined);
   assert.doesNotMatch(settle(runId).reason, /No archived batch/, 'once archived it is found');
 });

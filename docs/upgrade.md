@@ -119,6 +119,7 @@ repository pinned by `kit.lock`. Run everything from the instance root.
 | The heading of the kit's own run in the dashboard | Changes with the kit; no file to edit. It says "on the committed tree" only when the batch's `commit.json` records that tree as verified. Before a commit it reads "Kit run (whole batch)" |
 | Damaged batch records in the dashboard | Changes with the kit; no file to edit. An open `rw-batch.json` that gives the run id of an archived batch and is not the same record is named, and the archived batch stays in the list. Without a `return.json`, a ticket whose journal holds only a prepare is no longer shown at work because of the tool log |
 | The refusal `REVIEW_TRANSCRIPT_NO_OPEN` | Changes with the kit; no file to edit. Same refusal. When the transcript holds a report, it now says that only the Reads before the report's message count |
+| `settle --run` of an open batch whose `rw-batch-after.json` was changed | Changes with the kit; no file to edit. It names `abort`, as `commit` does, where it named `after` |
 
 A Router/Worker team: a batch delivers each worker its role file and the files
 that role defers to, and not `profiles/stack.md`, `profiles/project.md`,
