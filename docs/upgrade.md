@@ -43,10 +43,16 @@ repository pinned by `kit.lock`. Run everything from the instance root.
    worker runs, and the large-output hook, which tells the PM when a Bash or
    Read result was large ([write-boundary.md](design/router-worker/write-boundary.md));
    a registration of an older kit path is replaced. `--dry-run` names what it
-   would register. It also staffs the code reviewer in such a team when it is
+   would register. In a Git work tree it adds to the instance's `.gitignore`
+   the locks the kit makes in the instance root, when no rule covers them
+   (`scripts/ignore-locks.mjs`): commit that change. When the kit's part of
+   what a PM session reads at its start changes in size, a `NOTE - PM wake set`
+   line says by how many estimated tokens and in which files
+   ([context-budget.md](context-budget.md)). It also staffs the code reviewer in such a team when it is
    missing (`scripts/install-code-reviewer.mjs`, below).
    It writes the review entries first, then the engine copy, then the read
-   scope, the team's hooks and its code reviewer, then `kit.lock`.
+   scope, the `.gitignore` lines, the team's hooks and its code reviewer, then
+   `kit.lock`.
    If it fails part-way (`RESULT: PIN-FAILED`), `kit.lock` still names the old
    commit: fix the cause and run it again. Entries already recorded, open or
    ticked, are not added twice. A `.pin-lock` directory serializes runs; remove
@@ -75,6 +81,7 @@ repository pinned by `kit.lock`. Run everything from the instance root.
 | Kit scripts, docs, shared rules, methodologies, `agents/pm.md`, skill packs | Updated with `kit/` |
 | Loop engine copy | Re-copied by `pin-kit.sh`; a locally edited copy is refused |
 | `.ignore`, the read rule in `.claude/settings.json` | Missing lines and the rule added by `pin-kit.sh`; nothing else in either file changes |
+| The kit's locks in `.gitignore` (instance in a Git work tree) | `/.lifecycle.lock/` and `/rw-batch-reviews.json.lock` added by `pin-kit.sh` when no rule covers them; commit the change |
 | The owner-todo hook in `.claude/settings.json` (live Router/Worker team) | Added by `pin-kit.sh` when missing; other hooks kept |
 | The code reviewer (live Router/Worker team) | Staffed once by `pin-kit.sh` when missing: `agents/code.md`, its wrapper, its roster row, its entries in `profiles/team-mode.json`, one line in `reviews/outside.jsonl` |
 | Samples of `agents/lessons-enforced.json` whose check is `rw-batch.mjs plan-check` | Unchanged. `plan-check` now refuses a draft that `before` refuses for its form, or for the team's limits, packages and other profiles. A `passes` sample that is an abbreviated draft, or that names a verification command or a package the team does not have, fails validator check 13 until the sample is corrected. A sample can also start to fail later with no change to it. It fails when its `runId` is one an archived batch now holds: leave `runId` out of the sample. It fails when a folder that `profiles/packages.json` names no longer exists: correct that file. It fails when the owner changed the limits and the sample no longer fits them: correct the sample's commands or estimates. It fails when the sample flags two tickets or more for a reviewer and the settled reviewer calls raise that reviewer's estimate to its authorization: give the sample fewer flagged tickets. Check 13 puts the retired clause back as text while its sample fails; run it again after the correction |
@@ -94,6 +101,8 @@ repository pinned by `kit.lock`. Run everything from the instance root.
 | Plan hints on a goal and on a resumed ticket (live Router/Worker team) | Changes with the kit; no file to edit. `worker-report` now reads the goal too. The new `resumed-red` hints when a resumed ticket whose earlier run ended red is placed after tickets it does not depend on. Neither refuses a batch, and `profiles/plan-checks.json` can set each to `off` |
 | The run id of a finished review (live Router/Worker team) | Changes with the kit; no file to edit. `before` refuses a `runId` in BATCH.json that a periodic, outside or scan review already has |
 | An open periodic review (live Router/Worker team) | Changes with the kit; no file to edit. A reviewer that has its verdict and is due again waits for the next periodic review, so the open one ends. When a review was left open although it waits for no reviewer, `before` now says to end it with `rw-batch.mjs abort --instance .` |
+| Earlier candidates in the brief of a deepening scan (live Router/Worker team) | Changes with the kit; no file to edit. A candidate whose ticket the archive holds as committed is now listed as delivered, with the ticket id. The kit finds the ticket by its `origin`. A ticket committed without one is not found, and its candidate keeps its decision |
+| `periodic-brief` while a smoke is open (live Router/Worker team) | Same refusal. It now names the smoke and says how to end it, and so do the other commands of a review between batches |
 | Other parts of `charter.md`, profiles, roster, role files, ledgers, `CLAUDE.md` | Unchanged; ported by hand from the `REVIEW` list |
 | `agents/pm.local.md` (the team's band rows and PM rules) | Never overwritten; an instance without it copies `kit/agents/pm.local.template.md` once, as `pin-kit.sh` notes |
 | Dashboard quota band | Unchanged; in an instance that never answered, the PM asks the owner once, then runs `kit/scripts/quota-statusline.mjs install` or `decline` (`docs/dashboard.md`, "Quota") |

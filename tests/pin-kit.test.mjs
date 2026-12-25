@@ -305,3 +305,48 @@ test('a change of the kit\'s batch review protocol lists the team\'s own copy of
     assert.deepEqual(itemsFor(await reviewOf(root), seed), ['agents/router-worker-review.md'])
   })
 })
+
+const wakeLines = out => out.split('\n').filter(line => line.includes('PM wake set'))
+test('a pin prints by how much the kit\'s part of the PM wake set changes, as the context budget counts it, and nothing when it does not', async () => {
+  await withUpgradeableInstance(async ({ upstream, root, kit }) => {
+    const next = async (files, name) => { await release(upstream, files, name); await git(kit, 'pull', '-q', '--ff-only') }
+    await next({ 'agents/pm.md': 'x'.repeat(408), 'charter.template.md': 'y'.repeat(4000) }, 'v2')
+    const grown = /^NOTE - PM wake set: the kit's part of what a PM session reads at its start grows by ~100 tokens, from ~(\d+) to ~(\d+) \(agents\/pm\.md \+100\)/
+    const planned = await pin(root, '--dry-run')
+    assert.equal(planned.code, 0, planned.out); assert.match(wakeLines(planned.out).join('\n'), grown, 'a dry run says it too')
+    const { code, out } = await pin(root)
+    assert.equal(code, 0, out); assert.equal(wakeLines(out).length, 1, out)
+    const [, was, now] = grown.exec(wakeLines(out)[0]); assert.equal(now - was, 100, 'the charter is the instance\'s own file and is not counted')
+    await next({ 'agents/pm.md': 'x'.repeat(208), 'docs/other.md': 'z'.repeat(400) }, 'v3')
+    assert.match(wakeLines((await pin(root)).out).join('\n'), /shrinks by ~50 tokens, from ~\d+ to ~\d+ \(agents\/pm\.md -50\)/)
+    await next({ 'docs/other.md': 'z'.repeat(800) }, 'v4')
+    const same = await pin(root); assert.match(same.out, /RESULT: KIT-PINNED/); assert.deepEqual(wakeLines(same.out), [])
+    await next({ 'decisions/README.md': 'd'.repeat(80) }, 'v5')
+    assert.match(wakeLines((await pin(root)).out).join('\n'), /grows by ~20 tokens, .*\(decisions\/README\.md \+20\)/, 'a file the old pin did not hold counts whole')
+    await next({ 'decisions/README.md': 'd'.repeat(40), 'agents/pm.md': 'x'.repeat(248) }, 'v6')
+    assert.match(wakeLines((await pin(root)).out).join('\n'), /changes and stays at ~\d+ tokens \((?=.*agents\/pm\.md \+10).*decisions\/README\.md -10/, 'growth and shrinkage of the same size are both named')
+  })
+})
+
+const LOCKS = ['.lifecycle.lock/1.x', 'rw-batch-reviews.json.lock/1.x']
+const unignored = root => Promise.all(LOCKS.map(path => git(root, 'check-ignore', '-q', path).then(() => null, () => path))).then(found => found.filter(Boolean))
+test('the locks the kit makes in the instance root are kept out of Git: at bootstrap, at the next pin of an older instance, and in the kit\'s own .gitignore', async () => {
+  assert.deepEqual(await unignored(fileURLToPath(new URL('../', import.meta.url))), [])
+  await withUpgradeableInstance(async ({ root, kit }) => {
+    assert.match((await pin(root)).out, /RESULT: KIT-PIN-UNCHANGED/)
+    await assert.rejects(readFile(join(root, '.gitignore')), 'outside a Git work tree nothing is written')
+    await git(root, 'init', '-q'); await writeFile(join(root, '.gitignore'), 'node_modules/')
+    const planned = await pin(root, '--dry-run')
+    assert.match(planned.out, /PLAN - \.gitignore: would add \/\.lifecycle\.lock\/, \/rw-batch-reviews\.json\.lock\n/)
+    assert.equal(await readFile(join(root, '.gitignore'), 'utf8'), 'node_modules/', 'a dry run writes nothing')
+    const { code, out } = await pin(root)
+    assert.equal(code, 0, out); assert.match(out, /ignored: added \/\.lifecycle\.lock\/ [^]*RESULT: KIT-PIN-UNCHANGED/)
+    assert.deepEqual(await unignored(root), [])
+    const text = 'node_modules/\n/.lifecycle.lock/\n/rw-batch-reviews.json.lock\n'
+    assert.equal(await readFile(join(root, '.gitignore'), 'utf8'), text)
+    const again = await pin(root); assert.doesNotMatch(again.out, /gitignore/); assert.equal(await readFile(join(root, '.gitignore'), 'utf8'), text)
+    const fresh = join(root, '../fresh'); await mkdir(fresh); await git(fresh, 'init', '-q'); await exec('git', ['clone', '-q', kit, join(fresh, 'kit')])
+    await exec('bash', [BOOTSTRAP, '--mode', 'specialist', '--allow-deprecated-specialist', '--project-name', 'Demo', '--roles', 'backend', fresh])
+    assert.deepEqual(await unignored(fresh), [])
+  })
+})

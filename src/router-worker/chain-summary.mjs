@@ -1,4 +1,4 @@
-import { ARCHIVE, VERDICTS_FILE, readJSON } from './batch-files.mjs';
+import { ARCHIVE, VERDICTS_FILE } from './batch-files.mjs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shellWord } from './batch-limits.mjs';
@@ -50,7 +50,7 @@ const SAID = {
     + `${record.failedAtBrief?.length ? `; ${record.failedAtBrief.length} command(s) failed at a brief` : ''}`,
   commit: ({ commit: { record } }) => `${listed(record.commits.map(item => `${item.ticket} ${item.sha.slice(0, 8)}`))} on ${record.branch}`
     + `; committed tree ${record.verification.committedTree}; left in the work tree: ${record.left.length} path(s)`,
-  measure: (s, o, ran) => ran ? `${readJSON(ran.out)?.subagents?.length ?? 'unknown'} agent(s) measured` : 'its usage is in the settlement',
+  measure: (s, o, ran) => ran ? `${ran.meter?.subagents?.length ?? 'unknown'} agent(s) measured` : 'its usage is in the settlement',
   settle: ({ settlement: { record } }) => record.stage === 'batch-not-metered' ? `marked not metered: ${record.reason}`
     : `status ${record.status}; ${listed(record.tickets.map(item => `${item.ticket} ${item.spentTokens} of ${item.authorizedTokens}`))}`
       + `; review ${record.reviewCost} token(s); findings ${listed(record.findings.map(item => item.code))}`,

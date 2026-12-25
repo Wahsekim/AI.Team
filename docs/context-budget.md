@@ -29,7 +29,8 @@ malformed file fails the run.
 `scripts/validate-team.sh` runs this measurement in a deployed two-root
 instance (check `context-budget`), so it runs at every PM wake. A set over its
 budget is a WARN naming the overage and the largest file the instance owns in
-that set, never a FAIL.
+that set, never a FAIL. `scripts/pin-kit.sh` prints by how much an upgrade
+changes the kit's part of the PM wake set.
 
 ## Measured baseline (2026-07-16, fresh kit)
 

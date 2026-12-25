@@ -4,7 +4,8 @@ import { lockedIn } from './claim-lock.mjs';
 import { Refusal } from './batch-record.mjs';
 
 // At the root: a root with no agents/ folder is refused by the reader of the ledger, which says what is missing.
-const LOCKED = '.lifecycle', EARLIER = '.reconcile-lock';
+export const LOCKED = '.lifecycle';
+const EARLIER = '.reconcile-lock';
 // A hold takes milliseconds. Two claims made at once both withdraw, so a writer that did not wait could refuse with nobody inside.
 const WAIT_MS = 5000;
 

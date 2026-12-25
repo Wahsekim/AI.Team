@@ -33,12 +33,12 @@ export const linksOf = (product, paths) => Object.fromEntries(paths.filter(path 
 
 // A flagged path of a brief (its `content` digests and `links`) as the Read tool takes it: a link or a deleted path is not
 // opened, a binary file or one misnamed as media cannot be, a text file too large is judged from its diff, media is read once,
-// and each line of text is read, in ranges of `limit` lines when one Read would be too long.
-export function readingOf(product, { content, links = {} }, path) {
+// and each line of text is read, in ranges of `limit` lines when one Read would be too long. `given`: the file's bytes, when the caller has them.
+export function readingOf(product, { content, links = {} }, path, given) {
   const absolute = join(product, path);
   if (Object.hasOwn(links, path)) return { path, absolute, kind: 'link', target: links[path] };
   if (content[path] === null) return { path, absolute, kind: 'deleted' };
-  const bytes = readFileSync(absolute), media = MEDIA.find(([name]) => name.test(path));
+  const bytes = given ?? readFileSync(absolute), media = MEDIA.find(([name]) => name.test(path));
   if (media) return { path, absolute, kind: media[1](bytes.subarray(0, 12).toString('latin1'), bytes) ? 'media' : 'misnamed' };
   if (bytes.subarray(0, PROBE).includes(0)) return { path, absolute, kind: 'binary' };
   if (bytes.length > WHOLE_BYTES) return { path, absolute, kind: 'large', size: bytes.length };

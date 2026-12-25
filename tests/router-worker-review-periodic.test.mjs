@@ -356,7 +356,11 @@ test('a smoke batch opens, runs and settles while a periodic review is open, and
   const { open, after, guardianBrief } = await runBatch(f, [smoke(1)], edits([NOTE]));
   assert.deepEqual(Object.keys(after.reviews), ['code'], 'the smoke has its own review');
   const rows = smokeReviewed(f, 'SMOKE-1');
-  assert.match(refusal(f.periodic('security', dispatched)).reason, /A batch is open/, 'the periodic review is judged once the smoke is over');
+  for (const refused of [f.periodic('security', dispatched), f.periodicBrief('architect')])
+    assert.equal(refusal(refused).reason, `A batch is open, the smoke ${open.runId}; the periodic review goes on once the smoke is over. Finish its steps up to commit, or end it with: rw-batch.mjs abort --instance <instance-root>`);
+  const kept = f.read('rw-batch.json'), { runId, ...rest } = JSON.parse(kept); writeFileSync(join(f.root, 'rw-batch.json'), JSON.stringify(rest));
+  assert.match(refusal(f.periodicBrief('architect')).reason, /^A batch is open; the periodic review runs between batches/, 'a changed record names no smoke');
+  writeFileSync(join(f.root, 'rw-batch.json'), kept);
   assert.deepEqual([f.state(), readBoundary(f.root).runId, reviewersHeld(f)], ['review', open.runId, DENIED], 'the smoke is in review');
   assert.equal(f.resolve().errors, undefined);
   assert.equal(f.read(BOUNDARY), before, 'the end of the smoke\'s reviews gives the boundary back');

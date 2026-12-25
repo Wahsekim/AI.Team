@@ -81,7 +81,7 @@ const detailOf = (o, warned) => (step, s, { ran, stop }) => {
     warned.push(...[warning, ...disposal].filter(Boolean).map(text => clip(text, 400))); marks.push(...warned.map(text => `commit warned: ${text}`));
   }
   if (step.stop === FROM_OUTPUT && ran) {
-    const unsaid = (readJSON(ran.out)?.subagents ?? []).filter(row => typeof row.finished !== 'boolean' && row.entries !== 0).map(row => row.agentId);
+    const unsaid = (ran.meter?.subagents ?? []).filter(row => typeof row.finished !== 'boolean' && row.entries !== 0).map(row => row.agentId);
     if (unsaid.length) marks.push(`${step.name} warned: the runtime does not say whether these agents finished, so make sure of it: ${someOf(unsaid, 8, shown(ran.out))}`);
     if (others.length) marks.push(`${others.length} unfinished agent(s) of other workflows of the session left out: ${shown(ran.out)} lists them`);
     more.words = ran.words.filter(line => !line.startsWith('WARN - partial?:') && !others.some(row => line.startsWith(`WARN - partial: agent ${row.agentId} `)));

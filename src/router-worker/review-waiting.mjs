@@ -1,3 +1,5 @@
+import { plain } from './batch-files.mjs';
+
 // The end of the refusal of `before` while a review between batches is open: each reviewer waited for, with its command.
 // `waits`: { reviewer, flag, briefed }; `byCommit`: the brief command of this review takes --commit. Which commits the PM named
 // is in no record, so the text gives both forms and names no commit.
@@ -18,3 +20,8 @@ export function nextText({ name, label, still: word }, flag, still, again) {
   if (still.length) return `Still ${word}: ${still.join(', ')}; ${brief}`;
   return `The ${label} is over; ${again.length ? `due again, in a new one: ${again.join(', ')}; ${brief}` : 'the next batch may open'}`;
 }
+
+// The refusal of a review between batches while a batch is open: `batch` is its record, `isSmoke` tells a smoke.
+export const batchOpenText = (label, batch, isSmoke) => isSmoke(batch)
+  ? `A batch is open, the smoke ${plain(batch.runId)}; the ${label} goes on once the smoke is over. Finish its steps up to commit, or end it with: rw-batch.mjs abort --instance <instance-root>`
+  : `A batch is open; the ${label} runs between batches, once the batch is committed or aborted`;

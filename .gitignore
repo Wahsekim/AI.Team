@@ -16,6 +16,9 @@
 .claude/settings.local.json
 # Account plan usage sampled by scripts/quota-statusline.mjs
 .claude/quota.json
+# Locks of running kit commands (src/router-worker/claim-lock.mjs)
+/.lifecycle.lock/
+/rw-batch-reviews.json.lock
 # Owner to-do record written by scripts/owner-todo.mjs: the commands of one machine
 /owner-todo.json
 # What the helper session hands back to the PM (scripts/helper.mjs --handback)
