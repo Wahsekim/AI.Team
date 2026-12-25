@@ -50,8 +50,11 @@ leaves out `author`, `tokenizer` and their forms by `exceptWord`. Any other word
 that holds a sensitive one is flagged, so an unknown compound still brings the
 review. `tokenization` is left out because in file paths it is mostly
 text processing: a team that handles payment tokens declares those paths in
-`sensitivePaths`. A team uses `exceptWord` in its own triggers for its own
-harmless words; it cannot add one to a kit trigger.
+`sensitivePaths`, which is written in every batch. A trigger in
+`profiles/review.json` with `security` as reviewer and those paths as `glob`
+patterns stands for every batch: each changed file that matches is flagged
+for Security. A team uses `exceptWord` in its own triggers for its own harmless
+words; it cannot add one to a kit trigger.
 
 - **"before"** refuses a batch when `profiles/review.json` is missing or not
   valid, and says how to fix it. It freezes the merged list with its digest

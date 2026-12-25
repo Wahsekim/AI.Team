@@ -200,7 +200,7 @@ export function evidenceOf({ transcript, text, projectsRoot, wrapper, reviewer, 
     gap('REVIEW_BRIEF_NOT_FOUND', `The transcript's prompt does not carry brief attempt ${brief.attempt} (${brief.briefDigest}) unchanged, and its Reads of ${plain(briefFile)} do not return that brief through its briefDigest line`);
   const short = flaggedOf(brief, product).map(file => { const mine = reads.filter(read => read.path === file.absolute); return { ...file, from: file.kind === 'media' ? (mine.length ? null : 1) : uncovered(mine.map(read => read.range).filter(Boolean), file.lines) }; })
     .filter(file => file.from !== null);
-  if (short.length) gap('REVIEW_TRANSCRIPT_NO_OPEN', `The Reads in the transcript do not cover ${short.map(file => file.kind === 'media' ? `${plain(file.absolute)}, which no Read opened` : `${plain(file.absolute)} from line ${file.from} of ${file.lines}`).join(', ')}. ${READ_RULE}`);
+  if (short.length) gap('REVIEW_TRANSCRIPT_NO_OPEN', `The Reads in the transcript${report ? " before the report's message, the only ones that count," : ''} do not cover ${short.map(file => file.kind === 'media' ? `${plain(file.absolute)}, which no Read opened` : `${plain(file.absolute)} from line ${file.from} of ${file.lines}`).join(', ')}. ${READ_RULE}`);
   if (!report) gap('REVIEW_NO_REPORT', none);
   return { refusals, agentType, report, file: real ?? resolve(transcript) };
 }
