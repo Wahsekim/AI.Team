@@ -108,19 +108,22 @@ function hunksOf(root, base, path) {
   return own.some(line => line.startsWith('Binary files ')) ? null : first < 0 ? [] : own.slice(first);
 }
 
-const cutHead = (line, room = MAX_CHARS) => line.length <= room ? line : `${line.slice(0, room - CUT.length)}${CUT}`;
-// The added line that replaced each removed one, by index: a run of removed lines pairs in order with as many added ones after it.
-function pairsOf(lines) {
-  const pairs = [];
-  let removed = [], added = [];
-  const close = () => { if (removed.length === added.length) pairs.push(...removed.map((at, n) => [at, added[n]])); removed = []; added = []; };
-  lines.forEach((line, at) => {
-    if (line.startsWith('\\')) return; // "\ No newline at end of file" stands between the two lines of a pair
-    if (line.startsWith('+')) { added.push(at); return; }
-    if (added.length || !line.startsWith('-')) close();
-    if (line.startsWith('-')) removed.push(at);
-  });
-  close();
+// The places a text may be cut at, around an index: the start of the character (grapheme) it falls in, and the end.
+function boundsOf(text) {
+  const clusters = CLUSTERS.segment(text);
+  return { from: at => at <= 0 ? 0 : clusters.containing(at)?.index ?? text.length,
+    to: at => { const found = clusters.containing(at); return !found ? text.length : found.index === at ? at : found.index + found.segment.length; } };
+}
+function countOf(text) { let count = 0; for (const _ of CLUSTERS.segment(text)) count += 1; return count; }
+const cutHead = (line, room = MAX_CHARS) => line.length <= room ? line : `${line.slice(0, boundsOf(line).from(room - CUT.length))}${CUT}`;
+// The added line that replaced each removed one before `limit`, by index: a run of removed lines pairs in order with as many added ones after it.
+function pairsOf(lines, limit) {
+  const pairs = [], after = (at, mark) => { while (lines[at]?.startsWith(mark)) at += 1; return at; };
+  for (let at = 0; at < limit;) {
+    const removed = at, end = after(removed, '-'), added = after(end, '\\'), next = after(added, '+'); // "\ No newline at end of file" stands between the two lines of a pair
+    if (end - removed === next - added) for (let n = 0; removed + n < Math.min(end, limit); n += 1) pairs.push([removed + n, added + n]);
+    at = Math.max(next, at + 1);
+  }
   return pairs;
 }
 // Where two texts differ, as `[start, end]` in each: cell by cell when both have as many `|`, else from the first difference to the last.
@@ -139,39 +142,39 @@ function spansOf(before, after) {
   });
   return spans;
 }
-// The parts of a text to show, in order: its head and each span with its context, widened to whole characters; parts a mark would not separate are one.
+// The parts of a text to show, in order: its head and each span with its context, widened to whole characters; shared text no longer than its mark is shown.
 function partsOf(text, spans, context) {
-  const clusters = CLUSTERS.segment(text), parts = [];
-  const from = at => at <= 0 ? 0 : clusters.containing(at)?.index ?? text.length;
-  const to = at => { const found = clusters.containing(at); return !found ? text.length : found.index === at ? at : found.index + found.segment.length; };
+  const { from, to } = boundsOf(text), parts = [];
   for (const [start, end] of [[0, from(HEAD)], ...spans.map(([first, last]) => [from(first - context), to(last + context)])]) {
     const last = parts.at(-1);
     if (last && start - last[1] <= CUT.length + 1) parts.splice(-1, 1, [last[0], Math.max(last[1], end)]); else parts.push([start, end]);
   }
+  const [start, end] = parts.at(-1);
+  if (text.length - end <= CUT.length) parts.splice(-1, 1, [start, text.length]);
   return { text, parts, from };
 }
 const whole = ({ text, parts }) => `${parts.map(([start, end]) => text.slice(start, end)).join(`${CUT} `)}${parts.at(-1)[1] < text.length ? CUT : ''}`;
 // The parts as far as they fit, for changed text wider than the room.
 function clipped({ text, parts, from }, room) {
-  const mark = count => ` [cut: ${count} characters not shown]`, budget = room - mark(text.length).length;
+  const mark = count => ` [cut: ${count} characters not shown]`, total = countOf(text), budget = room - mark(total).length;
   let out = '', shown = 0;
   for (const [start, end] of parts) {
     const lead = out ? `${CUT} ` : '', stop = Math.min(end, from(Math.min(end, start + budget - out.length - lead.length)));
-    if (stop > start) { out += lead + text.slice(start, stop); shown += stop - start; }
+    if (stop > start) { out += lead + text.slice(start, stop); shown += countOf(text.slice(start, stop)); }
     if (stop < end) break;
   }
-  return out + mark(text.length - shown);
+  return out + mark(total - shown);
 }
-// The lines of one hunk text, each within the width: a line that was replaced is cut around what changed, any other at its head.
-export function fitHunk(lines) {
-  const out = lines.map(line => cutHead(line)), room = MAX_CHARS - 1;
-  for (const pair of pairsOf(lines)) {
+// The first `limit` lines of one hunk text, each within the width: a line that was replaced is cut around what changed, any other at its head.
+export function fitHunk(lines, limit = lines.length) {
+  const room = MAX_CHARS - 1, out = lines.slice(0, limit).map(line => line.slice(0, 1) + cutHead(line.slice(1), room));
+  for (const pair of pairsOf(lines, limit)) {
     const texts = pair.map(at => lines[at].slice(1)), wide = [0, 1].filter(side => texts[side].length > room);
-    if (!wide.length || texts[0] === texts[1]) continue;
+    if (!wide.some(side => pair[side] < limit) || texts[0] === texts[1]) continue;
     const spans = spansOf(...texts), at = (side, context) => partsOf(texts[side], spans[side], context);
     const fits = (side, context) => whole(at(side, context)).length <= room;
     const shared = CONTEXTS.find(context => wide.every(side => fits(side, context)));
-    for (const side of wide) {
+    for (const side of wide.filter(one => pair[one] < limit)) {
       const context = shared ?? CONTEXTS.find(own => fits(side, own));
       out[pair[side]] = lines[pair[side]][0] + (context === undefined ? clipped(at(side, OVERFLOW_CONTEXT), room) : whole(at(side, context)));
     }
@@ -195,8 +198,10 @@ export function changeLines({ root, base, preexisting = [], words = [], scopes =
     const hunks = found === 'text' ? hunksOf(root, base, change.path) : [], kind = hunks === null ? 'binary' : hunks === undefined ? 'unreadable' : found;
     const name = `${change.status} ${change.path}`, mark = MARKS[kind] ? ` (${MARKS[kind]})` : '';
     inventory.push(`${fit(name, MAX_CHARS - mark.length)}${mark}`);
-    const printed = hunks?.length ? [`diff ${change.path}`, ...hunks] : [], fitted = fitHunk(printed);
-    printed.forEach((line, n) => { if (patch.length < MAX_LINES) patch.push(counted(line, fitted[n])); else more += 1; });
+    if (!hunks?.length) continue;
+    const left = MAX_LINES - patch.length, shown = left ? [fit(`diff ${change.path}`), ...fitHunk(hunks, left - 1).map((line, n) => counted(hunks[n], line))] : [];
+    patch.push(...shown);
+    more += 1 + hunks.length - shown.length;
   }
   const hidden = unseen.filter(path => within(path) && eligible.has(path)), listed = words.map(word => `'${word}'`).join(' ');
   const scope = !words.length ? 'every eligible path' : listed.length > MAX_SCOPE ? `${words.length} paths or globs` : listed;

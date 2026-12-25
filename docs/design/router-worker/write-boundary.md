@@ -187,9 +187,11 @@ line says how many were not shown; a line over 300 characters is cut and
 marked `[cut]`, and a last line counts those. A line that was replaced (a run
 of removed lines followed by as many added ones, paired in order) is cut
 around what changed: it shows its head and the changed text with some context,
-and `[cut]` leaves out text both lines share. Where the changed text itself
-does not fit, the line shows its start and ends in
-`[cut: N characters not shown]`. Any other line is cut at its head. "No path changed" is said only when
+and `[cut]` leaves out text both lines share, unless that text is no longer
+than the mark. Where the changed text itself does not fit, the line shows its
+start and ends in `[cut: N characters not shown]`. Any other line is cut at
+its head. No cut splits a character, and N counts whole characters as a reader
+does (an emoji or an accented letter is one). "No path changed" is said only when
 no path changed, in the scope when one is given. Git runs with the scrubbed environment of the other
 kit calls, literal pathspecs after `--`, no external diff, no textconv, no
 color and no rename detection. A clean filter the product's own Git
