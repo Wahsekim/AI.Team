@@ -28,7 +28,7 @@ const accepted = (scans, id) => scans.find(line => line.id === id && line.outcom
 const ids = line => line.candidates.map(item => item.id).join(', ');
 
 export function decisionLines(instance) {
-  let text; try { text = readFileSync(join(instance, DECISIONS_FILE), 'utf8'); } catch { return []; }
+  let text; try { text = readFileSync(join(instance, DECISIONS_FILE), 'utf8'); } catch (error) { need(error?.code === 'ENOENT', `${DECISIONS_FILE} could not be read (${error?.code})`); return []; }
   const kept = text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } });
   // A number JSON reads and the seal cannot write (1e999) is a changed line like any other.
   const whole = line => { try { return intact(line, STAGE); } catch { return false; } };

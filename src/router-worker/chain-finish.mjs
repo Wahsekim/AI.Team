@@ -11,11 +11,12 @@ import { stepsOf, FROM_OUTPUT } from './chain-steps.mjs';
 import { clip, shown, typed, within } from './chain-summary.mjs';
 import { walk } from './chain-walk.mjs';
 import { passable } from './chain-ways.mjs';
+import { stepsStanding } from './upkeep.mjs';
 import { KitError } from './kit-error.mjs';
 
 // `finish`: the steps from the reviewers' answers to the settlement, each run as the command a PM types.
 const REVIEW = /^([a-z][a-z0-9-]*)=(\S+)$/;
-const LONG_ROOT = 100;
+const LONG_ROOT = 100, TOLD = 6;
 
 function parse(words) {
   const { delivery, argv } = deliveryIn(words) ?? {};
@@ -80,6 +81,10 @@ const detailOf = (o, warned) => (step, s, { ran, stop }) => {
     const { warning, disposal = [] } = readJSON(ran.out) ?? {};
     warned.push(...[warning, ...disposal].filter(Boolean).map(text => clip(text, 400))); marks.push(...warned.map(text => `commit warned: ${text}`));
   }
+  if (step.name === 'settle' && ran) {
+    const { ownerTodo = [] } = readJSON(ran.out) ?? {};
+    marks.push(...ownerTodo.slice(0, TOLD).map(text => `settle says: ${clip(text, 400)}`), ...(ownerTodo.length > TOLD ? [`settle says ${ownerTodo.length - TOLD} more on the owner to-dos: ownerTodo in ${shown(ran.out)}`] : []));
+  }
   if (step.stop === FROM_OUTPUT && ran) {
     const unsaid = (ran.meter?.subagents ?? []).filter(row => typeof row.finished !== 'boolean' && row.entries !== 0).map(row => row.agentId);
     if (unsaid.length) marks.push(`${step.name} warned: the runtime does not say whether these agents finished, so make sure of it: ${someOf(unsaid, 8, shown(ran.out))}`);
@@ -105,7 +110,7 @@ function yoursOf(s, o, warned) {
   const root = shellWord(shown(o.root)), line = (command, rest) => `  ${typed(['rw-batch.mjs', command])} --instance ${root} --run ${s.runId}${rest}`;
   const commit = s.commit.record, { upkeep } = s.settlement.record, last = s.delivery.record?.state;
   const calls = reviewCallsOf(o.root, s), unwritten = unwrittenLines(calls, s.runId, o.root), entries = calls.filter(call => !call.external && call.entry !== 'closed').map(call => `${call.reviewer} attempt ${call.attempt} (${call.entry})`);
-  const next = [upkeep?.next ?? []].flat().map(text => `  ${text}`);
+  const next = stepsStanding(upkeep).map(text => `  ${text}`);
   const deliver = last ? [`delivery: ${last} is on record`, ...yoursNext(s, more => lineOf(s, o, o.past, more))] : !awaitsPush(s) ? []
     : [`push ${commit.branch} if the owner approved it, git fetch, then:`, `  ${lineOf(s, o, o.past, ' --pushed "<remote>/<branch>"')}`];
   return [...(warned.length ? ['what commit warned of:', ...warned.map(text => `  ${text}`)] : []), ...escalatedLine(s, o), ...(entries.length ? [`lifecycle entries of reviewer calls that are not closed (lifecycle-entry.mjs): ${entries.join(', ')}`] : []),
