@@ -51,6 +51,17 @@ test('a to-do holds the lock unless its blocks are one note marked as holding no
   assert.match(html.get('4'), /<span class="todo-blocks">Blocks Every command of the team<\/span>/)
 })
 
+test('a "Nothing waits" note an earlier kit wrote without the flag shows no lock and is not announced as blocking', () => {
+  const EARLIER = ['Nothing waits: the next batch runs under the limits as they are', 'Nothing waits: the next batch runs either way']
+  const html = items(page(EARLIER.map((note, at) => todo(at + 1, { blocks: [{ note }] }))))
+  for (const [at, note] of EARLIER.entries()) {
+    const id = String(at + 1), [head, detail] = html.get(id).split('class="todo-detail"')
+    assert.deepEqual([LOCK.test(head), LOCK.test(detail), holdsWork(todo(at + 1, { blocks: [{ note }] }))], [false, false, false], note)
+    assert.ok(html.get(id).includes(`<span class="todo-blocks">${note}</span>`), 'the note stands without "Blocks" before it')
+    assert.doesNotMatch(detail, /Blocked until done/)
+  }
+})
+
 test('a note may say that nothing waits, and only a note may', () => {
   assert.deepEqual(checkItem({ ...INPUT, blocks: [{ note: ' later ', waits: false }] }).blocks, [{ note: 'later', waits: false }])
   for (const blocks of [[{ note: 'later', waits: false }, { ticket: 'T-1', step: 'exec' }], [{ step: 'review' }, { note: 'later', waits: false }], [{ note: 'later', waits: false }, { note: 'the next batch' }]])
