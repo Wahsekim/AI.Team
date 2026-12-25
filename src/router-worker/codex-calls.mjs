@@ -6,7 +6,7 @@ import { adapterOf, resolveExecutable, trusted, manifestOf, UUID } from './codex
 import { openFiles, runProcess, judge } from './codex-process.mjs';
 import { launchEnv, prepareHome, placeFoldersProblem } from './codex-home.mjs';
 import { reviewPaths, stateProblem, callOf, recordCall, settleCall, earlierResult, sealOf, sealHolds, sealGrew } from './external-call-state.mjs';
-import { answered, internal, unaccepted, refusalOf, refusedFirst, NO_USAGE } from './external-call-shapes.mjs';
+import { answered, internal, unaccepted, refusalOf, refusedFirst, NOTHING_SPENT } from './external-call-shapes.mjs';
 
 // ADR 0012 decisions 18 and 22: the first call of an external review and its one continuation. Each call is launched at
 // most once: the launch is recorded durably before the spawn, and a recorded call with no result when the kit comes back
@@ -21,9 +21,9 @@ const limits = input => ({ timeoutSeconds: input.timeoutSeconds, stallSeconds: i
 
 async function launch({ input, paths, files, argv, adapter, executable, kind, entry, baseline }) {
   const trust = trusted(input.pin, input.testOnlyIdentify);
-  if (trust.path !== executable.path || trust.sha256 !== executable.sha256) return { failure: 'executable', detail: trust.problem ?? `${executable.path} changed since it was checked`, usage: NO_USAGE };
+  if (trust.path !== executable.path || trust.sha256 !== executable.sha256) return { failure: 'executable', detail: trust.problem ?? `${executable.path} changed since it was checked`, usage: NOTHING_SPENT };
   const folders = placeFoldersProblem(paths);
-  if (folders) return { failure: 'executable', detail: folders, usage: NO_USAGE };
+  if (folders) return { failure: 'executable', detail: folders, usage: NOTHING_SPENT };
   const deadline = Date.now() + input.timeoutSeconds * 1000;
   recordCall(input.instance, idsOf(input), kind, { ...entry, argv, payload: { sha256: input.payload.sha256, bytes: input.payload.bytes }, startedAt: new Date().toISOString() });
   mkdirSync(paths.root, { recursive: true, mode: 0o700 });
@@ -79,9 +79,9 @@ export async function firstCall(input) {
   if (earlier) return earlierResult({ instance, ids, kind: 'first', earlier });
   const settle = (result, sealed = {}) => { settleCall(instance, ids, 'first', { result, ...sealed }, result.later === 'internal' ? result.failure : null); return result; };
   const refused = prepareHome({ home, paths });
-  if (refused) return settle(internal(refused.failure, refused.detail));
+  if (refused) return settle(internal(refused.failure, refused.detail, NOTHING_SPENT));
   const executable = resolveExecutable({ pin: input.pin, env: launchEnv({ home, paths }), testOnlyIdentify: input.testOnlyIdentify });
-  if (!executable.usable) return settle(internal('executable', executable.detail));
+  if (!executable.usable) return settle(internal('executable', executable.detail, NOTHING_SPENT));
   const adapter = adapterOf(executable), argv = adapter.first({ dir: paths.snapshot, schema: files.schema, last: files.last });
   const judged = await launch({ input, paths, files, argv, adapter, executable, kind: 'first', entry: { briefDigest: input.briefDigest, executable: manifestOf(executable) } });
   const result = firstOf(judged, files, input.validate);
@@ -112,22 +112,23 @@ export async function continueCall(input) {
   const first = callOf(instance, ids, 'first');
   if (first?.result?.outcome !== 'answered') throw new KitError('A continuation follows an answered first call of the same review');
   const settle = result => { settleCall(instance, ids, 'second', { result }); return result; };
+  const refuse = (condition, detail, more) => settle(unaccepted(condition, detail, { ...more, usage: NOTHING_SPENT }));
   const adapter = adapterOf(first.executable), session = first.result.session, seal = first.seal;
-  if (!UUID.test(session)) return settle(unaccepted('thread', 'the first call\'s session id is not a UUID'));
-  if (!seal) return settle(unaccepted('store', first.sealProblem ?? 'no seal was recorded after the first call'));
-  if (session !== seal.thread) return settle(unaccepted('store', 'the session recorded for the first call is not the thread its seal names'));
+  if (!UUID.test(session)) return refuse('thread', 'the first call\'s session id is not a UUID');
+  if (!seal) return refuse('store', first.sealProblem ?? 'no seal was recorded after the first call');
+  if (session !== seal.thread) return refuse('store', 'the session recorded for the first call is not the thread its seal names');
   const refused = prepareHome({ home, paths });
-  if (refused) return settle(unaccepted('call', refused.detail, { failure: refused.failure }));
+  if (refused) return refuse('call', refused.detail, { failure: refused.failure });
   const trust = trusted(input.pin, input.testOnlyIdentify);
-  if (trust.problem || trust.sha256 !== first.executable.sha256) return settle(unaccepted('call', 'the executable is not the one the first call ran', { failure: 'executable' }));
+  if (trust.problem || trust.sha256 !== first.executable.sha256) return refuse('call', 'the executable is not the one the first call ran', { failure: 'executable' });
   const claim = claimOf(home, session, ids);
-  if (claim.problem) return settle(unaccepted(claim.held ? 'claim' : 'call', claim.problem, claim.held ? {} : { failure: 'executable' }));
+  if (claim.problem) return refuse(claim.held ? 'claim' : 'call', claim.problem, claim.held ? {} : { failure: 'executable' });
   let held = false;
   try {
     const changed = sealHolds({ adapter, home, seal });
-    if (changed) return settle(unaccepted('store', changed));
+    if (changed) return refuse('store', changed);
     const expected = adapter.expected({ snapshot: paths.snapshot, home }), granted = grantsProblem({ adapter, seal, expected });
-    if (granted) return settle(unaccepted('permissions', granted));
+    if (granted) return refuse('permissions', granted);
     const executable = { ...first.executable, path: trust.path }, argv = adapter.second({ dir: paths.snapshot, schema: files.schema, last: files.last, session });
     held = true;
     const judged = await launch({ input, paths, files, argv, adapter, executable, kind: 'second', entry: { claimTaken: true, briefDigest: input.briefDigest, executable: manifestOf(executable) }, baseline: first.result.usage.cumulative });

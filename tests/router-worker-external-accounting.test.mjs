@@ -483,6 +483,23 @@ test('An escalation of a finding the external reviewer kept names the second str
   assert.ok(todo.steps[0].text.includes(`${paths.first.stream} (${bytesDigest(first)})`) && todo.steps[0].text.includes(`${paths.second.stream} (first ${stream.length} bytes, ${bytesDigest(stream)})`), todo.steps[0].text);
 });
 
+test('a continuation the kit refused before sending counts as nothing spent, and one that was launched and left no usage stays unavailable', async t => {
+  const otherSession = state => { const call = state.calls['security-1-first']; return { ...state, calls: { ...state.calls, 'security-1-first': { ...call, result: { ...call.result, session: OTHER } } } }; };
+  const zero = { unit: 'codex-tokens', input: 0, cachedInput: 0, cacheWriteInput: 0, output: 0, reasoningOutput: 0 };
+  for (const [change, launched, usage, total] of [[otherSession, 1, zero, '1200 in, 450 out'], [state => state, 2, UNAVAILABLE_USAGE, 'unavailable in, unavailable out']]) {
+    const r = await externalBatch(t, { calls: [answered('high'), { session: true, events: [], exit: 1 }] });
+    assert.equal((await r.route('security')).verdict?.provider, 'codex');
+    writeFileSync(join(r.f.root, EXTERNAL_FILE), JSON.stringify(change(JSON.parse(r.f.read(EXTERNAL_FILE)))));
+    assert.equal((await r.object(objectionOf(['S-US-01-1']))).second.outcome, 'unaccepted');
+    assert.equal(r.s.callsOf().length, launched);
+    ok(await r.judge()); await r.commit();
+    const { external } = ok(r.settle(r.engine()));
+    assert.deepEqual(external.calls.map(({ call, outcome }) => [call, outcome]), [['first', 'answered'], ['second', 'unaccepted']]);
+    assert.deepEqual(external.calls[1].usage, usage);
+    assert.ok(r.f.ledger().includes(`external reviewer 2 call(s): ${total} codex-tokens;`), r.f.ledger());
+  }
+});
+
 test('while an external objection waits, resolve names the judging command', async t => {
   const r = await externalBatch(t, { calls: [answered('high'), second(['kept'])] });
   assert.equal((await r.route('security')).verdict?.provider, 'codex');

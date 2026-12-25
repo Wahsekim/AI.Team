@@ -482,7 +482,9 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   - Before any launch, each call whose recorded session another call also names
     is refused. In any review, a first call whose recorded session is not the
     thread its seal names is refused too. Nothing is sent for a refused call, and
-    its contested findings are escalated as `continuation refused`.
+    its contested findings are escalated as `continuation refused`. When the
+    call's message may not leave either, the message's reason is recorded, and
+    they are escalated as `not obtained`.
   - Each saved answer is validated against its own call's findings, digest and
     tickets when it is judged, and again at `settle`. A continuation that failed,
     was stopped or never launched, or whose answer is malformed, leaves its own
@@ -499,7 +501,8 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   codex`, no meter lookup and no authorization; `external.calls` lists each
   call's own usage in `codex-tokens`, each count a number or `unavailable`,
   and the `part` of a call of a split review;
-  a call recorded with no result is `stopped`, every count `unavailable`.
+  a call recorded with no result is `stopped`, every count `unavailable`; a
+  call the kit refused before launching it has every count 0.
   `reviewCost` and the ledger's review tokens stay kit tokens; the ledger
   line adds the external calls apart. An internal row whose brief fell back
   names `fallback: {code, row}`, also when its transcript is counted with a

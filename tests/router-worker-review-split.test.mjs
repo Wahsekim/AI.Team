@@ -20,7 +20,7 @@ import { externalOf, settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { externalAnswerOf } from '../src/router-worker/external-answer.mjs';
 import { verdictsOf } from '../src/router-worker/review-judge.mjs';
-import { BATCH_FILE, AFTER_FILE } from '../src/router-worker/batch-files.mjs';
+import { BATCH_FILE, AFTER_FILE, VERDICTS_FILE } from '../src/router-worker/batch-files.mjs';
 import { live, ticket, runBatch, refusal, transcriptOf, withRow } from './fixtures/router-worker/review.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { contest } from './fixtures/router-worker/dialogue.mjs';
@@ -373,6 +373,15 @@ for (const [changed, session] of [[1, OTHER], [2, THREAD]]) test(`two first call
   finalAs(await r.judge(), 'second-answer');
   assert.deepEqual(r.results(), [[highOf(1), 'escalated'], [highOf(2), 'escalated'], [highOf(3), 'withdrawn']]);
   for (const n of [1, 2]) assert.match(r.reasonOf(n), /^continuation refused: .*another call.*same session/);
+});
+
+test('the settlement counts nothing for the continuations of a split review that were refused before sending, and the usage of the one that was sent', async t => {
+  const r = await contestable(t, [], { sizes: [30000, 30000, 30000], calls: [...both('high', 'high'), answered(THIRD, 'high'), continued(THIRD, ['withdrawn'])] });
+  r.rewrite(state => withSession(state, 2, THREAD));
+  await objectedWith(r, 1, 2, 3);
+  finalAs(await r.judge(), 'second-answer');
+  const seconds = externalOf(join(r.f.root, EXTERNAL_FILE), r.open.runId, true, verdictsOf(r.f.root, r.open.runId), JSON.parse(r.f.read(VERDICTS_FILE)).reviews).external.calls.filter(({ call }) => call === 'second');
+  assert.deepEqual(seconds.map(({ part, outcome, usage }) => [part, outcome, usage.input, usage.output]), [[1, 'unaccepted', 0, 0], [2, 'unaccepted', 0, 0], [3, 'answered', USAGE.input_tokens, USAGE.output_tokens]]);
 });
 
 test('a contested call whose session an uncontested call also names gets no message', async t => {

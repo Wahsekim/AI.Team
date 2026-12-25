@@ -84,6 +84,16 @@ test('limits that are missing, null, empty or without the proposed one leave no 
   assert.deepEqual([why(...both), why(entry(TICKET, 250000)), why(entry(OUTPUT, 240000))], ['limit', 'limit', null], 'one limit missing');
 });
 
+test('with the limit in force missing, a value declined under an earlier kit is proposed again in a to-do of its own, and the chain stops', async t => {
+  const f = live(t), { after } = await runBatch(f, TWO, FILES); declined(f, TICKET, 250000);
+  const list = json(f, TODO), profile = json(f, PROFILE), { [TICKET]: _gone, ...rest } = profile.limits, stop = () => { reseal(f, 'rw-batch-after.json', () => ({ ...after, findings: [], setAside: [], limits: [entry(TICKET, 250000)] })); return stopAt(f, 'after')?.why ?? null; };
+  Object.assign(list.items[0].decisions[0], { now: 'the limits as they are' }); writeFileSync(join(f.root, TODO), JSON.stringify(list));
+  assert.match(propose(f, TICKET, 190000, 250000).ownerTodo.join(), /^No owner to-do was recorded/); assert.deepEqual([items(f).length, stop()], [1, null]);
+  writeFileSync(join(f.root, PROFILE), JSON.stringify({ ...profile, limits: rest }));
+  assert.match(propose(f, TICKET, 190000, 250000).ownerTodo.join(), /recorded this as owner to-do 2/);
+  assert.deepEqual([items(f).length, items(f)[1].doneAt, stop()], [2, null, 'limit']);
+});
+
 test('a later batch that proposes a value declined before runs through close and finish, and both name the answer', async t => {
   const { f, runId, engine } = await tripped(t, team => { declined(team, OUTPUT, 900000); declined(team, TICKET, 900000); }); engineMetered(engine, { first: 160000 });
   const closed = close(f); assert.equal(closed.status, 0, said(closed)); assert.match(closed.stdout, /no stop for outputAllowancePerTicket \d+: the owner declined outputAllowancePerTicket 900000 in to-do 1/);
