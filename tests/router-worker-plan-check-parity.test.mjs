@@ -265,9 +265,9 @@ test('without the team\'s limits plan-check says which checks it left out', t =>
 test('plan-check prints the estimate of each flagged reviewer, its parts, their basis and how many tickets fit, for a draft that opens', async t => {
   const f = live(t), { status, lines, stdout } = planCheck(f, flagged(2)), { review } = JSON.parse(stdout);
   assert.deepEqual([status, lines], [0, []]);
-  assert.deepEqual(review.reviewers.map(({ provider, ...entry }) => entry), ['security', 'code'].map(reviewer => ({ reviewer, tickets: ['T-01', 'T-02'], estimate: 120000, fixed: 60000, perTicket: 30000, basis: 'default', observations: 0, fit: 7 })));
+  assert.deepEqual(review.reviewers.map(({ provider, ...entry }) => entry), ['security', 'code'].map(reviewer => ({ reviewer, tickets: ['T-01', 'T-02'], estimate: 120000, typical: 120000, fixed: 60000, perTicket: 30000, basis: 'default', observations: 0, fit: 7 })));
   assert.deepEqual([review.authorization, review.warnings, review.lines.length], [300000, [], 2]);
-  assert.match(review.lines[0], /^security.*: 2 flagged ticket\(s\) \(T-01, T-02\) are estimated at 120000 tokens \(60000 \+ 30000 per ticket, the kit default: .*\); at most 7 flagged ticket\(s\) fit in one batch$/);
+  assert.match(review.lines[0], /^security.*: 2 flagged ticket\(s\) \(T-01, T-02\) are estimated at 120000 tokens \(60000 \+ 30000 per ticket, the kit default: .*\), the bound that is compared with the authorization; a call of this size typically costs about 120000 tokens, the estimate for its lifecycle entry; at most 7 flagged ticket\(s\) fit in one batch$/);
   const opened = await f.before(flagged(2), { testOnlyPlatform: process.platform });
   assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));
   assert.deepEqual(review.reviewers.map(({ fit, ...entry }) => entry), opened.reviewEstimate.reviewers, 'the figures before records');

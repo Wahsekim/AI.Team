@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { digest } from '../src/loop/contracts.mjs';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { BATCH_FILE } from '../src/router-worker/batch-files.mjs';
-import { reviewEstimate, reviewHistory, estimateReport, RECENT_CALLS } from '../src/router-worker/review-estimate.mjs';
+import { reviewEstimate, reviewHistory, estimateReport, recordedEstimate, RECENT_CALLS } from '../src/router-worker/review-estimate.mjs';
 import { settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
@@ -29,7 +29,7 @@ test('with no settled review, 8 tickets flagged for Security reach 300000 by the
 test('6 flagged tickets, at 240000 or 80% of the authorization, open with a warning; 2 open without one', async t => {
   const f = live(t), warned = await f.before(batchOf(...flagged(6)));
   assert.equal(warned.errors, undefined, JSON.stringify(warned.errors));
-  assert.deepEqual(security(warned), { reviewer: 'security', tickets: ['US-01', 'US-02', 'US-03', 'US-04', 'US-05', 'US-06'], estimate: 240000, fixed: 60000, perTicket: 30000, basis: 'default', observations: 0 });
+  assert.deepEqual(security(warned), { reviewer: 'security', tickets: ['US-01', 'US-02', 'US-03', 'US-04', 'US-05', 'US-06'], estimate: 240000, typical: 240000, fixed: 60000, perTicket: 30000, basis: 'default', observations: 0 });
   assert.equal(warned.reviewEstimate.authorization, 300000);
   assert.equal(warned.reviewEstimate.warnings.length, 2);
   assert.match(warned.reviewEstimate.warnings[0], /security.*6 flagged ticket\(s\).*240000 tokens.*, 80% or more of the authorization per reviewer call of 300000/);
@@ -64,7 +64,7 @@ test('the estimate follows the team\'s settled reviews: a Security call of 15000
   assert.match(stopped.reason, /security.*6 flagged ticket\(s\).*estimated at 300000 tokens.*1 settled reviewer call\(s\) of this team.*at most 5 of them fit/);
   const opened = await f.before(batchOf(...flagged(5, 3)));
   assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));
-  assert.deepEqual(security(opened), { reviewer: 'security', tickets: ['US-03', 'US-04', 'US-05', 'US-06', 'US-07'], estimate: 270000, fixed: 120000, perTicket: 30000, basis: 'history', observations: 1 });
+  assert.deepEqual(security(opened), { reviewer: 'security', tickets: ['US-03', 'US-04', 'US-05', 'US-06', 'US-07'], estimate: 270000, typical: 270000, fixed: 120000, perTicket: 30000, basis: 'history', observations: 1 });
 });
 
 test('tickets granted as folders are counted by the files they declare in expectedPaths, as the review flags the changed files', async t => {
@@ -112,3 +112,59 @@ test('the report does not say one ticket fits when one alone is estimated at the
   assert.equal(under.fit, 7);
 });
 
+const ticketsOf = n => Array.from({ length: n }, (_, i) => ({ id: `T-0${i + 1}`, paths: [`src/auth${i + 1}.js`], declared: [] }));
+const plannedFor = (n, history) => reviewEstimate({ review, tickets: ticketsOf(n), authorization: 300000, history });
+const NEAR = [92000, 95000, 97000, 98000, 100000, 101000, 103000, 106000, 115000];
+const ONE_HEAVY = calls([1, 330000], ...NEAR.map(tokens => [1, tokens]));
+const figures = ({ reviewers: [entry] }) => [entry.estimate, entry.typical];
+
+test('one heavy call among ten of one ticket lifts the bound and leaves the typical figure near the others', () => {
+  assert.deepEqual(figures(plannedFor(1, ONE_HEAVY)), [330000, 100500]);
+});
+
+test('the typical figure across ticket counts is the middle of the calls, each less the part per ticket', () => {
+  const spanning = calls([1, 90000], [2, 125000], [3, 150000], [4, 175000], [5, 260000]);
+  assert.deepEqual(figures(plannedFor(2, spanning)), [143000, 125000]);
+  assert.deepEqual(figures(plannedFor(4, spanning)), [221000, 203000]);
+});
+
+test('one larger call of two tickets among calls of one ticket steepens the part per ticket and leaves the typical figure on the calls', () => {
+  const steep = calls([2, 330000], ...Array.from({ length: 9 }, () => [1, 100000]));
+  const [[, one], [, two]] = [figures(plannedFor(1, steep)), figures(plannedFor(2, steep))];
+  assert.ok(Math.abs(one - 100000) <= 2 && Math.abs(two - 330000) <= 2, `${one}, ${two}`);
+});
+
+test('the typical figure is never below the default part per ticket for each flagged ticket, and is a whole number for an even count of calls', () => {
+  assert.deepEqual(figures(plannedFor(2, calls([1, 10000], [2, 20000], [1, 40000]))), [70000, 60000]);
+  assert.deepEqual(figures(plannedFor(1, calls([1, 100000], [1, 100001]))), [100001, 100001]);
+});
+
+test('with one observed call the typical figure is the bound, and with none both are the kit default', () => {
+  assert.deepEqual(figures(plannedFor(2, calls([1, 150000]))), [180000, 180000]);
+  assert.deepEqual(figures(plannedFor(2, [])), [120000, 120000]);
+});
+
+test('the lifecycle estimate of a reviewer call is the typical figure', () => {
+  assert.deepEqual(recordedEstimate({ reviewEstimate: plannedFor(1, ONE_HEAVY) }, 'security'), { estimate: 100500 });
+});
+
+test('a batch record of an earlier kit, with no typical figure, gives the lifecycle entry the estimate it has', () => {
+  const { typical: _typical, ...entry } = plannedFor(1, ONE_HEAVY).reviewers[0];
+  assert.deepEqual(recordedEstimate({ reviewEstimate: { reviewers: [entry] } }, 'security'), { estimate: 330000 });
+});
+
+test('the printed line gives the bound and the typical figure, and says which is which', () => {
+  assert.deepEqual(estimateReport(plannedFor(1, ONE_HEAVY)).lines, ['security: 1 flagged ticket(s) (T-01) are estimated at 330000 tokens (300000 + 30000 per ticket, from the last 10 settled reviewer call(s) of this team), the bound that is compared with the authorization; a call of this size typically costs about 100500 tokens, the estimate for its lifecycle entry; one flagged ticket alone is estimated at 330000, at or past the authorization per reviewer call of 300000; a batch that flags one ticket is not refused for it']);
+});
+
+test('what is refused, warned and said to fit follows the bound, word for word as before; the warning also names the typical figure', () => {
+  const said = (n, ids, bound, fixed, last) => `security: ${n} flagged ticket(s) (${ids}) are estimated at ${bound} tokens (${fixed} + 30000 per ticket, from the last ${last} settled reviewer call(s) of this team)`;
+  const warning = typical => `, 80% or more of the authorization per reviewer call of 300000; a call of this size typically costs about ${typical} tokens. A call past it is only found at settle; consider moving flagged tickets to a later batch`;
+  const alone = plannedFor(1, ONE_HEAVY), two = plannedFor(2, ONE_HEAVY);
+  assert.deepEqual([alone.over, alone.warnings], [[], [said(1, 'T-01', 330000, 300000, 10) + warning(100500)]]);
+  assert.deepEqual([two.over.map(({ fit, said }) => [fit, said]), two.warnings], [[[1, said(2, 'T-01, T-02', 360000, 300000, 10)]], []]);
+  const lifted = calls([1, 150000], [1, 60000], [1, 62000]), fitting = plannedFor(4, lifted), past = plannedFor(6, lifted);
+  assert.deepEqual([fitting.over, fitting.warnings], [[], [said(4, 'T-01, T-02, T-03, T-04', 240000, 120000, 3) + warning(152000)]]);
+  assert.deepEqual([past.over.map(({ fit, said }) => [fit, said]), past.warnings], [[[5, said(6, 'T-01, T-02, T-03, T-04, T-05, T-06', 300000, 120000, 3)]], []]);
+  assert.deepEqual([alone, two, fitting, past].map(plan => estimateReport(plan).reviewers[0].fit), [0, 0, 5, 5]);
+});

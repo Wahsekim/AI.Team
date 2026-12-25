@@ -422,8 +422,8 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   `lifecycle-entry.mjs open` and `close` refuse such a call.
   A `review-brief` that prints an internal prompt names on standard error the
   `- Review:` line its entry needs, by the attempt the verdict will get, and
-  the `lifecycle-entry.mjs open` command. The command holds the estimate
-  `before` made for the review, or says where to read one for an elective
+  the `lifecycle-entry.mjs open` command. The command holds the typical
+  figure `before` recorded for the review, or says where to read one for an elective
   review. The kit does not write that entry. With the setting frozen off
   nothing is added.
 - **`review`.** `review --transcript` and `review --no-answer` refuse a brief
