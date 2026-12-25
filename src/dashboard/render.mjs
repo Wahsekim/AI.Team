@@ -440,7 +440,7 @@ function todoItem(todo, now, newest, t) {
   const steps = [...(todo.steps ?? []), ...(raised ? [] : close)].map(step).join('')
   return `<div class="todo-item${now ? ' now' : ''}" data-todo-item="${todo.id}" data-area="${area}" data-newest="${newest}"><button class="todo-head" aria-expanded="false"><span class="todo-num">${todo.id}</span><span class="todo-summary">${meta}<span class="todo-title">${esc(todo.title)}</span>${blocks}</span><span class="todo-chevron">${icon('chevron-down')}</span></button>
 <div class="todo-detail" hidden><div class="todo-detail-head"><span class="todo-num">${todo.id}</span><div class="todo-summary">${meta}<h3>${esc(todo.title)}</h3>${blocks}</div></div>
-<div class="todo-detail-body"><div class="todo-facts"><div><div class="section-label">${S.todo.why}</div><p>${esc(todo.why)}</p></div><div><div class="section-label">${S.todo.blocked}</div><div class="chips">${todo.blocks.map((b, i) => `<span class="chip${i ? '' : ' now'}">${blockLabel(b)}</span>`).join('')}</div></div></div>
+<div class="todo-detail-body"><div class="todo-facts"><div><div class="section-label">${S.todo.why}</div><p>${esc(todo.why)}</p></div>${holdsWork(todo) ? `<div><div class="section-label">${S.todo.blocked}</div><div class="chips">${todo.blocks.map((b, i) => `<span class="chip${i ? '' : ' now'}">${blockLabel(b)}</span>`).join('')}</div></div>` : ''}</div>
 ${decides ? decisionList(todo.decisions) : ''}<div><div class="section-label">${decides ? S.todo.answerLabel : S.todo.commands}</div><ol class="todo-steps">${steps}</ol></div>${todo.message ? `<details class="detail"><summary>${raised ? S.todo.found : S.todo.message}</summary><pre>${esc(todo.message)}</pre></details>` : ''}</div></div></div>`
 }
 

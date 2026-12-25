@@ -148,6 +148,17 @@ test('an area kept from before that has no to-do any more shows the whole list',
   assert.deepEqual([list.shown(), list.pressed(), list.sorted()], ['3 2 1 4', 'all', 'priority'])
 })
 
+test('a single to-do has no filter, and the area chosen before is kept for when the others come back', () => {
+  const list = openList(page([todo(1)]), '#area=project')
+  assert.deepEqual([list.shown(), list.hash()], ['1', '#area=project'])
+})
+
+test('the opened item says what it holds back only when something waits on it', () => {
+  const html = items(page([todo(1, HERE), todo(2)]))
+  assert.match(html.get('1'), />Blocked until done</)
+  assert.doesNotMatch(html.get('2'), />Blocked until done</)
+})
+
 test('the full page opens an item of the chosen area, and a step card shows its to-do whatever the area', () => {
   const full = openList(LIST(), '#todo=full')
   assert.equal(full.open(), '3')

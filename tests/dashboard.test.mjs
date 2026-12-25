@@ -1850,7 +1850,7 @@ test('an instance with no archived business run shows the first screen with one 
 })
 
 // The page of a batch with no externalReviewer record and no external file. Record it again for another change of the page only when a diff of the two pages shows nothing of the external reviewer.
-const NO_EXTERNAL_PAGE = 'sha256:0331be152b6a50a33e20f263a58045c41999d31e1682115636b0e4a0f6ca42b3'
+const NO_EXTERNAL_PAGE = 'sha256:f973432fd6efb592c98d9a878c4526eeb9a80757de4ddc4dce42d73273efdfa0'
 const KIT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
 const cliPage = inst => [[inst, '<instance>'], [realpathSync(inst), '<instance>'], [KIT, '<kit>'], [realpathSync(KIT), '<kit>']].reduce((html, [dir, mark]) => html.split(dir).join(mark),
   execFileSync(process.execPath, [SCRIPT, '--instance', inst, '--now', NOW.toISOString()], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }))

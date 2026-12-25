@@ -45,7 +45,7 @@
       const area = all('[data-todo-area]').some(button => button.dataset.todoArea === wanted && !button.disabled) ? wanted : 'all'
       for (const button of all('[data-todo-area]')) press(button, button.dataset.todoArea === area)
       for (const item of byPriority) item.hidden = area !== 'all' && item.dataset.area !== area
-      remember('area', area === 'all' ? null : area)
+      if (all('[data-todo-area]').length) remember('area', area === 'all' ? null : area)
       if (byPriority.some(item => item.hidden && item.dataset.todoItem === openedItem())) openItem(root.dataset.todo === 'full' ? firstShown() : null)
     }
     const todoMode = mode => {

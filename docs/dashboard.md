@@ -513,7 +513,8 @@ One kind of to-do needs no PM. When a ticket is escalated (rejected or not
 reviewed in a second batch, or run three times without a commit), the kit
 writes it to `reviews/escalations.jsonl` and plans the ticket again only after
 the owner lifts the block at a terminal. The dashboard lists every open
-escalation as a to-do, before those the PM recorded. Its number is `E` and
+escalation as a to-do with a lock, in the order described under "Lock, order
+and areas". Its number is `E` and
 the escalation's place among those in that file, so it stays the same while
 others close.
 It gives what the reviewers found and the command that lifts the block,
