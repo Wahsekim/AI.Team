@@ -325,13 +325,24 @@ test('the payload warning of a code review looks at its largest ticket, since it
   assert.match(warned[0], /^security \(external reviewer codex\): the 25 existing file\(s\) of its tickets hold 340000 bytes .*maxPromptBytes of 400000.*split the batch/);
 });
 
+test('the payload warning of a code review counts the ADRs and rules every call carries with its largest ticket', async t => {
+  const f = live(t), adr = 'decisions/9001-shared.md', list = JSON.parse(readFileSync(join(f.root, 'profiles/review.json'), 'utf8'));
+  holding(f, 45500, ['spec/large.js']); holding(f, 2000, SMALL); routing(f, { maxPromptBytes: 100000 });
+  const draft = batchOf(ticket('T-01', ['spec/large.js']), ticket('T-02', SMALL.slice(0, 2)));
+  assert.deepEqual(await payloadWarnings(f, draft), []);
+  put(f.root, adr, 'x'.repeat(55000)); put(f.root, 'profiles/review.json', JSON.stringify({ ...list, adrs: [adr] }));
+  const warned = await payloadWarnings(f, draft);
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /^code .*ticket T-01 hold 45500 bytes now.*ADRs and rules.*carries hold 55\d{3} bytes.*maxPromptBytes of 100000/);
+});
+
 test('plan-check does not warn of the payload below 80% of the limit, with external routing off for the reviewer, or for files the payload does not give whole', async t => {
   const f = live(t), setting = value => routing(f, value);
   holding(f, 60000, SUITES); holding(f, 2000, SMALL);
   assert.deepEqual(await payloadWarnings(f, wide(), 'linux'), [], 'no reviewer permission profile for the platform');
   setting({ enabled: false }); assert.deepEqual(await payloadWarnings(f, wide()), []);
   setting({ roles: ['security'] }); assert.deepEqual(await payloadWarnings(f, wide()), []);
-  setting({ maxPromptBytes: 375100 }); assert.deepEqual(await payloadWarnings(f, wide()), []);
+  setting({ maxPromptBytes: 376500 }); assert.deepEqual(await payloadWarnings(f, wide()), []);
   setting({ maxPromptBytes: 375000 }); assert.equal((await payloadWarnings(f, wide())).length, 1);
   setting({ maxPromptBytes: 370000 }); assert.deepEqual(await payloadWarnings(f, wide({ deletes: [SUITES[0]] })), [], 'a deleted file is named, not shown');
   holding(f, 300000, [SUITES[0]]); assert.deepEqual(await payloadWarnings(f, wide()), [], 'a file over 256 KB is judged from its diff');

@@ -1,6 +1,7 @@
 import { digest } from '../loop/contracts.mjs';
 import { externalPayload } from './external-payload.mjs';
-import { internal } from './external-call-shapes.mjs';
+import { internal, refusedFirst, STOPPED } from './external-call-shapes.mjs';
+import { partValidator } from './external-report.mjs';
 
 // ADR 0011 decision 4, amended 2026-12-25: a review of these roles whose whole payload is over maxPromptBytes is made in
 // several external calls, each holding whole tickets, and their reports are merged into one. Nothing is sent here.
@@ -56,13 +57,23 @@ export function mergeReports(reports) {
     residualRisk: all('residualRisk').filter(text => typeof text === 'string' && text.trim()).join('\n'), readBeyondPrompt: [...new Set(all('readBeyondPrompt'))] };
 }
 
-// The one first answer of the brief from the results of its calls so far, in order; `total`: how many calls the manifest names.
-export function joinedAnswer(results, total) {
-  const answered = results.filter(result => result.outcome === 'answered').length, failed = results.findIndex(result => result.outcome !== 'answered');
-  const unused = `${answered} of the ${total} calls of the split review had answered; no answer of them is used`;
-  if (failed !== -1) return { ...results[failed], detail: `call ${failed + 1} of ${total}: ${results[failed].detail}; ${unused}` };
-  if (answered < total) return internal('timeout', `the kit stopped between two calls; ${unused}`);
-  return { outcome: 'answered', message: mergeReports(results.map(result => result.message)), parts: results };
+// Why the call recorded for `part` gives no answer to judge, as a failed first call; null when it gives one.
+function failureOf(part, call, brief) {
+  if (!call) return internal('timeout', 'no such call is recorded: the kit stopped between two calls, or the record was lost');
+  const { result } = call;
+  if (!result) return STOPPED.first.result;
+  if (result.outcome !== 'answered') return result;
+  if (call.briefDigest !== brief.briefDigest) return internal('final-message', 'the recorded call names another brief digest than the brief', result.usage);
+  return refusedFirst(partValidator(brief, part)(result.message), result.usage);
+}
+// The only way to the one first answer of a split review, right after its calls and at any later time: `parts` and `calls` are
+// splitIn's, `brief` the sealed brief record. Every call answered and its saved report passes for its own tickets, or the
+// first failure with its class; `cause` is that call's alone.
+export function splitAnswer({ parts, calls, brief }) {
+  const failures = parts.map((part, i) => failureOf(part, calls[i], brief)), first = failures.findIndex(Boolean);
+  if (first === -1) return { outcome: 'answered', message: mergeReports(calls.map(call => call.result.message)), parts: calls.map(call => call.result) };
+  const answered = calls.filter(call => call?.result?.outcome === 'answered').length, cause = `call ${first + 1} of ${parts.length}: ${failures[first].detail}`;
+  return { ...failures[first], cause, detail: `${cause}; ${answered} of the ${parts.length} calls of the split review had answered; no answer of them is used` };
 }
 
 export const splitContest = reviewer => `${reviewer}'s first answer was merged from several calls, and the kit does not continue their threads: no objection is recorded or sent. Its contested findings go to the owner: put each finding you contest to the owner, with your reason, before you run resolve, which finalizes the review and holds the tickets those findings reject`;

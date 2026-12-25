@@ -2,7 +2,7 @@
 // maxPromptBytes is made in several external calls by whole tickets, and judged once as one review.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -16,11 +16,13 @@ import { reviewBrief } from '../src/router-worker/review-brief.mjs';
 import { makeSnapshot, removeSnapshot } from '../src/router-worker/external-snapshot.mjs';
 import { DEFAULT_SETTING } from '../src/router-worker/external-setting.mjs';
 import { setupPaths, recordExecutable } from '../src/router-worker/external-setup.mjs';
-import { externalOf } from '../src/router-worker/batch-settle.mjs';
+import { externalOf, settleBatch } from '../src/router-worker/batch-settle.mjs';
+import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { externalAnswerOf } from '../src/router-worker/external-answer.mjs';
 import { briefsOf, verdictsOf } from '../src/router-worker/review-judge.mjs';
 import { VERDICTS_FILE, BATCH_FILE, AFTER_FILE } from '../src/router-worker/batch-files.mjs';
-import { live, ticket, runBatch, refusal } from './fixtures/router-worker/review.mjs';
+import { live, ticket, runBatch, refusal, transcriptOf, withRow } from './fixtures/router-worker/review.mjs';
+import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { contest } from './fixtures/router-worker/dialogue.mjs';
 import { setup, started, turn, THREAD, OTHER, USAGE } from './support/codex-harness.mjs';
 
@@ -37,7 +39,7 @@ const sized = (sizes, extra = {}) => f => runBatch(f, sizes.map((_, i) => ticket
 async function routed(t, { calls = both(), sizes = [30000, 30000], batch = sized(sizes), maxPromptBytes = 100000 } = {}) {
   const f = live(t);
   t.after(() => removeSnapshot(join(f.root, 'reviews/external')));
-  const { open } = await batch(f), s = setup(t, calls), base = join(s.base, 'user'), bytes = readFileSync(s.pin.path), identify = candidate => candidate.equals(bytes);
+  const { open, guardianBrief } = await batch(f), s = setup(t, calls), base = join(s.base, 'user'), bytes = readFileSync(s.pin.path), identify = candidate => candidate.equals(bytes);
   mkdirSync(base);
   assert.equal(recordExecutable({ instance: f.root, candidate: s.pin.path, base, testOnlyIdentify: identify }).refusal, undefined);
   const { home } = setupPaths(f.root, base);
@@ -45,8 +47,8 @@ async function routed(t, { calls = both(), sizes = [30000, 30000], batch = sized
   const setting = { ...DEFAULT_SETTING, roles: ['security', 'architect', 'code'], timeoutSeconds: 60, maxPromptBytes, released: true, profiled: true };
   const testOnly = { setting, base, platform: 'darwin', identify };
   const ids = { runId: open.runId, reviewer: 'code', attempt: 1 };
-  return { f, s, base, setting, testOnly, open, ids, route: (reviewer = 'code', over = {}) => routeBrief({ ...f.common, reviewer, ...over, testOnly }),
-    claims: (reviewer = 'code') => claimsOf(f.root, { ...ids, reviewer }), state: () => JSON.parse(f.read(EXTERNAL_FILE)), sent: n => s.stdinOf(n).toString('utf8') };
+  return { f, s, base, setting, testOnly, open, guardianBrief, ids, route: (reviewer = 'code', over = {}) => routeBrief({ ...f.common, reviewer, ...over, testOnly }),
+    claims: (reviewer = 'code') => claimsOf(f.root, { ...ids, reviewer }), state: () => JSON.parse(f.read(EXTERNAL_FILE)), rewrite: change => writeFileSync(join(f.root, EXTERNAL_FILE), JSON.stringify(change(JSON.parse(f.read(EXTERNAL_FILE))), null, 2) + '\n'), sent: n => s.stdinOf(n).toString('utf8') };
 }
 const accepted = done => assert.equal(done.verdict?.outcome, 'accepted', JSON.stringify(done.errors ?? done.fallback));
 const wentInternal = (r, done, code) => {
@@ -180,7 +182,7 @@ test('a kill between two calls is settled as a timeout and never resumed', async
   const r = await routed(t);
   await killedAfter(t, r, 4);
   assert.equal(r.s.callsOf().length, 1);
-  assert.match(wentInternal(r, await r.route(), 'timeout'), /the kit stopped between two calls; 1 of the 2 calls/);
+  assert.match(wentInternal(r, await r.route(), 'timeout'), /^call 2 of 2: .*the kit stopped between two calls.*; 1 of the 2 calls/);
   assert.equal(r.state().failure.failure, 'timeout'); assert.equal(r.s.callsOf().length, 1);
   assert.deepEqual(Object.keys(r.state().calls), ['code-1-first-p1'], 'a call never launched is not recorded as one');
   assert.match((await r.route()).fallback, /between two calls/); assert.equal(r.claims().length, 2);
@@ -202,6 +204,92 @@ test('a kill during the second call is settled as a timeout, and one after it ju
   await killedAfter(t, after, 6);
   assert.equal(verdictsOf(after.f.root, after.open.runId).length, 0);
   accepted(await after.route()); assert.equal(after.s.callsOf().length, 2);
+});
+
+// The saved report of call `part`, changed as a damaged file would hold it.
+const withReport = (state, part, change) => { const key = `code-1-first-p${part}`, call = state.calls[key]; return { ...state, calls: { ...state.calls, [key]: { ...call, result: { ...call.result, message: change(call.result.message) } } } }; };
+const STALE = `sha256:${'0'.repeat(64)}`;
+const swapped = state => { const [one, two] = [1, 2].map(part => state.calls[`code-1-first-p${part}`].result.message); return withReport(withReport(state, 1, () => two), 2, () => one); };
+const DAMAGE = {
+  'the brief digest of the second report': [state => withReport(state, 2, report => ({ ...report, briefDigest: STALE })), /^call 2 of 2: .*REVIEW_REPORT_SHAPE/],
+  'a required read of the second report': [state => withReport(state, 2, report => ({ ...report, filesRead: [] })), /^call 2 of 2: the report does not list as read src\/list\/f2\.js/],
+  'the reports swapped between the calls': [swapped, /^call 1 of 2: /],
+  'the brief digest the second call was launched with': [state => ({ ...state, calls: { ...state.calls, 'code-1-first-p2': { ...state.calls['code-1-first-p2'], briefDigest: STALE } } }), /^call 2 of 2: .*another brief digest/],
+};
+for (const [name, [change, said]] of Object.entries(DAMAGE)) test(`saved answers are validated again before they are judged after a kill: ${name}`, async t => {
+  const r = await routed(t);
+  await killedAfter(t, r, 6);
+  r.rewrite(change);
+  assert.match(wentInternal(r, await r.route(), 'final-message'), said);
+  assert.equal(r.state().failure.failure, 'final-message'); assert.equal(r.s.callsOf().length, 2);
+});
+
+test('a kill after the last call with a damaged answer: another reviewer routed first is internal', async t => {
+  const r = await routed(t);
+  await killedAfter(t, r, 6);
+  r.rewrite(DAMAGE['a required read of the second report'][0]);
+  assert.match((await r.route('architect', { tickets: ['T-01'] })).fallback, /batch-failure/);
+  assert.equal(r.claims().at(-1).reason.code, 'final-message'); assert.equal(r.s.callsOf().length, 2);
+});
+
+test('an item for a ticket of another call is a malformed final message: in the first call the second is not launched, in the last the review goes internal', async t => {
+  const first = await routed(t, { calls: both('foreign') });
+  assert.match(wentInternal(first, await first.route(), 'final-message'), /^call 1 of 2: .*T-02/);
+  assert.equal(first.s.callsOf().length, 1);
+  const last = await routed(t, { calls: both('pass', 'foreign') });
+  assert.match(wentInternal(last, await last.route(), 'final-message'), /^call 2 of 2: .*T-01/);
+  assert.equal(last.s.callsOf().length, 2);
+});
+
+const LOST = {
+  'the claim removed': r => r.rewrite(({ claims: _gone, ...state }) => state),
+  'the whole external state file removed': r => rmSync(join(r.f.root, EXTERNAL_FILE)),
+};
+for (const [name, lose] of Object.entries(LOST)) test(`an answered call that no claim accounts for means no launch: ${name}`, async t => {
+  const r = await routed(t, { calls: [answered(), answered(OTHER), answered(), answered(OTHER)] });
+  await killedAfter(t, r, 4);
+  lose(r);
+  const done = await r.route();
+  assert.equal(done.verdict, undefined); assert.match(done.fallback ?? refusal(done).reason, /no claim accounts for/);
+  assert.equal(r.s.callsOf().length, 1);
+  await r.route(); await r.route('code', { dispatch: true });
+  assert.equal(r.s.callsOf().length, 1);
+});
+
+test('a review whose second call is lost after it was judged is a failed external review for the next route and the settlement', async t => {
+  const r = await routed(t);
+  frozenOn(r.f, r.setting);
+  accepted(await r.route());
+  r.rewrite(({ calls: { 'code-1-first-p2': _gone, ...calls }, ...state }) => ({ ...state, calls }));
+  const architect = await r.route('architect', { tickets: ['T-01'] });
+  assert.match(architect.fallback, /batch-failure/); assert.equal(r.s.callsOf().length, 2);
+  const file = transcriptOf(r.f, architect);
+  assert.equal(r.f.judge('architect', file).outcome, 'accepted');
+  for (const entry of [r.f.resolve(), r.f.commit(undefined, { testOnlyBase: r.base })]) assert.equal(entry.errors, undefined, JSON.stringify(entry.errors));
+  const meter = withRow(meterOf({ ...r.f, open: r.open, guardianBrief: r.guardianBrief }, [12000, 6000, 12000, 6000, 5000]), { agentId: 'a-review', workflowRunId: null, agentType: architect.record.wrapper, file, harnessEq: 1000, finished: true });
+  const settled = settleBatch({ ...r.f.common, meter, rules: loadRetryRules({ teamRoot: r.f.kit, instanceRoot: r.f.root }), runId: r.open.runId });
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  assert.equal(settled.status, 'review');
+  assert.match(settled.external.problem, /holds no answered first call of code brief attempt 1/);
+});
+
+test('an objection to a split review is refused also after its claim was superseded', async t => {
+  const r = await routed(t, { calls: both('high', 'pass') });
+  accepted(await r.route());
+  r.rewrite(({ calls: { 'code-1-first-p2': _gone, ...calls }, ...state }) => ({ ...state, calls }));
+  await r.route('architect', { tickets: ['T-01'] });
+  const refused = await objectExternal({ ...r.f.common, reviewer: 'code', objection: { contested: [contest('C-T-01-1')] }, testOnly: r.testOnly });
+  assert.match(refusal(refused).reason, /contested findings go to the owner/);
+});
+
+test('the settlement and the lifecycle usage do not take a split review whose saved answers are missing or damaged', async t => {
+  const r = await routed(t);
+  accepted(await r.route());
+  const kept = r.state(), problem = () => externalOf(join(r.f.root, EXTERNAL_FILE), r.open.runId, true, verdictsOf(r.f.root, r.open.runId)).external.problem;
+  assert.equal(problem(), undefined);
+  for (const [name, [change]] of Object.entries(DAMAGE)) { r.rewrite(() => change(kept)); assert.match(problem() ?? '', /holds no answered first call of code brief attempt 1/, name); }
+  r.rewrite(() => { const { 'code-1-first-p2': _gone, ...calls } = kept.calls; return { ...kept, calls }; });
+  assert.equal(externalAnswerOf(r.f.root, `${r.open.runId} code attempt 1`).usage.input, 'unavailable');
 });
 
 test('a stream of one call that changed since it was settled is not judged', async t => {
@@ -270,6 +358,8 @@ test('once a split review is final and archived, its schemas are removed and its
   accepted(await r.route());
   for (const entry of [r.f.resolve(), r.f.commit()]) assert.equal(entry.errors, undefined, JSON.stringify(entry.errors));
   disposeRun(r.f.root, r.open.runId, r.base);
+  rmSync(join(r.f.product, pathOf(1)));
+  assert.equal(externalOf(join(r.f.root, 'batches', r.open.runId, 'external.json'), r.open.runId, true, JSON.parse(r.f.read(`batches/${r.open.runId}/reviews.json`)).entries).external.problem, undefined, 'the archive alone shows both calls answered, whatever the product holds later');
   assert.deepEqual(readdirSync(join(r.f.root, 'reviews/external', r.open.runId, 'code-1')).sort(),
     ['first-p1-last.json', 'first-p1.jsonl', 'first-p1.stderr', 'first-p2-last.json', 'first-p2.jsonl', 'first-p2.stderr', 'first-parts.json']);
 });

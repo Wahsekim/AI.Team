@@ -13,7 +13,7 @@ import { leased } from './review-route.mjs';
 import { SPLIT_ROLES, splitContest } from './review-split.mjs';
 import { routedSetting, platformProblem } from './external-setting.mjs';
 import { setupPaths, readPin } from './external-setup.mjs';
-import { reviewPaths, claimsOf, currentClaim, callOf } from './external-call-state.mjs';
+import { reviewPaths, currentClaim, callOf, splitOf } from './external-call-state.mjs';
 import { requiredNow } from './external-inputs.mjs';
 import { readSnapshot } from './external-snapshot.mjs';
 import { objectionPayload, sealedLeftOut, maskFor } from './external-payload.mjs';
@@ -39,7 +39,7 @@ function externalOf({ teamRoot, instanceRoot, reviewer }) {
   const { batch } = openBatch(teamRoot, instanceRoot), first = firstOf(keptOf(instance, batch.runId), reviewer);
   return first?.provider === 'codex' ? { instance, batch, ids: { runId: batch.runId, reviewer, attempt: first.briefAttempt } } : null;
 }
-const isSplit = ({ instance, ids }) => SPLIT_ROLES.includes(ids.reviewer) && claimsOf(instance, ids).at(-1)?.manifest?.parts !== undefined;
+const isSplit = ({ instance, ids }) => SPLIT_ROLES.includes(ids.reviewer) && splitOf(instance, ids) !== null;
 // A record that cannot be read is the external path's to report: judging names it.
 export const externalReview = options => { try { return externalOf(options) !== null; } catch { return true; } };
 const refused = (error, what) => ({ errors: [{ code: 'REVIEW_REFUSED', field: 'review', reason: error instanceof Refusal ? causeOf(error) : `${what}: ${causeOf(error)}` }] });

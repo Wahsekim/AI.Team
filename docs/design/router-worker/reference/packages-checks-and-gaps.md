@@ -339,8 +339,9 @@ files. A Security or Architect payload over the limit goes to the internal
 reviewer, and after the run the batch can no longer be split: split it before. A
 `code` review over the limit is made in several calls, each with whole tickets.
 Only a ticket that alone passes the limit sends it to the internal reviewer, so
-for `code` the sum is that of the ticket with the most bytes, and the line names
-that ticket. The line never refuses. Not
+for `code` the sum is that of the ticket with the most bytes, with the ADRs and
+the rule texts that every call carries, and the line names that ticket and both
+figures. The line never refuses. Not
 counted, since a draft does not show them: the diff (up to about 60000
 characters), new files, growth, a file only a folder grant covers, and a file no
 trigger flags that the payload gives whole because the diff left it out. So a

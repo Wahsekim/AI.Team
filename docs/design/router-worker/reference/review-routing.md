@@ -261,7 +261,11 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   has no readable pin (`executable`) or the kit-owned Codex home holds no
   login (`authentication`): the home must be a directory and its
   `auth.json` a regular file, neither a link (checked by `lstat`, never
-  opened). The last two set the batch's failure.
+  opened). The last two set the batch's failure. So does a call of this
+  reviewer in the batch that no claim accounts for (`timeout`): a recorded call,
+  or a folder `reviews/external/<run>/<reviewer>-<attempt>`, whose brief attempt
+  has no claim. The claim or the whole `rw-batch-external.json` was lost, and a
+  new call could send the same ticket twice.
 - **External.** Otherwise the brief is claimed external, the snapshot is made
   in the review's own folder under the setup base, outside the team, and the
   payload is built and checked. The snapshot leaves out `.codex` and
@@ -320,7 +324,10 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   - The calls run one after another, recorded as `code-<attempt>-first-p<n>`,
     with their files named `first-p<n>`. Each may take `timeoutSeconds`, so the
     command can hold the lease for that long once per call.
-  - Each report is validated against its own tickets. The merged report is judged
+  - Each report is validated against its own tickets. An item for a ticket of
+    another call is refused as `final-message` (`REVIEW_ITEM_UNKNOWN`). The
+    saved reports are validated again, each for its own call, before they are
+    merged, also after a restart. The merged report is judged
     once against the whole brief, as one attempt. The verdict's transcript is
     `first-parts.json`, a sealed file that names each call's stream, its length
     and its digest.
@@ -329,7 +336,10 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
     reason says how many calls had answered. Their answers are not used, and
     their usage stays recorded.
   - A kill between two calls is settled as a `timeout` before the next brief of
-    any reviewer is routed. Nothing is resumed.
+    any reviewer is routed. Nothing is resumed. The same holds when the record of
+    a call is lost or a saved report no longer passes, also after the review was
+    judged: the claim is superseded with that call's class. The settlement then
+    reports the external records as incomplete.
   - `review --object` refuses a split review. Its contested findings go to the
     owner: the PM puts them to the owner before `resolve`.
 - **What a refusal of the payload says.** The reason is stored with the

@@ -1,4 +1,4 @@
-import { readFileSync, renameSync, openSync, writeSync, fsyncSync, closeSync, rmSync, rmdirSync, lstatSync, realpathSync } from 'node:fs';
+import { readFileSync, readdirSync, renameSync, openSync, writeSync, fsyncSync, closeSync, rmSync, rmdirSync, lstatSync, realpathSync } from 'node:fs';
 import { join, basename, dirname, isAbsolute } from 'node:path';
 import { bytesDigest, digest } from '../loop/contracts.mjs';
 import { KitError } from './kit-error.mjs';
@@ -121,6 +121,22 @@ const callsIn = state => Object.entries(state?.calls ?? {}).flatMap(([key, call]
 });
 // Each recorded call of the run, read from `path`: { reviewer, attempt (the brief attempt), kind, part (of a split review), call }; or { problem }.
 export const recordedCalls = (path, runId) => { const read = storedAt(path, runId); return read.problem ? read : { state: read.state, calls: callsIn(read.state) }; };
+
+// A split review of `state` by its brief: the parts its manifest names, also once a later claim superseded that one, and the first
+// call recorded for each, null where there is none; or null for a review that was not split.
+export function splitIn(state, { reviewer, attempt }) {
+  const parts = state.claims?.[claimKey({ reviewer, attempt })]?.find(claim => Array.isArray(claim.manifest?.parts))?.manifest.parts;
+  return parts ? { parts, calls: parts.map((_, i) => state.calls[keyOf({ reviewer, attempt, part: i + 1 }, 'first')] ?? null) } : null;
+}
+export const splitOf = (instance, ids) => splitIn(stateOf(instance, ids.runId), ids);
+// The brief attempts of `reviewer` with a recorded call, or with the folder a launch makes, that no claim accounts for.
+export function unclaimedCalls(instance, { runId, reviewer }) {
+  const state = stateOf(instance, runId), attemptIn = name => { const [, who, attempt] = /^([a-z]+)-([1-9]\d*)$/.exec(name) ?? []; return who === reviewer ? [Number(attempt)] : []; };
+  let folders = [];
+  try { folders = readdirSync(join(instance, 'reviews', 'external', runId)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const launched = new Set([...callsIn(state).filter(entry => entry.reviewer === reviewer).map(entry => entry.attempt), ...folders.flatMap(attemptIn)]);
+  return [...launched].filter(attempt => !state.claims?.[claimKey({ reviewer, attempt })]?.length).sort((a, b) => a - b);
+}
 
 // Under the lease, before a routed brief: a call the kit stopped before settling it is settled as stopped.
 export function settleStopped(instance, runId) {

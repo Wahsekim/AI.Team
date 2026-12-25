@@ -572,6 +572,19 @@ test('after a kill between the call and the verdict, review-brief records the se
   assert.equal(r.s.callsOf().length, 1);
 });
 
+for (const [name, lose] of Object.entries({
+  'the claim removed': r => { const { claims: _gone, ...state } = r.state(); writeFileSync(join(r.f.root, EXTERNAL_FILE), JSON.stringify(state)); },
+  'the whole external state file removed': r => rmSync(join(r.f.root, EXTERNAL_FILE)),
+})) test(`an answered call that no claim accounts for means no launch: ${name}`, async t => {
+  const r = await routed(t, { calls: [answered(), answered()] });
+  assert.equal(await killed(t, r, { file: EXTERNAL_FILE, when: 'after', nth: 4 }).ended, 'SIGKILL');
+  lose(r);
+  const done = await r.route('security');
+  assert.equal(r.s.callsOf().length, 1); internalBrief(done, 2);
+  assert.match(done.fallback, /no claim accounts for/);
+  assert.equal(r.state().failure.failure, 'timeout');
+});
+
 // The first command to run pause.sh after the test wrote `pause` waits in its verification until the test writes `go`; the
 // others pass through it.
 const PAUSE = base => [`sh "${base}/pause.sh"`];

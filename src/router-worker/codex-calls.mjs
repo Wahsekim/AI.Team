@@ -6,7 +6,7 @@ import { adapterOf, resolveExecutable, trusted, manifestOf, UUID } from './codex
 import { openFiles, runProcess, judge } from './codex-process.mjs';
 import { launchEnv, prepareHome, placeFoldersProblem } from './codex-home.mjs';
 import { reviewPaths, stateProblem, callOf, recordCall, settleCall, earlierResult, sealOf, sealHolds, sealGrew } from './external-call-state.mjs';
-import { answered, internal, unaccepted, NO_USAGE } from './external-call-shapes.mjs';
+import { answered, internal, unaccepted, refusalOf, refusedFirst, NO_USAGE } from './external-call-shapes.mjs';
 
 // ADR 0012 decisions 18 and 22: the first call of an external review and its one continuation. Each call is launched at
 // most once: the launch is recorded durably before the spawn, and a recorded call with no result when the kit comes back
@@ -59,19 +59,14 @@ function grantsProblem({ adapter, seal, expected, resumed = false }) {
   return differs && (resumed ? `the resumed turn: ${differs}` : differs);
 }
 
-// A validator returns true, or false, or its own words for the refusal; a first call's may also name the failure class itself.
-const refusalOf = valid => valid === true ? null : typeof valid === 'string' ? valid : 'the final message does not pass the caller\'s validation';
-
 function firstOf(judged, files, validate) {
   const { stream, usage, message } = judged;
   if (judged.failure) return internal(judged.failure, judged.detail, usage);
   if (stream.malformed || stream.disordered || !stream.session || stream.turns !== 1 || stream.completed !== 1)
     return internal('final-message', `the event stream is incomplete or inconsistent (${stream.threads} thread(s), ${stream.turns} turn(s) started, ${stream.completed} completed${stream.malformed ? ', a line is not an event' : ''})`, usage);
   if (message.problem) return internal('final-message', message.problem, usage);
-  const valid = validate(message.value);
-  if (valid?.failure) return internal(valid.failure, valid.detail, usage);
-  const refusal = refusalOf(valid);
-  if (refusal !== null) return internal('final-message', refusal, usage);
+  const refused = refusedFirst(validate(message.value), usage);
+  if (refused) return refused;
   return answered({ session: stream.session, usage, message: message.value, files: { stream: files.stream, last: files.last }, streamed: judged.streamed });
 }
 

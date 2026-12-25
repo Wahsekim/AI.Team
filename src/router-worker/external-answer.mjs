@@ -1,6 +1,6 @@
 import { join, dirname, relative } from 'node:path';
 import { ARCHIVE, RECORDS, RUN_ID, readJSON } from './batch-files.mjs';
-import { recordedCalls } from './external-call-state.mjs';
+import { recordedCalls, splitIn } from './external-call-state.mjs';
 import { NO_USAGE, summedUsage } from './external-call-shapes.mjs';
 import { keptOf } from './review-dialogue.mjs';
 import { KitError } from './kit-error.mjs';
@@ -17,6 +17,7 @@ export function externalAnswerOf(instance, review) {
   if (!verdict) return null;
   const recorded = recordedCalls(at('external.json'), runId);
   if (recorded.problem) throw new KitError(join(relative(instance, dirname(at('external.json'))), recorded.problem));
-  const calls = recorded.calls.filter(item => item.reviewer === reviewer && item.attempt === verdict.briefAttempt && item.kind === 'first').map(item => item.call);
-  return { verdict, startedAt: calls[0]?.startedAt ?? verdict.judgedAt, usage: calls.length > 1 ? summedUsage(calls.map(call => call.result?.usage)) : calls[0]?.result?.usage ?? NO_USAGE };
+  const split = splitIn(recorded.state, { reviewer, attempt: verdict.briefAttempt });
+  const calls = split ? split.calls : recorded.calls.filter(item => item.reviewer === reviewer && item.attempt === verdict.briefAttempt && item.kind === 'first' && !item.part).map(item => item.call);
+  return { verdict, startedAt: calls[0]?.startedAt ?? verdict.judgedAt, usage: split ? summedUsage(calls.map(call => call?.result?.usage)) : calls[0]?.result?.usage ?? NO_USAGE };
 }

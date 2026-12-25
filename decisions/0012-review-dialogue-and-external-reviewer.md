@@ -1,7 +1,7 @@
 # ADR 0012: One objection round in a batch review, and an external reviewer
 
 Date: 2026-12-16
-Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; decisions 19 to 21 amended by the owner on 2026-12-16 (reviewer boundary); decisions 18, 19 and 22 amended by the owner on 2026-12-17 (restart, credential, launch, continuity); decisions 19, 20, 22 and 24 amended by the owner on 2026-12-18 (read confinement, flagged files); decisions 18, 20 and 24 amended by the owner on 2026-12-24 (content scan withdrawn); decision 18 amended by the owner on 2026-12-25 (every rule of a ticket not checked); decisions 17, 18, 21 and 22 amended by the owner on 2026-12-25 (a `code` review in several calls); build rows 1 to 6 are merged, row 7 is not built, and the release flag of decision 16 is off)
+Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; decisions 19 to 21 amended by the owner on 2026-12-16 (reviewer boundary); decisions 18, 19 and 22 amended by the owner on 2026-12-17 (restart, credential, launch, continuity); decisions 19, 20, 22 and 24 amended by the owner on 2026-12-18 (read confinement, flagged files); decisions 18, 20 and 24 amended by the owner on 2026-12-24 (content scan withdrawn); decision 18 amended by the owner on 2026-12-25 (every rule of a ticket not checked); decisions 17, 18, 21 and 22 amended by the owner on 2026-12-25 (a `code` review in several calls); build rows 1 to 6 are merged, row 7 is not built, and the release flag of decision 16 is on since 2026-12-18, when the owner decided to release before the evidence of decision 24 is complete (PR #275))
 
 ## Context
 
@@ -706,7 +706,15 @@ payload is over `maxPromptBytes` may be made in several external calls.
 - **Decision 18.** Any failed call sends the whole review to the internal
   reviewer, and that call's row decides about later ones. No further call is
   launched. The answers already received are not used, and their usage stays
-  recorded. A kill between two calls is a timeout, and nothing is resumed.
+  recorded. A kill between two calls is a timeout, and nothing is resumed. An
+  item for a ticket of another call makes the final message malformed. A split
+  review counts as answered only while every call its manifest names is recorded
+  and its saved report still passes for its own tickets. Otherwise it is a failed
+  external review for every later route and for the settlement.
+- **A lost claim (decision 18).** When a call of a review is recorded, or the
+  folder of its launch exists, and no claim accounts for it, nothing more is
+  sent. The review goes internal as a timeout. This holds for a review in one
+  call too.
 - **Decision 21.** One manifest names each call's payload.
 - **Decision 22.** One continuation per thread that has a contested finding.
   Until the kit can continue each thread, contested findings of a split review
@@ -715,6 +723,12 @@ payload is over `maxPromptBytes` may be made in several external calls.
   `timeoutSeconds` applies to each call, so a review in two calls can hold the
   product's lock twice as long. A HIGH finding of a call that answered is
   dropped when a later call fails, and the internal reviewer is not told of it.
+
+What the owner ratified is the split by ticket. The rules above for a failed
+call, an item of another call, a split review that no longer counts as
+answered, and a lost claim are the kit's own. They were written during the
+build and its review to keep decision 18 (one launch at most, and the internal
+reviewer on any failure), and were not put to the owner one by one.
 
 ## Review
 
