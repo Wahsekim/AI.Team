@@ -122,6 +122,23 @@ test('a batch.json that gives the run id of another batch hides neither: its own
   }
 })
 
+test('an open batch.json that gives the run id of an archived batch does not hide that batch: it is named itself', t => {
+  const whole = pageOf(t), openAs = change => inst => writeFileSync(join(inst, 'rw-batch.json'), JSON.stringify(change(JSON.parse(readFileSync(join(inst, 'batches/rw-third/batch.json'), 'utf8')))))
+  const html = pageOf(t, openAs(record => ({ ...record, runId: 'rw-first' })))
+  const unmarked = html => cards(html).map(text => text?.replace('class="current"', 'class=""'))
+  assert.deepEqual(unmarked(html), unmarked(whole))
+  assert.match(card(html, 'rw-batch.json') ?? '', /rw-batch\.json gives the run id of batches\/rw-first/)
+  assert.match(html, /<div class="notice" data-batch-state="unavailable">[^]*?rw-batch\.json gives the run id of batches\/rw-first/)
+  const copied = pageOf(t, openAs(record => record))
+  assert.equal(card(copied, 'rw-batch.json'), undefined, 'the copy a batch leaves in the root while it is archived is the same batch')
+  assert.match(copied, /data-run="rw-third"/)
+  for (const [name, change] of [['the same digest over other tickets', record => ({ ...record, tickets: [...record.tickets, { ...record.tickets[0], id: 'T-other' }] })], ['no digest in the open one', ({ digest, ...record }) => record]]) {
+    const stale = pageOf(t, openAs(change))
+    assert.match(card(stale, 'rw-batch.json') ?? '', /rw-batch\.json gives the run id of batches\/rw-third/, name)
+    assert.deepEqual(unmarked(stale), unmarked(whole), name)
+  }
+})
+
 test('an archive folder without a batch.json is named, and hides no other batch', t => {
   const html = pageOf(t, inst => rmSync(join(inst, 'batches/rw-second/batch.json')))
   assert.match(card(html, 'rw-second') ?? '', /batches\/rw-second\/batch\.json is missing/)

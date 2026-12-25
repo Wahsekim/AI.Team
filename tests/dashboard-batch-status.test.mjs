@@ -597,6 +597,17 @@ for (const [what, list, active, exec, check, status] of EVIDENCE) test(`without 
   assert.deepEqual(statesOf(shown('{"stage":')), ['unreadable', 'unreadable', 'unreadable'])
 })
 
+for (const [prepared, active] of [['exec', ['exec', 'check']], ['check', ['exec']]]) test(`a journal that holds only a prepare of the ${prepared} step shows no step at work, whatever the tool log holds: ${active.join(', ')}`, t => {
+  const run = change(without(SETTLED_ONLY, 'after'), 'settlement', { ticketRecords: [{ ticketId: 'T-1', journal: { events: events([`${prepared} prepare`]) } }] })
+  const html = pageOf(t, [RUNS[0], run], inst => {
+    fill(inst)
+    mkdirSync(join(inst, '.claude'))
+    writeFileSync(join(inst, '.claude/rw-write-boundary.log.jsonl'), active.map((duty, i) => `${JSON.stringify({ at: `2026-11-20T09:1${i}:00.000Z`, agentType: `sample-worker-${duty}` })}\n`).join(''))
+  })
+  for (const id of ['0.exec', '0.check']) assert.match(stepOf(html, id), /data-node-state="pending"/)
+  assert.match(html, /data-status="unrecorded"/)
+})
+
 const settledWith = (run, calls, journalOfTicket) => change(run, 'settlement', { calls: calls.map(duty => ({ ticket: 'T-1', duty, attempt: 1, agentId: `a-${duty}`, tokens: 5, finished: true })), ticketRecords: [{ ticketId: 'T-1', journal: journalOfTicket }] })
 for (const [calls, exec, check] of [[['exec'], 'unreadable', 'pending'], [['exec', 'check'], 'unreadable', 'unreadable'], [['check'], 'unreadable', 'unreadable'], [[], 'pending', 'pending']]) for (const kept of [null, { events: events(['exec prepare']) }]) test(`without a return.json and a journal that tells, a step with a settled call is unknown: calls [${calls}], journal ${kept && 'prepared only'}`, t => {
   const html = pageOf(t, [RUNS[0], settledWith(without(without(CLOSED, 'result'), 'after'), calls, kept)], fill)
@@ -722,9 +733,32 @@ test('a review ledger with a line that cannot be put in order is the one left ou
   assert.match(run.stdout, /Not counted: reviews\/periodic\.jsonl/)
   assert.doesNotMatch(run.stdout, /Not counted: [^<]*outside/)
 })
+test('a review ledger with a line whose time is a number is the one left out beside a healthy ledger', t => {
+  const run = commandOn(t, inst => {
+    mkdirSync(join(inst, 'reviews'))
+    writeFileSync(join(inst, 'reviews', 'periodic.jsonl'), `${reviewLine('periodic', 'periodic-review', 7)}\n`)
+    writeFileSync(join(inst, 'reviews', 'outside.jsonl'), `${reviewLine('outside', 'outside-review', opened(12))}\n`)
+  })
+  assert.equal(run.status, 0, run.stderr)
+  assert.match(run.stdout, /<tr data-yield="code">[^]*?<td class="num">1</)
+  assert.match(run.stdout, /Not counted: reviews\/periodic\.jsonl/)
+  assert.doesNotMatch(run.stdout, /Not counted: [^<]*outside/)
+})
 for (const [what, bad] of [['timezone', { timezone: 'Nowhere/None' }], ['time', { now: new Date('never') }]]) test(`a ${what} option that cannot be used leaves a page that says the dashboard cannot be shown`, t => {
   let html
   pageOf(t, TWO_CLEAN, inst => { html = page(inst, { ...OPTS, ...bad }) })
   assert.match(html, /<\/html>\s*$/)
   assert.match(noticeOf(html), /The dashboard cannot be shown: Invalid time/)
+})
+test('an archive that cannot be read and a timezone that cannot be used leave a page that gives the problem of the archive', t => {
+  let html
+  pageOf(t, TWO_CLEAN, inst => {
+    rmSync(join(inst, 'batches'), { recursive: true })
+    writeFileSync(join(inst, 'batches'), '')
+    html = page(inst, { ...OPTS, timezone: 'Nowhere/None' })
+    rmSync(join(inst, 'batches'))
+  })
+  assert.match(html, /<\/html>\s*$/)
+  assert.match(noticeOf(html), /The dashboard cannot be shown: ENOTDIR[^<]*\/batches/)
+  assert.doesNotMatch(html, /Invalid time/)
 })
