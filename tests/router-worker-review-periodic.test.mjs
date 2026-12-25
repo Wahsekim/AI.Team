@@ -12,7 +12,7 @@ import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
 import { periodicBrief, judgePeriodic, recordPeriodicNoAnswer, hardeningInterval, periodicDue, periodicDueReason } from '../src/router-worker/review-periodic.mjs';
 import { proposeRearm, rearmBoundary } from '../src/router-worker/rearm.mjs';
-import { readBoundary, decideCall, openBoundary, reviewBoundary, closeBoundary } from '../src/router-worker/write-boundary.mjs';
+import { readBoundary, decideCall, openBoundary, reviewBoundary, closeBoundary, reviewersOf } from '../src/router-worker/write-boundary.mjs';
 import { git, afterBatch } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { refusal, ticket, batchOf, live, runBatch, engineRun, edits, transcriptOf, reportOf, failing, changed, briefReads, flaggedReads, readLater, withRow, codePassed, codeReviewed } from './fixtures/router-worker/review.mjs';
@@ -537,4 +537,30 @@ test('a smoke note under the name an earlier kit gave it opens over an open peri
   const { f } = await due(t);
   assert.equal(f.periodicBrief('security').errors, undefined);
   assert.equal((await f.before(batchOf(earlierSmoke(1)))).errors, undefined);
+});
+
+test('a reviewer with its verdict in the open periodic review, due again meanwhile, is not listed: the review ends with the others, and the new commits wait for the next one', async t => {
+  const f = team(t, 1);
+  await committed(f, [ticket('US-01', ['src/one.js'])]);
+  assert.equal(f.periodic('security', transcriptOf(f, f.periodicBrief('security'))).outcome, 'accepted');
+  mkdirSync(join(f.product, 'docs'), { recursive: true }); writeFileSync(join(f.product, 'docs/hand.md'), 'by hand\n');
+  git(f.product, 'add', '-A'); git(f.product, 'commit', '-q', '-m', 'by hand');
+  const hand = git(f.product, 'rev-parse', 'HEAD').trim(), waiting = refusal(await next(f)).reason;
+  assert.match(waiting, /Still due: architect \(no brief waiting\)/); assert.doesNotMatch(waiting, /--reviewer security/, 'its brief would be refused');
+  const last = f.periodic('architect', transcriptOf(f, f.periodicBrief('architect')));
+  assert.equal(last.outcome, 'accepted'); assert.equal(f.state(), 'closed');
+  assert.match(last.next, /The periodic review is over; due again, in a new one: security; brief with: rw-batch\.mjs periodic-brief/);
+  const refused = refusal(await next(f));
+  assert.equal(refused.code, 'PERIODIC_REVIEW_DUE'); assert.match(refused.reason, /: security \(1 committed tickets since its last\)\. No batch/);
+  assert.deepEqual(f.periodicBrief('security').record.counted, [hand]);
+});
+
+test('a periodic review left open after every reviewer has its outcome is refused by before with the command that ends it', async t => {
+  const f = team(t, 1);
+  await committed(f, [ticket('US-01', ['src/one.js'])]);
+  const id = f.periodicBrief('security').record.id, reviewers = reviewersOf(readBoundary(f.root));
+  for (const reviewer of ['security', 'architect']) { const made = reviewer === 'security' ? null : f.periodicBrief(reviewer); assert.equal(f.silent(reviewer, 'none').outcome, 'refused', made?.errors?.[0].reason); f.periodicBrief(reviewer); assert.equal(f.silent(reviewer, 'none').outcome, 'not-obtained'); }
+  reviewBoundary({ teamRoot: f.root, runId: id, reviewers, periodic: true });
+  assert.match(refusal(await next(f)).reason, /It waits for no reviewer and was left open: end it with: rw-batch\.mjs abort/);
+  assert.equal(abortBatch(f.common).errors, undefined); assert.equal((await next(f)).errors, undefined);
 });

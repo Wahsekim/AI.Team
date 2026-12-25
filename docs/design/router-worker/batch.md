@@ -301,8 +301,8 @@ accepted report is a finding for the PM to file. Detail:
 `outside-brief --reviewer R` for one, without `--reviewer` to record those
 with nothing to review. Brief and judge (`outside`, as `periodic`) every
 reviewer in `toBrief`. One brief holds R's commits and diffs; with none, no
-dispatch. Name a commit made before the first batch with `--commit <sha>`. They
-count toward the periodic review. Detail:
+dispatch. Name one a receipt's `notVouchedFor` means with `--commit <sha>`.
+They count toward the periodic review. Detail:
 [Outside review](batch-reference.md#outside-review).
 
 ## `left` and `abort`

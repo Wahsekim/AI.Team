@@ -1045,7 +1045,7 @@ test('abort names, and leaves in the work tree, a flagged ticket it cannot take 
 test('before names the commits made on the branch outside the kit since the newest batch archived on it, for the owner\'s spot review', async t => {
   const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } }), one = batchOf(ticket('US-03', ['src/b.js'])), abort = () => assert.equal(abortBatch({ teamRoot: f.kit, instanceRoot: f.root }).errors, undefined);
   const lines = () => f.read('pm-decisions.md').split('\n').filter(line => line.includes('OUTSIDE THE KIT'));
-  assert.equal(f.open.outsideCommits.commits, null); assert.equal(f.open.outsideCommits.since, null); assert.match(f.open.outsideCommits.reason, /No batch was archived on this branch/);
+  assert.deepEqual(f.open.outsideCommits, { since: { runId: null, commit: f.open.productHead }, commits: [], count: 0 }, 'since the team went live');
   assert.equal(f.after().errors, undefined); codeReviewed(f); const done = f.commit(); assert.equal(done.errors, undefined); f.unmetered();
   const tip = done.commits.at(-1).sha, clean = await f.before(one);
   assert.equal(clean.errors, undefined, JSON.stringify(clean.errors));

@@ -8,8 +8,10 @@ import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { outsideBrief, judgeOutside, recordOutsideNoAnswer } from '../src/router-worker/review-periodic.mjs';
 import { outsideRest } from '../src/router-worker/review-outside-rest.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, codeReviewed } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live as liveTeam, runBatch, edits, transcriptOf, codeReviewed, setStart } from './fixtures/router-worker/review.mjs';
 
+// No recorded start: a commit made before the first batch stays one that only --commit brings.
+const live = t => setStart(liveTeam(t), undefined);
 const byHand = (f, path) => { mkdirSync(join(f.product, path, '..'), { recursive: true }); writeFileSync(join(f.product, path), 'ok\n'); git(f.product, 'add', '--', path); git(f.product, 'commit', '-q', '-m', `add ${path} by hand`); return git(f.product, 'rev-parse', 'HEAD').trim(); };
 const archivedOne = async f => { const { open } = await runBatch(f, [ticket('T-01', ['src/list/a.js'])], edits(['src/list/a.js'])); codeReviewed(f); assert.equal(f.commit().errors, undefined); assert.equal(markNotMetered({ ...f.common, reason: 'fixture', runId: open.runId }).errors, undefined); };
 const next = f => f.before(batchOf(ticket('T-99', ['src/next.js'])));

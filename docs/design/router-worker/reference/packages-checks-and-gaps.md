@@ -476,7 +476,10 @@ refuse as drafted record none: the PM corrects the draft.
 - **The commits made outside the kit are told by the archive's end commit**,
   which a PM session can rewrite with the archive. A branch rebuilt since the
   last archived batch counts every commit no archive holds, rewritten kit
-  commits included. A branch with no archived batch is not compared.
+  commits included. A branch with no archived batch is compared with the commit
+  the team went live at (`reviewsFrom` in `profiles/team-mode.json`), which a PM
+  session can rewrite too. A team with no such record is not compared there, and
+  `before` says so once (`notVouchedFor`).
 - **Earlier runs are told by id, by `continues` and by the saved patch a ticket
   resumes.** The same work filed under a new id and done again from nothing,
   with no `continues`, starts a new count: the kit cannot tell it from new

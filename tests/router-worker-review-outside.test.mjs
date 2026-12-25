@@ -9,7 +9,7 @@ import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { outsideNow } from '../src/router-worker/outside-commits.mjs';
 import { outsideBrief, judgeOutside, recordOutsideNoAnswer, periodicBrief, periodicDue } from '../src/router-worker/review-periodic.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, reportOf, failing, changed, briefReads, flaggedReads, codeReviewed } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, reportOf, failing, changed, briefReads, flaggedReads, codeReviewed, setStart } from './fixtures/router-worker/review.mjs';
 
 function team(t, interval = 25) {
   const f = live(t);
@@ -66,8 +66,8 @@ test('a commit made outside the kit after a batch is briefed with no flag, judge
   assert.equal((await next(f)).errors, undefined);
 });
 
-test('a commit made before the first batch is named with --commit; a kit commit, a stranger or a non-id is refused', async t => {
-  const f = team(t);
+test('in a team with no recorded start, a commit made before the first batch is named with --commit; a kit commit, a stranger or a non-id is refused', async t => {
+  const f = setStart(team(t), undefined);
   const early = byHand(f, 'migrations/skeleton.sql');
   assert.match(refusal(f.outsideBrief('security')).reason, /No commit made outside the kit is left.*--commit <sha>/, 'no batch record names a commit before the first batch');
   assert.match(refusal(f.outsideBrief('security', ['not-a-sha'])).reason, /not-a-sha is not a commit id/);
@@ -169,7 +169,7 @@ test('a failed rule in an outside review is a finding for the PM; no commit is t
 });
 
 test('one outside brief holds every unjudged commit and each one named, with its changed paths and then its diff; a rename and a binary file are named; one accepted review records each commit', async t => {
-  const f = team(t);
+  const f = setStart(team(t), undefined);
   projectTrigger(f, 'app-entry', 'src/app.js');
   const root = git(f.product, 'rev-list', '--max-parents=0', 'HEAD').trim();
   const first = byHand(f, 'migrations/first.sql', 'create table first (id int);\n'), second = byHand(f, 'migrations/second.sql', 'create table second (id int);\n');
@@ -219,7 +219,7 @@ test('each reviewer is briefed on the commits whose paths trigger it, as a ticke
 });
 
 test('a reviewer no commit triggers gets no brief: the kit records the commits as not triggering it and names them; the project\'s triggers and a batch\'s sensitive paths count; no batch waits for it', async t => {
-  const f = team(t);
+  const f = setStart(team(t), undefined);
   projectTrigger(f, 'scan-config', '.scan.toml');
   const early = byHand(f, 'docs/early.md');
   await committed(f, [ticket('US-01', ['src/one.js'])], { sensitivePaths: ['billing'] });

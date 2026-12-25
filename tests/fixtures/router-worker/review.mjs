@@ -37,6 +37,9 @@ export function live(t, { commands = COMMANDS, blank = false } = {}) {
     commit: (notVerified, extra = {}) => commitBatch({ ...common, notVerified, ...extra }), state: () => readBoundary(f.root)?.state, ledger: () => f.read('pm-decisions.md'),
     lines: file => existsSync(join(f.root, file)) ? f.read(file).split('\n').filter(Boolean).map(line => JSON.parse(line)) : [] };
 }
+// The commit the team answers for reviews from, as its mode profile records it; `undefined` makes a team that went live before
+// the kit recorded it, whose earlier commits only --commit reaches.
+export const setStart = (f, reviewsFrom) => { const path = 'profiles/team-mode.json'; writeFileSync(join(f.root, path), JSON.stringify({ ...JSON.parse(f.read(path)), reviewsFrom }, null, 2) + '\n'); return f; };
 export const changed = f => git(f.product, 'status', '--porcelain', '--untracked-files=all').split('\n').filter(Boolean).map(line => line.slice(3)).sort();
 // A batch run by the real engine with mock agents and left for after; `edits` is what the workers leave in the product (a text,
 // a Buffer of bytes, or { link } for a symbolic link), `fields` other batch fields, `agents` mock agents in the place of the default ones, `budgetImpl` the engine's output meter.

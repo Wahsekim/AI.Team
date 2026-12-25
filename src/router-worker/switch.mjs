@@ -442,7 +442,9 @@ export function switchMode({ confirm, validate, atTerminal, ...options }) {
       makeLive(instance, body.install, live.name === 'none' ? INSTALLED : LIVE);
       // Governance role files the switch had to create are shared from now on: they are not the mode's own.
       const mode = { ...parseJSON(draft.files[MODE_FILE]), status: 'live', launchable: true, dispatch: 'engine', gatePath: false, limits, staffing: body.staffing, spec,
-        specDigest: body.specDigest, draftDigest: draft.digest, confirmedProposal: proposalDigest, ownFiles: body.install.filter(OWN['router-worker']) };
+        specDigest: body.specDigest, draftDigest: draft.digest, confirmedProposal: proposalDigest,
+        // The commits made after this one are the team's to have reviewed (outside-commits.mjs).
+        reviewsFrom: { commit: git(productRoot, 'rev-parse', '--verify', '-q', 'HEAD')?.trim() || null }, ownFiles: body.install.filter(OWN['router-worker']) };
       writeFileSync(join(instance, MODE_FILE), JSON.stringify(mode, null, 2) + '\n');
     }
 
