@@ -71,12 +71,24 @@ function unnamedReference(tickets) {
 const reads = ticket => (Array.isArray(ticket.readFirst) ? ticket.readFirst.filter(literal) : []);
 const writes = (ticket, path) => [...(ticket.paths ?? []), ...(Array.isArray(ticket.expectedPaths) ? ticket.expectedPaths : [])].some(grant => typeof grant === 'string' && (grant === path || grant.endsWith('/**') && path.startsWith(grant.slice(0, -2))));
 // A path the kit cannot stat (a link loop, a closed folder), or one a link takes out of the product, is no file of the product.
-function productFile(productRoot, path) {
-  try { const real = realpathSync(join(productRoot, path)); return real.startsWith(realpathSync(productRoot) + sep) && statSync(real).isFile(); } catch { return false; }
+function productFileStat(productRoot, path) {
+  try { const real = realpathSync(join(productRoot, path)), stat = statSync(real); return real.startsWith(realpathSync(productRoot) + sep) && stat.isFile() ? stat : null; } catch { return null; }
 }
+const productFile = (productRoot, path) => productFileStat(productRoot, path) !== null;
 const readFirstMissing = (tickets, config, productRoot) => tickets.flatMap((ticket, i) => reads(ticket)
   .filter(path => !productFile(productRoot, path) && !tickets.slice(0, i).some(earlier => writes(earlier, path)))
   .map(path => ({ ticket: ticket.id, text: `reads first ${path}, which is not a file of the product, and no earlier ticket of the batch writes it` })));
+
+const READ_FIRST_LARGE_BYTES = 150000, LARGEST_NAMED = 3;
+function readFirstLarge(tickets, config, productRoot) {
+  const bytes = new Map([...new Set(tickets.flatMap(reads))].map(path => [path, productFileStat(productRoot, path)?.size ?? 0]));
+  return tickets.flatMap(ticket => {
+    const files = reads(ticket).map(path => ({ path, size: bytes.get(path) })), total = files.reduce((sum, { size }) => sum + size, 0);
+    if (total <= READ_FIRST_LARGE_BYTES) return [];
+    const largest = files.filter(({ size }) => size > 0).sort((a, b) => b.size - a.size).slice(0, LARGEST_NAMED).map(({ path, size }) => `${plain(path)} (${size})`);
+    return [{ ticket: ticket.id, text: `reads first ${total} bytes, more than ${READ_FIRST_LARGE_BYTES}; the largest: ${largest.join(', ')}. Drop a file the ticket does not need, or say in the goal which part of a large file matters` }];
+  });
+}
 
 // An acceptance item that says only that no other file changes: the kit commits no write outside the ticket's paths, and a
 // checker cannot prove a negative over the whole product, so the item would hold the ticket as unproven.
@@ -146,6 +158,7 @@ const RULES = {
   'suite-order': { modes: MODES, fallback: config => (config.suiteWide ? 'hint' : 'off'), applies: (tickets, config) => tickets.some(ticket => suiteWide(ticket, config.suiteWide)), find: suiteOrder },
   'unnamed-reference': { modes: ['off', 'hint'], fallback: () => 'hint', applies: tickets => tickets.length > 0, find: unnamedReference },
   'read-first-missing': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => reads(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: readFirstMissing },
+  'read-first-large': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => reads(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: readFirstLarge },
   'no-other-file': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => nothingElseItems(ticket).length), applies: () => true, find: noOtherFile },
   'worker-report': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => workerShownItems(ticket).length || workerShownGoal(ticket).length), applies: () => true, find: workerReport },
   'undeclared-delete': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => undeclaredGone(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: undeclaredDelete },
