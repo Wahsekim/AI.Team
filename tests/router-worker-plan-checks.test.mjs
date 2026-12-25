@@ -239,6 +239,7 @@ test('the measure counts, per rule, over the batches whose record holds it, the 
       'suite-order': { applied: 2, withFindings: 1, findings: 1, unit: 'batches where the rule applied, batches with a finding, findings' },
       'unnamed-reference': { applied: 2, withFindings: 1, findings: 2, unit: 'batches where the rule applied, batches with a finding, findings' },
       'read-first-missing': { applied: 1, withFindings: 1, findings: 1, unit: 'batches where the rule applied, batches with a finding, findings' },
+      'read-first-large': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
       'no-other-file': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
       'worker-report': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
       'undeclared-delete': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
@@ -249,7 +250,7 @@ test('the measure counts, per rule, over the batches whose record holds it, the 
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const table = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/kit-measures.mjs', import.meta.url)), '--instance', root], { encoding: 'utf8' });
   assert.equal(table.status, 0, table.stderr);
-  assert.match(table.stdout, /Plan checks recorded: 3 of 4 business batches\n  suite-order: applied in 2, a finding in 1, 1 findings\n  unnamed-reference: applied in 2, a finding in 1, 2 findings\n  read-first-missing: applied in 1, a finding in 1, 1 findings\n  no-other-file: applied in 0, a finding in 0, 0 findings\n  worker-report: applied in 0, a finding in 0, 0 findings\n  undeclared-delete: applied in 0, a finding in 0, 0 findings\n  resumed-red: applied in 0, a finding in 0, 0 findings\n$/);
+  assert.match(table.stdout, /Plan checks recorded: 3 of 4 business batches\n  suite-order: applied in 2, a finding in 1, 1 findings\n  unnamed-reference: applied in 2, a finding in 1, 2 findings\n  read-first-missing: applied in 1, a finding in 1, 1 findings\n  read-first-large: applied in 0, a finding in 0, 0 findings\n  no-other-file: applied in 0, a finding in 0, 0 findings\n  worker-report: applied in 0, a finding in 0, 0 findings\n  undeclared-delete: applied in 0, a finding in 0, 0 findings\n  resumed-red: applied in 0, a finding in 0, 0 findings\n$/);
 });
 
 // A product work tree with src/old.js, and tickets that read first a file there, one an earlier ticket writes and one neither.
@@ -278,6 +279,42 @@ test('read-first-missing hints at a readFirst path that is no file of the produc
   assert.deepEqual(runPlanChecks(unchecked, config, root)['read-first-missing'].findings.map(finding => finding.text), ['reads first src/none.js, which is not a file of the product, and no earlier ticket of the batch writes it'], 'a draft is not validated yet: a path that is no literal path of the product is not looked up');
   assert.equal(Object.hasOwn(runPlanChecks(reading().map(({ readFirst, ...rest }) => rest), config, root), 'read-first-missing'), false, 'a batch without readFirst seals the record it sealed before the rule existed');
   assert.deepEqual(runPlanChecks(reading(), { schemaVersion: 1, rules: { 'read-first-missing': 'off' } }, root)['read-first-missing'], { mode: 'off', applied: false, findings: [] });
+});
+
+const LARGE = 'read-first-large';
+const sized = (t, sizes) => {
+  const root = readingProduct(t);
+  for (const [path, bytes] of Object.entries(sizes)) writeFileSync(join(root, path), 'x'.repeat(bytes));
+  return root;
+};
+const readsFirst = (id, readFirst) => ({ id, goal: 'Add the sorter.', acceptance: ['src/new.js sorts.'], paths: ['src/new.js'], readFirst });
+const LARGE_TEXT = (total, largest) => `reads first ${total} bytes, more than 150000; the largest: ${largest}. Drop a file the ticket does not need, or say in the goal which part of a large file matters`;
+
+test('read-first-large hints at a readFirst list over 150000 bytes with its three largest files, one line per ticket, and refuses nothing', t => {
+  const root = sized(t, { 'src/a.js': 20000, 'src/b.js': 70000, 'src/c.js': 10000, 'src/d.js': 50001, 'src/e.js': 80000 }), config = { schemaVersion: 1 };
+  const tickets = [readsFirst('T-01', ['src/e.js', 'src/b.js']), readsFirst('T-02', ['src/a.js', 'src/b.js', 'src/c.js', 'src/d.js']), readsFirst('T-03', ['src/e.js', 'src/b.js', 'src/c.js'])];
+  assert.deepEqual(runPlanChecks(tickets, config, root)[LARGE], { mode: 'hint', applied: true, findings: [
+    { ticket: 'T-02', text: LARGE_TEXT(150001, 'src/b.js (70000), src/d.js (50001), src/a.js (20000)') },
+    { ticket: 'T-03', text: LARGE_TEXT(160000, 'src/e.js (80000), src/b.js (70000), src/c.js (10000)') }] }, 'a list of exactly 150000 bytes gives no hint');
+  assert.deepEqual(runPlanChecks(tickets, { schemaVersion: 1, rules: { [LARGE]: 'off' } }, root)[LARGE], { mode: 'off', applied: false, findings: [] });
+  assert.deepEqual(runPlanChecks(tickets, config)[LARGE], { mode: 'hint', applied: false, findings: [] }, 'with no product root the rule does not apply');
+  assert.equal(Object.hasOwn(runPlanChecks(tickets.map(({ readFirst, ...rest }) => rest), config, root), LARGE), false, 'a batch without readFirst has no record of the rule');
+});
+
+test('read-first-large counts a file that is missing, a folder or outside the product as 0 bytes, and never names it', t => {
+  const root = sized(t, { 'src/a.js': 150000, 'src/b.js': 1 }), outside = mkdtempSync(join(tmpdir(), 'rw-read-first-out-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  writeFileSync(join(outside, 'big.js'), 'x'.repeat(200000)); symlinkSync(join(outside, 'big.js'), join(root, 'src/out.js'));
+  const none = ['src/gone.js', 'src/folder', 'src/out.js'], found = readFirst => runPlanChecks([readsFirst('T-01', readFirst)], { schemaVersion: 1 }, root)[LARGE].findings;
+  assert.deepEqual(found([...none, 'src/a.js']), []);
+  assert.deepEqual(found([...none, 'src/a.js', 'src/b.js']), [{ ticket: 'T-01', text: LARGE_TEXT(150001, 'src/a.js (150000), src/b.js (1)') }]);
+});
+
+test('an instance may set read-first-large to off or hint, and not to refuse', t => {
+  const root = mkdtempSync(join(tmpdir(), 'rw-plan-checks-')), set = mode => writeFileSync(join(root, 'profiles/plan-checks.json'), JSON.stringify({ schemaVersion: 1, rules: { [LARGE]: mode } }));
+  t.after(() => rmSync(root, { recursive: true, force: true })); mkdirSync(join(root, 'profiles'));
+  set('off'); assert.equal(loadPlanChecks(root).problem, undefined);
+  set('refuse'); assert.match(loadPlanChecks(root).problem, /read-first-large takes off or hint/);
 });
 
 const NO_FILE = path => `reads first ${path}, which is not a file of the product, and no earlier ticket of the batch writes it`;

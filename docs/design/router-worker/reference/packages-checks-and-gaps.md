@@ -128,6 +128,12 @@ and the team's profiles, and the checks for blocked tickets ("What `plan-check` 
   absolute path: `before` reads it from the mode profile, and `plan-check`
   too; when the profile cannot be read the rule stays in the output with
   `applied` false. It only ever hints.
+- `read-first-large`: a ticket whose `readFirst` files total more than 150,000
+  bytes in the product's work tree. The hint names the total and the three
+  largest files with their sizes in bytes. Drop a file the ticket does not
+  need, or say in the goal which part of a large file matters. A path that is
+  no file of the product counts 0. The rule is in the record, and applies, as
+  `read-first-missing` does. It changes no limit and no budget. It only ever hints.
 - `no-other-file`: an acceptance item that says only that no other file
   changes ("No other file is changed", "no other files are modified",
   "nothing else changes"), named by ticket and item number. The kit proves
@@ -173,7 +179,7 @@ and the team's profiles, and the checks for blocked tickets ("What `plan-check` 
 The team's `profiles/plan-checks.json`, optional:
 `{"schemaVersion": 1, "suiteWide": {"paths": [...], "words": [...]}, "rules":
 {"suite-order": "refuse", "unnamed-reference": "hint"}}`. A mode is `off`,
-`hint` or `refuse`; `unnamed-reference`, `read-first-missing`, `no-other-file`, `worker-report`,
+`hint` or `refuse`; `unnamed-reference`, `read-first-missing`, `read-first-large`, `no-other-file`, `worker-report`,
 `undeclared-delete` and `resumed-red` take `off` or `hint`. Without the file or the key, `suite-order` is `hint` when `suiteWide`
 is given and `off` otherwise, and the others are `hint`. A file that is not valid JSON or
 not this shape refuses the batch (`BATCH_REFUSED`), naming the file and the fix.
@@ -181,7 +187,7 @@ not this shape refuses the batch (`BATCH_REFUSED`), naming the file and the fix.
 A finding of a rule in `refuse` mode refuses the batch with
 `PLAN_CHECK_REFUSED`; a hint never refuses. The record keeps `planChecks:
 {<rule>: {mode, applied, findings: [{ticket, text}]}}`; `applied` is false
-when the mode is `off`, the rule found no ticket to judge, or `read-first-missing` or `undeclared-delete` has no product root. `kit-measures.mjs` counts,
+when the mode is `off`, the rule found no ticket to judge, or `read-first-missing`, `read-first-large` or `undeclared-delete` has no product root. `kit-measures.mjs` counts,
 per rule, over the batches whose record holds it, the batches where it applied, those with a finding and the findings:
 the evidence for moving a rule from `hint` to `refuse`.
 
