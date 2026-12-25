@@ -125,7 +125,13 @@ function ownRun(rec, named) {
   if (!data) return [{ ...rec, 'batch.json': { rel, data, problem: rec['batch.json'].problem ?? `${rel} is missing` } }]
   if (!named || named === rec) return [rec]
   if (sameRecords(rec, named)) return []
-  return [{ ...rec, runId: basename(rec.folder), claims: true, 'batch.json': { rel, data: null, problem: `${rel} gives the run id of ${named.folder}` } }]
+  return [claiming(rec, named)]
+}
+const claiming = (rec, named) => ({ ...rec, runId: basename(rec.folder), claims: true, 'batch.json': { rel: rec['batch.json'].rel, data: null, problem: `${rec['batch.json'].rel} gives the run id of ${named.folder}` } })
+// The kit copies the root's records into the archive before it removes them, so a batch.json with the same digest in both is one batch.
+function openRun(rec, recs) {
+  const { data } = rec['batch.json'], named = data && recs.find(other => other.folder === folderOf(rec.runId) && other['batch.json'].data)
+  return named && data.digest !== named['batch.json'].data.digest ? claiming(rec, named) : rec
 }
 
 function archivedBatches(recs) {
@@ -449,7 +455,7 @@ export function collect(inst, opts = {}) {
   const mode = modeProblem ? null : teamMode?.mode ?? 'specialist'
   const locs = batchLocations(inst)
   const recs = mode === 'router-worker' ? locs.archived.map(loc => readBatch(inst, loc)) : []
-  const openRec = mode === 'router-worker' && locs.open.length ? readBatch(inst, locs.open[0]) : null
+  const openRec = mode === 'router-worker' && locs.open.length ? openRun(readBatch(inst, locs.open[0]), recs) : null
   const settlements = settlementsOf(openRec ? [...recs, openRec] : recs), archived = archivedBatches(recs)
   const statuses = readOr(() => statusesOf(inst, report), 'the archive')
   const figured = readOr(() => figuredRuns(inst, report), 'the archive')
