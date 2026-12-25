@@ -8,7 +8,7 @@ import { REVIEW_FILE } from '../../src/router-worker/batch-files.mjs';
 import { EXTERNAL_FILE } from '../../src/router-worker/external-call-state.mjs';
 import { reportOf, failing } from '../fixtures/router-worker/review.mjs';
 
-export const VARIANTS = ['pass', 'high', 'highs', 'refused', 'flagged-only', 'search'];
+export const VARIANTS = ['pass', 'high', 'highs', 'refused', 'unchecked', 'flagged-only', 'search'];
 const wholeIn = (instance, key) => {
   const path = join(instance, EXTERNAL_FILE);
   const manifest = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).claims?.[key]?.at(-1)?.manifest : null;
@@ -24,6 +24,7 @@ export default function answer(dir, variant = 'pass', instance) {
   const read = variant === 'flagged-only' ? flagged : [...new Set([...flagged, ...wholeIn(instance, `${reviewer}-${attempt}`)])];
   const report = { ...made, filesRead: read.map(path => ({ path, read: true })), rules: made.rules.map(row => ({ ...row, findings: [] })), readBeyondPrompt: searched };
   const high = { high: 1, highs: 3 }[variant] ?? 0;
-  const given = variant === 'refused' ? { ...report, items: [] } : Array.from({ length: high }).reduce(acc => failing(acc, record.tickets[0].id, record.ruleIds[0]), report);
+  const given = variant === 'refused' ? { ...report, items: [] }
+    : variant === 'unchecked' ? { ...report, rules: report.rules.map(row => row.ticket === record.tickets[0].id ? { ...row, result: 'not-checked' } : row) } : Array.from({ length: high }).reduce(acc => failing(acc, record.tickets[0].id, record.ruleIds[0]), report);
   return JSON.stringify(given);
 }

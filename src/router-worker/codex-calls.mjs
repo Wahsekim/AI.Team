@@ -59,14 +59,17 @@ function grantsProblem({ adapter, seal, expected, resumed = false }) {
   return differs && (resumed ? `the resumed turn: ${differs}` : differs);
 }
 
+// A validator returns true, or false, or its own words for the refusal.
+const refusalOf = valid => valid === true ? null : typeof valid === 'string' ? valid : 'the final message does not pass the caller\'s validation';
+
 function firstOf(judged, files, validate) {
   const { stream, usage, message } = judged;
   if (judged.failure) return internal(judged.failure, judged.detail, usage);
   if (stream.malformed || stream.disordered || !stream.session || stream.turns !== 1 || stream.completed !== 1)
     return internal('final-message', `the event stream is incomplete or inconsistent (${stream.threads} thread(s), ${stream.turns} turn(s) started, ${stream.completed} completed${stream.malformed ? ', a line is not an event' : ''})`, usage);
   if (message.problem) return internal('final-message', message.problem, usage);
-  const valid = validate(message.value);
-  if (valid !== true) return internal('final-message', typeof valid === 'string' ? valid : 'the final message does not pass the caller\'s validation', usage);
+  const refusal = refusalOf(validate(message.value));
+  if (refusal !== null) return internal('final-message', refusal, usage);
   return answered({ session: stream.session, usage, message: message.value, files: { stream: files.stream, last: files.last }, streamed: judged.streamed });
 }
 
@@ -97,7 +100,8 @@ function secondOf(judged, files, session, validate) {
   if (stream.threads !== 1 || stream.session !== session) return unaccepted('thread', `the stream names ${stream.threads ? 'another thread or more than one' : 'no thread'}`, { usage });
   if (stream.disordered || stream.turns !== 1 || stream.completed !== 1) return unaccepted('turns', `${stream.turns} turn(s) started, ${stream.completed} completed${stream.disordered ? ', out of order' : ''}`, { usage });
   if (message.problem) return unaccepted('final-message', message.problem, { usage });
-  if (validate(message.value) !== true) return unaccepted('final-message', 'the final message does not pass the caller\'s validation', { usage });
+  const refusal = refusalOf(validate(message.value));
+  if (refusal !== null) return unaccepted('final-message', refusal, { usage });
   return answered({ session, usage, message: message.value, files: { stream: files.stream, last: files.last }, streamed: judged.streamed });
 }
 

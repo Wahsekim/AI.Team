@@ -457,6 +457,16 @@ test('a continuation that fails, or that the validator rejects, is not accepted 
   assert.equal(batchFailure(rejected.ids.instance, 'run-1'), null);
 });
 
+test('the words a validator gives for its refusal are the reason of a refused first and second answer', async t => {
+  const validate = () => 'every rule is not-checked for T-2: rule-1';
+  assert.equal((await setup(t, [ok]).first({ validate })).detail, validate());
+  const s = setup(t, [ok, { session: true, events: turn(), last: SECOND }]);
+  await s.first();
+  const result = await s.second({ validate });
+  assert.equal(result.condition, 'final-message');
+  assert.ok(result.detail.endsWith(`: ${validate()}`), result.detail);
+});
+
 
 test('an unsettled continuation found on entry is not obtained: batch state unchanged, its claim left, no second launch', async t => {
   const s = setup(t, [ok, { session: true, events: started(), sleepMs: 8000 }]);
