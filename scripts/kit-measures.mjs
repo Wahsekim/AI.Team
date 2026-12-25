@@ -6,6 +6,7 @@
 import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { measuresOf, readArchive, readScanLog, shortKit } from '../src/router-worker/measures.mjs';
+import { outsideBatches } from '../src/router-worker/outside-batches.mjs';
 
 const USAGE = 'usage: node scripts/kit-measures.mjs --instance <instance-root> [--json]';
 const args = process.argv.slice(2), json = args.includes('--json'), rest = args.filter(arg => arg !== '--json');
@@ -30,7 +31,7 @@ const row = (label, m) => m.value === null ? `${label.padEnd(44)} unknown: ${m.r
 const rows = (label, value) => isMeasure(value) ? [row(label, value)] : Object.entries(value).map(([key, m]) => row(`${label}: ${key}`, m));
 
 let archive, scanLog; try { archive = readArchive(instance); scanLog = readScanLog(instance); } catch (error) { console.error(`kit-measures: the archive cannot be read: ${error.message}`); process.exit(2); }
-const record = measuresOf(archive, scanLog), { runs, smoke, measures, scans, planChecks } = record;
+const outside = outsideBatches(instance, archive), record = { ...measuresOf(archive, scanLog), outsideBatches: outside }, { runs, smoke, measures, scans, planChecks } = record;
 const tallied = value => Object.entries(value).map(([key, n]) => `${key} ${n}`).join(', ') || 'none';
 const { recorded, candidatesPerScan: perScan, decisions, ceilings, tokens } = scans;
 const scanRows = [`Deepening scans recorded, by outcome: ${tallied(recorded.value)}`,
@@ -39,6 +40,15 @@ const scanRows = [`Deepening scans recorded, by outcome: ${tallied(recorded.valu
   `  metered scan tokens: ${number(tokens.value)} (${tokens.metered} of ${tokens.attempts} attempts metered)`];
 const planRows = [`Plan checks recorded: ${planChecks.recorded.value} of ${planChecks.recorded.total} business batches`,
   ...Object.entries(planChecks.rules).map(([name, rule]) => `  ${name}: applied in ${rule.applied}, a finding in ${rule.withFindings}, ${rule.findings} findings`)];
+const SHOWN = 10, { unreadable } = outside.entries ?? { unreadable: [] }, before = outside.beforeReviewEntries, others = outside.groups.slice(SHOWN);
+const sumOf = (list, key) => list.reduce((total, item) => total + item[key], 0);
+const outsideRows = [row('Tokens outside batches per committed ticket', outside.perCommittedTicket),
+  ...(outside.period ? [`  measured from entry [${String(outside.period.firstEntry).padStart(3, '0')}]`] : []),
+  ...(before ? [`  before review entries named their run: ${number(before.tokens)} tokens in ${before.entries.counted} entries, not counted${before.entries.unreadable.length ? `; ${before.entries.unreadable.length} more cannot be read` : ''}`] : []),
+  ...outside.groups.slice(0, SHOWN).map(({ role, entries, tokens: spent }) => `  ${role ?? 'unlabelled'}: ${number(spent)} tokens, ${entries} entries`),
+  ...(others.length ? [`  ${others.length} more groups: ${number(sumOf(others, 'tokens'))} tokens, ${sumOf(others, 'entries')} entries`] : []),
+  ...(outside.entries ? [`  entries counted ${outside.entries.counted}, still open ${outside.entries.open}, answered by the external reviewer ${outside.entries.external}; ${unreadable.length} cannot be read`
+    + (unreadable.length ? `: ${unreadable.slice(0, SHOWN).map(({ entry, reason }) => `[${entry}] ${reason}`).join('; ')}${unreadable.length > SHOWN ? ` and ${unreadable.length - SHOWN} more (--json names all)` : ''}` : '')] : [])];
 const figure = m => m.value === null ? 'unknown' : number(m.value);
 const kitRow = ({ commit, runs: n, firstRun, lastRun, measures: m }) => `  ${shortKit(commit).padEnd(12)}  runs ${n} (${firstRun} to ${lastRun})  delivery tokens per ticket ${figure(m.deliveryTokensPerCommittedTicket)}`
   + `  reviewed tickets ${figure(m.reviewedTicketShare)}  first pass ${figure(m.firstPassRate)}`;
@@ -48,5 +58,5 @@ else {
   const damaged = Object.entries(runs.damaged).map(([file, n]) => `${file} ${n}`).join(', ') || 'none';
   process.stdout.write([`Archived runs: ${runs.archived} (${runs.business} business, ${runs.smoke} smoke, ${runs.unclassified} unclassified); damaged records: ${damaged}`,
     `Smoke runs, left out: ${smoke.runs} (${smoke.metered} metered: ${smoke.calls} calls, ${number(smoke.callTokens)} call tokens, ${number(smoke.reviewTokens)} review tokens, ${smoke.committedTickets} committed tickets)`,
-    ...Object.entries(measures).flatMap(([key, value]) => rows(LABELS[key] ?? key, value)), ...kitRows, ...scanRows, ...planRows].join('\n') + '\n');
+    ...Object.entries(measures).flatMap(([key, value]) => rows(LABELS[key] ?? key, value)), ...outsideRows, ...kitRows, ...scanRows, ...planRows].join('\n') + '\n');
 }

@@ -140,7 +140,7 @@ export function closeEntry({ instanceRoot, entry, status, tokens, outcome, progr
 }
 
 // "none" keeps the call out of the variance scan (agents/pm.md step 10): its usage is in the provider's unit (ADR 0012, decision 23).
-const NOT_KIT_TOKENS = 'none (external call)';
+export const NOT_KIT_TOKENS = 'none (external call)';
 const isOpen = text => OPEN_STATUSES.includes(/^- Status: (\w+)/m.exec(text)?.[1]);
 function externalOutcome({ outcome, tickets, refusals }) {
   if (outcome !== 'accepted') return `external report refused (${[...new Set(refusals.map(item => item.code))].join(', ')})`;

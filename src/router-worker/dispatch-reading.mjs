@@ -37,12 +37,18 @@ function archivesOf(instance) {
   catch (error) { if (error?.code === 'ENOENT') return []; throw error; }
 }
 
-export function dispatchReading(instance) {
+// The texts of the lifecycle log and its rotated archives, `{ texts }`, or `{ problem }` when one cannot be read.
+export function lifecycleTexts(instance) {
   let archives; try { archives = archivesOf(instance); } catch (error) { return problem(`${LIFECYCLE_ARCHIVE} cannot be listed (${error.code ?? error.message})`); }
   // The active log first: a dispatch found whole twice is its. A rotation leaves it one line of an entry the archive holds whole.
   const read = [LIFECYCLE, ...archives].map(path => readText(instance, path)), failed = read.find(file => file.error);
-  if (failed) return problem(failed.error);
-  const seen = new Set(), kept = read.flatMap(file => entriesOf(file.text)).filter(usable).filter(found => !seen.has(found.entry) && seen.add(found.entry)).sort((a, b) => a.entry - b.entry);
+  return failed ? problem(failed.error) : { texts: read.map(file => file.text) };
+}
+
+export function dispatchReading(instance) {
+  const log = lifecycleTexts(instance);
+  if (log.problem) return log;
+  const seen = new Set(), kept = log.texts.flatMap(entriesOf).filter(usable).filter(found => !seen.has(found.entry) && seen.add(found.entry)).sort((a, b) => a.entry - b.entry);
   return Object.fromEntries(ROLES.map(role => [role, kept.filter(found => found.role === role).map(({ entry, tokens }) => ({ entry, tokens }))]));
 }
 

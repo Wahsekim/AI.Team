@@ -37,6 +37,12 @@ test('a switch that dies at any write is undone by recover: the tree is as befor
   const unlock = () => { for (const name of readdirSync(join(f.product, '.git'))) if (name.startsWith('rw-ownership-lease')) rmSync(join(f.product, '.git', name)); };
   const reset = () => { for (const name of entries(f.root)) rmSync(join(f.root, name), { recursive: true, force: true }); for (const name of entries(keep)) cpSync(join(keep, name), join(f.root, name), { recursive: true }); unlock(); };
   const recover = () => recoverSwitch({ teamRoot: f.kit, instanceRoot: f.root });
+  // A death inside the lock's own release leaves the lock's guard file; its message names it, the operator removes it.
+  const recoverAfterDeath = () => {
+    const recovered = recover();
+    if (!/release-lock/.test(refusal(recovered)?.reason ?? '')) return recovered;
+    rmSync(join(f.product, '.git/rw-ownership-lease.json.release-lock')); return recover();
+  };
   // Every write of the two restores; a first switch drafts and stages a team for each attempt, so it is sampled.
   const cases = [['router-worker', { spec: f.spec }, (n, total) => n <= 3 || n > total - 6 || n % 12 === 0],
     ['specialist', {}, () => true], ['router-worker', { spec: f.spec }, () => true]];
@@ -48,9 +54,7 @@ test('a switch that dies at any write is undone by recover: the tree is as befor
     for (let n = 1; n <= total; n++) {
       if (!sampled(n, total)) continue;
       reset(); dieAt(n, roots, attempt);
-      let recovered = recover();
-      // A death inside the lock's own release leaves the lock's guard file; its message names it, the operator removes it.
-      if (/release-lock/.test(refusal(recovered)?.reason ?? '')) { rmSync(join(f.product, '.git/rw-ownership-lease.json.release-lock')); recovered = recover(); }
+      const recovered = recoverAfterDeath();
       const where = `switch to ${to}, death at write ${n} of ${total}`;
       assert.ok(recovered.stage === 'switch-rolled-back' || /no interrupted switch/.test(refusal(recovered).reason), `${where}: ${JSON.stringify(recovered)}`);
       assert.equal(readLease({ productRoot: f.product }).status, 'free', where);
@@ -64,7 +68,7 @@ test('a switch that dies at any write is undone by recover: the tree is as befor
     // Every second write of the recover: enough to land in each of its phases.
     for (let m = 1; m <= undo; m += 2) {
       reset(); dieAt(late, roots, attempt); dieAt(m, roots, recover);
-      const again = recover(), where = `switch to ${to}, death at write ${late}, recover dead at its write ${m} of ${undo}`;
+      const again = recoverAfterDeath(), where = `switch to ${to}, death at write ${late}, recover dead at its write ${m} of ${undo}`;
       assert.ok(again.stage === 'switch-rolled-back' || /no interrupted switch/.test(refusal(again).reason), `${where}: ${JSON.stringify(again)}`);
       assert.equal(sansLedger(f.tree()), before, where); assert.equal(readLease({ productRoot: f.product }).status, 'free', where);
     }
