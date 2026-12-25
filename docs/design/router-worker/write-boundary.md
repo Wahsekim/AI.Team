@@ -183,8 +183,13 @@ skip-worktree flag of the index is in no comparison Git makes with the work
 tree, so one line counts such paths and names the first of them: the diff is
 incomplete for them, and where Git lists such a path as changed (it compares
 the staged content) the path is named with that mark and no hunks. Output is capped at 500 paths and 400 hunk lines, and a
-line says how many were not shown; a line over 300 characters ends in
-`[cut]`, and a last line counts those. "No path changed" is said only when
+line says how many were not shown; a line over 300 characters is cut and
+marked `[cut]`, and a last line counts those. A line that was replaced (a run
+of removed lines followed by as many added ones, paired in order) is cut
+around what changed: it shows its head and the changed text with some context,
+and `[cut]` leaves out text both lines share. Where the changed text itself
+does not fit, the line shows its start and ends in
+`[cut: N characters not shown]`. Any other line is cut at its head. "No path changed" is said only when
 no path changed, in the scope when one is given. Git runs with the scrubbed environment of the other
 kit calls, literal pathspecs after `--`, no external diff, no textconv, no
 color and no rename detection. A clean filter the product's own Git
