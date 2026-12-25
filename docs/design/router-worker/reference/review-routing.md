@@ -52,8 +52,8 @@ review. `tokenization` is left out because in file paths it is mostly
 text processing: a team that handles payment tokens declares those paths in
 `sensitivePaths`, which is written in every batch. A trigger in
 `profiles/review.json` with `security` as reviewer and those paths as `glob`
-patterns stands for every batch: Security reviews each changed file that
-matches. A team uses `exceptWord` in its own triggers for its own harmless
+patterns stands for every batch: each changed file that matches is flagged
+for Security. A team uses `exceptWord` in its own triggers for its own harmless
 words; it cannot add one to a kit trigger.
 
 - **"before"** refuses a batch when `profiles/review.json` is missing or not
