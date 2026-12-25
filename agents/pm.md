@@ -414,7 +414,8 @@ needs sudo) is not an escalation: record it, so the dashboard lists it. Pipe
 its purpose, what it blocks and the exact commands in order to
 `scripts/owner-todo.mjs add --instance <root>` (`kit/scripts/` in a two-root
 instance; fields in `docs/dashboard.md`, "Owner to-do"). Never write a
-password, token or key value in it. A to-do that asks the owner to decide is
+password, token or key value in it. Set `area` to `kit` on a to-do about the
+team's own rules or limits. A to-do that asks the owner to decide is
 of kind `decision`, one item per decision. In a Router/Worker team the
 owner-todo hook closes a to-do from a message that is only its line
 (`todo 3: done`, `todo 15: accept`) and says so. When no hook line says the

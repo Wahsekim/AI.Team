@@ -7,15 +7,17 @@ import { text, only, checkDecisions, checkOutcomes } from './decision.mjs'
 
 export const TODO_FILE = 'owner-todo.json'
 export const KINDS = ['environment', 'security', 'password', 'other', 'decision']
+export const AREAS = ['project', 'environment', 'kit']
 // What a to-do can hold back: a step of one ticket, or a step of the whole batch.
 export const TICKET_STEPS = ['exec', 'check'], BATCH_STEPS = ['review', 'commit', 'delivery']
 
 function block(entry, where) {
-  only(entry, ['ticket', 'step', 'note'], where)
-  if (text(entry.note) && entry.ticket === undefined && entry.step === undefined) return { note: entry.note.trim() }
-  if (text(entry.ticket) && TICKET_STEPS.includes(entry.step) && entry.note === undefined) return { ticket: entry.ticket.trim(), step: entry.step }
-  if (entry.ticket === undefined && BATCH_STEPS.includes(entry.step) && entry.note === undefined) return { step: entry.step }
-  throw new Error(`${where} must be one of {"ticket","step": ${TICKET_STEPS.join('|')}}, {"step": ${BATCH_STEPS.join('|')}} or {"note"}`)
+  only(entry, ['ticket', 'step', 'note', 'waits'], where)
+  const { waits } = entry
+  if (text(entry.note) && entry.ticket === undefined && entry.step === undefined && (waits === undefined || waits === false)) return { note: entry.note.trim(), ...(waits === false ? { waits } : {}) }
+  if (waits === undefined && text(entry.ticket) && TICKET_STEPS.includes(entry.step) && entry.note === undefined) return { ticket: entry.ticket.trim(), step: entry.step }
+  if (waits === undefined && entry.ticket === undefined && BATCH_STEPS.includes(entry.step) && entry.note === undefined) return { step: entry.step }
+  throw new Error(`${where} must be one of {"ticket","step": ${TICKET_STEPS.join('|')}}, {"step": ${BATCH_STEPS.join('|')}} or {"note"}, a note alone with "waits": false when nothing waits`)
 }
 
 function step(entry, where) {
@@ -35,21 +37,26 @@ function source(entry) {
 
 // What the PM gives for one to-do -> the stored fields. Throws with the field that is wrong.
 export function checkItem(input) {
-  only(input, ['kind', 'title', 'why', 'blocks', 'steps', 'message', 'decisions', 'source'], 'the to-do')
+  only(input, ['kind', 'title', 'why', 'blocks', 'steps', 'message', 'decisions', 'source', 'area'], 'the to-do')
   if (!KINDS.includes(input.kind)) throw new Error(`kind must be one of ${KINDS.join(', ')}`)
   for (const key of ['title', 'why']) if (!text(input[key])) throw new Error(`${key} must be text`)
   if (input.message !== undefined && !text(input.message)) throw new Error('message must be text when given')
+  if (input.area !== undefined && !AREAS.includes(input.area)) throw new Error(`area must be one of ${AREAS.join(', ')}`)
   const decides = input.kind === 'decision'
   if (!decides && input.decisions !== undefined) throw new Error('only a decision to-do has decisions')
   // A decision asks for an answer, not commands: its steps are optional.
   for (const key of decides && input.steps === undefined ? ['blocks'] : ['blocks', 'steps']) if (!Array.isArray(input[key]) || !input[key].length) throw new Error(`${key} must be a list with at least one entry`)
+  const blocks = input.blocks.map((entry, i) => block(entry, `blocks[${i}]`))
+  // The page reads the first entry as what waits now.
+  if (blocks.length > 1 && blocks.some(entry => entry.waits === false)) throw new Error('a note with "waits": false must be the only entry of blocks: it says that nothing waits')
   return {
     kind: input.kind, title: input.title.trim(), why: input.why.trim(),
-    blocks: input.blocks.map((entry, i) => block(entry, `blocks[${i}]`)),
+    blocks,
     ...(input.steps !== undefined && { steps: input.steps.map((entry, i) => step(entry, `steps[${i}]`)) }),
     ...(input.message && { message: input.message.trim() }),
     ...(decides && { decisions: checkDecisions(input.decisions) }),
     ...(input.source !== undefined && { source: source(input.source) }),
+    ...(input.area !== undefined && { area: input.area }),
   }
 }
 

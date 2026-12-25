@@ -10,6 +10,7 @@ import { readTodos } from '../src/dashboard/todo.mjs';
 import { answerPrompt } from '../src/dashboard/todo-answer.mjs';
 import { collect } from '../src/dashboard/collect.mjs';
 import { render } from '../src/dashboard/render.mjs';
+import { holdsWork } from '../src/dashboard/todo-view.mjs';
 import { AFTER_FILE, ARCHIVE, BATCH_FILE, SETTLE_FILE } from '../src/router-worker/batch-files.mjs';
 import { LIMITS_PROPOSAL } from '../src/router-worker/batch-limits.mjs';
 import { settleBatch } from '../src/router-worker/batch-settle.mjs';
@@ -106,6 +107,7 @@ test('settle records the change of limits its usage proposes, once, with a comma
   assert.ok(proposal.authorizationPerTicket > 210000); assert.equal(others.length, 0);
   assert.equal(todo.kind, 'decision'); assert.deepEqual(todo.source, { kind: 'limits-proposed', id: digest({ authorizationPerTicket: proposal.authorizationPerTicket }) });
   assert.equal(reachesTheCode(todo).to.authorizationPerTicket, proposal.authorizationPerTicket);
+  assert.equal(holdsWork(todo), false, 'the next batch runs under the limits as they are, so it shows no lock');
   assert.match(settled.ownerTodo.join('\n'), /recorded this as owner to-do 1/);
 });
 

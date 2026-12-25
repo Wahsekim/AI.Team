@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { digest } from '../src/loop/contracts.mjs';
 import { collect } from '../src/dashboard/collect.mjs';
 import { render } from '../src/dashboard/render.mjs';
+import { holdsWork } from '../src/dashboard/todo-view.mjs';
 import { answerPrompt } from '../src/dashboard/todo-answer.mjs';
 import { closeTodo, updateRecord } from '../src/dashboard/todo-store.mjs';
 import { DECISIONS_FILE } from '../src/router-worker/scan-decisions.mjs';
@@ -44,6 +45,7 @@ test('an open signal gets one owner to-do that says what it is, its value and bo
   assert.equal(todo.kind, 'decision');
   for (const said of [/first-pass-rate/, /share of tickets that passed on the first attempt/, /0\.4/, /not be below 0\.6/, /since batch rw-1/i, /not first pass in the last 5: retried: 6/]) assert.match(text, said);
   assert.match(todo.decisions[0].change, /looks for the cause/); assert.match(todo.decisions[0].ifRejected, /Nothing changes/);
+  assert.equal(holdsWork(todo), false, 'the next batch runs either way, so it shows no lock');
   assert.match(render(collect(f.root, { now: new Date(), timezone: 'UTC' })), /todo 1: accept/, 'the dashboard shows it');
 });
 
@@ -268,6 +270,7 @@ test('queued candidates open one to-do that names five and counts the rest; unde
   decide(f, 8, 'rejected'); decide(f, 9, 'shelved');
   assert.match(told(f, []).join(), /owner to-do 1/);
   const [todo, ...others] = items(f); assert.deepEqual(others, []);
+  assert.equal(holdsWork(todo), false, 'no lock');
   assert.deepEqual(namesIn(todo), [1, 2, 3, 4, 5].map(n => `Candidate ${n}`)); assert.match(JSON.stringify(todo.steps), /and 2 more/); assert.match(todo.why, /7 of its proposals/);
   assert.equal(told(f, []), undefined); assert.equal(items(f).length, 1);
 });
