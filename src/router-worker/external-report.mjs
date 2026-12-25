@@ -29,13 +29,14 @@ const finite = value => typeof value === 'number' ? Number.isFinite(value) : val
 export const REASON_MAX = 800;
 const REFUSALS_SHOWN = 2, RULES_SHOWN = 5, NAME_MAX = 60;
 const cut = (text, max) => text.length > max ? `${text.slice(0, max - 3)}...` : text;
+// An even share each, so a long text cannot push the others out.
+const fitted = (texts, separator, max) => { const room = Math.floor(max / texts.length) - separator.length; return texts.map(text => cut(plain(text), room)).join(separator); };
 const more = (list, shown) => list.length > shown ? ` and ${list.length - shown} more` : '';
 // The kit's own sentences for a refused report, then the rules it left unchecked, on one line of at most REASON_MAX characters.
 function reasonOf({ refusals, tickets }) {
   const unchecked = tickets.flatMap(({ id, notChecked }) => notChecked.map(rule => `${rule} on ${id}`)), shown = refusals.slice(0, REFUSALS_SHOWN);
   const end = more(refusals, REFUSALS_SHOWN) + (unchecked.length ? `; not checked: ${unchecked.slice(0, RULES_SHOWN).map(name => cut(plain(name), NAME_MAX)).join(', ')}${more(unchecked, RULES_SHOWN)}` : '');
-  const room = Math.floor((REASON_MAX - end.length) / shown.length) - '; '.length;
-  return shown.map(({ code, detail }) => cut(plain(`${code}: ${detail}`), room)).join('; ') + end;
+  return fitted(shown.map(({ code, detail }) => `${code}: ${detail}`), '; ', REASON_MAX - end.length) + end;
 }
 const holds = check => value => { try { return value !== null && typeof value === 'object' && !Array.isArray(value) && finite(value) && check(value); } catch { return false; } };
 
@@ -49,7 +50,8 @@ export const firstValidator = (brief, product, whole = []) => report => {
   if (judged.refusals.length) return reasonOf(judged);
   const read = new Set(Array.isArray(report.filesRead) ? report.filesRead.filter(entry => entry?.read === true && typeof entry.path === 'string').map(entry => entry.path) : []);
   const unread = whole.filter(path => !read.has(path));
-  return unread.length ? `the report does not list as read ${unread.slice(0, 5).map(plain).join(', ')}, which the payload holds whole` : true;
+  const start = 'the report does not list as read ', end = ', which the payload holds whole';
+  return unread.length ? start + fitted(unread.slice(0, 5), ', ', REASON_MAX - start.length - end.length) + end : true;
 };
 
 // `context`: { reviewer, objection, seal, brief }, as the internal second answer is judged.

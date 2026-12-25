@@ -101,6 +101,42 @@ test('a log with no review entry that names its run is measured whole', t => {
   assert.doesNotMatch(text, /before review entries/);
 });
 
+test('two conflicting entries under one number do not set the start, whichever comes first and wherever they lie', t => {
+  const runs = [...RUNS, run('rw-c', '2026-01-04T08:00:00.000Z', 30, ['T-5'])], rest = closed(35, 'Planner (planner)', 90);
+  const [one, other] = ['rw-b', 'rw-c'].map(id => closed(21, 'Security (security)', 500, `Review: ${id} security attempt 1`));
+  const inputs = [{ log: [one, other, rest] }, { log: [other, one, rest] }, { log: [one, rest], archives: { 'lifecycle-021_021.md': other } }, { log: [other, rest], archives: { 'lifecycle-021_021.md': one } }];
+  const [first, ...others] = inputs.map(input => measured(t, { runs, ...input }).outside);
+  assert.deepEqual([first.tokens, first.perCommittedTicket.denominator, first.period.firstEntry, first.entries.unreadable.map(item => item.entry)], [90, 5, 10, ['021']]);
+  for (const outside of others) assert.deepEqual(outside, first);
+});
+
+test('the last engine entry of a batch stays the batch\'s with the attestation line under it', t => {
+  const attested = `${BLOCK.trimEnd()}\n- Monitoring attestation rw-a: observer=Pia\n`;
+  const { outside } = measured(t, { log: [attested, closed(12, 'Planner (planner)', 300)] });
+  assert.deepEqual([outside.tokens, outside.entries.unreadable], [300, []]);
+  const clash = measured(t, { log: [attested, closed(11, 'Planner (planner)', 300)] }).outside;
+  assert.deepEqual([clash.tokens, clash.entries.unreadable.map(item => item.entry)], [0, ['011']], 'another entry under its number is still a conflict');
+});
+
+test('a reviewer call belongs to the run a BATCH header of the log names when the open batch record cannot be read', t => {
+  const { outside } = measured(t, { log: [BLOCK.replace('rw-a', 'rw-c').replaceAll('[01', '[02'), closed(22, 'Security (security)', 500, 'Review: rw-c security attempt 1')], files: { 'rw-batch.json': '{' } });
+  assert.deepEqual([outside.tokens, outside.entries.counted], [0, 0]);
+});
+
+test('an entry whose number is not written in digits is named once', t => {
+  const { outside } = measured(t, { log: [closed('1e1', 'Planner (planner)', 5), closed(21, 'Security (security)', 500, 'Review: rw-b security attempt 1')] });
+  assert.deepEqual([outside.entries.unreadable.map(item => item.entry), outside.beforeReviewEntries.entries.unreadable], [['1e1'], []]);
+});
+
+test('role names are cleaned and cut, and the text shows the ten largest groups and one line for the rest', t => {
+  const { outside, text } = measured(t, { log: [closed(12, `Planner (\u001b[2J${'x'.repeat(300)})`, 1000), ...Array.from({ length: 11 }, (_, i) => closed(13 + i, `Role (role-${i + 1})`, i + 1))] });
+  assert.equal(outside.groups.length, 12, 'the record keeps every group');
+  assert.match(outside.groups[0].role, /^\?\[2Jx+$/);
+  assert.ok(outside.groups[0].role.length <= 60, `${outside.groups[0].role.length}`);
+  assert.match(text, /  role-3: 3 tokens, 1 entries\n  2 more groups: 3 tokens, 2 entries\n/);
+  assert.doesNotMatch(text, /role-[12]:|\u001b/);
+});
+
 test('a log with batch entries only gives zero', t => {
   const { outside, text } = measured(t, { log: [BLOCK] });
   assert.deepEqual([outside.tokens, outside.perCommittedTicket.value, outside.groups], [0, 0, []]);

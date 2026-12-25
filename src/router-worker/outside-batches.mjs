@@ -8,7 +8,7 @@ import { committedOf, trusted } from './measures.mjs';
 // The tokens of the lifecycle entries no batch owns (docs/kit-measures.md, "Outside batches"). A batch owns the entries right under
 // its `### BATCH` header and the entry of each call of its reviewers, which the `- Review:` line names by run id.
 const UNIT = 'tokens (input+cache_creation) of the entries no batch owns per committed ticket';
-const HEADER = /^## \[([^\]\s]*)/, TEMPLATE_NUMBER = 'NNN';
+const HEADER = /^## \[([^\]\s]*)/, BATCH_RUN = /^### BATCH \d{4}-\d{2}-\d{2} (\S+) /gm, TEMPLATE_NUMBER = 'NNN', ROLE_MAX = 60;
 
 // Each `## [NNN]` header of one log with the fields under it; `engine` when it stands right under a BATCH header.
 function blocksOf(text) {
@@ -30,13 +30,14 @@ function blocksOf(text) {
 }
 const fieldOf = (block, name) => block.fields.find(line => line.startsWith(`- ${name}:`))?.slice(name.length + 3).trim();
 const reviewOf = block => fieldOf(block, 'Review')?.split(/\s+/)[0];
-const roleOf = header => /.*\(([^()]+)\) - /.exec(header)?.[1].trim() ?? null;
+const roleOf = header => { const role = /.*\(([^()]+)\) - /.exec(header)?.[1].trim(); return role ? plain(role).slice(0, ROLE_MAX) : null; };
 
 // What the blocks under one number say: rotation leaves one line in the active log of an entry the archive holds whole.
 function judged(blocks, batchIds) {
-  const whole = [...new Map(blocks.filter(block => block.fields.length).map(block => [[block.header, ...block.fields].join('\n'), block])).values()];
+  const held = blocks.filter(block => block.fields.length), whole = [...new Map(held.map(block => [[block.header, ...block.fields].join('\n'), block])).values()];
   const engine = blocks.some(block => block.engine);
-  if (!whole.length) return engine ? { kind: 'owned' } : { kind: 'unreadable', reason: 'it has no fields' };
+  if (engine && held.every(block => block.engine)) return { kind: 'owned' };
+  if (!whole.length) return { kind: 'unreadable', reason: 'it has no fields' };
   if (engine || whole.length > 1) return { kind: 'unreadable', reason: 'more than one entry has its number' };
   const [block] = whole, tokens = fieldOf(block, 'Tokens'), amount = /^(\d+)(?:\s|$)/.exec(tokens ?? '')?.[1];
   if (batchIds.has(reviewOf(block))) return { kind: 'owned' };
@@ -62,8 +63,9 @@ function windowOf(business) {
 
 // The first kits wrote no `- Review:` line, so a batch reviewer's entry of that time looks like outside work: the measure starts at the
 // first entry that has the line, when that is later than the window's. The run that entry names had its commit still to come.
-function stretchOf({ runs, period }, blocks) {
-  const first = blocks.filter(block => typeof block.number === 'number' && reviewOf(block)).sort((a, b) => a.number - b.number)[0];
+function stretchOf({ runs, period }, blocks, entries) {
+  const readable = new Set(entries.filter(entry => entry.kind !== 'unreadable').map(entry => entry.number));
+  const first = blocks.filter(block => readable.has(block.number) && !block.engine && reviewOf(block)).sort((a, b) => a.number - b.number)[0];
   if (!first || first.number <= period.firstEntry) return { runs, period, left: 0 };
   const at = runs.findIndex(run => run.batch.runId === reviewOf(first) || run.batch.args?.nextLifecycleNumber >= first.number), kept = at === -1 ? [] : runs.slice(at);
   return { runs: kept, period: { from: kept[0]?.batch.runId ?? null, firstEntry: first.number }, left: runs.length - kept.length, windowEntry: period.firstEntry };
@@ -77,13 +79,14 @@ export function outsideBatches(instance, archive) {
   const business = archive.map(trusted).filter(run => run.kind === 'business'), log = lifecycleTexts(instance), window = windowOf(business);
   const reason = log.problem ?? window.reason;
   if (reason) return { perCommittedTicket: { value: null, unit: UNIT, numerator: null, denominator: null, coverage: { known: 0, total: business.length }, reason }, tokens: null, groups: [], entries: null, beforeReviewEntries: null };
-  const batchIds = new Set([...archive.map(run => run.runId), openBatchId(instance)].filter(Boolean));
-  const blocks = log.texts.flatMap(blocksOf), byNumber = [...Map.groupBy(blocks, block => block.number)], { runs, period, left, windowEntry } = stretchOf(window, blocks);
-  const readOf = belongs => byNumber.filter(([number]) => belongs(number))
-    .map(([number, own]) => typeof number === 'string' ? { entry: plain(number), kind: 'unreadable', reason: 'its number is not a number' } : { entry: String(number).padStart(3, '0'), ...judged(own, batchIds) });
+  const named = log.texts.flatMap(text => [...text.matchAll(BATCH_RUN)].map(match => match[1]));
+  const batchIds = new Set([...archive.map(run => run.runId), openBatchId(instance), ...named].filter(Boolean));
+  const blocks = log.texts.flatMap(blocksOf), read = [...Map.groupBy(blocks, block => block.number)]
+    .map(([number, own]) => typeof number === 'string' ? { entry: plain(number), kind: 'unreadable', reason: 'its number is not a number' } : { number, entry: String(number).padStart(3, '0'), ...judged(own, batchIds) });
+  const { runs, period, left, windowEntry } = stretchOf(window, blocks, read);
   // A number that cannot be read cannot be placed before the stretch: it is named.
-  const { counted, tokens, entries } = talliedOf(readOf(number => typeof number === 'string' || number >= period.firstEntry));
-  const before = windowEntry === undefined ? null : talliedOf(readOf(number => number >= windowEntry && number < period.firstEntry));
+  const { counted, tokens, entries } = talliedOf(read.filter(({ number }) => number === undefined || number >= period.firstEntry));
+  const before = windowEntry === undefined ? null : talliedOf(read.filter(({ number }) => number >= windowEntry && number < period.firstEntry));
   const committed = runs.map(committedOf).filter(Boolean), tickets = sum(committed, list => list.length);
   return {
     perCommittedTicket: { value: tickets ? Math.round(tokens * 100 / tickets) / 100 : null, unit: UNIT, numerator: tokens, denominator: tickets, coverage: { known: committed.length, total: business.length - left },

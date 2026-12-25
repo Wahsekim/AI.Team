@@ -108,20 +108,21 @@ applied, and no finding that was wrong.
 `outsideBatches` in the record, a block of its own, read from
 `agents/lifecycle.md` and `agents/archive/lifecycle-*.md`. A batch owns the
 entries right under its `### BATCH` header and the entry of each call of its
-reviewers, whose `- Review:` line names an archived run or the open one. Every
-other entry is outside: planning, audits, coaching, reviews between batches.
+reviewers, whose `- Review:` line names an archived run, the open one or a run
+a `### BATCH` header names. Every other entry is outside: planning, audits,
+coaching, reviews between batches.
 
 | Measure | Definition |
 |---|---|
 | Tokens outside batches per committed ticket | the `- Tokens:` figures of the outside entries, over the tickets the business runs of the measured stretch committed. The total is `tokens` |
-| By role | the same tokens and their entries by the role id in the entry's header, as it is written. Entries that record none are one group, `unlabelled` (`role` null) |
+| By role | the same tokens and their entries by the role id in the entry's header, with control characters replaced and cut at 60 characters. The text shows the ten largest groups and one line for the rest, `--json` all of them. Entries that record none are one group, `unlabelled` (`role` null) |
 | Entries | how many were counted, are still open, or are calls the external reviewer answered, which hold no kit tokens. An entry that cannot be read is named with why, and its tokens are in no figure |
 
 The window opens at the first business run's `args.nextLifecycleNumber` and
 runs to the end of the log. Without that number, a business run or a readable
 log the figure is unknown. The first kits wrote no `- Review:` line, so a
 batch reviewer's entry of that time looks like outside work. When the first
-entry with that line lies later in the window, the measured stretch starts
+readable entry with that line lies later in the window, the measured stretch starts
 there. The entries before it are given apart in `beforeReviewEntries` and are
 in no figure. The runs of the stretch are the run that first entry names, or
 else the first run opened at that entry or later, and every run after it.

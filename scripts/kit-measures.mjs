@@ -40,11 +40,13 @@ const scanRows = [`Deepening scans recorded, by outcome: ${tallied(recorded.valu
   `  metered scan tokens: ${number(tokens.value)} (${tokens.metered} of ${tokens.attempts} attempts metered)`];
 const planRows = [`Plan checks recorded: ${planChecks.recorded.value} of ${planChecks.recorded.total} business batches`,
   ...Object.entries(planChecks.rules).map(([name, rule]) => `  ${name}: applied in ${rule.applied}, a finding in ${rule.withFindings}, ${rule.findings} findings`)];
-const SHOWN = 10, { unreadable } = outside.entries ?? { unreadable: [] }, before = outside.beforeReviewEntries;
+const SHOWN = 10, { unreadable } = outside.entries ?? { unreadable: [] }, before = outside.beforeReviewEntries, others = outside.groups.slice(SHOWN);
+const sumOf = (list, key) => list.reduce((total, item) => total + item[key], 0);
 const outsideRows = [row('Tokens outside batches per committed ticket', outside.perCommittedTicket),
   ...(outside.period ? [`  measured from entry [${String(outside.period.firstEntry).padStart(3, '0')}]`] : []),
   ...(before ? [`  before review entries named their run: ${number(before.tokens)} tokens in ${before.entries.counted} entries, not counted${before.entries.unreadable.length ? `; ${before.entries.unreadable.length} more cannot be read` : ''}`] : []),
-  ...outside.groups.map(({ role, entries, tokens: spent }) => `  ${role ?? 'unlabelled'}: ${number(spent)} tokens, ${entries} entries`),
+  ...outside.groups.slice(0, SHOWN).map(({ role, entries, tokens: spent }) => `  ${role ?? 'unlabelled'}: ${number(spent)} tokens, ${entries} entries`),
+  ...(others.length ? [`  ${others.length} more groups: ${number(sumOf(others, 'tokens'))} tokens, ${sumOf(others, 'entries')} entries`] : []),
   ...(outside.entries ? [`  entries counted ${outside.entries.counted}, still open ${outside.entries.open}, answered by the external reviewer ${outside.entries.external}; ${unreadable.length} cannot be read`
     + (unreadable.length ? `: ${unreadable.slice(0, SHOWN).map(({ entry, reason }) => `[${entry}] ${reason}`).join('; ')}${unreadable.length > SHOWN ? ` and ${unreadable.length - SHOWN} more (--json names all)` : ''}` : '')] : [])];
 const figure = m => m.value === null ? 'unknown' : number(m.value);

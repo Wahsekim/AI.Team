@@ -88,6 +88,14 @@ test('the reason is one line within its bound whatever the ids are, and still sa
   assert.doesNotMatch(stray, /[\u0000-\u001f\u007f]/, 'the words of the provider cannot break the line');
 });
 
+test('the reason that names whole files left unread is within the bound too, and keeps its end', t => {
+  const product = productOf(t), paths = Array.from({ length: 5 }, (_, i) => `src/${i}${'z'.repeat(400)}.js`);
+  const reason = firstValidator(briefRecord, product, paths)(validReport());
+  assert.ok(reason.length <= REASON_MAX, `${reason.length}`);
+  assert.match(reason, /^the report does not list as read src\/0z+\.\.\., .*src\/4z+\.\.\., which the payload holds whole$/);
+  assert.equal(firstValidator(briefRecord, product, ['src/a.js', 'src/b.js'])(validReport()), 'the report does not list as read src/a.js, src/b.js, which the payload holds whole');
+});
+
 const context = { reviewer: 'security', objection: { objectionDigest: OBJECTION_DIGEST, contested: ['S-US-01-1', 'S-US-01-2'] }, seal: { high: ['S-US-01-1', 'S-US-01-2'] }, brief: briefRecord };
 const validAnswer = () => ({ schemaVersion: 1, reviewer: 'security', objectionDigest: OBJECTION_DIGEST,
   answers: [{ id: 'S-US-01-1', answer: 'withdrawn', reason: 'the literal is a placeholder' }, { id: 'S-US-01-2', answer: 'kept', reason: 'the literal matches a live token format' }], findings: [] });
