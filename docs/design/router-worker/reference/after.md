@@ -336,7 +336,7 @@ not.
 
 | It stops at | What you do |
 |---|---|
-| `after`: `finding`, `limit` (a proposed limit), `stuck` (a ticket's work still in the tree) | read the record, then the printed line with `--past` |
+| `after`: `finding`, `limit` (a proposed limit the owner has not declined), `stuck` (a ticket's work still in the tree) | read the record, then the printed line with `--past`. A proposal the owner declined does not stop `close`: its line names the limit, the value and the to-do with the answer |
 | `after`: `all-held` | the same; `close` then attests, reconciles and ends. Then `abort`, `left`, `settle` |
 | `brief-R`: `verification-failed` | deal with the cause and brief again by hand, or go on with the brief as it stands with `--past`. After a verdict that accepts the report no other brief of R is made; after a refused report or a no-answer `close` makes the next one. If no later brief of the batch ran every command well, `resolve` refuses when the tree holds only what would be committed and no ticket is held: then only `abort` is left |
 | `brief-R`: `refused`, `not-obtained` (an external answer) | `close` again; when the summary says the lifecycle entry was not written, run the command it gives first |
@@ -354,8 +354,10 @@ At the end it exits 2 for each verdict that needs you, with
 | `verification-failed` | the brief was made with a failed command, as above. `resolve` refuses, with only `abort` left, when the tree holds only what would be committed and no ticket is held |
 
 `--past` names the step and the first 8 characters of the digest of the record
-that holds the stop. Another digest is refused, and `--past` never passes a
-refusal. Give it once per stop: the line the summary prints keeps those you gave
+that holds the stop. A `stuck` stop of a record that also proposes a limit has a
+value of its own: once the owner declined the limit, the line printed for `limit`
+stops at `stuck`, and the summary prints the line for that stop. Another digest
+is refused, and `--past` never passes a refusal. Give it once per stop: the line the summary prints keeps those you gave
 before while they are needed. A ticket that did not pass is no stop when its work was set aside.
 The summary prints the run's blockers: act on the cause of a halt. When
 `after` was done earlier, its line says that a stop was passed, counts the
@@ -417,7 +419,7 @@ arguments, a fault, or `measure-spawn.mjs` that found no transcript.
 | `resolve`: `held` | read the record, then `--past`: `commit` commits what is left |
 | `resolve`: `none-left` | every commit is held and `commit` is not run: `abort`, `left`, then `finish`, which measures and settles |
 | `measure`: `unfinished` | an agent that can be the batch's own has not finished: wait and run `finish` again, or `--past` when it ended without a result or belongs to other work. When the summary cannot show every agent, the line with `--past` is only in the file it names, below the whole list. The same holds for the line that goes on after a failure, a signal or a fault. When that run read no such agent, the line leaves the `--past` out |
-| `settle`: `review`, `limit` (a proposed limit) | read the settlement, then `--past`. A proposed limit is the owner's to decide, from the to-do `settle` recorded |
+| `settle`: `review`, `limit` (a proposed limit the owner has not declined) | read the settlement, then `--past`. A proposed limit is the owner's to decide, from the to-do `settle` recorded. Once the owner declined it, `limit` no longer stops `finish`: the line of `settle` names the limit, the value and the to-do with the answer |
 | `pipeline`: `pipeline-failed` | fix the cause, push, `git fetch`, then `finish` with `--pushed`. When the pipeline passed on a second run of the same push, `--pipeline passed`. To give the batch up, `deliver --state abandoned --note` by hand |
 
 A stop ends with your answer to it, never because a later step is done: a batch

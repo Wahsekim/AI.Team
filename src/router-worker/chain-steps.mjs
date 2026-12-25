@@ -2,6 +2,8 @@ import { join } from 'node:path';
 import { ARCHIVE, RETURN_FILE } from './batch-files.mjs';
 import { FINAL, afterOf } from './batch-deliver.mjs';
 import { KitError } from './kit-error.mjs';
+import { digest as digestOf } from '../loop/contracts.mjs';
+import { declinedIn } from './owner-step.mjs';
 import { wordsConflict } from '../loop/monitoring-attestation.mjs';
 
 // The steps of a batch after the engine, in the order of the runbook ("The order of a batch"), judged on a state of chain-state.mjs.
@@ -9,12 +11,13 @@ import { wordsConflict } from '../loop/monitoring-attestation.mjs';
 //   refuse(s, o): why the step may not run although it is not done, or null; conflict(s, o): why what `o` gives cannot stand beside what is on
 //   record, done or not, or null; reviewer: whose step it is,
 //   done(s, o), soft(s, exit): an exit other than 0 the records explain, stop(s): { why, digest, show } | null, show: paths into s,
+//   answered(s): { why, digest, said } | null: the stop `limit` as far as the owner declined what the record proposes, with a sentence for each such value,
 //   ended(s, o): whether a record that follows from the PM's answer, or what `o` gives now, ends that stop without --past. A settlement of an open batch answers none,
 //   asked(o): whether the PM asked for the step, idle(s): what the summary says of a step that does not apply }
 // `o`: what the PM gives: root, past (each `<step>:<digest8>` whose stop the PM passed), result, attestation, observer, coverage, q3, q4, notes, agents (id by reviewer), notVerified, session, meter,
 //   pushed (<remote>/<branch>), pipeline ('passed' | 'failed'), merged (true or a ref), note,
 //   tip(): the commit `pushed` names now, or null when Git cannot say. Asked only after a failed pipeline.
-// `digest` in a stop: of the record the stop was read from. A part of the state that is unknown is never done and still applies.
+// `digest` in a stop: of the record the stop was read from, with `why` where an answer uncovers another stop of that record. A part of the state that is unknown is never done and still applies.
 
 // The one stop no record holds: measure-spawn.mjs names an agent that has not finished on standard error only.
 export const FROM_OUTPUT = 'output';
@@ -24,7 +27,7 @@ const read = part => part.state === 'read';
 const batch = (command, o, ...rest) => ['rw-batch.mjs', command, '--instance', o.root, ...rest];
 const given = (flag, value) => value === undefined ? [] : [flag, value];
 const proposing = limits => (limits ?? []).filter(entry => Object.keys(entry.proposal ?? {}).length);
-const step = fields => Object.freeze({ applies: always, refuse: none, conflict: none, soft: never, stop: none, ended: never, asked: always, idle: () => 'does not apply', show: [], ...fields });
+const step = fields => Object.freeze({ applies: always, refuse: none, conflict: none, soft: never, stop: none, answered: none, ended: never, asked: always, idle: () => 'does not apply', show: [], ...fields });
 // review-brief, review, resolve and commit take no --run. For an archived batch they would act on another one, and `resolve` would end its review.
 const elsewhere = s => s.inRoot === false ? `This step names no run: it would act on the batch the team's root holds (${s.rootRun ?? 'none'}), and a record of ${s.runId}, which is archived, is missing or cannot be read. Nothing was run` : null;
 // settle takes the run of an archived batch, and only abort archives one whose commits are all held.
@@ -33,12 +36,24 @@ const archived = s => !s.inRoot && (read(s.commit) || read(s.settlement));
 const resolved = s => read(s.resolution) || archived(s);
 const rootStep = ({ argv, ...fields }) => step({ ...fields, refuse: elsewhere, argv: (s, o) => { if (elsewhere(s)) throw new KitError(elsewhere(s)); return argv(s, o); } });
 
+const sayingOf = (s, limit, value) => s.answers ? declinedIn(s.answers, { limit, value }) : null;
+// The entries of `limits` with a proposed value the owner has not declined.
+const undecided = (s, limits) => limits.filter(entry => Object.entries(entry.proposal).some(([limit, value]) => !sayingOf(s, limit, value)));
+const answeredIn = part => s => {
+  if (!read(s[part])) return null;
+  const { digest, limits } = s[part].record, values = proposing(limits).flatMap(entry => Object.entries(entry.proposal));
+  const said = values.map(([limit, value]) => [`no stop for ${limit} ${value}`, sayingOf(s, limit, value)]).filter(([, saying]) => saying).map(words => words.join(': '));
+  return said.length ? { why: 'limit', digest, said } : null;
+};
+
 // The owner to-dos `after` records are those of a boundary not restored, which is a finding, and of a proposed limit.
-function afterStop({ after }) {
+function afterStop(s) {
+  const { after } = s;
   if (!read(after)) return null;
-  const { digest, holdAll, findings } = after.record, limits = proposing(after.record.limits), stuck = (after.record.setAside ?? []).filter(entry => entry.state === 'in-tree');
-  const why = holdAll ? 'all-held' : findings.length ? 'finding' : limits.length ? 'limit' : stuck.length ? 'stuck' : null;
-  return why && { why, digest, show: { findings, limits, stuck } };
+  const { digest, holdAll, findings } = after.record, limits = proposing(after.record.limits), open = undecided(s, limits), stuck = (after.record.setAside ?? []).filter(entry => entry.state === 'in-tree');
+  const why = holdAll ? 'all-held' : findings.length ? 'finding' : open.length ? 'limit' : stuck.length ? 'stuck' : null;
+  // `stuck` beside a proposal stands only once the owner declined it: the line printed for `limit`, which names the record alone, must not pass it.
+  return why && { why, digest: why === 'stuck' && limits.length ? digestOf({ digest, why }) : digest, show: { findings, limits: ['limit', 'stuck'].includes(why) ? open : limits, stuck } };
 }
 
 const judged = ({ brief, verdict }) => verdict !== null && (verdict.outcome !== 'refused' || !brief || verdict.briefAttempt === brief.attempt);
@@ -56,11 +71,12 @@ function reviewStop(review) {
   return briefStop(review);
 }
 
-function settleStop({ settlement }) {
+function settleStop(s) {
+  const { settlement } = s;
   if (!read(settlement)) return null;
-  const { digest, status, findings } = settlement.record, limits = proposing(settlement.record.limits);
-  const why = status === 'review' ? 'review' : limits.length ? 'limit' : null;
-  return why && { why, digest, show: { findings, limits } };
+  const { digest, status, findings } = settlement.record, limits = proposing(settlement.record.limits), open = undecided(s, limits);
+  const why = status === 'review' ? 'review' : open.length ? 'limit' : null;
+  return why && { why, digest, show: { findings, limits: why === 'limit' ? open : limits } };
 }
 
 const reviewing = s => !s.aborted;
@@ -72,7 +88,7 @@ const nothingMade = () => 'does not apply: nothing was committed';
 
 const STEPS = Object.freeze([
   step({ name: 'after', command: 'close', runbook: 3, argv: (s, o) => ['rw-batch.mjs', 'after', o.result, '--instance', o.root, '--receipt'],
-    done: s => read(s.after), soft: (s, exit) => exit === 2 && read(s.after), stop: afterStop, ended: s => s.reconciled || resolved(s), show: ['after.record.tickets', 'after.record.commits', 'after.record.account.blockers', 'after.record.next'] }),
+    done: s => read(s.after), soft: (s, exit) => exit === 2 && read(s.after), stop: afterStop, answered: answeredIn('after'), ended: s => s.reconciled || resolved(s), show: ['after.record.tickets', 'after.record.commits', 'after.record.account.blockers', 'after.record.next'] }),
   step({ name: 'attest', command: 'close', runbook: 4, done: s => s.reconciled,
     conflict: (s, { observer, coverage, q3: q3Events, q4: q4Events, notes }) => s.attestations.length ? wordsConflict(s.attestations, { observer, coverage, q3Events, q4Events, notes }, s.runId) : null,
     argv: (s, o) => ['rw-batch.mjs', 'attest', o.attestation, '--instance', o.root, '--observer', o.observer, '--coverage', o.coverage, ...(o.q3 ?? []).flatMap(event => ['--q3', event]), ...(o.q4 ?? []).flatMap(event => ['--q4', event]),
@@ -92,7 +108,7 @@ const STEPS = Object.freeze([
   rootStep({ name: 'commit', command: 'finish', runbook: 6, applies: s => reviewing(s) && !(read(s.after) && s.after.record.holdAll), argv: (s, o) => batch('commit', o, ...given('--not-verified', o.notVerified)),
     done: s => read(s.commit) && !s.inRoot, show: ['commit.record.commits', 'commit.record.branch', 'commit.record.verification.committedTree', 'commit.record.left'] }),
   step({ name: 'measure', command: 'finish', runbook: 7, refuse: unarchived, argv: (s, o) => ['measure-spawn.mjs', o.session, '--json'], done: s => read(s.settlement), stop: FROM_OUTPUT }),
-  step({ name: 'settle', command: 'finish', runbook: 7, argv: (s, o) => ['rw-batch.mjs', 'settle', o.meter, '--instance', o.root, '--run', s.runId, '--receipt'], done: s => read(s.settlement), stop: settleStop,
+  step({ name: 'settle', command: 'finish', runbook: 7, argv: (s, o) => ['rw-batch.mjs', 'settle', o.meter, '--instance', o.root, '--run', s.runId, '--receipt'], done: s => read(s.settlement), stop: settleStop, answered: answeredIn('settlement'),
     show: ['settlement.record.status', 'settlement.record.tickets', 'settlement.record.upkeep'] }),
   step({ name: 'pushed', command: 'finish', runbook: 10, applies: delivering, asked: o => o.pushed !== undefined, idle: nothingMade, argv: (s, o) => deliver(s, o, 'pushed', '--ref', o.pushed),
     refuse: (s, o = {}) => pushesAgain(s, o) && o.tip() === null ? `${o.pushed} cannot be resolved to a commit, so nothing shows a new push after the pipeline that failed. Push, then git fetch, then finish again. Nothing was recorded` : null,

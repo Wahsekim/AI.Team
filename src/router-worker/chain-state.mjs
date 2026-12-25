@@ -14,6 +14,7 @@ import { failuresAtBriefs, verdictsRead } from './review-resolve.mjs';
 import { linkedEntries } from './review-entries.mjs';
 import { numberedEscalations } from './escalations.mjs';
 import { monitoringOf, recordedAttestations } from './monitoring.mjs';
+import { ownerAnswers } from './owner-step.mjs';
 import { typed } from './chain-summary.mjs';
 
 // What the records of one batch say, for the steps of chain-steps.mjs. Reads only.
@@ -97,6 +98,8 @@ export function chainState(instance, runId) {
     resolution: resolutionOf(at('resolution.json'), after),
     // Those the owner has not acknowledged: each blocks its ticket and every ticket related to it.
     escalations: attempt(() => numberedEscalations(instance).filter(item => item.open && item.entry.runIds?.includes(run.runId)).map(item => item.entry), []),
+    // null: the to-do list or the limits in force cannot be read, and then no proposal of a limit has an answer.
+    answers: attempt(() => ownerAnswers(instance), null),
     commit: partOf(run.records.commit, kept.commit),
     // null: the archive does not say. An abort that made no commit archives no list of them.
     committed: open ? 0 : attempt(() => kept.abandoned?.commitsMade.length === 0 ? 0 : archivedCommits(instance, run.runId).commits.length, null),

@@ -7,16 +7,18 @@ const EXIT_LINE = /^Exit code (\d{1,9})$/;
 // The failure text of a command that ran and exited starts with the line `Exit code N`; the rest is display text.
 const failedExit = text => { const code = typeof text === 'string' ? EXIT_LINE.exec(text.split('\n', 1)[0].trim())?.[1] : undefined; return code === undefined ? null : Number(code); };
 
-// A result that says the command ended and the runtime read nothing into its return code. One moved to the background or
-// interrupted has not ended, and one whose return code the runtime interpreted may not have exited 0.
-const ended = response => response !== null && typeof response === 'object' && response.interrupted !== true && response.backgroundTaskId === undefined && response.returnCodeInterpretation === undefined;
+// A result that says the command ended and the runtime read nothing into its return code. One moved to the background
+// has not ended, and one whose return code the runtime interpreted may not have exited 0.
+const ended = response => response !== null && typeof response === 'object' && response.backgroundTaskId === undefined && response.returnCodeInterpretation === undefined;
+
+const INTERRUPTED = Object.freeze({ exit: null, interrupted: true });
 
 // PostToolUse follows a call the runtime does not report as failed; where it sends a failed call through it, `tool_response`
 // is the failure text. PostToolUseFailure carries no exit field: its `error` is that text.
 function exitOf(input) {
-  if (input.hook_event_name === 'PostToolUse') return { exit: typeof input.tool_response === 'string' ? failedExit(input.tool_response) : ended(input.tool_response) ? 0 : null };
+  if (input.hook_event_name === 'PostToolUse') return input.tool_response?.interrupted === true ? INTERRUPTED : { exit: typeof input.tool_response === 'string' ? failedExit(input.tool_response) : ended(input.tool_response) ? 0 : null };
   if (input.hook_event_name !== 'PostToolUseFailure') return null;
-  return input.is_interrupt === true ? { exit: null, interrupted: true } : { exit: failedExit(input.error) };
+  return input.is_interrupt === true ? INTERRUPTED : { exit: failedExit(input.error) };
 }
 
 // One log line for a Bash call whose shell the write boundary judges; null for any other call or an unreadable input.

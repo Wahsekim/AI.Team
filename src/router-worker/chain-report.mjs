@@ -84,7 +84,7 @@ export function reporterOf({ name, runId, o, commands, next, detail = () => ({})
     if (skipped) { put({ name: step.name, text: step.idle(s) }); return; }
     const state = ran ? 'done now' : !stop ? 'done earlier' : step.done(s, o) ? 'done earlier, not passed yet' : 'waits';
     const { marks = [], notes = [], words = ran?.words ?? [] } = detail(step, s, { ran, stop });
-    put({ name: step.name, text: `${state}: ${said(step, s, o, ran)}`, marks, notes: notes.map(line => `   ${clip(line, 400)}`),
+    put({ name: step.name, text: `${state}: ${said(step, s, o, ran)}`, marks: [...(step.answered(s)?.said ?? []).map(line => `   ${line}`), ...marks], notes: notes.map(line => `   ${clip(line, 400)}`),
       warnings: ran && !(stop && step.reviewer) ? words.map(line => `   ${step.name} warned: ${clip(line, 700)}`) : [] });
   }
   // Every command ended well and the records still miss a step: the exit of the chain must not say that all is done.
