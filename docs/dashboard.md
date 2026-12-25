@@ -242,7 +242,7 @@ one to-do as JSON on stdin:
 |---|---|---|
 | `kind` | yes | `environment`, `security`, `password`, `other` or `decision`. |
 | `title`, `why` | yes | What to do, and why only the owner can. |
-| `blocks` | yes, one or more | What waits until it is done. Each entry is a ticket step (`ticket` with `step` `exec` or `check`), a batch step (`step` `review`, `commit` or `delivery`) or a `note` in free text. **The first entry is what waits now**: its card on the path turns amber, unless that step is already done. |
+| `blocks` | yes, one or more | What waits until it is done. Each entry is a ticket step (`ticket` with `step` `exec` or `check`), a batch step (`step` `review`, `commit` or `delivery`) or a `note` in free text; a note alone may add `"waits": false` when nothing waits. **The first entry is what waits now**: its card on the path turns amber, unless that step is already done. |
 | `steps` | yes, one or more; optional for `decision` | In order. `text` says what to do; `command` is copied with one click; `expect` is the output that shows it worked and needs a `command`. |
 | `message` | no | The PM's own message, shown on demand. |
 | `decisions` | `decision` only, one or more | One item per decision; no other kind has it. See below. |
@@ -285,8 +285,10 @@ the item is corrected.
 
 ### Lock, order and areas
 
-An item has a lock when at least one entry of its `blocks` names a step. An
-item whose entries are all notes has none.
+An item has a lock when something waits on it: an entry of its `blocks` that
+names a step, or a note. A note may carry `"waits": false` to say that nothing
+waits, as in `{ "note": "The next batch runs either way", "waits": false }`.
+An item whose entries are all such notes has no lock.
 
 With two or more open to-dos, one row above the list sets the order and the
 area. The numbers of the to-dos never change.

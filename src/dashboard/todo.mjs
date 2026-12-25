@@ -12,11 +12,12 @@ export const AREAS = ['project', 'environment', 'kit']
 export const TICKET_STEPS = ['exec', 'check'], BATCH_STEPS = ['review', 'commit', 'delivery']
 
 function block(entry, where) {
-  only(entry, ['ticket', 'step', 'note'], where)
-  if (text(entry.note) && entry.ticket === undefined && entry.step === undefined) return { note: entry.note.trim() }
-  if (text(entry.ticket) && TICKET_STEPS.includes(entry.step) && entry.note === undefined) return { ticket: entry.ticket.trim(), step: entry.step }
-  if (entry.ticket === undefined && BATCH_STEPS.includes(entry.step) && entry.note === undefined) return { step: entry.step }
-  throw new Error(`${where} must be one of {"ticket","step": ${TICKET_STEPS.join('|')}}, {"step": ${BATCH_STEPS.join('|')}} or {"note"}`)
+  only(entry, ['ticket', 'step', 'note', 'waits'], where)
+  const { waits } = entry
+  if (text(entry.note) && entry.ticket === undefined && entry.step === undefined && (waits === undefined || waits === false)) return { note: entry.note.trim(), ...(waits === false ? { waits } : {}) }
+  if (waits === undefined && text(entry.ticket) && TICKET_STEPS.includes(entry.step) && entry.note === undefined) return { ticket: entry.ticket.trim(), step: entry.step }
+  if (waits === undefined && entry.ticket === undefined && BATCH_STEPS.includes(entry.step) && entry.note === undefined) return { step: entry.step }
+  throw new Error(`${where} must be one of {"ticket","step": ${TICKET_STEPS.join('|')}}, {"step": ${BATCH_STEPS.join('|')}} or {"note"}, a note alone with "waits": false when nothing waits`)
 }
 
 function step(entry, where) {

@@ -1,7 +1,7 @@
 // How the page groups and orders the open to-dos. Contract: docs/dashboard.md, "Owner to-do".
 const ENVIRONMENT_KINDS = ['environment', 'security', 'password']
 
-export const holdsStep = todo => todo.blocks.some(block => block.step)
+export const holdsWork = todo => todo.blocks.some(block => block.waits !== false)
 
 // What the kit raised is Kit before its kind is read: a change of the team's limits has kind security.
 export function areaOf(todo) {
@@ -21,6 +21,6 @@ export const newestFirst = todos => [...todos].sort(byTime(-1))
 
 // `now`: the numbers of the to-dos that hold a step of the shown batch.
 export function priorityFirst(todos, now) {
-  const rank = todo => (now.has(todo.id) ? 0 : holdsStep(todo) ? 1 : 2)
+  const rank = todo => (now.has(todo.id) ? 0 : holdsWork(todo) ? 1 : 2)
   return [...todos].sort((a, b) => rank(a) - rank(b) || oldestFirst(a, b))
 }

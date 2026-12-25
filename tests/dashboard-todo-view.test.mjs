@@ -8,13 +8,13 @@ import { collect } from '../src/dashboard/collect.mjs'
 import { available } from '../src/dashboard/model.mjs'
 import { render } from '../src/dashboard/render.mjs'
 import { checkItem } from '../src/dashboard/todo.mjs'
-import { areaOf, holdsStep, newestFirst, priorityFirst } from '../src/dashboard/todo-view.mjs'
+import { areaOf, holdsWork, newestFirst, priorityFirst } from '../src/dashboard/todo-view.mjs'
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/dashboard/rw-instance', import.meta.url))
 const CLIENT = readFileSync(new URL('../src/dashboard/client.js', import.meta.url), 'utf8')
 const OPTS = { now: new Date('2026-11-24T18:00:00Z'), timezone: 'UTC' }
 const at = day => `2026-11-${day}T09:00:00.000Z`
-const INPUT = { kind: 'other', title: 'Choose a name', why: 'Only the owner can.', blocks: [{ note: 'nothing waits' }], steps: [{ text: 'Choose.' }] }
+const INPUT = { kind: 'other', title: 'Choose a name', why: 'Only the owner can.', blocks: [{ note: 'nothing waits', waits: false }], steps: [{ text: 'Choose.' }] }
 const todo = (id, more) => ({ id, ...INPUT, title: `To-do ${id}`, askedAt: at(10 + Number(id)), doneAt: null, ...more })
 const page = (todos, escalations = []) => render({ ...collect(FIXTURE, OPTS), todos: available(todos, 'test'), escalations: available(escalations, 'test') })
 const items = html => new Map(html.split(/(?=<div class="todo-item)/).slice(1).map(part => [/data-todo-item="(\w+)"/.exec(part)[1], part]))
@@ -40,16 +40,24 @@ test('a to-do without an area gets one from what recorded it and from its kind',
   for (const [item, area] of cases) assert.equal(areaOf(item), area, JSON.stringify(item))
 })
 
-test('only a to-do that blocks a step holds the lock, in the list and in the opened item', () => {
-  const html = items(page([todo(1, HERE), todo(2), todo(3, { blocks: [{ note: 'later' }, { step: 'review' }] })]))
-  for (const [id, locked] of [['1', true], ['2', false], ['3', true]]) {
+test('a to-do holds the lock unless every entry of its blocks is a note marked as holding nothing', () => {
+  const html = items(page([todo(1, HERE), todo(2), todo(3, { blocks: [{ note: 'later', waits: false }, { step: 'review' }] }), todo(4, { blocks: [{ note: 'Every command of the team' }] })]))
+  for (const [id, locked] of [['1', true], ['2', false], ['3', true], ['4', true]]) {
     const [head, detail] = html.get(id).split('class="todo-detail"')
     assert.deepEqual([LOCK.test(head), LOCK.test(detail)], [locked, locked], `to-do ${id}`)
   }
-  assert.deepEqual([holdsStep(todo(1, HERE)), holdsStep(todo(2))], [true, false])
+  assert.deepEqual([holdsWork(todo(1, HERE)), holdsWork(todo(2)), holdsWork(todo(4, { blocks: [{ note: 'the next batch' }] }))], [true, false, true])
+  assert.match(html.get('2'), /<span class="todo-blocks">nothing waits<\/span>/, 'a note that holds nothing is not announced as blocking')
+  assert.match(html.get('4'), /<span class="todo-blocks">Blocks Every command of the team<\/span>/)
 })
 
-test('priority puts what waits now first, then what blocks a step, then the rest, each oldest first', () => {
+test('a note may say that nothing waits, and only a note may', () => {
+  assert.deepEqual(checkItem({ ...INPUT, blocks: [{ note: ' later ', waits: false }, { note: 'the next batch' }] }).blocks, [{ note: 'later', waits: false }, { note: 'the next batch' }])
+  for (const entry of [{ note: 'later', waits: true }, { note: 'later', waits: 'no' }, { step: 'review', waits: false }, { ticket: 'T-1', step: 'exec', waits: false }])
+    assert.throws(() => checkItem({ ...INPUT, blocks: [entry] }), /blocks\[0\] must be one of/, JSON.stringify(entry))
+})
+
+test('priority puts what waits now first, then what holds work, then the rest, each oldest first', () => {
   const todos = [todo('E1', { askedAt: null }), todo(1), todo(5, ELSEWHERE), todo(4, HERE), todo(3, HERE), todo(2, ELSEWHERE), todo(6, { askedAt: at('01') })]
   const before = structuredClone(todos)
   assert.deepEqual(ids(priorityFirst(todos, new Set([3, 4]))), [3, 4, 2, 5, 6, 1, 'E1'])

@@ -10,7 +10,7 @@ import { esc } from './escape.mjs'
 import { USAGE_UNIT } from './external.mjs'
 import { duration, tickText, TICK_SCRIPT } from './tick.mjs'
 import { AREAS } from './todo.mjs'
-import { areaOf, holdsStep, newestFirst, priorityFirst } from './todo-view.mjs'
+import { areaOf, holdsWork, newestFirst, priorityFirst } from './todo-view.mjs'
 import { contain, unshownBatch, withProblem } from './contain.mjs'
 
 const CSS = readFileSync(new URL('./style.css', import.meta.url), 'utf8')
@@ -428,9 +428,9 @@ function decisionList(decisions) {
 
 function todoItem(todo, now, newest, t) {
   const decides = todo.kind === 'decision', area = areaOf(todo), areaName = S.todo.area[area]
-  const lock = holdsStep(todo) ? `<span class="todo-lock" role="img" aria-label="${S.todo.locked}">${icon('lock')}</span>` : ''
+  const lock = holdsWork(todo) ? `<span class="todo-lock" role="img" aria-label="${S.todo.locked}">${icon('lock')}</span>` : ''
   const meta = `<span class="todo-meta">${lock}<span class="pill">${S.todo.kind[todo.kind]}</span>${areaName === S.todo.kind[todo.kind] ? '' : `<span class="todo-area">${areaName}</span>`}${decides ? `<span class="muted">${S.todo.decisionCount(todo.decisions.length)}</span>` : ''}${todo.askedAt ? `<span class="muted">asked ${esc(t.short.format(new Date(todo.askedAt)))}</span>` : ''}</span>`
-  const blocks = `<span class="todo-blocks">${S.todo.blocks} ${blockLabel(todo.blocks[0])}</span>`
+  const blocks = `<span class="todo-blocks">${todo.blocks[0].waits === false ? '' : `${S.todo.blocks} `}${blockLabel(todo.blocks[0])}</span>`
   const step = (s, i) => `<li><span><strong class="num">${i + 1}.</strong> ${esc(s.text)}</span>${s.command ? `<span class="cmd"><code>${esc(s.command)}</code><button class="copy" data-copy aria-label="Copy command ${i + 1}">${icon('copy')}<span class="copy-label">${S.todo.copy}</span><span class="copied-label">${S.todo.copied}</span><span class="copy-failed-label">${S.todo.copyFailed}</span></button></span>` : ''}${s.expect ? `<span class="muted">${S.todo.expect}: <code>${esc(s.expect)}</code></span>` : ''}</li>`
   const raised = todo.kind === 'escalation'
   // The owner's line in the PM session closes the to-do: the owner-todo hook reads it.

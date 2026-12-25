@@ -9,7 +9,7 @@ import { WINDOW } from './signals.mjs';
 // What settle asks the owner beside the limits: each signal out of bounds, and the queued scan candidates no ticket took up. Both are
 // derived from the records at every settle, so one that died before its to-do is made good by the next. Contract: docs/dashboard.md, "To-dos the kit records".
 const SIGNAL = 'signal-out-of-bounds', CANDIDATES = 'scan-candidates-queued', OPEN = ['new', 'worse', 'same'], SHOWN = 5;
-const NOTHING_WAITS = [{ note: 'Nothing waits: the next batch runs either way' }];
+const NOTHING_WAITS = [{ note: 'Nothing waits: the next batch runs either way', waits: false }];
 const WHO = { exec: 'the workers', check: 'the checkers', guard: 'the Guardian, which looks at each run as a whole,' }, who = duty => WHO[duty] ?? `the ${duty} calls`;
 const MEASURES = [
   [/^method-not-selected$/, () => 'how many batches in a row gave no ticket a working method'],
