@@ -335,7 +335,7 @@ not.
 
 | It stops at | What you do |
 |---|---|
-| `after`: `finding`, `limit` (a proposed limit), `stuck` (a ticket's work still in the tree) | read the record, then the printed line with `--past` |
+| `after`: `finding`, `limit` (a proposed limit the owner has not declined), `stuck` (a ticket's work still in the tree) | read the record, then the printed line with `--past`. A proposal the owner declined does not stop `close`: its line names the limit, the value and the to-do with the answer |
 | `after`: `all-held` | the same; `close` then attests, reconciles and ends. Then `abort`, `left`, `settle` |
 | `brief-R`: `verification-failed` | deal with the cause and brief again by hand, or go on with the brief as it stands with `--past`. After a verdict that accepts the report no other brief of R is made; after a refused report or a no-answer `close` makes the next one. If no later brief of the batch ran every command well, `resolve` refuses when the tree holds only what would be committed and no ticket is held: then only `abort` is left |
 | `brief-R`: `refused`, `not-obtained` (an external answer) | `close` again; when the summary says the lifecycle entry was not written, run the command it gives first |
@@ -416,7 +416,7 @@ arguments, a fault, or `measure-spawn.mjs` that found no transcript.
 | `resolve`: `held` | read the record, then `--past`: `commit` commits what is left |
 | `resolve`: `none-left` | every commit is held and `commit` is not run: `abort`, `left`, then `finish`, which measures and settles |
 | `measure`: `unfinished` | an agent that can be the batch's own has not finished: wait and run `finish` again, or `--past` when it ended without a result or belongs to other work. When the summary cannot show every agent, the line with `--past` is only in the file it names, below the whole list. The same holds for the line that goes on after a failure, a signal or a fault. When that run read no such agent, the line leaves the `--past` out |
-| `settle`: `review`, `limit` (a proposed limit) | read the settlement, then `--past`. A proposed limit is the owner's to decide, from the to-do `settle` recorded |
+| `settle`: `review`, `limit` (a proposed limit the owner has not declined) | read the settlement, then `--past`. A proposed limit is the owner's to decide, from the to-do `settle` recorded. Once the owner declined it, `limit` no longer stops `finish`: the line of `settle` names the limit, the value and the to-do with the answer |
 | `pipeline`: `pipeline-failed` | fix the cause, push, `git fetch`, then `finish` with `--pushed`. When the pipeline passed on a second run of the same push, `--pipeline passed`. To give the batch up, `deliver --state abandoned --note` by hand |
 
 A stop ends with your answer to it, never because a later step is done: a batch

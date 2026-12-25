@@ -343,6 +343,10 @@ The use that a to-do names is that of the batch that opened it. A later use
 that gives the same value or a lower one changes nothing the owner decides, so
 the to-do stays as it is, the use it names included.
 
+`settle` also proposes when a ticket used more than 80% of its authorization and
+stayed inside it. The reason of that to-do gives the use, the authorization and
+the share, and says that the use was inside the limit.
+
 When the owner answered `no`, a proposal that is not above the declined value
 records nothing, and `ownerTodo` names that answer. A higher proposal gets a new
 to-do that names it. The answer holds while the limit has the value the to-do
@@ -350,7 +354,8 @@ showed as `now`. Once the limit in force is another one, the kit asks again, als
 for a value that is not higher, unless the limit in force reaches that value. An
 owner who says that the limits stay declines each open to-do: the PM closes each
 with `--answer 1=no` and the owner's words as `--quote`. A to-do left open
-declines nothing. To-dos and answers of an earlier kit are read limit by
+declines nothing. A proposal that such an answer covers does not stop `close` or
+`finish` either. To-dos and answers of an earlier kit are read limit by
 limit. When one that is open holds several limits and one of them gets a higher
 proposal, it is superseded. Each other limit in it is proposed again in its own
 to-do, unless the owner declined that value or the limits in force already reach

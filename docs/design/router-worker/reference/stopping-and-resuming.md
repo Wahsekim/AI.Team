@@ -263,7 +263,11 @@ terminal. Four mechanisms hold that:
   Nothing writes a limit from that list. A proposal is recorded as an owner
   to-do by the command that makes it: `after` and `settle` say so in
   `ownerTodo`, printed beside the sealed record (`docs/dashboard.md`, "To-dos
-  the kit records").
+  the kit records"). `close` and `finish` stop with `limit` until each proposed
+  value has the owner's `no`. They read the answer from `owner-todo.json` each
+  time they run, and the sealed record keeps the proposal. A higher value or a
+  changed limit stops them again, by the rule that opens a new to-do. When
+  `owner-todo.json` or the limits in force cannot be read, they stop.
 
 A PM session that fakes a terminal (`script`, its own pseudo-terminal, or
 `process.stdin.isTTY` set by a program that imports the kit) or sets
