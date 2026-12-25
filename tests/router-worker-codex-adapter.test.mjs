@@ -148,6 +148,14 @@ test('a first answer the caller\'s validator rejects is a final-message failure 
   assert.deepEqual(batchFailure(s.ids.instance, 'run-1'), { failure: 'final-message', reviewer: 'security', attempt: 1 });
 });
 
+test('a first answer the caller\'s validator names not-checked is internal for this review and leaves later calls unchanged', async t => {
+  const s = setup(t, [ok]), result = await s.first({ validate: () => ({ failure: 'not-checked', detail: 'every rule is not-checked' }) });
+  fellBack(assert, result, 'not-checked', 'unchanged');
+  assert.equal(result.detail, 'every rule is not-checked');
+  assert.deepEqual(result.usage, usage(1200, 300, 450));
+  assert.equal(batchFailure(s.ids.instance, 'run-1'), null);
+});
+
 test('a call without a validator is refused before anything runs', async t => {
   const s = setup(t, [ok]);
   await assert.rejects(s.first({ validate: undefined }), /validat/);

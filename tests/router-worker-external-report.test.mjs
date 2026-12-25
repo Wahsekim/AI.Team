@@ -69,8 +69,19 @@ test('a refused report gives the cause in the words of the kit, then the rules i
   assert.equal(valid({ ...checked, items: checked.items.slice(1) }), 'REVIEW_ITEM_MISSING: Ticket T-1: no GREEN, AMBER or RED verdict');
 });
 
-test('a ticket with no rule checked is one refusal among the others', t => {
-  assert.match(judgedBy(t)(reportOn(ticket => ticket === 'T-2' ? 'not-checked' : 'pass')), /^REVIEW_ALL_NOT_CHECKED: Ticket T-2: every rule is not-checked; not checked: kit\.sec\.rule-1 on T-2, .* and 2 more$/);
+test('a whole report refused only because every rule of a ticket is not checked is its own failure, with the same reason', t => {
+  const valid = judgedBy(t);
+  const { failure, detail } = valid(reportOn(ticket => ticket === 'T-2' ? 'not-checked' : 'pass'));
+  assert.equal(failure, 'not-checked');
+  assert.match(detail, /^REVIEW_ALL_NOT_CHECKED: Ticket T-2: every rule is not-checked; not checked: kit\.sec\.rule-1 on T-2, .* and 2 more$/);
+  assert.equal(valid(reportOn(() => 'not-checked')).failure, 'not-checked', 'also when it holds for every ticket');
+});
+
+test('a ticket with no rule checked beside any other fault is refused in the words of the kit, as any faulty report', t => {
+  const report = reportOn(ticket => ticket === 'T-2' ? 'not-checked' : 'pass'), bare = { ...report, rules: report.rules.map(row => ({ ...row, note: '' })) };
+  assert.match(judgedBy(t)({ ...report, items: report.items.slice(1) }), /^REVIEW_ITEM_MISSING: .*; REVIEW_ALL_NOT_CHECKED: /);
+  assert.match(judgedBy(t)(bare), /^REVIEW_RULE_NO_EVIDENCE: /);
+  assert.equal(firstValidator({ ...briefRecord, ruleIds: RULES, tickets: IDS.map(id => ({ ...briefRecord.tickets[0], id })) }, productOf(t), ['src/a.js'])(report), 'the report does not list as read src/a.js, which the payload holds whole');
 });
 
 test('three refusals show the first two and how many more', t => {

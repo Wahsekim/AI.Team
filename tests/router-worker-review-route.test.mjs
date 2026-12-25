@@ -329,8 +329,19 @@ test('a report the validator refuses falls back internal with both internal atte
 
 test('the fallback of a report that left every rule of a ticket unchecked names the rules', async t => {
   const r = await routed(t, { calls: [answered('unchecked')] }), done = await r.route('security');
-  internalBrief(done); assert.equal(r.claims('security').at(-1).reason.code, 'final-message');
-  assert.match(done.fallback, /\(final-message\): REVIEW_ALL_NOT_CHECKED: Ticket US-01: every rule is not-checked; not checked: kit\.sec\.\S+ on US-01/);
+  internalBrief(done); assert.equal(r.claims('security').at(-1).reason.code, 'not-checked');
+  assert.match(done.fallback, /every rule of a ticket not checked \(ADR 0011 decision 13\) \(not-checked\): REVIEW_ALL_NOT_CHECKED: Ticket US-01: every rule is not-checked; not checked: kit\.sec\.\S+ on US-01/);
+});
+
+test('a report that left every rule of a ticket unchecked keeps its reviewer internal and the next role external', async t => {
+  const r = await routed(t, { calls: [answered('unchecked'), answered()] }), done = await r.route('security');
+  internalBrief(done); assert.equal(r.state().failure, null);
+  assert.equal(r.f.judge('security', transcriptOf(r.f, done, { report: { ...reportOf(done), items: [] } })).outcome, 'refused');
+  const next = await r.route('architect', { tickets: ['US-01'] });
+  assert.deepEqual([next.verdict?.outcome, next.verdict?.provider], ['accepted', 'codex'], next.fallback);
+  const retry = await r.route('security');
+  internalBrief(retry, 2); assert.equal(r.claims('security', 2).at(-1).reason.code, 'not-checked');
+  assert.equal(r.s.callsOf().length, 2);
 });
 
 test('--dispatch that waited for the lease launches and claims nothing when the review ended meanwhile', async t => {
