@@ -306,21 +306,26 @@ export const UNQUOTABLE = 'The path of the product repository holds a character 
 const bare = root => new RegExp(`^${BARE}$`).test(root);
 // The search's own text: the kit's script, then the words of search.mjs, so that the shell reads nothing in them.
 const searchForm = script => new RegExp(`^node "${script.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}" ${SEARCH_WORDS}$`);
+// Spaces and line breaks around the text change nothing for a shell; any other character is part of the command.
+const shellText = text => text.replace(/^[ \t\n]+|[ \t\n]+$/g, '');
+const rootPrefixes = (root, atRoot) => [...(atRoot ? [''] : []), ...(quotable(root) ? [`cd "${root}" && `] : []), ...(bare(root) ? [`cd ${root} && `] : [])];
+const listedIn = (commands, text, prefixes) => commands.find(command => prefixes.some(prefix => prefix + command === text));
+// The listed command that `text` runs, in a form the hook accepts; undefined for any other text.
+export const listedCommand = (commands, text, root) => listedIn(commands, shellText(text), rootPrefixes(root, true));
 function decideCommand({ input, boundary, allow, deny, searchScript }) {
   if (typeof input.agent_type !== 'string') return allow;
   if (!boundary) return deny('The write boundary of this run is missing or was changed; no subagent runs a shell command');
   const entry = Object.hasOwn(boundary.wrappers, input.agent_type) ? boundary.wrappers[input.agent_type] : null;
   if (!entry || !Array.isArray(entry.commands)) return allow;
   if (entry.duty === 'review') return deny(`${input.agent_type}: a reviewer runs no shell command; the kit ran the verification commands and put their output in the brief`);
-  // Spaces and line breaks around the text change nothing for a shell; any other character is part of the command.
-  const root = boundary.productRoot, text = typeof input.tool_input?.command === 'string' ? input.tool_input.command.replace(/^[ \t\n]+|[ \t\n]+$/g, '') : '';
-  const prefixes = [...(input.cwd === root ? [''] : []), ...(quotable(root) ? [`cd "${root}" && `] : []), ...(bare(root) ? [`cd ${root} && `] : [])];
+  const root = boundary.productRoot, text = typeof input.tool_input?.command === 'string' ? shellText(input.tool_input.command) : '';
+  const prefixes = rootPrefixes(root, input.cwd === root);
   const unsandboxed = input.tool_input?.dangerouslyDisableSandbox, sandboxed = unsandboxed === undefined || unsandboxed === false;
   // The search runs where the verification commands run: an exec or check worker's shell while a batch is open for it.
   // It is judged first: a search is never a verification command, also when a team froze the same text as one.
   const searches = stateOf(boundary) === 'batch' && ['exec', 'check'].includes(entry.duty) && quotable(searchScript) && isAbsolute(searchScript);
   if (searches && sandboxed && prefixes.some(prefix => text.startsWith(prefix) && searchForm(searchScript).test(text.slice(prefix.length)))) return { decision: 'approve', search: true };
-  const matched = sandboxed ? entry.commands.find(command => prefixes.some(prefix => prefix + command === text)) : undefined;
+  const matched = sandboxed ? listedIn(entry.commands, text, prefixes) : undefined;
   if (matched !== undefined) return { decision: 'approve', command: matched };
   const search = searches ? `; to search the product: cd "${root}" && node "${searchScript}" grep '<pattern>' ['<path or glob>' ...], or: cd "${root}" && node "${searchScript}" files ['<glob>' ...], or what the batch changed: cd "${root}" && node "${searchScript}" diff ['<path or glob>' ...]` : '';
   return deny(entry.commands.length

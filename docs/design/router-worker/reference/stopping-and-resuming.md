@@ -249,10 +249,13 @@ terminal. Four mechanisms hold that:
   was stopped by the timeout utility (exit 124), or ran to the limit of the
   checker's call (600 s). The last is read from the hook's log: every run of
   that command in the batch that did not exit 0 lasted 600 s or more and left no
-  exit code or that of a killed command (124, 137, 143). The log does not say
+  exit code or that of a killed command (124, 137, 143). A command the checker
+  did not see end has no exit in its report: it counts when the report names it
+  and the log shows it stopped that way. The log does not say
   which ticket a run was for, so one run that failed in another way keeps the
   proposal. So does a failed acceptance clause whose evidence does not name one
-  of those commands, and a record that does not show the cause.
+  of those commands whole, between white space, quotes or the ends of the text.
+  So do a report the engine rejected and a record that does not show the cause.
   When the output ceiling stopped the batch, the proposal is for the share used
   most against its limit: `guardianOutputShare` from the engine's
   `guardianTokens`, or `outputAllowancePerTicket` from the rest per ticket. A
