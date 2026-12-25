@@ -26,6 +26,17 @@ export function addTodo(record, item, now) {
   return { record: { ...record, items: [...record.items, { id, ...item, askedAt: now, doneAt: null }] }, id, added: true }
 }
 
+// Closes to-do `id` with no answer, or names one more to-do that took its place.
+export const supersede = (record, id, by, now) => ({ ...record, items: record.items.map(item => item.id !== id ? item : { ...item, doneAt: item.doneAt ?? now, supersededBy: [...new Set([...(item.supersededBy ?? []), by])] }) })
+
+// Why a superseded to-do takes no answer, with the open to-dos that stand in its place now, however often they were replaced.
+export function supersededSaid(record, item) {
+  const last = id => { const next = record.items.find(entry => entry.id === id); return next?.supersededBy ? next.supersededBy.flatMap(last) : next ? [next] : [] }
+  const ends = last(item.id), open = openItems(record).filter(entry => ends.some(end => end.id === entry.id || sameSource(end.source, entry.source))).map(entry => entry.id)
+  const s = list => list.length > 1 ? 's' : ''
+  return `it was superseded by to-do${s(item.supersededBy)} ${item.supersededBy.join(', ')}; ${open.length ? `answer the open one${s(open)}: ${open.join(', ')}` : 'none of its limits waits for an answer'}`
+}
+
 // The record holds the commands of one machine. In a Git work tree, adding a to-do puts it in the instance's .gitignore when no
 // rule covers it: check-ignore exits 1 for such a path, and 128 outside a work tree, where nothing is written.
 // Returns what to tell the PM; a .gitignore that cannot be written does not stop the to-do.
@@ -69,6 +80,7 @@ function decide(record, found, close, now) {
 export function closeTodo(record, id, close, now) {
   const found = record.items.find(item => item.id === id)
   if (!found) throw new Error(`no to-do ${id}; open ones: ${openItems(record).map(item => item.id).join(', ') || 'none'}`)
+  if (found.supersededBy) throw new Error(`to-do ${id} not closed: ${supersededSaid(record, found)}`)
   if (found.doneAt) return { record, found }
   const { closed, added, waiting } = decide(record, found, close, now)
   return { record: { ...record, items: [...record.items.map(item => (item === found ? closed : item)), ...added] }, found, closed, again: added[0], waiting }

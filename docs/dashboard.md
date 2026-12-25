@@ -149,8 +149,9 @@ section says so in one line.
 | Owner to-dos per business run | to-dos raised in the period (`askedAt`) over its business runs | the count raised | lower |
 
 A to-do names no run, so the to-dos are split by time, as the findings are.
-Escalations are not counted. The baseline starts when the first business run
-opened: a to-do raised or a finding recorded before it is in neither period.
+Escalations are not counted. A to-do that replaces a superseded one counts as
+raised. The baseline starts when the first business run opened: a to-do raised
+or a finding recorded before it is in neither period.
 The exceptions trend compares the two shares added together, each count over
 the runs whose record is known, as the periods hold different numbers of
 runs. A trend compares the values at the precision shown (two decimals, whole
@@ -288,20 +289,37 @@ what it prints. No sealed record and no digest holds that list:
 
 | `source.kind` | Recorded by | `source.id` |
 |---|---|---|
-| `limits-proposed` (a `decision`) | `after` and `settle`, when they propose a change of limits | the limit; an earlier kit wrote the digest of the whole proposal |
+| `limits-proposed` (a `decision`) | `after` and `settle`, when they propose a change of limits | digest of the limit and its value; an earlier kit wrote one digest for a proposal of several limits |
 | `limits-not-confirmed` | `before` (`LIMITS_NOT_BOUND`); `after`, `review-brief`, `resolve` and `commit` when no ledger line binds the limits | digest of the limits in the profile |
 | `commands-not-confirmed` | `before`, for verification commands the owner did not confirm | digest of those commands |
 | `setup-not-confirmed` | `before` (`SETUP_NOT_CONFIRMED`) | digest of the setup commands |
 | `boundary-rebuild` | `before`, `after` and `abort`, when the write-boundary file is missing or was changed | `write-boundary` |
 
-Each limit has one open `limits-proposed` to-do. When a later batch used more of
-the limit, the kit writes the higher use, the value computed from it and the
-command that sets it into the open to-do, and changes nothing else in it. A
-lower use changes nothing. When the owner answered `no`, a proposal that is not
-above the declined value records nothing, and `ownerTodo` names that answer. A
-higher proposal gets a new to-do that names it. To-dos and answers of an
-earlier kit count the same way. Several that are open for one limit stay, and
-the one with the highest value is raised.
+A `limits-proposed` to-do holds one limit and one value, and the kit never
+changes it. A settlement that proposes two limits records two to-dos. When a
+later batch proposes a higher value, the kit records a new to-do and closes the
+open one as superseded: `doneAt` is set, and `supersededBy` lists the numbers of
+the to-dos that took its place. It has no `quote` and no `outcomes`, because the
+owner did not answer it. The page no longer lists it. An answer to its number is
+refused and names the to-do that is open now.
+
+The use that a to-do names is that of the batch that opened it. A later use
+that gives the same value or a lower one changes nothing the owner decides, so
+the to-do stays as it is, the use it names included.
+
+When the owner answered `no`, a proposal that is not above the declined value
+records nothing, and `ownerTodo` names that answer. A higher proposal gets a new
+to-do that names it. To-dos and answers of an earlier kit are read limit by
+limit. When one that is open holds several limits and one of them gets a higher
+proposal, it is superseded. Each other limit in it is proposed again in its own
+to-do, unless the owner declined that value or the limits in force already reach
+it. A value that is not a whole number is skipped.
+
+The output allowance per ticket cannot be above the authorization per ticket.
+A proposal that needs both raised records the authorization first. The command
+of the output allowance reads the limits in force when the owner runs it. When
+the authorization is lower, it raises it to the same value and shows both
+changes. It never lowers it.
 
 The command of a to-do carries its own values in a temporary file outside the
 instance, so a later batch cannot change what it applies. The command removes
@@ -313,8 +331,8 @@ its ledger line counts as in force.
 A refusal the PM can resolve alone records nothing. That includes a draft whose
 commands the owner's confirmation would refuse: the refusal says to correct the
 draft. An escalated ticket is listed by itself. When the record cannot be written, the command ends as
-it would have, and its output says to add the to-do by hand. The kit closes
-none of them: when the cause goes away in another way, the PM closes the to-do
+it would have, and its output says to add the to-do by hand. Apart from a
+superseded one, the kit closes none of them: when the cause goes away in another way, the PM closes the to-do
 with `owner-todo.mjs done`.
 
 ### The owner-todo hook
@@ -337,7 +355,7 @@ the number of a to-do recorded again for items that wait. A line closes
 nothing, and gets one line saying why, when:
 
 - its number names no to-do the record held when the message came, a closed
-  one, or one of the other kind;
+  or superseded one, or one of the other kind;
 - its answers do not fit;
 - a step of the to-do, of any kind, names an expected output (`expect`): the
   owner's word does not replace that check, so the PM checks the output and

@@ -475,7 +475,12 @@ Then:
    briefed, an output of `after`'s run); a run that started on any does not
    verify the commits (see "Commit"). After
    these holds the file check of step 2 runs again, until it holds nothing
-   more, so no ticket is committed with a link to a ticket step 3 held.
+   more, so no ticket is committed with a link to a ticket step 3 held. A pass
+   counts only for the tickets it ran on. When this check removes a ticket after
+   a pass, or a ticket that depends on one, the commands run again on what is
+   left, and the last run is the one recorded. Each such run follows a removal,
+   so there are at most as many runs as tickets. A `resolve` that was stopped
+   and run again holds the same tickets.
 4. **Paths written since `after`.** Every time, whether the commands ran again
    or not, each path that is changed in the product now, was not left by
    `after`, and is no path of a ticket to commit is recorded as `wrote`: a

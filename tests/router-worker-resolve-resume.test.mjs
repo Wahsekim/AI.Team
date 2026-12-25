@@ -139,3 +139,58 @@ test('an untracked output that after\'s run of the commands left in the tree cou
   assert.deepEqual([done.errors, done.commits.map(commit => commit.ticket), done.verification.committedTree], [undefined, ['US-02'], 'not-verified']);
   assert.match(done.verification.reason, /judged a tree that already held report\.txt/);
 });
+
+const REJECTED = 'src/authz.js', GUIDE = 'docs/guide.md', NOTES = 'docs/notes.md';
+// Security rejects the ticket of REJECTED; the code reviewer passes every ticket.
+async function reviewedWith(t, tickets, edits) {
+  const f = live(t, { commands: ['pwd'] });
+  await runBatch(f, tickets, edits);
+  const brief = f.brief('security'), held = tickets.find(entry => entry.paths.includes(REJECTED)).id;
+  assert.equal(f.judge('security', transcriptOf(f, brief, { report: failing(reportOf(brief), held, 'kit.sec.secret-in-code') })).outcome, 'accepted');
+  codePassed(f);
+  return f;
+}
+// Each run records which of `files` it judged; `act` is what the commands do then, and gives their exit code.
+const judging = (seen, files, act) => ({ productRoot, commands }) => { seen.push(files.filter(file => fs.existsSync(join(productRoot, file)))); const exit = act?.(productRoot, seen.length) ?? 0; return commands.map(command => ({ command, exit, timedOut: false, outputDigest: 'sha256:run', tail: '' })); };
+const heldBy = resolved => { assert.equal(resolved.errors, undefined, JSON.stringify(resolved)); return resolved.removed.map(entry => [entry.ticket, entry.reason]); };
+
+// The commands pass and write a page under the folder of US-02 whose link does not resolve: US-02 is held for it after the run, and US-04 waits on US-02.
+const PLAN = ['docs/index.md', 'src/list/c.js', 'src/list/d.js'];
+const GENERATES = [ticket('US-01', [REJECTED]), ticket('US-02', ['docs/**'], { expectedPaths: [PLAN[0]] }), ticket('US-03', [PLAN[1]]), ticket('US-04', [PLAN[2]], { dependsOn: ['US-02'] })];
+const generated = t => reviewedWith(t, GENERATES, { [REJECTED]: '// a\n', [PLAN[0]]: 'index\n', [PLAN[1]]: '// c\n', [PLAN[2]]: '// d\n' });
+const writesPage = root => fs.writeFileSync(join(root, 'docs/page.md'), '[gone](missing.md)\n');
+const HELD_AFTER_PASS = [['US-01', 'rejected'], ['US-02', 'ticket-files-failed'], ['US-04', 'dependency-held']];
+
+test('a ticket held once the commands had passed, and the one that waits on it: the commands run again on what is left', async t => {
+  const f = await generated(t), seen = [], resolved = resolveBatch({ ...f.common, run: judging(seen, PLAN, writesPage) });
+  assert.deepEqual(heldBy(resolved), HELD_AFTER_PASS);
+  assert.deepEqual(seen, [PLAN, [PLAN[1]]], 'the last run judged the tree that is committed');
+  assert.deepEqual([resolved.commits.map(commit => commit.ticket), resolved.verification.outsideAtStart], [['US-03'], ['docs/page.md']]);
+  assert.match(commitBatch(f.common).errors?.[0]?.reason ?? '', /judged a tree that already held docs\/page\.md outside the commits/, 'a pass beside the page the first run left is not one of the commits');
+});
+
+test('the commands that fail on what is left after such a hold decide, not the pass before it', async t => {
+  const f = await generated(t), resolved = resolveBatch({ ...f.common, run: judging([], PLAN, (root, count) => { writesPage(root); return count === 1 ? 0 : 1; }) });
+  assert.deepEqual(heldBy(resolved), [...HELD_AFTER_PASS, ['US-03', 'verification-failed-after-removal']]);
+  assert.deepEqual([resolved.verification.failed, resolved.commits], [true, []]);
+});
+
+test('a resolve that died between such a hold and the second run runs the commands again when resumed', async t => {
+  const f = await generated(t), seen = [], restore = interruptWhen(f, journal => journal.removed.some(entry => entry.ticket === 'US-02' && entry.cleared));
+  try { assert.match(resolveBatch({ ...f.common, run: judging(seen, PLAN, writesPage) }).errors[0].reason, /fixture: interrupt/); } finally { restore(); }
+  assert.deepEqual(seen, [PLAN]);
+  assert.deepEqual(heldBy(resolveBatch({ ...f.common, run: judging(seen, PLAN) })), HELD_AFTER_PASS);
+  assert.deepEqual(seen, [PLAN, [PLAN[1]]]);
+});
+
+test('a resumed resolve holds the tickets an uninterrupted one holds, no other one', async t => {
+  const tickets = [ticket('US-01', [GUIDE]), ticket('US-02', ['src/list/b.js']), ticket('US-03', [NOTES]), ticket('US-04', [REJECTED])];
+  const prepared = () => reviewedWith(t, tickets, { [GUIDE]: '[notes](notes.md)\n', 'src/list/b.js': '// b\n', [NOTES]: 'notes\n', [REJECTED]: '// a\n' });
+  // The commands change the file of US-03, which is held for it; the link of US-01 to that file then breaks.
+  const run = judging([], [], root => fs.appendFileSync(join(root, NOTES), 'more\n'));
+  const whole = heldBy(resolveBatch({ ...(await prepared()).common, run }));
+  assert.deepEqual(whole, [['US-04', 'rejected'], ['US-03', 'verification-failed-after-removal'], ['US-01', 'ticket-files-failed']]);
+  const f = await prepared(), restore = interruptWhen(f, journal => journal.removed.some(entry => entry.ticket === 'US-01' && entry.cleared));
+  try { assert.match(resolveBatch({ ...f.common, run }).errors[0].reason, /fixture: interrupt/); } finally { restore(); }
+  assert.deepEqual(heldBy(f.resolve()), whole);
+});
