@@ -46,9 +46,12 @@ export function checkItem(input) {
   if (!decides && input.decisions !== undefined) throw new Error('only a decision to-do has decisions')
   // A decision asks for an answer, not commands: its steps are optional.
   for (const key of decides && input.steps === undefined ? ['blocks'] : ['blocks', 'steps']) if (!Array.isArray(input[key]) || !input[key].length) throw new Error(`${key} must be a list with at least one entry`)
+  const blocks = input.blocks.map((entry, i) => block(entry, `blocks[${i}]`))
+  // The page reads the first entry as what waits now.
+  if (blocks.length > 1 && blocks.some(entry => entry.waits === false)) throw new Error('a note with "waits": false must be the only entry of blocks: it says that nothing waits')
   return {
     kind: input.kind, title: input.title.trim(), why: input.why.trim(),
-    blocks: input.blocks.map((entry, i) => block(entry, `blocks[${i}]`)),
+    blocks,
     ...(input.steps !== undefined && { steps: input.steps.map((entry, i) => step(entry, `steps[${i}]`)) }),
     ...(input.message && { message: input.message.trim() }),
     ...(decides && { decisions: checkDecisions(input.decisions) }),

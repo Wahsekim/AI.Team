@@ -40,8 +40,8 @@ test('a to-do without an area gets one from what recorded it and from its kind',
   for (const [item, area] of cases) assert.equal(areaOf(item), area, JSON.stringify(item))
 })
 
-test('a to-do holds the lock unless every entry of its blocks is a note marked as holding nothing', () => {
-  const html = items(page([todo(1, HERE), todo(2), todo(3, { blocks: [{ note: 'later', waits: false }, { step: 'review' }] }), todo(4, { blocks: [{ note: 'Every command of the team' }] })]))
+test('a to-do holds the lock unless its blocks are one note marked as holding nothing', () => {
+  const html = items(page([todo(1, HERE), todo(2), todo(3, { blocks: [{ step: 'review' }, { note: 'Every command of the team' }] }), todo(4, { blocks: [{ note: 'Every command of the team' }] })]))
   for (const [id, locked] of [['1', true], ['2', false], ['3', true], ['4', true]]) {
     const [head, detail] = html.get(id).split('class="todo-detail"')
     assert.deepEqual([LOCK.test(head), LOCK.test(detail)], [locked, locked], `to-do ${id}`)
@@ -52,7 +52,9 @@ test('a to-do holds the lock unless every entry of its blocks is a note marked a
 })
 
 test('a note may say that nothing waits, and only a note may', () => {
-  assert.deepEqual(checkItem({ ...INPUT, blocks: [{ note: ' later ', waits: false }, { note: 'the next batch' }] }).blocks, [{ note: 'later', waits: false }, { note: 'the next batch' }])
+  assert.deepEqual(checkItem({ ...INPUT, blocks: [{ note: ' later ', waits: false }] }).blocks, [{ note: 'later', waits: false }])
+  for (const blocks of [[{ note: 'later', waits: false }, { ticket: 'T-1', step: 'exec' }], [{ step: 'review' }, { note: 'later', waits: false }], [{ note: 'later', waits: false }, { note: 'the next batch' }]])
+    assert.throws(() => checkItem({ ...INPUT, blocks }), /a note with "waits": false must be the only entry of blocks/, JSON.stringify(blocks))
   for (const entry of [{ note: 'later', waits: true }, { note: 'later', waits: 'no' }, { step: 'review', waits: false }, { ticket: 'T-1', step: 'exec', waits: false }])
     assert.throws(() => checkItem({ ...INPUT, blocks: [entry] }), /blocks\[0\] must be one of/, JSON.stringify(entry))
 })
