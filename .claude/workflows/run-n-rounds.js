@@ -474,9 +474,10 @@ const redactDeep = v => typeof v === 'string' ? redact(v)
   : Array.isArray(v) ? v.map(redactDeep)
   : (v && typeof v === 'object') ? Object.fromEntries(Object.entries(v).map(([k, x]) => [redact(k), redactDeep(x)]))
   : v
-// \s misses the other control characters, U+0085 (NEXT LINE) among them; they go before the redactor, or one would hide a sentinel from it.
+// \s misses the other control characters, U+0085 (NEXT LINE) among them. Redacted on both sides of their removal: before, or a key name
+// joined to its neighbour loses its match; after, or one would have hidden a sentinel.
 const CONTROLS = /[\x00-\x08\x0e-\x1f\x7f-\x9f]/g
-const cleanLine = (s, max) => redact(String(s || '').replace(CONTROLS, ' ')).replace(/\s+/g, ' ').replace(/\[(\d+)\]/g, '($1)').trim().slice(0, max || 200)
+const cleanLine = (s, max) => redact(redact(s).replace(CONTROLS, ' ')).replace(/\s+/g, ' ').replace(/\[(\d+)\]/g, '($1)').trim().slice(0, max || 200)
 const oneLine = s => cleanLine(s, 140)
 const tok = (tokens, kind) => tokens === null ? `tokens not measured${kind ? ` (${kind})` : ''}` : `~${tokens} tok${kind ? ` ${kind}` : ''}`
 const emitLogs = (r, verdict) => {

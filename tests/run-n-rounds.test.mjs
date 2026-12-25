@@ -1617,6 +1617,15 @@ test('a failed check that names no failing command reaches the Guardian as its s
   assert.equal(facts[2].failure.length, 200)
 })
 
+test('R-08: a control character beside a key name does not cost the value its redaction', async () => {
+  for (const text of ['invalid credential\u0085PASSWORD = syntheticValue1234', 'token\u001cpassword: syntheticValue1234', 'secret\u001epassword=syntheticValue1234']) {
+    for (const worker of [okWorker({ notes: text, outcome: text }), () => { throw new Error(text) }]) {
+      const { result, calls } = await run(mkArgs(), { worker })
+      assert.ok(!JSON.stringify([result, guardianCalls(calls)[0].prompt]).includes('syntheticValue1234'), JSON.stringify(text))
+    }
+  }
+})
+
 test('beside a failing command the Guardian gets what the checker said, apart from the value it compares', async () => {
   const { facts, prompt } = await factsWith({ 'T-1': { ...npmFails, summary: 'the second command started before the first ended' }, 'T-3': { summary: 'tests red' } })
   assert.deepEqual([facts[0].failure, facts[0].checkerSaid], ['failing command(s): npm test', 'the second command started before the first ended'])
