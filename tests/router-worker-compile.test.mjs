@@ -116,7 +116,7 @@ test('a standing batch brief states the ticket\'s grant and the exact git comman
   // A worker that appends '; echo $?' to read the exit code is refused by the hook; the tool already reports it.
   for (const brief of [exec, check]) {
     assert.match(brief, /Run each command in the foreground, never with run_in_background, with a timeout of 600000 ms/);
-    assert.match(brief, /do not poll it .* and do not end your turn to wait for it.*return your result, with a command that has not ended named in it as not finished\./);
+    assert.match(brief, /do not poll it .* and do not end your turn to wait: .*return your result, with a command that has not ended named in it as not finished\./);
     assert.doesNotMatch(brief, /wait for its completion notice/);
     assert.equal(brief.split('run_in_background').length, 2, 'said once');
   }

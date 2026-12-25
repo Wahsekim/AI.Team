@@ -46,14 +46,14 @@ import { live, ticket, batchOf, runBatch } from './fixtures/router-worker/review
 // amount. No worker receives it: exec, check and args are as they were.
 // 2026-12-25: before a branch's first batch the record holds the commit the team went live at and the commits since (+43 bytes on record,
 // +97 with one such commit, measured). Each record ceiling raised by that amount. No worker receives it: exec, check and args are as they were.
-// 2026-12-25: the briefs say what a worker does with a command that does not end, and the check brief how to report it (+180 bytes in the
-// exec brief, +274 in the check brief, measured; args and record +454). Each exec, check, args and record ceiling raised by that amount.
+// 2026-12-25: the briefs say what a worker does with a command that does not end, and the check brief how to report it (+156 bytes in the
+// exec brief, +273 in the check brief, measured; args and record +429). Each exec, check, args and record ceiling raised by that amount.
 // The record of a resumed ticket also holds the result of the plan check resumed-red (+94): no worker receives it.
 const CEILINGS = {
-  bare: { exec: 16757, check: 16561, args: 48426, record: 62363 },
-  package: { exec: 17407, check: 17261, args: 49826, record: 64417 },
-  resumed: { exec: 17007, check: 16561, args: 48726, record: 63311 },
-  reviewed: { exec: 16757, check: 16561, args: 48426, record: 62603, reviewer: 42600 },
+  bare: { exec: 16733, check: 16560, args: 48401, record: 62338 },
+  package: { exec: 17383, check: 17260, args: 49801, record: 64392 },
+  resumed: { exec: 16983, check: 16560, args: 48701, record: 63286 },
+  reviewed: { exec: 16733, check: 16560, args: 48401, record: 62578, reviewer: 42600 },
 };
 const ROLES = ['exec', 'check', 'args', 'record', 'reviewer'];
 const write = (root, path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
