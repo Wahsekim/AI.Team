@@ -58,6 +58,32 @@ test('close stops once for a proposed limit; after the owner\'s no both the line
   assert.equal(f.read('rw-batch-after.json'), sealed);
 });
 
+test('a line printed for limit does not pass a stuck ticket of the same record once the owner declined, and the line for stuck does not pass limit', async t => {
+  const { f } = await tripped(t); close(f);
+  const bare = reseal(f, 'rw-batch-after.json', record => ({ ...record, limits: [], setAside: [{ ticket: 'T-2', state: 'in-tree', paths: ['src/list/b.js'] }] })), alone = pastIn(close(f));
+  assert.equal(alone, `after:${bare.digest.slice(7, 15)}`, 'the line of an earlier kit for a record that only holds stuck work');
+  const [proposed] = items(f)[0].decisions, [limit, value] = proposed.change.split(' '); reseal(f, 'rw-batch-after.json', record => ({ ...record, limits: [entry(limit, Number(value))] }));
+  const first = close(f), forLimit = pastIn(first); assert.match(first.stdout, /STOPPED at after \(limit\)/, said(first)); decline(f);
+  const stuck = close(f, '--past', forLimit), forStuck = pastIn(stuck); assert.equal(stuck.status, 2, said(stuck));
+  assert.match(stuck.stdout, /STOPPED at after \(stuck\)/); assert.match(stuck.stdout, new RegExp(`${forLimit}, given to --past, .*passed nothing`));
+  assert.deepEqual(pastsIn(stuck), ['--past', forStuck]); assert.notEqual(forStuck, forLimit); assert.equal(pastIn(close(f)), forStuck);
+  const force = json(f, PROFILE).limits[limit]; setLimit(f, limit, force - 1000);
+  const other = close(f, '--past', forStuck); assert.equal(other.status, 2); assert.match(said(other), /names no stop/); assert.match(close(f).stdout, /STOPPED at after \(limit\)/);
+  setLimit(f, limit, force); const passed = close(f, '--past', forStuck); assert.equal(passed.status, 0, said(passed));
+});
+
+test('limits that are missing, null, empty or without the proposed one leave no answer, and the stop fires', async t => {
+  const f = live(t), { after } = await runBatch(f, TWO, FILES), kept = f.read(PROFILE); declined(f, OUTPUT, 240000); declined(f, TICKET, 250000);
+  const list = json(f, TODO), [bundle] = list.items, why = (...limits) => { reseal(f, 'rw-batch-after.json', () => ({ ...after, findings: [], setAside: [], limits })); return stopAt(f, 'after')?.why ?? null; };
+  // An earlier kit put several limits in one to-do and showed no value in force.
+  Object.assign(bundle.decisions[0], { now: 'the limits as they are', change: `${OUTPUT} 240000, ${TICKET} 250000` }); writeFileSync(join(f.root, TODO), JSON.stringify({ ...list, items: [bundle] }));
+  const both = [entry(OUTPUT, 240000), entry(TICKET, 250000)]; assert.equal(why(...both), null);
+  const withLimits = change => { const profile = JSON.parse(kept); writeFileSync(join(f.root, PROFILE), JSON.stringify({ ...profile, limits: change(profile.limits) })); };
+  for (const [name, change] of [['missing', () => undefined], ['null', () => null], ['empty', () => ({})], ['no object', () => 'none'], ['no number', limits => ({ ...limits, [TICKET]: null })]]) { withLimits(change); assert.equal(why(...both), 'limit', name); }
+  withLimits(({ [TICKET]: _gone, ...rest }) => rest);
+  assert.deepEqual([why(...both), why(entry(TICKET, 250000)), why(entry(OUTPUT, 240000))], ['limit', 'limit', null], 'one limit missing');
+});
+
 test('a later batch that proposes a value declined before runs through close and finish, and both name the answer', async t => {
   const { f, runId, engine } = await tripped(t, team => { declined(team, OUTPUT, 900000); declined(team, TICKET, 900000); }); engineMetered(engine, { first: 160000 });
   const closed = close(f); assert.equal(closed.status, 0, said(closed)); assert.match(closed.stdout, /no stop for outputAllowancePerTicket \d+: the owner declined outputAllowancePerTicket 900000 in to-do 1/);
@@ -80,9 +106,10 @@ test('finish goes on with the line it printed once the owner declined, and still
 });
 
 test('the to-do of a use inside the authorization gives the figures and says no limit was reached; one of a use past it does not change', t => {
-  const f = live(t); propose(f, TICKET, 311418, 390000, 361000); propose(f, TICKET, 400000, 501000, 361000); propose(f, OUTPUT, 40000, 51000, 45000);
-  const [near, past, output] = items(f).map(todo => todo.decisions[0]);
-  assert.match(near.reason, /RUN-EARLIER used 311418 of the 361000 authorized for a ticket \(86%\).*inside the limit.*above 80%/);
+  const f = live(t); propose(f, TICKET, 311418, 390000, 361000); propose(f, TICKET, 400000, 501000, 361000); propose(f, OUTPUT, 40000, 51000, 45000); propose(f, TICKET, 809000, 1100000, 1000000); propose(f, TICKET, 1600001, 2200000, 2000000);
+  const [near, past, output, ...justAbove] = items(f).map(todo => todo.decisions[0]);
+  assert.match(near.reason, /RUN-EARLIER used 311418 of the 361000 authorized for a ticket \(86\.3%\).*inside the limit.*above 80%/);
+  assert.deepEqual(justAbove.map(({ reason }) => /\((.*?)%\)/.exec(reason)[1]), ['80.9', '80.1'], 'a share above 80% never reads as 80%');
   assert.equal(near.ifRejected, 'The limit stays as it is, and a batch like this one may come near it again');
   for (const [decision, use] of [[past, `400000 of ${TICKET}`], [output, `40000 of ${OUTPUT}`]]) {
     assert.ok(decision.reason.startsWith(`Batch RUN-EARLIER used ${use}; the value proposed is computed from that use`), decision.reason);

@@ -13,12 +13,11 @@ export const undoneIn = (s, o, steps) => steps.filter(step => step.applies(s) &&
 export function fits(past, s, { chain, steps, o }) {
   const at = steps.findIndex(step => step.name === stepIn(past)), step = steps[at];
   if (step?.stop === FROM_OUTPUT) return !step.done(s, o) && !undoneIn(s, o, steps.slice(0, at)).length;
-  // The line printed at a stop still runs once the owner declined what it stopped for.
-  const stop = step?.stop(s) ?? step?.answered(s);
-  return Boolean(stop && pastOf(step, stop) === past && passable(chain, stop.why));
+  // The line printed at a stop still runs once the owner declined what it stopped for, and stops at what else the record holds.
+  return Boolean(step) && [step.stop(s), step.answered(s)].some(stop => stop && pastOf(step, stop) === past && passable(chain, stop.why));
 }
 // Whether the next command line still needs it: a stop a record ended does not, nor one of a step that does not apply now, as `resolve` after an abort.
 export function needed(past, s, at) {
-  const step = at.steps.find(entry => entry.name === stepIn(past));
-  return fits(past, s, at) && (step.stop === FROM_OUTPUT || step.stop(s) !== null) && step.applies(s) && !over(step, s);
+  const step = at.steps.find(entry => entry.name === stepIn(past)), stands = stop => stop !== null && pastOf(step, stop) === past;
+  return fits(past, s, at) && (step.stop === FROM_OUTPUT || stands(step.stop(s))) && step.applies(s) && !over(step, s);
 }

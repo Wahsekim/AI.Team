@@ -269,7 +269,8 @@ terminal. Four mechanisms hold that:
   value has the owner's `no`. They read the answer from `owner-todo.json` each
   time they run, and the sealed record keeps the proposal. A higher value or a
   changed limit stops them again, by the rule that opens a new to-do. When
-  `owner-todo.json` or the limits in force cannot be read, they stop.
+  `owner-todo.json` or the limits in force cannot be read, or the proposed limit
+  has no value in force, they stop.
 
 A PM session that fakes a terminal (`script`, its own pseudo-terminal, or
 `process.stdin.isTTY` set by a program that imports the kit) or sets

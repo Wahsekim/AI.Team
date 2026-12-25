@@ -354,8 +354,10 @@ At the end it exits 2 for each verdict that needs you, with
 | `verification-failed` | the brief was made with a failed command, as above. `resolve` refuses, with only `abort` left, when the tree holds only what would be committed and no ticket is held |
 
 `--past` names the step and the first 8 characters of the digest of the record
-that holds the stop. Another digest is refused, and `--past` never passes a
-refusal. Give it once per stop: the line the summary prints keeps those you gave
+that holds the stop. A `stuck` stop of a record that also proposes a limit has a
+value of its own: once the owner declined the limit, the line printed for `limit`
+stops at `stuck`, and the summary prints the line for that stop. Another digest
+is refused, and `--past` never passes a refusal. Give it once per stop: the line the summary prints keeps those you gave
 before while they are needed. A ticket that did not pass is no stop when its work was set aside.
 The summary prints the run's blockers: act on the cause of a halt. When
 `after` was done earlier, its line says that a stop was passed, counts the

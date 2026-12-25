@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { ARCHIVE, RETURN_FILE } from './batch-files.mjs';
 import { FINAL, afterOf } from './batch-deliver.mjs';
 import { KitError } from './kit-error.mjs';
+import { digest as digestOf } from '../loop/contracts.mjs';
 import { declinedIn } from './owner-step.mjs';
 import { wordsConflict } from '../loop/monitoring-attestation.mjs';
 
@@ -16,7 +17,7 @@ import { wordsConflict } from '../loop/monitoring-attestation.mjs';
 // `o`: what the PM gives: root, past (each `<step>:<digest8>` whose stop the PM passed), result, attestation, observer, coverage, q3, q4, notes, agents (id by reviewer), notVerified, session, meter,
 //   pushed (<remote>/<branch>), pipeline ('passed' | 'failed'), merged (true or a ref), note,
 //   tip(): the commit `pushed` names now, or null when Git cannot say. Asked only after a failed pipeline.
-// `digest` in a stop: of the record the stop was read from. A part of the state that is unknown is never done and still applies.
+// `digest` in a stop: of the record the stop was read from, with `why` where an answer uncovers another stop of that record. A part of the state that is unknown is never done and still applies.
 
 // The one stop no record holds: measure-spawn.mjs names an agent that has not finished on standard error only.
 export const FROM_OUTPUT = 'output';
@@ -51,7 +52,8 @@ function afterStop(s) {
   if (!read(after)) return null;
   const { digest, holdAll, findings } = after.record, limits = proposing(after.record.limits), open = undecided(s, limits), stuck = (after.record.setAside ?? []).filter(entry => entry.state === 'in-tree');
   const why = holdAll ? 'all-held' : findings.length ? 'finding' : open.length ? 'limit' : stuck.length ? 'stuck' : null;
-  return why && { why, digest, show: { findings, limits: ['limit', 'stuck'].includes(why) ? open : limits, stuck } };
+  // `stuck` beside a proposal stands only once the owner declined it: the line printed for `limit`, which names the record alone, must not pass it.
+  return why && { why, digest: why === 'stuck' && limits.length ? digestOf({ digest, why }) : digest, show: { findings, limits: ['limit', 'stuck'].includes(why) ? open : limits, stuck } };
 }
 
 const judged = ({ brief, verdict }) => verdict !== null && (verdict.outcome !== 'refused' || !brief || verdict.briefAttempt === brief.attempt);

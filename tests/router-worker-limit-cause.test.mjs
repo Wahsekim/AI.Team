@@ -5,6 +5,7 @@ import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AFTER_FILE } from '../src/router-worker/batch-files.mjs';
 import { LIMITS_PROPOSAL } from '../src/router-worker/batch-limits.mjs';
+import { exitEntry } from '../src/router-worker/command-exit.mjs';
 import { LOG_FILE } from '../src/router-worker/write-boundary.mjs';
 import { afterBatch } from './fixtures/router-worker/standing-team.mjs';
 import { live, ticket, engineRun, checker, COMMANDS } from './fixtures/router-worker/review.mjs';
@@ -27,6 +28,8 @@ async function failedOnce(t, own = {}) {
   };
   return closeWith;
 }
+// The exit fields the hook records for a checker's call.
+const hooked = input => { const { exit, interrupted } = exitEntry({ input: { tool_name: 'Bash', tool_use_id: 'c', agent_type: 'demo-check', ...input }, boundary: null, at: 'now' }); return { exit, ...(interrupted && { interrupted }) }; };
 const ranWith = exitCode => ({ commandsRun: [{ command: SUITE, exitCode }, { command: OTHER, exitCode: 0 }], clauses: [{ clause: 1, verdict: 'fail', evidence: SUITE }] });
 const REST = [[OTHER, 1, 0], [OTHER, 1, 0]], STOPPED = [SUITE, 601, null];
 const KEPT = [{ limit: 'attemptsPerTicket', observed: 1, current: 1, proposal: { attemptsPerTicket: 2 }, tickets: ['T-1'] }];
@@ -53,6 +56,7 @@ test('a further attempt is proposed as before when the log does not show that a 
     ['a slow run that ended by itself with a failure', ranWith(1), [[SUITE, 700, 1], ...REST]],
     ['killed well inside the limit', ranWith(143), [[SUITE, 40, 143], ...REST]],
     ['a person interrupted the run', ranWith(1), [[SUITE, 650, null, { interrupted: true }], ...REST]],
+    ['a call interrupted and not reported as failed', ranWith(1), [[SUITE, 601, null, hooked({ hook_event_name: 'PostToolUse', tool_response: { stdout: '', interrupted: true } })], ...REST]],
     ['no exit line', ranWith(1), [[SUITE, null], ...REST]],
     ['one run stopped, another with no exit line', ranWith(1), [STOPPED, [SUITE, null], ...REST]],
     ["another agent's stopped call under the same call id", ranWith(1), [[SUITE, 20, 1], [OTHER, 600, null, { toolUseId: 'call-0' }], ...REST]],

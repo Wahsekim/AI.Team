@@ -36,9 +36,9 @@ const limitProposed = (instance, { limit, value, reason, inside = false }) => ({
   steps: [{ text: `If you accept, run this. ${TERMINAL}; the command is refused while a batch runs or is in review. It shows the change and asks for its code.${limit === OUTPUT ? ` This limit cannot be above ${AUTHORIZATION}: when that one is lower, the command also raises ${AUTHORIZATION} to the same value.` : ''}`,
     command: withFile(instance, limit === OUTPUT ? `node -e ${ALLOWANCE} -- ${value}` : printed({ [limit]: value }), 'limits') }] });
 
-// `settle` also proposes from a use inside the authorization of a ticket: no limit was reached then.
+// `settle` also proposes from a use inside the authorization of a ticket: no limit was reached then. The share is rounded up: one above 80% never reads as 80%.
 const usedOf = (runId, { limit, observed, current }) => limit === AUTHORIZATION && observed <= current
-  ? { inside: true, reason: `Batch ${runId} used ${observed} of the ${current} authorized for a ticket (${Math.floor(100 * observed / current)}%): that is inside the limit, and the kit proposes more above 80%; the value proposed is computed from that use` }
+  ? { inside: true, reason: `Batch ${runId} used ${observed} of the ${current} authorized for a ticket (${Math.ceil(1000 * observed / current) / 10}%): that is inside the limit, and the kit proposes more above 80%; the value proposed is computed from that use` }
   : { reason: `Batch ${runId} used ${observed} of ${limit}; the value proposed is computed from that use` };
 // The limits a settlement proposes, each apart; the one another needs comes before it.
 const wantedIn = ({ runId, limits }) => limits.flatMap(({ limit, observed, current, proposal }) => Object.entries(proposal ?? {}).sort(([a], [b]) => (a === limit) - (b === limit))
@@ -57,9 +57,9 @@ function coveredBy({ items, limits }, { limit, value }) {
   const force = limits[limit], holds = highestOf(items.filter(todo => isDeclined(todo) && (value <= force || [undefined, force].includes(shownFor(todo, limit)))), limit);
   return holds && value <= valuesIn(holds)[limit] ? holds : null;
 }
-// What the stops of a chain read: `declinedIn` gives the owner's answer to a proposed value in words, or null.
+// What the stops of a chain read: `declinedIn` gives the owner's answer to a proposed value in words, or null. Without the limit in force no answer holds.
 export const ownerAnswers = instance => ({ items: loadRecord(instance).items, limits: limitsInForce(instance) });
-export const declinedIn = (answers, want) => (todo => todo && saidOf(todo, want.limit))(coveredBy(answers, want));
+export const declinedIn = (answers, want) => (todo => todo && saidOf(todo, want.limit))(Number.isSafeInteger(answers.limits?.[want.limit]) ? coveredBy(answers, want) : null);
 const numbers = todos => `to-do${todos.length > 1 ? 's' : ''} ${todos.map(todo => todo.id).join(', ')}`;
 
 // A to-do stands for one value: a higher one closes it as superseded and opens another. A value the owner declined is not proposed again

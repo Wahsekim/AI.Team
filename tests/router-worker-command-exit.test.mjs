@@ -19,7 +19,7 @@ const line = (exit, extra = {}) => ({ at: 'now', tool: 'Bash', agentType: 'demo-
 
 test('a worker\'s shell command is recorded with its exit: 0 after success, N from the first line "Exit code N", null when there is none', () => {
   assert.deepEqual(entry(ran('PostToolUse')), line(0));
-  for (const [response, why] of [[{ stdout: '', backgroundTaskId: 'b1' }, 'moved to the background: it has not ended'], [{ stdout: '', interrupted: true }, 'interrupted'],
+  for (const [response, why] of [[{ stdout: '', backgroundTaskId: 'b1' }, 'moved to the background: it has not ended'],
     [{ stdout: '', returnCodeInterpretation: 'No matches found' }, 'the runtime read its return code as no error'], [null, 'no result'], [undefined, 'no result']])
     assert.deepEqual(entry(ran('PostToolUse', { tool_response: response })), line(null), why);
   assert.deepEqual(entry(ran('PostToolUseFailure', { error: 'Exit code 1\n1 test failed', is_interrupt: false })), line(1));
@@ -28,6 +28,7 @@ test('a worker\'s shell command is recorded with its exit: 0 after success, N fr
   assert.deepEqual(entry(ran('PostToolUse', { tool_response: 'could not start' })), line(null));
   assert.deepEqual(entry(ran('PostToolUseFailure', { error: 'spawn /bin/sh ENOENT' })), line(null), 'the shell could not start: not recorded');
   assert.deepEqual(entry(ran('PostToolUseFailure', { error: 'output\nExit code 1' })), line(null), 'only the first line names the exit');
+  assert.deepEqual(entry(ran('PostToolUse', { tool_response: { stdout: '', interrupted: true } })), line(null, { interrupted: true }), 'interrupted, in a call the runtime does not report as failed');
   assert.deepEqual(entry(ran('PostToolUseFailure', { error: 'Exit code 2\n', is_interrupt: true })), line(null, { interrupted: true }), 'an interrupted call has no exit');
   assert.deepEqual(entry(ran('PostToolUse', { agent_id: undefined })), (({ agentId: _id, ...rest }) => rest)(line(0)), 'the agent id when the input has one');
 });
