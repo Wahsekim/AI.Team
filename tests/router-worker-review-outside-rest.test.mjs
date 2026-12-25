@@ -163,3 +163,15 @@ test('a printed command names again each commit of the refused brief that the ki
   const entry = made(outsideRest(f.common)).toBrief.find(item => item.reviewer === 'security');
   assert.deepEqual(entry.commits, [sql]); assert.ok(made(typed(f, entry.command)).record.counted.includes(notes));
 });
+
+test('a printed command names a replacement this reviewer has judged before', async t => {
+  const f = live(t), all = ['security', 'architect', 'code'];
+  const kept = byHand(f, 'migrations/kept.sql'); for (const reviewer of all) assert.equal(judgeOutside({ ...f.common, projectsRoot: f.projectsRoot, reviewer, transcript: transcriptOf(f, briefed(f, reviewer, kept)) }).outcome, 'accepted');
+  const sha = byHand(f, 'migrations/early.sql');
+  for (const reviewer of [...all, ...all]) { briefed(f, reviewer, sha); made(recordOutsideNoAnswer({ ...f.common, projectsRoot: f.projectsRoot, reviewer, reason: 'no report' })); }
+  await archivedOne(f); // the kit finds what comes after it, or everything once its end is gone
+  git(f.product, 'reset', '-q', '--hard', kept); const next = byHand(f, 'migrations/next.sql');
+  briefed(f, 'code', kept, next);
+  const { toBrief } = made(outsideRest({ ...f.common, commits: [kept] })); assert.deepEqual(toBrief.map(entry => entry.reviewer).sort(), ['architect', 'security']);
+  for (const { command } of toBrief) assert.ok(made(typed(f, command)).record.counted.includes(next));
+});
