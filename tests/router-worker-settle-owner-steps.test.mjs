@@ -150,6 +150,46 @@ test('an answer to wait settles nothing: the to-do that came back is replaced wh
   assert.match(told(g, [signal({ state: 'worse', value: 0.1, reported: 0.1 })]).join(), /owner to-do 3.*replaces owner to-do 2/);
 });
 
+// The times of asking as the clock gave them, all the same, and each earlier than the one before.
+const CLOCKS = { 'as it ran': null, equal: () => hour(3), 'going back': id => new Date(Date.UTC(2019, 0, 1) - id * 3600e3).toISOString() };
+function reclock(f, at) {
+  const file = join(f.root, TODO);
+  if (at) writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), items: items(f).map(item => ({ ...item, askedAt: at(item.id) })) }));
+}
+
+test('a deferred to-do of an episode that ended, answered or not while a later batch runs, does not silence the new breach', t => {
+  for (const [clock, at] of Object.entries(CLOCKS)) for (const answered of [true, false]) {
+    const f = team(t), said = `${clock}, ${answered ? 'answered' : 'left open'}`; history(f, 0); settle(f, 0, 'not-metered');
+    for (const n of [1, 2, 3, 4, 5]) { history(f, n); settle(f, n); }
+    history(f, 6); assert.match(answerPrompt(f.root, 'todo 1: 1=wait'), /to-do 1 closed/); if (answered) assert.match(answerPrompt(f.root, 'todo 2: 1=no'), /to-do 2 closed/);
+    reclock(f, at); settle(f, 6, 'not-metered');
+    assert.deepEqual(open(f).map(item => [item.id, item.source.id]), [[3, 'not-metered since rw-6 at 1']], said);
+    assert.deepEqual(items(f)[1].supersededBy, answered ? undefined : [3], said);
+    reclock(f, at); history(f, 7); settle(f, 7, 'not-metered');
+    assert.deepEqual(open(f).map(item => [item.id, item.source.id]), [[4, 'not-metered since rw-6 at 2']], said); assert.deepEqual(items(f)[2].supersededBy, [4], said);
+  }
+});
+
+test('an answer stands when a late record moves the opening to an earlier batch, whatever the clock said', t => {
+  for (const [clock, at] of Object.entries(CLOCKS)) {
+    const f = team(t); history(f, 1, 2); settle(f, 2, 'not-metered'); answerPrompt(f.root, 'todo 1: 1=no'); reclock(f, at);
+    assert.equal(settle(f, 1, 'not-metered'), undefined, clock); assert.equal(items(f).length, 1, clock);
+  }
+});
+
+test('an answer about a batch that is no longer in the history does not silence the signal, which is asked about once more', t => {
+  const f = team(t); history(f, 0, 1); settle(f, 0, 'not-metered'); answerPrompt(f.root, 'todo 1: 1=no');
+  writeFileSync(join(f.root, 'batches/rw-0/batch.json'), '{'); settle(f, 1, 'not-metered');
+  assert.deepEqual(open(f).map(item => item.source.id), ['not-metered since rw-1 at 1']); answerPrompt(f.root, 'todo 2: 1=no');
+  history(f, 2); assert.equal(settle(f, 2, 'not-metered'), undefined); assert.equal(items(f).length, 2);
+});
+
+test('a signal whose opening batch is not in the history is asked about once, and an answer about another batch does not count', t => {
+  const f = team(t); f.batch('rw-1', PAST); told(f, [signal()]); answerPrompt(f.root, 'todo 1: 1=no');
+  assert.match(told(f, [signal({ since: 'rw-gone' })]).join(), /recorded this as owner to-do 2/); answerPrompt(f.root, 'todo 2: 1=no');
+  assert.equal(told(f, [signal({ state: 'same', since: 'rw-gone' })]), undefined); assert.equal(items(f).length, 2);
+});
+
 test('a late settlement does not ask about a signal that is back in bounds by now', t => {
   const f = team(t); history(f, 0, 1, 2, 3, 4, 5, 6); seal(f, 0, 'not-metered'); for (const n of [2, 3, 4, 5, 6]) seal(f, n, 'metered');
   assert.equal(settle(f, 1), undefined); assert.deepEqual(items(f), []);

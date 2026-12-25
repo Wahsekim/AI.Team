@@ -1,6 +1,5 @@
-import { join } from 'node:path';
 import { addTodo, loadRecord, openItems, supersede } from '../dashboard/todo-store.mjs';
-import { ARCHIVE, BATCH_FILE, plain, readJSON } from './batch-files.mjs';
+import { plain } from './batch-files.mjs';
 import { stepsNamedIn, toldOwner } from './owner-step.mjs';
 import { waitingCandidates } from './scan-decisions.mjs';
 import { historyNow } from './settle-signals.mjs';
@@ -35,25 +34,24 @@ function replacing(record, open, item, now) {
 }
 const answeredIn = record => record.items.filter(item => item.doneAt && !item.supersededBy);
 
-// A to-do stands for one signal at the value it last reported. It belongs to the time the signal is out of bounds now when it names
-// the batch the signal opened at, or was asked after that batch had opened: a late record can move that batch, and a clock can go back.
+// A to-do stands for one signal at the value it last reported. It belongs to the episode the signal is in now when the batch
+// it names stands in the history at or after the one the signal opened at. When it was asked says nothing: a to-do that waited comes back with a new time.
 const signalOf = item => item.source?.kind === SIGNAL ? /^(.*) since (\S+) at (\S+)$/.exec(item.source.id)?.slice(1) : undefined;
-const openedAt = (instance, runId) => [join(ARCHIVE, runId, 'batch.json'), BATCH_FILE].map(path => readJSON(join(instance, path))).find(batch => batch?.runId === runId)?.openedAt;
 const about = id => item => signalOf(item)?.[0] === id;
 const waits = todo => Boolean(todo.outcomes?.some(({ answer }) => answer === 'wait'));
-function addSignal(signal, opened, history) {
+function addSignal(signal, history) {
+  const runs = history.map(run => run.runId), opened = runs.indexOf(signal.since);
+  const sameEpisode = todo => { const [, named] = signalOf(todo); return named === signal.since || (opened >= 0 && runs.indexOf(named) >= opened); };
   return (record, item, now) => {
     const [open] = openItems(record).filter(about(signal.id));
-    const sameTime = todo => signalOf(todo)[1] === signal.since || todo.askedAt >= opened;
-    if (answeredIn(record).some(todo => about(signal.id)(todo) && sameTime(todo) && !waits(todo))) return unchanged(record, open?.id);
-    if (open && sameTime(open) && !isWorse(history, signal.id, signal.reported, Number(signalOf(open)[2]))) return unchanged(record, open.id);
+    if (answeredIn(record).some(todo => about(signal.id)(todo) && sameEpisode(todo) && !waits(todo))) return unchanged(record, open?.id);
+    if (open && sameEpisode(open) && !isWorse(history, signal.id, signal.reported, Number(signalOf(open)[2]))) return unchanged(record, open.id);
     return replacing(record, open ? [open] : [], item, now);
   };
 }
 function signalStep(instance, signal, history) {
-  const { id, value, bound, since, reported, detail } = signal, opened = openedAt(instance, since);
-  if (!opened) throw new Error(`the record of batch ${since} does not say when it opened`);
-  return { instance, add: addSignal(signal, opened, history), source: { kind: SIGNAL, id: `${id} since ${since} at ${reported}` }, kind: 'decision', title: `Decide on the signal ${id}`,
+  const { id, value, bound, since, reported, detail } = signal;
+  return { instance, add: addSignal(signal, history), source: { kind: SIGNAL, id: `${id} since ${since} at ${reported}` }, kind: 'decision', title: `Decide on the signal ${id}`,
     why: `The kit watches a few figures of the team from batch to batch, and this one is outside its bound.${measured(id)} Only you decide whether the team spends work on it.`,
     blocks: NOTHING_WAITS,
     decisions: [{ title: 'Act on this figure, or leave it', now: `${value}; it should not be ${LOWER_IS_WORSE.includes(id) ? 'below' : 'above'} ${bound}`, change: 'The PM looks for the cause and proposes a change to you', recommend: 'yes',

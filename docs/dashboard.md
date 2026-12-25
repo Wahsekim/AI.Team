@@ -340,7 +340,10 @@ it grows worse. An answer `wait` does not count as closing it: the to-do that
 comes back can still be superseded. An old batch settled late can show that the
 signal never came back in bounds between an answered to-do and an open one. The
 answer then counts for both, and the open to-do stays as it is. The kit asks again after the signal came back in bounds and left
-them again: the last to-do is then older than the batch the signal opened at.
+them again: the last to-do then names a batch before the one the signal opened
+at. The order of the batches decides this. The times at which to-dos were asked
+or answered do not count. When the batch a to-do names is no longer in the
+history, its answer does not count either, and the kit asks once more.
 When a signal with an open to-do is back in bounds, `ownerTodo` says so at every
 settle until the to-do is closed, with the line that closes it. When the records
 no longer say whether the signal is in bounds, `ownerTodo` says nothing about it
