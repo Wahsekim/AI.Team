@@ -7,7 +7,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { changeLines, parseDiffArgs } from '../src/router-worker/change.mjs';
+import { changeLines, fitHunk, parseDiffArgs } from '../src/router-worker/change.mjs';
 import { decideCall } from '../src/router-worker/write-boundary.mjs';
 import { isSearch } from '../src/router-worker/search.mjs';
 
@@ -123,7 +123,7 @@ test('a link to a secret-looking file is left out on either side; a link to an o
 
 test('more hunk lines or paths than the cap end with a line that says how many were not shown; a long line is cut; a binary file is marked', t => {
   const r = repo(t, { 'big.txt': Array.from({ length: 450 }, (_, i) => `line ${i}`).join('\n') + '\n', 'wide.txt': 'short\n', 'blob.bin': Buffer.from('a\0b') });
-  put(r.root, { 'big.txt': Array.from({ length: 450 }, (_, i) => `changed ${i}`).join('\n') + '\n', 'wide.txt': `${'w'.repeat(400)}\n`, 'blob.bin': Buffer.from('a\0c') });
+  put(r.root, { 'big.txt': Array.from({ length: 450 }, (_, i) => `changed ${i}`).join('\n') + '\n', 'wide.txt': `short\n${'w'.repeat(400)}\n`, 'blob.bin': Buffer.from('a\0c') });
   const lines = diffOf(r);
   assert.ok(lines.includes('modified blob.bin (binary: no hunks)'), lines.slice(0, 5).join('\n'));
   assert.match(lines.at(-1), /^\d+ more lines not shown: narrow the paths$/);
@@ -133,7 +133,7 @@ test('more hunk lines or paths than the cap end with a line that says how many w
   const wide = diffOf(r, ['wide.txt']);
   assert.ok(wide.every(line => line.length <= 300));
   assert.ok(wide.includes(`+${'w'.repeat(293)} [cut]`), 'a cut line ends in the mark of the cut');
-  assert.equal(wide.at(-1), '1 lines cut at 300 characters, each ending in [cut]: read the file for the whole line');
+  assert.match(wide.at(-1), /^1 lines cut at 300 characters and marked \[cut\]: read the file for the whole line\. A replaced line .* is cut around what changed/);
   const long = `${'d'.repeat(180)}/${'n'.repeat(180)}.txt`, scopes = [`${'s'.repeat(197)}/**`, `${'t'.repeat(197)}/**`, `${'d'.repeat(180)}/**`];
   put(r.root, { [long]: 'z\n' }); r.git('add', '-A');
   const named = changeLines({ root: r.root, base: r.base, preexisting: [long], ...parseDiffArgs(scopes) });
@@ -155,6 +155,167 @@ test('the script takes no revision and no option: a usage error exits 2; outside
   assert.match(none.out, /^The diff is unavailable: no batch is open for this product\. A clause that needs the change stays unproven\.$/m);
 });
 
+// A table row of 45 cells of 20 characters each; `changed` maps a cell's number to its text.
+const row = (changed = {}) => `|${Array.from({ length: 45 }, (_, i) => (changed[i] ?? ` cell ${i} is kept`).padEnd(19)).join('|')}`;
+const cutPair = (before, after) => fitHunk(['@@ -1 +1 @@', `-${before}`, `+${after}`]).slice(1);
+const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+const WIDTH = 300, NOT_SHOWN = / \[cut: (\d+) characters not shown\]$/;
+
+test('a long table row with one cell changed near its end shows that cell in both lines, its row, and the text around it', () => {
+  const [removed, added] = cutPair(row({ 41: ' limit 250' }), row({ 41: ' limit 975' }));
+  for (const [line, mark, cell] of [[removed, '-', '| limit 250 '], [added, '+', '| limit 975 ']]) {
+    assert.ok(line.startsWith(`${mark}| cell 0 is kept`), line);
+    assert.ok(line.includes(cell) && line.includes('cell 40 is kept') && line.includes('cell 42 is kept'), line);
+    assert.ok(line.includes(' [cut] ') && line.length <= WIDTH, line);
+  }
+  assert.equal(removed.replace('250', '975').slice(1), added.slice(1), 'both lines are cut at the same place');
+});
+
+test('two cells changed far apart both show, with the unchanged text between them cut', () => {
+  const [removed, added] = cutPair(row({ 12: ' north', 40: ' one' }), row({ 12: ' southern', 40: ' twenty' }));
+  for (const [line, cells] of [[removed, ['| north ', '| one ']], [added, ['| southern ', '| twenty ']]]) {
+    assert.ok(cells.every(cell => line.includes(cell)), line);
+    assert.ok(line.length <= WIDTH && !line.includes('cell 26 is kept') && !NOT_SHOWN.test(line), line);
+  }
+});
+
+test('a change near the head of a long line shows, and the shared rest is cut', () => {
+  const [removed, added] = cutPair(row({ 3: ' red' }), row({ 3: ' blue' }));
+  assert.ok(removed.startsWith('-| cell 0 is kept') && removed.includes('| red ') && removed.endsWith(' [cut]'), removed);
+  assert.ok(added.includes('| blue ') && added.endsWith(' [cut]') && added.length <= WIDTH, added);
+});
+
+test('changed text wider than the room shows its start and says how many characters of the line are not shown', () => {
+  const lines = cutPair('a'.repeat(900), 'b'.repeat(700));
+  for (const [line, length] of [[lines[0], 900], [lines[1], 700]]) {
+    const shown = line.slice(1).replace(NOT_SHOWN, '');
+    assert.match(shown, /^(a+|b+)$/);
+    assert.equal(Number(NOT_SHOWN.exec(line)[1]), length - shown.length);
+    assert.ok(line.length <= WIDTH && shown.length > 200, line);
+  }
+  const [removed, added] = cutPair(`${'k'.repeat(400)} old ${'z'.repeat(400)}`, `${'k'.repeat(400)} ${'n'.repeat(500)} ${'z'.repeat(400)}`);
+  assert.ok(removed.includes(' old z') && !NOT_SHOWN.test(removed), removed);
+  assert.ok(added.includes('k nnn') && added.length <= WIDTH, added);
+  const seen = added.slice(1).replace(NOT_SHOWN, '').replace(' [cut] ', '');
+  assert.equal(Number(NOT_SHOWN.exec(added)[1]), 400 + 1 + 500 + 1 + 400 - seen.length);
+});
+
+test('unequal runs are not paired and are cut at the head; each run pairs its own lines in order', () => {
+  const removed = [1, 2, 3].map(n => `-${row({ 41: ` old ${n}` })}`), added = [1, 2].map(n => `+${row({ 41: ` new ${n}` })}`);
+  assert.deepEqual(fitHunk([...removed, ...added]), [...removed, ...added].map(line => `${line.slice(0, 294)} [cut]`));
+  const context = ` ${row()}`, seen = fitHunk([...removed.slice(0, 2), ...added, context, removed[2], '\\ No newline at end of file', added[0]]);
+  for (const [at, cell] of [[0, '| old 1 '], [1, '| old 2 '], [2, '| new 1 '], [3, '| new 2 '], [5, '| old 3 '], [7, '| new 1 ']]) assert.ok(seen[at].includes(cell), seen[at]);
+  assert.equal(seen[4], `${context.slice(0, 294)} [cut]`);
+  assert.equal(seen[6], '\\ No newline at end of file');
+});
+
+test('a line that fits is printed whole, also when the line it pairs with is cut', () => {
+  const fits = ['@@ -1 +1 @@', `-${'x'.repeat(298)}a`, `+${'x'.repeat(298)}b`];
+  assert.deepEqual(fitHunk(fits), fits);
+  const [removed, added] = cutPair('short', `short${' and more'.repeat(90)}`);
+  assert.equal(removed, '-short');
+  assert.ok(added.startsWith('+short and more') && NOT_SHOWN.test(added), added);
+});
+
+test('a cut never splits a character: no lone surrogate, no combining mark without its letter', () => {
+  for (let shift = 0; shift < 4; shift += 1) for (const [unit, before, after] of [['\u{1f600}', '\u{1f601}', '\u{1f602}'], ['e\u0301', 'e\u0300', 'e\u0302']]) {
+    const long = change => `${'x'.repeat(shift)}${unit.repeat(250)}${change}${unit.repeat(250)}`;
+    for (const [lines, changes] of [[cutPair(long(before), long(after)), [before, after]], [cutPair(long(before.repeat(300)), long(after.repeat(300))), [before, after]]])
+      lines.forEach((line, n) => {
+        assert.ok(line.includes(changes[n]) && line.length <= WIDTH, line);
+        assert.doesNotMatch(line, LONE);
+        assert.doesNotMatch(line, /(^[-+]|\] )\p{M}|e(?!\p{M}| \[|t: |rs)/u);
+      });
+  }
+});
+
+for (const [name, character] of [['an emoji', '\u{1f600}'], ['a letter with a combining accent', 'e\u0301']])
+  test(`a line cut at its head leaves out ${name} the cut falls in`, () => {
+    const [seen] = fitHunk([`-${'a'.repeat(292)}${character}${'p'.repeat(60)}`]);
+    assert.doesNotMatch(seen, LONE);
+    assert.equal(seen, `-${'a'.repeat(292)} [cut]`);
+  });
+
+test('a cut line keeps its sign when no whole character of it fits', () => {
+  assert.deepEqual(fitHunk([`+${'\u0301'.repeat(400)}`]), ['+ [cut]']);
+});
+
+test('a cut path of the inventory ends on a whole character', t => {
+  const r = repo(t, { 'a.txt': 'a\n' }), folder = 'd'.repeat(180), name = 'n'.repeat(106);
+  put(r.root, { [`${folder}/${name}\u{1f600}${'p'.repeat(60)}`]: 'z\n' });
+  r.git('add', '-A');
+  const lines = diffOf(r);
+  assert.doesNotMatch(lines[1], LONE);
+  assert.equal(lines[1], `added ${folder}/${name} [cut]`);
+});
+
+test('shared text no longer than the mark of a cut is printed, so that the changed text beside it fits', () => {
+  const [removed, added] = cutPair(`${'k'.repeat(400)}${'a'.repeat(248)}end`, `${'k'.repeat(400)}${'b'.repeat(248)}end`);
+  assert.equal(removed, `-${'k'.repeat(40)} [cut] ${'a'.repeat(248)}end`);
+  assert.equal(added, `+${'k'.repeat(40)} [cut] ${'b'.repeat(248)}end`);
+});
+
+test('the count of characters not shown counts whole characters, as a reader does', () => {
+  for (const [before, after] of [['\u{1f600}', '\u{1f601}'], ['e\u0300', 'e\u0302']])
+    for (const line of cutPair(before.repeat(300), after.repeat(300))) {
+      assert.equal(Number(NOT_SHOWN.exec(line)[1]), 167, line);
+      assert.equal(line.slice(1).replace(NOT_SHOWN, '').length, 133 * 2);
+    }
+});
+
+test('the lines of a run pair in order: each shows its own changed cell and not the one another line changes', () => {
+  const cells = [10, 25, 40], side = (mark, word) => cells.map(n => `${mark}${row({ [n]: ` ${word} ${n}` })}`);
+  const seen = fitHunk([...side('-', 'old'), ...side('+', 'new')]);
+  seen.forEach((line, at) => {
+    const own = cells[at % 3];
+    assert.ok(line.includes(`| ${at < 3 ? 'old' : 'new'} ${own} `), line);
+    for (const other of cells.filter(n => n !== own)) assert.ok(!line.includes(`cell ${other} is kept`), line);
+  });
+});
+
+test('a limit prints the first lines as they print without one, also when it falls inside a run', () => {
+  const side = (mark, word, count) => Array.from({ length: count }, (_, n) => `${mark}${row({ [20 + n]: ` ${word}` })}`);
+  for (const added of [4, 5]) {
+    const lines = ['@@ -1,4 +1,4 @@', ...side('-', 'old', 4), '\\ No newline at end of file', ...side('+', 'new', added)], all = fitHunk(lines);
+    for (let limit = 0; limit <= lines.length; limit += 1) assert.deepEqual(fitHunk(lines, limit), all.slice(0, limit), `${added} added, limit ${limit}`);
+  }
+});
+
+const COUNT = 150_000, manyReplaced = t => {
+  const r = repo(t, { 'b.txt': 'a\n'.repeat(COUNT) });
+  put(r.root, { 'b.txt': 'b\n'.repeat(COUNT) });
+  return r;
+};
+
+test('150,000 replaced lines print 400 hunk lines and count the rest', t => {
+  const r = manyReplaced(t), started = performance.now(), lines = diffOf(r), took = performance.now() - started, from = lines.indexOf('diff b.txt');
+  t.diagnostic(`${Math.round(took)} ms`);
+  assert.deepEqual(lines.slice(from, from + 3), ['diff b.txt', `@@ -1,${COUNT} +1,${COUNT} @@`, '-a']);
+  assert.equal(lines.length - 1 - from, 400);
+  assert.equal(lines.at(-1), `${2 + 2 * COUNT - 400} more lines not shown: narrow the paths`);
+  assert.ok(took < 20_000, `${took} ms`);
+});
+
+test('a replaced run wholly after the cap prints nothing and is counted', t => {
+  const r = manyReplaced(t);
+  put(r.root, { 'a.txt': 'z\n'.repeat(450) });
+  r.git('add', '-A');
+  const lines = diffOf(r);
+  assert.equal(lines.length - 1 - lines.indexOf('diff a.txt'), 400);
+  assert.ok(!lines.includes('diff b.txt') && !lines.includes('-a'));
+  assert.equal(lines.at(-1), `${2 + 450 + 2 + 2 * COUNT - 400} more lines not shown: narrow the paths`);
+});
+
+test('a replaced run the cap falls into is still cut around what changed, and its hidden lines are not counted as cut', t => {
+  const table = word => Array.from({ length: 300 }, (_, n) => `${row({ 0: ` ${n}`, 41: ` ${word} ${n}` })}\n`).join('');
+  const r = repo(t, { 'table.md': table('old') });
+  put(r.root, { 'table.md': table('new') });
+  const lines = diffOf(r), from = lines.indexOf('diff table.md');
+  assert.ok(lines[from + 2].includes('| old 0 ') && lines[from + 302].includes('| new 0 ') && lines[from + 399].includes('| new 97 '), lines[from + 399]);
+  assert.equal(lines[from + 400], '202 more lines not shown: narrow the paths');
+  assert.match(lines[from + 401], /^398 lines cut at 300 characters/);
+});
+
 const ROOT = '/p', SCRIPT = '/kit/scripts/rw-search.mjs', RUN = `cd "${ROOT}" && node "${SCRIPT}"`;
 const batch = { schemaVersion: 1, state: 'batch', productRoot: ROOT, wrappers: { 'w-check': { duty: 'check', writePaths: [], commands: ['npm test'] } } };
 const asked = command => decideCall({ input: { tool_name: 'Bash', agent_type: 'w-check', cwd: '/t', tool_input: { command } }, boundary: batch, searchScript: SCRIPT }).decision;
@@ -172,18 +333,21 @@ test('the hook approves diff in the words of files only; nothing else becomes al
 test('through a real batch: the base is the commit the batch opened at, both tickets\' changes show; a changed record and a moved HEAD make it unavailable', async t => {
   const { live, ticket, batchOf } = await import('./fixtures/router-worker/review.mjs'), { git } = await import('./fixtures/router-worker/standing-team.mjs');
   const f = live(t);
-  put(f.product, { 'tests/app.test.js': 'assert.equal(x, 1);\n' });
+  put(f.product, { 'tests/app.test.js': 'assert.equal(x, 1);\n', 'docs/table.md': `# Limits\n\n${row({ 41: ' limit 250' })}\n${row()}\n` });
   git(f.product, 'add', '-A'); git(f.product, 'commit', '-q', '-m', 'tests');
   const head = git(f.product, 'rev-parse', 'HEAD').trim();
   const open = await f.before(batchOf(ticket('T-1', ['src/app.js']), ticket('T-2', ['tests/app.test.js'])));
   assert.equal(open.errors, undefined, JSON.stringify(open.errors));
-  put(f.product, { 'src/app.js': 'export const x = 2;\n' });
+  put(f.product, { 'src/app.js': 'export const x = 2;\n', 'docs/table.md': `# Limits\n\n${row({ 41: ' limit 975' })}\n${row()}\n` });
   rmSync(join(f.product, 'tests/app.test.js'));
   const seen = run(f.product);
   assert.equal(seen.exit, 0);
   assert.match(seen.lines[0], new RegExp(`whole batch so far \\(all its tickets: a change is not attributed to a ticket\\), from ${head.slice(0, 12)}`));
-  assert.deepEqual(seen.lines.slice(1, 3), ['modified src/app.js', 'deleted tests/app.test.js']);
+  assert.deepEqual(seen.lines.slice(1, 4), ['modified docs/table.md', 'modified src/app.js', 'deleted tests/app.test.js']);
   assert.ok(seen.lines.includes('-assert.equal(x, 1);') && seen.lines.includes('+export const x = 2;'), seen.out);
+  assert.ok(seen.lines.some(line => line.startsWith('-') && line.includes('| limit 250 ')) && seen.lines.some(line => line.startsWith('+') && line.includes('| limit 975 ')), seen.out);
+  assert.match(seen.lines.at(-1), /^3 lines cut at 300 characters/, 'the removed, the added and the context row');
+  assert.ok(seen.lines.every(line => line.length <= WIDTH), seen.out);
   const record = join(f.root, 'rw-batch.json'), sealed = readFileSync(record, 'utf8');
   writeFileSync(record, sealed.replace('"stage": "batch-open"', '"stage": "batch-opened"'));
   assert.match(run(f.product).out, /^The diff is unavailable: the record of the open batch cannot be verified\./);
