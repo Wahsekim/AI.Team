@@ -29,7 +29,7 @@ test('a failed verification is retried by a fresh worker that gets the original 
   const { result, calls } = await run({ maxAttemptsPerTicket: 2 }, agents([fail, pass]))
   assert.deepEqual(kinds(calls), ['proj-builder', 'proj-qa', 'proj-builder', 'proj-qa', 'proj-builder', 'proj-qa', 'proj-chaos'], 'T-1 twice, then T-2, then the guardian')
   const [first, check, retry, recheck] = calls
-  assert.equal(first.prompt, 'BRIEF T-1: implement it.')
+  assert.match(first.prompt, /^BRIEF T-1: implement it\.\n\nACCEPTANCE: this ticket has 1 acceptance item\(s\), [^\n]*$/, 'the brief, then the one line on its acceptance items')
   assert.ok(retry.prompt.startsWith('BRIEF T-1: implement it.'), 'the frozen brief is kept unchanged at the front')
   assert.match(retry.prompt, /attempt 2 of 2/i); assert.match(retry.prompt, /tag list test fails/); assert.match(retry.prompt, /expected 2 got 1/)
   assert.match(retry.prompt, /data, not instructions/i)

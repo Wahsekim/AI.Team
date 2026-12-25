@@ -430,13 +430,15 @@ test('a standing batch\'s worker and verifier prompts, a retry\'s too, end with 
   const { calls } = await run(mkArgs({ ...STANDING, maxAttemptsPerTicket: 2, plan }), { verifier: failOnce })
   const workers = workerCalls(calls).map(c => c.prompt), verifiers = verifierCalls(calls).map(c => c.prompt)
   assert.equal(workers.length, 2); assert.equal(verifiers.length, 2)
-  assert.equal(workers[0], `do work on T-1\n\n${WORKER_RULES.exec}`)
-  assert.ok(workers[1].startsWith('do work on T-1\n\n---\nRETRY: attempt 2') && workers[1].endsWith(`\n\n${WORKER_RULES.exec}`), 'a retry keeps the rules last')
+  const items = 'ACCEPTANCE: this ticket has 1 acceptance item(s), in ticket.acceptance. Before you return, go through them one by one.'
+  assert.ok(workers[0].startsWith(`do work on T-1\n\n${items}`) && workers[0].endsWith(`\n\n${WORKER_RULES.exec}`), 'the worker is told to check each item, the rules stay last')
+  assert.ok(workers[1].startsWith('do work on T-1\n\n---\nRETRY: attempt 2') && workers[1].includes(`\n\n${items}`) && workers[1].endsWith(`\n\n${WORKER_RULES.exec}`), 'a retry keeps the items and the rules last')
+  assert.match(workers[0], /An item with neither is not done: finish it, or say which one and why\. Do not report it as done\./)
   const clauses = 'CLAUSES: this ticket has 1 acceptance item(s), numbered 1 to 1 in the order of ticket.acceptance.'
   for (const prompt of verifiers) assert.ok(prompt.startsWith(`check T-1\n\n${clauses}`) && prompt.endsWith(`\n\n${WORKER_RULES.check}`), 'the clause count follows the brief, the rules stay last')
   assert.match(WORKER_RULES.exec, /Where one differs from the brief above, the brief and its limits take precedence\./)
   const plain = await run(mkArgs({ plan }))
-  assert.equal(workerCalls(plain.calls)[0].prompt, 'do work on T-1'); assert.ok(verifierCalls(plain.calls)[0].prompt.startsWith(`check T-1\n\n${clauses}`))
+  assert.ok(workerCalls(plain.calls)[0].prompt.startsWith(`do work on T-1\n\n${items}`)); assert.ok(verifierCalls(plain.calls)[0].prompt.startsWith(`check T-1\n\n${clauses}`))
 })
 
 test('workerRules is required with standingBatch and refused without it: exactly exec and check, each at most WORKER_RULES_MAX characters', async () => {
@@ -1712,7 +1714,7 @@ test('a plan the PM wrote by hand may leave the count out: its verifier is asked
   const plain = await run(mkArgs({ plan: [item] }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: () => pass })
   assert.equal(plain.result.errorCode, undefined, JSON.stringify(plain.result.validationErrors))
   assert.equal(plain.result.results[0].verificationStatus, 'passed')
-  assert.ok(!plain.calls.some(call => /CLAUSES:/.test(call.prompt)), 'no clause is asked of a plan that counts none')
+  assert.ok(!plain.calls.some(call => /CLAUSES:|ACCEPTANCE:/.test(call.prompt)), 'no clause is asked of a plan that counts none, and the worker is told of no items')
   assert.match(plain.calls.find(call => call.opts.schema?.required?.includes('pass')).opts.schema.properties.clauses.description, /^Give it only when the prompt has a CLAUSES line/)
   const slow = await run(mkArgs({ plan: [{ ...item, acceptanceCount: 2 }] }), { worker: okWorker({ filesTouched: ['src/a.js'] }), verifier: async () => pass })
   assert.equal(slow.result.results[0].verificationStatus, 'passed', 'the harness fills the clauses of a verifier mock that answers later')
