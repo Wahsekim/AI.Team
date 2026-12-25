@@ -1,7 +1,8 @@
 // What one Router/Worker dispatch carries, in bytes by role, each against a ceiling kept a little above its measured size.
 // Each figure is measured on its own: the args hold the briefs and the open record holds the args, so none is a sum of
 // the others. exec and check are what a worker receives: its brief and, after a blank line, its duty's rules section, as the
-// engine sends them. The engine's own text around a retry is not counted: it is the workflow's, not the kit's.
+// engine sends them. The engine's own text is not counted, since it is the workflow's and not the kit's: its one line on the
+// acceptance items between the two (about 320 bytes) and its text around a retry.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';

@@ -400,6 +400,8 @@ const clauseVerdict = (report, count) => {
   return { verdict: !verdicts.includes('fail') && verdicts.includes('unproven') ? 'unproven' : 'fail' }
 }
 const clauseAsk = n => `CLAUSES: this ticket has ${n} acceptance item(s), numbered 1 to ${n} in the order of ticket.acceptance. Return one clauses entry for each: its number, a verdict (pass, fail, or unproven when you could not prove it either way) and one line of evidence (a command you ran, or file:line). pass=true only when every clause is pass.`
+// Said here and not in the brief: the briefs of a whole board share one bound on the arguments.
+const itemsAsk = n => `ACCEPTANCE: this ticket has ${n} acceptance item(s), in ticket.acceptance. Before you return, go through them one by one. For each, name in your notes what in your diff meets it and the test or listed command that shows it. An item with neither is not done: finish it, or say which one and why. Do not report it as done.`
 // A standing batch has no observer by design and a ceiling computed from the owner's limits (ADR 0010, amendment of
 // 2026-11-26): neither is asked about as a finding there. What 'clean' requires is the same in both.
 const GUARDIAN_ASK = A.standingBatch === true ? {
@@ -584,7 +586,7 @@ for (let i = 0; i < iters; i++) {
     const preWorker = spentInLoop()
     if (checkOnly) workerStatus = 'check_only'
     else try {
-      worker = await agent(withRules(brief, 'exec'), {
+      worker = await agent(withRules(p.acceptanceCount === undefined ? brief : `${brief}\n\n${itemsAsk(p.acceptanceCount)}`, 'exec'), {
         agentType: p.agentType, model: p.model,
         label: formatTaskLabel(labelTask, 'Build'), phase: 'Loop', schema: WORKER_SCHEMA,
       })
