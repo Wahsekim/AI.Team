@@ -111,7 +111,8 @@ export const DRAFT_CHECKS = {
   runId: ({ instance, runId }) => {
     need(typeof runId === 'string' && RUN_ID.test(runId) && !exists(join(instance, ARCHIVE, runId)), `The run id ${plain(runId)} is not a plain identifier of at most 64 characters${given(runId, 64)}, or a batch of that id was already closed; give another "runId"`);
     // A review keeps its briefs by its id alone, so a batch of that id would write over them.
-    const same = id => String(id).toLowerCase() === runId.toLowerCase(), review = linesByKind(instance).find(({ lines }) => lines?.some(line => same(line.id)));
+    const same = id => String(id).toLowerCase() === runId.toLowerCase(), ledgers = linesByKind(instance), review = ledgers.find(({ lines }) => lines?.some(line => same(line.id))), damaged = ledgers.find(({ problem }) => problem);
+    need(!damaged, `Whether a review has the run id ${runId} cannot be told: ${damaged?.problem}`);
     need(!review && !exists(join(instance, 'reviews', 'briefs', runId)), `The run id ${runId} is the id of a review${review ? ` recorded in ${review.file}` : ` whose briefs are in reviews/briefs/${runId}`}: the briefs of this batch would replace the ones that review keeps. Nothing was started; give another "runId"`);
   },
   // In before, the first check of checkOnlySource.

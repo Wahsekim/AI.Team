@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { digest } from '../src/loop/contracts.mjs';
 import { BATCH_FILE } from '../src/router-worker/batch-files.mjs';
 import { measuresOf } from '../src/router-worker/measures.mjs';
 import { loadPlanChecks, runPlanChecks } from '../src/router-worker/plan-checks.mjs';
@@ -404,15 +405,17 @@ for (const goal of [
   'Run the import at night and report a failed row to the operator.',
   'Read the settings from config/app.json before the worker starts.',
   'The worker process restarts after a crash. Its test covers the restart.',
+  'Is the worker healthy? Run tests against the API.',
 ]) test(`worker-report leaves the goal alone: ${goal}`, () => assert.equal(goalReport(goal), undefined));
 
 // An archived run of T-09 with the given entry in its after record, and a draft that resumes its patch.
-function resumedAfter(t, entry, findings = []) {
+const closed = record => { const body = { schemaVersion: 1, stage: 'batch-closed', runId: 'run-1', ...record }; return { ...body, digest: digest(body) }; };
+function resumedAfter(t, entry, findings = [], change = {}) {
   const root = mkdtempSync(join(tmpdir(), 'rw-resumed-red-')); t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'batches/run-1'), { recursive: true });
-  writeFileSync(join(root, 'batches/run-1/after.json'), JSON.stringify({ tickets: [{ id: 'T-09', ...entry }], findings }));
+  writeFileSync(join(root, 'batches/run-1/after.json'), JSON.stringify(closed({ tickets: [{ id: 'T-09', ...entry }], findings, ...change })));
   const item = (id, extra = {}) => ({ id, goal: 'g', acceptance: ['a'], paths: [`src/${id}.js`], ...extra }), red = (extra = {}) => item('T-09', { resume: 'left/run-1/T-09.patch', ...extra });
-  return { item, red, find: (...tickets) => runPlanChecks(tickets, { schemaVersion: 1 }, undefined, root)['resumed-red'] };
+  return { root, item, red, find: (...tickets) => runPlanChecks(tickets, { schemaVersion: 1 }, undefined, root)['resumed-red'] };
 }
 const CHECK_FAILED = { status: 'not-passed', workerStatus: 'done', verificationStatus: 'failed' };
 
@@ -435,10 +438,18 @@ test('resumed-red reads a failed verification of the batch as red, and no other 
   for (const resume of ['handoff/T-09.patch', 'left/run-2/T-09.patch', 'left/../T-09.patch', 7]) assert.deepEqual(find(item('T-01'), red({ resume })).findings, [], String(resume));
 });
 
+test('resumed-red says nothing on an after record of another run or one that was changed', t => {
+  const failed = { verificationStatus: 'failed' };
+  const other = resumedAfter(t, failed, [], { runId: 'run-2' }); assert.deepEqual(other.find(other.item('T-01'), other.red()).findings, []);
+  const f = resumedAfter(t, failed); assert.equal(f.find(f.item('T-01'), f.red()).findings.length, 1);
+  const path = join(f.root, 'batches/run-1/after.json'), record = JSON.parse(readFileSync(path, 'utf8')); writeFileSync(path, JSON.stringify({ ...record, digest: 'sha256:0' }));
+  assert.deepEqual(f.find(f.item('T-01'), f.red()).findings, []);
+});
+
 test('CLI: plan-check prints the resumed-red hint', t => {
   const f = live(t), file = join(f.base, 'batch.json');
   mkdirSync(join(f.root, 'batches/run-1'), { recursive: true });
-  writeFileSync(join(f.root, 'batches/run-1/after.json'), JSON.stringify({ tickets: [{ id: 'T-09', ...CHECK_FAILED }], findings: [] }));
+  writeFileSync(join(f.root, 'batches/run-1/after.json'), JSON.stringify(closed({ tickets: [{ id: 'T-09', ...CHECK_FAILED }], findings: [] })));
   writeFileSync(file, JSON.stringify(batchOf(ticket('T-01', ['src/a.js']), ticket('T-09', ['src/b.js'], { resume: 'left/run-1/T-09.patch' }))));
   const run = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'plan-check', file, '--instance', f.root], { encoding: 'utf8' });
   assert.match(JSON.parse(run.stdout).planChecks['resumed-red'].findings[0].text, /place it before T-01$/);

@@ -3,6 +3,7 @@ import { isAbsolute, join, sep } from 'node:path';
 import { globOf, relativePath } from './review-triggers.mjs';
 import { TICKET_ID } from './ticket-id.mjs';
 import { ARCHIVE, RUN_ID, plain, readJSON } from './batch-files.mjs';
+import { intact } from './batch-record.mjs';
 import { literal } from './read-first.mjs';
 import { goneIn } from './undeclared-delete.mjs';
 
@@ -35,7 +36,7 @@ const SAVED = /^(?:left|reviews\/held)\/([^/]+)\/([^/]+)\.patch$/;
 function redRun(instance, { resume }) {
   const [, runId, id] = (typeof resume === 'string' && SAVED.exec(resume)) || [];
   if (!RUN_ID.test(runId ?? '') || !TICKET_ID.test(id)) return null;
-  const after = readJSON(join(instance, ARCHIVE, runId, 'after.json')), entry = Array.isArray(after?.tickets) ? after.tickets.find(ticket => ticket?.id === id) : null;
+  const after = readJSON(join(instance, ARCHIVE, runId, 'after.json')), entry = intact(after, 'batch-closed') && after.runId === runId && Array.isArray(after.tickets) ? after.tickets.find(ticket => ticket?.id === id) : null;
   if (entry?.verificationStatus === 'failed') return `its check failed in batch ${runId}`;
   return entry?.status === 'passed' && Array.isArray(after.findings) && after.findings.some(finding => finding?.code === 'VERIFICATION_FAILED') ? `the kit's verification of batch ${runId} failed with it` : null;
 }
@@ -106,7 +107,7 @@ const WORKER_SHOWS = [
 const workerShownItems = ticket => (Array.isArray(ticket.acceptance) ? ticket.acceptance : []).flatMap((item, i) => typeof item === 'string' && WORKER_SHOWS.some(pattern => pattern.test(item)) ? [i + 1] : []);
 const shown = item => { const letters = [...plain(item)]; return letters.length > 120 ? `${letters.slice(0, 120).join('')}...` : letters.join(''); };
 // The sentences of the goal that match, so that the hint quotes the one it means.
-const workerShownGoal = ticket => (typeof ticket.goal === 'string' ? ticket.goal.split(/(?<=\.)\s+/) : []).filter(sentence => WORKER_SHOWS.some(pattern => pattern.test(sentence)));
+const workerShownGoal = ticket => (typeof ticket.goal === 'string' ? ticket.goal.split(/(?<=[.?!])\s+/) : []).filter(sentence => WORKER_SHOWS.some(pattern => pattern.test(sentence)));
 const workerReport = tickets => tickets.flatMap(ticket => [...workerShownGoal(ticket).map(sentence => ({ ticket: ticket.id,
   text: `the goal ("${shown(sentence)}") rests on the worker's own runs or report: neither the checker nor a reviewer receives the worker's report, so nothing downstream can show it: write it as a verification command of the ticket whose exit shows it, or drop it` })), ...workerShownItems(ticket).map(number => ({ ticket: ticket.id,
   text: `acceptance item ${number} ("${shown(ticket.acceptance[number - 1])}") rests on the worker's own runs or report: the checker proves an item by a command it ran or by file and line of the product, and neither it nor a reviewer receives the worker's report, so nothing downstream can show it and the item would hold the ticket as unproven or fail its review: write it as a verification command of the ticket whose exit shows it, or drop it` }))]);

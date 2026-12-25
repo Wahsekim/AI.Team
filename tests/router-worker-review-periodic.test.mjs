@@ -15,6 +15,7 @@ import { proposeRearm, rearmBoundary } from '../src/router-worker/rearm.mjs';
 import { readBoundary, decideCall, openBoundary, reviewBoundary, closeBoundary, reviewersOf } from '../src/router-worker/write-boundary.mjs';
 import { git, afterBatch } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
+import { DRAFT_CHECKS } from '../src/router-worker/batch-draft.mjs';
 import { refusal, ticket, batchOf, live, runBatch, engineRun, edits, transcriptOf, reportOf, failing, changed, briefReads, flaggedReads, readLater, withRow, codePassed, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 // A live team whose charter sets the interval to `interval` committed tickets.
@@ -579,4 +580,10 @@ test('before refuses a run id that a finished review has, names the review and l
   assert.match(refusal(await take('run-with-briefs'))?.reason ?? '', /whose briefs are in reviews\/briefs\/run-with-briefs/);
   assert.equal(f.read(brief), kept);
   assert.equal((await take('run-of-its-own')).errors, undefined);
+});
+
+test('a run id is refused while a review ledger cannot be read, since a review may have it', t => {
+  const f = team(t); mkdirSync(join(f.root, 'reviews'), { recursive: true }); writeFileSync(join(f.root, 'reviews/scan.jsonl'), '{"id":"run-own","reviewer":"arch\n');
+  assert.throws(() => DRAFT_CHECKS.runId({ instance: f.root, runId: 'run-own' }), error => /cannot be told: .*reviews\/scan\.jsonl/.test(refusal({ errors: [error] })?.reason ?? error.message));
+  rmSync(join(f.root, 'reviews/scan.jsonl')); assert.doesNotThrow(() => DRAFT_CHECKS.runId({ instance: f.root, runId: 'run-own' }));
 });
