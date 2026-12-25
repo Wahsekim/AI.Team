@@ -321,7 +321,7 @@ test('the round of an open batch comes from the log, or falls back to round 1 (A
 test('a check-only ticket opens its round with its checker; the page names no ticket where the log cannot tell checkers apart', () => {
   const live = (checkOnly, calls) => {
     const inst = openBatch(instance(), { calls })
-    editJSON(join(inst, 'rw-batch.json'), b => ({ ...b, args: { ...b.args, plan: b.args.plan.map((p, i) => ({ ...p, checkOnly: checkOnly[i] })) } }))
+    for (const file of [batchFile(inst, 'batch.json'), join(inst, 'rw-batch.json')]) editJSON(file, b => ({ ...b, args: { ...b.args, plan: b.args.plan.map((p, i) => ({ ...p, checkOnly: checkOnly[i] })) } }))
     const batch = collect(inst, OPTS).batch.value
     return [batch.activeTicketId, batch.tickets.map(t => t.status), batch.roundCurrent.value, batch.roundIsLowerBound]
   }
@@ -1931,7 +1931,7 @@ test('External usage shows in its own unit, unavailable where the stream gave no
 
 test('an external file that cannot be read says so in the usage row', () => {
   const inst = openBatch(instance()), root = join(inst, 'rw-batch-external.json'), runId = readJSON(join(inst, 'rw-batch.json')).runId
-  editJSON(join(inst, 'rw-batch.json'), b => ({ ...b, externalReviewer: SETTING(true, true) }))
+  for (const file of [batchFile(inst, 'batch.json'), join(inst, 'rw-batch.json')]) editJSON(file, b => ({ ...b, externalReviewer: SETTING(true, true) }))
   assert.equal(batchFact(page(inst), 'External reviewer usage · codex-tokens'), null, 'no row without an external call')
   writeFileSync(root, 'not json')
   const row = batchFact(page(inst), 'External reviewer usage · codex-tokens')
@@ -1946,7 +1946,7 @@ test('An open batch frozen without routing shows nothing from a root external fi
   const stray = { schemaVersion: 1, runId, failure: TIMEOUT, calls: { 'security-1-first': { result: { outcome: 'answered', usage: usage(900, 40) } } },
     claims: { 'security-1': [{ seq: 1, route: 'external', provider: 'codex' }, { seq: 2, route: 'internal', provider: 'internal', supersedes: 1, reason: { row: 'Timeout reached or process stalls', code: 'timeout', detail: 'no answer in 900 s' } }] } }
   for (const frozen of [undefined, SETTING(false, false), SETTING(true, false)]) {
-    editJSON(join(inst, 'rw-batch.json'), ({ externalReviewer, ...b }) => (frozen ? { ...b, externalReviewer: frozen } : b))
+    for (const file of [batchFile(inst, 'batch.json'), join(inst, 'rw-batch.json')]) editJSON(file, ({ externalReviewer, ...b }) => (frozen ? { ...b, externalReviewer: frozen } : b))
     for (const bytes of [JSON.stringify(stray), 'not json']) {
       writeFileSync(join(inst, 'rw-batch-external.json'), bytes)
       const html = page(inst)
