@@ -5,6 +5,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { collect } from '../src/dashboard/collect.mjs'
 import { page } from '../src/dashboard/page.mjs'
 import { STRINGS as S } from '../src/dashboard/strings.mjs'
 import { archived, seal, writeArchive } from './fixtures/router-worker/archive.mjs'
@@ -15,14 +16,15 @@ const opened = day => `2026-11-${day}T09:00:00.000Z`
 const RUNS = [archived({ runId: 'rw-first', openedAt: opened(10) }), archived({ runId: 'rw-second', openedAt: opened(12) }), archived({ runId: 'rw-third', openedAt: opened(14) })]
 const LOG = '.claude/rw-write-boundary.log.jsonl', MODE = 'profiles/team-mode.json'
 
-function pageOf(t, prepare = () => {}, runs = RUNS) {
+function instanceOf(t, prepare = () => {}, runs = RUNS) {
   const inst = mkdtempSync(join(tmpdir(), 'dashboard-damaged-'))
   t.after(() => rmSync(inst, { recursive: true, force: true }))
   cpSync(PROFILES, join(inst, 'profiles'), { recursive: true })
   writeArchive(inst, runs)
   prepare(inst)
-  return page(inst, OPTS)
+  return inst
 }
+const pageOf = (...given) => page(instanceOf(...given), OPTS)
 // A folder in the place of the file cannot be read as one, whoever runs the test.
 const blocked = file => inst => mkdirSync(join(inst, file), { recursive: true })
 const edit = (file, change) => inst => writeFileSync(join(inst, file), JSON.stringify(change(JSON.parse(readFileSync(join(inst, file), 'utf8')))))
@@ -193,4 +195,57 @@ test('the kit run is called a re-run on the committed tree only when a commit re
     for (const [name, record] of [['rw-batch.json', records.batch], ['rw-batch-after.json', records.after]]) { mkdirSync(dirname(join(inst, name)), { recursive: true }); writeFileSync(join(inst, name), JSON.stringify(record.value)) }
   }, [RUNS[0], RUNS[1]]))
   assert.ok(open.includes('Kit run (whole batch)<') && !open.includes(S.record.ranOnCommitted), 'a closed batch that waits for its commit')
+})
+
+const runtimeOf = html => /<dt>Run time<\/dt><dd>([^]*?)<\/dd>/.exec(html)?.[1] ?? ''
+for (const closedAt of [null, '']) test(`a closedAt of ${JSON.stringify(closedAt)} stops no clock and starts none: the times that need it are unavailable`, t => {
+  const html = pageOf(t, edit('batches/rw-third/after.json', resealed(record => ({ ...record, closedAt }))))
+  assert.match(html, /<dt>Closed<\/dt><dd><span class="field" data-state="unavailable"><span class="na" title="after\.json closedAt is not a time">/)
+  assert.match(runtimeOf(html), /data-state="unavailable"><span class="na" title="after\.json closedAt is not a time">/)
+})
+
+test('without a return.json, a closedAt that is no time leaves the steps and the round unknown: a later tool call may be another batch\'s', t => {
+  const args = { plan: [{ ticket: 'T-1', agentType: 'rw-exec', verifierAgentType: 'rw-check' }] }, third = archived({ runId: 'rw-third', openedAt: opened(14), args })
+  const runs = [RUNS[0], RUNS[1], { ...third, records: { ...third.records, result: { state: 'missing' }, settlement: { state: 'missing' } } }]
+  const later = inst => { mkdirSync(join(inst, '.claude'), { recursive: true }); writeFileSync(join(inst, LOG), `${JSON.stringify({ at: '2026-11-20T10:00:00.000Z', agentType: 'rw-exec' })}\n`) }
+  const closes = closedAt => edit('batches/rw-third/after.json', resealed(record => ({ ...record, closedAt })))
+  assert.match(stepOf(pageOf(t, both(later, closes('2026-11-14T10:00:00.000Z')), runs), '0.exec'), /data-node-state="pending"/)
+  const html = pageOf(t, both(later, closes('yesterday')), runs)
+  for (const id of ['0.exec', '0.check']) assert.match(stepOf(html, id), /data-node-state="unreadable"/)
+  assert.match(statOf(html, 'round'), new RegExp(`after\\.json closedAt is not a time[^]*${S.unavailable}`))
+})
+
+test('a delivery record that cannot be read is named when the batch made no commit', t => {
+  const none = [RUNS[0], RUNS[1], archived({ runId: 'rw-third', openedAt: opened(14), committed: [] })]
+  assert.match(panelOf(pageOf(t, undefined, none), 'delivery'), /no commit to deliver/)
+  const html = pageOf(t, inst => writeFileSync(join(inst, DELIVERY), '{'), none)
+  assert.match(html, new RegExp(`<dt>Delivery</dt><dd><span class="field" data-state="unavailable">[^]*?${DELIVERY.replace('.', '\\.')} is not readable: `))
+  assert.match(panelOf(html, 'delivery'), new RegExp(`${DELIVERY.replace('.', '\\.')} is not readable: `))
+})
+
+test('a folder in the archive that holds no batch record is no batch: the page is as without it', t => {
+  const stray = inst => { mkdirSync(join(inst, 'batches/notes'), { recursive: true }); writeFileSync(join(inst, 'batches/notes/readme.txt'), 'notes') }
+  const shown = (...given) => visible(pageOf(t, ...given)).replace(/dashboard-damaged-\w+/g, 'instance')
+  assert.equal(shown(stray), shown())
+  assert.equal(shown(stray, []), shown(undefined, []), 'an archive that holds nothing else')
+})
+test('an empty folder that has the name the kit gives a run is a batch whose records are missing', t => {
+  const html = pageOf(t, inst => mkdirSync(join(inst, 'batches/rw-a1b2c3-L1-mhx5k2ab'), { recursive: true }))
+  assert.match(card(html, 'rw-a1b2c3-L1-mhx5k2ab') ?? '', /batches\/rw-a1b2c3-L1-mhx5k2ab\/batch\.json is missing/)
+})
+
+test('a settlement that gives the run id of another batch enters no total and is named', t => {
+  const settles = (runId, totalTokens, given = runId) => edit(`batches/${runId}/settlement.json`, resealed(record => ({ ...record, runId: given, run: { totalTokens }, tickets: [{ ticket: 'T-1', spentTokens: totalTokens }] })))
+  const total = given => collect(instanceOf(t, both(settles('rw-first', 1000), settles('rw-second', 200, given), settles('rw-third', 30))), OPTS)
+  assert.equal(total('rw-second').instanceTokens.value, 1230)
+  const mixed = total('rw-first'), said = /batches\/rw-second\/settlement\.json gives the run id of another batch/
+  assert.equal(mixed.instanceTokens.state, 'unavailable')
+  assert.match(mixed.instanceTokens.reason, said)
+  assert.match(mixed.batch.value.tickets[0].review.allRuns.reason, said)
+  assert.match(mixed.history.find(entry => entry.runId === 'rw-second').tokens.reason, said)
+  assert.equal(mixed.history.find(entry => entry.runId === 'rw-first').tokens.value, 1000)
+})
+test('a whole copy of a batch folder counts once in the totals', t => {
+  const settled = edit('batches/rw-third/settlement.json', resealed(record => ({ ...record, run: { totalTokens: 30 } })))
+  assert.equal(collect(instanceOf(t, both(settled, inst => cpSync(join(inst, 'batches/rw-third'), join(inst, 'batches/rw-zcopy'), { recursive: true }))), OPTS).instanceTokens.value, 30)
 })
