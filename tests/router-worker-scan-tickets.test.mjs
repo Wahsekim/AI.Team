@@ -12,7 +12,7 @@ import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { scanBrief } from '../src/router-worker/review-periodic.mjs';
-import { decideCandidate, originDropped, DECISIONS_FILE, ACCEPTANCE } from '../src/router-worker/scan-decisions.mjs';
+import { decideCandidate, originDropped, DECISIONS_FILE, ACCEPTANCE, deliveredOf } from '../src/router-worker/scan-decisions.mjs';
 import { measuresOf, readScanLog } from '../src/router-worker/measures.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, codeReviewed } from './fixtures/router-worker/review.mjs';
@@ -193,6 +193,8 @@ test('the next brief lists a candidate whose ticket was committed as delivered w
   const made = scanBrief(f.common); assert.equal(made.errors, undefined, JSON.stringify(made.errors));
   const standings = made.brief.split('\n').filter(line => line.startsWith(`- ${SCAN} C-`)).map(line => line.replace(/^.*src\/shared\.js:1\): /, ''));
   assert.deepEqual(standings, ['delivered by US-11, US-12', 'queued', 'queued'], 'a delivery recorded as abandoned is none');
+  const log = `batches/${dropped}/delivery.jsonl`; writeFileSync(join(f.root, log), `damaged\n${f.read(log)}`);
+  assert.deepEqual([...deliveredOf(f.root).values()], [['US-11', 'US-12']], 'nor is one whose delivery log is damaged');
   assert.equal(abortBatch(f.common).errors, undefined);
   decide(f, 'C-1', 'rejected', 'no further ticket');
   assert.ok(scanBrief(f.common).brief.includes('delivered by US-11, US-12; rejected: no further ticket\n'));

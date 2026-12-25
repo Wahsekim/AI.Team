@@ -111,7 +111,8 @@ wake_set_change() {
 $(bash "$SCRIPT_DIR/measure-context.sh" "$ROOT" 2>/dev/null | sed -n '/^== PM wake set ==$/,/^  TOTAL /s/^ *\([0-9][0-9]*\) bytes ~ *[0-9]* tok  kit\/\(.*\)$/\1 \2/p')
 EOF_SET
   diff=$((now - was))
-  [ "$diff" -ne 0 ] || return 0
+  [ -n "$files" ] || return 0
+  if [ "$diff" -eq 0 ]; then echo "NOTE - PM wake set: the kit's part of what a PM session reads at its start changes and stays at ~$now tokens (${files#, })"; return 0; fi
   [ "$diff" -gt 0 ] || word=shrinks
   echo "NOTE - PM wake set: the kit's part of what a PM session reads at its start $word by ~${diff#-} tokens, from ~$was to ~$now (${files#, }). For the whole set against its budget, run: kit/scripts/measure-context.sh $ROOT"
 }

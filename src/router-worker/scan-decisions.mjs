@@ -6,6 +6,7 @@ import { ARCHIVE, plain, readJSON } from './batch-files.mjs';
 import { intact, Refusal } from './batch-record.mjs';
 import { said } from './review-judge.mjs';
 import { countedOf, scanLines, SCAN_FILE } from './review-periodic.mjs';
+import { deliveryOf } from './batch-deliver.mjs';
 import { ORIGIN } from './review-triggers.mjs';
 
 // ADR 0011, amendment of 2026-12-15: the PM's decision on each candidate of an accepted deepening scan, and the tickets a queued
@@ -71,9 +72,10 @@ export function decideCandidate({ teamRoot, instanceRoot, scan, candidate, outco
 
 const wellFormed = origin => Boolean(origin) && typeof origin === 'object' && !Array.isArray(origin) && Object.keys(origin).sort().join() === 'candidate,scan'
   && typeof origin.scan === 'string' && SCAN_ID.test(origin.scan) && typeof origin.candidate === 'string' && CANDIDATE_ID.test(origin.candidate);
-// The committed tickets the archive holds for each candidate, by their origin; those of a batch whose delivery was recorded abandoned are none.
+// The committed tickets the archive holds for each candidate, by their origin; those of a batch
+// whose delivery was recorded abandoned are none, nor those of one whose delivery log is damaged, since it may say so.
 export function deliveredOf(instance) {
-  const found = countedOf(instance).filter(entry => entry.runId).flatMap(({ ticket, runId }) => {
+  const found = countedOf(instance).filter(entry => entry.runId && !deliveryOf(instance, entry.runId).broken).flatMap(({ ticket, runId }) => {
     const record = readJSON(join(instance, ARCHIVE, runId, 'batch.json')), origin = intact(record, 'batch-open') && record.runId === runId ? record.tickets.find(item => item.id === ticket)?.origin : null;
     return wellFormed(origin) ? [{ at: key(origin.scan, origin.candidate), ticket }] : [];
   });

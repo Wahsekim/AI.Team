@@ -323,6 +323,8 @@ test('a pin prints by how much the kit\'s part of the PM wake set changes, as th
     const same = await pin(root); assert.match(same.out, /RESULT: KIT-PINNED/); assert.deepEqual(wakeLines(same.out), [])
     await next({ 'decisions/README.md': 'd'.repeat(80) }, 'v5')
     assert.match(wakeLines((await pin(root)).out).join('\n'), /grows by ~20 tokens, .*\(decisions\/README\.md \+20\)/, 'a file the old pin did not hold counts whole')
+    await next({ 'decisions/README.md': 'd'.repeat(40), 'agents/pm.md': 'x'.repeat(248) }, 'v6')
+    assert.match(wakeLines((await pin(root)).out).join('\n'), /changes and stays at ~\d+ tokens \((?=.*agents\/pm\.md \+10).*decisions\/README\.md -10/, 'growth and shrinkage of the same size are both named')
   })
 })
 

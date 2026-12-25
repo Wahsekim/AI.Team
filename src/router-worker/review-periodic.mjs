@@ -190,7 +190,7 @@ function periodOf({ teamRoot, instanceRoot, reviewer }, kind) {
   let instance;
   try { instance = instanceOf(resolve(teamRoot), instanceRoot); } catch (error) { need(false, `The two-root layout is required (${error.message})`); }
   need(instance, 'An instance root is required');
-  need(!exists(join(instance, BATCH_FILE)) && !exists(join(instance, AFTER_FILE)), batchOpenText(kind.label, readJSON(join(instance, BATCH_FILE)), smokeBatch));
+  need(!exists(join(instance, BATCH_FILE)) && !exists(join(instance, AFTER_FILE)), batchOpenText(kind.label, readJSON(join(instance, BATCH_FILE)), batch => intact(batch, 'batch-open') && smokeBatch(batch)));
   const boundary = readBoundary(instance), state = boundary ? stateOf(boundary) : null;
   need(state === 'closed' || (state === 'review' && boundary.periodic === true), 'The write boundary is missing, was changed, or a batch is in review');
   if (state !== 'closed' && kindOf(boundary.runId) !== kind) need(false, betweenOpen(instance, boundary.runId));
