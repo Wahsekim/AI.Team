@@ -290,7 +290,8 @@ names a step, or a note. A note may carry `"waits": false` to say that nothing
 waits, as in `{ "note": "The next batch runs either way", "waits": false }`.
 Such a note is the only entry of its `blocks`, and its item has no lock.
 A note that starts with "Nothing waits:" is read the same way without the
-flag: an earlier kit wrote its own such notes that way.
+flag: an earlier kit wrote its own such notes that way. Beside an entry that
+waits, the page leaves such a note out.
 
 With two or more open to-dos, one row above the list sets the order and the
 area. The numbers of the to-dos never change.

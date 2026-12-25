@@ -62,6 +62,13 @@ test('a "Nothing waits" note an earlier kit wrote without the flag shows no lock
   }
 })
 
+test('beside a step that waits, such a note of an earlier kit is not shown as what the to-do blocks', () => {
+  const NOTE = 'Nothing waits: the next batch runs either way', html = items(page([todo(1, { blocks: [{ note: NOTE }, { note: 'Every command of the team' }] })]))
+  const [head, detail] = html.get('1').split('class="todo-detail"')
+  assert.match(head, LOCK); assert.ok(head.includes('<span class="todo-blocks">Blocks Every command of the team</span>'))
+  assert.match(detail, /Blocked until done/); assert.ok(!html.get('1').includes(NOTE))
+})
+
 test('a note may say that nothing waits, and only a note may', () => {
   assert.deepEqual(checkItem({ ...INPUT, blocks: [{ note: ' later ', waits: false }] }).blocks, [{ note: 'later', waits: false }])
   for (const blocks of [[{ note: 'later', waits: false }, { ticket: 'T-1', step: 'exec' }], [{ step: 'review' }, { note: 'later', waits: false }], [{ note: 'later', waits: false }, { note: 'the next batch' }]])

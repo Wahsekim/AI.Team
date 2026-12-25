@@ -247,8 +247,9 @@ terminal. Four mechanisms hold that:
   limit. It stands in an `attemptsPerTicket` entry with `proposal: null` and a
   `note` that names the command. A command never ended when the hook's log holds
   at least one checker run of it, and every checker run of it in the batch lasted
-  600 s or more (the limit of the checker's call) and left no exit code or that
-  of a killed command (124, 137, 143). A run that a person interrupted, or one
+  600 s or more (the limit of the checker's call, where the call returns without
+  the command's result) and left no exit code or that of a killed command (124,
+  137, 143). A run that a person interrupted, or one
   with no exit line, does not count as stopped at the limit, and one such run
   keeps the proposal. The checker's report is not read for this, because it can
   be wrong about the very command that was stopped. Two limits of the rule are

@@ -92,6 +92,10 @@ test('with the limit in force missing, a value declined under an earlier kit is 
   writeFileSync(join(f.root, PROFILE), JSON.stringify({ ...profile, limits: rest }));
   assert.match(propose(f, TICKET, 190000, 250000).ownerTodo.join(), /recorded this as owner to-do 2/);
   assert.deepEqual([items(f).length, items(f)[1].doneAt, stop()], [2, null, 'limit']);
+  assert.equal(items(f)[1].decisions[0].now, `${TICKET} not set`, 'the to-do says that no value is in force');
+  const { limits: _all, ...bare } = profile; writeFileSync(join(f.root, PROFILE), JSON.stringify(bare));
+  assert.match(propose(f, TICKET, 190000, 260000).ownerTodo.join(), /recorded this as owner to-do 3/, 'a profile without limits still gets its to-do');
+  assert.equal(items(f)[2].decisions[0].now, `${TICKET} not set`);
 });
 
 test('a later batch that proposes a value declined before runs through close and finish, and both name the answer', async t => {

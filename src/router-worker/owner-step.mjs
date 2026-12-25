@@ -31,7 +31,7 @@ const limitProposed = (instance, { limit, value, reason, inside = false }) => ({
   title: `Decide the change of the limit ${limit}`,
   why: 'Only the owner changes a limit, by a code typed at an interactive terminal.',
   blocks: [{ note: 'Nothing waits: the next batch runs under the limits as they are', waits: false }],
-  decisions: [{ title: 'Change a limit of the team', now: `${limit} ${limitsInForce(instance)[limit]}`, change: `${limit} ${value}`, recommend: 'yes',
+  decisions: [{ title: 'Change a limit of the team', now: `${limit} ${limitsInForce(instance)?.[limit] ?? 'not set'}`, change: `${limit} ${value}`, recommend: 'yes',
     reason, ifRejected: `The limit stays as it is, and a batch like this one may ${inside ? 'come near' : 'reach'} it again` }],
   steps: [{ text: `If you accept, run this. ${TERMINAL}; the command is refused while a batch runs or is in review. It shows the change and asks for its code.${limit === OUTPUT ? ` This limit cannot be above ${AUTHORIZATION}: when that one is lower, the command also raises ${AUTHORIZATION} to the same value.` : ''}`,
     command: withFile(instance, limit === OUTPUT ? `node -e ${ALLOWANCE} -- ${value}` : printed({ [limit]: value }), 'limits') }] });

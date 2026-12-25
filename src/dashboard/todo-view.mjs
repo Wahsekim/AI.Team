@@ -3,7 +3,8 @@ const ENVIRONMENT_KINDS = ['environment', 'security', 'password']
 
 // An earlier kit wrote its "Nothing waits: ..." notes without the flag.
 const waits = block => block.waits !== false && !block.note?.startsWith('Nothing waits:')
-export const holdsWork = todo => todo.blocks.some(waits)
+export const waitingBlocks = todo => todo.blocks.filter(waits)
+export const holdsWork = todo => waitingBlocks(todo).length > 0
 
 // What the kit raised is Kit before its kind is read: a change of the team's limits has kind security.
 export function areaOf(todo) {
