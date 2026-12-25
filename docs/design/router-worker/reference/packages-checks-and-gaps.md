@@ -322,7 +322,9 @@ problem of its form and with `notChecked`.
 
 The output also holds `review`, for a draft that passes and for one that is
 refused: `{authorization, reviewers, lines, warnings}`. `reviewers` has one entry
-per reviewer the draft flags, with the flagged `tickets`, the `estimate`, its
+per reviewer the draft flags, with the flagged `tickets`, the `estimate` (the
+bound that is compared with the authorization), the `typical` cost of a call of
+this size (the estimate for its lifecycle entry), the bound's
 two parts (`fixed`, `perTicket`), their `basis` and `fit`, how many flagged
 tickets fit in one batch for that reviewer (`0` when one flagged ticket alone is
 estimated at the authorization or past it; a batch that flags one ticket is not

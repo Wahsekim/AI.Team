@@ -15,11 +15,11 @@ import { setup, turn, until } from './support/codex-harness.mjs';
 
 const ANSWER = new URL('./support/route-answer.mjs', import.meta.url).pathname;
 
-test('each reviewer call is listed with the estimate before recorded for it, or with where to take one from', async t => {
-  const { f, runId } = await returned(t, { tickets: PAYMENTS }), { reviewers } = json(f, 'rw-batch.json').reviewEstimate, estimateOf = name => reviewers.find(entry => entry.reviewer === name).estimate;
-  reseal(f, 'rw-batch.json', batch => ({ ...batch, reviewEstimate: { ...batch.reviewEstimate, reviewers: reviewers.filter(entry => entry.reviewer !== 'security') } }));
+test('each reviewer call is listed with the typical figure before recorded for it, or with where to take one from', async t => {
+  const { f, runId } = await returned(t, { tickets: PAYMENTS }), { reviewers } = json(f, 'rw-batch.json').reviewEstimate;
+  reseal(f, 'rw-batch.json', batch => ({ ...batch, reviewEstimate: { ...batch.reviewEstimate, reviewers: reviewers.filter(entry => entry.reviewer !== 'security').map(entry => ({ ...entry, typical: entry.estimate - 1234 })) } }));
   const run = close(f); assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
-  assert.ok(run.stdout.includes(`  code: --review "${runId} code attempt 1" --estimate ${estimateOf('code')}\n`), run.stdout);
+  assert.ok(run.stdout.includes(`  code: --review "${runId} code attempt 1" --estimate ${reviewers.find(entry => entry.reviewer === 'code').estimate - 1234}\n`), run.stdout);
   assert.match(run.stdout, new RegExp(`  security: --review "${runId} security attempt 1"; before made no estimate for security in this batch: give its latest spentTokens above zero in batches/<run id>/settlement\\.json, or your own`));
 });
 

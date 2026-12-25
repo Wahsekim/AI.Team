@@ -245,15 +245,27 @@ number of tickets in that attempt's verdict in `reviews.json` (an attempt the
 judge refused holds no tickets, so its tokens are left out). Only the
 reviewer's last 10 calls by `settledAt` are fitted (`RECENT_CALLS`). The part
 per ticket is the least-squares slope of those calls when they span two ticket
-counts or more, and never below the default; the fixed part is the least that
-puts each of those calls on or under the line, so the estimate never falls
-below a recent call. One heavy call therefore lifts the line until 10 later
+counts or more, and never below the default. Two figures come from it, and
+they differ in the fixed part. **The bound** is `estimate`. Its fixed part is
+the least that puts each of those calls on or under the line, so it never falls
+below a recent call. The bound alone is compared with the authorization: it
+decides the refusal, the warning and how many flagged tickets fit. One heavy
+call therefore lifts the bound until 10 later
 calls push it out: 290000 tokens on one ticket sets the fixed part to 260000,
 and the reviewer fits one flagged ticket per batch meanwhile. The remedy is
-moving tickets, or the owner raising the authorization. With history the line
+moving tickets, or the owner raising the authorization. **The typical figure**
+is `typical`. It is the median of those calls that held as many tickets as the
+batch flags, so one heavy call among several of that size does not lift it and
+calls of other sizes do not pull it. With no call of that size it is read off
+the line, with the median of what each call spent less the part per ticket as
+the fixed part, and never below the default part per ticket for each flagged
+ticket; a single call of a size is then all the evidence there is, heavy or
+not. The warning names it beside the bound. It is the estimate given for the lifecycle entry of
+the call, from which `close` computes the variance. A batch record of an
+earlier kit holds no typical figure, and its `estimate` is given. With history the line
 can also lie under the default at ticket counts above those observed, as the
 part per ticket is only held to the default. With no settled call the kit's
-default applies: 60000 + 30000 per ticket, from a real instance's first
+default applies to both figures: 60000 + 30000 per ticket, from a real instance's first
 reviews (a first ticket 45000 to 110000 tokens, each further one 20000 to
 30000). An estimate that reaches the authorization with two
 flagged tickets or more refuses the batch, `REVIEW_OVER_AUTHORIZATION`, naming
@@ -263,7 +275,7 @@ is never refused, as no move splits it. No review is lowered or skipped to make
 a batch fit; raising the authorization is the owner's decision. An estimate at
 80% of the authorization or more opens with a line in `warnings`. The record
 and the receipt hold `reviewEstimate: {authorization, reviewers: [{reviewer,
-tickets, estimate, fixed, perTicket, basis, observations}], warnings}`, the
+tickets, estimate, typical, fixed, perTicket, basis, observations}], warnings}`, the
 reviewers with at least one flagged ticket. `plan-check` prints the same
 estimate for a draft
 ([packages-checks-and-gaps.md](packages-checks-and-gaps.md), "What `plan-check`

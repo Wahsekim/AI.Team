@@ -67,7 +67,7 @@ const kitWrites = review => refused(`The external reviewer answered ${plain(revi
 export function openEntry({ instanceRoot, role, name, brief, method, estimate, subDecisions, ticket = 'none', review, model = 'per agents/roster.md', reasoning = 'per agents/roster.md', spawnedBy = 'PM', now = new Date() }) {
   const bad = unfit({ role, name, brief, method, ticket, review, model, reasoning, spawnedBy });
   if (bad) return refused(bad);
-  if (!count(estimate)) return refused(`--estimate is a whole number above zero, not ${plain(estimate)}: close computes the variance from it. For a reviewer call of a batch give the reviewer's estimate under reviewEstimate in ${BATCH_FILE}; for a call with none there, your own estimate. Nothing was written`);
+  if (!count(estimate)) return refused(`--estimate is a whole number above zero, not ${plain(estimate)}: close computes the variance from it. For a reviewer call of a batch give the reviewer's typical figure under reviewEstimate in ${BATCH_FILE}, or its estimate when the record holds no typical figure; for a call with none there, your own estimate. Nothing was written`);
   if (count(subDecisions) === null) return refused('--sub-decisions is a whole number');
   if (!METHOD.test(method)) return refused('--method is a method id or none, a reason may follow in parentheses (validate-team lifecycle-method: "- Method: <id> | none")');
   if (answeredExternally(instanceRoot, review)) return kitWrites(review);

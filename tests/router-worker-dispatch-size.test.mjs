@@ -50,11 +50,14 @@ import { live, ticket, batchOf, runBatch } from './fixtures/router-worker/review
 // 2026-12-25: the briefs say what a worker does with a command that does not end, and the check brief how to report it (+156 bytes in the
 // exec brief, +273 in the check brief, measured; args and record +429). Each exec, check, args and record ceiling raised by that amount.
 // The record of a resumed ticket also holds the result of the plan check resumed-red (+94): no worker receives it.
+// 2026-12-25: the record holds the typical figure of each reviewer call beside its bound (+26 bytes per flagged reviewer on record,
+// measured: +52 on the reviewed one, which flags two). Each record ceiling raised by that amount. No worker receives it: exec, check
+// and args are as they were.
 const CEILINGS = {
-  bare: { exec: 16733, check: 16560, args: 48401, record: 62338 },
-  package: { exec: 17383, check: 17260, args: 49801, record: 64392 },
-  resumed: { exec: 16983, check: 16560, args: 48701, record: 63286 },
-  reviewed: { exec: 16733, check: 16560, args: 48401, record: 62578, reviewer: 42600 },
+  bare: { exec: 16733, check: 16560, args: 48401, record: 62364 },
+  package: { exec: 17383, check: 17260, args: 49801, record: 64418 },
+  resumed: { exec: 16983, check: 16560, args: 48701, record: 63312 },
+  reviewed: { exec: 16733, check: 16560, args: 48401, record: 62630, reviewer: 42600 },
 };
 const ROLES = ['exec', 'check', 'args', 'record', 'reviewer'];
 const write = (root, path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };

@@ -92,7 +92,7 @@ test('open refuses an estimate that is not a whole number above zero, saying wha
   for (const estimate of ['0', '000', '-5', '1.5', 'many', '1000000000000000000000']) {
     const run = open(root, '--estimate', estimate, '--review', 'outside-3 security attempt 1');
     assert.equal(run.status, 2, `${estimate}: ${run.stdout}`);
-    assert.match(run.stderr, /--estimate is a whole number above zero.*reviewEstimate/);
+    assert.match(run.stderr, /--estimate is a whole number above zero.*the reviewer's typical figure under reviewEstimate.*or its estimate when the record holds no typical figure/);
     assert.equal(ledgerOf(root), text);
   }
   assert.equal(open(root, '--estimate', '1').status, 0);
