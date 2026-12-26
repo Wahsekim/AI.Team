@@ -14,7 +14,7 @@ import { setupStatus } from './external-setup.mjs';
 // check. The batch then runs as any other.
 export const SMOKE_FILE = 'SMOKE-BATCH.json', SMOKE_ID = /^SMOKE-(\d+)$/;
 const FOLDER = 'docs/kit-smoke', BASE_REVIEWER = 'code', NOTE = `${FOLDER}/note-`, EARLIER_NOTE = `${FOLDER}/migrations/session-note-`;
-const MODE_FILE = 'profiles/team-mode.json', CATALOG = 'config/router-worker/catalog.json';
+const MODE_FILE = 'profiles/team-mode.json';
 const CUT_BRANCH = 'git -C <product> switch --no-track -c chore/kit-smoke-<date> <default branch>';
 const OWNER_NAMES = `the owner names a scratch branch for it. The PM cuts the branch the owner named, for example ${CUT_BRANCH}, and plans again`;
 class Refusal extends Error {}
@@ -53,7 +53,7 @@ function externalReady(instance, base, identify, platform) {
   const status = setupStatus(instance, base, identify);
   need(!status.todo.length, `The external reviewer is on for this instance but its setup is not ready (${status.pinProblem ?? status.executableProblem ?? status.homeProblem ?? (status.homeExists ? 'no login in its Codex home' : 'no Codex home')}): run node kit/scripts/external-reviewer.mjs setup --instance <instance-root> and log in (${status.todo.join('; ')}), or set "enabled" to false in profiles/external-reviewer.json, then plan again`);
 }
-export function planSmoke({ instance, command, method, sensitive = [], now = new Date(), testOnlyBase, testOnlyIdentify, testOnlyPlatform }) {
+export function planSmoke({ instance, command, sensitive = [], now = new Date(), testOnlyBase, testOnlyIdentify, testOnlyPlatform }) {
   try {
     const profile = readJSON(join(instance, MODE_FILE)), limits = profile?.limits;
     need(profile?.mode === 'router-worker' && profile.status === 'live', 'The team is not live in Router/Worker mode; the smoke batch runs only on a live Router/Worker team (team-mode.mjs switch router-worker)');
@@ -73,9 +73,6 @@ export function planSmoke({ instance, command, method, sensitive = [], now = new
     need(allowed.includes(verify), `${JSON.stringify(verify)} is not a command the owner confirmed for the team (allowedCommands); pass one of them with --command`);
     const archived = archivedBatches(instance), sensitivePaths = sensitive.length ? sensitive : archived.at(-1)?.record.sensitivePaths ?? [];
     need(Array.isArray(sensitivePaths) && sensitivePaths.length, 'No archived batch names the sensitive paths of this product; give them with --sensitive <path> (repeat it for each)');
-    const catalog = readJSON(join(instance, 'kit', CATALOG)), checks = (catalog?.methods ?? []).filter(entry => entry.allowedDuties?.includes('check') && entry.allowedModes?.includes('router-worker')).map(entry => entry.id);
-    const chosen = method ?? checks[0] ?? 'none';
-    need(chosen === 'none' || checks.includes(chosen), `${JSON.stringify(chosen)} is not a check method of the kit's catalog (${[...checks, 'none'].join(', ')})`);
     // The path is judged by the kit's own trigger matcher with the declared sensitive paths, as after will judge it: a reviewer it does not require reviews electively.
     const path = `${NOTE}${stampOf(now)}.md`;
     let review; try { review = loadReview({ instance, kit: join(instance, 'kit') }); } catch (error) { if (isReviewListError(error)) need(false, error.message); throw error; }
@@ -88,11 +85,11 @@ export function planSmoke({ instance, command, method, sensitive = [], now = new
     // Every acceptance item is one the checker can prove by reading the note; which files changed is the kit's to prove (WRITE_OUTSIDE_PATHS in after; one-commit in verify).
     const batch = { tickets: [{ id, title: 'Kit smoke note', goal: `Write a short session note at ${path} to prove a live batch end to end`,
       acceptance: [`${path} exists and holds about 10 lines of Markdown: a title, the date, and a sentence saying it is a kit smoke note`, `The note links to ${target} with the relative link [${target}](${link})`],
-      paths: [path], estimate: estimateOf(limits), methods: { check: chosen } }],
+      paths: [path], estimate: estimateOf(limits) }],
     verificationCommands: [verify], sensitivePaths };
     writeFileSync(join(instance, SMOKE_FILE), JSON.stringify(batch, null, 2) + '\n');
     return { file: join(instance, SMOKE_FILE), ticket: id, path, link: target, branch, reviewers: review.reviewers, elective, because: flagged.because.map(entry => `${entry.reviewer} by ${entry.trigger ?? entry.declared}`),
-      method: chosen, verificationCommand: verify,
+      verificationCommand: verify,
       ...(upstream ? { warning: `The product is on ${branch}, which tracks ${upstream}: the smoke commits a file on it. Unless the owner named this branch for the smoke, cut a scratch branch from the default branch (${CUT_BRANCH}) and plan again` } : {}),
       ...(lifecycle === null ? { notice: `${LIFECYCLE} has no "Next NNN to assign" line: fill nextLifecycleNumber in ${SMOKE_FILE} before step 1` } : {}),
       steps: [

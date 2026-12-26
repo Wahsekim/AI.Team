@@ -29,6 +29,9 @@ export function addTodo(record, item, now) {
 // Closes to-do `id` with no answer, or names one more to-do that took its place.
 export const supersede = (record, id, by, now) => ({ ...record, items: record.items.map(item => item.id !== id ? item : { ...item, doneAt: item.doneAt ?? now, supersededBy: [...new Set([...(item.supersededBy ?? []), by])] }) })
 
+// Closes to-do `id` with no answer, for a question that no longer stands.
+export const withdraw = (record, id, why, now) => ({ ...record, items: record.items.map(item => item.id !== id ? item : { ...item, doneAt: now, withdrawn: why }) })
+
 // Why a superseded to-do takes no answer, with the open to-dos that stand in its place now, however often they were replaced: the kit gives those that decide the same thing one title.
 export function supersededSaid(record, item) {
   const last = id => { const next = record.items.find(entry => entry.id === id); return next?.supersededBy ? next.supersededBy.flatMap(last) : next ? [next] : [] }

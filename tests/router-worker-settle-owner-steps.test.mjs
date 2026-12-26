@@ -51,7 +51,7 @@ test('an open signal gets one owner to-do that says what it is, its value and bo
 
 test('every signal the kit computes has plain words, and one the kit does not know is named by its id', t => {
   const f = team(t); f.batch('rw-1', PAST);
-  const ids = ['method-not-selected', 'tokens-per-ticket-exec', 'tokens-per-ticket-check', 'tokens-per-run-guard', 'turns-per-call-exec', 'unverified-commit', 'not-metered', 'review-rate', 'first-pass-rate', 'context-budget:duty:exec', 'tokens-per-dispatch:coach', 'later-signal'];
+  const ids = ['tokens-per-ticket-exec', 'tokens-per-ticket-check', 'tokens-per-run-guard', 'turns-per-call-exec', 'unverified-commit', 'not-metered', 'review-rate', 'first-pass-rate', 'context-budget:duty:exec', 'tokens-per-dispatch:coach', 'later-signal'];
   told(f, ids.map(id => signal({ id })));
   assert.equal(items(f).length, ids.length);
   for (const item of items(f)) assert.equal(/It measures/.test(item.why), item.title !== 'Decide on the signal later-signal', item.title);
@@ -100,6 +100,18 @@ test('an unanswered to-do of an earlier episode is replaced, and settle says whe
   assert.equal(open(f).length, 1, 'only the owner answers a decision');
   f.batch('rw-5', later(1000)); told(f, [signal({ since: 'rw-5' })]);
   assert.deepEqual(open(f).map(item => item.id), [2]); assert.deepEqual(items(f)[0].supersededBy, [2]);
+});
+
+test('an open to-do on a signal the kit no longer computes is closed at the next settle with no answer, and said once', t => {
+  const f = team(t); f.batch('rw-1', PAST); told(f, [signal(), signal({ id: 'review-rate' })]);
+  const file = join(f.root, TODO), record = JSON.parse(readFileSync(file, 'utf8'));
+  record.items[0].source.id = 'method-not-selected since rw-1 at 3'; writeFileSync(file, JSON.stringify(record));
+  assert.match(told(f, [signal({ id: 'review-rate', state: 'same' })]).join(), /The kit no longer computes the signal method-not-selected: owner to-do 1 is closed, with no answer needed/);
+  assert.deepEqual(open(f).map(item => item.id), [2], 'the to-do of a signal the kit computes stays');
+  assert.match(items(f)[0].withdrawn, /no longer computes/);
+  assert.doesNotMatch(render(collect(f.root, { now: new Date(), timezone: 'UTC' })), /method-not-selected/);
+  assert.equal(told(f, [signal({ id: 'review-rate', state: 'same' })]), undefined);
+  assert.match(answerPrompt(f.root, 'todo 1: accept'), /already closed/);
 });
 
 // Real runs in the archive, one an hour, settled in any order: the signal is `not-metered`, over the last five.

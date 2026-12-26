@@ -43,8 +43,8 @@ Method required from: [001]
 `scripts/validate-team.sh` fails on an entry numbered at or above this marker
 that has no `- Method:` line. A ledger started before the field existed adds
 the line once, with the next NNN to assign, so its older entries stay valid.
-Engine entries directly under a `### BATCH` header are exempt: the batch
-record holds their method.
+Engine entries directly under a `### BATCH` header are exempt: the
+briefs of a batch carry no method.
 
 Review entries required from: 2026-12-16
 

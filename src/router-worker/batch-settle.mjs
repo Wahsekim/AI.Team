@@ -148,9 +148,6 @@ function decisionSaid({ status, limits, findings, external }) {
   const proposed = limits.filter(entry => Object.keys(entry.proposal ?? {}).length).map(entry => `${entry.limit} ${entry.current} to ${entry.proposal[entry.limit]}`);
   return status === 'review' && proposed.length ? ` No review of the batch is open: "review" here says that the settlement proposes ${proposed.join(', ')}${findings.length || external?.problem ? ', beside the findings or the problem named above, which the PM reads first' : ''}. What waits is the owner's decision on the limit: the PM shows the owner the to-do that settle names for it; a value the owner declined before gets none. The next batch does not wait for that decision.` : '';
 }
-// How many of the batch's tickets were frozen with a kit method, from the choice before recorded for each; the owner adjusts method use from it.
-const methodsSelected = tickets => tickets.some(entry => entry?.methods) ? `methods selected: ${tickets.filter(entry => Object.values(entry?.methods ?? {}).some(choice => choice !== 'none')).length} of ${tickets.length} tickets`
-  : 'methods selected: not recorded (the batch opened before the kit recorded them)';
 // The batch's own coaching triggers (agents/pm.md step 14). The settlement holds no estimate, so a limit reached stands for variance.
 function coachingTriggers({ after, limits, findings, kept, result, calls }) {
   const all = [...new Set([...(after.findings ?? []), ...findings].map(finding => finding.code))], resumed = resumeCaused({ result, findings, calls });
@@ -236,7 +233,7 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
     const exits = exitNotes({ batch, after, calls: settled.calls });
     const draft = { schemaVersion: 1, stage: 'batch-settled', runId: batch.runId, batchDigest: batch.digest, afterDigest: after.digest, settledAt: new Date().toISOString(), status: settled.status === 'clear' && !findings.length && !over.length && !external?.problem ? 'clear' : 'review',
       tickets, limits, calls: withSearches({ after, calls: settled.calls }), reviews, reviewCost, ...(external ? { external } : {}), mainSessionTokens: Number.isSafeInteger(meter?.session?.harnessEq) ? meter.session.harnessEq : null,
-      findings, run: settled.run, ticketRecords: settled.ticketRecords, journalSource: 'reconstructed-after-run', methods: methodsSelected(batch.tickets), ...(exits ? { exitNotes: exits } : {}) };
+      findings, run: settled.run, ticketRecords: settled.ticketRecords, journalSource: 'reconstructed-after-run', ...(exits ? { exitNotes: exits } : {}) };
     const { upkeep, news } = upkeepAt({ instance, runId: batch.runId, own: coachingTriggers({ after, limits: limits.filter(entry => !unmeasured.includes(entry)), findings, kept, result, calls: settled.calls }),
       records: { batch, after, result, settlement: { ...draft, digest: digest(draft) } } });
     const register = registerAtSettle({ instance, runId: batch.runId, batch, after });
@@ -245,7 +242,7 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
     keep({ instance, folder, target: at('settlement'), record, runId: batch.runId });
     // Tickets that never ran are not in the comparison: the authorization named is that of the tickets settled.
     const authorized = tickets.reduce((total, entry) => total + entry.authorizedTokens, 0), kit = reviews.filter(entry => !entry.provider);
-    try { appendToLedger(join(instance, LEDGER), `${body.settledAt.slice(0, 10)} BATCH ${batch.runId} SETTLED (${record.status}): ${settled.run.ticketTokens} token(s) on ${tickets.length} ticket(s) of ${authorized} authorized, Guardian ${settled.run.guardianTokens ?? 'not metered'}; ${kit.length ? `review ${reviewCost} token(s) on ${kit.length} reviewer call(s) of ${kit[0].authorizedTokens} authorized each${over.length ? `, over: ${over.map(entry => `${entry.reviewer} attempt ${entry.attempt}`).join(', ')}` : ''}` : reviews.length ? 'no kit reviewer call' : 'no review'}${externalSaid(external)}; run gate ${settled.run.runGate}; ${body.methods}${findings.length ? `; findings: ${findings.map(finding => finding.code).join(', ')}` : ''}${registerSaid(register)}; ${upkeepSaid({ upkeep, news })}.${decisionSaid(record)}\n`); }
+    try { appendToLedger(join(instance, LEDGER), `${body.settledAt.slice(0, 10)} BATCH ${batch.runId} SETTLED (${record.status}): ${settled.run.ticketTokens} token(s) on ${tickets.length} ticket(s) of ${authorized} authorized, Guardian ${settled.run.guardianTokens ?? 'not metered'}; ${kit.length ? `review ${reviewCost} token(s) on ${kit.length} reviewer call(s) of ${kit[0].authorizedTokens} authorized each${over.length ? `, over: ${over.map(entry => `${entry.reviewer} attempt ${entry.attempt}`).join(', ')}` : ''}` : reviews.length ? 'no kit reviewer call' : 'no review'}${externalSaid(external)}; run gate ${settled.run.runGate}${findings.length ? `; findings: ${findings.map(finding => finding.code).join(', ')}` : ''}${registerSaid(register)}; ${upkeepSaid({ upkeep, news })}.${decisionSaid(record)}\n`); }
     catch { /* the record is written; the line is the PM's to add */ }
     return record;
   } catch (error) { return refused(error); }

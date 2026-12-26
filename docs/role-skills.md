@@ -32,8 +32,7 @@ reads as "no method applies". Work that fits no task takes no method.
 
 - **Method**: a reviewed excerpt of an upstream skill that the kit renders
   into a brief. This is the kit's one word for it, in briefs (`Selected
-  method:`), records (`methods` in a batch record, `Method:` in the lifecycle)
-  and docs.
+  method:`), records (`Method:` in the lifecycle) and docs.
 - **Skill**: a skill of the runtime (a slash command or installed skill).
   `agents/skill-packs/` keeps its name, so deployed instances need no move: it
   holds the pinned upstream skill files that methods are excerpted from, and
@@ -51,8 +50,8 @@ The selector's roles predate Router/Worker. Each duty maps to one of them:
 
 | Duty | Selector role | Task with a method | How it is injected |
 |---|---|---|---|
-| exec | `backend` or `frontend` | `debug` | in a batch: no exec method is in the catalog, so none; directly dispatched: the selector |
-| check | `verifier` | `impact-review` | in a batch: `methods.check` in `BATCH.json`, rendered by `before`; directly dispatched: the selector |
+| exec | `backend` or `frontend` | `debug` | directly dispatched: the selector; in a batch: none |
+| check | `verifier` | `impact-review` | directly dispatched: the selector; in a batch: none |
 | guard | none | none | the Guardian takes no method; record `Method: none` |
 | security | `reviewer` | `impact-review` | the selector, for a review brief the PM writes itself |
 | architect | `architect` | `interface-design` | the selector, for a brief the PM writes itself |
@@ -61,10 +60,8 @@ A batch's own review briefs (`rw-batch.mjs review-brief`) are written by the
 kit and carry no method.
 
 For a disposable count run prepare the worker's `brief` and `verifierBrief`
-separately, in advance. In a standing Router/Worker batch the PM never pastes
-an excerpt: each ticket of `BATCH.json` names its method or `none` per duty,
-and `before` renders it into the frozen brief and records the receipt
-(`docs/design/router-worker/batch.md`). For inline/wrapper dispatch the PM
+separately, in advance. In a standing Router/Worker batch the briefs
+carry no method. For inline/wrapper dispatch the PM
 instruction in `agents/templates.md` applies, and the lifecycle entry records
 `Method: <id> | none`. Selection and injection are not proof the model
 followed the method; record observable outcomes instead. There is no runtime
@@ -114,10 +111,6 @@ is offline and verifies the selected source before emitting any text.
    `refresh pstack FULL_UPSTREAM_COMMIT_SHA`. Optionally append a trusted
    local upstream checkout path to read Git objects without the network.
    This rewrites only that source's allowlisted bytes and lock entry.
-   A new `pstack` pin, from `refresh` or an adopted `prepare-update`, also needs `config/router-worker/catalog.json`
-   repinned (`sourceCommit`, the lock digest, the blast-radius hash), or
-   every Router/Worker batch refuses to start;
-   `tests/router-worker-methods.test.mjs` fails until it is.
 4. Inspect the source diff **and the rendered briefs**, then run
    `node --test tests/role-skills.test.mjs` and the normal kit checks before
    committing. Missing/renamed files, incompatible headings or capability

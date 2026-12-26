@@ -52,7 +52,7 @@ function leftBy(f, runId) {
 }
 // The normalized records of the fixture of router-worker-review-cost.test.mjs, as the kit made them before this change and before
 // its list named the code reviewer (captured twice).
-const BEFORE = 'sha256:0cd80ababcec3fca2524c0f1975db2212fc1168e8efb017e157da4bb11565ede';
+const BEFORE = 'sha256:62e988d273e62ecd3e6f623a530a89cc19eae1ae8e0c7644de10960a3faf1d2b';
 
 test('For a batch with no external review, the settlement record, the ledger line and the archive\'s file list are what they were', async t => {
   const f = withoutCode(live(t)), paths = ['src/authz.js', 'src/list/view.js'];

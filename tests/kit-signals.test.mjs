@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { CONTEXT_RISE, FIRST_PASS_DROP, METHOD_STREAK_BOUND, REVIEW_RISE, TOKEN_RISE, WINDOW, historyOf, kitsOf, newsOf, signalsOf, signalsTrigger } from '../src/router-worker/signals.mjs';
+import { CONTEXT_RISE, FIRST_PASS_DROP, REVIEW_RISE, TOKEN_RISE, WINDOW, historyOf, kitsOf, newsOf, signalsOf, signalsTrigger } from '../src/router-worker/signals.mjs';
 import { effectsOf, kitChangeOf } from '../src/router-worker/effects.mjs';
 import { readArchive } from '../src/router-worker/measures.mjs';
 import { archived, call, instanceWith, passed } from './fixtures/router-worker/archive.mjs';
@@ -61,11 +61,11 @@ test('a signal that was never open and cannot be read is unknown with a reason, 
   const [signals] = timeline(runs(1, () => ({ settlement: 'none', ...committedNothing })));
   const notMetered = signals.find(signal => signal.id === 'not-metered');
   assert.deepEqual({ ...notMetered, reason: typeof notMetered.reason }, { id: 'not-metered', state: 'unknown', value: null, bound: null, since: null, reported: null, detail: null, reason: 'string' });
-  for (const id of ['method-not-selected', 'review-rate', 'first-pass-rate', 'unverified-commit']) assert.equal(stateOf(signals, id), 'unknown', id);
+  for (const id of ['review-rate', 'first-pass-rate', 'unverified-commit']) assert.equal(stateOf(signals, id), 'unknown', id);
 });
 
 test('a quiet history reports no signal it could read', () => {
-  const last = timeline(runs(2 * WINDOW, () => ({ methods: { check: 'method-a' }, calls: [call('T-1', 'exec', 100)] }))).at(-1);
+  const last = timeline(runs(2 * WINDOW, () => ({ calls: [call('T-1', 'exec', 100)] }))).at(-1);
   assert.deepEqual(last.filter(signal => signal.state !== 'unknown'), []);
 });
 
@@ -79,17 +79,13 @@ test('runs settled as not metered in the window open a signal that clears when t
   assert.equal(seen[WINDOW], 'cleared');
 });
 
-test('method-not-selected counts the latest batches where no ticket chose a method, skips unrecorded ones, and opens once', () => {
-  const none = { methods: { check: 'none' } }, opens = METHOD_STREAK_BOUND + 1;
-  const make = n => n === 0 ? { methods: { check: 'method-a' } } : n === 2 ? {} : n < opens + 4 ? none : { methods: { check: 'method-a', exec: 'none' } };
-  const history = runs(opens + 5, make);
-  const seen = states(history, 'method-not-selected');
-  const opened = seen.indexOf('new');
-  assert.equal(opened, opens + 1, 'the unrecorded batch is skipped, not counted');
-  assert.deepEqual(seen.slice(opened + 1, opens + 4), Array(opens + 3 - opened).fill('same'), 'a longer streak is the same signal');
-  assert.equal(seen[opens + 4], 'cleared');
-  assert.equal(timeline(history)[opened].find(signal => signal.id === 'method-not-selected').value, opens);
-  assert.equal(states(runs(2), 'method-not-selected')[1], 'unknown', 'no batch records methods');
+test('batches an earlier kit sealed with method choices, its method signal and an adoption for it give no method signal, and the adoption reads as unknown', () => {
+  const earlier = { signals: [{ id: 'method-not-selected', state: 'same', value: 9, bound: 2, since: 'rw-000', reported: 3, detail: 'no ticket chose a method in the last 9 batch(es) that record the choice' }] };
+  const history = historyOf(runs(6, n => ({ methods: { check: 'none' }, upkeep: earlier, readings: { adoptions: { items: n > 2 ? [{ id: 'A-001', finding: 'F-001', signal: 'method-not-selected' }] : [] } } })));
+  assert.equal(stateOf(signalsOf(history), 'method-not-selected'), null);
+  assert.deepEqual(newsOf({ signals: signalsOf(history).filter(signal => signal.state !== 'unknown'), earlier: [earlier.signals] }), []);
+  const { effects: [effect] } = effectsOf(history);
+  assert.deepEqual([effect.verdict, effect.reason], ['unknown', 'the kit computes no signal method-not-selected']);
 });
 
 test('tokens per committed ticket of a duty are judged in the window against all earlier metered runs', () => {
@@ -321,15 +317,15 @@ test('the command prints the signals at the last run or at --as-of, with --json,
 });
 
 test('the command names every signal it read in bounds, so no signal is silently absent', t => {
-  const root = instanceWith(runs(2 * WINDOW, () => ({ methods: { check: 'method-a' }, calls: [call('T-1', 'exec', 100)] })));
+  const root = instanceWith(runs(2 * WINDOW, () => ({ calls: [call('T-1', 'exec', 100)] })));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' });
   const record = JSON.parse(run('--instance', root, '--json').stdout);
   assert.deepEqual(record.signals.filter(signal => ['review-rate', 'first-pass-rate'].includes(signal.id)), [], 'both read in bounds, so neither is a signal');
-  assert.deepEqual(record.inBounds, ['method-not-selected', 'tokens-per-ticket-exec', 'unverified-commit', 'not-metered', 'review-rate', 'first-pass-rate']);
+  assert.deepEqual(record.inBounds, ['tokens-per-ticket-exec', 'unverified-commit', 'not-metered', 'review-rate', 'first-pass-rate']);
   const table = run('--instance', root);
   assert.equal(table.status, 0, table.stderr);
-  assert.match(table.stdout, /^In bounds: method-not-selected, tokens-per-ticket-exec, unverified-commit, not-metered, review-rate, first-pass-rate$/m);
+  assert.match(table.stdout, /^In bounds: tokens-per-ticket-exec, unverified-commit, not-metered, review-rate, first-pass-rate$/m);
   const quiet = JSON.parse(run('--instance', root, '--as-of', 'rw-000', '--json').stdout);
   assert.ok(!quiet.inBounds.includes('review-rate') && quiet.signals.some(signal => signal.id === 'review-rate' && signal.state === 'unknown'), 'a row it cannot read is unknown, not in bounds');
 });

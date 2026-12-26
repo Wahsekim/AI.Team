@@ -188,7 +188,6 @@ test('CLI: plan-check exits 0 with no finding or hints only, 1 when a refuse rul
 const FORM_DEFECTS = {
   'an empty riskFlags': [() => batchOf(ticket('US-01', ['src/a.js'], { riskFlags: [] })), /^BATCH_REFUSED Ticket US-01: riskFlags must list 1 to 10 plain names/m],
   'an estimate without outputTokens': [() => batchOf(ticket('US-01', ['src/a.js'], { estimate: { execTokens: 1, checkTokens: 1, reworkTokens: 1 } })), /^BATCH_REFUSED Ticket US-01: the estimate must carry exactly .*outputTokens$/m],
-  'a method the kit does not have': [() => batchOf(ticket('US-01', ['src/a.js'], { methods: { check: 'invented' } })), /^BATCH_REFUSED Ticket US-01: methods must name/m],
   'a file two tickets claim': [() => batchOf(ticket('US-01', ['src/a.js']), ticket('US-02', ['src/a.js'])), /^BATCH_REFUSED Tickets US-01 and US-02 claim the same file/m],
   'two tickets with a defect each': [() => batchOf(ticket('US-01', ['src/a.js'], { riskFlags: [] }), ticket('US-02', ['src/b.js'], { title: ' Two' })), /^BATCH_REFUSED Ticket US-02: title must be one line/m],
 };

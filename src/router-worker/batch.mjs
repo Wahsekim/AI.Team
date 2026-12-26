@@ -17,7 +17,6 @@ import { PACKAGES } from './packages.mjs';
 import { checkBase } from './baseline.mjs';
 import { frozenSetting, routedSetting } from './external-setting.mjs';
 import { disposeRun } from './external-call-state.mjs';
-import { methodCatalog, selectMethods } from './methods.mjs';
 import { usedLine } from './setup.mjs';
 import { pinnedKit } from './smoke-evidence.mjs';
 import { reviewHistory } from './review-estimate.mjs';
@@ -33,7 +32,8 @@ import { covers, overlap } from './path-grants.mjs';
 import { declaredOf } from './declared-reasons.mjs';
 import { hooksOf, contentOf, entriesOf } from './product-state.mjs';
 import { checkProduct, productListings, checkSpelling, hiddenFromGit, checkFilesInProduct } from './batch-product.mjs';
-import { methodChoices, gitCommandsOf, inputOf, workerRules, verifiedMethods } from './batch-input.mjs';
+import { gitCommandsOf, inputOf, workerRules } from './batch-input.mjs';
+import { withoutMethods, methodsNotice } from './batch-form.mjs';
 import { liveTeam, checkRunsAgain, setupConfirmation } from './batch-admission.mjs';
 import { DRAFT_CHECKS, compiled, dependsOnOf, runOf } from './batch-draft.mjs';
 import { outsideCommits, notVouchedFor } from './outside-commits.mjs';
@@ -49,7 +49,8 @@ const STANDING = ['BASH_NOT_SANDBOXED', 'IGNORED_PATHS_PRESENT'];
 export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = false, manifest, runner, canSleep, testOnlyBase, testOnlyPlatform }) {
   let lease = null, opened = false, instance, productRoot;
   // The draft's problems found from the plan checks to the lock, answered with any refusal that comes after them.
-  const applied = [], problems = [];
+  const applied = [], problems = [], notice = methodsNotice(batch);
+  batch = withoutMethods(batch);
   try {
     let early;
     ({ instance, productRoot, limits: early } = liveTeam(teamRoot, instanceRoot));
@@ -73,8 +74,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const pending = undelivered(instance, archivedAll);
     need(!pending, pending, 'PREVIOUS_BATCH_UNDELIVERED');
     const archived = ticketsOf(archivedRecords);
-    const bundle = verifiedMethods(), choices = methodChoices(bundle);
-    DRAFT_CHECKS.form({ batch, archived, choices });
+    DRAFT_CHECKS.form({ batch, archived });
     const plan = planChecksOf({ instance, tickets: batch.tickets, productRoot, commands: batch.verificationCommands });
     if (plan.refusal?.code === PLAN_REFUSED) problems.push(new Refusal(plan.refusal.reason, plan.refusal.code)); else need(!plan.refusal, plan.refusal?.reason);
     DRAFT_CHECKS.lessons({ instance, batch });
@@ -157,11 +157,10 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     // Decision 10: the ceiling is computed, never chosen. The engine stops dispatching at 80% of it.
     const run = runOf({ batch, limits, first, runId }), ceiling = run.budgetCeilingTokens, allPaths = [...new Set(batch.tickets.flatMap(ticket => ticket.paths))].sort();
     const inputs = batch.tickets.map((ticket, i) => inputOf(ticket, { batch, profile, wrappers, product, productRoot, searchScript: searchScriptOf(resolve(teamRoot)), limits, allPaths, gitCommands: gitCommands[i], resumedPaths: plans[i]?.paths,
-      ranBefore: ran[i].count ? { runs: ran[i].runs, count: ran[i].count, replan: ticket.replan } : null, pkg: packages[i], bundle, choices, rules }));
+      ranBefore: ran[i].count ? { runs: ran[i].runs, count: ran[i].count, replan: ticket.replan } : null, pkg: packages[i], rules }));
     // A ticket's text as the batch seals it: what a later batch compares to tell the same ticket (batch-check-only.mjs).
     const sealed = batch.tickets.map((ticket, i) => ({ id: ticket.id, title: ticket.title, goal: ticket.goal, acceptance: ticket.acceptance, commitMessage: ticket.commitMessage ?? `${ticket.id}: ${ticket.title}`, paths: ticket.paths, expectedPaths: inputs[i].proposal.expectedPaths, dependsOn: ticket.dependsOn ?? [], ...(ticket.sharedPaths ? { sharedPaths: ticket.sharedPaths } : {}), moves: ticket.moves ?? [], deletes: ticket.deletes ?? [], declared: declaredOf(ticket, batch.sensitivePaths), ...(ticket.origin ? { origin: ticket.origin } : {}), ...(ticket.readFirst ? { readFirst: ticket.readFirst } : {}),
-      // The receipt of each method injected into the frozen brief, or "none": what the PM chose, counted at settle.
-      methods: Object.fromEntries(Object.entries(ticket.methods).map(([duty, id]) => [duty, id === 'none' ? 'none' : selectMethods(bundle, methodCatalog(bundle), [id], duty, [id])[0].receipt])), ...(ticket.verificationCommands ? { verificationCommands: ticket.verificationCommands } : {}), ...(ticket.setupCommands ? { setupCommands: ticket.setupCommands } : {}), ...(ticket.lessons ? { lessons: ticket.lessons } : {}),
+      ...(ticket.verificationCommands ? { verificationCommands: ticket.verificationCommands } : {}), ...(ticket.setupCommands ? { setupCommands: ticket.setupCommands } : {}), ...(ticket.lessons ? { lessons: ticket.lessons } : {}),
       ...(packages[i] ? { package: { name: packages[i].name, dir: packages[i].dir, interfaces: packages[i].interfaces, ...(packages[i].conventions ? { conventions: { path: packages[i].conventions.path, digest: packages[i].conventions.digest } } : {}) } } : {}) }));
     const checks = batch.tickets.map((ticket, i) => (ticket.checkOnly ? checkOnlySource({ instance, head: product.head, ticket, plan: plans[i], sealed: sealed[i], commands: batch.verificationCommands, runs: ran[i].every }) : null));
     for (const check of checks) need(!check?.problem, check?.problem);
@@ -169,7 +168,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     // The engine skips the dependents of a ticket whose check failed: it gets the dependencies inside this batch, by each ticket's own id.
     const dependsOn = batch.tickets.map(ticket => dependsOnOf(batch.tickets, ticket));
     const freeze = async given => {
-      const frozen = await freezeRun({ inputs, run: given, teamRoot: instance, methodBundle: bundle, standingBatch: true, dependsOn, checkOnly: checks.map(Boolean) });
+      const frozen = await freezeRun({ inputs, run: given, teamRoot: instance, standingBatch: true, dependsOn, checkOnly: checks.map(Boolean) });
       compiled(frozen.errors);
       return frozen;
     };
@@ -232,7 +231,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     writeFileSync(join(instance, LAUNCH_FILE), script);
     writeFileSync(join(instance, BATCH_FILE), JSON.stringify(record, null, 2) + '\n', { flag: 'wx' });
     lease = null; opened = false; applied.length = 0;
-    return disposal.length ? { ...record, disposal } : record;
+    return { ...record, ...(disposal.length ? { disposal } : {}), ...notice };
   } catch (error) {
     const stuck = applied.reverse().filter(plan => !revertResume(productRoot, plan)).map(plan => plain(plan.patch));
     const note = stuck.length ? ` The patch ${stuck.join(', ')} was applied and could not be taken back out of the product work tree; discard what it changed before the next batch.` : '';

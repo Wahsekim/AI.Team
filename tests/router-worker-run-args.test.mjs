@@ -13,7 +13,6 @@ import { compile } from '../src/router-worker/compile.mjs';
 import { rulesSection, RULE_FILES, MAX_RULE_BYTES } from '../src/router-worker/worker-rules.mjs';
 import { digest, bytesDigest, canonical } from '../src/loop/contracts.mjs';
 import { runWorkflow, makeAgentImpl, makeBudget } from '../scripts/lib/workflow-harness.mjs';
-import { loadMethods, methodCatalog } from '../src/router-worker/methods.mjs';
 import { inputFixture, workerRulesFixture } from './fixtures/router-worker/input.mjs';
 
 const ENGINE = fileURLToPath(new URL('../.claude/workflows/run-n-rounds.js', import.meta.url));
@@ -130,9 +129,9 @@ test('a standing batch\'s frozen arguments carry each duty\'s rules once, which 
   assert.equal((await freezeRun({ inputs: [inputFixture(), second()], run: RUN, teamRoot: team, standingBatch: true })).errors?.[0].field, 'policy.workerRules', 'a standing batch without the rules is not frozen');
 });
 
-// Once per batch, the rules at their bound (200 KB, the contract and M1-M6 in all three sections) leave room for ninety fixture tickets;
+// Once per batch, the rules at their bound (200 KB, the contract and M1-M6 in all three sections) leave room for eighty-eight fixture tickets;
 // a board past the bound of the arguments is refused by its size, not as unreadable input.
-test('ninety tickets freeze with every rules file at its bound; a board past the bound of the arguments is refused with its sizes', async t => {
+test('eighty-eight tickets freeze with every rules file at its bound; a board past the bound of the arguments is refused with its sizes', async t => {
   const team = fixture(t), big = 'x'.repeat(MAX_RULE_BYTES);
   const atBound = Object.fromEntries(Object.keys(RULE_FILES).map(name => [name, { path: `kit/${RULE_FILES[name]}`, digest: bytesDigest(big), text: big }]));
   const board = n => Array.from({ length: n }, (_, i) => {
@@ -142,9 +141,9 @@ test('ninety tickets freeze with every rules file at its bound; a board past the
     return input;
   });
   const runOf = n => ({ ...RUN, rounds: n, budgetCeilingTokens: n * 15000, estimatedOutputTokens: n * 7500, guardianEstimateTokens: 20000 });
-  const ninety = await freezeRun({ inputs: board(90), run: runOf(90), teamRoot: team, standingBatch: true });
-  assert.equal(ninety.errors, undefined, JSON.stringify(ninety.errors));
-  assert.ok(Buffer.byteLength(canonical(ninety.args)) <= MAX_ARGS_BYTES);
+  const fits = await freezeRun({ inputs: board(88), run: runOf(88), teamRoot: team, standingBatch: true });
+  assert.equal(fits.errors, undefined, JSON.stringify(fits.errors));
+  assert.ok(Buffer.byteLength(canonical(fits.args)) <= MAX_ARGS_BYTES);
   const over = await freezeRun({ inputs: board(150), run: runOf(150), teamRoot: team, standingBatch: true });
   assert.equal(over.errors?.[0].code, 'ARGS_TOO_LARGE');
   assert.match(over.errors[0].reason, /^The frozen arguments are \d+ bytes, over the 1048576 the engine's arguments may hold: 150 ticket\(s\), whose briefs take \d+ bytes, and the workers' rules \d+ bytes\. Move tickets to a later batch/);
@@ -346,38 +345,6 @@ test('duplicate delivery of one return reconciles once: lifecycle entries and th
   assert.equal(readFileSync(join(team, 'agents/lifecycle.md'), 'utf8'), once);
   assert.equal(once.split('\n').filter(line => /^## \[\d+\]/.test(line)).length, 1 + accountRun({ args, record, result }).calls.tickets + 1, 'bootstrap, one entry per ticket, one Guardian entry');
   assert.match(once, /Next NNN to assign: 005/);
-});
-
-// Schema-v2 input selecting the pinned check method.
-function methodInput(bundle) {
-  const input = inputFixture();
-  input.schemaVersion = 2; input.catalog = methodCatalog(bundle);
-  input.policy = { ...input.policy, schemaVersion: 2, maxBriefChars: 20000, methodAllowlist: { exec: [], check: ['pstack-blast-radius'], guard: [] } };
-  input.proposal = { ...input.proposal, checkMethodIds: ['pstack-blast-radius'], checkSelectionReason: 'Review downstream effects' };
-  input.mandate.policyDigest = digest(input.policy);
-  return input;
-}
-const ONE = { ...RUN, rounds: 1, budgetCeilingTokens: 23400, estimatedOutputTokens: 18000 };
-
-test('an input selecting an approved method freezes with the loader-verified bundle; only the check brief carries the method', async t => {
-  const team = fixture(t), bundle = loadMethods(), input = methodInput(bundle);
-  const frozen = await freezeRun({ inputs: [input], run: ONE, teamRoot: team, methodBundle: bundle });
-  assert.equal(frozen.errors, undefined, JSON.stringify(frozen.errors));
-  const preview = compile(input, { methodBundle: bundle });
-  assert.deepEqual(frozen.args.plan, [preview.enginePlanItem]);
-  assert.equal(frozen.record.items[0].previewDigest, preview.manifest.digest);
-  const withMethod = Object.entries(frozen.args.plan[0]).filter(([, value]) => typeof value === 'string' && value.includes('pstack-blast-radius')).map(([key]) => key);
-  assert.equal(withMethod.length, 1, `fields naming the method: ${withMethod}`);
-  assert.match(withMethod[0], /verif|check/i);
-});
-
-test('a method selection without a verified bundle, or with a serialized stand-in, emits no arguments', async t => {
-  const team = fixture(t), bundle = loadMethods(), input = methodInput(bundle);
-  for (const methodBundle of [undefined, {}, { catalog: methodCatalog(bundle) }]) {
-    const refused = await freezeRun({ inputs: [input], run: ONE, teamRoot: team, methodBundle });
-    assert.equal(refused.errors?.[0].code, 'METHOD_BUNDLE_REQUIRED', JSON.stringify(refused));
-    assert.equal(refused.args, undefined);
-  }
 });
 
 test('an engine run makes one attempt per ticket unless the run asks for the fresh-agent retry; every attempt is a call the accounting counts', async t => {

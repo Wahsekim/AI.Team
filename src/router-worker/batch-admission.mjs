@@ -96,7 +96,7 @@ function withinOutput(batch, limits) {
   const ceiling = batch.tickets.length * allowance + share, stopLine = Math.floor(ceiling * 4 / 5), total = batch.tickets.reduce((sum, ticket) => sum + ticket.estimate.outputTokens, 0);
   need(5 * (total + share) < 4 * ceiling, `The tickets are estimated at ${total} output tokens; with the Guardian's share of ${share} that is ${total + share}, which reaches the engine's stop line of ${stopLine} (80% of the ceiling of ${ceiling}), where it stops dispatching and a check of written work is refused. Move tickets to a later batch, or split them into smaller tickets with "dependsOn" to keep their order. ${owner}`, 'BATCH_OUTPUT_OVER_STOP_LINE');
 }
-const checkForm = (batch, archived, choices) => checkBatch(batch, new Set(archived.map(entry => entry.id.toLowerCase())), choices);
+const checkForm = (batch, archived) => checkBatch(batch, new Set(archived.map(entry => entry.id.toLowerCase())));
 
 const plannedPaths = ticket => [...ticket.paths, ...(ticket.expectedPaths ?? [])];
 const reviewOf = (batch, review, authorization, history, routed) => reviewEstimate({ review, tickets: batch.tickets.map(ticket => ({ id: ticket.id, paths: plannedPaths(ticket), declared: declaredOf(ticket, batch.sensitivePaths) })), authorization, history, routed });

@@ -34,7 +34,7 @@ export const within = (path, grants) => grants.some(grant => grant.endsWith('/**
 // A boundary written before the state was recorded is closed unless a worker may write.
 export const stateOf = boundary => boundary.state ?? (Object.values(boundary.wrappers).some(entry => entry.writePaths?.length > 0) ? 'batch' : 'closed');
 
-export function armBoundary({ inputs, teamRoot, productRoot, hookPath, methodBundle }) {
+export function armBoundary({ inputs, teamRoot, productRoot, hookPath }) {
   try {
     need(canonicalDirectory(teamRoot) && canonicalDirectory(productRoot), 'Canonical existing team and product roots are required');
     let mode;
@@ -42,7 +42,7 @@ export function armBoundary({ inputs, teamRoot, productRoot, hookPath, methodBun
     // Only a disposable activated copy is written; a standing instance keeps its settings.
     need(mode?.status === 'activated-disposable-smoke', 'The team root is not an activated disposable copy');
     need(Array.isArray(inputs) && inputs.length >= 1 && inputs.length <= 300 && typeof hookPath === 'string' && isAbsolute(hookPath), 'inputs and an absolute hook path are required');
-    const frozen = inputs.map(input => parseJSON(canonical(input))), failed = frozen.map(input => compile(input, methodBundle ? { methodBundle } : {})).find(preview => preview.errors);
+    const frozen = inputs.map(input => parseJSON(canonical(input))), failed = frozen.map(input => compile(input)).find(preview => preview.errors);
     if (failed) return { errors: failed.errors };
     const policy = frozen[0].policy;
     need(frozen.every(input => digest(input.policy) === digest(policy)), 'Every ticket of one run must carry the same policy');

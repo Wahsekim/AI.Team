@@ -1,7 +1,0 @@
-{
-  "methodId": "pstack-blast-radius",
-  "adapterVersion": "blast-radius-check-v2",
-  "sourceCommit": "f99500fad55ea7f3fd1e54fc392364c0762321bc",
-  "renderedDigest": "sha256:99f90cd070763bb73c81a89b22c2762c938871437529d894710bb55c02794747",
-  "licenseRefs": ["agents/skill-packs/pstack/LICENSE"]
-}

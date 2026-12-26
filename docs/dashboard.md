@@ -394,6 +394,11 @@ them again: the last to-do then names a batch before the one the signal opened
 at. The order of the batches decides this. The times at which to-dos were asked
 or answered do not count. When the batch a to-do names is no longer in the
 history, its answer does not count either, and the kit asks once more.
+
+When the kit no longer computes the signal of an open to-do, `settle` closes the
+to-do: `doneAt` is set, and `withdrawn` gives the reason. It has no `quote` and
+no `outcomes`, because the owner did not answer it.
+
 When a signal with an open to-do is back in bounds, `ownerTodo` says so at every
 settle until the to-do is closed, with the line that closes it. When the records
 no longer say whether the signal is in bounds, `ownerTodo` says nothing about it

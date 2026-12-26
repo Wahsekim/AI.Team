@@ -18,7 +18,6 @@ import { freezeRun } from '../src/router-worker/run-args.mjs';
 import { observeIsolation } from '../src/router-worker/isolation.mjs';
 import { acquireLease, readLease, releaseLease } from '../src/router-worker/lease.mjs';
 import { digest, bytesDigest } from '../src/loop/contracts.mjs';
-import { loadMethods, methodCatalog } from '../src/router-worker/methods.mjs';
 import { inputFixture } from './fixtures/router-worker/input.mjs';
 
 const ENGINE = fileURLToPath(new URL('../.claude/workflows/run-n-rounds.js', import.meta.url));
@@ -151,21 +150,6 @@ test('a product leased to another host is refused and that lease is left alone',
   const theirs = acquireLease({ teamRoot: other, productRoot: f.product }).lease.digest;
   assert.equal(refusal(await f.prepare()).code, 'LEASE_HELD');
   assert.equal(readLease({ productRoot: f.product }).lease.digest, theirs); assert.equal(existsSync(f.launchFile), false);
-});
-
-test('an input selecting an approved method is prepared with the loader-verified bundle, by the module and by the CLI', async t => {
-  const bundle = loadMethods(), input = inputFixture();
-  input.schemaVersion = 2; input.catalog = methodCatalog(bundle);
-  input.policy = { ...input.policy, schemaVersion: 2, maxBriefChars: 20000, methodAllowlist: { exec: [], check: ['pstack-blast-radius'], guard: [] } };
-  input.proposal = { ...input.proposal, checkMethodIds: ['pstack-blast-radius'], checkSelectionReason: 'Review downstream effects' };
-  input.mandate.policyDigest = digest(input.policy);
-  const without = fixture(t);
-  assert.equal(refusal(await without.prepare({ inputs: [input] })).code, 'METHOD_BUNDLE_REQUIRED'); assert.equal(without.leased(), 'free');
-  const result = await fixture(t).prepare({ inputs: [input], methodBundle: bundle });
-  assert.equal(result.errors, undefined, JSON.stringify(result.errors)); assert.equal(result.stage, 'launch-prepared');
-  const f = fixture(t), file = join(f.base, 'run.json'); writeFileSync(file, JSON.stringify({ run: RUN, inputs: [input] }));
-  const cli = spawnSync(process.execPath, [CLI, 'prepare', file, '--team-root', f.team, '--product-root', f.product], { encoding: 'utf8' });
-  assert.equal(cli.status, 0, cli.stderr);
 });
 
 test('CLI prepares from RUN.json, exits 2 on refusal and 1 on usage', t => {

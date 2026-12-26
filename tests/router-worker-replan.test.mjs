@@ -205,9 +205,9 @@ test('the briefs of a ticket that never ran are the briefs the kit wrote before 
   const input = inputFixture({ standing: true }), { renderedBriefs } = compile(input, { standingBatch: true });
   // A standing brief says that the workers' rules files follow it; without that line each brief is the pinned one, byte for byte.
   assert.deepEqual(compile(input, { standingBatch: true }).manifest.briefDigests, {
-    exec: 'sha256:55cf1906c5b617267f3ce46622285239357e04c1f06751c27051d2dd7c2744e7', check: 'sha256:24af0040263616a8c287d854e72dbd00759628cfd534a2f6c54b15820b93cb6f' });
+    exec: 'sha256:9adfd37b85cab1eee21317607a50c6f98868adc4fd217bb8a12cf79b82f81b7f', check: 'sha256:5d0510f6059b4d05f2ae5d6b52ce636bed5a84331324f5def32a53f62cdb61ef' });
   const withoutRules = brief => brief.replace(`${RULES_NOTE}\n`, '');
   assert.deepEqual({ exec: bytesDigest(withoutRules(renderedBriefs.exec)), check: bytesDigest(withoutRules(renderedBriefs.check)) }, {
-    exec: 'sha256:cc2017467d1fbe3b227cd1630c0bd36ac2109431239601b1925539c6c2688f77', check: 'sha256:1e8073160a464c80c3354b78532ca8ea9cd1dcebe486f0dacb6e2a823a60bdc1' });
+    exec: 'sha256:51c0ee1cd8f642fb3619202f0edc5c14d1ae2551f3166b5cfdbcd3fbaad9c310', check: 'sha256:989c2dc5d9ef82e8a6f918127ca3541e20e32c93e988569f02991049866fdf01' });
   for (const brief of Object.values(renderedBriefs)) assert.doesNotMatch(brief, /ranBefore|replan/);
 });

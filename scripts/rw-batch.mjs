@@ -5,7 +5,7 @@
 //   opens the write boundary. Prints the batch record and writes rw-batch-launch.js, the engine with the record's `args`
 //   in it. --receipt prints only the run id, the record's digest and path, what the PM tells the owner, the launch
 //   script's path, whether a live smoke is on record for this kit and Claude Code (rw-smoke.mjs), and the next step.
-// BATCH.json: {"tickets": [{"id", "title", "goal", "acceptance": [...], "paths": [...], "estimate": {"execTokens", "checkTokens", "reworkTokens", "outputTokens"}, "methods": {"check": "<method id>" | "none"}}],
+// BATCH.json: {"tickets": [{"id", "title", "goal", "acceptance": [...], "paths": [...], "estimate": {"execTokens", "checkTokens", "reworkTokens", "outputTokens"}}],
 //              "verificationCommands": [...], "sensitivePaths": [...], "nextLifecycleNumber"?: n, "runId"?, "date"?}
 // abort --instance <instance-root>
 //   Clears a batch that will not be run, or what a "before" that died left behind. Also ends a review; the periodic review a
@@ -129,6 +129,7 @@ import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { draftRefusals } from '../src/router-worker/batch-draft.mjs';
+import { methodsNotice } from '../src/router-worker/batch-form.mjs';
 import { BATCH_FILE, LAUNCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, ARCHIVE } from '../src/router-worker/batch-files.mjs';
 import { beforeBatch } from '../src/router-worker/batch.mjs';
 import { commitBatch } from '../src/router-worker/batch-commit.mjs';
@@ -195,7 +196,7 @@ if (process.argv[2] === 'plan-check') {
   // The product root, as before finds it; a profile that cannot be read leaves only the rules that need it out.
   let productRoot; try { productRoot = JSON.parse(readFileSync(join(resolve(root), 'profiles/team-mode.json'), 'utf8')).spec?.project?.productRoot; } catch { productRoot = undefined; }
   const checks = runPlanChecks(draft.tickets, loaded.config, typeof productRoot === 'string' ? productRoot : undefined, resolve(root), draft.verificationCommands);
-  print({ planChecks: checks, ...(briefs ? { briefs } : {}), ...(review ? { review } : {}), ...(notChecked ? { notChecked } : {}) });
+  print({ planChecks: checks, ...(briefs ? { briefs } : {}), ...(review ? { review } : {}), ...(notChecked ? { notChecked } : {}), ...methodsNotice(draft) });
   for (const line of refusedLines(checks)) console.error(`${REFUSED} ${line}`);
   await leave(refusals.length || refusedLines(checks).length ? 1 : 0);
 }
@@ -387,6 +388,6 @@ const SHOWN = 5, shortChanges = ({ previous, added, removed }) => {
 const receiptOf = record => ({ runId: record.runId, digest: record.digest, record: join(instanceRoot, BATCH_FILE), ceiling: record.ceiling, scriptPath: join(instanceRoot, LAUNCH_FILE),
   ...(record.startedAsIs ? { startedAsIs: true, preexisting: record.preexisting } : {}), ...(record.runsAgain ? { runsAgain: record.runsAgain } : {}),
   ...(record.tickets.some(ticket => ticket.resume) ? { resumes: record.tickets.filter(ticket => ticket.resume).map(ticket => ({ ticket: ticket.id, patch: ticket.resume.patch })) } : {}),
-  ...(hintLines(record.planChecks).length ? { planHints: hintLines(record.planChecks) } : {}), reviewEstimate: record.reviewEstimate, triggerChanges: shortChanges(record.triggerChanges), outsideCommits: record.outsideCommits, ...(record.notVouchedFor ? { notVouchedFor: record.notVouchedFor.note } : {}), smoke: smokeLine(smokeFor({ instance: instanceRoot })),
+  ...(hintLines(record.planChecks).length ? { planHints: hintLines(record.planChecks) } : {}), reviewEstimate: record.reviewEstimate, triggerChanges: shortChanges(record.triggerChanges), outsideCommits: record.outsideCommits, ...(record.notVouchedFor ? { notVouchedFor: record.notVouchedFor.note } : {}), smoke: smokeLine(smokeFor({ instance: instanceRoot })), ...(record.notice ? { notice: record.notice } : {}),
   next: `Call the Workflow tool with ${JSON.stringify({ scriptPath: join(instanceRoot, LAUNCH_FILE) })} and no args, then: rw-batch.mjs after RESULT.json --instance <instance-root> --receipt` });
 print(result.errors || !others.includes('--receipt') ? result : receiptOf(result));

@@ -21,7 +21,7 @@ file). The PM cuts the branch the owner named, for example
 Then, from the team's root:
 
 ```sh
-node kit/scripts/rw-smoke.mjs plan --instance . [--command "<cmd>"] [--method <id|none>] [--sensitive <path> ...]
+node kit/scripts/rw-smoke.mjs plan --instance . [--command "<cmd>"] [--sensitive <path> ...]
 ```
 
 `plan` writes `SMOKE-BATCH.json`: one ticket, `SMOKE-<n>`, that writes a new
@@ -37,9 +37,7 @@ Security required in the same way. An earlier kit wrote the note as
 `docs/kit-smoke/migrations/session-note-<stamp>.md`. A `SMOKE-<n>` ticket that
 writes only a note of either name does not count toward the periodic review and
 is not held by a due one. A ticket that writes any other file counts as a
-business ticket, whatever its id. The check method of the
-catalog is on by default, so method injection runs live; `--method none` turns
-it off. The verification command is the first confirmed one, or `--command`.
+business ticket, whatever its id. The verification command is the first confirmed one, or `--command`.
 The sensitive paths come from the newest archived batch, or `--sensitive`.
 `plan` refuses a team that is not live, an open batch, a product root that is
 not the top of a Git repository, the product's default branch and an empty

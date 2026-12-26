@@ -62,11 +62,16 @@ export function checkItem(input) {
 
 // A closed decision keeps the owner's words and the outcome of each item; nothing else holds them.
 // One the kit superseded has the numbers of the to-dos that took its place instead: the owner gave it no answer.
-function closing({ quote, outcomes, supersededBy, ...rest }, doneAt) {
+// One the kit withdrew has the reason: its question no longer stands.
+function closing({ quote, outcomes, supersededBy, withdrawn, ...rest }, doneAt) {
   const item = checkItem(rest), given = quote !== undefined || outcomes !== undefined
   if (supersededBy !== undefined) {
     if (given || doneAt === null || !Array.isArray(supersededBy) || !supersededBy.length || !supersededBy.every(isNumber)) throw new Error('supersededBy must list to-do numbers, on a closed to-do with no quote and no outcomes')
     return { ...item, supersededBy }
+  }
+  if (withdrawn !== undefined) {
+    if (given || doneAt === null || !text(withdrawn)) throw new Error('withdrawn must be text, on a closed to-do with no quote and no outcomes')
+    return { ...item, withdrawn }
   }
   if (given && (item.kind !== 'decision' || doneAt === null)) throw new Error('only a closed decision has quote and outcomes')
   if (item.kind !== 'decision' || doneAt === null) return item

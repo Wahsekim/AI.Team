@@ -322,9 +322,9 @@ function estimateOf(plan) {
   } catch { return unavailable('the task data of the frozen brief is not JSON') }
 }
 
-// The kit method before injected per duty, or "none"; a batch opened before the kit recorded them has no entry.
+// The kit method per duty, or "none", as an earlier kit recorded it; null for a batch that records none.
 function methodsOf(spec) {
-  if (!spec.methods) return unavailable('not recorded: the batch opened before the kit recorded methods')
+  if (!spec.methods) return null
   return available(Object.entries(spec.methods).map(([duty, choice]) => ({ duty, id: choice === 'none' ? 'none' : choice.id })), 'batch.json tickets[].methods')
 }
 

@@ -486,10 +486,11 @@ names, and refuses the batch, naming the condition, when one does not hold:
 - the product HEAD is that batch's `productHead`;
 - the ticket as this batch seals it equals the ticket that batch sealed
   (title, goal, acceptance, commit message, paths, expected paths,
-  `dependsOn`, `sharedPaths`, declared risk, methods, lessons, package, its
+  `dependsOn`, `sharedPaths`, declared risk, lessons, package, its
   own verification commands), and the batch's verification commands are the
   same. `resume`, `replan`, `earlierRuns` and `continues` are not compared,
-  nor `readFirst`, which only an exec call reads; the estimate is not sealed;
+  nor `readFirst`, which only an exec call reads, nor the `methods` an earlier
+  kit sealed; the estimate is not sealed;
 - the patch changes exactly the paths that batch recorded as the ticket's
   changes; and once every resumed patch is applied, those paths hold, as Git
   would record them, the entries that close sealed. A patch edited since it

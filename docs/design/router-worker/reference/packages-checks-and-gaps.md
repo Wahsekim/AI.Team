@@ -281,7 +281,7 @@ for nothing else. `plan-check` reports each
 ticket the compiler refuses. In a draft of several tickets it puts the id of a
 ticket the sentence does not name in brackets after the compiler's sentence, so its line begins with the
 sentence of `before` and is longer by that id. A refusal that reads the batch or
-the team (its policy, baseline or catalog) is the same for every ticket: it is
+the team (its policy or baseline) is the same for every ticket: it is
 reported once and carries no id. The size it gives for the
 engine's arguments counts what each ticket depends on and its check-only mark,
 as `before` counts them. `plan-check` judges with the limits `before`

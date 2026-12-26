@@ -6,7 +6,6 @@ export const WINDOW = 5;
 export const TOKEN_RISE = 0.5;
 export const REVIEW_RISE = 0.2;
 export const FIRST_PASS_DROP = 0.2;
-export const METHOD_STREAK_BOUND = 2;
 export const CONTEXT_RISE = 0.05;
 
 const sum = (list, of) => list.reduce((total, item) => total + of(item), 0);
@@ -40,22 +39,6 @@ function compared(history, usable, figure, what) {
 const indexesOf = (runs, usable) => runs.flatMap((run, index) => usable(run) ? [index] : []);
 const freshOf = (indexes, from) => indexes.filter(index => index >= from).length;
 const windowBasis = usable => (history, from) => ({ size: WINDOW, fresh: freshOf(indexesOf(history, usable).slice(-WINDOW), from) });
-
-const methodChosen = run => run.batch.tickets.some(ticket => Object.values(ticket?.methods ?? {}).some(choice => choice !== 'none'));
-const methodRecorded = run => Array.isArray(run.batch.tickets) && run.batch.tickets.some(ticket => ticket?.methods);
-const METHOD = {
-  id: 'method-not-selected',
-  // A streak grows by one with each batch; its length is not news.
-  worse: () => false,
-  // Open only while the last METHOD_STREAK_BOUND + 1 recording batches chose none.
-  basis: (history, from) => ({ size: METHOD_STREAK_BOUND + 1, fresh: freshOf(indexesOf(history, methodRecorded).slice(-(METHOD_STREAK_BOUND + 1)), from) }),
-  read(history) {
-    const recorded = history.filter(methodRecorded);
-    if (!recorded.length) return unknown('no batch records the method choice of its tickets');
-    const streak = recorded.length - 1 - recorded.findLastIndex(methodChosen);
-    return reading({ value: streak, bound: METHOD_STREAK_BOUND, breached: streak > METHOD_STREAK_BOUND, detail: `no ticket chose a method in the last ${streak} batch(es) that record the choice` });
-  },
-};
 
 // The Guardian runs once per run whatever the batch holds, so its tokens are set against runs; the other duties against committed tickets.
 const per = duty => duty === 'guard' ? 'run' : 'ticket';
@@ -196,7 +179,7 @@ const dispatchRow = role => ({
 });
 const DISPATCH_ROWS = UPKEEP_ROLES.map(dispatchRow);
 
-const rowsOf = history => [METHOD, ...dutiesOf(history).map(tokensRow), ...turnDuties(history).map(turnsRow), UNVERIFIED, NOT_METERED, REVIEW, FIRST_PASS, ...contextKeys(history).map(contextRow), ...DISPATCH_ROWS];
+const rowsOf = history => [...dutiesOf(history).map(tokensRow), ...turnDuties(history).map(turnsRow), UNVERIFIED, NOT_METERED, REVIEW, FIRST_PASS, ...contextKeys(history).map(contextRow), ...DISPATCH_ROWS];
 
 // One signal at one run, from its reading there and what was open after the run before. `open` is what the next run starts from.
 function judged(row, found, prior, runId) {

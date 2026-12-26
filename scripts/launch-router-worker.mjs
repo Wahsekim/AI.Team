@@ -16,7 +16,6 @@ import { prepareLaunch, closeLaunch } from '../src/router-worker/launch.mjs';
 import { settleLaunch } from '../src/router-worker/launch-settle.mjs';
 import { nextCall, DISPATCH_LOG, PLACEHOLDER } from '../src/router-worker/dispatch.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
-import { loadMethods, MethodError } from '../src/router-worker/methods.mjs';
 
 const [command, file, teamFlag, team, productFlag, product] = process.argv.slice(2);
 const USAGE = 'usage: node scripts/launch-router-worker.mjs prepare RUN.json --team-root <activated copy> --product-root <product-root>   (RUN.json: {"run": {...}, "inputs": [...]})\n'
@@ -78,18 +77,9 @@ if (command === 'close' && file === '--team-root' && teamFlag && (process.argv.l
   process.exitCode = 1;
 } else {
   const request = readJSON(file) ?? null;
-  const needsMethods = Array.isArray(request?.inputs) && request.inputs.some(input => input?.schemaVersion === 2
-    && (input.catalog?.methods?.length || input.proposal?.checkMethodIds?.length));
-  let result;
-  try {
-    result = request && typeof request === 'object'
-      ? await prepareLaunch({ inputs: request.inputs, run: request.run, teamRoot: resolve(team), productRoot: resolve(product),
-        hookPath: fileURLToPath(new URL('./hooks/rw-write-boundary.mjs', import.meta.url)),
-        gateHookPath: fileURLToPath(new URL('./hooks/rw-dispatch-gate.mjs', import.meta.url)), manifest: launchManifest, ...(needsMethods ? { methodBundle: loadMethods() } : {}) })
-      : { errors: [{ code: 'LAUNCH_REFUSED', field: 'launch', reason: 'RUN.json is not readable JSON' }] };
-  } catch (error) {
-    if (!(error instanceof MethodError)) throw error;
-    result = { errors: [error.finding] };
-  }
-  print(result);
+  print(request && typeof request === 'object'
+    ? await prepareLaunch({ inputs: request.inputs, run: request.run, teamRoot: resolve(team), productRoot: resolve(product),
+      hookPath: fileURLToPath(new URL('./hooks/rw-write-boundary.mjs', import.meta.url)),
+      gateHookPath: fileURLToPath(new URL('./hooks/rw-dispatch-gate.mjs', import.meta.url)), manifest: launchManifest })
+    : { errors: [{ code: 'LAUNCH_REFUSED', field: 'launch', reason: 'RUN.json is not readable JSON' }] });
 }

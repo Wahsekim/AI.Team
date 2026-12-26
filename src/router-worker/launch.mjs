@@ -21,12 +21,12 @@ const CLOSE_UNRESOLVED = ['usage-settlement', 'retry-journal', 'work-quality'];
 const UNRESOLVED = ['owner-attendance', 'launch-manifest-preflight', 'in-run-admission', 'bash-writes'];
 const refuse = reason => ({ errors: [{ code: 'LAUNCH_REFUSED', field: 'launch', reason }] });
 
-export async function prepareLaunch({ inputs, run, teamRoot, productRoot, hookPath, gateHookPath, methodBundle, manifest }) {
+export async function prepareLaunch({ inputs, run, teamRoot, productRoot, hookPath, gateHookPath, manifest }) {
   if (typeof teamRoot !== 'string' || typeof productRoot !== 'string') return refuse('Team and product roots are required');
   const launchPath = join(teamRoot, LAUNCH_FILE);
   if (lstatSync(launchPath, { throwIfNoEntry: false })) return refuse('This copy was already prepared for a launch; an activated copy is used once');
   // Freezing writes nothing, so an invalid run is refused before the lease is taken.
-  const freeze = frozenRun => freezeRun({ inputs, run: frozenRun, teamRoot, ...(methodBundle ? { methodBundle } : {}) });
+  const freeze = frozenRun => freezeRun({ inputs, run: frozenRun, teamRoot });
   let frozen = await freeze(run), launchManifest = run?.launchManifestDigest === undefined ? 'absent' : 'supplied';
   if (frozen.errors) return frozen;
   // The manifest is taken of the arguments without its own digest, then the run is frozen again with it.
@@ -41,7 +41,7 @@ export async function prepareLaunch({ inputs, run, teamRoot, productRoot, hookPa
   const lease = acquired.lease.digest;
   let prepared = false;
   try {
-    const armed = armBoundary({ inputs, teamRoot, productRoot, hookPath, ...(methodBundle ? { methodBundle } : {}) });
+    const armed = armBoundary({ inputs, teamRoot, productRoot, hookPath });
     if (armed.errors) return armed;
     const dispatch = frozen.record.dispatch;
     if (dispatch === 'main-session') { const gate = armGate({ teamRoot, hookPath: gateHookPath }); if (gate.errors) return gate; }
