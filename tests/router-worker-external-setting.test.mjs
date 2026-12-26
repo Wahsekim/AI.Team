@@ -29,6 +29,7 @@ test('a missing file gives the defaults: on for the three kit reviewers, with bo
   assert.deepEqual(readSetting(temp(t)), { setting: DEFAULT_SETTING });
   assert.deepEqual([DEFAULT_SETTING.schemaVersion, DEFAULT_SETTING.enabled, DEFAULT_SETTING.roles], [1, true, ['security', 'architect', 'code']]);
   assert.ok(DEFAULT_SETTING.timeoutSeconds >= TIMEOUT_SECONDS.min && DEFAULT_SETTING.timeoutSeconds <= TIMEOUT_SECONDS.max);
+  assert.equal(DEFAULT_SETTING.maxPromptBytes, 600000);
   assert.ok(DEFAULT_SETTING.maxPromptBytes >= PROMPT_BYTES.min && DEFAULT_SETTING.maxPromptBytes <= PROMPT_BYTES.max);
 });
 

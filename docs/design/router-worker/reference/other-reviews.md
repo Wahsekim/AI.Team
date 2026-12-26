@@ -399,7 +399,7 @@ review <id>, attempt <n>`. The ledger gets one `OUTSIDE REVIEW <id>
 decisions 15 and 16. `profiles/external-reviewer.json` holds exactly
 `schemaVersion` 1, `enabled`, `roles` (reviewers of the kit, each once),
 `timeoutSeconds` (60 to 3600, default 900) and `maxPromptBytes` (100,000 to
-1,200,000, default 400,000); the numbers are provisional until the fixtures
+1,200,000, default 600,000); the numbers are provisional until the fixtures
 of decision 24 set them. A missing file means these defaults, with `enabled`
 true. Install, the mode switch into Router/Worker mode and `pin-kit.sh` write
 the defaults when the file is missing, never overwrite one, and print a line
