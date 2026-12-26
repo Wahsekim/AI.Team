@@ -298,6 +298,18 @@ test('a copy of the roster seed that fails or is interrupted leaves no roster', 
   }
 })
 
+test('the roster seed is copied into a file the migration created itself, never over one already there', async () => {
+  await withLegacy(async ({ old, next }) => {
+    await rm(join(old, 'agents/roster.md'))
+    const bin = join(dirname(old), 'bin'), seen = join(dirname(old), 'seen')
+    await write(bin, { cp: `#!/bin/bash\ncase "$*" in *roster.template.md*) [ -f "\${!#}" ] && [ ! -s "\${!#}" ] && echo own > "${seen}" ;; esac\nexec /bin/cp "$@"\n` })
+    await exec('chmod', ['+x', join(bin, 'cp')])
+    await exec('bash', [MIGRATE, old, next], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } })
+    assert.equal(await readFile(seen, 'utf8'), 'own\n')
+    assert.deepEqual(await rosterFiles(next), ['roster.md'])
+  })
+})
+
 test('a roster path that is no regular file is refused before anything is written, and left as it is', async () => {
   for (const [side, kind] of [['next', 'directory'], ['next', 'dangling link'], ['old', 'directory'], ['old', 'dangling link']]) {
     await withLegacy(async roots => {

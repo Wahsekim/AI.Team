@@ -211,7 +211,7 @@ fi
 # The team is moved as it is, and its owner switches it afterwards. Without a roster in place bootstrap would set up a new team.
 if [ ! -f "$NEW/agents/roster.md" ]; then
   mkdir -p "$NEW/agents" || failmig "mkdir: directory for agents/roster.md failed"
-  ROSTER_TMP="$NEW/agents/roster.md.render-tmp.$$"
+  ROSTER_TMP=$(mktemp "$NEW/agents/roster.md.render-tmp.XXXXXX") || failmig "seed: temporary file beside agents/roster.md failed"
   cp "$NEW/kit/agents/roster.template.md" "$ROSTER_TMP" || failmig "seed: copy of kit/agents/roster.template.md failed"
   if [ -n "$PROJECT_NAME" ]; then
     PN="$PROJECT_NAME" perl -0pi -e 's/\{\{PROJECT_NAME[^}]*\}\}/$ENV{PN}/g' "$ROSTER_TMP" || failmig "seed: PROJECT_NAME substitution failed in agents/roster.md"
