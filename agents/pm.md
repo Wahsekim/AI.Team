@@ -277,8 +277,9 @@ Recalibration protocol: 1 data point = bias-up note; 2+ same-shape data points
 - WHEN a brief's shape has no precedent THEN add the novelty buffer and mark
   `Tier-table coverage: full | partial | novel` in the brief.
 - WHEN a brief sources acceptance criteria from an audit/spec document older
-  than the last completed batch THEN embed the stale-finding pre-flight
-  (Mandatory Brief Line 4).
+  than the last completed batch THEN embed a stale-finding pre-flight: 1-2
+  narrow greps the worker runs FIRST to verify each criterion is still unfixed;
+  already-fixed → mark and skip, implement the rest.
 
 ### Direct-verify (exceptional)
 
