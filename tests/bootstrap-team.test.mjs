@@ -37,28 +37,81 @@ async function withKit(fn) {
 }
 
 const ROUTER_WORKER = ['--mode', 'router-worker']
-// The deprecated specialist path, which a root with no team takes only when asked, and the only one a single-root layout has.
-const SPECIALIST = ['--mode', 'specialist', '--allow-deprecated-specialist']
 const run = async (root, ...flags) => (await exec('bash', [SCRIPT, ...ROUTER_WORKER, ...flags, root])).stdout
-const runSpecialist = async (root, ...flags) => (await exec('bash', [SCRIPT, ...SPECIALIST, ...flags, root])).stdout
+// A root that has a team is run again with no mode; it is the only run a single-root layout has.
+const rerun = async (root, ...flags) => (await exec('bash', [SCRIPT, ...flags, root])).stdout
+const ROSTER = '# Roster of {{PROJECT_NAME}}\n\n| Role id | Role file |\n|---|---|\n| builder | agents/builder.md |\n'
+const withTeam = (layout, fn) => layout(async root => {
+  await mkdir(join(root, 'agents'), { recursive: true })
+  await writeFile(join(root, 'agents/roster.md'), ROSTER)
+  return await fn(root)
+})
+const LAYOUTS = [['two-root', fn => withInstance(fn), 'kit/'], ['single-root', fn => withKit(fn), '']]
 const exists = p => access(p).then(() => true, () => false)
 
-test('fresh run instantiates all seeds and substitutes provided values', async () => {
-  await withKit(async root => {
-    const out = await runSpecialist(root, '--project-name', 'StockUp', '--product-repo', '/abs/product')
-    assert.match(out, /RESULT: INSTANTIATED-PENDING-INTERVIEW/, 'ask:first_start placeholders remain, so the verdict must say the interview is pending')
-    for (const target of ['charter.md', 'profiles/project.md', 'profiles/stack.md', 'agents/roster.md', 'agents/_shared/verify-discipline.md']) {
-      assert.ok(await exists(join(root, target)), `${target} missing`)
-    }
-    const charter = await readFile(join(root, 'charter.md'), 'utf8')
-    assert.match(charter, /# StockUp - AI Team Charter/)
-    const project = await readFile(join(root, 'profiles/project.md'), 'utf8')
-    assert.match(project, /name: "StockUp"/)
-    assert.match(project, /repo: "\/abs\/product"/)
-    assert.match(project, /\{\{ISSUE_TRACKER/, 'unrelated placeholders stay for the PM interview')
-    const claude = await readFile(join(root, 'CLAUDE.md'), 'utf8')
-    assert.match(claude, /`start StockUp`/)
+for (const [name, layout, seeds] of LAYOUTS) {
+  test(`${name} root that has a team: missing seeds are instantiated with the values given, and its roster is kept`, async () => {
+    await withTeam(layout, async root => {
+      const out = await rerun(root, '--project-name', 'StockUp', '--product-repo', '/abs/product')
+      assert.match(out, /RESULT: INSTANTIATED-PENDING-INTERVIEW/, 'ask:first_start placeholders remain, so the verdict must say the interview is pending')
+      for (const target of ['charter.md', 'profiles/project.md', 'profiles/stack.md', 'agents/_shared/verify-discipline.md']) {
+        assert.ok(await exists(join(root, target)), `${target} missing`)
+      }
+      assert.equal(await readFile(join(root, 'agents/roster.md'), 'utf8'), ROSTER)
+      assert.match(await readFile(join(root, 'charter.md'), 'utf8'), /# StockUp - AI Team Charter/)
+      const project = await readFile(join(root, 'profiles/project.md'), 'utf8')
+      assert.match(project, /name: "StockUp"/)
+      assert.match(project, /repo: "\/abs\/product"/)
+      assert.match(project, /\{\{ISSUE_TRACKER/, 'unrelated placeholders stay for the PM interview')
+      assert.match(await readFile(join(root, 'CLAUDE.md'), 'utf8'), /`start StockUp`/)
+    })
   })
+
+  test(`${name} root that has a team: a second run changes nothing, and an owner's edit is preserved`, async () => {
+    await withTeam(layout, async root => {
+      await rerun(root, '--project-name', 'X')
+      await writeFile(join(root, 'profiles/project.md'), 'HUMAN EDITED\n')
+      const before = await snapshot(root), out = await rerun(root, '--project-name', 'DIFFERENT')
+      assert.match(out, /SKIP - charter\.md: already instantiated/)
+      assert.equal(await snapshot(root), before)
+    })
+  })
+
+  test(`${name} root that has a team: a missing mandatory seed fails with nothing written, and an instantiated target satisfies the check`, async () => {
+    await withTeam(layout, async root => {
+      await rm(join(root, seeds, 'profiles/stack.template.md'))
+      const before = await snapshot(root)
+      await assert.rejects(exec('bash', [SCRIPT, root]), e => {
+        assert.equal(e.code, 1); assert.match(e.stdout, /mandatory seed (kit\/)?profiles\/stack\.template\.md missing/)
+        assert.match(e.stdout, /RESULT: BOOTSTRAP-FAILED/); return true
+      })
+      assert.equal(await snapshot(root), before)
+      await mkdir(join(root, 'profiles'), { recursive: true })
+      await writeFile(join(root, 'profiles/stack.md'), '# Stack already instantiated\n')
+      assert.match(await rerun(root), /RESULT: INSTANTIATED-PENDING-INTERVIEW/)
+    })
+  })
+}
+
+test('a root that has a team needs no roster seed, and the open questions of its own roster count', async () => {
+  await withTeam(withInstance, async root => {
+    await stripInterviewPlaceholders(root)
+    await rm(join(root, 'kit/agents/roster.template.md'))
+    assert.match(await rerun(root), /RESULT: PENDING-STAFFING/)
+    await writeFile(join(root, 'agents/roster.md'), `${ROSTER}{{BUILDER_MODEL | ask:first_start}}\n`)
+    assert.match(await rerun(root), /TODO - agents\/roster\.md: 1 ask:first_start[^]*RESULT: INSTANTIATED-PENDING-INTERVIEW/)
+  })
+})
+
+test('a run on an earlier team says what it is and what its owner does next; a live Router/Worker team is told nothing of it', async () => {
+  const told = /WARN - mode: .*an earlier team.*team-mode\.mjs switch rw REQUEST\.json/
+  await withTeam(withInstance, async root => {
+    assert.match(await rerun(root), told)
+    assert.match(await run(root), told)
+    await writeFile(join(root, 'profiles/team-mode.json'), '{"mode": "router-worker", "status": "live"}\n')
+    assert.doesNotMatch(await rerun(root), /earlier team/)
+  })
+  await withTeam(withKit, async root => assert.match(await rerun(root), /WARN - mode: .*an earlier team.*migrate-to-instance\.sh.*switch rw/))
 })
 
 test('browser-access.md is created only with --ui', async () => {
@@ -91,8 +144,8 @@ test('never overwrites human edits', async () => {
 })
 
 test('--dry-run writes nothing', async () => {
-  await withKit(async root => {
-    const out = await runSpecialist(root, '--dry-run', '--project-name', 'Z')
+  await withTeam(withKit, async root => {
+    const out = await rerun(root, '--dry-run', '--project-name', 'Z')
     assert.match(out, /DRY-RUN/)
     assert.ok(!(await exists(join(root, 'charter.md'))))
     const claude = await readFile(join(root, 'CLAUDE.md'), 'utf8')
@@ -332,9 +385,6 @@ const KIT_ONLY = {
   'agents/lessons.template.md': '# Lessons Index\n',
   'memory/pm.template.md': '# PM Memory\n',
   'pm-decisions.template.md': '# PM Decisions for {{PROJECT_NAME}}\n',
-  'agents/backend.md': '# Backend - backend\n\n## Base Agent\n\nsynthetic\n\n## Project Overlay\n\n{{PROJECT_NAME}} rules.\n',
-  'agents/qa.md': '# QA - qa\n\n## Base Agent\n\nsynthetic\n',
-  'agents/templates.md': '# Brief templates\n',
 }
 
 async function withInstance(fn) {
@@ -479,8 +529,8 @@ test('two-root bootstrap creates .ignore and the settings file when absent, and 
 })
 
 test('ADR 0009: single-root bootstrap still works and is reported as legacy', async () => {
-  await withKit(async root => {
-    const out = await runSpecialist(root, '--project-name', 'StockUp')
+  await withTeam(withKit, async root => {
+    const out = await rerun(root, '--project-name', 'StockUp')
     assert.match(out, /WARN - layout: legacy single-root/)
     assert.match(out, /RESULT: INSTANTIATED-PENDING-INTERVIEW/)
     assert.ok(!(await exists(join(root, 'kit.lock'))))
@@ -507,44 +557,14 @@ test('ADR 0009: a missing ledger seed is a broken kit, not a silent skip', async
   })
 })
 
-test('ADR 0009: --roles instantiates role files into the instance, verbatim and once', async () => {
-  await withInstance(async root => {
-    const before = await snapshot(join(root, 'kit'))
-    const out = await runSpecialist(root, '--project-name', 'X', '--roles', 'backend,qa')
-    assert.match(out, /DONE - agents\/backend\.md: copied from kit\/agents\/backend\.md/)
-    assert.equal(await readFile(join(root, 'agents/backend.md'), 'utf8'), KIT_ONLY['agents/backend.md'])
-    assert.ok(await exists(join(root, 'agents/qa.md')))
-    await writeFile(join(root, 'agents/qa.md'), 'PROJECT QA\n')
-    assert.match(await runSpecialist(root, '--roles', 'qa'), /SKIP - agents\/qa\.md: already present/)
-    assert.equal(await readFile(join(root, 'agents/qa.md'), 'utf8'), 'PROJECT QA\n')
-    assert.equal(await snapshot(join(root, 'kit')), before)
-  })
-})
-
-test('ADR 0009: --roles rejects non-role files, unknown roles, unsafe names and legacy roots', async () => {
-  await withInstance(async root => {
-    for (const roles of ['templates', 'nobody', '../charter', 'backend,,qa', 'Backend']) {
-      await assert.rejects(exec('bash', [SCRIPT, ...SPECIALIST, '--roles', roles, root]), e => {
-        assert.equal(e.code, 1, roles); assert.match(e.stdout, /RESULT: BOOTSTRAP-FAILED/, roles); return true
-      })
-    }
-    assert.ok(!(await exists(join(root, 'agents/templates.md'))))
-  })
-  await withKit(async root => {
-    await assert.rejects(exec('bash', [SCRIPT, ...SPECIALIST, '--roles', 'backend', root]), e => {
-      assert.match(e.stdout, /FAIL - args: --roles needs a two-root instance/); return true
-    })
-  })
-})
-
 test('ADR 0009: a single-root bootstrap seeds missing ledgers from their templates; absent seeds are skipped', async () => {
-  await withKit(async root => {
+  await withTeam(withKit, async root => {
     await writeFile(join(root, 'agents/lifecycle.template.md'), '# Lifecycle seed {{ROLE_ID}}\n')
     await mkdir(join(root, 'memory'), { recursive: true })
     await writeFile(join(root, 'memory/pm.template.md'), '# PM Memory seed\n')
     await writeFile(join(root, 'pm-decisions.md'), 'EXISTING\n')
     await writeFile(join(root, 'pm-decisions.template.md'), '# seed\n')
-    const out = await runSpecialist(root, '--project-name', 'X')
+    const out = await rerun(root, '--project-name', 'X')
     assert.equal(await readFile(join(root, 'agents/lifecycle.md'), 'utf8'), '# Lifecycle seed {{ROLE_ID}}\n')
     assert.equal(await readFile(join(root, 'memory/pm.md'), 'utf8'), '# PM Memory seed\n')
     assert.equal(await readFile(join(root, 'pm-decisions.md'), 'utf8'), 'EXISTING\n', 'an existing ledger is never overwritten')
@@ -554,24 +574,31 @@ test('ADR 0009: a single-root bootstrap seeds missing ledgers from their templat
   })
 })
 
-test('specialist mode is deprecated: a root with no team gets a Router/Worker team, and a specialist one only when asked twice', async () => {
+test('a root with no team gets a Router/Worker team, which a single-root layout cannot hold', async () => {
   await withInstance(async root => {
-    const bare = await exec('bash', [SCRIPT, '--project-name', 'X', root])
-    assert.match(bare.stdout, /RESULT: INSTANTIATED-PENDING-INTERVIEW .*no delivery role is hired/)
-    assert.equal(await exists(join(root, 'agents/roster.md')), false, 'no specialist roster is seeded')
-    for (const flags of [['--mode', 'specialist'], ['--roles', 'backend']]) await assert.rejects(exec('bash', [SCRIPT, ...flags, root]), e => {
-      assert.equal(e.code, 1); assert.match(e.stdout, /specialist mode is deprecated \(ADR 0010, amended 2026-12-16\); --mode specialist --allow-deprecated-specialist still staffs/); return true
-    })
-    assert.equal(await exists(join(root, 'agents/roster.md')), false)
-    assert.match(await runSpecialist(root), /WARN - mode: specialist mode is deprecated .*staffed because --allow-deprecated-specialist was given/)
-    const again = await exec('bash', [SCRIPT, root])
-    assert.doesNotMatch(again.stdout, /BOOTSTRAP-FAILED|deprecated/, 'a root that has a team is run again as before, with no flag')
-    assert.match((await exec('bash', [SCRIPT, '--roles', 'backend', root])).stdout, /agents\/backend\.md/, 'and still hires a role')
+    assert.match(await rerun(root, '--project-name', 'X'), /RESULT: INSTANTIATED-PENDING-INTERVIEW .*no delivery role is hired/)
+    assert.equal(await exists(join(root, 'agents/roster.md')), false, 'no roster is seeded')
   })
   await withKit(async root => {
-    await assert.rejects(exec('bash', [SCRIPT, root]), e => {
-      assert.equal(e.code, 1); assert.match(e.stdout, /FAIL - mode: a new team is a Router\/Worker team, which needs a two-root instance .*--allow-deprecated-specialist still staffs/); return true
+    const before = await snapshot(root)
+    for (const flags of [[], ROUTER_WORKER]) await assert.rejects(exec('bash', [SCRIPT, ...flags, root]), e => {
+      assert.equal(e.code, 1); assert.match(e.stdout, /FAIL - (mode|args): .*needs a two-root instance/); assert.doesNotMatch(e.stdout, /specialist/); return true
     })
-    assert.equal(await exists(join(root, 'agents/roster.md')), false)
+    assert.equal(await snapshot(root), before)
   })
 })
+
+for (const [flags, line] of [[['--mode', 'specialist'], /FAIL - args: --mode must be router-worker \(got 'specialist'\)/],
+  [['--mode', 'specialist', '--allow-deprecated-specialist'], /FAIL - args: --mode must be router-worker/],
+  [['--allow-deprecated-specialist'], /FAIL - args: unknown flag '--allow-deprecated-specialist'/],
+  [['--roles', 'backend'], /FAIL - args: unknown flag '--roles'/]]) {
+  test(`the removed ${flags.join(' ')} is refused with nothing written, with a team or without one`, async () => {
+    for (const layout of [withInstance, withKit, fn => withTeam(withInstance, fn)]) await layout(async root => {
+      const before = await snapshot(root)
+      await assert.rejects(exec('bash', [SCRIPT, ...flags, root]), e => {
+        assert.equal(e.code, 1); assert.match(e.stdout, line); assert.match(e.stdout, /RESULT: BOOTSTRAP-FAILED/); return true
+      })
+      assert.equal(await snapshot(root), before)
+    })
+  })
+}

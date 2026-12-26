@@ -1,5 +1,5 @@
 // The command-exit hook (PostToolUse and PostToolUseFailure, matcher Bash) in a team's settings: added by the switch into
-// Router/Worker mode and by scripts/install-team-hooks.mjs, removed by the switch back. The team's other hooks are kept.
+// Router/Worker mode and by scripts/install-team-hooks.mjs. The team's other hooks are kept.
 export const EXIT_HOOK = 'scripts/hooks/rw-command-exit.mjs';
 const EVENTS = ['PostToolUse', 'PostToolUseFailure'];
 const MATCHER = 'Bash';
@@ -17,14 +17,3 @@ export const hasExitHook = (settings, hookPath) => EVENTS.every(event => (settin
 
 export const withExitHook = (settings, hookPath) => ({ ...settings, hooks: { ...settings.hooks,
   ...Object.fromEntries(EVENTS.map(event => [event, [...withoutOurs(settings.hooks?.[event] ?? []), entryFor(hookPath)]])) } });
-
-export function withoutExitHook(settings) {
-  if (!EVENTS.some(event => (settings.hooks?.[event] ?? []).some(holdsOurs))) return settings;
-  const nextHooks = Object.fromEntries(Object.entries(settings.hooks).flatMap(([event, entries]) => {
-    if (!EVENTS.includes(event) || !entries.some(holdsOurs)) return [[event, entries]];
-    const kept = withoutOurs(entries);
-    return kept.length ? [[event, kept]] : [];
-  }));
-  const { hooks, ...rest } = settings;
-  return Object.keys(nextHooks).length ? { ...rest, hooks: nextHooks } : rest;
-}

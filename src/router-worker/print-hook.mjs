@@ -1,5 +1,5 @@
 // The large-output hook (PostToolUse, matcher Bash|Read) in a team's settings: added by the switch into Router/Worker
-// mode and by scripts/install-team-hooks.mjs, removed by the switch back. The team's other hooks are kept.
+// mode and by scripts/install-team-hooks.mjs. The team's other hooks are kept.
 export const PRINT_HOOK = 'scripts/hooks/pm-large-output.mjs';
 const EVENT = 'PostToolUse';
 const MATCHER = 'Bash|Read';
@@ -35,11 +35,3 @@ export function hasPrintHook(settings, hookPath) {
 }
 
 export const withPrintHook = (settings, hookPath) => ({ ...settings, hooks: { ...settings.hooks, [EVENT]: [...withoutOurs(settings.hooks?.[EVENT] ?? []), entryFor(hookPath)] } });
-
-export function withoutPrintHook(settings) {
-  const entries = settings.hooks?.[EVENT] ?? [];
-  if (!entries.some(holdsOurs)) return settings;
-  const { [EVENT]: _, ...otherHooks } = settings.hooks, kept = withoutOurs(entries), { hooks, ...rest } = settings;
-  const nextHooks = kept.length ? { ...otherHooks, [EVENT]: kept } : otherHooks;
-  return Object.keys(nextHooks).length ? { ...rest, hooks: nextHooks } : rest;
-}

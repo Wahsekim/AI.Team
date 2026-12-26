@@ -636,7 +636,7 @@ else
       case "$line" in *'main session'*) RF="$KIT/agents/$RID.md" ;; esac
     fi
     if [ "$TWO_ROOT" = 1 ] && [ ! -s "$RF" ] && [ -s "$KIT/agents/$RID.md" ]; then
-      RC_FAILS="$RC_FAILS $RID(agents/$RID.md not-instantiated:run-bootstrap---roles)"
+      RC_FAILS="$RC_FAILS $RID(agents/$RID.md not-instantiated:copy-it-from-kit/agents)"
     elif [ ! -s "$RF" ]; then
       RC_FAILS="$RC_FAILS $RID(agents/$RID.md missing-or-empty)"
     else
@@ -931,15 +931,15 @@ else
   fail "review-triggers" "$(printf '%s' "$RT_OUT" | head -1 | cut -c1-400)"
 fi
 
-# ------------- check 8b: specialist mode is deprecated (ADR 0010, amended 2026-12-16)
-# A WARN, never a FAIL: a specialist team keeps working until its owner switches it.
-# Not during a switch, whose journal says the team is between modes; a Router/Worker profile that is not live is a draft beside a specialist team.
+# ------------- check 8b: a team of an earlier kit; its mode was removed (ADR 0010, amended 2026-12-26)
+# A WARN, never a FAIL: an earlier team keeps working until its owner switches it.
+# Not during a switch, whose journal says the team is between modes; a Router/Worker profile that is not live is a draft beside an earlier team.
 TM_FILE="$ROOT/profiles/team-mode.json"
 if [ "$DEPLOYED" = 1 ] && [ -f "$ROOT/agents/roster.md" ] && [ ! -f "$ROOT/holiday/.switch-in-progress.json" ] \
   && ! { grep -qE '"mode"[[:space:]]*:[[:space:]]*"router-worker"' "$TM_FILE" 2>/dev/null && grep -qE '"status"[[:space:]]*:[[:space:]]*"live"' "$TM_FILE" 2>/dev/null; }; then
   TM_HOW="the owner switches it with node kit/scripts/team-mode.mjs switch rw REQUEST.json (docs/design/router-worker/mode-switch.md)"
   [ "$TWO_ROOT" = 1 ] || TM_HOW="move it to an instance root with scripts/migrate-to-instance.sh first (ADR 0009); the owner then switches it with team-mode.mjs switch rw REQUEST.json"
-  warn "team-mode" "specialist mode is deprecated and gets no new feature (ADR 0010, amended 2026-12-16); $TM_HOW"
+  warn "team-mode" "this is an earlier team, not a Router/Worker one; its mode was removed from the kit (ADR 0010, amended 2026-12-26); $TM_HOW"
 fi
 
 # ------------- check 8c: the external-reviewer setting (ADR 0012, decision 15); a missing file means the defaults

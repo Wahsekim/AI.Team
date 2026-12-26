@@ -10,7 +10,7 @@ import { outsideNow } from '../src/router-worker/outside-commits.mjs';
 import { headAtStart } from '../src/router-worker/lease.mjs';
 import { outsideBrief, judgeOutside, periodicDue } from '../src/router-worker/review-periodic.mjs';
 import { stayAwake, AS_SESSION } from './support/awake.mjs';
-import { git, fixture } from './fixtures/router-worker/standing-team.mjs';
+import { git, fixture, wentBack } from './fixtures/router-worker/standing-team.mjs';
 import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, codeReviewed, setStart } from './fixtures/router-worker/review.mjs';
 
 stayAwake();
@@ -108,7 +108,7 @@ test('the start is the commit the product was on at the switch, and a packed tea
   assert.equal(f.apply().errors, undefined);
   const start = profileOf(f).reviewsFrom;
   assert.equal(start.commit, head);
-  assert.equal(f.apply('specialist', {}).errors, undefined);
+  wentBack(f);
   byHand(f, 'migrations/between.sql');
   assert.equal(f.apply('router-worker', {}).errors, undefined);
   assert.deepEqual(profileOf(f).reviewsFrom, start, 'a commit made while the team was packed is counted');

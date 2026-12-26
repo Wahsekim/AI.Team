@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { exitEntry, checkExitsOf, exitNotes } from '../src/router-worker/command-exit.mjs';
-import { EXIT_HOOK, hasExitHook, withExitHook, withoutExitHook } from '../src/router-worker/exit-hook.mjs';
+import { EXIT_HOOK, hasExitHook, withExitHook } from '../src/router-worker/exit-hook.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 
 const HOOK = fileURLToPath(new URL('../scripts/hooks/rw-command-exit.mjs', import.meta.url));
@@ -104,7 +104,4 @@ test('the command-exit hook is registered under PostToolUse and PostToolUseFailu
   assert.deepEqual(added.hooks, { PostToolUse: [other, ours], Stop: [other], PostToolUseFailure: [other, ours] });
   assert.equal(hasExitHook(added, path), true); assert.deepEqual(withExitHook(added, path), added, 'not doubled');
   assert.equal(hasExitHook({ hooks: { PostToolUse: [ours] } }, path), false, 'both events are needed');
-  assert.deepEqual(withoutExitHook(added), { model: 'x', hooks: { PostToolUse: [other], Stop: [other], PostToolUseFailure: [other] } });
-  assert.deepEqual(withoutExitHook(withExitHook({ model: 'x' }, path)), { model: 'x' });
-  const plain = { model: 'x' }; assert.equal(withoutExitHook(plain), plain, 'nothing to remove: the settings are returned as they are');
 });

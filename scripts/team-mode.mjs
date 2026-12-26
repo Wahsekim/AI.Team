@@ -45,7 +45,7 @@ const USAGE = {
   acknowledge: 'acknowledge <escalation id> --instance <instance-root>   (the open escalations are in reviews/escalations.jsonl)',
   setup: 'setup <SETUP.json> --instance <instance-root>   (SETUP.json: {"commands": [...every setup command of the next batch]}; confirmed for that batch only)',
   boundary: 'boundary --instance <instance-root>   (rebuilds the write boundary of a live Router/Worker team when it is missing or was changed; confirmed like a switch)',
-  switch: 'switch <specialist|router-worker|rw> [REQUEST.json] [--instance <instance-root>] [--product-root <product-root>]   (run from the instance root; REQUEST.json defaults to {}: {"spec"?: {...}, "limits"?: {...}}; confirmed by typing a code at an interactive terminal)',
+  switch: 'switch <router-worker|rw> [REQUEST.json] [--instance <instance-root>] [--product-root <product-root>]   (run from the instance root; REQUEST.json defaults to {}: {"spec"?: {...}, "limits"?: {...}}; confirmed by typing a code at an interactive terminal)',
   recover: 'switch recover [--instance <instance-root>]   (rolls back an interrupted switch)',
   install: 'install REQUEST.json [--instance <instance-root>] [--product-root <product-root>]   (installs the Router/Worker team of an instance bootstrapped with --mode router-worker; REQUEST.json from: team-mode.mjs request; confirmed like a switch)',
   preview: 'preview <spec.json>   (never activates a team)',
@@ -117,7 +117,7 @@ if (process.argv[2] === 'boundary') {
   finish(rearmBoundary({ ...common, confirm: proposal.digest, atTerminal: true }), true);
 }
 
-// switch <specialist|router-worker|rw> [REQUEST.json] [--instance <root>] [--product-root <product>]
+// switch <router-worker|rw> [REQUEST.json] [--instance <root>] [--product-root <product>]
 //   Prints the proposal. At an interactive terminal it then asks for the proposal's code and switches when it is
 //   typed; anywhere else it changes nothing (exit 2). A session that runs commands without a terminal cannot confirm.
 //   Defaults: the request {}, the current folder as instance, the product_repo_path of its profiles/project.md.
@@ -130,7 +130,8 @@ if (process.argv[2] === 'switch' || process.argv[2] === 'install') {
   const to = mode === 'rw' ? 'router-worker' : mode, recover = to === 'recover';
   const file = !recover && tail[0] && !tail[0].startsWith('--') ? tail[0] : null;
   const options = flags(file ? tail.slice(1) : tail, recover ? ['--instance'] : ['--instance', '--product-root']);
-  if (!options || (!recover && !['specialist', 'router-worker'].includes(to)) || (install && !file)) {
+  if (to === 'specialist') console.error('The switch to specialist mode was removed (ADR 0010, amended 2026-12-26); files packed under holiday/specialist stay on disk.');
+  if (!options || (!recover && to !== 'router-worker') || (install && !file)) {
     console.error(usage('switch', 'recover', 'install'));
     process.exit(1);
   }
@@ -145,10 +146,9 @@ if (process.argv[2] === 'switch' || process.argv[2] === 'install') {
   const result = request === null ? { errors: [{ code: 'SWITCH_REFUSED', field: 'switch', reason: 'REQUEST.json is not readable JSON' }] }
     : proposeSwitch(common);
   if (result.errors) finish(result, false);
-  if (to === 'specialist') writeSync(2, 'NOTE: specialist mode is deprecated (ADR 0010, amended 2026-12-16). This switch stays as the way back and as a recovery step; a team is meant to work in Router/Worker mode.\n');
-  typedAtTerminal(result, install ? 'install this Router/Worker team' : `switch this team from ${result.from} to ${result.to}`);
+  typedAtTerminal(result, install ? 'install this Router/Worker team' : 'switch this earlier team to Router/Worker mode');
   const switched = switchMode({ ...common, confirm: result.digest, atTerminal: true });
-  if (!switched.errors && to === 'router-worker') {
+  if (!switched.errors) {
     // The switch is done; a missing setting file means the defaults, so a failed write is said, not fatal.
     let line; try { line = installSetting(instanceRoot); } catch (error) { line = `WARN - profiles/external-reviewer.json could not be written (${error.code ?? error.message}); the defaults apply while it is missing`; }
     writeSync(1, line + '\n');

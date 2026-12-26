@@ -11,7 +11,7 @@ read-only checkout in `kit/`, pinned by `kit.lock`.
 
 | Root | Holds | Written by this team |
 |---|---|---|
-| `.` (instance) | `charter.md`, `profiles/`, `agents/roster.md`, `agents/pm.local.md`, hired role files `agents/<role_id>.md`, ledgers, `memory/`, `messages/`, `decisions/`, `.claude/` | yes |
+| `.` (instance) | `charter.md`, `profiles/`, `agents/roster.md`, `agents/pm.local.md`, role files `agents/<role_id>.md`, ledgers, `memory/`, `messages/`, `decisions/`, `.claude/` | yes |
 | `kit/` | role seeds, `agents/pm.md`, shared rules, templates, docs, scripts, engine source, methodologies | never |
 
 ## Path Rule
@@ -29,8 +29,8 @@ Run kit scripts from this folder and pass it as the root:
 - Never create, edit or delete anything under `kit/`. A kit change is made in
   the kit's own repository and arrives here as a pin update.
 - Never copy a kit file into this folder to edit it. The one exception is a
-  hired role's file: `kit/scripts/bootstrap-team.sh --roles <role_id> .` copies
-  it here once, and from then on the instance copy is this project's.
+  role's file: the install of the team puts it here once, and from then on the
+  instance copy is this project's.
 - This team's band rows and extra PM rules go in `agents/pm.local.md`, read
   right after `kit/agents/pm.md`. The charter and the kit's PM Rules win on
   conflict; a band row there replaces the kit row of the same tier.

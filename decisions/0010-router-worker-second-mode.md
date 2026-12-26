@@ -641,6 +641,24 @@ mode is deprecated, closed for new teams, and none of its code is removed.
 This amends decision 4: the mode of a new team is no longer a choice made at
 bootstrap.
 
+**Note of 2026-12-26: specialist mode is removed.** The owner decided to delete
+the mode. The wording of this note has not been ratified. It replaces what the
+section above keeps of the mode, and in decisions 1, 4 and 5 the choice of the
+mode and the way back to it.
+
+- `bootstrap-team.sh` no longer takes `--mode specialist`,
+  `--allow-deprecated-specialist` or `--roles`. A root that has a team is run
+  again with no mode: its files are kept, missing seeds are instantiated, and
+  nobody is staffed.
+- `team-mode.mjs switch specialist` is removed. `switch rw` stays as the one-way
+  conversion of an earlier team, which it packs under `holiday/specialist/`. A
+  packed team stays on disk, and no command restores it.
+- An earlier team keeps working. The validator still warns (`team-mode`) and
+  never fails it for its mode.
+- `switch recover` still undoes a switch in either direction that an earlier kit
+  left interrupted, and `switch rw` still brings back a Router/Worker team that
+  an earlier kit packed.
+
 ### 2026-12-26: the output allowance goes by the size of the ticket
 
 Status: Accepted (owner decision given in session on 2026-12-26).

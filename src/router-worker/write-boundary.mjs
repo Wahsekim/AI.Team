@@ -1,10 +1,10 @@
-import { readFileSync, writeFileSync, lstatSync, statSync, realpathSync, readlinkSync, rmSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, lstatSync, statSync, realpathSync, readlinkSync, mkdirSync } from 'node:fs';
 import { join, resolve, dirname, basename, relative, isAbsolute, sep } from 'node:path';
 import { canonical, digest, parseJSON } from '../loop/contracts.mjs';
 import { compile } from './compile.mjs';
-import { withTodoHook, withoutTodoHook } from './todo-hook.mjs';
-import { withExitHook, withoutExitHook } from './exit-hook.mjs';
-import { withPrintHook, withoutPrintHook } from './print-hook.mjs';
+import { withTodoHook } from './todo-hook.mjs';
+import { withExitHook } from './exit-hook.mjs';
+import { withPrintHook } from './print-hook.mjs';
 import { SEARCH_SCRIPT, BARE, SEARCH_WORDS } from './search.mjs';
 
 // Runtime write boundary of one Router/Worker run. Arming freezes, per wrapper,
@@ -74,7 +74,7 @@ export function armBoundary({ inputs, teamRoot, productRoot, hookPath }) {
 
 const oursHook = hook => /[\\/]rw-write-boundary\.mjs"$/.test(hook?.command ?? '');
 // Why the team's settings cannot carry the hook; null when they can. Checked before a switch touches anything.
-export function settingsGap(teamRoot, { hooksNeeded = true } = {}) {
+export function settingsGap(teamRoot) {
   const stat = lstatSync(join(teamRoot, SETTINGS), { throwIfNoEntry: false });
   if (stat) {
     if (!stat.isFile()) return `${SETTINGS} is not a regular file (a symbolic link is not followed)`;
@@ -84,13 +84,14 @@ export function settingsGap(teamRoot, { hooksNeeded = true } = {}) {
     if (!plain(settings) || (hooks !== undefined && !plain(hooks)) || !['PreToolUse', 'UserPromptSubmit', 'PostToolUse', 'PostToolUseFailure'].every(listed))
       return `${SETTINGS} is not a JSON object with hooks in the documented shape`;
   }
-  if (hooksNeeded) for (const file of [SETTINGS, '.claude/settings.local.json']) {
+  for (const file of [SETTINGS, '.claude/settings.local.json']) {
     try { if (JSON.parse(readFileSync(join(teamRoot, file), 'utf8'))?.disableAllHooks) return `${file} disables all hooks; the write limits could not be enforced`; } catch { /* absent or unreadable: not this check */ }
   }
   return null;
 }
-function teamSettings(teamRoot, hooksNeeded) {
-  need(settingsGap(teamRoot, { hooksNeeded }) === null, settingsGap(teamRoot, { hooksNeeded }));
+function teamSettings(teamRoot) {
+  const gap = settingsGap(teamRoot);
+  need(gap === null, gap);
   const path = join(teamRoot, SETTINGS);
   return { path, settings: lstatSync(path, { throwIfNoEntry: false }) ? JSON.parse(readFileSync(path, 'utf8')) : {} };
 }
@@ -109,7 +110,7 @@ export function standBoundary({ teamRoot, productRoot, wrappers, hookPath, todoH
   need(DUTIES.every(duty => typeof wrappers?.[duty] === 'string' && wrappers[duty]) && new Set(DUTIES.map(duty => wrappers[duty])).size === DUTIES.length, 'One wrapper per duty is required');
   const gap = [hookPath, todoHookPath, exitHookPath, printHookPath].map(hookGap).find(Boolean);
   need(!gap, gap);
-  const { path, settings } = teamSettings(teamRoot, true), existing = settings.hooks?.PreToolUse ?? [];
+  const { path, settings } = teamSettings(teamRoot), existing = settings.hooks?.PreToolUse ?? [];
   const body = { schemaVersion: 1, state: 'closed', productRoot, wrappers: Object.fromEntries(DUTIES.map(duty => [wrappers[duty], { duty, writePaths: [], commands: [] }])) };
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(join(teamRoot, BOUNDARY_FILE), JSON.stringify({ ...body, digest: digest(body) }, null, 2) + '\n');
@@ -167,21 +168,6 @@ export function reviewBoundary({ teamRoot, runId, reviewers, periodic = false })
   const body = reviewBody({ productRoot: open.productRoot, teamRoot: realpathSync(teamRoot), runId, periodic, suspended: periodic ? undefined : suspendedOf(open), workers, reviewers });
   writeFileSync(join(teamRoot, BOUNDARY_FILE), JSON.stringify({ ...body, digest: digest(body) }, null, 2) + '\n');
   return { digest: digest(body) };
-}
-
-function withoutGuard(settings, existing) {
-  const { PreToolUse, ...otherHooks } = settings.hooks, { hooks, ...rest } = settings, kept = withoutOurs(existing);
-  const nextHooks = kept.length ? { ...otherHooks, PreToolUse: kept } : otherHooks;
-  return Object.keys(nextHooks).length ? { ...rest, hooks: nextHooks } : rest;
-}
-// The team leaves Router/Worker mode: the hooks are unregistered and the boundary removed. Other settings stay.
-export function dropBoundary({ teamRoot }) {
-  rmSync(join(teamRoot, BOUNDARY_FILE), { force: true });
-  const { path, settings } = teamSettings(teamRoot, false), existing = settings.hooks?.PreToolUse ?? [];
-  const unguarded = existing.some(holdsOurs) ? withoutGuard(settings, existing) : settings, next = withoutPrintHook(withoutExitHook(withoutTodoHook(unguarded)));
-  if (next === settings) return;
-  // A settings file that held nothing but our hooks is removed with them.
-  if (Object.keys(next).length) writeFileSync(path, JSON.stringify(next, null, 2) + '\n'); else rmSync(path);
 }
 
 export function readBoundary(projectDir) {

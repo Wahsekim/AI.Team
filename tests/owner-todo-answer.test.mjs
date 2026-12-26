@@ -164,11 +164,12 @@ test('a paste that holds marker lines of its own, or a line too long to be a clo
   assert.equal(item(inst, 1).doneAt, null)
 })
 
-test('removing the hook from a team\'s settings keeps the hooks it shared an entry with, and every other setting', async () => {
-  const { withTodoHook, withoutTodoHook } = await import('../src/router-worker/todo-hook.mjs')
-  const foreign = { type: 'command', command: 'echo audit' }, ours = { type: 'command', command: 'node "/kit/scripts/hooks/owner-todo-answer.mjs"' }
-  assert.deepEqual(withoutTodoHook({ hooks: { UserPromptSubmit: [{ hooks: [foreign, ours] }], Stop: [] } }), { hooks: { UserPromptSubmit: [{ hooks: [foreign] }], Stop: [] } })
-  assert.deepEqual(withoutTodoHook(withTodoHook({ model: 'x' }, '/kit/scripts/hooks/owner-todo-answer.mjs')), { model: 'x' })
+test('registering the hook again replaces an old registration and keeps the hooks it shared an entry with, and every other setting', async () => {
+  const { withTodoHook } = await import('../src/router-worker/todo-hook.mjs')
+  const foreign = { type: 'command', command: 'echo audit' }, ours = { type: 'command', command: 'node "/old/kit/scripts/hooks/owner-todo-answer.mjs"' }, path = '/kit/scripts/hooks/owner-todo-answer.mjs'
+  const added = { hooks: [{ type: 'command', command: `node "${path}"` }] }
+  assert.deepEqual(withTodoHook({ hooks: { UserPromptSubmit: [{ hooks: [foreign, ours] }], Stop: [] } }, path), { hooks: { UserPromptSubmit: [{ hooks: [foreign] }, added], Stop: [] } })
+  assert.deepEqual(withTodoHook(withTodoHook({ model: 'x' }, path), path), { model: 'x', hooks: { UserPromptSubmit: [added] } })
 })
 
 test('each line the dashboard shows to close a to-do closes it through the hook', t => {

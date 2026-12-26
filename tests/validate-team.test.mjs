@@ -105,9 +105,9 @@ test('complete deployment passes --mode deployment with DEPLOYMENT-STRUCTURALLY-
     const { code, out } = await runValidator(root, '--mode', 'deployment')
     assert.equal(code, 0, out)
     assert.match(out, /DEPLOYMENT-STRUCTURALLY-COMPLETE/)
-    assert.match(out, /WARN - team-mode: specialist mode is deprecated and gets no new feature .*migrate-to-instance\.sh first .*team-mode\.mjs switch rw REQUEST\.json/, 'a specialist team is warned, never failed; a single-root one is sent to the migration first')
+    assert.match(out, /WARN - team-mode: this is an earlier team, not a Router\/Worker one; its mode was removed .*migrate-to-instance\.sh first .*team-mode\.mjs switch rw REQUEST\.json/, 'an earlier team is warned, never failed; a single-root one is sent to the migration first')
     await mkdir(join(root, 'holiday'), { recursive: true }); await writeFile(join(root, 'holiday/.switch-in-progress.json'), '{}')
-    assert.doesNotMatch((await runValidator(root, '--mode', 'deployment')).out, /team-mode: specialist mode is deprecated/, 'a team in the middle of a switch is not told to switch')
+    assert.doesNotMatch((await runValidator(root, '--mode', 'deployment')).out, /WARN - team-mode/, 'a team in the middle of a switch is not told to switch')
   })
 })
 
@@ -1025,7 +1025,7 @@ test('ADR 0009: a wrapper-dispatched role needs its role file in the instance, n
   await withFixture(noRole, async root => {
     const { code, out } = await runValidator(root, '--mode', 'deployment')
     assert.equal(code, 1, out)
-    assert.match(out, /FAIL - roster-contract: .*builder\(agents\/builder\.md not-instantiated:run-bootstrap---roles\)/)
+    assert.match(out, /FAIL - roster-contract: .*builder\(agents\/builder\.md not-instantiated:copy-it-from-kit\/agents\)/)
   })
 })
 

@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { draftRequest } from '../src/router-worker/request.mjs';
 import { proposeLimits, changeLimits, DEFAULT_LIMITS } from '../src/router-worker/switch.mjs';
 import { acquireLease, releaseLease, readLease } from '../src/router-worker/lease.mjs';
-import { fixture, CLI } from './fixtures/router-worker/standing-team.mjs';
+import { fixture, wentBack, CLI } from './fixtures/router-worker/standing-team.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 
 const refusal = result => result.errors?.[0];
@@ -60,7 +60,7 @@ test('the request is drafted from the team\'s own profile with the ADR\'s staffi
   assert.equal(other.profiles.exec.model, 'sonnet'); assert.equal(other.project.ui, true);
 });
 
-test('a specialist team is switched to Router/Worker mode with the request the interview generates', t => {
+test('an earlier team is switched to Router/Worker mode with the request the interview generates', t => {
   const f = fixture(t, { specialist: true }); interviewed(f);
   for (const path of ['agents/backend.md', '.claude/agents/tag-list-fixture-backend.md']) rmSync(join(f.root, path));
   const drafted = draftRequest({ teamRoot: f.kit, instanceRoot: f.root });
@@ -148,7 +148,7 @@ process.stdout.write(JSON.stringify(changeLimits(${JSON.stringify({ ...twice, at
   assert.match(f.read('pm-decisions.md'), /LIMITS CHANGED: attemptsPerTicket 1 -> 2; .*typed at an interactive terminal/);
 });
 
-test('changed limits go on holiday and come back with the team', t => {
+test('a packed team comes back with the limits last changed, and its switch line binds them', t => {
   const f = fixture(t, { specialist: true }), stored = () => JSON.parse(f.read('profiles/team-mode.json')).limits;
   f.apply();
   for (const limits of [{ outputAllowanceBySize: { S: 20000 } }, { attemptsPerTicket: 2 }]) {
@@ -156,7 +156,7 @@ test('changed limits go on holiday and come back with the team', t => {
     assert.equal(changeLimits({ ...change, confirm: proposeLimits(change).digest, atTerminal: true }).errors, undefined); }
   const changed = { ...DEFAULT_LIMITS, attemptsPerTicket: 2, outputAllowanceBySize: { S: 20000, M: 57000, L: 135000 } };
   assert.deepEqual(stored(), changed, 'a later change of one limit keeps the earlier change of another');
-  f.apply('specialist', {}); assert.deepEqual(f.propose('router-worker', {}).limits, changed);
+  wentBack(f); assert.deepEqual(f.propose('router-worker', {}).limits, changed);
   assert.equal(f.apply('router-worker', {}).errors, undefined); assert.deepEqual(stored(), changed);
   assert.match(f.read('pm-decisions.md').trim().split('\n').at(-1), new RegExp(`MODE SWITCH: from specialist to router-worker; .*; limits ${digest(stored())}\\.$`), 'the team that comes back is bound to the limits it brings');
 });

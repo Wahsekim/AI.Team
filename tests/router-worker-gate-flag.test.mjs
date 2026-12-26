@@ -7,14 +7,14 @@ import { join } from 'node:path';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { BATCH_FILE } from '../src/router-worker/batch-files.mjs';
 import { proposeLimits } from '../src/router-worker/switch.mjs';
-import { fixture, git, beforeBatch, passing } from './fixtures/router-worker/standing-team.mjs';
+import { fixture, wentBack, git, beforeBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 
 const refusal = result => result.errors?.[0];
 const passes = () => ({ ok: true, verdict: 'DEPLOYMENT-STRUCTURALLY-COMPLETE (injected)' });
 const NOT_COMPLETED = /gate path is not completed.*ADR 0010, decision 15/;
 const profileOf = f => JSON.parse(f.read('profiles/team-mode.json'));
 
-test('the switch proposes and writes the gate path off; a request that turns it on is refused; it survives holiday and back', t => {
+test('the switch proposes and writes the gate path off; a request that turns it on is refused; a packed team comes back with it off', t => {
   const f = fixture(t, { specialist: true }), apply = (to, request) => f.apply(to, request, undefined, { validate: passes });
   assert.equal(f.propose().gatePath, false, 'shown in the proposal the owner confirms');
   assert.equal(f.propose('router-worker', { spec: f.spec, gatePath: false }).gatePath, false);
@@ -29,7 +29,7 @@ test('the switch proposes and writes the gate path off; a request that turns it 
   // No other command changes it: limits know only the limits.
   assert.match(refusal(proposeLimits({ teamRoot: f.kit, instanceRoot: f.root, limits: { gatePath: false } })).reason, /limits may only set the known limits/);
 
-  assert.equal(apply('specialist', {}).errors, undefined);
+  wentBack(f);
   assert.equal(JSON.parse(readFileSync(join(f.root, 'holiday/router-worker/profiles/team-mode.json'), 'utf8')).gatePath, false, 'packed with the mode');
   assert.match(refusal(f.propose('router-worker', { gatePath: true })).reason, NOT_COMPLETED, 'a restore cannot turn it on');
   assert.equal(f.propose('router-worker', {}).gatePath, false, 'the restore proposal shows it');

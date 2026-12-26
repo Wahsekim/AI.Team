@@ -27,7 +27,7 @@ const rowOf = (lines, role) => lines.findIndex(line => line.startsWith('|') && c
 function skipReason(root, profile) {
   if (!entryOf(join(root, 'kit.lock')) && entryOf(join(root, KIT_REVIEW))) return 'this is a kit checkout, not an instance';
   if (profile?.mode === 'router-worker' && profile.status === 'live') return null;
-  return entryOf(join(root, ROSTER)) ? 'the team is in specialist mode; only a live Router/Worker team has this reviewer' : 'no live Router/Worker team is installed here; a new one gets this reviewer at its install';
+  return entryOf(join(root, ROSTER)) ? 'this is an earlier team, not a Router/Worker one; its owner switches it with team-mode.mjs switch rw REQUEST.json, and it gets this reviewer then' : 'no live Router/Worker team is installed here; a new one gets this reviewer at its install';
 }
 
 function quiet(instance) {

@@ -5,21 +5,18 @@
 # docs/bootstrap-*.md afterwards.
 #
 # Usage: scripts/bootstrap-team.sh [--project-name NAME] [--product-repo PATH]
-#                                  [--kit DIR] [--roles a,b] [--mode router-worker|specialist]
-#                                  [--allow-deprecated-specialist]
+#                                  [--kit DIR] [--mode router-worker]
 #                                  [--ui] [--dry-run] [ROOT]   (default ROOT: .)
 #
 # Layouts (decisions/0009-kit-instance-separation.md):
 #  - two-root: ROOT is a project instance root and ROOT/kit is the kit checkout
 #    (auto-detected, or --kit ROOT/kit). Seeds are read from kit/ and every
-#    write lands in ROOT; nothing under kit/ is written. --roles copies the
-#    named kit role files into ROOT/agents/ for the PM to fill (staffing step).
-#    --mode router-worker (two-root only) seeds no roster and takes no --roles:
+#    write lands in ROOT; nothing under kit/ is written.
+#    --mode router-worker (two-root only) seeds no roster:
 #    the owner installs the Router/Worker team with team-mode.mjs install (ADR 0010).
 #    It is the mode of a root with no team when --mode is not given.
-#    Specialist mode is deprecated (ADR 0010, amended 2026-12-16): a root with no
-#    team is staffed as one only with --mode specialist --allow-deprecated-specialist.
-#    A root that has a team is run again as before; --roles is refused in a Router/Worker team.
+#    A root that has a team (agents/roster.md) needs no --mode: its files are kept as
+#    they are, missing seeds are instantiated, and nobody is staffed.
 #  - legacy single-root: ROOT is the kit checkout itself (WARN).
 #
 # Guarantees (reassessment N-07 — machine-readable failure semantics):
@@ -50,29 +47,24 @@ trap 'rm -f "${TMP:-}" 2>/dev/null' EXIT
 PROJECT_NAME=""
 PRODUCT_REPO=""
 KIT_ARG=""
-ROLES=""
 TEAM_MODE=""
-ALLOW_SPECIALIST=0
 UI=0
 DRY=0
 ROOT="."
 while [ $# -gt 0 ]; do
   case "$1" in
-    --project-name|--product-repo|--kit|--roles|--mode)
+    --project-name|--product-repo|--kit|--mode)
       [ $# -ge 2 ] || failboot "args: $1 requires a value"
       case "$1" in
         --project-name) PROJECT_NAME="$2" ;;
         --product-repo) PRODUCT_REPO="$2" ;;
         --kit) KIT_ARG="$2" ;;
-        --roles) ROLES="$2" ;;
         --mode) case "$2" in
-            specialist) TEAM_MODE="specialist" ;;
             router-worker|rw) TEAM_MODE="router-worker" ;;
-            *) failboot "args: --mode must be specialist or router-worker (got '$2')" ;;
+            *) failboot "args: --mode must be router-worker (got '$2')" ;;
           esac ;;
       esac
       shift 2 ;;
-    --allow-deprecated-specialist) ALLOW_SPECIALIST=1; shift ;;
     --ui) UI=1; shift ;;
     --dry-run) DRY=1; shift ;;
     -*) failboot "args: unknown flag '$1'" ;;
@@ -93,32 +85,24 @@ if [ -n "$KIT_ARG" ]; then
 else
   SEEDS="$ROOT"
   SEED_LABEL=""
-  [ -z "$ROLES" ] || failboot "args: --roles needs a two-root instance (role files already live in a single-root checkout)"
   echo "WARN - layout: legacy single-root — bootstrap writes into the kit checkout; deploy into an instance root with kit/ instead (ADR 0009)"
 fi
 MODE_GIVEN="$TEAM_MODE"
-SPECIALIST_ANYWAY="specialist mode is deprecated (ADR 0010, amended 2026-12-16); --mode specialist --allow-deprecated-specialist still staffs a specialist team"
-NO_TEAM=0
-[ -f "$ROOT/agents/roster.md" ] || NO_TEAM=1
-if [ -z "$TEAM_MODE" ]; then
-  # A root that has a team is read as before; a root with none gets a Router/Worker team.
-  TEAM_MODE="specialist"
-  [ "$NO_TEAM" = 0 ] || TEAM_MODE="router-worker"
-fi
+HAS_TEAM=0
+[ ! -f "$ROOT/agents/roster.md" ] || HAS_TEAM=1
+[ -n "$TEAM_MODE" ] || [ "$HAS_TEAM" = 1 ] || TEAM_MODE="router-worker"
 if [ "$TEAM_MODE" = router-worker ] && [ -z "$SEED_LABEL" ]; then
-  [ -n "$MODE_GIVEN" ] || failboot "mode: a new team is a Router/Worker team, which needs a two-root instance (ADR 0009, ADR 0010); deploy into an instance root with kit/. $SPECIALIST_ANYWAY"
+  [ -n "$MODE_GIVEN" ] || failboot "mode: a new team is a Router/Worker team, which needs a two-root instance (ADR 0009, ADR 0010); deploy into an instance root with kit/"
   failboot "args: --mode router-worker needs a two-root instance (ADR 0009, ADR 0010); migrate with scripts/migrate-to-instance.sh first"
 fi
-if [ "$TEAM_MODE" = specialist ] && [ "$NO_TEAM" = 1 ]; then
-  [ "$ALLOW_SPECIALIST" = 1 ] || failboot "mode: no new specialist team is staffed: $SPECIALIST_ANYWAY; a new team uses --mode router-worker"
-  echo "WARN - mode: specialist mode is deprecated (ADR 0010, amended 2026-12-16); this team is staffed because --allow-deprecated-specialist was given"
+TM_FILE="$ROOT/profiles/team-mode.json"
+if [ "$HAS_TEAM" = 1 ] && ! { grep -qE '"mode"[[:space:]]*:[[:space:]]*"router-worker"' "$TM_FILE" 2>/dev/null && grep -qE '"status"[[:space:]]*:[[:space:]]*"live"' "$TM_FILE" 2>/dev/null; }; then
+  OWNER_NEXT="Its owner"
+  [ -n "$SEED_LABEL" ] || OWNER_NEXT="Move it to an instance root with scripts/migrate-to-instance.sh first (ADR 0009); its owner then"
+  echo "WARN - mode: agents/roster.md is already here and no Router/Worker team is live, so this root has an earlier team; its files are kept. $OWNER_NEXT puts it into Router/Worker mode with team-mode.mjs switch rw REQUEST.json, not install"
 fi
-[ -z "$ROLES" ] || ! grep -qE '"mode"[[:space:]]*:[[:space:]]*"router-worker"' "$ROOT/profiles/team-mode.json" 2>/dev/null \
-  || failboot "args: --roles hires specialist delivery roles, and this team is in Router/Worker mode (profiles/team-mode.json); a role file under agents/ would be in the way of the packed specialist team"
-[ "$TEAM_MODE" = specialist ] || [ -z "$ROLES" ] \
-  || failboot "args: --roles hires specialist delivery roles; a Router/Worker team has none (its workers come with team-mode.mjs install). $SPECIALIST_ANYWAY"
 
-# Verbatim copies: ledgers and role files hold format examples that must not be
+# Verbatim copies: ledgers hold format examples that must not be
 # substituted. The kit ships ledgers as seeds only, so both layouts create them.
 # Two-root adds the engine copy (the runtime loads workflows from the session
 # directory) the project's review trigger list (ADR 0011) and the team's PM supplement
@@ -143,16 +127,6 @@ else
 profiles/review.template.json:profiles/review.json
 agents/pm.local.template.md:agents/pm.local.md
 $LEDGER_PAIRS"
-  case ",$ROLES," in *,,*) [ -z "$ROLES" ] || failboot "args: --roles has an empty role name" ;; esac
-  for role in $(printf '%s' "$ROLES" | tr ',' ' '); do
-    # LC_ALL=C: under other collations [a-z] also matches uppercase letters.
-    printf '%s' "$role" | LC_ALL=C grep -qE '^[a-z0-9][a-z0-9-]*$' \
-      || failboot "args: --roles name '$role' must match [a-z0-9][a-z0-9-]*"
-    grep -qiE '^##[[:space:]]+base agent' "$SEEDS/agents/$role.md" 2>/dev/null \
-      || failboot "args: --roles '$role' is not a kit role file (kit/agents/$role.md with a '## Base Agent' section)"
-    COPY_PAIRS="$COPY_PAIRS
-agents/$role.md:agents/$role.md"
-  done
   for pair in $COPY_PAIRS; do
     [ -f "$SEEDS/${pair%%:*}" ] || [ -f "$ROOT/${pair##*:}" ] || failboot "seed: kit/${pair%%:*} missing — broken kit checkout"
   done
@@ -223,12 +197,7 @@ profiles/project.template.md:profiles/project.md
 profiles/stack.template.md:profiles/stack.md
 agents/_shared/verify-discipline.template.md:agents/_shared/verify-discipline.md
 "
-# A Router/Worker team's roster comes with its install; a seeded one would be a specialist team to pack away.
-[ "$TEAM_MODE" = specialist ] && MANDATORY_PAIRS="$MANDATORY_PAIRS
-agents/roster.template.md:agents/roster.md
-"
-[ "$TEAM_MODE" = router-worker ] && [ -f "$ROOT/agents/roster.md" ] && [ ! -f "$ROOT/profiles/team-mode.json" ] \
-  && echo "WARN - mode: agents/roster.md is already here, so this instance has a specialist team; it is put into Router/Worker mode with team-mode.mjs switch rw, not install"
+# No roster is seeded: a Router/Worker team's comes with its install, and a root that has a team has one.
 [ -n "$SEED_LABEL" ] && MANDATORY_PAIRS="$MANDATORY_PAIRS
 CLAUDE.instance.template.md:CLAUDE.md
 "
@@ -361,7 +330,9 @@ fi
 
 # Remaining interview work (drives the verdict).
 PENDING=0
-for pair in $MANDATORY_PAIRS $OPTIONAL_PAIRS; do
+KEPT_ROSTER=""
+[ "$TEAM_MODE" = router-worker ] || KEPT_ROSTER="agents/roster.md"
+for pair in $MANDATORY_PAIRS $KEPT_ROSTER $OPTIONAL_PAIRS; do
   target="${pair##*:}"
   [ -f "$ROOT/$target" ] || continue
   N=$(grep -c 'ask:first_start' "$ROOT/$target" 2>/dev/null || true)
@@ -400,7 +371,7 @@ INSTALL_NEXT="node kit/scripts/team-mode.mjs request --instance . > REQUEST.json
 if [ "$PENDING" -gt 0 ] && [ "$TEAM_MODE" = router-worker ]; then
   echo "RESULT: INSTANTIATED-PENDING-INTERVIEW${CREATED:+ — created:$CREATED} — $PENDING ask:first_start placeholder(s) remain. Next: PM interview (docs/bootstrap-*.md; no delivery role is hired), then $INSTALL_NEXT."
 elif [ "$PENDING" -gt 0 ]; then
-  echo "RESULT: INSTANTIATED-PENDING-INTERVIEW${CREATED:+ — created:$CREATED} — $PENDING ask:first_start placeholder(s) remain. Next: PM interview (docs/bootstrap-*.md), staffing (docs/staffing.md), wrappers, then validate-team.sh --mode deployment must exit 0."
+  echo "RESULT: INSTANTIATED-PENDING-INTERVIEW${CREATED:+ — created:$CREATED} — $PENDING ask:first_start placeholder(s) remain. Next: PM interview (docs/bootstrap-*.md), then validate-team.sh --mode deployment must exit 0."
 elif [ "$TEAM_MODE" = router-worker ] && [ ! -f "$ROOT/agents/roster.md" ]; then
   echo "RESULT: INSTANTIATED-PENDING-INSTALL${CREATED:+ — created:$CREATED} — interview placeholders resolved; no team is installed yet. Next: $INSTALL_NEXT."
 elif [ "$VALIDATOR_CLEAN" != 1 ]; then

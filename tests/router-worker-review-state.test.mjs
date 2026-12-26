@@ -91,14 +91,13 @@ test('before refuses a team whose reviewers are not all staffed, and starts noth
   assert.match(refusal(await f.before(one)).reason, /architect/); untouched();
 });
 
-test('in review, before, a switch and a change of limits are refused; abort closes the review and the next batch opens', async t => {
+test('in review, before and a change of limits are refused; abort closes the review and the next batch opens', async t => {
   const f = await flagged(t), ledger = () => f.read('pm-decisions.md');
   assert.match(refusal(commitBatch(f.common)).reason, /review of this batch is not over/, 'no commit before the verdicts');
   assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test' }).errors, undefined);
   assert.equal(f.state(), 'review');
   const one = batchOf(ticket('US-09', ['src/z.js']));
   assert.match(refusal(await f.before(one)).reason, /already open/, 'the batch in review is still open: commit ends it');
-  assert.match(refusal(f.propose('specialist', {})).reason, /in review/);
   assert.match(refusal(proposeLimits({ ...f.common, limits: { attemptsPerTicket: 2 } })).reason, /in review/);
   assert.match(refusal(changeLimits({ ...f.common, limits: { attemptsPerTicket: 2 }, confirm: 'sha256:x', atTerminal: true })).reason, /in review/);
   const aborted = f.abort();

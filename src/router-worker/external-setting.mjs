@@ -68,7 +68,7 @@ const liveRouterWorker = instance => { try { const mode = JSON.parse(readFileSyn
 
 // What install, the mode switch and the pin of a kit print: the defaults are written when the file is missing, never over one.
 export function installSetting(instance, check = false) {
-  if (existsSync(join(instance, 'agents/roster.md')) && !liveRouterWorker(instance)) return `SKIP - ${SETTING_FILE}: the team is in specialist mode`;
+  if (existsSync(join(instance, 'agents/roster.md')) && !liveRouterWorker(instance)) return `SKIP - ${SETTING_FILE}: this is an earlier team, not a Router/Worker one; its owner switches it with team-mode.mjs switch rw REQUEST.json`;
   if (lstatSync(join(instance, SETTING_FILE), { throwIfNoEntry: false })) {
     const read = readSetting(instance);
     return read.refusal ? `WARN - ${read.refusal}; every batch is refused until it is fixed` : `SKIP - ${SETTING_FILE}: already present (never overwritten); ${settingLine(read.setting)}`;

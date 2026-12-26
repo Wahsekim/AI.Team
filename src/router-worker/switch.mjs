@@ -9,7 +9,7 @@ import { stageTeam } from './stage.mjs';
 import { makeLive } from './activate.mjs';
 import { instanceOf } from './roots.mjs';
 import { git, headAtStart, isRepositoryRoot, readLease, acquireLease, releaseLease } from './lease.mjs';
-import { standBoundary, dropBoundary, closeBoundary, readBoundary, settingsGap, hookGap, stateOf, quotable, UNQUOTABLE, BOUNDARY_FILE } from './write-boundary.mjs';
+import { standBoundary, closeBoundary, readBoundary, settingsGap, hookGap, stateOf, quotable, UNQUOTABLE, BOUNDARY_FILE } from './write-boundary.mjs';
 import { randomBytes } from 'node:crypto';
 import { TODO_HOOK } from './todo-hook.mjs';
 import { EXIT_HOOK } from './exit-hook.mjs';
@@ -17,10 +17,11 @@ import { PRINT_HOOK } from './print-hook.mjs';
 import { given as lengthGiven, givenOf, plain } from './batch-files.mjs';
 import { OUTPUT_LIMIT, DEFAULT_ALLOWANCES, sized, inTeam, over, formProblem, orderProblem } from './output-sizes.mjs';
 
-// ADR 0010: a deployed team is switched between specialist and Router/Worker mode. The live mode's own
-// files (roster, delivery role files, wrappers, mode profile) are moved into holiday/<mode>/ and the
-// other mode's are put in place. Shared history is never moved. The owner confirms the proposal's digest.
+// ADR 0010: the team of an earlier kit is switched to Router/Worker mode, and no command goes back. The earlier team's own
+// files (roster, delivery role files, wrappers, mode profile) are moved into holiday/specialist/ and the Router/Worker
+// ones are put in place. Shared history is never moved. The owner confirms the proposal's digest.
 // Every move is announced in a journal first, so a switch that dies half-way can be rolled back.
+// `specialist` is the name of an earlier team in the records and folders of every kit version.
 const MODES = ['specialist', 'router-worker'];
 const HOLIDAY = 'holiday', MANIFEST = 'manifest.json';
 export const JOURNAL = `${HOLIDAY}/.switch-in-progress.json`;
@@ -52,7 +53,7 @@ const scannerPath = value => oneCommand(value) && !value.startsWith('/') && !val
 // stored with its mode and changed only by the switch. It is off, and turning it on in a standing team is refused.
 export const GATE_PATH_OFF = 'gatePath may only be false: the gate path is not completed, and turning it on in a standing team is refused (ADR 0010, decision 15)';
 const LIVE = { active: 'Live: Router/Worker mode of this team, confirmed by the owner at the switch', description: 'standing mode',
-  roster: 'the specialist roster is packed under holiday/specialist.' };
+  roster: 'the roster of the earlier team is packed under holiday/specialist.' };
 const INSTALLED = { ...LIVE, active: 'Live: Router/Worker mode of this team, confirmed by the owner at its install', roster: 'the instance had no team before it.' };
 
 // The limits in force are the ones the owner last confirmed (owner decision of 2026-11-20): the digest on the last ledger
@@ -123,7 +124,7 @@ function currentMode(instance) {
   return { name: signs.length ? 'specialist' : 'none', profile: null, signs };
 }
 
-// The specialist team's own files: its roster, everything in the wrapper registry, and the role file the
+// The earlier team's own files: its roster, everything in the wrapper registry, and the role file the
 // roster's own table names for each role that is not the PM or a governance role.
 function specialistFiles(instance, signs) {
   // An unanswered placeholder such as {{NAME | default:X}} holds a pipe of its own; it is one cell.
@@ -139,7 +140,7 @@ function specialistFiles(instance, signs) {
     tables++;
     for (let j = i + 2; j < lines.length && lines[j].startsWith('|'); j++) roles.push([cells(lines[j])[id], cells(lines[j])[file]]);
   }
-  need(tables > 0, `${ROSTER} has no table with a role column and a "Role file" column; the specialist team's role files cannot be told from it`);
+  need(tables > 0, `${ROSTER} has no table with a role column and a "Role file" column; the earlier team's role files cannot be told from it`);
   // A role whose file cannot be read from the table would stay live in the other mode, so the switch stops instead.
   const delivery = roles.filter(([role]) => role && !SHARED_ROLES.includes(role)).map(([role, path]) => {
     need(safePath(path) && /^agents\/[^/]+\.md$/.test(path) && !SHARED_AGENT_FILES.includes(path) && path !== ROSTER, `${ROSTER} does not name a role file under agents/ for the role ${role}`);
@@ -210,10 +211,10 @@ function packedTeam(instance, mode) {
 
 // Everything the switch would do, without doing it.
 function plan({ to, request, teamRoot, instanceRoot, productRoot, firstInstall = false }) {
-  need(MODES.includes(to), `The mode must be one of: ${MODES.join(', ')}`);
+  need(to === 'router-worker', 'A team is switched only to router-worker: the way back was removed, and files under holiday/specialist stay on disk');
   need(request && typeof request === 'object' && !Array.isArray(request), 'The request must be a JSON object: {"spec"?: {...}, "limits"?: {...}}');
   // Refused here, before anything else, rather than by every batch's "before".
-  need(to !== 'router-worker' || typeof productRoot !== 'string' || quotable(productRoot), UNQUOTABLE);
+  need(typeof productRoot !== 'string' || quotable(productRoot), UNQUOTABLE);
   need(request.gatePath === undefined || request.gatePath === false, GATE_PATH_OFF);
   const kit = resolve(teamRoot);
   let instance;
@@ -222,51 +223,39 @@ function plan({ to, request, teamRoot, instanceRoot, productRoot, firstInstall =
   need(!exists(join(instance, JOURNAL)), 'An earlier switch was interrupted; roll it back first with: team-mode.mjs switch recover --instance <instance-root>', 'SWITCH_INTERRUPTED');
   const live = currentMode(instance);
   // A first install and a switch are told apart, so neither packs or creates a team the owner did not mean to.
-  need(firstInstall === (live.name === 'none'), firstInstall ? `This instance already has a team (${live.signs.slice(0, 5).join(', ')}); change its mode with: team-mode.mjs switch ${to === 'router-worker' ? 'rw' : to} [REQUEST.json]`
+  need(firstInstall === (live.name === 'none'), firstInstall ? `This instance already has a team (${live.signs.slice(0, 5).join(', ')}); change its mode with: team-mode.mjs switch rw [REQUEST.json]`
     : 'This instance has no team yet; the owner installs a Router/Worker team with: team-mode.mjs install REQUEST.json');
-  need(!firstInstall || to === 'router-worker', 'Only a Router/Worker team is installed by the kit; a specialist team is staffed by the bootstrap interview (docs/staffing.md)');
   need(live.name !== to, `The team is already in ${to} mode`);
-  need(live.name !== 'router-worker' || !inReview(instance), IN_REVIEW);
 
-  // The live mode's own files, which go on holiday.
-  let pack = [];
-  if (live.name === 'specialist') pack = specialistFiles(instance, live.signs);
-  else if (live.name === 'router-worker') {
-    need(Array.isArray(live.profile.ownFiles), 'The mode profile does not list the files of the Router/Worker team');
-    const foreign = live.profile.ownFiles.filter(path => !safePath(path) || !OWN['router-worker'](path));
-    need(!foreign.length, `The mode profile lists files that are not Router/Worker files: ${foreign.slice(0, 5).join(', ')}`);
-    pack = [...new Set([...live.profile.ownFiles, ...registryFiles(instance)])].filter(path => isFile(join(instance, path))).sort();
-  }
+  // The earlier team's own files, which go on holiday.
+  const pack = live.name === 'specialist' ? specialistFiles(instance, live.signs) : [];
 
   // A packed team is never overwritten. A stray file in the folder (a .DS_Store) is not a packed team.
   const taken = exists(join(instance, HOLIDAY, live.name, MANIFEST)) ? [MANIFEST] : pack.filter(path => exists(join(instance, HOLIDAY, live.name, path)));
   need(!taken.length, `holiday/${live.name} already holds a packed team (${taken.slice(0, 5).join(', ')}); it is never overwritten. Move it away by hand if it is not needed`);
 
-  // Hooks must be able to run only where the team is going into Router/Worker mode.
-  const gap = settingsGap(instance, { hooksNeeded: to === 'router-worker' }) ?? (to === 'router-worker' ? [HOOK, TODO_HOOK, EXIT_HOOK, PRINT_HOOK].map(path => hookGap(join(kit, path))).find(Boolean) ?? null : null);
+  const gap = settingsGap(instance) ?? [HOOK, TODO_HOOK, EXIT_HOOK, PRINT_HOOK].map(path => hookGap(join(kit, path))).find(Boolean);
   need(!gap, `${gap}; the switch changes the team's hooks and will not guess`);
 
   const packed = packedTeam(instance, to), base = { schemaVersion: 1, stage: 'switch-proposed', from: live.name, to, pack };
   // The team is bound to one product repository: the one its Router/Worker spec names.
-  const boundSpec = live.profile?.spec ?? (to === 'router-worker' && packed ? readJSON(join(packed.folder, MODE_FILE))?.spec : null) ?? request.spec;
+  const profile = packed ? readJSON(join(packed.folder, MODE_FILE)) : null, boundSpec = profile?.spec ?? request.spec;
   need(boundSpec?.project?.productRoot === productRoot, 'The product root given is not the product repository this team is bound to');
-  const recorded = live.profile || packed ? null : recordedProduct(instance);
+  const recorded = packed ? null : recordedProduct(instance);
   need(recorded === null || recorded === productRoot, 'The product root given is not the product repository recorded in profiles/project.md');
   checkProduct(productRoot);
 
   if (packed) {
-    need(to === 'specialist' || request.spec === undefined || digest(request.spec) === digest(boundSpec),
+    need(request.spec === undefined || digest(request.spec) === digest(boundSpec),
       'A packed Router/Worker team exists and comes back as it was packed; to draft another one, move holiday/router-worker away first');
     const install = packed.manifest.files.map(entry => entry.path).sort(), blocked = install.filter(path => exists(join(instance, path)) && !pack.includes(path));
-    need(!blocked.length, `These files are in the way of the packed ${to} team: ${blocked.slice(0, 5).join(', ')}`);
-    const profile = to === 'router-worker' ? readJSON(join(packed.folder, MODE_FILE)) : null;
-    need(request.limits === undefined, `A packed team comes back with the limits it was packed with${profile ? ` (${JSON.stringify(profile.limits)})` : ''}; to set others, move holiday/${to} away and switch with a new request`);
+    need(!blocked.length, `These files are in the way of the packed Router/Worker team: ${blocked.slice(0, 5).join(', ')}`);
+    need(request.limits === undefined, `A packed team comes back with the limits it was packed with${profile ? ` (${JSON.stringify(profile.limits)})` : ''}; to set others, move holiday/router-worker away and switch with a new request`);
     // A team packed before the setting existed lacks it: it is off, the default.
     need(!profile || profile.gatePath === undefined || profile.gatePath === false, `The packed team's ${MODE_FILE} turns the gate path on; ${GATE_PATH_OFF}`);
     return { kit, instance, live, kind: 'restore', packed,
       body: { ...base, ...(profile ? { dispatch: profile.dispatch, gatePath: false, limits: profile.limits, staffing: profile.staffing } : {}), install, kept: [], restoreManifestDigest: packed.digest } };
   }
-  need(to === 'router-worker', 'No packed specialist team under holiday/specialist');
   const spec = request.spec;
   need(spec && typeof spec === 'object', 'A Router/Worker team spec is required: {"spec": {...}, "limits"?: {...}}');
   const limits = limitsOf(request), drafted = draftTeam(spec, { teamRoot: kit, instanceRoot: instance });
@@ -309,13 +298,12 @@ function pruneUp(from, stop) { for (let dir = dirname(from); dir.startsWith(stop
 
 // ADR 0010, decision 12: the write-limit hook belongs to Router/Worker mode. The team's settings and the
 // boundary file are copied aside first, so a switch that fails or dies puts them back byte for byte.
-function setWriteLimits(instance, kit, to, productRoot, backupName) {
+function setWriteLimits(instance, kit, productRoot, backupName) {
   const backup = join(instance, HOLIDAY, backupName), present = GUARDED.filter(path => isFile(join(instance, path)));
   mkdirSync(backup, { recursive: true });
   for (const path of present) copyFileSync(join(instance, path), join(backup, String(GUARDED.indexOf(path))));
   // Written last: it says the copies are whole, and which of the two files existed.
   writeFileSync(join(backup, 'complete'), JSON.stringify(present));
-  if (to === 'specialist') return dropBoundary({ teamRoot: instance });
   standTeam(instance, kit, productRoot);
 }
 // The closed boundary of a standing team, with the mode's hooks registered.
@@ -409,7 +397,7 @@ export function switchMode({ confirm, validate, atTerminal, ...options }) {
   try { planned = plan(options); } catch (error) { return refusal(error); }
   const { instance, kit, live, body, kind, packed, draft, spec, limits } = planned, proposalDigest = digest(body), to = body.to, productRoot = options.productRoot;
   if (confirm !== proposalDigest) return { errors: [{ code: 'SWITCH_NOT_CONFIRMED', field: 'switch', reason: 'A switch is confirmed by the digest of its proposal; this digest is not the current proposal' }] };
-  if (to === 'router-worker' && !byPerson(atTerminal)) return { errors: [{ code: 'SWITCH_NOT_CONFIRMED', field: 'switch', reason: `A switch into Router/Worker mode ${NOT_BY_PERSON} switch` }] };
+  if (!byPerson(atTerminal)) return { errors: [{ code: 'SWITCH_NOT_CONFIRMED', field: 'switch', reason: `A switch into Router/Worker mode ${NOT_BY_PERSON} switch` }] };
 
   const journalPath = join(instance, JOURNAL), out = join(instance, HOLIDAY, live.name), into = join(instance, HOLIDAY, to);
   const started = { schemaVersion: 1, from: live.name, to, kind, pack: body.pack, install: body.install, lease: null, productRoot, startedAt: new Date().toISOString(), backup: `.switch-backup-${randomBytes(6).toString('hex')}`,
@@ -424,12 +412,12 @@ export function switchMode({ confirm, validate, atTerminal, ...options }) {
     return refusal(new Refusal('SWITCH_REFUSED', 'The lock on the product repository could not be taken; a batch may have started'));
   }
   const lease = lock.lease.digest, journal = { ...started, lease }, at = new Date().toISOString();
-  let verdict = 'restored-as-packed', leftInHoliday = [];
+  let verdict, leftInHoliday = [];
   try {
     writeFileSync(`${journalPath}.tmp`, JSON.stringify(journal, null, 2) + '\n'); renameSync(`${journalPath}.tmp`, journalPath);
     // A copy an earlier, finished switch left behind when it died in its last clean-up.
     for (const name of readdirSync(join(instance, HOLIDAY))) if (name.startsWith('.switch-backup-') && name !== journal.backup) dropBackup(join(instance, HOLIDAY, name));
-    // 1. The live mode's own files go on holiday.
+    // 1. The earlier team's own files go on holiday.
     const manifest = { schemaVersion: 1, mode: live.name, files: [] };
     for (const path of body.pack) {
       const from = join(instance, path), away = join(out, path);
@@ -438,7 +426,7 @@ export function switchMode({ confirm, validate, atTerminal, ...options }) {
     }
     if (live.name !== 'none') { mkdirSync(out, { recursive: true }); writeFileSync(join(out, MANIFEST), JSON.stringify(manifest, null, 2) + '\n'); }
 
-    // 2. The other mode's files are put in place.
+    // 2. The Router/Worker files are put in place.
     if (kind === 'restore') {
       for (const path of body.install) { mkdirSync(dirname(join(instance, path)), { recursive: true }); renameSync(join(packed.folder, path), join(instance, path)); }
     } else {
@@ -452,15 +440,12 @@ export function switchMode({ confirm, validate, atTerminal, ...options }) {
       writeFileSync(join(instance, MODE_FILE), JSON.stringify(mode, null, 2) + '\n');
     }
 
-    setWriteLimits(instance, kit, to, productRoot, journal.backup);
+    setWriteLimits(instance, kit, productRoot, journal.backup);
 
-    // 3. A Router/Worker team must be a complete deployment where it stands; the kit may have changed since it
-    // was packed. A specialist team comes back byte for byte as it was packed.
-    if (to === 'router-worker') {
-      const checked = (validate ?? (() => validateDeployment(kit, instance)))(instance);
-      verdict = checked.verdict;
-      need(checked.ok, `The switched team fails the deployment validator: ${checked.verdict}`);
-    }
+    // 3. A Router/Worker team must be a complete deployment where it stands; the kit may have changed since it was packed.
+    const checked = (validate ?? (() => validateDeployment(kit, instance)))(instance);
+    verdict = checked.verdict;
+    need(checked.ok, `The switched team fails the deployment validator: ${checked.verdict}`);
     // 4. What is live is no longer on holiday. Anything else found in that folder is left where it is.
     if (kind === 'restore') {
       rmSync(join(into, MANIFEST), { force: true });
@@ -469,7 +454,7 @@ export function switchMode({ confirm, validate, atTerminal, ...options }) {
     }
     // 5. The lock is given back and the ledger written while the journal still stands: a death here is found and undone.
     need(releaseLease({ productRoot, lease }).status === 'free', 'The lock on the product repository could not be released');
-    appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} MODE SWITCH: from ${live.name} to ${to}; proposal ${proposalDigest} was confirmed ${byPerson(atTerminal) ? AT_TERMINAL : 'by a program that called the switch directly, not at a terminal'}. ${live.name === 'none' ? 'Installed on an instance that had no team' : `${body.pack.length} file(s) packed under holiday/${live.name}`}${to === 'router-worker' && body.limits ? `; limits ${digest(body.limits)}` : ''}.\n`);
+    appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} MODE SWITCH: from ${live.name} to ${to}; proposal ${proposalDigest} was confirmed ${AT_TERMINAL}. ${live.name === 'none' ? 'Installed on an instance that had no team' : `${body.pack.length} file(s) packed under holiday/${live.name}`}${body.limits ? `; limits ${digest(body.limits)}` : ''}.\n`);
     rmSync(journalPath); dropBackup(join(instance, HOLIDAY, journal.backup)); prune(join(instance, HOLIDAY));
   } catch (error) {
     try { rollBack(instance, journal); } catch (undo) {
