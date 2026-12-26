@@ -28,7 +28,8 @@
 
 set -uo pipefail
 
-failmig() { echo "FAIL - $1"; echo "RESULT: MIGRATION-FAILED"; exit 1; }
+COPIED=0
+failmig() { echo "FAIL - $1$([ "$COPIED" = 0 ] || echo "; NEW holds a partial copy and a rerun into it is refused, so start again in a fresh instance root")"; echo "RESULT: MIGRATION-FAILED"; exit 1; }
 
 DRY=0
 PROJECT_NAME=""
@@ -60,7 +61,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 { [ -f "$OLD/charter.md" ] && [ -f "$OLD/charter.template.md" ]; } \
   || failmig "root: OLD is not a single-root deployment (charter.md and charter.template.md expected)"
 [ "$(git -C "$OLD" rev-parse --show-toplevel 2>/dev/null)" = "$OLD" ] || failmig "root: OLD is not the top of a Git checkout"
-{ [ ! -e "$NEW/charter.md" ] && [ ! -e "$NEW/kit.lock" ]; } || failmig "root: NEW already holds an instance (charter.md or kit.lock present)"
+{ [ ! -e "$NEW/charter.md" ] && [ ! -e "$NEW/kit.lock" ]; } || failmig "root: NEW already holds an instance (charter.md or kit.lock present); after a failed run, start again in a fresh instance root"
 for roster in "$OLD/agents/roster.md" "$NEW/agents/roster.md"; do
   [ -f "$roster" ] || { [ ! -e "$roster" ] && [ ! -L "$roster" ]; } || failmig "roster: $roster is not a regular file; move it away and rerun"
 done
@@ -135,8 +136,13 @@ project_file() {
 # Each list goes to a file first: read from a pipe, a failed listing would pass for an empty one.
 LISTS=$(mktemp -d) || failmig "list: no temporary directory for the file lists"
 ROSTER_TMP=""
-SEEDED_ROSTER=""
-trap 'rm -rf "$LISTS"; rm -f "$ROSTER_TMP" "$SEEDED_ROSTER" 2>/dev/null' EXIT
+# The temporary file stays until the bootstrap is done: the published roster is a link to it, so a run that stops takes back only its own.
+take_back() {
+  if [ -n "$ROSTER_TMP" ] && [ "$ROSTER_TMP" -ef "$NEW/agents/roster.md" ] && cmp -s "$LISTS/roster" "$NEW/agents/roster.md"; then rm -f "$NEW/agents/roster.md"; fi
+  rm -f "$ROSTER_TMP" 2>/dev/null
+  rm -rf "$LISTS"
+}
+trap take_back EXIT
 { git -C "$OLD" ls-files -z --others > "$LISTS/others" && git -C "$OLD" diff --name-status -z --no-renames "$BASE" > "$LISTS/changed"; } \
   || failmig "list: Git could not list the files of OLD; repair the checkout and rerun"
 # Untracked and ignored files (directories expanded); -z gives literal paths, unquoted.
@@ -173,7 +179,6 @@ $f
 "
 done
 
-COPIED=0
 while IFS= read -r f; do
   [ -n "$f" ] || continue
   if [ -e "$NEW/$f" ]; then echo "SKIP - $f: already present in NEW (never overwritten)"; continue; fi
@@ -234,13 +239,12 @@ if [ ! -f "$NEW/agents/roster.md" ]; then
     ROWS="$ROWS| $role | agents/$role.md | — | owner-selected | owner-selected | {{STATUS | ask:first_start}} |
 "
   done
-  printf '# Roster\n\nThe old deployment had no roster. migrate-to-instance.sh wrote this one from the role files it moved.\n\n| Role id | Role file | Wrapper file | Model | Reasoning | Status |\n|---|---|---|---|---|---|\n| pm | agents/pm.md | main session | inherits main session | owner-selected | active |\n%s' "$ROWS" > "$ROSTER_TMP" \
+  printf '# Roster\n\nThe old deployment had no roster. migrate-to-instance.sh wrote this one from the role files it moved.\n\n| Role id | Role file | Wrapper file | Model | Reasoning | Status |\n|---|---|---|---|---|---|\n| pm | agents/pm.md | main session | inherits main session | owner-selected | active |\n%s' "$ROWS" > "$LISTS/roster" && cp "$LISTS/roster" "$ROSTER_TMP" \
     || failmig "seed: write of agents/roster.md failed"
   # mktemp makes a private file; this gives it the mode the umask gives any new file.
   chmod "=rw" "$ROSTER_TMP" || failmig "seed: mode of agents/roster.md failed"
-  # Set before the move, so that a stop at any point from here to the end of the bootstrap takes the roster back.
-  SEEDED_ROSTER="$NEW/agents/roster.md"
-  mv "$ROSTER_TMP" "$SEEDED_ROSTER" || failmig "seed: rename to agents/roster.md failed"
+  # link(1) fails when the name is taken, whatever holds it; mv and ln would replace it or write into it.
+  link "$ROSTER_TMP" "$NEW/agents/roster.md" || failmig "seed: agents/roster.md could not be put in place; one that is there now is not this run's and was left as it is"
   echo "DONE - agents/roster.md: written from the role files; the old deployment had no roster"
 fi
 if [ -n "$PROJECT_NAME" ]; then
@@ -248,7 +252,7 @@ if [ -n "$PROJECT_NAME" ]; then
 else
   BOUT=$(bash "$SCRIPT_DIR/bootstrap-team.sh" "$NEW" 2>&1) || { printf '%s\n' "$BOUT" | tail -3; failmig "bootstrap: two-root bootstrap failed"; }
 fi
-SEEDED_ROSTER=""
+rm -f "$ROSTER_TMP"
 printf '%s\n' "$BOUT" | grep -E '^(DONE|WARN|TODO) ' || true
 printf '%s\n' "$BOUT" | tail -1
 echo "RESULT: MIGRATED — $COPIED file(s) copied, $PORTS item(s) to port by hand (baseline $BASE); OLD untouched. Next: port the listed edits, then kit/scripts/validate-team.sh --mode deployment $NEW"

@@ -9,8 +9,8 @@ which carry no frontmatter) may live here; seeds stay in `agents/_seeds/`.
 `*.template.md` or placeholder `name:` found here.
 
 The install writes one local Claude agent wrapper file per spawnable role, **at bootstrap**
-(bootstrap docs step "The dispatch path" — a blocking item: with
-neither wrappers nor `INLINE_BASE_AGENT_MODE.md` instantiated, dispatch is
+(bootstrap docs step "The dispatch path" — a blocking item: without
+wrappers, dispatch is
 impossible by the kit's own rules).
 
 Each file is named `<project-slug>-<role>.md`, and the roster's wrapper column
@@ -32,10 +32,9 @@ when each spawnable role has a concrete wrapper with:
 - pointer to `agents/<role_id>.md` (team-root-relative — wrappers run with the
   main session's cwd, which is the team root per README "How to Deploy").
 
-If the runtime cannot install wrappers, copy
-`agents/_seeds/INLINE_BASE_AGENT_MODE.template.md` to `INLINE_BASE_AGENT_MODE.md`
-here. Inline mode
-is a fallback, not the preferred deployment mode, and the PM must still put the
+There is no inline fallback: the write boundary names each worker by its
+wrapper. Only an earlier team that already has `INLINE_BASE_AGENT_MODE.md` here
+keeps inline mode until its owner switches the team, and its PM must still put the
 role's model, reasoning effort, and token budget into each dispatch brief.
 
 The wrapper's job is to connect a generic agent persona to this project:

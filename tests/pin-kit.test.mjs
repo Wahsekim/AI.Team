@@ -309,21 +309,51 @@ test('the role files and seeds of the removed specialist mode leave nothing to p
   }
 })
 
-test('an earlier team pins a kit without those files, validates as before, and its owner can still switch it', async t => {
+test('an earlier team that validates pins a kit without those files, has the charter to review, validates again, and its owner can still switch it', async t => {
   const f = fixture(t, { specialist: true })
   const commit = async message => { await git(f.kit, 'add', '-A'); await git(f.kit, 'commit', '-q', '-m', message) }
   await write(f.kit, Object.fromEntries(RETIRED.map(path => [path, `# ${path.slice(7, -3)}\n\n## Base Agent\n\nsynthetic\n`])))
+  await write(f.root, {
+    'agents/roster.md': '# Roster\n\n| Role id | Role file | Wrapper file | Model | Reasoning | Status |\n|---|---|---|---|---|---|\n| pm | agents/pm.md | main session | inherits main session | medium | active |\n| backend | agents/backend.md | .claude/agents/tag-list-fixture-backend.md | opus | high | active |\n',
+    '.claude/agents/tag-list-fixture-backend.md': '---\nname: "tag-list-fixture-backend"\ndescription: "backend builder"\nmodel: "opus"\neffort: "high"\nmaxTurns: 40\n---\n\nRead agents/backend.md.\n',
+  })
+  const charter = join(f.kit, 'charter.template.md'), slim = await readFile(charter, 'utf8'), architect = /^\| `architect` \|.*\n/m
+  await writeFile(charter, slim.replace(architect, '$&| `backend` | server logic, APIs, auth, integrations |\n')); assert.notEqual(await readFile(charter, 'utf8'), slim)
   await git(f.kit, 'init', '-q'); await git(f.kit, 'config', 'maintenance.auto', 'false'); await commit('a kit with the mode')
   await writeFile(join(f.root, 'kit.lock'), `instance_schema=1\nkit_commit=${await head(f.kit)}\n`)
   const validate = () => exec('bash', [join(f.kit, 'scripts/validate-team.sh'), '--mode', 'deployment', f.root]).then(r => r.stdout, e => e.stdout).then(text => text.replace(/^PASS - kit-lock: .*\n/m, ''))
-  const before = await validate(); assert.match(before, /^WARN - team-mode: this is an earlier team/m)
+  const before = await validate(); assert.match(before, /^WARN - team-mode: this is an earlier team/m); assert.doesNotMatch(before, /^FAIL - /m); assert.match(before, /^RESULT: DEPLOYMENT-STRUCTURALLY-COMPLETE/m)
+  await writeFile(charter, slim)
   for (const path of RETIRED) await unlink(join(f.kit, path))
   await commit('the mode is removed')
   const { code, out } = await pin(f.root)
-  assert.equal(code, 0, out); assert.doesNotMatch(out, /^REVIEW - /m)
-  assert.equal(await validate(), before)
+  assert.equal(code, 0, out); assert.deepEqual(out.match(/^(REVIEW|UPDATED|WARN) - [^:]+/gm), ['REVIEW - charter.md'])
+  assert.match(await validate(), /^FAIL - kit-review: 1 open .*charter\.md/m)
+  const review = await reviewOf(f.root); assert.deepEqual(itemsFor(review, 'charter.template.md'), ['charter.md'])
+  await writeFile(join(f.root, 'kit-upgrade-review.md'), review.replace('- [ ] charter.md', '- [x] charter.md'))
+  assert.equal((await validate()).replace(/^PASS - kit-review: .*\n/m, ''), before.replace(/^PASS - kit-review: .*\n/m, ''))
   assert.equal(f.apply().errors, undefined)
   assert.equal(JSON.parse(await readFile(join(f.root, 'profiles/team-mode.json'), 'utf8')).status, 'live')
+})
+
+test('a role file that was only in the kit is named, with the way back, when the team still uses it', async () => {
+  for (const [how, own, named] of [
+    ['an active row', { 'agents/roster.md': '| qa | agents/qa.md | .claude/agents/demo-qa.md | opus | high | active |\n' }, true],
+    ['a wrapper', { '.claude/agents/demo-qa.md': 'Read agents/qa.md.\n' }, true],
+    ['a dormant row', { 'agents/roster.md': '| qa | agents/qa.md | none | opus | high | dormant |\n' }, false],
+    ['its own copy', { 'agents/roster.md': '| qa | agents/qa.md | none | opus | high | active |\n', 'agents/qa.md': '# QA of the team\n' }, false],
+  ]) {
+    await withUpgradeableInstance(async ({ upstream, root, kit }) => {
+      await release(upstream, { 'agents/qa.md': '# QA\n' }, 'v2'); await git(kit, 'pull', '-q', '--ff-only'); assert.equal((await pin(root)).code, 0)
+      await write(root, own)
+      await git(upstream, 'rm', '-q', 'agents/qa.md'); await git(upstream, 'commit', '-q', '-m', 'v3'); await git(kit, 'pull', '-q', '--ff-only')
+      const { code, out } = await pin(root), line = /^WARN - agents\/qa\.md: .*: (git -C kit show \S+ > \S+)$/m.exec(out)
+      assert.equal(code, 0, out); assert.equal(Boolean(line), named, `${how}\n${out}`)
+      if (!named) return
+      await exec('bash', ['-c', line[1]], { cwd: root })
+      assert.equal(await readFile(join(root, 'agents/qa.md'), 'utf8'), '# QA\n', how)
+    })
+  }
 })
 
 test('a copy set aside by a stopped run is still named when its seed has left the kit', async () => {

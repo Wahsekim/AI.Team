@@ -44,7 +44,8 @@ records digests of `charter.md`, `kit.lock` and both profiles, and sets
 An instance draft and a fresh-kit draft do not verify as each other.
 
 The separate entry requires explicit `mode: router-worker`. The original
-`scripts/bootstrap-team.sh` builds the draft's base from the seeds, with the roster seed already in place.
+`scripts/bootstrap-team.sh` builds the draft's base from the seeds, with the draft's own generated roster already in place.
+A draft an earlier kit made without an instance no longer verifies; generate it again.
 There is no `activate` subcommand and no hot switch.
 
 The spec contains:

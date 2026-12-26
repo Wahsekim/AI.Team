@@ -286,11 +286,13 @@ test('the team is moved as it is, with a roster or without one, by a kit whose b
 
 const rosterFiles = async next => (await readdir(join(next, 'agents'))).filter(name => name.startsWith('roster'))
 
-// The migration moves its own temporary file into place; `script` runs in front of that move.
+// The migration puts its own temporary file into place; `script` runs in front of that call.
 async function withRosterMove(old, script) {
   const bin = join(dirname(old), 'bin')
-  await write(bin, { mv: `#!/bin/bash\ncase "\${!#}" in */agents/roster.md) ${script} ;; esac\nexec /bin/mv "$@"\n` })
-  await exec('chmod', ['+x', join(bin, 'mv')])
+  for (const tool of ['mv', 'link']) {
+    await write(bin, { [tool]: `#!/bin/bash\nreal=$(PATH=/usr/bin:/bin command -v ${tool})\ncase "\${!#}" in */agents/roster.md) ${script} ;; esac\nexec "$real" "$@"\n` })
+    await exec('chmod', ['+x', join(bin, tool)])
+  }
   return { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }
 }
 
@@ -301,6 +303,30 @@ test('a roster the migration cannot finish, or is interrupted at, is not left be
       const run = await exec('bash', [MIGRATE, old, next], await withRosterMove(old, end)).then(() => 'migrated', () => 'failed')
       assert.equal(run, 'failed', how)
       assert.deepEqual(await rosterFiles(next), [], how)
+    })
+  }
+})
+
+test('a roster someone else creates just before the migration publishes its own is kept as it is', async () => {
+  await withLegacy(async ({ old, next }) => {
+    await rm(join(old, 'agents/roster.md'))
+    const { code, out } = await exec('bash', [MIGRATE, old, next], await withRosterMove(old, 'printf "# Mine\\n" > "$2"'))
+      .then(r => ({ code: 0, out: r.stdout }), e => ({ code: e.code, out: e.stdout }))
+    assert.equal(await readFile(join(next, 'agents/roster.md'), 'utf8'), '# Mine\n')
+    assert.deepEqual(await rosterFiles(next), ['roster.md'])
+    assert.equal(code, 1, out); assert.match(out, /^FAIL - seed: .*agents\/roster\.md/m)
+  })
+})
+
+test('a roster someone else puts in place of the published one survives a bootstrap that fails', async () => {
+  for (const [how, change] of [['replaced', 'printf "# Mine\\n" > "$2.new"; /bin/mv "$2.new" "$2"'], ['edited in place', 'printf "# Mine\\n" > "$2"']]) {
+    await withLegacy(async ({ old, next }) => {
+      await rm(join(old, 'agents/roster.md')); await rm(join(next, 'kit/CLAUDE.instance.template.md'))
+      const { code, out } = await exec('bash', [MIGRATE, old, next], await withRosterMove(old, `"$real" "$@" || exit 1; ${change}; exit 0`))
+        .then(r => ({ code: 0, out: r.stdout }), e => ({ code: e.code, out: e.stdout }))
+      assert.equal(code, 1, out); assert.match(out, /^FAIL - bootstrap: /m, how)
+      assert.deepEqual(await rosterFiles(next), ['roster.md'], how)
+      assert.equal(await readFile(join(next, 'agents/roster.md'), 'utf8'), '# Mine\n', how)
     })
   }
 })
@@ -362,6 +388,7 @@ test('a failed bootstrap leaves no seeded roster, and keeps a roster the team ha
       await rm(join(next, 'kit/CLAUDE.instance.template.md'))
       const { code, out } = await migrate(old, next)
       assert.equal(code, 1, out); assert.match(out, /mandatory seed kit\/CLAUDE\.instance\.template\.md missing/)
+      assert.match(out, /^FAIL - bootstrap: .*start again in a fresh instance root/m)
       assert.deepEqual(await rosterFiles(next), had === 'none' ? [] : ['roster.md'], had)
       if (had !== 'none') assert.equal(await readFile(join(next, 'agents/roster.md'), 'utf8'), '# Demo roster\n', had)
     })

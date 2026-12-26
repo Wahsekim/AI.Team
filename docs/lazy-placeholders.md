@@ -25,7 +25,6 @@ long setup interview. The PM resolves only the values that block the next action
 | `{{TOKEN_SOFT_CAP}}` / `{{TOKEN_HARD_CAP}}` | charter -> Canonical Budget/Halt Table (single source) | ask first start; defaults `200000` / `250000`; recalibrate |
 | `{{STACK_PROFILE}}` | `profiles/stack.md` | auto-detect, then confirm |
 | `{{CODE_CONVENTIONS}}` | `profiles/stack.md` | local-first; ask before web search |
-| `{{STACK_BACKEND_RULES}}` etc. | `profiles/stack.md` -> Brief Adapter Blocks | filled once at stack lock; PM copies verbatim into briefs |
 | `{{WORKFLOW_METHOD}}` | `methodologies/` | default Kanban |
 | `{{TDD_PROFILE}}` | `methodologies/tdd.md` | ask first use |
 | `{{ISSUE_TRACKER}}` + `{{TRACKER_ADAPTER}}` / `{{TICKET_ID_FORM}}` | `profiles/project.md` | ask first start; adapter per `methodologies/kanban.md` -> Tracker Adapters |

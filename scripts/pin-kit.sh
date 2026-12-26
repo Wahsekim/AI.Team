@@ -136,6 +136,12 @@ retired() {
     *) return 1 ;;
   esac
 }
+# A retired role file the team never copied, and still uses: the validator then finds it nowhere.
+lost_role() {
+  retired "$1" || return 0
+  grep -F -- "$1" "$ROOT/agents/roster.md" 2>/dev/null | grep -qE '\|[[:space:]`]*active[[:space:]`]*\|' || grep -rqF -- "$1" "$ROOT/.claude/agents" 2>/dev/null || return 0
+  echo "WARN - $1: the team's roster or a wrapper names this role file, which has left the kit, and the team has no copy; bring it back from the old pin: git -C kit show $OLD:$1 > $1"
+}
 copied_item() {
   local filled=0 aside left="" folder
   # A run that was stopped can leave the team's content set aside and nothing at the path.
@@ -148,7 +154,7 @@ copied_item() {
   # A folder that cannot be read hides the copy, and a hidden copy would pass for a file the team does not have.
   folder=$(dirname "$ROOT/$1")
   if [ -d "$folder" ] && ! { [ -r "$folder" ] && [ -x "$folder" ]; }; then failpin "${folder#"$ROOT"/} cannot be read, so the team's copy $1 cannot be compared; make it readable and run the pin again. kit.lock is unchanged"; fi
-  present "$ROOT/$1" || return 0
+  present "$ROOT/$1" || { lost_role "$1"; return 0; }
   if retired "$2"; then return 0; fi
   # Install fills these two placeholders, so the seed alone is not what it would write. Only status 1 says there is none.
   git -C "$KIT" grep -qE '\{\{(PROJECT_NAME|PRODUCT_REPO_PATH)' "$NEW" -- "$2" || filled=$?

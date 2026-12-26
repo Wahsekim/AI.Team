@@ -50,10 +50,12 @@ test('unknown flag fails fast', async () => {
 })
 
 // Review 2026-11-12 R4: a two-root instance reads most of its closure from kit/.
-import { mkdtempSync, mkdirSync, cpSync, rmSync, writeFileSync, appendFileSync, realpathSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, cpSync, rmSync, readFileSync, writeFileSync, appendFileSync, realpathSync } from 'node:fs'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
+import { draftRequest } from '../src/router-worker/request.mjs'
+import { draftTeam } from '../src/router-worker/draft.mjs'
 
 function instance(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'measure-two-root-'))), kit = join(root, 'kit')
@@ -107,18 +109,46 @@ test('a missing required file also fails in a single-root kit', t => {
   assert.equal(broken.status, 1, broken.stdout); assert.match(broken.stdout, /RESULT: CONTEXT-MEASUREMENT-INCOMPLETE/)
 })
 
-test('before the install, in a kit and in an instance, the sets are those of the workers the install writes, and no roster is asked for', t => {
+const INSTALLED = duty => [`.claude/agents/project-worker-${duty}.md`, `agents/worker-${duty}.md`, 'agents/router-worker-contract.md']
+test('before the install, in a kit and in an instance, the sets are those of the workers the install writes, whole, and no roster is asked for', t => {
   const f = instance(t); rmSync(join(f.root, 'agents/roster.md')); rmSync(join(f.root, '.claude/agents'), { recursive: true })
   for (const root of [f.kit, f.root]) {
     const run = spawnSync('bash', [join(f.kit, 'scripts/measure-context.sh'), '--budget-pm', '60000', root], { encoding: 'utf8' })
     assert.equal(run.status, 0, run.stdout); assert.doesNotMatch(set(run.stdout, 'PM wake set'), /roster/)
     const shared = ['charter', 'profiles/project', 'profiles/stack', 'agents/_shared/meta-rules', 'agents/_shared/verify-discipline', 'agents/lessons']
-    for (const [duty, files] of Object.entries({ exec: shared, check: shared, guard: [...shared, 'agents/chaos'] }))
-      assert.deepEqual([...set(run.stdout, `Worker read set (worker-${duty} `).matchAll(/tok  (\S+)\n/g)].map(m => m[1].replace(/^kit\//, '').replace(/(\.template)?\.md$/, '')), files, duty)
+    for (const [duty, files] of Object.entries({ exec: [...shared, 'agents/_shared/browser-access'], check: [...shared, 'agents/_shared/browser-access'], guard: [...shared, 'agents/chaos'] })) {
+      const block = set(run.stdout, `Worker read set (worker-${duty} `)
+      assert.deepEqual([...block.matchAll(/tok  (\S+)\n/g)].map(m => m[1].replace(/^kit\//, '').replace(/(\.template)?\.md$/, '')), files, duty)
+      assert.deepEqual([...block.matchAll(/tok  (\S+) \(generated\)\n/g)].map(m => m[1]), INSTALLED(duty), duty)
+    }
   }
   rmSync(join(f.kit, 'agents/chaos.md'))
   const broken = spawnSync('bash', [join(f.kit, 'scripts/measure-context.sh'), f.kit], { encoding: 'utf8' })
   assert.equal(broken.status, 1, broken.stdout); assert.match(broken.stdout, /FAIL - required file not found: agents\/chaos\.md/)
+})
+
+test('before the install, the generated files count at the size the team\'s own request gives them, in a project with a UI', t => {
+  const f = instance(t); rmSync(join(f.root, '.claude/agents'), { recursive: true })
+  const path = join(f.root, 'profiles/project.md'), text = readFileSync(path, 'utf8'), states = /workflow_status:\n[\s\S]*?```/.exec(text)[0]
+  writeFileSync(path, text.replace(/^(\s*slug:\s*)"[^"]*"/m, '$1"project"').replace(/^(\s*product_repo_path:\s*)"[^"]*"/m, `$1"${f.root}"`)
+    .replace(states, `workflow_status:\n${Array.from({ length: 32 }, (_, i) => `  WF-${String(i).padStart(2, '0')}: "enabled"`).join('\n')}\n\`\`\``))
+  const drafted = draftRequest({ teamRoot: f.kit, instanceRoot: f.root, ui: true }); assert.equal(drafted.errors, undefined, JSON.stringify(drafted.errors))
+  const { draft, errors } = draftTeam(drafted.request.spec, { teamRoot: f.kit, instanceRoot: f.root }); assert.equal(errors, undefined, JSON.stringify(errors))
+  const run = f.measure('--budget-pm', '60000')
+  for (const duty of ['exec', 'check', 'guard'])
+    assert.deepEqual([...set(run.stdout, `Worker read set (worker-${duty} `).matchAll(/(\d+) bytes .*tok  (\S+) \(generated\)\n/g)].map(m => [m[2], Number(m[1])]),
+      INSTALLED(duty).map(name => [name, Buffer.byteLength(draft.files[name])]), duty)
+})
+
+test('before the install, growth of any of the three generated files past the budget fails the kit', t => {
+  const f = instance(t), source = join(f.kit, 'src/router-worker/draft.mjs'), text = readFileSync(source, 'utf8')
+  for (const [name, anchor] of [['wrapper', 'Do not run from this draft. Runtime'], ['role file', 'This is an inactive deployment draft.'], ['contract', 'INACTIVE DRAFT. Retain']]) {
+    assert.equal(text.split(anchor).length, 2, name)
+    writeFileSync(source, text.replace(anchor, `${'x'.repeat(40000)} ${anchor}`))
+    const run = spawnSync('bash', [join(f.kit, 'scripts/measure-context.sh'), f.kit], { encoding: 'utf8' })
+    assert.equal(run.status, 1, `${name}\n${run.stdout}`)
+    for (const duty of ['exec', 'check', 'guard']) assert.match(set(run.stdout, `Worker read set (worker-${duty} `), /exceeds its context budget: .*; largest file: \S+ \(generated\) /, `${name}, ${duty}`)
+  }
 })
 
 test('two-root: the PM set counts the roster and the decision index it is told to read, and their growth', t => {

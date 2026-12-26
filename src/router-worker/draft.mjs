@@ -102,7 +102,9 @@ function instantiate(spec, source, roster) {
 // ADR 0010, amendment of 2026-11-27: a ticket of a package carries its stack rules in the assignment; the shared file would load the other packages' too.
 const STACK_UNLESS_PACKAGED = 'profiles/stack.md (not when the assignment carries a package: its conventions and commands are in the assignment, and this file holds the other packages\' rules too)';
 
-function workerRole(duty) {
+export const CONTRACT = '# Router/Worker common protocol\n\nINACTIVE DRAFT. Retain the original charter and M1-M6; only the PM commits. A method is a reviewed kit excerpt the kit renders into a brief (docs/role-skills.md); it grants no permission, and no other skill reaches a worker. Exec and check are independent calls; guardian retains the original chaos obligations. Budgets, counters, stops and governance triggers are not reset by topology changes. Runtime isolation, full read closure and owner-ratified responsibility mappings are mandatory before use.\n';
+
+export function workerRole(duty) {
   const job = { exec: 'Complete one bounded, verifiable outcome across layers. Return uncommitted changes and evidence.',
     check: 'Verify the host-bound candidate independently. Run approved checks in an isolated runner; never accept author claims alone.',
     guard: 'Apply the existing agents/chaos.md guardian and halt-investigation obligations; report omissions without changing product state.' }[duty];
@@ -147,7 +149,7 @@ export function draftTeam(input, { teamRoot = ROOT, instanceRoot } = {}) {
     const authority = instance ? Object.fromEntries(INSTANCE_AUTHORITY.map(path => [path, readSource(instance, path)])) : {};
     const roster = rosterOf(spec), base = instance ? { files: {}, verdict: 'existing-instance', gateStatus: 'not-run-in-draft' } : instantiate(spec, source, roster);
     const files = { ...base.files };
-    files['agents/router-worker-contract.md'] = '# Router/Worker common protocol\n\nINACTIVE DRAFT. Retain the original charter and M1-M6; only the PM commits. A method is a reviewed kit excerpt the kit renders into a brief (docs/role-skills.md); it grants no permission, and no other skill reaches a worker. Exec and check are independent calls; guardian retains the original chaos obligations. Budgets, counters, stops and governance triggers are not reset by topology changes. Runtime isolation, full read closure and owner-ratified responsibility mappings are mandatory before use.\n';
+    files['agents/router-worker-contract.md'] = CONTRACT;
     // ADR 0011: the batch-review protocol is this mode's own file, so it is packed with the mode.
     files['agents/router-worker-review.md'] = source[REVIEW_PROTOCOL];
     files['agents/router-worker-router.md'] = '# PM routing supplement\n\nINACTIVE DRAFT. Keep agents/pm.md as the persistent PM protocol. Route by bounded outcome, not FE/BE identity. Compile and preflight frozen assignments. Once live, run each cycle as one batch with node kit/scripts/rw-batch.mjs, in the order of kit/docs/design/router-worker/batch.md (The order of a batch). Preserve all original lifecycle, retry, verification, count, budget and governance gates. Unknown coverage or owner decisions block activation. This supplement does not authorize direct implementation or change the narrow direct-verify exception.\n';
