@@ -38,8 +38,10 @@ test('before and plan-check ignore methods on a ticket, whatever it holds, and s
   assert.equal(plain.errors, undefined, JSON.stringify(plain.errors)); assert.equal(plain.notice, undefined);
 });
 
-test('any other unknown field of a ticket is still refused', async t => {
-  assert.match(refusal(await live(t).before(batchOf(ticket('T-1', ['src/a.js'], { methods: { check: 'none' }, method: 'none' })))).reason, /T-1 carries a field the batch does not know/);
+test('any other unknown field of a ticket is still refused, and the refusal still says that methods was ignored', async t => {
+  const refused = await live(t).before(batchOf(ticket('T-1', ['src/a.js'], { methods: { check: 'none' }, method: 'none' })));
+  assert.match(refusal(refused).reason, /T-1 carries a field the batch does not know/);
+  assert.match(refused.notice, NOTICE);
 });
 
 test('a batch an earlier kit opened with methods is closed, committed and settled by this kit', async t => {

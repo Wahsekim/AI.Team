@@ -237,7 +237,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const note = stuck.length ? ` The patch ${stuck.join(', ')} was applied and could not be taken back out of the product work tree; discard what it changed before the next batch.` : '';
     if (error instanceof Refusal) {
       const all = [...new Set([...problems, ...each(error)])];
-      return { errors: all.map((problem, i) => ({ code: problem.code, field: 'batch', reason: problem.message + (i ? '' : note) })), ...toldOwner(all.map(problem => problem.ownerStep)) };
+      return { errors: all.map((problem, i) => ({ code: problem.code, field: 'batch', reason: problem.message + (i ? '' : note) })), ...toldOwner(all.map(problem => problem.ownerStep)), ...notice };
     }
     return refuse((['BOUNDARY_REFUSED', 'RESUME_NOT_APPLIED'].includes(error?.code) ? error.message : `The batch could not be prepared: ${error?.code ?? error?.message}`) + note);
   } finally {
