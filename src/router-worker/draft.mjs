@@ -34,7 +34,7 @@ function token(value) { return typeof value === 'string' && /^[a-z][a-z0-9-]{0,4
 
 function validateSpec(spec) {
   fields(spec, ['schemaVersion', 'mode', 'project', 'profiles', 'workflowStates', ...(Object.hasOwn(spec ?? {}, 'governance') ? ['governance'] : [])]);
-  requireValue(spec.schemaVersion === 1 && spec.mode === 'router-worker', 'This draft entry accepts only explicit router-worker mode; use original bootstrap for specialist');
+  requireValue(spec.schemaVersion === 1 && spec.mode === 'router-worker', 'This draft entry accepts only explicit router-worker mode');
   fields(spec.project, ['name', 'slug', 'productRoot', 'ui']);
   requireValue(typeof spec.project.name === 'string' && spec.project.name.trim() && spec.project.name.length <= 120
     && !/[\x00-\x1f\x7f`|<>]/.test(spec.project.name), 'Invalid project name');
@@ -85,9 +85,11 @@ function instantiate(spec, source) {
     for (const path of ['CLAUDE.md', ...pairs.map(([seed]) => seed)]) {
       const file = join(root, path); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, source[path]);
     }
+    // Without a roster in place the bootstrap would set up a new team, which a draft is not.
+    writeFileSync(join(root, 'agents/roster.md'), source['agents/roster.template.md']);
     mkdirSync(dirname(tool), { recursive: true }); writeFileSync(tool, source['scripts/bootstrap-team.sh']);
     // The unmodified bootstrap does its real seed instantiation. Its live gates are deliberately absent in this scratch-only copy.
-    const result = spawnSync('bash', [tool, '--mode', 'specialist', '--allow-deprecated-specialist', '--project-name', spec.project.name, '--product-repo', spec.project.productRoot,
+    const result = spawnSync('bash', [tool, '--project-name', spec.project.name, '--product-repo', spec.project.productRoot,
       ...(spec.project.ui ? ['--ui'] : []), root], { encoding: 'utf8', timeout: 15000, maxBuffer: 2 * 1024 * 1024, env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: temp, LC_ALL: 'C' } });
     requireValue(result.status === 0 && !result.error && !result.stdout.includes('RESULT: BOOTSTRAPPED'), 'Draft bootstrap failed or unexpectedly claimed deployment success');
     const verdict = result.stdout.match(/RESULT: (INSTANTIATED-PENDING-INTERVIEW|PENDING-STAFFING|PENDING-RUNTIME-COMPAT)/)?.[1];

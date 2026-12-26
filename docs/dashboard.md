@@ -472,8 +472,8 @@ Only a Router/Worker team has the hook: the switch into that mode registers it
 in the team's `.claude/settings.json` and the switch back removes it; a team
 that went live before gets it from `pin-kit.sh`, which runs
 `scripts/install-team-hooks.mjs` (`docs/upgrade.md`). A session started after
-that runs it. In a specialist team the page shows the same lines and the PM
-closes the to-do.
+that runs it. Without a Router/Worker team the page shows the same lines and
+the PM closes the to-do.
 
 The **To do** button shows how many are open. It opens the panel beside the
 page, which keeps its own scroll. **Expand** gives the to-dos the full page,
@@ -747,8 +747,8 @@ The Panel column names where the field shows: the top (app bar, project line), t
 
 | Panel | Field | State when present | Source | When unavailable |
 |---|---|---|---|---|
-| App bar | Project name, slug | available | `profiles/team-mode.json` `spec.project`; specialist: `profiles/project.md` | No name in either file. |
-| Project line | Mode | available / derived | `team-mode.json` `mode`, `status`; no file means specialist | When the file cannot be read. |
+| App bar | Project name, slug | available | `profiles/team-mode.json` `spec.project`; no file: `profiles/project.md` | No name in either file. |
+| Project line | Mode | available / derived | `team-mode.json` `mode`, `status`; no file means no Router/Worker team is installed | When the file cannot be read. |
 | App bar, Subscription detail | 5-hour limit and weekly limit (all models): used % in the app bar, with the time left until the 5-hour limit resets (its reset time once that has passed); every reset time and the sampling time in the section | available / stale | `.claude/quota.json` or `--quota` | Not set up (the app bar says "unavailable" and opens the section, whose reason names `install` and `decline`), wired with no sample yet, unreadable file, no valid window. Left out when the owner declined. The weekly limit per model is not shown: Claude Code does not pass it to the statusline. |
 | App bar, to-do panel | Open owner to-dos | available / derived | `owner-todo.json` entries without `doneAt` ("Owner to-do" above); no file is an empty list | The file is not valid JSON, has another version or no items list. An entry that fails the script's check, or has the number of an earlier one, is left out and named ("Owner to-do" above). |
 | App bar, to-do panel | Open escalations | available / derived | `reviews/escalations.jsonl` lines the owner has not lifted in `reviews/acknowledged.jsonl` ("Escalations" above); no file is an empty list | The kit cannot compare a line with its acknowledgement (a hand-written line its digest refuses). A line that is not JSON, or whose id or ticket is not a word or a number, is left out; the kit writes none. |
@@ -876,7 +876,7 @@ recommended default:
 5. Worker blocked vs verification failed: the implement step is red "Blocked (scope/permission)", the ticket "Blocked · awaiting PM", no rework arrow; a verifier that ran no command because there was no candidate is grey "Stopped · no candidate".
 6. Guardian and reviews: the guardian is not a step. Its verdict is in Batch details, and under the path when it has findings; guardian and review tokens are in the unattributed lines. Since the redesign of 2026-12-04 the review is a step of the batch.
 7. No open batch: the latest archived batch with the pill "Last executed" and the halt, blockers and next step in a PM banner.
-8. Specialist instances: a reduced view stating that the batch view is unavailable and why. The lifecycle-only view is a later slice.
+8. Instances without a Router/Worker team: a reduced view stating that the batch view is unavailable, why, and what the owner does next.
 9. Step time: approximated from the write-boundary log and labelled "approx."; with one tool call it is unavailable once the step no longer runs.
 10. Token split: only with `--transcripts`; otherwise "unavailable" with the reason.
 11. Refresh: a static file regenerated on demand or by `--watch`; no server.
@@ -891,8 +891,8 @@ the browser, so escaping happens in one place.
 
 ## Not in this slice
 
-The weekly limit per model, a milestone scope file, a project switcher, the
-specialist lifecycle view and the merge check. Main-session dispatch
+The weekly limit per model, a milestone scope file, a project switcher and
+the merge check. Main-session dispatch
 (`rw-dispatch.jsonl`) is not read.
 
 ## Tests

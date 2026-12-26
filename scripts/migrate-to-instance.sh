@@ -59,6 +59,9 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
   || failmig "root: OLD is not a single-root deployment (charter.md and charter.template.md expected)"
 [ "$(git -C "$OLD" rev-parse --show-toplevel 2>/dev/null)" = "$OLD" ] || failmig "root: OLD is not the top of a Git checkout"
 { [ ! -e "$NEW/charter.md" ] && [ ! -e "$NEW/kit.lock" ]; } || failmig "root: NEW already holds an instance (charter.md or kit.lock present)"
+for roster in "$OLD/agents/roster.md" "$NEW/agents/roster.md"; do
+  [ -f "$roster" ] || { [ ! -e "$roster" ] && [ ! -L "$roster" ]; } || failmig "roster: $roster is not a regular file; move it away and rerun"
+done
 
 # A kit commit is one the new instance's kit/ history contains. A remote of OLD
 # proves nothing: a deployment snapshot may have been pushed to a backup or fork.
@@ -129,7 +132,9 @@ project_file() {
 }
 # Each list goes to a file first: read from a pipe, a failed listing would pass for an empty one.
 LISTS=$(mktemp -d) || failmig "list: no temporary directory for the file lists"
-trap 'rm -rf "$LISTS"' EXIT
+ROSTER_TMP=""
+SEEDED_ROSTER=""
+trap 'rm -rf "$LISTS"; rm -f "$ROSTER_TMP" "$SEEDED_ROSTER" 2>/dev/null' EXIT
 { git -C "$OLD" ls-files -z --others > "$LISTS/others" && git -C "$OLD" diff --name-status -z --no-renames "$BASE" > "$LISTS/changed"; } \
   || failmig "list: Git could not list the files of OLD; repair the checkout and rerun"
 # Untracked and ignored files (directories expanded); -z gives literal paths, unquoted.
@@ -203,13 +208,25 @@ if [ "$DRY" = 1 ]; then
   exit 0
 fi
 
-# A single-root deployment is a specialist team: it is moved as one, and its owner switches it afterwards.
-SPECIALIST=(--mode specialist --allow-deprecated-specialist)
-if [ -n "$PROJECT_NAME" ]; then
-  BOUT=$(bash "$SCRIPT_DIR/bootstrap-team.sh" "${SPECIALIST[@]}" --project-name "$PROJECT_NAME" "$NEW" 2>&1) || { printf '%s\n' "$BOUT" | tail -3; failmig "bootstrap: two-root bootstrap failed"; }
-else
-  BOUT=$(bash "$SCRIPT_DIR/bootstrap-team.sh" "${SPECIALIST[@]}" "$NEW" 2>&1) || { printf '%s\n' "$BOUT" | tail -3; failmig "bootstrap: two-root bootstrap failed"; }
+# The team is moved as it is, and its owner switches it afterwards. Without a roster in place bootstrap would set up a new team.
+if [ ! -f "$NEW/agents/roster.md" ]; then
+  mkdir -p "$NEW/agents" || failmig "mkdir: directory for agents/roster.md failed"
+  ROSTER_TMP=$(mktemp "$NEW/agents/roster.md.render-tmp.XXXXXX") || failmig "seed: temporary file beside agents/roster.md failed"
+  cp "$NEW/kit/agents/roster.template.md" "$ROSTER_TMP" || failmig "seed: copy of kit/agents/roster.template.md failed"
+  if [ -n "$PROJECT_NAME" ]; then
+    PN="$PROJECT_NAME" perl -0pi -e 's/\{\{PROJECT_NAME[^}]*\}\}/$ENV{PN}/g' "$ROSTER_TMP" || failmig "seed: PROJECT_NAME substitution failed in agents/roster.md"
+  fi
+  # Set before the move, so that a stop at any point from here to the end of the bootstrap takes the roster back.
+  SEEDED_ROSTER="$NEW/agents/roster.md"
+  mv "$ROSTER_TMP" "$SEEDED_ROSTER" || failmig "seed: rename to agents/roster.md failed"
+  echo "DONE - agents/roster.md: instantiated from kit/agents/roster.template.md"
 fi
+if [ -n "$PROJECT_NAME" ]; then
+  BOUT=$(bash "$SCRIPT_DIR/bootstrap-team.sh" --project-name "$PROJECT_NAME" "$NEW" 2>&1) || { printf '%s\n' "$BOUT" | tail -3; failmig "bootstrap: two-root bootstrap failed"; }
+else
+  BOUT=$(bash "$SCRIPT_DIR/bootstrap-team.sh" "$NEW" 2>&1) || { printf '%s\n' "$BOUT" | tail -3; failmig "bootstrap: two-root bootstrap failed"; }
+fi
+SEEDED_ROSTER=""
 printf '%s\n' "$BOUT" | grep -E '^(DONE|WARN|TODO) ' || true
 printf '%s\n' "$BOUT" | tail -1
 echo "RESULT: MIGRATED — $COPIED file(s) copied, $PORTS item(s) to port by hand (baseline $BASE); OLD untouched. Next: port the listed edits, then kit/scripts/validate-team.sh --mode deployment $NEW"

@@ -655,9 +655,9 @@ for (const [body, reason] of [['{"mode":', 'JSON'], ['"router-worker"', 'not a J
   const html = pageOf(t, [RUNS[0]], inst => writeFileSync(join(inst, 'profiles', 'team-mode.json'), body))
   const notice = /<div class="notice" data-batch-state="unavailable">[^]*?<\/div>/.exec(html)?.[0] ?? ''
   assert.match(html, /<\/html>\s*$/)
-  assert.ok(notice.includes(S.specialist))
+  assert.ok(notice.includes(S.noBatchView))
   assert.match(notice, new RegExp(`profiles/team-mode\\.json is not readable: [^<]*${reason}`))
-  assert.doesNotMatch(saidOf(html), /specialist|>router-worker/)
+  assert.doesNotMatch(saidOf(html), /no Router\/Worker team|>router-worker/i)
   assert.doesNotMatch(/<footer[^]*<\/footer>/.exec(html)[0], /missing: [^<]*(team mode|batch records|settlement)/, 'what was not looked for is not missing')
 })
 
