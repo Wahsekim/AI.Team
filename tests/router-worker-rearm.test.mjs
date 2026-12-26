@@ -80,11 +80,10 @@ test('the rebuild is refused while the product lock is held or a switch is inter
   assert.equal(readBoundary(f.root), null);
 });
 
-test('a team installed directly, with no specialist team to switch to, rebuilds its boundary', t => {
+test('a team installed directly rebuilds its boundary', t => {
   const f = fixture(t, { blank: true }), install = { to: 'router-worker', request: { spec: f.spec }, ...f.common, firstInstall: true };
   assert.match(refusal(proposeRearm(common(f))).reason, /not live in Router\/Worker mode/);
   assert.equal(switchMode({ ...install, atTerminal: true, confirm: proposeSwitch(install).digest }).errors, undefined);
-  assert.notEqual(proposeSwitch({ to: 'specialist', request: {}, ...f.common }).errors, undefined, 'the two switches are not open to this team');
   rmSync(boundary(f));
   assert.equal(rearm(f).stage, 'boundary-rebuilt');
   const profile = JSON.parse(f.read('profiles/team-mode.json'));

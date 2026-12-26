@@ -80,7 +80,7 @@ the engine dispatched and got no verdict from (`verificationStatus`
 one `staffing.<duty>.maxTurns` entry when a worker call used every turn its
 staffing allows (the meter's `uniqueMessages`), which is how a call that ended
 without a report stopped at its turn limit. Staffing is not a limit: the entry
-has no proposal and says it changes with a mode switch. Empty otherwise. `status` is `clear`
+has no proposal and says no command changes it in a live team. Empty otherwise. `status` is `clear`
 or `review`; exit 2 on review. This `review` is the settlement's own and opens
 no review of the batch. When it comes with a proposed limit, the ledger line
 ends by naming the limit and says that the owner's decision on it is what

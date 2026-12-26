@@ -46,18 +46,15 @@ Create or update:
   charter rules that depend on a workflow, e.g. the hardening counter runs
   only while WF-18 is enabled)
 - `profiles/stack.md`
-- **MODE STEP (before hiring):** a new team works in `router-worker` mode
+- **MODE STEP:** a new team works in `router-worker` mode
   (three workers execute, check and guard every ticket; no delivery role is
   hired — [ADR 0010](../decisions/0010-router-worker-second-mode.md)). There
-  is no hiring step, no roster and no wrapper written by hand: after the
+  is no roster and no wrapper written by hand: after the
   interview the owner installs the team as described in `docs/staffing.md`
-  ("Router/Worker mode"). Specialist mode is deprecated (ADR 0010, amendment
-  of 2026-12-16): do not offer it. Only when the owner asks for a specialist
-  team by name, re-run bootstrap with `--mode specialist
-  --allow-deprecated-specialist`, record the choice in the attach ADR and
-  continue with the hiring step. An instance that already has a specialist
+  ("Router/Worker mode"). Specialist mode was removed (ADR 0010, amendment
+  of 2026-12-26). An instance that already has an earlier
   team is put into Router/Worker mode by the owner with `team-mode.mjs switch
-  rw`, which packs that team under `holiday/specialist/`
+  rw REQUEST.json`, which packs that team under `holiday/specialist/`
 - **MERGE STEP:** ask the owner once who merges the team's requests and on
   what condition ("the owner merges", "the team merges its own request once
   the pipeline passes"). Check the product's own convention first: it is the
@@ -77,23 +74,9 @@ Create or update:
   instance folder and keeps the owner's own line; the owner then starts a new
   session there and accepts the trust dialog. Without an answer the quota
   band stays "not set up" (`docs/dashboard.md`, "Quota")
-- **HIRING STEP (specialist team only, deprecated; before wrapper
-  instantiation). A Router/Worker team skips it, and the roster, role file and
-  wrapper items below with it: its install writes them.** Run the staffing
-  questionnaire in `docs/staffing.md` with the owner (the codebase inventory
-  answers most questions — UI? DB? auth/payments? toolchains?). Default =
-  Minimum Viable Team; set each roster row's Status
-  (`active | dormant | not-hired`) and record the outcome in the attach ADR
-- `agents/roster.md` (Model + Reasoning columns filled — single source; see
-  the model-tier guidance in `agents/roster.template.md`; Status column per
-  the hiring step)
-- one role file per ACTIVE role at `agents/<role_id>.md`
-- **the dispatch path (BLOCKING):** one `.claude/agents/<project>-<role>.md`
-  wrapper for each ACTIVE roster row (only active rows get wrappers —
-  `docs/staffing.md`) from `agents/_seeds/role-wrapper.template.md` (model/reasoning
-  copied from the roster) — OR, only if the runtime cannot install wrappers,
-  `INLINE_BASE_AGENT_MODE.md` from its template, noted in the roster. Fill the
-  roster wrapper column with paths that actually exist
+- **the dispatch path (BLOCKING):** the wrappers the install writes, one
+  `.claude/agents/<project>-<role>.md` per role. There is no inline fallback:
+  the write boundary names each worker by its wrapper
 - **`agents/_shared/verify-discipline.md`** from its `.template.md`, filled
   from the discovered stack (env prefix — record `none` explicitly if the
   stack has none — ports, launch profiles) — and
@@ -168,9 +151,7 @@ The attach phase is done when:
 - commands are known or marked unknown with reason;
 - doc gaps are explicit;
 - backlog has small tickets ordered by risk and dependency;
-- the owner installed the Router/Worker team (for a specialist team: the
-  hiring step ran, roster Status column set per `docs/staffing.md`, outcome
-  recorded in the attach ADR);
+- the owner installed the Router/Worker team;
 - `scripts/validate-team.sh <deployment root>` exits 0 (SKIPs allowed; any
   FAIL means the attach phase is not done);
 - the PM can tell which agent should own a change without re-scanning the whole repo.

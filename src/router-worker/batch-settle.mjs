@@ -222,7 +222,7 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
     for (const duty of ['exec', 'check', 'guard']) {
       const cap = staffing[duty]?.maxTurns, stopped = Number.isSafeInteger(cap) ? settled.calls.filter(call => call.duty === duty && Number.isSafeInteger(turnsOf(call)) && turnsOf(call) >= cap) : [];
       if (stopped.length) limits.push({ limit: `staffing.${duty}.maxTurns`, observed: Math.max(...stopped.map(turnsOf)), current: cap, proposal: null, tickets: [...new Set(stopped.map(call => call.ticket).filter(Boolean))],
-        note: 'the call used every turn its staffing allows and stopped there; staffing changes with a mode switch whose request raises it' });
+        note: 'the call used every turn its staffing allows and stopped there; the staffing was set when the team was installed or switched, and no command changes it in a live team' });
     }
     // A reviewer call over its authorization is reported; the turn limit was its brake, and no ticket is held for it.
     const kept = readJSON(at('reviews')), { external, claims } = externalOf(at('external'), batch.runId, routedSetting(batch.externalReviewer), kept?.entries, kept?.reviews);

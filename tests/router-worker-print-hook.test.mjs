@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { PRINT_HOOK, printNote, hasPrintHook, withPrintHook, withoutPrintHook } from '../src/router-worker/print-hook.mjs';
+import { PRINT_HOOK, printNote, hasPrintHook, withPrintHook } from '../src/router-worker/print-hook.mjs';
 
 const HOOK = fileURLToPath(new URL('../scripts/hooks/pm-large-output.mjs', import.meta.url));
 const call = (tool, size, extra = {}) => ({ hook_event_name: 'PostToolUse', tool_name: tool, tool_input: {}, tool_response: { stdout: 'x'.repeat(size) }, ...extra });
@@ -43,9 +43,6 @@ test('the large-output hook is registered under PostToolUse for Bash and Read, r
   const added = withPrintHook(settings, path);
   assert.deepEqual(added.hooks, { PostToolUse: [{ matcher: 'Bash|Read', hooks: [other.hooks[0]] }, ours], Stop: [other] });
   assert.equal(hasPrintHook(added, path), true); assert.deepEqual(withPrintHook(added, path), added, 'not doubled');
-  assert.deepEqual(withoutPrintHook(added), { model: 'x', hooks: { PostToolUse: [{ matcher: 'Bash|Read', hooks: [other.hooks[0]] }], Stop: [other] } });
-  assert.deepEqual(withoutPrintHook(withPrintHook({ model: 'x' }, path)), { model: 'x' });
-  const plain = { model: 'x' }; assert.equal(withoutPrintHook(plain), plain, 'nothing to remove: the settings are returned as they are');
 });
 
 test('a team hook that only names the file is the team\'s: neither the registration nor the removal takes it', () => {
@@ -53,8 +50,6 @@ test('a team hook that only names the file is the team\'s: neither the registrat
   const theirs = [{ type: 'command', command: 'sh audit.sh "/project/pm-large-output.mjs"' }, { type: 'command', command: 'node "/project/pm-large-output.mjs"' }, { type: 'prompt', command: `node "${path}"` }];
   const settings = { hooks: { PostToolUse: [{ matcher: 'Bash', hooks: theirs }] } };
   assert.deepEqual(withPrintHook(settings, path).hooks.PostToolUse[0], settings.hooks.PostToolUse[0]);
-  assert.equal(withoutPrintHook(settings), settings);
-  assert.deepEqual(withoutPrintHook(withPrintHook(settings, path)), settings);
 });
 
 test('two registrations, an old kit path beside the current one, are not a registered hook until the registration makes them one', () => {

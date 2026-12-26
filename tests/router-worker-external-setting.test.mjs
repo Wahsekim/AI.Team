@@ -12,7 +12,7 @@ import { BATCH_FILE } from '../src/router-worker/batch-files.mjs';
 import { readStatus } from '../src/router-worker/batch-status.mjs';
 import { digest } from '../src/loop/contracts.mjs';
 import { ticket, live, batchOf } from './fixtures/router-worker/review.mjs';
-import { fixture, CLI } from './fixtures/router-worker/standing-team.mjs';
+import { fixture, staffEarlier, CLI } from './fixtures/router-worker/standing-team.mjs';
 
 const BOOTSTRAP = fileURLToPath(new URL('../scripts/bootstrap-team.sh', import.meta.url));
 const PIN = fileURLToPath(new URL('../scripts/pin-kit.sh', import.meta.url));
@@ -215,15 +215,15 @@ const KIT = {
   'agents/roster.template.md': '# Roster\n', 'agents/_shared/verify-discipline.template.md': '# Verify\n', 'CLAUDE.instance.template.md': 'start {{PROJECT_NAME | localized at bootstrap}}\n',
   '.claude/workflows/run-n-rounds.js': '// engine\n', 'profiles/review.template.json': '{}\n', 'agents/pm.local.template.md': '# PM rules\n',
   'agents/lifecycle.template.md': '# Lifecycle\n', 'agents/lessons.template.md': '# Lessons\n', 'memory/pm.template.md': '# PM Memory\n',
-  'pm-decisions.template.md': '# PM Decisions\n', 'agents/backend.md': '# Backend\n\n## Base Agent\n\nsynthetic\n', 'agents/pm.md': '# PM\n',
+  'pm-decisions.template.md': '# PM Decisions\n', 'agents/pm.md': '# PM\n',
 };
 const gitIn = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8' });
-function instance(t, mode = ['--mode', 'router-worker']) {
+function instance(t) {
   const dir = temp(t), upstream = join(dir, 'upstream'), root = join(dir, 'instance');
   for (const [path, text] of Object.entries(KIT)) { mkdirSync(dirname(join(upstream, path)), { recursive: true }); writeFileSync(join(upstream, path), text); }
   gitIn(upstream, 'init', '-q'); gitIn(upstream, 'add', '-A'); gitIn(upstream, 'commit', '-q', '-m', 'kit');
   mkdirSync(root); execFileSync('git', ['clone', '-q', upstream, join(root, 'kit')]);
-  return { root, boot: bootstrap(root, ...mode) };
+  return { root, boot: bootstrap(root, '--mode', 'router-worker') };
 }
 const run = (script, ...args) => { const ran = spawnSync('bash', [script, ...args], { encoding: 'utf8' }); return { status: ran.status, out: ran.stdout + ran.stderr }; };
 const bootstrap = (root, ...flags) => run(BOOTSTRAP, ...flags, root);
@@ -245,13 +245,16 @@ test('bootstrap --mode router-worker writes the defaults when the file is missin
   assert.equal(readFileSync(join(root, SETTING_FILE), 'utf8'), CUSTOM);
 });
 
-test('a specialist bootstrap writes no setting file', t => {
-  const { root, boot } = instance(t, ['--mode', 'specialist', '--allow-deprecated-specialist', '--roles', 'backend']);
-  assert.equal(boot.status, 0, boot.out);
+// An instance with the team of an earlier kit, as that kit left it.
+const earlier = t => { const { root } = instance(t); staffEarlier(root); return root; };
+
+test('a bootstrap run on an earlier team writes no setting file', t => {
+  const root = earlier(t), again = bootstrap(root);
+  assert.equal(again.status, 0, again.out);
   assert.equal(existsSync(join(root, SETTING_FILE)), false);
 });
 
-test('pin-kit writes the defaults when the file is missing, leaves one there byte for byte, and prints the line; a specialist team gets none', t => {
+test('pin-kit writes the defaults when the file is missing, leaves one there byte for byte, and prints the line; an earlier team gets none', t => {
   const { root } = instance(t);
   rmSync(join(root, SETTING_FILE));
   let r = pin(root, '--dry-run');
@@ -264,12 +267,12 @@ test('pin-kit writes the defaults when the file is missing, leaves one there byt
   r = pin(root);
   assert.equal(r.status, 0, r.out); assert.match(r.out, /SKIP - profiles\/external-reviewer\.json: already present \(never overwritten\); external reviewer off/);
   assert.equal(readFileSync(join(root, SETTING_FILE), 'utf8'), CUSTOM);
-  const specialist = instance(t, ['--mode', 'specialist', '--allow-deprecated-specialist', '--roles', 'backend']).root;
-  r = pin(specialist);
-  assert.equal(r.status, 0, r.out); assert.match(r.out, /SKIP - profiles\/external-reviewer\.json: the team is in specialist mode/);
-  assert.equal(existsSync(join(specialist, SETTING_FILE)), false);
+  const team = earlier(t);
+  r = pin(team);
+  assert.equal(r.status, 0, r.out); assert.match(r.out, /SKIP - profiles\/external-reviewer\.json: this is an earlier team, not a Router\/Worker one; its owner switches it with team-mode\.mjs switch rw REQUEST\.json, or switch rw alone when holiday\/router-worker holds a packed team/);
+  assert.equal(existsSync(join(team, SETTING_FILE)), false);
   assert.match(r.out, /SKIP - team hooks: the team is not a live Router\/Worker team/);
-  assert.equal(JSON.parse(readFileSync(join(specialist, '.claude/settings.json'), 'utf8')).hooks, undefined, 'a specialist team gets no team hooks');
+  assert.equal(JSON.parse(readFileSync(join(team, '.claude/settings.json'), 'utf8')).hooks, undefined, 'an earlier team gets no team hooks');
 });
 
 // Runs argv under a pseudo-terminal and types the code the command asks for.

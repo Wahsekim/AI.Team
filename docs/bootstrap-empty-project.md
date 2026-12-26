@@ -63,49 +63,25 @@ deployed instance").
    Profiles hold the VALUES; ADRs hold the WHY. Recording a choice only in a
    profile does not discharge this step. Never cite an ADR number that does
    not exist in `decisions/`.
-8. **MODE STEP (before hiring).** A new team works in `router-worker` mode
+8. **MODE STEP.** A new team works in `router-worker` mode
    (three workers execute, check and guard every ticket; no delivery role is
-   hired — [ADR 0010](../decisions/0010-router-worker-second-mode.md)). Skip
-   steps 9 to 11: no roster, role file or wrapper is written by hand. The PM
+   hired — [ADR 0010](../decisions/0010-router-worker-second-mode.md)). No
+   roster, role file or wrapper is written by hand. The PM
    drafts the request and the owner installs the team as described in
    `docs/staffing.md` ("Router/Worker mode"); the validator exits 0 only
    after that install. Router/Worker mode needs the two-root layout.
-   Specialist mode is deprecated (ADR 0010, amendment of 2026-12-16): do not
-   offer it. Only when the owner asks for a specialist team by name, re-run
-   step 0 with `--mode specialist --allow-deprecated-specialist`, record the
-   choice in the bootstrap ADR and continue with the hiring step. An instance
-   that already has a specialist team is put into Router/Worker mode by the
-   owner with `team-mode.mjs switch rw`, which packs that team under
-   `holiday/specialist/`.
-9. **HIRING STEP (before any wrapper is instantiated).** Run the staffing
-   questionnaire in `docs/staffing.md` with the owner. Default = Minimum
-   Viable Team (PM + 1 builder + 1 verifier); questionnaire answers promote
-   additional roles to `active` NOW, everything else stays `dormant` /
-   `not-hired`. Record the outcome in the bootstrap ADR (one line per
-   non-default status). Then create `agents/roster.md` (Model + Reasoning
-   columns filled — single source; model-tier guidance in
-   `agents/roster.template.md`) with the Status column set per the hiring
-   step, and one `agents/<role_id>.md` file per ACTIVE role (non-active
-   roles get their role file at hire time).
-10. Resolve base agents: if a base-agent library exists at the
-   `{{BASE_AGENT_ROOT}}` the owner named, verify each path on THIS machine;
-   if the library is absent, mark ALL roles `synthetic` (the role file +
-   templates carry the persona) — synthetic is a first-class mode, not a
-   degradation. Do not block on a missing library.
-11. **Instantiate the dispatch path (BLOCKING — dispatch is impossible without
-    it).** Default: create one `.claude/agents/<project>-<role>.md` wrapper
-    for each ACTIVE roster row (only active rows get wrappers —
-    `docs/staffing.md`) from `agents/_seeds/role-wrapper.template.md`,
-    copying model/reasoning from the roster and setting token budget.
-    Documented fallback (only if the runtime cannot install wrappers): copy
-    `agents/_seeds/INLINE_BASE_AGENT_MODE.template.md` to
-    `.claude/agents/INLINE_BASE_AGENT_MODE.md` and note inline mode in `agents/roster.md`.
-    Never copy a seed INTO `.claude/agents/` unfilled — the runtime registers it
-    as a live agent type (`scripts/validate-team.sh` check `registry-seeds`).
-    One of the two MUST exist as real files before any dispatch. Fill the
-    roster's wrapper column with the paths you actually created — never with
-    paths that do not exist.
-12. **Instantiate the shared discipline files (BLOCKING once the stack is
+   Specialist mode was removed (ADR 0010, amendment of 2026-12-26). An instance
+   that already has an earlier team is put into Router/Worker mode by the
+   owner with `team-mode.mjs switch rw REQUEST.json`, which packs that team
+   under `holiday/specialist/`.
+9. **The dispatch path (BLOCKING — dispatch is impossible without it).** The
+   install writes one `.claude/agents/<project>-<role>.md` wrapper per role.
+   There is no inline fallback: the write boundary names each worker by its
+   wrapper, so a runtime that cannot install wrappers cannot run this team.
+   Never copy a seed INTO `.claude/agents/` unfilled — the runtime registers it
+   as a live agent type (`scripts/validate-team.sh` check `registry-seeds`).
+   The wrappers MUST exist as real files before any dispatch.
+10. **Instantiate the shared discipline files (BLOCKING once the stack is
     locked).** Create `agents/_shared/verify-discipline.md` from its
     `.template.md`, filled from `profiles/stack.md` (env prefix — record
     `none` explicitly if the stack has none — ports, launch profiles, clean
@@ -113,24 +89,24 @@ deployed instance").
     `agents/_shared/browser-access.md` (tool, whitelist, viewports, smoke
     credential). `_shared/meta-rules.md` applies as-is from day 1. PM cycle
     step 6 (fold `_shared/` excerpts) is unexecutable until this is done.
-13. **Localize `CLAUDE.md`:** fill the project name into the start phrase,
+11. **Localize `CLAUDE.md`:** fill the project name into the start phrase,
     confirm every Authority Map filename (`docs/process-index.md`) now resolves
     to an instantiated file, and note the deployment date. A cold second session reads `CLAUDE.md`
     first — if it still describes the un-instantiated kit, every later step
     re-breaks.
-14. Initialize the rotation-regime surfaces from their seeds:
+12. Initialize the rotation-regime surfaces from their seeds:
     `agents/lifecycle.md` (counter at 001), `agents/lessons.md` (empty index),
     `pm-decisions.md`, `messages/`, and `memory/pm.md` — REPLACE the memory
     seed's placeholder block with a real dated cycle-001 block (real date,
     real open threads); never leave `YYYY-MM-DD` or already-resolved threads
     in place.
-15. If count-directed loops are expected, verify the workflow runtime can run
+13. If count-directed loops are expected, verify the workflow runtime can run
     `.claude/workflows/run-n-rounds.js` and read `docs/engine.md`.
-16. Work through `docs/bootstrap-validation.md`. Record the result in
+14. Work through `docs/bootstrap-validation.md`. Record the result in
     `memory/pm.md` (bootstrap note): list the paths actually verified. Never write a "Verified" claim that
     points at a file or log that does not exist.
-17. Seed the backlog with 5-10 thin, ordered tickets.
-18. **QUOTA STEP.** Ask the owner once whether the dashboard shows the Claude
+15. Seed the backlog with 5-10 thin, ordered tickets.
+16. **QUOTA STEP.** Ask the owner once whether the dashboard shows the Claude
     subscription limits (5-hour and weekly). Yes: `node
     scripts/quota-statusline.mjs install --instance <instance root>`; no: the
     same command with `decline` in place of `install` (`kit/scripts/` in a
@@ -165,16 +141,13 @@ The bootstrap is done when:
 - docs completeness checklist exists;
 - every active role has a role file and base-agent resolution (library
   verified on this machine, or synthetic);
-- the dispatch path exists as real files: per-role wrappers OR
-  `INLINE_BASE_AGENT_MODE.md`;
+- the dispatch path exists as real files: one wrapper per role;
 - the four first ADRs exist and are indexed in `decisions/README.md`;
 - enabled workflows have required role files and evidence surfaces;
 - `_shared/verify-discipline.md` (and `browser-access.md` if UI) instantiated;
 - lifecycle, PM decisions, memory (real cycle-001 block), messages, and the
   lessons index are initialized per the rotation regime;
-- the hiring step ran: roster Status column set per `docs/staffing.md`
-  questionnaire, outcome recorded in the bootstrap ADR (Router/Worker mode:
-  the owner's install puts the roster, role files and wrappers in place);
+- the owner's install put the roster, role files and wrappers in place;
 - `scripts/validate-team.sh <deployment root>` exits 0 (SKIPs allowed; any
   FAIL means bootstrap is not done);
 - next PM cycle can pull a concrete ticket without asking "what is this project?"

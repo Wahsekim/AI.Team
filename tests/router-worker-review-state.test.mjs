@@ -84,21 +84,20 @@ test('before refuses a team whose reviewers are not all staffed, and starts noth
   const f = live(t), one = batchOf(ticket('US-01', ['src/a.js'])), file = join(f.root, `.claude/agents/${SEC}.md`), text = readFileSync(file, 'utf8');
   const untouched = () => { assert.equal(readLease({ productRoot: f.product }).status, 'free'); assert.equal(f.state(), 'closed'); };
   rmSync(file);
-  assert.match(refusal(await f.before(one)).reason, /security.*not staffed.*every reviewer/i); untouched();
+  assert.match(refusal(await f.before(one)).reason, /security.*not staffed.*every reviewer.*put its roster row and wrapper back if they were changed; no command staffs it in a live team/i); untouched();
   writeFileSync(file, text.replace(`name: "${SEC}"`, 'name: "someone-else"'));
   assert.match(refusal(await f.before(one)).reason, /declares the name someone-else/); untouched();
   writeFileSync(file, text); writeFileSync(join(f.root, 'agents/roster.md'), f.read('agents/roster.md').replace(/^\| architect .*$/m, '| architect | agents/architect.md | — (pending governance staffing) | owner-selected | owner-selected | dormant |'));
   assert.match(refusal(await f.before(one)).reason, /architect/); untouched();
 });
 
-test('in review, before, a switch and a change of limits are refused; abort closes the review and the next batch opens', async t => {
+test('in review, before and a change of limits are refused; abort closes the review and the next batch opens', async t => {
   const f = await flagged(t), ledger = () => f.read('pm-decisions.md');
   assert.match(refusal(commitBatch(f.common)).reason, /review of this batch is not over/, 'no commit before the verdicts');
   assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test' }).errors, undefined);
   assert.equal(f.state(), 'review');
   const one = batchOf(ticket('US-09', ['src/z.js']));
   assert.match(refusal(await f.before(one)).reason, /already open/, 'the batch in review is still open: commit ends it');
-  assert.match(refusal(f.propose('specialist', {})).reason, /in review/);
   assert.match(refusal(proposeLimits({ ...f.common, limits: { attemptsPerTicket: 2 } })).reason, /in review/);
   assert.match(refusal(changeLimits({ ...f.common, limits: { attemptsPerTicket: 2 }, confirm: 'sha256:x', atTerminal: true })).reason, /in review/);
   const aborted = f.abort();

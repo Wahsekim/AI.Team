@@ -10,7 +10,7 @@ import { BATCH_FILE, AFTER_FILE } from './batch-files.mjs';
 
 // A live Router/Worker team whose write boundary does not hold (the file is missing or was changed, or its hook is no longer
 // registered) gets the closed boundary of a standing team again, as the switch wrote it (ADR 0010, decision 12). It arms a
-// control, so it is confirmed like a switch. A team installed directly has no specialist team to switch to and back.
+// control, so it is confirmed like a switch.
 const LEDGER = 'pm-decisions.md', MODE_FILE = 'profiles/team-mode.json';
 export const REARM_COMMAND = 'node kit/scripts/team-mode.mjs boundary --instance <instance-root>';
 

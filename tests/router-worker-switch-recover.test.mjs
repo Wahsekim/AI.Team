@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { syncBuiltinESMExports } from 'node:module';
 import { recoverSwitch } from '../src/router-worker/switch.mjs'
 import { readLease } from '../src/router-worker/lease.mjs';
-import { fixture } from './fixtures/router-worker/standing-team.mjs';
+import { fixture, wentBack } from './fixtures/router-worker/standing-team.mjs';
 
 const refusal = result => result.errors?.[0];
 const sansLedger = tree => tree.split('\n').filter(line => !line.endsWith('./pm-decisions.md')).join('\n');
@@ -43,11 +43,11 @@ test('a switch that dies at any write is undone by recover: the tree is as befor
     if (!/release-lock/.test(refusal(recovered)?.reason ?? '')) return recovered;
     rmSync(join(f.product, '.git/rw-ownership-lease.json.release-lock')); return recover();
   };
-  // Every write of the two restores; a first switch drafts and stages a team for each attempt, so it is sampled.
+  // Every write of the restore; a first switch drafts and stages a team for each attempt, so it is sampled.
   const cases = [['router-worker', { spec: f.spec }, (n, total) => n <= 3 || n > total - 6 || n % 12 === 0],
-    ['specialist', {}, () => true], ['router-worker', { spec: f.spec }, () => true]];
-  for (const [to, request, sampled] of cases) {
-    save();
+    ['router-worker', { spec: f.spec }, () => true, () => wentBack(f)]];
+  for (const [to, request, sampled, prepare] of cases) {
+    prepare?.(); save();
     const before = sansLedger(f.tree()), confirm = f.propose(to, request).digest, attempt = () => f.apply(to, request, confirm, { validate: passes });
     const total = dieAt(Infinity, roots, attempt), switched = sansLedger(f.tree());
     assert.ok(total > 20, `the switch to ${to} was made (${total} writes)`);

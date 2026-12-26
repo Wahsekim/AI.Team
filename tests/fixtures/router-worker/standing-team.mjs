@@ -1,6 +1,6 @@
 // A bootstrapped two-root instance and a clean product repository, for tests of the standing Router/Worker mode.
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync, cpSync, existsSync, readdirSync, constants } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, renameSync, appendFileSync, realpathSync, cpSync, existsSync, readdirSync, constants } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -46,18 +46,43 @@ function bootstrap(base, { blank, specialist }) {
   git(product, 'init', '-q');
   // The kit commits with the repository's own identity; a CI runner has none of its own.
   git(product, 'config', 'user.name', 'Fixture PM'); git(product, 'config', 'user.email', 'pm@example.invalid'); git(product, 'add', '-A'); git(product, 'commit', '-q', '-m', 'product');
-  const boot = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--project-name', 'Tag List Fixture', '--product-repo', product, ...(specialist ? ['--roles', 'backend', '--mode', 'specialist', '--allow-deprecated-specialist'] : ['--mode', 'router-worker']), root], { encoding: 'utf8' });
+  const boot = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--project-name', 'Tag List Fixture', '--product-repo', product, '--mode', 'router-worker', root], { encoding: 'utf8' });
   assert.equal(boot.status, 0, boot.stdout + boot.stderr);
   for (const path of ['charter.md', 'profiles/project.md', 'profiles/stack.md', 'agents/_shared/verify-discipline.md', 'CLAUDE.md'])
     writeFileSync(join(root, path), readFileSync(join(root, path), 'utf8').replace(/\{\{[^}]*\}\}/g, 'fixture-answer'));
   mkdirSync(join(root, '.claude/agents'), { recursive: true });
-  if (specialist) writeFileSync(join(root, '.claude/agents/tag-list-fixture-backend.md'), '---\nname: "tag-list-fixture-backend"\ndescription: "specialist backend"\nmodel: "opus"\n---\n\nRead agents/backend.md.\n');
+  if (specialist) staffEarlier(root);
+}
+// The team an earlier kit staffed, laid on an instance that has none. Such a team has no external-reviewer setting.
+const EARLIER = fileURLToPath(new URL('./earlier-team/', import.meta.url));
+export function staffEarlier(root) {
+  for (const name of ['roster.md', 'backend.md']) { mkdirSync(join(root, 'agents'), { recursive: true }); cpSync(join(EARLIER, name), join(root, 'agents', name)); }
+  // Not a file of its own: the validator accepts a model line only in a roster or a live wrapper.
+  mkdirSync(join(root, '.claude/agents'), { recursive: true });
+  writeFileSync(join(root, '.claude/agents/tag-list-fixture-backend.md'), '---\nname: "tag-list-fixture-backend"\ndescription: "backend builder"\nmodel: "opus"\n---\n\nRead agents/backend.md.\n');
+  rmSync(join(root, 'profiles/external-reviewer.json'), { force: true });
+}
+// What an earlier kit's `switch specialist` left on disk: the live Router/Worker team packed under holiday/router-worker,
+// the packed earlier team back in place, no hook and no boundary, and its ledger line. No command of this kit does it.
+export function wentBack({ root }) {
+  const away = join(root, 'holiday/router-worker'), home = join(root, 'holiday/specialist');
+  const move = (from, to) => { mkdirSync(dirname(to), { recursive: true }); renameSync(from, to); };
+  const own = JSON.parse(readFileSync(join(root, 'profiles/team-mode.json'), 'utf8')).ownFiles;
+  const files = [...new Set([...own, ...readdirSync(join(root, '.claude/agents')).map(name => `.claude/agents/${name}`)])].filter(path => existsSync(join(root, path))).sort()
+    .map(path => ({ path, digest: bytesDigest(readFileSync(join(root, path))) }));
+  for (const { path } of files) move(join(root, path), join(away, path));
+  writeFileSync(join(away, 'manifest.json'), JSON.stringify({ schemaVersion: 1, mode: 'router-worker', files }, null, 2) + '\n');
+  for (const { path } of JSON.parse(readFileSync(join(home, 'manifest.json'), 'utf8')).files) move(join(home, path), join(root, path));
+  rmSync(home, { recursive: true }); rmSync(join(root, '.claude/rw-write-boundary.json'));
+  const settings = join(root, '.claude/settings.json'), { hooks: _ours, ...rest } = JSON.parse(readFileSync(settings, 'utf8'));
+  writeFileSync(settings, JSON.stringify(rest, null, 2) + '\n');
+  appendFileSync(join(root, 'pm-decisions.md'), `2026-12-01 MODE SWITCH: from router-worker to specialist; proposal sha256:${'0'.repeat(64)} was confirmed by its code, typed at an interactive terminal. ${files.length} file(s) packed under holiday/router-worker.\n`);
 }
 
 // A two-root instance bootstrapped with --mode router-worker and a clean product repository: no team is installed yet (no
 // roster, no wrapper), and `apply` makes the first install.
 // `blank`: the product holds only what docs/bootstrap-empty-project.md step 6 has the PM create, no code.
-// `specialist`: the instance is a specialist team with one delivery role (backend) and its wrapper, and `apply` switches it.
+// `specialist`: the instance has the team of an earlier kit, with one delivery role (backend) and its wrapper, and `apply` switches it.
 // `switched`: the Router/Worker team is already live with these commands confirmed (a list, or a pure function of the base
 // folder), and its product is on the branch `work`.
 export function fixture(t, { blank = false, specialist = false, switched = null } = {}) {

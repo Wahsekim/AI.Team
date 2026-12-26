@@ -113,9 +113,9 @@ for (const [name, spoil, why] of [
   ['a review file that was changed', f => { byHand(f, 'token.js'); writeFileSync(join(f.root, 'reviews/outside.jsonl'), '{"stage":"outside-review"}\n{}\n'); }, /reviews\/outside\.jsonl was changed/],
 ]) test(`the script refuses ${name} and names the file`, t => { const f = twoReviewers(t); if (name.includes('review file')) spawnSync('mkdir', ['-p', join(f.root, 'reviews')]); spoil(f); refused(f, why); });
 
-test('a specialist team and a kit checkout are left alone, and the script says so', t => {
+test('an earlier team and a kit checkout are left alone, and the script says so', t => {
   const f = fixture(t, { specialist: true }), before = f.tree();
-  assert.deepEqual(run(f.kit, f.root), { code: 0, out: 'SKIP - code reviewer: the team is in specialist mode; only a live Router/Worker team has this reviewer\n' });
+  assert.deepEqual(run(f.kit, f.root), { code: 0, out: 'SKIP - code reviewer: this is an earlier team, not a Router/Worker one; its owner switches it with team-mode.mjs switch rw REQUEST.json and it gets this reviewer then, or with switch rw alone when holiday/router-worker holds a packed team; run this script after that one\n' });
   assert.equal(f.tree(), before);
   assert.deepEqual(run(f.kit, f.kit), { code: 0, out: 'SKIP - code reviewer: this is a kit checkout, not an instance\n' });
 });

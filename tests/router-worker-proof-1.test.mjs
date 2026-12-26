@@ -1,7 +1,7 @@
 // ADR 0010, proof of readiness 1, with ADR 0011's addition: with no model, a blank project is bootstrapped in
 // Router/Worker mode, a batch runs on stand-in agents through the after-run checks and the review (one ticket flagged for Security
-// passes, one is rejected, one's review is not obtained), the team switches to specialist mode and back, and the same
-// team and ledgers are found and still work.
+// passes, one is rejected, one's review is not obtained), the team, packed by an earlier kit that went back, is switched in again, and the
+// same team and ledgers are found and still work.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, existsSync, readdirSync } from 'node:fs';
@@ -12,7 +12,7 @@ import { RETURN_FILE } from '../src/router-worker/batch-files.mjs';
 import { settleBatch } from '../src/router-worker/batch-settle.mjs';
 import { loadRetryRules } from '../src/router-worker/retries.mjs';
 import { boundLimits } from '../src/router-worker/switch.mjs';
-import { git } from './fixtures/router-worker/standing-team.mjs';
+import { git, wentBack } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { refusal, ticket, live, changed, runBatch, reportOf, failing, transcriptOf, codePassed, codeReviewed, withRow, nothingButCode } from './fixtures/router-worker/review.mjs';
 
@@ -117,11 +117,10 @@ function checkBatchOne(f, one) {
   assert.deepEqual(f.lines('reviews/tickets.jsonl').map(line => [line.ticket, line.reviewer, line.outcome]), [['US-04', 'architect', 'not-obtained'], ['US-03', 'security', 'rejected']], 'a provisional verdict writes its outcome when resolve finalizes it');
 }
 
-function roundTrip(f) {
+function comesBack(f) {
   const before = snapshot(f), ledger = f.ledger(), own = f.digests(OWN_RW), wrappers = f.wrappers();
-  const away = f.apply('specialist', {});
-  assert.equal(away.errors, undefined, JSON.stringify(away.errors)); assert.equal(away.mode, 'specialist');
-  assert.deepEqual(f.wrappers(), ['tag-list-fixture-backend.md'], 'the specialist wrapper is live, the Router/Worker ones on holiday');
+  wentBack(f);
+  assert.deepEqual(f.wrappers(), ['tag-list-fixture-backend.md'], 'the earlier wrapper is live, the Router/Worker ones on holiday');
   assert.equal(existsSync(join(f.root, 'profiles/team-mode.json')), false);
   const back = f.apply('router-worker', {});
   assert.equal(back.errors, undefined, JSON.stringify(back.errors)); assert.equal(back.mode, 'router-worker');
@@ -153,10 +152,10 @@ async function batchTwo(f) {
   assert.equal(settled.errors, undefined, JSON.stringify(settled.errors)); assert.equal(settled.status, 'clear');
 }
 
-test('proof 1: a blank project in Router/Worker mode runs a reviewed batch, switches to specialist and back, and finds the same team', async t => {
+test('proof 1: a blank project in Router/Worker mode runs a reviewed batch, and comes back from holiday as the same team', async t => {
   const f = blankTeam(t);
   const one = await batchOne(f);
   checkBatchOne(f, one);
-  roundTrip(f);
+  comesBack(f);
   await batchTwo(f);
 });
