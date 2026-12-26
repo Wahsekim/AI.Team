@@ -455,6 +455,16 @@ test('the objection shows each contested finding\'s answer, and the PM accepts t
   assert.equal(line.contested, 'kept'); assert.equal(line.rationale.reason, 'the reviewer kept it'); assert.equal(line.rationale.answerTranscript.file, r.paths.second.stream);
 });
 
+test('a new finding whose id is too long to print is counted beside the accept line, which keeps every other id exact', async t => {
+  const n = '9'.repeat(2200), r = await sealedExternal(t, { high: 'highs', calls: [second(['withdrawn', 'withdrawn', 'kept'], { fresh: n })] }), objected = await r.object(objectionOf(ids(3)));
+  assert.match(objected.next, /--accept S-US-01-3(?! --accept)/);
+  assert.match(objected.next, /1 more finding .*id is too long to print.*rw-batch-external\.json/);
+  assert.ok(objected.next.length < 1200, String(objected.next.length)); assert.ok(objected.second.answers.every(line => line.length < 400));
+  const id = Object.values(r.state().calls).flatMap(call => call.result?.message?.findings ?? []).map(finding => finding.id).find(id => id.endsWith(n));
+  finalAs(await r.judge(['S-US-01-3', id]), 'second-answer');
+  assert.deepEqual(r.results().map(([, result]) => result), ['withdrawn', 'withdrawn', 'accepted-by-author', 'accepted-by-author']);
+});
+
 test('with nothing kept the objection offers no accept line for a contested finding', async t => {
   const r = await sealedExternal(t, { calls: [second(['withdrawn'])] });
   assert.doesNotMatch((await r.object(objectionOf(ids(1)))).next, /--accept S-/);

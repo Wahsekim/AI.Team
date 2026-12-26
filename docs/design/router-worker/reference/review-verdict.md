@@ -341,7 +341,8 @@ is not yet shown by a live run.
   finding unanswered and the reason (`continuation refused: ...`,
   `invalid: ...`, `absent: ...`). `--accept <id>`, also beside `--no-answer`,
   accepts a new HIGH finding, or a contested one kept or unanswered; any other
-  of them is `escalated`. Another id is refused and nothing is recorded. The
+  of them is `escalated`. Another id is refused and nothing is recorded. So is
+  `--no-answer` while the sealed transcript holds a valid second answer: judge it. The
   output lists each answer on one line (`answers`).
 - **Results.** Uncontested HIGH: `accepted-by-author`; withdrawn:
   `withdrawn`; lowered: `lowered` (counted in the ticket's `low`); kept or

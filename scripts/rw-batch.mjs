@@ -64,7 +64,8 @@
 //   With no transcript: judges the external reviewer's second answer as the objection settled it, and finalizes the review.
 // review --no-answer "<reason>" --reviewer <reviewer> --instance <instance-root> [--accept <id> ...]
 //   Records an attempt that brought no answer. A second failed attempt means the review was not obtained. On an objected
-//   review: no second answer came, and each contested finding not named with --accept goes to the owner.
+//   review: no second answer came, and each contested finding not named with --accept goes to the owner. Refused while the
+//   reviewer's transcript holds a valid second answer.
 // resolve --instance <instance-root> [--read <digest8>]
 //   Once every reviewer is judged: saves each ticket a review rejected or could not judge as a patch under
 //   reviews/held/<run id>/, removes it from the work tree, runs the verification commands again when a later ticket

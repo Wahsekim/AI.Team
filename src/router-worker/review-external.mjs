@@ -8,7 +8,7 @@ import { causeOf } from './kit-error.mjs';
 import { inReview, lockedIn, changedSince } from './review-judge.mjs';
 import { ACCEPTS, keptOf, keepUnsent, firstOf, completeOpen } from './review-dialogue.mjs';
 import { objectReview } from './review-objection.mjs';
-import { finish, addedOf, acceptedOf, openIn, shownAnswers } from './review-answer.mjs';
+import { finish, addedOf, acceptedOf, acceptForm, shownAnswers } from './review-answer.mjs';
 import { leased, partsTranscript } from './review-route.mjs';
 import { firstProblem, splitSecond } from './review-split.mjs';
 import { routedSetting, platformProblem } from './external-setting.mjs';
@@ -167,8 +167,7 @@ export async function objectExternal({ teamRoot, instanceRoot, reviewer, objecti
       if (objected.errors) return objected;
       try {
         const sent = await continued({ external, split, options, objection, objected, messages: parts ?? [{ contested: objected.contested, message: objected.message }], testOnly });
-        const how = heard(external, options, sent), answers = shownAnswers(objected.contested, how), open = [...openIn(objected.contested, how), ...(how.added ?? []).map(finding => finding.id)];
-        const accepting = open.length ? `. To accept a finding, which rejects its ticket, name it: ${JUDGE(reviewer)} ${open.map(id => `--accept ${id}`).join(' ')}` : '';
+        const how = heard(external, options, sent), answers = shownAnswers(objected.contested, how), accepting = acceptForm(JUDGE(reviewer), objected.contested, how);
         if (sent.results) return { ...objected, second: { ...secondSaid(sent.results, split), answers }, next: (launched() ? next : refusedBefore) + accepting };
         lockedIn(instance, () => keepUnsent(instance, waiting(options).kept, reviewer, how));
         return { ...objected, second: { outcome: 'not-obtained', detail: sent.reason, answers }, next: refusedBefore + accepting };

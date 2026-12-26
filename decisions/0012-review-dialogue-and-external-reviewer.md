@@ -812,7 +812,9 @@ goes to the owner), and were not put to the owner one by one.
   the second answer, as it names a HIGH first raised in that answer. A finding
   it does not name is `escalated`, as before.
 - **Refused.** The list takes no finding that was withdrawn or lowered, none
-  that was not contested, and no unknown id. Nothing is then recorded.
+  that was not contested, and no unknown id. `--no-answer` is refused while the
+  reviewer's transcript holds a valid second answer, which could hold a new HIGH
+  finding. Nothing is then recorded.
 - **Record.** The result is `accepted-by-author`. Beside it stand `contested`
   (`kept` or `unanswered`) and the rationale of decision 12, as an escalated
   finding carries it. Records made before this change read as before.

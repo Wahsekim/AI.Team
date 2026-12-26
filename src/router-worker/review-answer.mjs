@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { bytesDigest, digest } from '../loop/contracts.mjs';
-import { plain } from './batch-files.mjs';
+import { plain, EXTERNAL_FILE } from './batch-files.mjs';
 import { Refusal } from './batch-record.mjs';
 import { entriesOf, textOf, lastReportOf, checkFindings, said } from './review-judge.mjs';
 import { finalize, firstOf } from './review-dialogue.mjs';
@@ -65,14 +65,20 @@ const wordsOf = (contested, { answers, missing = {}, unavailable }) => contested
   const answer = answers?.find(entry => same(entry.id, id));
   return { id, word: answer?.answer ?? 'unanswered', reason: answer?.reason ?? missing[id] ?? unavailable };
 });
-const SHOWN = 200;
-export const shownAnswers = (contested, how) => wordsOf(contested, how).map(({ id, word, reason }) => `${id} ${word}: ${said(reason, SHOWN)}`)
-  .concat((how.added ?? []).map(finding => `${finding.id} new HIGH: ${said(finding.summary, SHOWN)}`));
-export const openIn = (contested, how) => wordsOf(contested, how).filter(({ word }) => ['kept', 'unanswered'].includes(word)).map(({ id }) => id);
-// What the PM accepts with --accept: contested findings kept or unanswered, and HIGH findings first raised in a valid second answer.
+const SHOWN = 200, ID_SHOWN = 100, printable = id => id.length <= ID_SHOWN, shownId = id => printable(id) ? id : `${id.slice(0, ID_SHOWN)}...`;
+export const shownAnswers = (contested, how) => wordsOf(contested, how).map(({ id, word, reason }) => `${shownId(id)} ${word}: ${said(reason, SHOWN)}`)
+  .concat((how.added ?? []).map(finding => `${shownId(finding.id)} new HIGH: ${said(finding.summary, SHOWN)}`));
+// What the PM may accept with --accept: contested findings kept or unanswered, and HIGH findings first raised in a valid second answer.
+const openIn = (contested, how) => [...wordsOf(contested, how).filter(({ word }) => ['kept', 'unanswered'].includes(word)), ...(how.added ?? [])].map(({ id }) => id);
+// The sentence that offers them after `command`. An id is whole or left out, since a cut one names no finding.
+export function acceptForm(command, contested, how) {
+  const open = openIn(contested, how), ids = open.filter(printable), long = open.length - ids.length;
+  return (ids.length ? `. To accept a finding, which rejects its ticket, name it: ${command} ${ids.map(id => `--accept ${id}`).join(' ')}` : '')
+    + (long ? `. ${long} more finding${long > 1 ? 's' : ''} can be accepted, whose id is too long to print here: copy it whole from ${EXTERNAL_FILE}, or from contested in this output, after --accept` : '');
+}
 export function acceptedOf(accept, contested, how) {
-  const may = [...openIn(contested, how), ...(how.added ?? []).map(finding => finding.id)], stray = accept.filter(id => !may.some(known => same(known, id)));
-  need(!stray.length, `--accept ${stray.map(plain).join(', ')}: neither a contested finding kept or unanswered nor a HIGH finding first raised in a valid second answer; nothing was recorded. The answers: ${shownAnswers(contested, how).join('; ')}`);
+  const may = openIn(contested, how), stray = accept.filter(id => !may.some(known => same(known, id)));
+  need(!stray.length, `--accept ${stray.map(id => shownId(plain(id))).join(', ')}: neither a contested finding kept or unanswered nor a HIGH finding first raised in a valid second answer; nothing was recorded. The answers: ${shownAnswers(contested, how).join('; ')}`);
   return may.filter(id => accept.some(given => same(given, id)));
 }
 
@@ -83,20 +89,35 @@ export const finish = (context, reviewer, event, { accept = [], ...how }) => {
   return { ...entry, answers: shownAnswers(contested, how), next: `${reviewer}'s review is final${held.length ? `; ${held.join(', ')} ${held.length > 1 ? 'are' : 'is'} held for the owner, with an owner to-do for each escalated finding; do not file ${held.length > 1 ? 'them' : 'it'} again before the owner answers` : ''}. Once every reviewer is judged, run: rw-batch.mjs resolve --instance <instance-root>, then rw-batch.mjs commit --instance <instance-root>` };
 };
 
-// The second answer of an objected review, judged once: an answer that is invalid, or a conversation not continued as decision 7
-// says, leaves each contested finding unanswered. `accept`: as acceptedOf takes it.
+// The valid second answer that `bytes`, the reviewer's transcript, hold, or why there is none: it is invalid, or the conversation
+// was not continued as decision 7 says. Refuses while the reviewer has not answered.
+function secondAnswerIn(bytes, { batch, brief, kept }, reviewer) {
+  const { seal, objection, briefAttempt } = kept.reviews[reviewer], read = continuedFrom(bytes, { seal, objection, heading: objectionHeading(reviewer, batch.runId, briefAttempt) });
+  if (read.refused) return { unavailable: `continuation refused: ${read.refused}` };
+  const gaps = read.answer ? invalidities(read.answer, { reviewer, objection, seal, brief }) : [`ANSWER_NO_REPORT: ${read.said}`];
+  return gaps.length ? { unavailable: `invalid: ${gaps.join('; ').slice(0, 1000)}` } : { answer: read.answer };
+}
+
+// The second answer of an objected review, judged once: with no valid one each contested finding is unanswered.
+// `accept`: as acceptedOf takes it.
 export function judgeSecondAnswer({ reviewer, transcript, accept, ...context }) {
-  const { batch, brief, kept } = context, record = kept.reviews[reviewer], { seal, objection } = record;
+  const { brief, kept } = context, { seal } = kept.reviews[reviewer];
   internalOnly(kept, reviewer);
   let bytes, file; try { file = realpathSync(transcript); bytes = readFileSync(file); } catch { need(false, `${plain(transcript)} cannot be read; nothing was recorded`); }
   need(file === seal.transcript.file, `The second answer is read from the transcript the first answer was sealed from, ${plain(seal.transcript.file)}; nothing was recorded`);
-  const read = continuedFrom(bytes, { seal, objection, heading: objectionHeading(reviewer, batch.runId, record.briefAttempt) });
-  const answerTranscript = { file, bytes: bytes.length, digest: bytesDigest(bytes) };
-  const gaps = read.refused ? null : read.answer ? invalidities(read.answer, { reviewer, objection, seal, brief }) : [`ANSWER_NO_REPORT: ${read.said}`];
-  if (read.refused) return finish(context, reviewer, 'no-second-answer', { unavailable: `continuation refused: ${read.refused}`, accept, answerTranscript });
-  if (gaps.length) return finish(context, reviewer, 'no-second-answer', { unavailable: `invalid: ${gaps.join('; ').slice(0, 1000)}`, accept, answerTranscript });
-  return finish(context, reviewer, 'second-answer', { answers: read.answer.answers, added: addedOf(read.answer, brief), accept, answerTranscript });
+  const { answer, unavailable } = secondAnswerIn(bytes, context, reviewer), answerTranscript = { file, bytes: bytes.length, digest: bytesDigest(bytes) };
+  if (!answer) return finish(context, reviewer, 'no-second-answer', { unavailable, accept, answerTranscript });
+  return finish(context, reviewer, 'second-answer', { answers: answer.answers, added: addedOf(answer, brief), accept, answerTranscript });
 }
 
-// Decision 10: no second answer came; no other reviewer answers in its place.
-export const noSecondAnswer = ({ reviewer, reason, accept, ...context }) => (internalOnly(context.kept, reviewer), finish(context, reviewer, 'no-second-answer', { unavailable: `absent: ${reason}`, accept }));
+// Whether the sealed transcript now holds a second answer that judging would take. One that is gone holds none.
+function answeredIn(context, reviewer) {
+  let bytes; try { bytes = readFileSync(context.kept.reviews[reviewer].seal.transcript.file); } catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+  try { return Boolean(secondAnswerIn(bytes, context, reviewer).answer); } catch (error) { if (error instanceof Refusal) return false; throw error; }
+}
+// Decision 10: no second answer came; no other reviewer answers in its place. One that is there is judged: it can hold a new HIGH.
+export function noSecondAnswer({ reviewer, reason, accept, ...context }) {
+  internalOnly(context.kept, reviewer);
+  need(!answeredIn(context, reviewer), `The transcript of ${reviewer} holds a valid second answer, so --no-answer does not apply. Judge it with: rw-batch.mjs review --reviewer ${reviewer} --transcript ${plain(context.kept.reviews[reviewer].seal.transcript.file)} --instance <instance-root> [--accept <id> ...]; nothing was recorded`);
+  return finish(context, reviewer, 'no-second-answer', { unavailable: `absent: ${reason}`, accept });
+}

@@ -46,10 +46,12 @@ export function earlierFindings(instance, reviewer, held) {
   return held.flatMap(({ runId, ticket }) => {
     const mine = entry => entry.runId === runId && entry.reviewer === reviewer && same(entry.ticket, ticket);
     const own = findings.filter(entry => mine(entry) && HELD_BY.includes(entry.result));
-    // An escalated finding's reason is the reviewer's only from its second answer; otherwise it says why none came.
-    const said = finalOf(verdictsIn(instance, runId), reviewer)?.finalizes === 'second-answer' ? 'lastWord' : 'noAnswer';
+    // A finding's reason is the reviewer's only from its second answer; otherwise it says why none came. One with no `contested`
+    // has only its review's event to tell.
+    const unmarked = finalOf(verdictsIn(instance, runId), reviewer)?.finalizes === 'second-answer' ? 'lastWord' : 'noAnswer';
+    const saidOf = entry => ({ kept: 'lastWord', unanswered: 'noAnswer' })[entry.contested] ?? unmarked;
     if (own.length) return own.map(entry => ({ ticket, batch: runId, id: entry.id, rule: entry.rule, file: entry.file, line: entry.line, summary: entry.summary, result: entry.result,
-      ...(entry.rationale?.reason ? { [said]: entry.rationale.reason } : {}) }));
+      ...(entry.rationale?.reason ? { [saidOf(entry)]: entry.rationale.reason } : {}) }));
     const legacy = outcomes.find(entry => mine(entry) && HELD.includes(entry.outcome));
     return legacy ? [{ ticket, batch: runId, summary: legacy.finding, result: legacy.outcome }] : [];
   });
