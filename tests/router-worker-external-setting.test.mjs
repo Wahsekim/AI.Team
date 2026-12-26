@@ -268,6 +268,8 @@ test('pin-kit writes the defaults when the file is missing, leaves one there byt
   r = pin(specialist);
   assert.equal(r.status, 0, r.out); assert.match(r.out, /SKIP - profiles\/external-reviewer\.json: the team is in specialist mode/);
   assert.equal(existsSync(join(specialist, SETTING_FILE)), false);
+  assert.match(r.out, /SKIP - team hooks: the team is not a live Router\/Worker team/);
+  assert.equal(JSON.parse(readFileSync(join(specialist, '.claude/settings.json'), 'utf8')).hooks, undefined, 'a specialist team gets no team hooks');
 });
 
 // Runs argv under a pseudo-terminal and types the code the command asks for.

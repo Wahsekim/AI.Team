@@ -60,6 +60,19 @@ test('the request is drafted from the team\'s own profile with the ADR\'s staffi
   assert.equal(other.profiles.exec.model, 'sonnet'); assert.equal(other.project.ui, true);
 });
 
+test('a specialist team is switched to Router/Worker mode with the request the interview generates', t => {
+  const f = fixture(t, { specialist: true }); interviewed(f);
+  for (const path of ['agents/backend.md', '.claude/agents/tag-list-fixture-backend.md']) rmSync(join(f.root, path));
+  const drafted = draftRequest({ teamRoot: f.kit, instanceRoot: f.root });
+  assert.equal(drafted.errors, undefined, JSON.stringify(drafted.errors));
+  const proposal = f.propose('router-worker', drafted.request);
+  assert.equal(proposal.errors, undefined, JSON.stringify(proposal.errors));
+  assert.equal(proposal.from, 'specialist'); assert.deepEqual(proposal.pack, ['agents/roster.md']);
+  assert.deepEqual(proposal.project, drafted.request.spec.project, 'the owner sees what was read from the profile'); assert.deepEqual(proposal.workflowsNotEnabled, { 'WF-16': 'deferred' });
+  const done = f.apply('router-worker', drafted.request, proposal.digest);
+  assert.equal(done.errors, undefined, JSON.stringify(done.errors)); assert.match(done.validator, /^DEPLOYMENT-STRUCTURALLY-COMPLETE/);
+});
+
 test('a profile the interview has not finished refuses the request and names what is missing', t => {
   const f = fixture(t), path = join(f.root, 'profiles/project.md'), original = readFileSync(path, 'utf8');
   const draft = () => refusal(draftRequest({ teamRoot: f.kit, instanceRoot: f.root }));
@@ -136,11 +149,16 @@ process.stdout.write(JSON.stringify(changeLimits(${JSON.stringify({ ...twice, at
 });
 
 test('changed limits go on holiday and come back with the team', t => {
-  const f = fixture(t, { specialist: true }), change = { teamRoot: f.kit, instanceRoot: f.root, limits: { outputAllowanceBySize: { S: 20000 } } };
-  f.apply(); assert.equal(changeLimits({ ...change, confirm: proposeLimits(change).digest, atTerminal: true }).errors, undefined);
-  f.apply('specialist', {}); assert.equal(f.propose('router-worker', {}).limits.outputAllowanceBySize.S, 20000);
-  assert.equal(f.apply('router-worker', {}).errors, undefined);
-  assert.match(f.read('pm-decisions.md').trim().split('\n').at(-1), new RegExp(`MODE SWITCH: from specialist to router-worker; .*; limits ${digest(JSON.parse(f.read('profiles/team-mode.json')).limits)}\\.$`), 'the team that comes back is bound to the limits it brings');
+  const f = fixture(t, { specialist: true }), stored = () => JSON.parse(f.read('profiles/team-mode.json')).limits;
+  f.apply();
+  for (const limits of [{ outputAllowanceBySize: { S: 20000 } }, { attemptsPerTicket: 2 }]) {
+    const change = { teamRoot: f.kit, instanceRoot: f.root, limits };
+    assert.equal(changeLimits({ ...change, confirm: proposeLimits(change).digest, atTerminal: true }).errors, undefined); }
+  const changed = { ...DEFAULT_LIMITS, attemptsPerTicket: 2, outputAllowanceBySize: { S: 20000, M: 57000, L: 135000 } };
+  assert.deepEqual(stored(), changed, 'a later change of one limit keeps the earlier change of another');
+  f.apply('specialist', {}); assert.deepEqual(f.propose('router-worker', {}).limits, changed);
+  assert.equal(f.apply('router-worker', {}).errors, undefined); assert.deepEqual(stored(), changed);
+  assert.match(f.read('pm-decisions.md').trim().split('\n').at(-1), new RegExp(`MODE SWITCH: from specialist to router-worker; .*; limits ${digest(stored())}\\.$`), 'the team that comes back is bound to the limits it brings');
 });
 
 test('CLI: request prints the drafted request; limits proposes and changes nothing without a terminal', t => {
