@@ -100,7 +100,7 @@ function normalized(f, { record: { verifiedAt, ...record }, evidence }) {
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, '<time>').replace(/\d{4}-\d{2}-\d{2}/g, '<date>').replace(/\b[0-9a-f]{40}\b/g, '<sha>').replace(/(on kit |commit\(s\), )[0-9a-f]{7,8}\b/g, '$1<sha>').replace(/"wallClockSeconds":\d+/g, '"wallClockSeconds":"<n>"');
 }
 // The normalized record and evidence of the whole smoke below, as the kit made them before external reviews were verified (captured twice).
-const WHOLE_SMOKE = 'sha256:b2ecc96748b3faefb0f0661f2094fd0aadd51d72d6149eba9e48f21e0c636803';
+const WHOLE_SMOKE = 'sha256:e427ee23a99183be3d4157a41fa6f6be8ab367b8bd50b0705d1c3c0b088ec368';
 
 test('plan writes one ticket whose new note the code reviewer must review and the others review electively, with the confirmed command', t => {
   const f = live(t), first = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'], now: new Date('2026-12-02T10:00:00Z') });

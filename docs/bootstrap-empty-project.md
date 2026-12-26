@@ -126,8 +126,8 @@ deployed instance").
     in place.
 15. If count-directed loops are expected, verify the workflow runtime can run
     `.claude/workflows/run-n-rounds.js` and read `docs/engine.md`.
-16. Record the bootstrap-validation result in `memory/pm.md` (bootstrap note):
-    list the paths actually verified. Never write a "Verified" claim that
+16. Work through `docs/bootstrap-validation.md`. Record the result in
+    `memory/pm.md` (bootstrap note): list the paths actually verified. Never write a "Verified" claim that
     points at a file or log that does not exist.
 17. Seed the backlog with 5-10 thin, ordered tickets.
 18. **QUOTA STEP.** Ask the owner once whether the dashboard shows the Claude

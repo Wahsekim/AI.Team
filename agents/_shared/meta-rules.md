@@ -1,9 +1,7 @@
 # Standing Meta-Rules (M1-M6)
 
-Distilled from the source project's recurring lesson families (dozens of
-individually-learned lessons collapsed into six standing rules). Every agent
-reads this file at brief-read; the PM applies M1 at every brief construction.
-These supersede re-deriving the same lesson per incident.
+Every agent reads this file at brief-read; the PM applies M1 at every brief
+construction.
 
 ## M1 - Tier Sizing
 
@@ -22,17 +20,8 @@ Size a brief by THREE cost drivers, not by edit-surface size:
 Bias UP when in doubt; apply a +30-50% novelty buffer when the brief shape has
 no precedent in the band table.
 
-### Calibration framework (not absolute values)
-
-The canonical band table lives ONLY in `agents/pm.md` -> Rules -> Tier
-calibration. It ships as START bands - **recalibrate from your first 10
-dispatches**; band values are project- and model-specific, only the sizing
-logic above is universal.
-
-Variance-trigger batching rule: `|actual - estimated| / estimated` above the
-charter variance threshold QUEUES a coaching trigger with a stated reason;
-triggers are BATCHED and drained in one Coach dispatch at session/loop end or
-after several accumulate - never one Coach spawn per trigger.
+Band values live ONLY in `agents/pm.md` -> Rules -> Tier calibration; variance
+triggers and their batching in the charter, Cost Discipline.
 
 ## M2 - Verify Against Clean State
 
@@ -65,16 +54,12 @@ HANDOFF-HYPOTHESIS CHECK: prior <agent> claimed <X>; verifying via <evidence>.
 
 Outgoing handoffs mirror this: state a cause as VERIFIED (with method and
 evidence) or as an UNVERIFIED hypothesis - never assert an unverified cause as
-fact. The cost asymmetry is what makes the rule universal: a confirming probe
-is cheap, a phantom fix built on a wrong diagnosis costs a full implementation
-cycle. Observed as (source project): ~2K-token checks saving 30-50K
-phantom-fix retries.
+fact.
 
 ## M4 - Self-Report Distrust
 
-Worker token/progress self-reports bias heavily optimistic — a model-level
-property of LLM agents, not a project quirk. Observed as (source project):
-+100-300% typical divergence, up to ~+480%. Trust harness-measured numbers ONLY
+Worker token/progress self-reports bias heavily optimistic. Trust
+harness-measured numbers ONLY
 for variance, tier calibration, and coaching triggers; self-report is a
 feel-of-effort signal. When self-report vs harness diverges >30%, dual-record
 both in the lifecycle Notes. The same distrust applies to "within budget" and
@@ -87,19 +72,15 @@ browser / real client, production-like profile and data path, real data markers
 in the response body - not just a 200 status. Green test suites are Signal A -
 necessary, never sufficient. Session close requires Signal B: a
 production-like smoke plus the 4-question owner-perspective scan
-(visual / auth / data path / performance). "DONE" means "the owner would use
-this today", not "tickets closed". Two-signal close: A and B, never one
-standing in for the other.
+(visual / auth / data path / performance). A and B, never one standing in for
+the other.
 
 ## M6 - Defect-Class Sweep
 
 On the SECOND occurrence of any defect class, stop patching instances: search
 the whole codebase for the class and fix ALL occurrences in one dispatch, then
 add a sentinel (a test or a grep gate) so the class cannot silently recur.
-Agents patch instances, not classes — without a forcing rule the same class
-recurs indefinitely. Observed as (source project): one class of user-visible
-string leaks (raw locale keys / hardcoded literals) recurred six times, each
-patched as a one-off. Applies equally to code defects (hardcoded strings,
+Applies equally to code defects (hardcoded strings,
 missing guards, unguarded call sites) and process defects (stale counters,
 missed transitions). Full class catalog + mechanical controls:
 `docs/failure-classes.md`.

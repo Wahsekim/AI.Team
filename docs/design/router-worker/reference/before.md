@@ -386,6 +386,24 @@ Each archive's batch record is read once, its `after.json`, `commit.json` and
 `commits.json` once each, with no Git call; the digest of saved patches is read
 only for a `resume` outside `left/` and `reviews/held/`.
 
+### Running with no owner present
+
+A PM with no owner present runs a batch from a headless session started in the
+team's root (`claude -p "<instructions>"`), which has the Workflow tool, the
+team's hook and its wrappers:
+
+- It does not end its turn while the engine runs: it waits for the workflow's
+  completion notice.
+- It leaves no background shell running when it finishes: `claude -p` waits
+  for it to exit.
+- It stops only processes it started. A `pkill` by name also ends the owner's
+  own, `caffeinate` among them.
+- On a Mac it is started with `caffeinate -i`, or the machine can sleep.
+- The owner's user settings apply to it too (`docs/claude-integration.md`,
+  "Your Own Claude Code Settings").
+- In step 4 it attests `"coverage": "partial"` and says in `notes` that no
+  owner channel existed.
+
 ### Launch script
 
 `rw-batch-launch.js` is the pinned engine (`.claude/workflows/run-n-rounds.js`

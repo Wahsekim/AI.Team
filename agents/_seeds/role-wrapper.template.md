@@ -45,10 +45,8 @@ source; on conflict the roster wins):
   or high-risk repos, use container/VM/read-only-mount isolation (SECURITY.md);
   frontmatter narrows the surface, it is not a sandbox.
 - token budget: `{{TOKEN_BUDGET | per tier bands in agents/pm.md Rules}}` —
-  ADVISORY ONLY. No runtime frontmatter field hard-caps tokens per agent; the
-  PM states this budget in the dispatch brief, monitors harness-measured spend
-  at close (M4), and relies on `maxTurns` + the engine's Q5 gate for the
-  mechanical bounds.
+  ADVISORY ONLY: no frontmatter field hard-caps tokens per agent. The PM states
+  it in the dispatch brief and checks harness-measured spend at close (M4).
 
 Rules:
 

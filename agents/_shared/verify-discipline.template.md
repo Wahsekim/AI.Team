@@ -2,8 +2,7 @@
 
 Copy to `_shared/verify-discipline.md` during bootstrap and fill placeholders
 from `profiles/stack.md`. Applies to every agent running build, test, or server
-commands. Every pitfall below cost the source project real incidents; keep the
-sections even when a placeholder resolves to "none".
+commands. Keep the sections even when a placeholder resolves to "none".
 
 ## Environment / launch pitfalls
 
@@ -53,7 +52,7 @@ the allow-list in the brief; never allow-list a new warning without owner ack.
 Recurse (in a batch: the `files` search, else `find`): a bare
 `ls <dir>` misses nested files.
 
-## Oracle falsifiability (review 2026-09-25, F-03)
+## Oracle falsifiability
 
 For every CRITICAL integration gate (device/hardware smoke, protocol
 round-trip, release build) the verifier answers, in the report, "what would
@@ -73,12 +72,12 @@ test, not adjacent traffic:
 A green command alone is insufficient when the oracle is weak; the PM treats a
 gate without a falsifiability line as N/A-with-reason, never as PASS.
 
-## Landing / git index discipline (review 2026-09-25, I-10, recommendation 12)
+## Landing / git index discipline
 
 Before ANY commit that names paths (`git commit <pathspec>`), run
 `git diff --cached --stat`: if the index holds unrelated staged changes, commit
 them separately (or unstage them) FIRST — a pathspec commit silently drops
 index-only intent for the paths it does not name. Do not blanket-ban pathspec
-commits; inspect staged intent and preserve unrelated work. Report the landing
+commits. Report the landing
 as `delivery: {status, ref}` (engine worker contract): a denied commit is
 `status: failed` with the exact denial text, never a note under a green tick.
