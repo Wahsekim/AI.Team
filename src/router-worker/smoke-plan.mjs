@@ -8,7 +8,7 @@ import { nextLifecycleNumber, LIFECYCLE } from './lifecycle-counter.mjs';
 import { loadReview, flagPaths, isReviewListError } from './review-triggers.mjs';
 import { readSetting, frozenSetting, routedSetting } from './external-setting.mjs';
 import { setupStatus } from './external-setup.mjs';
-import { limitIn, nameOf, sized } from './output-sizes.mjs';
+import { limitIn, nameOf, inTeam } from './output-sizes.mjs';
 
 // The live smoke batch (docs/design/router-worker/smoke.md): one ticket that writes one Markdown note, which the kit's
 // own triggers give to the code reviewer; the steps name the others with --ticket. A relative link is there for after's document
@@ -56,7 +56,7 @@ function externalReady(instance, base, identify, platform) {
 }
 export function planSmoke({ instance, command, sensitive = [], now = new Date(), testOnlyBase, testOnlyIdentify, testOnlyPlatform }) {
   try {
-    const profile = readJSON(join(instance, MODE_FILE)), limits = sized(profile?.limits);
+    const profile = readJSON(join(instance, MODE_FILE)), limits = inTeam(profile?.limits);
     need(profile?.mode === 'router-worker' && profile.status === 'live', 'The team is not live in Router/Worker mode; the smoke batch runs only on a live Router/Worker team (team-mode.mjs switch router-worker)');
     need(!exists(join(instance, BATCH_FILE)) && !exists(join(instance, AFTER_FILE)), `A batch is open (${BATCH_FILE}); finish it with after and commit, or abort it, then plan the smoke`);
     const productRoot = profile.spec?.project?.productRoot;
