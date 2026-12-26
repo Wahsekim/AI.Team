@@ -513,7 +513,7 @@ fi
 
 # 4c model assignments outside roster + wrappers (heuristic on common model-name shapes)
 MODEL_RE='^[-*]?\s*([Mm]odel|[Mm]odel name)\s*[:=]\s*"?(opus|sonnet|haiku|fable|gpt-[a-z0-9]|o[0-9])'
-MODEL_EXCL='^(kit/|holiday/|reviews/|agents/roster\.md|agents/roster\.template\.md|\.claude/agents/|agents/lifecycle\.md|pm-decisions\.md|memory/|messages/|agents/archive/|decisions/)'
+MODEL_EXCL='^(kit/|holiday/|reviews/|agents/roster\.md|\.claude/agents/|agents/lifecycle\.md|pm-decisions\.md|memory/|messages/|agents/archive/|decisions/)'
 MODEL_HITS=$(grep -rlE --include='*.md' "$MODEL_RE" "$ROOT" 2>/dev/null \
   | sed "s|^$ROOT/||" | grep -vE "$MODEL_EXCL$WT_EXCL")
 if [ -n "$MODEL_HITS" ]; then
@@ -557,8 +557,7 @@ else
     esac
     if [ "$W" = ".claude/agents/INLINE_BASE_AGENT_MODE.md" ]; then
       # R6-07(a): the inline-mode FILE is a mode declaration, not a per-role
-      # wrapper. The sanctioned cell form is 'inline mode — <path>' (roster
-      # template "Wrapper-column honesty"); a cell that IS the bare path uses
+      # wrapper. The sanctioned cell form is 'inline mode — <path>'; a cell that IS the bare path uses
       # it as a wrapper path and fails. Either way the INLINE_DECLARED gate
       # below enforces the file itself.
       CELL=$(printf '%s\n' "$line" | awk -F'|' '{
@@ -574,7 +573,7 @@ else
     [ -f "$ROOT/$W" ] || MISSING="$MISSING $W"
   done < "$RM"
   # inline-mode declaration: counts ONLY when a roster TABLE ROW names the inline
-  # file — the roster template's explanatory prose also mentions it, and prose
+  # file — a roster's explanatory prose can mention it too, and prose
   # must not be read as configuration (false-red fix).
   INLINE_DECLARED=0
   grep -E '^\|' "$RM" | grep -q 'INLINE_BASE_AGENT_MODE\.md' && INLINE_DECLARED=1
@@ -643,8 +642,7 @@ else
       # R6-07(c)/R7-04(b): a role file must carry the seed STRUCTURE, not just
       # the keywords — a one-line 'base agent overlay' stub fakes staffing.
       # Required: a '## Base Agent' HEADING plus at least one heading naming
-      # overlay/dispatch/assembly (the shape agents/agent-file.template.md
-      # mandates). Main-session rows (pm) keep the kit-authored pm.md shape
+      # overlay/dispatch/assembly. Main-session rows (pm) keep the kit-authored pm.md shape
       # and are exempt from the overlay/dispatch/assembly heading only.
       if ! grep -qiE '^##[[:space:]]+base agent' "$RF"; then
         RC_FAILS="$RC_FAILS $RID(agents/$RID.md hollow:no-base-agent-heading)"
@@ -739,7 +737,7 @@ if [ "$DEPLOYED" = 1 ] && [ -d "$ROOT/.claude/agents" ]; then
       low|medium|high|xhigh|max) ;;    # runtime effort enum
       *) FM_FAILS="$FM_FAILS ${w#$ROOT/}(invalid-effort:$EFF,allowed:low|medium|high|xhigh|max)" ;;
     esac
-    # maxTurns is part of the wrapper contract (agents/_seeds/role-wrapper.template.md):
+    # maxTurns is part of the wrapper contract:
     # required, positive integer (comment-stripped first — R6-06c).
     MT=$(fm_clean_value "$(printf '%s\n' "$FM" | sed -nE 's/^maxTurns:[[:space:]]*//p' | head -1)")
     MT=${MT#\"}; MT=${MT%\"}
@@ -747,9 +745,8 @@ if [ "$DEPLOYED" = 1 ] && [ -d "$ROOT/.claude/agents" ]; then
     [ -n "$MISSING_KEYS" ] && FM_FAILS="$FM_FAILS ${w#$ROOT/}(missing:$MISSING_KEYS )"
     # R7-04(a): a wrapper is frontmatter + a DISPATCH BODY. Valid frontmatter
     # over an empty (or whitespace-only) body dispatches nothing; and a body
-    # that never references an agents/ path is not an instantiation of
-    # agents/_seeds/role-wrapper.template.md, whose body routes the runtime at the role
-    # file (agents/<role_id>.md) and the shared agents/ surfaces.
+    # that never references an agents/ path is no wrapper: the body routes the
+    # runtime at the role file (agents/<role_id>.md) and the shared agents/ surfaces.
     WBODY=$(awk '/^---$/{n++; next} n>=2{print}' "$w")
     if ! printf '%s' "$WBODY" | grep -q '[^[:space:]]'; then
       FM_FAILS="$FM_FAILS ${w#$ROOT/}(empty-body)"

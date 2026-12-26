@@ -54,7 +54,7 @@ const scannerPath = value => oneCommand(value) && !value.startsWith('/') && !val
 export const GATE_PATH_OFF = 'gatePath may only be false: the gate path is not completed, and turning it on in a standing team is refused (ADR 0010, decision 15)';
 const LIVE = { active: 'Live: Router/Worker mode of this team, confirmed by the owner at the switch', description: 'standing mode',
   roster: 'the roster of the earlier team is packed under holiday/specialist.' };
-const INSTALLED = { ...LIVE, active: 'Live: Router/Worker mode of this team, confirmed by the owner at its install', roster: 'the instance had no team before it.' };
+export const INSTALLED = { ...LIVE, active: 'Live: Router/Worker mode of this team, confirmed by the owner at its install', roster: 'the instance had no team before it.' };
 
 // The limits in force are the ones the owner last confirmed (owner decision of 2026-11-20): the digest on the last ledger
 // line of a switch into Router/Worker mode or of a change of limits, confirmed at a terminal. Null when no line carries one.

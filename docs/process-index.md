@@ -34,7 +34,7 @@ a duplicate of the authoritative files.
 | Understand self-improvement loops | `agents/self-improvement.md` | Coach + Auditor |
 | Read the failure-class catalog (single source) | `docs/failure-classes.md` | Coach + Auditor |
 | Run the mechanical integrity check | `scripts/validate-team.sh <root>` (PM wake step 0) | PM |
-| Hire or retire a role (MVT, questionnaire, triggers) | `docs/staffing.md` | Coach proposes, owner ratifies |
+| Hire or retire a role (MVT, triggers) | `docs/staffing.md` | Coach proposes, owner ratifies |
 | Check runtime assumptions / deployment hooks | `docs/harness-assumptions.md` | PM |
 | Know the owner's duties + SAFE-MODE | `docs/owner-contract.md` | human owner |
 | Port an instance lesson to the template | `docs/backport-ritual.md` | human owner |
@@ -87,7 +87,7 @@ Conflicts resolve upward in the order `CLAUDE.md` gives.
 | `scripts/lessons-stats.sh` | lesson citation counts from lifecycle `Lessons:` lines (Coach thresholds in `agents/coach.md`); the PM runs it and puts the output in the Coach's brief | PM |
 | `scripts/measure-context.sh` + `docs/context-budget.md` | cold-start context ratchet | PM + Coach |
 | `tests/` (`node --test tests/*.test.mjs`) | fault-injection suite for engine, validator, compat gate, watchdog | PM + Auditor |
-| `docs/staffing.md` | hiring step, MVT, expansion/retirement triggers | Coach proposes, owner ratifies |
+| `docs/staffing.md` | MVT, expansion/retirement triggers | Coach proposes, owner ratifies |
 | `docs/harness-assumptions.md` | runtime contract, degradation table, deployment hooks | PM |
 | `docs/owner-contract.md` | owner duties + SAFE-MODE (human half of the charter) | human owner |
 | `docs/backport-ritual.md` | instance-lesson → template porting ritual | human owner |
@@ -107,12 +107,11 @@ fills placeholders (`scripts/bootstrap-team.sh` is the mechanical half).
 | `profiles/project.template.md` | `profiles/project.md` |
 | `profiles/stack.template.md` | `profiles/stack.md` |
 | `profiles/review.template.json` | `profiles/review.json` (Router/Worker review triggers, project part) |
-| `agents/roster.template.md` | `agents/roster.md` |
 | `agents/pm.local.template.md` | `agents/pm.local.md` (two-root only: the team's band rows and PM rules beside the kit's `agents/pm.md`) |
 | `agents/_shared/verify-discipline.template.md` | `agents/_shared/verify-discipline.md` |
 | `agents/lifecycle.template.md`, `agents/lessons.template.md`, `memory/pm.template.md`, `pm-decisions.template.md` | the same names without `.template` (ledgers; never tracked in the kit) |
 | `agents/_shared/browser-access.template.md` | `agents/_shared/browser-access.md` (UI projects) |
-| `agents/_seeds/role-wrapper.template.md` | `.claude/agents/<slug>-<role>.md` (one per spawnable role) — or `.claude/agents/INLINE_BASE_AGENT_MODE.md` from `agents/_seeds/INLINE_BASE_AGENT_MODE.template.md` (seeds live OUTSIDE the runtime agent registry: the runtime registers every frontmatter file under `.claude/agents/` as a live agent type) |
+| `agents/_seeds/INLINE_BASE_AGENT_MODE.template.md` | `.claude/agents/INLINE_BASE_AGENT_MODE.md` (seeds live OUTSIDE the runtime agent registry: the runtime registers every frontmatter file under `.claude/agents/` as a live agent type) |
 
 ## Rotation Regime (THE standing rule for append-only surfaces)
 

@@ -72,31 +72,6 @@ Translate universal principles into stack-specific rules.
 | UI changes require rendered verification | `{{UI_VERIFICATION_RULE}}` |
 | External APIs require primary-source docs | `{{EXTERNAL_LIBRARY_RULE}}` |
 
-## Brief Adapter Blocks (single source for templates.md placeholders)
-
-`agents/templates.md` briefs reference `{{STACK_BACKEND_RULES}}`,
-`{{STACK_FRONTEND_RULES}}`, and `{{STACK_DATA_RULES}}`. Those blocks are
-DEFINED HERE, once, at stack lock — 3-6 terse bullets each, derived from the
-Architecture Adapter table. The PM copies them verbatim into briefs; never
-re-derive them per dispatch.
-
-```md
-### STACK_BACKEND_RULES
-- {{BACKEND_RULE_1 | e.g. route handlers orchestrate only; logic in services}}
-- {{BACKEND_RULE_2 | e.g. test app builds via the same factory as production}}
-- {{BACKEND_RULE_3 | test/lint/typecheck commands for the backend package}}
-
-### STACK_FRONTEND_RULES
-- {{FRONTEND_RULE_1 | e.g. component/state conventions}}
-- {{FRONTEND_RULE_2 | e.g. locale policy or "single locale — n/a"}}
-- {{FRONTEND_RULE_3 | build/lint/rendered-verify commands for the frontend package}}
-
-### STACK_DATA_RULES
-- {{DATA_RULE_1 | e.g. migration tool + autogenerate/review policy}}
-- {{DATA_RULE_2 | e.g. no schema create in prod paths}}
-- {{DATA_RULE_3 | verification commands for schema changes}}
-```
-
 ## Verification Gates
 
 ```yaml

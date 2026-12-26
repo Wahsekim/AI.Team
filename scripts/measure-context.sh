@@ -77,17 +77,21 @@ first_existing() {
 
 FAILURES=0
 MISSING=0
-measure_set() { # measure_set <label> <budget> <file...>
+measure_set() { # measure_set <label> <budget> <file | generated:<bytes>:<path>...>
   label="$1"; budget="$2"; shift 2
   total=0; own=""; own_tok=-1
   echo "== $label =="
   for f in "$@"; do
-    f=$(located "$f")
-    [ -f "$ROOT/$f" ] || { echo "  FAIL - required file not found: $f"; MISSING=$((MISSING+1)); continue; }
-    bytes=$(wc -c < "$ROOT/$f" | tr -d ' ')
+    case "$f" in
+      generated:*) f="${f#generated:}"; bytes="${f%%:*}"; f="${f#*:} (generated)" ;;
+      *)
+        f=$(located "$f")
+        [ -f "$ROOT/$f" ] || { echo "  FAIL - required file not found: $f"; MISSING=$((MISSING+1)); continue; }
+        bytes=$(wc -c < "$ROOT/$f" | tr -d ' ') ;;
+    esac
     tok=$((bytes / 4))
     total=$((total + tok))
-    case "$f" in kit/*) ;; *) [ "$tok" -gt "$own_tok" ] && { own="$f"; own_tok=$tok; } ;; esac
+    case "$TWO_ROOT$f" in ?kit/*|1*" (generated)") ;; *) [ "$tok" -gt "$own_tok" ] && { own="$f"; own_tok=$tok; } ;; esac
     printf '  %7d bytes ~%6d tok  %s\n' "$bytes" "$tok" "$f"
   done
   printf '  TOTAL ~%d tokens (budget %d)\n' "$total" "$budget"
@@ -110,6 +114,9 @@ measure_set() { # measure_set <label> <budget> <file...>
 # An instance primer sends the reader on to the kit primer, so both are read.
 KIT_PRIMER=""
 [ "$TWO_ROOT" = 1 ] && KIT_PRIMER="kit/CLAUDE.md"
+# The install writes the roster; before it there is none to read.
+ROSTER=""
+[ -f "$ROOT/agents/roster.md" ] && ROSTER="agents/roster.md"
 PM_SET="
 CLAUDE.md
 $KIT_PRIMER
@@ -121,13 +128,13 @@ $(first_existing agents/pm.local.md agents/pm.local.template.md)
 agents/_shared/meta-rules.md
 docs/workflow-catalog.md
 $(first_existing agents/lessons.md agents/lessons.template.md)
-$(first_existing agents/roster.md agents/roster.template.md)
+$ROSTER
 decisions/README.md
 "
 
 # Worker read sets (scripts/read-sets.mjs): each live wrapper in .claude/agents/ with
-# the files its own reading list names, each whole (a fresh kit: the wrapper seed
-# for backend), and in a live Router/Worker team each batch duty's frozen rules.
+# the files its own reading list names, each whole (before the install: the three
+# files the install writes for each worker, sized in memory, and what its wrapper names), and in a live Router/Worker team each batch duty's frozen rules.
 # Instance feedback 2026-12-08: a fixed shared set measured files no wrapper names.
 SETS=$(node "$(dirname "$0")/read-sets.mjs" "$ROOT") || { echo "FAIL - read-sets.mjs could not list the worker read sets"; exit 1; }
 

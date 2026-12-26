@@ -67,11 +67,10 @@ reach N is a violation.
 
 ## Team
 
-See `agents/roster.template.md` (single source for per-role model and
-reasoning effort once instantiated as `agents/roster.md`). Not all roles are
-hired on day 1: the bootstrap HIRING STEP sets each row's
-`active | dormant | not-hired` status (Minimum Viable Team + questionnaire +
-expansion/retirement triggers: `docs/staffing.md`); hires/retires are
+See `agents/roster.md` (single source for per-role model and
+reasoning effort). Each row has an
+`active | dormant | not-hired` status (expansion/retirement
+triggers: `docs/staffing.md`); hires/retires are
 owner-ratified with a one-line ADR.
 
 Recommended role set (staffing status decided at bootstrap):
@@ -80,11 +79,6 @@ Recommended role set (staffing status decided at bootstrap):
 |---|---|
 | `pm` | backlog, scope, dispatch, token budget, owner communication |
 | `architect` | system design, ADRs, boundaries, stack risks |
-| `backend` | server logic, APIs, auth, integrations |
-| `frontend` | UI implementation, browser behavior, client integration |
-| `ux` | flows, screens, copy, accessibility, visual/product fit |
-| `qa` | evidence, tests, screenshots, acceptance verification |
-| `data` | schema, migrations, persistence, performance |
 | `coach` | continuous improvement, lessons index, overlay/template refinement |
 | `auditor` | independent periodic process audit |
 | `security` | threat model, auth/session/data exposure review (standing trigger) |

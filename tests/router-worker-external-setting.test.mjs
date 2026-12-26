@@ -212,7 +212,7 @@ test('a batch record without the frozen setting, as an older batch wrote it, is 
 // A two-root instance on a small synthetic kit that is a Git checkout, bootstrapped by the kit's own script.
 const KIT = {
   'charter.template.md': '# {{PROJECT_NAME}} charter\n', 'profiles/project.template.md': 'name: fixed\n', 'profiles/stack.template.md': '# Stack\n',
-  'agents/roster.template.md': '# Roster\n', 'agents/_shared/verify-discipline.template.md': '# Verify\n', 'CLAUDE.instance.template.md': 'start {{PROJECT_NAME | localized at bootstrap}}\n',
+  'agents/_shared/verify-discipline.template.md': '# Verify\n', 'CLAUDE.instance.template.md': 'start {{PROJECT_NAME | localized at bootstrap}}\n',
   '.claude/workflows/run-n-rounds.js': '// engine\n', 'profiles/review.template.json': '{}\n', 'agents/pm.local.template.md': '# PM rules\n',
   'agents/lifecycle.template.md': '# Lifecycle\n', 'agents/lessons.template.md': '# Lessons\n', 'memory/pm.template.md': '# PM Memory\n',
   'pm-decisions.template.md': '# PM Decisions\n', 'agents/pm.md': '# PM\n',

@@ -6,8 +6,7 @@ AGAINST THE FILESYSTEM (never against a claim in another file):
 1. `charter.md` exists (instantiated from `charter.template.md`, first-start
    placeholders resolved) and `CLAUDE.md` is localized.
 2. `agents/roster.md` exists: a Router/Worker team's comes with its install
-   (`docs/staffing.md`); a specialist team (deprecated) creates it from
-   `agents/roster.template.md` per the hiring step.
+   (`docs/staffing.md`).
 3. Every ACTIVE roster role has one file at `agents/<role_id>.md`
    (`dormant`/`not-hired` roles need none until hired).
 4. Every role file has a `Base Agent` section.
@@ -20,11 +19,10 @@ AGAINST THE FILESYSTEM (never against a claim in another file):
    `none` when the stack has none).
 7. Workflow-triggered roles are present: `auditor`, `coach`, `chaos` when their
    workflows are enabled.
-8. The dispatch path exists as real files — DEFAULT: one
+8. The dispatch path exists as real files: one
    `.claude/agents/<project>-<role>.md` wrapper per ACTIVE roster row with
-   model/reasoning/token budget copied from `agents/roster.md`; FALLBACK (only
-   if the runtime cannot install wrappers): `.claude/agents/INLINE_BASE_AGENT_MODE.md`
-   instantiated and inline mode noted in the roster. The roster's wrapper
+   model/reasoning/token budget copied from `agents/roster.md`. There is
+   no inline fallback: the write boundary names each worker by its wrapper. The roster's wrapper
    column must list only files that exist.
 9. Enabled workflows in `docs/workflow-catalog.md` have evidence surfaces.
 10. If count-directed loops are expected, the workflow runtime supports

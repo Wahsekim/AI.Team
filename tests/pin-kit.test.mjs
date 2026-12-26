@@ -7,6 +7,7 @@ import { mkdtemp, mkdir, writeFile, readFile, appendFile, readdir, readlink, ren
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { fixture } from './fixtures/router-worker/standing-team.mjs'
 
 const exec = promisify(execFile)
 const BOOTSTRAP = fileURLToPath(new URL('../scripts/bootstrap-team.sh', import.meta.url))
@@ -18,7 +19,6 @@ const KIT = {
   'charter.template.md': '# {{PROJECT_NAME}} charter v1\n',
   'profiles/project.template.md': 'name: fixed\n',
   'profiles/stack.template.md': '# Stack\n',
-  'agents/roster.template.md': '# Roster\n',
   'agents/_shared/verify-discipline.template.md': '# Verify\n',
   'CLAUDE.instance.template.md': 'start {{PROJECT_NAME | localized at bootstrap}}\n',
   '.claude/workflows/run-n-rounds.js': '// engine v1\n',
@@ -248,33 +248,28 @@ test('pin-kit refuses to run while another pin-kit holds the instance lock', asy
 const reviewOf = root => readFile(join(root, 'kit-upgrade-review.md'), 'utf8')
 const itemsFor = (review, seed) => [...review.matchAll(new RegExp(`^- \\[[ x]\\] (.+) <- kit/${seed.replace(/\./g, '\\.')} \\(`, 'gm'))].map(m => m[1])
 
-test('a role-wrapper seed change lists every installed wrapper once, keeps wrapper edits, and a retry adds no duplicate', async () => {
+test('a change of two role files lists each copy the team edited once, keeps the edits, and a retry adds no duplicate', async () => {
   await withUpgradeableInstance(async ({ upstream, root, kit }) => {
-    const seed = 'agents/_seeds/role-wrapper.template.md'
-    await write(root, {
-      '.claude/agents/demo-backend.md': '# demo-backend\n\nwrapper\n',
-      '.claude/agents/demo-qa lead.md': '# demo-qa lead\n\nwrapper with a local edit\n',
-      '.claude/agents/README.md': '# Wrappers\n',
-      '.claude/agents/x.template.md': '# {{ROLE}}\n',
-    })
+    const auditor = 'agents/auditor.md', lead = 'agents/site lead.md'
+    await write(root, { [auditor]: '# Adele (Auditor)\n', [lead]: '# Site lead\n\nwith a local edit\n' })
     const workflows = join(root, '.claude/workflows')
-    await release(upstream, { [seed]: '# {{ROLE}} wrapper v2\n', '.claude/workflows/run-n-rounds.js': '// engine v2\n' }, 'v2')
+    await release(upstream, { [auditor]: '# Auditor v2\n', [lead]: '# Site lead v2\n', 'agents/unused.md': '# Unused\n', '.claude/workflows/run-n-rounds.js': '// engine v2\n' }, 'v2')
     await git(kit, 'pull', '-q', '--ff-only')
     await exec('chmod', ['555', workflows])
     const failed = await pin(root)
     await exec('chmod', ['755', workflows])
     assert.equal(failed.code, 1, failed.out)
-    assert.deepEqual(itemsFor(await reviewOf(root), seed), ['.claude/agents/demo-backend.md', '.claude/agents/demo-qa lead.md'])
-    assert.match(failed.out, /^REVIEW - \.claude\/agents\/demo-qa lead\.md: kit\/agents\/_seeds\/role-wrapper\.template\.md changed/m)
-    assert.doesNotMatch(failed.out, /REVIEW - .*(README|x\.template)\.md/)
+    const listed = review => [...review.matchAll(/^- \[[ x]\] (.+) <- kit\//gm)].map(m => m[1])
+    assert.deepEqual(listed(await reviewOf(root)), [auditor, lead])
+    assert.match(failed.out, /^REVIEW - agents\/site lead\.md: kit\/agents\/site lead\.md changed/m)
     const reviewPath = join(root, 'kit-upgrade-review.md')
-    await writeFile(reviewPath, (await reviewOf(root)).replace(/^- \[ \] (\.claude\/agents\/demo-backend\.md <- .*)$/m, '- [x] $1 — ported'))
+    await writeFile(reviewPath, (await reviewOf(root)).replace(/^- \[ \] (agents\/auditor\.md <- .*)$/m, '- [x] $1 — ported'))
     const retry = await pin(root)
     assert.equal(retry.code, 0, retry.out); assert.match(retry.out, /RESULT: KIT-PINNED/)
     const review = await reviewOf(root)
-    assert.deepEqual(itemsFor(review, seed), ['.claude/agents/demo-backend.md', '.claude/agents/demo-qa lead.md'], 'no item is appended twice')
-    assert.match(review, /^- \[x\] \.claude\/agents\/demo-backend\.md <- .* — ported$/m, 'a ticked item stays ticked')
-    assert.equal(await readFile(join(root, '.claude/agents/demo-qa lead.md'), 'utf8'), '# demo-qa lead\n\nwrapper with a local edit\n')
+    assert.deepEqual(listed(review), [auditor, lead], 'no item is appended twice')
+    assert.match(review, /^- \[x\] agents\/auditor\.md <- .* — ported$/m, 'a ticked item stays ticked')
+    assert.equal(await readFile(join(root, lead), 'utf8'), '# Site lead\n\nwith a local edit\n')
   })
 })
 
@@ -290,20 +285,87 @@ test('the inline base-agent seed maps to its installed file', async () => {
   })
 })
 
-test('the agent-file seed maps to instance role files the kit does not ship', async () => {
-  await withUpgradeableInstance(async ({ upstream, root, kit }) => {
-    const seed = 'agents/agent-file.template.md'
-    await write(root, {
-      'agents/frontend.md': '# Frontend\n\n## base agent\n\nsynthetic\n',
-      'agents/pm.md': '# PM\n\n## Base Agent\n\nsynthetic\n',
-      'agents/notes.md': '# Notes\n',
-      'agents/sub/deep.md': '# Deep\n\n## Base Agent\n',
+const RETIRED = ['agents/backend.md', 'agents/frontend.md', 'agents/ux.md', 'agents/qa.md', 'agents/data.md',
+  'agents/roster.template.md', 'agents/agent-file.template.md', 'agents/_seeds/role-wrapper.template.md']
+
+test('the role files and seeds of the removed specialist mode leave nothing to port, for a live Router/Worker team and for an earlier team', async () => {
+  const teams = {
+    live: { 'agents/roster.md': '# Router/Worker roster\n', 'agents/worker-exec.md': '# Worker exec\n\n## Base Agent\n\nsynthetic\n', '.claude/agents/demo-worker-exec.md': 'Read agents/worker-exec.md.\n' },
+    earlier: { 'agents/roster.md': '# Demo roster\n', 'agents/backend.md': '# Basile (Backend)\n\n## Base Agent\n\nsynthetic\n', 'agents/qa.md': '# qa\n', '.claude/agents/demo-backend.md': 'Read agents/backend.md.\n' },
+  }
+  for (const [team, own] of Object.entries(teams)) {
+    await withUpgradeableInstance(async ({ upstream, root, kit }) => {
+      await release(upstream, Object.fromEntries(RETIRED.map(path => [path, `# ${path.slice(7, -3)}\n`])), 'a kit with the mode')
+      await git(kit, 'pull', '-q', '--ff-only'); assert.equal((await pin(root)).code, 0)
+      await write(root, own)
+      await git(upstream, 'rm', '-q', ...RETIRED); await release(upstream, { 'agents/pm.md': '# PM v2\n' }, 'the mode is removed')
+      await git(kit, 'pull', '-q', '--ff-only')
+      const { code, out } = await pin(root)
+      assert.equal(code, 0, out); assert.match(out, /RESULT: KIT-PINNED/)
+      assert.doesNotMatch(out, /^(REVIEW|UPDATED) - /m, team)
+      await assert.rejects(reviewOf(root), `${team}: nothing is left for a person to port`)
+      for (const [path, text] of Object.entries(own)) assert.equal(await readFile(join(root, path), 'utf8'), text, `${team}: ${path} is the team's`)
     })
-    await release(upstream, { [seed]: '# {{ROLE}}\n\n## Base Agent\n\nv2\n' }, 'v2'); await git(kit, 'pull', '-q', '--ff-only')
+  }
+})
+
+test('an earlier team that validates pins a kit without those files, has the charter to review, validates again, and its owner can still switch it', async t => {
+  const f = fixture(t, { specialist: true })
+  const commit = async message => { await git(f.kit, 'add', '-A'); await git(f.kit, 'commit', '-q', '-m', message) }
+  await write(f.kit, Object.fromEntries(RETIRED.map(path => [path, `# ${path.slice(7, -3)}\n\n## Base Agent\n\nsynthetic\n`])))
+  await write(f.root, {
+    'agents/roster.md': '# Roster\n\n| Role id | Role file | Wrapper file | Model | Reasoning | Status |\n|---|---|---|---|---|---|\n| pm | agents/pm.md | main session | inherits main session | medium | active |\n| backend | agents/backend.md | .claude/agents/tag-list-fixture-backend.md | opus | high | active |\n',
+    '.claude/agents/tag-list-fixture-backend.md': '---\nname: "tag-list-fixture-backend"\ndescription: "backend builder"\nmodel: "opus"\neffort: "high"\nmaxTurns: 40\n---\n\nRead agents/backend.md.\n',
+  })
+  const charter = join(f.kit, 'charter.template.md'), slim = await readFile(charter, 'utf8'), architect = /^\| `architect` \|.*\n/m
+  await writeFile(charter, slim.replace(architect, '$&| `backend` | server logic, APIs, auth, integrations |\n')); assert.notEqual(await readFile(charter, 'utf8'), slim)
+  await git(f.kit, 'init', '-q'); await git(f.kit, 'config', 'maintenance.auto', 'false'); await commit('a kit with the mode')
+  await writeFile(join(f.root, 'kit.lock'), `instance_schema=1\nkit_commit=${await head(f.kit)}\n`)
+  const validate = () => exec('bash', [join(f.kit, 'scripts/validate-team.sh'), '--mode', 'deployment', f.root]).then(r => r.stdout, e => e.stdout).then(text => text.replace(/^PASS - kit-lock: .*\n/m, ''))
+  const before = await validate(); assert.match(before, /^WARN - team-mode: this is an earlier team/m); assert.doesNotMatch(before, /^FAIL - /m); assert.match(before, /^RESULT: DEPLOYMENT-STRUCTURALLY-COMPLETE/m)
+  await writeFile(charter, slim)
+  for (const path of RETIRED) await unlink(join(f.kit, path))
+  await commit('the mode is removed')
+  const { code, out } = await pin(f.root)
+  assert.equal(code, 0, out); assert.deepEqual(out.match(/^(REVIEW|UPDATED|WARN) - [^:]+/gm), ['REVIEW - charter.md'])
+  assert.match(await validate(), /^FAIL - kit-review: 1 open .*charter\.md/m)
+  const review = await reviewOf(f.root); assert.deepEqual(itemsFor(review, 'charter.template.md'), ['charter.md'])
+  await writeFile(join(f.root, 'kit-upgrade-review.md'), review.replace('- [ ] charter.md', '- [x] charter.md'))
+  assert.equal((await validate()).replace(/^PASS - kit-review: .*\n/m, ''), before.replace(/^PASS - kit-review: .*\n/m, ''))
+  assert.equal(f.apply().errors, undefined)
+  assert.equal(JSON.parse(await readFile(join(f.root, 'profiles/team-mode.json'), 'utf8')).status, 'live')
+})
+
+test('a role file that was only in the kit is named, with the way back, when the team still uses it', async () => {
+  for (const [how, own, named] of [
+    ['an active row', { 'agents/roster.md': '| qa | agents/qa.md | .claude/agents/demo-qa.md | opus | high | active |\n' }, true],
+    ['a wrapper', { '.claude/agents/demo-qa.md': 'Read agents/qa.md.\n' }, true],
+    ['an active row with a note', { 'agents/roster.md': '| qa | agents/qa.md | none | opus | high | `active` (UI slices only) |\n' }, true],
+    ['a dormant row with a note', { 'agents/roster.md': '| qa | agents/qa.md | none | opus | high | dormant (active if UI) |\n' }, false],
+    ['a dormant row', { 'agents/roster.md': '| qa | agents/qa.md | none | opus | high | dormant |\n' }, false],
+    ['its own copy', { 'agents/roster.md': '| qa | agents/qa.md | none | opus | high | active |\n', 'agents/qa.md': '# QA of the team\n' }, false],
+  ]) {
+    await withUpgradeableInstance(async ({ upstream, root, kit }) => {
+      await release(upstream, { 'agents/qa.md': '# QA\n' }, 'v2'); await git(kit, 'pull', '-q', '--ff-only'); assert.equal((await pin(root)).code, 0)
+      await write(root, own)
+      await git(upstream, 'rm', '-q', 'agents/qa.md'); await git(upstream, 'commit', '-q', '-m', 'v3'); await git(kit, 'pull', '-q', '--ff-only')
+      const { code, out } = await pin(root), line = /^WARN - agents\/qa\.md: .*: (git -C kit show \S+ > \S+)$/m.exec(out)
+      assert.equal(code, 0, out); assert.equal(Boolean(line), named, `${how}\n${out}`)
+      if (!named) return
+      await exec('bash', ['-c', line[1]], { cwd: root })
+      assert.equal(await readFile(join(root, 'agents/qa.md'), 'utf8'), '# QA\n', how)
+    })
+  }
+})
+
+test('a copy set aside by a stopped run is still named when its seed has left the kit', async () => {
+  await withUpgradeableInstance(async ({ upstream, root, kit }) => {
+    await release(upstream, { 'agents/qa.md': '# QA\n' }, 'v2'); await git(kit, 'pull', '-q', '--ff-only'); assert.equal((await pin(root)).code, 0)
+    await write(root, { 'agents/qa.md.pin-old.1': '# QA of the team\n' })
+    await git(upstream, 'rm', '-q', 'agents/qa.md'); await git(upstream, 'commit', '-q', '-m', 'v3'); await git(kit, 'pull', '-q', '--ff-only')
     const { code, out } = await pin(root)
-    assert.equal(code, 0, out)
-    assert.deepEqual(itemsFor(await reviewOf(root), seed), ['agents/frontend.md'], 'not pm.md, not the kit-shipped auditor.md, not a non-role or nested file')
-    assert.match(out, /^REVIEW - agents\/frontend\.md: kit\/agents\/agent-file\.template\.md changed/m)
+    assert.equal(code, 0, out); assert.match(out, /^NOTE - agents\/qa\.md: a run that was stopped left the team's content in agents\/qa\.md\.pin-old\.1/m)
+    assert.match(await reviewOf(root), /^- \[ \] agents\/qa\.md <- /m)
   })
 })
 

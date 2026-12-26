@@ -48,8 +48,8 @@ test('from a seed-made wrapper the brief holds only its "Read before work" list,
   const f = live(t), paths = ['src/authz.js'];
   await runBatch(f, [ticket('US-01', paths)], edits(paths));
   const wrapper = f.read('agents/roster.md').match(/\.claude\/agents\/[\w.-]+-security\.md/)[0], head = f.read(wrapper).match(/^---\n[\s\S]*?\n---\n/)[0];
-  const seed = readFileSync(new URL('../agents/_seeds/role-wrapper.template.md', import.meta.url), 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '');
-  writeFileSync(join(f.root, wrapper), head + seed.replace('{{BASE_AGENT_ABSOLUTE_PATH | or:synthetic}}', '/opt/personas/security-engineer.md')
+  const seed = readFileSync(new URL('./fixtures/router-worker/seed-made-wrapper-body.md', import.meta.url), 'utf8');
+  writeFileSync(join(f.root, wrapper), `${head}\n${seed}`.replace('{{BASE_AGENT_ABSOLUTE_PATH | or:synthetic}}', '/opt/personas/security-engineer.md')
     .replaceAll('{{ROLE_ID}}', 'security').replace(/\{\{[^}]*\}\}/g, 'x'));
   const made = f.brief('security'), held = [...made.brief.matchAll(/^### (\S+\.md)$/gm)].map(m => m[1]);
   const listed = ['agents/security.md', 'profiles/project.md', 'profiles/stack.md', 'agents/templates.md', 'agents/_shared/meta-rules.md', 'agents/_shared/verify-discipline.md', 'agents/lessons.md'];

@@ -25,7 +25,7 @@ its template at bootstrap), and profiles.
 
 ## Project-Scoped Agent Wrappers
 
-Use `agents/_seeds/role-wrapper.template.md` to create wrappers for the local
+The install of the team creates the wrappers for the local
 Claude agent registry (`.claude/agents/`). Seeds never live inside the registry
 directory: the runtime registers every frontmatter file there as a live agent.
 
@@ -38,13 +38,11 @@ The wrapper should:
 - say workers report to PM only;
 - avoid hardcoding stack commands outside `profiles/stack.md`.
 
-Project wrappers are the preferred deployment mode. Inline base-agent dispatch
-is a fallback only when the runtime cannot install wrappers and
-`agents/roster.md` explicitly declares that mode. Do not leave both missing. The
-PM must have either:
-
-- concrete `.claude/agents/*.md` wrappers for every spawnable active role, or
-- role files with verified base-agent paths and an inline-dispatch instruction.
+Project wrappers are the only deployment mode. There is no inline fallback: the
+write boundary names each worker by its wrapper. The PM must have concrete
+`.claude/agents/*.md` wrappers for every spawnable active role. Only an earlier
+team that already declares inline mode in `agents/roster.md` keeps it until its
+owner switches the team.
 
 Do not dispatch active roles as all-purpose or general-purpose agents when a
 specific wrapper exists. That loses the role model, reasoning profile, and

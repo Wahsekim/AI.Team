@@ -81,9 +81,9 @@ test('mechanical output equals an independently invoked original bootstrap befor
   const spec = draftSpecFixture(); spec.project.ui = true;
   const output = draftTeam(spec).draft, root = temporary(t), tool = join(root, 'tool/bootstrap-team.sh'), kit = join(root, 'kit');
   const paths = ['CLAUDE.md', 'charter.template.md', 'profiles/project.template.md', 'profiles/stack.template.md',
-    'agents/roster.template.md', 'agents/_shared/verify-discipline.template.md', 'agents/_shared/browser-access.template.md'];
+    'agents/_shared/verify-discipline.template.md', 'agents/_shared/browser-access.template.md'];
   for (const path of paths) cpSync(join(ROOT, path), join(kit, path), { recursive: true });
-  cpSync(join(ROOT, 'agents/roster.template.md'), join(kit, 'agents/roster.md'));
+  writeFileSync(join(kit, 'agents/roster.md'), output.files['agents/roster.md']);
   mkdirSync(dirname(tool), { recursive: true }); cpSync(join(ROOT, 'scripts/bootstrap-team.sh'), tool);
   const run = spawnSync('bash', [tool, '--project-name', spec.project.name, '--product-repo', spec.project.productRoot, '--ui', kit],
     { encoding: 'utf8', env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: root, LC_ALL: 'C' }, timeout: 15000 });

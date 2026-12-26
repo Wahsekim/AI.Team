@@ -25,16 +25,15 @@ long setup interview. The PM resolves only the values that block the next action
 | `{{TOKEN_SOFT_CAP}}` / `{{TOKEN_HARD_CAP}}` | charter -> Canonical Budget/Halt Table (single source) | ask first start; defaults `200000` / `250000`; recalibrate |
 | `{{STACK_PROFILE}}` | `profiles/stack.md` | auto-detect, then confirm |
 | `{{CODE_CONVENTIONS}}` | `profiles/stack.md` | local-first; ask before web search |
-| `{{STACK_BACKEND_RULES}}` etc. | `profiles/stack.md` -> Brief Adapter Blocks | filled once at stack lock; PM copies verbatim into briefs |
 | `{{WORKFLOW_METHOD}}` | `methodologies/` | default Kanban |
 | `{{TDD_PROFILE}}` | `methodologies/tdd.md` | ask first use |
 | `{{ISSUE_TRACKER}}` + `{{TRACKER_ADAPTER}}` / `{{TICKET_ID_FORM}}` | `profiles/project.md` | ask first start; adapter per `methodologies/kanban.md` -> Tracker Adapters |
 | `{{PRODUCT_LOCALES}}` | `profiles/project.md` | ask first start |
-| `{{BASE_AGENT_ROOT}}` | `agents/roster.md` | ask first start; optional — absent library => all roles synthetic |
-| `{{<ROLE>_MODEL}}` / `{{<ROLE>_REASONING}}` | `agents/roster.md` (single source) | ask first start, using the model-tier menu in `agents/roster.template.md` -> Choosing Models |
+| `{{BASE_AGENT_ROOT}}` | `agents/<role_id>.md` | ask first start; optional — absent library => all roles synthetic |
+| `{{<ROLE>_MODEL}}` / `{{<ROLE>_REASONING}}` | `agents/roster.md` (single source) | ask first start, from the staffing `team-mode.mjs request` proposes |
 | `{{ENV_PREFIX}}` and verify-discipline values | `agents/_shared/verify-discipline.md` | auto-detect from stack at bootstrap (record `none` explicitly) |
 | `{{BROWSER_TOOL}}` / `{{SMOKE_CREDENTIAL_REF}}` | `agents/_shared/browser-access.md` | ask first use (UI projects); REF = env var / keychain name only — literal secrets never enter tracked files (SECURITY.md) |
-| `{{<ROLE> status}}` (`active | dormant | not-hired`) | `agents/roster.md` Status column | hiring step at bootstrap (`docs/staffing.md` questionnaire) |
+| `{{<ROLE> status}}` (`active | dormant | not-hired`) | `agents/roster.md` Status column | the install of the team (`docs/staffing.md`) |
 | `{{OVERSIZE_BREACH_K}}` / `{{IDLE_CYCLES_N}}` / `{{DORMANT_CYCLES_M}}` | `docs/staffing.md` | defaults 3 / 15 / 30; recalibrate |
 | `{{OWNER_DECISION_SLA}}` / `{{OWNER_REVIEW_INTERVAL}}` | `docs/owner-contract.md` | ask first start; defaults 48h / loop close-or-weekly |
 | `{{MERGE_POLICY}}` | `profiles/project.md` -> Product Constraints | ask first start, attach included: who merges the team's requests, and on what condition. Check the product's own convention first and confirm it with the owner; the charter's Git policy must agree (`docs/bootstrap-existing-project.md`, MERGE STEP) |
@@ -51,8 +50,8 @@ The PM asks only high-impact questions:
 3. PM display name?
 4. Token soft/hard cap, or accept defaults?
 5. Issue tracker — and which tracker adapter (columns / labels / file-ledger)?
-6. Worker models — accept the tier menu in `agents/roster.template.md` ->
-   Choosing Models, or override per role?
+6. Worker models — accept the ones `team-mode.mjs request`
+   proposes, or override per role?
 7. Is there a base-agent library on this machine (`BASE_AGENT_ROOT`), or run
    all roles synthetic?
 8. May I search official stack conventions online if local files are insufficient?
