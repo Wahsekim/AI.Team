@@ -11,13 +11,15 @@ import { git } from './fixtures/router-worker/standing-team.mjs';
 import { live, runBatch } from './fixtures/router-worker/review.mjs';
 import { TWO, FILES, json, reseal, close, finish, returned, engineMetered, answered, pastIn, pastsIn, said } from './fixtures/router-worker/chain.mjs';
 
-const TICKET = 'authorizationPerTicket', OUTPUT = 'outputAllowancePerTicket', TODO = 'owner-todo.json', PROFILE = 'profiles/team-mode.json';
-const propose = (f, limit, observed, value, current) => ownerStepsOf({ stage: 'batch-settled', runId: 'RUN-EARLIER', limits: [{ limit, observed, current, proposal: { [limit]: value } }] }, f.root);
+// A limit by its name in a to-do ("outputAllowanceBySize.S"), read from the limits and written as a proposal holds it.
+const at = (limits, name) => name.split('.').reduce((value, key) => value?.[key], limits), valued = (name, value) => name.split('.').reduceRight((inner, key) => ({ [key]: inner }), value);
+const TICKET = 'authorizationPerTicket', OUTPUT = 'outputAllowanceBySize.S', TODO = 'owner-todo.json', PROFILE = 'profiles/team-mode.json';
+const propose = (f, limit, observed, value, current) => ownerStepsOf({ stage: 'batch-settled', runId: 'RUN-EARLIER', limits: [{ limit, observed, current, proposal: valued(limit, value) }] }, f.root);
 const items = f => json(f, TODO).items;
 const decline = f => { const { id } = items(f).at(-1); assert.match(answerPrompt(f.root, `todo ${id}: 1=no`), new RegExp(`to-do ${id} closed: 1=no`)); return id; };
 const declined = (f, limit, value) => { propose(f, limit, value - 1000, value); return decline(f); };
-const setLimit = (f, limit, value) => { const profile = json(f, PROFILE); writeFileSync(join(f.root, PROFILE), JSON.stringify({ ...profile, limits: { ...profile.limits, [limit]: value } })); };
-const entry = (limit, value) => ({ limit, observed: 1, current: 1, proposal: { [limit]: value } });
+const setLimit = (f, limit, value) => { const profile = json(f, PROFILE); writeFileSync(join(f.root, PROFILE), JSON.stringify({ ...profile, limits: limit === OUTPUT ? { ...profile.limits, outputAllowanceBySize: { ...profile.limits.outputAllowanceBySize, S: value } } : { ...profile.limits, [limit]: value } })); };
+const entry = (limit, value) => ({ limit, observed: 1, current: 1, proposal: valued(limit, value) });
 const stopAt = (f, name) => { const s = chainState(f.root); return stepsOf(s).find(step => step.name === name).stop(s); };
 
 test('after stops on a proposal until the owner declined it, and again on a higher value, a changed limit or an unreadable to-do list', async t => {
@@ -28,7 +30,7 @@ test('after stops on a proposal until the owner declined it, and again on a high
   decline(f);
   assert.deepEqual([why(entry(TICKET, 250000)), why(entry(TICKET, 240000)), why(entry(TICKET, 251000))], [null, null, 'limit']);
   assert.equal(why(entry(TICKET, 250000), entry(OUTPUT, 90000)), 'limit', 'one proposal of two has no answer');
-  assert.equal(why({ ...entry(OUTPUT, 240000), proposal: { [OUTPUT]: 240000, [TICKET]: 240000 } }), 'limit', 'nor has one value of two');
+  assert.equal(why({ ...entry(OUTPUT, 240000), proposal: { ...valued(OUTPUT, 240000), [TICKET]: 240000 } }), 'limit', 'nor has one value of two');
   const before = json(f, PROFILE).limits[TICKET];
   setLimit(f, TICKET, before - 1000); assert.equal(why(entry(TICKET, 250000)), 'limit');
   setLimit(f, TICKET, 260000); assert.equal(why(entry(TICKET, 250000)), null, 'the limit in force reaches the value');
@@ -45,14 +47,14 @@ test('a declined proposal takes no other stop away from after or settle', async 
 // The engine's return as one whose budget gate tripped: `after` then proposes a higher output allowance.
 const tripped = async (t, answer = () => {}) => {
   const made = await returned(t), { f, result } = made; answer(f);
-  writeFileSync(join(f.base, 'RESULT.json'), JSON.stringify({ ...result, budgetGateTripped: true, budgetStatus: { ...result.budgetStatus, loopSpent: 60000, tripped: true }, guardianTokens: 2000 }));
+  writeFileSync(join(f.base, 'RESULT.json'), JSON.stringify({ ...result, budgetGateTripped: true, budgetStatus: { ...result.budgetStatus, loopSpent: 64000, tripped: true }, guardianTokens: 2000, results: result.results.map(entry => ({ ...entry, workerTokens: 22000, verifierTokens: 9000 })) }));
   return made;
 };
 
 test('close stops once for a proposed limit; after the owner\'s no both the line it printed and the plain one go on, and name the answer', async t => {
   const { f } = await tripped(t), first = close(f);
   assert.equal(first.status, 2, said(first)); assert.match(first.stdout, /STOPPED at after \(limit\)/);
-  const id = decline(f), sealed = f.read('rw-batch-after.json'), { limits: [{ limit, proposal }] } = JSON.parse(sealed), names = new RegExp(`no stop for ${limit} ${proposal[limit]}: the owner declined ${limit} ${proposal[limit]} in to-do ${id}`);
+  const id = decline(f), sealed = f.read('rw-batch-after.json'), { limits: [{ limit, proposal }] } = JSON.parse(sealed), names = new RegExp(`no stop for ${limit} ${at(proposal, limit)}: the owner declined ${limit} ${at(proposal, limit)} in to-do ${id}`);
   const printed = close(f, '--past', pastIn(first)); assert.equal(printed.status, 0, said(printed)); assert.match(printed.stdout, names); assert.doesNotMatch(printed.stdout, /its stop \(limit\)/);
   const plain = close(f); assert.equal(plain.status, 0, said(plain)); assert.match(plain.stdout, names);
   assert.equal(f.read('rw-batch-after.json'), sealed);
@@ -67,7 +69,7 @@ test('a line printed for limit does not pass a stuck ticket of the same record o
   const stuck = close(f, '--past', forLimit), forStuck = pastIn(stuck); assert.equal(stuck.status, 2, said(stuck));
   assert.match(stuck.stdout, /STOPPED at after \(stuck\)/); assert.match(stuck.stdout, new RegExp(`${forLimit}, given to --past, .*passed nothing`));
   assert.deepEqual(pastsIn(stuck), ['--past', forStuck]); assert.notEqual(forStuck, forLimit); assert.equal(pastIn(close(f)), forStuck);
-  const force = json(f, PROFILE).limits[limit]; setLimit(f, limit, force - 1000);
+  const force = at(json(f, PROFILE).limits, limit); setLimit(f, limit, force - 1000);
   const other = close(f, '--past', forStuck); assert.equal(other.status, 2); assert.match(said(other), /names no stop/); assert.match(close(f).stdout, /STOPPED at after \(limit\)/);
   setLimit(f, limit, force); const passed = close(f, '--past', forStuck); assert.equal(passed.status, 0, said(passed));
 });
@@ -88,7 +90,7 @@ test('limits that are missing, null, empty or without the proposed one leave no 
   const f = live(t), { after } = await runBatch(f, TWO, FILES), kept = f.read(PROFILE); declined(f, OUTPUT, 240000); declined(f, TICKET, 250000);
   const list = json(f, TODO), [bundle] = list.items, why = (...limits) => { reseal(f, 'rw-batch-after.json', () => ({ ...after, findings: [], setAside: [], limits })); return stopAt(f, 'after')?.why ?? null; };
   // An earlier kit put several limits in one to-do and showed no value in force.
-  Object.assign(bundle.decisions[0], { now: 'the limits as they are', change: `${OUTPUT} 240000, ${TICKET} 250000` }); writeFileSync(join(f.root, TODO), JSON.stringify({ ...list, items: [bundle] }));
+  Object.assign(bundle.decisions[0], { now: 'the limits as they are', change: `outputAllowancePerTicket 240000, ${TICKET} 250000` }); writeFileSync(join(f.root, TODO), JSON.stringify({ ...list, items: [bundle] }));
   const both = [entry(OUTPUT, 240000), entry(TICKET, 250000)]; assert.equal(why(...both), null);
   const withLimits = change => { const profile = JSON.parse(kept); writeFileSync(join(f.root, PROFILE), JSON.stringify({ ...profile, limits: change(profile.limits) })); };
   for (const [name, change] of [['missing', () => undefined], ['null', () => null], ['empty', () => ({})], ['no object', () => 'none'], ['no number', limits => ({ ...limits, [TICKET]: null })]]) { withLimits(change); assert.equal(why(...both), 'limit', name); }
@@ -112,7 +114,7 @@ test('with the limit in force missing, a value declined under an earlier kit is 
 
 test('a later batch that proposes a value declined before runs through close and finish, and both name the answer', async t => {
   const { f, runId, engine } = await tripped(t, team => { declined(team, OUTPUT, 900000); declined(team, TICKET, 900000); }); engineMetered(engine, { first: 160000 });
-  const closed = close(f); assert.equal(closed.status, 0, said(closed)); assert.match(closed.stdout, /no stop for outputAllowancePerTicket \d+: the owner declined outputAllowancePerTicket 900000 in to-do 1/);
+  const closed = close(f); assert.equal(closed.status, 0, said(closed)); assert.match(closed.stdout, /no stop for outputAllowanceBySize\.S \d+: the owner declined outputAllowanceBySize\.S 900000 in to-do 1/);
   assert.notDeepEqual(json(f, 'rw-batch-after.json').limits, [], 'the sealed record keeps the proposal');
   const done = finish(f, runId, '--review', `code=${answered(f)}`); assert.equal(done.status, 0, said(done));
   const names = /no stop for authorizationPerTicket \d+: the owner declined authorizationPerTicket 900000 in to-do 2/; assert.match(done.stdout, names);
@@ -137,8 +139,9 @@ test('the to-do of a use inside the authorization gives the figures and says no 
   assert.match(near.reason, /RUN-EARLIER used 311418 of the 361000 authorized for a ticket \(86\.3%\).*inside the limit.*above 80%/);
   assert.deepEqual(justAbove.map(({ reason }) => /\((.*?)%\)/.exec(reason)[1]), ['80.9', '80.1'], 'a share above 80% never reads as 80%');
   assert.equal(near.ifRejected, 'The limit stays as it is, and a batch like this one may come near it again');
-  for (const [decision, use] of [[past, `400000 of ${TICKET}`], [output, `40000 of ${OUTPUT}`]]) {
+  const larger = '. A ticket this large can instead be given size M, whose allowance is 57000: that changes no limit';
+  for (const [decision, use, remedy] of [[past, `400000 of ${TICKET}`, ''], [output, `40000 of ${OUTPUT}`, larger]]) {
     assert.ok(decision.reason.startsWith(`Batch RUN-EARLIER used ${use}; the value proposed is computed from that use`), decision.reason);
-    assert.equal(decision.ifRejected, 'The limit stays as it is, and a batch like this one may reach it again');
+    assert.equal(decision.ifRejected, `The limit stays as it is, and a batch like this one may reach it again${remedy}`);
   }
 });

@@ -11,7 +11,7 @@ import { readBoundary } from '../src/router-worker/write-boundary.mjs';
 import { bytesDigest } from '../src/loop/contracts.mjs';
 import { fixture, beforeBatch, passing } from './fixtures/router-worker/standing-team.mjs';
 
-const ticket = (id, paths, more = {}) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, ...more });
+const ticket = (id, paths, more = {}) => ({ id, title: `Ticket ${id}`, goal: `Do ${id}`, acceptance: [`${id} works`], paths, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, size: 'S', ...more });
 const batchOf = (...tickets) => ({ tickets, verificationCommands: ['npm test'], sensitivePaths: ['src/auth/**'], nextLifecycleNumber: 1 });
 function live(t) {
   const f = fixture(t, { switched: ['npm test'] });

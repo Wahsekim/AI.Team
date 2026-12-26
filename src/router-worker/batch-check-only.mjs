@@ -11,8 +11,8 @@ import { leftAt, LEFT } from './batch-left.mjs';
 
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 // What a later run of the same ticket carries by construction, and readFirst, which only an exec call reads. `methods` is in the records
-// of an earlier kit alone. The rest of a sealed ticket is its text.
-const NOT_TEXT = ['earlierRuns', 'continues', 'replan', 'resume', 'checkOnly', 'readFirst', 'methods'];
+// of an earlier kit alone. `size` sets an allowance. The rest of a sealed ticket is its text.
+const NOT_TEXT = ['earlierRuns', 'continues', 'replan', 'resume', 'checkOnly', 'readFirst', 'methods', 'size'];
 const textOf = sealed => Object.fromEntries(Object.entries(sealed).filter(([key]) => !NOT_TEXT.includes(key)));
 // The exec worker runs a ticket's moves, deletes and setup commands; a patch carries none of them.
 export const needsExec = ticket => Boolean(ticket.moves?.length || ticket.deletes?.length || ticket.setupCommands?.length);

@@ -24,6 +24,7 @@ import { gitCommandsOf, inputOf } from './batch-input.mjs';
 import { withoutMethods } from './batch-form.mjs';
 import { teamLimits, setupConfirmable, confirmedOnly, withinOutput, checkForm, reviewOf, withinReview } from './batch-admission.mjs';
 import { archivesOf, recordsOf, ticketsOf } from './batch-archive.mjs';
+import { ceilingOf } from './output-sizes.mjs';
 
 // What before refuses from the draft, the team's profiles and records, and the kit alone. before runs each check at its place in its order;
 // plan-check runs them all, so a refusal that needs nothing else belongs here and not in batch.mjs.
@@ -35,7 +36,7 @@ export const compiled = errors => { const [refused] = errors ?? []; need(!refuse
 
 // The run's own fields, as before freezes them.
 export const runOf = ({ batch, limits, first, runId }) => {
-  const rounds = batch.tickets.length, ceiling = rounds * limits.outputAllowancePerTicket + limits.guardianOutputShare;
+  const rounds = batch.tickets.length, ceiling = ceilingOf(limits, batch.tickets);
   return { rounds, date: batch.date ?? new Date().toISOString().slice(0, 10), nextLifecycleNumber: first, runId,
     budgetCeilingTokens: ceiling, estimatedOutputTokens: Math.floor(ceiling / 2), guardianEstimateTokens: limits.authorizationPerTicket, maxAttemptsPerTicket: limits.attemptsPerTicket };
 };

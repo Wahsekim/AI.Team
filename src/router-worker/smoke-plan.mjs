@@ -8,12 +8,13 @@ import { nextLifecycleNumber, LIFECYCLE } from './lifecycle-counter.mjs';
 import { loadReview, flagPaths, isReviewListError } from './review-triggers.mjs';
 import { readSetting, frozenSetting, routedSetting } from './external-setting.mjs';
 import { setupStatus } from './external-setup.mjs';
+import { limitIn, nameOf, sized } from './output-sizes.mjs';
 
 // The live smoke batch (docs/design/router-worker/smoke.md): one ticket that writes one Markdown note, which the kit's
 // own triggers give to the code reviewer; the steps name the others with --ticket. A relative link is there for after's document
 // check. The batch then runs as any other.
 export const SMOKE_FILE = 'SMOKE-BATCH.json', SMOKE_ID = /^SMOKE-(\d+)$/;
-const FOLDER = 'docs/kit-smoke', BASE_REVIEWER = 'code', NOTE = `${FOLDER}/note-`, EARLIER_NOTE = `${FOLDER}/migrations/session-note-`;
+const SIZE = 'S', FOLDER = 'docs/kit-smoke', BASE_REVIEWER = 'code', NOTE = `${FOLDER}/note-`, EARLIER_NOTE = `${FOLDER}/migrations/session-note-`;
 const MODE_FILE = 'profiles/team-mode.json';
 const CUT_BRANCH = 'git -C <product> switch --no-track -c chore/kit-smoke-<date> <default branch>';
 const OWNER_NAMES = `the owner names a scratch branch for it. The PM cuts the branch the owner named, for example ${CUT_BRANCH}, and plans again`;
@@ -30,9 +31,9 @@ export function archivedBatches(instance) {
 }
 // Execution, check and rework within the authorization per ticket; output below the allowance and the batch's stop line.
 function estimateOf(limits) {
-  const auth = limits.authorizationPerTicket, allowance = limits.outputAllowancePerTicket, share = limits.guardianOutputShare;
+  const auth = limits.authorizationPerTicket, allowance = limitIn(limits, nameOf(SIZE)), share = limits.guardianOutputShare;
   const room = Math.ceil((4 * allowance - share) / 5) - 1, outputTokens = Math.min(6000, Math.floor(room / 2));
-  need(outputTokens >= 1000, `The team's output allowance per ticket (${allowance}) with the Guardian's share (${share}) leaves no room for a 1000-token ticket under the stop line; the owner sets the limits with team-mode.mjs limits`);
+  need(outputTokens >= 1000, `The team's output allowance for size ${SIZE} (${allowance}) with the Guardian's share (${share}) leaves no room for a 1000-token ticket under the stop line; the owner sets the limits with team-mode.mjs limits`);
   return { execTokens: Math.min(12000, Math.floor(auth / 2)), checkTokens: Math.min(6000, Math.floor(auth / 4)), reworkTokens: Math.min(6000, Math.floor(auth / 4)), outputTokens };
 }
 // A tracked file of the product the note links to: README.md when tracked, else the first plain path.
@@ -55,7 +56,7 @@ function externalReady(instance, base, identify, platform) {
 }
 export function planSmoke({ instance, command, sensitive = [], now = new Date(), testOnlyBase, testOnlyIdentify, testOnlyPlatform }) {
   try {
-    const profile = readJSON(join(instance, MODE_FILE)), limits = profile?.limits;
+    const profile = readJSON(join(instance, MODE_FILE)), limits = sized(profile?.limits);
     need(profile?.mode === 'router-worker' && profile.status === 'live', 'The team is not live in Router/Worker mode; the smoke batch runs only on a live Router/Worker team (team-mode.mjs switch router-worker)');
     need(!exists(join(instance, BATCH_FILE)) && !exists(join(instance, AFTER_FILE)), `A batch is open (${BATCH_FILE}); finish it with after and commit, or abort it, then plan the smoke`);
     const productRoot = profile.spec?.project?.productRoot;
@@ -85,7 +86,7 @@ export function planSmoke({ instance, command, sensitive = [], now = new Date(),
     // Every acceptance item is one the checker can prove by reading the note; which files changed is the kit's to prove (WRITE_OUTSIDE_PATHS in after; one-commit in verify).
     const batch = { tickets: [{ id, title: 'Kit smoke note', goal: `Write a short session note at ${path} to prove a live batch end to end`,
       acceptance: [`${path} exists and holds about 10 lines of Markdown: a title, the date, and a sentence saying it is a kit smoke note`, `The note links to ${target} with the relative link [${target}](${link})`],
-      paths: [path], estimate: estimateOf(limits) }],
+      paths: [path], estimate: estimateOf(limits), size: SIZE }],
     verificationCommands: [verify], sensitivePaths };
     writeFileSync(join(instance, SMOKE_FILE), JSON.stringify(batch, null, 2) + '\n');
     return { file: join(instance, SMOKE_FILE), ticket: id, path, link: target, branch, reviewers: review.reviewers, elective, because: flagged.because.map(entry => `${entry.reviewer} by ${entry.trigger ?? entry.declared}`),

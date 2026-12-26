@@ -40,7 +40,7 @@ The command prints a proposal:
 | `from`, `to` | the two modes |
 | `staffing` | model, effort, turn limit and tools of the three workers and of each staffed governance role; for a packed Router/Worker team, the staffing it was packed with |
 | `project`, `workflowsNotEnabled` | on a first switch: the project's name, slug, product repository and UI flag, and every workflow the request does not enable, with its status |
-| `limits` | attempts per ticket, output allowance per ticket, the Guardian's share, authorization per ticket, authorization per reviewer call (`authorizationPerReviewerCall`, ADR 0011 decision 23); the ADRs' defaults unless the request changes one; `allowedCommands`, the commands a worker's shell may run in a batch, which `request` proposes from the required gates of `profiles/stack.md`, plus its `codegen_command` when it names one outside them (empty when it gives none; a gate it cannot confirm as written, or beyond the 50 a team may hold, is left out and named in a note); for a packed Router/Worker team, the limits it was packed with |
+| `limits` | attempts per ticket, output allowance per ticket by its size `S`, `M` or `L` (`outputAllowanceBySize`), the Guardian's share, authorization per ticket, authorization per reviewer call (`authorizationPerReviewerCall`, ADR 0011 decision 23); the ADRs' defaults unless the request changes one; `allowedCommands`, the commands a worker's shell may run in a batch, which `request` proposes from the required gates of `profiles/stack.md`, plus its `codegen_command` when it names one outside them (empty when it gives none; a gate it cannot confirm as written, or beyond the 50 a team may hold, is left out and named in a note); for a packed Router/Worker team, the limits it was packed with |
 | `dispatch` | `engine` |
 | `gatePath` | `false`: the gate path (main-session dispatch through the gate hook, [ADR 0010](../../../decisions/0010-router-worker-second-mode.md) decisions 14 and 15) is off; see "The gate path" |
 | `pack` | the files that go on holiday |
@@ -111,7 +111,7 @@ project's name, slug and product repository, one status per workflow from its
 | architect, coach | same | medium | 40 | read, search, write, edit |
 | auditor, security, code | same | medium | 40 | read, search |
 
-Limits: 1 attempt, 15,000 output tokens per ticket, 6,000 for the Guardian,
+Limits: 1 attempt, 30,000, 57,000 and 135,000 output tokens for a ticket of size S, M and L, 6,000 for the Guardian,
 200,000 authorized per ticket, 300,000 authorized per reviewer call. The governance rows are the kit's proposal; the
 ADR sets only the three workers. The owner sees all of it in the switch's
 proposal and may edit the file first. A profile that leaves the name, the slug,
@@ -124,12 +124,13 @@ decision in its `decisionRef`, added by hand; the command prints a note.
 
 ## Changing the limits later
 
-`limits LIMITS.json` (`{"outputAllowancePerTicket": 20000}`, any of the counts,
+`limits LIMITS.json` (`{"outputAllowanceBySize": {"L": 130000}}`, which changes
+only the sizes it names, any of the counts,
 or `{"allowedCommands": [...]}`, the whole list)
 prints the limits before and after, and is confirmed like a switch: a code typed
 at an interactive terminal. `changeLimits` called directly refuses the same way. It is refused when the team is not in Router/Worker
 mode, when nothing would change, when the authorization per ticket would fall
-below the output allowance, when a switch was interrupted, or while a batch
+below the output allowance of size `L`, when a smaller size would allow more than a larger one, when a switch was interrupted, or while a batch
 holds the lock; it takes the lock for the write. A change that died after its ledger line and before the
 profile's rename leaves `profiles/team-mode.json.tmp`: the next change of limits, once its code is typed at the
 terminal, finishes the rename when the last ledger line binds the limits it holds (the owner confirmed them), and

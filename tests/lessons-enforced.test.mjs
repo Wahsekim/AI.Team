@@ -155,7 +155,7 @@ test('the kit\'s plan-check serves as the check of a clause: its refusal line is
   const entry = { ...ENTRY, check: ['node', 'kit/scripts/rw-batch.mjs', 'plan-check', '--instance', '.'], says: 'PLAN_CHECK_REFUSED suite-order' }
   const root = team(t, { entries: [entry] })
   for (const part of ['scripts', 'src', 'config', 'agents/skill-packs']) cpSync(join(kit, part), join(root, 'kit', part), { recursive: true })
-  const rest = { estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 } }, draft = (...tickets) => JSON.stringify({ tickets, verificationCommands: ['pwd'], sensitivePaths: ['src/auth/**'] })
+  const rest = { estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, size: 'S' }, draft = (...tickets) => JSON.stringify({ tickets, verificationCommands: ['pwd'], sensitivePaths: ['src/auth/**'] })
   const ordinary = { ...rest, id: 'US-02', title: 'Sort', goal: 'Sort the list.', acceptance: ['Sorted.'], paths: ['src/a.js'] }, suite = { ...rest, id: 'US-01', title: 'Setup', goal: 'Change the setup.', acceptance: ['Loaded.'], paths: ['tests/setup.js'] }
   write(root, entry.refuses, draft(suite, ordinary))
   write(root, entry.passes, draft(ordinary, suite))

@@ -49,6 +49,11 @@ test('readFirst added or changed since the batch that passed the work does not r
   assert.equal(next.errors, undefined, JSON.stringify(next.errors));
 });
 
+test('a size given or changed since the batch that passed the work does not refuse a check-only ticket: the size is no part of its text', async t => {
+  const { again, before } = await archived(t), opened = await before(again('US-01', { size: 'M' }));
+  assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));
+});
+
 test('before refuses a check-only ticket whose conditions do not hold, names the one that fails, and leaves the tree as it was', async t => {
   const { f, open, saved, again, before } = await archived(t), tree = changed(f);
   const refused = async (tickets, pattern, why) => { const reason = refusal(await before(...tickets))?.reason ?? ''; assert.match(reason, pattern, why); assert.deepEqual(changed(f), tree, why); };

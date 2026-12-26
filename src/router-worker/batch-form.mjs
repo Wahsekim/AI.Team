@@ -10,6 +10,7 @@ import { MAX_TITLE, MAX_TEXT, MAX_LIST, isText, isPath, isIdentifier } from './c
 import { oneLine, plain, given, givenOf, UNSAFE } from './batch-files.mjs';
 import { covers, overlap } from './path-grants.mjs';
 import { need, gather, needNone } from './refusals.mjs';
+import { SIZES } from './output-sizes.mjs';
 
 // The form of a batch draft, as the PM wrote it: every problem of each ticket's own, then the checks across tickets.
 const TICKET_FIELDS = ['id', 'title', 'goal', 'acceptance', 'paths', 'estimate'], TICKET_OPTIONAL = ['expectedPaths', 'commitMessage', 'dependsOn', 'sharedPaths', 'riskFlags', 'moves', 'deletes', 'resume', 'checkOnly', 'continues', 'replan', 'verificationCommands', 'package', 'setupCommands', 'lessons', 'origin', 'readFirst'], BATCH_FIELDS = ['tickets', 'verificationCommands', 'sensitivePaths'];
@@ -68,12 +69,13 @@ function ticketProblems(batch, ticket, i, { ids, named, known, listed }) {
   const flags = `Ticket ${ticket.id}: riskFlags must list 1 to ${MAX_FLAGS} plain names ("auth", "payments"), each named once`;
   const chained = Array.isArray(ticket.dependsOn) && ticket.dependsOn.length <= MAX_PATHS && ticket.dependsOn.every(id => typeof id === 'string' && TICKET_ID.test(id)) && new Set(ticket.dependsOn.map(id => id.toLowerCase())).size === ticket.dependsOn.length;
   const form = gather(
-    () => need(Object.keys(ticket).every(key => [...TICKET_FIELDS, ...TICKET_OPTIONAL].includes(key)), `Ticket ${ticket.id} carries a field the batch does not know`),
+    () => need(Object.keys(ticket).every(key => [...TICKET_FIELDS, 'size', ...TICKET_OPTIONAL].includes(key)), `Ticket ${ticket.id} carries a field the batch does not know`),
     () => need(oneLine(ticket.title), `Ticket ${ticket.id}: title must be one line of at most ${MAX_TITLE} characters, with no space at either end${given(ticket.title, MAX_TITLE)}`),
     ...(ticket.commitMessage === undefined ? [] : [() => need(oneLine(ticket.commitMessage), `Ticket ${ticket.id}: commitMessage must be one line of at most 200 characters, with no space at either end${given(ticket.commitMessage)}`)]),
     () => need(paths, `Ticket ${ticket.id}: paths must be a list of files or folder grants ("src/x.ts", "src/list/**")`),
     () => need(estimated, `Ticket ${ticket.id}: the estimate must carry exactly ${ESTIMATE.join(', ')}`),
     ...(estimated ? [() => need(Number.isSafeInteger(ticket.estimate.outputTokens) && ticket.estimate.outputTokens > 0, `Ticket ${ticket.id}: estimate.outputTokens must be a whole number above 0: the output tokens of its exec and check together, thinking included`)] : []),
+    () => need(SIZES.includes(ticket.size), `Ticket ${ticket.id}: size must be "S", "M" or "L": the team's output allowance for that size bounds the estimate`),
     ...(paths ? [() => { const claimed = ticket.paths.filter(reserved); need(!claimed.length, `Ticket ${ticket.id} claims ${claimed.join(', ')}; no ticket writes under ${RESERVED.join(' or ')}`); },
       () => checkFiles(ticket)] : []),
     ...(listed ? [() => need(ticket.verificationCommands === undefined || (strings(ticket.verificationCommands) && ticket.verificationCommands.every(command => batch.verificationCommands.includes(command))

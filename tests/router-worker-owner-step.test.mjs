@@ -23,6 +23,8 @@ import { afterBatch, git } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { refusal, ticket, batchOf, live, engineRun, runBatch, edits, codePassed, codeReviewed, COMMANDS } from './fixtures/router-worker/review.mjs';
 
+// A limit by its name in a to-do ("outputAllowanceBySize.S"), read from the limits and written as a proposal holds it.
+const at = (limits, name) => name.split('.').reduce((value, key) => value?.[key], limits), valued = (name, value) => name.split('.').reduceRight((inner, key) => ({ [key]: inner }), value);
 const TODO = 'owner-todo.json', BY_HAND = /The owner to-do could not be recorded \([^)]+\): add it by hand with owner-todo\.mjs add/;
 const items = f => existsSync(join(f.root, TODO)) ? JSON.parse(f.read(TODO)).items : [];
 // What settle derives from the records is made good by the next one, so it is not the PM's to add.
@@ -51,7 +53,7 @@ const body = ({ ownerTodo, monitoring, reviewRoutes, ...rest }) => rest;
 const PATHS = ['src/app.js', 'src/list/view.js'];
 async function tripped(t) {
   const f = live(t), run = await engineRun(f, PATHS.map((path, i) => ticket(`T-${i + 1}`, [path])), edits(PATHS));
-  const result = { ...run.result, budgetGateTripped: true, budgetStatus: { ...run.result.budgetStatus, loopSpent: 60000, tripped: true }, guardianTokens: 2000 }, file = given(f, 'RESULT.json', result);
+  const result = { ...run.result, budgetGateTripped: true, budgetStatus: { ...run.result.budgetStatus, loopSpent: 64000, tripped: true }, guardianTokens: 2000, results: run.result.results.map(entry => ({ ...entry, workerTokens: 22000, verifierTokens: 9000 })) }, file = given(f, 'RESULT.json', result);
   const close = () => cli(f, 'after', file);
   // An after that died once it had claimed the close, taken up again.
   const closeAgain = () => { writeFileSync(join(f.root, AFTER_FILE), JSON.stringify({ stage: 'batch-closing', runId: run.open.runId, claimedAt: '2000-01-01T00:00:00.000Z' })); return close(); };
@@ -63,9 +65,9 @@ test('after records the change of limits it proposes as one decision, and a seco
   const proposed = JSON.parse(f.read(LIMITS_PROPOSAL)), [todo, ...others] = items(f);
   assert.equal(others.length, 0);
   assert.equal(todo.kind, 'decision'); assert.equal(todo.doneAt, null);
-  assert.deepEqual(todo.source, { kind: 'limits-proposed', id: digest({ outputAllowancePerTicket: proposed.outputAllowancePerTicket }) });
-  assert.equal(todo.decisions.length, 1); assert.match(todo.decisions[0].change, new RegExp(`outputAllowancePerTicket.*${proposed.outputAllowancePerTicket}`));
-  assert.match(todo.decisions[0].now, /outputAllowancePerTicket 15000/);
+  assert.deepEqual(todo.source, { kind: 'limits-proposed', id: digest({ [OUTPUT]: at(proposed, OUTPUT) }) });
+  assert.equal(todo.decisions.length, 1); assert.match(todo.decisions[0].change, new RegExp(`^outputAllowanceBySize\\.S ${at(proposed, OUTPUT)}$`));
+  assert.match(todo.decisions[0].now, /^outputAllowanceBySize\.S 30000$/);
   assert.match(todo.steps[0].text, /refused while a batch runs or is in review/);
   assert.match(closed.ownerTodo.join('\n'), /recorded this as owner to-do 1/);
   assert.equal(readTodos(f.root).value.length, 1, 'the dashboard reads it');
@@ -75,7 +77,7 @@ test('after records the change of limits it proposes as one decision, and a seco
   assert.deepEqual(again.ownerTodo, ['Owner to-do 1 already records this']);
 
   cli(f, 'abort');
-  assert.equal(reachesTheCode(todo).to.outputAllowancePerTicket, proposed.outputAllowancePerTicket);
+  assert.equal(at(reachesTheCode(todo).to, OUTPUT), at(proposed, OUTPUT));
   assert.match(answerPrompt(f.root, 'todo 1: accept'), /to-do 1 closed: 1=yes/);
   assert.equal(items(f)[0].outcomes[0].answer, 'yes');
 });
@@ -83,8 +85,8 @@ test('after records the change of limits it proposes as one decision, and a seco
 test('the to-do of an older proposal proposes its own values after a later batch replaced the proposal file', async t => {
   const { f, close } = await tripped(t); close(); cli(f, 'abort');
   const older = JSON.parse(f.read(LIMITS_PROPOSAL)), [todo] = items(f);
-  writeFileSync(join(f.root, LIMITS_PROPOSAL), JSON.stringify({ outputAllowancePerTicket: older.outputAllowancePerTicket + 7000 }));
-  assert.equal(reachesTheCode(todo).to.outputAllowancePerTicket, older.outputAllowancePerTicket);
+  writeFileSync(join(f.root, LIMITS_PROPOSAL), JSON.stringify(valued(OUTPUT, at(older, OUTPUT) + 7000)));
+  assert.equal(at(reachesTheCode(todo).to, OUTPUT), at(older, OUTPUT));
   assert.doesNotMatch(JSON.stringify(todo), /other values/);
 });
 
@@ -112,9 +114,9 @@ test('settle records the change of limits its usage proposes, once, with a comma
 });
 
 // What settle prints for one more batch of the team that used `observed` of its authorization.
-const settledAt = (f, runId, ...limits) => proposing(f, runId, ...limits.map(([limit, observed, value]) => ({ limit, observed, proposal: { [limit]: value } })));
+const settledAt = (f, runId, ...limits) => proposing(f, runId, ...limits.map(([limit, observed, value]) => ({ limit, observed, proposal: valued(limit, value) })));
 const proposing = (f, runId, ...limits) => ownerStepsOf({ stage: 'batch-settled', runId, limits }, f.root).ownerTodo;
-const TICKET = 'authorizationPerTicket', REVIEWER = 'authorizationPerReviewerCall', OUTPUT = 'outputAllowancePerTicket';
+const TICKET = 'authorizationPerTicket', REVIEWER = 'authorizationPerReviewerCall', OUTPUT = 'outputAllowanceBySize.S';
 const openIn = f => items(f).filter(todo => !todo.doneAt), changeOf = todo => todo.decisions[0].change, changes = f => openIn(f).map(todo => [todo.id, changeOf(todo)]);
 const doneCli = (f, id) => spawnSync(process.execPath, [join(f.kit, 'scripts/owner-todo.mjs'), 'done', String(id), '--quote', 'no', '--answer', '1=no', '--instance', f.root], { encoding: 'utf8' });
 
@@ -148,9 +150,9 @@ test('each limit a settlement proposes has a to-do of its own', async t => {
 });
 
 // An output allowance above the authorization, as after proposes it.
-const both = (value, observed) => ({ limit: OUTPUT, observed, proposal: { [OUTPUT]: value, [TICKET]: value } });
+const both = (value, observed) => ({ limit: OUTPUT, observed, proposal: { ...valued(OUTPUT, value), [TICKET]: value } });
 const setLimits = (f, limits) => assert.equal(changeLimits({ ...f.common, limits, confirm: proposeLimits({ ...f.common, limits }).digest, atTerminal: true }).errors, undefined);
-const lowAuthorization = f => setLimits(f, { [OUTPUT]: 15000, [TICKET]: 20000 });
+const lowAuthorization = f => setLimits(f, { outputAllowanceBySize: { S: 15000, M: 15000, L: 15000 }, [TICKET]: 20000 });
 
 test('an output allowance above the authorization is two to-dos, and a later one keeps the higher authorization proposed since', async t => {
   const f = live(t); lowAuthorization(f); proposing(f, 'RUN-1', both(27000, 21000));
@@ -158,13 +160,13 @@ test('an output allowance above the authorization is two to-dos, and a later one
   settledAt(f, 'RUN-2', [TICKET, 24000, 31000]); proposing(f, 'RUN-3', both(28000, 22000));
   assert.deepEqual(changes(f), [[3, `${TICKET} 31000`], [4, `${OUTPUT} 28000`]]);
   confirm(f, openIn(f)[0]); confirm(f, openIn(f)[1]);
-  assert.deepEqual([TICKET, OUTPUT].map(limit => profileOf(f).limits[limit]), [31000, 28000]);
+  assert.deepEqual([TICKET, OUTPUT].map(limit => at(profileOf(f).limits, limit)), [31000, 28000]);
 });
 
 test('the command of an output allowance applies with the authorization declined, raising it only to the same value, and says so', async t => {
   const f = live(t); lowAuthorization(f); proposing(f, 'RUN-1', both(28000, 22000)); answerPrompt(f.root, 'todo 1: 1=no');
-  const [output] = openIn(f); assert.match(output.steps[0].text, /raises authorizationPerTicket to the same value/);
-  const { from, to } = reachesTheCode(output); assert.deepEqual(to, { ...from, [OUTPUT]: 28000, [TICKET]: 28000 });
+  const [output] = openIn(f); assert.match(output.steps[0].text, /cannot be above that of a larger size, nor above authorizationPerTicket: where one of them is lower, the command also raises it to the same value/);
+  const { from, to } = reachesTheCode(output); assert.deepEqual(to, { ...from, outputAllowanceBySize: { S: 28000, M: 28000, L: 28000 }, [TICKET]: 28000 });
   assert.match(proposing(f, 'RUN-2', both(28000, 22000)).join('\n'), /No owner to-do was recorded for authorizationPerTicket 28000: the owner declined authorizationPerTicket 28000 in to-do 1/);
   assert.deepEqual(changes(f), [[2, `${OUTPUT} 28000`]]);
 });
@@ -173,7 +175,7 @@ test('the command of an output allowance above the default authorization applies
   for (const authorization of [263000, 301000]) {
     const f = live(t); settledAt(f, 'RUN-1', [OUTPUT, 210000, 263000]); setLimits(f, { [TICKET]: authorization });
     const { to } = reachesTheCode(items(f).find(todo => changeOf(todo) === `${OUTPUT} 263000`));
-    assert.deepEqual([to[OUTPUT], to[TICKET]], [263000, authorization]);
+    assert.deepEqual([at(to, OUTPUT), to[TICKET]], [263000, authorization]);
   }
 });
 
