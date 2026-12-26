@@ -264,7 +264,7 @@ terminal. Four mechanisms hold that:
   give such a ticket the next size, which changes no limit. A
   return without `guardianTokens`, or without the spend of each ticket, gets the
   average for the largest size in the batch, with a `note` that says so; an
-  average that is not above the limit proposes nothing. A return with calls the engine did not
+  average whose proposed value is not above the limit proposes nothing. A return with calls the engine did not
   measure (`budgetStatus.unmeasured`) gets no proposal from its spend, and the
   `note` says why.
   Nothing writes a limit from that list. A proposal is recorded as an owner

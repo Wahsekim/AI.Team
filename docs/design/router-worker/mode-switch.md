@@ -111,7 +111,7 @@ project's name, slug and product repository, one status per workflow from its
 | architect, coach | same | medium | 40 | read, search, write, edit |
 | auditor, security, code | same | medium | 40 | read, search |
 
-Limits: 1 attempt, 15,000 output tokens per ticket, 6,000 for the Guardian,
+Limits: 1 attempt, 30,000, 57,000 and 135,000 output tokens for a ticket of size S, M and L, 6,000 for the Guardian,
 200,000 authorized per ticket, 300,000 authorized per reviewer call. The governance rows are the kit's proposal; the
 ADR sets only the three workers. The owner sees all of it in the switch's
 proposal and may edit the file first. A profile that leaves the name, the slug,
