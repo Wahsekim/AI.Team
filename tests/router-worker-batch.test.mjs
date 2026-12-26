@@ -44,7 +44,7 @@ test('before freezes N tickets, computes the ceiling, takes the lock and opens t
   assert.equal(record.stage, 'batch-open'); assert.equal(record.branch, 'work'); assert.deepEqual(record.preexisting, []);
   assert.equal(record.args.rounds, 2); assert.equal(record.args.failurePolicy, 'skip-dependents'); assert.equal(record.args.maxAttemptsPerTicket, 1);
   assert.equal(record.args.budgetCeilingTokens, 2 * DEFAULT_LIMITS.outputAllowanceBySize.S + DEFAULT_LIMITS.guardianOutputShare, 'the allowance of each ticket plus the Guardian\'s share');
-  assert.deepEqual(record.ceiling, { outputTokens: 62000, stopLine: 49600 });
+  assert.deepEqual(record.ceiling, { outputTokens: 66000, stopLine: 52800 });
   assert.equal(record.args.guardianAgentType, 'tag-list-fixture-worker-guard'); assert.equal(record.args.plan.length, 2);
   assert.deepEqual(record.runRecord.items.map(item => [item.ticket, item.authorizedTokens]), [['US-01', 200000], ['US-02', 200000]]);
   assert.deepEqual(JSON.parse(readFileSync(join(f.root, BATCH_FILE), 'utf8')), record);
@@ -267,23 +267,23 @@ test('before refuses a ticket without an output estimate', async t => {
 test('before refuses a ticket whose output estimate reaches the allowance, and says to split it', async t => {
   const f = live(t);
   // A design document of about 350 lines spent 32494 output tokens at effort high, above the default allowance of size S.
-  const reason = await refusedWith(f, batchOf(output('US-01', 2000), output('US-02', 32494)), 'TICKET_OUTPUT_OVER_ALLOWANCE', /US-02 is estimated at 32494 output tokens, which reaches the output allowance of 28000 for its size, S/);
+  const reason = await refusedWith(f, batchOf(output('US-01', 2000), output('US-02', 32494)), 'TICKET_OUTPUT_OVER_ALLOWANCE', /US-02 is estimated at 32494 output tokens, which reaches the output allowance of 30000 for its size, S/);
   assert.match(reason, /split it into smaller tickets.*by document section or by component, with "dependsOn"/); assert.match(reason, /owner's decision.*team-mode\.mjs limits, and not the default remedy/);
-  await refusedWith(f, batchOf(output('US-01', 28000)), 'TICKET_OUTPUT_OVER_ALLOWANCE', /28000 output tokens, which reaches/);
+  await refusedWith(f, batchOf(output('US-01', 30000)), 'TICKET_OUTPUT_OVER_ALLOWANCE', /30000 output tokens, which reaches/);
 });
 
 test('before refuses a batch whose output estimates and the Guardian\'s share reach the engine\'s stop line', async t => {
   const f = live(t);
-  // Two tickets each within the allowance can still cross it: 2 x 28000 + 6000 = 62000, stop line 49600.
-  const reason = await refusedWith(f, batchOf(output('US-01', 22000), output('US-02', 22000)), 'BATCH_OUTPUT_OVER_STOP_LINE', /estimated at 44000 output tokens; with the Guardian's share of 6000 that is 50000, which reaches the engine's stop line of 49600 \(80% of the ceiling of 62000\)/);
+  // Two tickets each within the allowance can still cross it: 2 x 30000 + 6000 = 66000, stop line 52800.
+  const reason = await refusedWith(f, batchOf(output('US-01', 24000), output('US-02', 24000)), 'BATCH_OUTPUT_OVER_STOP_LINE', /estimated at 48000 output tokens; with the Guardian's share of 6000 that is 54000, which reaches the engine's stop line of 52800 \(80% of the ceiling of 66000\)/);
   assert.match(reason, /Move tickets to a later batch, or split them/); assert.match(reason, /team-mode\.mjs limits, and not the default remedy/);
-  await refusedWith(f, batchOf(output('US-01', 21800), output('US-02', 21800)), 'BATCH_OUTPUT_OVER_STOP_LINE', /that is 49600, which reaches/);
+  await refusedWith(f, batchOf(output('US-01', 23400), output('US-02', 23400)), 'BATCH_OUTPUT_OVER_STOP_LINE', /that is 52800, which reaches/);
 });
 
 test('a batch whose output estimates fit below the stop line opens, with the ceiling as computed', async t => {
-  const f = live(t), record = await f.before(batchOf(output('US-01', 21799), output('US-02', 21800)));
+  const f = live(t), record = await f.before(batchOf(output('US-01', 23399), output('US-02', 23400)));
   assert.equal(record.errors, undefined, JSON.stringify(record.errors));
-  assert.equal(record.args.budgetCeilingTokens, 62000, 'the ceiling is the tickets\' allowances plus the Guardian\'s share'); assert.deepEqual(record.ceiling, { outputTokens: 62000, stopLine: 49600 });
+  assert.equal(record.args.budgetCeilingTokens, 66000, 'the ceiling is the tickets\' allowances plus the Guardian\'s share'); assert.deepEqual(record.ceiling, { outputTokens: 66000, stopLine: 52800 });
 });
 
 test('start as is: a repository that is not clean starts only on the explicit word, which is logged with the paths; ignored build output never counts', async t => {
@@ -456,11 +456,11 @@ test('after reports, and does not change, each limit that stopped work: the outp
   const profile = f.read('profiles/team-mode.json');
   const tripped = { ...f.result, budgetGateTripped: true, budgetStatus: { ...f.result.budgetStatus, loopSpent: 36000, tripped: true }, guardianTokens: 2000,
     results: f.result.results.map(entry => entry.ticket === 'US-01' ? { ...entry, workerTokens: 26000, verifierTokens: 8000 } : entry) };
-  const larger = 'a ticket this large can instead be given size M, whose allowance is 55000: that changes no limit';
+  const larger = 'a ticket this large can instead be given size M, whose allowance is 57000: that changes no limit';
   const closed = afterBatch({ teamRoot: f.kit, instanceRoot: f.root, result: tripped });
   assert.equal(closed.errors, undefined, JSON.stringify(closed.errors));
   assert.deepEqual(closed.limits, [
-    { limit: 'outputAllowanceBySize.S', observed: 34000, current: 28000, proposal: { outputAllowanceBySize: { S: 43000 } }, note: larger },
+    { limit: 'outputAllowanceBySize.S', observed: 34000, current: 30000, proposal: { outputAllowanceBySize: { S: 43000 } }, note: larger },
     { limit: 'attemptsPerTicket', observed: 1, current: 1, proposal: { attemptsPerTicket: 2 }, tickets: ['US-01'] },
     { limit: 'allowedCommands', observed: 'npm run e2e', current: ['npm test', 'npm run lint'], proposal: null },
     ...['cd /elsewhere && npm test', 'cd'].map(observed => ({ limit: 'allowedCommands', observed, current: ['npm test', 'npm run lint'], proposal: null,
@@ -475,7 +475,7 @@ test('after reports, and does not change, each limit that stopped work: the outp
   assert.deepEqual(closeAgain({ ...tripped, guardianTokens: 20000 }), { limit: 'guardianOutputShare', observed: 20000, current: 6000, proposal: { guardianOutputShare: 26000 } });
   assert.deepEqual(JSON.parse(f.read(LIMITS_PROPOSAL)), { guardianOutputShare: 26000, attemptsPerTicket: 2 }, 'a close taken up again writes the file anew');
   const { guardianTokens, ...unsplit } = tripped;
-  assert.deepEqual(closeAgain(unsplit), { limit: 'outputAllowanceBySize.S', observed: 36000, current: 28000, proposal: { outputAllowanceBySize: { S: 46000 } },
+  assert.deepEqual(closeAgain(unsplit), { limit: 'outputAllowanceBySize.S', observed: 36000, current: 30000, proposal: { outputAllowanceBySize: { S: 46000 } },
     note: `The engine return does not give the Guardian's spend apart: the figure per ticket includes it; ${larger}` });
   // A resumed run: the spend on record is only a part, so no allowance is computed from it.
   assert.deepEqual(closeAgain({ ...tripped, budgetStatus: { ...tripped.budgetStatus, unmeasured: { calls: 1, cause: 'resumed-run' } } }), { limit: 'outputAllowanceBySize', observed: null, current: DEFAULT_LIMITS.outputAllowanceBySize, proposal: null,
@@ -816,10 +816,10 @@ test('the budget gate of a standing batch is judged from the engine\'s trace of 
 });
 
 test('a standing batch whose gate stopped the run at the stop line holds nothing more than the tripped gate', async t => {
-  const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' }, spend: 24800 });
-  assert.equal(f.open.ceiling.stopLine, 49600);
-  assert.deepEqual(f.result.budgetStatus.gateTrace, [{ spawn: 'worker', iter: 1, attempt: 1, loopSpent: 0, dispatched: true }, { spawn: 'verifier', iter: 1, attempt: 1, loopSpent: 24800, dispatched: true },
-    { spawn: 'worker', iter: 2, attempt: 1, loopSpent: 49600, dispatched: false }]);
+  const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' }, spend: 26400 });
+  assert.equal(f.open.ceiling.stopLine, 52800);
+  assert.deepEqual(f.result.budgetStatus.gateTrace, [{ spawn: 'worker', iter: 1, attempt: 1, loopSpent: 0, dispatched: true }, { spawn: 'verifier', iter: 1, attempt: 1, loopSpent: 26400, dispatched: true },
+    { spawn: 'worker', iter: 2, attempt: 1, loopSpent: 52800, dispatched: false }]);
   const closed = f.after();
   assert.equal(closed.errors, undefined, JSON.stringify(closed.errors)); assert.equal(closed.holdAll, false);
   assert.ok(!closed.findings.some(finding => finding.code.startsWith('GUARDIAN_')), JSON.stringify(closed.findings));

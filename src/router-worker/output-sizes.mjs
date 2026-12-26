@@ -1,5 +1,5 @@
 // The output allowance of a ticket goes by its size, which the PM gives beside its estimate (ADR 0010, note of 2026-12-26).
-export const SIZES = ['S', 'M', 'L'], OUTPUT_LIMIT = 'outputAllowanceBySize', DEFAULT_ALLOWANCES = { S: 28000, M: 55000, L: 135000 };
+export const SIZES = ['S', 'M', 'L'], OUTPUT_LIMIT = 'outputAllowanceBySize', DEFAULT_ALLOWANCES = { S: 30000, M: 57000, L: 135000 };
 // What a kit before the sizes wrote in a team file, a proposal, a batch record or an owner to-do: one value for every ticket.
 const SINGLE = 'outputAllowancePerTicket';
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);

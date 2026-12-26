@@ -95,10 +95,10 @@ test('the limits of a live Router/Worker team are changed by a confirmed proposa
   f.apply();
   const proposal = proposeLimits({ ...common, limits: { outputAllowanceBySize: { S: 20000 } } });
   assert.equal(proposal.errors, undefined, JSON.stringify(proposal.errors));
-  assert.deepEqual(proposal.from, DEFAULT_LIMITS); assert.deepEqual(proposal.to, { ...DEFAULT_LIMITS, outputAllowanceBySize: { S: 20000, M: 55000, L: 135000 } });
+  assert.deepEqual(proposal.from, DEFAULT_LIMITS); assert.deepEqual(proposal.to, { ...DEFAULT_LIMITS, outputAllowanceBySize: { S: 20000, M: 57000, L: 135000 } });
   assert.equal(refusal(changeLimits({ ...common, limits: { outputAllowanceBySize: { S: 20000 } }, confirm: 'sha256:' + '0'.repeat(64) })).code, 'LIMITS_NOT_CONFIRMED');
   assert.deepEqual(JSON.parse(f.read('profiles/team-mode.json')).limits, DEFAULT_LIMITS);
-  for (const bad of [{ outputAllowanceBySize: { S: 0 } }, { unknown: 5 }, { attemptsPerTicket: 4 }, {}, { outputAllowanceBySize: { S: 28000 } }, { authorizationPerTicket: 134999 }, { outputAllowanceBySize: { L: 200001 } }, null, [1]])
+  for (const bad of [{ outputAllowanceBySize: { S: 0 } }, { unknown: 5 }, { attemptsPerTicket: 4 }, {}, { outputAllowanceBySize: { S: 30000 } }, { authorizationPerTicket: 134999 }, { outputAllowanceBySize: { L: 200001 } }, null, [1]])
     assert.equal(refusal(proposeLimits({ ...common, limits: bad })).code, 'LIMITS_REFUSED', JSON.stringify(bad));
   // A stored profile that does not hold the four limits is refused by name, not completed by guesswork.
   const profile = join(f.root, 'profiles/team-mode.json'), stored = readFileSync(profile, 'utf8');
@@ -121,7 +121,7 @@ test('the limits of a live Router/Worker team are changed by a confirmed proposa
   assert.equal(done.errors, undefined, JSON.stringify(done.errors)); assert.equal(done.stage, 'limits-changed');
   const mode = JSON.parse(f.read('profiles/team-mode.json'));
   assert.equal(mode.limits.outputAllowanceBySize.S, 20000); assert.equal(mode.status, 'live'); assert.ok(mode.ownFiles.length > 0, 'the rest of the profile is kept');
-  assert.match(f.read('pm-decisions.md'), new RegExp(`LIMITS CHANGED: outputAllowanceBySize {"S":28000,"M":55000,"L":135000} -> {"S":20000,"M":55000,"L":135000}; .*typed at an interactive terminal; limits ${digest(mode.limits)}\\.\\n`));
+  assert.match(f.read('pm-decisions.md'), new RegExp(`LIMITS CHANGED: outputAllowanceBySize {"S":30000,"M":57000,"L":135000} -> {"S":20000,"M":57000,"L":135000}; .*typed at an interactive terminal; limits ${digest(mode.limits)}\\.\\n`));
   assert.equal(readLease({ productRoot: f.product }).status, 'free', 'the lock taken for the write is given back');
   // A program that calls the change confirms nothing, even one that says it runs at a terminal.
   const twice = { ...common, limits: { attemptsPerTicket: 2 }, confirm: proposeLimits({ ...common, limits: { attemptsPerTicket: 2 } }).digest }, ledger = f.read('pm-decisions.md');

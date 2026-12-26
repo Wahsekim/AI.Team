@@ -121,7 +121,7 @@ test('plan writes one ticket whose new note the code reviewer must review and th
   assert.equal(first.link, 'src/app.js'); assert.ok(only.acceptance.some(line => line.includes('(../../src/app.js)')));
   assert.ok(only.acceptance.every(line => line.includes(only.paths[0]) || line.includes('src/app.js')), 'every item can be proved by reading the note: the checker has no command that lists the changed files');
   assert.equal('nextLifecycleNumber' in batch, false, 'before takes the number from the ledger when it runs');
-  assert.ok(only.size === 'S' && only.estimate.outputTokens < 28000 && 5 * (only.estimate.outputTokens + 6000) < 4 * 34000, 'within the allowance and the stop line');
+  assert.ok(only.size === 'S' && only.estimate.outputTokens < 30000 && 5 * (only.estimate.outputTokens + 6000) < 4 * 36000, 'within the allowance and the stop line');
   const second = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'], command: COMMANDS[1], now: new Date('2026-12-02T10:05:00Z') });
   assert.notEqual(second.path, first.path, 'a fresh note per plan'); assert.equal(second.verificationCommand, COMMANDS[1]);
   assert.match(refused(planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'], command: 'rm -rf /' })), /not a command the owner confirmed/);

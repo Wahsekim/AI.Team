@@ -17,7 +17,7 @@ import { afterBatch, git } from './fixtures/router-worker/standing-team.mjs';
 import { batchOf, engineRun, live, refusal, runBatch, ticket } from './fixtures/router-worker/review.mjs';
 import { FILES, TWO, json, reseal } from './fixtures/router-worker/chain.mjs';
 
-const PROFILE = 'profiles/team-mode.json', SIZES = 'outputAllowanceBySize', SINGLE = 'outputAllowancePerTicket', KIT = { S: 28000, M: 55000, L: 135000 };
+const PROFILE = 'profiles/team-mode.json', SIZES = 'outputAllowanceBySize', SINGLE = 'outputAllowancePerTicket', KIT = { S: 30000, M: 57000, L: 135000 };
 const all = value => ({ S: value, M: value, L: value });
 const limitsNow = f => json(f, PROFILE).limits;
 const sizedTicket = (id, size, outputTokens) => ticket(id, [`src/${id}.js`], { size, estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens } });
@@ -41,26 +41,26 @@ test('before refuses a ticket with no size, or with another word for one, and na
 
 test('a ticket is held to the allowance of its own size; the refusal names the next size up, and at L only a split', async t => {
   const f = live(t);
-  const small = await reasonOf(f, sizedTicket('T-1', 'S', 28000));
-  assert.match(small, /T-1 is estimated at 28000 output tokens, which reaches the output allowance of 28000 for its size, S\. Give it the next size up, M, with an allowance of 55000, or split it into smaller tickets, each estimated below 28000/);
-  assert.match(await reasonOf(f, sizedTicket('T-1', 'M', 55000)), /allowance of 55000 for its size, M\. Give it the next size up, L, with an allowance of 135000, or split it/);
+  const small = await reasonOf(f, sizedTicket('T-1', 'S', 30000));
+  assert.match(small, /T-1 is estimated at 30000 output tokens, which reaches the output allowance of 30000 for its size, S\. Give it the next size up, M, with an allowance of 57000, or split it into smaller tickets, each estimated below 30000/);
+  assert.match(await reasonOf(f, sizedTicket('T-1', 'M', 57000)), /allowance of 57000 for its size, M\. Give it the next size up, L, with an allowance of 135000, or split it/);
   const large = await reasonOf(f, sizedTicket('T-1', 'L', 135000));
   assert.match(large, /allowance of 135000 for its size, L\. Split it into smaller tickets, each estimated below 135000/); assert.doesNotMatch(large, /next size/);
   assert.equal((await f.before(batchOf(sizedTicket('T-1', 'L', 106799)))).errors, undefined, 'a ticket far above the smaller sizes opens as L, up to the stop line of its batch');
 });
 
-for (const [count, size, measured] of [[1, 'L', 106501], [5, 'S', 22000]]) test(`with the kit's allowances a batch of ${count} ${size} estimated at the measured ${measured} opens`, async t => {
+for (const [count, size, measured] of [[1, 'L', 106501], [5, 'S', 22000], [1, 'S', 22000], [1, 'M', 44000], [2, 'M', 44000]]) test(`with the kit's allowances a batch of ${count} ${size} estimated at the measured ${measured} opens`, async t => {
   const open = await live(t).before(batchOf(...Array.from({ length: count }, (_, i) => sizedTicket(`T-${i + 1}`, size, measured))));
   assert.equal(open.errors, undefined, JSON.stringify(open.errors));
 });
 
 test('the ceiling of a mixed batch is the sum of the allowances of its tickets and the Guardian\'s share', async t => {
-  const f = live(t), mixed = [sizedTicket('T-1', 'S', 20000), sizedTicket('T-2', 'M', 40000), sizedTicket('T-3', 'L', 70000)], ceiling = 28000 + 55000 + 135000 + 6000;
+  const f = live(t), mixed = [sizedTicket('T-1', 'S', 20000), sizedTicket('T-2', 'M', 40000), sizedTicket('T-3', 'L', 70000)], ceiling = 30000 + 57000 + 135000 + 6000;
   const open = await f.before(batchOf(...mixed)); assert.equal(open.errors, undefined, JSON.stringify(open.errors));
   assert.deepEqual([open.args.budgetCeilingTokens, open.ceiling], [ceiling, { outputTokens: ceiling, stopLine: Math.floor(ceiling * 4 / 5) }]);
   assert.deepEqual(open.tickets.map(entry => entry.size), ['S', 'M', 'L'], 'the record keeps the size of each ticket');
-  const g = live(t), over = refusal(await g.before(batchOf(mixed[0], mixed[1], sizedTicket('T-3', 'L', 114000))));
-  assert.equal(over.code, 'BATCH_OUTPUT_OVER_STOP_LINE'); assert.match(over.reason, /80% of the ceiling of 224000/);
+  const g = live(t), over = refusal(await g.before(batchOf(mixed[0], mixed[1], sizedTicket('T-3', 'L', 117000))));
+  assert.equal(over.code, 'BATCH_OUTPUT_OVER_STOP_LINE'); assert.match(over.reason, /80% of the ceiling of 228000/);
 });
 
 test('a team with the one value of an earlier kit runs with it for each size, and its file stays as it is until a limit changes', async t => {
@@ -85,8 +85,8 @@ test('the limits command takes a proposal of an earlier kit as one value for eac
 
 test('the limits command refuses sizes out of order, unknown sizes, no whole number, both names at once, and L above the authorization', t => {
   const f = live(t), says = limits => { const refused = refusal(proposeLimits({ ...f.common, limits })); assert.equal(refused?.code, 'LIMITS_REFUSED', JSON.stringify(limits)); return refused.reason; };
-  assert.match(says({ [SIZES]: { S: 60000 } }), /output allowance of size S \(60000\) cannot be above that of size M \(55000\)/);
-  assert.match(says({ [SIZES]: { L: 30000 } }), /output allowance of size M \(55000\) cannot be above that of size L \(30000\)/);
+  assert.match(says({ [SIZES]: { S: 60000 } }), /output allowance of size S \(60000\) cannot be above that of size M \(57000\)/);
+  assert.match(says({ [SIZES]: { L: 30000 } }), /output allowance of size M \(57000\) cannot be above that of size L \(30000\)/);
   for (const sizes of [{ XL: 5 }, { S: 0 }, { S: 1.5 }, { S: '5' }, {}, null, [1], 5]) assert.match(says({ [SIZES]: sizes }), /outputAllowanceBySize must give one or more of the sizes "S", "M" and "L", each a whole number above 0/, JSON.stringify(sizes));
   assert.match(says({ [SINGLE]: 0 }), /whole number above 0/);
   says({ [SINGLE]: 20000, [SIZES]: { S: 20000 } });
@@ -112,9 +112,9 @@ const larger = (size, allowance) => `a ticket this large can instead be given si
 
 test('a batch that reached the ceiling proposes for the size used most against its allowance, by its largest ticket', () => {
   const mixed = [{ size: 'S', worker: 5000, verifier: 1000 }, { size: 'S', worker: 38000, verifier: 12000 }, { size: 'L', worker: 90000, verifier: 10000 }];
-  assert.deepEqual(reached(mixed), { limit: `${SIZES}.S`, observed: 50000, current: 28000, proposal: { [SIZES]: { S: 63000, M: 63000 } }, note: larger('M', 55000) }, 'M is raised with S, L is above it already');
+  assert.deepEqual(reached(mixed), { limit: `${SIZES}.S`, observed: 50000, current: 30000, proposal: { [SIZES]: { S: 63000, M: 63000 } }, note: larger('M', 57000) }, 'M is raised with S, L is above it already');
   assert.deepEqual(reached([{ size: 'S', worker: 8000, verifier: 2000 }, { size: 'L', worker: 120000, verifier: 25000 }]), { limit: `${SIZES}.L`, observed: 145000, current: 135000, proposal: { [SIZES]: { L: 182000 } } }, 'no larger size to name');
-  assert.deepEqual(reached([{ size: 'M', worker: 10000, verifier: 5000, prior: [[30000, 11000]] }]).observed, 56000, 'the earlier attempts of a ticket count');
+  assert.deepEqual(reached([{ size: 'M', worker: 10000, verifier: 5000, prior: [[30000, 13000]] }]).observed, 58000, 'the earlier attempts of a ticket count');
   assert.deepEqual(reached([{ size: 'L', worker: 180000, verifier: 20000 }]).proposal, { [SIZES]: { L: 251000 }, authorizationPerTicket: 251000 });
   assert.equal(reached([{ size: 'S', worker: 20000, verifier: 1000 }], { guardian: 12000 }).limit, 'guardianOutputShare');
   assert.equal(reached([{ size: 'S', worker: 30000, verifier: 1000 }], { limits: { [SIZES]: all(28000) } }).note, undefined, 'a larger size that allows no more is no remedy');
@@ -123,7 +123,7 @@ test('a batch that reached the ceiling proposes for the size used most against i
 
 test('with no figure per ticket the average is proposed for the largest size of the batch, and never a value below the limit', () => {
   const unsplit = 'The engine return does not give the Guardian\'s spend apart: the figure per ticket includes it';
-  assert.deepEqual(reached([{ size: 'S', worker: 1, verifier: 1 }, { size: 'M', worker: 1, verifier: 1 }], { guardian: null, spent: 120000 }), { limit: `${SIZES}.M`, observed: 60000, current: 55000, proposal: { [SIZES]: { M: 76000 } }, note: `${unsplit}; ${larger('L', 135000)}` });
+  assert.deepEqual(reached([{ size: 'S', worker: 1, verifier: 1 }, { size: 'M', worker: 1, verifier: 1 }], { guardian: null, spent: 120000 }), { limit: `${SIZES}.M`, observed: 60000, current: 57000, proposal: { [SIZES]: { M: 76000 } }, note: `${unsplit}; ${larger('L', 135000)}` });
   const averaged = reached([{ size: 'M' }, { size: 'M' }], { spent: 122000 });
   assert.deepEqual([averaged.observed, averaged.proposal], [60000, { [SIZES]: { M: 76000 } }]); assert.match(averaged.note, /does not give the output of each ticket: the figure is the average of the batch/);
   const low = reached([{ size: 'S' }, { size: 'S' }, { size: 'L' }], { spent: 152000 });
@@ -143,7 +143,7 @@ const earlierTodo = (f, value, now) => recordOwnerStep(() => ({ instance: f.root
 test('a size raised with the larger ones is one to-do, whose command raises what stands below it when the owner runs it', t => {
   const f = live(t); proposed(f, 'RUN-1', forSize('S', 63000, { S: 63000, M: 63000 }));
   const [todo, ...others] = items(f); assert.deepEqual(others, []);
-  assert.deepEqual([todo.decisions[0].now, todo.decisions[0].change], [`${SIZES}.S 28000`, `${SIZES}.S 63000`]); assert.match(todo.decisions[0].ifRejected, /can instead be given size M, whose allowance is 55000/);
+  assert.deepEqual([todo.decisions[0].now, todo.decisions[0].change], [`${SIZES}.S 30000`, `${SIZES}.S 63000`]); assert.match(todo.decisions[0].ifRejected, /can instead be given size M, whose allowance is 57000/);
   assert.deepEqual(reachesTheCode(todo)[SIZES], { S: 63000, M: 63000, L: 135000 });
   change(f, { [SIZES]: { M: 70000 } }); assert.deepEqual(reachesTheCode(todo)[SIZES], { S: 63000, M: 70000, L: 135000 });
 });

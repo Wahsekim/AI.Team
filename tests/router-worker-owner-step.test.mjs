@@ -53,7 +53,7 @@ const body = ({ ownerTodo, monitoring, reviewRoutes, ...rest }) => rest;
 const PATHS = ['src/app.js', 'src/list/view.js'];
 async function tripped(t) {
   const f = live(t), run = await engineRun(f, PATHS.map((path, i) => ticket(`T-${i + 1}`, [path])), edits(PATHS));
-  const result = { ...run.result, budgetGateTripped: true, budgetStatus: { ...run.result.budgetStatus, loopSpent: 60000, tripped: true }, guardianTokens: 2000, results: run.result.results.map(entry => ({ ...entry, workerTokens: 20000, verifierTokens: 9000 })) }, file = given(f, 'RESULT.json', result);
+  const result = { ...run.result, budgetGateTripped: true, budgetStatus: { ...run.result.budgetStatus, loopSpent: 64000, tripped: true }, guardianTokens: 2000, results: run.result.results.map(entry => ({ ...entry, workerTokens: 22000, verifierTokens: 9000 })) }, file = given(f, 'RESULT.json', result);
   const close = () => cli(f, 'after', file);
   // An after that died once it had claimed the close, taken up again.
   const closeAgain = () => { writeFileSync(join(f.root, AFTER_FILE), JSON.stringify({ stage: 'batch-closing', runId: run.open.runId, claimedAt: '2000-01-01T00:00:00.000Z' })); return close(); };
@@ -67,7 +67,7 @@ test('after records the change of limits it proposes as one decision, and a seco
   assert.equal(todo.kind, 'decision'); assert.equal(todo.doneAt, null);
   assert.deepEqual(todo.source, { kind: 'limits-proposed', id: digest({ [OUTPUT]: at(proposed, OUTPUT) }) });
   assert.equal(todo.decisions.length, 1); assert.match(todo.decisions[0].change, new RegExp(`^outputAllowanceBySize\\.S ${at(proposed, OUTPUT)}$`));
-  assert.match(todo.decisions[0].now, /^outputAllowanceBySize\.S 28000$/);
+  assert.match(todo.decisions[0].now, /^outputAllowanceBySize\.S 30000$/);
   assert.match(todo.steps[0].text, /refused while a batch runs or is in review/);
   assert.match(closed.ownerTodo.join('\n'), /recorded this as owner to-do 1/);
   assert.equal(readTodos(f.root).value.length, 1, 'the dashboard reads it');

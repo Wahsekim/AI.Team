@@ -47,7 +47,7 @@ test('a declined proposal takes no other stop away from after or settle', async 
 // The engine's return as one whose budget gate tripped: `after` then proposes a higher output allowance.
 const tripped = async (t, answer = () => {}) => {
   const made = await returned(t), { f, result } = made; answer(f);
-  writeFileSync(join(f.base, 'RESULT.json'), JSON.stringify({ ...result, budgetGateTripped: true, budgetStatus: { ...result.budgetStatus, loopSpent: 60000, tripped: true }, guardianTokens: 2000, results: result.results.map(entry => ({ ...entry, workerTokens: 20000, verifierTokens: 9000 })) }));
+  writeFileSync(join(f.base, 'RESULT.json'), JSON.stringify({ ...result, budgetGateTripped: true, budgetStatus: { ...result.budgetStatus, loopSpent: 64000, tripped: true }, guardianTokens: 2000, results: result.results.map(entry => ({ ...entry, workerTokens: 22000, verifierTokens: 9000 })) }));
   return made;
 };
 
@@ -139,7 +139,7 @@ test('the to-do of a use inside the authorization gives the figures and says no 
   assert.match(near.reason, /RUN-EARLIER used 311418 of the 361000 authorized for a ticket \(86\.3%\).*inside the limit.*above 80%/);
   assert.deepEqual(justAbove.map(({ reason }) => /\((.*?)%\)/.exec(reason)[1]), ['80.9', '80.1'], 'a share above 80% never reads as 80%');
   assert.equal(near.ifRejected, 'The limit stays as it is, and a batch like this one may come near it again');
-  const larger = '. A ticket this large can instead be given size M, whose allowance is 55000: that changes no limit';
+  const larger = '. A ticket this large can instead be given size M, whose allowance is 57000: that changes no limit';
   for (const [decision, use, remedy] of [[past, `400000 of ${TICKET}`, ''], [output, `40000 of ${OUTPUT}`, larger]]) {
     assert.ok(decision.reason.startsWith(`Batch RUN-EARLIER used ${use}; the value proposed is computed from that use`), decision.reason);
     assert.equal(decision.ifRejected, `The limit stays as it is, and a batch like this one may reach it again${remedy}`);
