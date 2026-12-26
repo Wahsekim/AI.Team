@@ -261,10 +261,13 @@ terminal. Four mechanisms hold that:
   `guardianTokens`, or the allowance of a size (`outputAllowanceBySize`) from the
   largest spend of a ticket of that size, all its attempts counted. Larger sizes
   below the proposed value are raised to it. The `note` names the other remedy:
-  give such a ticket the next size, which changes no limit. A
+  give such a ticket the first larger size whose allowance is above that spend,
+  which changes no limit. It names none when no size is large enough. A
   return without `guardianTokens`, or without the spend of each ticket, gets the
   average for the largest size in the batch, with a `note` that says so; an
-  average whose proposed value is not above the limit proposes nothing. A return with calls the engine did not
+  average whose proposed value is not above the limit proposes nothing, and the
+  entry names no size (`outputAllowanceBySize`, with all three allowances). The
+  Guardian's share is proposed only when the proposed value is above it. A return with calls the engine did not
   measure (`budgetStatus.unmeasured`) gets no proposal from its spend, and the
   `note` says why.
   Nothing writes a limit from that list. A proposal is recorded as an owner

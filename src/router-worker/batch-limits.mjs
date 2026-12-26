@@ -11,7 +11,7 @@ const shellWord = word => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replac
 // The output of a ticket over all its attempts, or null when the return does not give it whole.
 const spentOn = result => (parts => parts.every(Number.isSafeInteger) ? parts.reduce((sum, part) => sum + part, 0) : null)([result, ...(result.priorAttempts ?? [])].flatMap(attempt => [attempt.workerTokens, attempt.verifierTokens]));
 function sizeReached(limits, { size, observed }, note) {
-  const current = limits[OUTPUT_LIMIT][size], value = proposedTokens(observed), remedy = remedyOf(limits, size), above = value > current;
+  const current = limits[OUTPUT_LIMIT][size], value = proposedTokens(observed), remedy = remedyOf(limits, size, observed), above = value > current;
   const notes = [note, above ? remedy : 'the figure of this batch is not above the limit in force, so nothing is proposed'].filter(Boolean);
   return { limit: nameOf(size), observed, current, proposal: above ? { [OUTPUT_LIMIT]: raisedTo(limits, size, value), ...(value > limits.authorizationPerTicket ? { authorizationPerTicket: value } : {}) } : null,
     ...(notes.length ? { note: notes.join('; ') } : {}) };
@@ -22,9 +22,12 @@ function outputReached(limits, tickets, ran, spent, guardian) {
   const measured = apart && uses.length && uses.every(({ observed }) => observed !== null), share = ({ size, observed }) => observed / limits[OUTPUT_LIMIT][size];
   const most = measured ? uses.reduce((top, use) => share(use) > share(top) ? use : top)
     : { size: SIZES.findLast(size => tickets.some(ticket => sizeOf(ticket) === size)), observed: Math.ceil((apart ? spent - guardian : spent) / Math.max(1, ran.length)) };
-  if (apart && guardian / limits.guardianOutputShare > share(most)) return { limit: 'guardianOutputShare', observed: guardian, current: limits.guardianOutputShare, proposal: { guardianOutputShare: proposedTokens(guardian) } };
-  return sizeReached(limits, most, measured ? null : apart ? 'The engine return does not give the output of each ticket: the figure is the average of the batch'
-    : 'The engine return does not give the Guardian\'s spend apart: the figure per ticket includes it');
+  if (apart && guardian / limits.guardianOutputShare > share(most) && proposedTokens(guardian) > limits.guardianOutputShare) return { limit: 'guardianOutputShare', observed: guardian, current: limits.guardianOutputShare, proposal: { guardianOutputShare: proposedTokens(guardian) } };
+  if (measured) return sizeReached(limits, most, null);
+  const note = apart ? 'The engine return does not give the output of each ticket: the figure is the average of the batch' : 'The engine return does not give the Guardian\'s spend apart: the figure per ticket includes it';
+  if (proposedTokens(most.observed) > limits[OUTPUT_LIMIT][most.size]) return sizeReached(limits, most, note);
+  return { limit: OUTPUT_LIMIT, observed: most.observed, current: limits[OUTPUT_LIMIT], proposal: null,
+    note: `${note}; it does not show which size reached its allowance, and its value for size ${most.size} is not above the limit in force, so nothing is proposed` };
 }
 
 // Each limit that stopped work in this batch, with what was observed and a proposal for the owner, who decides.
