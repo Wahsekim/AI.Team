@@ -90,6 +90,9 @@ test('a LOW finding about a rule says why it does not fail the rule, and names a
     ['a rule that is no text', about(3, MET)], ['a reason with no rule', about(null, MET)], ['null', null]])
     refused(why, 'REVIEW_ITEM_MISSING', ['US-01', 'concern', 'stillPasses'], report => withLow(report, entry));
 
+  const both = report => withLow(report, about(SECRET, MET), null, about(SECRET, null));
+  refused('an entry out of shape is named by its place', 'REVIEW_ITEM_MISSING', ['entry 2'], both);
+  refused('and the fault of another entry is still told', 'REVIEW_RULE_NO_EVIDENCE', [SECRET, 'stillPasses'], both);
   const accepted = judged(report => withLow(report, about(SECRET, MET), { concern: 'a comment is long', rule: null }));
   assert.equal(accepted.outcome, 'accepted', JSON.stringify(accepted.refusals)); assert.equal(accepted.tickets[0].low, 2); assert.equal(accepted.tickets[0].verdict, 'passed');
   const beside = judged(report => withLow(failing(report, 'US-01', SECRET), about(SECRET, 'this name alone leaks nothing')));

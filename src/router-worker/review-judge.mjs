@@ -259,18 +259,16 @@ const isLow = entry => oneLine(entry?.concern) && (entry.rule === null ? (entry.
 // A ticket's LOW findings, or null when the list is not in the shape its brief asked for. One about a rule says why it does not
 // fail the rule. A brief without `lowNamesRule` was made by an earlier kit, which asked for one line of text each.
 function lowOf(id, brief, rows, { low }, gap) {
-  const byRule = brief.lowNamesRule === true;
-  if (!(Array.isArray(low) && low.every(byRule ? isLow : filled))) {
-    gap('REVIEW_ITEM_MISSING', `Ticket ${id}: the item lists its LOW findings in low, ${byRule ? 'each an object with concern (one line), rule (the id of the rule it is about, or null) and stillPasses (null when rule is null)' : 'one line each'} (an empty list when there is none)`);
-    return null;
-  }
-  for (const { rule, stillPasses } of byRule ? low.filter(entry => entry.rule !== null) : []) {
+  const byRule = brief.lowNamesRule === true, shaped = byRule ? isLow : filled;
+  const off = Array.isArray(low) ? low.flatMap((entry, at) => shaped(entry) ? [] : [at + 1]) : null;
+  if (!off || off.length) gap('REVIEW_ITEM_MISSING', `Ticket ${id}: the item lists its LOW findings in low, ${byRule ? 'each an object with concern (one line), rule (the id of the rule it is about, or null) and stillPasses (null when rule is null)' : 'one line each'} (an empty list when there is none)${off?.length ? `; not so: entry ${off.join(', ')}` : ''}`);
+  for (const { rule, stillPasses } of byRule && off ? low.filter(entry => isLow(entry) && entry.rule !== null) : []) {
     const at = brief.ruleIds.indexOf(rule), named = `Ticket ${id}: a LOW finding is about ${plain(rule)}`;
     if (at === -1) { gap('REVIEW_RULE_UNKNOWN', `${named}, which is no rule of the brief; name a rule of the brief, or null when it is about none`); continue; }
     if (!oneLine(stillPasses)) gap('REVIEW_RULE_NO_EVIDENCE', `${named} and has no stillPasses: say in one line why the concern does not fail the rule, or, if it does, report the rule as fail with a HIGH finding`);
     if (rows[at]?.result === 'not-checked') gap('REVIEW_RULE_CONFLICT', `${named}, which the report gives as not-checked: check the rule, or put the concern in the note of its rule row`);
   }
-  return low;
+  return off?.length === 0 ? low : null;
 }
 
 // A HIGH finding's identity (ADR 0012, decision 12), where it points and its one-line summary.
