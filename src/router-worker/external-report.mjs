@@ -12,12 +12,13 @@ const object = properties => ({ type: 'object', properties, required: Object.key
 const list = items => ({ type: 'array', items });
 const text = { type: 'string' }, texts = list(text), oneOf = values => ({ type: 'string', enum: values });
 const control = object({ detects: text, variation: text, toolCanDetect: { type: 'boolean' } });
+const low = object({ concern: text, rule: { type: ['string', 'null'] }, stillPasses: { type: ['string', 'null'] } });
 const finding = object({ id: text, rule: text, ticket: text, file: text, line: { type: 'integer' }, risk: text, blastRadius: text, cost: text, gain: text, closure: text, fix: text, control });
 
 export const reportSchema = object({ schemaVersion: { type: 'integer', enum: [2] }, reviewer: text, briefDigest: text,
   filesRead: list(object({ path: text, read: { type: 'boolean' } })),
   rules: list(object({ rule: text, ticket: text, result: oneOf(['pass', 'fail', 'not-checked']), file: { type: ['string', 'null'] }, line: { type: ['integer', 'null'] }, note: text, findings: texts })),
-  items: list(object({ ticket: text, verdict: oneOf(['GREEN', 'AMBER', 'RED']), finding: text, low: texts })),
+  items: list(object({ ticket: text, verdict: oneOf(['GREEN', 'AMBER', 'RED']), finding: text, low: list(low) })),
   findings: list(finding), residualRisk: text, readBeyondPrompt: texts });
 
 export const secondSchema = object({ schemaVersion: { type: 'integer', enum: [1] }, reviewer: text, objectionDigest: text,

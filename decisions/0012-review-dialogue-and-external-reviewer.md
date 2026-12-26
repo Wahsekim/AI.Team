@@ -766,6 +766,42 @@ goes to the owner), and were not put to the owner one by one.
   `profiles/external-reviewer.json` keeps its value. The default stays
   provisional until the fixtures of decision 24 set it.
 
+## Note on decisions 1 and 2 (2026-12-26)
+
+- **Shape.** An entry of an item's `low` is `{concern, rule, stillPasses}`.
+  `rule` is the id of the rule of the brief that the concern is about, or null.
+  When it is set, `stillPasses` says in one line why the concern does not fail
+  the rule.
+  The kit refuses a rule the brief does not hold, a rule with no reason, and a
+  rule the ticket reports as `not-checked`.
+- **Unchanged.** Decision 1 stands: any other finding, a remark included, is
+  LOW. A LOW finding that names no rule is accepted. The records still hold the
+  number of LOW findings.
+- **Why.** In 67 batches the internal `code` reviewer gave 433 rules `pass`, 1
+  `fail` and 50 LOW findings; a reading of their text found that 15 of the 50
+  stated a failure of a rule.
+- **Briefs of an earlier kit.** The brief record says which shape the brief
+  asked for. A report for a brief made before this change still lists its LOW
+  findings as lines of text.
+
+## Note on decision 2, the link of rules and findings (2026-12-26)
+
+- **What changed.** The kit asked that a finding named by a failed rule row
+  carry that same rule. Decision 2 does not ask it. The kit now accepts what
+  the decision says, and builds the link from the rule each finding gives and
+  the ids each failed row names.
+- **Accepted.** A failed rule names a finding of the ticket filed under another
+  failed rule. A failed rule names nothing, and a finding gives that rule. A
+  finding gives a failed rule, and no row names it.
+- **Refused.** A failed rule names an id that is no finding of the ticket in
+  the report. A failed rule has no finding of its own and names none. A finding
+  is filed under a rule that did not fail for its ticket.
+- **Unchanged.** Decision 11 stands: a ticket's verdict follows the results of
+  its findings. It passes when each is withdrawn or lowered, which clears every
+  rule that rests on them.
+- **Why.** Two of six external `code` reviews were refused because one defect
+  failed two rules and was reported as one finding.
+
 ## Review
 
 Reviewed by Codex (external reviewer) on 2026-12-16: 9 HIGH findings accepted,

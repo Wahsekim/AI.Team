@@ -242,16 +242,33 @@ export function checkFindings(report, reviewer, gap) {
       gap('REVIEW_FINDING_TICKET', `${name}: a finding of ${reviewer} on ${plain(String(finding.ticket))} has the id ${plain(prefix)}<n>`);
   }
 }
-// ADR 0012, decision 2: a failed rule names its HIGH findings of the ticket by id, and each HIGH finding is named by its failed rule.
+// ADR 0012, decision 2: a failed rule rests on the HIGH findings of the ticket filed under it and on those its row names; a finding
+// is filed under a failed rule. The ticket's final verdict is by finding, so the rows' links are checked here and not recorded.
 function linkFindings(id, brief, rows, mine, gap) {
-  const named = new Set();
-  for (const [i, rule] of brief.ruleIds.entries()) if (rows[i]?.result === 'fail') {
-    const ids = Array.isArray(rows[i].findings) ? rows[i].findings : [], known = ids.filter(name => typeof name === 'string' && mine.some(entry => entry?.rule === rule && same(entry.id, name)));
-    if (!ids.length || known.length < ids.length) gap('REVIEW_FINDING_UNLINKED', `Ticket ${id}: the failed rule ${rule} names in findings the id of each of its HIGH findings on this ticket, and only those`);
-    for (const name of known) named.add(String(name).toLowerCase());
+  const failed = brief.ruleIds.filter((_, i) => rows[i]?.result === 'fail');
+  for (const rule of failed) {
+    const names = [rows[brief.ruleIds.indexOf(rule)].findings ?? []].flat(), stray = names.filter(name => !(typeof name === 'string' && mine.some(entry => same(entry?.id, name))));
+    if (stray.length) gap('REVIEW_FINDING_UNLINKED', `Ticket ${id}: the failed rule ${rule} names ${stray.map(name => plain(typeof name === 'string' ? name : JSON.stringify(name))).join(', ')}, no HIGH finding of this ticket in the report; add the finding or correct the id`);
+    else if (!names.length && !mine.some(entry => entry?.rule === rule)) gap('REVIEW_FINDING_UNLINKED', `Ticket ${id}: the failed rule ${rule} has no HIGH finding; report one with this rule, or name in the rule's findings the id of the finding that also fails it`);
   }
-  const loose = mine.filter(entry => !(typeof entry?.id === 'string' && named.has(entry.id.toLowerCase())));
-  if (loose.length) gap('REVIEW_FINDING_UNLINKED', `Ticket ${id}: ${loose.map(entry => plain(String(entry?.id))).join(', ')} named by no failed rule; a HIGH finding goes with a failed rule`);
+  for (const entry of mine) if (!failed.includes(entry?.rule)) gap('REVIEW_FINDING_UNLINKED', `Ticket ${id}: the HIGH finding ${plain(String(entry?.id))} is filed under ${plain(String(entry?.rule))}, which the report does not give as fail for this ticket; report the rule as fail, or file the finding under a failed rule`);
+}
+
+const oneLine = text => filled(text) && !/[\r\n]/.test(text.trim());
+const isLow = entry => oneLine(entry?.concern) && (entry.rule === null ? (entry.stillPasses ?? null) === null : typeof entry.rule === 'string');
+// A ticket's LOW findings, or null when the list is not in the shape its brief asked for. One about a rule says why it does not
+// fail the rule. A brief without `lowNamesRule` was made by an earlier kit, which asked for one line of text each.
+function lowOf(id, brief, rows, { low }, gap) {
+  const byRule = brief.lowNamesRule === true, shaped = byRule ? isLow : filled;
+  const off = Array.isArray(low) ? low.flatMap((entry, at) => shaped(entry) ? [] : [at + 1]) : null;
+  if (!off || off.length) gap('REVIEW_ITEM_MISSING', `Ticket ${id}: the item lists its LOW findings in low, ${byRule ? 'each an object with concern (one line), rule (the id of the rule it is about, or null) and stillPasses (null when rule is null)' : 'one line each'} (an empty list when there is none)${off?.length ? `; not so: entry ${off.join(', ')}` : ''}`);
+  for (const { rule, stillPasses } of byRule && off ? low.filter(entry => isLow(entry) && entry.rule !== null) : []) {
+    const at = brief.ruleIds.indexOf(rule), named = `Ticket ${id}: a LOW finding is about ${plain(rule)}`;
+    if (at === -1) { gap('REVIEW_RULE_UNKNOWN', `${named}, which is no rule of the brief; name a rule of the brief, or null when it is about none`); continue; }
+    if (!oneLine(stillPasses)) gap('REVIEW_RULE_NO_EVIDENCE', `${named} and has no stillPasses: say in one line why the concern does not fail the rule, or, if it does, report the rule as fail with a HIGH finding`);
+    if (rows[at]?.result === 'not-checked') gap('REVIEW_RULE_CONFLICT', `${named}, which the report gives as not-checked: check the rule, or put the concern in the note of its rule row`);
+  }
+  return off?.length === 0 ? low : null;
 }
 
 // A HIGH finding's identity (ADR 0012, decision 12), where it points and its one-line summary.
@@ -292,9 +309,8 @@ export function derive(report, brief, reviewer, product, schema = 1) {
       const twice = brief.ruleIds.filter(rule => report.rules.filter(row => row?.rule === rule && same(row.ticket, id)).length > 1);
       if (twice.length) gap('REVIEW_RULE_DUPLICATE', `Ticket ${id}: ${twice.join(', ')} reported in more than one row; one row for each rule`);
       if (report.items.filter(entry => same(entry?.ticket, id)).length > 1) gap('REVIEW_ITEM_CONFLICT', `Ticket ${id}: listed in more than one item; one item for each ticket`);
-      const low = Array.isArray(item?.low) && item.low.every(filled) ? item.low : null, mine = report.findings.filter(entry => same(entry?.ticket, id));
-      if (item && !low) gap('REVIEW_ITEM_MISSING', `Ticket ${id}: the item lists its LOW findings in low, one line each (an empty list when there is none)`);
-      else if (item?.verdict === 'AMBER' && !low.length) gap('REVIEW_VERDICT_MISMATCH', `Ticket ${id}: AMBER with no LOW finding in low`);
+      const low = item ? lowOf(id, brief, rows, item, gap) : null, mine = report.findings.filter(entry => same(entry?.ticket, id));
+      if (item?.verdict === 'AMBER' && low?.length === 0) gap('REVIEW_VERDICT_MISMATCH', `Ticket ${id}: AMBER with no LOW finding in low`);
       linkFindings(id, brief, rows, mine, gap);
       // ADR 0012, decision 4: the verdict is provisional; each HIGH finding gets its result when the review is finalized.
       return { id, verdict: fails.length ? 'rejected' : 'passed', item: item?.verdict ?? null, fails, notChecked, finding: said(item?.finding), low: low?.length ?? 0,

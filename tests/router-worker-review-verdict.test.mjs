@@ -14,7 +14,7 @@ import { VERDICTS_FILE } from '../src/router-worker/review-judge.mjs';
 import { REVIEW_FILE } from '../src/router-worker/review-brief.mjs';
 import { proposeAcknowledge, acknowledgeEscalation, recordOutcomes, blockedTickets } from '../src/router-worker/escalations.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, batchOf, live, changed, runBatch, edits, reportOf, failing, transcriptOf, codePassed, flaggedReads, briefReads, readLater } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, changed, runBatch, edits, reportOf, remark, failing, transcriptOf, codePassed, flaggedReads, briefReads, readLater } from './fixtures/router-worker/review.mjs';
 
 // Security's review as before its first brief: no brief, no verdict, no dispatch.
 const fresh = f => { for (const path of [join(f.root, VERDICTS_FILE), join(f.root, REVIEW_FILE('security')), f.projectsRoot]) rmSync(path, { recursive: true, force: true }); };
@@ -53,7 +53,7 @@ test('a failed rule rejects its ticket: it is held as a patch, the other tickets
   const { open } = await runBatch(f, paths.map((path, i) => ticket(`US-0${i + 1}`, [path])), edits(paths));
   codePassed(f);
   const made = f.brief('security'), base = reportOf(made);
-  const report = failing({ ...base, items: base.items.map(item => item.ticket === 'US-01' ? { ...item, verdict: 'AMBER', finding: 'the session lifetime is long', low: ['the session lifetime is long'] } : item) }, 'US-03', 'kit.sec.secret-in-code');
+  const report = failing({ ...base, items: base.items.map(item => item.ticket === 'US-01' ? { ...item, verdict: 'AMBER', finding: 'the session lifetime is long', low: [remark('the session lifetime is long')] } : item) }, 'US-03', 'kit.sec.secret-in-code');
   const rejecting = transcriptOf(f, made, { report }), verdict = f.judge('security', rejecting);
   assert.equal(verdict.outcome, 'accepted', JSON.stringify(verdict));
   assert.deepEqual(verdict.tickets.map(item => [item.id, item.verdict, item.fails]), [['US-01', 'passed', []], ['US-03', 'rejected', ['kit.sec.secret-in-code']]]);
