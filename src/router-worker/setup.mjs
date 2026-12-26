@@ -11,8 +11,8 @@ import { givenOf } from './batch-files.mjs';
 // interactive terminal; the first batch that runs them uses the confirmation up, so it covers that batch only.
 const LEDGER = 'pm-decisions.md', MODE_FILE = 'profiles/team-mode.json';
 export const MAX_SETUP = 10;
-const CONFIRMED = new RegExp(`^\\d{4}-\\d{2}-\\d{2} SETUP COMMANDS CONFIRMED: .*; proposal (sha256:[a-f0-9]{64}) was confirmed ${AT_TERMINAL}; commands (sha256:[a-f0-9]{64})\\.$`);
-const USED = /^\d{4}-\d{2}-\d{2} BATCH \S+ RUNS SETUP COMMANDS .*; confirmed by the owner for this batch only, proposal (sha256:[a-f0-9]{64})\.$/;
+export const CONFIRMED = new RegExp(`^\\d{4}-\\d{2}-\\d{2} SETUP COMMANDS CONFIRMED: .*; proposal (sha256:[a-f0-9]{64}) was confirmed ${AT_TERMINAL}; commands (sha256:[a-f0-9]{64})\\.$`);
+export const USED = /^\d{4}-\d{2}-\d{2} BATCH \S+ RUNS SETUP COMMANDS .*; confirmed by the owner for this batch only, proposal (sha256:[a-f0-9]{64})\.$/;
 export const OWNER_COMMAND = 'node kit/scripts/team-mode.mjs setup <SETUP.json> --instance <instance-root>   (SETUP.json: {"commands": [...every setup command of the batch]})';
 
 class Refusal extends Error {}

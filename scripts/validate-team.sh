@@ -484,7 +484,7 @@ else
   if [ -z "$CAPS" ]; then
     warn "drift-caps" "could not extract cap values from charter.md budget table"
   else
-    CAP_EXCL='^(kit/|holiday/|reviews/|charter\.md|charter\.template\.md|docs/lazy-placeholders\.md|agents/lifecycle\.md|pm-decisions\.md|memory/|messages/|agents/archive/|decisions/)'
+    CAP_EXCL='^(kit/|holiday/|reviews/|charter\.md|charter\.template\.md|docs/lazy-placeholders\.md|agents/lifecycle\.md|pm-decisions\.md|pm-decisions-archive-[^/]*\.md|memory/|messages/|agents/archive/|decisions/)'
     CAP_HITS=""
     for n in $CAPS; do
       HITS=$(grep -rl --include='*.md' -e "$n" "$ROOT" 2>/dev/null \
@@ -501,8 +501,8 @@ fi
 
 # 4b tier-band table rows outside agents/pm.md and the team's agents/pm.local.md (band cell shape: '| 45-75K |')
 # agents/pm.local.md holds a two-root team's own rows; a single-root deployment edits agents/pm.md itself.
-BAND_EXCL='^(kit/|holiday/|reviews/|agents/pm\.md|agents/archive/|messages/|memory/)'
-[ "$TWO_ROOT" = 1 ] && BAND_EXCL='^(kit/|holiday/|reviews/|agents/pm\.md|agents/pm\.local\.md|agents/archive/|messages/|memory/)'
+BAND_EXCL='^(kit/|holiday/|reviews/|agents/pm\.md|agents/archive/|messages/|memory/|pm-decisions-archive-[^/]*\.md)'
+[ "$TWO_ROOT" = 1 ] && BAND_EXCL='^(kit/|holiday/|reviews/|agents/pm\.md|agents/pm\.local\.md|agents/archive/|messages/|memory/|pm-decisions-archive-[^/]*\.md)'
 BAND_HITS=$(grep -rlE --include='*.md' '\|\s*[0-9]{1,3}-[0-9]{1,3}K\s*\|' "$ROOT" 2>/dev/null \
   | sed "s|^$ROOT/||" | grep -vE "$BAND_EXCL$WT_EXCL")
 if [ -n "$BAND_HITS" ]; then
@@ -513,7 +513,7 @@ fi
 
 # 4c model assignments outside roster + wrappers (heuristic on common model-name shapes)
 MODEL_RE='^[-*]?\s*([Mm]odel|[Mm]odel name)\s*[:=]\s*"?(opus|sonnet|haiku|fable|gpt-[a-z0-9]|o[0-9])'
-MODEL_EXCL='^(kit/|holiday/|reviews/|agents/roster\.md|\.claude/agents/|agents/lifecycle\.md|pm-decisions\.md|memory/|messages/|agents/archive/|decisions/)'
+MODEL_EXCL='^(kit/|holiday/|reviews/|agents/roster\.md|\.claude/agents/|agents/lifecycle\.md|pm-decisions\.md|pm-decisions-archive-[^/]*\.md|memory/|messages/|agents/archive/|decisions/)'
 MODEL_HITS=$(grep -rlE --include='*.md' "$MODEL_RE" "$ROOT" 2>/dev/null \
   | sed "s|^$ROOT/||" | grep -vE "$MODEL_EXCL$WT_EXCL")
 if [ -n "$MODEL_HITS" ]; then
@@ -880,6 +880,26 @@ else
     warn "staleness" "fresh:$CHECKED_FILES; missing:$ABSENT_FILES (see mandatory-artifacts)"
   else
     pass "staleness" "$(echo $CHECKED_FILES) touched within ${STALE_DAYS}d"
+  fi
+fi
+
+# ------------- check 6b: a log over its byte cap (src/rotate/caps.mjs, docs/process-index.md -> Rotation Regime)
+# A WARN, never a FAIL: a long log slows a reader, it breaks no dispatch.
+CAPS_SRC="$(cd "$(dirname "$0")/.." && pwd)/src/rotate/caps.mjs"
+if [ "$DEPLOYED" = 0 ]; then
+  skip "log-caps" "fresh kit — no live log to measure"
+else
+  ROTATE="node scripts/rotate.mjs --instance ."; [ "$TWO_ROOT" = 1 ] && ROTATE="node kit/scripts/rotate.mjs --instance ."
+  if ! command -v node >/dev/null 2>&1; then
+    skip "log-caps" "node not found — the size of the logs was not checked"
+  elif LOG_OUT=$(node --input-type=module -e 'const [src, root, command] = process.argv.slice(1); const { capWarnings } = await import(src); for (const line of capWarnings(root, command)) console.log(line);' "$CAPS_SRC" "$ROOT" "$ROTATE" 2>&1); then
+    if [ -z "$LOG_OUT" ]; then
+      pass "log-caps" "pm-decisions.md, agents/lifecycle.md and memory/pm.md are within their byte caps"
+    else
+      while IFS= read -r LOG_LINE; do warn "log-caps" "$LOG_LINE"; done <<< "$LOG_OUT"
+    fi
+  else
+    warn "log-caps" "the size of the logs could not be read: $(printf '%s' "$LOG_OUT" | head -1 | cut -c1-300)"
   fi
 fi
 

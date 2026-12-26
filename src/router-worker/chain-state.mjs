@@ -55,7 +55,7 @@ function reviewsOf({ instance, run, batch, after, kept }) {
 }
 
 // reconcile-run.mjs writes the lifecycle block and the attestation line in one rename, then the message block.
-function reconciledOf(instance, runId, result) {
+export function reconciledOf(instance, runId, result) {
   if (monitoringOf(instance, runId).status === 'missing') return false;
   const block = result.mainSessionTodo.messagesLogBlock.trimEnd(), [, date] = /^## (\d{4}-\d{2}-\d{2}) /.exec(block);
   return `\n${readFileSync(join(instance, 'messages', `${date}.md`), 'utf8')}\n`.includes(`\n${block}\n`);

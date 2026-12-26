@@ -6,10 +6,11 @@ surface — scannable in under a minute.
 Budget/halt values live in the charter's Canonical Budget/Halt Table —
 reference it, never restate values here.
 Rotation: slim-active + archive (`docs/process-index.md` -> Rotation Regime).
-When the ledger grows past ~200 lines, rotate to
-`pm-decisions-archive-<from>_<to>.md` (byte-identical, immutable) and keep the
-tail verbatim for continuity. A Router/Worker team also keeps the lines that
-regime names (the bound limits, an unused setup confirmation).
+When `scripts/validate-team.sh` says this file is over its byte cap, run
+`node scripts/rotate.mjs --instance <team root>` between batches (`kit/scripts/`
+in a two-root team), then again with `--write`. It moves lines to
+`agents/archive/` (byte-identical, immutable), and keeps the tail verbatim and
+the lines that regime names (the bound limits, an unused setup confirmation).
 
 ## Format
 
