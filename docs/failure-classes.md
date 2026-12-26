@@ -82,7 +82,7 @@ exact file/feature, (d) residual risk, honestly stated.
   false success.
 - **Observed as (source project):** exit-code-masking pipes, cached builds,
   and a dev-profile boot that verified the wrong database.
-- **Detection signal:** PASS verdicts missing the commands/exit-code table;
+- **Detection signal:** PASS verdicts missing the commands run and their exit codes (`commandsRun`);
   warning-count claims without a clean build; green results on a
   non-production-like profile.
 - **Mechanical control:** the engine verifier gate is fail-closed three ways

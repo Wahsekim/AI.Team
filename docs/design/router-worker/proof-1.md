@@ -44,8 +44,8 @@ of `tests/*.test.mjs`. It drives one team through these steps in order:
   stand-ins: the engine's mock agents, and reviewer transcripts written in the
   shape Claude Code writes them. The meter rows come from transcripts the test
   writes. Proof 2 is the run on a real team.
-- The bootstrap stops short of the owner's interview. The fixture hires one
-  specialist delivery role, fills the remaining placeholders mechanically and
+- The bootstrap stops short of the owner's interview. The fixture copies a team of an
+  earlier kit with one delivery role, fills the remaining placeholders mechanically and
   gives the switch a fixed request instead of one drafted by
   `team-mode.mjs request` from the interview's answers. That team does not pass
   `validate-team.sh` before the switch, as `docs/staffing.md` asks; it passes

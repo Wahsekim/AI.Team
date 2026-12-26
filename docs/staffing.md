@@ -15,8 +15,9 @@ skipped by the wrapper check).
 
 The Coach proposes a hire when a trigger fires; the owner ratifies. Triggers:
 
-1. **Standing-trigger fire on a dormant role** — e.g. first
-   auth/session/cookie/payment-touching change while `security` is dormant: activate it for that ticket and keep it
+1. **Standing-trigger fire on a dormant role** — e.g. first auth-touching
+   change while `security` is dormant (standing trigger: any
+   auth/session/cookie/payment-touching change): activate it for that ticket and keep it
    active.
 
 ## Retirement triggers
