@@ -29,7 +29,7 @@ function dieAt(n, roots, action) {
 }
 
 test('a switch that dies at any write is undone by recover: the tree is as before, the lock is free, the next switch is possible', t => {
-  const f = fixture(t), roots = [f.root + '/', f.product + '/'], keep = join(f.base, 'snapshot');
+  const f = fixture(t, { specialist: true }), roots = [f.root + '/', f.product + '/'], keep = join(f.base, 'snapshot');
   // The team has settings of its own, so every rollback has a file to put back.
   writeFileSync(join(f.root, '.claude/settings.json'), JSON.stringify({ env: { KEEP: '1' }, permissions: { deny: ['Read(./kit/tests/**)'] } }, null, 4) + '\n');
   const entries = dir => readdirSync(dir).filter(name => name !== 'kit');

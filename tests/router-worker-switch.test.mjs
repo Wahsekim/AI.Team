@@ -16,11 +16,12 @@ const SHARED = ['charter.md', 'CLAUDE.md', 'agents/lifecycle.md', 'agents/lesson
 
 const refusal = result => result.errors?.[0];
 const sansLedger = tree => tree.split('\n').filter(line => !line.endsWith('./pm-decisions.md')).join('\n');
+const specialist = t => fixture(t, { specialist: true });
 const passes = () => ({ ok: true, verdict: 'DEPLOYMENT-STRUCTURALLY-COMPLETE (injected)' });
 const OWN_SPECIALIST = ['agents/roster.md', 'agents/backend.md', '.claude/agents/tag-list-fixture-backend.md'];
 
 test('a proposal names the staffing, the limits and the files that move, and changes nothing', t => {
-  const f = fixture(t), before = f.digests([...OWN_SPECIALIST, ...SHARED]), proposal = f.propose();
+  const f = specialist(t), before = f.digests([...OWN_SPECIALIST, ...SHARED]), proposal = f.propose();
   assert.equal(proposal.errors, undefined, JSON.stringify(proposal.errors));
   assert.equal(proposal.from, 'specialist'); assert.equal(proposal.to, 'router-worker'); assert.equal(proposal.dispatch, 'engine');
   assert.deepEqual(proposal.limits, DEFAULT_LIMITS);
@@ -41,7 +42,7 @@ test('a proposal names the staffing, the limits and the files that move, and cha
 });
 
 test('the switch packs the specialist team into holiday/ and makes the three workers live; shared history is untouched', t => {
-  const f = fixture(t), shared = f.digests(SHARED), packed = f.digests(OWN_SPECIALIST), ledgerBefore = f.read('pm-decisions.md');
+  const f = specialist(t), shared = f.digests(SHARED), packed = f.digests(OWN_SPECIALIST), ledgerBefore = f.read('pm-decisions.md');
   assert.equal(refusal(f.apply('router-worker', { spec: f.spec }, 'sha256:' + '0'.repeat(64))).code, 'SWITCH_NOT_CONFIRMED', 'the owner confirms the exact proposal');
   assert.equal(existsSync(join(f.root, 'holiday')), false);
   const result = f.apply();
@@ -64,14 +65,21 @@ test('the switch packs the specialist team into holiday/ and makes the three wor
   assert.equal(refusal(f.apply()).code, 'SWITCH_REFUSED', 'already in that mode');
 });
 
+test('a specialist team with no delivery role is switched too: only its roster goes on holiday', t => {
+  const f = specialist(t);
+  for (const path of OWN_SPECIALIST.slice(1)) rmSync(join(f.root, path));
+  assert.deepEqual(f.propose().pack, ['agents/roster.md']);
+  const done = f.apply(); assert.equal(done.errors, undefined, JSON.stringify(done.errors)); assert.match(done.validator, /^DEPLOYMENT-STRUCTURALLY-COMPLETE/);
+});
+
 test('a switch into Router/Worker is not confirmed by a program that calls it', t => {
-  const f = fixture(t), before = f.tree();
+  const f = specialist(t), before = f.tree();
   assert.equal(refusal(f.apply('router-worker', { spec: f.spec }, undefined, { atTerminal: false })).code, 'SWITCH_NOT_CONFIRMED');
   assert.equal(f.tree(), before, 'nothing moved, and no ledger line');
 });
 
 test('switching back unpacks the specialist team exactly as it was, and Router/Worker goes on holiday in turn', t => {
-  const f = fixture(t), before = f.digests(OWN_SPECIALIST);
+  const f = specialist(t), before = f.digests(OWN_SPECIALIST);
   f.apply(); appendFileSync(join(f.root, 'agents/lessons.md'), '\n- a lesson learned in Router/Worker mode\n');
   const back = f.apply('specialist', {});
   assert.equal(back.errors, undefined, JSON.stringify(back.errors)); assert.equal(back.mode, 'specialist');
@@ -86,7 +94,7 @@ test('switching back unpacks the specialist team exactly as it was, and Router/W
 });
 
 test('the three review roles stay staffed through a round trip of the mode switch', t => {
-  const f = fixture(t), reviewers = ['security', 'architect', 'code'];
+  const f = specialist(t), reviewers = ['security', 'architect', 'code'];
   const staffed = () => reviewers.map(role => [rosterWrapper(f.root, role).name, f.read(`agents/${role}.md`)]);
   assert.equal(f.apply().errors, undefined); const before = staffed();
   assert.deepEqual(before.map(([name]) => name), reviewers.map(role => `tag-list-fixture-${role}`));
@@ -102,20 +110,20 @@ test('a switch is refused, and nothing moves, when the product is dirty, a batch
     for (const result of [f.propose(to, request), switchMode({ to, request, ...f.common, confirm: 'sha256:' + '0'.repeat(64) })]) {
       assert.equal(refusal(result)?.code, 'SWITCH_REFUSED', JSON.stringify(result).slice(0, 200)); assert.match(refusal(result).reason, pattern); }
     assert.equal(f.tree(), before, 'neither the proposal nor the switch moved anything'); };
-  const dirty = fixture(t); writeFileSync(join(dirty.product, 'notes.txt'), 'x\n');
+  const dirty = specialist(t); writeFileSync(join(dirty.product, 'notes.txt'), 'x\n');
   unchanged(dirty, 'router-worker', { spec: dirty.spec }, /uncommitted.*notes\.txt/);
-  const busy = fixture(t); acquireLease({ teamRoot: busy.root, productRoot: busy.product });
+  const busy = specialist(t); acquireLease({ teamRoot: busy.root, productRoot: busy.product });
   unchanged(busy, 'router-worker', { spec: busy.spec }, /batch|lock/);
-  const edited = fixture(t); edited.apply(); appendFileSync(join(edited.root, 'holiday/specialist/agents/roster.md'), 'edited by hand\n');
+  const edited = specialist(t); edited.apply(); appendFileSync(join(edited.root, 'holiday/specialist/agents/roster.md'), 'edited by hand\n');
   unchanged(edited, 'specialist', {}, /holiday/);
-  const none = fixture(t);
+  const none = specialist(t);
   unchanged(none, 'specialist', {}, /already/);
   assert.equal(refusal(proposeSwitch({ to: 'router-worker', request: { spec: none.spec }, teamRoot: none.kit, instanceRoot: none.kit, productRoot: none.product })).code, 'SWITCH_REFUSED', 'a single-root layout');
   assert.equal(refusal(none.propose('holiday', {})).code, 'SWITCH_REFUSED');
 });
 
 test('CLI: a switch is confirmed only by a code typed at an interactive terminal; without one it proposes and changes nothing', t => {
-  const f = fixture(t), file = join(f.base, 'switch.json'), run = (...argv) => spawnSync(process.execPath, [CLI, ...argv], { encoding: 'utf8', input: 'anything\n' });
+  const f = specialist(t), file = join(f.base, 'switch.json'), run = (...argv) => spawnSync(process.execPath, [CLI, ...argv], { encoding: 'utf8', input: 'anything\n' });
   writeFileSync(file, JSON.stringify({ spec: f.spec }));
   const args = ['switch', 'router-worker', file, '--instance', f.root, '--product-root', f.product];
   const proposed = run(...args);
@@ -123,7 +131,7 @@ test('CLI: a switch is confirmed only by a code typed at an interactive terminal
   assert.equal(proposal.stage, 'switch-proposed'); assert.match(proposed.stderr, /interactive terminal/); assert.equal(existsSync(join(f.root, 'holiday')), false);
   assert.doesNotMatch(proposed.stderr, /deprecated/);
   assert.ok(Array.isArray(JSON.parse(run('switch', 'specialist', '--instance', f.root, '--product-root', f.product).stderr).errors), 'a refusal stays one JSON document');
-  const live = fixture(t, { switched: [] }), back = run('switch', 'specialist', '--instance', live.root, '--product-root', live.product);
+  const live = fixture(t, { specialist: true, switched: [] }), back = run('switch', 'specialist', '--instance', live.root, '--product-root', live.product);
   assert.equal(back.status, 2); assert.equal(JSON.parse(back.stdout).to, 'specialist');
   assert.match(back.stderr, /^NOTE: specialist mode is deprecated \(ADR 0010, amended 2026-12-16\)/, 'the way back stays, and says what it leads to');
   assert.equal(run(...args, '--confirm', proposal.digest).status, 1, 'the digest on the command line is no longer a confirmation');
@@ -157,7 +165,7 @@ sys.stdout.write(seen.decode(errors='replace')); sys.exit(os.waitstatus_to_exitc
 });
 
 test('CLI: the short form runs from the instance root with {} and the product path of profiles/project.md', t => {
-  const f = fixture(t), file = join(f.base, 'switch.json');
+  const f = specialist(t), file = join(f.base, 'switch.json');
   writeFileSync(file, JSON.stringify({ spec: f.spec }));
   const run = (cwd, ...argv) => spawnSync(process.execPath, [CLI, ...argv], { cwd, encoding: 'utf8', input: '' });
   const project = join(f.root, 'profiles/project.md');
@@ -177,7 +185,7 @@ test('CLI: the short form runs from the instance root with {} and the product pa
 });
 
 test('an existing holiday folder is never touched by a refused switch', t => {
-  const f = fixture(t); mkdirSync(join(f.root, 'holiday/specialist/agents'), { recursive: true }); writeFileSync(join(f.root, 'holiday/specialist/agents/roster.md'), 'kept by hand\n');
+  const f = specialist(t); mkdirSync(join(f.root, 'holiday/specialist/agents'), { recursive: true }); writeFileSync(join(f.root, 'holiday/specialist/agents/roster.md'), 'kept by hand\n');
   const before = f.tree();
   for (const result of [f.propose(), switchMode({ to: 'router-worker', request: { spec: f.spec }, ...f.common, confirm: 'sha256:' + '0'.repeat(64) })]) {
     assert.equal(refusal(result)?.code, 'SWITCH_REFUSED'); assert.match(refusal(result).reason, /holiday\/specialist already holds a packed team/); }
@@ -185,7 +193,7 @@ test('an existing holiday folder is never touched by a refused switch', t => {
 });
 
 test('a switch that fails after the files moved puts everything back, including the product lock', t => {
-  const f = fixture(t), before = f.tree();
+  const f = specialist(t), before = f.tree();
   const failed = f.apply('router-worker', { spec: f.spec }, undefined, { validate: () => ({ ok: false, verdict: 'DEPLOYMENT-INCOMPLETE — injected' }) });
   assert.equal(refusal(failed)?.code, 'SWITCH_REFUSED'); assert.match(refusal(failed).reason, /injected/);
   assert.equal(f.tree(), before, 'the tree is byte for byte what it was, with no empty holiday folder left'); assert.equal(existsSync(join(f.root, 'holiday')), false);
@@ -193,7 +201,7 @@ test('a switch that fails after the files moved puts everything back, including 
 });
 
 test('an interrupted switch is found by its journal and rolled back by recover; nothing is lost', t => {
-  const f = fixture(t), before = f.tree();
+  const f = specialist(t), before = f.tree();
   // A switch that died after packing the roster and one wrapper: the journal is what it wrote first.
   const proposal = f.propose();
   mkdirSync(join(f.root, 'holiday/specialist/agents'), { recursive: true }); mkdirSync(join(f.root, 'holiday/specialist/.claude/agents'), { recursive: true });
@@ -211,7 +219,7 @@ test('an interrupted switch is found by its journal and rolled back by recover; 
 });
 
 test('work done in Router/Worker mode survives going on holiday and coming back', t => {
-  const f = fixture(t); f.apply();
+  const f = specialist(t); f.apply();
   appendFileSync(join(f.root, 'agents/roster.md'), '\nmodel changed by the owner in Router/Worker mode\n');
   appendFileSync(join(f.root, 'agents/coach.md'), '\ncoach overlay written in Router/Worker mode\n');
   // A wrapper the owner added in Router/Worker mode: a copy of a live one under another name.
@@ -227,7 +235,7 @@ test('work done in Router/Worker mode survives going on holiday and coming back'
 });
 
 test('the specialist team\'s own files are read from the roster table, whatever its markup, and never include a shared ledger', t => {
-  const f = fixture(t), roster = join(f.root, 'agents/roster.md');
+  const f = specialist(t), roster = join(f.root, 'agents/roster.md');
   writeFileSync(roster, ['| Role id | Display | Role file | Wrapper file | Status |', '|---|---|---|---|---|',
     '| `pm` | PM | `agents/pm.md` | main session | active |', '| **backend** | B | `agents/backend.md` | `.claude/agents/tag-list-fixture-backend.md` | active |',
     '|`data-2`| D | agents/data-2.md | `.claude/agents/sub/tag-list-fixture-data-2.md` | active |', '| lessons | L | `agents/lessons.md` | none | active |',
@@ -248,7 +256,7 @@ test('the specialist team\'s own files are read from the roster table, whatever 
 });
 
 test('the product repository is the one the team is bound to, and it must be at rest', t => {
-  const f = fixture(t), other = join(f.base, 'other'); mkdirSync(other); git(other, 'init', '-q'); writeFileSync(join(other, 'a'), 'x'); git(other, 'add', '-A'); git(other, 'commit', '-q', '-m', 'x');
+  const f = specialist(t), other = join(f.base, 'other'); mkdirSync(other); git(other, 'init', '-q'); writeFileSync(join(other, 'a'), 'x'); git(other, 'add', '-A'); git(other, 'commit', '-q', '-m', 'x');
   f.apply(); writeFileSync(join(f.product, 'dirty.txt'), 'x\n');
   const elsewhere = proposeSwitch({ to: 'specialist', request: {}, ...f.common, productRoot: other });
   assert.equal(refusal(elsewhere)?.code, 'SWITCH_REFUSED'); assert.match(refusal(elsewhere).reason, /product/, 'another clean repository does not get a dirty one past the check');
@@ -257,7 +265,7 @@ test('the product repository is the one the team is bound to, and it must be at 
 });
 
 test('a mode profile or a manifest that names a shared file is refused, not obeyed', t => {
-  const f = fixture(t); f.apply();
+  const f = specialist(t); f.apply();
   const profile = join(f.root, 'profiles/team-mode.json'), mode = JSON.parse(readFileSync(profile, 'utf8'));
   writeFileSync(profile, JSON.stringify({ ...mode, ownFiles: [...mode.ownFiles, 'charter.md', 'agents/lessons.md'] }));
   assert.match(refusal(f.propose('specialist', {})).reason, /charter\.md/); assert.ok(existsSync(join(f.root, 'charter.md')));
@@ -270,7 +278,7 @@ test('a mode profile or a manifest that names a shared file is refused, not obey
 });
 
 test('the first switch is bound to the product repository bootstrap recorded', t => {
-  const f = fixture(t), other = join(f.base, 'other'); mkdirSync(other); git(other, 'init', '-q'); writeFileSync(join(other, 'a'), 'x'); git(other, 'add', '-A'); git(other, 'commit', '-q', '-m', 'x');
+  const f = specialist(t), other = join(f.base, 'other'); mkdirSync(other); git(other, 'init', '-q'); writeFileSync(join(other, 'a'), 'x'); git(other, 'add', '-A'); git(other, 'commit', '-q', '-m', 'x');
   writeFileSync(join(f.product, 'dirty.txt'), 'x\n');
   const spec = { ...f.spec, project: { ...f.spec.project, productRoot: other } };
   const elsewhere = proposeSwitch({ to: 'router-worker', request: { spec }, ...f.common, productRoot: other });
@@ -278,7 +286,7 @@ test('the first switch is bound to the product repository bootstrap recorded', t
 });
 
 test('a packed Router/Worker team comes back with its own staffing and limits, shown in the proposal; other limits are refused', t => {
-  const f = fixture(t); f.apply('router-worker', { spec: f.spec, limits: { outputAllowanceBySize: { S: 20000 } } }); f.apply('specialist', {});
+  const f = specialist(t); f.apply('router-worker', { spec: f.spec, limits: { outputAllowanceBySize: { S: 20000 } } }); f.apply('specialist', {});
   const proposal = f.propose('router-worker', { spec: f.spec });
   assert.equal(proposal.errors, undefined, JSON.stringify(proposal.errors));
   assert.equal(proposal.limits.outputAllowanceBySize.S, 20000); assert.deepEqual(proposal.staffing.exec, f.spec.profiles.exec); assert.equal(proposal.dispatch, 'engine');
@@ -287,7 +295,7 @@ test('a packed Router/Worker team comes back with its own staffing and limits, s
 });
 
 test('a restore that fails is rolled back; a file in its way refuses it; a stray file in a holiday folder blocks nothing', t => {
-  const f = fixture(t); f.apply(); f.apply('specialist', {});
+  const f = specialist(t); f.apply(); f.apply('specialist', {});
   const before = f.tree();
   const failed = f.apply('router-worker', { spec: f.spec }, undefined, { validate: () => ({ ok: false, verdict: 'DEPLOYMENT-INCOMPLETE — injected' }) });
   assert.match(refusal(failed).reason, /injected/); assert.equal(f.tree(), before, 'both teams are where they were'); assert.equal(readLease({ productRoot: f.product }).status, 'free');
@@ -300,7 +308,7 @@ test('a restore that fails is rolled back; a file in its way refuses it; a stray
 });
 
 test('recover obeys a journal only for files a mode may own', t => {
-  const f = fixture(t), proposal = f.propose(), shared = ['charter.md', 'agents/lessons.md', 'memory/pm.md', 'pm-decisions.md', 'kit.lock'], before = f.tree();
+  const f = specialist(t), proposal = f.propose(), shared = ['charter.md', 'agents/lessons.md', 'memory/pm.md', 'pm-decisions.md', 'kit.lock'], before = f.tree();
   mkdirSync(join(f.root, 'holiday'));
   for (const kind of ['draft', 'restore']) {
     writeFileSync(join(f.root, 'holiday/.switch-in-progress.json'), JSON.stringify({ schemaVersion: 1, from: 'specialist', to: 'router-worker', kind, pack: proposal.pack, install: shared, lease: null, productRoot: f.product, startedAt: new Date().toISOString(), backup: '.switch-backup-0a' }));
@@ -310,7 +318,7 @@ test('recover obeys a journal only for files a mode may own', t => {
 });
 
 test('CLI: switch recover rolls an interrupted switch back', t => {
-  const f = fixture(t), proposal = f.propose();
+  const f = specialist(t), proposal = f.propose();
   mkdirSync(join(f.root, 'holiday/specialist/agents'), { recursive: true });
   writeFileSync(join(f.root, 'holiday/.switch-in-progress.json'), JSON.stringify({ schemaVersion: 1, from: 'specialist', to: 'router-worker', kind: 'draft', pack: proposal.pack, install: proposal.install, lease: null, productRoot: f.product, startedAt: new Date().toISOString(), backup: '.switch-backup-0a' }));
   cpSync(join(f.root, 'agents/roster.md'), join(f.root, 'holiday/specialist/agents/roster.md')); rmSync(join(f.root, 'agents/roster.md'));
@@ -321,7 +329,7 @@ test('CLI: switch recover rolls an interrupted switch back', t => {
 });
 
 test('the switch installs the write-limit hook: between batches no worker may write, a governance role is not judged; switching back removes it', t => {
-  const f = fixture(t), settings = join(f.root, '.claude/settings.json'), other = { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo watchdog' }] };
+  const f = specialist(t), settings = join(f.root, '.claude/settings.json'), other = { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo watchdog' }] };
   writeFileSync(settings, JSON.stringify({ env: { KEEP: '1' }, permissions: { deny: ['Read(./kit/tests/**)'] }, hooks: { PreToolUse: [other], Stop: [other], UserPromptSubmit: [other], PostToolUse: [other] } }));
   const before = readFileSync(settings, 'utf8');
   assert.equal(f.apply().errors, undefined);
@@ -363,7 +371,7 @@ test('the switch installs the write-limit hook: between batches no worker may wr
   assert.match(refusal(failed).reason, /injected/); assert.equal(readBoundary(f.root), null);
   assert.equal(readFileSync(settings, 'utf8'), afterRoundTrip, 'byte for byte'); assert.deepEqual(readdirSync(join(f.root, 'holiday')), ['router-worker']);
   // A hook of the team's that shares an entry with ours is kept, in and out.
-  const shared = fixture(t), ours = { type: 'command', command: 'node "/old/kit/scripts/hooks/rw-write-boundary.mjs"' }, audit = { type: 'command', command: 'echo USER-AUDIT' };
+  const shared = specialist(t), ours = { type: 'command', command: 'node "/old/kit/scripts/hooks/rw-write-boundary.mjs"' }, audit = { type: 'command', command: 'echo USER-AUDIT' };
   const oldExit = { type: 'command', command: 'node "/old/kit/scripts/hooks/rw-command-exit.mjs"' };
   writeFileSync(join(shared.root, '.claude/settings.json'), JSON.stringify({ permissions: { deny: ['Read(./kit/tests/**)'] }, hooks: { PreToolUse: [{ matcher: 'Write|Edit|NotebookEdit|MultiEdit|Bash', hooks: [ours, audit] }], PostToolUse: [{ matcher: 'Bash', hooks: [oldExit, audit] }] } }));
   assert.equal(shared.apply().errors, undefined);
@@ -374,7 +382,7 @@ test('the switch installs the write-limit hook: between batches no worker may wr
   writeFileSync(join(shared.root, '.claude/settings.json'), JSON.stringify({ permissions: { deny: ['Read(./kit/tests/**)'] }, hooks: { PreToolUse: [{ matcher: 'X', hooks: [] }, ...kept] } }));
   assert.equal(shared.apply('specialist', {}).errors, undefined); assert.deepEqual(JSON.parse(shared.read('.claude/settings.json')).hooks.PreToolUse, [{ matcher: 'X', hooks: [] }, { ...kept[0] }], 'an entry of the team\'s that was already empty is kept');
   // A worker is named as the roster names it, not by a convention.
-  const renamed = fixture(t); assert.equal(renamed.apply().errors, undefined);
+  const renamed = specialist(t); assert.equal(renamed.apply().errors, undefined);
   writeFileSync(join(renamed.root, 'agents/roster.md'), renamed.read('agents/roster.md').replace('.claude/agents/tag-list-fixture-worker-exec.md', '.claude/agents/tlf-exec.md'));
   writeFileSync(join(renamed.root, '.claude/agents/tlf-exec.md'), renamed.read('.claude/agents/tag-list-fixture-worker-exec.md').replace('name: "tag-list-fixture-worker-exec"', 'name: "tlf-exec"'));
   rmSync(join(renamed.root, '.claude/agents/tag-list-fixture-worker-exec.md'));
@@ -390,22 +398,22 @@ test('the switch installs the write-limit hook: between batches no worker may wr
   assert.match(refusal(renamed.apply('router-worker', {}, undefined, { validate: passes })).reason, /declares the name other-name/); assert.equal(renamed.tree(), mismatch);
   // Settings the switch cannot change safely stop it before anything moves.
   for (const [content, pattern] of [['not json', /documented shape/], ['[]', /documented shape/], ['{"hooks":[]}', /documented shape/], ['{"hooks":{"PreToolUse":{}}}', /documented shape/], ['{"hooks":{"UserPromptSubmit":[1]}}', /documented shape/], ['{"hooks":{"PostToolUse":{}}}', /documented shape/], ['{"hooks":{"PostToolUseFailure":[7]}}', /documented shape/], ['{"disableAllHooks":true}', /disables all hooks/]]) {
-    const odd = fixture(t); writeFileSync(join(odd.root, '.claude/settings.json'), content); const tree = odd.tree();
+    const odd = specialist(t); writeFileSync(join(odd.root, '.claude/settings.json'), content); const tree = odd.tree();
     assert.match(refusal(odd.apply()).reason, pattern, content); assert.equal(odd.tree(), tree);
   }
   // Disabled hooks stop a team from entering Router/Worker mode, never from leaving it.
-  const leaving = fixture(t); assert.equal(leaving.apply().errors, undefined); writeFileSync(join(leaving.root, '.claude/settings.local.json'), '{"disableAllHooks":true}');
+  const leaving = specialist(t); assert.equal(leaving.apply().errors, undefined); writeFileSync(join(leaving.root, '.claude/settings.local.json'), '{"disableAllHooks":true}');
   assert.equal(leaving.apply('specialist', {}).errors, undefined);
-  const linked = fixture(t); writeFileSync(join(linked.base, 'elsewhere.json'), '{}'); rmSync(join(linked.root, '.claude/settings.json')); symlinkSync(join(linked.base, 'elsewhere.json'), join(linked.root, '.claude/settings.json'));
+  const linked = specialist(t); writeFileSync(join(linked.base, 'elsewhere.json'), '{}'); rmSync(join(linked.root, '.claude/settings.json')); symlinkSync(join(linked.base, 'elsewhere.json'), join(linked.root, '.claude/settings.json'));
   assert.match(refusal(linked.propose()).reason, /not a regular file/);
   // A team whose settings hold only bootstrap's read rule gets the hook, and is left with the read rule alone.
-  const bare = fixture(t), bootstrapped = JSON.parse(bare.read('.claude/settings.json'));
+  const bare = specialist(t), bootstrapped = JSON.parse(bare.read('.claude/settings.json'));
   assert.equal(bare.apply().errors, undefined); assert.equal(JSON.parse(bare.read('.claude/settings.json')).hooks.PreToolUse.length, 1);
   assert.equal(bare.apply('specialist', {}).errors, undefined); assert.deepEqual(JSON.parse(bare.read('.claude/settings.json')), bootstrapped);
 });
 
 test('a product root a quoted shell command cannot hold is refused at the switch, before anything else is checked', t => {
-  const f = fixture(t), odd = join(f.base, 'pro!duct');
+  const f = specialist(t), odd = join(f.base, 'pro!duct');
   const request = { spec: { ...f.spec, project: { ...f.spec.project, productRoot: odd } } };
   assert.match(refusal(proposeSwitch({ to: 'router-worker', request, ...f.common, productRoot: odd })).reason, /cannot be written inside a quoted shell command/);
 });

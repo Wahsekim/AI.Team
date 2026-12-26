@@ -40,7 +40,7 @@ const listing = (dir, sub) => existsSync(join(dir, sub)) ? readdirSync(join(dir,
 const snapshot = f => f.tree().split('\n').filter(line => line && !line.includes('./holiday/.switch-backup-'));
 
 function blankTeam(t) {
-  const f = live(t, { blank: true });
+  const f = live(t, { blank: true, specialist: true });
   assert.deepEqual(git(f.product, 'ls-files').trim().split('\n').sort(), ['README.md', 'docs/USAGE.md', 'docs/functional.md', 'docs/technical.md'], 'a blank product: the PM\'s README and docs, no code');
   const profile = JSON.parse(f.read('profiles/team-mode.json'));
   assert.deepEqual([profile.mode, profile.status, profile.dispatch, profile.gatePath], ['router-worker', 'live', 'engine', false]);

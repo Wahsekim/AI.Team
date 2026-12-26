@@ -22,6 +22,8 @@ const FILE = /profiles\/external-reviewer\.json/;
 
 const temp = t => { const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rw-ext-setting-'))); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
 const put = (root, text) => { mkdirSync(join(root, 'profiles'), { recursive: true }); writeFileSync(join(root, SETTING_FILE), text); };
+// A live team from before bootstrap wrote the setting file.
+const unset = t => { const f = live(t); rmSync(join(f.root, SETTING_FILE)); return f; };
 const settingOf = root => JSON.parse(readFileSync(join(root, SETTING_FILE), 'utf8'));
 const { maxPromptBytes: _, ...withoutBytes } = DEFAULT_SETTING;
 
@@ -157,7 +159,7 @@ const opened = f => JSON.parse(readFileSync(join(f.root, BATCH_FILE), 'utf8'));
 
 for (const [platform, profiled] of [['darwin', true], ['linux', false]]) {
   test(`before on ${platform} opens with no setting file and freezes the defaults released, ${profiled ? 'on' : 'off for want of a reviewer profile'}`, async t => {
-    const f = live(t);
+    const f = unset(t);
     assert.equal(existsSync(join(f.root, SETTING_FILE)), false);
     const open = await f.before(batchOf(ticket('T-01', ['src/a.js'])), { testOnlyPlatform: platform });
     assert.equal(open.errors, undefined, JSON.stringify(open.errors));
@@ -188,7 +190,7 @@ test('before refuses an invalid setting file with a named code, says what to fix
 
 for (const [name, target] of LINKS) {
   test(`before refuses ${name} in place of the setting file with EXTERNAL_SETTING_REFUSED and opens nothing`, async t => {
-    const f = live(t); putLink(f.root, target(f.root, t));
+    const f = unset(t); putLink(f.root, target(f.root, t));
     const result = await f.before(batchOf(ticket('T-01', ['src/a.js'])));
     const refused = result.errors?.find(error => error.code === 'EXTERNAL_SETTING_REFUSED');
     assert.ok(refused, JSON.stringify(result)); assert.match(refused.reason, /is not a regular file/);
@@ -291,7 +293,7 @@ const installAtTerminal = f => {
 };
 
 test('the install into Router/Worker mode writes the defaults when the file is missing and prints the line', t => {
-  const f = fixture(t, { roles: null, blank: true, mode: 'router-worker' });
+  const f = fixture(t, { blank: true });
   rmSync(join(f.root, SETTING_FILE), { force: true });
   const pty = installAtTerminal(f);
   assert.equal(pty.status, 0, pty.stdout);
@@ -300,7 +302,7 @@ test('the install into Router/Worker mode writes the defaults when the file is m
 });
 
 test('the install into Router/Worker mode leaves an existing setting file byte for byte and prints its line', t => {
-  const f = fixture(t, { roles: null, blank: true, mode: 'router-worker' });
+  const f = fixture(t, { blank: true });
   put(f.root, CUSTOM);
   const pty = installAtTerminal(f);
   assert.equal(pty.status, 0, pty.stdout);
@@ -309,7 +311,7 @@ test('the install into Router/Worker mode leaves an existing setting file byte f
 });
 
 test('the validator passes a missing and a valid setting file, and fails an invalid one with its reason', t => {
-  const f = live(t), validate = () => run(VALIDATOR, '--mode', 'deployment', f.root);
+  const f = unset(t), validate = () => run(VALIDATOR, '--mode', 'deployment', f.root);
   let r = validate();
   assert.match(r.out, /PASS - external-reviewer: profiles\/external-reviewer\.json is missing: the defaults apply/);
   put(f.root, JSON.stringify(DEFAULT_SETTING));
@@ -323,7 +325,7 @@ test('the validator passes a missing and a valid setting file, and fails an inva
 
 for (const [name, target] of LINKS) {
   test(`the validator fails ${name} in place of the setting file`, t => {
-    const f = live(t); putLink(f.root, target(f.root, t));
+    const f = unset(t); putLink(f.root, target(f.root, t));
     const r = run(VALIDATOR, '--mode', 'deployment', f.root);
     assert.notEqual(r.status, 0);
     assert.match(r.out, /FAIL - external-reviewer: profiles\/external-reviewer\.json is not a regular file/);
