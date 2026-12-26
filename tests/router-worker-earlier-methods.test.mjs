@@ -42,6 +42,9 @@ test('any other unknown field of a ticket is still refused, and the refusal stil
   const refused = await live(t).before(batchOf(ticket('T-1', ['src/a.js'], { methods: { check: 'none' }, method: 'none' })));
   assert.match(refusal(refused).reason, /T-1 carries a field the batch does not know/);
   assert.match(refused.notice, NOTICE);
+  const failed = await live(t).before(batchOf(ticket('T-1', ['src/a.js'], { methods: 'invented' })), { manifest: () => { throw Error('boom'); } });
+  assert.match(refusal(failed).reason, /could not be prepared: boom/);
+  assert.match(failed.notice, NOTICE);
 });
 
 test('a batch an earlier kit opened with methods is closed, committed and settled by this kit', async t => {

@@ -239,7 +239,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
       const all = [...new Set([...problems, ...each(error)])];
       return { errors: all.map((problem, i) => ({ code: problem.code, field: 'batch', reason: problem.message + (i ? '' : note) })), ...toldOwner(all.map(problem => problem.ownerStep)), ...notice };
     }
-    return refuse((['BOUNDARY_REFUSED', 'RESUME_NOT_APPLIED'].includes(error?.code) ? error.message : `The batch could not be prepared: ${error?.code ?? error?.message}`) + note);
+    return { ...refuse((['BOUNDARY_REFUSED', 'RESUME_NOT_APPLIED'].includes(error?.code) ? error.message : `The batch could not be prepared: ${error?.code ?? error?.message}`) + note), ...notice };
   } finally {
     if (opened) try { closeBoundary({ teamRoot: instance }); } catch { /* the next before names it and points to abort */ }
     if (lease) releaseLease({ productRoot, lease });
