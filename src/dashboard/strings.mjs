@@ -97,7 +97,7 @@ export const STRINGS = {
   collected: 'Collected',
   ago: 'ago',
   resets: 'resets',
-  specialist: 'Batch view unavailable',
+  noBatchView: 'Batch view unavailable',
   attended: { afterBatch: 'Attended work since the last batch', noBatch: 'Attended work, no batch in the lifecycle', none: 'none' },
   more: { review: 'Review evidence', batch: 'Batch details', attended: 'Attended work', history: 'Batches', quota: 'Subscription detail' },
   path: 'Execution path',

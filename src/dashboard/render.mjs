@@ -492,7 +492,7 @@ function pageOf(snap, { refresh, kitChanged, report }) {
   const title = snap.project.name.value ? `AI.Team · ${snap.project.name.value}` : 'AI.Team dashboard'
   const batch = snap.batch.value, steps = batch ? batchSteps(batch) : []
   const waits = batch ? waiting(snap, batch, steps) : { byStep: new Map(), now: new Set() }
-  const view = batch ? batchView(snap, batch, steps, waits.byStep, t) : `<div class="notice" data-batch-state="${snap.batch.state}"><h2>${S.specialist}</h2><p class="muted">${esc(snap.batch.reason)}</p></div>`
+  const view = batch ? batchView(snap, batch, steps, waits.byStep, t) : `<div class="notice" data-batch-state="${snap.batch.state}"><h2>${S.noBatchView}</h2><p class="muted">${esc(snap.batch.reason)}</p></div>`
   return `<!doctype html>
 <html lang="en"${refresh ? ` data-refresh="${Number(refresh)}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${CSP}"><title>${esc(title)}</title><style>${CSS}</style><script>${TICK_SCRIPT}${CLIENT}</script></head>
 <body><div class="dash" data-run="${esc(batch?.runId ?? '')}"><div class="top">${appbar(snap, t)}${projectLine(snap, t)}${kitChanged ? KIT_CHANGED : ''}</div>

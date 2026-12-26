@@ -122,7 +122,7 @@ test('CLI: refuses an instance with a batch the dashboard could only show as una
   writeFileSync(after, JSON.stringify({ ...JSON.parse(kept), tickets: {} })); rmSync(join(inst, 'batches/rw-3c9e1a42-L101-n2k8q4vz/settlement.json'), { force: true });
   const refused = run(); assert.deepEqual([refused.status, refused.stdout], [2, '']); assert.match(refused.stderr, /^pm-start: the records of the instance cannot be read: batches\/rw-3c9e1a42-L101-n2k8q4vz: /);
   cpSync(FIXTURE, inst, { recursive: true }); rmSync(join(inst, 'profiles/team-mode.json'));
-  const specialist = run(); assert.equal(specialist.status, 0); assert.match(specialist.stdout, /^# Start state: .* \(specialist\), /);
+  const noTeam = run(); assert.equal(noTeam.status, 0); assert.match(noTeam.stdout, /^# Start state: .* \(no Router\/Worker team installed\), /);
 });
 
 test('CLI: lists the helper hand-backs that are not read, by id, date and size, and nothing of their text', t => {

@@ -361,8 +361,9 @@ function instanceTokens(settlements) {
 
 const textOf = (value, key) => (typeof value === 'string' ? available(value, `${MODE_FILE} ${key}`) : unavailable(`${MODE_FILE}: ${key} is not text`))
 
+const NO_TEAM = 'no Router/Worker team installed'
 function checkedMode(record) {
-  // team-mode.mjs takes a file without the field for a specialist team.
+  // team-mode.mjs takes a file without the field for no live Router/Worker team.
   if (Object.hasOwn(record, 'mode') && typeof record.mode !== 'string') throw new Error('mode is not text')
   return record
 }
@@ -452,7 +453,7 @@ function readFirstScreen(archived, leftOut, inputs) {
 export function collect(inst, opts = {}) {
   const now = opts.now ?? new Date(), { report } = opts
   const { data: teamMode, problem: modeProblem } = readRecordAt(inst, MODE_FILE, checkedMode)
-  const mode = modeProblem ? null : teamMode?.mode ?? 'specialist'
+  const mode = modeProblem ? null : teamMode?.mode ?? NO_TEAM
   const locs = batchLocations(inst)
   const recs = mode === 'router-worker' ? locs.archived.map(loc => readBatch(inst, loc)) : []
   const openRec = mode === 'router-worker' && locs.open.length ? openRun(readBatch(inst, locs.open[0]), recs) : null
@@ -469,7 +470,7 @@ export function collect(inst, opts = {}) {
 
   let unshown = null
   const batch = modeProblem ? unavailable(modeProblem)
-    : mode !== 'router-worker' ? unavailable('specialist mode: engine results are not kept in the instance (a lifecycle-only view is a later slice)')
+    : mode !== 'router-worker' ? unavailable('No Router/Worker team is installed. Next: the owner installs one (docs/staffing.md) or switches an earlier team to it (docs/upgrade.md).')
     : rec?.['batch.json'].problem ? unavailable(rec['batch.json'].problem)
     : rec ? contain(report, rec.folder, () => derived(collectBatch(inst, rec, ctx), rec['batch.json'].rel), problem => { unshown = problem; return unavailable(problem) }) : unavailable('no batch recorded in this instance')
 
@@ -480,12 +481,12 @@ export function collect(inst, opts = {}) {
     timezone: opts.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     project: {
       ...projectName(inst, teamMode),
-      mode: modeProblem ? unavailable(modeProblem) : teamMode ? modeField(mode, teamMode.status) : derived('specialist', `no ${MODE_FILE}`),
+      mode: modeProblem ? unavailable(modeProblem) : mode !== NO_TEAM ? modeField(mode, teamMode.status) : derived(NO_TEAM, teamMode ? `${MODE_FILE} names no mode` : `no ${MODE_FILE}`),
     },
     quota: readQuota(inst, opts.quota, now),
     milestone: notApplicable('the instance declares no milestone scope'),
     history: unshown ? withProblem(history, rec.folder, unshown) : history,
-    instanceTokens: mode === 'router-worker' ? instanceTokens(settlements) : unavailable(modeProblem ?? 'specialist mode keeps no settled batch'),
+    instanceTokens: mode === 'router-worker' ? instanceTokens(settlements) : unavailable(modeProblem ?? 'no Router/Worker team is installed, so no batch is settled'),
     firstScreen: figured.problem ? figured : readOr(() => readFirstScreen(archived, figured.leftOut, { archive: figured.runs, findings: readOr(() => readFindings(inst), FINDINGS_FILE), todos: readOr(() => readRecord(inst), TODO_FILE) }), 'the archive'),
     reviewYield: mode === 'router-worker' ? readReviewYield(inst, report) : { rows: [], problems: [] },
     attended: attendedWork(inst),

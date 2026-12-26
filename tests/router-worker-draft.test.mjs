@@ -83,8 +83,9 @@ test('mechanical output equals an independently invoked original bootstrap befor
   const paths = ['CLAUDE.md', 'charter.template.md', 'profiles/project.template.md', 'profiles/stack.template.md',
     'agents/roster.template.md', 'agents/_shared/verify-discipline.template.md', 'agents/_shared/browser-access.template.md'];
   for (const path of paths) cpSync(join(ROOT, path), join(kit, path), { recursive: true });
+  cpSync(join(ROOT, 'agents/roster.template.md'), join(kit, 'agents/roster.md'));
   mkdirSync(dirname(tool), { recursive: true }); cpSync(join(ROOT, 'scripts/bootstrap-team.sh'), tool);
-  const run = spawnSync('bash', [tool, '--mode', 'specialist', '--allow-deprecated-specialist', '--project-name', spec.project.name, '--product-repo', spec.project.productRoot, '--ui', kit],
+  const run = spawnSync('bash', [tool, '--project-name', spec.project.name, '--product-repo', spec.project.productRoot, '--ui', kit],
     { encoding: 'utf8', env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: root, LC_ALL: 'C' }, timeout: 15000 });
   assert.equal(run.status, 0, run.stderr);
   for (const path of ['CLAUDE.md', 'charter.md', 'profiles/project.md', 'profiles/stack.md',
@@ -98,6 +99,16 @@ test('mechanical output equals an independently invoked original bootstrap befor
     assert.match(output.files[`.claude/agents/tag-list-fixture-worker-${duty}.md`], /does not satisfy M5/);
   }
   assert.match(output.files['.claude/agents/tag-list-fixture-worker-guard.md'], /agents\/chaos.md/);
+});
+
+test('a draft is the same from a kit whose bootstrap refuses to staff a specialist team', t => {
+  const spec = draftSpecFixture(); spec.project.ui = true;
+  const expected = draftTeam(spec).draft, root = temporary(t), bootstrap = join(root, 'scripts/bootstrap-team.sh');
+  for (const path of [...expected.sourceFiles.map(entry => entry.path), 'config/router-worker/coverage.json']) cpSync(join(ROOT, path), join(root, path), { recursive: true });
+  writeFileSync(bootstrap, readFileSync(bootstrap, 'utf8').replace('\n', '\ncase "$*" in *specialist*) echo "RESULT: BOOTSTRAP-FAILED"; exit 1 ;; esac\n'));
+  const { draft, errors } = draftTeam(spec, { teamRoot: root });
+  assert.equal(errors, undefined);
+  assert.deepEqual(draft.files, expected.files); assert.equal(draft.bootstrap.verdict, expected.bootstrap.verdict);
 });
 
 for (const [name, change] of [
@@ -117,6 +128,11 @@ for (const [name, change] of [
 ]) test(`draft refuses ${name} before generation`, () => {
   const spec = draftSpecFixture(); change(spec);
   assert.deepEqual(Object.keys(draftTeam(spec)), ['errors']);
+});
+
+test('a request for another mode is told the one accepted, not sent to a specialist bootstrap', () => {
+  const { errors } = draftTeam({ ...draftSpecFixture(), mode: 'specialist' });
+  assert.match(errors[0].reason, /accepts only explicit router-worker mode/); assert.doesNotMatch(errors[0].reason, /bootstrap|specialist/);
 });
 
 test('existing artifacts and registry paths are never overwritten or materialized', t => {
