@@ -111,8 +111,8 @@ Create or update:
 - `docs/process-index.md` pointers to real product docs
 - first ADR: "AI team attached to existing project" (indexed in
   `decisions/README.md`; never cite an ADR number that does not exist)
-- first audit note in `memory/pm.md` listing the paths actually verified —
-  never a "Verified" claim pointing at a nonexistent artifact
+- `docs/bootstrap-validation.md` worked through, and a first audit note in
+  `memory/pm.md` listing the paths actually verified — never a "Verified" claim pointing at a nonexistent artifact
 
 ## Base Agent Resolution
 

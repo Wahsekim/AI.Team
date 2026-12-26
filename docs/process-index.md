@@ -13,6 +13,7 @@ a duplicate of the authoritative files.
 | Configure project facts (incl. tracker adapter, workflow status) | `profiles/project.md` | PM + owner |
 | Configure stack facts (incl. brief adapter blocks, gates) | `profiles/stack.md` | Architect + PM |
 | Bootstrap blank project | `docs/bootstrap-empty-project.md` | PM |
+| Validate a bootstrap before the first dispatch | `docs/bootstrap-validation.md` | PM |
 | Attach existing project | `docs/bootstrap-existing-project.md` | PM |
 | Map logical Kanban states onto the tracker | `methodologies/kanban.md` -> Tracker Adapters | PM |
 | See preserved portable workflows | `docs/workflow-catalog.md` | PM + Auditor |
@@ -22,7 +23,7 @@ a duplicate of the authoritative files.
 | Check the single-source (anti-drift) map | `agents/_shared/README.md` | PM |
 | Follow stack verification discipline | `agents/_shared/verify-discipline.md` (seed: `.template.md`) | Architect + PM |
 | Follow browser-verification rules | `agents/_shared/browser-access.md` (seed: `.template.md`) | PM + owner |
-| Build a worker brief (incl. Mandatory Brief Lines) | `agents/templates.md` | PM, maintained by Coach |
+| Build a worker brief (incl. Mandatory Brief Lines) | `agents/templates.md`; method: `docs/role-skills.md` | PM, maintained by Coach |
 | See tier bands (single source) | `agents/pm.md` -> Rules | PM + Coach |
 | See budget/halt axes (single source) | `charter.md` -> Canonical Budget/Halt Table | owner-ratified |
 | Run a count-directed loop mechanically | `docs/engine.md`, `.claude/workflows/run-n-rounds.js` | PM |
