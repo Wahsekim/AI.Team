@@ -8,9 +8,6 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { readsOf } from '../src/router-worker/reading-list.mjs';
-import { CONTRACT, workerRole, wrapper } from '../src/router-worker/draft.mjs';
-import { liveText } from '../src/router-worker/activate.mjs';
-import { INSTALLED } from '../src/router-worker/switch.mjs';
 import { DUTY_RULES, RULE_FILES } from '../src/router-worker/worker-rules.mjs';
 
 const root = process.argv[2];
@@ -27,7 +24,7 @@ const READ = ['Read', 'Grep', 'Glob'], STAFFING = {
   check: { model: 'opus', effort: 'medium', maxTurns: 40, tools: [...READ, 'Bash'] },
   guard: { model: 'opus', effort: 'high', maxTurns: 40, tools: READ },
 };
-const planned = ([duty, profile]) => {
+const planned = ({ CONTRACT, workerRole, wrapper }, { liveText }, { INSTALLED }) => ([duty, profile]) => {
   const role = `worker-${duty}`, own = `.claude/agents/project-${role}.md`;
   const drafts = { [own]: wrapper({ project: { slug: 'project', ui: true } }, role, profile, true), [`agents/${role}.md`]: workerRole(duty), 'agents/router-worker-contract.md': CONTRACT };
   const written = Object.fromEntries(Object.entries(drafts).map(([path, draft]) => [path, liveText(path, draft, INSTALLED)]));
@@ -35,7 +32,8 @@ const planned = ([duty, profile]) => {
     own: Object.entries(written).map(([path, content]) => `generated:${Buffer.byteLength(content)}:${path}`) };
 };
 const sets = wrappers.length ? wrappers.map(path => ({ label: path, own: [path], skipped: [path], text: readFileSync(join(root, path), 'utf8') }))
-  : Object.entries(STAFFING).map(planned);
+  // Loaded only here: a team with wrappers is measured without the install code.
+  : Object.entries(STAFFING).map(planned(...await Promise.all(['draft', 'activate', 'switch'].map(name => import(`../src/router-worker/${name}.mjs`)))));
 for (const { label, own, skipped, text } of sets) {
   const reads = readsOf(text).map(path => path.startsWith('_shared/') ? `agents/${path}` : path)
     .filter(path => !skipped.includes(path) && !path.startsWith('/') && !path.split('/').includes('..')).map(named);
