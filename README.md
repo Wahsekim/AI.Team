@@ -128,9 +128,10 @@ kit for attended, low-sensitivity pilots that you can roll back. [SECURITY.md](S
 ### Upgrade the kit
 
 Fast-forward `kit/` to a reviewed commit, then run `kit/scripts/pin-kit.sh .`
-from the instance root. Files that bootstrap copied from seeds are not updated.
-`pin-kit.sh` lists each changed seed in `kit-upgrade-review.md`, and the
-validator fails until every item is ported or declined. To move an older
+from the instance root. `pin-kit.sh` updates the files that are still unedited
+copies of a kit seed. It lists every other file whose seed changed in
+`kit-upgrade-review.md`, and the validator fails until every item is ported or
+declined. To move an older
 deployment that lives inside a clone of this repository, run
 `kit/scripts/migrate-to-instance.sh` once. [docs/upgrade.md](docs/upgrade.md)
 gives both procedures.
