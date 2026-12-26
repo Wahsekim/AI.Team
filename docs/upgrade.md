@@ -30,12 +30,15 @@ repository pinned by `kit.lock`. Run everything from the instance root.
    and goes through the instance files made from a changed seed. A file that is
    byte for byte the seed of the old pin was never edited: the pin writes the
    seed of the new pin in its place, keeps its mode and prints an `UPDATED`
-   line (`WOULD UPDATE` with `--dry-run`). Every other file gets a `REVIEW`
-   line, including each `.claude/agents/` wrapper, each role file the kit does
+   line (`WOULD UPDATE` with `--dry-run`). This holds for a ledger too while it
+   is still its seed and has no entry. A copy made straight from a seed that
+   already equals the seed of the new pin is left alone and gets no line. Every
+   other file gets a `REVIEW` line, including each `.claude/agents/` wrapper, each role file the kit does
    not ship, a file whose new seed has a placeholder that bootstrap fills in, a
-   link and a read-only file. The pin appends the `REVIEW` items to
+   link, a read-only file and a copy whose seed was deleted or renamed. The pin appends the `REVIEW` items to
    `kit-upgrade-review.md` as open `- [ ]` entries. The line before the result
-   counts the files updated and the entries still open.
+   counts the files updated and the entries still open, those of earlier pins
+   included. `--dry-run` gives the same two numbers in advance.
    It also adds what is missing of the read scope (`scripts/scope-kit-reads.mjs`):
    `.ignore` lines that keep `kit/tests/` and `kit/.github/` out of the
    session's searches, and a
@@ -61,16 +64,25 @@ repository pinned by `kit.lock`. Run everything from the instance root.
    If it fails part-way (`RESULT: PIN-FAILED`), `kit.lock` still names the old
    commit: fix the cause and run it again. Some unedited copies may already hold
    the new seed; the next run leaves them as they are and lists none of them.
+   The pin sets each file aside as `<file>.pin-old.<number>` before it compares
+   it. When someone edited the file during the run, the pin puts it back and
+   fails, and the next run lists it under `REVIEW`. When something new is at
+   the path, the set-aside copy stays and the `FAIL` line names it. The next run
+   also names a copy that a killed run left behind: compare the two, keep what
+   is right and remove the copy. One case is not caught: a program that opened
+   the file before the pin set it aside and writes to it after the comparison
+   loses that write.
    Entries already recorded, open or ticked, are not added twice. A `.pin-lock`
    directory serializes runs; remove it only if the run that created it died. Do not delete
    `kit-upgrade-review.md`: the validator cannot tell a deleted record from an
    upgrade with nothing to port.
    Then restart a dashboard that is running with `--watch`: it still runs the
    old kit.
-5. Port each `REVIEW` item by hand. A file the team edited is never overwritten, so a
-   change to `charter.template.md`, a ledger header, a role seed or the
-   instance `CLAUDE.md` seed reaches the project only when the PM copies the
-   relevant part across. Read the diff the line names, apply what fits or
+5. Port each `REVIEW` item by hand. The pin does not overwrite a file the team edited or
+   bootstrap filled in. A change to `charter.template.md` or the instance
+   `CLAUDE.md` seed, or to the seed of a ledger with entries or of an edited
+   role file, reaches the project only when the PM copies the relevant part
+   across. Read the diff the line names, apply what fits or
    decline it, then tick the entry (`- [x]`) with a short note. The validator
    fails the deployment while any entry is open, so the project cannot keep
    running on old rules without a recorded decision.
@@ -118,7 +130,7 @@ repository pinned by `kit.lock`. Run everything from the instance root.
 | An open periodic review (live Router/Worker team) | Changes with the kit; no file to edit. A reviewer that has its verdict and is due again waits for the next periodic review, so the open one ends. When a review was left open although it waits for no reviewer, `before` now says to end it with `rw-batch.mjs abort --instance .` |
 | Earlier candidates in the brief of a deepening scan (live Router/Worker team) | Changes with the kit; no file to edit. A candidate whose ticket the archive holds as committed is now listed as delivered, with the ticket id. The kit finds the ticket by its `origin`. A ticket committed without one is not found, and its candidate keeps its decision |
 | `periodic-brief` while a smoke is open (live Router/Worker team) | Same refusal. It now names the smoke and says how to end it, and so do the other commands of a review between batches |
-| Other parts of `charter.md`, profiles, roster, role files, ledgers, `CLAUDE.md` | A file the team edited or bootstrap filled in: unchanged, ported by hand from the `REVIEW` list. An unedited copy of its seed: updated by `pin-kit.sh` |
+| Other parts of `charter.md`, profiles, roster, role files, ledgers, `CLAUDE.md` | A file the team edited or bootstrap filled in: unchanged, ported by hand from the `REVIEW` list. An unedited copy of its seed, a ledger with no entry yet included: updated by `pin-kit.sh`. A copy that already equals the new seed: left alone, no `REVIEW` item |
 | `agents/pm.local.md` (the team's band rows and PM rules) | Never overwritten once edited; an instance without it copies `kit/agents/pm.local.template.md` once, as `pin-kit.sh` notes |
 | Dashboard quota band | Unchanged; in an instance that never answered, the PM asks the owner once, then runs `kit/scripts/quota-statusline.mjs install` or `decline` (`docs/dashboard.md`, "Quota") |
 | A `code` review over `maxPromptBytes` (live Router/Worker team, external reviewer on) | Changes with the kit; no file to edit. The review is made in several external calls by whole tickets, and goes to the internal reviewer only when one ticket alone is over the limit or a call fails. No limit changes. The PM objects to it once, as to any review: each call with a contested finding is continued once with its own findings, and a finding whose call gives no valid answer goes to the owner. `plan-check` now warns of the largest ticket of a `code` review, counted with the ADRs and rules each call carries. For every external review, a call that no claim accounts for now sends the review, and the batch's later ones, to the internal reviewer and nothing is sent again |

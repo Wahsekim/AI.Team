@@ -118,9 +118,10 @@ EOF_SET
   echo "NOTE - PM wake set: the kit's part of what a PM session reads at its start $word by ~${diff#-} tokens, from ~$was to ~$now (${files#, }). For the whole set against its budget, run: kit/scripts/measure-context.sh $ROOT"
 }
 
+present() { [ -e "$1" ] || [ -L "$1" ]; }
 ITEMS=""
 review_item() {
-  [ -f "$ROOT/$1" ] || return 0
+  present "$ROOT/$1" || [ -n "${3:-}" ] || return 0
   echo "REVIEW - $1: kit/$2 changed since the old pin; port what applies by hand (git -C kit diff $OLD $NEW -- $2)"
   ITEMS="$ITEMS$1 <- kit/$2 ($(printf '%.7s' "$OLD")..$(printf '%.7s' "$NEW"))
 "
@@ -128,9 +129,18 @@ review_item() {
 UPDATES=""
 same_as_seed() { git -C "$KIT" cat-file blob "$1:$3" 2>/dev/null | cmp -s - "$ROOT/$2"; }
 copied_item() {
-  [ -f "$ROOT/$1" ] || return 0
-  # Install fills these two placeholders, so the seed alone is not what it would write.
-  if ! git -C "$KIT" grep -qE '\{\{(PROJECT_NAME|PRODUCT_REPO_PATH)' "$NEW" -- "$2"; then
+  local filled=0 aside left=""
+  # A run that was stopped can leave the team's content set aside and nothing at the path.
+  for aside in "$ROOT/$1".pin-old.*; do
+    present "$aside" || continue
+    left="${aside#"$ROOT"/}"
+    echo "NOTE - $1: a run that was stopped left the team's content in $left; compare the two, keep what is right in $1 and remove $left"
+  done
+  if [ -n "$left" ]; then review_item "$1" "$2" "$left"; return 0; fi
+  present "$ROOT/$1" || return 0
+  # Install fills these two placeholders, so the seed alone is not what it would write. Only status 1 says there is none.
+  git -C "$KIT" grep -qE '\{\{(PROJECT_NAME|PRODUCT_REPO_PATH)' "$NEW" -- "$2" || filled=$?
+  if [ "$filled" -eq 1 ]; then
     if same_as_seed "$NEW" "$1" "$2"; then return 0; fi
     if [ ! -L "$ROOT/$1" ] && [ -w "$ROOT/$1" ] && git -C "$KIT" cat-file -e "$NEW:$2" 2>/dev/null && same_as_seed "$OLD" "$1" "$2"; then
       [ "$DRY" = 0 ] || echo "WOULD UPDATE - $1: an unedited copy of kit/$2, which changed since the old pin"
@@ -168,7 +178,7 @@ if [ "$OLD" != "unversioned" ] && git -C "$KIT" cat-file -e "$OLD^{commit}" 2>/d
       agents/*.md) copied_item "$seed" "$seed" ;;
     esac
   done <<EOF_SEEDS
-$(git -C "$KIT" diff --name-only "$OLD" "$NEW")
+$(git -C "$KIT" diff --name-only --no-renames "$OLD" "$NEW")
 EOF_SEEDS
   wake_set_change
 else
@@ -177,9 +187,23 @@ fi
 [ -f "$ROOT/agents/pm.local.md" ] || [ ! -f "$KIT/agents/pm.local.template.md" ] \
   || echo "NOTE - agents/pm.local.md: missing; copy kit/agents/pm.local.template.md there to hold this team's band rows and PM rules"
 
+REVIEW_FILE="$ROOT/kit-upgrade-review.md"
+recorded() { grep -qF -e "- [ ] $1" -e "- [x] $1" "$REVIEW_FILE" 2>/dev/null; }
+# The open entries once this pin's items are recorded, so a dry run and the pin give one number.
+count_line() {
+  local open item
+  open=$(grep -c '^- \[ \] ' "$REVIEW_FILE" 2>/dev/null) || open=0
+  while IFS= read -r item; do
+    [ -z "$item" ] || recorded "$item" || open=$((open + 1))
+  done <<EOF_COUNT
+$ITEMS
+EOF_COUNT
+  echo "NOTE - team files with a changed seed: $1, $open to review in kit-upgrade-review.md, earlier open entries included"
+}
+
 if [ "$DRY" = 1 ]; then
   scope_reads
-  echo "NOTE - team files with a changed seed: $(printf '%s' "$UPDATES" | grep -c .) would be updated, $(printf '%s' "$ITEMS" | grep -c .) to review"
+  count_line "$(printf '%s' "$UPDATES" | grep -c .) would be updated"
   echo "RESULT: DRY-RUN — would pin $OLD -> $NEW and re-copy $ENGINE; nothing written."
   exit 0
 fi
@@ -189,7 +213,6 @@ mkdir "$PIN_LOCK" 2>/dev/null || failpin "lock: $PIN_LOCK exists — another pin
 trap 'rmdir "$PIN_LOCK" 2>/dev/null' EXIT
 
 if [ -n "$ITEMS" ]; then
-  REVIEW_FILE="$ROOT/kit-upgrade-review.md"
   if [ ! -e "$REVIEW_FILE" ]; then
     printf '# Kit upgrade review\n\nPort or decline each item, then tick it and add a short note. Open items fail validate-team.sh.\n\n' > "$REVIEW_FILE" \
       || failpin "write: kit-upgrade-review.md failed"
@@ -198,7 +221,7 @@ if [ -n "$ITEMS" ]; then
     || failpin "write: kit-upgrade-review.md is not a writable file; the pin is unchanged"
   while IFS= read -r item; do
     [ -n "$item" ] || continue
-    if grep -qF -e "- [ ] $item" -e "- [x] $item" "$REVIEW_FILE"; then continue; fi
+    if recorded "$item"; then continue; fi
     printf -- '- [ ] %s\n' "$item" >> "$REVIEW_FILE" || failpin "write: kit-upgrade-review.md failed; the pin is unchanged"
   done <<EOF_ITEMS
 $ITEMS
@@ -210,14 +233,37 @@ TMP="$ROOT/$ENGINE.pin-tmp.$$"
 if ! { cp "$KIT/$ENGINE" "$TMP" && mv "$TMP" "$ROOT/$ENGINE"; }; then rm -f "$TMP"; failpin "copy: $ENGINE failed; the pin is unchanged"; fi
 scope_reads
 UPDATED=0
+stop_update() {
+  rm -f "$TMP"
+  failpin "update: $file $1; $UPDATED file(s) already updated to the new kit, kit.lock is unchanged. Run the pin again: $2"
+}
+# Never over something that exists. A link cannot be hard-linked on every system, and a directory on none.
+put_back() {
+  ! present "$2" || return 1
+  if [ -L "$1" ]; then ln -s "$(readlink "$1")" "$2" && [ -L "$2" ] && rm -f "$1"
+  elif [ -d "$1" ]; then mv "$1" "$2"
+  else link "$1" "$2" && rm -f "$1"; fi
+}
 while IFS='	' read -r file seed; do
   [ -n "$file" ] || continue
   TMP="$ROOT/$file.pin-tmp.$$"
+  ASIDE="$file.pin-old.$$"
   # cp -p carries the file's mode over to the new content.
-  if ! { same_as_seed "$OLD" "$file" "$seed" && cp -p "$ROOT/$file" "$TMP" \
-    && git -C "$KIT" cat-file blob "$NEW:$seed" > "$TMP" && mv "$TMP" "$ROOT/$file"; }; then
-    rm -f "$TMP"
-    failpin "update: $file could not be written or was edited during this run; $UPDATED file(s) already updated to the new kit, the pin is unchanged. Run the pin again: it goes on from here"
+  if ! { cp -p "$ROOT/$file" "$TMP" && git -C "$KIT" cat-file blob "$NEW:$seed" > "$TMP" && mv "$ROOT/$file" "$ROOT/$ASIDE"; }; then
+    stop_update "could not be written and is as the team left it" "it goes on from here"
+  fi
+  # Compared under a name nobody writes to. link refuses an existing path, where mv would replace a file and ln would write into a directory.
+  WHY="was edited during this run"
+  if [ ! -L "$ROOT/$ASIDE" ] && [ -f "$ROOT/$ASIDE" ] && same_as_seed "$OLD" "$ASIDE" "$seed"; then
+    if link "$TMP" "$ROOT/$file"; then
+      rm -f "$TMP" "$ROOT/$ASIDE"
+    else
+      present "$ROOT/$file" || WHY="could not be written"
+    fi
+  fi
+  if present "$ROOT/$ASIDE"; then
+    if put_back "$ROOT/$ASIDE" "$ROOT/$file"; then stop_update "$WHY; the team's content is in $file" "a file that was edited is listed as REVIEW"; fi
+    stop_update "$WHY; the team's earlier content is in $ASIDE" "it lists the file as REVIEW"
   fi
   UPDATED=$((UPDATED + 1))
   echo "UPDATED - $file: was an unedited copy of kit/$seed; now the new version"
@@ -229,6 +275,5 @@ if ! { printf 'instance_schema=1\nkit_commit=%s\n' "$NEW" > "$TMP" && mv "$TMP" 
   rm -f "$TMP"; failpin "write: kit.lock failed"
 fi
 echo "NOTE - a dashboard that is running (dashboard.mjs --watch) still runs the old kit: restart its command"
-OPEN=$(grep -c '^- \[ \] ' "$ROOT/kit-upgrade-review.md" 2>/dev/null) || OPEN=0
-echo "NOTE - team files with a changed seed: $UPDATED updated, $OPEN to review in kit-upgrade-review.md"
+count_line "$UPDATED updated"
 echo "RESULT: KIT-PINNED — $OLD -> $NEW; run kit/scripts/validate-team.sh --mode deployment $ROOT"

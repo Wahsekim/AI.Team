@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdtemp, mkdir, writeFile, readFile, appendFile, rm, stat, symlink, unlink } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, appendFile, readdir, readlink, rename, rm, stat, symlink, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -58,7 +58,8 @@ async function release(upstream, files, message) {
   await write(upstream, files); await git(upstream, 'add', '-A'); await git(upstream, 'commit', '-q', '-m', message)
 }
 
-const pin = (root, ...flags) => exec('bash', [PIN, ...flags, root]).then(r => ({ code: 0, out: r.stdout }), e => ({ code: e.code, out: (e.stdout || '') + (e.stderr || '') }))
+const pin = (root, ...flags) => pinIn(process.env, root, ...flags)
+const pinIn = (env, root, ...flags) => exec('bash', [PIN, ...flags, root], { env }).then(r => ({ code: 0, out: r.stdout }), e => ({ code: e.code, out: (e.stdout || '') + (e.stderr || '') }))
 
 test('a kit upgrade fast-forwards with project state present and never touches files the team edited', async () => {
   await withUpgradeableInstance(async ({ upstream, root, kit }) => {
@@ -355,7 +356,7 @@ test('a pin updates every unedited copy of a changed seed and lists the edited o
   })
 })
 
-test('a file whose new seed the install would fill in, a copy whose seed is gone, and a link stay as the team has them', async () => {
+test('guard, true before pins updated copies too: a file whose new seed the install would fill in, a copy whose seed is gone, and a link stay as the team has them', async () => {
   await withUpgradeableInstance(async ({ upstream, root, kit }) => {
     const verify = 'agents/_shared/verify-discipline.md', kept = join(root, 'shared-protocol.md')
     await writeFile(kept, KIT[PROTOCOL]); await symlink(kept, join(root, PROTOCOL_COPY))
@@ -386,13 +387,129 @@ test('a pin that fails between two updates keeps the old pin, and the retry fini
   })
 })
 
-test('a pin that is refused updates no team file', async () => {
+test('guard, true before pins updated copies too: a pin that is refused updates no team file', async () => {
   await withUpgradeableInstance(async ({ upstream, root, kit }) => {
     await write(root, { [PROTOCOL_COPY]: KIT[PROTOCOL], '.claude/settings.json': 'not json' })
     await release(upstream, { [PROTOCOL]: '# Review protocol v2\n' }, 'v2'); await git(kit, 'pull', '-q', '--ff-only')
     const { code, out } = await pin(root)
     assert.equal(code, 1, out); assert.match(out, /RESULT: PIN-FAILED/)
     assert.equal(await read(root, PROTOCOL_COPY), KIT[PROTOCOL])
+  })
+})
+
+// A git first on PATH that runs `action` when its arguments match `pattern`, then does what git does.
+async function pinWithGit(root, pattern, action, ...flags) {
+  const bin = join(root, '../bin'), { stdout } = await exec('bash', ['-c', 'command -v git'])
+  await mkdir(bin, { recursive: true })
+  await writeFile(join(bin, 'git'), `#!/bin/bash\ncase "$*" in ${pattern}) ${action} ;; esac\nexec '${stdout.trim()}' "$@"\n`, { mode: 0o755 })
+  return pinIn({ ...process.env, PATH: `${bin}:${process.env.PATH}` }, root, ...flags)
+}
+const reviewLines = out => [...out.matchAll(/^REVIEW - (.+?): /gm)].map(m => m[1])
+const asideOf = async root => (await readdir(join(root, 'agents'))).filter(name => name.includes('.pin-'))
+// The copy of the protocol is the second of two updates; `during` runs shell when the pin asks git for that commit's protocol.
+async function editedDuringPin(fn) {
+  await withUpgradeableInstance(async ({ upstream, root, kit }) => {
+    await write(root, { [PROTOCOL_COPY]: KIT[PROTOCOL] })
+    await release(upstream, { 'agents/pm.local.template.md': '# PM rules v2\n', [PROTOCOL]: '# Review protocol v2\n' }, 'v2'); await git(kit, 'pull', '-q', '--ff-only')
+    const oldLock = await lockOf(root), old = oldLock.match(/kit_commit=(.+)/)[1], next = await head(kit), file = join(root, PROTOCOL_COPY)
+    const during = (commit, action) => pinWithGit(root, `*"cat-file blob ${commit}:${PROTOCOL}"`, `if [ -d '${root}/.pin-lock' ]; then ${action}; fi`)
+    const stopped = async ({ code, out }) => {
+      assert.equal(code, 1, out)
+      assert.match(out, /^FAIL - update: agents\/router-worker-review\.md was edited during this run.*1 file\(s\) already updated.*kit\.lock is unchanged/m)
+      assert.equal(await lockOf(root), oldLock)
+    }
+    const listed = async () => {
+      const { code, out } = await pin(root)
+      assert.equal(code, 0, out); assert.match(out, /RESULT: KIT-PINNED/); assert.deepEqual(reviewLines(out), [PROTOCOL_COPY])
+      assert.deepEqual(itemsFor(await reviewOf(root), PROTOCOL), [PROTOCOL_COPY])
+      return out
+    }
+    await fn({ root, file, during, old, next, stopped, listed })
+  })
+}
+
+test('an edit saved while the pin writes the new version survives, the pin does not advance, and the next run lists the file', async () => {
+  await editedDuringPin(async ({ root, file, during, next, stopped, listed }) => {
+    await stopped(await during(next, `echo 'team rule' >> '${file}'`))
+    assert.equal(await readFile(file, 'utf8'), `${KIT[PROTOCOL]}team rule\n`)
+    assert.deepEqual(await asideOf(root), [], 'nothing is left beside the file')
+    await listed(); assert.equal(await readFile(file, 'utf8'), `${KIT[PROTOCOL]}team rule\n`)
+  })
+})
+
+test('a link put in the file\'s place while the pin writes stays a link, and what it points to is not written', async () => {
+  await editedDuringPin(async ({ root, file, during, next, stopped, listed }) => {
+    const kept = join(root, 'shared-protocol.md'); await writeFile(kept, KIT[PROTOCOL])
+    await stopped(await during(next, `rm '${file}'; ln -s '${kept}' '${file}'`))
+    assert.equal(await readlink(file), kept); assert.equal(await readFile(kept, 'utf8'), KIT[PROTOCOL])
+    assert.deepEqual(await asideOf(root), [])
+    await listed()
+  })
+})
+
+test('a directory put in the file\'s place while the pin writes stays as it is, and the next run lists the path', async () => {
+  await editedDuringPin(async ({ root, file, during, next, stopped, listed }) => {
+    await stopped(await during(next, `rm '${file}'; mkdir '${file}'; echo note > '${file}/note.md'`))
+    assert.deepEqual(await readdir(file), ['note.md']); assert.deepEqual(await asideOf(root), [])
+    await listed(); assert.deepEqual(await readdir(file), ['note.md'])
+  })
+})
+
+for (const [what, action, content] of [
+  ['file', file => `echo 'team file' > '${file}'`, async file => assert.equal(await readFile(file, 'utf8'), 'team file\n')],
+  ['directory', file => `mkdir -p '${file}'`, async file => assert.deepEqual(await readdir(file), [])],
+]) test(`a ${what} that appears at the path while the pin compares the set-aside copy is not overwritten, and the copy is kept and named`, async () => {
+  await editedDuringPin(async ({ root, file, during, old, stopped, listed }) => {
+    const run = await during(old, action(file))
+    await stopped(run); await content(file)
+    const [aside, ...more] = await asideOf(root)
+    assert.deepEqual(more, []); assert.ok(run.out.includes(`agents/${aside}`), run.out)
+    assert.equal(await read(root, `agents/${aside}`), KIT[PROTOCOL])
+    assert.ok((await listed()).includes(`agents/${aside}`), 'the next run names the copy too'); await content(file)
+  })
+})
+
+test('a pin killed while a file is set aside does not lose it silently: the next run lists it and names where it is', async () => {
+  await editedDuringPin(async ({ root, file, during, old, listed }) => {
+    await during(old, 'kill -9 $PPID')
+    await assert.rejects(readFile(file)); const [aside] = (await asideOf(root)).filter(name => name.includes('.pin-old.'))
+    assert.equal(await read(root, `agents/${aside}`), KIT[PROTOCOL])
+    await rm(join(root, '.pin-lock'), { recursive: true })
+    assert.ok((await listed()).includes(`agents/${aside}`))
+  })
+})
+
+test('a renamed seed lists the team\'s copy of the old path, as a deleted seed does', async () => {
+  await withUpgradeableInstance(async ({ upstream, root, kit }) => {
+    await rename(join(upstream, 'agents/backend.md'), join(upstream, 'agents/server.md'))
+    await release(upstream, {}, 'v2'); await git(kit, 'pull', '-q', '--ff-only')
+    const { code, out } = await pin(root)
+    assert.equal(code, 0, out); assert.deepEqual(reviewLines(out), ['agents/backend.md'])
+    assert.equal(await read(root, 'agents/backend.md'), KIT['agents/backend.md'])
+  })
+})
+
+test('a file is listed, not updated, when the search of its new seed for placeholders fails', async () => {
+  await withUpgradeableInstance(async ({ upstream, root, kit }) => {
+    await release(upstream, { 'agents/pm.local.template.md': '# PM rules v2\n' }, 'v2'); await git(kit, 'pull', '-q', '--ff-only')
+    const { code, out } = await pinWithGit(root, '*" grep "*', 'exit 128')
+    assert.equal(code, 0, out); assert.doesNotMatch(out, /^UPDATED - /m); assert.deepEqual(reviewLines(out), ['agents/pm.local.md'])
+    assert.equal(await read(root, 'agents/pm.local.md'), KIT['agents/pm.local.template.md'])
+  })
+})
+
+test('the dry run and the pin count the same entries to review, with an earlier open entry and one already ticked', async () => {
+  await withUpgradeableInstance(async ({ upstream, root, kit }) => {
+    const next = async (files, name) => { await release(upstream, files, name); await git(kit, 'pull', '-q', '--ff-only') }
+    await next({ 'charter.template.md': '# charter v2\n' }, 'v2'); assert.equal((await pin(root)).code, 0)
+    await next({ 'charter.template.md': '# charter v3\n', 'CLAUDE.instance.template.md': 'v3\n', 'agents/pm.local.template.md': '# PM rules v3\n' }, 'v3')
+    const counts = async (...flags) => { const { code, out } = await pin(root, ...flags); assert.equal(code, 0, out); return summaryOf(out).match(/\d+/g) }
+    assert.deepEqual(await counts('--dry-run'), ['1', '3'], 'the earlier charter entry and two new ones')
+    const lock = await lockOf(root)
+    assert.deepEqual(await counts(), ['1', '3'])
+    await writeFile(join(root, 'kit.lock'), lock); await writeFile(join(root, 'kit-upgrade-review.md'), (await reviewOf(root)).replace('- [ ] CLAUDE.md', '- [x] CLAUDE.md'))
+    assert.deepEqual(await counts('--dry-run'), ['0', '2'], 'a ticked entry is not counted again')
+    assert.deepEqual(await counts(), ['0', '2'])
   })
 })
 
