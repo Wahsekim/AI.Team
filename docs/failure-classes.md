@@ -22,14 +22,14 @@ exact file/feature, (d) residual risk, honestly stated.
 |---|---|---|---|
 | FC-1 | Brief undersizing | lifecycle schema estimate/actual/variance fields + charter variance trigger + engine ceiling formula | existing |
 | FC-2 | Fabricated externals | verifier execution-grounding (engine fail-closed `commandsRun`) + WF-13 primary-source brief line | existing |
-| FC-3 | Measurement artifacts | engine triple fail-closed verifier gate + QA commands/exit-code table + instantiated `verify-discipline.md` | existing |
+| FC-3 | Measurement artifacts | engine triple fail-closed verifier gate + instantiated `verify-discipline.md` | existing |
 | FC-4 | Unverified handoffs | M3 template contract (required brief output line) + verbatim failure-report paste in fix briefs | existing (contract-level) |
-| FC-5 | Selective execution | Mandatory Brief Line 1: file-by-file outcome table + QA pre-pass BLOCK | existing |
+| FC-5 | Selective execution | Mandatory Brief Line 1: file-by-file outcome table + check pre-pass BLOCK | existing |
 | FC-6 | Owner-perspective drift | M5 two-signal DoD + `browser-access.md` + engine `e2ePass` sub-gate + owner spot-review duty (`docs/owner-contract.md`) | existing + new |
 | FC-7 | Premature halt | `run-n-rounds.js` literal `for (i < N)` + charter closed halt list + chaos auto-fire | existing |
 | FC-8 | Counter drift | `scripts/validate-team.sh` checks 1a-1d (continuity, dupes, second-close, counter cross-check) + atomic counter block | new + existing |
 | FC-9 | Stale-state bookkeeping | Mandatory Brief Line 4 stale-finding pre-flight + validator staleness warning | existing + new |
-| FC-10 | Defect-class recurrence | M6 sentinel (test/grep gate) + staffing expansion trigger (`docs/staffing.md`) | existing + new |
+| FC-10 | Defect-class recurrence | M6 sentinel (test/grep gate) | existing |
 | FC-11 | Green-tick conflation (execution read as Done) | engine status axes `executionStatus / acceptanceStatus / deliveryStatus` + `deliveryRequired` + worker `delivery` contract (`docs/engine.md`) | new (review 2026-09-25) |
 
 ## FC-1 — Brief undersizing
@@ -82,15 +82,13 @@ exact file/feature, (d) residual risk, honestly stated.
   false success.
 - **Observed as (source project):** exit-code-masking pipes, cached builds,
   and a dev-profile boot that verified the wrong database.
-- **Detection signal:** PASS verdicts missing the commands/exit-code table;
+- **Detection signal:** PASS verdicts missing the commands run and their exit codes (`commandsRun`);
   warning-count claims without a clean build; green results on a
   non-production-like profile.
 - **Mechanical control:** the engine verifier gate is fail-closed three ways
   (`docs/engine.md`): missing/thrown verdict → `fixRetestQueue`; `pass=true`
   without grounded `commandsRun` (all exit 0) → rejected; `pass=true` with
-  `staticPass=false` or `e2ePass=false` → rejected. The QA template
-  (`agents/templates.md`) makes the "Commands run | Exit code" table a
-  required output. `agents/_shared/verify-discipline.md` is
+  `staticPass=false` or `e2ePass=false` → rejected. `agents/_shared/verify-discipline.md` is
   bootstrap-BLOCKING (both bootstrap docs), so clean-state/env-prefix rules
   exist as an instantiated file before the first code-shipping dispatch.
 - **Residual risk:** `commandsRun` content is verifier-REPORTED; a
@@ -110,9 +108,7 @@ exact file/feature, (d) residual risk, honestly stated.
   retries citing the same inherited cause without new evidence.
 - **Mechanical control:** M3 is enforced as a TEMPLATE CONTRACT, not advice:
   the `HANDOFF-HYPOTHESIS CHECK:` line (`agents/_shared/meta-rules.md` M3) is
-  a required first-2K-token brief artifact, and shipping-role brief templates
-  (`agents/templates.md`, e.g. Backend "Handoff-hypothesis check" section)
-  demand the confirmed/mis-diagnosed report in the output. Engine fix-retest
+  a required first-2K-token brief artifact. Engine fix-retest
   drain (`docs/engine.md`) pastes the verifier failure report VERBATIM into
   the fix brief — the downstream agent gets evidence, not narrative.
 - **Residual risk:** the confirming probe is itself agent-run; a lazy probe
@@ -130,9 +126,9 @@ exact file/feature, (d) residual risk, honestly stated.
 - **Mechanical control:** Mandatory Brief Line 1 (`agents/templates.md` ->
   Mandatory Brief Lines): any brief naming >=3 files or using sweep keywords
   MUST require the file-by-file outcome table `{path, status, rationale}`, and
-  the PAIRED QA brief carries `Pre-pass check: no table -> BLOCK as incomplete
+  the PAIRED check brief carries `Pre-pass check: no table -> BLOCK as incomplete
   before running anything` — a schema-shaped gate executed by a second agent.
-- **Residual risk:** table rows can themselves be confabulated; QA
+- **Residual risk:** table rows can themselves be confabulated; the check worker
   spot-verifies rows rather than re-executing every one. `validate-team.sh`
   cannot see product sweeps — this control lives entirely in the
   brief/verifier pair.
@@ -225,14 +221,12 @@ exact file/feature, (d) residual risk, honestly stated.
 - **Observed as (source project):** one class of user-visible string leaks
   (raw locale keys / hardcoded literals) recurred SIX times, each patched as a
   one-off.
-- **Detection signal:** second occurrence of a class in lifecycle/lessons; QA
+- **Detection signal:** second occurrence of a class in lifecycle/lessons; check
   FAILs sharing a class signature.
 - **Mechanical control:** M6's mechanical half is the SENTINEL: after the
   one-dispatch whole-codebase sweep, a test or grep gate is added so the class
   cannot silently recur (the sentinel turns recurrence into a build/verify
-  failure). At the process level, `docs/staffing.md` adds the expansion
-  trigger — the same defect class FAILing verification twice in one area is a
-  mechanical hire signal for the specialist role. `validate-team.sh` is itself
+  failure). `validate-team.sh` is itself
   the sentinel set for PROCESS-defect classes (drift, counters,
   instantiation).
 - **Residual risk:** sentinel creation is agent work and can be skipped under

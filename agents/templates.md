@@ -38,12 +38,12 @@ entirely (no N/A variant). Copy verbatim, filling only the `<...>` slots:
    > Required output: ## File-by-file outcome table — one row per file from the
    > brief checklist with columns {path, status (edited/skipped), rationale}.
    > Do NOT ship without this table.
-   The paired QA brief gains: `Pre-pass check: if the worker's return has no
+   The paired check brief gains: `Pre-pass check: if the worker's return has no
    "## File-by-file outcome" table, BLOCK as incomplete before running anything.`
 2. **E2E-ownership line** — trigger: code-shipping ticket with a user-visible
    interaction AND `profiles/stack.md` defines an e2e gate:
    > E2E test ownership: <role> writes/updates the e2e smoke for <feature>;
-   > QA e2e mode: yes.
+   > Check e2e mode: yes.
    Decision-only / migration-only / docs-only tickets instead carry:
    `E2E mode: no — <reason>.`
 3. **Env-prefix line** — trigger: `_shared/verify-discipline.md` records a

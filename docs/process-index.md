@@ -11,7 +11,7 @@ a duplicate of the authoritative files.
 | Understand templates vs instantiated files | `CLAUDE.md` -> Templates vs Deployed Instance; the table of seeds below | PM |
 | Read the constitution | `charter.md` (seed: `charter.template.md`) | human owner |
 | Configure project facts (incl. tracker adapter, workflow status) | `profiles/project.md` | PM + owner |
-| Configure stack facts (incl. brief adapter blocks, gates) | `profiles/stack.md` | Architect + PM |
+| Configure stack facts (incl. gates) | `profiles/stack.md` | Architect + PM |
 | Bootstrap blank project | `docs/bootstrap-empty-project.md` | PM |
 | Validate a bootstrap before the first dispatch | `docs/bootstrap-validation.md` | PM |
 | Attach existing project | `docs/bootstrap-existing-project.md` | PM |
@@ -34,7 +34,7 @@ a duplicate of the authoritative files.
 | Understand self-improvement loops | `agents/self-improvement.md` | Coach + Auditor |
 | Read the failure-class catalog (single source) | `docs/failure-classes.md` | Coach + Auditor |
 | Run the mechanical integrity check | `scripts/validate-team.sh <root>` (PM wake step 0) | PM |
-| Hire or retire a role (MVT, triggers) | `docs/staffing.md` | Coach proposes, owner ratifies |
+| Hire or retire a role (triggers) | `docs/staffing.md` | Coach proposes, owner ratifies |
 | Check runtime assumptions / deployment hooks | `docs/harness-assumptions.md` | PM |
 | Know the owner's duties + SAFE-MODE | `docs/owner-contract.md` | human owner |
 | Port an instance lesson to the template | `docs/backport-ritual.md` | human owner |
@@ -51,7 +51,7 @@ Conflicts resolve upward in the order `CLAUDE.md` gives.
 |---|---|---|
 | `charter.md` | constitution, loop modes, canonical budget/halt table | human owner |
 | `profiles/project.md` | project facts and placeholders | PM + owner |
-| `profiles/stack.md` | stack conventions, commands, brief adapter blocks | Architect + PM |
+| `profiles/stack.md` | stack conventions, commands | Architect + PM |
 | `agents/pm.md` | persistent PM loop + tier bands (single source) | PM |
 | `agents/pm.local.md` | a two-root team's band rows and PM rules; the charter and the Rules of the kit's `agents/pm.md` win, its band row replaces the kit row of the same tier | Coach + PM |
 | `agents/roster.md` | team roles; models/reasoning (single source) | owner + PM |
@@ -87,7 +87,7 @@ Conflicts resolve upward in the order `CLAUDE.md` gives.
 | `scripts/lessons-stats.sh` | lesson citation counts from lifecycle `Lessons:` lines (Coach thresholds in `agents/coach.md`); the PM runs it and puts the output in the Coach's brief | PM |
 | `scripts/measure-context.sh` + `docs/context-budget.md` | cold-start context ratchet | PM + Coach |
 | `tests/` (`node --test tests/*.test.mjs`) | fault-injection suite for engine, validator, compat gate, watchdog | PM + Auditor |
-| `docs/staffing.md` | MVT, expansion/retirement triggers | Coach proposes, owner ratifies |
+| `docs/staffing.md` | expansion/retirement triggers | Coach proposes, owner ratifies |
 | `docs/harness-assumptions.md` | runtime contract, degradation table, deployment hooks | PM |
 | `docs/owner-contract.md` | owner duties + SAFE-MODE (human half of the charter) | human owner |
 | `docs/backport-ritual.md` | instance-lesson → template porting ritual | human owner |

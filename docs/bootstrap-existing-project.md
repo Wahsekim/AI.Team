@@ -131,7 +131,7 @@ enough. The deployed team must be dispatchable from files.
 ## Suggested First Tickets
 
 1. Architect: architecture map and risk register.
-2. QA: baseline verification command matrix.
+2. Check worker: baseline verification command matrix.
 3. PM: doc completeness gap analysis.
 4. Coach: extract project-specific rules from observed failures.
 5. Auditor: review PM/agent setup after 5-10 lifecycle entries.

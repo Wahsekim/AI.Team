@@ -34,7 +34,7 @@ long setup interview. The PM resolves only the values that block the next action
 | `{{ENV_PREFIX}}` and verify-discipline values | `agents/_shared/verify-discipline.md` | auto-detect from stack at bootstrap (record `none` explicitly) |
 | `{{BROWSER_TOOL}}` / `{{SMOKE_CREDENTIAL_REF}}` | `agents/_shared/browser-access.md` | ask first use (UI projects); REF = env var / keychain name only — literal secrets never enter tracked files (SECURITY.md) |
 | `{{<ROLE> status}}` (`active | dormant | not-hired`) | `agents/roster.md` Status column | the install of the team (`docs/staffing.md`) |
-| `{{OVERSIZE_BREACH_K}}` / `{{IDLE_CYCLES_N}}` / `{{DORMANT_CYCLES_M}}` | `docs/staffing.md` | defaults 3 / 15 / 30; recalibrate |
+| `{{IDLE_CYCLES_N}}` / `{{DORMANT_CYCLES_M}}` | `docs/staffing.md` | defaults 15 / 30; recalibrate |
 | `{{OWNER_DECISION_SLA}}` / `{{OWNER_REVIEW_INTERVAL}}` | `docs/owner-contract.md` | ask first start; defaults 48h / loop close-or-weekly |
 | `{{MERGE_POLICY}}` | `profiles/project.md` -> Product Constraints | ask first start, attach included: who merges the team's requests, and on what condition. Check the product's own convention first and confirm it with the owner; the charter's Git policy must agree (`docs/bootstrap-existing-project.md`, MERGE STEP) |
 | `{{BILLING_MODE}}` | `profiles/project.md` -> Product Constraints | ask first start: `subscription` or `api` (ADR 0006) |

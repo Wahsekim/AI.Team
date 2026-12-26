@@ -24,14 +24,14 @@ structural enforcement.
 
 The Coach owns staffing proposals — the standing role that can EXPAND the team
 when the work outgrows it, and SHRINK it when roles idle. Rules and triggers
-live in `docs/staffing.md` (single source — expansion: defect-class FAILs
-twice in an area / consecutive oversize breaches / new surface type;
+live in `docs/staffing.md` (single source — expansion: standing-trigger
+fire on a dormant role;
 retirement: idle → dormant → not-hired). The Coach:
 
 1. watches the trigger evidence during normal coaching reads (lifecycle
-   variance scans, QA FAIL patterns, surface inventory);
-2. proposes hire/retire with the trigger named and >=2 lifecycle entries (or
-   the questionnaire line, at bootstrap) as evidence — never on vibes;
+   variance scans, check FAIL patterns, surface inventory);
+2. proposes hire/retire with the trigger named and >=2 lifecycle entries
+   as evidence — never on vibes;
 3. drafts the one-line ADR; the OWNER ratifies
    (`docs/owner-contract.md`); the PM executes the roster/wrapper change and
    runs `scripts/validate-team.sh`.

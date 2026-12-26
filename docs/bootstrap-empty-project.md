@@ -118,12 +118,12 @@ deployed instance").
 ## Recommended First Tickets
 
 1. Architect: confirm/lock stack from owner constraints, write ADR.
-2. Backend (or Architect): scaffold the product repo skeleton — the runnable
+2. Exec worker (or Architect): scaffold the product repo skeleton — the runnable
    first slice the PM may not write herself.
-3. Data/Backend: choose persistence and migration strategy.
-4. Security/Backend: choose auth/session baseline if user data exists.
-5. UX: first three screens or flows.
-6. QA: verify scaffold with real build/test/run evidence.
+3. Architect: choose persistence and migration strategy.
+4. Security/Architect: choose auth/session baseline if user data exists.
+5. Exec worker: first three screens or flows.
+6. Check worker: verify scaffold with real build/test/run evidence.
 7. PM: update docs and close bootstrap state.
 8. PM: verify `coach`, `auditor`, and `chaos` role files exist if their workflow
    triggers are enabled.

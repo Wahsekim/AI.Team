@@ -37,7 +37,7 @@ not delete a portable workflow just because a project does not use it yet.
 - Trigger: first `start team`, first attach to an existing repo, or copied team
   folder.
 - Owner: PM.
-- Required roles: PM, Architect, QA; Coach/Auditor/Chaos when enabled.
+- Required roles: PM, Architect, check worker; Coach/Auditor/Chaos when enabled.
 - Steps: the bootstrap doc `CLAUDE.md` names, then
   `docs/bootstrap-validation.md`.
 - Evidence: bootstrap note in `memory/pm.md`, lifecycle entry if work was
@@ -57,7 +57,7 @@ not delete a portable workflow just because a project does not use it yet.
 
 - Trigger: PM cycle with no explicit owner task.
 - Owner: PM.
-- Required roles: PM; Architect/UX/QA as needed.
+- Required roles: PM; Architect/check worker as needed.
 - Steps: pull highest ready item; if Ready is empty, groom Backlog; if Backlog is
   empty, create small risk-ordered tickets from docs and current project state.
 - Evidence: tracker update or local ticket ledger, PM decision dispatch line.
@@ -120,11 +120,11 @@ not delete a portable workflow just because a project does not use it yet.
 
 - Trigger: code, config, schema, migration, UI, build, or runtime behavior
   changed.
-- Owner: QA verifies; PM enforces.
-- Steps: worker proposes test evidence; PM dispatches QA or runs configured gate;
+- Owner: check worker verifies; PM enforces.
+- Steps: worker proposes test evidence; PM dispatches the check worker or runs configured gate;
   code-shipping work is not Done until verification passes or owner accepts a
   documented exception.
-- Evidence: QA result, command output summary, screenshots when UI is involved.
+- Evidence: check result, command output summary, screenshots when UI is involved.
 
 ### WF-10 Same-Session Fix And Retest
 
@@ -145,10 +145,10 @@ not delete a portable workflow just because a project does not use it yet.
 
 ### WF-12 Direct Verification Exceptions
 
-- Trigger: QA procedural failure loops or contradictory observable claims.
+- Trigger: check worker procedural failure loops or contradictory observable claims.
 - Owner: PM.
 - Steps: use direct verification only for read-only/static checks, or for an
-  emergency when QA failed procedurally twice and token burn is already material;
+  emergency when the check worker failed procedurally twice and token burn is already material;
   do not use this to bypass real runtime proof.
 - Evidence: PM note naming why direct verification was allowed.
 
@@ -156,7 +156,7 @@ not delete a portable workflow just because a project does not use it yet.
 
 - Trigger: adding or relying on a library, framework API, external API, or
   version-sensitive convention.
-- Owner: worker proposes; PM/Architect/QA verify.
+- Owner: worker proposes; PM/Architect/check worker verify.
 - Steps: check installed dependencies first; verify existence and API shape
   against official docs, source, registry, or local package metadata; ask owner
   before web search when network knowledge is required.
@@ -191,7 +191,7 @@ not delete a portable workflow just because a project does not use it yet.
 ### WF-17 Cleanup Batch Rhythm
 
 - Trigger: configured number of feature cycles since last cleanup batch.
-- Owner: PM; Coach/QA support.
+- Owner: PM; Coach/check worker support.
 - Steps: schedule a maintenance batch for docs drift, brittle tests, dead files,
   prompt drift, or small refactors; keep product work paused or explicitly
   separated.
@@ -201,7 +201,7 @@ not delete a portable workflow just because a project does not use it yet.
 
 - Trigger: major release prep, repeated reliability issues, or configured cycle
   interval.
-- Owner: PM; Security, QA, Auditor, Chaos may participate.
+- Owner: PM; Security, check worker, Auditor, Chaos may participate.
 - Steps: run focused hardening tickets for verification gaps, error handling,
   security, data safety, performance, and process reliability.
 - Evidence: hardening report and ADRs for policy changes.
@@ -209,8 +209,7 @@ not delete a portable workflow just because a project does not use it yet.
 ### WF-19 Coach / Agent Improver Loop
 
 - Trigger: queued coaching triggers drained BATCHED (variance threshold,
-  harness violation, repeated failure, owner request; in specialist mode also
-  10+ entries) — never one spawn per trigger, never calendared. In a
+  harness violation, repeated failure, owner request) — never one spawn per trigger, never calendared. In a
   Router/Worker team `settle` lists them, and each one is an event.
 - Owner: Coach.
 - Steps: analyze evidence and the PM-run `lessons-stats.sh` output in the
@@ -291,7 +290,7 @@ not delete a portable workflow just because a project does not use it yet.
 
 - Trigger: frontend, UI, report, generated doc, screenshot-sensitive output, or
   design-system work.
-- Owner: Frontend/UX implements; QA verifies.
+- Owner: exec worker implements; check worker verifies.
 - Steps: run browser/rendered checks when available; inspect mobile and desktop
   layouts; verify text does not overlap; verify screenshots or generated assets
   render as intended.
@@ -339,8 +338,8 @@ not delete a portable workflow just because a project does not use it yet.
 ### WF-31 Count-Directed Loop Engine
 
 - Trigger: owner count directive ("run N rounds") with a pre-scopable plan.
-- Owner: PM invokes; Chaos guardian audits; QA gates code-shipping iters.
-- Required roles: PM, QA, Chaos.
+- Owner: PM invokes; Chaos guardian audits; check worker gates code-shipping iters.
+- Required roles: PM, check worker, Chaos.
 - Steps: PM pre-scopes the plan attended; invokes
   `.claude/workflows/run-n-rounds.js` with `{rounds, plan, date,
   nextLifecycleNumber, budgetCeilingTokens}`; engine owns count bound + Q5
