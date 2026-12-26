@@ -9,12 +9,12 @@ audits, and self-improvement logs as separate surfaces.
 | Surface | Required for blank project | Required for existing project | Owner |
 |---|---:|---:|---|
 | `README.md` | yes | yes | PM/Architect |
-| `docs/USAGE.md` | before first user delivery | if product is runnable | PM/UX/QA |
+| `docs/USAGE.md` | before first user delivery | if product is runnable | PM/exec worker/check worker |
 | `docs/technical.md` | after stack lock | yes | Architect |
-| `docs/functional.md` | after first feature map | yes | PM/UX |
-| `docs/specs/` | when feature specs exist | if local convention exists | UX/PM |
-| `docs/qa/` or `docs/audits/` | after verification begins | yes | QA/Auditor |
-| screenshots/video evidence | for UI-affecting work | for UI-affecting work | QA/UX |
+| `docs/functional.md` | after first feature map | yes | PM/exec worker |
+| `docs/specs/` | when feature specs exist | if local convention exists | exec worker/PM |
+| `docs/qa/` or `docs/audits/` | after verification begins | yes | check worker/Auditor |
+| screenshots/video evidence | for UI-affecting work | for UI-affecting work | check worker/exec worker |
 
 ## Team Documentation
 

@@ -19,7 +19,7 @@ security-role standing trigger, and the guardian polarity-flip.
 | `CLAUDE.md` | `CLAUDE.md`, `docs/claude-integration.md` | cold-start index and hard rules |
 | `charter.md` (v6.1) | `charter.template.md` | constitution, budget/halt table, loop modes, hardening wave, harness rules |
 | source PM overlay | `agents/pm.md` | persistent PM loop, tier calibration, engine reconciliation, anti-patterns |
-| `agents/roster.md` | `agents/roster.template.md` | stable role ledger; single source for models/reasoning |
+| `agents/roster.md` | `agents/roster.md` (the install writes it) | stable role ledger; single source for models/reasoning |
 | `agents/templates.md` | `agents/templates.md` | reusable brief scaffolding |
 | `agents/_shared/meta-rules.md` | `agents/_shared/meta-rules.md` | M1-M6 standing meta-rules |
 | `agents/_shared/verify-discipline.md` | `agents/_shared/verify-discipline.template.md` | clean-state verification discipline (stack values -> placeholders) |

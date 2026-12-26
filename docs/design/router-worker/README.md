@@ -12,9 +12,9 @@ reviewers taking over this branch. Project-maintained documentation is in Englis
 
 ## Current status
 
-Router/Worker is the kit's second team mode
+Router/Worker is the kit's team mode
 ([ADR 0010](../../../decisions/0010-router-worker-second-mode.md)). A team
-switches into it with `team-mode.mjs` and, live, runs each cycle as one batch
+is installed in it with `team-mode.mjs` and, live, runs each cycle as one batch
 through the count engine, with the review of
 [ADR 0011](../../../decisions/0011-router-worker-batch-review.md) before any
 commit. It has run on a real team since 2026-11-24.

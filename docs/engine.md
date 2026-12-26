@@ -46,7 +46,7 @@ persona is the sanctioned fallback — never an undocumented default.
   audits `budgetGateCorrect` post-hoc;
 - per-iter worker dispatch with a validated schema return, including a
   `terminalStop` field that deterministically breaks the whole loop;
-- verifier gate (QA role) as an unconditional code path for code-shipping
+- verifier gate (check worker) as an unconditional code path for code-shipping
   iters, **fail-closed** three ways: a missing/thrown verifier verdict on a
   code-shipping iter routes to `fixRetestQueue`; a `pass=true` verdict is
   REJECTED unless `commandsRun` lists actually-executed commands, all with exit

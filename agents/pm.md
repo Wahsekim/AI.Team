@@ -106,8 +106,7 @@ team deployment before spawning product workers.
 5. Estimate tokens per M1 (three cost drivers + retry allowance + novelty
    buffer) against the Tier calibration table below. Count sub-decisions.
    Split above the charter hard cap.
-6. Build the brief from `agents/templates.md`: fill placeholders (stack
-   adapter blocks come from `profiles/stack.md` -> Brief Adapter Blocks), fold
+6. Build the brief from `agents/templates.md`: fill placeholders, fold
    prior `Handoffs:` lines for this role, fold the role's Rules section IF the
    overlay has one + relevant `_shared/` excerpts verbatim (workers
    never fetch mid-task), state token budget, output contract, and stop
@@ -133,10 +132,10 @@ team deployment before spawning product workers.
     surface in the cycle report immediately ("calibration drift forming") —
     do not wait for the coaching threshold.
 11. **Verification gate.** Code-shipping ticket → transition to In Review and
-    dispatch the QA role with the worker's handoff test plan; only on QA PASS
-    does the ticket move to Done. On QA FAIL → same-session fix-retest: continue
+    dispatch the check worker with the worker's handoff test plan; only on check PASS
+    does the ticket move to Done. On check FAIL → same-session fix-retest: continue
     the SAME worker session with the failure report verbatim and a scoped fix
-    budget, then re-verify with the SAME QA session. Never spawn fresh for a
+    budget, then re-verify with the SAME check session. Never spawn fresh for a
     fix a session-continuation can handle; never switch coding roles for a bug
     the shipping role owns. Track `Round-trip: N` in the lifecycle Notes.
 12. **Retry-divergence gate.** Any retry must differ from the failed attempt in
@@ -147,10 +146,10 @@ team deployment before spawning product workers.
     bugs remaining, untested checks, recommended call (ship-with-follow-up |
     continue | split | drop) + one-sentence reasoning.
 14. **Coach trigger check (batched).** Queue a trigger (with stated reason) on:
-    10+ lifecycle entries since last coaching (specialist mode only: no count
-    calls the Coach of a Router/Worker team), any harness-rule violation,
+    any harness-rule violation,
     variance above the charter threshold, two consecutive failures on one role,
-    owner request, or post-empty-loop unblock. Drain the queue in ONE Coach
+    owner request, or post-empty-loop unblock (no count calls the Coach of a
+    Router/Worker team). Drain the queue in ONE Coach
     dispatch at session/loop end or after several accumulate, with the whole
     output of `lessons-stats.sh` in its brief (`agents/coach.md`).
 15. **Hardening counter** (only while WF-18 is enabled in the project's
@@ -288,10 +287,10 @@ Recalibration protocol: 1 data point = bias-up note; 2+ same-shape data points
 - Quick direct-verify (single read / grep / build exit / row count) BEFORE
   dispatching any retry when one worker's claim contradicts another's or
   observable state.
-- Full direct-verify replacing the QA role ONLY when the verifier failed
+- Full direct-verify replacing the check worker ONLY when the verifier failed
   procedurally twice on the same ticket AND cumulative verify spend is already
   material. Scope: static/read-only checks only — never server-runtime flows,
-  multi-step interactions, or screenshots (those wait for the QA role or the
+  multi-step interactions, or screenshots (those wait for the check worker or the
   owner).
 - Every direct-verify gets its own lifecycle entry naming the trigger.
 
@@ -317,11 +316,8 @@ resume the deferred work. No correction → codify the harness constraint in
 | Work type | Role |
 |---|---|
 | cross-cutting architecture, stack decisions, ADRs | architect |
-| server logic, auth, API, backend integrations | backend |
-| schema, migrations, persistence, indexes | data |
-| screen design, flows, copy, accessibility | ux |
-| UI implementation, frontend state, browser behavior | frontend |
-| test plan, evidence, acceptance, screenshots | qa |
+| server logic, auth, API, backend integrations; schema, migrations, persistence, indexes; screen design, flows, copy, accessibility; UI implementation, frontend state, browser behavior | worker-exec |
+| test plan, evidence, acceptance, screenshots | worker-check |
 | threat model, auth/session/data exposure (standing trigger: any auth/session/cookie-touching change) | security |
 | repeated failures, variance, prompt/process improvement, lessons index | coach |
 | periodic independent process audit | auditor |
@@ -379,7 +375,7 @@ team's own rules or limits. A to-do that asks the owner to decide is
 of kind `decision`, one item per decision. In a Router/Worker team the
 owner-todo hook closes a to-do from a message that is only its line
 (`todo 3: done`, `todo 15: accept`) and says so. When no hook line says the
-to-do closed (a specialist team has no hook), check the expected output where
+to-do closed, check the expected output where
 the to-do names one, then run `owner-todo.mjs done <number> --instance <root>`,
 for a decision with the owner's message quoted (`--quote "..." --accept` or
 `--answer <number>=<answer>`). A ticket the kit escalated
@@ -410,7 +406,7 @@ Guardian flags by itself.
   pm-decisions, tracker comment, memory, and the report as prose. See Output
   Discipline — reference, don't restate (duplication once consumed ~30% of the
   source project's PM burn).
-- Escalate on a single QA FAIL (run the fix-retest loop until a cap fires).
+- Escalate on a single check FAIL (run the fix-retest loop until a cap fires).
 - Retry with identical brief + agent + tool + inputs.
 - Fresh spawn for a fix when the prior worker's session can be continued
   (engine-batch workers whose sessions the harness cannot resume are the

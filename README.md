@@ -2,7 +2,7 @@
 
 AI.Team is a team operating system for [Claude Code](https://claude.com/claude-code).
 One persistent PM session runs a software project with a roster of AI agents
-(architect, builders, QA, security, coach, auditor and others). The human owner
+(architect, exec and check workers, security, coach, auditor and others). The human owner
 makes the decisions. The kit came out of a multi-agent team that ran a real
 product for about three months, and it keeps that team's governance.
 
@@ -19,9 +19,7 @@ kit for attended, low-sensitivity pilots that you can roll back. [SECURITY.md](S
   one task and ends. See [agents/pm.md](agents/pm.md).
 - **Router/Worker mode.** A team gives each ticket to common workers by duty
   (`exec`, `check`, `guard`) and runs a cycle as one batch
-  ([ADR 0010](decisions/0010-router-worker-second-mode.md)). The earlier
-  specialist mode, one role per profession, is deprecated: a team that has one
-  keeps working, and no new feature is built for it.
+  ([ADR 0010](decisions/0010-router-worker-second-mode.md)).
 - **Kit and instance in two roots.** A project keeps this repository
   read-only as `kit/` inside its instance root, which holds all project state.
   A kit upgrade never conflicts with that state
@@ -45,7 +43,7 @@ kit for attended, low-sensitivity pilots that you can roll back. [SECURITY.md](S
   enforced by a hook, one commit per passed ticket, and a Security or
   Architect review of the tickets the kit flags
   ([ADR 0011](decisions/0011-router-worker-batch-review.md)).
-  `scripts/team-mode.mjs` switches a team between modes.
+  `scripts/team-mode.mjs` installs a team or converts one of an earlier kit.
 - A validator (`scripts/validate-team.sh`), a runtime compatibility check
   (`scripts/check-claude-compat.sh`), a launch preflight
   (`scripts/preflight-run.mjs`) and a run reconciler
@@ -147,7 +145,7 @@ gives both procedures.
 | See the portable workflows | [docs/workflow-catalog.md](docs/workflow-catalog.md) |
 | Read the rules every agent follows | [agents/_shared/meta-rules.md](agents/_shared/meta-rules.md) |
 | Run a count-directed loop | [docs/engine.md](docs/engine.md) |
-| Switch a team between modes | [docs/design/router-worker/mode-switch.md](docs/design/router-worker/mode-switch.md) |
+| Convert a team of an earlier kit | [docs/design/router-worker/mode-switch.md](docs/design/router-worker/mode-switch.md) |
 | Run a Router/Worker batch | [batch.md](docs/design/router-worker/batch.md), detail in [batch-reference.md](docs/design/router-worker/batch-reference.md) |
 | Understand the Router/Worker design and its tools | [docs/design/router-worker/README.md](docs/design/router-worker/README.md) |
 | Inject a reviewed method into a brief | [docs/role-skills.md](docs/role-skills.md) |
