@@ -76,7 +76,7 @@ test('a HIGH finding first raised in the second answer is admitted: it goes to t
   const objected = s.object({ contested: [contest('S-US-01-1')] });
   const fresh = { ...findingOf(reportOf(s.made), 'US-02', SECRET, 1), risk: 'the session token is logged' };
   continueWith(s.transcript, objected.message, answerOf(objected, [said('S-US-01-1', 'withdrawn')], [fresh]));
-  assert.match(refusal(s.answer(['S-US-01-1'])).reason, /--accept S-US-01-1: not a HIGH finding first raised in a valid second answer; nothing was recorded/);
+  assert.match(refusal(s.answer(['S-US-01-1'])).reason, /--accept S-US-01-1: neither a contested finding kept or unanswered nor a HIGH finding first raised in a valid second answer; nothing was recorded/);
   const judged = s.answer();
   assert.deepEqual(verdicts(judged), [['US-01', 'passed'], ['US-02', 'held-for-owner']]);
   assert.deepEqual(s.findings().map(line => [line.id, line.result, line.raisedIn ?? null, line.rationale]), [['S-US-01-1', 'withdrawn', null, undefined], ['S-US-02-1', 'escalated', 'second-answer', { summary: 'the session token is logged' }]]);

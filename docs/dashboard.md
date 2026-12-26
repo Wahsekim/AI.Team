@@ -189,9 +189,10 @@ their own.
 | Tokens per upheld finding | tokens divided by upheld findings; a dash with no upheld finding. It reads "at least" when a call was not measured |
 
 **Upheld.** A batch finding is upheld when its result is `accepted-by-author`:
-the PM did not contest it, and it rejected its ticket. A finding that was
-`withdrawn` or `lowered` is not. An `escalated` finding was contested and kept.
-It is shown as sent to the owner. Its outcome is unknown, because no record
+the PM did not contest it, or accepted it after the second answer, and it
+rejected its ticket. A finding that was
+`withdrawn` or `lowered` is not. An `escalated` finding was contested and not
+accepted. It is shown as sent to the owner. Its outcome is unknown, because no record
 holds the owner's answer, so it is left out of the ratio. A reviewer with
 contested findings can therefore look more expensive than it is. In a report from before findings had results, each rejected
 ticket is one upheld finding. A scan candidate is upheld when the PM's latest

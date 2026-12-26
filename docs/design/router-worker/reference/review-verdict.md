@@ -285,7 +285,8 @@ is not yet shown by a live run.
   `reviews/tickets.jsonl` (outcome `rejected` or `held-for-owner`),
   `reviews/findings.jsonl` (one line per HIGH finding: its identity, rule,
   file, line and result, with `rationale: {summary, reason?, transcript?}`
-  when `escalated`), an owner to-do per escalated finding in
+  when `escalated`, and also with `contested: "kept"|"unanswered"` when the PM
+  accepted a contested one), an owner to-do per escalated finding in
   `owner-todo.json`, and the ledger line `REVIEW <run> <reviewer> FINAL
   (<event>)`; then the final verdict entry and the state `final`, together.
   The final entry has `finalizes: <event>` and is no reviewer call of its own
@@ -337,12 +338,14 @@ is not yet shown by a live run.
   ticket and rule of the brief. A transcript not answered yet, or another
   file, records nothing. A continuation that breaks these rules, an invalid
   answer or `review --no-answer` finalizes the review with each contested
-  finding `escalated` and the reason (`continuation refused: ...`,
-  `invalid: ...`, `absent: ...`). `--accept <id>` accepts a new HIGH finding;
-  any other new one is `escalated`.
+  finding unanswered and the reason (`continuation refused: ...`,
+  `invalid: ...`, `absent: ...`). `--accept <id>`, also beside `--no-answer`,
+  accepts a new HIGH finding, or a contested one kept or unanswered; any other
+  of them is `escalated`. Another id is refused and nothing is recorded. The
+  output lists each answer on one line (`answers`).
 - **Results.** Uncontested HIGH: `accepted-by-author`; withdrawn:
   `withdrawn`; lowered: `lowered` (counted in the ticket's `low`); kept or
-  unanswered: `escalated`. Per reviewer a ticket is `held-for-owner` with any
+  unanswered: `escalated`, or `accepted-by-author` when the PM accepts it. Per reviewer a ticket is `held-for-owner` with any
   escalated finding, else `rejected` with any accepted one, else `passed`;
   across reviewers held for the owner comes before rejected. `resolve` holds
   a `held-for-owner` ticket as a patch, as it holds a rejected one.

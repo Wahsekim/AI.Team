@@ -86,7 +86,7 @@ test('An objection quoting the secret-looking file launches no continuation, and
   assert.equal((await r.route()).verdict?.provider, 'codex');
   const objected = await r.object(objectionOf(SECRET_FILE));
   assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
-  assert.equal(objected.verdict.finalizes, 'no-second-answer');
+  assert.equal((await judgeExternalSecond({ ...r.f.common, reviewer: 'security' })).finalizes, 'no-second-answer');
   const findings = r.f.lines('reviews/findings.jsonl').filter(line => line.id === 'S-US-01-1');
   assert.deepEqual(findings.map(line => line.result), ['escalated']);
   assert.match(findings[0].rationale.reason, /^not obtained: /);

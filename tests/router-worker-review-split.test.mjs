@@ -422,7 +422,7 @@ test('an answer that names a finding of another call is malformed for its own ca
 test('a HIGH finding first raised in one continuation is accepted with --accept', async t => {
   const fresh = `C-T-02-${FRESH}`, r = await contestable(t, [continued(THREAD, ['withdrawn']), continued(OTHER, ['withdrawn'], { fresh: true })]);
   await objectedWith(r, 1, 2);
-  assert.match(refusal(await r.judge([highOf(1)])).reason, /not a HIGH finding first raised/);
+  assert.match(refusal(await r.judge([highOf(1)])).reason, /nor a HIGH finding first raised/);
   finalAs(await r.judge([fresh]), 'second-answer');
   assert.deepEqual(r.results(), [[highOf(1), 'withdrawn'], [highOf(2), 'withdrawn'], [fresh, 'accepted-by-author']]);
 });
@@ -497,7 +497,8 @@ for (const [name, lose] of Object.entries(GONE)) test(`an objection to a split r
   const r = await contestable(t, [continued(THREAD, ['withdrawn'])]);
   await lose(r);
   const objected = await objectedWith(r, 1);
-  finalAs(objected.verdict, 'no-second-answer');
+  assert.deepEqual(r.results(), [], 'nothing is final before the PM judges it');
+  finalAs(await r.judge(), 'no-second-answer');
   assert.deepEqual(r.results(), [[highOf(1), 'escalated'], [highOf(2), 'accepted-by-author']]);
   assert.match(r.reasonOf(1), /^not obtained: /); assert.equal(r.s.callsOf().length, 2);
 });
@@ -568,4 +569,16 @@ test('once a split review is final and archived, its schemas are removed and its
   assert.equal(externalOf(join(r.f.root, 'batches', r.open.runId, 'external.json'), r.open.runId, true, JSON.parse(r.f.read(`batches/${r.open.runId}/reviews.json`)).entries).external.problem, undefined, 'the archive alone shows both calls answered, whatever the product holds later');
   assert.deepEqual(readdirSync(join(r.f.root, 'reviews/external', r.open.runId, 'code-1')).sort(),
     ['first-p1-last.json', 'first-p1.jsonl', 'first-p1.stderr', 'first-p2-last.json', 'first-p2.jsonl', 'first-p2.stderr', 'first-parts.json']);
+});
+
+test('in a split review the PM accepts a kept finding of one call and an unanswered one of another, and the saved answers still give that verdict', async t => {
+  const r = await contestable(t, [continued(THREAD, ['kept']), FAILED]), objected = await objectedWith(r, 1, 2);
+  assert.match(objected.second.answers[0], new RegExp(`^${highOf(1)} kept: `)); assert.match(objected.second.answers[1], new RegExp(`^${highOf(2)} unanswered: not obtained: `));
+  assert.ok(objected.next.includes(`--accept ${highOf(1)} --accept ${highOf(2)}`), objected.next);
+  const final = await r.judge([highOf(1), highOf(2)]);
+  finalAs(final, 'second-answer');
+  assert.deepEqual(r.results(), [[highOf(1), 'accepted-by-author'], [highOf(2), 'accepted-by-author']]);
+  assert.deepEqual(r.f.lines('reviews/findings.jsonl').map(line => line.contested), ['kept', 'unanswered']);
+  const { external } = externalOf(join(r.f.root, EXTERNAL_FILE), r.open.runId, true, verdictsOf(r.f.root, r.open.runId), JSON.parse(r.f.read(VERDICTS_FILE)).reviews);
+  assert.equal(external.problem, undefined);
 });

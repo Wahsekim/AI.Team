@@ -312,3 +312,15 @@ test('a resume reached partway through the walk that names an unrejected saved p
   assert.deepEqual(required(f), { 'US-03': ['security', 'code'] });
   quoted(f.brief('security').brief, { ticket: 'US-02', id: 'S-US-02-1' });
 });
+
+test('a kept finding the PM accepted requires its reviewer again, with the reviewer\'s last word, and waits for no owner', async t => {
+  const f = live(t), one = await heldOnce(f, () => {
+    const transcript = sealFailing(f, 'security', 'US-01', SECRET);
+    const objected = objectReview({ ...f.common, reviewer: 'security', objection: { contested: [contest('S-US-01-1', { evidence: [{ path: PATH, lines: [1, 1] }] })] } });
+    continueWith(transcript, objected.message, answerOf(objected, [{ id: 'S-US-01-1', answer: 'kept', reason: 'the literal matches a live token format' }]));
+    assert.deepEqual(f.judge('security', transcript, undefined, ['S-US-01-1']).tickets.map(item => item.verdict), ['rejected']);
+  });
+  await resumeIn(f, 'US-02', one.held);
+  assert.deepEqual(required(f), { 'US-02': ['security', 'code'] });
+  quoted(f.brief('security').brief, { id: 'S-US-01-1', result: 'accepted-by-author', lastWord: 'the literal matches a live token format' });
+});

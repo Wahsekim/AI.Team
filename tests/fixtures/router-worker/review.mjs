@@ -32,7 +32,7 @@ export function live(t, { commands = COMMANDS, blank = false } = {}) {
     before: (batch, extra = {}) => beforeBatch({ ...common, batch, runner: passing, ...extra }),
     brief: (reviewer, tickets) => reviewBrief({ ...common, reviewer, ...(tickets ? { tickets } : {}) }),
     judge: (reviewer, transcript, report, accept) => judgeReview({ ...common, reviewer, transcript, projectsRoot, ...(report ? { report } : {}), ...(accept ? { accept } : {}) }),
-    noAnswer: (reviewer, reason) => recordNoAnswer({ ...common, reviewer, reason, projectsRoot }),
+    noAnswer: (reviewer, reason, accept) => recordNoAnswer({ ...common, reviewer, reason, projectsRoot, ...(accept ? { accept } : {}) }),
     resolve: () => resolveBatch(common),
     commit: (notVerified, extra = {}) => commitBatch({ ...common, notVerified, ...extra }), state: () => readBoundary(f.root)?.state, ledger: () => f.read('pm-decisions.md'),
     lines: file => existsSync(join(f.root, file)) ? f.read(file).split('\n').filter(Boolean).map(line => JSON.parse(line)) : [] };

@@ -15,7 +15,7 @@ const WAYS = Object.freeze({
     'contest it once:', line(root, 'review', '--object', 'OBJECTION.json', '--reviewer', reviewer), 'or accept it: resolve then holds each rejected ticket'] },
   amber: { past: ['finish'], resolve: true, may: ({ verdicts }) => [
     `an AMBER holds no ticket and cannot be contested: the ticket will be committed. Decide what to do with the concern (\`finding\` in ${verdicts})`] },
-  objected: { past: [], resolve: false, may: ({ reviewer, external, root }) => ['your one objection is made. Get the second answer and judge it; resolve refuses until then:',
+  objected: { past: [], resolve: false, may: ({ reviewer, external, root }) => ['your one objection is made. Get the second answer, read it and judge it, with --accept <id> for each finding kept or unanswered that you accept; resolve refuses until then:',
     `${line(root, 'review', '--reviewer', reviewer)}${external ? '' : ' --transcript "<path of the transcript of the same reviewer agent>"'}`] },
   'no-verdict': { past: [], resolve: false, may: ({ reviewer, root }) => ['no verdict yet: dispatch its brief unless you have (close prints the prompt again), and give the agent\'s id. If no answer came, this, then close, which makes the next brief:',
     `${line(root, 'review', '--reviewer', reviewer)} --no-answer "<reason>"`] },

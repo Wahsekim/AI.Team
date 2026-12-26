@@ -6,9 +6,9 @@ import { plain, BATCH_FILE } from './batch-files.mjs';
 import { openBatch, Refusal } from './batch-record.mjs';
 import { causeOf } from './kit-error.mjs';
 import { inReview, lockedIn, changedSince } from './review-judge.mjs';
-import { keptOf, firstOf, completeOpen } from './review-dialogue.mjs';
+import { ACCEPTS, keptOf, keepUnsent, firstOf, completeOpen } from './review-dialogue.mjs';
 import { objectReview } from './review-objection.mjs';
-import { finish, addedOf, acceptedOf } from './review-answer.mjs';
+import { finish, addedOf, acceptedOf, openIn, shownAnswers } from './review-answer.mjs';
 import { leased, partsTranscript } from './review-route.mjs';
 import { firstProblem, splitSecond } from './review-split.mjs';
 import { routedSetting, platformProblem } from './external-setting.mjs';
@@ -88,11 +88,15 @@ const streamOf = path => {
   try { const bytes = readFileSync(path); return { answerTranscript: { file: path, bytes: bytes.length, digest: bytesDigest(bytes) } }; } catch { return {}; }
 };
 
-// Decision 10 at once: the objected review finalized with every contested finding escalated, under the judging claim.
-const unavailable = (instance, options, how) => lockedIn(instance, () => {
-  const context = inReview(options), done = completeOpen({ ...context, reviewer: options.reviewer });
-  return done ?? (need(context.state === 'objected', `${options.reviewer}'s review has no objection waiting for its second answer`), finish(context, options.reviewer, 'no-second-answer', how));
-});
+// The settled second answer as finalTickets takes it, for the PM to read before it judges.
+function heard(external, options, { reason, missing, results }) {
+  if (reason) return { unavailable: `not obtained: ${reason}`, ...(missing ? { missing } : {}) };
+  const { kept, brief } = inReview(options), split = isSplit(external) ? splitNow(external) : null;
+  if (split) return splitSecond({ split, brief, first: external.first, record: kept.reviews[options.reviewer] });
+  if (isSplit(external)) return { unavailable: `not obtained: ${LOST}` };
+  const [{ result }] = results;
+  return result.outcome === 'answered' ? { answers: result.message.answers, added: addedOf(result.message, brief) } : { unavailable: unobtained(result) };
+}
 
 // The objections whose continuation was entered; only continueCall launches.
 const continuing = new WeakSet();
@@ -142,17 +146,17 @@ function secondSaid(results, split) {
 }
 
 // review --object: objectReview's result alone unless the first answer was external; then the objection, the second call and
-// its settlement, or the review finalized at once when nothing can be sent, all under one lease.
+// its settlement, or the reason nothing could be sent kept with the review, all under one lease. Judging is left to the PM.
 export async function objectExternal({ teamRoot, instanceRoot, reviewer, objection, testOnly = {} }) {
   const options = { teamRoot, instanceRoot, reviewer };
   let external, split = null;
   try { external = externalOf(options); } catch (error) { return refused(error, 'The objection could not be recorded'); }
   if (!external) return objectReview({ ...options, objection });
   const { instance, batch, ids } = external;
-  const next = `The objection went to the external reviewer's thread; nothing is sent by hand. Judge its second answer with: ${JUDGE(reviewer)} [--accept <id> ...], where --accept takes a HIGH finding first raised in that answer`;
-  const notLaunched = `The objection is recorded and nothing was sent to the external reviewer. Judge with: ${JUDGE(reviewer)}, which escalates each contested finding as not obtained`;
-  const unsettled = `The objection is recorded and may have reached the external reviewer, since the kit failed after it started the continuation. Judge with: ${JUDGE(reviewer)}`;
-  const refusedBefore = `The objection is recorded and nothing was sent to the external reviewer, since the kit refused the continuation before it started it. Judge with: ${JUDGE(reviewer)}, which escalates each contested finding`;
+  const next = `The objection went to the external reviewer's thread; nothing is sent by hand. Judge its second answer with: ${JUDGE(reviewer)}. A HIGH finding of it you do not accept goes to the owner`;
+  const notLaunched = `The objection is recorded and nothing was sent to the external reviewer. Judge with: ${JUDGE(reviewer)} [--accept <id> ...], which escalates each contested finding you do not accept as not obtained`;
+  const unsettled = `The objection is recorded and may have reached the external reviewer, since the kit failed after it started the continuation. Judge with: ${JUDGE(reviewer)} [--accept <id> ...]${ACCEPTS}`;
+  const refusedBefore = `The objection is recorded and nothing was sent to the external reviewer, since the kit refused the continuation before it started it. Judge with: ${JUDGE(reviewer)}, which escalates each contested finding you do not accept`;
   // continueCall records the launch with its start before the spawn; a refusal before it settles a call with no start.
   // Once it was entered, a recorded start, or a state that cannot be read, may have been sent.
   const launched = () => { try { return (split ? splitOf(instance, ids).seconds : [callOf(instance, ids, 'second')]).some(call => call?.startedAt !== undefined); } catch { return true; } };
@@ -163,9 +167,11 @@ export async function objectExternal({ teamRoot, instanceRoot, reviewer, objecti
       if (objected.errors) return objected;
       try {
         const sent = await continued({ external, split, options, objection, objected, messages: parts ?? [{ contested: objected.contested, message: objected.message }], testOnly });
-        if (sent.results) return { ...objected, second: secondSaid(sent.results, split), next: launched() ? next : refusedBefore };
-        const verdict = unavailable(instance, options, { unavailable: `not obtained: ${sent.reason}`, missing: sent.missing });
-        return { ...objected, second: { outcome: 'not-obtained', detail: sent.reason }, verdict, next: verdict.next };
+        const how = heard(external, options, sent), answers = shownAnswers(objected.contested, how), open = [...openIn(objected.contested, how), ...(how.added ?? []).map(finding => finding.id)];
+        const accepting = open.length ? `. To accept a finding, which rejects its ticket, name it: ${JUDGE(reviewer)} ${open.map(id => `--accept ${id}`).join(' ')}` : '';
+        if (sent.results) return { ...objected, second: { ...secondSaid(sent.results, split), answers }, next: (launched() ? next : refusedBefore) + accepting };
+        lockedIn(instance, () => keepUnsent(instance, waiting(options).kept, reviewer, how));
+        return { ...objected, second: { outcome: 'not-obtained', detail: sent.reason, answers }, next: refusedBefore + accepting };
       } catch (error) {
         const reached = continuing.has(objected) && launched();
         return { ...objected, second: { outcome: reached ? 'unsettled' : 'not-launched', detail: causeOf(error) }, next: reached ? unsettled : notLaunched };
@@ -180,10 +186,11 @@ const judgeSplit = (external, options, accept) => lockedIn(external.instance, ()
   const { instance, batch, ids, first } = external, { reviewer } = options, now = inReview(options), done = completeOpen({ ...now, reviewer });
   if (done) return done;
   need(now.state === 'objected', `${reviewer}'s review has no objection waiting for its second answer`);
-  const split = splitNow(external);
-  if (!split) { acceptedOf(accept, []); return finish(now, reviewer, 'no-second-answer', { unavailable: `not obtained: ${LOST}` }); }
+  const { unsent } = now.kept.reviews[reviewer], split = unsent ? null : splitNow(external);
+  if (!split) return finish(now, reviewer, 'no-second-answer', { ...(unsent ?? { unavailable: `not obtained: ${LOST}` }), accept });
   split.seconds.forEach((earlier, i) => { if (earlier) earlierResult({ instance, ids: { ...ids, part: i + 1 }, kind: 'second', earlier }); });
-  const { parts, answers, added, missing } = splitSecond({ split, brief: now.brief, first, record: now.kept.reviews[reviewer] }), accepted = acceptedOf(accept, added);
+  const { parts, answers, added, missing } = splitSecond({ split, brief: now.brief, first, record: now.kept.reviews[reviewer] });
+  acceptedOf(accept, now.kept.reviews[reviewer].objection.contested, { answers, added, missing });
   const answered = parts.filter(item => !item.why);
   if (answered.length) unchanged(external, now.brief, answered.map(item => split.seconds[item.part - 1]));
   const index = parts.map(({ part, tickets, contested, why, result }) => {
@@ -191,7 +198,7 @@ const judgeSplit = (external, options, accept) => lockedIn(external.instance, ()
     return { part, tickets, findings: contested, ...(stream ? { stream } : {}) };
   });
   const answerTranscript = index.some(item => item.stream) ? partsTranscript(reviewPaths({ instance, ...ids }).secondParts, { schemaVersion: 1, stage: 'external-second-parts', ...ids, briefDigest: now.brief.briefDigest, parts: index }) : undefined;
-  return finish(now, reviewer, answered.length ? 'second-answer' : 'no-second-answer', { answers, added, accept: accepted, missing, ...(answerTranscript ? { answerTranscript } : {}) });
+  return finish(now, reviewer, answered.length ? 'second-answer' : 'no-second-answer', { answers, added, accept, missing, ...(answerTranscript ? { answerTranscript } : {}) });
 });
 
 // review with no transcript: the settled continuation judged once. A recorded call never settled is settled as stopped by
@@ -211,11 +218,10 @@ export async function judgeExternalSecond({ teamRoot, instanceRoot, reviewer, ac
         const now = inReview(options), done = completeOpen({ ...now, reviewer });
         if (done) return done;
         need(now.state === 'objected', `${reviewer}'s review has no objection waiting for its second answer`);
-        const added = result?.outcome === 'answered' ? addedOf(result.message, now.brief) : [], accepted = acceptedOf(accept, added);
-        if (!result) return finish(now, reviewer, 'no-second-answer', { unavailable: NOT_LAUNCHED });
-        if (result.outcome !== 'answered') return finish(now, reviewer, 'no-second-answer', { unavailable: unobtained(result), ...streamOf(paths.second.stream) });
+        if (!result) return finish(now, reviewer, 'no-second-answer', { unavailable: NOT_LAUNCHED, ...now.kept.reviews[reviewer].unsent, accept });
+        if (result.outcome !== 'answered') return finish(now, reviewer, 'no-second-answer', { unavailable: unobtained(result), accept, ...streamOf(paths.second.stream) });
         unchanged(external, now.brief, [callOf(instance, ids, 'second')]);
-        return finish(now, reviewer, 'second-answer', { answers: result.message.answers, added, accept: accepted, ...judgedStream(reviewer, result) });
+        return finish(now, reviewer, 'second-answer', { answers: result.message.answers, added: addedOf(result.message, now.brief), accept, ...judgedStream(reviewer, result) });
       });
     });
   } catch (error) { return refused(error, 'The second answer could not be judged'); }
