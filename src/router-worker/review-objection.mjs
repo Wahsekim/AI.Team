@@ -117,7 +117,7 @@ export function objectReview({ teamRoot, instanceRoot, reviewer, objection, leas
       appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} REVIEW ${batch.runId} ${reviewer} OBJECTED: ${ids.join(', ')}.\n`);
       const agent = basename(record.seal.transcript.file).replace(/^agent-|\.jsonl$/g, '');
       return { stage: 'review-objected', runId: batch.runId, reviewer, contested: ids, objectionDigest, file, message, ...(split ? { parts: split } : {}),
-        next: `Send the message in ${file}, unchanged and alone, to the same reviewer agent (${agent}) with SendMessage. When it has answered, judge the answer with: rw-batch.mjs review --reviewer ${reviewer} --transcript ${record.seal.transcript.file} --instance <instance-root>; if no answer comes, record that with review --no-answer "<reason>". Either way each contested finding the reviewer does not withdraw or lower goes to the owner` };
+        next: `Send the message in ${file}, unchanged and alone, to the same reviewer agent (${agent}) with SendMessage. When it has answered, judge the answer with: rw-batch.mjs review --reviewer ${reviewer} --transcript ${record.seal.transcript.file} --instance <instance-root>; if no answer comes, record that with review --no-answer "<reason>". Read its answer before you judge it, since judging is final: add --accept <id> for each contested finding it kept, or did not answer, that you accept, which rejects the ticket. Any other finding it does not withdraw or lower goes to the owner` };
     });
   } catch (error) { return { errors: [{ code: 'OBJECTION_REFUSED', field: 'objection', reason: error instanceof Refusal ? error.message : `The objection could not be recorded: ${error?.code ?? error?.message}` }] }; }
 }

@@ -449,9 +449,12 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   quoted path outside the snapshot refuses it), and continues the first
   call's thread once with that message, for up to the frozen
   `timeoutSeconds`. The call is settled in `rw-batch-external.json` under
-  `<reviewer>-<attempt>-second` and the review stays `objected`. A changed
-  snapshot or a refused message finalizes the review at once as
-  `no-second-answer`, with nothing sent. `review --reviewer R --instance
+  `<reviewer>-<attempt>-second` and the review stays `objected`. With a changed
+  snapshot or a refused message nothing is sent, the reason is kept in the
+  review's state (`unsent`), and the review stays `objected` too. The command
+  prints the answer to each contested finding on one line (`second.answers`),
+  and in `next` the judging command with `--accept` for each one kept or
+  unanswered. `review --reviewer R --instance
   <root> [--accept <id> ...]`, with no transcript, then judges the settled
   call under the same lease: an answer the adapter accepted finishes as
   `second-answer` exactly as an internal one, after the same checks as a
@@ -460,7 +463,7 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   frozen content, and the stream still begins with the bytes the adapter
   judged); otherwise it refuses and records nothing; any other result finishes as `no-second-answer` with its
   reason (`not obtained`, `invalid` or `continuation refused`), so every
-  contested finding is escalated. The final entry keeps the second stream as
+  contested finding the PM does not accept is escalated. The final entry keeps the second stream as
   `answerTranscript`: for an accepted answer, the length and digest of the
   bytes the adapter judged. A call stopped by a kill is settled as not
   obtained, also by any routed `review-brief` that runs first, without a
@@ -481,23 +484,24 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   - The command prints `partly-answered` when some continuations answered and
     others did not. A message that may not leave is recorded as a failed
     continuation with its reason, and the others are still sent. When none may
-    leave, the review is finalized at once.
+    leave, the review waits for the PM to judge it.
   - Before any launch, each call whose recorded session another call also names
     is refused. In any review, a first call whose recorded session is not the
     thread its seal names is refused too. Nothing is sent for a refused call, and
-    its contested findings are escalated as `continuation refused`. When the
+    its contested findings are unanswered as `continuation refused`. When the
     call's message may not leave either, the message's reason is recorded, and
-    they are escalated as `not obtained`.
+    they are unanswered as `not obtained`.
   - Each saved answer is validated against its own call's findings, digest and
     tickets when it is judged, and again at `settle`. A continuation that failed,
     was stopped or never launched, or whose answer is malformed, leaves its own
-    findings escalated with its own reason. The other answers stand, and the
+    findings unanswered with its own reason. The PM accepts them with `--accept`,
+    and one it does not name is escalated. The other answers stand, and the
     review finishes as `second-answer` when at least one does. `answerTranscript`
     is then `second-parts.json`, a sealed file that names each stream.
   - When the claim is lost, alone or with the whole `rw-batch-external.json`, or
     was superseded, or a saved first answer no longer passes, the objection is
-    recorded, nothing is sent, and every contested finding is escalated as not
-    obtained. `review` does the same when this happens after the continuations.
+    recorded, nothing is sent, and every contested finding the PM does not
+    accept is escalated as not obtained. `review` does the same when this happens after the continuations.
 - **Accounting** (decision 23). Settle reads the archived `external.json`
   of a batch frozen with routing on, and no such file otherwise.
   A verdict the external reviewer gave is a `reviews[]` row with `provider:

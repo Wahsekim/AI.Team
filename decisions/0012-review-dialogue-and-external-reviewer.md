@@ -1,7 +1,7 @@
 # ADR 0012: One objection round in a batch review, and an external reviewer
 
 Date: 2026-12-16
-Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; decisions 19 to 21 amended by the owner on 2026-12-16 (reviewer boundary); decisions 18, 19 and 22 amended by the owner on 2026-12-17 (restart, credential, launch, continuity); decisions 19, 20, 22 and 24 amended by the owner on 2026-12-18 (read confinement, flagged files); decisions 18, 20 and 24 amended by the owner on 2026-12-24 (content scan withdrawn); decision 18 amended by the owner on 2026-12-25 (every rule of a ticket not checked); decisions 17, 18, 21 and 22 amended by the owner on 2026-12-25 (a `code` review in several calls); decision 15 amended by the owner on 2026-12-26 (default of `maxPromptBytes`); build rows 1 to 6 are merged, row 7 is not built, and the release flag of decision 16 is on since 2026-12-18, when the owner decided to release before the evidence of decision 24 is complete (PR #275))
+Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; decisions 19 to 21 amended by the owner on 2026-12-16 (reviewer boundary); decisions 18, 19 and 22 amended by the owner on 2026-12-17 (restart, credential, launch, continuity); decisions 19, 20, 22 and 24 amended by the owner on 2026-12-18 (read confinement, flagged files); decisions 18, 20 and 24 amended by the owner on 2026-12-24 (content scan withdrawn); decision 18 amended by the owner on 2026-12-25 (every rule of a ticket not checked); decisions 17, 18, 21 and 22 amended by the owner on 2026-12-25 (a `code` review in several calls); decision 15 amended by the owner on 2026-12-26 (default of `maxPromptBytes`); decisions 9 and 10 amended on 2026-12-26 (the author accepts a kept finding); build rows 1 to 6 are merged, row 7 is not built, and the release flag of decision 16 is on since 2026-12-18, when the owner decided to release before the evidence of decision 24 is complete (PR #275))
 
 ## Context
 
@@ -107,13 +107,14 @@ with report schema version 1 and no objection.
    | HIGH | No objection | None | `accepted-by-author`: rejects the ticket (ADR 0011 decision 14) |
    | HIGH | Objects | Withdrawn | `withdrawn`: cleared |
    | HIGH | Objects | Lowered | `lowered`: a LOW the PM decides |
-   | HIGH | Objects | Kept | `escalated` |
-   | HIGH | Objects | Invalid, absent or unavailable | `escalated` as unresolved |
+   | HIGH | Objects | Kept | The author accepts it (`accepted-by-author`) or sends it to the owner (`escalated`) |
+   | HIGH | Objects | Invalid, absent or unavailable | The author accepts it (`accepted-by-author`) or sends it to the owner (`escalated` as unresolved) |
    | HIGH, several | Objects to some | Any | Each uncontested HIGH is `accepted-by-author` |
    | HIGH | Objects | Carries a new HIGH | The new HIGH is admitted: the author accepts it (`accepted-by-author`) or sends it to the owner (`escalated`). There is never a third answer |
 
 10. **No second answer.** A missing, invalid or unavailable second answer
-    leaves each contested HIGH `escalated` as unresolved. No other reviewer
+    leaves each contested HIGH `escalated` as unresolved, unless the author
+    accepts it (`accepted-by-author`). No other reviewer
     answers in its place: an internal reviewer never continues an external
     reviewer's conversation, and no new agent is dispatched for it.
 11. **Outcome per ticket.** For one reviewer: any `escalated` finding holds the
@@ -801,6 +802,33 @@ goes to the owner), and were not put to the owner one by one.
   rule that rests on them.
 - **Why.** Two of six external `code` reviews were refused because one defect
   failed two rules and was reported as one finding.
+
+## Amendment of decisions 9 and 10 (2026-12-26)
+
+- **What changed.** After the second answer the PM chooses for each contested
+  HIGH finding the reviewer kept, or left without a usable answer: accept it,
+  or send it to the owner. Before, each of them went to the owner.
+- **How.** The PM names the finding with `--accept` in the command that judges
+  the second answer, as it names a HIGH first raised in that answer. A finding
+  it does not name is `escalated`, as before.
+- **Refused.** The list takes no finding that was withdrawn or lowered, none
+  that was not contested, and no unknown id. `--no-answer` is refused while the
+  reviewer's transcript holds a valid second answer, which could hold a new HIGH
+  finding. Nothing is then recorded.
+- **Record.** The result is `accepted-by-author`. Beside it stand `contested`
+  (`kept` or `unanswered`) and the rationale of decision 12, as an escalated
+  finding carries it. Records made before this change read as before.
+- **What the PM sees.** `review --object` prints the external reviewer's
+  answer to each contested finding on one line, and the command that accepts
+  the open ones. When nothing can be sent, the review now stays `objected`
+  until the PM judges it. It was finalized at once before.
+- **Unchanged.** Decision 11 stands: an accepted finding rejects its ticket,
+  and one `escalated` finding holds it for the owner. There is no third
+  answer. `abort` accepts nothing. A ticket already held for the owner is not
+  reopened.
+- **Why.** A PM that agreed with the reviewer's reason could not say so. The
+  ticket then waited for the owner, while a finding never contested only
+  rejected it.
 
 ## Review
 

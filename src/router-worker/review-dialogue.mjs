@@ -26,6 +26,7 @@ export const EVENTS = {
   abort: [['provisional', 'objected'], 'final'],
 };
 const ANSWERED = { withdrawn: 'withdrawn', lowered: 'lowered', kept: 'escalated' };
+export const ACCEPTS = ', where --accept takes a contested finding kept or unanswered, or a HIGH finding first raised in that answer; any other of them goes to the owner';
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
 const exists = path => Boolean(lstatSync(path, { throwIfNoEntry: false }));
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
@@ -58,7 +59,7 @@ export function entered(kept, reviewer, event, fields = {}) {
 // Decisions 9 and 11: each HIGH finding's result, and the ticket's verdict for this reviewer. `contested`: the ids objected to;
 // `answers`: the second answer's, or null when there is none and `unavailable` says why; `missing`: for a
 // split review, why by contested id, for the ids no call answered; `added`: the HIGH findings first raised
-// in the second answer; `accept`: those of them the PM accepts, the others go to the owner. `answerTranscript`: the external
+// in the second answer; `accept`: those of them, and of the contested findings kept or unanswered, the PM accepts, the others go to the owner. `answerTranscript`: the external
 // reviewer's second stream, which a contested finding's rationale names beside the first (decision 12).
 export function finalTickets(first, { contested = [], answers = null, added = [], accept = [], unavailable = null, missing = {}, transcript, answerTranscript }) {
   const key = { runId: first.runId, reviewer: first.reviewer, briefAttempt: first.briefAttempt };
@@ -66,7 +67,9 @@ export function finalTickets(first, { contested = [], answers = null, added = []
     const own = (item.findings ?? []).map(finding => {
       if (!contested.some(id => same(id, finding.id))) return { ...finding, result: 'accepted-by-author' };
       const answer = answers?.find(entry => same(entry.id, finding.id)), result = answer ? ANSWERED[answer.answer] : 'escalated';
-      return { ...finding, result, ...(result === 'escalated' ? { rationale: { summary: finding.summary, reason: answer ? answer.reason : missing[finding.id] ?? unavailable, transcript, ...(answerTranscript ? { answerTranscript } : {}) } } : {}) };
+      if (result !== 'escalated') return { ...finding, result };
+      const accepted = accept.some(id => same(id, finding.id));
+      return { ...finding, result: accepted ? 'accepted-by-author' : result, ...(accepted ? { contested: answer ? 'kept' : 'unanswered' } : {}), rationale: { summary: finding.summary, reason: answer ? answer.reason : missing[finding.id] ?? unavailable, transcript, ...(answerTranscript ? { answerTranscript } : {}) } };
     });
     const fresh = added.filter(finding => same(finding.ticket, item.id)).map(finding => {
       const result = accept.some(id => same(id, finding.id)) ? 'accepted-by-author' : 'escalated';
@@ -130,6 +133,12 @@ export function finalize({ instance, batch, after, kept, reviewer, event, answer
   return complete({ instance, batch, after, kept: next, reviewer, keptAt });
 }
 
+// Nothing could be sent for the objection: `unsent` ({ unavailable, missing }) stays with the review until it is finalized, as its reason.
+export function keepUnsent(instance, kept, reviewer, unsent) {
+  const { digest: _, ...was } = kept.reviews[reviewer];
+  writeKept(instance, { ...kept, reviews: { ...kept.reviews, [reviewer]: sealed({ ...was, unsent }) } });
+}
+
 // Taken before the judging claim, never under it: the command waited for may need that claim to end.
 export function underLease(instance, productRoot, run, { waitMs = HOLDER_WAIT_MS } = {}) {
   const taken = acquireLease({ teamRoot: instance, productRoot, command: true, waitMs });
@@ -145,13 +154,13 @@ export function settleOpen({ instance, batch, after, cause, ready = () => {}, ke
   const settle = () => lockedIn(instance, () => {
     const reviewers = batch.review.reviewers, done = reviewers.map(reviewer => completeOpen({ instance, batch, after, reviewer, keptAt })).filter(Boolean);
     const kept = keptOf(instance, batch.runId, keptAt), waiting = reviewers.find(reviewer => reviewStateOf(kept, reviewer) === 'objected');
-    const judging = waiting && firstOf(kept, waiting)?.provider === 'codex' ? `rw-batch.mjs review --reviewer ${waiting} --instance <instance-root> [--accept <id> ...], where --accept takes a HIGH finding first raised in that answer`
-      : `rw-batch.mjs review --reviewer ${waiting} --transcript ${plain(kept.reviews[waiting]?.seal.transcript.file)} --instance <instance-root>, or record that none came with: rw-batch.mjs review --no-answer "<reason>" --reviewer ${waiting} --instance <instance-root>`;
+    const judging = waiting && firstOf(kept, waiting)?.provider === 'codex' ? `rw-batch.mjs review --reviewer ${waiting} --instance <instance-root> [--accept <id> ...]${ACCEPTS}`
+      : `rw-batch.mjs review --reviewer ${waiting} --transcript ${plain(kept.reviews[waiting]?.seal.transcript.file)} --instance <instance-root> [--accept <id> ...], or record that none came with: rw-batch.mjs review --no-answer "<reason>" --reviewer ${waiting} --instance <instance-root> [--accept <id> ...]${ACCEPTS}`;
     need(cause === 'abort' || !waiting, `${waiting}'s review has an objection waiting for its second answer. Judge it with: ${judging}`);
     const open = reviewers.filter(reviewer => ['provisional', 'objected'].includes(reviewStateOf(kept, reviewer)));
     if (open.length) ready();
     for (const reviewer of open)
-      done.push(finalize({ instance, batch, after, kept: keptOf(instance, batch.runId, keptAt), reviewer, keptAt, event: cause === 'abort' ? 'abort' : 'resolve', unavailable: 'not obtained: the batch was aborted before the second answer was judged' }));
+      done.push(finalize({ instance, batch, after, kept: keptOf(instance, batch.runId, keptAt), reviewer, keptAt, event: cause === 'abort' ? 'abort' : 'resolve', unavailable: 'not obtained: the batch was aborted before the second answer was judged', ...kept.reviews[reviewer].unsent }));
     return done;
   });
   // abort and the next before do not wait: what they cannot finalize now, a later before does.

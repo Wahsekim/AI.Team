@@ -14,6 +14,7 @@ import { objectExternal, judgeExternalSecond } from '../src/router-worker/review
 import { EXTERNAL_FILE, reviewPaths } from '../src/router-worker/external-call-state.mjs';
 import { DEFAULT_SETTING } from '../src/router-worker/external-setting.mjs';
 import { setupPaths, recordExecutable } from '../src/router-worker/external-setup.mjs';
+import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { removeSnapshot } from '../src/router-worker/external-snapshot.mjs';
 import { briefsOf, verdictsOf } from '../src/router-worker/review-judge.mjs';
 import { VERDICTS_FILE } from '../src/router-worker/batch-files.mjs';
@@ -93,8 +94,7 @@ test('an objection quoting a path outside the snapshot escalates every contested
   } });
   const objected = await r.object(objectionOf(ids(1), KEY));
   assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
-  finalAs(objected.verdict, 'no-second-answer');
-  unresolved(r, objected.verdict, ids(1), /^not obtained: .*outside the snapshot/);
+  unresolved(r, await r.judge(), ids(1), /^not obtained: .*outside the snapshot/);
   assert.equal(r.s.callsOf().length, 1);
 });
 
@@ -208,7 +208,7 @@ test('a new HIGH in the second answer is accepted only with --accept', async t =
   const fresh = `S-US-01-${FRESH}`;
   const r = await sealedExternal(t, { calls: [second(['withdrawn'], { fresh: true })] });
   await r.object(objectionOf(ids(1)));
-  assert.match(refusal(await r.judge(['S-US-01-1'])).reason, /--accept S-US-01-1: not a HIGH finding first raised in a valid second answer; nothing was recorded/);
+  assert.match(refusal(await r.judge(['S-US-01-1'])).reason, /--accept S-US-01-1: neither a contested finding kept or unanswered nor a HIGH finding first raised in a valid second answer; nothing was recorded/);
   assert.equal(r.kept().reviews.security.state, 'objected');
   finalAs(await r.judge(), 'second-answer');
   assert.deepEqual(r.results(), [['S-US-01-1', 'withdrawn'], [fresh, 'escalated']]);
@@ -254,7 +254,7 @@ test('a snapshot that changed since the first answer is not continued and every 
   const r = await sealedExternal(t, { calls: [second(['withdrawn'])] });
   chmodSync(r.paths.snapshot, 0o755); writeFileSync(join(r.paths.snapshot, 'added.js'), '// added after the first answer\n');
   const objected = await r.object(objectionOf(ids(1)));
-  unresolved(r, objected.verdict, ids(1), /^not obtained: .*snapshot/);
+  unresolved(r, await r.judge(), ids(1), /^not obtained: .*snapshot/);
   assert.equal(r.s.callsOf().length, 1);
 });
 
@@ -382,7 +382,7 @@ test('a review record that cannot be trusted is reported by review with no trans
 test('on a platform with no reviewer profile, the continuation is not launched: every contested finding escalates and names the platform', async t => {
   const r = await sealedExternal(t, { calls: [second(['withdrawn'])] });
   const objected = await objectExternal({ ...r.f.common, reviewer: 'security', objection: objectionOf(ids(1)), testOnly: { ...r.testOnly, platform: 'linux' } });
-  unresolved(r, objected.verdict, ids(1), /^not obtained: .*linux/);
+  unresolved(r, await r.judge(), ids(1), /^not obtained: .*linux/);
   assert.equal(r.s.callsOf().length, 1);
   assert.equal(r.state().calls['security-1-second'], undefined, 'no continuation is recorded');
 });
@@ -402,7 +402,7 @@ test('an objection quoting a path left out by another spelling, once the file is
     rmSync(join(r.f.product, file));
     const objected = await r.object(objectionOf(ids(1), alias));
     assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
-    unresolved(r, objected.verdict, ids(1), /^not obtained: .*outside the snapshot: .*canonical form/);
+    unresolved(r, await r.judge(), ids(1), /^not obtained: .*outside the snapshot: .*canonical form/);
     assert.equal(r.s.callsOf().length, 1, alias);
   }
 });
@@ -416,7 +416,7 @@ test('an objection quoting a verification run whose output holds an absolute pat
   const objected = await r.object({ contested: [contest(ids(1)[0], { evidence: [{ run: 'architect-1-1' }] })] });
   assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
   assert.equal(objected.message.includes(planted), true, 'the objection quotes a run the first payload did not hold');
-  unresolved(r, objected.verdict, ids(1), /^not obtained: EXPOSURE: the objection message line \d+: absolute-path/);
+  unresolved(r, await r.judge(), ids(1), /^not obtained: EXPOSURE: the objection message line \d+: absolute-path/);
   assert.equal(r.s.callsOf().length, 1);
 });
 
@@ -425,7 +425,7 @@ test('an objection whose sealed manifest lost its list of paths left out launche
   delete state.claims['security-1'][0].manifest.leftOut;
   writeFileSync(file, JSON.stringify(state, null, 2) + '\n');
   const objected = await r.object(objectionOf(ids(1)));
-  unresolved(r, objected.verdict, ids(1), /^not obtained: .*manifest/);
+  unresolved(r, await r.judge(), ids(1), /^not obtained: .*manifest/);
   assert.equal(r.s.callsOf().length, 1);
 });
 
@@ -437,4 +437,62 @@ for (const ending of ['', 'exit 128']) test(`no result, record or terminal line 
   assert.equal(JSON.parse(result).second?.outcome, 'answered', result);
   finalAs(await r.judge(), 'second-answer');
   for (const held of [result, terminal, ...[EXTERNAL_FILE, VERDICTS_FILE, 'reviews/findings.jsonl'].map(r.f.read)]) assert.equal(held.includes('PRINTED-BY-GIT'), false, held.slice(0, 600));
+});
+
+test('the objection shows each contested finding\'s answer, and the PM accepts the kept one by the line it prints', async t => {
+  const r = await sealedExternal(t, { high: 'highs', calls: [second(['withdrawn', 'lowered', 'kept'])] });
+  const objected = await r.object(objectionOf(ids(3)));
+  assert.deepEqual(objected.second.answers, ['S-US-01-1 withdrawn: the reviewer withdrawn it', 'S-US-01-2 lowered: the reviewer lowered it', 'S-US-01-3 kept: the reviewer kept it']);
+  assert.match(objected.next, /review --reviewer security --instance <instance-root> --accept S-US-01-3(?! --accept)/);
+  assert.match(objected.next, /review --reviewer security --instance <instance-root>[.;]/, 'the form without it stands beside');
+  assert.match(refusal(await r.judge(ids(1))).reason, /--accept S-US-01-1: .*nothing was recorded/);
+  const judged = await r.judge(['S-US-01-3']);
+  finalAs(judged, 'second-answer');
+  assert.deepEqual(r.results(), [['S-US-01-1', 'withdrawn'], ['S-US-01-2', 'lowered'], ['S-US-01-3', 'accepted-by-author']]);
+  assert.deepEqual(judged.tickets.map(item => [item.id, item.verdict]), [['US-01', 'rejected']]);
+  assert.deepEqual(r.f.lines('reviews/escalations.jsonl'), []); assert.equal(existsSync(join(r.f.root, 'owner-todo.json')), false);
+  const line = r.f.lines('reviews/findings.jsonl')[2];
+  assert.equal(line.contested, 'kept'); assert.equal(line.rationale.reason, 'the reviewer kept it'); assert.equal(line.rationale.answerTranscript.file, r.paths.second.stream);
+});
+
+test('a new finding whose id is too long to print is counted beside the accept line, which keeps every other id exact', async t => {
+  const n = '9'.repeat(2200), r = await sealedExternal(t, { high: 'highs', calls: [second(['withdrawn', 'withdrawn', 'kept'], { fresh: n })] }), objected = await r.object(objectionOf(ids(3)));
+  assert.match(objected.next, /--accept S-US-01-3(?! --accept)/);
+  assert.match(objected.next, /1 more finding .*id is too long to print.*rw-batch-external\.json/);
+  assert.ok(objected.next.length < 1200, String(objected.next.length)); assert.ok(objected.second.answers.every(line => line.length < 400));
+  const id = Object.values(r.state().calls).flatMap(call => call.result?.message?.findings ?? []).map(finding => finding.id).find(id => id.endsWith(n));
+  finalAs(await r.judge(['S-US-01-3', id]), 'second-answer');
+  assert.deepEqual(r.results().map(([, result]) => result), ['withdrawn', 'withdrawn', 'accepted-by-author', 'accepted-by-author']);
+});
+
+test('with nothing kept the objection offers no accept line for a contested finding', async t => {
+  const r = await sealedExternal(t, { calls: [second(['withdrawn'])] });
+  assert.doesNotMatch((await r.object(objectionOf(ids(1)))).next, /--accept S-/);
+});
+
+test('a finding whose continuation failed, or was never sent, waits for the PM, who accepts it', async t => {
+  for (const [calls, lose, why] of [[[{ session: true, events: [], exit: 1 }], () => {}, /^not obtained: /],
+    [[second(['withdrawn'])], r => { chmodSync(r.paths.snapshot, 0o755); writeFileSync(join(r.paths.snapshot, 'added.js'), '// added\n'); }, /^not obtained: .*snapshot/]]) {
+    const r = await sealedExternal(t, { calls }); lose(r);
+    const objected = await r.object(objectionOf(ids(1)));
+    assert.match(objected.second.answers[0], /^S-US-01-1 unanswered: not obtained: /);
+    assert.match(objected.next, /--accept S-US-01-1/);
+    assert.equal(r.kept().reviews.security.state, 'objected'); assert.deepEqual(r.results(), []);
+    const judged = await r.judge(ids(1));
+    finalAs(judged, 'no-second-answer');
+    assert.deepEqual(judged.tickets.map(item => item.verdict), ['rejected']);
+    assert.deepEqual(r.results(), [['S-US-01-1', 'accepted-by-author']]);
+    const [line] = r.f.lines('reviews/findings.jsonl');
+    assert.equal(line.contested, 'unanswered'); assert.match(line.rationale.reason, why);
+  }
+});
+
+test('an objection nothing was sent for stops resolve until it is judged, and abort finalizes it with the reason it kept', async t => {
+  const r = await sealedExternal(t, { calls: [second(['withdrawn'])] });
+  chmodSync(r.paths.snapshot, 0o755); writeFileSync(join(r.paths.snapshot, 'added.js'), '// added\n');
+  await r.object(objectionOf(ids(1)));
+  assert.match(refusal(r.f.resolve()).reason, /objection waiting for its second answer.*--accept <id>/);
+  assert.equal(abortBatch(r.f.common).errors, undefined);
+  const [line] = r.f.lines('reviews/findings.jsonl');
+  assert.equal(line.result, 'escalated'); assert.match(line.rationale.reason, /^not obtained: .*snapshot/);
 });

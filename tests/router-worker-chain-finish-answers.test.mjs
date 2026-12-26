@@ -27,6 +27,19 @@ function withdrawn(f, reviewer = 'code', answer = 'withdrawn') {
   continueWith(transcript, made.message, answerOf(made, [{ id: finding.id, answer, reason: 'the value is a placeholder' }])); well(rw(f, 'review', '--reviewer', reviewer, '--transcript', transcript));
 }
 
+test('finish stops for the PM\'s choice while a second answer that keeps a finding waits, accepts nothing itself, and goes on once the PM accepted it', async t => {
+  const { f, runId } = await ready(t); well(rw(f, 'review', '--reviewer', 'code', '--agent', answered(f, HIGH('T-2'))));
+  const { finding, made } = objected(f), transcript = lastOf(f, 'code').transcript.file;
+  continueWith(transcript, made.message, answerOf(made, [{ id: finding.id, answer: 'kept', reason: 'the value is live' }]));
+  for (let again = 0; again < 2; again++) {
+    const run = finish(f, runId); assert.equal(run.status, 2, said(run));
+    assert.match(run.stdout, /STOPPED at review-code \(objected\)[\s\S]*--accept <id>/); assert.equal(pastIn(run), undefined);
+    assert.equal(json(f, 'rw-batch-reviews.json').reviews.code.state, 'objected'); assert.equal(has(f, 'reviews/findings.jsonl'), false);
+  }
+  well(rw(f, 'review', '--reviewer', 'code', '--transcript', transcript, '--accept', finding.id));
+  const run = finish(f, runId); assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /STOPPED at resolve \(held\)/); assert.equal(has(f, 'owner-todo.json') && json(f, 'owner-todo.json').items.some(item => item.title.includes(finding.id)), false);
+});
+
 test('a batch settled early still stops at a HIGH and at an AMBER before resolve, and the objection is still accepted', async t => {
   for (const [why, change] of [['high-finding', HIGH('T-2')], ['amber', AMBER]]) {
     const { f, runId } = await ready(t); unmetered(f);
