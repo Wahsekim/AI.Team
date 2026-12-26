@@ -54,6 +54,19 @@ test('the first-answer validator accepts a schema 2 report with readBeyondPrompt
     assert.notEqual(valid(report), true, what);
 });
 
+test('the first-answer validator holds a LOW finding to the same shape as the internal review, and the schema sent asks for it', t => {
+  const product = productOf(t), valid = firstValidator({ ...briefRecord, lowNamesRule: true }, product), earlier = firstValidator(briefRecord, product);
+  const withLow = (...low) => ({ ...validReport(), items: [{ ...validReport().items[0], low }] }), about = (rule, stillPasses) => ({ concern: 'the token name is generic', rule, stillPasses });
+  const good = withLow(about(RULE, 'this name alone leaks nothing'), about(null, null));
+  conforms(reportSchema, good);
+  assert.equal(valid(good), true);
+  assert.match(valid(withLow(about(RULE, null))), /^REVIEW_RULE_NO_EVIDENCE: Ticket US-01: .*kit\.sec\.secret-in-code/);
+  assert.match(valid(withLow(about('kit.sec.other', 'met'))), /^REVIEW_RULE_UNKNOWN: Ticket US-01: .*kit\.sec\.other/);
+  assert.match(valid({ ...withLow(about(RULE, 'met')), findings: [], items: [{ ...withLow(about(RULE, 'met')).items[0], verdict: 'GREEN' }], rules: [{ ...validReport().rules[0], result: 'not-checked', findings: [] }] }), /REVIEW_RULE_CONFLICT: Ticket US-01: /);
+  assert.match(valid(withLow('the token name is generic')), /^REVIEW_ITEM_MISSING: Ticket US-01: /);
+  assert.equal(earlier(withLow('the token name is generic')), true, 'a brief the earlier kit made asked for lines of text');
+});
+
 const IDS = ['T-1', 'T-2'], RULES = Array.from({ length: 7 }, (_, i) => `kit.sec.rule-${i + 1}`);
 const judgedBy = (t, { ids = IDS, rules = RULES } = {}) => firstValidator({ ...briefRecord, ruleIds: rules, tickets: ids.map(id => ({ ...briefRecord.tickets[0], id })) }, productOf(t));
 const reportOn = (resultOf, { ids = IDS, rules = RULES } = {}) => ({ ...validReport(), findings: [], rules: ids.flatMap(ticket => rules.map((rule, i) => ({ rule, ticket, result: resultOf(ticket, i), file: null, line: null, note: 'looked for it', findings: [] }))),

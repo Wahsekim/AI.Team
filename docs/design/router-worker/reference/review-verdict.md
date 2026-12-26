@@ -120,11 +120,20 @@ offline on transcript fixtures.
   integer, `control.variation` the one nearby variation. A failed rule row
   names its findings' ids in `findings`, and every finding is named by the
   failed rule row of its rule and ticket. Each item lists its LOW findings
-  (an AMBER concern, a remark) in `low`, one line each; `AMBER` lists at
-  least one. Refusal codes besides those below: `REVIEW_FINDING_FIELD`,
+  (an AMBER concern, a remark) in `low`; `AMBER` lists at least one. A LOW
+  finding is `{concern, rule, stillPasses}`: `concern` is one line; `rule` is
+  the id of the rule of the brief it is about, or null when it is about none;
+  `stillPasses` is one line that says why the concern does not fail that rule, and null
+  when `rule` is null. A list in another shape is `REVIEW_ITEM_MISSING`, a
+  `rule` the brief does not hold `REVIEW_RULE_UNKNOWN`, a rule with no
+  `stillPasses` `REVIEW_RULE_NO_EVIDENCE`, and a rule the ticket reports as
+  `not-checked` `REVIEW_RULE_CONFLICT`. A LOW finding may name a failed rule.
+  The brief record carries `lowNamesRule: true`; a report for a brief without
+  it, made by an earlier kit, lists one line of text per LOW finding. Refusal codes besides those below: `REVIEW_FINDING_FIELD`,
   `REVIEW_FINDING_DUPLICATE`, `REVIEW_FINDING_TICKET` (an id naming another
   ticket or reviewer), `REVIEW_FINDING_UNLINKED`, `REVIEW_RULE_UNKNOWN` (a
-  rule row on a ticket or rule the brief does not hold),
+  rule row on a ticket or rule the brief does not hold, or a LOW finding on
+  such a rule),
   `REVIEW_RULE_DUPLICATE` (a rule reported in more than one row of a ticket);
   a finding with no fix or control is `REVIEW_CONTROL_MISSING`, and a ticket
   in more than one item is `REVIEW_ITEM_CONFLICT`.

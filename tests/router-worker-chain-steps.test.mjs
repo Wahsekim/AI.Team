@@ -15,7 +15,7 @@ import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
 import { claimBrief } from '../src/router-worker/external-call-state.mjs';
 import { DEFAULT_SETTING } from '../src/router-worker/external-setting.mjs';
 import { git, afterBatch } from './fixtures/router-worker/standing-team.mjs';
-import { live, ticket, edits, engineRun, runBatch, checker, transcriptOf, reportOf, failing } from './fixtures/router-worker/review.mjs';
+import { live, ticket, edits, engineRun, runBatch, checker, transcriptOf, reportOf, remark, failing } from './fixtures/router-worker/review.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 
 const TWO = [ticket('T-1', ['src/list/a.js']), ticket('T-2', ['src/list/b.js'])], FILES = edits(['src/list/a.js', 'src/list/b.js']);
@@ -101,7 +101,7 @@ test('a batch in which no ticket passed is no stop, and goes from reconcile to c
 });
 
 test('an accepted report stops on a HIGH finding or an AMBER verdict while it can still be contested, and not on a LOW finding', async t => {
-  for (const [why, change] of [['high-finding', highOn('T-2')], ['amber', itemOf({ verdict: 'AMBER', low: ['a name is unclear'] })], [null, itemOf({ low: ['a name is unclear'] })]]) {
+  for (const [why, change] of [['high-finding', highOn('T-2')], ['amber', itemOf({ verdict: 'AMBER', low: [remark('a name is unclear')] })], [null, itemOf({ low: [remark('a name is unclear')] })]]) {
     const f = live(t); await runBatch(f, TWO, FILES);
     const { verdict } = reviewed(f, change), found = at(f, 'review-code');
     assert.equal(verdict.outcome, 'accepted', JSON.stringify(verdict));

@@ -82,8 +82,9 @@ function normalized(f, runs, { prompt, brief, review }) {
   return { prompt: common(prompt).replace(/\(\d+ lines, about \d+ tokens\)/, '(<lines>, <tokens>)').replace(/each Read with limit \d+, at offsets [\d, ]+/, 'each Read with <ranges>'),
     brief: common(text), review: common(review).replace(record.madeAt, '<made at>') };
 }
-// The normalized output of review-brief as the kit made it before external inputs were added.
-const BEFORE = 'sha256:079a639e51776b69250a52346cda1c33ca892026e5b3ac6ff73dc5f9e43e7e5b';
+// The normalized output of review-brief as the kit made it before external inputs were added, with one change since. 2026-12-26: the
+// report shape gives a LOW finding as an object (+187 bytes) and the record holds `lowNamesRule` (+28); without both it is 079a639e.
+const BEFORE = 'sha256:e76b2f304a480811807473ce211d83ed559533daecdff89512fbd11a041c51d7';
 
 test('review-brief prints and records byte for byte what it did before this change', async t => {
   const big = Array.from({ length: 2000 }, (_, i) => `// line ${i + 1} of a large synthetic module\n`).join('');

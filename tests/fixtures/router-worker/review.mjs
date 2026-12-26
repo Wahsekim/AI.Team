@@ -70,6 +70,8 @@ export function reportOf(made) {
     items: r.tickets.map(item => ({ ticket: item.id, verdict: 'GREEN', finding: 'nothing found', ...(batch ? { low: [] } : { fix: '', control: null }) })),
     ...(batch ? { findings: [] } : {}), residualRisk: 'none' };
 }
+// A LOW finding of a batch report that is about no rule.
+export const remark = concern => ({ concern, rule: null, stillPasses: null });
 export const CONTROL = { detects: 'a string literal assigned to a token variable', variation: 'the same literal in a test fixture', toolCanDetect: true };
 // A HIGH finding of a schema 2 report on `rule` of ticket `id`, numbered `n`.
 export const findingOf = (report, id, rule, n = 1) => ({ id: `${report.reviewer[0].toUpperCase()}-${id}-${n}`, rule, ticket: id,

@@ -5,7 +5,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { transcriptOf, reportOf, failing } from './fixtures/router-worker/review.mjs';
+import { transcriptOf, reportOf, remark, failing } from './fixtures/router-worker/review.mjs';
 import { PAYMENTS, STRAY, GATE, json, cli, wordsOf, lineOf, close, returned, routed, pastIn, pastsIn, linesIn, pasted, dropping, attestationIn, briefsMade, briefOf } from './fixtures/router-worker/chain.mjs';
 import { objectReview } from '../src/router-worker/review-objection.mjs';
 import { reporterOf } from '../src/router-worker/chain-report.mjs';
@@ -14,7 +14,7 @@ import { until } from './support/codex-harness.mjs';
 const BATCH = 'kit/scripts/rw-batch.mjs', RESOLVE = /After reading each verdict: resolve/, PROMPT = /^--- prompt for /m;
 const judged = (f, change = report => report, reviewer) => { const made = briefOf(f, reviewer); return f.judge(made.record.reviewer, transcriptOf(f, made, { report: change(reportOf(made), made) })); };
 const high = (report, made) => failing(report, 'T-2', made.record.ruleIds[0]);
-const amber = report => ({ ...report, items: report.items.map((item, i) => i ? item : { ...item, verdict: 'AMBER', finding: 'a name is unclear', low: ['a name is unclear'] }) });
+const amber = report => ({ ...report, items: report.items.map((item, i) => i ? item : { ...item, verdict: 'AMBER', finding: 'a name is unclear', low: [remark('a name is unclear')] }) });
 // The verification command of a batch, slow enough for a second process to meet it.
 function waiting(f, ms) {
   const started = join(f.base, 'started');

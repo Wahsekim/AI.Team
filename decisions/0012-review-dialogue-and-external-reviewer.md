@@ -766,6 +766,24 @@ goes to the owner), and were not put to the owner one by one.
   `profiles/external-reviewer.json` keeps its value. The default stays
   provisional until the fixtures of decision 24 set it.
 
+## Note on decisions 1 and 2 (2026-12-26)
+
+- **Shape.** An entry of an item's `low` is `{concern, rule, stillPasses}`.
+  `rule` is the id of the rule of the brief that the concern is about, or null.
+  When it is set, `stillPasses` says in one line why the concern does not fail
+  the rule.
+  The kit refuses a rule the brief does not hold, a rule with no reason, and a
+  rule the ticket reports as `not-checked`.
+- **Unchanged.** Decision 1 stands: any other finding, a remark included, is
+  LOW. A LOW finding that names no rule is accepted. The records still hold the
+  number of LOW findings.
+- **Why.** In 67 batches the internal `code` reviewer gave 433 rules `pass`, 1
+  `fail` and 50 LOW findings; a reading of their text found that 15 of the 50
+  stated a failure of a rule.
+- **Briefs of an earlier kit.** The brief record says which shape the brief
+  asked for. A report for a brief made before this change still lists its LOW
+  findings as lines of text.
+
 ## Review
 
 Reviewed by Codex (external reviewer) on 2026-12-16: 9 HIGH findings accepted,

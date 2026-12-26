@@ -7,7 +7,7 @@ import { digest } from '../../../src/loop/contracts.mjs';
 import { DEFAULT_SETTING } from '../../../src/router-worker/external-setting.mjs';
 import { changeLimits, proposeLimits } from '../../../src/router-worker/switch.mjs';
 import { afterBatch } from './standing-team.mjs';
-import { live, ticket, edits, engineRun, transcriptOf, reportOf, failing } from './review.mjs';
+import { live, ticket, edits, engineRun, transcriptOf, reportOf, remark, failing } from './review.mjs';
 import { meterOf } from './meter.mjs';
 
 export const TWO = [ticket('T-1', ['src/list/a.js']), ticket('T-2', ['src/list/b.js'])], FILES = edits(['src/list/a.js', 'src/list/b.js']);
@@ -87,8 +87,8 @@ export function running(f, id, workflow, agentType = 'helper', at) {
   if (workflow) appendFileSync(join(folder, 'journal.jsonl'), `${JSON.stringify({ type: 'started', agentId: id })}\n`);
 }
 export const HIGH = (...ids) => (report, made) => ids.reduce((all, id) => failing(all, id, made.record.ruleIds[0]), report);
-export const AMBER = report => ({ ...report, items: report.items.map((item, i) => i ? item : { ...item, verdict: 'AMBER', finding: 'a name is unclear', low: ['a name is unclear'] }) });
-export const LOW = report => ({ ...report, items: report.items.map((item, i) => i ? item : { ...item, low: ['a name is unclear'] }) });
+export const AMBER = report => ({ ...report, items: report.items.map((item, i) => i ? item : { ...item, verdict: 'AMBER', finding: 'a name is unclear', low: [remark('a name is unclear')] }) });
+export const LOW = report => ({ ...report, items: report.items.map((item, i) => i ? item : { ...item, low: [remark('a name is unclear')] }) });
 export const said = run => `${run.stdout}${run.stderr}`;
 export const bounded = run => { const text = said(run); assert.ok(text.length <= 6000 && text.trimEnd().split('\n').length <= 40, `${text.length} characters, ${text.split('\n').length} lines\n${text}`); return text; };
 export const ready = async (t, options, ...more) => { const batch = await briefed(t, options, ...more); assert.equal(batch.closed.status, 0, said(batch.closed)); return batch; };

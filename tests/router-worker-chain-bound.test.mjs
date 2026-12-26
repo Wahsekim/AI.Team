@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ticket, edits } from './fixtures/router-worker/review.mjs';
+import { ticket, edits, remark } from './fixtures/router-worker/review.mjs';
 import { PAYMENTS, STRAY, cli, returned, engineMetered, dropping, answered, sessionOf, pastIn, pastsIn, said, bounded, HIGH } from './fixtures/router-worker/chain.mjs';
 
 // The kit takes a command of 300 characters at most, so this one names no long path.
@@ -32,7 +32,7 @@ function wholeOf(f, runId, run) {
 const mixed = (report, made) => {
   const ids = report.items.map(item => item.ticket ?? item.id), high = HIGH(...ids.filter((_, i) => i % 2))(report, made);
   const kept = new Set(), rules = high.rules.map(row => { if (row.result !== 'pass' || !kept.has(row.ticket)) { kept.add(row.ticket); return row; } return { ...row, result: 'not-checked' }; });
-  return JSON.parse(JSON.stringify({ ...high, rules, items: high.items.map((item, i) => i % 2 ? item : { ...item, verdict: 'AMBER', finding: 'z'.repeat(250), low: ['z'.repeat(250)] }) }).replaceAll('the token leaks with the source', 'y'.repeat(125)));
+  return JSON.parse(JSON.stringify({ ...high, rules, items: high.items.map((item, i) => i % 2 ? item : { ...item, verdict: 'AMBER', finding: 'z'.repeat(250), low: [remark('z'.repeat(250))] }) }).replaceAll('the token leaks with the source', 'y'.repeat(125)));
 };
 
 test('20 tickets, three reviewers with HIGH and AMBER, a root of 900 characters: close and finish stay in the bound', async t => {

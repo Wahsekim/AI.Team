@@ -160,7 +160,7 @@ export const REPORT = (reviewer, briefDigest) => ({ schemaVersion: 1, reviewer, 
 export const BATCH_REPORT = (reviewer, briefDigest) => { const id = `${reviewer[0].toUpperCase()}-<ticket id>-1`; return { schemaVersion: 2, reviewer, briefDigest,
   filesRead: [{ path: '<flagged path>', read: true }],
   rules: [{ rule: '<rule id>', ticket: '<ticket id>', result: 'pass|fail|not-checked', file: '<path>', line: 1, note: '<what was checked>', findings: [`<on fail: ${id}, the id of each HIGH finding on this rule>`] }],
-  items: [{ ticket: '<ticket id>', verdict: 'GREEN|AMBER|RED', finding: '<summary>', low: ['<a LOW finding, one line>'] }],
+  items: [{ ticket: '<ticket id>', verdict: 'GREEN|AMBER|RED', finding: '<summary>', low: [{ concern: '<a LOW finding, one line>', rule: '<the id of the rule it is about, or null>', stillPasses: '<why the concern does not fail that rule, one line; null when rule is null>' }] }],
   findings: [{ id, rule: '<the failed rule id>', ticket: '<ticket id>', file: '<path>', line: 1, risk: '<one line>', blastRadius: '<one line>', cost: '<one line>', gain: '<one line>',
     closure: '<a condition that shows the finding closed, and can be shown false>', fix: '<fix>', control: { detects: '<what a control would detect>', variation: '<one nearby variation it must also catch>', toolCanDetect: true } }],
   residualRisk: '<what remains>' }; };
@@ -304,7 +304,7 @@ export function reviewBrief({ teamRoot, instanceRoot, reviewer, tickets: named =
       const seq = 1 + Math.max(0, ...batch.review.reviewers.flatMap(name => briefsOf(instance, name, batch.runId)).map(entry => entry.seq ?? 0));
       const made = sealed({ schemaVersion: 1, stage: 'review-brief', runId: batch.runId, reviewer, wrapper, attempt, seq, briefDigest, madeAt: new Date().toISOString(),
         tickets: tickets.map(({ ticket, frozen, elective: chosenElectively, flaggedFiles, content, links }) => ({ id: ticket.id, elective: chosenElectively, goal: frozen.goal, acceptance: frozen.acceptance, changedPaths: ticket.changedPaths, flaggedFiles, content, links })),
-        ruleIds: rules.map(rule => rule.id), adrs: batch.review.adrs, verification: verification.map(({ tail, ...run }) => run), ...(Object.keys(env).length ? { verificationEnv: env } : {}), ...(pushGate ? { pushGate } : {}), dropped, ...(retryReason ? { retryReason } : {}) });
+        ruleIds: rules.map(rule => rule.id), lowNamesRule: true, adrs: batch.review.adrs, verification: verification.map(({ tail, ...run }) => run), ...(Object.keys(env).length ? { verificationEnv: env } : {}), ...(pushGate ? { pushGate } : {}), dropped, ...(retryReason ? { retryReason } : {}) });
       const path = join(instance, REVIEW_FILE(reviewer)), file = keepBrief(briefFileOf(instance, batch.runId, reviewer, attempt), body, briefDigest);
       writeFileSync(`${path}.tmp`, JSON.stringify({ schemaVersion: 1, runId: batch.runId, reviewer, entries: [...entries, made] }, null, 2) + '\n'); renameSync(`${path}.tmp`, path);
       return { kept: file, record: made };
