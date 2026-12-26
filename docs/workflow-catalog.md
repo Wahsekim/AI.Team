@@ -38,10 +38,8 @@ not delete a portable workflow just because a project does not use it yet.
   folder.
 - Owner: PM.
 - Required roles: PM, Architect, QA; Coach/Auditor/Chaos when enabled.
-- Steps: create project and stack profiles; create `agents/roster.md`; ensure
-  one file per active role; verify every role file has a `Base Agent` section;
-  verify every non-synthetic base path exists; verify `.claude/agents` wrappers
-  or inline base-agent mode.
+- Steps: the bootstrap doc `CLAUDE.md` names, then
+  `docs/bootstrap-validation.md`.
 - Evidence: bootstrap note in `memory/pm.md`, lifecycle entry if work was
   dispatched, ADR if operating model changed.
 
@@ -68,9 +66,9 @@ not delete a portable workflow just because a project does not use it yet.
 
 - Trigger: PM assigns work to a role.
 - Owner: PM.
-- Steps: choose role by responsibility; estimate tokens; split if above hard cap;
-  build brief from `agents/templates.md`; include objective, scope, constraints,
-  files allowed, verification expectations, output contract, and stop condition.
+- Steps: `agents/pm.md` steps 4 to 6. The brief includes objective, scope,
+  constraints, files allowed, verification expectations, output contract and
+  stop condition.
 - Evidence: lifecycle open entry before dispatch.
 
 ### WF-04 Base-Agent Assembly
@@ -92,8 +90,7 @@ not delete a portable workflow just because a project does not use it yet.
 - Steps: lifecycle stores full dispatch and close artifact; `pm-decisions.md`
   stores terse dispatch/close lines; `memory/pm.md` stores counters and
   next-wake state; `messages/` stores durable inter-agent notes when needed.
-- Evidence: append-only entries. Supersede with dated entries instead of
-  rewriting history.
+- Evidence: append-only entries.
 
 ### WF-06 Token Estimate, Cap, And Variance Calibration
 
@@ -363,14 +360,3 @@ These stay in stack or project profiles:
 - package manager and test runner commands;
 - UI design system details;
 - tracker provider and field names.
-
-## Bootstrap Acceptance Checklist
-
-Before product work starts, the PM can answer:
-
-- Which workflows above are enabled, deferred, profile-bound, or disabled?
-- Which enabled workflows require `coach`, `auditor`, `security`, or `chaos`?
-- Does every workflow-triggered role have `agents/<role_id>.md`?
-- Does every non-synthetic role resolve to a real base agent?
-- Where are workflow-specific settings stored: profile, methodology file, ADR,
-  or tracker?

@@ -28,6 +28,25 @@ node scripts/role-skills.mjs brief exec debug          # exit 2: unknown role, t
 An unknown role or task exits 2 and lists the valid values, so a typo never
 reads as "no method applies". Work that fits no task takes no method.
 
+## Role/task method selection (PM, before dispatch)
+
+Classify the actual work: PM drafting a spec →
+`pm spec`; splitting approved scope into tickets → `pm tickets`; backend/frontend
+diagnosing an unexplained failure → `<role> debug`; architect designing a
+cross-module interface → `architect interface-design`; QA/verifier reviewing
+downstream risk → `<role> impact-review`. Otherwise select nothing. PM planning
+methods are for explicitly requested planning work, not automatic tracker
+actions.
+
+For a match run `node scripts/role-skills.mjs brief ROLE TASK` from the kit
+root. Use stdout in the PM's planning context or append it verbatim to **only**
+the matching worker/verifier brief. Count its size against the brief budget;
+do not read entire packs at wake. On verification/render error stop that
+selection and report it. Record the choice in the lifecycle entry as
+`- Method: <source>/<name>` (as the `Selected method:` line names it, without
+`@<commit>`) or `- Method: none`; `scripts/validate-team.sh` fails an entry
+without it. A Router/Worker batch ticket takes no method.
+
 ## Terms
 
 - **Method**: a reviewed excerpt of an upstream skill that the kit renders
@@ -62,7 +81,7 @@ kit and carry no method.
 For a disposable count run prepare the worker's `brief` and `verifierBrief`
 separately, in advance. In a standing Router/Worker batch the briefs
 carry no method. For inline/wrapper dispatch the PM
-instruction in `agents/templates.md` applies, and the lifecycle entry records
+instruction above applies, and the lifecycle entry records
 `Method: <id> | none`. Selection and injection are not proof the model
 followed the method; record observable outcomes instead. There is no runtime
 access-control claim. The upstream snapshots are regular repository files.

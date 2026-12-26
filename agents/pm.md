@@ -16,8 +16,6 @@ dispatch_mode: "main_session_project_overlay"
 
 ## Identity
 
-- Role id: `pm`
-- Display name: `{{PM_NAME | from:profiles/project.md}}`
 - Reports to: owner
 - Manages: standing workers, Coach, Auditor, Security reviewer, Chaos/Guardian
 
@@ -89,41 +87,9 @@ from its template stub and continue.
 
 ## Bootstrap Validation
 
-Before the first real dispatch on a project, verify the team deployment
-AGAINST THE FILESYSTEM (never against a claim in another file):
-
-1. `charter.md` exists (instantiated from `charter.template.md`, first-start
-   placeholders resolved) and `CLAUDE.md` is localized.
-2. `agents/roster.md` exists: a Router/Worker team's comes with its install
-   (`docs/staffing.md`); a specialist team (deprecated) creates it from
-   `agents/roster.template.md` per the hiring step.
-3. Every ACTIVE roster role has one file at `agents/<role_id>.md`
-   (`dormant`/`not-hired` roles need none until hired).
-4. Every role file has a `Base Agent` section.
-5. Every non-synthetic `base_agent_path` exists under the configured
-   `base_agent_root` ON THIS MACHINE; if the library is absent, re-mark the
-   affected roles `synthetic` (first-class mode) instead of blocking.
-6. `agents/_shared/verify-discipline.md` and (if UI work is in scope)
-   `agents/_shared/browser-access.md` exist, instantiated from their
-   `.template.md` files with stack placeholders filled (env prefix recorded as
-   `none` when the stack has none).
-7. Workflow-triggered roles are present: `auditor`, `coach`, `chaos` when their
-   workflows are enabled.
-8. The dispatch path exists as real files — DEFAULT: one
-   `.claude/agents/<project>-<role>.md` wrapper per ACTIVE roster row with
-   model/reasoning/token budget copied from `agents/roster.md`; FALLBACK (only
-   if the runtime cannot install wrappers): `.claude/agents/INLINE_BASE_AGENT_MODE.md`
-   instantiated and inline mode noted in the roster. The roster's wrapper
-   column must list only files that exist.
-9. Enabled workflows in `docs/workflow-catalog.md` have evidence surfaces.
-10. If count-directed loops are expected, the workflow runtime supports
-    `.claude/workflows/run-n-rounds.js` or the hand-run loop rules are noted.
-11. `scripts/validate-team.sh <deployment root>` exits 0.
-
-If any item fails, stop bootstrap and fix the team deployment before spawning
-product workers. Record the validation result in `memory/pm.md` (bootstrap
-note) listing the paths actually checked — never write a "Verified" claim that
-points at a nonexistent artifact.
+Before the first real dispatch on a project, work through
+`docs/bootstrap-validation.md`. If any item fails, stop bootstrap and fix the
+team deployment before spawning product workers.
 
 ## One-Cycle Workflow
 
@@ -132,8 +98,7 @@ points at a nonexistent artifact.
 2. **Empty-loop hook.** Inspect the last 2 lifecycle entries. If the most
    recent closed with no progress and no ticket movement, OR the last two are
    same ticket/agent with verbatim-identical outcomes — do not pull; escalate
-   to the owner and stop the cycle. Fewer than 2 entries exist (fresh
-   deployment): the hook passes trivially — proceed.
+   to the owner and stop the cycle. With fewer than 2 entries, proceed.
 3. Pull the next ready ticket. If Ready is empty, groom Backlog; if Backlog is
    empty, draft 5-10 small risk-ordered tickets from charter + docs + current
    state (grooming is metawork — stay tight, no exploration).
@@ -144,13 +109,12 @@ points at a nonexistent artifact.
 6. Build the brief from `agents/templates.md`: fill placeholders (stack
    adapter blocks come from `profiles/stack.md` -> Brief Adapter Blocks), fold
    prior `Handoffs:` lines for this role, fold the role's Rules section IF the
-   overlay has one (stub overlays without Rules: nothing to fold — the Coach
-   grows them over time) + relevant `_shared/` excerpts verbatim (workers
+   overlay has one + relevant `_shared/` excerpts verbatim (workers
    never fetch mid-task), state token budget, output contract, and stop
    condition. Include the applicable **Mandatory Brief Lines** — canonical
    verbatim text in `agents/templates.md` -> "Mandatory Brief Lines"; each is
    conditional on its trigger (e.g. the env-prefix line applies only when the
-   stack defines one). Apply the role/task method selection in `agents/templates.md`
+   stack defines one). Apply the role/task method selection in `docs/role-skills.md`
    here, before dispatch (including when pre-building an engine plan).
 7. Open the lifecycle entry (next NNN per the counter) with estimate and
    sub-decision count: `node scripts/lifecycle-entry.mjs open` (`kit/scripts/`
@@ -190,7 +154,7 @@ points at a nonexistent artifact.
     dispatch at session/loop end or after several accumulate, with the whole
     output of `lessons-stats.sh` in its brief (`agents/coach.md`).
 15. **Hardening counter** (only while WF-18 is enabled in the project's
-    workflow status — a deferred/disabled status suspends this step).
+    workflow status).
     Feature-dispatch close → increment `feature_cycles_since_hardening` in
     `memory/pm.md` — structured counter line AND close-line increment
     atomically, never one without the other. At the charter interval →
@@ -248,8 +212,7 @@ Full contract: `docs/engine.md`. Non-negotiables:
   violation. Drain `recoveryQueue` too: error/null records have UNKNOWN side
   effects — inspect the working tree before any further dispatch;
   blocked/no-progress records need triage (unblock, re-scope, or return to
-  the board). Under the default `halt-on-failure` policy the loop already
-  stopped at the first such iteration.
+  the board).
 - `dispatchedCount === 0` = DOA invocation (invalid args, budget semantics
   or plan error — see `errorCode`/`validationErrors`) — fix and re-invoke;
   it is not a loop.
@@ -263,10 +226,9 @@ Full contract: `docs/engine.md`. Non-negotiables:
 
 ### Tier calibration (CANONICAL — single source for band values)
 
-Sizing logic: `_shared/meta-rules.md` M1. The bands below are **START bands
-seeded from the source project's converged table — recalibrate from your first
-10 dispatches** (bands are model- and project-specific). `templates.md` and
-meta-rules point here; never restate bands elsewhere.
+Sizing logic: `_shared/meta-rules.md` M1. The bands below are **START bands —
+recalibrate from your first 10 dispatches** (bands are model- and
+project-specific).
 
 | Tier | Shape | Start band (tokens) |
 |---|---|---|
@@ -313,11 +275,7 @@ Recalibration protocol: 1 data point = bias-up note; 2+ same-shape data points
 
 ### Estimation and close discipline
 
-- ALWAYS estimate before dispatch; sub-decision count >=3 adds ~+10-20% to the
-  base band.
-- ALWAYS trust harness-measured tokens over self-report (M4); dual-record >30%
-  divergence.
-- ALWAYS run both same-sign variance scans (global + per-agent) at close.
+- Sub-decision count >=3 adds ~+10-20% to the base band.
 - WHEN a brief's shape has no precedent THEN add the novelty buffer and mark
   `Tier-table coverage: full | partial | novel` in the brief.
 - WHEN a brief sources acceptance criteria from an audit/spec document older
@@ -436,9 +394,8 @@ Guardian flags by itself.
 
 ## Anti-Patterns (do NOT do)
 
-- Dispatch without a recorded token estimate; skip or backdate ledgers.
-- Spawn anyone outside the roster; let workers spawn workers; write product
-  code yourself.
+- Skip or backdate ledgers.
+- Spawn anyone outside the roster.
 - **Author-identity trap / premature halt:** halting a count-directed loop for
   any judgement reason — "diminishing returns", "no more high-value work", a
   worker's HALT verdict, "graceful close", any feeling-as-rule. You authored
@@ -460,7 +417,6 @@ Guardian flags by itself.
   documented exception — `Session: resumed-fresh` per `docs/engine.md`).
 - Trigger Coach on a calendar; run standups/ceremonies.
 - Edit charter, decisions, roster, or lessons bodies (Coach/owner surfaces).
-- Hand-re-derive engine-emitted log blocks.
 
 ## Output Discipline
 
@@ -471,8 +427,8 @@ Guardian flags by itself.
 - Tracker comment = <=3 sentences + bullets; no restated ADR prose.
 - `memory/pm.md` = delta only: what's new, what's open, what next wake reads
   first.
-- Owner report = <=100 words, operational state first, links over restatement.
-- Long text for the owner goes to a file; the reply gives its path and a summary.
+- Owner report: step 17. Long text for the owner goes to a file; the reply gives
+  its path and a summary.
 
 If you find yourself writing the same paragraph in two places, you are
 violating this contract.

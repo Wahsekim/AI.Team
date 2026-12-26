@@ -1,9 +1,6 @@
 # A batch in a standing Router/Worker team
 
 The PM's runbook for one batch. Detail: [batch-reference.md](batch-reference.md).
-[ADR 0010](../../../decisions/0010-router-worker-second-mode.md),
-decisions 8 to 12; [ADR 0011](../../../decisions/0011-router-worker-batch-review.md)
-for the review.
 
 Run every command from the team's root. A `next` in its result says what to
 do in the case at hand: do it.
@@ -67,19 +64,8 @@ the validator warns after 14 days.
 refuses a batch in review; any other may settle before `commit`, an
 archived one with `--run <run id>`.
 
-**A PM with no owner present** runs a batch from a headless session started in
-the team's root (`claude -p "<instructions>"`), which has the Workflow tool,
-the team's hook and its wrappers:
-
-- It does not end its turn while the engine runs: it waits for the workflow's
-  completion notice.
-- It leaves no background shell running when it finishes: `claude -p` waits
-  for it to exit.
-- It stops only processes it started. A `pkill` by name also ends the owner's
-  own, `caffeinate` among them.
-- On a Mac it is started with `caffeinate -i`, or the machine can sleep.
-- The owner's user settings apply to it too (`docs/claude-integration.md`,
-  "Your Own Claude Code Settings").
+**A PM with no owner present** (a headless `claude -p` session) first reads
+[Running with no owner present](batch-reference.md#running-with-no-owner-present).
 
 ## What the PM writes in BATCH.json
 
@@ -131,9 +117,8 @@ where the evidence of its latest run is. Read it: `after.json` and
 `return.json` in `batches/<run id>/`, and the saved patch. Decide whether the
 ticket can be done; if it can, write why that run was not committed (`cause`),
 why it can be done as now written (`feasible`) and what is different
-(`change`: the plan, the paths, the estimate, a split, a resumed patch). The
-same replan as last time is refused. `before` logs the replan for the owner
-and lists it under `runsAgain`: report it to the owner. A ticket gets the
+(`change`: the plan, the paths, the estimate, a split, a resumed patch).
+`before` logs the replan for the owner and lists it under `runsAgain`: report it to the owner. A ticket gets the
 initial run and two retries: after its third run without a commit, whatever
 kept each from it (a failed check, a rejection, a batch held or aborted after `after`),
 `before` refuses it with `TICKET_ATTEMPTS_EXHAUSTED` and escalates it to the
@@ -163,10 +148,8 @@ in `BATCH.json` or in the product. Some name someone else's step:
 | Refusal | What to do |
 |---|---|
 | uncommitted or untracked paths in the product | commit or discard them, run `left` if they are a ticket's work, or start the batch with `--start-as-is` ([Start as is](batch-reference.md#start-as-is)) |
-| an earlier batch not settled | `settle` it, with `--run <run id>`, or mark it `--not-metered` |
 | `PERIODIC_REVIEW_DUE` | the periodic review below, then `before` again |
 | `LIMITS_NOT_BOUND`, a verification command not confirmed | the owner, with `team-mode.mjs limits` at a terminal |
-| `BASE_TREE_NOT_VERIFIED`: a verification command failed or wrote on the base tree | fix the product or its environment, make Git ignore what the command writes, or have the owner confirm other commands. `before` runs each command once per HEAD; this costs wall-clock time, no tokens ([Base tree](batch-reference.md#what-before-does-in-order)) |
 | `TICKET_ESCALATED` | the owner acknowledges the escalation, or the batch leaves out the blocked tickets |
 | `TICKET_ATTEMPTS_EXHAUSTED` | report the escalation to the owner and leave the ticket out; once the owner acknowledges it, it may run again with a replan |
 | this team's lock with no batch open | `abort` |
@@ -177,12 +160,9 @@ The list: [Refusals](batch-reference.md#refusals-batch_refused) and
 ## How long `after` takes
 
 `after` runs the passed tickets' verification commands, up to 15 minutes
-each, and runs once more each one that failed. It runs them from the root of
-the product's own work tree, so the folders Git ignores there (installed
-dependencies) are present. Start it, or `close`, with a timeout as long as
-those commands need, or in the background, and wait. A second `after` while
-the first is alive is refused. If the first one died, run it again: it takes
-over and runs the commands again.
+each, and runs once more each one that failed. Start it, or `close`, with a
+timeout as long as those commands need, or in the background, and wait. If it
+died, run it again: it takes over and runs the commands again.
 
 ## What `after` found
 
@@ -233,8 +213,7 @@ that `after` names:
    records a fallback to internal, never a second call.
 2. Dispatch R's wrapper from the PM's own session as a new agent, with the
    printed prompt unchanged as its prompt. The reviewer Reads the brief file
-   whole; do not retype the brief. A reviewer started inside an engine
-   workflow is refused.
+   whole; do not retype the brief.
 3. `review --reviewer R --transcript <path>`, with the reviewer's transcript,
    `<projects>/<project>/<session>/subagents/agent-<id>.jsonl`. The kit
    judges R's report from it and records the verdict.
@@ -312,16 +291,15 @@ ticket `after` could not set aside. It saves each ticket's work as a patch at
 `left/<run id>/<ticket>.patch` and takes it out of the tree. For each it
 prints the `resume` value to put in that ticket of the next `BATCH.json`, or
 why `before` would refuse the patch as it stands. Paths that are no ticket's
-work are named and left: commit or discard them by hand. It can run again. Detail:
+work are named and left: commit or discard them by hand. Detail:
 [Resuming left work](batch-reference.md#resuming-left-work).
 
 **`abort`** commits nothing. On a batch that `after` has not closed, it closes
 the write boundary, releases the lock and removes the batch record. On a batch
 `after` closed, in review or not, it archives the batch, and takes out of the
 work tree, as a patch under `reviews/held/<run id>/`, each ticket a review
-needed and did not pass. Then run `left` for the rest. `abort` refuses while a
-command of this team or the batch's `after` is still running, and names the
-process. It does not know whether the engine is running: aborting a batch
+needed and did not pass. Then run `left` for the rest. `abort` does not know
+whether the engine is running: aborting a batch
 mid-run takes its lock and write paths away. Detail:
 [Abort](batch-reference.md#abort) and
 [When the kit will not commit a batch](batch-reference.md#when-the-kit-will-not-commit-a-batch).

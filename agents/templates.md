@@ -5,22 +5,8 @@ Keep stack commands in `profiles/stack.md`, not hardcoded here. Token budgets
 come from the tier bands in `agents/pm.md` Rules (single source); models and
 reasoning from `agents/roster.md`.
 
-### Role/task method selection (PM, before dispatch)
-
-Classify the actual work: PM drafting a spec → `pm spec`; splitting approved
-scope into tickets → `pm tickets`; backend/frontend diagnosing an unexplained
-failure → `<role> debug`; architect designing a cross-module interface →
-`architect interface-design`; QA/verifier reviewing downstream risk →
-`<role> impact-review`. Otherwise select nothing. PM planning methods are for
-explicitly requested planning work, not automatic tracker actions.
-For a match run `node scripts/role-skills.mjs brief ROLE TASK` from the kit
-root. Use stdout in the PM's planning context or append it verbatim to **only**
-the matching worker/verifier brief. Count its size against the brief budget;
-do not read entire packs at wake. On verification/render error stop that
-selection and report it. Record the choice in the lifecycle entry as
-`- Method: <source>/<name>` (as the `Selected method:` line names it, without
-`@<commit>`) or `- Method: none`; `scripts/validate-team.sh` fails an entry
-without it. A Router/Worker batch ticket takes no method. See [update and distribution policy](../docs/role-skills.md).
+The PM selects a role method per [docs/role-skills.md](../docs/role-skills.md),
+"Role/task method selection", before dispatch. See [update and distribution policy](../docs/role-skills.md).
 
 ## Global Worker Rules
 
@@ -36,7 +22,7 @@ without it. A Router/Worker batch ticket takes no method. See [update and distri
 - If using a new external library/API, consult official docs or registry first.
 - Report tokens honestly; the harness number is truth (M4).
 - Return changed files, verification run with real exit codes, risks, and handoffs.
-- Report DELIVERY separately from execution (engine `delivery` field, F-01):
+- Report DELIVERY separately from execution (engine `delivery` field):
   `landed` only with the landing ref (commit sha / PR URL); a denied commit or
   push is `failed` with the exact denial text and `blocked: true` when the
   brief made the landing step required. Never fold "could not commit" into a
@@ -44,9 +30,8 @@ without it. A Router/Worker batch ticket takes no method. See [update and distri
 
 ## Mandatory Brief Lines (canonical verbatim text — single source)
 
-`agents/pm.md` step 6 requires these lines. Each is CONDITIONAL on its trigger;
-when the trigger does not apply, omit the line entirely (do not invent an N/A
-variant). Copy verbatim, filling only the `<...>` slots:
+`agents/pm.md` step 6 requires each line whose trigger applies; omit the others
+entirely (no N/A variant). Copy verbatim, filling only the `<...>` slots:
 
 1. **Multi-file sweep table** — trigger: brief names >=3 file paths OR uses
    sweep keywords (consolidate / unify / refactor across):
@@ -349,9 +334,7 @@ You are {{CHAOS_NAME | default:Chaos}} for {{PROJECT_NAME}}.
 Mode: {{HALT_INVESTIGATION | CHAOS_GATE}}
 
 HALT_INVESTIGATION (hand-run count loop about to halt outside the charter halt
-list): produce a decision-tree trace quoting every rationalization + source,
-structural-gap identification, new pattern codification, and a recovery
-recommendation (halt-with-audit vs structural fix that unblocks the loop).
+list): produce the output of agents/chaos.md, mission 2.
 
 CHAOS_GATE (synthetic — NOT product work): execute an injected-failure pattern
 so the PM can prove the detection + recovery boundary works.

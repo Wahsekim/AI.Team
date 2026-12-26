@@ -367,7 +367,7 @@ completed for standing teams (decision 15).
 ## Not covered
 
 - **A packed specialist team is not upgraded.** After a kit upgrade,
-  `pin-kit.sh` lists the seeds to port for the files it finds in the instance;
+  `pin-kit.sh` updates or lists the files it finds in the instance;
   files under `holiday/specialist/` are not among them.
 - **Turning the gate path on** (`gatePath: true`): refused until the gate path
   is completed (ADR 0010, decision 15).
