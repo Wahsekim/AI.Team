@@ -269,7 +269,7 @@ test('pin-kit writes the defaults when the file is missing, leaves one there byt
   assert.equal(readFileSync(join(root, SETTING_FILE), 'utf8'), CUSTOM);
   const team = earlier(t);
   r = pin(team);
-  assert.equal(r.status, 0, r.out); assert.match(r.out, /SKIP - profiles\/external-reviewer\.json: this is an earlier team, not a Router\/Worker one; its owner switches it with team-mode\.mjs switch rw REQUEST\.json/);
+  assert.equal(r.status, 0, r.out); assert.match(r.out, /SKIP - profiles\/external-reviewer\.json: this is an earlier team, not a Router\/Worker one; its owner switches it with team-mode\.mjs switch rw REQUEST\.json, or switch rw alone when holiday\/router-worker holds a packed team/);
   assert.equal(existsSync(join(team, SETTING_FILE)), false);
   assert.match(r.out, /SKIP - team hooks: the team is not a live Router\/Worker team/);
   assert.equal(JSON.parse(readFileSync(join(team, '.claude/settings.json'), 'utf8')).hooks, undefined, 'an earlier team gets no team hooks');

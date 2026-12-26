@@ -99,7 +99,7 @@ TM_FILE="$ROOT/profiles/team-mode.json"
 if [ "$HAS_TEAM" = 1 ] && ! { grep -qE '"mode"[[:space:]]*:[[:space:]]*"router-worker"' "$TM_FILE" 2>/dev/null && grep -qE '"status"[[:space:]]*:[[:space:]]*"live"' "$TM_FILE" 2>/dev/null; }; then
   OWNER_NEXT="Its owner"
   [ -n "$SEED_LABEL" ] || OWNER_NEXT="Move it to an instance root with scripts/migrate-to-instance.sh first (ADR 0009); its owner then"
-  echo "WARN - mode: agents/roster.md is already here and no Router/Worker team is live, so this root has an earlier team; its files are kept. $OWNER_NEXT puts it into Router/Worker mode with team-mode.mjs switch rw REQUEST.json, not install"
+  echo "WARN - mode: agents/roster.md is already here and no Router/Worker team is live, so this root has an earlier team; its files are kept. $OWNER_NEXT puts it into Router/Worker mode with team-mode.mjs switch rw REQUEST.json, or switch rw alone when holiday/router-worker holds a packed team; not with install"
 fi
 
 # Verbatim copies: ledgers hold format examples that must not be
@@ -331,7 +331,7 @@ fi
 # Remaining interview work (drives the verdict).
 PENDING=0
 KEPT_ROSTER=""
-[ "$TEAM_MODE" = router-worker ] || KEPT_ROSTER="agents/roster.md"
+[ "$HAS_TEAM" = 0 ] || KEPT_ROSTER="agents/roster.md"
 for pair in $MANDATORY_PAIRS $KEPT_ROSTER $OPTIONAL_PAIRS; do
   target="${pair##*:}"
   [ -f "$ROOT/$target" ] || continue
@@ -368,11 +368,11 @@ if [ -x "$SCRIPT_DIR/validate-team.sh" ]; then
   printf '%s\n' "$VOUT" | tail -1
 fi
 INSTALL_NEXT="node kit/scripts/team-mode.mjs request --instance . > REQUEST.json, then the owner runs node kit/scripts/team-mode.mjs install REQUEST.json at a terminal and types its code (docs/staffing.md, Router/Worker mode); validate-team.sh --mode deployment then exits 0"
-if [ "$PENDING" -gt 0 ] && [ "$TEAM_MODE" = router-worker ]; then
+if [ "$PENDING" -gt 0 ] && [ "$HAS_TEAM" = 0 ]; then
   echo "RESULT: INSTANTIATED-PENDING-INTERVIEW${CREATED:+ — created:$CREATED} — $PENDING ask:first_start placeholder(s) remain. Next: PM interview (docs/bootstrap-*.md; no delivery role is hired), then $INSTALL_NEXT."
 elif [ "$PENDING" -gt 0 ]; then
   echo "RESULT: INSTANTIATED-PENDING-INTERVIEW${CREATED:+ — created:$CREATED} — $PENDING ask:first_start placeholder(s) remain. Next: PM interview (docs/bootstrap-*.md), then validate-team.sh --mode deployment must exit 0."
-elif [ "$TEAM_MODE" = router-worker ] && [ ! -f "$ROOT/agents/roster.md" ]; then
+elif [ "$HAS_TEAM" = 0 ]; then
   echo "RESULT: INSTANTIATED-PENDING-INSTALL${CREATED:+ — created:$CREATED} — interview placeholders resolved; no team is installed yet. Next: $INSTALL_NEXT."
 elif [ "$VALIDATOR_CLEAN" != 1 ]; then
   echo "RESULT: PENDING-STAFFING${CREATED:+ — created:$CREATED} — interview placeholders resolved but the deployment is NOT structurally complete (see validator output above: wrappers/staffing/ledgers still needed). Not BOOTSTRAPPED."

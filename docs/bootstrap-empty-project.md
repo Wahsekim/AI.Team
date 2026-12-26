@@ -72,16 +72,15 @@ deployed instance").
    after that install. Router/Worker mode needs the two-root layout.
    Specialist mode was removed (ADR 0010, amendment of 2026-12-26). An instance
    that already has an earlier team is put into Router/Worker mode by the
-   owner with `team-mode.mjs switch rw`, which packs that team under
-   `holiday/specialist/`.
+   owner with `team-mode.mjs switch rw REQUEST.json`, which packs that team
+   under `holiday/specialist/`.
 9. **The dispatch path (BLOCKING — dispatch is impossible without it).** The
    install writes one `.claude/agents/<project>-<role>.md` wrapper per role.
-   Documented fallback (only if the runtime cannot install wrappers): copy
-   `agents/_seeds/INLINE_BASE_AGENT_MODE.template.md` to
-   `.claude/agents/INLINE_BASE_AGENT_MODE.md` and note inline mode in `agents/roster.md`.
+   There is no inline fallback: the write boundary names each worker by its
+   wrapper, so a runtime that cannot install wrappers cannot run this team.
    Never copy a seed INTO `.claude/agents/` unfilled — the runtime registers it
    as a live agent type (`scripts/validate-team.sh` check `registry-seeds`).
-   One of the two MUST exist as real files before any dispatch.
+   The wrappers MUST exist as real files before any dispatch.
 10. **Instantiate the shared discipline files (BLOCKING once the stack is
     locked).** Create `agents/_shared/verify-discipline.md` from its
     `.template.md`, filled from `profiles/stack.md` (env prefix — record
@@ -107,7 +106,7 @@ deployed instance").
     `memory/pm.md` (bootstrap note): list the paths actually verified. Never write a "Verified" claim that
     points at a file or log that does not exist.
 15. Seed the backlog with 5-10 thin, ordered tickets.
-18. **QUOTA STEP.** Ask the owner once whether the dashboard shows the Claude
+16. **QUOTA STEP.** Ask the owner once whether the dashboard shows the Claude
     subscription limits (5-hour and weekly). Yes: `node
     scripts/quota-statusline.mjs install --instance <instance root>`; no: the
     same command with `decline` in place of `install` (`kit/scripts/` in a
@@ -142,8 +141,7 @@ The bootstrap is done when:
 - docs completeness checklist exists;
 - every active role has a role file and base-agent resolution (library
   verified on this machine, or synthetic);
-- the dispatch path exists as real files: per-role wrappers OR
-  `INLINE_BASE_AGENT_MODE.md`;
+- the dispatch path exists as real files: one wrapper per role;
 - the four first ADRs exist and are indexed in `decisions/README.md`;
 - enabled workflows have required role files and evidence surfaces;
 - `_shared/verify-discipline.md` (and `browser-access.md` if UI) instantiated;

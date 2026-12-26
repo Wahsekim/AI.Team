@@ -1141,7 +1141,7 @@ test('settle sets each ticket\'s measured usage against its authorization, befor
   assert.equal(settled.status, 'review', 'a ticket over its authorization puts the batch in review');
   assert.deepEqual(settled.limits, [{ limit: 'authorizationPerTicket', observed: 210020, current: 200000, proposal: { authorizationPerTicket: 263000 }, tickets: ['US-02'] },
     { limit: 'staffing.exec.maxTurns', observed: execTurns, current: execTurns, proposal: null, tickets: ['US-02'],
-      note: 'the call used every turn its staffing allows and stopped there; staffing changes with a mode switch whose request raises it' }]); assert.equal(settled.calls.length, 5); assert.equal(settled.mainSessionTokens, 7010);
+      note: 'the call used every turn its staffing allows and stopped there; the staffing was set when the team was installed or switched, and no command changes it in a live team' }]); assert.equal(settled.calls.length, 5); assert.equal(settled.mainSessionTokens, 7010);
   assert.match(refusal(settle(meterOf(f, [1, 1, 1, 1, 1]))).reason, /already settled/);
   assert.match(f.read('pm-decisions.md'), /BATCH \S+ SETTLED \(review\): 228040 token\(s\) on 2 ticket\(s\) of 400000 authorized, Guardian 5010/);
   // Cost is reported, not enforced: the commits are made, and the settlement is archived with the batch.

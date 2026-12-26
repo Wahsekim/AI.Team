@@ -937,8 +937,8 @@ fi
 TM_FILE="$ROOT/profiles/team-mode.json"
 if [ "$DEPLOYED" = 1 ] && [ -f "$ROOT/agents/roster.md" ] && [ ! -f "$ROOT/holiday/.switch-in-progress.json" ] \
   && ! { grep -qE '"mode"[[:space:]]*:[[:space:]]*"router-worker"' "$TM_FILE" 2>/dev/null && grep -qE '"status"[[:space:]]*:[[:space:]]*"live"' "$TM_FILE" 2>/dev/null; }; then
-  TM_HOW="the owner switches it with node kit/scripts/team-mode.mjs switch rw REQUEST.json (docs/design/router-worker/mode-switch.md)"
-  [ "$TWO_ROOT" = 1 ] || TM_HOW="move it to an instance root with scripts/migrate-to-instance.sh first (ADR 0009); the owner then switches it with team-mode.mjs switch rw REQUEST.json"
+  TM_HOW="the owner switches it with node kit/scripts/team-mode.mjs switch rw REQUEST.json, or switch rw alone when holiday/router-worker holds a packed team (docs/design/router-worker/mode-switch.md)"
+  [ "$TWO_ROOT" = 1 ] || TM_HOW="move it to an instance root with scripts/migrate-to-instance.sh first (ADR 0009); the owner then switches it with team-mode.mjs switch rw REQUEST.json, or switch rw alone when holiday/router-worker holds a packed team"
   warn "team-mode" "this is an earlier team, not a Router/Worker one; its mode was removed from the kit (ADR 0010, amended 2026-12-26); $TM_HOW"
 fi
 

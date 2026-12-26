@@ -91,7 +91,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const review = DRAFT_CHECKS.reviewList({ instance });
     // Owner decision of 2026-11-20: every reviewer of the kit is staffed before a batch can need it.
     const staffed = review.reviewers.map(reviewer => [reviewer, rosterWrapper(instance, reviewer)]), unstaffed = staffed.find(([, found]) => !found.name);
-    need(!unstaffed, `The reviewer ${unstaffed?.[0]} is not staffed (${unstaffed?.[1].gap}); every reviewer (${review.reviewers.join(', ')}) is needed before a batch opens. A team installed before the kit had the code reviewer gets it with: node kit/scripts/install-code-reviewer.mjs <instance-root>. Any other is staffed in the Router/Worker team's governance, then switch again. Nothing was started`);
+    need(!unstaffed, `The reviewer ${unstaffed?.[0]} is not staffed (${unstaffed?.[1].gap}); every reviewer (${review.reviewers.join(', ')}) is needed before a batch opens. A team installed before the kit had the code reviewer gets it with: node kit/scripts/install-code-reviewer.mjs <instance-root>. Any other: put its roster row and wrapper back if they were changed; no command staffs it in a live team. Nothing was started`);
     const reviewWrappers = Object.fromEntries(staffed.map(([reviewer, found]) => [reviewer, found.name])), origin = originProblem({ instance, tickets: batch.tickets, archives: archivedAll });
     need(!origin, origin?.reason, origin?.code);
     const reviewedBefore = reviewHistory(instance, archivedAll.map(({ id }) => id));

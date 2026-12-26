@@ -103,8 +103,27 @@ test('a root that has a team needs no roster seed, and the open questions of its
   })
 })
 
+test('the verdict of a root that has a team is the same with and without --mode router-worker, and never sends it to install', async () => {
+  const verdictOf = out => out.trim().split('\n').at(-1)
+  for (const profile of [null, '{"mode": "router-worker", "status": "live"}\n']) {
+    await withTeam(withInstance, async root => {
+      await stripInterviewPlaceholders(root)
+      if (profile) { await mkdir(join(root, 'profiles'), { recursive: true }); await writeFile(join(root, 'profiles/team-mode.json'), profile) }
+      await rerun(root)
+      assert.equal(verdictOf(await run(root)), verdictOf(await rerun(root)))
+      await writeFile(join(root, 'agents/roster.md'), `${ROSTER}{{BUILDER_MODEL | ask:first_start}}\n`)
+      const given = await run(root)
+      assert.match(given, /TODO - agents\/roster\.md: 1 ask:first_start/)
+      assert.match(verdictOf(given), /INSTANTIATED-PENDING-INTERVIEW/)
+      assert.doesNotMatch(verdictOf(given), /team-mode\.mjs install/)
+      await writeFile(join(root, 'charter.md'), '{{BUDGET | ask:first_start}}\n')
+      assert.equal(verdictOf(await run(root)), verdictOf(await rerun(root)))
+    })
+  }
+})
+
 test('a run on an earlier team says what it is and what its owner does next; a live Router/Worker team is told nothing of it', async () => {
-  const told = /WARN - mode: .*an earlier team.*team-mode\.mjs switch rw REQUEST\.json/
+  const told = /WARN - mode: .*an earlier team.*team-mode\.mjs switch rw REQUEST\.json, or switch rw alone when holiday\/router-worker holds a packed team; not with install/
   await withTeam(withInstance, async root => {
     assert.match(await rerun(root), told)
     assert.match(await run(root), told)

@@ -105,7 +105,7 @@ test('complete deployment passes --mode deployment with DEPLOYMENT-STRUCTURALLY-
     const { code, out } = await runValidator(root, '--mode', 'deployment')
     assert.equal(code, 0, out)
     assert.match(out, /DEPLOYMENT-STRUCTURALLY-COMPLETE/)
-    assert.match(out, /WARN - team-mode: this is an earlier team, not a Router\/Worker one; its mode was removed .*migrate-to-instance\.sh first .*team-mode\.mjs switch rw REQUEST\.json/, 'an earlier team is warned, never failed; a single-root one is sent to the migration first')
+    assert.match(out, /WARN - team-mode: this is an earlier team, not a Router\/Worker one; its mode was removed .*migrate-to-instance\.sh first .*team-mode\.mjs switch rw REQUEST\.json, or switch rw alone when holiday\/router-worker holds a packed team/, 'an earlier team is warned, never failed; a single-root one is sent to the migration first')
     await mkdir(join(root, 'holiday'), { recursive: true }); await writeFile(join(root, 'holiday/.switch-in-progress.json'), '{}')
     assert.doesNotMatch((await runValidator(root, '--mode', 'deployment')).out, /WARN - team-mode/, 'a team in the middle of a switch is not told to switch')
   })

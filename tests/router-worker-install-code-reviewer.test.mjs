@@ -115,7 +115,7 @@ for (const [name, spoil, why] of [
 
 test('an earlier team and a kit checkout are left alone, and the script says so', t => {
   const f = fixture(t, { specialist: true }), before = f.tree();
-  assert.deepEqual(run(f.kit, f.root), { code: 0, out: 'SKIP - code reviewer: this is an earlier team, not a Router/Worker one; its owner switches it with team-mode.mjs switch rw REQUEST.json, and it gets this reviewer then\n' });
+  assert.deepEqual(run(f.kit, f.root), { code: 0, out: 'SKIP - code reviewer: this is an earlier team, not a Router/Worker one; its owner switches it with team-mode.mjs switch rw REQUEST.json and it gets this reviewer then, or with switch rw alone when holiday/router-worker holds a packed team; run this script after that one\n' });
   assert.equal(f.tree(), before);
   assert.deepEqual(run(f.kit, f.kit), { code: 0, out: 'SKIP - code reviewer: this is a kit checkout, not an instance\n' });
 });

@@ -54,7 +54,7 @@ Create or update:
   ("Router/Worker mode"). Specialist mode was removed (ADR 0010, amendment
   of 2026-12-26). An instance that already has an earlier
   team is put into Router/Worker mode by the owner with `team-mode.mjs switch
-  rw`, which packs that team under `holiday/specialist/`
+  rw REQUEST.json`, which packs that team under `holiday/specialist/`
 - **MERGE STEP:** ask the owner once who merges the team's requests and on
   what condition ("the owner merges", "the team merges its own request once
   the pipeline passes"). Check the product's own convention first: it is the
@@ -75,8 +75,8 @@ Create or update:
   session there and accepts the trust dialog. Without an answer the quota
   band stays "not set up" (`docs/dashboard.md`, "Quota")
 - **the dispatch path (BLOCKING):** the wrappers the install writes, one
-  `.claude/agents/<project>-<role>.md` per role — OR, only if the runtime cannot install wrappers,
-  `INLINE_BASE_AGENT_MODE.md` from its template, noted in the roster
+  `.claude/agents/<project>-<role>.md` per role. There is no inline fallback:
+  the write boundary names each worker by its wrapper
 - **`agents/_shared/verify-discipline.md`** from its `.template.md`, filled
   from the discovered stack (env prefix — record `none` explicitly if the
   stack has none — ports, launch profiles) — and
