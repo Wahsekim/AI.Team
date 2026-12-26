@@ -362,7 +362,7 @@ else
   fi
 
   # 1e method decision of each brief the PM writes itself, from the cutoff marker on, so older ledgers stay valid.
-  # The engine's one-line entries directly under a '### BATCH' header are exempt: the batch record holds their method.
+  # The engine's one-line entries directly under a '### BATCH' header are exempt: the briefs of a batch carry no method.
   FROM=$(grep -E "^Method required from: [*\"'\`]{0,2}\\[?[0-9]+" "$LC" | grep -oE '[0-9]+' | head -1)
   if [ -z "$FROM" ]; then
     if [ "$DEPLOYED" = 1 ]; then

@@ -38,7 +38,7 @@ test('one ticket with two independent form problems reports both', async t => {
 });
 
 test('a ticket that misses fields reports only that, with no follow-on problem of the same ticket', async t => {
-  const f = live(t), incomplete = { id: 'T-02', title: ' bad ', riskFlags: ['a#b', 'a#b'], methods: {} };
+  const f = live(t), incomplete = { id: 'T-02', title: ' bad ', riskFlags: ['a#b', 'a#b'] };
   const said = reasons(await f.before(batchOf(ticket('T-01', ['src/a.js']), incomplete)));
   assert.deepEqual(said, ['Ticket T-02 is incomplete: goal, acceptance, paths, estimate missing']);
 });
@@ -95,7 +95,7 @@ test('a draft with one problem gets the answer it got before', async t => {
 });
 
 test('a ticket that depends on an incomplete ticket of the draft gets only the incomplete-ticket refusal', async t => {
-  const f = live(t), incomplete = { id: 'T-01', title: 'Ticket T-01', methods: { check: 'none' } };
+  const f = live(t), incomplete = { id: 'T-01', title: 'Ticket T-01' };
   const said = reasons(await f.before(batchOf(incomplete, ticket('T-02', ['src/b.js'], { dependsOn: ['T-01'] }))));
   assert.deepEqual(said, ['Ticket T-01 is incomplete: goal, acceptance, paths, estimate missing']);
   nothingStarted(f);

@@ -237,12 +237,13 @@ host binds them at actual dispatch.
 
 ### 4.2 Catalog, pins and derivation interface
 
-`config/router-worker/catalog.json` implements a closed catalog for one check
-method. `profiles/router-worker-policy.json` remains a generator requirement;
+The catalog and the per-ticket method selection were built for one check method
+and removed on 2026-12-26 ([ADR 0008](../../../decisions/0008-router-worker-topology.md),
+note of that date). What this file says about methods is the original design. `profiles/router-worker-policy.json` remains a generator requirement;
 `profiles/team-mode.json` is currently only text inside an inert JSON draft.
 Deployed versions must bind catalog/policy schema versions and digests. Keep the
 existing source lock/update process and `brief(role, task)` API. The first method
-is not a general skill platform; current v1/v2 behavior is in the status document.
+is not a general skill platform.
 
 Each method includes `id`, `allowedModes`, `allowedDuties`, `description`,
 `triggers`, `exclusions`, `requiredInputs`, `sourceLockRef`, `sourceCommit`,

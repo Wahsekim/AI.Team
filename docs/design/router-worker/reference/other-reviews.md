@@ -203,7 +203,7 @@ periodic review does, with these differences.
   not list, another outcome, no reason. `queued` also prints `ticket`:
   `title`, `goal` (the problem and the change), `acceptance` (the candidate's
   condition, then the kit's fixed clauses) and `origin: {scan, candidate}`;
-  the PM adds the id, paths, estimate, methods and any `riskFlags`. `settle`
+  the PM adds the id, paths, estimate and any `riskFlags`. `settle`
   names the undecided candidates of accepted scans in `upkeep.next`, and the
   next brief gives each earlier candidate's decision (a rejected one with its
   reason). A candidate that a committed ticket names in its `origin` is listed

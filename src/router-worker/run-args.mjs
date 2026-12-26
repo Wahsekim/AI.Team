@@ -89,7 +89,7 @@ export async function draftRun({ run, count, plan, workerRules, wrappers, teamRo
 
 // `dependsOn`: standing batch only, per input the ids of earlier tickets of this run it builds on.
 // `checkOnly`: standing batch only, per input whether the engine dispatches the checker alone (the kit decides it, batch.mjs).
-export async function freezeRun({ inputs, run, teamRoot, methodBundle, standingBatch, dependsOn, checkOnly }) {
+export async function freezeRun({ inputs, run, teamRoot, standingBatch, dependsOn, checkOnly }) {
   try {
     need(typeof teamRoot === 'string' && isAbsolute(teamRoot) && resolve(teamRoot) === teamRoot
       && lstatSync(teamRoot, { throwIfNoEntry: false })?.isDirectory() && realpathSync(teamRoot) === teamRoot, 'INVALID_RUN', 'A canonical team root is required');
@@ -97,7 +97,7 @@ export async function freezeRun({ inputs, run, teamRoot, methodBundle, standingB
     need(dependsOn === undefined || (standingBatch === true && Array.isArray(dependsOn) && dependsOn.length === inputs.length
       && dependsOn.every(ids => Array.isArray(ids) && ids.every(id => typeof id === 'string'))), 'INVALID_RUN', 'dependsOn is given only for a standing batch, one list of ticket ids per input');
     need(checkOnly === undefined || (standingBatch === true && Array.isArray(checkOnly) && checkOnly.length === inputs.length && checkOnly.every(flag => typeof flag === 'boolean')), 'INVALID_RUN', 'checkOnly is given only for a standing batch, one boolean per input');
-    const frozen = inputs.map(input => parseJSON(canonical(input))), previews = frozen.map(input => compile(input, { methodBundle, standingBatch }));
+    const frozen = inputs.map(input => parseJSON(canonical(input))), previews = frozen.map(input => compile(input, { standingBatch }));
     const failed = previews.find(preview => preview.errors);
     if (failed) return { errors: failed.errors };
     validateRun(run, frozen.length);

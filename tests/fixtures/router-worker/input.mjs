@@ -36,11 +36,11 @@ export function inputFixture({ standing = false } = {}) {
       policyDigest: digest(policy), allowedWritePaths: [...policy.allowedWritePaths], allowedTools: [...policy.allowedTools],
       budgetTokens: 24000, stopConditions: ['Owner stop', 'Required scope or permission change', 'Missing verification environment'] },
     proposal: { assignmentId: 'US-08.exec.1', checkAssignmentId: 'US-08.check.1', duty: 'exec', attempt: 1,
-      sessionRef: null, continuationOf: null, methodIds: [],
+      sessionRef: null, continuationOf: null,
       selectionReason: 'Cause is known; the project verification recipe is sufficient',
       expectedPaths: ['src/tag-list/view.ts', 'src/api/tags.ts', 'tests/tag-list/retry.test.ts'],
       requestedTools: ['Read', 'Edit', 'Bash'], estimate: { ref: ref('fixture-estimate-v1', amounts), ...amounts } },
-    catalog: { schemaVersion: 1, methods: [] }, policy,
+    policy,
     baseline: { repoId: 'fixture-product', commit: '8331e0921b8d8546c1ca3691a3dfa5e709b75971',
       candidateRef: ref('fixture-C1', 'Synthetic candidate; not an inspected checkout') },
   };

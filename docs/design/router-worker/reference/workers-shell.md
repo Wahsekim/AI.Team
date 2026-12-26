@@ -181,7 +181,7 @@ engine's constants). The arguments, which the freeze reads as bounded JSON and
 the launch script embeds, may hold 1048576 bytes; a board past that refuses
 `before` with `ARGS_TOO_LARGE`, naming the bytes of the briefs and of the
 rules. With every rules file at its bound the rules take 200 KB of the
-arguments, and a board of 90 fixture tickets (8.7 KB of briefs each) still
+arguments, and a board of 88 fixture tickets (8.7 KB of briefs each) still
 freezes. On a real instance (role files about 0.6 KB, contract 0.5 KB,
 meta-rules 5.2 KB, verify discipline 6.5 KB, chaos 8.5 KB) the rules take
 about 44 KB of the arguments, once, and about 14 KB of each exec and check

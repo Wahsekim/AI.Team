@@ -20,8 +20,7 @@ do not read entire packs at wake. On verification/render error stop that
 selection and report it. Record the choice in the lifecycle entry as
 `- Method: <source>/<name>` (as the `Selected method:` line names it, without
 `@<commit>`) or `- Method: none`; `scripts/validate-team.sh` fails an entry
-without it. A Router/Worker batch ticket takes its method in `BATCH.json`
-instead. See [update and distribution policy](../docs/role-skills.md).
+without it. A Router/Worker batch ticket takes no method. See [update and distribution policy](../docs/role-skills.md).
 
 ## Global Worker Rules
 

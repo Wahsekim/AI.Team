@@ -2,24 +2,15 @@ import { readFileSync, lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { teamFile } from './roots.mjs';
-import { loadMethods, methodCatalog, MethodError } from './methods.mjs';
 import { RULE_FILES, MAX_RULE_BYTES, markerLine } from './worker-rules.mjs';
 import { need } from './refusals.mjs';
 import { INPUT_ESTIMATE } from './batch-form.mjs';
 
-// What before freezes for the workers: the input of each ticket, its methods and the worker rules.
+// What before freezes for the workers: the input of each ticket and the worker rules.
 
 const STOP = ['Owner stop', 'Required scope or permission change', 'Missing verification environment'];
 const ref = (id, value) => ({ id, digest: digest(value) });
 
-// The kit's methods a batch can inject, by duty: each id of the verified catalog under each duty it allows in this mode.
-function methodChoices(bundle) {
-  const choices = {};
-  for (const method of methodCatalog(bundle).methods.filter(method => method.allowedModes.includes('router-worker')))
-    for (const duty of method.allowedDuties) choices[duty] = [...(choices[duty] ?? []), method.id];
-  return choices;
-}
-const selected = (ticket, duty) => ticket.methods[duty] && ticket.methods[duty] !== 'none' ? [ticket.methods[duty]] : [];
 // The exact commands the exec worker may run for them. Git does not create the folder a file is moved into, and an
 // earlier git rm of a folder's last file removes the folder: each move makes its folder at the moment it runs.
 const gitCommandsOf = ticket => [
@@ -27,25 +18,24 @@ const gitCommandsOf = ticket => [
   ...(ticket.deletes ?? []).map(path => `git --literal-pathspecs rm -q -- "${path}"`)];
 
 // The compiler input of one ticket, built from what the PM wrote and what the team's mode profile holds.
-function inputOf(ticket, { batch, profile, wrappers, product, productRoot, searchScript, limits, allPaths, gitCommands, resumedPaths, ranBefore, pkg, bundle, choices, rules }) {
+function inputOf(ticket, { batch, profile, wrappers, product, productRoot, searchScript, limits, allPaths, gitCommands, resumedPaths, ranBefore, pkg, rules }) {
   const staffing = profile.staffing, tools = staffing.exec.tools, repoId = profile.spec.project.slug;
   const amounts = Object.fromEntries(INPUT_ESTIMATE.map(key => [key, ticket.estimate[key]]));
-  const policy = { schemaVersion: 2, mode: 'router-worker', approvalRef: ref('mode-switch', profile.confirmedProposal ?? profile.specDigest), stackRef: ref('team-spec', profile.spec),
+  const policy = { schemaVersion: 1, mode: 'router-worker', approvalRef: ref('mode-switch', profile.confirmedProposal ?? profile.specDigest), stackRef: ref('team-spec', profile.spec),
     runtimeRef: ref('count-engine', 'run-n-rounds'), rosterRef: ref('worker-wrappers', wrappers),
     profiles: Object.fromEntries(['exec', 'check', 'guard'].map(duty => [duty, { wrapper: wrappers[duty], permissionRef: ref(`${duty}-staffing`, staffing[duty]) }])),
     allowedWritePaths: allPaths, allowedTools: tools, sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands,
-    maxBriefChars: 20000, budgetUnit: 'input+cache_creation', maxTicketBudget: limits.authorizationPerTicket, securityReview: 'standing-batch', productRoot, searchScript,
-    methodAllowlist: Object.fromEntries(['exec', 'check', 'guard'].map(duty => [duty, choices[duty] ?? []])), workerRules: rules };
-  return { schemaVersion: 2,
+    maxBriefChars: 20000, budgetUnit: 'input+cache_creation', maxTicketBudget: limits.authorizationPerTicket, securityReview: 'standing-batch', productRoot, searchScript, workerRules: rules };
+  return { schemaVersion: 1,
     ticket: { id: ticket.id, title: ticket.title, goal: ticket.goal, acceptance: ticket.acceptance, acceptanceRef: ref('acceptance', ticket.acceptance), isCodeShipping: true, deliveryRequired: false, riskFlags: ticket.riskFlags ?? [], ...(ticket.readFirst ? { readFirst: ticket.readFirst } : {}) },
     mandate: { ticketId: ticket.id, repoId, approvalRef: ref('batch-ticket', ticket), policyDigest: digest(policy), allowedWritePaths: ticket.paths, allowedTools: tools,
       budgetTokens: limits.authorizationPerTicket, stopConditions: STOP, ...(gitCommands.length ? { gitCommands } : {}), ...(resumedPaths ? { resumedPaths } : {}), ...(ranBefore ? { ranBefore } : {}), ...(ticket.verificationCommands ? { verificationCommands: ticket.verificationCommands } : {}),
       ...(ticket.setupCommands ? { setupCommands: ticket.setupCommands } : {}),
       ...(pkg ? { package: { name: pkg.name, dir: pkg.dir, interfaces: pkg.interfaces, ...(pkg.conventions ? { conventions: pkg.conventions } : {}) } } : {}) },
-    proposal: { assignmentId: `${ticket.id}.exec.1`, checkAssignmentId: `${ticket.id}.check.1`, duty: 'exec', attempt: 1, sessionRef: null, continuationOf: null, methodIds: selected(ticket, 'exec'),
-      selectionReason: 'Planned by the PM from the backlog', checkMethodIds: selected(ticket, 'check'), checkSelectionReason: selected(ticket, 'check').length ? 'Method selected by the PM in the batch file' : 'Planned by the PM from the backlog', expectedPaths: ticket.expectedPaths ?? ticket.paths.filter(path => !path.endsWith('/**')), requestedTools: tools,
+    proposal: { assignmentId: `${ticket.id}.exec.1`, checkAssignmentId: `${ticket.id}.check.1`, duty: 'exec', attempt: 1, sessionRef: null, continuationOf: null,
+      selectionReason: 'Planned by the PM from the backlog', expectedPaths: ticket.expectedPaths ?? ticket.paths.filter(path => !path.endsWith('/**')), requestedTools: tools,
       estimate: { ref: ref('pm-estimate', amounts), ...amounts } },
-    catalog: methodCatalog(bundle), policy,
+    policy,
     baseline: { repoId, commit: product.head, candidateRef: ref('product-head', product.head) } };
 }
 
@@ -71,8 +61,4 @@ function workerRules(instance) {
     return [name, { path: at, digest: bytesDigest(bytes), text }];
   }));
 }
-function verifiedMethods() {
-  try { return loadMethods(); } catch (error) { if (error instanceof MethodError) need(false, `The kit's method catalog cannot be verified (${error.message}); nothing was started. Restore the kit's pinned config/router-worker/catalog.json and agents/skill-packs/ files`); throw error; }
-}
-
-export { methodChoices, gitCommandsOf, inputOf, workerRules, verifiedMethods };
+export { gitCommandsOf, inputOf, workerRules };

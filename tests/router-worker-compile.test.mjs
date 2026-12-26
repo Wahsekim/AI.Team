@@ -23,8 +23,9 @@ test('F1: deterministic detached preview, bounded cross-layer task, existing eng
   assert.equal(output.enginePlanItem.agentType, 'sample-worker-exec');
   assert.equal(output.enginePlanItem.verifierAgentType, 'sample-worker-check');
   assert.equal(output.enginePlanItem.title, 'Retry failed tag-list loading');
+  assert.match(output.renderedBriefs.exec, /go through the acceptance clauses of the ticket one by one, check each against what you did, and report a clause you could not meet as not met/);
+  assert.doesNotMatch(output.renderedBriefs.check, /acceptance clauses of the ticket one by one/, 'the sentence is for the worker');
   assert.deepEqual(output.assignment.expectedPaths, ['src/tag-list/view.ts', 'src/api/tags.ts', 'tests/tag-list/retry.test.ts']);
-  assert.deepEqual(output.assignment.methods, []);
   for (const duty of ['exec', 'check']) {
     const brief = output.renderedBriefs[duty];
     assert.match(brief, /No commits, pushes, deployment, delegation/);
@@ -67,8 +68,9 @@ const failures = [
   ['narrower task mandate', x => { x.mandate.allowedWritePaths = ['tests/tag-list/**']; }, 'SCOPE_NOT_AUTHORIZED'],
   ['tool escalation', x => { x.proposal.requestedTools.push('Agent'); }, 'TOOLS_NOT_AUTHORIZED'],
   ['narrower task tools', x => { x.mandate.allowedTools = ['Read']; }, 'TOOLS_NOT_AUTHORIZED'],
-  ['unapproved method', x => { x.proposal.methodIds = ['diagnosing-bugs']; }, 'METHOD_NOT_ALLOWED'],
-  ['unsupported catalog', x => { x.catalog.methods = [{ id: 'debug' }]; }, 'UNSUPPORTED_CAPABILITY'],
+  ['method ids of an earlier input', x => { x.proposal.methodIds = []; }, 'INVALID_INPUT'],
+  ['method catalog of an earlier input', x => { x.catalog = { schemaVersion: 1, methods: [] }; }, 'INVALID_INPUT'],
+  ['earlier input version', x => { x.schemaVersion = 2; }, 'INVALID_INPUT'],
   ['retry unsupported', x => { x.proposal.attempt = 2; }, 'UNSUPPORTED_CAPABILITY'],
   ['resume unsupported', x => { x.proposal.sessionRef = 'old-session'; }, 'UNSUPPORTED_CAPABILITY'],
   ['duplicate assignment ID', x => { x.proposal.checkAssignmentId = x.proposal.assignmentId; }, 'INVALID_INPUT'],

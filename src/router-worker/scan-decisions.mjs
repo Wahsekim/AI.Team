@@ -75,7 +75,7 @@ export function decideCandidate({ teamRoot, instanceRoot, scan, candidate, outco
     mkdirSync(join(instance, 'reviews'), { recursive: true });
     appendToLedger(join(instance, DECISIONS_FILE), JSON.stringify(record) + '\n');
     appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} DEEPENING SCAN ${scan} DECISION ${candidate} (${item.title}) ${outcome.toUpperCase()}: ${why}.\n`);
-    return outcome === 'queued' ? { ...record, ticket: ticketOf(scan, item), next: `Complete the ticket with its id, paths, estimate, methods and any riskFlags, keep its origin, and put it in a batch. At most ${TICKETS_PER_SCAN} tickets come from one scan; a ticket split in two counts twice` } : record;
+    return outcome === 'queued' ? { ...record, ticket: ticketOf(scan, item), next: `Complete the ticket with its id, paths, estimate and any riskFlags, keep its origin, and put it in a batch. At most ${TICKETS_PER_SCAN} tickets come from one scan; a ticket split in two counts twice` } : record;
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;
     return { errors: [{ code: 'SCAN_DECISION_REFUSED', field: 'scan', reason: error.message }] };

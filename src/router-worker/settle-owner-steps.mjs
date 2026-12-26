@@ -1,4 +1,4 @@
-import { addTodo, loadRecord, openItems, supersede } from '../dashboard/todo-store.mjs';
+import { addTodo, loadRecord, openItems, supersede, updateRecord, withdraw } from '../dashboard/todo-store.mjs';
 import { plain } from './batch-files.mjs';
 import { stepsNamedIn, toldOwner } from './owner-step.mjs';
 import { waitingCandidates } from './scan-decisions.mjs';
@@ -11,7 +11,6 @@ const SIGNAL = 'signal-out-of-bounds', CANDIDATES = 'scan-candidates-queued', OP
 const NOTHING_WAITS = [{ note: 'Nothing waits: the next batch runs either way', waits: false }];
 const WHO = { exec: 'the workers', check: 'the checkers', guard: 'the Guardian, which looks at each run as a whole,' }, who = duty => WHO[duty] ?? `the ${duty} calls`;
 const MEASURES = [
-  [/^method-not-selected$/, () => 'how many batches in a row gave no ticket a working method'],
   [/^tokens-per-ticket-(.+)$/, duty => `the tokens ${who(duty)} use for each committed ticket`],
   [/^tokens-per-run-(.+)$/, duty => `the tokens ${who(duty)} use in each batch`],
   [/^turns-per-call-(.+)$/, duty => `the turns ${who(duty)} take in one call`],
@@ -32,7 +31,7 @@ function replacing(record, open, item, now) {
   if (!added) return unchanged(record, id);
   return { record: open.reduce((next, todo) => supersede(next, todo.id, id, now), next), id, added: true, ...(open.length ? { said: `It replaces owner to-do ${open.map(todo => todo.id).join(', ')}, now closed as superseded` } : {}) };
 }
-const answeredIn = record => record.items.filter(item => item.doneAt && !item.supersededBy);
+const answeredIn = record => record.items.filter(item => item.doneAt && !item.supersededBy && !item.withdrawn);
 
 // A to-do stands for one signal at the value it last reported. It belongs to the episode the signal is in now when the batch
 // it names stands in the history at or after the one the signal opened at. When it was asked says nothing: a to-do that waited comes back with a new time.
@@ -82,12 +81,19 @@ function signalsNow({ runId, upkeep }, instance) {
   return { history, signals: last?.runId === runId ? upkeep?.signals ?? null : last?.signals ?? [], rows: last?.rows ?? [] };
 }
 const isOut = ({ state }) => OPEN.includes(state);
+// A removed signal is never back in bounds, so its question would stay open for good. One with no words in MEASURES has no row either.
+function withdrawRemoved(instance, asked, signals) {
+  const removed = todo => signalOf(todo) && !measured(signalOf(todo)[0]) && !signals.some(signal => signal.id === signalOf(todo)[0]), why = todo => `The kit no longer computes the signal ${signalOf(todo)[0]}`;
+  if (!asked.some(removed)) return [];
+  return updateRecord(instance, record => { const gone = openItems(record).filter(removed), now = new Date().toISOString();
+    return { record: gone.reduce((next, todo) => withdraw(next, todo.id, why(todo), now), record), said: gone.map(todo => `${why(todo)}: owner to-do ${todo.id} is closed, with no answer needed`) }; });
+}
 function signalLines(record, instance, asked) {
   const { history, signals, rows } = signalsNow(record, instance);
   if (!signals) return [];
   // A signal that is unknown, or that has no row because its records are gone, is not known to be back.
   const inBounds = id => rows.includes(id) && !signals.some(signal => signal.id === id && signal.state !== 'cleared'), back = asked.filter(todo => signalOf(todo) && inBounds(signalOf(todo)[0]));
-  return [...linesOf(signals.filter(isOut).map(signal => () => signalStep(instance, signal, history))),
+  return [...withdrawRemoved(instance, asked, signals), ...linesOf(signals.filter(isOut).map(signal => () => signalStep(instance, signal, history))),
     ...back.map(todo => `The signal ${signalOf(todo)[0]} is back in bounds: tell the owner that "todo ${todo.id}: 1=no" closes owner to-do ${todo.id}`)];
 }
 function outNow(record, instance) {

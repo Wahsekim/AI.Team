@@ -12,7 +12,7 @@ import { covers, overlap } from './path-grants.mjs';
 import { need, gather, needNone } from './refusals.mjs';
 
 // The form of a batch draft, as the PM wrote it: every problem of each ticket's own, then the checks across tickets.
-const TICKET_FIELDS = ['id', 'title', 'goal', 'acceptance', 'paths', 'estimate'], TICKET_OPTIONAL = ['expectedPaths', 'commitMessage', 'dependsOn', 'sharedPaths', 'riskFlags', 'moves', 'deletes', 'resume', 'checkOnly', 'continues', 'replan', 'verificationCommands', 'package', 'methods', 'setupCommands', 'lessons', 'origin', 'readFirst'], BATCH_FIELDS = ['tickets', 'verificationCommands', 'sensitivePaths'];
+const TICKET_FIELDS = ['id', 'title', 'goal', 'acceptance', 'paths', 'estimate'], TICKET_OPTIONAL = ['expectedPaths', 'commitMessage', 'dependsOn', 'sharedPaths', 'riskFlags', 'moves', 'deletes', 'resume', 'checkOnly', 'continues', 'replan', 'verificationCommands', 'package', 'setupCommands', 'lessons', 'origin', 'readFirst'], BATCH_FIELDS = ['tickets', 'verificationCommands', 'sensitivePaths'];
 // The compiler's estimate is input-side; outputTokens is the PM's estimate in the unit the engine's gate meters.
 export const INPUT_ESTIMATE = ['execTokens', 'checkTokens', 'reworkTokens'], ESTIMATE = [...INPUT_ESTIMATE, 'outputTokens'], MAX_PATHS = 100, MAX_FLAGS = 10;
 // ADR 0010, amendment of 2026-11-27: what the PM writes for a ticket that runs again.
@@ -22,8 +22,14 @@ const RESERVED = ['.git', '.claude'];
 const reserved = path => { const parts = path.toLowerCase().split('/'); return RESERVED.includes(parts[0]) || parts.includes('.git'); };
 const strings = (value, min = 1) => Array.isArray(value) && value.length >= min && value.every(entry => typeof entry === 'string' && entry);
 
+const carriesMethods = ticket => Boolean(ticket) && typeof ticket === 'object' && Object.hasOwn(ticket, 'methods');
+// A draft written for an earlier kit still carries `methods`: it is taken out before anything reads the tickets.
+export const withoutMethods = batch => !Array.isArray(batch?.tickets) || !batch.tickets.some(carriesMethods) ? batch
+  : { ...batch, tickets: batch.tickets.map(ticket => { if (!carriesMethods(ticket)) return ticket; const { methods, ...rest } = ticket; return rest; }) };
+export const methodsNotice = batch => withoutMethods(batch) === batch ? {} : { notice: 'The tickets carry "methods", a field that is no longer used and was ignored: leave it out of the batch file' };
+
 // `known` holds the ids of the tickets of archived batches.
-export function checkBatch(batch, known, choices) {
+export function checkBatch(batch, known) {
   need(batch && typeof batch === 'object' && !Array.isArray(batch) && BATCH_FIELDS.every(key => Object.hasOwn(batch, key))
     && Object.keys(batch).every(key => [...BATCH_FIELDS, 'nextLifecycleNumber', 'runId', 'date'].includes(key)), `The batch must carry ${BATCH_FIELDS.join(', ')} and optionally nextLifecycleNumber, runId, date`);
   need(Array.isArray(batch.tickets) && batch.tickets.length >= 1 && batch.tickets.length <= MAX_PATHS, `The batch must list 1 to ${MAX_PATHS} tickets`);
@@ -31,7 +37,7 @@ export function checkBatch(batch, known, choices) {
   const problems = gather(() => need(strings(batch.sensitivePaths) && batch.sensitivePaths.length <= MAX_PATHS, `sensitivePaths must list 1 to ${MAX_PATHS} paths; a ticket that can write one is always reviewed by Security`),
     () => need(listed, `verificationCommands must list 1 to ${MAX_PATHS} commands`));
   const named = new Set(batch.tickets.filter(validId).map(ticket => ticket.id.toLowerCase()));
-  const ids = new Set(), checked = batch.tickets.map((ticket, i) => ticketProblems(batch, ticket, i, { ids, named, known, choices, listed }));
+  const ids = new Set(), checked = batch.tickets.map((ticket, i) => ticketProblems(batch, ticket, i, { ids, named, known, listed }));
   // The compiler's text limits come last, so a draft's first refusal is the one the form check gave without them.
   needNone([...problems, ...checked.flatMap(found => found.form), ...checked.flatMap(found => found.limits)]);
   checkAcross(batch);
@@ -43,7 +49,7 @@ const deletesShaped = ticket => ticket.deletes === undefined || (Array.isArray(t
 
 // A ticket that is not an object, is incomplete or cannot be told by its id reports that alone; each other check runs
 // unless it reads what a failed one checks. {form, limits}: limits are the compiler's text limits.
-function ticketProblems(batch, ticket, i, { ids, named, known, choices, listed }) {
+function ticketProblems(batch, ticket, i, { ids, named, known, listed }) {
   const unnamed = gather(() => {
     need(ticket && typeof ticket === 'object' && !Array.isArray(ticket), `Ticket ${i + 1} is not an object`);
     const missing = TICKET_FIELDS.filter(key => ticket[key] === undefined || ticket[key] === null || ticket[key] === '' || (Array.isArray(ticket[key]) && !ticket[key].length));
@@ -74,7 +80,6 @@ function ticketProblems(batch, ticket, i, { ids, named, known, choices, listed }
       && new Set(ticket.verificationCommands).size === ticket.verificationCommands.length),
       `Ticket ${ticket.id}: verificationCommands must list 1 or more of the batch's verification commands, each once; its workers run only those. A command the batch does not list is added to the batch's verificationCommands first`)] : []),
     () => need(ticket.package === undefined || (typeof ticket.package === 'string' && PACKAGE_NAME.test(ticket.package)), `Ticket ${ticket.id}: package must name a package of profiles/packages.json`),
-    () => checkMethods(ticket, choices),
     () => { const problem = resumePathProblem(ticket); need(!problem, problem); },
     // checkOnly reads the moves, deletes and setup commands.
     ...(movesShaped(ticket) && deletesShaped(ticket) && (ticket.setupCommands === undefined || !setupProblem(ticket.setupCommands)) ? [() => { const problem = checkOnlyFieldProblem(ticket); need(!problem, problem); }] : []),
@@ -145,14 +150,6 @@ function checkAcross(batch) {
     const outer = declared.find(other => inner.key.startsWith(`${other.key}/`));
     need(!outer, `Ticket ${inner.id} names ${inner.path} in its moves or deletes, under ${outer?.path}, which ticket ${outer?.id} names too: no path a batch moves or deletes lies under another. Put them in different batches`);
   }
-}
-
-// Required, so a skipped selection is refused rather than silent; "none" is as valid as an id and needs no reason.
-function checkMethods(ticket, choices) {
-  const duties = Object.keys(choices).sort(), chosen = ticket.methods;
-  need(chosen && typeof chosen === 'object' && !Array.isArray(chosen) && Object.keys(chosen).sort().join() === duties.join()
-    && duties.every(duty => chosen[duty] === 'none' || choices[duty].includes(chosen[duty])),
-  `Ticket ${ticket.id}: methods must name, for each duty that has a kit method, one method id or "none": {${duties.map(duty => `"${duty}": ${[...choices[duty], 'none'].map(id => `"${id}"`).join(' | ')}`).join(', ')}}. "none" needs no reason`);
 }
 
 // ADR 0010, amendment of 2026-11-24: the files a ticket moves or deletes with Git. Each is one literal path inside

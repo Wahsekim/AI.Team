@@ -85,3 +85,12 @@ test results. The unchecked deployment and spending gates above remain unchecked
 Until the remaining gates are met, tooling must continue to report non-launchable
 status. This ADR defines optional topology equivalence; it does not waive charter,
 staffing, independent verification or governance requirements in either mode.
+
+## Note of 2026-12-26: per-batch method selection removed
+
+Owner decision. The selection of a kit method for each ticket of a batch, its
+catalog and the signal `method-not-selected` were removed. In 377 dispatches a
+method was chosen 3 times, the signal was out of bounds for 117 batches in a
+row, and the catalog held one method, for the checker only. The brief of every
+execution worker now asks it to check each acceptance clause of its ticket
+before it returns. Methods for directly dispatched roles are unchanged.

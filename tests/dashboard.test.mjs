@@ -687,9 +687,9 @@ test('the ticket shows what a reviewer checks: estimate against settled, command
   assert.ok(!/href="https?:/.test(html), 'no forge or tracker link is made up')
 })
 
-test('each ticket shows the kit method before injected per duty, or none, and says when the batch did not record it', () => {
+test('a ticket of an earlier kit shows the kit method it recorded per duty, or none, and a ticket without the record shows no method row', () => {
   const inst = instance()
-  assert.match(page(inst), /Method<\/dt><dd data-methods>[^<]*<span[^>]*><span[^>]*>Unavailable<\/span> <span class="na-reason">not recorded: the batch opened before the kit recorded methods/)
+  assert.doesNotMatch(page(inst), /data-methods|<dt>Method<|recorded methods/)
   editJSON(batchFile(inst, 'batch.json'), b => ({ ...b, tickets: b.tickets.map(t => ({ ...t, methods: { check: { id: 'pstack-blast-radius', duty: 'check' } } })) }))
   assert.deepEqual(ticket(collect(inst, OPTS)).review.methods.value, [{ duty: 'check', id: 'pstack-blast-radius' }])
   assert.match(page(inst), /Method<\/dt><dd data-methods>check: <code>pstack-blast-radius<\/code><\/dd>/)
@@ -1850,7 +1850,7 @@ test('an instance with no archived business run shows the first screen with one 
 })
 
 // The page of a batch with no externalReviewer record and no external file. Record it again for another change of the page only when a diff of the two pages shows nothing of the external reviewer.
-const NO_EXTERNAL_PAGE = 'sha256:f973432fd6efb592c98d9a878c4526eeb9a80757de4ddc4dce42d73273efdfa0'
+const NO_EXTERNAL_PAGE = 'sha256:9273b4cf80cba463699d46cfeb41a541489dcfb3b7fe2dd35690dc8bebef5153'
 const KIT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
 const cliPage = inst => [[inst, '<instance>'], [realpathSync(inst), '<instance>'], [KIT, '<kit>'], [realpathSync(KIT), '<kit>']].reduce((html, [dir, mark]) => html.split(dir).join(mark),
   execFileSync(process.execPath, [SCRIPT, '--instance', inst, '--now', NOW.toISOString()], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }))

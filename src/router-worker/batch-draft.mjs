@@ -20,7 +20,8 @@ import { overlap, guards } from './path-grants.mjs';
 import { blockedTickets } from './escalations.mjs';
 import { linesByKind } from './review-periodic.mjs';
 import { owedByAborts } from './review-resolve.mjs';
-import { methodChoices, gitCommandsOf, inputOf, verifiedMethods } from './batch-input.mjs';
+import { gitCommandsOf, inputOf } from './batch-input.mjs';
+import { withoutMethods } from './batch-form.mjs';
 import { teamLimits, setupConfirmable, confirmedOnly, withinOutput, checkForm, reviewOf, withinReview } from './batch-admission.mjs';
 import { archivesOf, recordsOf, ticketsOf } from './batch-archive.mjs';
 
@@ -53,17 +54,17 @@ const previewsOf = ({ instance, batch, entries, records, ...given }) => {
   const shared = { ...given, batch, rules: RULES, wrappers: WRAPPERS, product: { head: '0'.repeat(40) }, searchScript: searchScriptOf(join(instance, 'kit')), allPaths: [...new Set(batch.tickets.flatMap(ticket => ticket.paths))].sort() }, againOf = runsAgain({ instance, productRoot: given.productRoot, records });
   return entries.filter(Boolean).map(({ ticket, pkg }) => {
     const again = againOf(ticket), input = inputOf(ticket, { ...shared, gitCommands: gitCommandsOf(ticket), resumedPaths: again.resumedPaths, ranBefore: again.ranBefore, pkg });
-    return { ticket, again, limit: input.policy.maxBriefChars, preview: compile(input, { methodBundle: given.bundle, standingBatch: true }) };
+    return { ticket, again, limit: input.policy.maxBriefChars, preview: compile(input, { standingBatch: true }) };
   });
 };
 export const dependsOnOf = (tickets, ticket) => (ticket.dependsOn ?? []).map(id => tickets.find(other => other.id.toLowerCase() === id.toLowerCase())?.id).filter(Boolean);
 // Compiled for no ticket: the item the engine judges the run's fields with when no brief compiles.
 const NO_ITEM = { ticket: '-', agentType: WRAPPERS.exec, brief: '-', isCodeShipping: false };
 // The compiler reads these from the batch and the team, so a refusal of one is the same for every ticket.
-const SHARED_FIELD = /^(policy|baseline|catalog)\b/;
+const SHARED_FIELD = /^(policy|baseline)\b/;
 
 export const DRAFT_CHECKS = {
-  form: ({ batch, archived, choices }) => checkForm(batch, archived, choices),
+  form: ({ batch, archived }) => checkForm(batch, archived),
   lessons: ({ instance, batch }) => {
     const unindexed = unindexedLessons(instance, batch.tickets);
     need(!unindexed.length, `These lessons are not in the index ${LESSONS_FILE}: ${unindexed.join('; ')}. A ticket names only lessons the index holds: drop the id, or have the Coach add the lesson first. Nothing was started`);
@@ -152,8 +153,9 @@ function teamOf(instance) {
 
 // For plan-check: `{ refusals }` of a draft, `briefs` with the length of each ticket's briefs, `review` with the estimate of each reviewer it flags, and `notChecked` when the team's profile leaves checks out. The checks after the form read a draft whose form holds.
 export async function draftRefusals(instance, batch, { testOnlyPlatform } = {}) {
-  let bundle, choices, records, archived;
-  const form = gather(() => { bundle = verifiedMethods(); choices = methodChoices(bundle); records = recordsOf(instance, archivesOf(instance)); archived = ticketsOf(records); DRAFT_CHECKS.form({ batch, archived, choices }); });
+  batch = withoutMethods(batch);
+  let records, archived;
+  const form = gather(() => { records = recordsOf(instance, archivesOf(instance)); archived = ticketsOf(records); DRAFT_CHECKS.form({ batch, archived }); });
   if (form.length) return { refusals: form };
   const { problem, ...team } = teamOf(instance);
   if (problem) return { refusals: [], notChecked: `Only the form and the plan checks ran: ${problem}. before also refuses what the team's limits, packages and other profiles do not allow` };
@@ -162,7 +164,7 @@ export async function draftRefusals(instance, batch, { testOnlyPlatform } = {}) 
   gather(() => { review = DRAFT_CHECKS.reviewList({ instance }); }, () => { routed = routedSetting(frozenSetting(DRAFT_CHECKS.externalSetting({ instance }).setting, testOnlyPlatform)); });
   const ids = records.map(({ id }) => id), history = reviewHistory(instance, ids);
   // `routed` stays out of the checks: before refuses first without it, in a sentence that names no external reviewer.
-  const given = { instance, batch, bundle, choices, archived, owed: owedByAborts(instance, ids), ...team, ...(review ? { review, history } : {}), ...(batch.runId == null ? {} : { runId: batch.runId }) }, NEEDS = { runId: 'runId', reviewCalls: 'review' }, { form: done, compiles, run, ...rest } = DRAFT_CHECKS;
+  const given = { instance, batch, archived, owed: owedByAborts(instance, ids), ...team, ...(review ? { review, history } : {}), ...(batch.runId == null ? {} : { runId: batch.runId }) }, NEEDS = { runId: 'runId', reviewCalls: 'review' }, { form: done, compiles, run, ...rest } = DRAFT_CHECKS;
   const refusals = once(gather(...Object.entries(rest).filter(([name]) => !NEEDS[name] || Object.hasOwn(given, NEEDS[name])).map(([, check]) => readable(() => check(given)))));
   // The tickets whose package holds are compiled whatever the others lack; the packages check has reported those.
   let entries = [];

@@ -375,7 +375,7 @@ function ticketEvidence(tk) {
   const estimate = r.estimate.value
     ? `<dt>Implement</dt><dd>${vs(r.estimate.value.exec, settled('exec'))}</dd><dt>Verification</dt><dd>${vs(r.estimate.value.check, settled('check'))}</dd><dt>Rework allowance</dt><dd>${int(r.estimate.value.rework ?? 0)}</dd>`
     : `<dt>Estimate</dt><dd>${field(r.estimate, String, { reason: true })}</dd>`
-  const methods = `<dt>Method</dt><dd data-methods>${r.methods.value ? r.methods.value.map(m => `${esc(m.duty)}: ${m.id === 'none' ? 'none' : `<code>${esc(m.id)}</code>`}`).join(' · ') : field(r.methods, String, { reason: true })}</dd>`
+  const methods = r.methods ? `<dt>Method</dt><dd data-methods>${r.methods.value.map(m => `${esc(m.duty)}: ${m.id === 'none' ? 'none' : `<code>${esc(m.id)}</code>`}`).join(' · ')}</dd>` : ''
   const authorized = hasValue(tk.authorizedTokens) ? `<dt>Authorized</dt><dd>${int(tk.authorizedTokens.value)}</dd>` : ''
   const checker = r.checkerCommands.value
     ? (r.checkerCommands.value.length ? commandList(r.checkerCommands.value, c => `exit ${c.exit}`) : '<p class="muted">The checker ran no command.</p>')

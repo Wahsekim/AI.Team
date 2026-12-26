@@ -39,15 +39,6 @@ one per ticket, in run order.
 | `standingBatch` | `true` for a [standing batch](batch.md) only, absent otherwise: the engine tells the Guardian that no observer watches the run and that the ceiling comes from the owner's limits |
 | `workerRules`, `guardRules` | with `standingBatch` only: each duty's rules section, rendered once from the policy's `workerRules`; the engine appends `workerRules.exec` and `.check` to the worker and verifier prompts and places `guardRules` before the Guardian's questions. Arguments over 1048576 bytes are refused with `ARGS_TOO_LARGE`, naming the bytes of the briefs and of the rules |
 
-## Inputs that select a method
-
-A schema-v2 input that selects an approved method is compiled with the
-loader-verified method bundle. The caller loads the pinned bundle of the kit it
-runs from (`loadMethods`); in a two-root instance that is `<instance>/kit`. `freezeRun` takes the bundle as
-`methodBundle`. A serialized catalog is not accepted in its place: without the
-verified bundle the run is refused with `METHOD_BUNDLE_REQUIRED` and no
-arguments are produced.
-
 ## Refusals
 
 | Code | Reason |
