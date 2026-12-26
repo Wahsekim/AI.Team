@@ -55,7 +55,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { draftRequest } from '../src/router-worker/request.mjs'
-import { draftTeam } from '../src/router-worker/draft.mjs'
+import { fixture } from './fixtures/router-worker/standing-team.mjs'
 
 function instance(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'measure-two-root-'))), kit = join(root, 'kit')
@@ -127,17 +127,30 @@ test('before the install, in a kit and in an instance, the sets are those of the
   assert.equal(broken.status, 1, broken.stdout); assert.match(broken.stdout, /FAIL - required file not found: agents\/chaos\.md/)
 })
 
-test('before the install, the generated files count at the size the team\'s own request gives them, in a project with a UI', t => {
-  const f = instance(t); rmSync(join(f.root, '.claude/agents'), { recursive: true })
-  const path = join(f.root, 'profiles/project.md'), text = readFileSync(path, 'utf8'), states = /workflow_status:\n[\s\S]*?```/.exec(text)[0]
-  writeFileSync(path, text.replace(/^(\s*slug:\s*)"[^"]*"/m, '$1"project"').replace(/^(\s*product_repo_path:\s*)"[^"]*"/m, `$1"${f.root}"`)
+// The Router/Worker team the owner installs from the kit's own request, for a project with a UI.
+function installed(t) {
+  const f = fixture(t), path = join(f.root, 'profiles/project.md'), text = f.read('profiles/project.md'), states = /workflow_status:\n[\s\S]*?```/.exec(text)[0]
+  writeFileSync(path, text.replace(/^(\s*slug:\s*)"[^"]*"/m, '$1"project"')
     .replace(states, `workflow_status:\n${Array.from({ length: 32 }, (_, i) => `  WF-${String(i).padStart(2, '0')}: "enabled"`).join('\n')}\n\`\`\``))
+  writeFileSync(join(f.root, 'agents/_shared/browser-access.md'), readFileSync(join(f.kit, 'agents/_shared/browser-access.template.md'), 'utf8').replace(/\{\{[^}]*\}\}/g, 'fixture-answer'))
   const drafted = draftRequest({ teamRoot: f.kit, instanceRoot: f.root, ui: true }); assert.equal(drafted.errors, undefined, JSON.stringify(drafted.errors))
-  const { draft, errors } = draftTeam(drafted.request.spec, { teamRoot: f.kit, instanceRoot: f.root }); assert.equal(errors, undefined, JSON.stringify(errors))
-  const run = f.measure('--budget-pm', '60000')
+  const applied = f.apply('router-worker', drafted.request); assert.equal(applied.errors, undefined, JSON.stringify(applied.errors))
+  return Object.fromEntries(['exec', 'check', 'guard'].map(duty => [duty, INSTALLED(duty).map(name => [name, Buffer.byteLength(f.read(name))])]))
+}
+test('before the install, the generated files count at the size they have in an installed team, and what takes that team over the budget fails the kit', t => {
+  const live = installed(t), { kit } = instance(t), measure = () => spawnSync('bash', [join(kit, 'scripts/measure-context.sh'), kit], { encoding: 'utf8' })
+  const before = measure(); assert.equal(before.status, 0, before.stdout)
+  const guard = set(before.stdout, 'Worker read set (worker-guard '), tokens = sizes => sizes.reduce((sum, bytes) => sum + Math.floor(bytes / 4), 0)
+  const total = tokens([...guard.matchAll(/(\d+) bytes .*tok  \S+\n/g)].map(m => Number(m[1]))) + tokens(live.guard.map(([, bytes]) => bytes))
+  const growth = 'x'.repeat((10000 - total + 1) * 4)
+  for (const [what, file, anchor] of [['the contract', 'draft.mjs', 'Retain the original charter and M1-M6;'], ['the activation text alone', 'switch.mjs', 'confirmed by the owner at its install']]) {
+    const source = join(kit, 'src/router-worker', file), text = readFileSync(source, 'utf8'); assert.equal(text.split(anchor).length, 2, what)
+    writeFileSync(source, text.replace(anchor, `${anchor}${growth}`))
+    const run = measure(); writeFileSync(source, text)
+    assert.equal(run.status, 1, `${what} grew by ${growth.length} bytes\n${run.stdout}`); assert.match(run.stdout, /FAIL - Worker read set \(worker-guard .* exceeds its context budget/, what)
+  }
   for (const duty of ['exec', 'check', 'guard'])
-    assert.deepEqual([...set(run.stdout, `Worker read set (worker-${duty} `).matchAll(/(\d+) bytes .*tok  (\S+) \(generated\)\n/g)].map(m => [m[2], Number(m[1])]),
-      INSTALLED(duty).map(name => [name, Buffer.byteLength(draft.files[name])]), duty)
+    assert.deepEqual([...set(before.stdout, `Worker read set (worker-${duty} `).matchAll(/(\d+) bytes .*tok  (\S+) \(generated\)\n/g)].map(m => [m[2], Number(m[1])]), live[duty], duty)
 })
 
 test('before the install, growth of any of the three generated files past the budget fails the kit', t => {

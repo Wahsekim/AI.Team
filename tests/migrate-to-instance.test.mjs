@@ -286,11 +286,13 @@ test('the team is moved as it is, with a roster or without one, by a kit whose b
 
 const rosterFiles = async next => (await readdir(join(next, 'agents'))).filter(name => name.startsWith('roster'))
 
-// The migration puts its own temporary file into place; `script` runs in front of that call.
-async function withRosterMove(old, script) {
+// `script` runs in front of a call of one of the tools whose last two arguments, $from and $to, match.
+// By default that is the call with which the migration puts its own temporary file into place.
+async function withRosterMove(old, script, { tools = ['mv', 'link', 'node'], calls = '*" "*/agents/roster.md' } = {}) {
   const bin = join(dirname(old), 'bin')
-  for (const tool of ['mv', 'link']) {
-    await write(bin, { [tool]: `#!/bin/bash\nreal=$(PATH=/usr/bin:/bin command -v ${tool})\ncase "\${!#}" in */agents/roster.md) ${script} ;; esac\nexec "$real" "$@"\n` })
+  for (const tool of tools) {
+    const real = tool === 'node' ? `"${process.execPath}"` : `$(PATH=/usr/bin:/bin command -v ${tool})`
+    await write(bin, { [tool]: `#!/bin/bash\nreal=${real}\n[ $# -ge 2 ] || exec "$real" "$@"\nfrom="\${@: -2:1}"; to="\${!#}"\ncase "$from $to" in ${calls}) ${script} ;; esac\nexec "$real" "$@"\n` })
     await exec('chmod', ['+x', join(bin, tool)])
   }
   return { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }
@@ -310,7 +312,7 @@ test('a roster the migration cannot finish, or is interrupted at, is not left be
 test('a roster someone else creates just before the migration publishes its own is kept as it is', async () => {
   await withLegacy(async ({ old, next }) => {
     await rm(join(old, 'agents/roster.md'))
-    const { code, out } = await exec('bash', [MIGRATE, old, next], await withRosterMove(old, 'printf "# Mine\\n" > "$2"'))
+    const { code, out } = await exec('bash', [MIGRATE, old, next], await withRosterMove(old, 'printf "# Mine\\n" > "$to"'))
       .then(r => ({ code: 0, out: r.stdout }), e => ({ code: e.code, out: e.stdout }))
     assert.equal(await readFile(join(next, 'agents/roster.md'), 'utf8'), '# Mine\n')
     assert.deepEqual(await rosterFiles(next), ['roster.md'])
@@ -319,7 +321,7 @@ test('a roster someone else creates just before the migration publishes its own 
 })
 
 test('a roster someone else puts in place of the published one survives a bootstrap that fails', async () => {
-  for (const [how, change] of [['replaced', 'printf "# Mine\\n" > "$2.new"; /bin/mv "$2.new" "$2"'], ['edited in place', 'printf "# Mine\\n" > "$2"']]) {
+  for (const [how, change] of [['replaced', 'printf "# Mine\\n" > "$to.new"; /bin/mv "$to.new" "$to"'], ['edited in place', 'printf "# Mine\\n" > "$to"']]) {
     await withLegacy(async ({ old, next }) => {
       await rm(join(old, 'agents/roster.md')); await rm(join(next, 'kit/CLAUDE.instance.template.md'))
       const { code, out } = await exec('bash', [MIGRATE, old, next], await withRosterMove(old, `"$real" "$@" || exit 1; ${change}; exit 0`))
@@ -331,11 +333,36 @@ test('a roster someone else puts in place of the published one survives a bootst
   }
 })
 
+test('a roster someone else writes while a failed migration takes back its own survives', async () => {
+  const replace = text => `printf "# ${text}\\n" > "$roster.new"; /bin/mv "$roster.new" "$roster"`
+  const compared = change => [`roster="\${to%/agents/*}/agents/roster.md"; "$real" "$@"; code=$?; ${change}; exit $code`, { tools: ['cmp'], calls: '*/agents/roster.md*' }]
+  const setAside = (before, after) => [`roster="$from"; ${before}; "$real" "$@" || exit 1; ${after}; exit 0`, { tools: ['mv'], calls: '*/agents/roster.md" "*' }]
+  for (const [how, [script, seam], left] of [
+    ['replaced right after it compared equal', compared(replace('Mine'))],
+    ['edited in place during the comparison', compared('printf "# Mine\\n" > "$roster"')],
+    ['replaced right before it is set aside', setAside(replace('Mine'), ':')],
+    ['replaced again after that', setAside(replace('Theirs'), replace('Mine')), '# Theirs\n'],
+  ]) {
+    await withLegacy(async ({ old, next }) => {
+      await rm(join(old, 'agents/roster.md')); await rm(join(next, 'kit/CLAUDE.instance.template.md'))
+      const { code, out } = await exec('bash', [MIGRATE, old, next], await withRosterMove(old, script, seam))
+        .then(r => ({ code: 0, out: r.stdout }), e => ({ code: e.code, out: e.stdout }))
+      assert.equal(code, 1, out); assert.match(out, /^FAIL - bootstrap: /m, how); assert.match(out, /RESULT: MIGRATION-FAILED\n$/, how)
+      assert.equal(await readFile(join(next, 'agents/roster.md'), 'utf8').catch(() => 'gone'), '# Mine\n', how)
+      const others = (await rosterFiles(next)).filter(name => name !== 'roster.md')
+      assert.equal(others.length, left ? 1 : 0, `${how}: ${others}`)
+      if (!left) return
+      assert.equal(await readFile(join(next, 'agents', others[0]), 'utf8'), left, how)
+      assert.ok(out.split('\n').some(line => line.startsWith('FAIL - ') && line.includes(`agents/${others[0]}`)), out)
+    })
+  }
+})
+
 test('the roster is written to a file the migration created itself, never over one already there, and has the mode of a checked-out file', async () => {
   await withLegacy(async ({ old, next }) => {
     await rm(join(old, 'agents/roster.md'))
     const seen = join(dirname(old), 'seen')
-    await exec('bash', [MIGRATE, old, next], await withRosterMove(old, `[ -s "$1" ] && [ ! -e "$2" ] && echo own > "${seen}"`))
+    await exec('bash', [MIGRATE, old, next], await withRosterMove(old, `[ -s "$from" ] && [ ! -e "$to" ] && echo own > "${seen}"`))
     assert.equal(await readFile(seen, 'utf8'), 'own\n')
     assert.deepEqual(await rosterFiles(next), ['roster.md'])
     const mode = async path => (await stat(join(next, path))).mode & 0o777

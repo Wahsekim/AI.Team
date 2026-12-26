@@ -340,6 +340,8 @@ test('a role file that was only in the kit is named, with the way back, when the
   for (const [how, own, named] of [
     ['an active row', { 'agents/roster.md': '| qa | agents/qa.md | .claude/agents/demo-qa.md | opus | high | active |\n' }, true],
     ['a wrapper', { '.claude/agents/demo-qa.md': 'Read agents/qa.md.\n' }, true],
+    ['an active row with a note', { 'agents/roster.md': '| qa | agents/qa.md | none | opus | high | `active` (UI slices only) |\n' }, true],
+    ['a dormant row with a note', { 'agents/roster.md': '| qa | agents/qa.md | none | opus | high | dormant (active if UI) |\n' }, false],
     ['a dormant row', { 'agents/roster.md': '| qa | agents/qa.md | none | opus | high | dormant |\n' }, false],
     ['its own copy', { 'agents/roster.md': '| qa | agents/qa.md | none | opus | high | active |\n', 'agents/qa.md': '# QA of the team\n' }, false],
   ]) {

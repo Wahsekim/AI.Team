@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The worker read sets scripts/measure-context.sh measures, one per line: <kind> TAB <label> TAB <path>...
 // Each live wrapper with the files its own reading list names (no fixed shared set; before the install, each worker's
-// wrapper, role file and contract as the install would write them, each given as generated:<bytes>:<path>, with the files
+// wrapper, role file and contract as the install would leave them, live, each given as generated:<bytes>:<path>, with the files
 // that wrapper names, in a project with a UI, which reads the most), and, in a live Router/Worker team,
 // each batch duty's rules as before() freezes them (DUTY_RULES; never a seed, as before() refuses one). Paths are team-root relative; the caller finds each
 // in the team folder, then kit/. Usage: node scripts/read-sets.mjs <root>
@@ -9,6 +9,8 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { readsOf } from '../src/router-worker/reading-list.mjs';
 import { CONTRACT, workerRole, wrapper } from '../src/router-worker/draft.mjs';
+import { liveText } from '../src/router-worker/activate.mjs';
+import { INSTALLED } from '../src/router-worker/switch.mjs';
 import { DUTY_RULES, RULE_FILES } from '../src/router-worker/worker-rules.mjs';
 
 const root = process.argv[2];
@@ -26,9 +28,10 @@ const READ = ['Read', 'Grep', 'Glob'], STAFFING = {
   guard: { model: 'opus', effort: 'high', maxTurns: 40, tools: READ },
 };
 const planned = ([duty, profile]) => {
-  const role = `worker-${duty}`, text = wrapper({ project: { slug: 'project', ui: true } }, role, profile, true);
-  const written = { [`.claude/agents/project-${role}.md`]: text, [`agents/${role}.md`]: workerRole(duty), 'agents/router-worker-contract.md': CONTRACT };
-  return { label: `${role} before the install, as the install would write it for a project with a UI`, text, skipped: Object.keys(written),
+  const role = `worker-${duty}`, own = `.claude/agents/project-${role}.md`;
+  const drafts = { [own]: wrapper({ project: { slug: 'project', ui: true } }, role, profile, true), [`agents/${role}.md`]: workerRole(duty), 'agents/router-worker-contract.md': CONTRACT };
+  const written = Object.fromEntries(Object.entries(drafts).map(([path, draft]) => [path, liveText(path, draft, INSTALLED)]));
+  return { label: `${role} before the install, as the install would write it for a project with a UI`, text: written[own], skipped: Object.keys(written),
     own: Object.entries(written).map(([path, content]) => `generated:${Buffer.byteLength(content)}:${path}`) };
 };
 const sets = wrappers.length ? wrappers.map(path => ({ label: path, own: [path], skipped: [path], text: readFileSync(join(root, path), 'utf8') }))
