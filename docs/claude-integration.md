@@ -25,7 +25,7 @@ its template at bootstrap), and profiles.
 
 ## Project-Scoped Agent Wrappers
 
-Use `agents/_seeds/role-wrapper.template.md` to create wrappers for the local
+The install of the team creates the wrappers for the local
 Claude agent registry (`.claude/agents/`). Seeds never live inside the registry
 directory: the runtime registers every frontmatter file there as a live agent.
 

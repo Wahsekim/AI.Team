@@ -215,8 +215,11 @@ test('an open batch with no engine result yet shows counting and unrecorded, not
 })
 
 test('an instance with no team mode file says that no Router/Worker team is installed and what the owner does next', () => {
-  const snap = collect(join(FIXTURES, 'specialist-instance'), OPTS)
-  assert.equal(snap.project.name.value, 'Sample Specialist Team')
+  const inst = mkdtempSync(join(tmpdir(), 'dashboard-'))
+  mkdirSync(join(inst, 'profiles'))
+  writeFileSync(join(inst, 'profiles/project.md'), '# Project Profile\n\n```yaml\nproject:\n  name: "Sample Project"\n  slug: "sample-project"\n```\n')
+  const snap = collect(inst, OPTS)
+  assert.equal(snap.project.name.value, 'Sample Project')
   assert.equal(snap.project.mode.value, 'no Router/Worker team installed')
   assert.equal(snap.batch.state, 'unavailable')
   assert.equal(snap.instanceTokens.state, 'unavailable')

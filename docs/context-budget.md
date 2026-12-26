@@ -36,8 +36,8 @@ changes the kit's part of the PM wake set.
 
 | Set | Files | Estimated tokens | Budget (ratchet) |
 |---|---|---|---|
-| PM wake set | CLAUDE.md, profiles x2, charter, agents/pm.md, pm.local, meta-rules, workflow-catalog, lessons index, roster, decision index | ~21,500 (2026-12-08, roster and decision index added) | 25,000 |
-| Worker read set, one per live wrapper (fresh kit: the wrapper seed for backend) | the wrapper and the files its own reading list names | ~9,800 (fresh kit) | 10,000 |
+| PM wake set | CLAUDE.md, profiles x2, charter, agents/pm.md, pm.local, meta-rules, workflow-catalog, lessons index, roster (once installed), decision index | ~19,300 (2026-12-26, fresh kit, which has no roster) | 25,000 |
+| Worker read set, one per live wrapper (before the install: one per worker, without the three files the install writes) | the wrapper and the files its own reading list names | ~8,000, guard ~9,400 (2026-12-26, fresh kit) | 10,000 |
 | Router/Worker runbook (2026-11-26) | `docs/design/router-worker/batch.md` | ~4,000 | 6,000 |
 | Batch duty read set, live Router/Worker teams only (2026-12-08) | each duty's rules as `before` freezes them (`DUTY_RULES`): exec and check: role file, contract, meta-rules, verify-discipline; guard: role file, contract, meta-rules, chaos | ~2,900 to 3,300 (first instance) | 5,000 |
 

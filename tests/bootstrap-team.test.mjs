@@ -16,7 +16,6 @@ const SEEDS = {
   'charter.template.md': '# {{PROJECT_NAME}} - AI Team Charter\n\nBody.\n',
   'profiles/project.template.md': 'name: "{{PROJECT_NAME | ask:first_start}}"\nrepo: "{{PRODUCT_REPO_PATH | ask:first_start | e.g. ../x}}"\ntracker: "{{ISSUE_TRACKER | ask:first_start | default:file-ledger}}"\n',
   'profiles/stack.template.md': '# Stack {{STACK | ask:first_start}}\n',
-  'agents/roster.template.md': '# Roster for {{PROJECT_NAME}}\n',
   'agents/_shared/verify-discipline.template.md': '# Verify {{VERIFY_COMMANDS | ask:first_start}}\n',
   'agents/_shared/browser-access.template.md': '# Browser {{BROWSER_TOOL | ask:first_use}}\n',
   'CLAUDE.md': 'When the owner says `start {{PROJECT_NAME | localized at bootstrap}}`...\n',
@@ -93,10 +92,9 @@ for (const [name, layout, seeds] of LAYOUTS) {
   })
 }
 
-test('a root that has a team needs no roster seed, and the open questions of its own roster count', async () => {
+test('a root that has a team keeps its roster, and the open questions of its own roster count', async () => {
   await withTeam(withInstance, async root => {
     await stripInterviewPlaceholders(root)
-    await rm(join(root, 'kit/agents/roster.template.md'))
     assert.match(await rerun(root), /RESULT: PENDING-STAFFING/)
     await writeFile(join(root, 'agents/roster.md'), `${ROSTER}{{BUILDER_MODEL | ask:first_start}}\n`)
     assert.match(await rerun(root), /TODO - agents\/roster\.md: 1 ask:first_start[^]*RESULT: INSTANTIATED-PENDING-INTERVIEW/)

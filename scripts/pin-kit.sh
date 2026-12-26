@@ -129,6 +129,13 @@ review_item() {
 UPDATES=""
 # Only a regular file is read: a named pipe would block the pin.
 same_as_seed() { [ -f "$ROOT/$2" ] && git -C "$KIT" cat-file blob "$1:$3" 2>/dev/null | cmp -s - "$ROOT/$2"; }
+# Left the kit with specialist mode: no new version exists to port, and a team's own copy or roster stays.
+retired() {
+  case "$1" in
+    agents/backend.md|agents/frontend.md|agents/ux.md|agents/qa.md|agents/data.md|agents/roster.template.md) [ ! -e "$KIT/$1" ] ;;
+    *) return 1 ;;
+  esac
+}
 copied_item() {
   local filled=0 aside left="" folder
   # A run that was stopped can leave the team's content set aside and nothing at the path.
@@ -142,6 +149,7 @@ copied_item() {
   folder=$(dirname "$ROOT/$1")
   if [ -d "$folder" ] && ! { [ -r "$folder" ] && [ -x "$folder" ]; }; then failpin "${folder#"$ROOT"/} cannot be read, so the team's copy $1 cannot be compared; make it readable and run the pin again. kit.lock is unchanged"; fi
   present "$ROOT/$1" || return 0
+  if retired "$2"; then return 0; fi
   # Install fills these two placeholders, so the seed alone is not what it would write. Only status 1 says there is none.
   git -C "$KIT" grep -qE '\{\{(PROJECT_NAME|PRODUCT_REPO_PATH)' "$NEW" -- "$2" || filled=$?
   if [ "$filled" -eq 1 ]; then
@@ -159,21 +167,7 @@ if [ "$OLD" != "unversioned" ] && git -C "$KIT" cat-file -e "$OLD^{commit}" 2>/d
   while IFS= read -r seed; do
     [ -n "$seed" ] || continue
     case "$seed" in
-      agents/_seeds/role-wrapper.template.md)
-        # Router/Worker wrappers carry the same heading, so every installed wrapper is listed.
-        for f in "$ROOT"/.claude/agents/*.md; do
-          case "${f##*/}" in README.md|INLINE_BASE_AGENT_MODE.md|*.template.md) continue ;; esac
-          review_item ".claude/agents/${f##*/}" "$seed"
-        done ;;
       agents/_seeds/INLINE_BASE_AGENT_MODE.template.md) copied_item ".claude/agents/INLINE_BASE_AGENT_MODE.md" "$seed" ;;
-      agents/agent-file.template.md)
-        # A role file the kit ships is already listed by its own path.
-        for f in "$ROOT"/agents/*.md; do
-          case "${f##*/}" in pm.md) continue ;; esac
-          [ ! -e "$KIT/agents/${f##*/}" ] || continue
-          grep -qiE '^##[[:space:]]+base agent' "$f" 2>/dev/null || continue
-          review_item "agents/${f##*/}" "$seed"
-        done ;;
       CLAUDE.instance.template.md) review_item "CLAUDE.md" "$seed" ;;
       # A Router/Worker team holds its own copy of the batch review protocol.
       config/router-worker/review-protocol.md) copied_item "agents/router-worker-review.md" "$seed" ;;

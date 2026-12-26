@@ -106,7 +106,7 @@ recorded**: neither a pass nor a failure. Exit lines are no hook decision:
 decision line), records the exits beside the checker's runs (`checkExits`,
 [batch-reference.md](batch-reference.md#the-workers-shell)), and nothing is
 held or refused on them. The switch registers the hook with the write-boundary
-hook and removes it on the switch back; a team that went live earlier gets it
+hook; a team that went live earlier gets it
 from `pin-kit.sh` ([upgrade.md](../../upgrade.md)). A disposable copy
 (`armBoundary`) does not register it.
 

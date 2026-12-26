@@ -37,7 +37,7 @@ const COMPLETE_DEPLOYMENT = {
   'CLAUDE.md': '# Team index\n',
   'profiles/project.md': '# Project profile\n',
   'profiles/stack.md': '# Stack profile\n',
-  // Status is the LAST column (matches roster.template.md's Recommended Roster
+  // Status is the LAST column (matches an earlier team's Recommended Roster
   // shape — the R5-05 contract reads role_id from the first cell, status from
   // the last). Every active row needs agents/<role_id>.md + a dispatch path.
   'agents/roster.md': '# Roster\n\n| role | wrapper | status |\n|---|---|---|\n| builder | .claude/agents/proj-builder.md | active |\n',
@@ -49,7 +49,7 @@ const COMPLETE_DEPLOYMENT = {
   'agents/lessons.md': '# Lessons index\n',
   'memory/pm.md': '# PM memory\n',
   'pm-decisions.md': '# PM decisions\n',
-  // Wrapper bodies mirror role-wrapper.template.md: the body routes the
+  // A wrapper body routes the
   // runtime at the role file + profiles (R7-04a — an empty or role-file-less
   // body is a shell, not an instantiation).
   '.claude/agents/proj-builder.md': '---\nname: proj-builder\ndescription: builder for tests\nmodel: sonnet\neffort: "high"\nmaxTurns: 40\ntools: Read, Grep, Bash, Write, Edit\npermissionMode: default\n---\n\nRead before work: agents/builder.md, profiles/project.md, profiles/stack.md.\n',
@@ -1150,7 +1150,7 @@ test('a Router/Worker deployment warns on a coaching trigger undrained for two b
 const kitSource = path => readFileSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), 'utf8')
 const MEASURED = {
   ...TWO_ROOT,
-  ...Object.fromEntries(['scripts/measure-context.sh', 'scripts/read-sets.mjs', 'src/router-worker/reading-list.mjs', 'src/router-worker/worker-rules.mjs', 'src/loop/contracts.mjs', 'src/loop/display.mjs']
+  ...Object.fromEntries(['scripts/measure-context.sh', 'scripts/read-sets.mjs', 'src/router-worker/reading-list.mjs', 'src/router-worker/draft.mjs', 'src/router-worker/coverage.mjs', 'src/router-worker/roots.mjs', 'src/router-worker/worker-rules.mjs', 'src/loop/contracts.mjs', 'src/loop/display.mjs']
     .map(path => [`kit/${path}`, kitSource(path)])),
   'kit/agents/pm.local.template.md': '# PM rules of this team\n',
   'kit/agents/_shared/meta-rules.md': '# Meta rules\n',

@@ -107,6 +107,20 @@ test('a missing required file also fails in a single-root kit', t => {
   assert.equal(broken.status, 1, broken.stdout); assert.match(broken.stdout, /RESULT: CONTEXT-MEASUREMENT-INCOMPLETE/)
 })
 
+test('before the install, in a kit and in an instance, the sets are those of the workers the install writes, and no roster is asked for', t => {
+  const f = instance(t); rmSync(join(f.root, 'agents/roster.md')); rmSync(join(f.root, '.claude/agents'), { recursive: true })
+  for (const root of [f.kit, f.root]) {
+    const run = spawnSync('bash', [join(f.kit, 'scripts/measure-context.sh'), '--budget-pm', '60000', root], { encoding: 'utf8' })
+    assert.equal(run.status, 0, run.stdout); assert.doesNotMatch(set(run.stdout, 'PM wake set'), /roster/)
+    const shared = ['charter', 'profiles/project', 'profiles/stack', 'agents/_shared/meta-rules', 'agents/_shared/verify-discipline', 'agents/lessons']
+    for (const [duty, files] of Object.entries({ exec: shared, check: shared, guard: [...shared, 'agents/chaos'] }))
+      assert.deepEqual([...set(run.stdout, `Worker read set (worker-${duty} `).matchAll(/tok  (\S+)\n/g)].map(m => m[1].replace(/^kit\//, '').replace(/(\.template)?\.md$/, '')), files, duty)
+  }
+  rmSync(join(f.kit, 'agents/chaos.md'))
+  const broken = spawnSync('bash', [join(f.kit, 'scripts/measure-context.sh'), f.kit], { encoding: 'utf8' })
+  assert.equal(broken.status, 1, broken.stdout); assert.match(broken.stdout, /FAIL - required file not found: agents\/chaos\.md/)
+})
+
 test('two-root: the PM set counts the roster and the decision index it is told to read, and their growth', t => {
   const f = instance(t), pm = run => Number(run.stdout.match(/== PM wake set ==[\s\S]*?TOTAL ~(\d+) tokens/)[1])
   const before = f.measure('--budget-pm', '60000', '--budget-worker', '60000')

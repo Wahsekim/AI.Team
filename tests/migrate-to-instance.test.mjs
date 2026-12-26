@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdtemp, mkdir, writeFile, readFile, readdir, readlink, symlink, appendFile, rm, access, cp, realpath } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, readdir, readlink, symlink, appendFile, rm, access, cp, realpath, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,7 +13,8 @@ import { fixture } from './fixtures/router-worker/standing-team.mjs'
 const exec = promisify(execFile)
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const MIGRATE = join(ROOT, 'scripts/migrate-to-instance.sh')
-const git = (dir, ...args) => exec('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args])
+// Maintenance after a commit runs detached and repacks a repository while the next line clones it.
+const git = (dir, ...args) => exec('git', ['-C', dir, '-c', 'maintenance.auto=false', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args])
 const exists = p => access(p).then(() => true, () => false)
 const snapshot = async dir => (await exec('bash', ['-c', 'cd "$1" && find . -path ./.git -prune -o -type f -exec shasum -a 256 {} + | sort; git status --porcelain --ignored', 'sh', dir])).stdout
 
@@ -21,7 +22,6 @@ const KIT = {
   'charter.template.md': '# {{PROJECT_NAME}} charter\n',
   'profiles/project.template.md': 'name: fixed\n',
   'profiles/stack.template.md': '# Stack\n',
-  'agents/roster.template.md': '# Roster\n',
   'agents/_shared/verify-discipline.template.md': '# Verify\n',
   'CLAUDE.md': 'Kit primer. start {{PROJECT_NAME | localized at bootstrap}}\n',
   'CLAUDE.instance.template.md': 'Instance primer. start {{PROJECT_NAME | localized at bootstrap}}\n',
@@ -277,37 +277,59 @@ test('the team is moved as it is, with a roster or without one, by a kit whose b
       const { code, out } = await migrateWith(join(tools, 'scripts/migrate-to-instance.sh'), '--project-name', 'Demo', old, next)
       assert.equal(code, 0, out)
       assert.deepEqual((await listing(next)).sort(), [...MIGRATED].sort())
-      assert.equal(await readFile(join(next, 'agents/roster.md'), 'utf8'), roster ? '# Demo roster\n' : KIT['agents/roster.template.md'])
+      const text = await readFile(join(next, 'agents/roster.md'), 'utf8')
+      if (roster) assert.equal(text, '# Demo roster\n')
+      else assert.match(text, /^\| backend \| agents\/backend\.md \|.*ask:first_start/m, 'each role file that moved is a row, and its status is a question for the owner')
     })
   }
 })
 
 const rosterFiles = async next => (await readdir(join(next, 'agents'))).filter(name => name.startsWith('roster'))
 
-test('a copy of the roster seed that fails or is interrupted leaves no roster', async () => {
+// The migration moves its own temporary file into place; `script` runs in front of that move.
+async function withRosterMove(old, script) {
+  const bin = join(dirname(old), 'bin')
+  await write(bin, { mv: `#!/bin/bash\ncase "\${!#}" in */agents/roster.md) ${script} ;; esac\nexec /bin/mv "$@"\n` })
+  await exec('chmod', ['+x', join(bin, 'mv')])
+  return { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }
+}
+
+test('a roster the migration cannot finish, or is interrupted at, is not left behind', async () => {
   for (const [how, end] of [['fails', 'exit 1'], ['is interrupted', 'kill -TERM $PPID; exit 0']]) {
     await withLegacy(async ({ old, next }) => {
       await rm(join(old, 'agents/roster.md'))
-      const bin = join(dirname(old), 'bin')
-      await write(bin, { cp: `#!/bin/bash\ncase "$*" in *roster.template.md*) printf '# Ro' > "\${!#}"; ${end} ;; esac\nexec /bin/cp "$@"\n` })
-      await exec('chmod', ['+x', join(bin, 'cp')])
-      const run = await exec('bash', [MIGRATE, old, next], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }).then(() => 'migrated', () => 'failed')
+      const run = await exec('bash', [MIGRATE, old, next], await withRosterMove(old, end)).then(() => 'migrated', () => 'failed')
       assert.equal(run, 'failed', how)
       assert.deepEqual(await rosterFiles(next), [], how)
     })
   }
 })
 
-test('the roster seed is copied into a file the migration created itself, never over one already there', async () => {
+test('the roster is written to a file the migration created itself, never over one already there, and has the mode of a checked-out file', async () => {
   await withLegacy(async ({ old, next }) => {
     await rm(join(old, 'agents/roster.md'))
-    const bin = join(dirname(old), 'bin'), seen = join(dirname(old), 'seen')
-    await write(bin, { cp: `#!/bin/bash\ncase "$*" in *roster.template.md*) [ -f "\${!#}" ] && [ ! -s "\${!#}" ] && echo own > "${seen}" ;; esac\nexec /bin/cp "$@"\n` })
-    await exec('chmod', ['+x', join(bin, 'cp')])
-    await exec('bash', [MIGRATE, old, next], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } })
+    const seen = join(dirname(old), 'seen')
+    await exec('bash', [MIGRATE, old, next], await withRosterMove(old, `[ -s "$1" ] && [ ! -e "$2" ] && echo own > "${seen}"`))
     assert.equal(await readFile(seen, 'utf8'), 'own\n')
     assert.deepEqual(await rosterFiles(next), ['roster.md'])
+    const mode = async path => (await stat(join(next, path))).mode & 0o777
+    assert.equal(await mode('agents/roster.md'), await mode('kit/charter.template.md'))
   })
+})
+
+test('a role file the team uses and the new kit no longer ships comes along, edited or not', async () => {
+  for (const named of ['agents/roster.md', '.claude/agents/demo-qa.md', null]) {
+    await withLegacy(async ({ old, next }) => {
+      if (named) await write(old, { [named]: 'Read agents/qa.md.\n' })
+      await git(join(next, 'kit'), 'rm', '-q', 'agents/backend.md', 'agents/qa.md'); await git(join(next, 'kit'), 'commit', '-q', '-m', 'roles removed')
+      const { code, out } = await migrate(old, next)
+      assert.equal(code, 0, out)
+      assert.match(await readFile(join(next, 'agents/backend.md'), 'utf8'), /Basile/, 'the edited one')
+      assert.equal(await exists(join(next, 'agents/qa.md')), Boolean(named), `named by ${named}`)
+      if (named) assert.equal(await readFile(join(next, 'agents/qa.md'), 'utf8'), KIT['agents/qa.md'])
+      assert.doesNotMatch(out, /SKIP - agents\//)
+    })
+  }
 })
 
 test('a roster path that is no regular file is refused before anything is written, and left as it is', async () => {
@@ -315,13 +337,13 @@ test('a roster path that is no regular file is refused before anything is writte
     await withLegacy(async roots => {
       const { old, next } = roots, roster = join(roots[side], 'agents/roster.md'), what = `${kind} in ${side}`
       await rm(join(old, 'agents/roster.md')); await mkdir(dirname(roster), { recursive: true })
-      if (kind === 'directory') await write(roster, { 'roster.template.md': 'mine\n' })
+      if (kind === 'directory') await write(roster, { 'notes.md': 'mine\n' })
       else await symlink('nowhere.md', roster)
       const { code, out } = await migrate('--project-name', 'Demo', old, next)
       assert.equal(code, 1, `${what}: ${out}`); assert.match(out, /^FAIL - roster: .*agents\/roster\.md is not a regular file/m, what)
       if (kind === 'directory') {
-        assert.deepEqual(await readdir(roster), ['roster.template.md'], what)
-        assert.equal(await readFile(join(roster, 'roster.template.md'), 'utf8'), 'mine\n', what)
+        assert.deepEqual(await readdir(roster), ['notes.md'], what)
+        assert.equal(await readFile(join(roster, 'notes.md'), 'utf8'), 'mine\n', what)
       } else assert.equal(await readlink(roster), 'nowhere.md', what)
       assert.ok(!(await exists(join(next, 'charter.md'))), what)
 
@@ -346,26 +368,18 @@ test('a failed bootstrap leaves no seeded roster, and keeps a roster the team ha
   }
 })
 
-test('a seeded roster gets the project name, as every other seed does', async () => {
-  await withLegacy(async ({ old, next }) => {
-    await rm(join(old, 'agents/roster.md'))
-    await write(join(next, 'kit'), { 'agents/roster.template.md': '# Roster of {{PROJECT_NAME | localized at bootstrap}}\n' })
-    const { code, out } = await migrate('--project-name', 'Demo & $1/Co', old, next)
-    assert.equal(code, 0, out)
-    assert.equal(await readFile(join(next, 'agents/roster.md'), 'utf8'), '# Roster of Demo & $1/Co\n')
-  })
-})
-
 test('the owner of a migrated single-root team can switch it to Router/Worker', async t => {
   const team = fixture(t, { specialist: true }), dir = await mkdtemp(join(await realpath(tmpdir()), 'ai-team-migrate-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const old = join(dir, 'AI.Team'), next = join(dir, 'Product.team')
   await cp(team.kit, old, { recursive: true })
+  // The kit the old deployment was made from still shipped this role file; the new one does not.
+  await cp(join(team.root, 'agents/backend.md'), join(old, 'agents/backend.md'))
   await git(old, 'init', '-q'); await git(old, 'add', '-A'); await git(old, 'commit', '-q', '-m', 'kit')
   await mkdir(next); await exec('git', ['clone', '-q', old, join(next, 'kit')])
+  await git(join(next, 'kit'), 'rm', '-q', 'agents/backend.md'); await git(join(next, 'kit'), 'commit', '-q', '-m', 'role removed')
   for (const path of ['charter.md', 'profiles/project.md', 'profiles/stack.md', 'agents/roster.md', 'agents/_shared/verify-discipline.md', '.claude/agents/tag-list-fixture-backend.md'])
     await cp(join(team.root, path), join(old, path))
-  await appendFile(join(old, 'agents/backend.md'), '\nProject rule of this role.\n')
   const { code, out } = await migrate('--project-name', 'Tag List Fixture', old, next)
   assert.equal(code, 0, out)
 

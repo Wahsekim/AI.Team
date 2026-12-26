@@ -145,8 +145,7 @@ The attach phase is done when:
 - stack profile is locked enough to dispatch workers;
 - `_shared/verify-discipline.md` (and `browser-access.md` if UI) instantiated;
 - every active role has a role file and base-agent resolution;
-- the dispatch path exists as real files: per-role wrappers OR
-  `INLINE_BASE_AGENT_MODE.md`;
+- the dispatch path exists as real files: one wrapper per role;
 - every enabled workflow has a status and required role files;
 - commands are known or marked unknown with reason;
 - doc gaps are explicit;

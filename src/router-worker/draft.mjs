@@ -14,7 +14,7 @@ const READ_ONLY_GOVERNANCE = ['auditor', 'security', 'code'];
 const WRITE_TOOLS = ['Write', 'Edit'];
 const SEEDS = [
   ['charter.template.md', 'charter.md'], ['profiles/project.template.md', 'profiles/project.md'],
-  ['profiles/stack.template.md', 'profiles/stack.md'], ['agents/roster.template.md', 'agents/roster.md'],
+  ['profiles/stack.template.md', 'profiles/stack.md'],
   ['agents/_shared/verify-discipline.template.md', 'agents/_shared/verify-discipline.md'],
 ];
 const AUTHORITY = ['CLAUDE.md', 'agents/pm.md', 'agents/_shared/meta-rules.md', 'docs/staffing.md',
@@ -77,7 +77,7 @@ function readSource(root, path) {
   return readFileSync(full, 'utf8');
 }
 
-function instantiate(spec, source) {
+function instantiate(spec, source, roster) {
   const temp = mkdtempSync(join(tmpdir(), 'rw-bootstrap-draft-'));
   const pairs = spec.project.ui ? [...SEEDS, ['agents/_shared/browser-access.template.md', 'agents/_shared/browser-access.md']] : SEEDS;
   try {
@@ -85,8 +85,8 @@ function instantiate(spec, source) {
     for (const path of ['CLAUDE.md', ...pairs.map(([seed]) => seed)]) {
       const file = join(root, path); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, source[path]);
     }
-    // Without a roster in place the bootstrap would set up a new team, which a draft is not.
-    writeFileSync(join(root, 'agents/roster.md'), source['agents/roster.template.md']);
+    // The draft's own roster: without one in place the bootstrap would set up a new team, which a draft is not.
+    writeFileSync(join(root, 'agents/roster.md'), roster);
     mkdirSync(dirname(tool), { recursive: true }); writeFileSync(tool, source['scripts/bootstrap-team.sh']);
     // The unmodified bootstrap does its real seed instantiation. Its live gates are deliberately absent in this scratch-only copy.
     const result = spawnSync('bash', [tool, '--project-name', spec.project.name, '--product-repo', spec.project.productRoot,
@@ -121,6 +121,18 @@ export function wrapper(spec, role, p, twoRoot) {
   return `---\nname: "${name}"\ndescription: "Inactive Router/Worker ${label} draft; requires approved activation"\nmodel: "${p.model}"\neffort: "${p.effort}"\nmaxTurns: ${p.maxTurns}\ntools: ${p.tools.join(', ')}\ndisallowedTools: ${deniedTools(p).join(', ')}\npermissionMode: "default"\n---\n\n# Specific Agent Contract\n\nDo not run from this draft. Runtime activation is not implemented.\n\nAll read paths below are relative to the team root, where the runtime must start; the product root is separate.${twoRoot ? ' A path that does not exist there is read under kit/, which is never edited.' : ''} Read agents/${role}.md, agents/router-worker-contract.md, charter.md, profiles/project.md, ${duty === 'exec' || duty === 'check' ? STACK_UNLESS_PACKAGED : 'profiles/stack.md'}, agents/_shared/meta-rules.md, agents/_shared/verify-discipline.md and the relevant agents/lessons.md index lines.\n${extra}\nModel and effort are copied from agents/roster.md. Bash, when listed, is not a read-only sandbox. Tools do not authorize product, ledger, commit or external-service access beyond the frozen assignment and host boundary.\n`;
 }
 
+function rosterOf(spec) {
+  const rows = ['# Router/Worker draft roster', '', 'INACTIVE: ADR 0008 ratifies topology equivalence, not this deployment; project coverage and runtime evidence remain required.', '',
+    '| Role id | Role file | Wrapper file | Model | Reasoning | Status |', '|---|---|---|---|---|---|',
+    '| pm | agents/pm.md | main session | inherits main session | owner-selected | active |'];
+  for (const role of [...DUTIES.map(duty => `worker-${duty}`), ...GOVERNANCE]) {
+    const p = role.startsWith('worker-') ? spec.profiles[role.slice('worker-'.length)] : spec.governance?.[role];
+    rows.push(p ? `| ${role} | agents/${role}.md | .claude/agents/${spec.project.slug}-${role}.md | ${p.model} | ${p.effort} | active |`
+      : `| ${role} | agents/${role}.md | — (pending governance staffing) | owner-selected | owner-selected | dormant |`);
+  }
+  return rows.join('\n') + '\n';
+}
+
 export function draftTeam(input, { teamRoot = ROOT, instanceRoot } = {}) {
   try {
     const spec = parseJSON(canonical(input)); validateSpec(spec);
@@ -133,31 +145,26 @@ export function draftTeam(input, { teamRoot = ROOT, instanceRoot } = {}) {
     const read = path => readSource(instance && existsIn(instance, path) ? instance : root, path);
     const source = Object.fromEntries(paths.map(path => [path, read(path)]));
     const authority = instance ? Object.fromEntries(INSTANCE_AUTHORITY.map(path => [path, readSource(instance, path)])) : {};
-    const base = instance ? { files: {}, verdict: 'existing-instance', gateStatus: 'not-run-in-draft' } : instantiate(spec, source);
+    const roster = rosterOf(spec), base = instance ? { files: {}, verdict: 'existing-instance', gateStatus: 'not-run-in-draft' } : instantiate(spec, source, roster);
     const files = { ...base.files };
     files['agents/router-worker-contract.md'] = '# Router/Worker common protocol\n\nINACTIVE DRAFT. Retain the original charter and M1-M6; only the PM commits. A method is a reviewed kit excerpt the kit renders into a brief (docs/role-skills.md); it grants no permission, and no other skill reaches a worker. Exec and check are independent calls; guardian retains the original chaos obligations. Budgets, counters, stops and governance triggers are not reset by topology changes. Runtime isolation, full read closure and owner-ratified responsibility mappings are mandatory before use.\n';
     // ADR 0011: the batch-review protocol is this mode's own file, so it is packed with the mode.
     files['agents/router-worker-review.md'] = source[REVIEW_PROTOCOL];
     files['agents/router-worker-router.md'] = '# PM routing supplement\n\nINACTIVE DRAFT. Keep agents/pm.md as the persistent PM protocol. Route by bounded outcome, not FE/BE identity. Compile and preflight frozen assignments. Once live, run each cycle as one batch with node kit/scripts/rw-batch.mjs, in the order of kit/docs/design/router-worker/batch.md (The order of a batch). Preserve all original lifecycle, retry, verification, count, budget and governance gates. Unknown coverage or owner decisions block activation. This supplement does not authorize direct implementation or change the narrow direct-verify exception.\n';
-    const rows = ['# Router/Worker draft roster', '', 'INACTIVE: ADR 0008 ratifies topology equivalence, not this deployment; project coverage and runtime evidence remain required.', '',
-      '| Role id | Role file | Wrapper file | Model | Reasoning | Status |', '|---|---|---|---|---|---|',
-      '| pm | agents/pm.md | main session | inherits main session | owner-selected | active |'];
     for (const duty of DUTIES) {
       const role = `worker-${duty}`, path = `.claude/agents/${spec.project.slug}-${role}.md`;
       files[`agents/${role}.md`] = workerRole(duty); files[path] = wrapper(spec, role, spec.profiles[duty], Boolean(instance));
-      rows.push(`| ${role} | agents/${role}.md | ${path} | ${spec.profiles[duty].model} | ${spec.profiles[duty].effort} | active |`);
     }
     const governance = spec.governance ?? {};
     for (const role of GOVERNANCE) {
       const p = governance[role], path = `.claude/agents/${spec.project.slug}-${role}.md`;
-      if (!p) { rows.push(`| ${role} | agents/${role}.md | — (pending governance staffing) | owner-selected | owner-selected | dormant |`); continue; }
+      if (!p) continue;
       files[path] = wrapper(spec, role, p, Boolean(instance));
       // A staffed role needs its role file in the instance; one the instance already owns is kept.
       if (instance && !existsIn(instance, `agents/${role}.md`)) files[`agents/${role}.md`] = source[`agents/${role}.md`];
-      rows.push(`| ${role} | agents/${role}.md | ${path} | ${p.model} | ${p.effort} | active |`);
     }
     const dutyRole = loaded.coverage.duties, staffedAll = coverage.requiredDuties.every(duty => !GOVERNANCE.includes(dutyRole[duty]) || governance[dutyRole[duty]]);
-    files['agents/roster.md'] = rows.join('\n') + '\n';
+    files['agents/roster.md'] = roster;
     const mode = { schemaVersion: 1, mode: 'router-worker', status: 'draft', launchable: false,
       topologyOnly: true, executionMode: 'wrappers', maxConcurrentExec: 1, coverageDigest: digest(coverage) };
     files['profiles/team-mode.json'] = JSON.stringify(mode, null, 2) + '\n';

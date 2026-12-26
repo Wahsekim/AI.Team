@@ -110,6 +110,9 @@ measure_set() { # measure_set <label> <budget> <file...>
 # An instance primer sends the reader on to the kit primer, so both are read.
 KIT_PRIMER=""
 [ "$TWO_ROOT" = 1 ] && KIT_PRIMER="kit/CLAUDE.md"
+# The install writes the roster; before it there is none to read.
+ROSTER=""
+[ -f "$ROOT/agents/roster.md" ] && ROSTER="agents/roster.md"
 PM_SET="
 CLAUDE.md
 $KIT_PRIMER
@@ -121,13 +124,13 @@ $(first_existing agents/pm.local.md agents/pm.local.template.md)
 agents/_shared/meta-rules.md
 docs/workflow-catalog.md
 $(first_existing agents/lessons.md agents/lessons.template.md)
-$(first_existing agents/roster.md agents/roster.template.md)
+$ROSTER
 decisions/README.md
 "
 
 # Worker read sets (scripts/read-sets.mjs): each live wrapper in .claude/agents/ with
-# the files its own reading list names, each whole (a fresh kit: the wrapper seed
-# for backend), and in a live Router/Worker team each batch duty's frozen rules.
+# the files its own reading list names, each whole (before the install: what the
+# three workers' generated wrappers name), and in a live Router/Worker team each batch duty's frozen rules.
 # Instance feedback 2026-12-08: a fixed shared set measured files no wrapper names.
 SETS=$(node "$(dirname "$0")/read-sets.mjs" "$ROOT") || { echo "FAIL - read-sets.mjs could not list the worker read sets"; exit 1; }
 

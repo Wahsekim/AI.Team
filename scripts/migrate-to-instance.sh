@@ -10,7 +10,9 @@
 #   - files Git ignores or does not track in OLD (charter, profiles, roster,
 #     wrappers, messages, project ADRs, project scripts), minus environment junk;
 #   - files OLD added relative to the kit baseline, committed or not;
-#   - ledgers and role files that differ from the baseline.
+#   - ledgers and role files that differ from the baseline;
+#   - role files OLD's roster or a wrapper names and the new kit no longer ships.
+# An OLD without a roster gets one that lists its role files, each status an open question.
 # Any other kit file that differs from the baseline is NOT copied (it would
 # shadow the kit). Its diff is saved under NEW/migration-review/ and listed as an
 # open item in NEW/kit-upgrade-review.md for the PM to port by hand. The same
@@ -157,6 +159,19 @@ while IFS= read -r -d '' status && IFS= read -r -d '' f; do
 "
   fi
 done < "$LISTS/changed"
+for f in "$OLD"/agents/*.md; do
+  f="agents/${f##*/}"
+  case "$f" in *.template.md) continue ;; esac
+  no_newline "$f"
+  case "
+$COPY" in *"
+$f
+"*) continue ;; esac
+  is_role "$f" && [ ! -e "$NEW/kit/$f" ] || continue
+  grep -rqF -- "$f" "$OLD/agents/roster.md" "$OLD/.claude/agents" 2>/dev/null || continue
+  COPY="$COPY$f
+"
+done
 
 COPIED=0
 while IFS= read -r f; do
@@ -212,14 +227,21 @@ fi
 if [ ! -f "$NEW/agents/roster.md" ]; then
   mkdir -p "$NEW/agents" || failmig "mkdir: directory for agents/roster.md failed"
   ROSTER_TMP=$(mktemp "$NEW/agents/roster.md.render-tmp.XXXXXX") || failmig "seed: temporary file beside agents/roster.md failed"
-  cp "$NEW/kit/agents/roster.template.md" "$ROSTER_TMP" || failmig "seed: copy of kit/agents/roster.template.md failed"
-  if [ -n "$PROJECT_NAME" ]; then
-    PN="$PROJECT_NAME" perl -0pi -e 's/\{\{PROJECT_NAME[^}]*\}\}/$ENV{PN}/g' "$ROSTER_TMP" || failmig "seed: PROJECT_NAME substitution failed in agents/roster.md"
-  fi
+  ROWS=""
+  for f in "$NEW"/agents/*.md; do
+    role="${f##*/}"; role="${role%.md}"
+    [ "$role" != pm ] && grep -qiE '^##[[:space:]]+base agent' "$f" 2>/dev/null || continue
+    ROWS="$ROWS| $role | agents/$role.md | — | owner-selected | owner-selected | {{STATUS | ask:first_start}} |
+"
+  done
+  printf '# Roster\n\nThe old deployment had no roster. migrate-to-instance.sh wrote this one from the role files it moved.\n\n| Role id | Role file | Wrapper file | Model | Reasoning | Status |\n|---|---|---|---|---|---|\n| pm | agents/pm.md | main session | inherits main session | owner-selected | active |\n%s' "$ROWS" > "$ROSTER_TMP" \
+    || failmig "seed: write of agents/roster.md failed"
+  # mktemp makes a private file; this gives it the mode the umask gives any new file.
+  chmod "=rw" "$ROSTER_TMP" || failmig "seed: mode of agents/roster.md failed"
   # Set before the move, so that a stop at any point from here to the end of the bootstrap takes the roster back.
   SEEDED_ROSTER="$NEW/agents/roster.md"
   mv "$ROSTER_TMP" "$SEEDED_ROSTER" || failmig "seed: rename to agents/roster.md failed"
-  echo "DONE - agents/roster.md: instantiated from kit/agents/roster.template.md"
+  echo "DONE - agents/roster.md: written from the role files; the old deployment had no roster"
 fi
 if [ -n "$PROJECT_NAME" ]; then
   BOUT=$(bash "$SCRIPT_DIR/bootstrap-team.sh" --project-name "$PROJECT_NAME" "$NEW" 2>&1) || { printf '%s\n' "$BOUT" | tail -3; failmig "bootstrap: two-root bootstrap failed"; }

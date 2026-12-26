@@ -27,7 +27,8 @@ of `tests/*.test.mjs`. It drives one team through these steps in order:
    that `pm-decisions.md` has the lines of before, after, both reviews,
    resolve, commit and settle, that the settlement states the reviewer's cost
    apart from the tickets', and that the batch is archived.
-4. The team switches to specialist mode and back. The roster, the worker roles,
+4. The test puts the team on disk as an earlier kit's switch to specialist mode
+   left it, and the team switches back to Router/Worker mode. The roster, the worker roles,
    the wrappers and the mode profile come back byte for byte. `gatePath` is
    still false and the limits are still the ones the ledger binds. Every other
    file of the instance, the lifecycle, the archives and `reviews/` included,

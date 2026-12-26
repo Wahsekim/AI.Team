@@ -25,7 +25,7 @@ audits, and self-improvement logs as separate surfaces.
 | `AI.Team/profiles/project.md` | project-specific facts |
 | `AI.Team/profiles/stack.md` | stack-specific rules and commands |
 | `AI.Team/docs/process-index.md` | where every process surface lives + rotation regime |
-| `AI.Team/agents/roster.md` (seed: `roster.template.md`) | team role ledger (single source for models/reasoning) |
+| `AI.Team/agents/roster.md` | team role ledger (single source for models/reasoning) |
 | `AI.Team/agents/_shared/` | meta-rules M1-M6 + verify/browser discipline |
 | `AI.Team/agents/lifecycle.md` | append-only dispatch history |
 | `AI.Team/pm-decisions.md` | PM decision ledger |

@@ -1,15 +1,3 @@
----
-name: "{{PROJECT_AGENT_SLUG}}"
-description: "{{USE_WHEN_DESCRIPTION}}"
-model: "{{MODEL | from:agents/roster.md}}"
-effort: "{{REASONING_EFFORT | from:agents/roster.md}}"
-maxTurns: {{MAX_TURNS | per tier bands in agents/pm.md Rules}}
-tools: {{TOOLS | least privilege per role | e.g. builder: Read, Grep, Glob, Bash, Write, Edit | e.g. auditor/reviewer: Read, Grep, Glob}}
-disallowedTools: {{DISALLOWED_TOOLS | read-only roles MUST list Write, Edit, NotebookEdit | drop the line only for full-privilege builders}}
-permissionMode: "{{PERMISSION_MODE | default:default}}"
-color: "{{COLOR}}"
----
-
 # Specific Agent Contract
 
 On this project, this persona operates as `{{ROLE_DISPLAY_NAME}}`

@@ -8,13 +8,13 @@ which carry no frontmatter) may live here; seeds stay in `agents/_seeds/`.
 `scripts/validate-team.sh` and `scripts/check-claude-compat.sh` FAIL on any
 `*.template.md` or placeholder `name:` found here.
 
-Create one local Claude agent wrapper file per spawnable role, **at bootstrap**
-(bootstrap docs step "Instantiate the dispatch path" — a blocking item: with
+The install writes one local Claude agent wrapper file per spawnable role, **at bootstrap**
+(bootstrap docs step "The dispatch path" — a blocking item: with
 neither wrappers nor `INLINE_BASE_AGENT_MODE.md` instantiated, dispatch is
 impossible by the kit's own rules).
 
-Use `agents/_seeds/role-wrapper.template.md`; name each file `<project-slug>-<role>.md` and
-list exactly these files in the roster's wrapper column — never
+Each file is named `<project-slug>-<role>.md`, and the roster's wrapper column
+lists exactly these files — never
 planned-but-uncreated paths.
 
 Do not leave active roles to the runtime's all-purpose or general-purpose agent
