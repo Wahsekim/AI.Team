@@ -24,7 +24,7 @@ test('a proposal names the staffing, the limits and the files that move, and cha
   assert.equal(proposal.errors, undefined, JSON.stringify(proposal.errors));
   assert.equal(proposal.from, 'specialist'); assert.equal(proposal.to, 'router-worker'); assert.equal(proposal.dispatch, 'engine');
   assert.deepEqual(proposal.limits, DEFAULT_LIMITS);
-  assert.deepEqual(DEFAULT_LIMITS, { attemptsPerTicket: 1, outputAllowancePerTicket: 15000, guardianOutputShare: 6000, authorizationPerTicket: 200000, authorizationPerReviewerCall: 300000, allowedCommands: [] });
+  assert.deepEqual(DEFAULT_LIMITS, { attemptsPerTicket: 1, outputAllowanceBySize: { S: 28000, M: 55000, L: 135000 }, guardianOutputShare: 6000, authorizationPerTicket: 200000, authorizationPerReviewerCall: 300000, allowedCommands: [] });
   // The commands a worker's shell runs in a batch are in the proposal the owner confirms, as written.
   assert.deepEqual(f.propose('router-worker', { spec: f.spec, limits: { allowedCommands: ['npm test', 'npm run lint -- --max-warnings 0'] } }).limits.allowedCommands, ['npm test', 'npm run lint -- --max-warnings 0']);
   for (const bad of [null, 'npm test', ['npm test', 'npm test'], ['npm test\nrm -rf x'], [' npm test'], [''], [7], ['npm  test'], ['npm test\u202e'], ['npm\u00a0test'], ['x'.repeat(301)], Array.from({ length: 51 }, (_, i) => `make t${i}`)])
@@ -37,7 +37,7 @@ test('a proposal names the staffing, the limits and the files that move, and cha
   assert.ok(proposal.install.includes('.claude/agents/tag-list-fixture-worker-exec.md') && proposal.install.includes('agents/roster.md') && proposal.install.includes('profiles/team-mode.json'));
   assert.match(proposal.digest, /^sha256:[a-f0-9]{64}$/);
   assert.deepEqual(f.digests([...OWN_SPECIALIST, ...SHARED]), before); assert.equal(existsSync(join(f.root, 'holiday')), false);
-  assert.deepEqual(f.propose('router-worker', { spec: f.spec, limits: { outputAllowancePerTicket: 20000 } }).limits, { ...DEFAULT_LIMITS, outputAllowancePerTicket: 20000 }, 'the owner may change a limit in the request');
+  assert.deepEqual(f.propose('router-worker', { spec: f.spec, limits: { outputAllowanceBySize: { S: 20000 } } }).limits, { ...DEFAULT_LIMITS, outputAllowanceBySize: { S: 20000, M: 55000, L: 135000 } }, 'the owner may change a limit in the request');
 });
 
 test('the switch packs the specialist team into holiday/ and makes the three workers live; shared history is untouched', t => {
@@ -278,11 +278,11 @@ test('the first switch is bound to the product repository bootstrap recorded', t
 });
 
 test('a packed Router/Worker team comes back with its own staffing and limits, shown in the proposal; other limits are refused', t => {
-  const f = fixture(t); f.apply('router-worker', { spec: f.spec, limits: { outputAllowancePerTicket: 20000 } }); f.apply('specialist', {});
+  const f = fixture(t); f.apply('router-worker', { spec: f.spec, limits: { outputAllowanceBySize: { S: 20000 } } }); f.apply('specialist', {});
   const proposal = f.propose('router-worker', { spec: f.spec });
   assert.equal(proposal.errors, undefined, JSON.stringify(proposal.errors));
-  assert.equal(proposal.limits.outputAllowancePerTicket, 20000); assert.deepEqual(proposal.staffing.exec, f.spec.profiles.exec); assert.equal(proposal.dispatch, 'engine');
-  const other = f.propose('router-worker', { spec: f.spec, limits: { outputAllowancePerTicket: 99 } });
+  assert.equal(proposal.limits.outputAllowanceBySize.S, 20000); assert.deepEqual(proposal.staffing.exec, f.spec.profiles.exec); assert.equal(proposal.dispatch, 'engine');
+  const other = f.propose('router-worker', { spec: f.spec, limits: { outputAllowanceBySize: { S: 99 } } });
   assert.match(refusal(other).reason, /limits it was packed with.*20000/);
 });
 
@@ -413,10 +413,10 @@ test('a product root a quoted shell command cannot hold is refused at the switch
 test('a change of limits that died after its ledger line is finished only by a change confirmed at a terminal; a proposal names a leftover and changes nothing', t => {
   const f = fixture(t), common = { teamRoot: f.kit, instanceRoot: f.root }, profile = join(f.root, 'profiles/team-mode.json'), leftover = `${profile}.tmp`;
   assert.equal(f.apply().errors, undefined);
-  const stored = JSON.parse(f.read('profiles/team-mode.json')), confirmed = { ...stored.limits, outputAllowancePerTicket: 20000 };
+  const stored = JSON.parse(f.read('profiles/team-mode.json')), confirmed = { ...stored.limits, outputAllowanceBySize: { ...stored.limits.outputAllowanceBySize, S: 20000 } };
   // Killed between its ledger line and its rename: the line binds limits the profile does not hold.
   writeFileSync(leftover, JSON.stringify({ ...stored, limits: confirmed }, null, 2) + '\n');
-  appendFileSync(join(f.root, 'pm-decisions.md'), `2026-11-26 LIMITS CHANGED: outputAllowancePerTicket 15000 -> 20000; proposal sha256:${'2'.repeat(64)} was confirmed ${AT_TERMINAL}; limits ${digest(confirmed)}.\n`);
+  appendFileSync(join(f.root, 'pm-decisions.md'), `2026-11-26 LIMITS CHANGED: outputAllowanceBySize {"S":28000,"M":55000,"L":135000} -> {"S":20000,"M":55000,"L":135000}; proposal sha256:${'2'.repeat(64)} was confirmed ${AT_TERMINAL}; limits ${digest(confirmed)}.\n`);
   const untouched = () => { assert.equal(existsSync(leftover), true, 'the leftover is still there'); assert.deepEqual(JSON.parse(f.read('profiles/team-mode.json')), stored, 'the profile is unchanged'); };
   const next = proposeLimits({ ...common, limits: {} });
   assert.equal(next.errors, undefined, JSON.stringify(next.errors));
@@ -450,7 +450,7 @@ test('the validator of a live Router/Worker team warns when no ledger line binds
   writeFileSync(join(f.root, 'pm-decisions.md'), ledger);
   assert.deepEqual(own(), bound);
   const profile = JSON.parse(f.read('profiles/team-mode.json'));
-  writeFileSync(join(f.root, 'profiles/team-mode.json'), JSON.stringify({ ...profile, limits: { ...profile.limits, outputAllowancePerTicket: profile.limits.outputAllowancePerTicket + 1 } }));
+  writeFileSync(join(f.root, 'profiles/team-mode.json'), JSON.stringify({ ...profile, limits: { ...profile.limits, guardianOutputShare: profile.limits.guardianOutputShare + 1 } }));
   assert.match(own()[0], /^WARN - rw-limits-bound: no line of pm-decisions\.md binds/, 'limits edited by hand are not the limits a line binds');
   writeFileSync(join(f.root, 'profiles/team-mode.json'), JSON.stringify({ ...profile, mode: 'specialist' }));
   assert.deepEqual(own(), [], 'only a live Router/Worker team is checked');

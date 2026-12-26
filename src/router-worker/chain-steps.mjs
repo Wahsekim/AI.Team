@@ -4,6 +4,7 @@ import { FINAL, afterOf } from './batch-deliver.mjs';
 import { KitError } from './kit-error.mjs';
 import { digest as digestOf } from '../loop/contracts.mjs';
 import { declinedIn } from './owner-step.mjs';
+import { decidedIn } from './output-sizes.mjs';
 import { wordsConflict } from '../loop/monitoring-attestation.mjs';
 
 // The steps of a batch after the engine, in the order of the runbook ("The order of a batch"), judged on a state of chain-state.mjs.
@@ -38,10 +39,10 @@ const rootStep = ({ argv, ...fields }) => step({ ...fields, refuse: elsewhere, a
 
 const sayingOf = (s, limit, value) => s.answers ? declinedIn(s.answers, { limit, value }) : null;
 // The entries of `limits` with a proposed value the owner has not declined.
-const undecided = (s, limits) => limits.filter(entry => Object.entries(entry.proposal).some(([limit, value]) => !sayingOf(s, limit, value)));
+const undecided = (s, limits) => limits.filter(entry => decidedIn(entry.proposal).some(([limit, value]) => !sayingOf(s, limit, value)));
 const answeredIn = part => s => {
   if (!read(s[part])) return null;
-  const { digest, limits } = s[part].record, values = proposing(limits).flatMap(entry => Object.entries(entry.proposal));
+  const { digest, limits } = s[part].record, values = proposing(limits).flatMap(entry => decidedIn(entry.proposal));
   const said = values.map(([limit, value]) => [`no stop for ${limit} ${value}`, sayingOf(s, limit, value)]).filter(([, saying]) => saying).map(words => words.join(': '));
   return said.length ? { why: 'limit', digest, said } : null;
 };

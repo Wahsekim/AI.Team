@@ -297,10 +297,12 @@ Measured once: a C design document of about 350 lines cost about 32K output at
 effort high (about 20K of it thinking, 7K writing, 3.5K edits and re-reads),
 and its check about 3K. Other tiers, derived from that: about 90 output tokens
 per line the exec worker writes, plus about 3K for a static check. Worker effort
-stays as the roster sets it. A ticket whose output estimate reaches
-`outputAllowancePerTicket` is split before planning, by document section or by
-component with `dependsOn`; `before` refuses it otherwise, and a batch whose
-estimates reach the engine's stop line.
+stays as the roster sets it. Give each ticket a `size`, `S`, `M` or `L`, with
+its output estimate; the team's limits hold the allowance of each
+(`outputAllowanceBySize`). A ticket that reaches the allowance of its size takes
+the next size or is split before planning, by document section or by component
+with `dependsOn`; at `L` it is split. `before` refuses it otherwise, and a batch
+whose estimates reach the engine's stop line.
 
 The rw- rows are input + cache_creation, measured on a deployed instance; a
 two-root team overrides any row in `agents/pm.local.md`.

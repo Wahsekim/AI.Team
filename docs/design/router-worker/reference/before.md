@@ -9,7 +9,7 @@
       "goal": "Recover the list after a failed request",
       "acceptance": ["Failed loading shows Retry", "Retry reissues the request"],
       "paths": ["src/tag-list/**", "src/api/tags.ts"],
-      "estimate": { "execTokens": 12000, "checkTokens": 6000, "reworkTokens": 6000, "outputTokens": 8000 } }
+      "estimate": { "execTokens": 12000, "checkTokens": 6000, "reworkTokens": 6000, "outputTokens": 8000 }, "size": "S" }
   ],
   "verificationCommands": ["npm run test:tag-list"],
   "sensitivePaths": ["src/auth/**"]
@@ -22,7 +22,8 @@
 | `title`, `goal`, `acceptance` | `title`: one line of at most 120 characters, no space at either end. `goal` and each of the 1 to 100 `acceptance` items: one line of at most 4000 characters with no control character; an item is listed once |
 | `paths` | What the ticket's worker may write: a file, or a folder grant ending in `/**`, each once, as a literal path (no other pattern, no `.` or `..`, no leading `/`, at most 512 characters). Never under `.git` or `.claude`. At most 100 paths over the whole batch |
 | `expectedPaths` | The files the worker is expected to touch; by default the `paths` that are files. Required when a ticket grants only folders. Each a literal path inside the ticket's `paths`, in the same case, named once |
-| `estimate` | Input-side tokens for execution, check and rework; their sum may not exceed the authorization per ticket. `outputTokens`, required: the PM's estimate of the output tokens of exec and check together, thinking included, the unit the engine's gate meters; a whole number above 0, kept out of the compiler's input-side estimate. "before" refuses a ticket whose `outputTokens` reaches `outputAllowancePerTicket` (`TICKET_OUTPUT_OVER_ALLOWANCE`), and a batch whose summed `outputTokens` plus `guardianOutputShare` reaches the engine's stop line, 80% of the computed ceiling (`BATCH_OUTPUT_OVER_STOP_LINE`); it checks both before it takes the lock and again under it. The remedy is a split (by document section or by component, with `dependsOn` for order) or a later batch; a higher limit is the owner's decision through `team-mode.mjs limits`. The ceiling formula and the engine's gate are unchanged |
+| `estimate` | Input-side tokens for execution, check and rework; their sum may not exceed the authorization per ticket. `outputTokens`, required: the PM's estimate of the output tokens of exec and check together, thinking included, the unit the engine's gate meters; a whole number above 0, kept out of the compiler's input-side estimate. "before" refuses a ticket whose `outputTokens` reaches the output allowance of its `size` (`TICKET_OUTPUT_OVER_ALLOWANCE`), and a batch whose summed `outputTokens` plus `guardianOutputShare` reaches the engine's stop line, 80% of the computed ceiling (`BATCH_OUTPUT_OVER_STOP_LINE`); it checks both before it takes the lock and again under it. The remedy is the next size up, when there is one that allows more, a split (by document section or by component, with `dependsOn` for order) or a later batch; a higher limit is the owner's decision through `team-mode.mjs limits`. The engine's gate judges the ceiling it is given |
+| `size` | Required: `"S"`, `"M"` or `"L"`, which the PM gives with the output estimate. It picks the ticket's output allowance from `outputAllowanceBySize` in the team's limits. A ticket in a record written before sizes existed reads as `L` |
 | `sensitivePaths` | Paths whose tickets Security always reviews ([ADR 0011](../../../../decisions/0011-router-worker-batch-review.md), decision 6). They are judged against `paths`, which is what bounds the worker, not against the plan: a ticket whose grant covers a sensitive path, or lies under one, is declared sensitive (`sensitivePath:<entry>`). An entry written as a bare folder (`src/auth`) guards everything under it. At least one entry |
 | `riskFlags` (optional) | 1 to 10 plain names (`auth`, `payments`), each named once. Each declares the ticket sensitive (`riskFlag:<name>`). What a ticket declares is frozen in the record as its `declared` list. A declared-sensitive ticket that passed and changed something is flagged for Security on every changed path, even when no trigger matches, and is not committed without a passed Security verdict; one that changed nothing is not committed, so it is not flagged |
 | `lessons` (optional) | 1 to 10 lesson ids of `agents/lessons.md` (`L07`), each named once: the lessons the PM applied when planning the ticket. "before" refuses an id the instance's index does not hold, naming it, and freezes the list in the ticket's entry of the record. Planning data only: it grants nothing and is not put in the briefs. `scripts/lessons-stats.sh` counts it as a citation once the kit committed the ticket (see `agents/coach.md`, Lessons Regime) |
@@ -128,7 +129,7 @@ budget per ticket. Those come from the team.
    | Argument | Value |
    |---|---|
    | rounds | the number of tickets |
-   | output ceiling | N times the output allowance per ticket, plus the Guardian's share |
+   | output ceiling | the output allowances of the tickets, each by its `size`, plus the Guardian's share |
    | failure policy | skip dependents (`skip-dependents`, see "A failed check skips its dependents") |
    | attempts per ticket | the team's limit (1 by default) |
    | authorization per ticket | the team's limit, the same for every ticket |

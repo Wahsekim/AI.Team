@@ -233,7 +233,8 @@ line binds the limits by digest, and `before` refuses limits it does not bind
 (`LIMITS_NOT_BOUND`). The hook refuses a file-tool write of
 `profiles/team-mode.json` from any session, the PM's included. A PM session
 that imports the kit and calls `changeLimits`, or `switchMode` into
-Router/Worker mode, changes nothing.
+Router/Worker mode, changes nothing. The output allowance goes by the size of
+the ticket since the amendment of 2026-12-26.
 
 Not covered: a faked terminal or test context, and a forged ledger line with
 the digest of the limits it wrote. The profile packed under `holiday/` is not
@@ -640,3 +641,30 @@ mode is deprecated, closed for new teams, and none of its code is removed.
 This amends decision 4: the mode of a new team is no longer a choice made at
 bootstrap.
 
+### 2026-12-26: the output allowance goes by the size of the ticket
+
+Status: Accepted (owner decision given in session on 2026-12-26).
+
+One allowance cannot fit both a small fix and a new screen. Measured on a
+deployed instance over 124 tickets, the output of exec and check together had a
+median of 22,000 and was below 44,000 for 90%; one new-screen ticket took
+106,501.
+
+The kit defaults are S 28,000, M 55,000 and L 135,000. Each is the measured
+figure divided by 0.8 and rounded up to the next thousand, because the engine
+stops at 80% of the ceiling. L is one thousand higher, so that a batch of that
+one new-screen ticket opens: the Guardian's share counts against the stop line
+too. For S and M the share takes a part of the room in a small batch: a
+batch of one ticket opens below 21,200 for S and below 42,800 for M.
+
+`outputAllowanceBySize` replaces `outputAllowancePerTicket`, with one value for
+each of the sizes S, M and L. A smaller size never allows more than a larger
+one, and the authorization per ticket is at least the value of L. The PM gives
+each ticket its size with its estimate. `before` holds the estimate to the
+allowance of that size, and the engine's ceiling is the sum of the allowances of
+the batch's tickets plus the Guardian's share. The engine's gate and the stop
+line are unchanged. A limit proposal is for the size that used most of its
+allowance.
+
+A limit, a proposal or a to-do written before this holds one value, which counts
+for each size. A ticket recorded without a size reads as L.

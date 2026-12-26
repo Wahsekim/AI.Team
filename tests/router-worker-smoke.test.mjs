@@ -121,7 +121,7 @@ test('plan writes one ticket whose new note the code reviewer must review and th
   assert.equal(first.link, 'src/app.js'); assert.ok(only.acceptance.some(line => line.includes('(../../src/app.js)')));
   assert.ok(only.acceptance.every(line => line.includes(only.paths[0]) || line.includes('src/app.js')), 'every item can be proved by reading the note: the checker has no command that lists the changed files');
   assert.equal('nextLifecycleNumber' in batch, false, 'before takes the number from the ledger when it runs');
-  assert.ok(only.estimate.outputTokens < 15000 && 5 * (only.estimate.outputTokens + 6000) < 4 * 21000, 'within the allowance and the stop line');
+  assert.ok(only.size === 'S' && only.estimate.outputTokens < 28000 && 5 * (only.estimate.outputTokens + 6000) < 4 * 34000, 'within the allowance and the stop line');
   const second = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'], command: COMMANDS[1], now: new Date('2026-12-02T10:05:00Z') });
   assert.notEqual(second.path, first.path, 'a fresh note per plan'); assert.equal(second.verificationCommand, COMMANDS[1]);
   assert.match(refused(planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'], command: 'rm -rf /' })), /not a command the owner confirmed/);
@@ -597,7 +597,7 @@ test('the receipt says whether a smoke is on record, and shows the first five tr
   const previous = loadReview({ instance: f.root, kit: f.kit });
   mkdirSync(join(f.root, 'batches/rw-earlier'), { recursive: true }); writeFileSync(join(f.root, 'batches/rw-earlier/batch.json'), JSON.stringify({ openedAt: '2026-01-01T00:00:00.000Z', review: previous }));
   writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [{ id: 'billing', reviewers: ['security'], match: { glob: Array.from({ length: 7 }, (_, i) => `src/billing${i}/**`) } }], rules: [], adrs: [] }));
-  writeFileSync(file, JSON.stringify({ tickets: [{ id: 'US-01', title: 'One', goal: 'One', acceptance: ['works'], paths: ['src/a.js'], estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 } }],
+  writeFileSync(file, JSON.stringify({ tickets: [{ id: 'US-01', title: 'One', goal: 'One', acceptance: ['works'], paths: ['src/a.js'], estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 8000 }, size: 'S' }],
     verificationCommands: COMMANDS, sensitivePaths: ['src/auth/**'], nextLifecycleNumber: 1 }));
   const before = PATH => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'before', file, '--instance', f.root, '--receipt'], { ...AS_SESSION, encoding: 'utf8', env: { ...process.env, PATH, CLAUDE_CODE_EXECPATH: '' } });
   const PATH = runtimePath(t, f, '9.9.9'), first = before(PATH);

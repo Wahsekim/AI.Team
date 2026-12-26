@@ -7,6 +7,7 @@ import { MODE_FILE, plain } from './batch-files.mjs';
 import { shellWord } from './batch-limits.mjs';
 import { setupDigest } from './setup.mjs';
 import { limitsInForce } from './switch.mjs';
+import { OUTPUT_LIMIT, decidedIn, limitIn, partsOf, raisedTo, remedyOf, sizeIn } from './output-sizes.mjs';
 
 // The steps a batch command prints that only the owner can run, each as an owner to-do. Contract: docs/dashboard.md, "Owner to-do".
 
@@ -22,34 +23,35 @@ const ADDED = `'import("./kit/src/router-worker/owner-step.mjs").then(kit => kit
 const quoted = word => `'${word.replace(/'/g, `'\\''`)}'`;
 const limitsNow = instance => JSON.parse(readFileSync(join(instance, MODE_FILE), 'utf8')).limits;
 const each = commands => commands.map((command, i) => ({ text: `Read command ${i + 1} of ${commands.length}: ${plain(command)}` }));
-const PROPOSED = 'limits-proposed', OUTPUT = 'outputAllowancePerTicket', AUTHORIZATION = 'authorizationPerTicket';
-// The authorization may not be below the output allowance, and the switch also checks the values given on their own, so it is always
-// among them: read when the owner runs it, so that no older value of it is applied.
-const setIn = (limits, limit) => Number.isSafeInteger(limits?.[limit]) ? limits[limit] : null;
+const PROPOSED = 'limits-proposed', AUTHORIZATION = 'authorizationPerTicket';
+// The authorization and the larger sizes may not be below an output allowance: read when the owner runs the command, so that no older
+// value of them is applied.
+const setIn = (limits, limit) => (value => Number.isSafeInteger(value) ? value : null)(limitIn(limits, limit));
 // With no authorization set the command names none: the switch refuses a profile that does not hold its limits, in words.
-export function printOutputAllowance(value) {
-  const authorization = setIn(limitsInForce('.'), AUTHORIZATION);
-  console.log(JSON.stringify({ [OUTPUT]: value, ...(authorization === null ? {} : { [AUTHORIZATION]: Math.max(authorization, value) }) }));
+// A to-do of a kit before the sizes gives none: its value is for every ticket.
+export function printOutputAllowance(value, size = 'S') {
+  const limits = limitsInForce('.'), authorization = setIn(limits, AUTHORIZATION);
+  console.log(JSON.stringify({ [OUTPUT_LIMIT]: raisedTo(limits, size, value), ...(authorization === null ? {} : { [AUTHORIZATION]: Math.max(authorization, value) }) }));
 }
-const ALLOWANCE = `'import("./kit/src/router-worker/owner-step.mjs").then(kit => kit.printOutputAllowance(Number(process.argv[1])))'`;
-const limitProposed = (instance, { limit, value, reason, inside = false }) => ({ source: { kind: PROPOSED, id: digest({ [limit]: value }) }, kind: 'decision',
+const ALLOWANCE = `'import("./kit/src/router-worker/owner-step.mjs").then(kit => kit.printOutputAllowance(Number(process.argv[1]), process.argv[2]))'`;
+const limitProposed = (instance, { limit, value, reason, inside = false }, size = sizeIn(limit), remedy = size && remedyOf(limitsInForce(instance), size)) => ({ source: { kind: PROPOSED, id: digest({ [limit]: value }) }, kind: 'decision',
   title: `Decide the change of the limit ${limit}`,
   why: 'Only the owner changes a limit, by a code typed at an interactive terminal.',
   blocks: [{ note: 'Nothing waits: the next batch runs under the limits as they are', waits: false }],
   decisions: [{ title: 'Change a limit of the team', now: `${limit} ${setIn(limitsInForce(instance), limit) ?? 'not set'}`, change: `${limit} ${value}`, recommend: 'yes',
-    reason, ifRejected: `The limit stays as it is, and a batch like this one may ${inside ? 'come near' : 'reach'} it again` }],
-  steps: [{ text: `If you accept, run this. ${TERMINAL}; the command is refused while a batch runs or is in review. It shows the change and asks for its code.${limit === OUTPUT ? ` This limit cannot be above ${AUTHORIZATION}: when that one is lower, the command also raises ${AUTHORIZATION} to the same value.` : ''}`,
-    command: withFile(instance, limit === OUTPUT ? `node -e ${ALLOWANCE} -- ${value}` : printed({ [limit]: value }), 'limits') }] });
+    reason, ifRejected: `The limit stays as it is, and a batch like this one may ${inside ? 'come near' : 'reach'} it again${remedy ? `. ${remedy[0].toUpperCase()}${remedy.slice(1)}` : ''}` }],
+  steps: [{ text: `If you accept, run this. ${TERMINAL}; the command is refused while a batch runs or is in review. It shows the change and asks for its code.${size ? ` The allowance of a size cannot be above that of a larger size, nor above ${AUTHORIZATION}: where one of them is lower, the command also raises it to the same value.` : ''}`,
+    command: withFile(instance, size ? `node -e ${ALLOWANCE} -- ${value} ${size}` : printed({ [limit]: value }), 'limits') }] });
 
 // `settle` also proposes from a use inside the authorization of a ticket: no limit was reached then. The share is rounded up: one above 80% never reads as 80%.
 const usedOf = (runId, { limit, observed, current }) => limit === AUTHORIZATION && observed <= current
   ? { inside: true, reason: `Batch ${runId} used ${observed} of the ${current} authorized for a ticket (${Math.ceil(1000 * observed / current) / 10}%): that is inside the limit, and the kit proposes more above 80%; the value proposed is computed from that use` }
   : { reason: `Batch ${runId} used ${observed} of ${limit}; the value proposed is computed from that use` };
 // The limits a settlement proposes, each apart; the one another needs comes before it.
-const wantedIn = ({ runId, limits }) => limits.flatMap(({ limit, observed, current, proposal }) => Object.entries(proposal ?? {}).sort(([a], [b]) => (a === limit) - (b === limit))
-  .map(([name, value]) => ({ limit: name, value, ...(name === limit ? usedOf(runId, { limit, observed, current }) : { reason: `Batch ${runId} also proposes ${limit} ${proposal[limit]}, which cannot be above this limit` }) })));
+const wantedIn = ({ runId, limits }) => limits.flatMap(({ limit, observed, current, proposal }) => decidedIn(proposal).sort(([a], [b]) => (a === limit) - (b === limit))
+  .map(([name, value]) => ({ limit: name, value, ...(name === limit ? usedOf(runId, { limit, observed, current }) : { reason: `Batch ${runId} also proposes ${limit} ${limitIn(proposal, limit)}, which cannot be above this limit` }) })));
 
-const valuesOf = text => Object.fromEntries((text ?? '').split(', ').map(part => /^(\w+) ([1-9]\d*)$/.exec(part)).filter(match => Number.isSafeInteger(Number(match?.[2]))).map(([, limit, value]) => [limit, Number(value)]));
+const valuesOf = text => Object.fromEntries(partsOf(text).map(part => /^([\w.]+) ([1-9]\d*)$/.exec(part)).filter(match => Number.isSafeInteger(Number(match?.[2]))).map(([, limit, value]) => [limit, Number(value)]));
 // The value of each limit a to-do proposes. An earlier kit put several limits in one; a value that is no whole number proposes nothing.
 const valuesIn = todo => todo.source?.kind === PROPOSED ? valuesOf(todo.decisions?.[0].change) : {};
 const highestOf = (todos, limit) => todos.filter(todo => valuesIn(todo)[limit]).sort((a, b) => valuesIn(b)[limit] - valuesIn(a)[limit])[0];
@@ -57,7 +59,7 @@ const isDeclined = todo => todo.outcomes?.[0]?.answer === 'no';
 // An answer holds for the limit it was given on, which the to-do shows: once that limit changed, the owner is asked again.
 // undefined: an earlier kit did not show the limit. null: it was shown as not set, and the answer holds for no limit.
 function shownFor(todo, limit) {
-  const shown = (todo.decisions[0].now ?? '').split(', ').find(part => part.startsWith(`${limit} `));
+  const shown = partsOf(todo.decisions[0].now).find(part => part.startsWith(`${limit} `));
   return shown ? valuesOf(shown)[limit] ?? null : undefined;
 }
 const saidOf = (todo, limit) => `the owner declined ${limit} ${valuesIn(todo)[limit]} in to-do ${todo.id}`;
@@ -89,7 +91,7 @@ const addProposed = (instance, wants, { limit, value }) => (record, item, now) =
 // The other limits of a superseded to-do, each proposed again in its own, unless the limits in force reach the value already.
 function keepOthers(instance, wants, todo, limit, start, now) {
   const force = limitsInForce(instance);
-  return Object.entries(valuesIn(todo)).filter(([name, value]) => name !== limit && !(value <= force?.[name])).reduce(({ record, said }, [name, value]) => {
+  return Object.entries(valuesIn(todo)).filter(([name, value]) => name !== limit && !(value <= limitIn(force, name))).reduce(({ record, said }, [name, value]) => {
     const want = wants.find(entry => entry.limit === name && entry.value >= value) ?? { limit: name, value, reason: `From to-do ${todo.id}: ${todo.decisions[0].reason}` };
     const next = addProposed(instance, wants, want)(record, checkItem(limitProposed(instance, want)), now), open = openItems(next.record).some(entry => entry.id === next.id);
     return { record: open ? supersede(next.record, todo.id, next.id, now) : next.record,

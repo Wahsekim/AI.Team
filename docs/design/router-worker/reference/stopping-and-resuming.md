@@ -258,9 +258,13 @@ terminal. Four mechanisms hold that:
   share a command, one checker's finished run keeps the proposal for all of them.
   When the output ceiling stopped the batch, the proposal is for the share used
   most against its limit: `guardianOutputShare` from the engine's
-  `guardianTokens`, or `outputAllowancePerTicket` from the rest per ticket. A
-  return without `guardianTokens` gets the allowance, with a `note` that the
-  figure includes the Guardian's spend. A return with calls the engine did not
+  `guardianTokens`, or the allowance of a size (`outputAllowanceBySize`) from the
+  largest spend of a ticket of that size, all its attempts counted. Larger sizes
+  below the proposed value are raised to it. The `note` names the other remedy:
+  give such a ticket the next size, which changes no limit. A
+  return without `guardianTokens`, or without the spend of each ticket, gets the
+  average for the largest size in the batch, with a `note` that says so; an
+  average that is not above the limit proposes nothing. A return with calls the engine did not
   measure (`budgetStatus.unmeasured`) gets no proposal from its spend, and the
   `note` says why.
   Nothing writes a limit from that list. A proposal is recorded as an owner

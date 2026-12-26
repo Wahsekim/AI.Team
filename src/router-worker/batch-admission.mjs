@@ -1,7 +1,7 @@
 import { join, resolve } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
-import { limitsOf, COUNT_LIMITS, LATER_LIMITS, boundLimits, GATE_PATH_OFF } from './switch.mjs';
+import { limitsOf, missingLimits, LATER_LIMITS, boundLimits, GATE_PATH_OFF } from './switch.mjs';
 import { exhaustion, runSaid } from './escalations.mjs';
 import { heldAt } from './review-resolve.mjs';
 import { leftAt } from './batch-left.mjs';
@@ -12,6 +12,7 @@ import { checkBatch, REPLAN } from './batch-form.mjs';
 import { ARCHIVE, MODE_FILE, JOURNAL, LEDGER, exists, readJSON, plain } from './batch-files.mjs';
 import { declaredOf } from './declared-reasons.mjs';
 import { limitsNotConfirmed, commandsNotConfirmed, setupNotConfirmed } from './owner-step.mjs';
+import { allowanceOf, ceilingOf, nextUp } from './output-sizes.mjs';
 
 // What before checks of the team, the tickets' form, the confirmations and the estimates.
 
@@ -35,7 +36,7 @@ function liveTeam(teamRoot, instanceRoot) {
 function teamLimits(instance, profile) {
   let limits;
   try { limits = limitsOf({ limits: profile.limits }); } catch (error) { need(false, `The limits in ${MODE_FILE} are not valid (${error.message}); set them with: team-mode.mjs limits`); }
-  const missing = COUNT_LIMITS.filter(key => !Object.hasOwn(profile.limits ?? {}, key));
+  const missing = missingLimits(profile.limits);
   need(missing.every(key => LATER_LIMITS.includes(key)), `${MODE_FILE} does not hold the limits of this team`);
   // Every batch may need a review, so every batch needs the authorization of a reviewer call.
   need(!missing.length, `${MODE_FILE} does not hold ${missing.join(', ')}, added to the kit after this team went live. Only the owner decides the limits; nothing was started. The owner adds it at an interactive terminal with: team-mode.mjs limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: {} adds it at its default, or the value to set)`, 'LIMITS_NOT_BOUND', () => limitsNotConfirmed(instance));
@@ -91,9 +92,12 @@ function confirmedOnly(instance, batch, limits) {
 
 // A batch planned past the engine's stop line spends a run and leaves written work unchecked behind the gate.
 function withinOutput(batch, limits) {
-  const allowance = limits.outputAllowancePerTicket, share = limits.guardianOutputShare, owner = 'Raising a limit is the owner\'s decision, at an interactive terminal with team-mode.mjs limits, and not the default remedy';
-  needNone(batch.tickets.filter(ticket => ticket.estimate.outputTokens >= allowance).map(ticket => new Refusal(`Ticket ${ticket.id} is estimated at ${ticket.estimate.outputTokens} output tokens, which reaches the output allowance per ticket of ${allowance}. Split it into smaller tickets, each estimated below ${allowance}: by document section or by component, with "dependsOn" to keep their order. ${owner}`, 'TICKET_OUTPUT_OVER_ALLOWANCE')));
-  const ceiling = batch.tickets.length * allowance + share, stopLine = Math.floor(ceiling * 4 / 5), total = batch.tickets.reduce((sum, ticket) => sum + ticket.estimate.outputTokens, 0);
+  const share = limits.guardianOutputShare, owner = 'Raising a limit is the owner\'s decision, at an interactive terminal with team-mode.mjs limits, and not the default remedy';
+  needNone(batch.tickets.filter(ticket => ticket.estimate.outputTokens >= allowanceOf(limits, ticket)).map(ticket => {
+    const allowance = allowanceOf(limits, ticket), next = nextUp(limits, ticket.size);
+    return new Refusal(`Ticket ${ticket.id} is estimated at ${ticket.estimate.outputTokens} output tokens, which reaches the output allowance of ${allowance} for its size, ${ticket.size}. ${next ? `Give it the next size up, ${next.size}, with an allowance of ${next.allowance}, or split` : 'Split'} it into smaller tickets, each estimated below ${allowance}: by document section or by component, with "dependsOn" to keep their order. ${owner}`, 'TICKET_OUTPUT_OVER_ALLOWANCE');
+  }));
+  const ceiling = ceilingOf(limits, batch.tickets), stopLine = Math.floor(ceiling * 4 / 5), total = batch.tickets.reduce((sum, ticket) => sum + ticket.estimate.outputTokens, 0);
   need(5 * (total + share) < 4 * ceiling, `The tickets are estimated at ${total} output tokens; with the Guardian's share of ${share} that is ${total + share}, which reaches the engine's stop line of ${stopLine} (80% of the ceiling of ${ceiling}), where it stops dispatching and a check of written work is refused. Move tickets to a later batch, or split them into smaller tickets with "dependsOn" to keep their order. ${owner}`, 'BATCH_OUTPUT_OVER_STOP_LINE');
 }
 const checkForm = (batch, archived) => checkBatch(batch, new Set(archived.map(entry => entry.id.toLowerCase())));

@@ -41,7 +41,7 @@ const flags = (rest, allowed, bare = []) => {
 };
 const USAGE = {
   request: 'request --instance <instance-root> [--model <roster model id>] [--ui]',
-  limits: 'limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: only the limits to change, e.g. {"outputAllowancePerTicket": 55000} or {"allowedCommands": [...the whole list]})',
+  limits: 'limits <LIMITS.json> --instance <instance-root>   (LIMITS.json: only the limits to change, e.g. {"outputAllowanceBySize": {"L": 130000}} or {"allowedCommands": [...the whole list]})',
   acknowledge: 'acknowledge <escalation id> --instance <instance-root>   (the open escalations are in reviews/escalations.jsonl)',
   setup: 'setup <SETUP.json> --instance <instance-root>   (SETUP.json: {"commands": [...every setup command of the next batch]}; confirmed for that batch only)',
   boundary: 'boundary --instance <instance-root>   (rebuilds the write boundary of a live Router/Worker team when it is missing or was changed; confirmed like a switch)',

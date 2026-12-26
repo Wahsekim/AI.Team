@@ -15,6 +15,7 @@ import { TODO_HOOK } from './todo-hook.mjs';
 import { EXIT_HOOK } from './exit-hook.mjs';
 import { PRINT_HOOK } from './print-hook.mjs';
 import { given as lengthGiven, givenOf, plain } from './batch-files.mjs';
+import { OUTPUT_LIMIT, DEFAULT_ALLOWANCES, sized, over, formProblem, orderProblem } from './output-sizes.mjs';
 
 // ADR 0010: a deployed team is switched between specialist and Router/Worker mode. The live mode's own
 // files (roster, delivery role files, wrappers, mode profile) are moved into holiday/<mode>/ and the
@@ -29,12 +30,13 @@ const MODE_FILE = 'profiles/team-mode.json', ROSTER = 'agents/roster.md', REGIST
 const SHARED_ROLES = ['pm', ...GOVERNANCE, 'chaos'];
 const SHARED_AGENT_FILES = [...SHARED_ROLES, 'pm.local', 'lessons', 'lifecycle', 'self-improvement', 'templates'].map(name => `agents/${name}.md`);
 const IN_PROGRESS = ['index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'rebase-merge', 'rebase-apply'];
-export const DEFAULT_LIMITS = { attemptsPerTicket: 1, outputAllowancePerTicket: 15000, guardianOutputShare: 6000, authorizationPerTicket: 200000, authorizationPerReviewerCall: 300000, allowedCommands: [] };
+export const DEFAULT_LIMITS = { attemptsPerTicket: 1, [OUTPUT_LIMIT]: DEFAULT_ALLOWANCES, guardianOutputShare: 6000, authorizationPerTicket: 200000, authorizationPerReviewerCall: 300000, allowedCommands: [] };
 // The limits that are counts. `allowedCommands` is the list of verification commands a worker of a batch
 // runs without a permission prompt; it is confirmed and changed like the counts.
-export const COUNT_LIMITS = ['attemptsPerTicket', 'outputAllowancePerTicket', 'guardianOutputShare', 'authorizationPerTicket', 'authorizationPerReviewerCall'];
+export const COUNT_LIMITS = ['attemptsPerTicket', 'guardianOutputShare', 'authorizationPerTicket', 'authorizationPerReviewerCall'];
 // Limits added after teams went live: a team's profile may lack them until the owner adds them with `limits`.
 export const LATER_LIMITS = ['authorizationPerReviewerCall'];
+export const missingLimits = limits => [...COUNT_LIMITS, OUTPUT_LIMIT].filter(key => !Object.hasOwn(sized(limits) ?? {}, key));
 // As the owner reads it in the proposal, so it runs: printable ASCII on one line, no space at either end, no run of spaces to hide a tail.
 export const MAX_COMMANDS = 50;
 export const oneCommand = value => typeof value === 'string' && /^[\x21-\x7e]+( [\x21-\x7e]+)*$/.test(value) && value.length <= 300;
@@ -165,11 +167,13 @@ export function recordedProduct(instance) {
   try { return realpathSync(resolve(instance, value)); } catch { return resolve(instance, value); }
 }
 
-export function limitsOf(request) {
-  const given = request?.limits ?? {};
+// `partial`: limits to change, judged for their form alone; what they give together with the others is judged once merged.
+export function limitsOf(request, { partial = false } = {}) {
+  const given = sized(request?.limits ?? {});
   // The push-gate check is optional, so that the limits of a team without one keep their digest: batch-reference.md, "The push-gate check".
   need(given && typeof given === 'object' && !Array.isArray(given) && Object.keys(given).every(key => Object.hasOwn(DEFAULT_LIMITS, key) || GATE_LIMITS.includes(key) || key === 'verificationEnv')
     && COUNT_LIMITS.every(key => given[key] === undefined || (Number.isSafeInteger(given[key]) && given[key] >= 1)) && (given.attemptsPerTicket ?? 1) <= 3, 'limits may only set the known limits to positive integers');
+  const form = formProblem(given); need(!form, form);
   need(given.pushGateCheck === undefined || given.pushGateCheck === null || oneCommand(given.pushGateCheck), `pushGateCheck must be null or one command on one line of at most 300 printable ASCII characters with single spaces${lengthGiven(given.pushGateCheck, 300)}`);
   const scanner = given.pushGatePaths ?? null;
   need(scanner === null || (Array.isArray(scanner) && scanner.length >= 1 && scanner.length <= MAX_COMMANDS && new Set(scanner).size === scanner.length && scanner.every(scannerPath)),
@@ -187,10 +191,8 @@ export function limitsOf(request) {
   const unfit = commands.findIndex(command => !oneCommand(command)), repeated = commands.findIndex((command, i) => commands.indexOf(command) !== i), named = i => String(JSON.stringify(commands[i])).slice(0, 80);
   need(unfit < 0, `${rule}: ${named(unfit)} is not one such command${lengthGiven(commands[unfit], 300)}`);
   need(repeated < 0, `${rule}: ${named(repeated)} is listed twice`);
-  return coherent({ ...DEFAULT_LIMITS, ...given, allowedCommands: [...commands] });
-}
-function coherent(limits) {
-  need(limits.authorizationPerTicket >= limits.outputAllowancePerTicket, 'The authorization per ticket cannot be lower than the output allowance per ticket');
+  const limits = over(DEFAULT_LIMITS, { ...given, allowedCommands: [...commands] }), order = partial ? null : orderProblem(limits);
+  need(!order, order);
   return limits;
 }
 
@@ -489,7 +491,7 @@ function inForce(instance, live) {
   const left = exists(join(instance, LEFTOVER)) ? readJSON(join(instance, LEFTOVER)) : undefined, finishing = left !== undefined && confirmedLeftover(instance, live, left);
   return { left, finishing, profile: finishing ? left : live };
 }
-export const limitsInForce = instance => inForce(instance, currentMode(instance).profile).profile.limits;
+export const limitsInForce = instance => sized(inForce(instance, currentMode(instance).profile).profile.limits);
 function settleLeftover(instance) {
   const path = join(instance, LEFTOVER);
   if (!exists(path)) return null;
@@ -503,7 +505,7 @@ function settleLeftover(instance) {
 const limitsRefusal = error => ({ errors: [{ code: error instanceof Refusal ? error.code : 'LIMITS_REFUSED', field: 'limits', reason: error instanceof Refusal ? error.message : 'The limits could not be changed' }] });
 function planLimits({ teamRoot, instanceRoot, limits }) {
   let leftover = null;
-  const no = reason => { throw new Refusal('LIMITS_REFUSED', leftover ? `${reason}. ${leftover}` : reason); }, checked = (value, reason) => { try { return limitsOf({ limits: value }); } catch (error) { return no(`${reason}: ${error.message}`); } };
+  const no = reason => { throw new Refusal('LIMITS_REFUSED', leftover ? `${reason}. ${leftover}` : reason); }, checked = (value, reason, form) => { try { return limitsOf({ limits: value }, form); } catch (error) { return no(`${reason}: ${error.message}`); } };
   let instance;
   try { instance = instanceOf(resolve(teamRoot), instanceRoot); } catch (error) { no(`The two-root layout is required (${error.message})`); }
   if (!instance) no('An instance root is required');
@@ -516,13 +518,13 @@ function planLimits({ teamRoot, instanceRoot, limits }) {
   if (left !== undefined) leftover = finishing ? `${LEFTOVER} holds the change of limits the last LIMITS CHANGED line of ${LEDGER} confirmed: its limits are shown under "from", and its rename is finished when this change is confirmed at a terminal`
     : `${LEFTOVER}, left by a change of limits that did not finish and that no line of ${LEDGER} confirmed, is removed when this change is confirmed at a terminal; nothing of it is applied`;
   const stored = profile.limits;
-  if (!stored || typeof stored !== 'object' || COUNT_LIMITS.some(key => !LATER_LIMITS.includes(key) && !Object.hasOwn(stored, key))) no('profiles/team-mode.json does not hold the limits of this team');
+  if (!stored || typeof stored !== 'object' || missingLimits(stored).some(key => !LATER_LIMITS.includes(key))) no('profiles/team-mode.json does not hold the limits of this team');
   // What is stored, so that a limit it lacks is shown, and confirmed, as a change.
   checked(stored, 'The limits in profiles/team-mode.json are not valid');
-  const from = stored;
-  if (!limits || typeof limits !== 'object') no('The limits to change are required: {"outputAllowancePerTicket": 20000}');
-  checked(limits, 'The limits given are not valid');
-  const to = checked({ ...from, ...limits }, 'The limits would not be coherent'), changed = Object.keys(to).filter(key => JSON.stringify(to[key]) !== JSON.stringify(from[key]));
+  const from = sized(stored);
+  if (!limits || typeof limits !== 'object') no('The limits to change are required: {"outputAllowanceBySize": {"S": 30000}}');
+  checked(limits, 'The limits given are not valid', { partial: true });
+  const to = checked(over(from, sized(limits)), 'The limits would not be coherent'), changed = Object.keys(to).filter(key => JSON.stringify(to[key]) !== JSON.stringify(from[key]));
   // Limits no ledger line binds (edited by hand, or live before lines carried a digest) are re-confirmed as they stand.
   const bound = boundLimits(instance) === digest(stored);
   if (!changed.length && bound && left === undefined) no('These are the limits the team already has');

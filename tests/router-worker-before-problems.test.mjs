@@ -178,11 +178,11 @@ test('a ticket of a package that writes and reads first outside its folder gets 
 });
 
 test('every ticket over its output allowance is reported', async t => {
-  const f = live(t), over = (id, path) => ticket(id, [path], { estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 20000 } });
+  const f = live(t), over = (id, path) => ticket(id, [path], { estimate: { execTokens: 12000, checkTokens: 6000, reworkTokens: 6000, outputTokens: 30000 } });
   const result = await f.before(batchOf(over('T-01', 'src/a.js'), over('T-02', 'src/b.js')));
   assert.deepEqual(result.errors.map(error => error.code), ['TICKET_OUTPUT_OVER_ALLOWANCE', 'TICKET_OUTPUT_OVER_ALLOWANCE']);
-  assert.match(result.errors[0].reason, /^Ticket T-01 is estimated at 20000 output tokens/);
-  assert.match(result.errors[1].reason, /^Ticket T-02 is estimated at 20000 output tokens/);
+  assert.match(result.errors[0].reason, /^Ticket T-01 is estimated at 30000 output tokens/);
+  assert.match(result.errors[1].reason, /^Ticket T-02 is estimated at 30000 output tokens/);
   nothingStarted(f);
 });
 

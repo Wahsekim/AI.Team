@@ -367,11 +367,13 @@ proposal, it is superseded. Each other limit in it is proposed again in its own
 to-do, unless the owner declined that value or the limits in force already reach
 it. A value that is not a whole number is skipped.
 
-The output allowance per ticket cannot be above the authorization per ticket.
-A proposal that needs both raised records the authorization first. The command
-of the output allowance reads the limits in force when the owner runs it. When
-the authorization is lower, it raises it to the same value and shows both
-changes. It never lowers it.
+The output allowance of a size (`outputAllowanceBySize.S`, `.M`, `.L`) cannot be
+above that of a larger size or above the authorization per ticket. A proposal
+that needs the authorization raised records it first. The command of the output
+allowance reads the limits in force when the owner runs it. When a larger size
+or the authorization is lower, it raises it to the same value and shows each
+change. It never lowers them. A to-do of an earlier kit names one value
+(`outputAllowancePerTicket`), which counts for each size.
 
 The command of a to-do carries its own values in a temporary file outside the
 instance, so a later batch cannot change what it applies. The command removes
