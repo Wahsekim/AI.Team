@@ -15,7 +15,7 @@ const NOT_COMPLETED = /gate path is not completed.*ADR 0010, decision 15/;
 const profileOf = f => JSON.parse(f.read('profiles/team-mode.json'));
 
 test('the switch proposes and writes the gate path off; a request that turns it on is refused; it survives holiday and back', t => {
-  const f = fixture(t), apply = (to, request) => f.apply(to, request, undefined, { validate: passes });
+  const f = fixture(t, { specialist: true }), apply = (to, request) => f.apply(to, request, undefined, { validate: passes });
   assert.equal(f.propose().gatePath, false, 'shown in the proposal the owner confirms');
   assert.equal(f.propose('router-worker', { spec: f.spec, gatePath: false }).gatePath, false);
   for (const value of [true, 'false', 1, null]) {

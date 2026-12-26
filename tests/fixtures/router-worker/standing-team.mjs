@@ -1,4 +1,4 @@
-// A bootstrapped two-root specialist team and a clean product repository, for tests of the standing Router/Worker mode.
+// A bootstrapped two-root instance and a clean product repository, for tests of the standing Router/Worker mode.
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync, cpSync, existsSync, readdirSync, constants } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -36,7 +36,7 @@ function place(t, kind, build) {
   return slot.base;
 }
 
-function bootstrap(base, { roles, blank, mode }) {
+function bootstrap(base, { blank, specialist }) {
   const root = join(base, 'fixture.team'), kit = join(root, 'kit'), product = join(base, 'product');
   const tracked = execFileSync('git', ['-C', ROOT, 'ls-files', '-co', '--exclude-standard'], { encoding: 'utf8' }).split('\n')
     .filter(path => path && !/^(tests|docs\/design|\.github)\//.test(path));
@@ -46,37 +46,39 @@ function bootstrap(base, { roles, blank, mode }) {
   git(product, 'init', '-q');
   // The kit commits with the repository's own identity; a CI runner has none of its own.
   git(product, 'config', 'user.name', 'Fixture PM'); git(product, 'config', 'user.email', 'pm@example.invalid'); git(product, 'add', '-A'); git(product, 'commit', '-q', '-m', 'product');
-  const boot = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--project-name', 'Tag List Fixture', '--product-repo', product, ...(roles ? ['--roles', roles] : []), '--mode', mode, '--allow-deprecated-specialist', root], { encoding: 'utf8' });
+  const boot = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--project-name', 'Tag List Fixture', '--product-repo', product, ...(specialist ? ['--roles', 'backend', '--mode', 'specialist', '--allow-deprecated-specialist'] : ['--mode', 'router-worker']), root], { encoding: 'utf8' });
   assert.equal(boot.status, 0, boot.stdout + boot.stderr);
   for (const path of ['charter.md', 'profiles/project.md', 'profiles/stack.md', 'agents/_shared/verify-discipline.md', 'CLAUDE.md'])
     writeFileSync(join(root, path), readFileSync(join(root, path), 'utf8').replace(/\{\{[^}]*\}\}/g, 'fixture-answer'));
   mkdirSync(join(root, '.claude/agents'), { recursive: true });
-  if (roles) writeFileSync(join(root, '.claude/agents/tag-list-fixture-backend.md'), '---\nname: "tag-list-fixture-backend"\ndescription: "specialist backend"\nmodel: "opus"\n---\n\nRead agents/backend.md.\n');
+  if (specialist) writeFileSync(join(root, '.claude/agents/tag-list-fixture-backend.md'), '---\nname: "tag-list-fixture-backend"\ndescription: "specialist backend"\nmodel: "opus"\n---\n\nRead agents/backend.md.\n');
 }
 
-// A bootstrapped two-root specialist team with one delivery role (backend) and its wrapper, and a clean product repository.
+// A two-root instance bootstrapped with --mode router-worker and a clean product repository: no team is installed yet (no
+// roster, no wrapper), and `apply` makes the first install.
 // `blank`: the product holds only what docs/bootstrap-empty-project.md step 6 has the PM create, no code.
-// `mode: 'router-worker'`: bootstrapped with --mode router-worker, so no team is installed (no roster, no delivery role).
-// `switched`: the team is already switched to Router/Worker mode with these commands confirmed (a list, or a pure function
-// of the base folder), and its product is on the branch `work`.
-export function fixture(t, { roles = 'backend', blank = false, mode = 'specialist', switched = null } = {}) {
+// `specialist`: the instance is a specialist team with one delivery role (backend) and its wrapper, and `apply` switches it.
+// `switched`: the Router/Worker team is already live with these commands confirmed (a list, or a pure function of the base
+// folder), and its product is on the branch `work`.
+export function fixture(t, { blank = false, specialist = false, switched = null } = {}) {
   // A function is keyed by the commands it builds for a placeholder base, and kept apart from a list that spells the same text.
-  const kind = JSON.stringify([roles, blank, mode, typeof switched === 'function' ? { built: switched('<base>') } : switched]);
+  const kind = JSON.stringify([blank, specialist, typeof switched === 'function' ? { built: switched('<base>') } : switched]);
   return handles(place(t, kind, base => {
-    bootstrap(base, { roles, blank, mode });
+    bootstrap(base, { blank, specialist });
     if (!switched) return;
-    const f = handles(base);
+    const f = handles(base, specialist);
     assert.equal(f.apply('router-worker', { spec: f.spec, limits: { allowedCommands: typeof switched === 'function' ? switched(base) : switched } }).errors, undefined);
     git(f.product, 'checkout', '-q', '-b', 'work');
-  }));
+  }), specialist);
 }
-function handles(base) {
+function handles(base, specialist) {
   const root = join(base, 'fixture.team'), kit = join(root, 'kit'), product = join(base, 'product');
   const spec = { ...draftSpecFixture(), project: { ...draftSpecFixture().project, productRoot: product },
     governance: Object.fromEntries(GOVERNANCE.map(role => [role, ['architect', 'coach'].includes(role) ? { ...readOnly, tools: [...readOnly.tools, 'Write', 'Edit'] } : readOnly])) };
   const common = { teamRoot: kit, instanceRoot: root, productRoot: product };
-  const propose = (to = 'router-worker', request = { spec }) => proposeSwitch({ to, request, ...common });
-  const apply = (to = 'router-worker', request = { spec }, confirm, extra = {}) => switchMode({ to, request, ...common, atTerminal: true, ...extra, confirm: confirm ?? propose(to, request).digest });
+  const firstInstall = () => !specialist && !existsSync(join(root, 'profiles/team-mode.json'));
+  const propose = (to = 'router-worker', request = { spec }) => proposeSwitch({ to, request, ...common, firstInstall: firstInstall() });
+  const apply = (to = 'router-worker', request = { spec }, confirm, extra = {}) => switchMode({ to, request, ...common, firstInstall: firstInstall(), atTerminal: true, ...extra, confirm: confirm ?? propose(to, request).digest });
   const read = path => readFileSync(join(root, path), 'utf8'), digests = paths => Object.fromEntries(paths.map(path => [path, existsSync(join(root, path)) ? bytesDigest(readFileSync(join(root, path))) : null]));
   const tree = () => execFileSync('bash', ['-c', 'cd "$1" && find . -path ./kit -prune -o -type f -exec shasum -a 256 {} + | sort', 'sh', root], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   return { base, root, kit, product, spec, common, propose, apply, read, digests, tree, wrappers: () => readdirSync(join(root, '.claude/agents')).sort() };

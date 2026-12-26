@@ -104,7 +104,7 @@ test('the receipt of before carries what the kit cannot vouch for; a team with a
 });
 
 test('the start is the commit the product was on at the switch, and a packed team comes back with the start it had', t => {
-  const f = fixture(t), head = headOf(f);
+  const f = fixture(t, { specialist: true }), head = headOf(f);
   assert.equal(f.apply().errors, undefined);
   const start = profileOf(f).reviewsFrom;
   assert.equal(start.commit, head);

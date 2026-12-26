@@ -22,9 +22,9 @@ function instance(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'rw-two-root-'))), kit = join(root, 'kit');
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const tracked = execFileSync('git', ['-C', ROOT, 'ls-files', '-co', '--exclude-standard'], { encoding: 'utf8' }).split('\n')
-    .filter(path => path && !/^(tests|src|docs\/design|\.github)\//.test(path));
+    .filter(path => path && !/^(tests|docs\/design|\.github)\//.test(path));
   for (const path of tracked) { mkdirSync(dirname(join(kit, path)), { recursive: true }); cpSync(join(ROOT, path), join(kit, path)); }
-  const run = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--mode', 'specialist', '--allow-deprecated-specialist', '--project-name', 'Tag List Fixture', '--product-repo', '/fixture-product-not-created', root], { encoding: 'utf8' });
+  const run = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--mode', 'router-worker', '--project-name', 'Tag List Fixture', '--product-repo', '/fixture-product-not-created', root], { encoding: 'utf8' });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   return { root, kit, roots: { teamRoot: kit, instanceRoot: root } };
 }
@@ -90,7 +90,6 @@ test('team-mode CLI: --instance previews, drafts and verifies against the instan
   const f = instance(t), spec = join(f.root, 'spec.json'), out = join(f.root, 'demo.rw-draft.json');
   writeFileSync(spec, JSON.stringify(draftSpecFixture()));
   const cli = (...args) => spawnSync(process.execPath, [join(f.kit, 'scripts/team-mode.mjs'), ...args], { encoding: 'utf8' });
-  cpSync(join(ROOT, 'src'), join(f.kit, 'src'), { recursive: true });
   const preview = cli('preview', spec, '--instance', f.root);
   assert.equal(preview.status, 0, preview.stderr);
   assert.equal(JSON.parse(preview.stdout).draft.requiresFreshBaseKit, false);

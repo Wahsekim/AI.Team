@@ -57,7 +57,7 @@ test('the script gives a two-reviewer team the files a fresh installation writes
   assert.equal(done.out.replaceAll('DONE - ', 'PLAN - '), planned.out, 'it writes what --check said');
   for (const path of ['agents/code.md', ROSTER]) assert.equal(f.read(path), f.fresh[path], path);
   assert.match(f.read(WRAPPER), /role added by kit\/scripts\/install-code-reviewer\.mjs\. Work only from a frozen assignment/);
-  assert.equal(f.read(WRAPPER).replace('role added by kit/scripts/install-code-reviewer.mjs', 'confirmed by the owner at the switch'), f.fresh[WRAPPER]);
+  assert.equal(f.read(WRAPPER).replace('role added by kit/scripts/install-code-reviewer.mjs', 'confirmed by the owner at its install'), f.fresh[WRAPPER]);
   assert.deepEqual(JSON.parse(f.read(MODE)), JSON.parse(f.fresh[MODE]));
   validated(f);
   const after = f.tree(), again = f.run();
@@ -114,7 +114,7 @@ for (const [name, spoil, why] of [
 ]) test(`the script refuses ${name} and names the file`, t => { const f = twoReviewers(t); if (name.includes('review file')) spawnSync('mkdir', ['-p', join(f.root, 'reviews')]); spoil(f); refused(f, why); });
 
 test('a specialist team and a kit checkout are left alone, and the script says so', t => {
-  const f = fixture(t), before = f.tree();
+  const f = fixture(t, { specialist: true }), before = f.tree();
   assert.deepEqual(run(f.kit, f.root), { code: 0, out: 'SKIP - code reviewer: the team is in specialist mode; only a live Router/Worker team has this reviewer\n' });
   assert.equal(f.tree(), before);
   assert.deepEqual(run(f.kit, f.kit), { code: 0, out: 'SKIP - code reviewer: this is a kit checkout, not an instance\n' });
