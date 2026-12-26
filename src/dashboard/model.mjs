@@ -13,7 +13,7 @@
 //
 // Snapshot {
 //   schemaVersion: 1, collectedAt: ISO, timezone: IANA name
-//   project:  { name: Field<string>, slug: Field<string>, mode: Field<'router-worker'|'specialist'> }
+//   project:  { name: Field<string>, slug: Field<string>, mode: Field<'router-worker'|'no Router/Worker team installed'> }
 //   quota:    Field<{ accountId, sampledAt, windows: [{ key: '5h'|'7d', usedPercentage, resetsAt }] }>
 //   milestone: Field<never>
 //   history: [{ runId, folder, phase, openedAt, halt, haltProblem, tickets, passed, commits, tokens: Field<number>, status, unread }]   every batch, oldest first;

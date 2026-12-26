@@ -214,15 +214,16 @@ test('an open batch with no engine result yet shows counting and unrecorded, not
   render(snap)
 })
 
-test('a specialist-mode instance gets the reduced view without crashing', () => {
+test('an instance with no team mode file says that no Router/Worker team is installed and what the owner does next', () => {
   const snap = collect(join(FIXTURES, 'specialist-instance'), OPTS)
   assert.equal(snap.project.name.value, 'Sample Specialist Team')
-  assert.equal(snap.project.mode.value, 'specialist')
+  assert.equal(snap.project.mode.value, 'no Router/Worker team installed')
   assert.equal(snap.batch.state, 'unavailable')
   assert.equal(snap.instanceTokens.state, 'unavailable')
   const html = render(snap)
   assert.match(html, /Batch view unavailable/)
-  assert.match(html, /specialist mode/)
+  assert.match(html, /No Router\/Worker team is installed\. Next: the owner installs one \(docs\/staffing\.md\) or switches an earlier team to it \(docs\/upgrade\.md\)\./)
+  assert.doesNotMatch(JSON.stringify([snap.project.mode, snap.batch, snap.instanceTokens]), /specialist/i)
   assert.ok(!html.includes('class="sidebar"'))
 })
 

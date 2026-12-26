@@ -3,10 +3,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdtemp, mkdir, writeFile, readFile, appendFile, rm, access, cp } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, appendFile, rm, access, cp, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { proposeSwitch, switchMode } from '../src/router-worker/switch.mjs'
+import { fixture } from './fixtures/router-worker/standing-team.mjs'
 
 const exec = promisify(execFile)
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -62,7 +64,8 @@ async function withLegacy(fn) {
     return await fn({ old, next })
   } finally { await rm(dir, { recursive: true, force: true }) }
 }
-const migrate = (...args) => exec('bash', [MIGRATE, ...args]).then(r => ({ code: 0, out: r.stdout }), e => ({ code: e.code, out: (e.stdout || '') + (e.stderr || '') }))
+const migrateWith = (script, ...args) => exec('bash', [script, ...args]).then(r => ({ code: 0, out: r.stdout }), e => ({ code: e.code, out: (e.stdout || '') + (e.stderr || '') }))
+const migrate = (...args) => migrateWith(MIGRATE, ...args)
 
 test('migration copies project state, leaves kit-file edits for manual porting, and never touches the old checkout or kit/', async () => {
   await withLegacy(async ({ old, next }) => {
@@ -256,4 +259,48 @@ test('a deployment snapshot pushed to another remote is still not a kit baseline
     assert.equal(code, 0, out)
     assert.equal(await readFile(join(next, 'docs/project-owned.md'), 'utf8'), '# Project document\n')
   })
+})
+
+const listing = async dir => (await exec('bash', ['-c', 'cd "$1" && find . -path ./kit -prune -o -type f -print', 'sh', dir])).stdout.trim().split('\n').map(path => path.slice(2))
+const MIGRATED = ['.claude/agents/demo-backend.md', '.claude/settings.json', '.claude/workflows/run-n-rounds.js', '.ignore', 'CLAUDE.md', 'agents/_shared/verify-discipline.md',
+  'agents/backend.md', 'agents/lessons.md', 'agents/lifecycle.md', 'agents/pm.local.md', 'agents/roster.md', 'charter.md', 'kit-upgrade-review.md', 'kit.lock', 'memory/pm.md',
+  'messages/2026-09-24.md', 'migration-review/CLAUDE.md.diff', 'migration-review/docs/process-index.md.diff', 'pm-decisions.md', 'profiles/project.md', 'profiles/review.json',
+  'profiles/stack.md', 'reference.yaml', 'scripts/notify-owner.sh']
+
+test('the team is moved as it is, with a roster or without one, by a kit whose bootstrap refuses to staff a specialist team', async () => {
+  for (const roster of [true, false]) {
+    await withLegacy(async ({ old, next }) => {
+      if (!roster) await rm(join(old, 'agents/roster.md'))
+      const tools = join(dirname(old), 'tools'), bootstrap = join(tools, 'scripts/bootstrap-team.sh')
+      for (const path of ['scripts', 'src']) await cp(join(ROOT, path), join(tools, path), { recursive: true })
+      await writeFile(bootstrap, (await readFile(bootstrap, 'utf8')).replace('\n', '\ncase "$*" in *specialist*) echo "FAIL - args"; exit 1 ;; esac\n'))
+      const { code, out } = await migrateWith(join(tools, 'scripts/migrate-to-instance.sh'), '--project-name', 'Demo', old, next)
+      assert.equal(code, 0, out)
+      assert.deepEqual((await listing(next)).sort(), [...MIGRATED].sort())
+      assert.equal(await readFile(join(next, 'agents/roster.md'), 'utf8'), roster ? '# Demo roster\n' : KIT['agents/roster.template.md'])
+    })
+  }
+})
+
+test('the owner of a migrated single-root team can switch it to Router/Worker', async t => {
+  const team = fixture(t, { specialist: true }), dir = await mkdtemp(join(await realpath(tmpdir()), 'ai-team-migrate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const old = join(dir, 'AI.Team'), next = join(dir, 'Product.team')
+  await cp(team.kit, old, { recursive: true })
+  await git(old, 'init', '-q'); await git(old, 'add', '-A'); await git(old, 'commit', '-q', '-m', 'kit')
+  await mkdir(next); await exec('git', ['clone', '-q', old, join(next, 'kit')])
+  for (const path of ['charter.md', 'profiles/project.md', 'profiles/stack.md', 'agents/roster.md', 'agents/_shared/verify-discipline.md', '.claude/agents/tag-list-fixture-backend.md'])
+    await cp(join(team.root, path), join(old, path))
+  await appendFile(join(old, 'agents/backend.md'), '\nProject rule of this role.\n')
+  const { code, out } = await migrate('--project-name', 'Tag List Fixture', old, next)
+  assert.equal(code, 0, out)
+
+  const change = { to: 'router-worker', request: { spec: team.spec }, teamRoot: join(next, 'kit'), instanceRoot: next, productRoot: team.product }
+  const proposal = proposeSwitch(change)
+  assert.equal(proposal.errors, undefined, JSON.stringify(proposal.errors))
+  assert.equal(switchMode({ ...change, atTerminal: true, confirm: proposal.digest }).errors, undefined)
+  const mode = JSON.parse(await readFile(join(next, 'profiles/team-mode.json'), 'utf8'))
+  assert.deepEqual([mode.mode, mode.status], ['router-worker', 'live'])
+  for (const path of ['agents/roster.md', 'agents/backend.md', '.claude/agents/tag-list-fixture-backend.md'])
+    assert.deepEqual(await readFile(join(next, 'holiday/specialist', path)), await readFile(join(old, path)), path)
 })
