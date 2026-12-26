@@ -16,7 +16,7 @@ const taskData = brief => JSON.parse(brief.split('\n').find(line => line.startsW
 const normalized = (f, brief) => brief.replace(`${RULES_NOTE}\n`, '').replaceAll(f.product, '<product>').replaceAll(f.root, '<team>').replace(/sha256:[a-f0-9]{64}/g, 'sha256:<d>').replace(/\b[a-f0-9]{40}\b/g, '<sha>');
 // The briefs and the record entry of a ticket without readFirst, and the compiler's whole output, as the kit built them before the field existed.
 const PINNED_BRIEFS = 'sha256:d26a6f8db06f510536477816a9e3081a93fbc6ce6f3b7654b0151e7b4fc2fe56';
-const PINNED_ENTRY = ['id', 'title', 'goal', 'acceptance', 'commitMessage', 'paths', 'expectedPaths', 'dependsOn', 'moves', 'deletes', 'declared', 'earlierRuns'];
+const PINNED_ENTRY = ['id', 'title', 'goal', 'acceptance', 'size', 'commitMessage', 'paths', 'expectedPaths', 'dependsOn', 'moves', 'deletes', 'declared', 'earlierRuns'];
 const PINNED_OFFLINE = 'sha256:981017d03d1a6d1a4c67608bf5aeb40d1f6f6102e59a6c1c62f28cb01a63d6de', PINNED_STANDING = 'sha256:8bda99b44dd350087ac0be5580b0441d5383ca03d24e595f370d6d02d86ca604';
 const READ = ['src/list/sort.js', 'docs/list.md'];
 
