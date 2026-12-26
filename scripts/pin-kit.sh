@@ -136,10 +136,19 @@ retired() {
     *) return 1 ;;
   esac
 }
+# The status is the first word of a table row's last cell, as validate-team.sh reads it.
+active_row() {
+  grep -F -- "$1" "$ROOT/agents/roster.md" 2>/dev/null | awk -F'|' '/^\|/ {
+    for (i = NF; i >= 2; i--) if ($i ~ /[^[:space:]]/) {
+      gsub(/`/, "", $i); sub(/^[[:space:]]+/, "", $i)
+      split($i, a, /[[:space:]]/); if (a[1] == "active") found = 1; break
+    }
+  } END { exit !found }'
+}
 # A retired role file the team never copied, and still uses: the validator then finds it nowhere.
 lost_role() {
   retired "$1" || return 0
-  grep -F -- "$1" "$ROOT/agents/roster.md" 2>/dev/null | grep -qE '\|[[:space:]`]*active[[:space:]`]*\|' || grep -rqF -- "$1" "$ROOT/.claude/agents" 2>/dev/null || return 0
+  active_row "$1" || grep -rqF -- "$1" "$ROOT/.claude/agents" 2>/dev/null || return 0
   echo "WARN - $1: the team's roster or a wrapper names this role file, which has left the kit, and the team has no copy; bring it back from the old pin: git -C kit show $OLD:$1 > $1"
 }
 copied_item() {

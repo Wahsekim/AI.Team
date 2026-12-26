@@ -29,7 +29,24 @@
 set -uo pipefail
 
 COPIED=0
-failmig() { echo "FAIL - $1$([ "$COPIED" = 0 ] || echo "; NEW holds a partial copy and a rerun into it is refused, so start again in a fresh instance root")"; echo "RESULT: MIGRATION-FAILED"; exit 1; }
+LISTS=""
+ROSTER_TMP=""
+# One system call that refuses a name that is taken, whatever holds it. link, ln and mv look first and can then write into a directory that has just appeared.
+publish() { node -e 'try { require("node:fs").linkSync(process.argv[1], process.argv[2]) } catch (error) { console.error(error.message); process.exit(1) }' "$1" "$2"; }
+# The temporary file stays until the bootstrap is done: the published roster is a link to it, so a run that stops takes back only its own.
+take_back() {
+  local roster="$NEW/agents/roster.md" aside="$ROSTER_TMP.aside"
+  # Judged under a name nobody else writes to: between a comparison and a removal in place, the file can become someone else's.
+  if [ -n "$ROSTER_TMP" ] && [ "$ROSTER_TMP" -ef "$roster" ] && mv "$roster" "$aside"; then
+    if [ ! -L "$aside" ] && [ "$ROSTER_TMP" -ef "$aside" ] && cmp -s "$LISTS/roster" "$aside"; then rm -f "$aside"
+    elif [ -f "$aside" ] && [ ! -L "$aside" ] && publish "$aside" "$roster"; then rm -f "$aside"
+    else echo "FAIL - seed: agents/roster.md was changed by someone else during this run and could not be put back; that content is in ${aside#"$NEW"/}"; fi
+  fi
+  [ -z "$ROSTER_TMP" ] || rm -f "$ROSTER_TMP" 2>/dev/null
+  [ -z "$LISTS" ] || rm -rf "$LISTS"
+  ROSTER_TMP=""; LISTS=""
+}
+failmig() { take_back; echo "FAIL - $1$([ "$COPIED" = 0 ] || echo "; NEW holds a partial copy and a rerun into it is refused, so start again in a fresh instance root")"; echo "RESULT: MIGRATION-FAILED"; exit 1; }
 
 DRY=0
 PROJECT_NAME=""
@@ -135,13 +152,6 @@ project_file() {
 }
 # Each list goes to a file first: read from a pipe, a failed listing would pass for an empty one.
 LISTS=$(mktemp -d) || failmig "list: no temporary directory for the file lists"
-ROSTER_TMP=""
-# The temporary file stays until the bootstrap is done: the published roster is a link to it, so a run that stops takes back only its own.
-take_back() {
-  if [ -n "$ROSTER_TMP" ] && [ "$ROSTER_TMP" -ef "$NEW/agents/roster.md" ] && cmp -s "$LISTS/roster" "$NEW/agents/roster.md"; then rm -f "$NEW/agents/roster.md"; fi
-  rm -f "$ROSTER_TMP" 2>/dev/null
-  rm -rf "$LISTS"
-}
 trap take_back EXIT
 { git -C "$OLD" ls-files -z --others > "$LISTS/others" && git -C "$OLD" diff --name-status -z --no-renames "$BASE" > "$LISTS/changed"; } \
   || failmig "list: Git could not list the files of OLD; repair the checkout and rerun"
@@ -243,8 +253,7 @@ if [ ! -f "$NEW/agents/roster.md" ]; then
     || failmig "seed: write of agents/roster.md failed"
   # mktemp makes a private file; this gives it the mode the umask gives any new file.
   chmod "=rw" "$ROSTER_TMP" || failmig "seed: mode of agents/roster.md failed"
-  # link(1) fails when the name is taken, whatever holds it; mv and ln would replace it or write into it.
-  link "$ROSTER_TMP" "$NEW/agents/roster.md" || failmig "seed: agents/roster.md could not be put in place; one that is there now is not this run's and was left as it is"
+  publish "$ROSTER_TMP" "$NEW/agents/roster.md" || failmig "seed: agents/roster.md could not be put in place; one that is there now is not this run's and was left as it is"
   echo "DONE - agents/roster.md: written from the role files; the old deployment had no roster"
 fi
 if [ -n "$PROJECT_NAME" ]; then

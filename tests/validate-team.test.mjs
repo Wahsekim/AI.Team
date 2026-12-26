@@ -1150,7 +1150,7 @@ test('a Router/Worker deployment warns on a coaching trigger undrained for two b
 const kitSource = path => readFileSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), 'utf8')
 const MEASURED = {
   ...TWO_ROOT,
-  ...Object.fromEntries(['scripts/measure-context.sh', 'scripts/read-sets.mjs', 'src/router-worker/reading-list.mjs', 'src/router-worker/draft.mjs', 'src/router-worker/coverage.mjs', 'src/router-worker/roots.mjs', 'src/router-worker/worker-rules.mjs', 'src/loop/contracts.mjs', 'src/loop/display.mjs']
+  ...Object.fromEntries(['scripts/measure-context.sh', 'scripts/read-sets.mjs', 'src/router-worker/reading-list.mjs', 'src/router-worker/worker-rules.mjs', 'src/loop/contracts.mjs', 'src/loop/display.mjs']
     .map(path => [`kit/${path}`, kitSource(path)])),
   'kit/agents/pm.local.template.md': '# PM rules of this team\n',
   'kit/agents/_shared/meta-rules.md': '# Meta rules\n',
