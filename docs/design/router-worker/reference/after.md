@@ -195,7 +195,7 @@ change.
    is left or held. `limits` lists each limit that stopped work, for the owner
    (see "What decides the limits"): the engine halted on its output ceiling
    (`outputAllowanceBySize.S`, `.M` or `.L`, observed as the output of the ticket
-   that used most of the allowance of its size; when the engine did not measure every call, `observed` and
+   that used most of the allowance of its size, or `outputAllowanceBySize` when no size is known; when the engine did not measure every call, `observed` and
    `proposal` are `null` and `note` says why); a ticket whose clean execution failed its check on the last
    attempt allowed (`attemptsPerTicket`, with the tickets; without a proposal
    when the hook's log shows that a verification command of the ticket never

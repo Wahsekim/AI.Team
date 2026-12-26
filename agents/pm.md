@@ -262,7 +262,7 @@ per line the exec worker writes, plus about 3K for a static check. Worker effort
 stays as the roster sets it. Give each ticket a `size`, `S`, `M` or `L`, with
 its output estimate; the team's limits hold the allowance of each
 (`outputAllowanceBySize`). A ticket that reaches the allowance of its size takes
-the next size or is split before planning, by document section or by component
+a larger size that holds it or is split before planning, by document section or by component
 with `dependsOn`; at `L` it is split. `before` refuses it otherwise, and a batch
 whose estimates reach the engine's stop line.
 

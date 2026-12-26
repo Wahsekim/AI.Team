@@ -7,7 +7,7 @@ import { MODE_FILE, plain } from './batch-files.mjs';
 import { shellWord } from './batch-limits.mjs';
 import { setupDigest } from './setup.mjs';
 import { limitsInForce } from './switch.mjs';
-import { OUTPUT_LIMIT, decidedIn, limitIn, partsOf, raisedTo, remedyOf, sizeIn } from './output-sizes.mjs';
+import { OUTPUT_LIMIT, decidedIn, limitIn, limitNow, observedAs, partsOf, raisedTo, remedyOf, sizeIn, sized } from './output-sizes.mjs';
 
 // The steps a batch command prints that only the owner can run, each as an owner to-do. Contract: docs/dashboard.md, "Owner to-do".
 
@@ -34,7 +34,7 @@ export function printOutputAllowance(value, size = 'S') {
   console.log(JSON.stringify({ [OUTPUT_LIMIT]: raisedTo(limits, size, value), ...(authorization === null ? {} : { [AUTHORIZATION]: Math.max(authorization, value) }) }));
 }
 const ALLOWANCE = `'import("./kit/src/router-worker/owner-step.mjs").then(kit => kit.printOutputAllowance(Number(process.argv[1]), process.argv[2]))'`;
-const limitProposed = (instance, { limit, value, reason, inside = false }, size = sizeIn(limit), remedy = size && remedyOf(limitsInForce(instance), size)) => ({ source: { kind: PROPOSED, id: digest({ [limit]: value }) }, kind: 'decision',
+const limitProposed = (instance, { limit, value, reason, inside = false, observed = value }, size = sizeIn(limit), remedy = size && remedyOf(limitsInForce(instance), size, observed)) => ({ source: { kind: PROPOSED, id: digest({ [limit]: value }) }, kind: 'decision',
   title: `Decide the change of the limit ${limit}`,
   why: 'Only the owner changes a limit, by a code typed at an interactive terminal.',
   blocks: [{ note: 'Nothing waits: the next batch runs under the limits as they are', waits: false }],
@@ -46,10 +46,10 @@ const limitProposed = (instance, { limit, value, reason, inside = false }, size 
 // `settle` also proposes from a use inside the authorization of a ticket: no limit was reached then. The share is rounded up: one above 80% never reads as 80%.
 const usedOf = (runId, { limit, observed, current }) => limit === AUTHORIZATION && observed <= current
   ? { inside: true, reason: `Batch ${runId} used ${observed} of the ${current} authorized for a ticket (${Math.ceil(1000 * observed / current) / 10}%): that is inside the limit, and the kit proposes more above 80%; the value proposed is computed from that use` }
-  : { reason: `Batch ${runId} used ${observed} of ${limit}; the value proposed is computed from that use` };
+  : { observed, reason: `Batch ${runId} used ${observed} of ${observedAs(limit)}; the value proposed is computed from that use` };
 // The limits a settlement proposes, each apart; the one another needs comes before it.
-const wantedIn = ({ runId, limits }) => limits.flatMap(({ limit, observed, current, proposal }) => decidedIn(proposal).sort(([a], [b]) => (a === limit) - (b === limit))
-  .map(([name, value]) => ({ limit: name, value, ...(name === limit ? usedOf(runId, { limit, observed, current }) : { reason: `Batch ${runId} also proposes ${limit} ${limitIn(proposal, limit)}, which cannot be above this limit` }) })));
+const wantedIn = ({ runId, limits }) => limits.map(entry => ({ ...entry, own: limitNow(entry.limit) })).flatMap(({ limit, own, observed, current, proposal }) => decidedIn(proposal).sort(([a], [b]) => (a === own) - (b === own))
+  .map(([name, value]) => ({ limit: name, value, ...(name === own ? usedOf(runId, { limit, observed, current }) : { reason: `Batch ${runId} also proposes ${own} ${limitIn(sized(proposal), own)}, which cannot be above this limit` }) })));
 
 const valuesOf = text => Object.fromEntries(partsOf(text).map(part => /^([\w.]+) ([1-9]\d*)$/.exec(part)).filter(match => Number.isSafeInteger(Number(match?.[2]))).map(([, limit, value]) => [limit, Number(value)]));
 // The value of each limit a to-do proposes. An earlier kit put several limits in one; a value that is no whole number proposes nothing.

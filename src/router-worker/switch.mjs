@@ -15,7 +15,7 @@ import { TODO_HOOK } from './todo-hook.mjs';
 import { EXIT_HOOK } from './exit-hook.mjs';
 import { PRINT_HOOK } from './print-hook.mjs';
 import { given as lengthGiven, givenOf, plain } from './batch-files.mjs';
-import { OUTPUT_LIMIT, DEFAULT_ALLOWANCES, sized, over, formProblem, orderProblem } from './output-sizes.mjs';
+import { OUTPUT_LIMIT, DEFAULT_ALLOWANCES, sized, inTeam, over, formProblem, orderProblem } from './output-sizes.mjs';
 
 // ADR 0010: a deployed team is switched between specialist and Router/Worker mode. The live mode's own
 // files (roster, delivery role files, wrappers, mode profile) are moved into holiday/<mode>/ and the
@@ -491,7 +491,7 @@ function inForce(instance, live) {
   const left = exists(join(instance, LEFTOVER)) ? readJSON(join(instance, LEFTOVER)) : undefined, finishing = left !== undefined && confirmedLeftover(instance, live, left);
   return { left, finishing, profile: finishing ? left : live };
 }
-export const limitsInForce = instance => sized(inForce(instance, currentMode(instance).profile).profile.limits);
+export const limitsInForce = instance => inTeam(inForce(instance, currentMode(instance).profile).profile.limits);
 function settleLeftover(instance) {
   const path = join(instance, LEFTOVER);
   if (!exists(path)) return null;
@@ -521,7 +521,7 @@ function planLimits({ teamRoot, instanceRoot, limits }) {
   if (!stored || typeof stored !== 'object' || missingLimits(stored).some(key => !LATER_LIMITS.includes(key))) no('profiles/team-mode.json does not hold the limits of this team');
   // What is stored, so that a limit it lacks is shown, and confirmed, as a change.
   checked(stored, 'The limits in profiles/team-mode.json are not valid');
-  const from = sized(stored);
+  const from = inTeam(stored);
   if (!limits || typeof limits !== 'object') no('The limits to change are required: {"outputAllowanceBySize": {"S": 30000}}');
   checked(limits, 'The limits given are not valid', { partial: true });
   const to = checked(over(from, sized(limits)), 'The limits would not be coherent'), changed = Object.keys(to).filter(key => JSON.stringify(to[key]) !== JSON.stringify(from[key]));
