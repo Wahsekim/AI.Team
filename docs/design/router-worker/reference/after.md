@@ -349,7 +349,7 @@ At the end it exits 2 for each verdict that needs you, with
 |---|---|
 | `high-finding` | contest it once with `review --object`, or accept it: `resolve` then holds the ticket |
 | `amber` | nothing to contest and nothing held: the ticket is committed. Decide what to do with the concern |
-| `objected` | your one objection is made: get the second answer and judge it. `resolve` refuses until then |
+| `objected` | your one objection is made: get the second answer and judge it, with `--accept <id>` for each finding kept or unanswered that you accept; any other goes to the owner. `resolve` refuses until then |
 | `not-obtained` | nothing to contest: `resolve` holds the review's tickets |
 | `verification-failed` | the brief was made with a failed command, as above. `resolve` refuses, with only `abort` left, when the tree holds only what would be committed and no ticket is held |
 
@@ -414,7 +414,7 @@ arguments, a fault, or `measure-spawn.mjs` that found no transcript.
 | `review-R`: `refused` | `close` makes the next brief; give the new agent's id |
 | `review-R`: `not-obtained` | `--past`: `resolve` then holds the review's tickets |
 | `review-R`: `high-finding`, `amber` | read the finding. Contest a HIGH once with `review --object`, or go on with `--past`. An `AMBER` beside a HIGH the second answer withdrew or lowered stops again, with a digest of its own |
-| `review-R`: `objected` | get the second answer and judge it with `review`, then `finish` |
+| `review-R`: `objected` | get the second answer and judge it with `review`, with `--accept <id>` for each finding kept or unanswered that you accept, then `finish` |
 | `review-R`: `verification-failed` | `--past` lets `resolve` judge it: it refuses as said above |
 | `resolve`: `held` | read the record, then `--past`: `commit` commits what is left |
 | `resolve`: `none-left` | every commit is held and `commit` is not run: `abort`, `left`, then `finish`, which measures and settles |

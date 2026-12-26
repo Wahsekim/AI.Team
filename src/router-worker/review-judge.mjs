@@ -375,11 +375,12 @@ const routedSaid = ({ brief }) => `${brief.reviewer}'s brief ${brief.attempt} is
 const dialogue = (options, objected, first) => underReview(options, (context, finished) => finished
   ?? (context.state === 'objected' ? objected(context) : (need(context.state === 'briefed', sealedSaid(options.reviewer)), need(!routedAway(context), routedSaid(context)), first(context))));
 
+const NO_OBJECTION = '--accept names HIGH findings after a second answer; this review has no objection';
 export function judgeReview({ teamRoot, instanceRoot, reviewer, transcript, report: given, accept = [], projectsRoot = projectsOf() }) {
   try {
     return dialogue({ teamRoot, instanceRoot, reviewer }, context => judgeSecondAnswer({ ...context, reviewer, transcript, accept }), context => {
       const { batch, brief, verdicts } = context, product = batch.productRoot;
-      need(!accept.length, '--accept names HIGH findings of a second answer; this review has no objection');
+      need(!accept.length, NO_OBJECTION);
       let text, file; try { text = readFileSync(transcript, 'utf8'); file = realpathSync(transcript); } catch { need(false, `${plain(transcript)} cannot be read; nothing was recorded`); }
       const fileDigest = bytesDigest(text), heading = headingOf(reviewer, batch.runId, brief.attempt), briefFile = briefFileOf(context.instance, batch.runId, reviewer, brief.attempt);
       need(!verdicts.some(entry => entry.transcript?.digest === fileDigest), 'This transcript was already judged; nothing was recorded');
@@ -398,11 +399,12 @@ export function judgeReview({ teamRoot, instanceRoot, reviewer, transcript, repo
 }
 
 // The dispatch left no transcript: an attempt with no report.
-export function recordNoAnswer({ teamRoot, instanceRoot, reviewer, reason, projectsRoot = projectsOf() }) {
+export function recordNoAnswer({ teamRoot, instanceRoot, reviewer, reason, accept = [], projectsRoot = projectsOf() }) {
   try {
     need(said(reason), 'Give the reason there is no answer');
-    return dialogue({ teamRoot, instanceRoot, reviewer, sameBrief: true }, context => noSecondAnswer({ ...context, reviewer, reason: said(reason) }), context => {
+    return dialogue({ teamRoot, instanceRoot, reviewer, sameBrief: true }, context => noSecondAnswer({ ...context, reviewer, reason: said(reason), accept }), context => {
       const { batch, brief } = context;
+      need(!accept.length, NO_OBJECTION);
       judgeFirst({ projectsRoot, wrapper: brief.wrapper, heading: headingOf(reviewer, batch.runId, brief.attempt), briefFile: briefFileOf(context.instance, batch.runId, reviewer, brief.attempt), since: brief.madeAt, reviewer, command: 'review' });
       return record(context, reviewer, { refusals: [{ code: 'REVIEW_NO_ANSWER', detail: said(reason) }], tickets: [] });
     });
