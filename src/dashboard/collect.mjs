@@ -481,7 +481,7 @@ export function collect(inst, opts = {}) {
     timezone: opts.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     project: {
       ...projectName(inst, teamMode),
-      mode: modeProblem ? unavailable(modeProblem) : teamMode ? modeField(mode, teamMode.status) : derived(NO_TEAM, `no ${MODE_FILE}`),
+      mode: modeProblem ? unavailable(modeProblem) : mode !== NO_TEAM ? modeField(mode, teamMode.status) : derived(NO_TEAM, teamMode ? `${MODE_FILE} names no mode` : `no ${MODE_FILE}`),
     },
     quota: readQuota(inst, opts.quota, now),
     milestone: notApplicable('the instance declares no milestone scope'),

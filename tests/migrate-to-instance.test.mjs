@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdtemp, mkdir, writeFile, readFile, appendFile, rm, access, cp, realpath } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, readdir, readlink, symlink, appendFile, rm, access, cp, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -280,6 +280,68 @@ test('the team is moved as it is, with a roster or without one, by a kit whose b
       assert.equal(await readFile(join(next, 'agents/roster.md'), 'utf8'), roster ? '# Demo roster\n' : KIT['agents/roster.template.md'])
     })
   }
+})
+
+const rosterFiles = async next => (await readdir(join(next, 'agents'))).filter(name => name.startsWith('roster'))
+
+test('a copy of the roster seed that fails or is interrupted leaves no roster', async () => {
+  for (const [how, end] of [['fails', 'exit 1'], ['is interrupted', 'kill -TERM $PPID; exit 0']]) {
+    await withLegacy(async ({ old, next }) => {
+      await rm(join(old, 'agents/roster.md'))
+      const bin = join(dirname(old), 'bin')
+      await write(bin, { cp: `#!/bin/bash\ncase "$*" in *roster.template.md*) printf '# Ro' > "\${!#}"; ${end} ;; esac\nexec /bin/cp "$@"\n` })
+      await exec('chmod', ['+x', join(bin, 'cp')])
+      const run = await exec('bash', [MIGRATE, old, next], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }).then(() => 'migrated', () => 'failed')
+      assert.equal(run, 'failed', how)
+      assert.deepEqual(await rosterFiles(next), [], how)
+    })
+  }
+})
+
+test('a roster path that is no regular file is refused before anything is written, and left as it is', async () => {
+  for (const [side, kind] of [['next', 'directory'], ['next', 'dangling link'], ['old', 'directory'], ['old', 'dangling link']]) {
+    await withLegacy(async roots => {
+      const { old, next } = roots, roster = join(roots[side], 'agents/roster.md'), what = `${kind} in ${side}`
+      await rm(join(old, 'agents/roster.md')); await mkdir(dirname(roster), { recursive: true })
+      if (kind === 'directory') await write(roster, { 'roster.template.md': 'mine\n' })
+      else await symlink('nowhere.md', roster)
+      const { code, out } = await migrate('--project-name', 'Demo', old, next)
+      assert.equal(code, 1, `${what}: ${out}`); assert.match(out, /^FAIL - roster: .*agents\/roster\.md is not a regular file/m, what)
+      if (kind === 'directory') {
+        assert.deepEqual(await readdir(roster), ['roster.template.md'], what)
+        assert.equal(await readFile(join(roster, 'roster.template.md'), 'utf8'), 'mine\n', what)
+      } else assert.equal(await readlink(roster), 'nowhere.md', what)
+      assert.ok(!(await exists(join(next, 'charter.md'))), what)
+
+      await rm(roster, { recursive: true })
+      const rerun = await migrate('--project-name', 'Demo', old, next)
+      assert.equal(rerun.code, 0, `${what}, once it is out of the way: ${rerun.out}`)
+    })
+  }
+})
+
+test('a failed bootstrap leaves no seeded roster, and keeps a roster the team had', async () => {
+  for (const had of ['none', 'old', 'next']) {
+    await withLegacy(async ({ old, next }) => {
+      if (had !== 'old') await rm(join(old, 'agents/roster.md'))
+      if (had === 'next') await write(next, { 'agents/roster.md': '# Demo roster\n' })
+      await rm(join(next, 'kit/CLAUDE.instance.template.md'))
+      const { code, out } = await migrate(old, next)
+      assert.equal(code, 1, out); assert.match(out, /mandatory seed kit\/CLAUDE\.instance\.template\.md missing/)
+      assert.deepEqual(await rosterFiles(next), had === 'none' ? [] : ['roster.md'], had)
+      if (had !== 'none') assert.equal(await readFile(join(next, 'agents/roster.md'), 'utf8'), '# Demo roster\n', had)
+    })
+  }
+})
+
+test('a seeded roster gets the project name, as every other seed does', async () => {
+  await withLegacy(async ({ old, next }) => {
+    await rm(join(old, 'agents/roster.md'))
+    await write(join(next, 'kit'), { 'agents/roster.template.md': '# Roster of {{PROJECT_NAME | localized at bootstrap}}\n' })
+    const { code, out } = await migrate('--project-name', 'Demo & $1/Co', old, next)
+    assert.equal(code, 0, out)
+    assert.equal(await readFile(join(next, 'agents/roster.md'), 'utf8'), '# Roster of Demo & $1/Co\n')
+  })
 })
 
 test('the owner of a migrated single-root team can switch it to Router/Worker', async t => {

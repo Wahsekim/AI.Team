@@ -130,6 +130,11 @@ for (const [name, change] of [
   assert.deepEqual(Object.keys(draftTeam(spec)), ['errors']);
 });
 
+test('a request for another mode is told the one accepted, not sent to a specialist bootstrap', () => {
+  const { errors } = draftTeam({ ...draftSpecFixture(), mode: 'specialist' });
+  assert.match(errors[0].reason, /accepts only explicit router-worker mode/); assert.doesNotMatch(errors[0].reason, /bootstrap|specialist/);
+});
+
 test('existing artifacts and registry paths are never overwritten or materialized', t => {
   const root = temporary(t), draft = draftTeam(draftSpecFixture()).draft;
   const existing = join(root, 'existing.rw-draft.json'); writeFileSync(existing, 'HUMAN EDIT');

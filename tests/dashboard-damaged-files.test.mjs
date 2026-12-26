@@ -192,7 +192,13 @@ test('a team mode whose mode is null claims no mode; one without the field is no
   const html = pageOf(t, edit(MODE, mode => ({ ...mode, mode: null })))
   assert.match(html, /<div class="notice" data-batch-state="unavailable">[^]*?profiles\/team-mode\.json is not readable: mode is not text/)
   assert.doesNotMatch(visible(html), /no Router\/Worker team/i)
-  assert.match(visible(pageOf(t, edit(MODE, ({ mode, ...rest }) => rest))), /No Router\/Worker team is installed/)
+  for (const status of ['live', UNPRINTABLE]) {
+    const without = pageOf(t, edit(MODE, ({ mode, ...rest }) => ({ ...rest, status })))
+    assert.match(visible(without), /No Router\/Worker team is installed/)
+    const [, subline] = without.match(/<div class="subline">([^]*?)<\/div>/)
+    assert.match(subline, /no Router\/Worker team installed</)
+    assert.doesNotMatch(subline, /live|status/)
+  }
 })
 for (const [what, change, said] of [['status', mode => ({ ...mode, status: UNPRINTABLE }), 'status'], ['project name', mode => ({ ...mode, spec: { ...mode.spec, project: { ...mode.spec?.project, name: UNPRINTABLE } } }), 'spec.project.name']]) test(`a ${what} that is no text costs itself alone, and the page names the file`, t => {
   const html = pageOf(t, edit(MODE, change))

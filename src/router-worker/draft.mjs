@@ -34,7 +34,7 @@ function token(value) { return typeof value === 'string' && /^[a-z][a-z0-9-]{0,4
 
 function validateSpec(spec) {
   fields(spec, ['schemaVersion', 'mode', 'project', 'profiles', 'workflowStates', ...(Object.hasOwn(spec ?? {}, 'governance') ? ['governance'] : [])]);
-  requireValue(spec.schemaVersion === 1 && spec.mode === 'router-worker', 'This draft entry accepts only explicit router-worker mode; use original bootstrap for specialist');
+  requireValue(spec.schemaVersion === 1 && spec.mode === 'router-worker', 'This draft entry accepts only explicit router-worker mode');
   fields(spec.project, ['name', 'slug', 'productRoot', 'ui']);
   requireValue(typeof spec.project.name === 'string' && spec.project.name.trim() && spec.project.name.length <= 120
     && !/[\x00-\x1f\x7f`|<>]/.test(spec.project.name), 'Invalid project name');
